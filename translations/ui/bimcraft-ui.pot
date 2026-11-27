@@ -3438,12 +3438,12 @@ msgstr ""
 msgid "Click to select what the view cuts or sees; the middle button pans, the wheel zooms."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:259
-msgid "Click to select, Ctrl adds; drag a box to select (left to right what is inside it, right to left what it touches); drag a point or a gizmo arrow to move it; Shift and the middle button orbit."
-msgstr ""
-
 #: crates/ui-egui/src/lib.rs:7133
 msgid "Click to select, Tab for what's underneath, Ctrl adds, Shift takes away; drag to box or to move."
+msgstr ""
+
+#: crates/ui-egui/src/adaptive_view.rs:259
+msgid "Click to select, Tab for what's underneath, Ctrl adds; box: left to right inside, right to left touching; drag a point or arrow to move; Shift+middle orbits."
 msgstr ""
 
 #: crates/ui-egui/src/lib.rs:7071

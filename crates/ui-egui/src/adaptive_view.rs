@@ -256,7 +256,7 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
     }
     match &m.tool {
         Draw::Modify => msg!(
-            "Click to select, Ctrl adds; drag a box to select (left to right what is inside it, right to left what it touches); drag a point or a gizmo arrow to move it; Shift and the middle button orbit."
+            "Click to select, Tab for what's underneath, Ctrl adds; box: left to right inside, right to left touching; drag a point or arrow to move; Shift+middle orbits."
         ),
         Draw::Point => msg!("Click on the work plane for a reference point, on a line for a point hosted on it."),
         Draw::Line(chain) if chain.is_empty() => msg!("Click points or the work plane; click the first point again to close the profile."),
