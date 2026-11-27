@@ -2948,7 +2948,6 @@ impl BimApp {
         let headed = std::mem::take(&mut self.headed);
         let (Some(&id), Some((f, values))) = (ids.first(), self.one_family(model, ids)) else { return };
         let (units, materials): (Units, Vec<String>) = (model.units, model.materials.keys().cloned().collect());
-        let owner = ids.iter().fold(UiId::new("component parameters"), |key, id| key.with(model.guid(*id)));
         let mut change: Option<(String, Result<Value, String>)> = None;
         // Revit's groups, then the family's own headings; a group of Revit's the element's own fields headed already holds its
         // parameters (`parameters`).
@@ -3005,6 +3004,7 @@ impl BimApp {
         units: Units,
         materials: &[String],
     ) -> Option<(String, Result<Value, String>)> {
+        let owner = self.selection.iter().fold(UiId::new("component parameters"), |key, id| key.with(self.session.model.guid(*id)));
         let shared = |k: &str| {
             let v = values.first().map_or(&Value::Null, |v| &v[k]);
             if values.iter().all(|x| &x[k] == v) { v.clone() } else { Value::Null }
