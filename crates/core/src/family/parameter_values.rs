@@ -174,32 +174,46 @@ impl Family {
 }
 
 impl Family {
-    pub(crate) fn take_pictures(&mut self, incoming: &mut BTreeMap<String, crate::texture::Picture>) -> Result<(), String> {
-        for (id, picture) in std::mem::take(&mut self.images) {
-            if id != picture.id() {
+    fn collect_pictures(&self, incoming: &mut BTreeMap<String, crate::texture::Picture>) -> Result<(), String> {
+        for (id, picture) in &self.images {
+            if *id != picture.id() {
                 return Err(format!("picture `{id}` does not match its embedded data"));
             }
-            incoming.entry(id).or_insert(picture);
+            incoming.entry(id.clone()).or_insert_with(|| picture.clone());
             if incoming.len() > crate::texture::MAX_IMAGES {
                 return Err(format!("a family holds up to {} pictures", crate::texture::MAX_IMAGES));
             }
         }
-        for n in &mut self.nested {
-            n.family.take_pictures(incoming)?;
+        for n in &self.nested {
+            n.family.collect_pictures(incoming)?;
         }
+        Ok(())
+    }
+
+    fn clear_pictures(&mut self) {
+        self.images.clear();
+        for n in &mut self.nested {
+            n.family.clear_pictures();
+        }
+    }
+
+    pub(crate) fn take_pictures(&mut self, incoming: &mut BTreeMap<String, crate::texture::Picture>) -> Result<(), String> {
+        self.collect_pictures(incoming)?;
+        self.clear_pictures();
         Ok(())
     }
 
     /// Install a portable definition's payloads into a project or preview. The definition keeps its content keys.
     pub fn intern_pictures(&mut self, library: &mut BTreeMap<String, crate::texture::Picture>) -> Result<(), String> {
         let mut pictures = BTreeMap::new();
-        self.take_pictures(&mut pictures)?;
+        self.collect_pictures(&mut pictures)?;
         self.check_images(|id| library.contains_key(id) || pictures.contains_key(id))?;
         pictures.retain(|id, _| !library.contains_key(id));
         if library.len() + pictures.len() > crate::texture::MAX_IMAGES {
             return Err(format!("the project holds up to {} pictures", crate::texture::MAX_IMAGES));
         }
         library.extend(pictures);
+        self.clear_pictures();
         Ok(())
     }
 

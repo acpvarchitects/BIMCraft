@@ -2329,6 +2329,13 @@ impl Family {
                 path.pop();
                 v.map_err(|e| format!("parameter `{name}`: {e}"))?
             }
+            // A currency reference carries its stored decimal intact. Arithmetic still uses the numeric formula evaluator.
+            Some(f) if p.kind == Kind::Currency && self.parameters.iter().any(|q| q.kind == Kind::Currency && q.name == f.trim()) => {
+                path.push(name.to_string());
+                let result = self.resolve(f.trim(), set, instance, done, path);
+                path.pop();
+                result.map_err(|e| format!("parameter `{name}`: {e}"))?
+            }
             Some(f) => {
                 path.push(name.to_string());
                 let x = eval(f, &mut |n: &str| match self.resolve(n, set, instance, done, path)? {

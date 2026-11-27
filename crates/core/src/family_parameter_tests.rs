@@ -418,7 +418,8 @@ fn p1_family_commands_keep_multiline_text_and_exact_currency_across_files() {
     cabinet(&mut s);
     for parameter in [
         json!({"name":"Instructions","kind":"multilinetext","instance":true,"value":notes}),
-        json!({"name":"Unit Price","kind":"currency","value":"900719925474.0991"}),
+        json!({"name":"Unit Price","kind":"currency","value":"922337203685477.5807"}),
+        json!({"name":"Copy","kind":"currency","formula":"Unit Price"}),
         json!({"name":"Credit","kind":"currency","instance":true,"value":"-0.75"}),
         json!({"name":"Rounded","kind":"currency","formula":"-1.23455"}),
     ] {
@@ -430,7 +431,8 @@ fn p1_family_commands_keep_multiline_text_and_exact_currency_across_files() {
     let mut fresh = Session::new();
     run(&mut fresh, "family", json!({"path":family}));
     let reloaded = run(&mut fresh, "family", json!({"name":"Cabinet"}));
-    assert_eq!(reloaded["values"]["Small"]["Unit Price"], "900719925474.0991");
+    assert_eq!(reloaded["values"]["Small"]["Unit Price"], "922337203685477.5807");
+    assert_eq!(reloaded["values"]["Small"]["Copy"], "922337203685477.5807");
     assert_eq!(reloaded["values"]["Small"]["Rounded"], "-1.2346");
     let id = place(&mut fresh, "Small", json!({"Instructions":"A\r\n\rB","Credit":"-12.3"}));
     run(&mut fresh, "save", json!({"path":project}));
@@ -469,6 +471,21 @@ fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
     assert!(!fresh.model.images.contains_key(&key));
     run(&mut fresh, "family", json!({"path":file}));
     assert_eq!(fresh.model.images[&key].size(), (4, 3));
+    // The standalone definition stays intact when an external picture is missing, so it can be retried.
+    let mut portable = fresh.model.families["Cabinet"].portable(&fresh.model.images);
+    let mut second = tiny_skia::Pixmap::new(2, 2).unwrap();
+    second.fill(tiny_skia::Color::WHITE);
+    let extra = crate::texture::Picture::import("extra.png", &second.encode_png().unwrap()).unwrap();
+    let extra_id = extra.id();
+    portable.parameters.iter_mut().find(|p| p.name == "Photograph").unwrap().value = json!(extra_id);
+    let mut library = Default::default();
+    assert!(portable.intern_pictures(&mut library).is_err());
+    assert!(library.is_empty());
+    assert!(portable.images.contains_key(&key));
+    library.insert(extra_id, extra);
+    portable.intern_pictures(&mut library).unwrap();
+    assert!(library.contains_key(&key));
+    assert!(portable.images.is_empty());
     let empty = place(&mut fresh, "Large", json!({}));
     assert!(values(&fresh, empty)["Illustration"].is_null());
     let id = place(&mut fresh, "Small", json!({}));
