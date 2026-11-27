@@ -86,7 +86,16 @@ fn turn(v: P3, axis: P3, angle: f64) -> P3 {
 
 impl Family {
     pub(crate) fn ifc_sweeps(&self, c: &Component) -> Option<Vec<Sweep>> {
-        if c.mirrored || self.adaptive.is_some() || !self.nested_instances.is_empty() {
+        // A sweep item carries one style and cuts by authored form order. Other relationships and
+        // individual painted faces keep the evaluated mesh. Nested product bodies are written separately.
+        if c.mirrored
+            || self.adaptive.is_some()
+            || !self.nested_instances.is_empty()
+            || super::cutting::has_explicit(&self.forms)
+            || self.forms.iter().any(|f| !f.paint.is_empty())
+            || !c.face_paint.is_empty()
+            || c.params.get(crate::paint::KEY).and_then(|p| p.get("all")).is_some()
+        {
             return None;
         }
         let values = self.values(&c.type_name, &c.params).ok()?;

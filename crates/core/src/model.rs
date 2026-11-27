@@ -247,6 +247,7 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// 21 also carries a nested instance's family-type parameter label and a selected {family, type} value.
 /// Earlier families have no label and their family-type parameters have empty defaults.
 /// Family model lines and dimension references to them also belong to 21. A family from 20 has no model lines.
+/// This unreleased version also records family form cuts and joins as optional lists of form GUIDs.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;

@@ -185,6 +185,69 @@ fn a_face_a_void_cuts_is_painted_drilled_or_cut() {
 }
 
 #[test]
+fn joined_and_explicit_void_faces_keep_paint_only_while_the_target_is_cut() {
+    let face = FormFace::Cut { by: guid(VOID), face: Box::new(side(21)) };
+    let paint = json!([{"face": face, "material": "Timber"}]);
+    let mut tool = json!({"guid": gstr(VOID), "sketch": rect(21, 400.0, 200.0, 600.0, 300.0), "from": -10, "to": 310});
+    let mut f = family(json!([boxed(paint.clone()), tool.clone()]));
+    f.join(0, 1).unwrap();
+    assert!(f.has_face(0, &face));
+    assert!(f.drop_dead_paint().is_empty());
+    assert_eq!(by_key(&pieces_of(&f, "A")[0])[&face], "Timber");
+    f.switch_join_order(0, 1).unwrap();
+    assert_eq!(f.drop_dead_paint(), ["/forms/0/paint/0"]);
+    tool["void"] = json!(true);
+    let mut f = family(json!([tool.clone(), boxed(paint.clone())]));
+    f.cut(1, 0).unwrap();
+    assert!(f.drop_dead_paint().is_empty());
+    assert_eq!(by_key(&pieces_of(&f, "A")[0])[&face], "Timber");
+    let mut f = family(json!([boxed(paint), tool]));
+    f.uncut(0, 1).unwrap();
+    assert_eq!(f.drop_dead_paint(), ["/forms/0/paint/0"]);
+}
+
+#[test]
+fn ifc_styles_only_the_authored_side_carved_by_the_joined_solid() {
+    let face = FormFace::Cut { by: guid(VOID), face: Box::new(side(21)) };
+    let mut target = boxed(json!([{"face":face,"material":"Glass"}]));
+    target["joined_by"] = json!([gstr(VOID)]);
+    let tool = json!({"guid":gstr(VOID), "sketch":rect(21,400.,200.,600.,300.), "from":-10,"to":310,"material":"Steel"});
+    let f = family(json!([target, tool]));
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name":"Joint","definition":f}));
+    run(&mut s, "component", json!({"family":"Joint","type":"A","at":[0,0]}));
+    let step = crate::ifc::export(&s.model);
+    assert_eq!(step.matches("=IFCFACETEDBREP(").count(), 2);
+    let back = crate::import::ifc(step.as_bytes(), "joined paint").unwrap();
+    let glass = back.model.families["Joint"].forms.iter().find(|form| form.material == "Glass").unwrap();
+    assert!(!glass.mesh.is_empty());
+    assert!(glass.mesh.iter().flatten().all(|p| (p[1] - 200.).abs() < 1e-6 && (0.0..=300.).contains(&p[2])));
+    let tris = crate::ifc_geometry_tests::mesh(&back.model, "Joint");
+    assert!((crate::ifc_geometry_tests::volume(&tris) - 150_400_000.).abs() < 1.);
+}
+
+#[test]
+fn copied_paint_names_the_copied_profile_and_joined_cutter_after_paste() {
+    use crate::family::constraints::Copying;
+    let cut = FormFace::Cut { by: guid(VOID), face: Box::new(side(21)) };
+    let mut target = boxed(json!([{"face": side(1), "material": "Steel"}, {"face": cut, "material": "Timber"}]));
+    target["joined_by"] = json!([gstr(VOID)]);
+    let tool = json!({"guid": gstr(VOID), "sketch": rect(21, 400.0, 200.0, 600.0, 300.0), "from": -10, "to": 310});
+    let mut f = family(json!([target, tool]));
+    let clip = f.clip(&Copying { forms: vec![0, 1], ..Default::default() }).unwrap();
+    let copies = f.paste(&clip).unwrap();
+    let face = FormFace::side(copies.forms[0].all_lines().next().unwrap().guid);
+    let cut = FormFace::Cut { by: copies.forms[1].guid, face: Box::new(FormFace::side(copies.forms[1].all_lines().next().unwrap().guid)) };
+    assert_ne!(face, side(1));
+    assert_ne!(copies.forms[1].guid, guid(VOID));
+    f.forms.extend(copies.forms);
+    assert!(f.drop_dead_paint().is_empty());
+    let painted = by_key(&pieces_of(&f, "A")[2]);
+    assert_eq!(painted[&face], "Steel");
+    assert_eq!(painted[&cut], "Timber");
+}
+
+#[test]
 fn a_nested_instances_piece_keeps_its_own_familys_paint() {
     let leaf = json!({"category": "generic", "types": {"B": {}},
         "forms": [{"guid": gstr(500), "sketch": rect(41, 0.0, 0.0, 100.0, 100.0), "from": 0, "to": 50,

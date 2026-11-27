@@ -76,10 +76,6 @@ impl Family {
     /// hangs on a placed instance's values too, so a face that only some instances have keeps its paint: paint on one that
     /// none has paints nothing.
     pub fn has_face(&self, i: usize, key: &FormFace) -> bool {
-        self.has_face_in(i, key, 0)
-    }
-
-    fn has_face_in(&self, i: usize, key: &FormFace, depth: usize) -> bool {
         let Some(form) = self.forms.get(i) else { return false };
         let line = |g: &Guid| !g.is_nil() && form.all_lines().any(|l| l.guid == *g);
         match key {
@@ -88,13 +84,12 @@ impl Family {
             FormFace::TopSide(t) => line(t),
             FormFace::Edge(k) => *k < form.all_lines().count(),
             FormFace::Cut { by, face } => {
-                // A key is as deep as the cuts that made it, never deeper than the family's forms.
-                if depth > self.forms.len() || by.is_nil() {
+                // Subtraction uses the cutter as originally built. Faces later cut into the cutter are never transferred.
+                if by.is_nil() || matches!(face.as_ref(), FormFace::Cut { .. }) {
                     return false;
                 }
                 let Some(m) = self.forms.iter().position(|f| f.guid == *by) else { return false };
-                let cuts = m > i && self.forms[m].void && self.forms[m].cuts().forms();
-                cuts && self.has_face_in(m, face, depth + 1)
+                self.cutters(i).contains(&m) && self.has_face(m, face)
             }
         }
     }

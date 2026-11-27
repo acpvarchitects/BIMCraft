@@ -20,7 +20,7 @@ pub(crate) struct Mesh {
 }
 
 pub(super) trait FormKernel {
-    type Solid: Into<Piece>;
+    type Solid: Clone + Into<Piece>;
     type Cutter;
 
     /// Build the visible form in family coordinates. Hidden forms return `None`.
@@ -40,8 +40,8 @@ pub(super) trait FormKernel {
     fn may_cut(&self, solid: &Self::Solid, cutter: &Self::Cutter) -> bool;
     fn sweep_holes(&self, solid: &mut Self::Solid, profile: &super::through::Extrusion) -> bool;
 
-    /// Subtract this void using the CSG budget shared by the family build.
-    fn cut(&self, solid: &mut Self::Solid, cutter: &Self::Cutter, budget: &mut csg::Meter) -> Result<(), String>;
+    /// Subtract the cutter using the shared budget. During validation, report whether it removed material.
+    fn cut(&self, solid: &mut Self::Solid, cutter: &Self::Cutter, budget: &mut csg::Meter, record: bool) -> Result<bool, String>;
 }
 
 pub(super) struct MeshKernel {
@@ -108,12 +108,14 @@ impl FormKernel for MeshKernel {
         true
     }
 
-    fn cut(&self, solid: &mut Piece, cutter: &Self::Cutter, budget: &mut csg::Meter) -> Result<(), String> {
+    fn cut(&self, solid: &mut Piece, cutter: &Self::Cutter, budget: &mut csg::Meter, record: bool) -> Result<bool, String> {
         let mut table = Table::of(solid.keys.clone());
         let ids: Vec<_> = cutter.keys.iter().map(|key| table.id(key.clone())).collect();
         let tool_faces: Vec<_> = cutter.faces.iter().map(|i| ids.get(*i as usize).copied().unwrap_or_else(|| table.all())).collect();
         let (tris, mut faces) = csg::subtract_tagged(&solid.tris, &solid.faces, &cutter.tris, &tool_faces, budget)?;
+        let mut removed = false;
         if tris != solid.tris {
+            removed = record && super::removes_material(&solid.tris, &tris);
             // The outline seen from above is retained after a cut.
             (solid.bottom, solid.top) = heights(&tris);
             solid.caps = tris.len();
@@ -123,6 +125,6 @@ impl FormKernel for MeshKernel {
             solid.faces = faces;
             solid.keys = table.keys;
         }
-        Ok(())
+        Ok(removed)
     }
 }

@@ -1326,6 +1326,23 @@ impl<'a> Reader<'a> {
                         .map(|(l, faces)| (l, faces.into_iter().map(|face| face.into_iter().map(|p| f.at(p)).collect()).collect())),
                 );
             }
+            "IFCFACETEDBREP" => {
+                let Some(shell_id) = reference(e.args.first()) else { return };
+                let Some(shell) = self.get(shell_id) else { return };
+                if shell.name != "IFCCLOSEDSHELL" {
+                    let mut faces = Vec::new();
+                    self.faces(id, depth, &mut faces);
+                    out.push((look.cloned(), faces));
+                    return;
+                }
+                let shell_look = looks.items.get(&shell_id).or(look);
+                let mut by = BTreeMap::new();
+                for face in refs(shell.args.first()) {
+                    let key = looks.items.get(&face).or(shell_look);
+                    self.faces(face, depth + 2, by.entry(key).or_insert_with(Vec::new));
+                }
+                out.extend(by.into_iter().map(|(look, faces)| (look.cloned(), faces)));
+            }
             "IFCTRIANGULATEDFACESET" | "IFCTRIANGULATEDIRREGULARNETWORK" | "IFCPOLYGONALFACESET" if looks.maps.contains_key(&id) => {
                 let Some((colours, index)) = looks.maps.get(&id) else { return };
                 let mut by: Vec<(Option<Look>, Vec<Vec<P3>>)> = Vec::new();
@@ -1969,7 +1986,7 @@ fn item_colours(r: &Reader, ids: &[u64]) -> HashMap<u64, [u8; 3]> {
 
 /// How a representation item is shaded: by a surface style of a name, which a material of that name takes the colour of;
 /// or by a colour and how see-through, percent (a style of no name, a colour map's colour).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Look {
     Named(String),
     Colour([u8; 3], u8),

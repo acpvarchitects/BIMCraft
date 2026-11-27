@@ -109,6 +109,10 @@ fn paste_said(e: &PasteRefused) -> String {
         PasteRefused::Host(_) => {
             t("A copy is drawn on a reference plane or a reference line the family no longer has: it can't be pasted.").to_string()
         }
+        PasteRefused::TooManyCutters => tf(
+            "Pasting these forms would exceed the limit of {} cutters per form.",
+            &[&bimcraft_core::family::cutting::MAX_CUTTERS.to_string()],
+        ),
         PasteRefused::Gone => t("The dimensions measure what the family no longer has: they can't be pasted.").to_string(),
         PasteRefused::Kind => {
             t("Dimensions copied alone are pasted into views: use Aligned to Current View or Aligned to Selected Views.").to_string()

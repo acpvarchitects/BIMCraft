@@ -117,6 +117,10 @@ pub(super) fn delta(from: P2, to: P2, shift: bool) -> P2 {
 /// What a copy's refusal says, naming what isn't copied in `f`.
 pub(super) fn copy_said(r: &CopyRefused, f: &Family) -> String {
     match r {
+        CopyRefused::TooManyCutters(i) => tf(
+            "Copying {} would exceed the limit of {} cutters per form.",
+            &[&f.said(Named::Form(*i)), &bimcraft_core::family::cutting::MAX_CUTTERS.to_string()],
+        ),
         CopyRefused::Datum(n) => tf("{} is a datum: it isn't copied.", &[&f.said(*n)]),
         CopyRefused::Origin(n) => tf("{} defines the origin: it isn't copied.", &[&f.said(*n)]),
         CopyRefused::Pivot(n) => tf("{} turns about a pivot, or is drawn on what does: it isn't copied.", &[&f.said(*n)]),
@@ -419,6 +423,8 @@ impl FamilyEditor {
             }
             self.dimensions.push(m);
         }
+        // Where the copies landed, some of what they were told is stale (FE-16).
+        self.tidy_cutting();
         (moved, selected, origin)
     }
 

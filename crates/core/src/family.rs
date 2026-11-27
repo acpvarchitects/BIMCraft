@@ -16,19 +16,20 @@ use crate::csg;
 use crate::font;
 use crate::geom::P2;
 use crate::model::{MAX_COORD, MAX_TEXT};
-use crate::view3d::{P3, add, cross, dot, mul};
+use crate::view3d::{P3, add, cross, dot, mul, sub};
 
 mod bounds;
 pub(crate) mod chords;
 pub mod clipboard;
 pub mod constraints;
+pub mod cutting;
 mod faces;
 pub mod forms;
 pub mod handles;
-pub(crate) mod ifc_recipe;
 pub use faces::FormFace;
 #[cfg(test)]
 mod face_tests;
+pub(crate) mod ifc_recipe;
 mod kernel;
 #[cfg(test)]
 mod kernel_tests;
@@ -934,6 +935,16 @@ pub struct Form {
     /// What a void cuts (F10d): none, [`Cuts::Both`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuts: Option<Cuts>,
+    /// More forms that cut this solid than the voids listed after it (FE-16): a void listed before it, or a solid form
+    /// (a solid cuts a solid), by GUID ([`cutting`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut_by: Vec<crate::ids::Guid>,
+    /// Voids listed after this solid that would cut it and must not (FE-16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncut_by: Vec<crate::ids::Guid>,
+    /// Solid forms joined to this one (FE-16): each cuts it, and both are drawn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined_by: Vec<crate::ids::Guid>,
     /// Materials applied to individual procedural faces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paint: Vec<FormPaint>,
@@ -1033,6 +1044,12 @@ struct FormIn {
     #[serde(default)]
     cuts: Option<Cuts>,
     #[serde(default)]
+    cut_by: Vec<crate::ids::Guid>,
+    #[serde(default)]
+    uncut_by: Vec<crate::ids::Guid>,
+    #[serde(default)]
+    joined_by: Vec<crate::ids::Guid>,
+    #[serde(default)]
     paint: Vec<FormPaint>,
 }
 
@@ -1083,6 +1100,9 @@ impl TryFrom<FormIn> for Form {
             twist: f.twist,
             visibility: f.visibility,
             cuts: f.cuts,
+            cut_by: f.cut_by,
+            uncut_by: f.uncut_by,
+            joined_by: f.joined_by,
             paint: f.paint,
         })
     }
@@ -1365,6 +1385,17 @@ impl Shape {
     pub fn outside(&self, half_width: f64, low: f64, high: f64) -> bool {
         self.max[0] < -half_width || self.min[0] > half_width || self.max[2] < low || self.min[2] > high
     }
+}
+
+/// A cut can split triangles along the cutter's planes while leaving a solid's volume intact.
+fn removes_material(before: &[[P3; 3]], after: &[[P3; 3]]) -> bool {
+    let Some(&[origin, ..]) = before.first() else { return false };
+    // Measure about the same nearby point so a placement far from the origin keeps a small cut.
+    let volume = |tris: &[[P3; 3]]| {
+        tris.iter().map(|[a, b, c]| dot(sub(*a, origin), cross(sub(*b, origin), sub(*c, origin)))).sum::<f64>().abs() / 6.0
+    };
+    let original = volume(before);
+    original - volume(after) > (original * 64.0 * f64::EPSILON).max(1e-6)
 }
 
 /// How deep a formula may nest.
@@ -2347,6 +2378,17 @@ impl Family {
     /// [`Family::check`], within a tree of nested families: `chain` the names of the families it is nested in, `total` the
     /// nested definitions counted so far ([`nested`]).
     pub(crate) fn check_in(&self, has_material: &dyn Fn(&str) -> bool, chain: &mut Vec<String>, total: &mut usize) -> Result<(), String> {
+        self.check_with_cuts(has_material, chain, total, None)
+    }
+
+    /// During interactive validation, keep which voids removed material from each completed type.
+    fn check_with_cuts(
+        &self,
+        has_material: &dyn Fn(&str) -> bool,
+        chain: &mut Vec<String>,
+        total: &mut usize,
+        mut removed: Option<&mut BTreeMap<String, BTreeSet<usize>>>,
+    ) -> Result<(), String> {
         if let Some(definition) = &self.adaptive {
             definition.check()?;
         }
@@ -2482,7 +2524,7 @@ impl Family {
                 return Err(format!("{who}: it takes a `sketch` (or its `profile` or `circle`) or a `mesh`, one of them"));
             }
             if form.cuts.is_some() && !form.void {
-                return Err(format!("{who}: `cuts` says what a void cuts; a solid form cuts nothing, so leave it out"));
+                return Err(format!("{who}: `cuts` says what a void cuts; use `cut_by` or `joined_by` on a solid form"));
             }
             if form.revolves() && !form.mesh.is_empty() {
                 return Err(format!("{who}: a `mesh` is as it is; an `axis` turns a `sketch`, a `profile` or a `circle`"));
@@ -2503,6 +2545,7 @@ impl Family {
                 return Err(format!("{who}: a formula of it is longer than {MAX_FORMULA} characters"));
             }
         }
+        cutting::check_cutting(&self.forms)?;
         if let Some(definition) = &self.adaptive {
             for node in &definition.nodes {
                 if node.is_form()
@@ -2563,6 +2606,8 @@ impl Family {
         let mut solving = constraints::Meter::default();
         let mut meter = nested::Meter::default();
         for t in self.types.keys() {
+            let mut own_cuts = BTreeSet::new();
+            let report = removed.is_some().then_some(&mut own_cuts);
             let pieces = self
                 .values(t, &BTreeMap::new())
                 .and_then(|v| {
@@ -2572,12 +2617,12 @@ impl Family {
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let mut pieces = match self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())? {
                         Cow::Borrowed(_) => {
-                            let mut p = self.build(&MeshKernel::PROFILE, &v, &mut read, &mut cuts)?;
+                            let mut p = self.build_recording(&MeshKernel::PROFILE, &v, &mut read, &mut cuts, report)?;
                             p.extend(self.nested_pieces(&v, &mut meter)?);
                             p
                         }
                         Cow::Owned(f) => {
-                            let mut p = f.build(&MeshKernel::PROFILE, &v, &mut HashMap::new(), &mut cuts)?;
+                            let mut p = f.build_recording(&MeshKernel::PROFILE, &v, &mut HashMap::new(), &mut cuts, report)?;
                             p.extend(f.nested_pieces(&v, &mut meter)?);
                             p
                         }
@@ -2586,6 +2631,9 @@ impl Family {
                     Ok(pieces)
                 })
                 .map_err(|e| format!("type `{t}`: {e}"))?;
+            if let Some(by_type) = removed.as_deref_mut() {
+                by_type.insert(t.clone(), own_cuts);
+            }
             built += pieces.iter().map(|p| p.tris.len()).sum::<usize>();
             if built > MAX_BUILT {
                 return Err(format!("its types build more than {MAX_BUILT} triangles together"));
@@ -2952,35 +3000,91 @@ impl Family {
         read: &mut HashMap<&'a str, Result<Node, String>>,
         cuts: &mut csg::Meter,
     ) -> Result<Vec<Piece>, String> {
-        let (mut solids, mut voids) = (Vec::new(), Vec::new());
+        self.build_recording(kernel, values, read, cuts, None)
+    }
+
+    fn build_recording<'a>(
+        &'a self,
+        kernel: &impl FormKernel,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        mut removed: Option<&mut BTreeSet<usize>>,
+    ) -> Result<Vec<Piece>, String> {
+        let explicit = cutting::has_explicit(&self.forms);
+        let named: BTreeSet<_> = self.forms.iter().flat_map(|f| f.cut_by.iter().chain(&f.joined_by)).copied().collect();
+        let (mut solids, mut tools) = (Vec::new(), Vec::new());
         for (i, form) in self.forms.iter().enumerate() {
             let Some(solid) = kernel.form(self, form, values, read).map_err(|e| format!("form {}: {e}", i + 1))? else {
                 continue;
             };
             if !form.void {
+                // Other solids use the original geometry, even when this solid is itself cut.
+                if named.contains(&form.guid) {
+                    tools.push((i, solids.len(), kernel.cutter(solid.clone(), form.guid)));
+                }
                 solids.push((i, solid, false));
             } else if form.cuts().forms() {
-                voids.push((i, solids.len(), kernel.cutter(solid, form.guid)));
+                tools.push((i, solids.len(), kernel.cutter(solid, form.guid)));
             }
         }
-        // A solid may be swept with all the voids passing through it as profile holes. If any reaching cutter
-        // needs a general boolean, run the original cuts in authored order with their entire CSG budget.
-        if kernel.profile_holes() && !voids.is_empty() {
+        // Each explicit list names only the tools actually built, in the order of the authored relationships.
+        let graph: Option<Vec<Vec<usize>>> = explicit.then(|| {
+            let positions: BTreeMap<_, _> = tools.iter().enumerate().map(|(k, (i, _, _))| (*i, k)).collect();
+            solids.iter().map(|(i, _, _)| self.cutters(*i).iter().filter_map(|form| positions.get(form).copied()).collect()).collect()
+        });
+        if kernel.profile_holes() && !tools.is_empty() {
             let mut profiles = through::Profiles::default();
-            for (form, solid, swept) in &mut solids {
-                let start = voids.partition_point(|(i, _, _)| *i <= *form);
-                let cutters = voids[start..].iter().filter(|(_, _, tool)| kernel.may_cut(solid, tool)).map(|(i, _, _)| *i);
-                if let Some(profile) = profiles.through(self, *form, cutters, values, read)
+            let mut drilled = Vec::new();
+            for (k, (form, solid, swept)) in solids.iter_mut().enumerate() {
+                // Legacy families have one consecutive run of later voids. The explicit list can also include an
+                // earlier or a solid cutter. In both cases a partial or overlapping cut sends the entire body to CSG.
+                let selected = graph.as_ref().map(|g| &g[k]);
+                let range = match selected {
+                    Some(list) => 0..list.len(),
+                    None => tools.partition_point(|(i, _, _)| *i <= *form)..tools.len(),
+                };
+                let cutters = range
+                    .map(|p| &tools[selected.map_or(p, |list| list[p])])
+                    .filter(|(_, _, tool)| kernel.may_cut(solid, tool))
+                    .map(|(i, _, _)| *i);
+                drilled.clear();
+                let recording = removed.is_some().then_some(&mut drilled);
+                if let Some(profile) = profiles.through(self, *form, cutters, values, read, recording)
                     && kernel.sweep_holes(solid, &profile)
                 {
                     *swept = true;
+                    if let Some(found) = removed.as_deref_mut() {
+                        found.extend(drilled.iter().copied().filter(|i| self.forms[*i].void));
+                    }
                 }
             }
         }
-        for (i, before, void) in &voids {
-            for (_, solid, swept) in &mut solids[..*before] {
+        let mut apply = |solid: &mut _, i: usize, tool: &_| -> Result<(), String> {
+            let record = removed.as_ref().is_some_and(|found| self.forms[i].void && !found.contains(&i));
+            if kernel.cut(solid, tool, cuts, record).map_err(|e| format!("form {}: {e}", i + 1))?
+                && let Some(found) = removed.as_deref_mut()
+            {
+                found.insert(i);
+            }
+            Ok(())
+        };
+        if let Some(graph) = graph {
+            for ((_, solid, swept), list) in solids.iter_mut().zip(graph) {
                 if !*swept {
-                    kernel.cut(solid, void, cuts).map_err(|e| format!("form {}: {e}", i + 1))?;
+                    for k in list {
+                        let (i, _, tool) = &tools[k];
+                        apply(solid, *i, tool)?;
+                    }
+                }
+            }
+        } else {
+            // Keep the original cutter-first operation and budget order for existing families.
+            for (i, before, tool) in &tools {
+                for (_, solid, swept) in &mut solids[..*before] {
+                    if !*swept {
+                        apply(solid, *i, tool)?;
+                    }
                 }
             }
         }

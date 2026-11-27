@@ -463,6 +463,34 @@ fn a_nested_instances_face_is_painted_by_its_path_and_a_shared_ones_on_its_own_e
 }
 
 #[test]
+fn ifc_keeps_paint_with_the_shared_nested_products_faces() {
+    let (mut s, _) = cabinet(true);
+    let handle = s.model.elements.iter().find_map(|(i, e)| matches!(e, Element::Nested(_)).then_some(*i)).unwrap();
+    run(&mut s, "paint", json!({"id":handle,"form":gstr(HANDLE),"face":"end","material":"Red"}));
+    let step = crate::ifc::export(&s.model);
+    let entity = |label: &str| {
+        step.lines()
+            .find_map(|line| {
+                let (id, body) = line.split_once('=')?;
+                (body.starts_with("IFCBUILDINGELEMENTPROXY(")
+                    || body.starts_with("IFCFURNISHINGELEMENT(")
+                    || body.starts_with("IFCFURNITURE("))
+                .then_some(())?;
+                body.contains(label).then_some(id)
+            })
+            .unwrap()
+    };
+    let host = entity("'Cabinet:Small'");
+    let child = entity("'Handle:Lever'");
+    assert!(step.lines().any(|l| l.contains("=IFCRELAGGREGATES(") && l.contains(&format!(",{host},({child})"))));
+    let back = crate::import::ifc(step.as_bytes(), "shared").unwrap();
+    let red_count =
+        |family: &str| back.model.families[family].forms.iter().filter(|f| f.material == "Red").map(|f| f.mesh.len()).sum::<usize>();
+    assert_eq!(red_count("Handle"), 2, "only the handle's top triangles receive paint");
+    assert_eq!(red_count("Cabinet"), 0);
+}
+
+#[test]
 fn the_paint_reply_on_a_command_that_drops_nothing_says_nothing() {
     let (mut s, id) = project();
     paint(&mut s, id, json!("end"), json!("Red"));

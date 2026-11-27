@@ -549,6 +549,13 @@ fn refs(ids: &[u64]) -> String {
     ids.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(",")
 }
 
+/// IFC surface styles indexed by the same face keys as the native mesh.
+struct FaceStyles<'a> {
+    keys: &'a [u32],
+    styles: &'a [Option<u64>],
+    base: Option<u64>,
+}
+
 struct Step {
     out: String,
     next: u64,
@@ -806,9 +813,17 @@ impl Step {
     /// Shared nested instance `n` (element `id`, T6b) of a component placed at `#host_at`: an element of its own of its
     /// family's class, named by its family and type, placed with its host, its body `pieces` (in the host's axes) styled in
     /// their materials. Its whole aggregates it.
-    fn nested_part(&mut self, m: &Model, id: Id, n: &crate::nested_elements::NestedElement, pieces: &[&Piece], host_at: u64) -> u64 {
+    fn nested_part(
+        &mut self,
+        m: &Model,
+        host: &crate::model::Component,
+        id: Id,
+        n: &crate::nested_elements::NestedElement,
+        pieces: &[&Piece],
+        host_at: u64,
+    ) -> u64 {
         let at = self.place(Some(host_at), (0.0, 0.0, 0.0), None);
-        let (shape, made_of) = self.family_shape(m, pieces.iter().copied());
+        let (shape, made_of) = self.family_shape(m, host, pieces.iter().copied(), None);
         let (entity, kind, object_type) = match m.families.get(&n.family) {
             Some(f) => f.ifc(),
             None => ("IFCBUILDINGELEMENTPROXY".into(), ".NOTDEFINED.".into(), None),
@@ -817,8 +832,9 @@ impl Step {
         let object = object_type.map_or_else(|| name.clone(), |o| s(&o));
         let tail = classes::class(&entity).map_or_else(|| format!(",{kind}"), |c| classes::fill(c.1, &kind));
         let ent = self.add(format!("{entity}({},$,{name},$,{object},#{at},{shape},'{id}'{tail})", self.guid(ELEMENT, id)));
-        if let [one] = made_of.as_slice() {
-            self.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,(#{ent}),#{one})", self.guid(COMPONENT_MATERIALS, id)));
+        if !made_of.is_empty() {
+            let materials = if made_of.len() == 1 { made_of[0] } else { self.made_of(&s(&n.family), &made_of) };
+            self.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,(#{ent}),#{materials})", self.guid(COMPONENT_MATERIALS, id)));
         }
         ent
     }
@@ -1019,10 +1035,16 @@ impl Step {
 
     /// A closed surface of triangles, each corner written once.
     fn faceset(&mut self, tris: &[[P3; 3]]) -> u64 {
+        self.styled_faceset(tris, None)
+    }
+
+    /// A closed shell for a painted form. Each face can carry a named style with its own transparency.
+    /// The original triangle index stays with the face when coincident corners are left out.
+    fn styled_faceset(&mut self, tris: &[[P3; 3]], paints: Option<FaceStyles<'_>>) -> u64 {
         let mut index: BTreeMap<[i64; 3], usize> = BTreeMap::new();
         let mut pts: Vec<P3> = Vec::new();
         let mut faces = Vec::new();
-        for t in tris {
+        for (triangle, t) in tris.iter().enumerate() {
             let corners: Vec<usize> = t
                 .iter()
                 .map(|p| {
@@ -1037,26 +1059,33 @@ impl Step {
                 && b != c
                 && a != c
             {
-                faces.push([a, b, c]);
+                faces.push((triangle, [a, b, c]));
             }
         }
         // IFC2x3 has no face sets: the triangles are the faces of a closed shell, each corner a point written once.
-        if self.schema == Schema::Ifc2x3 {
+        if self.schema == Schema::Ifc2x3 || paints.is_some() {
             let points: Vec<u64> =
                 pts.iter().map(|p| self.add(format!("IFCCARTESIANPOINT(({},{},{}))", real(p[0]), real(p[1]), real(p[2])))).collect();
             let faces: Vec<u64> = faces
                 .iter()
-                .map(|face| {
+                .map(|(triangle, face)| {
                     let corners: Vec<u64> = face.iter().filter_map(|i| points.get(i - 1).copied()).collect();
                     let lp = self.add(format!("IFCPOLYLOOP(({}))", refs(&corners)));
                     let bound = self.add(format!("IFCFACEOUTERBOUND(#{lp},.T.)"));
-                    self.add(format!("IFCFACE((#{bound}))"))
+                    let face = self.add(format!("IFCFACE((#{bound}))"));
+                    if let Some(paint) = paints.as_ref()
+                        && let Some(style) =
+                            paint.keys.get(*triangle).and_then(|k| paint.styles.get(*k as usize)).copied().flatten().or(paint.base)
+                    {
+                        self.add(format!("IFCSTYLEDITEM(#{face},(#{style}),$)"));
+                    }
+                    face
                 })
                 .collect();
             let shell = self.add(format!("IFCCLOSEDSHELL(({}))", refs(&faces)));
             return self.add(format!("IFCFACETEDBREP(#{shell})"));
         }
-        let faces: Vec<String> = faces.iter().map(|[a, b, c]| format!("({a},{b},{c})")).collect();
+        let faces: Vec<String> = faces.iter().map(|(_, [a, b, c])| format!("({a},{b},{c})")).collect();
         let coords: Vec<String> = pts.iter().map(|p| format!("({},{},{})", real(p[0]), real(p[1]), real(p[2]))).collect();
         // IFC4.3's has its points' tags after them, none here.
         let tags = if self.schema == Schema::Ifc4x3 { ",$" } else { "" };
@@ -1080,23 +1109,56 @@ impl Step {
     }
 
     /// One shape representation for a component or shared subcomponent, and the materials attached to its faces.
-    fn family_shape<'a>(&mut self, m: &Model, pieces: impl IntoIterator<Item = &'a Piece>) -> (String, Vec<u64>) {
+    fn family_shape<'a>(
+        &mut self,
+        m: &Model,
+        host: &crate::model::Component,
+        pieces: impl IntoIterator<Item = &'a Piece>,
+        sweeps: Option<&[crate::family::ifc_recipe::Sweep]>,
+    ) -> (String, Vec<u64>) {
+        let pieces: Vec<_> = pieces.into_iter().map(|p| (p, crate::paint::piece_paint(host, p))).collect();
+        let face_styles = pieces.iter().any(|(p, names)| p.faces.len() == p.tris.len() && names.iter().any(Option::is_some));
+        let recipe = sweeps.map(|s| self.family_items(s));
+        let kind = if face_styles { Some("Brep") } else { recipe.as_ref().map(|(kind, _)| *kind) };
+        let mut swept = recipe.into_iter().flat_map(|(_, forms)| forms);
         let mut items = Vec::new();
-        let mut made_of: Vec<u64> = Vec::new();
-        for piece in pieces {
-            let set = self.faceset(&piece.tris);
-            if !piece.material.trim().is_empty() {
-                let (material, style) = self.material_style(m, piece.material.trim());
-                if let Some(style) = style {
-                    self.add(format!("IFCSTYLEDITEM(#{set},(#{style}),$)"));
-                }
+        let mut made_of = Vec::new();
+        let all = host.params.get(crate::paint::KEY).and_then(|p| p.get("all")).and_then(Value::as_str);
+        for (piece, names) in pieces {
+            let tagged = piece.faces.len() == piece.tris.len();
+            let base = if tagged { &piece.material } else { all.unwrap_or(&piece.material) };
+            // The product is made of the form material. A surface finish belongs to individual
+            // faces, so an otherwise unstyled face must not inherit the finish on import.
+            let own = if base.trim().is_empty() {
+                None
+            } else {
+                let (material, style) = self.material_style(m, base);
                 if !made_of.contains(&material) {
                     made_of.push(material);
                 }
+                style
+            };
+            let solids = if face_styles {
+                let paint: Vec<_> = names.iter().map(|n| n.as_deref().and_then(|n| self.material_style(m, n).1)).collect();
+                vec![self.styled_faceset(&piece.tris, Some(FaceStyles { keys: &piece.faces, styles: &paint, base: own }))]
+            } else {
+                swept.next().unwrap_or_else(|| vec![self.faceset(&piece.tris)])
+            };
+            if !face_styles && let Some(own) = own {
+                for item in &solids {
+                    self.add(format!("IFCSTYLEDITEM(#{item},(#{own}),$)"));
+                }
             }
-            items.push(set);
+            items.extend(solids);
         }
-        let shape = if items.is_empty() { "$".into() } else { format!("#{}", self.tessellated(&items)) };
+        let shape = if items.is_empty() {
+            "$".into()
+        } else if let Some(kind) = kind {
+            let rep = self.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','{kind}',({}))", self.body, refs(&items)));
+            format!("#{}", self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+        } else {
+            format!("#{}", self.tessellated(&items))
+        };
         (shape, made_of)
     }
 
@@ -2301,37 +2363,11 @@ fn export_geometry(m: &Model, reference_rooms: bool, at: Origin, schema: Schema,
                 } else {
                     w.place_tilted(storey, xyz, placed.axes[2], placed.axes[0])
                 };
-                let recipes = (recipes && w.schema != Schema::Ifc2x3 && !mirrored_types.contains(&(&cp.family, &cp.type_name)))
+                let sweeps = (recipes && w.schema != Schema::Ifc2x3 && !mirrored_types.contains(&(&cp.family, &cp.type_name)))
                     .then(|| f.ifc_sweeps(cp))
                     .flatten()
                     .filter(|s| s.iter().filter(|form| !form.void).count() == pieces.len());
-                let recipe_items = recipes.as_deref().map(|sweeps| w.family_items(sweeps));
-                let mut items = Vec::new();
-                let mut made_of: Vec<u64> = Vec::new();
-                for (i, piece) in pieces.iter().enumerate() {
-                    let solids = match &recipe_items {
-                        Some((_, forms)) => forms[i].clone(),
-                        None => vec![w.faceset(&piece.tris)],
-                    };
-                    if !piece.material.trim().is_empty() {
-                        let (material, style) = w.material_style(m, piece.material.trim());
-                        if let Some(style) = style {
-                            for item in &solids {
-                                w.add(format!("IFCSTYLEDITEM(#{item},(#{style}),$)"));
-                            }
-                        }
-                        if !made_of.contains(&material) {
-                            made_of.push(material);
-                        }
-                    }
-                    items.extend(solids);
-                }
-                let shape = if let Some((kind, _)) = recipe_items {
-                    let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','{kind}',({}))", w.body, refs(&items)));
-                    w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"))
-                } else {
-                    w.tessellated(&items)
-                };
+                let (shape, made_of) = w.family_shape(m, cp, &pieces, sweeps.as_deref());
                 // A door's or a window's family is placed in a wall, never as a component.
                 let (entity, kind, object_type) = f.ifc();
                 let label = format!("{}:{}", cp.family, cp.type_name);
@@ -2351,7 +2387,7 @@ fn export_geometry(m: &Model, reference_rooms: bool, at: Origin, schema: Schema,
                 for (nid, path) in &shared {
                     let own: Vec<&Piece> = theirs.iter().filter(|p| p.nested == *path).collect();
                     let Some(Element::Nested(n)) = m.elements.get(*nid) else { continue };
-                    let part = w.nested_part(m, *nid, n, &own, at);
+                    let part = w.nested_part(m, cp, *nid, n, &own, at);
                     products.insert(*nid, part);
                     written.insert(path, *nid);
                 }

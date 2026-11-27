@@ -124,3 +124,72 @@ fn a_cut_affects_only_the_solids_before_it_and_each_solid_keeps_its_material() {
     assert!((volume(&pieces) - 991_000.).abs() < 1.);
     assert_eq!(pieces.iter().filter(|p| !p.material.is_empty()).count(), 2);
 }
+
+#[test]
+fn explicit_cut_join_and_uncut_keep_the_evaluated_mesh_and_occupied_volume() {
+    const SLAB: &str = "11400000-0000-4000-8000-000000000001";
+    const TOOL: &str = "11400000-0000-4000-8000-000000000002";
+    let slab = json!({"guid": SLAB, "profile": [[0,0],[100,0],[100,100],[0,100]], "to": 100});
+    let mut tool = json!({"guid": TOOL, "profile": [[10,10],[30,10],[30,30],[10,30]], "from": -10, "to": 110, "void": true});
+    let mut earlier = slab.clone();
+    earlier["cut_by"] = json!([TOOL]);
+    let mut excluded = slab.clone();
+    excluded["uncut_by"] = json!([TOOL]);
+    let mut joined = slab;
+    joined["joined_by"] = json!([TOOL]);
+    let explicit_void = json!([tool.clone(), earlier]);
+    let excluded_void = json!([excluded, tool.clone()]);
+    tool["void"] = json!(false);
+    for (forms, expected) in [(explicit_void, 960_000.), (excluded_void, 1_000_000.), (json!([joined, tool]), 1_008_000.)] {
+        let file = ifc::export(&placed(forms));
+        assert!(file.contains("IFCTRIANGULATEDFACESET"));
+        assert!(!file.contains("IFCEXTRUDEDAREASOLID"));
+        let model = reimport(&file);
+        let c = model.elements.values().find_map(|e| if let Element::Component(c) = e { Some(c) } else { None }).unwrap();
+        assert!((volume(&model.component_local_pieces(c)) - expected).abs() < 1.);
+    }
+}
+
+#[test]
+fn painting_a_family_or_one_placed_face_keeps_its_facet_representation() {
+    const FORM: &str = "11400000-0000-4000-8000-000000000003";
+    let mut solid = json!({"guid": FORM, "profile":[[0,0],[100,0],[100,100],[0,100]], "to":40, "material":"Concrete"});
+    let mut s = Session::new();
+    s.execute("family", &json!({"name":"Block","types":{"A":{}},"forms":[solid.clone()]})).unwrap();
+    let id = s.execute("component", &json!({"family":"Block","type":"A","at":[0,0]})).unwrap()["id"].as_u64().unwrap();
+    let plain = ifc::export(&s.model);
+    assert!(plain.contains("=IFCEXTRUDEDAREASOLID("));
+    s.execute("paint", &json!({"id": id, "form": FORM, "face":"end","material":"Timber"})).unwrap();
+    for schema in [ifc::Schema::Ifc4, ifc::Schema::Ifc4x3, ifc::Schema::Ifc2x3] {
+        let file = ifc::export_as(&s.model, ifc::Origin::Internal, schema);
+        check_painted_box(&file, "Timber", "Concrete");
+    }
+    solid["paint"] = json!([{"face":"end","material":"Timber"}]);
+    let family_painted = ifc::export(&placed(json!([solid])));
+    check_painted_box(&family_painted, "Timber", "Concrete");
+    s.execute("paint", &json!({"id": id,"face":"all","material":"Steel"})).unwrap();
+    s.execute("paint", &json!({"id": id,"form":FORM,"face":"end","material":"Glass"})).unwrap();
+    let file = ifc::export(&s.model);
+    let imported = check_painted_box(&file, "Glass", "Steel");
+    assert_eq!(imported.materials["Glass"].transparency, s.model.materials["Glass"].transparency);
+}
+
+fn check_painted_box(file: &str, cap: &str, sides: &str) -> Model {
+    use std::collections::BTreeSet;
+    assert_eq!(file.matches("=IFCFACETEDBREP(").count(), 1);
+    assert!(!file.contains("IFCEXTRUDEDAREASOLID"));
+    let face_ids: BTreeSet<_> = file.lines().filter_map(|l| l.split_once("=IFCFACE(").map(|(id, _)| id)).collect();
+    assert_eq!(face_ids.len(), 12);
+    let styled: BTreeSet<_> =
+        file.lines().filter_map(|l| l.split_once("=IFCSTYLEDITEM(")?.1.split(',').next()).filter(|id| face_ids.contains(id)).collect();
+    assert_eq!(styled, face_ids, "each triangle has its own surface style");
+    let model = reimport(file);
+    let c = model.elements.values().find_map(|e| if let Element::Component(c) = e { Some(c) } else { None }).unwrap();
+    let pieces = model.component_local_pieces(c);
+    assert!((volume(&pieces) - 400_000.).abs() < 1.);
+    let top = pieces.iter().find(|p| p.material == cap).unwrap();
+    assert_eq!(top.tris.len(), 2);
+    assert!(top.tris.iter().flatten().all(|p| (p[2] - 40.).abs() < 1e-6));
+    assert_eq!(pieces.iter().find(|p| p.material == sides).unwrap().tris.len(), 10);
+    model
+}
