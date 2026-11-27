@@ -18,7 +18,7 @@ pub(crate) struct Cycle {
 
 /// The shared nested instances a view through `project` sees of the hosts it may show lit: `hovered`, and the hosts of the
 /// selected nested instances.
-pub(crate) fn seen(m: &Model, hovered: Option<Id>, selection: &[Id], project: &dyn Fn([f64; 3]) -> Option<(f32, f32)>) -> Vec<NestedPick> {
+pub(crate) fn hosts(m: &Model, hovered: Option<Id>, selection: &[Id]) -> Vec<Id> {
     let mut hosts: Vec<Id> = hovered.into_iter().collect();
     for id in selection {
         if let Some(Element::Nested(n)) = m.elements.get(id)
@@ -28,7 +28,18 @@ pub(crate) fn seen(m: &Model, hovered: Option<Id>, selection: &[Id], project: &d
             hosts.push(h);
         }
     }
-    hosts.into_iter().flat_map(|h| m.nested_seen(h, project)).collect()
+    hosts.retain(|h| matches!(m.elements.get(*h), Some(Element::Component(c)) if m.families.get(&c.family).is_some_and(|f| f.nested.iter().any(|n| n.family.shared))));
+    hosts
+}
+
+pub(crate) fn seen(
+    m: &Model,
+    hosts: Vec<Id>,
+    look: &bimcraft_core::graphics::Look,
+    project: &dyn Fn([f64; 3]) -> Option<(f32, f32)>,
+    project_line: &dyn Fn([[f64; 3]; 2]) -> Option<[(f32, f32); 2]>,
+) -> Vec<NestedPick> {
+    hosts.into_iter().flat_map(|h| m.nested_seen_in(h, look, project, project_line)).collect()
 }
 
 impl Cycle {
@@ -60,6 +71,9 @@ pub(crate) fn outline(p: &Painter, seen: &[NestedPick], hovered: Option<Id>, sel
         } else {
             continue;
         };
+        for line in &n.lines {
+            p.add(Shape::line(line.iter().map(|q| to_screen(*q)).collect(), Stroke::new(2.0, accent)));
+        }
         for ring in &n.rings {
             p.add(Shape::closed_line(ring.iter().map(|q| to_screen(*q)).collect(), Stroke::new(2.0, accent)));
         }

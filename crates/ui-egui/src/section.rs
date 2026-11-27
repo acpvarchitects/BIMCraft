@@ -346,7 +346,17 @@ impl BimApp {
                 self.selection = vec![wall];
             }
         }
-        let nested = crate::nested_tab::seen(&model, hovered, &self.selection, &|p| render::section_px(&model, id, source, p));
+        let hosts = crate::nested_tab::hosts(&model, hovered, &self.selection);
+        let nested = if !hosts.is_empty()
+            && let Some((cam, clip)) = render::section_camera(&model, id, source)
+        {
+            let look = bimcraft_core::graphics::Look::of(&model, id);
+            crate::nested_tab::seen(&model, hosts, &look, &|p| render::section_px(&model, id, source, p), &|ends| {
+                cam.model_line_pixels(&look, Some(&clip), ends)
+            })
+        } else {
+            Vec::new()
+        };
         let hovered =
             if self.tool == Tool::Modify { self.nested_tab.step(hovered, &nested, local.map(unproject), tabbed) } else { hovered };
         // A selected group lights its members, and a curtain wall selected stays as it is drawn, for the part Tab picks to be

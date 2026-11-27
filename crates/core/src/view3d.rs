@@ -2878,40 +2878,39 @@ pub struct Scene {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Stroke {
     pub owner: Id,
+    pub element: Id,
     pub ends: [P3; 2],
-    pub vis: u32,
+    pub vis: Vec<u32>,
     pub sub: Option<&'static str>,
 }
 
-/// Every component's model lines, in the elements' order.
-pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
-    let mut out = Vec::new();
-    if m.families.values().all(|f| f.model_lines.is_empty()) {
-        return out;
+impl Stroke {
+    pub(crate) fn color(&self, look: &Look) -> Option<Rgb> {
+        if !self.vis.iter().all(|v| look.forms_show(*v, false)) {
+            return None;
+        }
+        look.placed_line_color(self.owner, self.element, self.sub, EDGE)
     }
-    for (&owner, e) in m.elements.iter() {
-        let (lines, placement) = match e {
-            Element::Component(c) => {
-                let lines = m.component_model_line_parts(c);
-                if lines.is_empty() {
-                    continue;
-                }
-                (lines, m.component_placement(c))
-            }
-            Element::Door(o) | Element::Window(o) => {
-                let lines = m.opening_model_line_parts(e);
-                if lines.is_empty() {
-                    continue;
-                }
-                let Some(placed) = m.opening_placement(o) else { continue };
-                (lines, placed)
-            }
+
+    pub(crate) fn of_line(m: &Model, host: Id, l: &crate::family::ResolvedLine) -> Self {
+        Self { owner: host, element: m.line_owner(host, &l.nested), ends: l.ends, vis: l.packed(), sub: l.sub }
+    }
+}
+
+/// Every placed family's model lines in project coordinates. A shared child controls its
+/// own line visibility. As with solids, the primary pick is its host and Tab reaches the child.
+pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
+    if !m.families.values().any(|f| f.has_model_lines()) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (&host, e) in m.elements.iter() {
+        let lines = match e {
+            Element::Component(c) => m.placed_model_lines(c),
+            Element::Door(_) | Element::Window(_) => m.placed_opening_lines(e),
             _ => continue,
         };
-        let x = placement.axes[0];
-        for (ends, vis, sub) in lines {
-            out.push(Stroke { owner, ends, vis: crate::family::visibility::packed(vis, P2(x[0], x[1])), sub });
-        }
+        out.extend(lines.iter().map(|l| Stroke::of_line(m, host, l)));
     }
     out
 }
@@ -2934,6 +2933,15 @@ fn projected_stroke(cam: &Camera, cut: Option<(P3, P3)>, section: Option<&Clip>,
     });
     let [a, b] = within(a, b, (lo, hi))?;
     Some(((a[0], a[1], a[2]), (b[0], b[1], b[2])))
+}
+
+impl Camera {
+    /// Visible part of a placed model line in pixels, after the same clipping as the drawn
+    /// stroke. Shared nested lines use this for Tab selection and the selection outline.
+    pub fn model_line_pixels(&self, look: &Look, section: Option<&Clip>, ends: [P3; 2]) -> Option<[(f32, f32); 2]> {
+        let (a, b) = projected_stroke(self, look.section_box(), section, ends)?;
+        Some([(a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32)])
+    }
 }
 
 /// An element's triangles in a scene: where they are in its `tris`, and the box round them.
@@ -3771,11 +3779,7 @@ impl Scene {
         let solids = self.tris.iter().filter(|t| t.seen_in(look)).flat_map(|t| t.p);
         let levels = self.levels.iter().filter(|(id, ..)| look.shows(*id)).flat_map(|(.., c)| *c);
         let scans = self.scans.iter().filter(move |s| !built && look.shows(s.owner)).flat_map(|s| s.corners);
-        let strokes = self
-            .strokes
-            .iter()
-            .filter(|s| look.shows(s.owner) && look.forms_show(s.vis, false) && look.line_edge(s.owner, s.sub, EDGE).is_some())
-            .flat_map(|s| s.ends);
+        let strokes = self.strokes.iter().filter(|s| s.color(look).is_some()).flat_map(|s| s.ends);
         solids.chain(levels).chain(strokes).chain(scans)
     }
 
@@ -4285,12 +4289,9 @@ impl Scene {
         // edges (the selected last), as the card's mesh picks them (`Mesh::pick_wire`).
         let mut owners: Vec<Id> = self.tris.iter().map(|t| t.owner).collect();
         for tinted in [false, true] {
-            for st in self.strokes.iter().filter(|st| tints.contains_key(&st.owner) == tinted) {
-                if !(look.shows(st.owner) && look.forms_show(st.vis, false)) {
-                    continue;
-                }
-                let Some(base) = look.line_edge(st.owner, st.sub, EDGE) else { continue };
-                let Rgb(r, g, bl) = tints.get(&st.owner).copied().unwrap_or(base);
+            for st in self.strokes.iter().filter(|st| (tints.contains_key(&st.element) || tints.contains_key(&st.owner)) == tinted) {
+                let Some(base) = st.color(look) else { continue };
+                let Rgb(r, g, bl) = tints.get(&st.element).or_else(|| tints.get(&st.owner)).copied().unwrap_or(base);
                 let Some((p, q)) = wire_line(cam, look.section_box(), st.ends, (w, h)) else { continue };
                 let slot = owners.len() as u32;
                 owners.push(st.owner);
@@ -4580,12 +4581,9 @@ impl Scene {
         // the selection's colour while it is selected (a section's kept paint too, so that a hover repaints them so).
         let mut section_paint = section_paint;
         for st in &self.strokes {
-            if !((plain || look.shows(st.owner)) && look.forms_show(st.vis, false)) {
-                continue;
-            }
-            let Some(base) = look.line_edge(st.owner, st.sub, EDGE) else { continue };
+            let Some(base) = st.color(look) else { continue };
             let Some((a, b)) = projected_stroke(cam, cut.map(|c| (c.lo, c.hi)), clip, st.ends) else { continue };
-            let color = tints.get(&st.owner).copied().unwrap_or(base);
+            let color = tints.get(&st.element).or_else(|| tints.get(&st.owner)).copied().unwrap_or(base);
             let slot = owners.len() as u32;
             owners.push(st.owner);
             let paint = |k: usize| {
@@ -4923,7 +4921,7 @@ fn wire_pixels(p: P2, q: P2) -> impl Iterator<Item = (i64, i64)> {
 }
 
 /// What of the line from `a` to `b` lies within the box from `lo` to `hi`, if any (Liang and Barsky's clipping).
-fn within(a: P3, b: P3, (lo, hi): (P3, P3)) -> Option<[P3; 2]> {
+pub(crate) fn within(a: P3, b: P3, (lo, hi): (P3, P3)) -> Option<[P3; 2]> {
     let d = sub(b, a);
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     for i in 0..3 {

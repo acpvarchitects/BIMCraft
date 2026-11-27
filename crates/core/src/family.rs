@@ -56,6 +56,7 @@ pub use constraints::{
     DimKind, DimRef, DimView, Extent, FamilyDimension, MAX_DIMENSIONS, MAX_SWING, Pivot, PivotAt, PivotFrom, PivotMark, PivotPoint,
     Pivoted, Spot, Unsat,
 };
+pub(crate) use nested::ResolvedLine;
 pub use nested::{Keep, NestedFamily, NestedInstance};
 pub use options::{MAX_OMNICLASS, OPTION_KEYS, OmniClass};
 pub use origin::PlacedOrigin;
@@ -2873,14 +2874,11 @@ impl Family {
         detail: Option<crate::graphics::Detail>,
         plan: bool,
     ) -> Vec<TaggedModelLine> {
-        self.model_line_parts(values)
+        self.resolved_model_lines(values)
+            .unwrap_or_default()
             .into_iter()
-            .filter(|(_, vis, _)| match (vis, detail) {
-                (Some(v), Some(d)) => v.at(d) && (!plan || v.plan) && !v.only_when_cut,
-                (Some(v), None) => !plan || v.plan,
-                (None, _) => true,
-            })
-            .map(|(ends, _, sub)| (ends, sub))
+            .filter(|l| l.shown(detail, plan))
+            .map(|l| (l.ends, l.sub))
             .collect()
     }
 
@@ -2888,15 +2886,7 @@ impl Family {
     /// Visibility Settings and the subcategory key it is drawn in: what a view that asks the settings itself draws from (a
     /// section's, an elevation's or a 3D view's picture).
     pub fn model_line_parts(&self, values: &BTreeMap<String, Val>) -> Vec<ModelLinePart> {
-        if self.model_lines.is_empty() {
-            return Vec::new();
-        }
-        let Ok(flexed) = self.flexed(values) else { return Vec::new() };
-        flexed
-            .model_lines
-            .iter()
-            .map(|l| ([l.start, l.end], l.visibility, l.subcategory.as_deref().and_then(|n| self.subcategory_key(n))))
-            .collect()
+        self.resolved_model_lines(values).unwrap_or_default().into_iter().map(ResolvedLine::part).collect()
     }
 
     /// [`Family::marks_tagged`], at `detail` if it says (else every symbol), its nested instances' counted by `meter`.

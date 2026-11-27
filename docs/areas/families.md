@@ -536,6 +536,12 @@ A family dimension references a model line with `{"model_line": guid}` for its e
 line perpendicular to its host. An Align lock keeps that edge on its reference as a type changes. A labelled endpoint
 dimension can change the length of the line. Model lines and dimension references to them belong to FORMAT 21.
 
+Project plans, sections, elevations and 3D views also draw lines from a placed family's nested instances,
+including a family made entirely of model lines. The chosen Family Type, parameter bindings, visibility,
+placement and flips determine which lines appear and where. Click the host, then use Tab to reach a
+shared child by its line. A line inside an unshared instance belongs to its nearest shared ancestor,
+or to the host. Two placements of the same family have separate shared-child selections.
+
 Placed components show their lines in project plans, sections, elevations and 3D. Selecting a line selects its
 component. Project plans draw lines that reach the view range, including a line that lies below the component's
 solid forms. The line's Visibility Settings and subcategory control its appearance. Door and window lines follow

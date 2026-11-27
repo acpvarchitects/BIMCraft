@@ -295,3 +295,237 @@ fn fit_includes_a_placed_familys_model_line_beyond_its_solids() {
     let point = cam.project([-60000., 0., 500.]);
     assert!(drawn_near(&scene.render_in(&cam, &[], &look), point, id, None));
 }
+
+/// A host with no model lines or solids of its own. Its type selects either the shared
+/// horizontal child or the unshared vertical child. Both draw in their own Ref. Level.
+fn line_only_host() -> Session {
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Frame","category":"furniture","types":{"H":{},"V":{}},
+        "parameters":[{"name":"Part","kind":"familytype","of":"generic"},{"name":"On","instance":true,"value":1}]}),
+    );
+    for (name, shared, end) in [("Rail", true, [800, 0, 0]), ("Post", false, [0, 400, 0])] {
+        run(
+            &mut s,
+            "family",
+            json!({"name":"Frame","nest":{"name":name,"definition":{"category":"generic","shared":shared,
+            "types":{"A":{}},"model_lines":[{"start":[0,0,0],"end":end}]}}}),
+        );
+    }
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Frame","nested_instance":{"family":"Rail","type":"A","label":"Part",
+        "at":[100,50],"angle":90,"offset":500,"visible":"On"}}),
+    );
+    run(&mut s, "family", json!({"name":"Frame","types":{"V":{"Part":{"family":"Post","type":"A"}}}}));
+    s
+}
+
+fn placed_ends(m: &crate::model::Model, id: Id) -> [[f64; 3]; 2] {
+    let Some(crate::model::Element::Component(c)) = m.elements.get(id) else { panic!("a component") };
+    let lines = m.component_model_lines(c, None, true);
+    assert_eq!(lines.len(), 1);
+    lines[0].0
+}
+
+fn close(p: [f64; 3], q: [f64; 3]) -> bool {
+    p.into_iter().zip(q).all(|(p, q)| (p - q).abs() < 1e-6)
+}
+
+fn line_picks(m: &crate::model::Model, p: [f64; 3]) -> Vec<Id> {
+    let view = crate::render::View { cx: p[0], cy: p[1], scale: 0.35, angle: 0., width: 240, height: 160 };
+    crate::render::draw(m, 100000, view).pick_all((120., 80.), 2.)
+}
+
+#[test]
+fn nested_model_line_uses_selected_type_visible_instance_and_placement_owning_the_pick() {
+    let mut s = line_only_host();
+    let a = id_of(run(&mut s, "component", json!({"family":"Frame","type":"H","at":[5000,0],"angle":90})));
+    let b = id_of(run(&mut s, "component", json!({"family":"Frame","type":"H","at":[25000,0],"angle":90})));
+    let ends = placed_ends(&s.model, a);
+    assert!(close(ends[0], [4950., 100., 500.]) && close(ends[1], [4150., 100., 500.]), "{ends:?}");
+    let ca = s.model.nested_in(s.model.guid(a))[0].0;
+    let cb = s.model.nested_in(s.model.guid(b))[0].0;
+    assert_ne!(ca, cb);
+    assert_eq!(line_picks(&s.model, [4550., 100., 500.]), [a, ca]);
+    assert_eq!(line_picks(&s.model, [24550., 100., 500.]), [b, cb]);
+    let child = s.model.guid(ca);
+    run(&mut s, "mirror", json!({"ids":[a],"axis":[[0,0],[10000,0]]}));
+    assert!(close(placed_ends(&s.model, a)[1], [4150., -100., 500.]));
+    let back = crate::model::Model::from_json(&s.model.to_json().unwrap()).unwrap();
+    let host = back.elements.id(s.model.guid(a)).unwrap();
+    assert_eq!(line_picks(&back, [4550., -100., 500.]), [host, back.elements.id(child).unwrap()]);
+    run(&mut s, "modify", json!({"id":a,"type":"V"}));
+    assert!(s.model.nested_in(s.model.guid(a)).is_empty());
+    assert!(close(placed_ends(&s.model, a)[1], [4950., 300., 500.]));
+    assert_eq!(line_picks(&s.model, [4950., 100., 500.]), [a]);
+    assert!(line_picks(&s.model, [4550., -100., 500.]).is_empty());
+    run(&mut s, "modify", json!({"id":a,"params":{"On":0}}));
+    let Some(crate::model::Element::Component(c)) = s.model.elements.get(a) else { unreachable!() };
+    assert!(s.model.component_model_lines(c, None, false).is_empty());
+    assert!(line_picks(&s.model, [4950., 100., 500.]).is_empty());
+}
+
+#[test]
+fn nested_model_line_appears_and_tabs_to_shared_child_in_sections_and_3d() {
+    let mut s = line_only_host();
+    let host = id_of(run(&mut s, "component", json!({"family":"Frame","type":"H","at":[0,0]})));
+    let child = s.model.nested_in(s.model.guid(host))[0].0;
+    let mid = [100., 450., 500.];
+    // A section looking east sees the whole north/south rail, 1100 mm beyond its cut.
+    let sec = id_of(run(&mut s, "section", json!({"start":[-1000,2000],"end":[-1000,-1000]})));
+    let view = crate::render::section_fit(&s.model, sec, 640, 400);
+    let img = crate::render::section_picture(&s.model, sec, view, &[]).unwrap();
+    let (section, clip) = crate::render::section_camera(&s.model, sec, view).unwrap();
+    assert!(drawn_near(&img, section.project(mid), host, None));
+    let cam = Camera { target: mid, scale: 0.5, width: 640, height: 400, ..camera() };
+    let orbit = Look::of_3d(&s.model);
+    assert!(drawn_near(&Scene::new(&s.model).render_in(&cam, &[], &orbit), cam.project(mid), host, None));
+    for (camera, clip, look) in [(&section, Some(&clip), Look::of(&s.model, sec)), (&cam, None, orbit)] {
+        let project = |p| {
+            let (x, y, _) = camera.project(p);
+            Some((x as f32, y as f32))
+        };
+        let seen = s.model.nested_seen_in(host, &look, &project, &|line| camera.model_line_pixels(&look, clip, line));
+        assert_eq!(crate::render::nested_at(&seen, project(mid).unwrap(), 2.), [child]);
+        assert!(seen[0].rings.is_empty() && seen[0].lines.len() == 1);
+    }
+    let cap = Look::of_3d(&s.model).with_section_box(Some(([-1000., -1000., 0.], [1000., 2000., 400.])));
+    let seen = s.model.nested_seen_in(host, &cap, &|_| None, &|line| cam.model_line_pixels(&cap, None, line));
+    assert!(seen.is_empty(), "the selection outline obeys the section box");
+}
+
+#[test]
+fn nested_model_line_shared_path_stops_at_unshared_parent_and_obeys_depth_limit() {
+    let leaf = json!({"category":"generic","shared":true,"types":{"A":{}},"model_lines":[{"start":[0,0,0],"end":[100,0,0]}]});
+    let nest = |name: &str, child: Value, shared: bool| {
+        json!({"category":"generic","shared":shared,"types":{"A":{}},
+        "nested":[{"name":name,"family":child}],"nested_instances":[{"family":name,"type":"A","at":[10,0]}]})
+    };
+    for (middle, shared_leaf, expected_depth) in [(true, true, 2), (false, true, 0), (true, false, 1)] {
+        let mut part = leaf.clone();
+        part["shared"] = json!(shared_leaf);
+        let mut s = Session::new();
+        run(&mut s, "family", json!({"name":"Outer","definition":nest("Middle",nest("Leaf",part,middle),false)}));
+        let host = id_of(run(&mut s, "component", json!({"family":"Outer","type":"A","at":[0,0],"offset":500})));
+        let Some(crate::model::Element::Component(c)) = s.model.elements.get(host) else { unreachable!() };
+        let lines = s.model.placed_model_lines(c);
+        assert_eq!(lines[0].nested.len(), expected_depth);
+        assert!(close(lines[0].ends[0], [20., 0., 500.]));
+        let picks = line_picks(&s.model, [70., 0., 500.]);
+        if middle {
+            let owner = s.model.line_owner(host, &lines[0].nested);
+            assert_ne!(owner, host);
+            assert_eq!(picks, [host, owner]);
+        } else {
+            assert_eq!(picks, [host]);
+        }
+    }
+    let mut raw = leaf;
+    for i in 0..=crate::family::nested::MAX_NESTING {
+        raw = nest(&format!("Tier{i}"), raw, true);
+        let f: crate::family::Family = serde_json::from_value(raw.clone()).unwrap();
+        let values = f.values("A", &Default::default()).unwrap();
+        if i < crate::family::nested::MAX_NESTING {
+            assert_eq!(f.resolved_model_lines(&values).unwrap().len(), 1);
+        } else {
+            assert!(f.resolved_model_lines(&values).is_err());
+        }
+    }
+}
+
+#[test]
+fn nested_model_line_host_and_child_overrides_and_halftone_are_applied_once() {
+    let mut s = line_only_host();
+    let host = id_of(run(&mut s, "component", json!({"family":"Frame","type":"H","at":[0,0]})));
+    let shared = s.model.nested_in(s.model.guid(host))[0].0;
+    let direct = id_of(run(&mut s, "component", json!({"family":"Rail","type":"A","at":[5000,0],"offset":500})));
+    for view in [json!(100000), json!("{3D}")] {
+        run(
+            &mut s,
+            "graphics",
+            json!({"view":view,"elements":{
+            host.to_string():{"projection":{"color":[180,0,0]},"halftone":true},
+            shared.to_string():{"projection":{"color":[0,0,210]},"halftone":true},
+            direct.to_string():{"projection":{"color":[180,0,0]},"halftone":true}}}),
+        );
+    }
+    let fade = crate::graphics::Fade::of(&s.model);
+    for (id, p, color) in [(host, [100., 450., 500.], Rgb(0, 0, 210)), (direct, [5400., 0., 500.], Rgb(180, 0, 0))] {
+        let view = crate::render::View { cx: p[0], cy: p[1], scale: 0.35, angle: 0., width: 240, height: 160 };
+        let d = crate::render::draw(&s.model, 100000, view);
+        let expected = fade.apply(color);
+        assert!(
+            d.prims
+                .iter()
+                .zip(&d.owners)
+                .any(|(p, o)| *o == Some(id) && matches!(p,crate::render::Prim::Line{color,..} if *color==expected))
+        );
+        let cam = Camera { target: p, scale: 0.5, width: 640, height: 400, ..camera() };
+        let image = Scene::new(&s.model).render_in(&cam, &[], &Look::of_3d(&s.model));
+        assert!(drawn_near(&image, cam.project(p), id, Some(expected)));
+    }
+    run(&mut s, "graphics", json!({"view":100000,"elements":{shared.to_string():{"hidden":true}}}));
+    assert!(line_picks(&s.model, [100., 450., 500.]).is_empty());
+}
+
+#[test]
+fn nested_model_line_section_fit_intersects_the_cut_and_far_depth_first() {
+    // The crossing rail starts behind the section and ends past its far plane. Only the
+    // interval from x=0 to x=1000 lies in the view. The other two rails are wholly outside.
+    fn section_with(lines: Value) -> (Session, Id) {
+        let mut s = Session::new();
+        run(
+            &mut s,
+            "family",
+            json!({"name":"Shell","definition":{"types":{"A":{}},
+            "nested":[{"name":"Wire","family":{"types":{"A":{}},"model_lines":lines}}],
+            "nested_instances":[{"family":"Wire","type":"A","at":[0,0],"offset":500}]}}),
+        );
+        run(&mut s, "component", json!({"family":"Shell","type":"A","at":[0,0]}));
+        let id = id_of(run(&mut s, "section", json!({"start":[0,0],"end":[1000,0],"depth":1000})));
+        (s, id)
+    }
+    let crossing = json!([{"start":[-10000,-10000,0],"end":[11000,11000,0]},
+        {"start":[500000,-100,0],"end":[520000,-1,0]},{"start":[-500000,2000,0],"end":[-510000,3000,0]}]);
+    let (s, id) = section_with(crossing);
+    let (baseline, control) = section_with(json!([{"start":[0,0,0],"end":[1000,1000,0]}]));
+    let fit = crate::render::section_fit(&s.model, id, 800, 500);
+    let exact = crate::render::section_fit(&baseline.model, control, 800, 500);
+    assert!(
+        (fit.cx - exact.cx).abs() < 1e-6 && (fit.cy - exact.cy).abs() < 1e-6 && (fit.scale - exact.scale).abs() < 1e-9,
+        "the section must fit the same visible segment"
+    );
+}
+
+#[test]
+fn nested_model_line_visibility_uses_rotated_child_axes_and_nested_placement_plane() {
+    for plane in [None, Some(CENTER_FRONT_BACK)] {
+        let mut s = Session::new();
+        let mut inst = json!({"family":"Wire","type":"A","at":[0,0],"angle":90,"offset":500});
+        if let Some(p) = plane {
+            inst["host"] = json!({"plane":p.to_string()});
+        }
+        run(
+            &mut s,
+            "family",
+            json!({"name":"Shell","definition":{"types":{"A":{}},
+            "nested":[{"name":"Wire","family":{"types":{"A":{}},"model_lines":[{"start":[0,0,0],"end":[400,0,0],
+                "visibility":{"front_back":false}}]}}],"nested_instances":[inst]}}),
+        );
+        let host = id_of(run(&mut s, "component", json!({"family":"Shell","type":"A","at":[0,0]})));
+        let ends = placed_ends(&s.model, host);
+        if plane.is_some() {
+            assert!((ends[1][2] - ends[0][2]).abs() > 399.99, "the nested plane stands vertical");
+            continue;
+        }
+        let strike = crate::view3d::strokes_of(&s.model);
+        let side = id_of(run(&mut s, "section", json!({"start":[-1000,1000],"end":[-1000,-1000]})));
+        let front = id_of(run(&mut s, "section", json!({"start":[-1000,-1000],"end":[1000,-1000]})));
+        assert!(strike[0].color(&Look::of(&s.model, side)).is_none(), "looking along the child's y");
+        assert!(strike[0].color(&Look::of(&s.model, front)).is_some(), "looking along the child's x");
+    }
+}

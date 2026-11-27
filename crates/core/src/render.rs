@@ -342,7 +342,7 @@ pub struct NestedPick {
     /// shallower first.
     pub depth: usize,
     pub rings: Vec<Vec<(f32, f32)>>,
-    /// Its plan symbols' lines, open, for a family of symbols alone.
+    /// Open visible lines from the child's symbols and model lines.
     pub lines: Vec<Vec<(f32, f32)>>,
 }
 
@@ -661,6 +661,21 @@ impl Drawing {
     /// What's drawn cropped to the box from pixel `lo` to `hi`, but for the primitives of the
     /// elements `keep` takes.
     pub(crate) fn crop(&mut self, lo: (f32, f32), hi: (f32, f32), keep: impl Fn(Option<Id>) -> bool) {
+        // Tab outlines follow the same crop as their host's drawn primitives.
+        let mm = |(x, y): (f32, f32)| P2(f64::from(x), f64::from(y));
+        for n in &mut self.nested {
+            n.rings = n.rings.iter().map(|ring| clip_ring(ring, lo, hi)).filter(|r| r.len() >= 3).collect();
+            n.lines = n
+                .lines
+                .iter()
+                .flat_map(|line| line.windows(2))
+                .filter_map(|pair| {
+                    let (a, b) = clip(mm(pair[0]), mm(pair[1]), mm(lo), mm(hi))?;
+                    Some(vec![(a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32)])
+                })
+                .collect();
+        }
+        self.nested.retain(|n| !n.lines.is_empty() || !n.rings.is_empty());
         let subs = self.take_subs();
         let (prims, owners, parts) = (std::mem::take(&mut self.prims), std::mem::take(&mut self.owners), std::mem::take(&mut self.parts));
         let pens = std::mem::take(&mut self.pens);
@@ -978,15 +993,14 @@ fn plan_candidates<'a>(
         let found = match (group, m.elements.get(one)) {
             (crate::derived::Group::Component { .. }, Some(Element::Component(c))) => {
                 let (mut under, mut over) = components.local_heights(c);
-                if let Some(f) = m.families.get(&c.family).filter(|f| !f.model_lines.is_empty())
-                    && let Ok(values) = f.values(&c.type_name, &c.params)
-                {
-                    for (ends, _) in f.model_line_segments(&values, None, true) {
-                        for p in ends {
+                match m.local_model_lines(c) {
+                    Ok(lines) => {
+                        for p in lines.into_iter().filter(|l| l.shown(None, true)).flat_map(|l| l.ends) {
                             under = under.min(p[2]);
                             over = over.max(p[2]);
                         }
                     }
+                    Err(_) => (under, over) = (f64::NEG_INFINITY, f64::INFINITY),
                 }
                 if under > over {
                     // No geometry: none of them shows.
@@ -1599,9 +1613,11 @@ fn plan_shows_among(m: &Model, key: Guid, among: bool) -> Vec<P2> {
     let detail = detail_of(m, key);
     for (id, e) in elements.iter().filter(|(id, _)| look.shows(*id)) {
         if let Element::Component(c) = e {
-            for (ends, sub) in m.component_model_lines(c, Some(detail), true) {
-                if model_line_in_plan(ends, &r) && look.line_edge(*id, sub, INK).is_some() {
-                    extent.extend(ends.map(|p| P2(p[0], p[1])));
+            for l in m.placed_model_lines(c) {
+                let owner = m.line_owner(*id, &l.nested);
+                if l.shown(Some(detail), true) && model_line_in_plan(l.ends, &r) && look.placed_line_color(*id, owner, l.sub, INK).is_some()
+                {
+                    extent.extend(l.ends.map(|p| P2(p[0], p[1])));
                 }
             }
         }
@@ -1993,6 +2009,7 @@ pub struct SectionWork {
     /// Each element's box (as `placed` lists them, by id).
     boxes: Vec<Option<[[f64; 3]; 2]>>,
     extent: std::sync::OnceLock<[P2; 2]>,
+    strokes: std::sync::OnceLock<Vec<view3d::Stroke>>,
     curve_boxes: std::sync::OnceLock<Vec<Option<[view3d::P3; 2]>>>,
     /// Beside `placed`, by place, not by id: a framing query asks of every element, and a hash each would cost more than
     /// the components' points it saves. Empty when nothing is deferred.
@@ -2018,6 +2035,7 @@ impl SectionWork {
             placed,
             boxes,
             extent: std::sync::OnceLock::new(),
+            strokes: Default::default(),
             curve_boxes: Default::default(),
             deferred: Default::default(),
             deferred_components: 0,
@@ -2097,6 +2115,7 @@ impl SectionWork {
             placed,
             boxes,
             extent: std::sync::OnceLock::new(),
+            strokes: Default::default(),
             curve_boxes: Default::default(),
             deferred: Default::default(),
             deferred_components: 0,
@@ -2192,6 +2211,25 @@ impl SectionWork {
             }
         }
         Some(if out.0 <= out.1 { out } else { (0.0, 3000.0) })
+    }
+
+    /// The part of each model line between the cut and far planes, in section coordinates
+    /// (distance along the section line, height, depth into the view).
+    fn stroke_points<'a>(&'a self, m: &Model, look: &'a Look, v: &Section) -> impl Iterator<Item = view3d::P3> + 'a {
+        let (u, axis, origin) = ((v.end - v.start).unit(), v.looking(), v.start);
+        let bounds = ([f64::NEG_INFINITY, f64::NEG_INFINITY, 0.0], [f64::INFINITY, f64::INFINITY, v.depth.unwrap_or(f64::INFINITY)]);
+        self.strokes
+            .get_or_init(|| view3d::strokes_of(m))
+            .iter()
+            .filter(|s| s.color(look).is_some())
+            .filter_map(move |s| {
+                let [a, b] = s.ends.map(|p| {
+                    let xy = P2(p[0], p[1]) - origin;
+                    [xy.dot(u), p[2], xy.dot(axis)]
+                });
+                view3d::within(a, b, bounds)
+            })
+            .flatten()
     }
 
     /// Whether every geometry source still belongs to the same immutable definitions.
@@ -2301,7 +2339,9 @@ pub fn crop_region(m: &Model, id: impl Key) -> Option<[P2; 2]> {
 /// The heights section or elevation `id` would crop to: all of the model's, as far as its grids
 /// reach past them.
 pub(crate) fn section_heights(m: &Model, id: impl Key) -> [f64; 2] {
-    let (lo, hi) = heights(m, &SectionWork::new(m), &Look::of(m, id), &|| false).unwrap_or((0.0, 3000.0));
+    let work = SectionWork::new(m);
+    let look = Look::of(m, id);
+    let (lo, hi) = m.section_geometry(id).and_then(|v| uncropped_heights(m, &work, &v, &look, &|| false)).unwrap_or((0.0, 3000.0));
     [lo - GRID_PAST, hi + GRID_PAST]
 }
 
@@ -2332,7 +2372,8 @@ fn span(m: &Model, w: &SectionWork, v: &Section, look: &Look, cancelled: &(dyn F
         Some(Element::Grid(g)) => geom::line_intersection(v.start, v.end, g.start, g.end).map(along),
         _ => None,
     });
-    Some(solids.chain(levels).chain(grids).fold((0.0, len), |(lo, hi), x| (lo.min(x), hi.max(x))))
+    let lines = w.stroke_points(m, look, v).map(|p| p[0]);
+    Some(solids.chain(lines).chain(levels).chain(grids).fold((0.0, len), |(lo, hi), x| (lo.min(x), hi.max(x))))
 }
 
 /// Where level `level` ends in section or elevation `view`, along its line from its start: its near
@@ -2395,8 +2436,13 @@ fn level_spans(m: &Model, w: &SectionWork, v: &Section, look: &Look, cancelled: 
 fn shown_heights(m: &Model, w: &SectionWork, v: &Section, look: &Look, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<(f64, f64)> {
     match v.crop {
         Some([bottom, top]) => Some((bottom, top)),
-        None => heights(m, w, look, cancelled),
+        None => uncropped_heights(m, w, v, look, cancelled),
     }
+}
+
+fn uncropped_heights(m: &Model, w: &SectionWork, v: &Section, look: &Look, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<(f64, f64)> {
+    let span = heights(m, w, look, cancelled)?;
+    Some(w.stroke_points(m, look, v).fold(span, |(lo, hi), p| (lo.min(p[1]), hi.max(p[1]))))
 }
 
 /// The view section or elevation `id` fits into `width` x `height` px: along its line from its
@@ -4025,6 +4071,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     (d.k, d.paper, d.detail, d.weights) = (k, paper_of(n, view.scale), detail_of(m, key), m.line_weights().at(n));
     let look = Look::of(m, key);
     let shown = |id: Id| look.shows(id);
+    let mut line_hosts = std::collections::BTreeMap::new();
     d.pattern_styles = look.pattern_styles();
     // A ceiling plan looks up from its own cut, whatever box its floor plan follows.
     let mut range = if up { m.plan_range(key) } else { m.shown_range(key) };
@@ -4173,16 +4220,28 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             }
         }
         let visible_pieces = if up { &[][..] } else { &pieces[..] };
-        nested_picks(&mut d, m, (id, c), visible_pieces, c.level == level);
-        // Its model lines (FE-15) the plan sees between its cut plane and its view depth, in projection, as Revit draws them.
+        let mut shared_lines = std::collections::BTreeMap::new();
         if lines {
-            for ([a, b], sub) in m.component_model_lines(c, Some(d.detail), true) {
-                if model_line_in_plan([a, b], &range) {
-                    d.sub(sub);
-                    d.line(&[P2(a[0], a[1]), P2(b[0], b[1])], BY_CATEGORY, INK, false);
+            for l in m.placed_model_lines(c) {
+                if !l.shown(Some(d.detail), true) || !model_line_in_plan(l.ends, &range) {
+                    continue;
+                }
+                let owner = m.line_owner(id, &l.nested);
+                if look.placed_line_color(id, owner, l.sub, INK).is_none() {
+                    continue;
+                }
+                d.owner = Some(owner);
+                let xy = l.ends.map(|p| P2(p[0], p[1]));
+                d.sub(l.sub);
+                d.line(&xy, BY_CATEGORY, INK, false);
+                if owner != id {
+                    line_hosts.insert(owner, id);
+                    shared_lines.entry(owner).or_insert_with(Vec::new).push(xy.map(|p| d.view.px(p)).to_vec());
                 }
             }
         }
+        d.owner = Some(id);
+        nested_picks(&mut d, m, (id, c), visible_pieces, c.level == level, shared_lines);
         d.sub(None);
         // Its symbols are annotation of its level: in that level's plan and ceiling plan, whatever height its forms reach, at
         // the detail levels their Visibility Settings say (Medium and Fine, unless they say).
@@ -4715,7 +4774,15 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     }
     d.owner = None;
     d.by_category(|o, sub| style_of(m, o, sub));
-    look.dress(&mut d);
+    look.dress_nested(&mut d, &line_hosts);
+    // Shared lines have their own graphics, but the top-level pick and linework belong to the host.
+    if !line_hosts.is_empty() {
+        for owner in d.owners.iter_mut().flatten() {
+            if let Some(host) = line_hosts.get(owner) {
+                *owner = *host;
+            }
+        }
+    }
     if let Some(g) = crate::graphics::graphics_of(m, key) {
         linework(&mut d, m, &g.linework);
     }
@@ -4845,14 +4912,23 @@ fn component(d: &mut Drawing, m: &Model, pieces: &[crate::family::Piece]) {
 /// The shared nested instances of component `host` among `pieces`, the ones a plan draws of it, each made pickable by the
 /// outlines of its own (T6b).
 /// `marks`, whether the plan draws the host's symbols (it is of the host's level), and so the instances' of symbols alone.
-fn nested_picks(d: &mut Drawing, m: &Model, (host, c): (Id, &crate::model::Component), pieces: &[crate::family::Piece], marks: bool) {
+type NestedLinePicks = std::collections::BTreeMap<Id, Vec<Vec<(f32, f32)>>>;
+
+fn nested_picks(
+    d: &mut Drawing,
+    m: &Model,
+    (host, c): (Id, &crate::model::Component),
+    pieces: &[crate::family::Piece],
+    marks: bool,
+    mut model_lines: NestedLinePicks,
+) {
     if !m.families.get(&c.family).is_some_and(|f| f.nested.iter().any(|n| n.family.shared)) {
         return;
     }
     for (id, path) in m.nested_in(m.guid(host)) {
         let rings: Vec<Vec<(f32, f32)>> =
             pieces.iter().filter(|p| p.nested == path).map(|p| p.outline.iter().map(|q| d.view.px(*q)).collect()).collect();
-        let lines: Vec<Vec<(f32, f32)>> = match m.elements.get(id) {
+        let mut lines: Vec<Vec<(f32, f32)>> = match m.elements.get(id) {
             Some(Element::Nested(n)) if marks && d.detail != Detail::Coarse => n
                 .marks
                 .iter()
@@ -4863,6 +4939,7 @@ fn nested_picks(d: &mut Drawing, m: &Model, (host, c): (Id, &crate::model::Compo
                 .collect(),
             _ => Vec::new(),
         };
+        lines.extend(model_lines.remove(&id).into_iter().flatten());
         if !rings.is_empty() || !lines.is_empty() {
             d.nested.push(NestedPick { id, host, depth: path.len(), rings, lines });
         }
