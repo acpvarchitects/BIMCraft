@@ -163,3 +163,30 @@ fn an_instances_adaptive_point_moves_to_where_its_grip_is_dragged_in_one_undo_st
     assert!(s.execute("adaptive_move", &json!({"id": id, "number": 1, "to": [0, 0]})).is_err());
     assert!(s.execute("adaptive_move", &json!({"id": id, "number": 1, "to": [1e12, 0, 0]})).is_err());
 }
+
+// Baseline for the regression: the current picker exposes the first hit only.
+impl Evaluation {
+    fn pick_all(&self, screen: &dyn Fn(P3) -> Option<(f64, f64, f64)>, at: (f64, f64)) -> Vec<Picked> {
+        self.pick(screen, at).into_iter().collect()
+    }
+}
+
+#[test]
+fn the_pointer_is_over_points_then_lines_then_forms_each_nearest_first() {
+    let (mut d, points, profile, form) = drawn();
+    let beside = d.add_point([1000., 5., 0.]);
+    let ends = [[900., 7., 0.], [1100., 7., 0.]].map(|p| d.add_point(p));
+    let line = d.add_chain(&ends, false).unwrap();
+    let high = [[200., 200., 1000.], [800., 200., 1000.], [800., 600., 1000.], [200., 600., 1000.]].map(|p| d.add_point(p));
+    let ring = d.add_chain(&high, true).unwrap();
+    let upper = d.create_form(&[ring], 100., false).unwrap();
+    let r = d.evaluate(&BTreeMap::new(), &d.preview);
+    let all = r.pick_all(&plan, (998., -3.));
+    let ids: Vec<_> = all.iter().map(Picked::id).collect();
+    assert_eq!(ids, [beside.as_str(), &points[1], &profile, &line, &form]);
+    // Two sides of the same profile are within reach. The second side is closer, three mm along its 800 mm length.
+    assert!(matches!(&all[2], Picked::Curve(_, t) if (t - 1.00375 / 4.).abs() < 1e-6));
+    assert_eq!(r.pick(&plan, (998., -3.)), all.first().cloned());
+    assert_eq!(r.pick_all(&plan, (500., -400.)), [Picked::Form(upper), Picked::Form(form)]);
+    assert!(r.pick_all(&plan, (3000., 3000.)).is_empty());
+}

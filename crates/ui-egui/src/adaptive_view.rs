@@ -935,3 +935,45 @@ mod ortho_tests {
         assert_eq!(orthogonal_cursor([650.0, 200.0, 0.0], &m, &r, Planes::default(), true), Some([650.0, 0.0, 500.0]));
     }
 }
+
+#[cfg(test)]
+mod cycle_tests {
+    use super::*;
+
+    // Before the cycle is implemented, every hit can be highlighted and the first hit wins.
+    fn takes(_: &Draw, _: &Picked) -> bool {
+        true
+    }
+
+    fn taken(here: Vec<Picked>, _: &[String], _: usize) -> Option<Picked> {
+        here.into_iter().next()
+    }
+
+    #[test]
+    fn each_tool_cycles_through_what_its_click_handles() {
+        let hits = [Picked::Point("p".into()), Picked::Curve("c".into(), 0.3), Picked::Form("f".into())];
+        let accepts = |tool| hits.each_ref().map(|hit| takes(&tool, hit));
+        assert_eq!(accepts(Draw::Modify), [true, true, true]);
+        assert_eq!(accepts(Draw::Point), [true, true, false]);
+        for tool in [
+            Draw::Line(vec![]),
+            Draw::Move { from: None, copy: false },
+            Draw::Move { from: None, copy: true },
+            Draw::Rotate { centre: [0.; 3], start: None },
+        ] {
+            assert_eq!(accepts(tool), [true, false, false]);
+        }
+    }
+
+    #[test]
+    fn a_click_takes_the_cycled_id_with_its_current_curve_parameter() {
+        let point = Picked::Point("p".into());
+        let curve = Picked::Curve("line".into(), 0.7);
+        let hits = vec![point.clone(), curve.clone()];
+        let ids = [point.id().to_owned(), Picked::Curve("line".into(), 0.2).id().to_owned()];
+        assert_eq!(taken(hits.clone(), &ids, 3), Some(curve));
+        assert_eq!(taken(hits, &["old".into(), "line".into()], 1), Some(point.clone()));
+        assert_eq!(taken(vec![point.clone()], &ids, 1), Some(point));
+        assert_eq!(taken(vec![], &ids, 1), None);
+    }
+}

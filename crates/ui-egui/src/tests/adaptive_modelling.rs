@@ -818,3 +818,145 @@ fn family_ortho_shift_drag_on_empty_space_keeps_existing_navigation() {
     assert_ne!(after, before, "Shift-drag away from a point keeps the existing orbit gesture");
     assert!(definition(&h).nodes.is_empty());
 }
+
+/// Inside the solid at the corner where the profile and its second point meet, within eight pixels of both.
+const OVERLAP: [f64; 3] = [1985., 15., 0.];
+
+fn hover_model(h: &mut Harness<BimApp>, point: [f64; 3]) {
+    let pos = h.state().active_family().unwrap().modeller.screen(point);
+    h.hover_at(pos);
+    h.run();
+}
+
+fn tab_at(h: &mut Harness<BimApp>, point: [f64; 3]) {
+    hover_model(h, point);
+    key(h, Key::Tab);
+}
+
+fn profile(h: &Harness<BimApp>) -> String {
+    definition(h).nodes.into_iter().find(|node| matches!(node.operation, Operation::Polyline { closed: true, .. })).unwrap().id
+}
+
+fn selected<'a>(h: &'a Harness<'_, BimApp>) -> &'a [String] {
+    &h.state().active_family().unwrap().modeller.selection
+}
+
+/// The five-point path of the profile, closed by repeating its first vertex.
+fn profile_lit(h: &Harness<BimApp>) -> bool {
+    let m = &h.state().active_family().unwrap().modeller;
+    let points = CORNERS.iter().chain(&CORNERS[..1]).map(|p| m.screen(*p)).collect::<Vec<_>>();
+    fn lit(shape: &egui::Shape, points: &[Pos2]) -> bool {
+        match shape {
+            egui::Shape::Path(p) if p.points == points => {
+                p.stroke.color == egui::epaint::ColorMode::Solid(crate::style::canvas_pal().hover)
+            }
+            egui::Shape::Vec(v) => v.iter().any(|s| lit(s, points)),
+            _ => false,
+        }
+    }
+    h.output().shapes.iter().any(|s| lit(&s.shape, &points))
+}
+
+#[test]
+fn tab_steps_through_the_point_the_line_and_the_form_under_the_pointer_and_a_click_takes_the_one_lit() {
+    let (mut h, points, form) = super::family_temporary_hide::adaptive();
+    let profile = profile(&h);
+    click_model(&mut h, OVERLAP, Modifiers::NONE);
+    assert_eq!(selected(&h), &points[1..2]);
+    for id in [&profile, &form, &points[1]] {
+        tab_at(&mut h, OVERLAP);
+        click_model(&mut h, OVERLAP, Modifiers::NONE);
+        assert_eq!(selected(&h), std::slice::from_ref(id));
+    }
+    assert!(!profile_lit(&h));
+    tab_at(&mut h, OVERLAP);
+    assert!(profile_lit(&h), "the profile is drawn in the hover colour before clicking it");
+    hover_model(&mut h, [-1000., -1000., 0.]);
+    click_model(&mut h, OVERLAP, Modifiers::NONE);
+    assert_eq!(selected(&h), &points[1..2], "returning to the corner starts with its point again");
+}
+
+#[test]
+fn tab_over_the_adaptive_view_leaves_no_widget_focused() {
+    let (mut h, ..) = super::family_temporary_hide::adaptive();
+    tab_at(&mut h, OVERLAP);
+    assert!(h.ctx.memory(|m| m.focused()).is_none(), "Tab over the modelling view");
+    shift_key(&mut h, Key::Tab);
+    assert!(h.ctx.memory(|m| m.focused()).is_none(), "Shift+Tab over the modelling view");
+}
+
+#[test]
+fn tab_over_a_point_on_a_line_lets_point_element_host_the_new_point_on_the_line() {
+    let (mut h, ..) = super::family_temporary_hide::adaptive();
+    let curve_id = profile(&h);
+    tool(&mut h, "Point");
+    let at = [1970., 0., 0.];
+    let m = &h.state().active_family().unwrap().modeller;
+    assert!(m.screen(CORNERS[1]).distance(m.screen(at)) < bimcraft_core::adaptive::REACH as f32);
+    tab_at(&mut h, at);
+    click_model(&mut h, at, Modifiers::NONE);
+    assert!(
+        definition(&h)
+            .nodes
+            .iter()
+            .any(|n| matches!(&n.operation, Operation::Point { host: Host::Curve { curve, .. }, .. } if *curve == curve_id)),
+        "the new point is hosted on the line beneath the corner"
+    );
+}
+
+#[test]
+fn what_is_hidden_for_now_is_no_candidate_for_tab() {
+    let (mut h, points, form) = super::family_temporary_hide::adaptive();
+    let curve = profile(&h);
+    h.state_mut().active_family_mut().unwrap().modeller.selection = vec![form];
+    h.run();
+    shortcut(&mut h, "HH");
+    tab_at(&mut h, OVERLAP);
+    click_model(&mut h, OVERLAP, Modifiers::NONE);
+    assert_eq!(selected(&h), [curve]);
+    tab_at(&mut h, OVERLAP);
+    click_model(&mut h, OVERLAP, Modifiers::NONE);
+    assert_eq!(selected(&h), &points[1..2], "the hidden solid is skipped when cycling");
+}
+
+#[test]
+fn tab_in_a_dialog_over_the_modelling_view_moves_focus_to_the_next_field() {
+    let (mut h, ..) = super::family_temporary_hide::adaptive();
+    press(&mut h, "Family Category and Parameters");
+    let field = h.get_all_by_label("OmniClass Number").max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x)).unwrap();
+    let at = field.rect().center();
+    assert!(h.state().active_family().unwrap().modeller.rect.contains(at), "the dialog lies over the view");
+    field.focus();
+    h.hover_at(at);
+    h.run();
+    let before = h.ctx.memory(|m| m.focused()).expect("the dialog field has focus");
+    key(&mut h, Key::Tab);
+    let after = h.ctx.memory(|m| m.focused()).expect("the dialog keeps the keyboard");
+    assert_ne!(before, after);
+}
+
+#[test]
+fn adaptive_tab_screenshots() {
+    let Ok(folder) = std::env::var("BIMCRAFT_S3_DUMP") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for profile in [crate::style::Profile::Rev, crate::style::Profile::BimCraft] {
+        for (look, theme, light_canvas) in [
+            ("light", egui::ThemePreference::Light, false),
+            ("dark", egui::ThemePreference::Dark, false),
+            ("mixed", egui::ThemePreference::Dark, true),
+        ] {
+            let (mut h, ..) = super::family_temporary_hide::adaptive();
+            if profile == crate::style::Profile::BimCraft {
+                h.state_mut().profile = profile;
+                h.state_mut().docking = Default::default();
+            }
+            h.ctx.options_mut(|options| options.theme_preference = theme);
+            h.state_mut().light_canvas = light_canvas;
+            h.run();
+            for what in ["profile", "form"] {
+                tab_at(&mut h, OVERLAP);
+                h.render().unwrap().save(std::path::Path::new(&folder).join(format!("{profile:?}-{look}-{what}.png"))).unwrap();
+            }
+        }
+    }
+}
