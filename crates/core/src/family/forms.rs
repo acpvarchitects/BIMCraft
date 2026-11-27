@@ -176,8 +176,8 @@ fn profile_edges<'a>(
     Ok((regions, edges))
 }
 
-/// The one loop a Blend's end or a Swept Blend's profile makes, counter-clockwise, and its edges' faces: refused for several
-/// or a hole, as Revit's.
+/// Returns the counterclockwise loop and the face key for each edge of a blend or swept-blend profile.
+/// The profile must enclose one region without holes.
 fn one_with_edges<'a>(
     lines: &'a [FormLine],
     what: &str,
