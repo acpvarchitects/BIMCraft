@@ -31,6 +31,7 @@ pub(crate) mod selection;
 pub(crate) mod shape_handles;
 pub(crate) mod sketch;
 mod sketch_dims;
+mod starter;
 pub(crate) mod tabs;
 mod temp_hide;
 mod types_dialog;
@@ -836,26 +837,10 @@ impl FamilyEditor {
         self.document.refused.as_deref().or(self.problem.as_deref())
     }
 
-    /// A family to start from, of `category`: a box of its width, depth and height, or a door's or window's frame of its own;
-    /// a window's with a Sill plane on Ref. Level (F10c), as Revit's window template has it.
+    /// A new door or window starts with three solids and a host opening constrained by Width and Height.
+    /// Other categories start with a box driven by Width, Depth and Height.
     pub(crate) fn blank(category: Category) -> FamilyEditor {
-        let length = |name: &str, value: f64| json!({"name": name, "value": value});
-        let block = |x: [&str; 2], y: [&str; 2], z: [&str; 2]| json!({"profile": [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]], "from": z[0], "to": z[1]});
-        let family = if category.hosted() {
-            json!({"category": category, "parameters": [length("Width", 900.0), length("Height", if category == Category::Door { 2100.0 } else { 1200.0 }), length("Sill Height", if category == Category::Door { 0.0 } else { 900.0 })],
-                   "types": {"900": {}},
-                   "forms": [block(["-Width / 2", "-Width / 2 + 50"], ["-Wall Thickness / 2", "Wall Thickness / 2"], ["0", "Height"]),
-                             block(["Width / 2 - 50", "Width / 2"], ["-Wall Thickness / 2", "Wall Thickness / 2"], ["0", "Height"]),
-                             block(["-Width / 2 + 50", "Width / 2 - 50"], ["-20", "20"], ["0", "Height - 50"])]})
-        } else {
-            json!({"category": category, "parameters": [length("Width", 1000.0), length("Depth", 600.0), length("Height", 750.0)],
-                   "types": {"1000 x 600": {}},
-                   "forms": [block(["-Width / 2", "Width / 2"], ["-Depth / 2", "Depth / 2"], ["0", "Height"])]})
-        };
-        let mut family: Family = serde_json::from_value(family).unwrap_or_default();
-        if category == Category::Window {
-            sill_plane(&mut family);
-        }
+        let family = starter::family(category);
         let mut editor = FamilyEditor::of(t("New Family"), &family);
         editor.original = None;
         editor
@@ -1723,42 +1708,6 @@ impl BimApp {
             self.ask_close_family(doc, tabs::Then::Nothing);
         }
     }
-}
-
-/// A window's Sill (F10c): a reference plane on Ref. Level, seen edge on in the elevations, Align-locked to it so a Height
-/// dimensioned from it moves its head alone. A window's axes rise from its sill, so the two lie on one another; Tab picks
-/// between them in a view.
-fn sill_plane(family: &mut Family) {
-    use bimcraft_core::family::{DimKind, DimRef, DimView, FamilyDimension};
-    let guid = bimcraft_core::ids::Guid::new();
-    family.planes.push(RefPlane {
-        id: 0,
-        guid,
-        pinned: false,
-        name: t("Sill").to_string(),
-        start: [-1500.0, 0.0, 0.0],
-        end: [1500.0, 0.0, 0.0],
-        up: [0.0, 1.0, 0.0],
-        reference: Default::default(),
-        defines_origin: false,
-        subcategory: None,
-        level: false,
-        pivot: None,
-        turned: None,
-    });
-    family.dimensions.push(FamilyDimension {
-        id: 0,
-        guid: bimcraft_core::ids::Guid::new(),
-        pinned: false,
-        view: DimView::Front,
-        refs: vec![DimRef::Plane(REF_LEVEL), DimRef::Plane(guid)],
-        at: [1300.0, 0.0, 0.0],
-        label: None,
-        locked: vec![bimcraft_core::model::Lock { segment: 0, length: 0.0 }],
-        equal: false,
-        alignment: true,
-        kind: DimKind::Aligned,
-    });
 }
 
 #[cfg(test)]

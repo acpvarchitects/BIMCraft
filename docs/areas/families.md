@@ -903,13 +903,14 @@ the interface's thread, being one family, and kept until what they show changes 
 In a family that isn't adaptive, a click selects a form (`views::form_at`: the one nearest the eye there, highest in plan; its
 Properties and contextual tab as T11's) or a plane (Properties: its name, read-only for a datum; "Modify | Reference Planes",
 whose Delete takes away a plane of the family's own unless something is drawn on it). Planes may lie on one another (F10c: a
-window's Sill on Ref. Level, as Revit's window template has it): each is drawn, and where the pointer is over several
+window's Sill on Ref. Level): each is drawn, and where the pointer is over several
 (`Views::under`, each once, nearest first) the one a click takes is lit and Tab steps to the next, as Revit's Tab does, for
 selecting, Aligned Dimension, Align, Pick Lines and the Work Plane dialog's Pick alike; Ref. Level is picked by its level. The
-app's Tab hook leaves Tab to the family document while it is open. The blank window (File > New > Family… > Window) has Sill: a
-plane on Ref. Level seen edge on in the elevations, Align-locked to it, so a Height dimensioned from it moves its head alone (a
-window's axes rise from its sill, so the sill's plane and Ref. Level are one; without the lock the least-change solve would
-share a Height's change between them); a door's blank has none, as Revit's door template. The selected form is drawn by its own
+app's Tab hook leaves Tab to the family document while it is open. A new door or window has Left, Right and Head reference planes.
+Width sets the distance from Left to Right and EQ keeps them centred about Center (Left/Right). A window also has Sill
+on Ref. Level, Align-locked to it. Height measures from Sill to Head for a window and from Ref. Level to Head for a door.
+After the three solid forms, the browser lists a void extrusion on Center (Front/Back). Its four lines are locked to the
+opening's reference planes. Its ends follow the two faces through Wall Thickness, and its Cuts setting is Host. The selected form is drawn by its own
 edges as the view sees them (`views::outline_edges`: each edge between a face toward the eye and one not, and each crease between
 two faces toward it, where no face of the form lies in front of it: an L's notch, a hole seen from above, a Blend's top, and an
 elevation's real silhouette; it is picked and boxed by them too, FE-20), the selected plane's trace drawn heavier.
@@ -2092,7 +2093,8 @@ instances to the new family or type is a separate explicit edit.
 
 ## Exit test (F10)
 
-0.8's exit criterion: a parametric window drawn from blank and taken all the way through, as a user does it. Two twins build the
+0.8's exit criterion: a parametric window drawn from blank and taken all the way through, as a user does it. The desktop test removes
+the starter’s three solids, void, Left, Right and Head, keeping the Sill lock before drawing its own window. Two twins build the
 same window: reference planes Left and Right (the opening's sides) and Head, and the blank's Sill, on Ref. Level and locked to it,
 since a window's axes rise from its sill; an Aligned Dimension Left to Right labelled Width with EQ about Center (Left/Right), and
 Sill to Head labelled Height (a door or window family always has Width and Height, so the labels take them); a frame extruded on
@@ -2458,6 +2460,7 @@ In `crates/ui-egui`, the Family Editor:
 - `editor/keys.rs`: the document's two-letter keys (`FAMILY_SHORTCUTS`) and what each does (`BimApp::family_action`).
 - `editor/zoom.rs`: the zoom commands in the document's views and their Previous Pan/Zoom history, over the window's `zoom.rs`.
 - `editor/sketch.rs`: sketch mode. `editor/sketch_dims.rs`: the dimensions while a form is sketched (FE-12). `editor/shape_handles.rs`: a selected form's profile handles; `editor/handles3d.rs`: the same and its ends in {3D} (FE-25); `editor/handle_params.rs`: a handle's drag through the parameter its place is. `editor/dimensions.rs`: their dimensions and Align.
+- `editor/starter.rs`: the forms, planes and dimensions of a new family.
 - `editor/work_plane.rs`: its Work Plane dialog and Go To View.
 - `editor/options.rs`: the family's options (Family Category and Parameters, Properties' Other).
 - `editor/nested.rs`: its nested families (Load Family, Component, Edit Family). `editor/pivot.rs`: its pivots and grips.
