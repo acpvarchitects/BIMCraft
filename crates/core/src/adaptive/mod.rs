@@ -677,6 +677,8 @@ impl Evaluation {
                     match cuts {
                         Ok(cuts) => {
                             for (piece, cut) in out.iter_mut().zip(cuts) {
+                                piece.faces = vec![0; cut.len()];
+                                piece.keys = if cut.is_empty() { Vec::new() } else { vec![crate::family::FormFace::All] };
                                 piece.tris = cut;
                             }
                         }

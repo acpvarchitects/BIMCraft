@@ -9,6 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Clone)]
 pub(super) struct Extrusion {
     pub regions: Vec<Region>,
+    /// Face keys, grouped by region and then by ring (outer first).
+    pub edges: Vec<Vec<Vec<super::FormFace>>>,
+    pub guid: crate::ids::Guid,
     pub frame: Frame,
     pub from: f64,
     pub to: f64,
@@ -38,8 +41,13 @@ impl Profiles {
                 return None;
             }
             let mut num = |e: &'a super::Expr| number(e, values, read);
+            let (regions, edges) = f.loops_tagged(&mut num).ok()?;
+            let mut edges = edges.into_iter();
+            let edges = regions.iter().map(|r| edges.by_ref().take(1 + r.holes.len()).collect()).collect();
             Some(Extrusion {
-                regions: f.loops(&mut num).ok()?,
+                regions,
+                edges,
+                guid: f.guid,
                 frame: family.frame(&f.host).ok()?,
                 from: num(&f.from).ok()?,
                 to: num(&f.to).ok()?,
@@ -90,7 +98,7 @@ impl Extrusion {
             return Some(false);
         }
         let mut added = false;
-        for profile in &tool.regions {
+        for (profile_index, profile) in tool.regions.iter().enumerate() {
             checks.work(profile.outer.len()).ok()?;
             let mut ring: Vec<_> = if self.frame == tool.frame {
                 profile.outer.clone()
@@ -128,9 +136,12 @@ impl Extrusion {
             if a.min(b) > self.from || a.max(b) < self.to || !profile.holes.is_empty() {
                 return None;
             }
+            let mut edges: Vec<_> = tool.edges.get(profile_index)?.first()?.iter().map(|edge| super::faces::cut(tool.guid, edge)).collect();
             if geom::area(&ring) > 0. {
                 ring.reverse();
+                super::faces::reverse_edges(&mut edges);
             }
+            self.edges[i].push(edges);
             self.regions[i].holes.push(ring);
             added = true;
         }

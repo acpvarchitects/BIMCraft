@@ -2,10 +2,22 @@
 //! analytic sketch curves, and borrows the family's formula cache. Only the finished solids need to
 //! become mesh pieces for existing consumers. Adaptive and project-view booleans have separate builders.
 
-use super::{Family, Form, Node, Piece, Val, heights};
+use super::{
+    Family, Form, Node, Piece, Val,
+    faces::{self, FormFace, Table},
+    heights,
+};
 use crate::csg;
 use crate::view3d::P3;
 use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Mesh {
+    pub tris: Vec<[P3; 3]>,
+    pub caps: usize,
+    pub faces: Vec<u32>,
+    pub keys: Vec<FormFace>,
+}
 
 pub(super) trait FormKernel {
     type Solid: Into<Piece>;
@@ -21,7 +33,7 @@ pub(super) trait FormKernel {
     ) -> Result<Option<Self::Solid>, String>;
 
     /// Keep just the geometry that subtraction needs.
-    fn cutter(&self, solid: Self::Solid) -> Self::Cutter;
+    fn cutter(&self, solid: Self::Solid, guid: crate::ids::Guid) -> Self::Cutter;
 
     /// Whether this backend accepts extrusions with holes for through-cuts.
     fn profile_holes(&self) -> bool;
@@ -44,7 +56,7 @@ impl MeshKernel {
 
 impl FormKernel for MeshKernel {
     type Solid = Piece;
-    type Cutter = Vec<[P3; 3]>;
+    type Cutter = Mesh;
 
     fn form<'a>(
         &self,
@@ -56,12 +68,12 @@ impl FormKernel for MeshKernel {
         family.mesh_form(form, values, read)
     }
 
-    fn cutter(&self, solid: Piece) -> Self::Cutter {
-        solid.tris
+    fn cutter(&self, solid: Piece, guid: crate::ids::Guid) -> Self::Cutter {
+        Mesh { tris: solid.tris, caps: solid.caps, faces: solid.faces, keys: solid.keys.iter().map(|key| faces::cut(guid, key)).collect() }
     }
 
     fn may_cut(&self, solid: &Piece, cutter: &Self::Cutter) -> bool {
-        !csg::misses(&solid.tris, cutter)
+        !csg::misses(&solid.tris, &cutter.tris)
     }
 
     fn profile_holes(&self) -> bool {
@@ -69,7 +81,11 @@ impl FormKernel for MeshKernel {
     }
 
     fn sweep_holes(&self, solid: &mut Piece, profile: &super::through::Extrusion) -> bool {
-        let Ok((tris, caps)) = super::sweep(&profile.regions, profile.from, profile.to, &profile.frame) else { return false };
+        let edges: Vec<_> = profile.edges.iter().flatten().cloned().collect();
+        let Ok(Mesh { tris, caps, mut faces, mut keys }) = super::sweep(&profile.regions, &edges, profile.from, profile.to, &profile.frame)
+        else {
+            return false;
+        };
         let expected = profile
             .regions
             .iter()
@@ -86,17 +102,26 @@ impl FormKernel for MeshKernel {
         solid.caps = tris.len();
         solid.round = false;
         solid.tris = tris;
+        faces::prune(&mut faces, &mut keys);
+        solid.faces = faces;
+        solid.keys = keys;
         true
     }
 
     fn cut(&self, solid: &mut Piece, cutter: &Self::Cutter, budget: &mut csg::Meter) -> Result<(), String> {
-        let tris = csg::subtract(&solid.tris, cutter, budget)?;
+        let mut table = Table::of(solid.keys.clone());
+        let ids: Vec<_> = cutter.keys.iter().map(|key| table.id(key.clone())).collect();
+        let tool_faces: Vec<_> = cutter.faces.iter().map(|i| ids.get(*i as usize).copied().unwrap_or_else(|| table.all())).collect();
+        let (tris, mut faces) = csg::subtract_tagged(&solid.tris, &solid.faces, &cutter.tris, &tool_faces, budget)?;
         if tris != solid.tris {
             // The outline seen from above is retained after a cut.
             (solid.bottom, solid.top) = heights(&tris);
             solid.caps = tris.len();
             solid.round = false;
             solid.tris = tris;
+            faces::prune(&mut faces, &mut table.keys);
+            solid.faces = faces;
+            solid.keys = table.keys;
         }
         Ok(())
     }

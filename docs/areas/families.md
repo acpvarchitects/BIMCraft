@@ -18,6 +18,12 @@ edge between its facets (`view3d::facets`) and shades smoothly across them, each
 its own surface's normals there, so a crease keeps its step (`corner_normals`); IFC writes each form as a closed face set,
 triangles turned out, and reads one family per family name the file gives.
 
+A built piece identifies each triangle's face with an index into its `FormFace` keys. The two caps are `start` and
+`end`. A side carries its sketch line's GUID across flexes and tessellation, including all chords of an arc or circle.
+Sweeps can add a path line's GUID, and blends distinguish sides made by a top line alone. Older profiles use each
+line's index. A cut face carries the cutter's GUID and its local face, including the wall of a through-hole swept with
+the profile. Raw and adaptive mesh surfaces use `all`. Keys are derived from the form recipe as its mesh is built.
+
 A form is swept, or with an `axis` turned about it (`family::revolve`: `from` to `to` degrees, 32 steps to a turn, the profile to
 one side of the axis). A `void` cuts the solid forms listed before it. Parallel extruded voids that pass through a solid
 extrusion and stay inside its outline can become holes in the swept profile (`family/through.rs`). Each hole must clear
