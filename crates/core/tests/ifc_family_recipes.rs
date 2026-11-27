@@ -155,6 +155,7 @@ fn painting_a_family_or_one_placed_face_keeps_its_facet_representation() {
     const FORM: &str = "11400000-0000-4000-8000-000000000003";
     let mut solid = json!({"guid": FORM, "profile":[[0,0],[100,0],[100,100],[0,100]], "to":40, "material":"Concrete"});
     let mut s = Session::new();
+    s.execute("material", &json!({"name":"Steel","color":[105,115,125]})).unwrap();
     s.execute("family", &json!({"name":"Block","types":{"A":{}},"forms":[solid.clone()]})).unwrap();
     let id = s.execute("component", &json!({"family":"Block","type":"A","at":[0,0]})).unwrap()["id"].as_u64().unwrap();
     let plain = ifc::export(&s.model);
