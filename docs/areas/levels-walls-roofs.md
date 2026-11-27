@@ -446,3 +446,9 @@ Revit has default shortcuts for Trim/Extend to Corner (TR), Offset (OF), Fillet 
 `corner`, `offset`, `fillet`, `split` and `detail_line` have; it has none for Trim/Extend to a boundary, vertices, Convert
 Spline, Edit Boundary, line patterns and styles or fill patterns, which have none here. Explode Polyline is EX, ours (PX is
 the desktop's Plumbing Fixture).
+
+### Project Cut and Join Geometry
+
+A placed component can cut a wall with its family’s host-cutting voids when the family enables Cut with Voids When Loaded. `cut_geometry {target,cutter}` checks that the void removes material from the placed wall. The relationship survives saving and undo and exports as an IFC opening. `uncut_geometry` removes the explicit cut.
+
+For two walls, floors, ceilings or roofs that overlap or share a face, `join_geometry {first,second}` uses the first element’s body to cut the second in sections and 3D. `switch_join_order` reverses the cut and `unjoin_geometry` removes it. An edit that separates a pair keeps the join and raises a warning. A project copy or insertion carries the join when it carries both elements. IFC retains both product bodies and records their order with `IfcRelConnectsElements`.

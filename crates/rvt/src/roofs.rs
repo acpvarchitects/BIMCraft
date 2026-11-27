@@ -88,6 +88,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
                 }
                 for p in &s.pieces {
                     let roof = Roof {
+                        joined_by: Vec::new(),
                         type_name: s.type_name.clone(),
                         level: s.level,
                         boundary: ring(&p.outer),
@@ -209,6 +210,7 @@ fn extruded(
     let offset = micron(mm(z0) - mm(f.elevations.get(&level).copied().unwrap_or(0.0)));
     let type_name = type_named(cx, tid, &typ);
     let roof = Roof {
+        joined_by: Vec::new(),
         type_name,
         level: model_level,
         offset,

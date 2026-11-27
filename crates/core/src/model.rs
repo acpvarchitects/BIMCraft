@@ -63,6 +63,8 @@ pub const MAX_BALUSTERS: f64 = 10_000.0;
 pub const MAX_RISERS: u32 = 200;
 /// Names, marks and numbers longer than this are refused.
 pub const MAX_TEXT: usize = 256;
+/// Maximum number of explicit join cutters on one element.
+pub const MAX_JOINS: usize = 100;
 /// Points one command or floor outline may carry.
 pub const MAX_POINTS: usize = 10_000;
 /// Height of a reflected ceiling plan's cut plane above its level: it looks up from there.
@@ -405,6 +407,9 @@ fn default_grade() -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wall {
+    /// GUIDs of project elements whose geometry takes precedence over this element.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined_by: Vec<Guid>,
     #[serde(rename = "type")]
     pub type_name: String,
     /// Base level.
@@ -786,6 +791,9 @@ impl Pattern {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Floor {
+    /// GUIDs of project elements whose geometry takes precedence over this element.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined_by: Vec<Guid>,
     #[serde(rename = "type")]
     pub type_name: String,
     pub level: Guid,
@@ -976,6 +984,9 @@ pub const MAX_CONTOUR_SEGMENTS: usize = 20_000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ceiling {
+    /// GUIDs of project elements whose geometry takes precedence over this element.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined_by: Vec<Guid>,
     #[serde(rename = "type")]
     pub type_name: String,
     pub level: Guid,
@@ -2543,6 +2554,9 @@ pub struct Railing {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Roof {
+    /// GUIDs of project elements whose geometry takes precedence over this element.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined_by: Vec<Guid>,
     #[serde(rename = "type")]
     pub type_name: String,
     pub level: Guid,
@@ -2588,6 +2602,30 @@ pub struct Roof {
 }
 
 impl Element {
+    pub(crate) fn joined_by(&self) -> &[Guid] {
+        match self {
+            Self::Wall(w) => &w.joined_by,
+            Self::Floor(f) => &f.joined_by,
+            Self::Ceiling(c) => &c.joined_by,
+            Self::Roof(r) => &r.joined_by,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn joined_by_mut(&mut self) -> Option<&mut Vec<Guid>> {
+        match self {
+            Self::Wall(w) => Some(&mut w.joined_by),
+            Self::Floor(f) => Some(&mut f.joined_by),
+            Self::Ceiling(c) => Some(&mut c.joined_by),
+            Self::Roof(r) => Some(&mut r.joined_by),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn joinable(&self) -> bool {
+        matches!(self, Self::Wall(_) | Self::Floor(_) | Self::Ceiling(_) | Self::Roof(_))
+    }
+
     /// The sketch it keeps, when it's of a kind drawn by one: a floor's, a ceiling's, a roof's, a shaft's.
     pub fn sketch(&self) -> Option<&Vec<crate::sketch::SketchLine>> {
         match self {
@@ -2911,9 +2949,10 @@ macro_rules! visit_refs {
                 if let Some(g) = & $($m)? w.attach_top { f(g) }
                 if let Some(g) = & $($m)? w.attach_base { f(g) }
                 for g in & $($m)? w.void_cuts { f(g) }
+                for g in & $($m)? w.joined_by { f(g) }
                 if let Some(p) = & $($m)? w.panel_of { f(& $($m)? p.host) }
             }
-            Element::Floor(Floor { level, .. }) | Element::Ceiling(Ceiling { level, .. }) => f(level),
+            Element::Floor(Floor { level, joined_by, .. }) | Element::Ceiling(Ceiling { level, joined_by, .. }) => { f(level); for g in joined_by { f(g) } }
             Element::Room(Room { level, top_level, floor, ceiling, .. }) => {
                 f(level);
                 if let Some(g) = top_level { f(g) }
@@ -2971,6 +3010,7 @@ macro_rules! visit_refs {
             Element::Roof(r) => {
                 f(& $($m)? r.level);
                 if let Some(g) = & $($m)? r.join { f(g) }
+                for g in & $($m)? r.joined_by { f(g) }
             }
             Element::Text(n) => f(& $($m)? n.view),
             Element::DetailLine(l) => f(& $($m)? l.view),
@@ -5678,6 +5718,7 @@ impl Model {
     fn after_read((mut m, mut left_out): (Model, Vec<String>), budget: &crate::memory::Budget) -> Result<(Model, Vec<String>), String> {
         let was = m.format;
         m.migrate();
+        left_out.extend(m.drop_curtain_joins());
         m.names_from_file();
         // A detail group of a file of 20 had no members of its own, its type's being drawn in its place (FORMAT 21, with model
         // groups): its members are made, elements of its view where it drew them, once its type is named.
@@ -6156,6 +6197,99 @@ impl Model {
         match self.elements.get(id) {
             Some(Element::Level(l)) => Some(l),
             _ => None,
+        }
+    }
+
+    /// Validate imported and edited join chains without recursion. Peeling their leaves
+    /// consumes each directed edge once, irrespective of the order of a file's elements.
+    fn check_join_cycles(&self) -> Result<(), String> {
+        let mut remaining = BTreeMap::new();
+        let mut cut_by: BTreeMap<Guid, Vec<Guid>> = BTreeMap::new();
+        for (&id, e) in &self.elements {
+            if e.joined_by().is_empty() {
+                continue;
+            }
+            let target = self.guid(id);
+            remaining.insert(target, e.joined_by().len());
+            for &by in e.joined_by() {
+                cut_by.entry(by).or_default().push(target);
+            }
+        }
+        let mut ready: Vec<_> = cut_by.keys().copied().filter(|g| !remaining.contains_key(g)).collect();
+        while let Some(by) = ready.pop() {
+            if let Some(targets) = cut_by.remove(&by) {
+                for target in targets {
+                    if let Some(count) = remaining.get_mut(&target) {
+                        *count -= 1;
+                        if *count == 0 {
+                            ready.push(target);
+                            remaining.remove(&target);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(target) = remaining.keys().next() {
+            return Err(format!("a loop in joined_by prevents determining the join order for {}", self.shown(*target)));
+        }
+        Ok(())
+    }
+
+    /// Takes the joins and cuts that name a curtain wall or a wall in a curtain panel's place off the elements that hold
+    /// them, and says where each was, as a file's left-out parts are named.
+    pub(crate) fn drop_curtain_joins(&mut self) -> Vec<String> {
+        let refused = |m: &Model, g: &Guid| m.elements.id(*g).is_some_and(|id| m.curtain_refusal(id).is_some());
+        let mut gone = Vec::new();
+        let ids: Vec<Id> = self
+            .elements
+            .iter()
+            .filter(|(_, e)| !e.joined_by().is_empty() || matches!(e, Element::Wall(w) if !w.void_cuts.is_empty()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            let curtain = self.curtain_refusal(id).is_some();
+            let joins: Vec<Guid> = self.elements.get(id).map(|e| e.joined_by().to_vec()).unwrap_or_default();
+            if joins.len() > MAX_JOINS {
+                continue;
+            }
+            let keep: Vec<Guid> = joins.iter().copied().filter(|g| !curtain && !refused(self, g)).collect();
+            let cuts = self.wall(id).map(|w| w.void_cuts.len()).unwrap_or(0);
+            let cut = curtain && cuts > 0;
+            if keep.len() == joins.len() && !cut {
+                continue;
+            }
+            for (i, g) in joins.iter().enumerate().rev() {
+                if !keep.contains(g) {
+                    gone.push(format!("/elements/{id}/joined_by/{i}"));
+                }
+            }
+            if let Some(list) = self.elements.get_mut(id).and_then(Element::joined_by_mut) {
+                *list = keep;
+            }
+            if cut {
+                gone.extend((0..cuts).rev().map(|i| format!("/elements/{id}/void_cuts/{i}")));
+                if let Some(Element::Wall(w)) = self.elements.get_mut(id) {
+                    w.void_cuts.clear();
+                }
+            }
+        }
+        gone
+    }
+
+    /// Why Join Geometry and Cut Geometry (T23) leave element `id` alone though it is a wall: a curtain wall (its type has a
+    /// pattern), whose own solid is never drawn, only its panels and mullions, so what it cut out of another would be a block no
+    /// one sees; or a wall standing in a curtain panel's place (`panel_of`), which is its curtain wall's. None for any other.
+    pub(crate) fn curtain_refusal(&self, id: Id) -> Option<String> {
+        let w = self.wall(id)?;
+        if crate::curtain::pattern(self, w).is_some() {
+            Some(format!("{} is a curtain wall: its panels and mullions are drawn, not a solid to join or cut", self.shown(id)))
+        } else if w.panel_of.is_some() {
+            Some(format!(
+                "{} stands in a curtain wall's panel: it is part of that curtain wall, which can't be joined or cut",
+                self.shown(id)
+            ))
+        } else {
+            None
         }
     }
 
@@ -7174,6 +7308,7 @@ impl Model {
     /// a floor's; `roof_faces` lays its underside the thickness below.
     pub fn roof_as_floor(&self, r: &Roof) -> Floor {
         Floor {
+            joined_by: Vec::new(),
             type_name: String::new(),
             level: r.level,
             boundary: ccw(&r.boundary),
@@ -7197,6 +7332,7 @@ impl Model {
     /// thickness under.
     pub fn toposolid_as_floor(&self, t: &Toposolid) -> Floor {
         Floor {
+            joined_by: Vec::new(),
             type_name: String::new(),
             level: t.level,
             boundary: ccw(&t.boundary),
@@ -9314,6 +9450,30 @@ impl Model {
                  face, or put it on another work plane with `edit_work_plane`"
             )
         }));
+        // A pair Join Geometry joined that an edit has parted (T23): kept, cutting nothing. Walls found through one index.
+        let index = self.elements.values().any(|e| !e.joined_by().is_empty()).then(|| crate::walls::Index::new(self));
+        for (id, e) in self.elements.iter() {
+            for g in e.joined_by() {
+                let Some(by) = self.elements.id(*g) else { continue };
+                // A curtain wall's own solid isn't drawn, so a join with one cuts nothing (its type became a curtain one after).
+                if let Some(why) = self.curtain_refusal(*id).or_else(|| self.curtain_refusal(by)) {
+                    out.push(format!(
+                        "{} and {} are joined, but {why}: the join cuts nothing; take it off with `unjoin_geometry`",
+                        self.shown(by),
+                        self.shown(*id)
+                    ));
+                    continue;
+                }
+                if !crate::view3d::meets(self, by, *id, index.as_ref()) {
+                    out.push(format!(
+                        "{} and {} are joined but no longer meet, so the join cuts nothing: move them back together, or take the \
+                         join off with `unjoin_geometry`",
+                        self.shown(by),
+                        self.shown(*id)
+                    ));
+                }
+            }
+        }
         // A wall whose type has no thickness has no side area: say so, rather than show 0.
         out.extend(self.elements.iter().filter_map(|(id, e)| match e {
             Element::Wall(w) if self.thickness(w) <= 0.0 => Some(if self.types.wall.contains_key(&w.type_name) {
@@ -9861,6 +10021,7 @@ impl Model {
             }
         };
         self.check_shared(&t)?;
+        self.check_join_cycles()?;
         // Last, so what a rule above says of a reference comes first.
         self.check_ids()
     }
@@ -10038,6 +10199,11 @@ impl Model {
             self.check_element(id, e, &mut t)?;
         }
         self.check_shared(&t)?;
+        if changed.iter().any(|id| {
+            self.elements.get(*id).map_or(&[][..], Element::joined_by) != before.elements.get(*id).map_or(&[][..], Element::joined_by)
+        }) {
+            self.check_join_cycles()?;
+        }
         self.check_ids_of(affected.iter().filter_map(|id| Some((*id, self.elements.get(*id)?))), self.library_in_step_since(before))
     }
 
@@ -10066,6 +10232,37 @@ impl Model {
             panel_cells,
         } = t;
         let who = format!("{} {id}", e.category());
+        // What Join Geometry cuts it with (T23): walls, floors, roofs and ceilings, never itself, none twice, none it cuts back;
+        // no more than `MAX_JOINS`. A pair an edit parted is no error: it cuts nothing, and `warnings` says so.
+        let joins = e.joined_by();
+        if joins.len() > MAX_JOINS {
+            return Err(format!("{who}: joined_by names {} elements; no more than {MAX_JOINS} may cut one", joins.len()));
+        }
+        if !joins.is_empty() {
+            let me = self.elements.guid(id);
+            for (i, g) in joins.iter().enumerate() {
+                let Some(other) = self.elements.get(*g).filter(|o| o.joinable()) else {
+                    return Err(format!(
+                        "{who}: joined_by names {}, which isn't a wall, a floor, a roof or a ceiling; unjoin_geometry takes it off",
+                        self.shown(*g)
+                    ));
+                };
+                if Some(*g) == me {
+                    return Err(format!("{who}: joined_by names itself"));
+                }
+                if joins[..i].contains(g) {
+                    return Err(format!("{who}: joined_by names {} twice", self.shown(*g)));
+                }
+                // The other's list is read only when it's within the cap (its own check refuses it otherwise), so a file's
+                // long lists cost no more than MAX_JOINS² for each element.
+                if other.joined_by().len() <= MAX_JOINS && me.is_some_and(|me| other.joined_by().contains(&me)) {
+                    return Err(format!(
+                        "{who} and {} are joined both ways round, each cutting the other: unjoin_geometry, then join them again",
+                        self.shown(*g)
+                    ));
+                }
+            }
+        }
         crate::curtain::check_element(self, id, e, panel_cells)?;
         if let Some(u) = crate::underlay::of_element(e) {
             crate::underlay::check(self, id, u)?;
@@ -12247,6 +12444,7 @@ mod tests {
 
     fn wall(level: Guid, a: P2, b: P2) -> Element {
         Element::Wall(Wall {
+            joined_by: Vec::new(),
             params: Default::default(),
             type_name: "Generic - 200mm".into(),
             level,

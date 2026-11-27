@@ -622,7 +622,9 @@ impl Model {
                 _ => None,
             })
             .collect();
-        if let Element::Wall(w) = e {
+        if let Element::Wall(w) = e
+            && self.curtain_refusal(host).is_none()
+        {
             for cutter in &w.void_cuts {
                 let Some(id) = self.elements.id(*cutter) else { continue };
                 if cuts.iter().any(|(existing, _)| *existing == id) {

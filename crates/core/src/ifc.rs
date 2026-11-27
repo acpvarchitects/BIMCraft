@@ -116,6 +116,7 @@ const CODES_CLASSIFIED: u64 = 101;
 /// A framed wall's, floor's or roof's members, and their material.
 const FRAMING_MEMBER: u64 = 102;
 const FRAMING_MATERIALS: u64 = 103;
+const JOINS: u64 = 104;
 
 /// Site footprint metadata in curve order: Names, Guids and Levels (native GUIDs).
 pub const PROPERTY_LINES: &str = "BIMCraft_PropertyLines";
@@ -3027,6 +3028,22 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 w.guid(SPACES, m.elements.id(*level).unwrap_or_default()),
                 refs(items)
             ));
+        }
+    }
+    // Join Geometry (T23): each pair said to be joined, the element that cuts relating, the one it cuts related. Neither body
+    // is clipped: each goes out whole, for IfcRelConnectsElements connects two elements and changes neither's shape. A join
+    // naming a curtain wall or a wall in a curtain panel's place (made before its type became a curtain one) cuts nothing in
+    // 3D or in a section (`view3d::join_voids`), so it isn't written either ([`Model::curtain_refusal`]).
+    for (&id, e) in &m.elements {
+        let Some(&cut) = products.get(&id) else { continue };
+        if m.curtain_refusal(id).is_some() {
+            continue;
+        }
+        for g in e.joined_by() {
+            let Some(by) = m.elements.id(*g).filter(|by| m.curtain_refusal(*by).is_none()) else { continue };
+            let Some(&cutter) = products.get(&by) else { continue };
+            let key = key_of(&format!("{}/{}", m.guid(by), m.guid(id)));
+            w.add(format!("IFCRELCONNECTSELEMENTS({},$,$,$,$,#{cutter},#{cut})", w.guid(JOINS, key)));
         }
     }
     // Each element's values of the project's parameters: in the set its parameter names for its category, else a property set

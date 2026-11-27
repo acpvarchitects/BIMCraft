@@ -2619,6 +2619,7 @@ fn panel_plan(m: &Model) -> PanelPlan {
                 Some(h) => {
                     let [u0, u1, v0, v1] = h.clear;
                     let fitted = Wall {
+                        joined_by: Vec::new(),
                         level: host.level,
                         start: axis.at(u0, plane),
                         end: axis.at(u1, plane),

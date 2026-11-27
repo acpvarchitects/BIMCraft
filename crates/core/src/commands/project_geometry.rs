@@ -18,8 +18,8 @@ pub(super) fn cut(s: &mut Session, args: &Value) -> R {
     let (Some(w), Some(Element::Component(c))) = (m.wall(target), m.elements.get(by)) else {
         return Err(bad(cmd, "missing wall or cutter"));
     };
-    if w.panel_of.is_some() || m.types.wall.get(&w.type_name).is_some_and(|t| t.curtain.is_some()) {
-        return Err(bad(cmd, "a curtain wall or one of its panel walls cannot be cut"));
+    if let Some(why) = m.curtain_refusal(target) {
+        return Err(bad(cmd, why));
     }
     let guid = m.guid(by);
     if w.void_cuts.contains(&guid) || m.hosted_voids(target).iter().any(|(id, _)| *id == by) {

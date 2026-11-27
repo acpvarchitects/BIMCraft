@@ -1159,7 +1159,8 @@ fn wall_solids(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Solid> {
         part: 0,
         vis: 0,
     };
-    let voids = walls::host_voids_in(m, id, index);
+    let mut voids = walls::host_voids_in(m, id, index);
+    voids.extend(join_voids(m, id, index));
     // Lofted pieces, cut as a section cuts any mesh.
     let leaning = |voided: bool| -> Vec<Solid> {
         let pieces = if voided { walls::slant::pieces(m, id, true, index) } else { walls::slant::pieces_rect(m, id, index) };
@@ -1439,6 +1440,121 @@ pub(crate) fn takes_from_wall(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> bool
     })
 }
 
+/// Element `id`'s own solids, each as the triangles of one closed mesh, before anything cuts it: a wall's prisms round its
+/// doors' and windows' rectangles, a floor's, a ceiling's or a roof's slabs ([`slab_solids`]); none for another kind. A
+/// wall's neighbours are found through `index` where there is one.
+fn own_meshes(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Vec<[P3; 3]>> {
+    let solids: Vec<Solid> = match m.elements.get(id) {
+        Some(Element::Wall(_)) if walls::slant::lofted(m, id, index) => {
+            return walls::slant::pieces(m, id, true, index);
+        }
+        Some(Element::Wall(_)) => walls::prisms_in(m, id, true, index)
+            .into_iter()
+            .map(|p| Solid::Prism {
+                owner: id,
+                color: WALL,
+                tex: 0,
+                ring: p.ring,
+                bottom: p.bottom,
+                top: p.top,
+                curve: p.curve,
+                part: 0,
+                vis: 0,
+            })
+            .collect(),
+        Some(e @ (Element::Floor(_) | Element::Ceiling(_) | Element::Roof(_))) => slab_solids(m, id, e),
+        _ => Vec::new(),
+    };
+    solids
+        .iter()
+        .map(|s| {
+            let mut made = Vec::new();
+            s.tris(&mut made);
+            made.into_iter().map(|t| t.p).collect::<Vec<[P3; 3]>>()
+        })
+        .filter(|v| !v.is_empty() && v.iter().flatten().all(|p| p.iter().all(|x| x.is_finite())))
+        .collect()
+}
+
+/// What Join Geometry cuts element `id` with (T23): the own solids ([`own_meshes`]) of each element its `joined_by` names, as
+/// they are before anything cuts them, so nothing recurses (and joins never go round in a loop: `join_geometry` refuses one).
+pub(crate) fn join_voids(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Vec<[P3; 3]>> {
+    let Some(e) = m.elements.get(id) else { return Vec::new() };
+    // A curtain wall's own solid is never drawn: it neither cuts nor is cut, though its type became a curtain one after the
+    // join was made (`Model::curtain_refusal`; `warnings` says so).
+    if e.joined_by().is_empty() || m.curtain_refusal(id).is_some() {
+        return Vec::new();
+    }
+    e.joined_by()
+        .iter()
+        .filter_map(|g| m.elements.id(*g))
+        .filter(|by| m.curtain_refusal(*by).is_none())
+        .flat_map(|by| own_meshes(m, by, index))
+        .collect()
+}
+
+/// A common face has positive area in the triangle's own plane. Offsetting one mesh
+/// to test for contact would also accept gaps and some pairs that only share an edge.
+fn face_contact(a: &[P3; 3], b: &[P3; 3]) -> bool {
+    let ab = sub(a[1], a[0]);
+    let n = unit(cross(ab, sub(a[2], a[0])));
+    if dot(n, n) < 0.5 || b.iter().any(|&p| dot(n, sub(p, a[0])).abs() > 1e-5) {
+        return false;
+    }
+    let u = unit(ab);
+    let v = cross(n, u);
+    let project = |p| {
+        let q = sub(p, a[0]);
+        P2(dot(q, u), dot(q, v))
+    };
+    let face = a.map(project);
+    let mut inside = b.map(project).to_vec();
+    for (p, q) in geom::ring_edges(&face) {
+        inside = geom::clip(&inside, |v| (q - p).cross(v - p));
+        if inside.len() < 3 {
+            return false;
+        }
+    }
+    geom::area(&inside).abs() > 1e-5
+}
+
+/// Joinable solids overlap in volume or have a face in common. The graph keeps
+/// moved-apart pairs, and the same predicate supplies their warning.
+pub(crate) fn meets(m: &Model, a: Id, b: Id, index: Option<&walls::Index>) -> bool {
+    let (cutters, cut) = (own_meshes(m, a, index), own_meshes(m, b, index));
+    let mut meter = crate::csg::Meter::default();
+    let mut pairs_left = 2_000_000usize;
+    for x in &cut {
+        let (lo, hi) = tri_box(x);
+        let volume =
+            |tris: &[[P3; 3]]| tris.iter().map(|[p, q, r]| dot(sub(*p, lo), cross(sub(*q, lo), sub(*r, lo))) / 6.0).sum::<f64>().abs();
+        let whole = volume(x);
+        for y in &cutters {
+            let (ylo, yhi) = tri_box(y);
+            if (0..3).any(|c| ylo[c] > hi[c] + 1e-5 || lo[c] > yhi[c] + 1e-5) {
+                continue;
+            }
+            if (0..3).all(|c| ylo[c] < hi[c] && lo[c] < yhi[c])
+                && crate::csg::subtract(x, y, &mut meter).is_ok_and(|left| whole - volume(&left) > 1e-3)
+            {
+                return true;
+            }
+            for first in x {
+                for second in y {
+                    if pairs_left == 0 {
+                        return false;
+                    }
+                    pairs_left -= 1;
+                    if face_contact(first, second) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// `solids`, element `owner`'s, less `voids`: each solid a void's box reaches as its triangles less them, a mesh in `color`
 /// a section cuts in its own shape; the others as they are, so a host nothing reaches is drawn as before. None where cutting
 /// fails (too many faces).
@@ -1536,9 +1652,10 @@ fn slab_solids(m: &Model, id: Id, e: &Element) -> Vec<Solid> {
 
 /// Floor, ceiling or roof `id`'s solids: [`slab_solids`], less the voids of the components on its faces that reach it
 /// ([`Model::hosted_voids`]); should cutting fail, uncut.
-fn host_slab_solids(m: &Model, id: Id, e: &Element) -> Vec<Solid> {
+fn host_slab_solids(m: &Model, id: Id, e: &Element, index: Option<&walls::Index>) -> Vec<Solid> {
     let solids = slab_solids(m, id, e);
-    let voids: Vec<Vec<[P3; 3]>> = m.hosted_voids(id).into_iter().flat_map(|(_, v)| v).collect();
+    let mut voids: Vec<Vec<[P3; 3]>> = m.hosted_voids(id).into_iter().flat_map(|(_, v)| v).collect();
+    voids.extend(join_voids(m, id, index));
     if voids.is_empty() {
         return solids;
     }
@@ -1755,10 +1872,10 @@ fn solids_in_with(
         match e {
             Element::Wall(w) if crate::curtain::pattern(m, w).is_some() => curtain_solids(&mut out, m, id, w),
             Element::Wall(_) => out.extend(wall_solids(m, id, index)),
-            Element::Floor(_) => out.extend(framed_floor(m, id, host_slab_solids(m, id, e))),
-            Element::Roof(_) => out.extend(framed_roof(m, id, host_slab_solids(m, id, e))),
-            Element::Ceiling(_) => out.extend(host_slab_solids(m, id, e)),
-            Element::Toposolid(_) => out.extend(host_slab_solids(m, id, e)),
+            Element::Floor(_) => out.extend(framed_floor(m, id, host_slab_solids(m, id, e, index))),
+            Element::Roof(_) => out.extend(framed_roof(m, id, host_slab_solids(m, id, e, index))),
+            Element::Ceiling(_) => out.extend(host_slab_solids(m, id, e, index)),
+            Element::Toposolid(_) => out.extend(host_slab_solids(m, id, e, index)),
             Element::Column(_) | Element::StructuralColumn(_) | Element::Footing(_) => {
                 let color = if matches!(e, Element::Column(_)) { WALL } else { STRUCTURE };
                 // Attached, its top follows what's over it, however that slopes: prisms, as a wall's.
