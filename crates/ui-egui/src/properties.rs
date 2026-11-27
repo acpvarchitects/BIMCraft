@@ -2920,18 +2920,30 @@ impl BimApp {
     ) -> Option<String> {
         let wid = ui.make_persistent_id(("field", id, key));
         let focused = ui.memory(|m| m.has_focus(wid));
-        let mut typed = match &self.edit {
-            Some((i, k, t)) if focused && *i == id && k == key => t.clone(),
-            _ => current.clone(),
+        let mut typed = if multiline {
+            ui.data_mut(|data| data.get_temp::<String>(wid)).unwrap_or_else(|| current.clone())
+        } else {
+            match &self.edit {
+                Some((i, k, t)) if focused && *i == id && k == key => t.clone(),
+                _ => current.clone(),
+            }
         };
         let edit = if multiline { TextEdit::multiline(&mut typed).desired_rows(2) } else { TextEdit::singleline(&mut typed) };
         let r = ui.add(edit.id(wid).desired_width(f32::INFINITY).hint_text(hint)).labelled_by(label);
         if r.has_focus() {
-            self.edit = Some((id, key.to_string(), typed));
+            if multiline {
+                ui.data_mut(|data| data.insert_temp(wid, typed));
+            } else {
+                self.edit = Some((id, key.to_string(), typed));
+            }
             return None;
         }
         if r.lost_focus() {
-            self.edit = None;
+            if multiline {
+                ui.data_mut(|data| data.remove::<String>(wid));
+            } else {
+                self.edit = None;
+            }
             if typed != current && !ui.input(|i| i.key_pressed(Key::Escape)) {
                 return Some(typed);
             }

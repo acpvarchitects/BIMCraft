@@ -355,3 +355,25 @@ fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
         }
     }
 }
+
+#[test]
+fn p1_placed_instance_properties_edit_its_note_price_and_picture() {
+    let mut h = app(&p1_script());
+    h.set_size(vec2(1600.0, 1000.0));
+    let id = find(&h, |e| matches!(e, Element::Component(_)));
+    h.state_mut().selection = vec![id];
+    h.run();
+    h.run();
+    type_into(&mut h, "Installation", "North wall\n\nAlign shelf.");
+    type_into(&mut h, "Unit Price", "-9.8765");
+    h.key_press(Key::Enter);
+    h.run();
+    press(&mut h, "Sample");
+    press(&mut h, "(none)");
+    let current = bimcraft_core::element_json(&h.state().session.model, id);
+    assert_eq!(current["values"]["Installation"], "North wall\n\nAlign shelf.");
+    assert_eq!(current["values"]["Unit Price"], "-9.8765");
+    assert!(current["values"]["Sample"].is_null());
+    let family = &h.state().session.model.families["Sample cabinet"];
+    assert_eq!(family.parameters[0].value, "Anchor to backing.\nLeave clearance.");
+}
