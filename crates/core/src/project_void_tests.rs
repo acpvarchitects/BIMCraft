@@ -374,3 +374,84 @@ fn a_cut_kept_after_its_wall_became_a_curtain_one_is_warned_of_and_uncut_takes_i
     assert!(s.model.wall(w).unwrap().void_cuts.is_empty());
     assert!(!s.model.warnings().iter().any(|x| x.contains("Cut Geometry")), "{:?}", s.model.warnings());
 }
+
+/// A level-based cutter passes through two overlapping occurrences of the same target type.
+fn check_project_void_target(category: &str) {
+    use crate::face_void_tests::plumb;
+
+    let mut s = Session::new();
+    cutter_family(&mut s, "Cutter", true);
+    let panel = json!([[0, -1000], [3000, -1000], [3000, 1000], [0, 1000]]);
+    if category == "component" {
+        run(
+            &mut s,
+            "family",
+            json!({"name":"Cut target panel","types":{"A":{}},
+            "forms":[{"profile":panel,"from":1050,"to":1250}]}),
+        );
+    }
+    let mut target = |x: i32, dz: i32| {
+        let params = if category == "component" {
+            json!({"family":"Cut target panel","type":"A","at":[x,0],"offset":dz})
+        } else {
+            let mut p = json!({"boundary":[[x,-1000],[x+3000,-1000],[x+3000,1000],[x,1000]],"offset":1150+dz,"level":LEVEL});
+            if category == "roof" {
+                p["slope"] = json!(0);
+                p["overhang"] = json!(0);
+            }
+            p
+        };
+        id_of(&run(&mut s, category, params))
+    };
+    let first = target(0, 0);
+    let second = target(500, 40);
+
+    // Each ray sees only the named owner's triangles. The two owners overlap both at the cutter
+    // and 800 mm to its east, where a cut must leave the selected target solid.
+    let hits = |s: &Session| {
+        [(first, 1500.), (second, 1500.), (first, 2300.), (second, 2300.)]
+            .map(|(owner, x)| plumb(s, owner, x, 0.).into_iter().map(|z| (z * 1000.).round() as i64).collect::<Vec<_>>())
+    };
+    let solid = hits(&s);
+    assert!(solid.iter().all(|v| v.len() >= 2), "{category}: both occurrences must be present at both rays: {solid:?}");
+    let low = solid[..2].iter().flatten().min().unwrap();
+    let high = solid[..2].iter().flatten().max().unwrap();
+    assert!(high - low < 600_000, "{category}: both targets must fit inside the cutter");
+    let middle = (*low as f64 + *high as f64) / 2000.;
+    let cutter = id_of(&run(&mut s, "component", json!({"family":"Cutter","at":[1500,0],"offset":middle - 1200.})));
+    assert_eq!(hits(&s), solid, "{category}: merely placing the cutter must leave both targets solid");
+
+    let mut drilled = solid.clone();
+    drilled[0].clear();
+    run(&mut s, "cut_geometry", json!({"target":first,"cutter":cutter}));
+    assert_eq!(hits(&s), drilled, "{category}: only the selected occurrence has a through hole");
+
+    run(&mut s, "uncut_geometry", json!({"target":first,"cutter":cutter}));
+    assert_eq!(hits(&s), solid, "{category}: uncut restores the selected target");
+    let mut other = solid.clone();
+    other[1].clear();
+    run(&mut s, "cut_geometry", json!({"target":second,"cutter":cutter}));
+    assert_eq!(hits(&s), other, "{category}: the same cutter can select the other occurrence");
+    run(&mut s, "undo", json!({}));
+    assert_eq!(hits(&s), solid, "{category}: undo restores the second occurrence");
+}
+
+#[test]
+fn project_void_target_floor() {
+    check_project_void_target("floor");
+}
+
+#[test]
+fn project_void_target_roof() {
+    check_project_void_target("roof");
+}
+
+#[test]
+fn project_void_target_ceiling() {
+    check_project_void_target("ceiling");
+}
+
+#[test]
+fn project_void_target_component() {
+    check_project_void_target("component");
+}
