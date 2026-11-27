@@ -687,19 +687,25 @@ impl Model {
     pub fn library_uses(&self) -> BTreeMap<(Kind, String), usize> {
         let mut uses = BTreeMap::new();
         self.clone().lib_refs_mut(&mut |kind, name| *uses.entry((kind.clone(), name.clone())).or_insert(0) += 1);
-        for e in self.elements.values() {
+        self.instance_image_ids(|id| *uses.entry((Kind::Picture, id.to_string())).or_default() += 1);
+        uses
+    }
+
+    /// Pictures held by an occurrence, including group members stored for future placement.
+    pub(crate) fn instance_image_ids(&self, mut visit: impl FnMut(&str)) {
+        let members = self.model_groups.values().chain(self.detail_groups.values()).flat_map(|t| t.members.iter().map(|m| &m.element));
+        for e in self.elements.values().chain(members) {
             if let Some((name, _)) = e.family()
                 && let Some(f) = self.families.get(name)
                 && let Some(params) = e.params()
             {
                 for p in f.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
                     if let Some(id) = params.get(&p.name).and_then(serde_json::Value::as_str) {
-                        *uses.entry((Kind::Picture, id.to_string())).or_default() += 1;
+                        visit(id);
                     }
                 }
             }
         }
-        uses
     }
 
     /// Takes entry `name` of `kind` out of the project: false where there is none, or where it isn't one a project can lose
@@ -1768,7 +1774,12 @@ impl Model {
     /// makes of `family: parameter` (a GUID in a file); a material parameter's value, by what `material` makes of it.
     fn rekey_family_params(&mut self, key: &dyn Fn(&str, &str) -> Option<String>, reference: &dyn Fn(&Kind, &str) -> Option<String>) {
         let families = &self.families;
-        for e in self.elements.values_mut() {
+        let members = self
+            .model_groups
+            .values_mut()
+            .chain(self.detail_groups.values_mut())
+            .flat_map(|t| t.members.iter_mut().map(|m| &mut m.element));
+        for e in self.elements.values_mut().chain(members) {
             let Some((family, _)) = e.family() else { continue };
             let Some(fam) = families.get(family) else { continue };
             let family = family.to_string();

@@ -16223,19 +16223,11 @@ fn prune_images(m: &mut Model) {
     for family in m.families.values() {
         family.image_ids(&mut used);
     }
-    let group_members = m.model_groups.values().chain(m.detail_groups.values()).flat_map(|t| t.members.iter().map(|m| &m.element));
-    for e in m.elements.values().chain(group_members) {
-        if let Some((name, _)) = e.family()
-            && let Some(f) = m.families.get(name)
-            && let Some(params) = e.params()
-        {
-            for p in f.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
-                if let Some(id) = params.get(&p.name).and_then(Value::as_str) {
-                    used.insert(id);
-                }
-            }
-        }
-    }
+    let mut instances = BTreeSet::new();
+    m.instance_image_ids(|id| {
+        instances.insert(id.to_owned());
+    });
+    used.extend(instances.iter().map(String::as_str));
     m.images.retain(|id, _| used.contains(id.as_str()));
 }
 

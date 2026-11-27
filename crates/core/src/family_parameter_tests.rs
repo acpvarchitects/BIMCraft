@@ -518,6 +518,13 @@ fn p1_group_type_keeps_an_unplaced_members_instance_picture() {
     run(&mut s, "delete", json!({"ids":[group["id"]]}));
     run(&mut s, "material", json!({"name":"Unrelated","color":"#cccccc"}));
     assert!(s.model.images.contains_key(&key));
+    let purged = run(&mut s, "purge", json!({"kinds":["picture"]}));
+    assert_eq!(purged["count"], 0);
+    let file = tempfile::tempdir().unwrap();
+    let path = file.path().join("group.bimc");
+    run(&mut s, "save", json!({"path":path}));
+    let mut s = Session::new();
+    run(&mut s, "open", json!({"path":path}));
     let placed = run(&mut s, "model_group", json!({"type":"Pictured Cabinets","at":[1000,0]}));
     assert_eq!(values(&s, placed["members"][0].as_u64().unwrap())["Photograph"], key);
 }
