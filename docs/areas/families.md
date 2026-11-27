@@ -1310,6 +1310,18 @@ or view change makes a pending result obsolete. A placement edit can retain an a
 free memory before starting. On the GPU the current mesh stays available during upload, including when the new mesh
 does not fit. Scene and model exports keep using the ordinary meshes.
 
+### Finding components for a floor plan
+
+The plan uses a 4,096 mm grid to find component forms and model lines in the viewport and a one-screen margin.
+The index keeps their bounds separate. A nearby line can draw and pick independently of a distant form in the same
+family. The query spans every level and checks the plan's current height range. Unknown envelopes remain candidates,
+and a family's plan symbols remain candidates on the placement's level. Very large placements are checked directly.
+
+A project's immutable snapshots share an index per family-library generation. A pan reuses it. An edit updates the changed
+owners and placements depending on their levels, hosts or the host's references. Changing host types updates hosted
+placements. Once the last placement of a parameterized shape is removed, its key and local bounds are released.
+Two workers asking for the same generation share one build.
+
 ## Blends, sweeps and swept blends
 
 F6, part of FORMAT 18 (`family/forms.rs`). A form's `sketch` is always drawn in its host plane's axes: an extrusion's or a revolve's

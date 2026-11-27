@@ -70,12 +70,12 @@ fn zoom_refines_the_copy_in_the_window_and_observes_family_edits() {
     };
     let first = edge_counts(&s, view);
     assert!(first[0] > 32);
-    assert_eq!(first[1], 32);
-    assert_eq!(edge_counts(&s, View { cx: 1_020_000.0, ..view }), [32, first[0]]);
+    assert_eq!(first[1], 0);
+    assert_eq!(edge_counts(&s, View { cx: 1_020_000.0, ..view }), [0, first[0]]);
     assert_eq!(edge_counts(&s, View { scale: 0.00001, ..view }), [32, 32]);
     let small: Family = serde_json::from_value(definition(10)).unwrap();
     s.model_mut().families.insert("Disc".into(), small);
-    assert_eq!(edge_counts(&s, View { cx: 0.0, ..view }), [32, 32]);
+    assert_eq!(edge_counts(&s, View { cx: 0.0, ..view }), [32, 0]);
 }
 
 #[test]
