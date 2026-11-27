@@ -69,7 +69,7 @@ msgstr ""
 msgid "Ceiling Luminaire"
 msgstr "Plafondarmatuur"
 
-#: crates/core/src/render.rs:4734
+#: crates/core/src/render.rs:4727
 msgid "Ceiling Plan"
 msgstr "Plafondplan"
 
@@ -152,8 +152,8 @@ msgstr "Kruisarcering"
 msgid "Cut to Clipboard"
 msgstr ""
 
-#: crates/core/src/render.rs:6074
-#: crates/core/src/render.rs:6520
+#: crates/core/src/render.rs:6067
+#: crates/core/src/render.rs:6513
 msgid "DN"
 msgstr "DN"
 
@@ -355,7 +355,7 @@ msgid "Gate Valve"
 msgstr "Schuifafsluiter"
 
 #: crates/core/src/family.rs:3864
-#: crates/core/src/view3d.rs:2158
+#: crates/core/src/view3d.rs:2152
 msgid "Glass"
 msgstr "Glas"
 
@@ -571,7 +571,7 @@ msgstr "Metaal"
 msgid "Mounting Height"
 msgstr "Montagehoogte"
 
-#: crates/core/src/render.rs:4467
+#: crates/core/src/render.rs:4460
 msgid "NOT ENCLOSED"
 msgstr "NIET OMSLOTEN"
 
@@ -699,7 +699,7 @@ msgstr ""
 msgid "Property Line"
 msgstr ""
 
-#: crates/core/src/render.rs:4467
+#: crates/core/src/render.rs:4460
 msgid "REDUNDANT"
 msgstr "OVERBODIG"
 
@@ -989,8 +989,8 @@ msgstr ""
 msgid "Type"
 msgstr "Type"
 
-#: crates/core/src/render.rs:6074
-#: crates/core/src/render.rs:6520
+#: crates/core/src/render.rs:6067
+#: crates/core/src/render.rs:6513
 msgid "UP"
 msgstr "OMHOOG"
 

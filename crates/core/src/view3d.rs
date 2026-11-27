@@ -287,12 +287,6 @@ impl Scene {
     pub(crate) fn corners_of(&self, i: u32) -> Option<[P3; 3]> {
         self.tris.get(i as usize).map(|t| t.p)
     }
-
-    /// The material triangle `i` is painted, as a component's face ([`Tri::paint`]): one more than its place in the library;
-    /// 0, none.
-    pub(crate) fn paint_of(&self, i: u32) -> u32 {
-        self.tris.get(i as usize).map_or(0, |t| t.paint)
-    }
 }
 
 /// One more than where material `name` is in the library; 0 where it isn't.
@@ -5506,10 +5500,12 @@ impl Image {
         (x >= 0.0 && y >= 0.0 && x < w && y < h).then(|| y as usize * self.width as usize + x as usize)
     }
 
-    /// FE-16c-2: the triangles of `scene` (the scene it was drawn of) that it shows somewhere, each once, of the elements
-    /// `among`, with their elements.
-    pub(crate) fn shown_of(&self, scene: &Scene, among: &BTreeSet<Id>, cancelled: &dyn Fn() -> bool) -> Option<BTreeMap<u32, Id>> {
+    /// Frontmost painted triangles in this image, with their owner and material from the displayed scene.
+    pub(crate) fn shown_paint(&self, scene: &Scene, cancelled: &dyn Fn() -> bool) -> Option<BTreeMap<u32, (Id, u32)>> {
         let mut out = BTreeMap::new();
+        if !scene.tris.iter().any(|triangle| triangle.paint != 0) {
+            return Some(out);
+        }
         let mut last = u32::MAX;
         for (k, &t) in self.hit.iter().enumerate() {
             if k % 16384 == 0 && cancelled() {
@@ -5520,8 +5516,8 @@ impl Image {
                 continue;
             }
             last = t;
-            if let Some(tri) = scene.tris.get(t as usize).filter(|tri| among.contains(&tri.owner)) {
-                out.insert(t, tri.owner);
+            if let Some(tri) = scene.tris.get(t as usize).filter(|tri| tri.paint != 0) {
+                out.insert(t, (tri.owner, tri.paint));
             }
         }
         Some(out)
