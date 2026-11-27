@@ -59,6 +59,19 @@ pub struct NestedElement {
 /// The GUID of the element shared nested instance `path` of component `host` is: the same for the same two, whatever
 /// the element's id, so what holds it finds it after the file is saved and read again.
 pub fn guid_of(host: Guid, path: &[Guid]) -> Guid {
+    let mix = crate::model::mix;
+    let mut hi = 0x7436_6273_6e65_7374;
+    let mut lo = path.len() as u64;
+    for guid in std::iter::once(&host).chain(path) {
+        let value = guid.as_u128();
+        hi = mix(hi ^ (value >> 64) as u64 ^ lo.rotate_left(17));
+        lo = mix(lo ^ value as u64 ^ hi.rotate_left(29));
+    }
+    Guid::seeded(hi, lo)
+}
+
+/// Older development builds XOR-folded each 128-bit GUID to 64 bits. Only read their references.
+fn folded_guid(host: Guid, path: &[Guid]) -> Guid {
     let fold = |g: Guid| {
         let x = g.as_u128();
         (x >> 64) as u64 ^ x as u64
@@ -107,6 +120,55 @@ impl Model {
                 params: params.clone(),
             })
             .collect()
+    }
+
+    /// Restore references written by the fork before every bit of a nested path contributed to its GUID.
+    /// If two paths had the same old GUID, the fork exposed the last one it visited.
+    pub(crate) fn restore_folded_nested_refs(&mut self) {
+        use std::collections::BTreeSet;
+
+        if !self.has_shared_children() {
+            return;
+        }
+        let missing: BTreeSet<_> = self
+            .elements
+            .values()
+            .flat_map(Element::refs)
+            .chain(self.pinned.iter().copied())
+            .filter(|g| !self.elements.contains_key(*g))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut renamed = BTreeMap::new();
+        for (_, host, e) in self.elements.with_guids() {
+            let Element::Component(c) = e else { continue };
+            for n in self.nested_of(host, c) {
+                let old = folded_guid(host, &n.path);
+                if missing.contains(&old) {
+                    renamed.insert(old, guid_of(host, &n.path));
+                }
+            }
+        }
+        if renamed.is_empty() {
+            return;
+        }
+        let changed: Vec<_> =
+            self.elements.iter().filter(|(_, e)| e.refs().iter().any(|g| renamed.contains_key(g))).map(|(id, _)| *id).collect();
+        for id in changed {
+            if let Some(e) = self.elements.get_mut(id) {
+                e.refs_mut(&mut |g| {
+                    if let Some(new) = renamed.get(g) {
+                        *g = *new;
+                    }
+                });
+            }
+        }
+        for (old, new) in renamed {
+            if self.pinned.remove(&old) {
+                self.pinned.insert(new);
+            }
+        }
     }
 
     /// Each component's shared nested instances made elements of their own, as they are now: one made for each that has

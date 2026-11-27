@@ -508,6 +508,66 @@ fn three_levels_guid_is_stable_through_save_and_read() {
     assert_eq!(knobs(&one), knobs(&two));
 }
 
+#[test]
+fn authored_guids_with_equal_xor_halves_keep_both_knobs_and_their_tags_after_reordering() {
+    let mut h = handle_with_knobs();
+    let ids = ["11111111-2222-4332-8111-111122221111", "11111111-2222-4333-8111-111122221110"];
+    for (inst, guid) in h["nested_instances"].as_array_mut().unwrap().iter_mut().zip(ids) {
+        inst["guid"] = json!(guid);
+    }
+    let (mut s, _) = cabinet_with(h);
+    let knobs = of_family(&s.model, "Knob");
+    assert_eq!(knobs.len(), 2);
+    let mut tagged = Vec::new();
+    for (id, n) in knobs {
+        let tag = run(&mut s, "tag", json!({"ids":[id]}))["ids"][0].as_u64().unwrap();
+        tagged.push((s.model.guid(tag), s.model.guid(id), n.path));
+    }
+    let mut saved: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
+    saved["families"]["Cabinet"]["nested"][0]["family"]["nested_instances"].as_array_mut().unwrap().reverse();
+    saved["families"]["Handle"]["nested_instances"].as_array_mut().unwrap().reverse();
+    let (back, lost) = Model::read(&saved.to_string()).unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+    for (tag, guid, path) in tagged {
+        assert!(matches!(back.elements.get(tag), Some(Element::Tag(t)) if t.host == guid));
+        assert!(matches!(back.elements.get(guid), Some(Element::Nested(n)) if n.path == path));
+    }
+    back.check().unwrap();
+}
+
+#[test]
+fn a_previously_saved_fork_tag_follows_the_same_nested_path() {
+    let (mut s, host) = three_levels();
+    let (id, n) = of_family(&s.model, "Knob")[0].clone();
+    let tag = run(&mut s, "tag", json!({"ids":[id]}))["ids"][0].as_u64().unwrap();
+    let new = s.model.guid(id);
+    // The algorithm in the original T6b fork, where the halves of each source GUID were XORed.
+    let fold = |g: crate::ids::Guid| (g.as_u128() >> 64) as u64 ^ g.as_u128() as u64;
+    let seed = crate::model::mix(fold(s.model.guid(host)) ^ 0x7436_6273_6e65_7374);
+    let old = crate::ids::Guid::seeded(n.path.iter().fold(seed, |a, g| crate::model::mix(a ^ fold(*g))), n.path.len() as u64);
+    assert_ne!(new, old);
+    let text = s.model.to_json().unwrap().replace(&new.to_string(), &old.to_string());
+    let (back, lost) = Model::read(&text).unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+    assert!(matches!(back.elements.get(s.model.guid(tag)), Some(Element::Tag(t)) if t.host == new));
+    assert!(matches!(back.elements.get(new), Some(Element::Nested(again)) if again.path == n.path));
+    back.check().unwrap();
+}
+
+#[test]
+fn nested_elements_of_a_legacy_project_follow_the_settled_component_origin() {
+    let (s, host) = cabinet(true);
+    let mut file: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
+    file["families"]["Cabinet"]["placed_origin"] = json!([150, 40, 0]);
+    let (back, lost) = Model::read(&file.to_string()).unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+    let host_guid = s.model.guid(host);
+    let Some(Element::Component(c)) = back.elements.get(host_guid) else { panic!("cabinet") };
+    let expected = back.nested_of(host_guid, c);
+    assert_eq!(expected.len(), 1);
+    assert_eq!(of_family(&back, "Handle")[0].1, expected[0]);
+}
+
 /// Given twice over, an instance's GUID inside a nested definition is made one of its own for the second; a definition
 /// built by hand that still repeats one, or holds none, is refused, naming it.
 #[test]
