@@ -524,7 +524,9 @@ fn authored_guids_with_equal_xor_halves_keep_both_knobs_and_their_tags_after_reo
         tagged.push((s.model.guid(tag), s.model.guid(id), n.path));
     }
     let mut saved: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
-    saved["families"]["Cabinet"]["nested"][0]["family"]["nested_instances"].as_array_mut().unwrap().reverse();
+    let definitions = saved["families"]["Cabinet"]["nested"].as_array_mut().unwrap();
+    let handle = definitions.iter_mut().find(|n| n["name"] == "Handle").unwrap();
+    handle["family"]["nested_instances"].as_array_mut().unwrap().reverse();
     saved["families"]["Handle"]["nested_instances"].as_array_mut().unwrap().reverse();
     let (back, lost) = Model::read(&saved.to_string()).unwrap();
     assert!(lost.is_empty(), "{lost:?}");
