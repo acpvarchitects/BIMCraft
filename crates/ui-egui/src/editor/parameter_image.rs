@@ -66,7 +66,7 @@ fn load(path: &std::path::Path) -> Result<Picture, String> {
 pub(crate) fn pick(
     ui: &mut Ui,
     picker: &mut Picker,
-    owner: impl std::hash::Hash,
+    owner: impl egui::AsIdSalt,
     label: &str,
     current: &str,
     project: &BTreeMap<String, Picture>,

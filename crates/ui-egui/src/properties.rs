@@ -4144,9 +4144,8 @@ impl BimApp {
                 asked = typeprops::head(ui, "family-type", &d.family, &names, &d.name, &mut d.naming, true);
                 let below = typeprops::foot_height(ui, d.error.is_some());
                 // Each parameter under its group: its own, else the one its kind goes under.
-                let groups = Under::listed(d.fields.iter().map(|f| f.4.clone()));
                 typeprops::table(ui, "family-type", below, |tb| {
-                    for g in groups {
+                    for g in Under::listed(d.fields.iter().map(|field| field.4.clone())) {
                         tb.group(g.label());
                         for (key, kind, typed, computed, _) in d.fields.iter_mut().filter(|f| f.4 == g) {
                             match kind {
@@ -4200,7 +4199,7 @@ impl BimApp {
                                         .unwrap_or_default();
                                     tb.choice(key, typed, &choices);
                                 }
-                                Holds::Number | Holds::Integer | Holds::Text | Holds::Url => tb.text(key, typed, ""),
+                                Holds::Number | Holds::Integer | Holds::Text | Holds::Url | Holds::Currency => tb.text(key, typed, ""),
                             }
                         }
                     }
