@@ -4,6 +4,7 @@
 //! (`Model::nested_seen`), and the one under the cursor or selected is outlined in the hover or the selection colour.
 use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::{self, NestedPick};
+use bimcraft_core::view3d::P3;
 use egui::{Painter, Pos2, Shape, Stroke};
 
 use crate::canvas::PICK;
@@ -36,8 +37,8 @@ pub(crate) fn seen(
     m: &Model,
     hosts: Vec<Id>,
     look: &bimcraft_core::graphics::Look,
-    project: &dyn Fn([f64; 3]) -> Option<(f32, f32)>,
-    project_line: &dyn Fn([[f64; 3]; 2]) -> Option<[(f32, f32); 2]>,
+    project: &dyn Fn(P3) -> Option<(f32, f32)>,
+    project_line: &dyn Fn([P3; 2]) -> Option<[(f32, f32); 2]>,
 ) -> Vec<NestedPick> {
     hosts.into_iter().flat_map(|h| m.nested_seen_in(h, look, project, project_line)).collect()
 }
