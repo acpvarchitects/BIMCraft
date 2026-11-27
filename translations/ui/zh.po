@@ -7466,7 +7466,7 @@ msgstr "找到 {}；以下没有对应的图元：{}"
 msgid "Fine"
 msgstr "精细"
 
-#: crates/core/src/import.rs:1878
+#: crates/core/src/import.rs:1895
 #: crates/ui-egui/src/notes.rs:466
 #: crates/ui-egui/src/properties.rs:988
 #: crates/ui-egui/src/sketch.rs:537
@@ -9148,7 +9148,7 @@ msgstr ""
 msgid "Instances of {} are placed in the family: delete them first."
 msgstr "族中已放置 {} 的实例：请先删除它们。"
 
-#: crates/core/src/import.rs:1877
+#: crates/core/src/import.rs:1894
 #: crates/ui-egui/src/draw.rs:703
 msgid "Insulation"
 msgstr "保温层"
@@ -10741,7 +10741,7 @@ msgstr "中粗线"
 msgid "Members: {}"
 msgstr ""
 
-#: crates/core/src/import.rs:1880
+#: crates/core/src/import.rs:1897
 #: crates/ui-egui/src/properties.rs:987
 msgid "Membrane"
 msgstr "薄膜层"
@@ -13135,7 +13135,7 @@ msgstr "拆除的阶段"
 msgid "Phase Filter"
 msgstr "阶段过滤器"
 
-#: crates/core/src/ifc.rs:3280
+#: crates/core/src/ifc.rs:3325
 msgid "Phase Filters"
 msgstr "阶段过滤器列表"
 
@@ -17815,7 +17815,7 @@ msgstr "子网格笔"
 msgid "Subject"
 msgstr ""
 
-#: crates/core/src/import.rs:1879
+#: crates/core/src/import.rs:1896
 #: crates/ui-egui/src/properties.rs:985
 msgid "Substrate"
 msgstr "基层"

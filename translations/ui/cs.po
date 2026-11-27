@@ -7465,7 +7465,7 @@ msgstr "Najde {}; žádný prvek nemá tyto vlastnosti: {}"
 msgid "Fine"
 msgstr "Jemná"
 
-#: crates/core/src/import.rs:1878
+#: crates/core/src/import.rs:1895
 #: crates/ui-egui/src/notes.rs:466
 #: crates/ui-egui/src/properties.rs:988
 #: crates/ui-egui/src/sketch.rs:537
@@ -9147,7 +9147,7 @@ msgstr ""
 msgid "Instances of {} are placed in the family: delete them first."
 msgstr "V rodině jsou umístěny instance {}: nejprve je odstraňte."
 
-#: crates/core/src/import.rs:1877
+#: crates/core/src/import.rs:1894
 #: crates/ui-egui/src/draw.rs:703
 msgid "Insulation"
 msgstr "Tepelná izolace"
@@ -10740,7 +10740,7 @@ msgstr "Střední čáry"
 msgid "Members: {}"
 msgstr ""
 
-#: crates/core/src/import.rs:1880
+#: crates/core/src/import.rs:1897
 #: crates/ui-egui/src/properties.rs:987
 msgid "Membrane"
 msgstr "Hydroizolační fólie"
@@ -13134,7 +13134,7 @@ msgstr "Fáze demolice"
 msgid "Phase Filter"
 msgstr "Filtr fází"
 
-#: crates/core/src/ifc.rs:3280
+#: crates/core/src/ifc.rs:3325
 msgid "Phase Filters"
 msgstr "Filtry fází"
 
@@ -17814,7 +17814,7 @@ msgstr "Pero podmřížky"
 msgid "Subject"
 msgstr ""
 
-#: crates/core/src/import.rs:1879
+#: crates/core/src/import.rs:1896
 #: crates/ui-egui/src/properties.rs:985
 msgid "Substrate"
 msgstr "Podkladní vrstva"

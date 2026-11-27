@@ -207,6 +207,26 @@ fn joined_and_explicit_void_faces_keep_paint_only_while_the_target_is_cut() {
 }
 
 #[test]
+fn ifc_styles_only_the_authored_side_carved_by_the_joined_solid() {
+    let face = FormFace::Cut { by: guid(VOID), face: Box::new(side(21)) };
+    let mut target = boxed(json!([{"face":face,"material":"Glass"}]));
+    target["joined_by"] = json!([gstr(VOID)]);
+    let tool = json!({"guid":gstr(VOID), "sketch":rect(21,400.,200.,600.,300.), "from":-10,"to":310,"material":"Steel"});
+    let f = family(json!([target, tool]));
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name":"Joint","definition":f}));
+    run(&mut s, "component", json!({"family":"Joint","type":"A","at":[0,0]}));
+    let step = crate::ifc::export(&s.model);
+    assert_eq!(step.matches("=IFCFACETEDBREP(").count(), 2);
+    let back = crate::import::ifc(step.as_bytes(), "joined paint").unwrap();
+    let glass = back.model.families["Joint"].forms.iter().find(|form| form.material == "Glass").unwrap();
+    assert!(!glass.mesh.is_empty());
+    assert!(glass.mesh.iter().flatten().all(|p| (p[1] - 200.).abs() < 1e-6 && (0.0..=300.).contains(&p[2])));
+    let tris = crate::ifc_geometry_tests::mesh(&back.model, "Joint");
+    assert!((crate::ifc_geometry_tests::volume(&tris) - 150_400_000.).abs() < 1.);
+}
+
+#[test]
 fn copied_paint_names_the_copied_profile_and_joined_cutter_after_paste() {
     use crate::family::constraints::Copying;
     let cut = FormFace::Cut { by: guid(VOID), face: Box::new(side(21)) };

@@ -160,16 +160,36 @@ fn painting_a_family_or_one_placed_face_keeps_its_facet_representation() {
     let plain = ifc::export(&s.model);
     assert!(plain.contains("=IFCEXTRUDEDAREASOLID("));
     s.execute("paint", &json!({"id": id, "form": FORM, "face":"end","material":"Timber"})).unwrap();
-    let after = ifc::export(&s.model);
-    assert!(after.contains("IFCTRIANGULATEDFACESET") && !after.contains("IFCEXTRUDEDAREASOLID"));
+    for schema in [ifc::Schema::Ifc4, ifc::Schema::Ifc4x3, ifc::Schema::Ifc2x3] {
+        let file = ifc::export_as(&s.model, ifc::Origin::Internal, schema);
+        check_painted_box(&file, "Timber", "Concrete");
+    }
     solid["paint"] = json!([{"face":"end","material":"Timber"}]);
     let family_painted = ifc::export(&placed(json!([solid])));
-    assert!(family_painted.contains("IFCTRIANGULATEDFACESET") && !family_painted.contains("IFCEXTRUDEDAREASOLID"));
-    for file in [after, family_painted] {
-        let model = reimport(&file);
-        let c = model.elements.values().find_map(|e| if let Element::Component(c) = e { Some(c) } else { None }).unwrap();
-        let pieces = model.component_local_pieces(c);
-        assert!((volume(&pieces) - 400_000.).abs() < 1.);
-        assert_eq!(pieces[0].material, "Concrete");
-    }
+    check_painted_box(&family_painted, "Timber", "Concrete");
+    s.execute("paint", &json!({"id": id,"face":"all","material":"Steel"})).unwrap();
+    s.execute("paint", &json!({"id": id,"form":FORM,"face":"end","material":"Glass"})).unwrap();
+    let file = ifc::export(&s.model);
+    let imported = check_painted_box(&file, "Glass", "Steel");
+    assert_eq!(imported.materials["Glass"].transparency, s.model.materials["Glass"].transparency);
+}
+
+fn check_painted_box(file: &str, cap: &str, sides: &str) -> Model {
+    use std::collections::BTreeSet;
+    assert_eq!(file.matches("=IFCFACETEDBREP(").count(), 1);
+    assert!(!file.contains("IFCEXTRUDEDAREASOLID"));
+    let face_ids: BTreeSet<_> = file.lines().filter_map(|l| l.split_once("=IFCFACE(").map(|(id, _)| id)).collect();
+    assert_eq!(face_ids.len(), 12);
+    let styled: BTreeSet<_> =
+        file.lines().filter_map(|l| l.split_once("=IFCSTYLEDITEM(")?.1.split(',').next()).filter(|id| face_ids.contains(id)).collect();
+    assert_eq!(styled, face_ids, "each triangle has its own surface style");
+    let model = reimport(file);
+    let c = model.elements.values().find_map(|e| if let Element::Component(c) = e { Some(c) } else { None }).unwrap();
+    let pieces = model.component_local_pieces(c);
+    assert!((volume(&pieces) - 400_000.).abs() < 1.);
+    let top = pieces.iter().find(|p| p.material == cap).unwrap();
+    assert_eq!(top.tris.len(), 2);
+    assert!(top.tris.iter().flatten().all(|p| (p[2] - 40.).abs() < 1e-6));
+    assert_eq!(pieces.iter().find(|p| p.material == sides).unwrap().tris.len(), 10);
+    model
 }
