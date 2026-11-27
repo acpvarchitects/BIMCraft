@@ -148,6 +148,7 @@ fn sample_v2() -> String {
         &format!("PARAM\t{HANDLE}\tHandle\tFAMILYTYPE\t-2000080\t7\t1\t\t1\t0"),
         &format!("PARAM\t{COST}\tCost\tCURRENCY\t\t7\t1\t\t1\t0"),
         &format!("PARAM\t{DOCS}\tDatasheet\tURL\t\t7\t1\t\t1\t0"),
+        "PARAM\t71112222-3333-4444-8555-666677778888\tFlow\tHVAC_AIR_FLOW\t\t7\t1\t\t1\t0",
         "",
     ]
     .join("\r\n")
@@ -195,16 +196,19 @@ fn a_hand_written_file_in_revits_layout_is_read_in_versions_2_and_1() {
     );
     let handle = find(&r, "Handle").unwrap_or_default();
     assert_eq!((handle["kind"].clone(), handle["of"].clone()), (json!("familytype"), json!("furniture")));
-    // A type BIMCraft has no kind for is listed as it is, with its line, and kept when the file is written again.
     let cost = find(&r, "Cost").unwrap_or_default();
     assert_eq!(
         (cost["kind"].clone(), cost["datatype"].clone(), cost["line"].clone()),
         (json!("currency"), json!("CURRENCY"), json!(13)),
         "{cost}"
     );
+    // The unsupported HVAC type stays in the shared dictionary, including its original line.
+    let flow = find(&r, "Flow").unwrap();
+    assert_eq!((flow["kind"].clone(), flow["datatype"].clone(), flow["line"].clone()), (Value::Null, json!("HVAC_AIR_FLOW"), json!(15)));
     run(&mut s, "shared_parameters", json!({"action": "add_group", "path": v2, "group": "More"}));
     let again = run(&mut s, "shared_parameters", json!({"path": v2}));
     assert_eq!(find(&again, "Cost").map(|c| c["datatype"].clone()), Some(json!("CURRENCY")));
+    assert_eq!(find(&again, "Flow").map(|p| p["datatype"].clone()), Some(json!("HVAC_AIR_FLOW")));
     assert_eq!(again["groups"][2], json!({"id": 8, "name": "More", "parameters": []}), "a new group takes the next id");
     // Version 1, UTF-16: what it doesn't say is what Revit takes then, a parameter that may be changed and has no description.
     let v1 = d.join("v1.txt");
@@ -224,8 +228,9 @@ fn a_hand_written_file_in_revits_layout_is_read_in_versions_2_and_1() {
             Some((Kind::Length, None)),
             Some((Kind::Integer, None)),
             Some((Kind::FamilyType, Some(Category::Furniture))),
-            None,
-            Some((Kind::Url, None))
+            Some((Kind::Currency, None)),
+            Some((Kind::Url, None)),
+            None
         ]
     );
     let _ = std::fs::remove_dir_all(d);
@@ -387,7 +392,7 @@ fn the_commands_refuse_what_they_cant_do_and_leave_the_file_as_it_was() {
         (sp(json!({"path": path, "action": "load", "family": "Nowhere", "name": "Fire Rating"})), "Nowhere"),
         (sp(json!({"path": path, "action": "load", "family": "Cabinet", "name": "Fire Rating", "under": "two\nlines"})), "under"),
         (sp(json!({"path": path, "action": "load", "family": "Cabinet", "name": "Fire Rating", "instance": "x"})), "instance"),
-        (sp(json!({"path": unknown, "action": "load", "family": "Cabinet", "name": "Cost"})), "line 13"),
+        (sp(json!({"path": unknown, "action": "load", "family": "Cabinet", "name": "Flow"})), "line 15"),
         (sp(json!({"path": twice, "action": "load", "family": "Cabinet", "name": "Fire Rating"})), "`guid`"),
         (sp(json!({"path": path, "action": "export", "family": "Nowhere"})), "Nowhere"),
         (sp(json!({"path": path, "action": "export", "family": "Shelf"})), "no shared parameters"),

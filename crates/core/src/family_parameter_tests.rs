@@ -564,5 +564,6 @@ fn p1_adaptive_evaluation_replays_currency_and_preserves_numeric_looking_text() 
     assert!(matches!(report.parameters["Price"], crate::family::Val::Currency(_)));
     assert_eq!(report.parameters["Reference"], crate::family::Val::Text("12.5000".into()));
     let definition: crate::adaptive::Definition = serde_json::from_value(result["definition"].clone()).unwrap();
-    assert_eq!(report.replay(&definition), report);
+    // The command report omits the adaptive evaluator's private winding cache. Compare its complete public payload.
+    assert_eq!(json!(report.replay(&definition)), result["evaluation"]);
 }
