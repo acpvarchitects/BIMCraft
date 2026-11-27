@@ -16,7 +16,7 @@ use crate::csg;
 use crate::font;
 use crate::geom::P2;
 use crate::model::{MAX_COORD, MAX_TEXT};
-use crate::view3d::{P3, add, cross, dot, mul};
+use crate::view3d::{P3, add, cross, dot, mul, sub};
 
 mod bounds;
 pub mod clipboard;
@@ -1283,6 +1283,17 @@ impl Shape {
     }
 }
 
+/// A cut can split triangles along the cutter's planes while leaving a solid's volume intact.
+fn removes_material(before: &[[P3; 3]], after: &[[P3; 3]]) -> bool {
+    let Some(&[origin, ..]) = before.first() else { return false };
+    // Measure about the same nearby point so a placement far from the origin keeps a small cut.
+    let volume = |tris: &[[P3; 3]]| {
+        tris.iter().map(|[a, b, c]| dot(sub(*a, origin), cross(sub(*b, origin), sub(*c, origin)))).sum::<f64>().abs() / 6.0
+    };
+    let original = volume(before);
+    original - volume(after) > (original * 64.0 * f64::EPSILON).max(1e-6)
+}
+
 /// How deep a formula may nest.
 const MAX_DEPTH: usize = 64;
 /// Sides a circle's profile is drawn with.
@@ -2163,6 +2174,17 @@ impl Family {
     /// [`Family::check`], within a tree of nested families: `chain` the names of the families it is nested in, `total` the
     /// nested definitions counted so far ([`nested`]).
     pub(crate) fn check_in(&self, has_material: &dyn Fn(&str) -> bool, chain: &mut Vec<String>, total: &mut usize) -> Result<(), String> {
+        self.check_with_cuts(has_material, chain, total, None)
+    }
+
+    /// During interactive validation, keep which voids removed material from each completed type.
+    fn check_with_cuts(
+        &self,
+        has_material: &dyn Fn(&str) -> bool,
+        chain: &mut Vec<String>,
+        total: &mut usize,
+        mut removed: Option<&mut BTreeMap<String, BTreeSet<usize>>>,
+    ) -> Result<(), String> {
         if let Some(definition) = &self.adaptive {
             definition.check()?;
         }
@@ -2362,6 +2384,8 @@ impl Family {
         let mut solving = constraints::Meter::default();
         let mut meter = nested::Meter::default();
         for t in self.types.keys() {
+            let mut own_cuts = BTreeSet::new();
+            let report = removed.is_some().then_some(&mut own_cuts);
             let pieces = self
                 .values(t, &BTreeMap::new())
                 .and_then(|v| {
@@ -2371,12 +2395,12 @@ impl Family {
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let mut pieces = match self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())? {
                         Cow::Borrowed(_) => {
-                            let mut p = self.build(&v, &mut read, &mut cuts)?;
+                            let mut p = self.build_recording(&v, &mut read, &mut cuts, report)?;
                             p.extend(self.nested_pieces(&v, &mut meter)?);
                             p
                         }
                         Cow::Owned(f) => {
-                            let mut p = f.build(&v, &mut HashMap::new(), &mut cuts)?;
+                            let mut p = f.build_recording(&v, &mut HashMap::new(), &mut cuts, report)?;
                             p.extend(f.nested_pieces(&v, &mut meter)?);
                             p
                         }
@@ -2385,6 +2409,9 @@ impl Family {
                     Ok(pieces)
                 })
                 .map_err(|e| format!("type `{t}`: {e}"))?;
+            if let Some(by_type) = removed.as_deref_mut() {
+                by_type.insert(t.clone(), own_cuts);
+            }
             built += pieces.iter().map(|p| p.tris.len()).sum::<usize>();
             if built > MAX_BUILT {
                 return Err(format!("its types build more than {MAX_BUILT} triangles together"));
@@ -2715,6 +2742,16 @@ impl Family {
         read: &mut HashMap<&'a str, Result<Node, String>>,
         cuts: &mut csg::Meter,
     ) -> Result<Vec<Piece>, String> {
+        self.build_recording(values, read, cuts, None)
+    }
+
+    fn build_recording<'a>(
+        &'a self,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        mut removed: Option<&mut BTreeSet<usize>>,
+    ) -> Result<Vec<Piece>, String> {
         let (mut out, mut voids) = (Vec::new(), Vec::new());
         for i in 0..self.forms.len() {
             let what = format!("form {}", i + 1);
@@ -2736,6 +2773,12 @@ impl Family {
             for piece in out.iter_mut().take(*before) {
                 let tris = csg::subtract(&piece.tris, void, cuts).map_err(|e| format!("form {}: {e}", i + 1))?;
                 if tris != piece.tris {
+                    if let Some(found) = removed.as_deref_mut()
+                        && !found.contains(i)
+                        && removes_material(&piece.tris, &tris)
+                    {
+                        found.insert(*i);
+                    }
                     let (bottom, top) = heights(&tris);
                     *piece = Piece {
                         caps: tris.len(),

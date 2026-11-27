@@ -66,7 +66,8 @@ Window's starter has its two). Before `cuts`, a void cut the wall only if it cut
 their boxes, so the order mattered: a void had to be put first. `Family::check` refuses `cuts` on a solid; the "cuts
 nothing" warning reads it (a void of `host` in a generic family cuts nothing); a work plane-based family's face voids follow
 the same rule as a door's wall: a `both` or a `host` void whatever it overlaps and wherever it is listed, never a `forms`
-one (`Family::face_voids`). In the family document, a void's Properties
+one (`Family::face_voids`). For each type that builds successfully, the validator checks how much material each void actually removes. It warns about
+a void inside a concave notch or an opening that an earlier void already cut. In the family document, a void's Properties
 (Identity Data) has Cuts (Forms and Host, Host, Forms) in a door's or a window's family.
 `Model::migrate` takes a file of 17 to 18 (`Family::pin_cuts`): each void of a door's or a window's family that the old rule didn't cut the wall with, though it reaches into
 it (it overlapped a solid listed before it in any of the family's types), says `forms`, so it cuts what it did; one that cut

@@ -2156,6 +2156,31 @@ fn warnings_are_collected_not_stopped_at_the_first() {
     assert!(e.contains("no area") && e.contains("cuts nothing"), "{e}");
 }
 
+/// A form's bounding box includes a concave notch. The family validator reports whether the type's
+/// actual cuts remove material there, including what an earlier void already removed.
+#[test]
+fn void_warnings_follow_the_material_removed_from_each_family_type() {
+    let mut session = Session::new();
+    run(
+        &mut session,
+        "family",
+        json!({
+        "name":"Notched", "parameters":[{"name":"Width","value":15}],
+        "types":{"Clear":{"Width":15}, "Cuts":{"Width":55}},
+        "forms":[
+            {"profile":[[0,0],[100,0],[100,20],["Width",20],["Width",100],[0,100]],"to":50},
+            {"void":true,"profile":[[30,40],[45,40],[45,60],[30,60]],"from":-5,"to":60},
+            {"void":true,"profile":[[30,40],[45,40],[45,60],[30,60]],"from":-5,"to":60}
+        ]}),
+    );
+    let read = run(&mut session, "family", json!({"name":"Notched"}));
+    let warnings: Vec<_> = read["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    let second = warnings.iter().find(|w| w.contains("form 2") && w.contains("cuts nothing")).unwrap();
+    assert!(second.contains("Clear") && !second.contains("Cuts"), "{warnings:?}");
+    let third = warnings.iter().find(|w| w.contains("form 3") && w.contains("cuts nothing")).unwrap();
+    assert!(third.contains("Clear") && third.contains("Cuts"), "{warnings:?}");
+}
+
 /// What a family is in a file: its own fields, no more and no less, and a project written here read
 /// back whole (ТЗ-003 §6.8). FORMAT 18 grew its `planes` (the datums, always written), a form's `host`, and its `sketch`
 /// in place of its `profile`.
