@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 const FORM: &str = "c21bb82e-ef20-40fb-a093-cce66e4d3458";
 
+#[allow(clippy::panic)] // Include the failing fixture command and arguments in the test output.
 fn run(s: &mut Session, cmd: &str, args: Value) -> Value {
     s.execute(cmd, &args).unwrap_or_else(|error| panic!("{cmd} {args}: {error}"))
 }
@@ -15,6 +16,7 @@ fn setup(forms: Vec<Value>) -> Session {
     run(&mut s, "family", json!({"name":"Panel","types":{"A":{}},"forms":forms}));
     s
 }
+#[allow(clippy::unwrap_used)] // A successful fixture placement must return its element ID.
 fn place(s: &mut Session, x: f64, angle: f64) -> u64 {
     run(s, "component", json!({"family":"Panel","at":[x,0],"angle":angle}))["id"].as_u64().unwrap()
 }
