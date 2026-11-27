@@ -1271,7 +1271,7 @@ rounded down to a power of two. Arcs, circles, swept paths and revolves use the 
 between 32 and 2,048 per turn. The finest target is 1/16 mm. At either limit a chord may stray farther than half a pixel. Framing and model exports use the usual family mesh.
 
 An ordinary build measures its curves' largest chord error. Only a component that can change and whose padded box meets
-the view needs a finer build. A floor plan keeps a form when the ordinary or the finer mesh reaches its view range. A family editor floor plan takes its projection and cut from that same mesh. A fine build
+the view needs a finer build. The displayed mesh determines whether the form reaches the plan's view range. A family editor floor plan takes its projection and cut from that same mesh. A fine build
 that reaches a geometry or CSG limit falls back to the ordinary shape. The drawing cache keys local geometry by family
 definitions, type, instance values, mirroring, adaptive placement and tolerance. The cache retains at most 64 MiB.
 

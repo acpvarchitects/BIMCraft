@@ -394,4 +394,39 @@ mod tests {
         assert!(coarse.refined_cancellable(&s.model, &cam, &look, 0, &|| false).is_none());
         assert_eq!(coarse.refinement_budget(Some(0)), 0);
     }
+    #[test]
+    #[ignore = "measure a settled project camera on a quiet machine"]
+    fn time_settled_project_camera_geometry() {
+        let (mut s, _, camera) = scene();
+        for column in 0..12 {
+            for row in 0..8 {
+                s.execute("component", &json!({"family":"Wheel","at":[(column - 5)*5250, row*5250]})).unwrap();
+            }
+        }
+        let look = Look::of_3d_view(&s.model, None);
+        let now = std::time::Instant::now();
+        let source = Scene::new(&s.model);
+        println!("base: {} triangles in {} placements, {:?}", source.tris.len(), source.placements.len(), now.elapsed());
+        let mut current = source;
+        for (name, cam) in [
+            ("near", camera),
+            ("repeat", camera),
+            ("pan", Camera { target: [12000.0, 0.0, 0.0], ..camera }),
+            ("zoom out", Camera { lens: None, scale: 0.0001, ..camera }),
+        ] {
+            let now = std::time::Instant::now();
+            let next = current.refined_cancellable(&s.model, &cam, &look, 2_000_000, &|| false);
+            let changed = next.is_some();
+            let time = now.elapsed();
+            if let Some(next) = next {
+                current = next;
+            }
+            println!(
+                "{name}: {} triangles, {} fine placements, {} local shapes, changed {changed}, {time:?}",
+                current.tris.len(),
+                current.resolution.chosen.len(),
+                current.shapes.len()
+            );
+        }
+    }
 }
