@@ -355,7 +355,7 @@ msgid "Gate Valve"
 msgstr ""
 
 #: crates/core/src/family.rs:3520
-#: crates/core/src/view3d.rs:2031
+#: crates/core/src/view3d.rs:2037
 msgid "Glass"
 msgstr ""
 

@@ -79,7 +79,7 @@ struct Cache {
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 const MAX_BYTES: usize = 64 << 20;
 
-fn cached(model: &Model, c: &Component, key: &Key, tolerance: f64) -> Shape {
+pub(crate) fn cached(model: &Model, c: &Component, key: &Key, tolerance: f64) -> Shape {
     let id = (tolerance.to_bits(), key.clone());
     {
         let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());

@@ -147,6 +147,7 @@ fn local_envelope(m: &Model, c: &Component) -> Option<[[f64; 3]; 2]> {
 }
 
 mod view;
+pub(crate) use view::cached as fine_shape;
 
 pub(crate) struct Components<'a> {
     view: Option<view::ViewShapes>,
