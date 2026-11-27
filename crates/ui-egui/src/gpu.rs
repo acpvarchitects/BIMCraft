@@ -39,6 +39,29 @@ struct DeviceLoss {
     repaint: OnceLock<egui::Context>,
 }
 
+impl DeviceLoss {
+    /// wgpu delivers a loss only to the callback in place when it happens. Keep that callback
+    /// on the window's device for its lifetime, independently of the lazy 3D pipelines.
+    fn watch(device: &wgpu::Device) -> Arc<Self> {
+        let lost = Arc::new(Self::default());
+        let told = Arc::downgrade(&lost);
+        device.set_device_lost_callback(move |reason, message| {
+            if let Some(loss) = told.upgrade() {
+                let why = if message.is_empty() { format!("{reason:?}") } else { format!("{reason:?}, {message}") };
+                let _ = loss.reason.set(format!("{LOST}: {why}"));
+                if let Some(ctx) = loss.repaint.get() {
+                    ctx.request_repaint();
+                }
+            }
+        });
+        lost
+    }
+
+    fn alive(&self) -> Result<(), String> {
+        self.reason.get().map_or(Ok(()), |why| Err(why.clone()))
+    }
+}
+
 /// A section box: its least corner and its greatest, in the model.
 type Cut = Option<([f64; 3], [f64; 3])>;
 /// An owner's edge, tint and pattern frame, a skin's parts and a segment's ends and colour: 3, 3 and 3 vec4s.
@@ -53,11 +76,13 @@ const WIRE: u64 = 28;
 /// A scan's point (see `Dot`): where it is from the mesh's origin as three floats, its colour and its owner.
 const DOT: u64 = 20;
 
-/// The window's use of the card: whether the user asked for it, the wgpu state it would be made on (none where the window has
-/// no wgpu device, as in every test), the card once it's made, and why the last picture was drawn on the processor, if it was.
+/// The window's device, its loss callback and the optional 3D pipelines. The note explains why a requested
+/// 3D picture was drawn on the processor.
 pub struct Card {
     pub wanted: bool,
-    pub state: Option<RenderState>,
+    state: Option<RenderState>,
+    lost: Option<Arc<DeviceLoss>>,
+    reported_loss: bool,
     pub gpu: Option<Gpu>,
     pub note: Option<String>,
     /// The card was tried and can't draw the 3D view.
@@ -69,7 +94,7 @@ pub struct Card {
 /// Wanted from the start: a window with a card draws on it unless the user says otherwise.
 impl Default for Card {
     fn default() -> Card {
-        Card { wanted: true, state: None, gpu: None, note: None, failed: false, canvas: None }
+        Card { wanted: true, state: None, lost: None, reported_loss: false, gpu: None, note: None, failed: false, canvas: None }
     }
 }
 
@@ -77,11 +102,37 @@ impl Card {
     /// A card already made, as a test has one.
     #[cfg(test)]
     pub(crate) fn with(gpu: Gpu) -> Card {
-        Card { wanted: true, gpu: Some(gpu), ..Card::default() }
+        Card { lost: Some(Arc::clone(&gpu.lost)), gpu: Some(gpu), ..Card::default() }
     }
 
-    /// How the 2D canvas's triangles are drawn on the window's card; none in a window with no wgpu device, as in every test.
+    pub(crate) fn attach(&mut self, state: &RenderState) {
+        if self.state.as_ref().is_some_and(|s| s.device == state.device) {
+            return;
+        }
+        let lost = DeviceLoss::watch(&state.device);
+        *self = Self { wanted: self.wanted, state: Some(state.clone()), lost: Some(lost), ..Self::default() };
+    }
+
+    /// The callback also wakes a window that has yet to open a 3D view.
+    pub(crate) fn watch_window(&self, ctx: &egui::Context) {
+        if let Some(loss) = &self.lost {
+            loss.repaint.get_or_init(|| ctx.clone());
+        }
+    }
+
+    fn loss(&self) -> Option<&String> {
+        self.lost.as_ref()?.reason.get()
+    }
+
+    pub(crate) fn unreported_loss(&self) -> Option<String> {
+        if self.reported_loss { None } else { self.loss().cloned() }
+    }
+
+    /// How the 2D canvas draws kept triangles on a working window device.
     pub(crate) fn canvas(&mut self) -> Option<std::sync::Arc<crate::retained::Pipeline>> {
+        if self.loss().is_some() {
+            return None;
+        }
         if self.canvas.is_none()
             && let Some(state) = &self.state
         {
@@ -92,7 +143,7 @@ impl Card {
 
     /// Whether there is a card the user can ask for.
     pub fn available(&self) -> bool {
-        self.gpu.is_some() || (self.state.is_some() && !self.failed)
+        self.loss().is_none() && (self.gpu.is_some() || (self.state.is_some() && !self.failed))
     }
 
     /// The card's name, as the driver gives it.
@@ -103,12 +154,15 @@ impl Card {
     /// The card, if it's wanted and there is one: made the first time (making it compiles its shaders, which a start with it
     /// off doesn't wait for). One that can't be made is said why in `note`, and not tried again.
     pub fn ready(&mut self) -> Option<&mut Gpu> {
+        if self.loss().is_some() {
+            return None;
+        }
         if self.wanted
             && self.gpu.is_none()
             && !self.failed
-            && let Some(state) = &self.state
+            && let (Some(state), Some(lost)) = (&self.state, &self.lost)
         {
-            match Gpu::new(state) {
+            match Gpu::new(state, lost) {
                 Ok(gpu) => self.gpu = Some(gpu),
                 Err(e) => (self.failed, self.note) = (true, Some(format!("the card failed: {e}"))),
             }
@@ -118,9 +172,17 @@ impl Card {
 
     /// The card given up after `e`, which the note says: the processor draws. One whose device was lost is given up for good, as
     /// one that couldn't be made: a card made again on that device would draw nothing and say nothing.
-    pub(crate) fn give_up(&mut self, e: String) {
-        self.failed |= self.gpu.as_ref().is_some_and(|g| g.alive().is_err());
-        (self.gpu, self.note) = (None, Some(e));
+    pub(crate) fn give_up(&mut self, e: String) -> &str {
+        let why = if let Some(loss) = self.loss().cloned() {
+            self.failed = true;
+            self.reported_loss = true;
+            self.canvas = None;
+            loss
+        } else {
+            e
+        };
+        self.gpu = None;
+        self.note.insert(why)
     }
 }
 
@@ -809,14 +871,17 @@ fn scopes(device: &wgpu::Device) -> [wgpu::ErrorScopeGuard; 2] {
 
 impl Gpu {
     /// The card egui draws on, if it can draw this view: it needs storage buffers in its shaders, which a few older ones lack.
-    pub fn new(state: &RenderState) -> Result<Gpu, String> {
+    fn new(state: &RenderState, lost: &Arc<DeviceLoss>) -> Result<Gpu, String> {
         // OpenGL can't read what the shaders need (a depth texture, buffers in a vertex shader), and when it can't wgpu panics in
         // the shader compiler rather than saying so: the card is for the backends that can.
         if state.adapter.get_info().backend == wgpu::Backend::Gl {
             return Err("needs Vulkan, Metal or DirectX 12, and the window is on OpenGL".into());
         }
         // Whatever else a driver's compiler stops at, it is a reason, not a crash.
-        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Gpu::from_device(state.device.clone(), state.queue.clone())));
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Gpu::from_device(state.device.clone(), state.queue.clone(), Arc::clone(lost))
+        }));
+        lost.alive()?;
         let mut gpu = made.unwrap_or_else(|_| Err("stopped the shader compiler".into()))?;
         gpu.adapter = state.adapter.get_info().name;
         gpu.state = Some(state.clone());
@@ -824,7 +889,8 @@ impl Gpu {
     }
 
     /// A card with no window to show it in: a picture is read back, not shown.
-    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Result<Gpu, String> {
+    fn from_device(device: wgpu::Device, queue: wgpu::Queue, lost: Arc<DeviceLoss>) -> Result<Gpu, String> {
+        lost.alive()?;
         let limits = device.limits();
         if limits.max_storage_buffers_per_shader_stage < 3 || limits.max_color_attachment_bytes_per_sample < 20 {
             return Err("it can't read buffers in its shaders".into());
@@ -1026,16 +1092,7 @@ impl Gpu {
         });
         let segments = (Gpu::storage(&device, SEGMENT), SEGMENT);
         caught(guard)?;
-        let lost = Arc::new(DeviceLoss::default());
-        let told = Arc::downgrade(&lost);
-        device.set_device_lost_callback(move |reason, message| {
-            if let Some(loss) = told.upgrade() {
-                let _ = loss.reason.set(if message.is_empty() { format!("{reason:?}") } else { format!("{reason:?}, {message}") });
-                if let Some(ctx) = loss.repaint.get() {
-                    ctx.request_repaint();
-                }
-            }
-        });
+        lost.alive()?;
         Ok(Gpu {
             device,
             queue,
@@ -1081,16 +1138,7 @@ impl Gpu {
     /// Whether the device is still there: once its callback has said it was lost, why, as the error every draw and upload gives
     /// ([`LOST`] first).
     pub(crate) fn alive(&self) -> Result<(), String> {
-        match self.lost.reason.get() {
-            Some(why) => Err(format!("{LOST}: {why}")),
-            None => Ok(()),
-        }
-    }
-
-    /// Wake a stationary view when its device is lost, including a loss already reported before the view began watching.
-    pub(crate) fn watch_loss(&self, ctx: &egui::Context) -> Result<(), String> {
-        self.lost.repaint.get_or_init(|| ctx.clone());
-        self.alive()
+        self.lost.alive()
     }
 
     /// The card's name, as the driver gives it.
@@ -2202,7 +2250,7 @@ pub(crate) fn alone_on(kind: wgpu::DeviceType) {
 /// The machine's graphics card with no window to show on, for tests; none on a runner that has no adapter (those tests say so
 /// and pass).
 #[cfg(test)]
-pub(crate) fn headless() -> Option<Gpu> {
+pub(crate) fn headless_device(limits: impl FnOnce(&wgpu::Adapter) -> wgpu::Limits) -> Option<eframe::egui_wgpu::WgpuSetupExisting> {
     // Without the debug names a debug build gives each object: tests make cards side by side, and the Vulkan loader looks a name's
     // device up in lists it doesn't lock against another thread making or dropping an instance, which crashes one run in a few.
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -2216,12 +2264,16 @@ pub(crate) fn headless() -> Option<Gpu> {
     }
     alone_on(adapter.get_info().device_type);
     let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_limits: limits_for(&adapter, wgpu::Limits::default()),
-            ..Default::default()
-        }))
-        .ok()?;
-    match Gpu::from_device(device, queue) {
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits(&adapter), ..Default::default() }))
+            .ok()?;
+    Some(eframe::egui_wgpu::WgpuSetupExisting { instance, adapter, device, queue })
+}
+
+#[cfg(test)]
+pub(crate) fn headless() -> Option<Gpu> {
+    let eframe::egui_wgpu::WgpuSetupExisting { device, queue, adapter, .. } = headless_device(|a| limits_for(a, wgpu::Limits::default()))?;
+    let lost = DeviceLoss::watch(&device);
+    match Gpu::from_device(device, queue, lost) {
         Ok(gpu) => Some(gpu),
         // A software adapter may lack what the card needs; a real one that can't draw is a bug to hear about.
         Err(_) if adapter.get_info().device_type == wgpu::DeviceType::Cpu => None,

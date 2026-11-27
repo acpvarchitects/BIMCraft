@@ -2529,9 +2529,9 @@ impl BimApp {
     /// The whole window.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        // What `pace` held is for the next frame, which a window with nothing new to say won't run.
+        self.card.watch_window(&ctx);
         if !self.held.is_empty() {
-            ctx.request_repaint();
+            ctx.request_repaint(); // Deliver the events that `pace` held for the next frame.
         }
         if !self.styled {
             style::apply(&ctx);

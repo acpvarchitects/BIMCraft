@@ -1361,12 +1361,8 @@ impl Orbit {
     /// interface's thread first (meanwhile [`OnCard::Loading`]). One the card can't take gives the card up, and so does a card whose
     /// device was lost, for good. The card's note says why a card wanted draws nothing, as the mesh says.
     pub(crate) fn card_mesh(&mut self, ctx: &egui::Context, card: &mut crate::gpu::Card, ready: bool) -> OnCard {
-        let mut failed = None;
-        // A card whose device was lost draws nothing and says no error of its own: given up, even while the view stands still.
-        if let Some(e) = card.gpu.as_ref().and_then(|g| g.watch_loss(ctx).err()) {
-            failed = Some(card_failed(&e));
-            card.give_up(e);
-        }
+        // A loss can precede the first 3D pipeline or arrive while the view stands still.
+        let mut failed = card.unreported_loss().map(|e| card_failed(card.give_up(e)));
         // Another view's mesh on the card is set aside, and this one's brought back: the picture on the card is not this view's.
         if let Some(gpu) = card.gpu.as_mut()
             && gpu.hold_for(self.slot)
@@ -1384,8 +1380,7 @@ impl Orbit {
                 Ok(true) => {}
                 Ok(false) => return OnCard::Loading,
                 Err(e) => {
-                    failed = Some(card_failed(&e));
-                    card.give_up(e);
+                    failed = Some(card_failed(card.give_up(e)));
                     mesh = None;
                 }
             }
@@ -1436,8 +1431,7 @@ impl Orbit {
                         (drawn, exact) = (true, whole);
                     }
                     Err(e) => {
-                        failed = Some(card_failed(&e));
-                        card.give_up(e);
+                        failed = Some(card_failed(card.give_up(e)));
                     }
                 }
             }
@@ -1483,8 +1477,7 @@ impl Orbit {
                 if let (Some(mesh), Some(gpu)) = (mesh, card.gpu.as_mut()) {
                     plane_marks.clone_into(&mut gpu.marks);
                     if let Err(e) = gpu.draw_capped(mesh, &cam, tints, rgb(color(render::PAPER)), reboxed.or(boxed), caps.as_ref()) {
-                        failed = Some(card_failed(&e));
-                        card.give_up(e);
+                        failed = Some(card_failed(card.give_up(e)));
                         self.shown = None;
                         ctx.request_repaint();
                     }

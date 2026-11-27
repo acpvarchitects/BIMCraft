@@ -386,6 +386,59 @@ fn a_card_lost_hands_the_3d_view_to_the_processor_which_draws_the_model() {
     assert!(!h.state().orbit.on_card);
 }
 
+/// The desktop attaches egui's RenderState at startup. A dead device must be remembered even when the
+/// 3D pipelines never existed, including when the adapter had already failed their limits check.
+fn lose_window_device_before_drawing(try_unsupported_pipelines: bool) {
+    use eframe::egui_wgpu::{RenderState, WgpuConfiguration, WgpuSetup, wgpu};
+    let Some(setup) = crate::gpu::headless_device(|adapter| {
+        let mut limits = crate::gpu::limits_for(adapter, wgpu::Limits::default());
+        if try_unsupported_pipelines {
+            limits.max_storage_buffers_per_shader_stage = 2;
+        }
+        limits
+    }) else {
+        assert!(std::env::var_os("BIMCRAFT_LOST_CARD_DUMP").is_none(), "the device-loss capture requires a working test adapter");
+        eprintln!("no graphics adapter here: a loss before the first 3D view is not driven");
+        return;
+    };
+    let instance = setup.instance.clone();
+    let config = WgpuConfiguration { wgpu_setup: WgpuSetup::Existing(setup), ..Default::default() };
+    let state = pollster::block_on(RenderState::create(&config, &instance, None, Default::default())).unwrap();
+    let (mut h, uploads) = super::light_canvas::app_keeping_uploads(BOX);
+    h.state_mut().use_graphics_card(&state);
+    if try_unsupported_pipelines {
+        assert!(h.state_mut().card.ready().is_none());
+        assert!(h.state().card.note.as_deref().is_some_and(|why| why.contains("can't read buffers")));
+    }
+    assert!(h.state().card.gpu.is_none());
+    state.device.destroy();
+    let _ = state.device.poll(wgpu::PollType::wait_indefinitely());
+    // Receiving the same RenderState again must preserve the latched reason.
+    h.state_mut().use_graphics_card(&state);
+    assert!(!h.state().card.available());
+    press(&mut h, "Default 3D View");
+    assert_eq!(h.state().status.text, RESTART);
+    assert!(h.state().card.failed && h.state().card.gpu.is_none() && !h.state().orbit.on_card);
+    assert!(h.state().card.note.as_deref().is_some_and(|why| why.starts_with(crate::gpu::LOST)));
+    assert!(uploads.last(&h, "view3d").is_some(), "the processor drew the first view");
+    let wall = find(&h, |e| matches!(e, Element::Wall(w) if w.start == P2(0.0, 0.0)));
+    let at = h.state().screen3([5000.0, -100.0, 1500.0]);
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, [wall]);
+    assert!(h.state_mut().card.ready().is_none());
+    assert!(h.state().card.unreported_loss().is_none(), "the next frame must not repeat the restart notice");
+}
+
+#[test]
+fn a_card_lost_before_the_first_3d_view_still_draws_and_picks_on_the_processor() {
+    lose_window_device_before_drawing(false);
+}
+
+#[test]
+fn a_card_lost_after_pipeline_initialization_failed_keeps_the_driver_reason() {
+    lose_window_device_before_drawing(true);
+}
+
 /// Optional full-window capture after a real loss of the logical device used for the 3D view.
 #[test]
 fn lost_card_restart_screenshot() {

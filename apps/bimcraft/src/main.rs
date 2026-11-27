@@ -285,6 +285,10 @@ fn main() -> ExitCode {
     let (_registration, inbox) = fmv_macos_events::Registration::install();
     // The update check runs on a thread of its own, started once the window exists: it never delays the start.
     let start = move |cc: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
+        // Watch the window's device as soon as eframe hands it over. The 3D pipelines are built on demand.
+        if let Some(state) = cc.wgpu_render_state.as_ref() {
+            app.use_graphics_card(state);
+        }
         app.enable_autosave(std::env::temp_dir().join("bimcraft-autosave"), &cc.egui_ctx);
         if let Some(project) = failed_project {
             app.inspect_recovery(project);
@@ -300,10 +304,6 @@ fn main() -> ExitCode {
         // No graphics card: the frames are paced by what they cost the processor, and the status bar says so.
         if let Some(info) = info.filter(|info| bimcraft_ui_egui::pacing::software(info.device_type, &info.name)) {
             app.software_rendering(&info.name);
-        }
-        // The 3D view may be drawn on the card egui draws on, if the user asks (Settings > Performance); it is made then.
-        if let Some(state) = cc.wgpu_render_state.as_ref() {
-            app.use_graphics_card(state);
         }
         let ctx = cc.egui_ctx.clone();
         // The settings sit beside the favorites, in the folder the core finds for the user's own files.
