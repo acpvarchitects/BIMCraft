@@ -458,6 +458,7 @@ fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
     for (name, instance) in [("Illustration", false), ("Photograph", true)] {
         run(&mut s, "family", json!({"name":"Cabinet","parameter":{"name":name,"kind":"image","value":key,"instance":instance}}));
     }
+    run(&mut s, "family", json!({"name":"Cabinet","types":{"Large":{"Illustration":null}}}));
     run(&mut s, "family", json!({"name":"Cabinet","save":file}));
     let written = std::fs::read_to_string(&file).unwrap();
     assert_eq!(written.matches("\"png\"").count(), 1);
@@ -468,6 +469,8 @@ fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
     assert!(!fresh.model.images.contains_key(&key));
     run(&mut fresh, "family", json!({"path":file}));
     assert_eq!(fresh.model.images[&key].size(), (4, 3));
+    let empty = place(&mut fresh, "Large", json!({}));
+    assert!(values(&fresh, empty)["Illustration"].is_null());
     let id = place(&mut fresh, "Small", json!({}));
     assert_eq!(values(&fresh, id)["Illustration"], key);
     assert_eq!(values(&fresh, id)["Photograph"], key);

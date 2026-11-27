@@ -17743,6 +17743,16 @@ fn family(s: &mut Session, p: &Value) -> R {
         let mut types = serde_json::to_value(&f.types).map_err(|e| bad(c, e))?;
         merge(&mut types, v);
         f.types = serde_json::from_value(types).map_err(|e| field("types", e))?;
+        // Clearing an image is an explicit empty picture, even if the family supplies a default.
+        for (ty, patch) in v.as_object().into_iter().flatten() {
+            if let Some(set) = f.types.get_mut(ty) {
+                for p in f.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
+                    if patch.get(&p.name).is_some_and(Value::is_null) {
+                        set.insert(p.name.clone(), Value::Null);
+                    }
+                }
+            }
+        }
     }
     // Renaming, checked before the model is touched: onto a name another family has, refused.
     let rename = match string(c, &p, "rename")? {
