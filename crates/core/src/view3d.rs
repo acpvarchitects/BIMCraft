@@ -5433,7 +5433,8 @@ impl Camera {
     pub fn flown(self, step: P3, around: f64, up: f64) -> Camera {
         let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
         let (around, up) = (finite(around), finite(up));
-        let turned = self.orbit_about(around, up, self.eye().unwrap_or(self.target));
+        // Translating or holding still leaves the target out of the rotation's floating-point round trip.
+        let turned = if around == 0.0 && up == 0.0 { self } else { self.orbit_about(around, up, self.eye().unwrap_or(self.target)) };
         let (back, right, _) = turned.axes();
         let [ahead, aside, rise] = step.map(finite);
         let moved = add(add(mul(back, -ahead), mul(right, aside)), [0.0, 0.0, rise]);
@@ -6153,6 +6154,9 @@ mod tests {
         assert!(near(moved.eye().unwrap(), [500.0, -9_000.0, 1_800.0]), "{:?}", moved.eye());
         assert!(near(moved.target, [500.0, 1_000.0, 1_800.0]), "{:?}", moved.target);
         assert!((moved.eye_distance().unwrap() - cam.eye_distance().unwrap()).abs() < 1e-6);
+        // An idle frame keeps even an oblique perspective camera exactly still.
+        let oblique = Camera { azimuth: AZIMUTH, elevation: ELEVATION, target: [1234.5, 678.9, 1600.0], ..cam };
+        assert_eq!(oblique.flown([0.0; 3], 0.0, 0.0), oblique);
         // What isn't a number moves nothing.
         assert_eq!(cam.flown([f64::NAN, f64::INFINITY, 0.0], f64::NAN, 0.0), cam);
     }
