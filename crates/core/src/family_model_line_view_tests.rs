@@ -364,7 +364,7 @@ fn nested_model_line_uses_selected_type_visible_instance_and_placement_owning_th
     assert_eq!(line_picks(&s.model, [4950., 100., 500.]), [a]);
     assert!(line_picks(&s.model, [4550., -100., 500.]).is_empty());
     run(&mut s, "modify", json!({"id":a,"params":{"On":0}}));
-    let Some(crate::model::Element::Component(c)) = s.model.elements.get(a) else { unreachable!() };
+    let Some(crate::model::Element::Component(c)) = s.model.elements.get(a) else { panic!("expected placed component {a}") };
     assert!(s.model.component_model_lines(c, None, false).is_empty());
     assert!(line_picks(&s.model, [4950., 100., 500.]).is_empty());
 }
@@ -411,7 +411,7 @@ fn nested_model_line_shared_path_stops_at_unshared_parent_and_obeys_depth_limit(
         let mut s = Session::new();
         run(&mut s, "family", json!({"name":"Outer","definition":nest("Middle",nest("Leaf",part,middle),false)}));
         let host = id_of(run(&mut s, "component", json!({"family":"Outer","type":"A","at":[0,0],"offset":500})));
-        let Some(crate::model::Element::Component(c)) = s.model.elements.get(host) else { unreachable!() };
+        let Some(crate::model::Element::Component(c)) = s.model.elements.get(host) else { panic!("expected placed host {host}") };
         let lines = s.model.placed_model_lines(c);
         assert_eq!(lines[0].nested.len(), expected_depth);
         assert!(close(lines[0].ends[0], [20., 0., 500.]));
