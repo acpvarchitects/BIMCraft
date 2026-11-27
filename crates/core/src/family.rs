@@ -34,6 +34,7 @@ pub mod purge;
 pub(crate) mod reload;
 pub mod select;
 pub mod sketch;
+mod through;
 mod validate;
 pub mod views;
 pub mod visibility;
@@ -2382,12 +2383,12 @@ impl Family {
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let mut pieces = match self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())? {
                         Cow::Borrowed(_) => {
-                            let mut p = self.build(&MeshKernel, &v, &mut read, &mut cuts)?;
+                            let mut p = self.build(&MeshKernel::PROFILE, &v, &mut read, &mut cuts)?;
                             p.extend(self.nested_pieces(&v, &mut meter)?);
                             p
                         }
                         Cow::Owned(f) => {
-                            let mut p = f.build(&MeshKernel, &v, &mut HashMap::new(), &mut cuts)?;
+                            let mut p = f.build(&MeshKernel::PROFILE, &v, &mut HashMap::new(), &mut cuts)?;
                             p.extend(f.nested_pieces(&v, &mut meter)?);
                             p
                         }
@@ -2594,7 +2595,7 @@ impl Family {
         meter: &mut nested::Meter,
     ) -> Result<Vec<Piece>, String> {
         let flexed = self.flexed(values).map_err(|e| e.to_string())?;
-        let mut pieces = flexed.build(&MeshKernel, values, &mut HashMap::new(), &mut csg::Meter::default())?;
+        let mut pieces = flexed.build(&MeshKernel::PROFILE, values, &mut HashMap::new(), &mut csg::Meter::default())?;
         pieces.extend(flexed.nested_pieces(values, meter)?);
         if let Some(definition) = &self.adaptive {
             pieces.extend(definition.evaluate(values, placement.unwrap_or(&definition.preview)).pieces());
@@ -2757,18 +2758,33 @@ impl Family {
                 continue;
             };
             if !form.void {
-                solids.push(solid);
+                solids.push((i, solid, false));
             } else if form.cuts().forms() {
                 voids.push((i, solids.len(), kernel.cutter(solid)));
             }
         }
-        // Each void cuts only the solids that precede it. A host-only void never enters this list.
-        for (i, before, void) in &voids {
-            for solid in &mut solids[..*before] {
-                kernel.cut(solid, void, cuts).map_err(|e| format!("form {}: {e}", i + 1))?;
+        // A solid may be swept with all the voids passing through it as profile holes. If any reaching cutter
+        // needs a general boolean, run the original cuts in authored order with their entire CSG budget.
+        if kernel.profile_holes() && !voids.is_empty() {
+            let mut profiles = through::Profiles::default();
+            for (form, solid, swept) in &mut solids {
+                let start = voids.partition_point(|(i, _, _)| *i <= *form);
+                let cutters = voids[start..].iter().filter(|(_, _, tool)| kernel.may_cut(solid, tool)).map(|(i, _, _)| *i);
+                if let Some(profile) = profiles.through(self, *form, cutters, values, read)
+                    && kernel.sweep_holes(solid, &profile)
+                {
+                    *swept = true;
+                }
             }
         }
-        Ok(solids.into_iter().map(Into::into).filter(|p: &Piece| !p.tris.is_empty()).collect())
+        for (i, before, void) in &voids {
+            for (_, solid, swept) in &mut solids[..*before] {
+                if !*swept {
+                    kernel.cut(solid, void, cuts).map_err(|e| format!("form {}: {e}", i + 1))?;
+                }
+            }
+        }
+        Ok(solids.into_iter().map(|(_, solid, _)| solid.into()).filter(|p: &Piece| !p.tris.is_empty()).collect())
     }
 
     /// Form `i`'s own solid, sized by `values`, before any void cuts it: `None` where its `visible`
@@ -2779,7 +2795,7 @@ impl Family {
         values: &BTreeMap<String, Val>,
         read: &mut HashMap<&'a str, Result<Node, String>>,
     ) -> Result<Option<Piece>, String> {
-        MeshKernel.form(self, &self.forms[i], values, read)
+        MeshKernel::PROFILE.form(self, &self.forms[i], values, read)
     }
 
     fn mesh_form<'a>(
