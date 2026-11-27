@@ -4240,6 +4240,47 @@ mod tests {
         dangling(&f);
     }
 
+    fn check_shaped_window_volume(shape: crate::host_void_tests::shaped::Shape) {
+        let (s, _, window) = shape.placed();
+        let expected = 5.4 - shape.cut_volume(&s, window) / 1e9;
+        let f = export(&s.model);
+        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
+        assert!((q["NetVolume"] - expected).abs() < 1e-6, "{shape:?}: {q:?}, expected {expected} cubic metres");
+    }
+
+    #[test]
+    fn a_splayed_windows_net_wall_volume_follows_the_changing_section() {
+        check_shaped_window_volume(crate::host_void_tests::shaped::Shape::Splayed);
+    }
+
+    #[test]
+    fn a_half_splayed_windows_net_wall_volume_accounts_for_both_voids() {
+        check_shaped_window_volume(crate::host_void_tests::shaped::Shape::HalfSplayed);
+    }
+
+    #[test]
+    fn an_arch_to_rect_windows_net_wall_volume_follows_its_changing_section() {
+        check_shaped_window_volume(crate::host_void_tests::shaped::Shape::ArchToRect);
+    }
+
+    #[test]
+    fn a_roof_attached_walls_net_volume_includes_its_splayed_opening() {
+        use crate::graphics::testing::run;
+        use crate::host_void_tests::shaped::Shape;
+        let (mut s, wall, window) = Shape::Splayed.placed();
+        let roof = run(&mut s, "roof", json!({"boundary": [[0,0],[6000,0],[6000,5000],[0,5000]], "slope":30, "overhang":0}));
+        run(&mut s, "modify", json!({"id":wall, "attach_top":roof["id"]}));
+        let mesh = s.model.opening_voids(&s.model.elements[&window]);
+        let top = mesh.iter().flatten().flatten().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
+        let prisms = walls::prisms(&s.model, wall, false);
+        assert!(!prisms.is_empty());
+        assert!(prisms.iter().all(|prism| prism.ring.iter().all(|p| prism.top.at(*p) > top)), "the entire void is below the clipped top");
+        let f = export(&s.model);
+        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
+        let cut = Shape::Splayed.cut_volume(&s, window) / 1e9;
+        assert!((q["GrossVolume"] - q["NetVolume"] - cut).abs() < 1e-6, "{q:?}, expected a reduction of {cut} cubic metres");
+    }
+
     #[test]
     fn an_attached_wall_of_no_known_thickness_has_no_side_areas() {
         use crate::graphics::testing::{house, run};
