@@ -39,6 +39,14 @@ fn scale_band(scale: f64, previous: Option<f64>) -> Option<f64> {
 }
 
 impl Scene {
+    /// Resolve a surface picked from this project scene using the exact tessellation displayed for that component.
+    pub fn component_face(&self, model: &Model, hit: Surface) -> Option<crate::paint::FaceAt> {
+        let Some(choice) = self.resolution.chosen.get(&hit.id) else { return model.component_face(hit.id, hit.at, hit.normal) };
+        let Element::Component(component) = model.elements.get(hit.id)? else { return None };
+        let placement = model.component_placement(component);
+        Model::face_on_pieces(choice.pieces.iter().map(|p| placement.solid(p)), hit.at, hit.normal)
+    }
+
     fn curve_metrics(&self, m: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<&BTreeMap<Key, Metric>> {
         if self.resolution.metrics.get().is_none() {
             let mut metrics = BTreeMap::new();
@@ -270,6 +278,35 @@ mod tests {
         let camera =
             Camera { azimuth: -90.0, elevation: 0.0, scale: 0.4, target: [0.0, 0.0, 0.0], width: 700, height: 500, lens: Some(35.0) };
         (s, ids, camera)
+    }
+
+    #[test]
+    fn a_pick_on_the_refined_wheel_resolves_the_visible_authored_side() {
+        let (s, ids, camera) = scene();
+        let m = &s.model;
+        let ordinary = Scene::new(m);
+        let fine = ordinary.refined_cancellable(m, &camera, &Look::of_3d_view(m, None), 1_000_000, &|| false).unwrap();
+        let id = ids[0];
+        let Some(Element::Component(c)) = m.elements.get(id) else { panic!("wheel") };
+        let placed = m.component_placement(c);
+        let choice = &fine.resolution.chosen[&id];
+        for p in choice.pieces.iter().map(|p| placed.solid(p)) {
+            for (t, k) in p.tris.iter().zip(&p.faces) {
+                let key = &p.keys[*k as usize];
+                if !matches!(key, crate::family::FormFace::Side { .. } | crate::family::FormFace::Edge(_)) {
+                    continue;
+                }
+                let at = mul(add(add(t[0], t[1]), t[2]), 1.0 / 3.0);
+                let normal = unit(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+                let hit = Surface { id, at, normal };
+                if ordinary.component_face(m, hit).is_none() {
+                    let resolved = fine.component_face(m, hit).expect("point on the visible finer face");
+                    assert_eq!((&resolved.face, resolved.form), (key, p.form));
+                    return;
+                }
+            }
+        }
+        panic!("the ordinary chords must lie over one millimetre away from at least one refined side");
     }
 
     #[test]

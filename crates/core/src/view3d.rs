@@ -152,6 +152,8 @@ pub(crate) struct Tri {
     /// What part of its element it is, where the element has parts a view shows apart (a stair's: [`StairPart::tag`]);
     /// 0, the whole.
     part: u8,
+    /// One plus the library index of a painted component surface, or zero for an unpainted triangle.
+    paint: u32,
 }
 
 /// The bits of a skin that hold the texture.
@@ -239,8 +241,8 @@ impl Frame {
             at(a.0, c.1, z.1),
         ];
         for [i, j, k, l] in [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]] {
-            out.push(Tri { p: [v[i], v[j], v[k]], owner, color, tex, curve: None, face: None, vis: 0, part: 0 });
-            out.push(Tri { p: [v[i], v[k], v[l]], owner, color, tex, curve: None, face: None, vis: 0, part: 0 });
+            out.push(Tri { p: [v[i], v[j], v[k]], owner, color, tex, curve: None, face: None, vis: 0, part: 0, paint: 0 });
+            out.push(Tri { p: [v[i], v[k], v[l]], owner, color, tex, curve: None, face: None, vis: 0, part: 0, paint: 0 });
         }
     }
 }
@@ -261,8 +263,9 @@ pub(crate) enum Solid {
     Mesh { owner: Id, color: Rgb, tex: u32, tris: Vec<[P3; 3]>, caps: usize, round: bool, shared: bool, cut: bool, vis: u32, skins: Skins },
 }
 
-/// What each triangle of a [`Solid::Mesh`] is shaded in where they aren't all its own colour: a family form's paint.
-pub(crate) type Skins = Option<Arc<Vec<(Rgb, u32)>>>;
+/// What each triangle of a [`Solid::Mesh`] is shaded in where they aren't all its own colour: a family form's paint, or a
+/// project's of a component's faces; and, third, the material a component's face is painted ([`Tri::paint`]; 0, none).
+pub(crate) type Skins = Option<Arc<Vec<(Rgb, u32, u32)>>>;
 
 /// The colour and texture of each triangle of family piece `piece`, where its form paints some of its faces (FE-16c-1): a
 /// painted face's in its material's, the rest in `own`. None where none is painted.
@@ -275,25 +278,45 @@ fn piece_skins(m: &Model, piece: &crate::family::Piece, own: (Rgb, u32)) -> Skin
     if looks.iter().all(Option::is_none) {
         return None;
     }
-    Some(Arc::new(piece.faces.iter().map(|k| looks.get(*k as usize).copied().flatten().unwrap_or(own)).collect()))
+    let (r, t) = own;
+    Some(Arc::new(piece.faces.iter().map(|k| looks.get(*k as usize).copied().flatten().map_or((r, t, 0), |(c, x)| (c, x, 0))).collect()))
 }
 
-/// The colour and texture of each triangle of component `c`'s piece `piece` (FE-16c-2): a face the project paints in its
-/// material, else the whole component's `all`, else the family's paint ([`piece_skins`]'s), else `own`. None where nothing of
-/// it is painted. [`painted`] leaves components to this.
+impl Scene {
+    /// Triangle `i`'s corners, if it has one.
+    pub(crate) fn corners_of(&self, i: u32) -> Option<[P3; 3]> {
+        self.tris.get(i as usize).map(|t| t.p)
+    }
+
+    /// The material triangle `i` is painted, as a component's face ([`Tri::paint`]): one more than its place in the library;
+    /// 0, none.
+    pub(crate) fn paint_of(&self, i: u32) -> u32 {
+        self.tris.get(i as usize).map_or(0, |t| t.paint)
+    }
+}
+
+/// One more than where material `name` is in the library; 0 where it isn't.
+fn ordinal(m: &Model, name: &str) -> u32 {
+    m.materials.keys().position(|k| k == name).map_or(0, |i| u32::try_from(i + 1).unwrap_or(0))
+}
+
+/// The colour and texture of each triangle of component `c`'s piece `piece` (FE-16c-2), and the material it is painted: a
+/// face the project paints in its material, else the whole component's `all`, else the family's paint, else `own` (and 0).
+/// None where nothing of it is painted. [`painted`] leaves components to this.
 fn component_skins(m: &Model, c: &crate::model::Component, piece: &crate::family::Piece, own: (Rgb, u32)) -> Skins {
-    let look = |name: &str| m.materials.get(name).map(|x| (Rgb(x.color[0], x.color[1], x.color[2]), skin(m, name)));
+    let look = |name: &str| m.materials.get(name).map(|x| (Rgb(x.color[0], x.color[1], x.color[2]), skin(m, name), ordinal(m, name)));
     if piece.faces.len() != piece.tris.len() {
         // Untagged: only the whole component's paint names it.
         let all = c.params.get(paint::KEY).and_then(|p| p.get("all")).and_then(serde_json::Value::as_str).and_then(look)?;
         return Some(Arc::new(vec![all; piece.tris.len()]));
     }
     let names = crate::paint::piece_paint(c, piece);
-    let looks: Vec<Option<(Rgb, u32)>> = names.iter().map(|n| n.as_deref().and_then(look)).collect();
+    let looks: Vec<Option<(Rgb, u32, u32)>> = names.iter().map(|n| n.as_deref().and_then(look)).collect();
     if looks.iter().all(Option::is_none) {
         return None;
     }
-    Some(Arc::new(piece.faces.iter().map(|k| looks.get(*k as usize).copied().flatten().unwrap_or(own)).collect()))
+    let (r, t) = own;
+    Some(Arc::new(piece.faces.iter().map(|k| looks.get(*k as usize).copied().flatten().unwrap_or((r, t, 0))).collect()))
 }
 
 /// Retained geometry with per-snapshot appearance. Copying prepared work shares
@@ -610,6 +633,7 @@ impl Solid {
                 for [a, b, c] in geom::triangulate(ring) {
                     let pt = |i: usize| ring.get(i).copied().unwrap_or_default();
                     out.push(Tri {
+                        paint: 0,
                         p: [at(pt(a), top), at(pt(b), top), at(pt(c), top)],
                         owner,
                         color,
@@ -620,6 +644,7 @@ impl Solid {
                         part,
                     });
                     out.push(Tri {
+                        paint: 0,
                         p: [at(pt(a), bottom), at(pt(c), bottom), at(pt(b), bottom)],
                         owner,
                         color,
@@ -640,8 +665,8 @@ impl Solid {
                     let curve = curve
                         .filter(|(c, _)| (b - a).unit().cross((a - *c).unit()).abs() > 0.5)
                         .map(|(c, r)| (owner, usize::from(((a + b) * 0.5).dist(c) > r)));
-                    out.push(Tri { p: [a0, b0, b1], owner, color, tex, curve, face: None, vis, part });
-                    out.push(Tri { p: [a0, b1, a1], owner, color, tex, curve, face: None, vis, part });
+                    out.push(Tri { p: [a0, b0, b1], owner, color, tex, curve, face: None, vis, part, paint: 0 });
+                    out.push(Tri { p: [a0, b1, a1], owner, color, tex, curve, face: None, vis, part, paint: 0 });
                 }
             }
             // Each surface, and each flat face, keyed by its first triangle's place in `out`, which no other form's shares.
@@ -655,8 +680,9 @@ impl Solid {
                     facets(tris)
                 };
                 for (i, ((p, s), f)) in tris.iter().zip(surfaces).zip(faces).enumerate() {
-                    let (color, tex) = skins.as_ref().and_then(|s| s.get(i).copied()).unwrap_or((*color, *tex));
+                    let (color, tex, paint) = skins.as_ref().and_then(|s| s.get(i).copied()).unwrap_or((*color, *tex, 0));
                     out.push(Tri {
+                        paint,
                         p: *p,
                         owner: *owner,
                         color,
@@ -2180,12 +2206,12 @@ fn prism(out: &mut Vec<Tri>, owner: Id, (color, tex): (Rgb, u32), face: &[P3], r
     let up = |p: P3| [p[0], p[1], p[2] + rise];
     let pt = |i: usize| face.get(i).copied().unwrap_or_default();
     for [a, b, c] in geom::triangulate(&plan(face)) {
-        out.push(Tri { p: [up(pt(a)), up(pt(b)), up(pt(c))], owner, color, tex, curve: None, face: None, vis: 0, part: 0 });
-        out.push(Tri { p: [pt(a), pt(c), pt(b)], owner, color, tex, curve: None, face: None, vis: 0, part: 0 });
+        out.push(Tri { p: [up(pt(a)), up(pt(b)), up(pt(c))], owner, color, tex, curve: None, face: None, vis: 0, part: 0, paint: 0 });
+        out.push(Tri { p: [pt(a), pt(c), pt(b)], owner, color, tex, curve: None, face: None, vis: 0, part: 0, paint: 0 });
     }
     for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
-        out.push(Tri { p: [*a, *b, up(*b)], owner, color, tex, curve: None, face: None, vis: 0, part: 0 });
-        out.push(Tri { p: [*a, up(*b), up(*a)], owner, color, tex, curve: None, face: None, vis: 0, part: 0 });
+        out.push(Tri { p: [*a, *b, up(*b)], owner, color, tex, curve: None, face: None, vis: 0, part: 0, paint: 0 });
+        out.push(Tri { p: [*a, up(*b), up(*a)], owner, color, tex, curve: None, face: None, vis: 0, part: 0, paint: 0 });
     }
 }
 
@@ -5480,6 +5506,46 @@ impl Image {
         (x >= 0.0 && y >= 0.0 && x < w && y < h).then(|| y as usize * self.width as usize + x as usize)
     }
 
+    /// FE-16c-2: the triangles of `scene` (the scene it was drawn of) that it shows somewhere, each once, of the elements
+    /// `among`, with their elements.
+    pub(crate) fn shown_of(&self, scene: &Scene, among: &BTreeSet<Id>, cancelled: &dyn Fn() -> bool) -> Option<BTreeMap<u32, Id>> {
+        let mut out = BTreeMap::new();
+        let mut last = u32::MAX;
+        for (k, &t) in self.hit.iter().enumerate() {
+            if k % 16384 == 0 && cancelled() {
+                return None;
+            }
+            if t == last || out.contains_key(&t) {
+                last = t;
+                continue;
+            }
+            last = t;
+            if let Some(tri) = scene.tris.get(t as usize).filter(|tri| among.contains(&tri.owner)) {
+                out.insert(t, tri.owner);
+            }
+        }
+        Some(out)
+    }
+
+    /// FE-16c-2: the line from pixel `a` to pixel `b` inked in `color`, only on the pixels that show one of triangles `on`
+    /// frontmost, never lightening one.
+    pub(crate) fn ink(&mut self, a: (f64, f64), b: (f64, f64), on: &BTreeSet<u32>, Rgb(r, g, bl): Rgb) {
+        if ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite() && v.abs() < 1e7) {
+            return;
+        }
+        for (x, y) in wire_pixels(P2(a.0, a.1), P2(b.0, b.1)) {
+            let Some(at) = self.index(x as f64, y as f64) else { continue };
+            if !self.hit.get(at).is_some_and(|t| on.contains(t)) {
+                continue;
+            }
+            if let Some(px) = self.rgba.get_mut(4 * at..4 * at + 3) {
+                for (c, ink) in px.iter_mut().zip([r, g, bl]) {
+                    *c = (*c).min(ink);
+                }
+            }
+        }
+    }
+
     /// Whether it is `other` to the pixel: its colours, and what each pixel picks, its face, and whether it's covered.
     #[cfg(test)]
     pub(crate) fn same_as(&self, other: &Image) -> Result<(), String> {
@@ -5864,8 +5930,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn triangle_paint_fits_existing_triangle_storage() {
+        assert_eq!(std::mem::size_of::<Tri>(), 128);
+    }
+
+    #[test]
     fn a_grounds_texture_lies_in_plan_so_one_paving_runs_over_its_folds() {
-        let tri = |p: [P3; 3]| Tri { p, owner: 100000, color: Rgb(0, 0, 0), tex: 0, curve: None, face: None, vis: 0, part: 0 };
+        let tri = |p: [P3; 3]| Tri { p, owner: 100000, color: Rgb(0, 0, 0), tex: 0, curve: None, face: None, vis: 0, part: 0, paint: 0 };
         let flat = tri([[0.0, 0.0, 0.0], [1000.0, 0.0, 0.0], [0.0, 1000.0, 0.0]]);
         // 30° up: still a ground, so the same plan's axes, and one paving over both.
         let graded = tri([[0.0, 0.0, 0.0], [1000.0, 0.0, 0.0], [0.0, 1000.0, 577.0]]);
@@ -6046,7 +6117,7 @@ mod tests {
 
     #[test]
     fn coplanar_triangles_share_a_plane_and_degenerate_ones_each_their_own() {
-        let tri = |p: [P3; 3]| Tri { p, owner: 1, color: EDGE, tex: 0, curve: None, face: None, vis: 0, part: 0 };
+        let tri = |p: [P3; 3]| Tri { p, owner: 1, color: EDGE, tex: 0, curve: None, face: None, vis: 0, part: 0, paint: 0 };
         // A face's triangles a micron off its plane, as a file rounds them, are one plane;
         // triangles with no area are each their own, and many of them stay quick.
         let mut tris: Vec<Tri> = (0..200)
@@ -6333,7 +6404,7 @@ mod tests {
         assert!((2 * n..4 * n).all(|i| normal(i).iter().all(|v| v[2].abs() < 1e-9)));
         assert!((4 * n..5 * n).all(|i| normal(i)[0][2] > 0.4 && normal(i)[1][2] > 0.4 && normal(i)[2][2] > 1.0 - 1e-9));
         // Triangles with corners that aren't numbers, or no area, have none, and don't crash it.
-        let odd = |p: [P3; 3]| Tri { p, owner: 1, color: EDGE, tex: 0, curve: Some((1, 0)), face: None, vis: 0, part: 0 };
+        let odd = |p: [P3; 3]| Tri { p, owner: 1, color: EDGE, tex: 0, curve: Some((1, 0)), face: None, vis: 0, part: 0, paint: 0 };
         let odd = [
             odd([[f64::NAN; 3]; 3]),
             odd([[f64::INFINITY; 3]; 3]),

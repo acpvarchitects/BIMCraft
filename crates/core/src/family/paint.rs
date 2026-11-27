@@ -224,13 +224,22 @@ impl crate::model::Model {
     /// nearest triangle that faces that way ([`FormFace`]), with its form's GUID and the nested instances down to it
     /// (FE-16c-2), what Paint clicks name. None where `id` is no component or no triangle of it is within a millimetre.
     pub fn component_face(&self, id: crate::model::Id, at: [f64; 3], normal: [f64; 3]) -> Option<crate::paint::FaceAt> {
-        use crate::view3d::{cross, dot, sub};
         let Some(crate::model::Element::Component(c)) = self.elements.get(id) else { return None };
+        Self::face_on_pieces(self.component_pieces(c).into_iter(), at, normal)
+    }
+
+    /// Resolve a geometric pick on the pieces tessellated for the displayed view.
+    pub(crate) fn face_on_pieces(
+        pieces: impl Iterator<Item = super::Piece>,
+        at: [f64; 3],
+        normal: [f64; 3],
+    ) -> Option<crate::paint::FaceAt> {
+        use crate::view3d::{cross, dot, sub};
         if !at.iter().chain(&normal).all(|v| v.is_finite()) {
             return None;
         }
         let mut best: Option<(f64, crate::paint::FaceAt)> = None;
-        for piece in self.component_pieces(c).into_iter().filter(|p| !p.form.is_nil()) {
+        for piece in pieces.filter(|p| !p.form.is_nil()) {
             for (t, k) in piece.tris.iter().zip(&piece.faces) {
                 let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
                 let len = dot(n, n).sqrt();

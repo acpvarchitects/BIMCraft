@@ -68,7 +68,7 @@ msgstr ""
 msgid "Ceiling Luminaire"
 msgstr "Deckenleuchte"
 
-#: crates/core/src/render.rs:4654
+#: crates/core/src/render.rs:4734
 msgid "Ceiling Plan"
 msgstr "Deckenspiegel"
 
@@ -151,8 +151,8 @@ msgstr "Schraffur"
 msgid "Cut to Clipboard"
 msgstr ""
 
-#: crates/core/src/render.rs:5994
-#: crates/core/src/render.rs:6440
+#: crates/core/src/render.rs:6074
+#: crates/core/src/render.rs:6520
 msgid "DN"
 msgstr "AB"
 
@@ -354,7 +354,7 @@ msgid "Gate Valve"
 msgstr "Absperrventil"
 
 #: crates/core/src/family.rs:3864
-#: crates/core/src/view3d.rs:2132
+#: crates/core/src/view3d.rs:2158
 msgid "Glass"
 msgstr "Glas"
 
@@ -570,7 +570,7 @@ msgstr "Metall"
 msgid "Mounting Height"
 msgstr "Montagehöhe"
 
-#: crates/core/src/render.rs:4387
+#: crates/core/src/render.rs:4467
 msgid "NOT ENCLOSED"
 msgstr "NICHT UMSCHLOSSEN"
 
@@ -698,7 +698,7 @@ msgstr ""
 msgid "Property Line"
 msgstr ""
 
-#: crates/core/src/render.rs:4387
+#: crates/core/src/render.rs:4467
 msgid "REDUNDANT"
 msgstr "REDUNDANT"
 
@@ -988,8 +988,8 @@ msgstr ""
 msgid "Type"
 msgstr "Typ"
 
-#: crates/core/src/render.rs:5994
-#: crates/core/src/render.rs:6440
+#: crates/core/src/render.rs:6074
+#: crates/core/src/render.rs:6520
 msgid "UP"
 msgstr "AUF"
 
