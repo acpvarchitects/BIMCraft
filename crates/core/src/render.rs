@@ -38,6 +38,7 @@ use crate::{font, massing, sheet, stairs};
 
 mod crop;
 mod dimensions;
+mod painted_tops;
 use dimensions::dimension;
 mod regions;
 mod spots;
@@ -2482,11 +2483,76 @@ pub fn section_camera(m: &Model, id: impl Key, view: View) -> Option<(Camera, Cl
     Some((cam, Clip { near: 0.0, far: v.depth, x: columns, y: rows }))
 }
 
+/// Hatch only the frontmost, painted component triangles from this image's own scene.
+fn painted_fronts(m: &Model, scene: &Scene, cam: &Camera, logical_scale: f64, img: &mut Image, cancelled: &dyn Fn() -> bool) {
+    use std::collections::BTreeMap;
+    let painted: std::collections::BTreeSet<Id> = m
+        .elements
+        .iter()
+        .filter(|(_, e)| matches!(e, Element::Component(c) if crate::paint::painted_at_all(m, c)))
+        .map(|(id, _)| *id)
+        .collect();
+    if painted.is_empty() {
+        return;
+    }
+    let (back, right, up) = cam.axes();
+    // Each shown triangle of a painted face facing the camera, by its element and its material, read from the triangle itself.
+    let mut groups: BTreeMap<(Id, u32), std::collections::BTreeSet<u32>> = BTreeMap::new();
+    let Some(shown) = img.shown_of(scene, &painted, cancelled) else { return };
+    for (t, owner) in shown {
+        let paint = scene.paint_of(t);
+        let Some(corners) = scene.corners_of(t).filter(|_| paint != 0) else { continue };
+        if !crate::component_geometry::facing(view3d::cross(view3d::sub(corners[1], corners[0]), view3d::sub(corners[2], corners[0])), back)
+        {
+            continue;
+        }
+        groups.entry((owner, paint)).or_default().insert(t);
+    }
+    let flat = |p: [f64; 3]| P2(view3d::dot(p, right), view3d::dot(p, up));
+    let centre = flat(cam.target);
+    let half = P2(f64::from(cam.width), f64::from(cam.height)) * (0.5 / cam.scale);
+    let window = (centre - half, centre + half);
+    let materials: Vec<_> = m.materials.values().collect();
+    for ((_, paint), on) in groups {
+        let material = materials.get((paint as usize).saturating_sub(1));
+        let Some(pattern) = material.and_then(|x| x.surface_pattern.as_ref()).and_then(|n| m.fill_patterns.get(n)) else {
+            continue;
+        };
+        if pattern.is_solid() {
+            continue;
+        }
+        let k = match pattern.target {
+            crate::fills::Target::Drafting => sheet::DENSITY / logical_scale,
+            crate::fills::Target::Model => 1.0,
+        };
+        if pattern.lines.iter().map(|l| l.spacing).fold(f64::INFINITY, f64::min) * k * cam.scale < 1.0 {
+            continue;
+        }
+        for &t in &on {
+            if cancelled() {
+                return;
+            }
+            let Some(corners) = scene.corners_of(t) else { continue };
+            let ring: Vec<P2> = corners.iter().map(|p| flat(*p)).collect();
+            let Some(strokes) = crate::fills::strokes(pattern, &[ring], k, window, 50_000) else { continue };
+            let at = |q: P2| {
+                let (x, y, _) = cam.project(view3d::add(view3d::mul(right, q.0), view3d::mul(up, q.1)));
+                (x, y)
+            };
+            for [a, b] in strokes {
+                img.ink(at(a), at(b), &on, FAINT);
+            }
+        }
+    }
+}
+
 /// What section or elevation `id` sees past its line through `view`, in hidden line: the
 /// picture its cut, levels and grids ([`section`]) go over.
 pub fn section_image(m: &Model, scene: &Scene, id: impl Key, view: View, tints: &[(Id, Rgb)]) -> Option<Image> {
     let (cam, clip) = section_camera(m, id, view)?;
-    Some(scene.cut_in(&cam, &clip, tints, &Look::of(m, id)))
+    let mut image = scene.cut_in(&cam, &clip, tints, &Look::of(m, id));
+    painted_fronts(m, scene, &cam, view.scale, &mut image, &|| false);
+    Some(image)
 }
 
 /// What section or elevation `id` sees past its line through `view`, in hidden line, as [`section_image`] draws it from
@@ -2561,7 +2627,10 @@ pub fn section_pixels_cancellable(
     let boxes = work.drawing_boxes(m, window, cancelled)?;
     let look = Look::of(m, id);
     let scene = Scene::section_cancellable(m, (&work.solids, &work.ranges, &work.placed, boxes), &cam, &clip, &look, window, cancelled)?;
-    let image = scene.picture_cancellable(&cam, Some(&clip), tints, &look, cancelled);
+    let mut image = scene.picture_cancellable(&cam, Some(&clip), tints, &look, cancelled);
+    if !cancelled() {
+        painted_fronts(m, &scene, &cam, view.scale, &mut image, cancelled);
+    }
     (!cancelled()).then_some(image)
 }
 
@@ -2577,7 +2646,9 @@ pub(crate) fn section_picture_in(m: &Model, w: &SectionWork, id: impl Key, view:
     {
         let (cam, clip) = section_camera(m, id, view)?;
         let whole = Scene::whole_section(m, section_window(m, id, view));
-        picture.same_as(&whole.cut_in(&cam, &clip, tints, &Look::of(m, id))).expect("section culling must preserve the whole image");
+        let mut oracle = whole.cut_in(&cam, &clip, tints, &Look::of(m, id));
+        painted_fronts(m, &whole, &cam, view.scale, &mut oracle, &|| false);
+        picture.same_as(&oracle).expect("section culling must preserve the whole image");
     }
     Some(picture)
 }
@@ -4093,8 +4164,17 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
                     underlay.insert(id);
                 }
                 // Its forms the plan's Visibility Settings leave out (F8) aren't drawn, nor hide what is under them.
+                let paint = d.detail == Detail::Fine
+                    && crate::paint::painted_at_all(m, c)
+                    && !pattern_style(&d, false).is_some_and(|s| s.foreground.is_some())
+                    && painted_tops::on_screen(d.view, &pieces);
+                let visibility = paint.then(|| pieces.iter().map(|p| plan_draws(p, d.detail, range.cut)).collect::<Vec<_>>());
                 pieces.retain(|p| plan_draws(p, d.detail, range.cut));
                 component(&mut d, m, &pieces);
+                if let Some(mask) = visibility {
+                    let tops = components.painted_tops(c, &mask, &pieces);
+                    painted_tops::draw(&mut d, m, c, &pieces, &tops, &range);
+                }
             } else {
                 pieces.clear();
             }

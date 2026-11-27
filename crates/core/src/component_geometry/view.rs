@@ -1,6 +1,6 @@
 //! Per-view choice of component meshes. Only the immutable local meshes cross draw calls.
 //! Instance placement and the set of shapes meeting the window are resolved anew each draw.
-use super::{Component, Key, Model, Piece};
+use super::{Component, Key, Model, Piece, paint_plan};
 use crate::family::{Family, chords};
 use crate::geom::P2;
 use crate::render::View;
@@ -44,6 +44,10 @@ impl ViewShapes {
         pieces
     }
 
+    pub(super) fn band(&self) -> u64 {
+        self.tolerance.to_bits()
+    }
+
     pub(super) fn could_change(&self, key: &Key) -> bool {
         self.shapes.contains_key(key)
     }
@@ -73,19 +77,110 @@ type Shape = Option<Arc<Vec<Piece>>>;
 struct Cache {
     families: Identity<BTreeMap<String, Family>>,
     shapes: BTreeMap<(u64, Key), Shape>,
+    tops: BTreeMap<paint_plan::CacheKey, PaintEntry>,
     bytes: usize,
 }
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 const MAX_BYTES: usize = 64 << 20;
 
+type Strokes = Vec<Vec<[P2; 2]>>;
+struct PaintEntry {
+    faces: Arc<Vec<paint_plan::Top>>,
+    patterns: Vec<(crate::fills::FillPattern, Arc<Strokes>)>,
+}
+
+fn initialize(slot: &mut Option<Cache>, m: &Model) {
+    if slot.as_ref().is_none_or(|s| !s.families.is_of(&m.families)) {
+        *slot = Some(Cache { families: m.families.identity(), shapes: BTreeMap::new(), tops: BTreeMap::new(), bytes: 0 });
+    }
+}
+
+pub(super) fn tops(m: &Model, key: &paint_plan::CacheKey, build: impl FnOnce() -> Vec<paint_plan::Top>) -> Arc<Vec<paint_plan::Top>> {
+    {
+        let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        initialize(&mut slot, m);
+        if let Some(entry) = slot.as_ref().and_then(|s| s.tops.get(key)) {
+            return Arc::clone(&entry.faces);
+        }
+    }
+    let faces = Arc::new(build());
+    let (_, k, mask) = key;
+    let bytes = 256 + k.0.len() + k.1.len() + k.3.len() + mask.len() + paint_plan::bytes(&faces);
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if bytes <= MAX_BYTES
+        && let Some(slot) = guard.as_mut().filter(|s| s.families.is_of(&m.families))
+    {
+        if let Some(entry) = slot.tops.get(key) {
+            return Arc::clone(&entry.faces);
+        }
+        if slot.bytes + bytes > MAX_BYTES {
+            slot.shapes.clear();
+            slot.tops.clear();
+            slot.bytes = 0;
+        }
+        slot.bytes += bytes;
+        slot.tops.insert(key.clone(), PaintEntry { faces: Arc::clone(&faces), patterns: Vec::new() });
+    }
+    faces
+}
+
+/// Model pattern lines are in family axes, shared by copies of the same mesh and visibility.
+/// Replaced pattern definitions are compared by value; no owner material is retained here.
+pub(crate) fn top_strokes(m: &Model, tops: &paint_plan::Tops, pat: &crate::fills::FillPattern) -> Option<Arc<Strokes>> {
+    let key = tops.cache_key.as_ref()?;
+    let cached = |entry: &PaintEntry| entry.patterns.iter().find(|(p, _)| p == pat).map(|(_, v)| Arc::clone(v));
+    {
+        let slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = slot.as_ref().filter(|s| s.families.is_of(&m.families)).and_then(|s| s.tops.get(key)).and_then(cached) {
+            return Some(hit);
+        }
+    }
+    let mut lines = Vec::with_capacity(tops.faces.len());
+    let mut left = 50000;
+    for face in tops.faces.iter() {
+        if face.rings.is_empty() {
+            lines.push(Vec::new());
+            continue;
+        }
+        let [a, b] = paint_plan::extent(&face.rings);
+        let found = crate::fills::strokes(pat, &face.rings, 1.0, (a, b), left)?;
+        left = left.checked_sub(found.len())?;
+        lines.push(found);
+    }
+    let lines = Arc::new(lines);
+    let bytes = 128
+        + pat.lines.capacity() * size_of::<crate::fills::HatchLine>()
+        + pat.lines.iter().map(|l| l.dashes.capacity() * size_of::<f64>()).sum::<usize>()
+        + lines.capacity() * size_of::<Vec<[P2; 2]>>()
+        + lines.iter().map(|l| l.capacity() * size_of::<[P2; 2]>()).sum::<usize>();
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = guard.as_mut().filter(|s| s.families.is_of(&m.families) && bytes <= MAX_BYTES - s.bytes)
+        && let Some(entry) = s.tops.get_mut(key).filter(|e| Arc::ptr_eq(&e.faces, &tops.faces) && e.patterns.len() < 4)
+    {
+        if let Some(hit) = cached(entry) {
+            return Some(hit);
+        }
+        s.bytes += bytes;
+        entry.patterns.push((pat.clone(), Arc::clone(&lines)));
+    }
+    Some(lines)
+}
+
+fn face_key_allocations(mut face: &crate::family::FormFace) -> usize {
+    let mut bytes = 0;
+    while let crate::family::FormFace::Cut { face: inner, .. } = face {
+        bytes += size_of::<crate::family::FormFace>();
+        face = inner;
+    }
+    bytes
+}
+
 pub(crate) fn cached(model: &Model, c: &Component, key: &Key, tolerance: f64) -> Shape {
     let id = (tolerance.to_bits(), key.clone());
     {
         let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if !slot.as_ref().is_some_and(|s| s.families.is_of(&model.families)) {
-            *slot = Some(Cache { families: model.families.identity(), shapes: BTreeMap::new(), bytes: 0 });
-        }
+        initialize(&mut slot, model);
         if let Some(shape) = slot.as_ref().and_then(|s| s.shapes.get(&id)) {
             return shape.clone();
         }
@@ -102,6 +197,12 @@ pub(crate) fn cached(model: &Model, c: &Component, key: &Key, tolerance: f64) ->
                     .iter()
                     .map(|p| {
                         p.tris.capacity() * size_of::<[P3; 3]>()
+                            + p.faces.capacity() * size_of::<u32>()
+                            + p.keys.capacity() * size_of::<crate::family::FormFace>()
+                            + p.keys.iter().map(face_key_allocations).sum::<usize>()
+                            + p.paint.capacity() * size_of::<String>()
+                            + p.paint.iter().map(String::capacity).sum::<usize>()
+                            + (p.path.capacity() + p.nested.capacity()) * size_of::<crate::ids::Guid>()
                             + p.outline.capacity() * size_of::<P2>()
                             + p.material.capacity()
                             + p.holes.capacity() * size_of::<Vec<P2>>()
@@ -116,6 +217,7 @@ pub(crate) fn cached(model: &Model, c: &Component, key: &Key, tolerance: f64) ->
     {
         if cache.bytes + bytes > MAX_BYTES {
             cache.shapes.clear();
+            cache.tops.clear();
             cache.bytes = 0;
         }
         cache.bytes += bytes;

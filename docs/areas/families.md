@@ -163,6 +163,10 @@ component's whole-surface paint, then the family face, then the form material. F
 and stores materials by GUID. A face's authored sketch or cutter identity survives a flex or retriangulation.
 When an edit removes the identity, it clears the associated instance paint in the same undo step and reports it under `paint_dropped`.
 
+Fine floor plans draw a painted top's surface fill on the visible part of the face. Sections and elevations draw a front-facing
+painted surface's pattern on its visible pixels. These views use the displayed mesh, including curved forms refined for the
+camera. Model patterns follow model distances. Drafting patterns retain their paper spacing on higher-density displays.
+
 Favorites (`favorites.rs`) are a file of the user's own (`default_path`:
 `BIMCRAFT_FAVORITES`, else the configuration folder) with materials and their pictures, families and their materials, and title blocks and their logos' pictures; they change
 a project only through the `favorite` command (`load` never overwrites without `replace`). The desktop's Family Editor

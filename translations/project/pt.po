@@ -69,7 +69,7 @@ msgstr ""
 msgid "Ceiling Luminaire"
 msgstr "Luminária de teto"
 
-#: crates/core/src/render.rs:4654
+#: crates/core/src/render.rs:4734
 msgid "Ceiling Plan"
 msgstr "Planta de forro"
 
@@ -152,8 +152,8 @@ msgstr "Hachura cruzada"
 msgid "Cut to Clipboard"
 msgstr "Recortar para a área de transferência"
 
-#: crates/core/src/render.rs:5994
-#: crates/core/src/render.rs:6440
+#: crates/core/src/render.rs:6074
+#: crates/core/src/render.rs:6520
 msgid "DN"
 msgstr "DESCE"
 
@@ -355,7 +355,7 @@ msgid "Gate Valve"
 msgstr "Registro de gaveta"
 
 #: crates/core/src/family.rs:3969
-#: crates/core/src/view3d.rs:2132
+#: crates/core/src/view3d.rs:2158
 msgid "Glass"
 msgstr "Vidro"
 
@@ -571,7 +571,7 @@ msgstr "Metal"
 msgid "Mounting Height"
 msgstr "Altura de instalação"
 
-#: crates/core/src/render.rs:4387
+#: crates/core/src/render.rs:4467
 msgid "NOT ENCLOSED"
 msgstr "NÃO DELIMITADO"
 
@@ -699,7 +699,7 @@ msgstr "Nº do projeto"
 msgid "Property Line"
 msgstr ""
 
-#: crates/core/src/render.rs:4387
+#: crates/core/src/render.rs:4467
 msgid "REDUNDANT"
 msgstr "REDUNDANTE"
 
@@ -989,8 +989,8 @@ msgstr "Disjuntor"
 msgid "Type"
 msgstr "Tipo"
 
-#: crates/core/src/render.rs:5994
-#: crates/core/src/render.rs:6440
+#: crates/core/src/render.rs:6074
+#: crates/core/src/render.rs:6520
 msgid "UP"
 msgstr "SOBE"
 
