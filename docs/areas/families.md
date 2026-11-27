@@ -1850,3 +1850,11 @@ In `crates/ui-egui`, the Family Editor:
 - `editor/modify.rs`: the Modify panel's tools, in a plan, an elevation and a sketch.
 - `editor/measure.rs`: Measure and Create Similar.
 - `editor/clipboard.rs`: the family's Clipboard panel, Ctrl+C, Ctrl+X and Ctrl+V, Paste Aligned.
+
+### IFC4 family solids
+
+A placed component whose visible forms are extrusions and revolutions exports their original profile lines, arcs and circles, evaluated for its type and instance parameters. Holes and separate islands keep their sketch boundaries. A cutting void subtracts from the solid forms that precede it. Form materials style the resulting IFC items.
+
+A full revolution has one swept solid. A partial revolution uses two half-sweeps about opposing axes at the midpoint, joined by an IFC Boolean union. This preserves the angular sector across readers with different conventions for a positive turn. On import these matching halves form a continuous sweep with caps only at its two ends.
+
+The writer keeps a component's faceted representation for IFC2x3, types with mirrored placements, adaptive components, nested geometry, unsupported forms, larger Boolean trees and profiles whose authored curves cannot be matched to the built boundary. IFC geometry is independent of the current view's zoom.

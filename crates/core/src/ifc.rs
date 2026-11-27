@@ -12,6 +12,7 @@
 use bimcraft_i18n::ui_msg;
 
 pub mod classes;
+mod family_recipes;
 mod v2x3;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1083,11 +1084,15 @@ impl Step {
     /// A placement at `xyz` with its z axis along `z` and its x axis along `x`, relative to `to`: a component tilted with its
     /// work plane.
     fn place_tilted(&mut self, to: u64, (x0, y0, z0): (f64, f64, f64), z: [f64; 3], x: [f64; 3]) -> u64 {
+        let a = self.recipe_axes([x0, y0, z0], z, x);
+        self.add(format!("IFCLOCALPLACEMENT(#{to},#{a})"))
+    }
+
+    fn recipe_axes(&mut self, [x0, y0, z0]: P3, z: P3, x: P3) -> u64 {
         let o = self.add(format!("IFCCARTESIANPOINT(({},{},{}))", real(x0), real(y0), real(z0)));
         let axis = self.add(format!("IFCDIRECTION(({},{},{}))", ratio(z[0]), ratio(z[1]), ratio(z[2])));
         let along = self.add(format!("IFCDIRECTION(({},{},{}))", ratio(x[0]), ratio(x[1]), ratio(x[2])));
-        let a = self.add(format!("IFCAXIS2PLACEMENT3D(#{o},#{axis},#{along})"));
-        self.add(format!("IFCLOCALPLACEMENT(#{to},#{a})"))
+        self.add(format!("IFCAXIS2PLACEMENT3D(#{o},#{axis},#{along})"))
     }
 
     /// A placement at `xyz` with its x axis along `dir`, relative to `to` (none = the world).
@@ -1568,6 +1573,24 @@ pub fn export_as(m: &Model, at: Origin, schema: Schema) -> String {
 
 /// [`export_as`], with or without the components referenced in the rooms they stand in.
 pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: Schema) -> String {
+    export_geometry(m, reference_rooms, at, schema, true)
+}
+
+/// The original mesh writer, retained as a byte-for-byte geometry oracle for migrated files.
+#[cfg(test)]
+pub(crate) fn export_mesh(m: &Model) -> String {
+    export_geometry(m, true, Origin::Internal, Schema::Ifc4, false)
+}
+
+fn export_geometry(m: &Model, reference_rooms: bool, at: Origin, schema: Schema, recipes: bool) -> String {
+    let mirrored_types: BTreeSet<_> = m
+        .elements
+        .values()
+        .filter_map(|e| match e {
+            Element::Component(c) if c.mirrored => Some((&c.family, &c.type_name)),
+            _ => None,
+        })
+        .collect();
     let rooms = crate::rooms::Rooms::new(m);
     let own = m.elements.with_guids().map(|(id, g, _)| (id, g)).collect();
     let mut w = Step {
@@ -2209,8 +2232,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 let props = [w.text_property("Justification", None, r.justify.word()), w.text_property("Category", None, e.category())];
                 w.define(ent, RUN, &props, (RUN_PROPERTIES, RUN_DEFINES), id);
             }
-            // A component: its category's element, named by its family and type as Revit names them,
-            // each form a closed face set styled in its material's colour.
+            // Each component form keeps its material on either a swept solid or its faceted representation.
             Element::Component(cp) => {
                 let (Some(&(_, storey)), Some(f)) = (storeys.get(&cp.level), m.families.get(&cp.family)) else { continue };
                 let pieces = m.component_local_pieces(cp);
@@ -2227,22 +2249,37 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 } else {
                     w.place_tilted(storey, xyz, placed.axes[2], placed.axes[0])
                 };
+                let recipes = (recipes && w.schema != Schema::Ifc2x3 && !mirrored_types.contains(&(&cp.family, &cp.type_name)))
+                    .then(|| f.ifc_sweeps(cp))
+                    .flatten()
+                    .filter(|s| s.iter().filter(|form| !form.void).count() == pieces.len());
+                let recipe_items = recipes.as_deref().map(|sweeps| w.family_items(sweeps));
                 let mut items = Vec::new();
                 let mut made_of: Vec<u64> = Vec::new();
-                for piece in &pieces {
-                    let set = w.faceset(&piece.tris);
+                for (i, piece) in pieces.iter().enumerate() {
+                    let solids = match &recipe_items {
+                        Some((_, forms)) => forms[i].clone(),
+                        None => vec![w.faceset(&piece.tris)],
+                    };
                     if !piece.material.trim().is_empty() {
                         let (material, style) = w.material_style(m, piece.material.trim());
                         if let Some(style) = style {
-                            w.add(format!("IFCSTYLEDITEM(#{set},(#{style}),$)"));
+                            for item in &solids {
+                                w.add(format!("IFCSTYLEDITEM(#{item},(#{style}),$)"));
+                            }
                         }
                         if !made_of.contains(&material) {
                             made_of.push(material);
                         }
                     }
-                    items.push(set);
+                    items.extend(solids);
                 }
-                let shape = w.tessellated(&items);
+                let shape = if let Some((kind, _)) = recipe_items {
+                    let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','{kind}',({}))", w.body, refs(&items)));
+                    w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"))
+                } else {
+                    w.tessellated(&items)
+                };
                 // A door's or a window's family is placed in a wall, never as a component.
                 let (entity, kind, object_type) = f.ifc();
                 let label = format!("{}:{}", cp.family, cp.type_name);
@@ -3322,8 +3359,9 @@ mod tests {
         let n = |e: &str| f.matches(&format!("={e}(")).count();
         assert_eq!([n("IFCFURNITURE"), n("IFCSANITARYTERMINAL")], [1, 1]);
         assert!(f.contains("'Table:1600 x 900'"), "named by family and type, as Revit names them");
-        // Each form a closed face set: the table's top and four legs, the WC's three parts.
-        assert_eq!(n("IFCTRIANGULATEDFACESET"), 8);
+        // The table's top and four legs are swept profiles. The mirrored fixture retains its three faceted parts.
+        assert_eq!(n("IFCEXTRUDEDAREASOLID"), 5);
+        assert_eq!(n("IFCTRIANGULATEDFACESET"), 3);
         // Each material once, its colour styling the forms made of it.
         assert_eq!(n("IFCMATERIAL"), 2);
         assert!(f.contains("IFCMATERIAL('Timber'") && f.contains("IFCMATERIAL('Porcelain'"));

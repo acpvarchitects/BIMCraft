@@ -68,7 +68,9 @@ fn a_disjoint_void_leaves_the_other_openings_in_the_swept_profile() {
 #[test]
 fn the_3d_view_and_exported_ifc_see_the_same_through_opening() {
     use bimcraft_core::{engine::Session, ifc, import, model::Element, view3d};
-    let family = panel(&[opening([200., 300.], [400., 550.], 0.)]);
+    let mut family = panel(&[opening([200., 300.], [400., 550.], 0.)]);
+    family.forms[0].material = "Concrete".into();
+    assert_eq!(build(&family).tris.len(), 32);
     let mut session = Session::new();
     session.execute("family", &json!({"name":"Panel","definition":family})).unwrap();
     let id = session.execute("component", &json!({"family":"Panel","type":"A","at":[0,0]})).unwrap()["id"].as_u64().unwrap();
@@ -79,10 +81,26 @@ fn the_3d_view_and_exported_ifc_see_the_same_through_opening() {
         assert_eq!(image.pick(px, py), expected);
     }
     let step = ifc::export(&session.model);
+    assert!(step.contains("IFCBOOLEANRESULT(.DIFFERENCE."));
+    assert!(step.contains("Concrete"));
     let imported = import::ifc(step.as_bytes(), "panel.ifc").unwrap();
-    let component = imported.model.elements.values().find_map(|e| if let Element::Component(c) = e { Some(c) } else { None }).unwrap();
+    assert!(imported.skipped.is_empty(), "{:?}", imported.skipped);
+    let (copy, component) = imported
+        .model
+        .elements
+        .iter()
+        .find_map(|(&id, e)| match e {
+            Element::Component(c) => Some((id, c)),
+            _ => None,
+        })
+        .unwrap();
+    let cam = view3d::camera(&imported.model, 45., 89., 0.3, 10.);
+    let image = view3d::Scene::new(&imported.model).render(&cam, &[]);
+    for (x, y, expected) in [(300., 400., None), (600., 700., Some(copy))] {
+        let (px, py, _) = cam.project([x, y, 100.]);
+        assert_eq!(image.pick(px, py), expected);
+    }
     let pieces = imported.model.component_local_pieces(component);
-    let tris = pieces.iter().map(|p| p.tris.len()).sum::<usize>();
-    assert_eq!(tris, 32);
+    assert!(pieces.iter().any(|p| !p.material.is_empty()));
     assert!((pieces.iter().map(volume).sum::<f64>() - 95_000_000.).abs() < 1.);
 }

@@ -24,6 +24,7 @@ pub mod clipboard;
 pub mod constraints;
 pub mod forms;
 pub mod handles;
+pub(crate) mod ifc_recipe;
 mod kernel;
 #[cfg(test)]
 mod kernel_tests;
