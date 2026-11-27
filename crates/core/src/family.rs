@@ -1136,7 +1136,7 @@ pub struct Family {
     #[serde(default)]
     pub parameters: Vec<Parameter>,
     /// Pictures embedded in a standalone family. In a project, these are interned in its picture table.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "crate::texture::deserialize_images")]
     pub images: BTreeMap<String, crate::texture::Picture>,
     #[serde(default)]
     pub types: BTreeMap<String, BTreeMap<String, Value>>,
@@ -2330,7 +2330,11 @@ impl Family {
                 v.map_err(|e| format!("parameter `{name}`: {e}"))?
             }
             // A currency reference carries its stored decimal intact. Arithmetic still uses the numeric formula evaluator.
-            Some(f) if p.kind == Kind::Currency && self.parameters.iter().any(|q| q.kind == Kind::Currency && q.name == f.trim()) => {
+            Some(f)
+                if p.kind == Kind::Currency
+                    && nameable(f.trim())
+                    && self.parameters.iter().any(|q| q.kind == Kind::Currency && q.name == f.trim()) =>
+            {
                 path.push(name.to_string());
                 let result = self.resolve(f.trim(), set, instance, done, path);
                 path.pop();

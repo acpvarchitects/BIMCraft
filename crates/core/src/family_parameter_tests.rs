@@ -504,3 +504,29 @@ fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
     run(&mut again, "material", json!({"name":"Unrelated","color":"#cccccc"}));
     assert_eq!(again.model.images[&key].size(), (4, 3));
 }
+
+#[test]
+fn p1_group_type_keeps_an_unplaced_members_instance_picture() {
+    let mut s = Session::new();
+    cabinet(&mut s);
+    run(&mut s, "family", json!({"name":"Cabinet","parameter":{"name":"Photograph","kind":"image","instance":true}}));
+    let paint = tiny_skia::Pixmap::new(3, 2).unwrap().encode_png().unwrap();
+    let picture = crate::texture::Picture::import("group.png", &paint).unwrap();
+    let key = picture.id();
+    let member = place(&mut s, "Small", json!({"Photograph":picture}));
+    let group = run(&mut s, "create_group", json!({"ids":[member],"name":"Pictured Cabinets"}));
+    run(&mut s, "delete", json!({"ids":[group["id"]]}));
+    run(&mut s, "material", json!({"name":"Unrelated","color":"#cccccc"}));
+    assert!(s.model.images.contains_key(&key));
+    let placed = run(&mut s, "model_group", json!({"type":"Pictured Cabinets","at":[1000,0]}));
+    assert_eq!(values(&s, placed["members"][0].as_u64().unwrap())["Photograph"], key);
+}
+
+#[test]
+fn p1_rejects_an_oversize_family_picture_table_before_decoding_pixels() {
+    let mut s = Session::new();
+    let entries: serde_json::Map<String, Value> = (0..=crate::texture::MAX_IMAGES).map(|i| (i.to_string(), Value::Null)).collect();
+    let error = err(&mut s, "family", json!({"name":"Too many","images":entries}));
+    assert!(error.contains("more than 24 pictures"), "{error}");
+    assert!(!s.model.families.contains_key("Too many"));
+}

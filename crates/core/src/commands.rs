@@ -4793,7 +4793,7 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
 
 /// Project and family files this large or larger (a project's JSON, inflated) are refused when nothing measures memory
 /// (`memory.rs`): about 8 GB to read. The annotated 100-storey reference tower is about 340 MB of JSON.
-const MAX_FILE: u64 = 1 << 30;
+pub(crate) const MAX_FILE: u64 = 1 << 30;
 
 /// IFC files this large or larger are refused when nothing measures memory. Reading one peaks at about 12 to 14 times its size
 /// ([`memory::IFC`]), so one just under 512 MiB stays under about 8 GB.
@@ -16216,14 +16216,15 @@ fn material(s: &mut Session, p: &Value) -> R {
     Ok(json!({"name": name, "material": mat}))
 }
 
-/// The pictures no material's texture is made of, taken out of the project.
+/// Keep pictures used by materials and family values, including stored group members that can be placed again.
 fn prune_images(m: &mut Model) {
     let mut used: BTreeSet<&str> =
         m.materials.values().filter_map(|x| x.texture.as_ref()).filter(|t| t.kind == Kind::Image).map(|t| t.image.as_str()).collect();
     for family in m.families.values() {
         family.image_ids(&mut used);
     }
-    for e in m.elements.values() {
+    let group_members = m.model_groups.values().chain(m.detail_groups.values()).flat_map(|t| t.members.iter().map(|m| &m.element));
+    for e in m.elements.values().chain(group_members) {
         if let Some((name, _)) = e.family()
             && let Some(f) = m.families.get(name)
             && let Some(params) = e.params()
@@ -16971,11 +16972,7 @@ fn family_source(c: &str, v: &Value) -> Result<(crate::family::Family, Option<St
         (Some(_), Some(_)) => return Err(bad(c, "`path` or `definition`, not both: the family loaded comes from one")),
         (Some(path), None) => {
             let path = PathBuf::from(path.as_str().ok_or_else(|| bad(c, "`path` is a file's path"))?);
-            let size = std::fs::metadata(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?.len();
-            if size >= MAX_FILE {
-                return Err(bad(c, format!("{} is too large ({size} bytes)", path.display())));
-            }
-            let text = std::fs::read_to_string(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?;
+            let text = crate::files::read_family_text(&path).map_err(|e| bad(c, e))?;
             let loaded: Value = serde_json::from_str(&text).map_err(|e| bad(c, format!("{} is not a family: {e}", path.display())))?;
             let Value::Object(fields) = loaded else {
                 return Err(bad(c, format!("{} is not a family: it isn't an object", path.display())));
@@ -17198,11 +17195,7 @@ fn family(s: &mut Session, p: &Value) -> R {
     let loaded = match (path, definition) {
         (Some(path), _) => {
             let path = PathBuf::from(path);
-            let size = std::fs::metadata(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?.len();
-            if size >= MAX_FILE {
-                return Err(bad(c, format!("{} is too large ({size} bytes)", path.display())));
-            }
-            let text = std::fs::read_to_string(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?;
+            let text = crate::files::read_family_text(&path).map_err(|e| bad(c, e))?;
             let loaded: Value = serde_json::from_str(&text).map_err(|e| bad(c, format!("{} is not a family: {e}", path.display())))?;
             let Value::Object(fields) = loaded else {
                 return Err(bad(c, format!("{} is not a family: it isn't an object", path.display())));
@@ -17468,7 +17461,7 @@ fn family(s: &mut Session, p: &Value) -> R {
     let field = |key: &str, e: serde_json::Error| bad(c, format!("`{key}`: {e}"));
     let mut patches = Patches::default();
     if let Some(v) = p.get("images") {
-        f.images = serde_json::from_value(v.clone()).map_err(|e| field("images", e))?;
+        f.images = texture::deserialize_images(v).map_err(|e| field("images", e))?;
     }
     if let Some(v) = p.get("category").filter(|v| !v.is_null()) {
         f.category = serde_json::from_value(v.clone()).map_err(|e| field("category", e))?;
