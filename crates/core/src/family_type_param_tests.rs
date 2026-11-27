@@ -118,8 +118,7 @@ fn an_instance_value_in_the_project_swaps_the_component() {
     assert_eq!(crate::schedule::field_text(&s.model, id, "Handle").as_deref(), Some("Knob : K"));
 }
 
-#[test]
-fn a_binding_that_breaks_an_unselected_family_type_choice_is_refused() {
+fn cabinet_with_recessed_pull() -> Session {
     let mut s = cabinet(false);
     run(&mut s, "family", json!({"name": "Cabinet", "parameter": {"name": "Handle", "instance": true}}));
     let mut pull = part("generic", "Shallow", 40.0, 20.0, 10.0, false);
@@ -127,24 +126,98 @@ fn a_binding_that_breaks_an_unselected_family_type_choice_is_refused() {
     pull["types"]["Deep"] = json!({"Height": 30});
     pull["forms"][0]["to"] = json!("Height - Recess");
     run(&mut s, "family", json!({"name": "Cabinet", "nest": {"name": "Pull", "definition": pull}}));
+    run(&mut s, "family", json!({"name": "Cabinet", "parameter": {"name": "Inset", "value": 2, "instance": true}}));
+    let guid = s.model.families["Cabinet"].nested_instances[0].guid;
+    run(&mut s, "family", json!({"name": "Cabinet", "nested_instance": {"guid": guid, "params": {"Recess": "Inset"}}}));
+    s
+}
+
+#[test]
+fn a_binding_that_breaks_an_unselected_family_type_choice_is_refused() {
+    let mut s = cabinet_with_recessed_pull();
     let selected = choice("Pull", "Shallow");
     assert_eq!(top(&mut s, "Small", json!({})), 830.0);
     assert_eq!(top(&mut s, "Small", json!({"Handle": selected})), 808.0);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Cabinet.bimf");
+    run(&mut s, "family", json!({"name": "Cabinet", "save": path}));
+    let lever = run(&mut s, "component", json!({"family": "Cabinet", "type": "Small", "at": [0, 0]}))["id"].as_u64().unwrap();
     let guid = s.model.families["Cabinet"].nested_instances[0].guid;
+    let overrides = [("Handle".into(), selected.clone())].into();
     let before = s.model.to_json().unwrap();
     let edit = json!({"name": "Cabinet", "nested_instance": {"guid": guid, "params": {"Recess": 10}}});
     let message = match s.execute("family", &edit) {
         Err(e) => e,
         Ok(_) => {
             let f = &s.model.families["Cabinet"];
-            let values = f.values("Small", &[("Handle".into(), selected)].into()).unwrap();
+            let values = f.values("Small", &overrides).unwrap();
             panic!("family accepted the binding; the Shallow Pull preview has {} pieces", f.instance_pieces(0, &values).len());
         }
     };
+    assert_eq!(
+        message,
+        "family `Cabinet`: type `Big`: nested instance 1: parameter `Handle` picks `Pull`'s type `Shallow`: form 1: sweeps nothing: from 0 to 0"
+    );
+    assert_eq!(s.model.to_json().unwrap(), before, "the previous family and its choices survive the refused edit");
+    let f = &s.model.families["Cabinet"];
+    assert_eq!(f.instance_pieces(0, &f.values("Small", &overrides).unwrap()).len(), 1, "the Shallow Pull still builds");
+    assert_eq!(component_top(&s.model, lever), 830.0, "the placed default Lever survives");
+    run(&mut s, "undo", json!({}));
+    assert!(s.model.elements.get(lever).is_none(), "the next undo removes the preceding placement");
+    let mut reopened = Session::new();
+    run(&mut reopened, "family", json!({"path": path}));
+    assert_eq!(top(&mut reopened, "Small", json!({"Handle": selected})), 808.0, "the saved family keeps its Shallow Pull");
+}
+
+#[test]
+fn an_instance_specific_binding_builds_its_chosen_pull_or_reports_it_and_rolls_back() {
+    let mut s = cabinet_with_recessed_pull();
+    let deep = choice("Pull", "Deep");
+    let shallow = choice("Pull", "Shallow");
+    let id = run(&mut s, "component", json!({"family": "Cabinet", "type": "Small", "at": [0, 0], "params": {"Handle": deep, "Inset": 12}}))
+        ["id"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(component_top(&s.model, id), 818.0, "the Deep Pull builds with this component's inset");
+    let message = err(&mut s, "modify", json!({"id": id, "params": {"Handle": shallow}}));
     for detail in ["Handle", "Pull", "Shallow", "sweeps nothing"] {
         assert!(message.contains(detail), "{message}");
     }
-    assert_eq!(s.model.to_json().unwrap(), before, "the previous family and its choices survive the refused edit");
+    assert_eq!(component_top(&s.model, id), 818.0);
+    run(&mut s, "modify", json!({"id": id, "params": {"Handle": shallow, "Inset": 4}}));
+    assert_eq!(component_top(&s.model, id), 806.0, "the same choice with a valid override");
+}
+
+#[test]
+fn an_unlabelled_instance_forwarding_a_bad_choice_names_the_host_parameter() {
+    let mut s = cabinet_with_recessed_pull();
+    let mut cartridge = run(&mut s, "family", json!({"name": "Cabinet"}))["family"].clone();
+    cartridge["category"] = json!("casework");
+    run(&mut s, "family", json!({"name": "Cabinet", "nest": {"name": "Cartridge", "definition": cartridge}}));
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Cabinet", "parameter": {
+            "name": "Accessory", "kind": "familytype", "of": "generic", "instance": true, "value": choice("Lever", "L")
+        }}),
+    );
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Cabinet", "parameter": {
+            "name": "Offered", "kind": "familytype", "of": "generic", "formula": "if(Width > 0, Accessory, Handle)"
+        }}),
+    );
+    // The active branch of Offered forwards Accessory to the Cartridge. A 10 mm inset fits the Lever and the Deep Pull.
+    let message = err(
+        &mut s,
+        "family",
+        json!({"name": "Cabinet", "nested_instance": {
+            "family": "Cartridge", "type": "Small", "params": {"Handle": "Offered", "Inset": 10}
+        }}),
+    );
+    assert!(message.contains("parameter `Accessory` picks `Pull`'s type `Shallow`"), "{message}");
+    assert!(message.contains("sweeps nothing"), "{message}");
 }
 
 #[test]

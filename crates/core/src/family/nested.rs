@@ -165,6 +165,10 @@ pub fn find<'a>(list: &'a [NestedFamily], name: &str) -> Option<&'a NestedFamily
     list.iter().find(|n| n.name == name)
 }
 
+fn choice_error(i: usize, source: &str, (family, ty): (&str, &str), error: String) -> String {
+    format!("nested instance {}: parameter `{source}` picks `{family}`'s type `{ty}`: {error}", i + 1)
+}
+
 impl Family {
     /// The family it nests under `name`.
     pub fn nested_family(&self, name: &str) -> Option<&NestedFamily> {
@@ -231,6 +235,82 @@ impl Family {
     /// (T24), else its own.
     pub fn chosen<'a>(&self, inst: &'a NestedInstance, values: &'a BTreeMap<String, Val>) -> (&'a str, &'a str) {
         inst.label.as_ref().and_then(|l| values.get(l)).and_then(Val::chosen).unwrap_or((&inst.family, &inst.type_name))
+    }
+
+    fn instance_error(&self, i: usize, values: &BTreeMap<String, Val>, error: String) -> String {
+        let inst = &self.nested_instances[i];
+        if let Some(label) = &inst.label {
+            choice_error(i, label, self.chosen(inst, values), error)
+        } else {
+            format!("nested instance {}: {error}", i + 1)
+        }
+    }
+
+    /// The settable parameter supplying a choice for these values, following the active arms of choice formulas.
+    fn choice_source<'a>(&'a self, mut p: &'a Parameter, values: &BTreeMap<String, Val>) -> Result<&'a Parameter, String> {
+        for _ in 0..=MAX_CHAIN {
+            let Some(formula) = &p.formula else { return Ok(p) };
+            let source = choose(formula, &mut |n| values.get(n).cloned().ok_or_else(|| not_a_parameter(n, &self.parameters)))?;
+            p = self.parameters.iter().find(|q| q.name == source).ok_or_else(|| not_a_parameter(&source, &self.parameters))?;
+        }
+        Err(format!("a family type takes from more than {MAX_CHAIN} other formulas in a row"))
+    }
+
+    /// Try each alternative with the bindings of the instance that would use it. Changing one source at a time keeps
+    /// associations and choice formulas in step, without multiplying independent selectors across the family.
+    pub(super) fn check_bound_choices(
+        &self,
+        ty: &str,
+        values: &BTreeMap<String, Val>,
+        meter: &mut Meter,
+        built: &mut usize,
+    ) -> Result<(), String> {
+        for (i, inst) in self.nested_instances.iter().enumerate().filter(|(_, n)| !n.params.is_empty()) {
+            if let Some(visible) = &inst.visible
+                && number(visible, values, &mut HashMap::new())? == 0.0
+            {
+                continue;
+            }
+            let mut sources = BTreeMap::new();
+            for p in self.parameters.iter().filter(|p| p.kind == Kind::FamilyType) {
+                let bound = inst.params.values().any(|e| matches!(e, Expr::Formula(name) if *name == p.name));
+                if bound || inst.label.as_ref() == Some(&p.name) {
+                    let source = self.choice_source(p, values)?;
+                    sources.insert(&source.name, source.of.unwrap_or_default());
+                }
+            }
+            for (source, of) in sources {
+                for nested in self.nested.iter().filter(|n| n.family.category == of) {
+                    for alternative in nested.family.types.keys() {
+                        if values.get(source).and_then(Val::chosen) == Some((nested.name.as_str(), alternative.as_str())) {
+                            continue;
+                        }
+                        let pick = (nested.name.as_str(), alternative.as_str());
+                        *built += self.bound_choice_triangles(i, ty, source, pick, meter).map_err(|e| choice_error(i, source, pick, e))?;
+                        if *built > MAX_BUILT {
+                            return Err(format!(
+                                "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn bound_choice_triangles(
+        &self,
+        i: usize,
+        ty: &str,
+        source: &str,
+        (family, alternative): (&str, &str),
+        meter: &mut Meter,
+    ) -> Result<usize, String> {
+        let choice = Val::Choice { family: family.into(), type_name: alternative.into() };
+        let trial = self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))?;
+        self.instance_marks(i, &trial, None, meter)?;
+        Ok(self.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
     }
 
     /// The families nested instance `inst` may show: those of its label's category where it is labelled, else its own.
@@ -360,7 +440,7 @@ impl Family {
     pub(super) fn nested_pieces(&self, values: &BTreeMap<String, Val>, meter: &mut Meter) -> Result<Vec<Piece>, String> {
         let mut out = Vec::new();
         for i in 0..self.nested_instances.len() {
-            out.extend(self.instance_built(i, values, meter).map_err(|e| format!("nested instance {}: {e}", i + 1))?);
+            out.extend(self.instance_built(i, values, meter).map_err(|e| self.instance_error(i, values, e))?);
         }
         Ok(out)
     }
@@ -474,7 +554,7 @@ impl Family {
     ) -> Result<Vec<Tagged>, String> {
         let mut out = Vec::new();
         for i in 0..self.nested_instances.len() {
-            out.extend(self.instance_marks(i, values, detail, meter)?);
+            out.extend(self.instance_marks(i, values, detail, meter).map_err(|e| self.instance_error(i, values, e))?);
         }
         Ok(out)
     }
@@ -493,8 +573,7 @@ impl Family {
         {
             return Ok(Vec::new());
         }
-        let who = |e: String| format!("nested instance {}: {e}", i + 1);
-        let Some((nested, own, placed)) = self.placed_instance(i, values).map_err(who)? else { return Ok(Vec::new()) };
+        let Some((nested, own, placed)) = self.placed_instance(i, values)? else { return Ok(Vec::new()) };
         if !placed.level() {
             return Ok(Vec::new());
         }
@@ -503,7 +582,7 @@ impl Family {
             let q = placed.point([p.0, p.1, 0.0]);
             P2(q[0], q[1])
         };
-        Ok(nested.marks_metered(&own, detail, meter).map_err(who)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
+        Ok(nested.marks_metered(&own, detail, meter)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
     }
 
     /// Whether a plan at `detail` draws plan marks of nested instance `i`, sized by `values` (the host's), where it stands
