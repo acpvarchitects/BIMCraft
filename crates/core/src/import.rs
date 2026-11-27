@@ -2513,6 +2513,9 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             let hx = e(h)?;
             let host = hx.name.as_str();
             let o = e(id).filter(|_| SLABS.contains(&host) || matches!(host, "IFCCOVERING" | "IFCROOF"))?;
+            if text(o.args.get(4)) == Some(crate::ifc::PROJECT_VOID) {
+                return None;
+            }
             let faces = r.body(o);
             let (z0, z1) = span(faces.iter().flatten().map(|p| p[2]))?;
             let ring = outline(&faces, Plane::flat(z1), true)?.outer;
@@ -2614,6 +2617,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                 pattern_origin: P2(0.0, 0.0),
                 pattern_angle: 0.0,
                 joined_by: Vec::new(),
+                void_cuts: Vec::new(),
             };
             // What doesn't fold into planes, or folds into others (a step, which a shape can't make), comes in as before: by
             // its largest face turned up.
@@ -2676,6 +2680,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             pattern_origin: P2(0.0, 0.0),
             pattern_angle: 0.0,
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         };
         let fid = m.insert(Element::Floor(floor));
         from.insert(fid, who(id));
@@ -2722,6 +2727,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             openings: openings_of(id, holes),
             offset,
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         }));
         from.insert(cid, who(id));
         origin.entry(id).or_insert(cid);
@@ -2816,6 +2822,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                             .collect(),
                     },
                     joined_by: Vec::new(),
+                    void_cuts: Vec::new(),
                 };
                 let proxy = m.roof_as_floor(&roof);
                 let meets = |p: &P3| {
@@ -2869,6 +2876,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                     extrusion: rd.extrusion,
                     shape: Default::default(),
                     joined_by: Vec::new(),
+                    void_cuts: Vec::new(),
                 };
                 match m.roof_faces(&roof) {
                     Ok(_) => {
@@ -3606,6 +3614,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                 host: None,
                 panel: None,
                 face_paint: Vec::new(),
+                void_cuts: Vec::new(),
             };
             let cid = m.insert(Element::Component(c));
             from.insert(cid, who(id));
@@ -4841,6 +4850,66 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
     }
     if early > 0 {
         skipped.push(format!("{early} Phase Demolished values: before the phase the element is made in"));
+    }
+
+    // An explicit occurrence cut belongs only to its IfcRelVoidsElement host. The IFC opening
+    // carries the tool shapes, even when its original void-only family has no visible IFC product.
+    // Keep those static shapes as one placed cutting tool; an ordinary shaft still spans storeys.
+    let mut family_names: BTreeSet<String> = m.families.keys().cloned().collect();
+    for id in named(&["IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE"]) {
+        let Some(opening) = e(id).filter(|o| text(o.args.get(4)) == Some(crate::ifc::PROJECT_VOID)) else { continue };
+        let Some(&host) = l.host.get(&id).and_then(|h| origin.get(h)) else { continue };
+        if m.elements.get(host).and_then(Element::void_cuts).is_none() {
+            continue;
+        }
+        let frame = r.frame(opening);
+        let at = r.flat(frame.o);
+        let level = level_for(id, frame.o[2]);
+        let forms: Vec<Form> = r
+            .body_items(opening)
+            .into_iter()
+            .map(|(_, faces)| {
+                let mesh = faces.iter().flat_map(|face| triangles(face)).map(|t| t.map(|p| sub(frame.at(p), frame.o))).collect();
+                Form { mesh: Arc::new(mesh), void: true, ..Form::default() }
+            })
+            .collect();
+        let family = Family {
+            forms,
+            cut_with_voids_when_loaded: true,
+            types: BTreeMap::from([("Opening".into(), BTreeMap::new())]),
+            ..Family::default()
+        };
+        if family.forms.is_empty() || family.forms.iter().any(|f| f.mesh.is_empty()) {
+            continue;
+        }
+        if let Err(why) = family.check(&|_| true) {
+            leave(&mut skipped, &mut seen, id, &why);
+            continue;
+        }
+        let name = fresh(&mut family_names, &format!("Opening {id}"));
+        m.families.insert(name.clone(), family);
+        let by = m.insert(Element::Component(Component {
+            adaptive: None,
+            family: name,
+            type_name: "Opening".into(),
+            level,
+            at,
+            offset: frame.o[2] - elevation(level),
+            angle: 0.0,
+            mirrored: false,
+            tilt: None,
+            params: BTreeMap::new(),
+            host: None,
+            panel: None,
+            face_paint: Vec::new(),
+            void_cuts: Vec::new(),
+        }));
+        if let Some(cuts) = m.elements.get_mut(host).and_then(Element::void_cuts_mut) {
+            cuts.push(Guid::of_id(by));
+        }
+        origin.insert(id, by);
+        from.insert(by, who(id));
+        seen.insert(id);
     }
 
     // The materials the layers are made of, in the library, shaded as the file shades them.

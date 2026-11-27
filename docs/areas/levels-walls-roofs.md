@@ -30,6 +30,16 @@ neighbour nor stretches with one whose end is dragged (`walls::arms` leaves it o
 footing under such a wall stops at its face as if it were a wall too. The desktop's right-click menu offers Disallow Join and
 Allow Join for the walls and runs selected (`context::Action`, a `modify {join}` command).
 
+Cut Geometry can tie the host-cutting voids of a placed component to one wall, floor, roof, ceiling or another placed component.
+The target holds the cutting occurrence's GUID in its sparse `void_cuts` list in FORMAT 21. Files without the list open with
+no explicit cut. The family must enable Cut with Voids When Loaded. An automatic face-hosted cut already applies to its host.
+Each tool supplies its own authored voids even when another tool cuts its solids. Moving a tool away suspends its cut. Uncut
+removes the tie. A component can therefore cut several occurrences independently, including one that cuts it in return.
+
+IFC exports each active cut as an IfcOpeningElement related to its actual target by IfcRelVoidsElement. Explicit cuts on
+floors, roofs, ceilings and components identify themselves through the opening's ObjectType, `BIMCraft Cut Geometry`.
+On import, their static tool shapes cut that occurrence only. Ordinary shaft openings retain their storey-spanning behavior.
+
 Join Geometry (T23) is another thing: two of the walls, floors, roofs and ceilings that meet are joined by `join_geometry
 {first, second}`, and the first cuts the second, which loses what the first's own solids take of it in section and in 3D
 (`view3d::join_voids`, through the same cut as a hosted void's; plans are as they were). The second names the first in its

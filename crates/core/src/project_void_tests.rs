@@ -208,7 +208,7 @@ fn cut_geometry_refuses_what_it_cannot_cut_and_says_why() {
     let attached = place(&mut s, "Attached", [1000.0, 0.0]);
     let far = place(&mut s, "Cutter", [3000.0, 3000.0]);
     let err = |s: &mut Session, w: Id, c: Id| cut(s, w, c).unwrap_err();
-    assert!(err(&mut s, c, c).contains("not a wall"), "{}", err(&mut s, c, c));
+    assert!(err(&mut s, c, c).contains("itself"), "{}", err(&mut s, c, c));
     assert!(err(&mut s, w, w).contains("not a component"), "{}", err(&mut s, w, w));
     let e = err(&mut s, w, off);
     assert!(e.contains("Cut with Voids When Loaded") && e.contains("cut_with_voids_when_loaded"), "{e}");
@@ -426,6 +426,34 @@ fn check_project_void_target(category: &str) {
     run(&mut s, "cut_geometry", json!({"target":first,"cutter":cutter}));
     assert_eq!(hits(&s), drilled, "{category}: only the selected occurrence has a through hole");
 
+    let file = s.model.to_json().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&file).unwrap()["format"], 21);
+    let (reopened, left_out) = crate::model::Model::read(&file).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let mut reopened_session = Session::new();
+    reopened_session.model = reopened.into();
+    assert_eq!(hits(&reopened_session), drilled, "{category}: persistent cut");
+    let mut before: Value = serde_json::from_str(&file).unwrap();
+    before["elements"][&first.to_string()].as_object_mut().unwrap().remove("void_cuts");
+    let (before, left_out) = crate::model::Model::read(&before.to_string()).unwrap();
+    assert!(left_out.is_empty());
+    reopened_session.model = before.into();
+    assert_eq!(hits(&reopened_session), solid, "{category}: a FORMAT 21 file without the extension");
+    // Embedding the cutter in the target's IFC frame keeps only that occurrence cut on reimport.
+    for schema in [crate::ifc::Schema::Ifc2x3, crate::ifc::Schema::Ifc4, crate::ifc::Schema::Ifc4x3] {
+        let text = crate::ifc::export_as(&s.model, crate::ifc::Origin::Internal, schema);
+        assert_eq!(text.matches(crate::ifc::PROJECT_VOID).count(), 1);
+        let imported = crate::import::ifc(text.as_bytes(), "project void").unwrap();
+        let (a, b) = (imported.model.elements.id(s.model.guid(first)).unwrap(), imported.model.elements.id(s.model.guid(second)).unwrap());
+        let mut t = Session::new();
+        t.model = imported.model.into();
+        assert!(plumb(&t, a, 1500.0, 0.0).is_empty(), "{category} {schema:?} at cut");
+        for (id, x) in [(b, 1500.0), (a, 2300.0), (b, 2300.0)] {
+            assert!(plumb(&t, id, x, 0.0).len() >= 2, "{category} {schema:?} owner {id} at {x}");
+        }
+        assert!(t.model.elements.values().all(|e| !matches!(e, Element::Shaft(_))));
+    }
+
     run(&mut s, "uncut_geometry", json!({"target":first,"cutter":cutter}));
     assert_eq!(hits(&s), solid, "{category}: uncut restores the selected target");
     let mut other = solid.clone();
@@ -454,4 +482,96 @@ fn project_void_target_ceiling() {
 #[test]
 fn project_void_target_component() {
     check_project_void_target("component");
+}
+
+#[test]
+fn reciprocal_component_cuts_use_each_tools_authored_void_and_recover_on_delete_and_undo() {
+    use crate::face_void_tests::plumb;
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Perforated beams","types":{"A":{}},
+      "options":{"cut_with_voids_when_loaded":true},
+      "forms":[{"profile":[[-1200,-400],[1200,-400],[1200,400],[-1200,400]],"from":0,"to":300},
+               {"void":true,"cuts":"host","profile":[[-100,-180],[100,-180],[100,180],[-100,180]],"from":-100,"to":450}]}),
+    );
+    let a = place(&mut s, "Perforated beams", [1000.0, 100.0]);
+    let b = place(&mut s, "Perforated beams", [1800.0, 100.0]);
+    for (target, cutter) in [(a, b), (b, a)] {
+        cut(&mut s, target, cutter).unwrap();
+    }
+    assert!(plumb(&s, a, 1800.0, 100.0).is_empty() && plumb(&s, b, 1000.0, 100.0).is_empty());
+    assert_eq!(plumb(&s, a, 1000.0, 100.0).len(), 2);
+    assert_eq!(plumb(&s, b, 1800.0, 100.0).len(), 2);
+    let file = s.model.to_json().unwrap();
+    let (round, left) = crate::model::Model::read(&file).unwrap();
+    assert!(left.is_empty());
+    round.check().unwrap();
+    run(&mut s, "delete", json!({"ids":[b]}));
+    assert_eq!(plumb(&s, a, 1800.0, 100.0).len(), 2);
+    run(&mut s, "undo", json!({}));
+    assert!(plumb(&s, a, 1800.0, 100.0).is_empty());
+    let copies = run(&mut s, "copy", json!({"ids":[a,b],"by":[0,4000]}));
+    let ids: Vec<_> = copies["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    for (i, j) in [(0, 1), (1, 0)] {
+        assert_eq!(s.model.elements.get(ids[i]).unwrap().void_cuts().unwrap(), &[s.model.guid(ids[j])]);
+    }
+    let mut dst = crate::model::Model::new("inserted");
+    let made = crate::insert::insert(&mut dst, &round, &[a, b]).unwrap();
+    for (i, j) in [(a, b), (b, a)] {
+        assert_eq!(dst.elements.get(made.ids[&i]).unwrap().void_cuts().unwrap(), &[dst.guid(made.ids[&j])]);
+    }
+}
+
+#[test]
+fn component_void_uses_rotated_mirrored_target_axes_in_ifc_and_plan() {
+    use crate::face_void_tests::plumb;
+    let mut s = Session::new();
+    cutter_family(&mut s, "Cutter", true);
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Slotted frame","types":{"A":{}},"forms":[{"profile":[[0,0],[2800,0],[2800,1100],[0,1100]],"from":1000,"to":1450}]}),
+    );
+    let t = id_of(&run(&mut s, "component", json!({"family":"Slotted frame","at":[6000,2500],"angle":90,"mirrored":true})));
+    let tool = place(&mut s, "Cutter", [6500.0, 3800.0]);
+    cut(&mut s, t, tool).unwrap();
+    assert!(plumb(&s, t, 6500.0, 3800.0).is_empty());
+    assert_eq!(plumb(&s, t, 6500.0, 4450.0).len(), 2);
+    let v = View { scale: 0.3, cx: 6500.0, cy: 3800.0, width: 1250, height: 900, angle: 0.0 };
+    let d = render::draw(&s.model, LEVEL, v);
+    assert!(d.pick_all(v.px(P2(6300.0, 3800.0)), 2.0).contains(&t), "hole edge belongs to the cut occurrence");
+    assert!(!d.pick_all(v.px(P2(6500.0, 3800.0)), 2.0).contains(&t), "no face or diagonal across the aperture");
+    for schema in [crate::ifc::Schema::Ifc2x3, crate::ifc::Schema::Ifc4, crate::ifc::Schema::Ifc4x3] {
+        let text = crate::ifc::export_as(&s.model, crate::ifc::Origin::Internal, schema);
+        let imported = crate::import::ifc(text.as_bytes(), "rotated target").unwrap().model;
+        let id = imported.elements.id(s.model.guid(t)).unwrap();
+        let mut t = Session::new();
+        t.model = imported.into();
+        assert!(plumb(&t, id, 6500.0, 3800.0).is_empty(), "{schema:?}");
+        assert_eq!(plumb(&t, id, 6500.0, 4450.0).len(), 2, "{schema:?}");
+    }
+}
+
+#[test]
+fn explicit_floor_opening_and_an_ordinary_storey_shaft_keep_their_distinct_ifc_scope() {
+    use crate::face_void_tests::plumb;
+    let mut s = Session::new();
+    cutter_family(&mut s, "Cutter", true);
+    let mut floor =
+        |offset| id_of(&run(&mut s, "floor", json!({"boundary":[[0,-1000],[4000,-1000],[4000,1000],[0,1000]],"offset":offset})));
+    let a = floor(1200);
+    let b = floor(1240);
+    let tool = place(&mut s, "Cutter", [1000.0, 0.0]);
+    cut(&mut s, a, tool).unwrap();
+    run(&mut s, "shaft", json!({"boundary":[[2300,-300],[2700,-300],[2700,300],[2300,300]]}));
+    let imported = crate::import::ifc(crate::ifc::export(&s.model).as_bytes(), "shaft and project void").unwrap().model;
+    let (a, b) = (imported.elements.id(s.model.guid(a)).unwrap(), imported.elements.id(s.model.guid(b)).unwrap());
+    assert_eq!(imported.elements.values().filter(|e| matches!(e, Element::Shaft(_))).count(), 1);
+    let mut t = Session::new();
+    t.model = imported.into();
+    assert!(plumb(&t, a, 1000.0, 0.0).is_empty());
+    assert_eq!(plumb(&t, b, 1000.0, 0.0).len(), 2);
+    assert!(plumb(&t, a, 2500.0, 0.0).is_empty() && plumb(&t, b, 2500.0, 0.0).is_empty());
 }

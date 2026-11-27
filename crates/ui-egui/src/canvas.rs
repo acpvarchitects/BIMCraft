@@ -2183,6 +2183,12 @@ impl BimApp {
             found.sort_by_key(|id| (mode != JoinMode::Unjoin && !model.joins_geometry(*id), of.is_some() && kind(*id) == of));
             found
         };
+        let cut_targets = |q, uncut: bool| {
+            let mut found: Vec<Id> =
+                d.pick_all(q, PICK).into_iter().filter(|id| model.elements.get(*id).and_then(Element::void_cuts).is_some()).collect();
+            found.sort_by_key(|id| !uncut && model.curtain_refusal(*id).is_some());
+            found
+        };
         // A member of a group is picked as its group first; Tab steps on to the member (Revit's groups).
         // In Edit Group only the group's own pick (and with Add, only what may join it).
         let scope = self.session.group_scope();
@@ -2190,6 +2196,7 @@ impl BimApp {
         let picks = |ids: &[Id], boxed: bool| crate::groups::picks(&model, ids, scope.as_ref(), pick_mode, boxed);
         let under = match (&self.tool, local) {
             (Tool::Modify, Some(q)) if !sketching => picks(&d.pick_all(q, PICK), false),
+            (Tool::CutGeometry { uncut, wall: None }, Some(q)) => cut_targets(q, *uncut),
             (Tool::JoinGeometry { mode, first }, Some(q)) => join_under(q, *mode, *first),
             _ => Vec::new(),
         };
@@ -2406,11 +2413,7 @@ impl BimApp {
                     .find(|id| matches!(model.elements.get(id), Some(Element::Wall(_) | Element::DetailLine(_)))),
                 // Cut Geometry: the wall first, then the component whose voids cut it. A wall Cut refuses (a curtain wall) only
                 // when no other is there, so one over an ordinary wall doesn't hide it; Uncut takes either.
-                Tool::CutGeometry { wall: None, uncut } => {
-                    let walls: Vec<Id> = d.pick_all(q, PICK).into_iter().filter(|id| model.wall(*id).is_some()).collect();
-                    let refused = |id: &Id| !*uncut && model.curtain_refusal(*id).is_some();
-                    walls.iter().copied().find(|id| !refused(id)).or_else(|| walls.first().copied())
-                }
+                Tool::CutGeometry { wall: None, uncut } => cut_targets(q, *uncut).first().copied(),
                 Tool::CutGeometry { wall: Some(_), .. } => {
                     bimcraft_core::project_geometry::pick(&cut_candidates, view.mm(q), f64::from(PICK) / view.scale)
                 }
@@ -2484,7 +2487,9 @@ impl BimApp {
             }
         };
         let hovered = match (&tool, local) {
-            (Tool::Modify | Tool::JoinGeometry { .. }, Some(_)) if !self.outline_pending => c.under.get(c.cycle).copied(),
+            (Tool::Modify | Tool::JoinGeometry { .. } | Tool::CutGeometry { wall: None, .. }, Some(_)) if !self.outline_pending => {
+                c.under.get(c.cycle).copied()
+            }
             (_, Some(q)) => under_at(q),
             _ => None,
         };
@@ -3471,7 +3476,9 @@ impl BimApp {
                         Some(Element::Component(x)) => x.family.clone(),
                         _ => String::new(),
                     };
-                    if self.run(if uncut { "uncut_geometry" } else { "cut_geometry" }, json!({"target": g, "cutter": by})).is_none() {
+                    let wall = m.wall(w).is_some();
+                    if self.run(if uncut { "uncut_geometry" } else { "cut_geometry" }, json!({"target": g, "cutter": by})).is_none() && wall
+                    {
                         self.status.text = cut_refusal(&self.status.text, &family);
                     }
                     self.tool = Tool::CutGeometry { uncut, wall: None };
@@ -6329,6 +6336,7 @@ impl BimApp {
                         host: None,
                         panel: None,
                         face_paint: Vec::new(),
+                        void_cuts: Vec::new(),
                     };
                     let e = Element::Component(c);
                     sketched(&e);

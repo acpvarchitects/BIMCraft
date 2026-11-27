@@ -1395,32 +1395,76 @@ fn infills(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Solid> {
 /// How far along a wall past an opening's rectangle its family's voids are looked for, for its infill.
 const VOID_REACH: f64 = 500.0;
 
-/// Whether `voids` take anything of wall `id`'s solids (its prisms round its doors' and windows' rectangles): some void whose
-/// box reaches a prism's takes more than a cubic centimetre of it ([`crate::csg::subtract`]), so a void whose box or outline
-/// spans the wall while the void itself misses it (an L round the wall's end, one tilted past it) takes nothing. What Cut
-/// Geometry asks before it ties a component to a wall (T23); where cutting fails, nothing is taken.
-pub(crate) fn takes_from_wall(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> bool {
-    let volume = |tris: &[[P3; 3]]| tris.iter().map(|[a, b, c]| dot(*a, cross(*b, *c)) / 6.0).sum::<f64>().abs();
-    let boxes: Vec<(P3, P3)> = voids.iter().map(|v| tri_box(v)).collect();
-    let mut meter = crate::csg::Meter::default();
-    walls::prisms_in(m, id, true, None).into_iter().any(|p| {
-        let solid = Solid::Prism { owner: id, color: WALL, tex: 0, ring: p.ring, bottom: p.bottom, top: p.top, curve: p.curve, part: 0 };
-        let mut made = Vec::new();
-        solid.tris(&mut made);
-        let tris: Vec<[P3; 3]> = made.into_iter().map(|t| t.p).collect();
-        let (lo, hi) = tri_box(&tris);
-        let whole = volume(&tris);
-        voids.iter().zip(&boxes).any(|(v, b)| {
-            (0..3).all(|c| b.0[c] < hi[c] && lo[c] < b.1[c])
-                && crate::csg::subtract(&tris, v, &mut meter).is_ok_and(|left| whole - volume(&left) > 1000.0)
+/// True when the two triangle bounding boxes have a positive-volume intersection.
+pub(crate) fn boxes_overlap(a: &[[P3; 3]], b: &[[P3; 3]]) -> bool {
+    let ((lo, hi), (v, w)) = (tri_box(a), tri_box(b));
+    (0..3).all(|i| lo[i] < w[i] && v[i] < hi[i])
+}
+
+fn mesh_volume(tris: &[[P3; 3]]) -> f64 {
+    let base = tris.first().map_or([0.0; 3], |t| t[0]);
+    tris.iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|p| sub(p, base));
+            dot(a, cross(b, c)) / 6.0
         })
-    })
+        .sum::<f64>()
+        .abs()
+}
+
+/// Validate the complete edit against the material left after existing cuts, with one CSG work budget.
+pub(crate) fn takes_from_target(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> Result<bool, String> {
+    let own = own_meshes(m, id, None);
+    let mut existing = if m.wall(id).is_some() {
+        walls::host_voids_in(m, id, None)
+    } else {
+        m.hosted_voids(id).into_iter().flat_map(|(_, v)| v).collect()
+    };
+    existing.extend(join_voids(m, id, None));
+    let mut meter = crate::csg::Meter::default();
+    let mut removed = 0.0;
+    for mut mesh in own {
+        for v in &existing {
+            if boxes_overlap(&mesh, v) {
+                mesh = crate::csg::subtract(&mesh, v, &mut meter)?;
+            }
+        }
+        let before = mesh_volume(&mesh);
+        for v in voids {
+            if boxes_overlap(&mesh, v) {
+                mesh = crate::csg::subtract(&mesh, v, &mut meter)?;
+            }
+        }
+        removed += (before - mesh_volume(&mesh)).max(0.0);
+    }
+    Ok(removed > 1000.0)
 }
 
 /// Element `id`'s own solids, each as the triangles of one closed mesh, before anything cuts it: a wall's prisms round its
 /// doors' and windows' rectangles, a floor's, a ceiling's or a roof's slabs ([`slab_solids`]); none for another kind. A
 /// wall's neighbours are found through `index` where there is one.
 fn own_meshes(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Vec<[P3; 3]>> {
+    if let Some(Element::Component(c)) = m.elements.get(id) {
+        let place = m.component_placement(c);
+        return m
+            .component_family_pieces(c)
+            .into_iter()
+            .filter_map(|p| {
+                let volume = crate::project_geometry::occupied(&p.tris)?;
+                Some(
+                    p.tris
+                        .into_iter()
+                        .map(|mut t| {
+                            if volume < 0.0 {
+                                t.swap(1, 2);
+                            }
+                            t.map(|q| place.place(q))
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+    }
     let solids: Vec<Solid> = match m.elements.get(id) {
         Some(Element::Wall(_)) => walls::prisms_in(m, id, true, index)
             .into_iter()
@@ -1611,30 +1655,19 @@ pub(crate) fn reaching_voids(m: &Model, id: Id) -> Vec<(Id, Vec<Vec<[P3; 3]>>)> 
     if found.is_empty() {
         return found;
     }
-    let solids = match m.elements.get(id) {
-        Some(Element::Wall(_)) => walls::prisms(m, id, true)
-            .into_iter()
-            .map(|p| Solid::Prism { owner: id, color: WALL, tex: 0, ring: p.ring, bottom: p.bottom, top: p.top, curve: p.curve, part: 0 })
-            .collect(),
-        Some(e) => slab_solids(m, id, e),
-        None => Vec::new(),
-    };
-    let boxes: Vec<(P3, P3)> = solids
-        .iter()
-        .map(|s| {
-            let mut made = Vec::new();
-            s.tris(&mut made);
-            tri_box(&made.into_iter().map(|t| t.p).collect::<Vec<_>>())
-        })
-        .collect();
+    let solids = own_meshes(m, id, None);
+    let explicit = m.elements.get(id).and_then(Element::void_cuts).unwrap_or_default();
+    let mut meter = crate::csg::Meter::default();
     found
         .into_iter()
         .filter_map(|(c, voids)| {
             let voids: Vec<_> = voids
                 .into_iter()
                 .filter(|v| {
-                    let (lo, hi) = tri_box(v);
-                    boxes.iter().any(|(a, b)| (0..3).all(|k| lo[k] < b[k] && a[k] < hi[k]))
+                    solids.iter().filter(|mesh| boxes_overlap(mesh, v)).any(|mesh| {
+                        !explicit.contains(&m.guid(c))
+                            || crate::csg::subtract(mesh, v, &mut meter).is_ok_and(|left| mesh_volume(mesh) - mesh_volume(&left) > 1e-6)
+                    })
                 })
                 .collect();
             (!voids.is_empty()).then_some((c, voids))

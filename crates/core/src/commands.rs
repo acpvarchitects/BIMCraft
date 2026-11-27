@@ -306,11 +306,11 @@ other_files(
         "cut_geometry",
         ui_msg!("Cut Geometry"),
         &["GU"],
-        "{target: wall, cutter: component} (each an id or GUID) Cut Geometry: the component's voids that cut a host (its family's \
-         void forms whose `cuts` is `both` or `host`) cut the wall from now on, wherever the component stands: in plan, in section, \
+        "{target: wall|floor|ceiling|roof|component, cutter: component} (each an id or GUID) Cut Geometry: the component's voids that cut a host (its family's \
+         void forms whose `cuts` is `both` or `host`) cut the target from now on, wherever the component stands: in plan, in section, \
          in 3D and as an IFC opening. The family must be set to Cut with Voids When Loaded (`family` options \
-         `cut_with_voids_when_loaded`) and the voids must pass into the wall when cut. The wall keeps the cut while both stand \
-         (it lists the component in `void_cuts`); it does nothing while the flag is off or the voids miss the wall, and goes \
+         `cut_with_voids_when_loaded`) and the voids must pass into the target when cut. The target keeps the cut while both stand \
+         (it lists the component in `void_cuts`); it does nothing while the flag is off or the voids miss the target, and goes \
          with either's deletion. Uncut with `uncut_geometry`",
         cut_geometry::cut_geometry,
     ),
@@ -318,7 +318,7 @@ other_files(
         "uncut_geometry",
         ui_msg!("Uncut Geometry"),
         &[],
-        "{target: wall, cutter: component} (each an id or GUID) Uncut Geometry: the component no longer cuts the wall, as \
+        "{target: wall|floor|ceiling|roof|component, cutter: component} (each an id or GUID) Uncut Geometry: the component no longer cuts the target, as \
          `cut_geometry` made it",
         cut_geometry::uncut_geometry,
     ),
@@ -9865,6 +9865,7 @@ fn import_mesh(s: &mut Session, p: &Value) -> R {
             host: None,
             panel: None,
             face_paint: Vec::new(),
+            void_cuts: Vec::new(),
         }));
         families.push(name);
         components.push(id);
@@ -12162,6 +12163,7 @@ fn floor(s: &mut Session, p: &Value) -> R {
         pattern_origin: P2(0.0, 0.0),
         pattern_angle: 0.0,
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     }));
     let mut reply = json!({"id": id, "area_m2": area});
     if let Some(face) = outline {
@@ -12207,6 +12209,7 @@ fn ceiling(s: &mut Session, p: &Value) -> R {
         offset,
         sketch,
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     }));
     Ok(json!({"id": id, "area_m2": area}))
 }
@@ -14414,6 +14417,7 @@ fn roof(s: &mut Session, p: &Value) -> R {
         sketch,
         shape: Default::default(),
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     };
     // Its sketch lines' slopes are its edges', unless it is given `slopes`.
     if absent(p.get("slopes")) {
@@ -14531,6 +14535,7 @@ fn dormer(s: &mut Session, p: &Value) -> R {
         sketch: Vec::new(),
         shape: Default::default(),
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     }));
     let roof_guid = model.guid(roof);
     let wall = |start: P2, end: P2| {
@@ -20414,10 +20419,15 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
     // Copied walls attached to roofs or floors copied with them attach to the copies, and are cut by the copies of the
     // components that cut them (Cut Geometry, T23).
     for id in &made {
-        if let Some(Element::Wall(w)) = m.elements.get_mut(id) {
-            for g in &mut w.void_cuts {
-                *g = hosts.get(g).copied().unwrap_or(*g);
-            }
+        let wall = m.wall(*id).is_some();
+        if let Some(cuts) = m.elements.get_mut(id).and_then(Element::void_cuts_mut) {
+            cuts.retain_mut(|g| match hosts.get(g) {
+                Some(copy) => {
+                    *g = *copy;
+                    true
+                }
+                None => wall, // Preserve the established copy behavior for wall ties.
+            });
         }
         // Copied with what cuts it, a copy is cut by that one's copy; copied alone, by nothing.
         if let Some(list) = m.elements.get_mut(id).and_then(Element::joined_by_mut) {
@@ -21967,10 +21977,10 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
         .iter()
         .flat_map(|g| lookup.referrers(g))
         .filter(|id| match m.elements.get(*id) {
+            Some(e) if e.void_cuts().is_some_and(|cuts| cuts.iter().any(|g| gone.contains(g))) => true,
             Some(Element::Wall(w)) => {
                 w.attach_top.is_some_and(|g| gone.contains(&g))
                     || w.attach_base.is_some_and(|g| gone.contains(&g))
-                    || w.void_cuts.iter().any(|g| gone.contains(g))
                     || w.joined_by.iter().any(|g| gone.contains(g))
             }
             Some(Element::Floor(Floor { joined_by, .. }) | Element::Ceiling(Ceiling { joined_by, .. })) => {
@@ -22024,6 +22034,9 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
         m.elements.insert(id, Element::Dimension(d));
     }
     for id in ties {
+        if let Some(cuts) = m.elements.get_mut(id).and_then(Element::void_cuts_mut) {
+            cuts.retain(|g| !gone.contains(g));
+        }
         match m.elements.get_mut(id) {
             Some(Element::Wall(w)) => {
                 if w.attach_top.is_some_and(|g| gone.contains(&g)) {
@@ -22032,7 +22045,6 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 if w.attach_base.is_some_and(|g| gone.contains(&g)) {
                     w.attach_base = None;
                 }
-                w.void_cuts.retain(|g| !gone.contains(g));
                 w.joined_by.retain(|g| !gone.contains(g));
             }
             Some(Element::Floor(Floor { joined_by, .. }) | Element::Ceiling(Ceiling { joined_by, .. })) => {
@@ -22202,8 +22214,8 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
     // Walls attached to a roof or a floor that goes come loose, and roofs running into one end nowhere; a wall forgets the
     // voids that cut it and go.
     for e in m.elements.values_mut() {
-        if let Element::Wall(w) = e {
-            w.void_cuts.retain(|g| !gone.contains(g));
+        if let Some(cuts) = e.void_cuts_mut() {
+            cuts.retain(|g| !gone.contains(g));
         }
         if let Some(list) = e.joined_by_mut() {
             list.retain(|g| !gone.contains(g));

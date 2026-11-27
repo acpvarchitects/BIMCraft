@@ -574,6 +574,9 @@ struct Step {
     mapped: Vec<(&'static str, (u64, u64), Vec<u64>)>,
 }
 
+/// ObjectType of an explicit occurrence cut. Its IfcRelVoidsElement supplies the target.
+pub(crate) const PROJECT_VOID: &str = "BIMCraft Cut Geometry";
+
 /// The IFC schema a file is written in: IFC4 (ISO 16739-1:2018); IFC4.3 (ISO 16739-1:2024, `IFC4X3_ADD2`), which IFC4's
 /// entities are written in as they are, but for the attributes 4.3 added (a point list's tags, a virtual element's type); or
 /// IFC2x3 (ISO/PAS 16739:2005, TC1), for the programs that read nothing newer, which each entity is turned into as it is
@@ -2151,7 +2154,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
             // each form a closed face set styled in its material's colour.
             Element::Component(cp) => {
                 let (Some(&(_, storey)), Some(f)) = (storeys.get(&cp.level), m.families.get(&cp.family)) else { continue };
-                let mut pieces = m.component_local_pieces(cp);
+                let mut pieces = m.component_family_pieces(cp);
                 if pieces.is_empty() {
                     continue;
                 }
@@ -2167,13 +2170,13 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 };
                 // Upright, turned about z; tilted with its work plane, its own axes. Its pieces are in its family's axes, so it
                 // is placed where their zero is ([`Model::component_placement`]): its insertion point less its family's origin.
-                let placed = m.component_placement(cp);
-                let zero: [f64; 3] = std::array::from_fn(|i| placed.origin[i] - placed.insertion[i]);
+                let placement = m.component_placement(cp);
+                let zero: [f64; 3] = std::array::from_fn(|i| placement.origin[i] - placement.insertion[i]);
                 let xyz = (cp.at.0 + zero[0], cp.at.1 + zero[1], cp.offset + zero[2]);
-                let at = if placed.upright {
+                let at = if placement.upright {
                     w.place(Some(storey), xyz, Some(heading(cp.angle)))
                 } else {
-                    w.place_tilted(storey, xyz, placed.axes[2], placed.axes[0])
+                    w.place_tilted(storey, xyz, placement.axes[2], placement.axes[0])
                 };
                 let mut items = Vec::new();
                 let mut made_of: Vec<u64> = Vec::new();
@@ -2204,6 +2207,9 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 // Also in the room its family's room calculation point (else its insertion point) is in.
                 if let Some(room) = rooms.component(cp) {
                     in_rooms.entry(room).or_default().push(ent);
+                }
+                if !cp.void_cuts.is_empty() {
+                    placed.insert(id, (ent, at));
                 }
                 products.insert(id, ent);
                 let mut written: BTreeMap<&[Guid], Id> = BTreeMap::new();
@@ -2685,17 +2691,25 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     [d.dot(u), d.dot(u.perp()), p[2] - base]
                 })
             }
+            Element::Component(cp) if placed.contains_key(&host) => {
+                let placement = m.component_placement(cp);
+                Box::new(move |p| placement.local(p))
+            }
             _ => continue,
         };
         let Some((ent, at)) = hosts.get(&host).map(|h| (h.0, h.1)).or_else(|| placed.get(&host).copied()) else { continue };
         for (by, voids) in crate::view3d::reaching_voids(m, host) {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(&v.iter().map(|t| t.map(&frame)).collect::<Vec<_>>())).collect();
-            let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
-            let shape = w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"));
+            let shape = w.tessellated(&items);
             let o_at = w.place(Some(at), (0.0, 0.0, 0.0), None);
             let key = mix(by) ^ host;
+            let kind = if !matches!(e, Element::Wall(_)) && e.void_cuts().is_some_and(|cuts| cuts.contains(&m.guid(by))) {
+                s(PROJECT_VOID)
+            } else {
+                "$".into()
+            };
             let opening =
-                w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{o_at},#{shape},'{by}',.OPENING.)", w.guid(FACE_OPENING, key)));
+                w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,{kind},#{o_at},#{shape},'{by}',.OPENING.)", w.guid(FACE_OPENING, key)));
             w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{ent},#{opening})", w.guid(FACE_VOIDS, key)));
         }
     }

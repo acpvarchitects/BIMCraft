@@ -23,7 +23,7 @@ fn cut_geometry_takes_the_wall_then_the_cutter_and_uncut_takes_it_back() {
     topmost(&mut h, "Modify");
     press(&mut h, "Cut");
     press(&mut h, "Cut Geometry");
-    assert!(h.state().prompt().contains("wall to cut"), "{}", h.state().prompt());
+    assert!(h.state().prompt() == "Target", "{}", h.state().prompt());
     // A click on the cutter first picks nothing: the wall comes first.
     click(&mut h, P2(3000.0, -600.0));
     assert!(matches!(h.state().tool, Tool::CutGeometry { wall: None, .. }));
