@@ -3044,9 +3044,12 @@ impl BimApp {
                 }
                 Holds::Image => {
                     let pictures = &self.session.model.images;
+                    let owner =
+                        self.selection.iter().fold(UiId::new("component-picture"), |key, id| key.with(self.session.model.guid(*id)));
                     if let Some(result) = crate::editor::parameter_image::pick(
                         ui,
-                        (id, &self.selection),
+                        &mut self.property_picture,
+                        owner,
                         &p.name,
                         val.as_str().unwrap_or_default(),
                         pictures,
@@ -4037,6 +4040,7 @@ fn layer_editor(ui: &mut Ui, layers: &mut Vec<LayerRow>, units: Units, materials
 /// units, a material's name, yes or no), what its formulas work out shown; Duplicate, OK, Cancel
 /// and Apply, each a `family` command.
 pub(crate) struct FamilyDialog {
+    pictures: crate::editor::parameter_image::Picker,
     family: String,
     name: String,
     /// The components that were on the type when the dialog opened; OK puts them on the type shown.
@@ -4087,7 +4091,18 @@ impl FamilyDialog {
         let own = |n: &str| m.families.get(&family).is_some_and(|f| f.parameters.iter().any(|q| q.name == n));
         let project = type_values(m, category, guid).into_iter().filter(|v| !own(&v.name)).collect();
         let opened = fields.iter().filter(|f| f.1 == Holds::FamilyType).map(|f| (f.0.clone(), f.2.clone())).collect();
-        FamilyDialog { family, name, elements, fields, naming: Naming::None, error: None, project, opened, images: BTreeMap::new() }
+        FamilyDialog {
+            pictures: Default::default(),
+            family,
+            name,
+            elements,
+            fields,
+            naming: Naming::None,
+            error: None,
+            project,
+            opened,
+            images: BTreeMap::new(),
+        }
     }
 
     /// The dialog showing type `name` as the model has it now.
@@ -4131,6 +4146,7 @@ impl BimApp {
     /// Type Properties for a family's type, while it's open.
     pub(crate) fn family_type_properties(&mut self, ctx: &Context) {
         let Some(mut d) = self.family_dialog.take() else { return };
+        d.pictures.advance(ctx.cumulative_frame_nr());
         let model = Arc::clone(&self.session.model);
         let names: Vec<String> = model.families.get(&d.family).map(|f| f.types.keys().cloned().collect()).unwrap_or_default();
         let materials: Vec<String> = model.materials.keys().cloned().collect();
@@ -4161,6 +4177,7 @@ impl BimApp {
                                         .row(key, |ui, _| {
                                             crate::editor::parameter_image::pick(
                                                 ui,
+                                                &mut d.pictures,
                                                 (&d.family, &d.name),
                                                 key,
                                                 typed,

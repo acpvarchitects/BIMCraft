@@ -27,6 +27,7 @@ const LOCK_NONE: &str = msg!("Only a parameter that labels a dimension, and that
 /// Name and Parameter Properties dialogs it opens over itself.
 #[derive(Default)]
 pub(crate) struct TypesDialog {
+    pictures: super::parameter_image::Picker,
     search: String,
     collapsed: BTreeSet<Under>,
     /// The parameter selected, by name: what Edit, Delete, Move Up and Move Down act on.
@@ -164,6 +165,7 @@ impl FamilyEditor {
     /// Family Types closed: what it opened over itself goes with it.
     pub(super) fn types_closed(&mut self) {
         let d = &mut self.types_dialog;
+        d.pictures = Default::default();
         (d.naming, d.editing, d.said, d.refused) = (None, None, None, None);
     }
 
@@ -196,6 +198,7 @@ impl FamilyEditor {
 
 /// Family Types' body: the Type name row, the search, the table and the buttons under it, and what was refused.
 pub(super) fn body(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>, materials: &[String]) {
+    ed.types_dialog.pictures.advance(ui.ctx().cumulative_frame_nr());
     ed.picked = ed.picked.min(ed.types.len().saturating_sub(1));
     type_row(ed, ui);
     ui.add_space(4.0);
@@ -300,7 +303,7 @@ fn table(ed: &mut FamilyEditor, ui: &mut Ui, materials: &[String], base: &Model)
 /// Row `i` of the table: its name (selecting it), its value, its formula and its lock. Whether its name was clicked.
 fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, Val>, materials: &[String], base: &Model) -> bool {
     let h = ui.spacing().interact_size.y;
-    let owner = (ed.name.clone(), ed.types.get(ed.picked).map(|(name, _)| name.clone()));
+    let owner = egui::Id::new((&ed.name, ed.types.get(ed.picked).map(|(name, _)| name)));
     let FamilyEditor { params, types, picked, types_dialog, dimensions, nested, images, .. } = ed;
     let p = &mut params[i];
     let name = p.name.trim().to_string();
@@ -359,9 +362,9 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
                     r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &value_label));
                 }
                 Holds::Image => {
-                    if let Some(result) =
-                        cell(ui, VALUE_W, |ui| super::parameter_image::pick(ui, &owner, &value_label, &text, &base.images, images))
-                    {
+                    if let Some(result) = cell(ui, VALUE_W, |ui| {
+                        super::parameter_image::pick(ui, &mut types_dialog.pictures, owner, &value_label, &text, &base.images, images)
+                    }) {
                         match result {
                             Ok(selection) => {
                                 text = selection.key;

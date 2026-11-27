@@ -4,6 +4,46 @@ use bimcraft_core::texture::{MAX_BYTES, Picture};
 use egui::{ColorImage, ComboBox, TextureHandle, TextureOptions, Ui, WidgetInfo, WidgetType};
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
+
+type Answer = Result<Picture, String>;
+
+/// A single file request belongs to this open editor or inspector. Replacing the owner drops the receiver.
+#[derive(Default)]
+pub(crate) struct Picker {
+    pending: Option<(egui::Id, u64, Receiver<Answer>)>,
+}
+
+impl Picker {
+    fn begin(&mut self, row: egui::Id, frame: u64) -> SyncSender<Answer> {
+        let (send, receive) = sync_channel(1);
+        self.pending = Some((row, frame, receive));
+        send
+    }
+
+    /// A row hidden for a complete frame has lost its editing intent, even if the same row later returns.
+    pub(crate) fn advance(&mut self, frame: u64) {
+        if self.pending.as_ref().is_some_and(|(_, seen, _)| frame.saturating_sub(*seen) > 1) {
+            self.pending = None;
+        }
+    }
+
+    fn poll(&mut self, row: egui::Id, frame: u64) -> Option<Answer> {
+        self.advance(frame);
+        let (wanted, seen, receiver) = self.pending.as_mut()?;
+        if *wanted != row {
+            return None;
+        }
+        *seen = frame;
+        let answer = match receiver.try_recv() {
+            Ok(answer) => Some(answer),
+            Err(TryRecvError::Disconnected) => None,
+            Err(TryRecvError::Empty) => return None,
+        };
+        self.pending = None;
+        answer
+    }
+}
 
 pub(crate) struct Selection {
     pub key: String,
@@ -25,6 +65,7 @@ fn load(path: &std::path::Path) -> Result<Picture, String> {
 
 pub(crate) fn pick(
     ui: &mut Ui,
+    picker: &mut Picker,
     owner: impl std::hash::Hash,
     label: &str,
     current: &str,
@@ -32,6 +73,7 @@ pub(crate) fn pick(
     draft: &BTreeMap<String, Picture>,
 ) -> Option<Result<Selection, String>> {
     let id = ui.make_persistent_id(("family-parameter-image", owner, label));
+    let frame = ui.ctx().cumulative_frame_nr();
     let selected = draft.get(current).or_else(|| project.get(current));
     let mut selection = None;
     ui.horizontal(|ui| {
@@ -57,12 +99,13 @@ pub(crate) fn pick(
                     }
                 }
                 if ui.button(t("Browse…")).clicked() {
+                    let send = picker.begin(id, frame);
                     let ctx = ui.ctx().clone();
                     let filter = t("Pictures").to_string();
                     std::thread::spawn(move || {
-                        if let Some(path) = rfd::FileDialog::new().add_filter(filter, &["png", "jpg", "jpeg"]).pick_file() {
-                            let result = load(&path);
-                            ctx.data_mut(|data| data.insert_temp(id.with("file"), Some(result)));
+                        if let Some(path) = rfd::FileDialog::new().add_filter(filter, &["png", "jpg", "jpeg"]).pick_file()
+                            && send.send(load(&path)).is_ok()
+                        {
                             ctx.request_repaint();
                         }
                     });
@@ -70,8 +113,33 @@ pub(crate) fn pick(
             });
         r.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, label));
     });
-    if let Some(result) = ui.ctx().data_mut(|data| data.remove_temp::<Option<Result<Picture, String>>>(id.with("file"))).flatten() {
-        return Some(result.map(|picture| Selection { key: picture.id(), picture: Some(picture) }));
+    if selection.is_some() {
+        picker.pending = None;
+        return selection;
     }
-    selection
+    picker.poll(id, frame).map(|result| result.map(|picture| Selection { key: picture.id(), picture: Some(picture) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn p1_closed_or_superseded_picture_requests_cannot_install_a_file() {
+        let row = egui::Id::new("Thumbnail");
+        let mut picker = Picker::default();
+        let closed = picker.begin(row, 1);
+        drop(picker);
+        let mut picker = Picker::default();
+        assert!(closed.send(Err("closed document".into())).is_err());
+        let old = picker.begin(row, 2);
+        let current = picker.begin(row, 2);
+        assert!(old.send(Err("superseded browser".into())).is_err());
+        assert!(picker.poll(egui::Id::new("another element"), 3).is_none());
+        picker.advance(4);
+        assert!(current.send(Err("previous selection".into())).is_err());
+        let current = picker.begin(row, 4);
+        current.send(Err("current request".into())).unwrap();
+        assert!(matches!(picker.poll(row, 5), Some(Err(e)) if e == "current request"));
+    }
 }

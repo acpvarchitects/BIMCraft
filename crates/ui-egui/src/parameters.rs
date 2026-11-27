@@ -392,6 +392,7 @@ impl FamilyRow {
 
 /// The window's state.
 pub(crate) struct ParameterManager {
+    pictures: crate::editor::parameter_image::Picker,
     tab: Tab,
     rows: Vec<Row>,
     search: String,
@@ -427,6 +428,7 @@ pub(crate) struct ParameterManager {
 impl ParameterManager {
     pub(crate) fn new(m: &Model) -> ParameterManager {
         ParameterManager {
+            pictures: Default::default(),
             tab: Tab::Parameters,
             rows: rows_of(m),
             search: String::new(),
@@ -691,6 +693,7 @@ impl BimApp {
     /// Manage > Project Parameters.
     pub(crate) fn parameters_window(&mut self, ctx: &Context) {
         let Some(mut d) = self.parameter_manager.take() else { return };
+        d.pictures.advance(ctx.cumulative_frame_nr());
         let model = Arc::clone(&self.session.model);
         let mut close = false;
         let r = Modal::new(UiId::new("project-parameters"), t("Project Parameters")).width(1040.0).min_height(560.0).show(ctx, |ui| {
@@ -739,6 +742,7 @@ impl BimApp {
                         }
                         if ui.button(t("Clear")).clicked() {
                             d.family_rows.clear();
+                            d.pictures = Default::default();
                             d.families_checked.clear();
                             d.message = None;
                         }
@@ -1199,6 +1203,7 @@ impl BimApp {
             d.message =
                 Some((tf("{} added, {} skipped: their names are taken.", &[&of("added").to_string(), &of("skipped").to_string()]), false));
             d.family_rows.clear();
+            d.pictures = Default::default();
         }
     }
 
@@ -1333,6 +1338,7 @@ impl BimApp {
             });
             ui.separator();
             let needle = d.family_search.trim().to_lowercase();
+            let families = UiId::new(&d.families_checked);
             let width = ui.available_width();
             ui.allocate_ui_with_layout(vec2(width, SIDES), Layout::top_down(Align::Min), |ui| {
                 ScrollArea::both().id_salt("family-new").max_height(SIDES).auto_shrink([false, false]).show(ui, |ui| {
@@ -1397,7 +1403,7 @@ impl BimApp {
                                 edit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, tf("Value of {}", &[&label])));
                             } else if r.kind == Holds::Image {
                                 let draft = r.picture.iter().map(|p| (r.value.clone(), p.clone())).collect();
-                                match crate::editor::parameter_image::pick(ui, (i, &r.name), &tf("Value of {}", &[&label]), &r.value, &model.images, &draft) {
+                                match crate::editor::parameter_image::pick(ui, &mut d.pictures, (families, i, &r.name), &tf("Value of {}", &[&label]), &r.value, &model.images, &draft) {
                                     Some(Ok(selection)) => {
                                         if selection.key != r.value || selection.picture.is_some() { r.picture = selection.picture; }
                                         r.value = selection.key;

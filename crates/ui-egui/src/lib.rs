@@ -1072,6 +1072,7 @@ pub struct BimApp {
     autosave: autosave::State,
     /// The palette field being typed in: element, field, text so far.
     edit: Option<(Id, String, String)>,
+    property_picture: editor::parameter_image::Picker,
     /// The Level tool's elevation and name, as typed in the Options Bar.
     new_level: (String, String),
     /// The letters typed for two-letter shortcuts: the last two plain letters, or those typed with Ctrl held when Shortcuts
@@ -1985,6 +1986,7 @@ impl BimApp {
             minimap: minimap::Minimap::default(),
             paper: paper::Papers::default(),
             edit: None,
+            property_picture: Default::default(),
             new_level: (String::new(), String::new()),
             typed: String::new(),
             typed_at: 0.0,
@@ -2371,6 +2373,7 @@ impl BimApp {
     /// The whole window.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        self.property_picture.advance(ctx.cumulative_frame_nr());
         // What `pace` held is for the next frame, which a window with nothing new to say won't run.
         if !self.held.is_empty() {
             ctx.request_repaint();
