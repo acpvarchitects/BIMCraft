@@ -589,7 +589,7 @@ impl Model {
         if !self.families.get(&c.family).is_some_and(|f| f.cut_with_voids_when_loaded) {
             return Vec::new();
         }
-        self.placed_host_voids(c)
+        crate::family::Fineness::DEFAULT.scoped(|| self.placed_host_voids(c))
     }
 
     /// Component `c`'s family's voids that cut a host (`cuts` `both` or `host`: [`crate::family::Family::face_voids`]), in the

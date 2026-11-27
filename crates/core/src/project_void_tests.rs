@@ -575,3 +575,45 @@ fn explicit_floor_opening_and_an_ordinary_storey_shaft_keep_their_distinct_ifc_s
     assert_eq!(plumb(&t, b, 1000.0, 0.0).len(), 2);
     assert!(plumb(&t, a, 2500.0, 0.0).is_empty() && plumb(&t, b, 2500.0, 0.0).is_empty());
 }
+
+/// Two exactly coincident slabs and two exactly coincident turned, mirrored panels. IFC readers
+/// can verify both gross and net volume for each individual occurrence from the ordinary export.
+#[test]
+fn project_void_exchange_keeps_coincident_occurrences_separate_in_three_schemas() {
+    let mut s = Session::new();
+    cutter_family(&mut s, "Cutter", true);
+    let slab = json!({"boundary":[[0,-1000],[3000,-1000],[3000,1000],[0,1000]],"offset":1150});
+    let floor = id_of(&run(&mut s, "floor", slab.clone()));
+    let floor_copy = id_of(&run(&mut s, "floor", slab));
+    let tool = place(&mut s, "Cutter", [1500.0, 0.0]);
+    cut(&mut s, floor, tool).unwrap();
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Display panel","types":{"A":{}},"forms":[{"profile":[[0,0],[2800,0],[2800,1100],[0,1100]],"from":1000,"to":1450}]}),
+    );
+    let panel = json!({"family":"Display panel","at":[6000,2500],"angle":90,"mirrored":true});
+    let selected = id_of(&run(&mut s, "component", panel.clone()));
+    let other = id_of(&run(&mut s, "component", panel));
+    let tool = place(&mut s, "Cutter", [6500.0, 3800.0]);
+    cut(&mut s, selected, tool).unwrap();
+    let owners = [("floor", floor), ("neighbor_floor", floor_copy), ("panel", selected), ("neighbor_panel", other)];
+    for schema in [crate::ifc::Schema::Ifc2x3, crate::ifc::Schema::Ifc4, crate::ifc::Schema::Ifc4x3] {
+        let text = crate::ifc::export_as(&s.model, crate::ifc::Origin::Internal, schema);
+        assert_eq!(text.matches(crate::ifc::PROJECT_VOID).count(), 2);
+        let imported = crate::import::ifc(text.as_bytes(), "coincident explicit cuts").unwrap();
+        for (role, id) in owners {
+            let partner = imported.model.elements.id(s.model.guid(id)).unwrap();
+            assert_eq!(
+                imported.model.elements.get(partner).and_then(Element::void_cuts).unwrap().len(),
+                usize::from(!role.starts_with("neighbor"))
+            );
+        }
+        if let Some(dir) = std::env::var_os("BIMCRAFT_PROJECT_VOID_IFC").map(std::path::PathBuf::from) {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{}.ifc", schema.name())), text).unwrap();
+            let ids = owners.map(|(role, id)| (role, s.model.guid(id).to_string()));
+            std::fs::write(dir.join("occurrences.json"), serde_json::to_vec(&std::collections::BTreeMap::from(ids)).unwrap()).unwrap();
+        }
+    }
+}
