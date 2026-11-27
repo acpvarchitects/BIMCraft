@@ -66,7 +66,7 @@ fn legacy_project() -> Session {
     s
 }
 
-/// What the golden file holds of a model: each family's pieces for each type, and the IFC's geometry.
+/// The ordered geometry of each family type, as recorded before sketches.
 fn built(m: &Model) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     for name in ["Legacy", "Turned"] {
@@ -82,12 +82,6 @@ fn built(m: &Model) -> BTreeMap<String, Value> {
             );
         }
     }
-    let ifc = crate::ifc::export_mesh(m);
-    let geometry: Vec<&str> = ifc
-        .lines()
-        .filter(|l| l.contains("IFCCARTESIANPOINTLIST3D") || l.contains("FACESET") || l.contains("IFCINDEXEDPOLYGONALFACE"))
-        .collect();
-    out.insert("ifc".into(), json!(geometry));
     out
 }
 
@@ -115,8 +109,50 @@ fn alike(a: &Value, b: &Value, at: &str) -> Result<(), String> {
     }
 }
 
-fn golden() -> Value {
-    serde_json::from_str(include_str!("../testdata/family_profiles.golden.json")).unwrap()
+/// Keep every geometry entity and argument in writing order. STEP numbers are local references:
+/// inserting a material before a mesh changes those numbers without changing the mesh.
+fn mesh_records(ifc: &str) -> Vec<(String, Vec<crate::step::V>)> {
+    use crate::step::V;
+
+    fn number_locally(v: &mut V, ids: &HashMap<u64, u64>) {
+        match v {
+            V::Ref(id) => *id = *ids.get(id).expect("mesh reference must resolve to a recorded geometry entity"),
+            V::List(items) => items.iter_mut().for_each(|v| number_locally(v, ids)),
+            V::Typed(_, inner) => number_locally(inner, ids),
+            _ => {}
+        }
+    }
+
+    let mut records: Vec<_> = crate::step::parse(ifc.as_bytes())
+        .unwrap()
+        .entities
+        .into_iter()
+        .filter(|(_, e)| e.name == "IFCCARTESIANPOINTLIST3D" || e.name.contains("FACESET") || e.name.starts_with("IFCINDEXEDPOLYGONALFACE"))
+        .collect();
+    records.sort_unstable_by_key(|(id, _)| *id);
+    let ids = records.iter().enumerate().map(|(i, (id, _))| (*id, i as u64 + 1)).collect();
+    records
+        .into_iter()
+        .map(|(_, mut e)| {
+            e.args.iter_mut().for_each(|v| number_locally(v, &ids));
+            (e.name, e.args)
+        })
+        .collect()
+}
+
+fn check_against_pre_sketch_geometry(m: &Model) {
+    let mut golden: Value = serde_json::from_str(include_str!("../testdata/family_profiles.golden.json")).unwrap();
+    let reference = golden.as_object_mut().unwrap().remove("ifc").unwrap();
+    let records = reference.as_array().unwrap().iter().map(|line| line.as_str().unwrap()).collect::<Vec<_>>().join("\n");
+    let old = mesh_records(&format!("HEADER;ENDSEC;DATA;{records}\nENDSEC;"));
+    let current = mesh_records(&crate::ifc::export_mesh(m));
+    assert_eq!(current.len(), old.len(), "number of mesh records");
+    for (i, (actual, expected)) in current.iter().zip(&old).enumerate() {
+        assert_eq!(actual, expected, "IFC mesh record {}", i + 1);
+    }
+    alike(&json!(built(m)), &golden, "family geometry").unwrap_or_else(|e| panic!("{e}"));
+    let procedural = crate::ifc::export(m);
+    assert!(procedural.contains("IFCREVOLVEDAREASOLID") && procedural.contains("IFCEXTRUDEDAREASOLID"));
 }
 
 /// The legacy project as a file of 17 holds it: its forms as profiles, circles and axes.
@@ -134,10 +170,7 @@ fn a_file_of_17_reads_as_sketches_and_builds_the_same_triangles_and_ifc() {
     let (m, left_out) = Model::read(&file_of_17()).unwrap();
     assert!(left_out.is_empty(), "{left_out:?}");
     assert_eq!(m.format, FORMAT);
-    let g = golden();
-    for (k, v) in built(&m) {
-        alike(&v, &g[&k], &k).unwrap_or_else(|e| panic!("{e}"));
-    }
+    check_against_pre_sketch_geometry(&m);
     // The formulas are the sketch's: the box's corners as lines, the circle a line, the revolves' axes lines.
     let legacy = &m.families["Legacy"];
     assert_eq!(legacy.forms[0].sketch.len(), 4);
@@ -150,9 +183,6 @@ fn a_file_of_17_reads_as_sketches_and_builds_the_same_triangles_and_ifc() {
     let lines: Vec<_> = m.families.values().flat_map(|f| f.forms.iter().flat_map(|x| x.sketch.iter())).collect();
     assert!(lines.iter().all(|l| l.id != 0 && !l.guid.is_nil()));
     assert!(m.library_in_step());
-    // The migrated form recipes remain available to the current exporter as well.
-    let procedural = crate::ifc::export(&m);
-    assert!(procedural.contains("IFCREVOLVEDAREASOLID") && procedural.contains("IFCEXTRUDEDAREASOLID"));
 }
 
 #[test]
@@ -166,10 +196,7 @@ fn a_sketch_saved_and_read_again_is_the_same_each_line_keeping_its_id_and_guid()
     assert!(left_out.is_empty());
     assert_eq!(again.families["Legacy"], m.families["Legacy"]);
     assert_eq!(again.families["Turned"], m.families["Turned"]);
-    let g = golden();
-    for (k, v) in built(&again) {
-        alike(&v, &g[&k], &k).unwrap_or_else(|e| panic!("{e}"));
-    }
+    check_against_pre_sketch_geometry(&again);
     // An edit through the command keeps every line's id and GUID: a patch of the form, and the forms given again.
     let mut s = Session::new();
     s.model = std::sync::Arc::new(again);

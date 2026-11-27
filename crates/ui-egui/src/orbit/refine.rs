@@ -2,7 +2,8 @@
 //! A moving camera or an edit keeps painting the last complete scene.
 use super::*;
 use std::sync::Weak;
-use std::time::{Duration, Instant};
+
+const SETTLE_SECONDS: f64 = 0.2;
 
 #[derive(Clone)]
 struct Target {
@@ -31,7 +32,8 @@ struct Refined {
 
 #[derive(Default)]
 pub(super) struct Refinement {
-    target: Option<(Target, Instant)>,
+    /// Time on egui's frame clock when this camera has settled.
+    target: Option<(Target, f64)>,
     requested: bool,
     worker: Option<crate::view_worker::Latest<Target, Refined>>,
     staging: Option<Refined>,
@@ -67,19 +69,19 @@ impl Orbit {
         let target =
             Target { model: Arc::downgrade(model), scene: Arc::downgrade(source), view: self.view, camera, card: card.ready().is_some() };
         let state = &mut self.refinement;
+        let now = ctx.input(|i| i.time);
         if state.target.as_ref().is_none_or(|(t, _)| !t.same(&target)) {
-            *state = Refinement { target: Some((target, Instant::now())), ..Default::default() };
-            ctx.request_repaint_after(Duration::from_millis(200));
+            *state = Refinement { target: Some((target, now + SETTLE_SECONDS)), ..Default::default() };
+            ctx.request_repaint_after_secs(SETTLE_SECONDS as f32);
             return;
         }
-        if let Some((_, since)) = state.target.as_ref() {
-            let wait = Duration::from_millis(200).saturating_sub(since.elapsed());
-            if !wait.is_zero() {
-                ctx.request_repaint_after(wait);
+        if !state.requested {
+            if let Some((_, deadline)) = &state.target
+                && now < *deadline
+            {
+                ctx.request_repaint_after_secs((*deadline - now) as f32);
                 return;
             }
-        }
-        if !state.requested {
             state.requested = true;
             let wake = ctx.clone();
             let worker = crate::view_worker::Latest::new(build, move || wake.request_repaint());
@@ -90,8 +92,10 @@ impl Orbit {
             if worker.start().is_err() {
                 return;
             }
-            if worker.busy() {
-                ctx.request_repaint_after(Duration::from_millis(16));
+            if worker.needs_start() {
+                // An admitted worker wakes the UI on completion. A full queue needs a retry
+                // even on an otherwise quiet view. egui subtracts the predicted frame time.
+                ctx.request_repaint_after_secs(ctx.input(|i| i.predicted_dt) + 0.016);
             }
             if let Some(done) = worker.take().filter(|done| done.target.same(&target)) {
                 state.staging = Some(done);
@@ -117,7 +121,7 @@ impl Orbit {
         if let Some(mesh) = done.mesh {
             self.mesh = Some((Arc::clone(model), Ok(mesh)));
         }
-        state.target = Some((Target { scene: Arc::downgrade(&done.scene), ..target }, Instant::now()));
+        state.target = Some((Target { scene: Arc::downgrade(&done.scene), ..target }, now));
         self.scene = Some((Arc::clone(model), done.scene));
         self.picker = None;
         self.shown = None;
@@ -129,6 +133,26 @@ impl Orbit {
 mod tests {
     use super::*;
     use bimcraft_core::engine::Session;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn moving_the_camera_restarts_the_delay_on_the_frame_clock() {
+        let s = Session::new();
+        let camera = Camera { azimuth: 0., elevation: 30., scale: 1., target: [0.; 3], width: 300, height: 200, lens: None };
+        let moved = Camera { azimuth: 45., ..camera };
+        let mut orbit = Orbit { scene: Some((Arc::clone(&s.model), Arc::new(Scene::new(&s.model)))), ..Default::default() };
+        let mut card = crate::gpu::Card::default();
+        let ctx = egui::Context::default();
+        let mut frame = |time, camera| {
+            let input = egui::RawInput { time: Some(time), predicted_dt: 0.25, ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| orbit.refine_project(ui.ctx(), &s.model, camera, &mut card));
+            orbit.refinement.requested
+        };
+        assert!(!frame(10.0, camera));
+        assert!(!frame(10.1, moved));
+        assert!(!frame(10.25, moved));
+        assert!(frame(10.35, moved));
+    }
 
     #[test]
     fn settled_project_zoom_changes_its_scene_and_drops_a_superseded_camera_result() {
@@ -145,9 +169,7 @@ component {"family":"Wheel","at":[0,0]}"#,
         let ctx = egui::Context::default();
         orbit.refine_project(&ctx, &s.model, camera, &mut card);
         assert!(!orbit.refinement.requested);
-        let (target, since) = orbit.refinement.target.as_mut().unwrap();
-        *since -= Duration::from_secs(1);
-        let earlier = target.clone();
+        let earlier = orbit.refinement.target.as_ref().unwrap().0.clone();
         let stale = build(earlier, &crate::view_worker::Cancel::default()).unwrap();
         orbit.refinement.staging = Some(stale);
         orbit.refinement.requested = true;
@@ -155,8 +177,7 @@ component {"family":"Wheel","at":[0,0]}"#,
         orbit.refine_project(&ctx, &s.model, moved, &mut card);
         assert!(orbit.refinement.staging.is_none());
         assert!(Arc::ptr_eq(&orbit.scene.as_ref().unwrap().1, &base));
-        let (_, since) = orbit.refinement.target.as_mut().unwrap();
-        *since -= Duration::from_secs(1);
+        ctx.input_mut(|i| i.time += 1.0);
         let deadline = Instant::now() + Duration::from_secs(30);
         while Arc::ptr_eq(&orbit.scene.as_ref().unwrap().1, &base) {
             orbit.refine_project(&ctx, &s.model, moved, &mut card);

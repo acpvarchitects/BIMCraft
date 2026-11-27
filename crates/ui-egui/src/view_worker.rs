@@ -116,6 +116,11 @@ impl<I: Send + 'static, O: Send + 'static> Latest<I, O> {
         self.state.lock().is_ok_and(|s| s.running || s.pending.is_some())
     }
 
+    /// A request still needs admission to the shared queue. Running workers wake the UI themselves.
+    pub(crate) fn needs_start(&self) -> bool {
+        self.state.lock().is_ok_and(|s| !s.running && s.pending.is_some())
+    }
+
     pub(crate) fn take(&self) -> Option<O> {
         self.state.lock().ok()?.ready.take()
     }
