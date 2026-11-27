@@ -281,7 +281,12 @@ impl Family {
         meter: &mut Meter,
         built: &mut usize,
     ) -> Result<(), String> {
-        for (i, inst) in self.nested_instances.iter().enumerate().filter(|(_, n)| !n.params.is_empty()) {
+        for (i, inst) in self.nested_instances.iter().enumerate() {
+            // A fixed nested family already checks a single forwarded selector with its other parameters at their own
+            // values. Another binding can change which choices build, as can a binding on a labelled instance.
+            if inst.params.is_empty() || (inst.label.is_none() && inst.params.len() == 1) {
+                continue;
+            }
             if let Some(visible) = &inst.visible
                 && number(visible, values, &mut HashMap::new())? == 0.0
             {
