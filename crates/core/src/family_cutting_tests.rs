@@ -346,6 +346,26 @@ fn forms_of(which: &[usize]) -> Copying {
 }
 
 #[test]
+fn copying_a_solid_with_more_than_the_explicit_limit_of_implicit_voids_refuses_atomically() {
+    use crate::family::constraints::CopyRefused;
+    let max = crate::family::cutting::MAX_CUTTERS;
+    let mut forms = vec![slab(SLAB)];
+    forms.extend((0..=max).map(|i| hole(i as u32 + 10)));
+    let mut f = family(forms);
+    let before = f.forms.clone();
+    assert!(crate::family::cutting::check_cutting(&f.forms).is_ok());
+    assert!(matches!(f.copies(&forms_of(&[0])), Err(CopyRefused::TooManyCutters(0))));
+    assert!(matches!(f.clip(&forms_of(&[0])), Err(CopyRefused::TooManyCutters(0))));
+    assert_eq!(f.forms, before);
+    f.forms.pop();
+    let clip = f.clip(&forms_of(&[0])).unwrap();
+    let copied = f.paste(&clip).unwrap();
+    assert_eq!(copied.forms[0].cut_by.len(), max);
+    f.forms.extend(copied.forms);
+    crate::family::cutting::check_cutting(&f.forms).unwrap();
+}
+
+#[test]
 fn a_copy_names_the_copies_where_both_ends_are_copied_and_drops_the_rest() {
     let mut f = family(vec![hole(HOLE), slab(SLAB), block(BLOCK), block(4)]);
     f.forms[1].joined_by = vec![g(BLOCK)];

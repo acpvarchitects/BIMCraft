@@ -301,7 +301,7 @@ msgstr ""
 msgid "A family file, to edit."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:156
+#: crates/ui-egui/src/editor/clipboard.rs:160
 msgid "A family has one level, Ref. Level, which what is copied is on already: use Aligned to Same Place."
 msgstr ""
 
@@ -431,8 +431,8 @@ msgstr ""
 msgid "A number of {} it would change is worked out by a formula: change it in Family Types."
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:184
-#: crates/ui-egui/src/editor/drag_move.rs:506
+#: crates/ui-egui/src/editor/drag_move.rs:188
+#: crates/ui-egui/src/editor/drag_move.rs:510
 msgid "A number of {} the move would change is worked out by a formula: change it in Family Types."
 msgstr ""
 
@@ -1154,7 +1154,7 @@ msgstr ""
 msgid "Aligned to Current View"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:185
+#: crates/ui-egui/src/editor/clipboard.rs:189
 msgid "Aligned to Current View and to Selected Views paste dimensions copied alone; forms, planes and lines go Aligned to Same Place."
 msgstr ""
 
@@ -1322,7 +1322,7 @@ msgstr "Amplituda"
 msgid "An adaptive family is modified in {3D}."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:135
+#: crates/ui-egui/src/editor/clipboard.rs:139
 msgid "An adaptive family's clipboard isn't there yet."
 msgstr ""
 
@@ -2538,7 +2538,7 @@ msgstr "Kamera: kliknij miejsce, w którym stoi jej oko, a następnie to, na co 
 #: crates/ui-egui/src/cowork.rs:403
 #: crates/ui-egui/src/dimtypes.rs:319
 #: crates/ui-egui/src/display.rs:81
-#: crates/ui-egui/src/editor/clipboard.rs:442
+#: crates/ui-egui/src/editor/clipboard.rs:446
 #: crates/ui-egui/src/editor/dimensions.rs:999
 #: crates/ui-egui/src/editor/dimensions.rs:1063
 #: crates/ui-egui/src/editor/document.rs:2090
@@ -4628,6 +4628,10 @@ msgstr ""
 msgid "Copying the selection: let go to put the copies there, Ctrl let go first to move it instead; Esc gives it up."
 msgstr ""
 
+#: crates/ui-egui/src/editor/drag_move.rs:118
+msgid "Copying {} would exceed the limit of {} cutters per form."
+msgstr ""
+
 #: crates/ui-egui/src/sketch.rs:537
 #: crates/ui-egui/src/sketch.rs:1476
 #: crates/ui-egui/src/sketch.rs:1480
@@ -5788,14 +5792,14 @@ msgstr ""
 msgid "Dimensions"
 msgstr "Wymiary"
 
-#: crates/ui-egui/src/editor/clipboard.rs:187
+#: crates/ui-egui/src/editor/clipboard.rs:191
 #: crates/ui-egui/src/editor/document.rs:292
 #: crates/ui-egui/src/editor/sketch_dims.rs:228
 msgid "Dimensions are drawn in a plan or an elevation, not in {3D}."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:114
-#: crates/ui-egui/src/editor/clipboard.rs:179
+#: crates/ui-egui/src/editor/clipboard.rs:118
+#: crates/ui-egui/src/editor/clipboard.rs:183
 msgid "Dimensions copied alone are pasted into views: use Aligned to Current View or Aligned to Selected Views."
 msgstr ""
 
@@ -8979,7 +8983,7 @@ msgstr ""
 msgid "In a section or an elevation: click a level; model elements go onto it"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:174
+#: crates/ui-egui/src/editor/clipboard.rs:178
 msgid "In a sketch, lines are pasted with Paste from Clipboard or Aligned to Same Place."
 msgstr ""
 
@@ -11800,7 +11804,7 @@ msgstr "Brak szablonów: Przeglądaj… wybiera jeden, a Nowy pokazuje go od tej
 msgid "No texture"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:283
+#: crates/ui-egui/src/editor/clipboard.rs:287
 msgid "No view can draw the dimensions copied."
 msgstr ""
 
@@ -12012,7 +12016,7 @@ msgstr ""
 msgid "Nothing by that name"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:158
+#: crates/ui-egui/src/editor/clipboard.rs:162
 msgid "Nothing has been copied to the clipboard."
 msgstr ""
 
@@ -12059,7 +12063,7 @@ msgstr ""
 msgid "Nothing of this kind is linked or imported."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:398
+#: crates/ui-egui/src/editor/clipboard.rs:402
 msgid "Nothing on the clipboard is drawn in this view: paste it in a view that shows it, or Aligned to Same Place."
 msgstr ""
 
@@ -12069,12 +12073,12 @@ msgstr ""
 msgid "Nothing selected"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:149
+#: crates/ui-egui/src/editor/clipboard.rs:153
 msgid "Nothing selected can be taken away."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:245
-#: crates/ui-egui/src/editor/drag_move.rs:344
+#: crates/ui-egui/src/editor/clipboard.rs:249
+#: crates/ui-egui/src/editor/drag_move.rs:348
 msgid "Nothing selected here can be copied."
 msgstr ""
 
@@ -12151,7 +12155,7 @@ msgstr ""
 #: crates/ui-egui/src/coordinates.rs:1275
 #: crates/ui-egui/src/dimtypes.rs:318
 #: crates/ui-egui/src/display.rs:82
-#: crates/ui-egui/src/editor/clipboard.rs:444
+#: crates/ui-egui/src/editor/clipboard.rs:448
 #: crates/ui-egui/src/editor/dimensions.rs:1064
 #: crates/ui-egui/src/editor/document.rs:2089
 #: crates/ui-egui/src/editor/purge.rs:76
@@ -12935,7 +12939,7 @@ msgstr ""
 msgid "Paste (Ctrl+V): the copied elements follow the cursor; click where they go"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:432
+#: crates/ui-egui/src/editor/clipboard.rs:436
 msgid "Paste Aligned to Selected Views"
 msgstr ""
 
@@ -12943,7 +12947,7 @@ msgstr ""
 msgid "Paste from Clipboard"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:182
+#: crates/ui-egui/src/editor/clipboard.rs:186
 msgid "Paste from Clipboard follows the pointer in a plan or an elevation; in {3D}, use Aligned to Same Place."
 msgstr ""
 
@@ -12963,7 +12967,7 @@ msgstr ""
 msgid "Paste rows here"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:434
+#: crates/ui-egui/src/editor/clipboard.rs:438
 msgid "Paste the dimensions into these views:"
 msgstr ""
 
@@ -12977,6 +12981,10 @@ msgstr ""
 
 #: crates/ui-egui/src/clipboard.rs:496
 msgid "Pasted {} elements; {} left out: {}"
+msgstr ""
+
+#: crates/ui-egui/src/editor/clipboard.rs:113
+msgid "Pasting these forms would exceed the limit of {} cutters per form."
 msgstr ""
 
 #: crates/core/src/fixtures.rs:489
@@ -13415,7 +13423,7 @@ msgstr ""
 msgid "Pick lines of the sketch first, then {}."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:141
+#: crates/ui-egui/src/editor/clipboard.rs:145
 #: crates/ui-egui/src/editor/modify.rs:1370
 #: crates/ui-egui/src/editor/modify.rs:1390
 #: crates/ui-egui/src/editor/modify.rs:1524
@@ -16456,7 +16464,7 @@ msgstr ""
 msgid "Select what to classify: its category's codes come up here."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:146
+#: crates/ui-egui/src/editor/clipboard.rs:150
 msgid "Select what to copy first."
 msgstr ""
 
@@ -18415,7 +18423,7 @@ msgstr ""
 msgid "The Axis Line is one line: it isn't split."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:210
+#: crates/ui-egui/src/editor/clipboard.rs:214
 #: crates/ui-egui/src/editor/modify.rs:1336
 msgid "The Axis Line isn't copied: pick lines of the profile."
 msgstr ""
@@ -18515,27 +18523,27 @@ msgstr ""
 msgid "The clipboard holds a family's copy: paste it in a family tab."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:516
+#: crates/ui-egui/src/editor/clipboard.rs:520
 msgid "The clipboard holds a project's elements: paste them on the project's tab, or copy in the family again."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:166
+#: crates/ui-egui/src/editor/clipboard.rs:170
 msgid "The clipboard holds a sketch's lines: paste them into that sketch."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:167
+#: crates/ui-egui/src/editor/clipboard.rs:171
 msgid "The clipboard holds elements: finish the sketch, then paste them."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:170
+#: crates/ui-egui/src/editor/clipboard.rs:174
 msgid "The clipboard holds lines of another sketch: paste them into the sketch they were copied from."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:526
+#: crates/ui-egui/src/editor/clipboard.rs:530
 msgid "The clipboard holds what was copied in {} in another window: paste it there. Pasting from one family into another isn't done yet."
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:161
+#: crates/ui-egui/src/editor/clipboard.rs:165
 msgid "The clipboard holds what was copied in {}: paste it there. Pasting from one family into another isn't done yet."
 msgstr ""
 
@@ -18567,11 +18575,11 @@ msgstr ""
 msgid "The dimension is over-constrained"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:383
+#: crates/ui-egui/src/editor/clipboard.rs:387
 msgid "The dimensions can't be drawn there: {}"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:112
+#: crates/ui-egui/src/editor/clipboard.rs:116
 msgid "The dimensions measure what the family no longer has: they can't be pasted."
 msgstr ""
 
@@ -21614,7 +21622,7 @@ msgstr ""
 msgid "column: {}"
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:547
+#: crates/ui-egui/src/editor/drag_move.rs:551
 msgid "connector {}"
 msgstr ""
 
@@ -21860,7 +21868,7 @@ msgstr ""
 msgid "modify sub elements: `{}` is not an elevation"
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:518
+#: crates/ui-egui/src/editor/drag_move.rs:522
 msgid "nested instance {}"
 msgstr ""
 
@@ -22114,7 +22122,7 @@ msgstr ""
 msgid "start"
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:537
+#: crates/ui-egui/src/editor/drag_move.rs:541
 msgid "symbol {}"
 msgstr ""
 
@@ -22453,7 +22461,7 @@ msgstr ""
 msgid "{} codes, {}"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:121
+#: crates/ui-egui/src/editor/clipboard.rs:125
 msgid "{} constraint(s) to what wasn't copied were dropped."
 msgstr ""
 
@@ -22465,11 +22473,11 @@ msgstr ""
 msgid "{} days ago"
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:118
+#: crates/ui-egui/src/editor/drag_move.rs:122
 msgid "{} defines the origin: it isn't copied."
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:182
+#: crates/ui-egui/src/editor/drag_move.rs:186
 #: crates/ui-egui/src/editor/modify.rs:553
 msgid "{} defines the origin: it stays where it is."
 msgstr ""
@@ -22484,7 +22492,7 @@ msgstr "{} nie pożycza swojego klucza AI"
 msgid "{} editable"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:250
+#: crates/ui-egui/src/editor/clipboard.rs:254
 msgid "{} element(s) on the clipboard."
 msgstr ""
 
@@ -22568,11 +22576,11 @@ msgstr "{} prowadzi teraz sesję: pozostali przenieśli się do niego"
 msgid "{} in · {} out · {} total"
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:117
+#: crates/ui-egui/src/editor/drag_move.rs:121
 msgid "{} is a datum: it isn't copied."
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:181
+#: crates/ui-egui/src/editor/drag_move.rs:185
 #: crates/ui-egui/src/editor/modify.rs:552
 msgid "{} is a datum: it stays where it is."
 msgstr ""
@@ -22581,7 +22589,7 @@ msgstr ""
 msgid "{} is a file's triangles: it has no sketch to change."
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:186
+#: crates/ui-egui/src/editor/drag_move.rs:190
 msgid "{} is a file's triangles: it has no sketch to move."
 msgstr ""
 
@@ -22677,7 +22685,7 @@ msgstr ""
 msgid "{} line {}: {}"
 msgstr ""
 
-#: crates/ui-egui/src/editor/clipboard.rs:227
+#: crates/ui-egui/src/editor/clipboard.rs:231
 msgid "{} line(s) on the clipboard."
 msgstr ""
 
@@ -22889,11 +22897,11 @@ msgstr ""
 msgid "{} triangles, from a file"
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:119
+#: crates/ui-egui/src/editor/drag_move.rs:123
 msgid "{} turns about a pivot, or is drawn on what does: it isn't copied."
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:183
+#: crates/ui-egui/src/editor/drag_move.rs:187
 #: crates/ui-egui/src/editor/modify.rs:554
 msgid "{} turns about its pivot: turn it by its rotate grip."
 msgstr ""
@@ -22954,7 +22962,7 @@ msgstr ""
 msgid "{} works on a sketch's lines: edit a form's sketch (double-click the form) first."
 msgstr ""
 
-#: crates/ui-egui/src/editor/drag_move.rs:185
+#: crates/ui-egui/src/editor/drag_move.rs:189
 msgid "{} would leave the plane it is drawn on: move that plane with it."
 msgstr ""
 

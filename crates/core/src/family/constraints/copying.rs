@@ -35,6 +35,8 @@ pub enum CopyRefused {
     /// A plane or a reference line that turns about a pivot, or a form or a line drawn on one: a pivot holds it to a
     /// point, which its copy would share.
     Pivot(Named),
+    /// Reproducing the solid at the end of the forms would exceed its explicit cutter limit.
+    TooManyCutters(usize),
 }
 
 /// The copies, made where the originals are, each list in the order of what it copies: to be added after the family's own.
@@ -95,7 +97,7 @@ impl Copies {
     /// the original, which cut it, would be listed before the copy and cut it no longer: each is named in the copy's `cut_by`
     /// (a copy of one listed after the copy cuts it by the order); a copy lands beside its original in the editor, where they
     /// are redundant, and [`Family::tidy_cutting`] takes them out. `uncut_by` is kept the same way.
-    fn carry_cuts(&mut self, originals: &[Form], taken: &[usize]) {
+    fn carry_cuts(&mut self, originals: &[Form], taken: &[usize]) -> Result<(), CopyRefused> {
         let taken: Vec<usize> = taken.iter().copied().filter(|i| originals.get(*i).is_some()).collect();
         let pos: BTreeMap<Guid, usize> =
             taken.iter().enumerate().filter(|(_, i)| !originals[**i].guid.is_nil()).map(|(k, i)| (originals[*i].guid, k)).collect();
@@ -128,11 +130,15 @@ impl Copies {
             }
             let mut seen = BTreeSet::new();
             by.retain(|g| seen.insert(*g));
+            if by.len() > crate::family::cutting::MAX_CUTTERS {
+                return Err(CopyRefused::TooManyCutters(i));
+            }
             carried.push((by, uncut, joined));
         }
         for (c, (by, uncut, joined)) in self.forms.iter_mut().zip(carried) {
             (c.cut_by, c.uncut_by, c.joined_by) = (by, uncut, joined);
         }
+        Ok(())
     }
 }
 
@@ -205,7 +211,7 @@ impl Family {
             }
             out.forms.push(c);
         }
-        out.carry_cuts(&self.forms, &copying.forms);
+        out.carry_cuts(&self.forms, &copying.forms)?;
         for &i in &copying.symbols {
             let Some(s) = self.symbols.get(i) else { continue };
             out.symbols.push(Symbol { id: 0, guid: if s.guid.is_nil() { s.guid } else { Guid::new() }, ..s.clone() });
