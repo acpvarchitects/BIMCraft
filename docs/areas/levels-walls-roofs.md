@@ -36,9 +36,10 @@ no explicit cut. The family must enable Cut with Voids When Loaded. An automatic
 Each tool supplies its own authored voids even when another tool cuts its solids. Moving a tool away suspends its cut. Uncut
 removes the tie. A component can therefore cut several occurrences independently, including one that cuts it in return.
 
-IFC exports each active cut as an IfcOpeningElement related to its actual target by IfcRelVoidsElement. Explicit cuts on
-floors, roofs, ceilings and components identify themselves through the opening's ObjectType, `BIMCraft Cut Geometry`.
-On import, their static tool shapes cut that occurrence only. Ordinary shaft openings retain their storey-spanning behavior.
+IFC exports each active cut as an IfcOpeningElement related to its target by IfcRelVoidsElement. If a shared nested instance owns
+part of that solid, each affected exported product gets its own opening. A neighboring occurrence retains its own shape.
+On import the static opening applies to its material-owning product. When an assembly imports as separate products, the import
+report identifies the assembly-level editing relationship that cannot be recovered. Ordinary multistorey shafts retain their own behavior.
 
 Join Geometry (T23) is another thing: two of the walls, floors, roofs and ceilings that meet are joined by `join_geometry
 {first, second}`, and the first cuts the second, which loses what the first's own solids take of it in section and in 3D

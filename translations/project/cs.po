@@ -330,7 +330,7 @@ msgid "Gate Valve"
 msgstr "Šoupátko"
 
 #: crates/core/src/family.rs:4131
-#: crates/core/src/view3d.rs:2073
+#: crates/core/src/view3d.rs:2079
 msgid "Glass"
 msgstr "Sklo"
 

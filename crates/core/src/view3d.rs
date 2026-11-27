@@ -1412,6 +1412,11 @@ fn mesh_volume(tris: &[[P3; 3]]) -> f64 {
         .abs()
 }
 
+/// Whether an outward-facing, closed tool removes any material from one outward-facing product mesh.
+pub(crate) fn removes_material(mesh: &[[P3; 3]], tool: &[[P3; 3]], meter: &mut crate::csg::Meter) -> bool {
+    boxes_overlap(mesh, tool) && crate::csg::subtract(mesh, tool, meter).is_ok_and(|left| mesh_volume(mesh) - mesh_volume(&left) > 1e-6)
+}
+
 /// Validate the complete edit against the material left after existing cuts, with one CSG work budget.
 pub(crate) fn takes_from_target(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> Result<bool, String> {
     let own = own_meshes(m, id, None);
@@ -1664,10 +1669,11 @@ pub(crate) fn reaching_voids(m: &Model, id: Id) -> Vec<(Id, Vec<Vec<[P3; 3]>>)> 
             let voids: Vec<_> = voids
                 .into_iter()
                 .filter(|v| {
-                    solids.iter().filter(|mesh| boxes_overlap(mesh, v)).any(|mesh| {
-                        !explicit.contains(&m.guid(c))
-                            || crate::csg::subtract(mesh, v, &mut meter).is_ok_and(|left| mesh_volume(mesh) - mesh_volume(&left) > 1e-6)
-                    })
+                    if explicit.contains(&m.guid(c)) {
+                        solids.iter().any(|mesh| removes_material(mesh, v, &mut meter))
+                    } else {
+                        solids.iter().any(|mesh| boxes_overlap(mesh, v))
+                    }
                 })
                 .collect();
             (!voids.is_empty()).then_some((c, voids))

@@ -777,11 +777,10 @@ impl Step {
         }
     }
 
-    /// Shared nested instance `n` (element `id`, T6b) of a component placed at `#host_at`: an element of its own of its
+    /// Shared nested instance `n` (element `id`, T6b) of a component, at its parent-relative placement: an element of its own of its
     /// family's class, named by its family and type, placed with its host, its body `pieces` (in the host's axes) styled in
     /// their materials. Its whole aggregates it.
-    fn nested_part(&mut self, m: &Model, id: Id, n: &crate::nested_elements::NestedElement, pieces: &[&Piece], host_at: u64) -> u64 {
-        let at = self.place(Some(host_at), (0.0, 0.0, 0.0), None);
+    fn nested_part(&mut self, m: &Model, id: Id, n: &crate::nested_elements::NestedElement, pieces: &[&Piece], at: u64) -> u64 {
         let mut items = Vec::new();
         let mut made_of: Vec<u64> = Vec::new();
         for piece in pieces {
@@ -810,6 +809,51 @@ impl Step {
             self.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,(#{ent}),#{one})", self.guid(COMPONENT_MATERIALS, id)));
         }
         ent
+    }
+
+    /// A tool opening is placed in the axes of the product whose material it removes.
+    fn project_opening(&mut self, host: (Id, u64, u64), by: Id, items: &[u64], explicit: bool) {
+        let (id, product, placement) = host;
+        let shape = self.tessellated(items);
+        let at = self.place(Some(placement), (0.0, 0.0, 0.0), None);
+        let key = mix(by) ^ id;
+        let kind = if explicit { s(PROJECT_VOID) } else { "$".into() };
+        let opening =
+            self.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,{kind},#{at},#{shape},'{by}',.OPENING.)", self.guid(FACE_OPENING, key)));
+        self.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{product},#{opening})", self.guid(FACE_VOIDS, key)));
+    }
+
+    /// An opening on a component with shared parts belongs to each product whose own closed mesh it cuts.
+    fn aggregate_openings<'a>(
+        &mut self,
+        product: (Id, u64, u64),
+        pieces: impl Iterator<Item = &'a Piece>,
+        tools: &[(Id, Vec<Vec<[P3; 3]>>)],
+        meter: &mut crate::csg::Meter,
+    ) {
+        if tools.is_empty() {
+            return;
+        }
+        let solids: Vec<_> = pieces
+            .filter_map(|p| {
+                let volume = crate::project_geometry::occupied(&p.tris)?;
+                let mut tris = p.tris.clone();
+                if volume < 0.0 {
+                    tris.iter_mut().for_each(|t| t.swap(1, 2));
+                }
+                Some(tris)
+            })
+            .collect();
+        for (by, voids) in tools {
+            let items: Vec<_> = voids
+                .iter()
+                .filter(|v| solids.iter().any(|mesh| crate::view3d::removes_material(mesh, v, meter)))
+                .map(|v| self.faceset(v))
+                .collect();
+            if !items.is_empty() {
+                self.project_opening(product, *by, &items, true);
+            }
+        }
     }
 
     /// The GlobalId of the project, the site or the building (`role`): the one the file it was read from gave it, else its own.
@@ -2193,7 +2237,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     }
                     items.push(set);
                 }
-                let shape = w.tessellated(&items);
+                let shape = if items.is_empty() { "$".into() } else { format!("#{}", w.tessellated(&items)) };
                 // A door's or a window's family is placed in a wall, never as a component.
                 let (entity, kind, object_type) = f.ifc();
                 let label = format!("{}:{}", cp.family, cp.type_name);
@@ -2202,15 +2246,27 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 // What follows its tag, as IFC4 has its class: its predefined type, and what comes round it.
                 let class = classes::class(&entity);
                 let tail = class.map_or_else(|| format!(",{kind}"), |c| classes::fill(c.1, &kind));
-                let ent = w.add(format!("{entity}({},$,{name},$,{object},#{at},#{shape},'{id}'{tail})", w.guid(ELEMENT, id)));
+                let ent = w.add(format!("{entity}({},$,{name},$,{object},#{at},{shape},'{id}'{tail})", w.guid(ELEMENT, id)));
                 contained.entry(cp.level).or_default().push(ent);
                 // Also in the room its family's room calculation point (else its insertion point) is in.
                 if let Some(room) = rooms.component(cp) {
                     in_rooms.entry(room).or_default().push(ent);
                 }
-                if !cp.void_cuts.is_empty() {
-                    placed.insert(id, (ent, at));
-                }
+                let tools: Vec<_> = if theirs.is_empty() {
+                    if !cp.void_cuts.is_empty() {
+                        placed.insert(id, (ent, at));
+                    }
+                    Vec::new()
+                } else {
+                    m.explicit_voids(&cp.void_cuts, true)
+                        .map(|(by, voids)| {
+                            let local = voids.into_iter().map(|v| v.into_iter().map(|t| t.map(|p| placement.local(p))).collect()).collect();
+                            (by, local)
+                        })
+                        .collect()
+                };
+                let mut meter = crate::csg::Meter::default();
+                w.aggregate_openings((id, ent, at), pieces.iter(), &tools, &mut meter);
                 products.insert(id, ent);
                 let mut written: BTreeMap<&[Guid], Id> = BTreeMap::new();
                 for (nid, path) in &shared {
@@ -2219,7 +2275,9 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     if own.is_empty() {
                         continue;
                     }
-                    let part = w.nested_part(m, *nid, n, &own, at);
+                    let position = w.place(Some(at), (0.0, 0.0, 0.0), None);
+                    let part = w.nested_part(m, *nid, n, &own, position);
+                    w.aggregate_openings((*nid, part, position), own.into_iter(), &tools, &mut meter);
                     products.insert(*nid, part);
                     written.insert(path, *nid);
                 }
@@ -2700,17 +2758,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let Some((ent, at)) = hosts.get(&host).map(|h| (h.0, h.1)).or_else(|| placed.get(&host).copied()) else { continue };
         for (by, voids) in crate::view3d::reaching_voids(m, host) {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(&v.iter().map(|t| t.map(&frame)).collect::<Vec<_>>())).collect();
-            let shape = w.tessellated(&items);
-            let o_at = w.place(Some(at), (0.0, 0.0, 0.0), None);
-            let key = mix(by) ^ host;
-            let kind = if !matches!(e, Element::Wall(_)) && e.void_cuts().is_some_and(|cuts| cuts.contains(&m.guid(by))) {
-                s(PROJECT_VOID)
-            } else {
-                "$".into()
-            };
-            let opening =
-                w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,{kind},#{o_at},#{shape},'{by}',.OPENING.)", w.guid(FACE_OPENING, key)));
-            w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{ent},#{opening})", w.guid(FACE_VOIDS, key)));
+            let explicit = !matches!(e, Element::Wall(_)) && e.void_cuts().is_some_and(|cuts| cuts.contains(&m.guid(by)));
+            w.project_opening((host, ent, at), by, &items, explicit);
         }
     }
     for (&id, e) in &m.elements {

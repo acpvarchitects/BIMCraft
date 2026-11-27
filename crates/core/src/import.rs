@@ -4855,13 +4855,18 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
     // An explicit occurrence cut belongs only to its IfcRelVoidsElement host. The IFC opening
     // carries the tool shapes, even when its original void-only family has no visible IFC product.
     // Keep those static shapes as one placed cutting tool; an ordinary shaft still spans storeys.
+    let mut reported_aggregates = BTreeSet::new();
     let mut family_names: BTreeSet<String> = m.families.keys().cloned().collect();
     for id in named(&["IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE"]) {
         let Some(opening) = e(id).filter(|o| text(o.args.get(4)) == Some(crate::ifc::PROJECT_VOID)) else { continue };
-        let Some(&host) = l.host.get(&id).and_then(|h| origin.get(h)) else { continue };
-        if m.elements.get(host).and_then(Element::void_cuts).is_none() {
+        let Some(&target) = l.host.get(&id) else {
+            leave(&mut skipped, &mut seen, id, "the explicit opening has no related product to cut");
             continue;
-        }
+        };
+        let Some(&host) = origin.get(&target).filter(|host| m.elements.get(**host).and_then(Element::void_cuts).is_some()) else {
+            leave(&mut skipped, &mut seen, id, &format!("the explicit opening's target {} has no supported native solid", who(target)));
+            continue;
+        };
         let frame = r.frame(opening);
         let at = r.flat(frame.o);
         let level = level_for(id, frame.o[2]);
@@ -4879,7 +4884,8 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             types: BTreeMap::from([("Opening".into(), BTreeMap::new())]),
             ..Family::default()
         };
-        if family.forms.is_empty() || family.forms.iter().any(|f| f.mesh.is_empty()) {
+        if family.forms.is_empty() || family.forms.iter().any(|f| crate::project_geometry::occupied(&f.mesh).is_none()) {
+            leave(&mut skipped, &mut seen, id, "the explicit opening has no complete closed cutting shape");
             continue;
         }
         if let Err(why) = family.check(&|_| true) {
@@ -4906,6 +4912,12 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
         }));
         if let Some(cuts) = m.elements.get_mut(host).and_then(Element::void_cuts_mut) {
             cuts.push(Guid::of_id(by));
+        }
+        if let Some(&whole) = l.whole.get(&target)
+            && e(whole).is_some_and(|p| !SPATIAL.contains(&p.name.as_str()))
+            && reported_aggregates.insert(whole)
+        {
+            skipped.push(format!("{}: aggregate-level Cut Geometry cannot be restored as one editable relationship; the imported material-owning products retain their explicit openings", who(whole)));
         }
         origin.insert(id, by);
         from.insert(by, who(id));

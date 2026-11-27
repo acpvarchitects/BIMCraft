@@ -646,3 +646,51 @@ fn project_void_exchange_keeps_coincident_occurrences_separate_in_three_schemas(
         }
     }
 }
+
+#[test]
+fn explicit_openings_follow_the_material_owners_in_one_shared_assembly() {
+    use crate::face_void_tests::plumb;
+    for (folder, base) in [("nested-only", None), ("nested-mixed", Some(1000)), ("nested-clear", Some(400))] {
+        let root_cut = base == Some(1000);
+        let mut s = Session::new();
+        cutter_family(&mut s, "Cutter", true);
+        let profile = json!([[-1000, -900], [1000, -900], [1000, 900], [-1000, 900]]);
+        let forms = base.map_or_else(|| json!([]), |from| json!([{"profile":profile,"from":from,"to":from+100}]));
+        run(&mut s, "family", json!({"name":"Assembly","types":{"A":{}},"forms":forms}));
+        let child = json!({"category":"generic","shared":true,"types":{"A":{}},"forms":[{"profile":profile,"from":1200,"to":1400}]});
+        run(&mut s, "family", json!({"name":"Assembly","nest":{"definition":child,"name":"Panel"}}));
+        run(&mut s, "family", json!({"name":"Assembly","nested_instance":{"family":"Panel","type":"A","at":[0,0]}}));
+        let selected = place(&mut s, "Assembly", [1500., 0.]);
+        let other = place(&mut s, "Assembly", [1500., 0.]);
+        let cutter = place(&mut s, "Cutter", [1500., 0.]);
+        cut(&mut s, selected, cutter).unwrap();
+        let child = |id| s.model.nested_in(s.model.guid(id))[0].0;
+        let owners = [("root", selected), ("neighbor_root", other), ("child", child(selected)), ("neighbor_child", child(other))];
+        for schema in [crate::ifc::Schema::Ifc2x3, crate::ifc::Schema::Ifc4, crate::ifc::Schema::Ifc4x3] {
+            let text = crate::ifc::export_as(&s.model, crate::ifc::Origin::Internal, schema);
+            assert_eq!(text.matches(crate::ifc::PROJECT_VOID).count(), 1 + usize::from(root_cut), "{schema:?}");
+            let read = crate::import::ifc(text.as_bytes(), "shared occurrence cut").unwrap();
+            assert!(read.skipped.iter().any(|said| said.contains("aggregate-level Cut Geometry")), "{:?}", read.skipped);
+            let mut imported = Session::new();
+            imported.model = read.model.into();
+            for (role, id) in owners {
+                if base.is_none() && role.ends_with("root") {
+                    continue;
+                }
+                let host = imported.model.elements.id(s.model.guid(id)).unwrap();
+                let selected = role == "child" || role == "root" && root_cut;
+                let cuts = imported.model.elements.get(host).and_then(Element::void_cuts).unwrap();
+                assert_eq!(cuts.len(), usize::from(selected), "{schema:?} {role}");
+                assert_eq!(plumb(&imported, host, 1511., 17.).len(), if selected { 0 } else { 2 }, "{schema:?} {role}");
+                assert_eq!(plumb(&imported, host, 2111., 17.).len(), 2, "{schema:?} {role}");
+            }
+            if let Some(dir) = std::env::var_os("BIMCRAFT_PROJECT_VOID_IFC") {
+                let dir = std::path::PathBuf::from(dir).join(folder);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(format!("{}.ifc", schema.name())), text).unwrap();
+                let ids = owners.map(|(role, id)| (role, s.model.guid(id)));
+                std::fs::write(dir.join("occurrences.json"), serde_json::to_vec(&std::collections::BTreeMap::from(ids)).unwrap()).unwrap();
+            }
+        }
+    }
+}
