@@ -310,6 +310,7 @@ const KINDS: [Holds; 11] = [
 /// A stored value, as typed for a parameter of `kind`.
 fn value_text(kind: Holds, v: &Value) -> String {
     match (kind, v) {
+        (Holds::FamilyType, Value::Object(_)) => v.to_string(),
         (Holds::YesNo, Value::Bool(b)) => (if *b { "1" } else { "0" }).into(),
         (_, Value::Number(n)) => n.as_f64().map(number_text).unwrap_or_default(),
         (_, Value::String(s)) => s.clone(),
@@ -324,7 +325,10 @@ fn text_value(kind: Holds, s: &str, who: &str) -> Result<Option<Value>, String> 
         return Ok(None);
     }
     Ok(Some(match kind {
-        Holds::Material | Holds::Text | Holds::Url | Holds::FamilyType => json!(s),
+        Holds::Material | Holds::Text | Holds::Url => json!(s),
+        Holds::FamilyType => {
+            serde_json::from_str::<Value>(s).ok().filter(Value::is_object).ok_or_else(|| tf("{}: `{}` isn't a family type", &[who, s]))?
+        }
         Holds::YesNo => json!(matches!(s, "1" | "true" | "yes" | "Yes")),
         Holds::Length | Holds::Number | Holds::Angle | Holds::Integer | Holds::Area | Holds::Volume => {
             json!(s.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| tf("{}: `{}` isn't a number", &[who, s]))?)
@@ -1088,6 +1092,7 @@ fn computed(ui: &mut Ui, label: String, kind: Holds, value: Option<&bimcraft_cor
     let mut text = match value {
         Some(Val::Number(x)) => number_text(*x),
         Some(Val::Text(t)) => t.clone(),
+        Some(v @ Val::Choice { .. }) => bimcraft_core::family::said_choice(v),
         None => "?".into(),
     };
     let r =
@@ -1462,7 +1467,10 @@ impl BimApp {
     /// The family the selection is of, else the one the Component tool places.
     pub(crate) fn family_in_hand(&self) -> Option<String> {
         let m = &self.session.model;
-        let selected = self.selection.iter().find_map(|id| m.elements.get(id)?.family().map(|(f, _)| f.to_string()));
+        let selected = self
+            .selection
+            .iter()
+            .find_map(|id| m.elements.get(id)?.family().filter(|(family, _)| m.families.contains_key(*family)).map(|(f, _)| f.to_string()));
         selected.or_else(|| if matches!(self.tool, Tool::Component | Tool::Fixture(_)) { self.placing().map(|(f, _)| f) } else { None })
     }
 
@@ -1702,6 +1710,25 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn saving_a_family_document_keeps_its_family_type_choices_and_labels() {
+        let f: Family = serde_json::from_value(json!({
+            "category": "furniture",
+            "parameters": [{"name": "Handle", "kind": "familytype", "of": "generic", "value": {"family": "Lever", "type": "L"}}],
+            "types": {"Small": {"Handle": {"family": "Knob", "type": "K"}}},
+            "nested": [
+                {"name": "Lever", "family": {"category": "generic", "types": {"L": {}}}},
+                {"name": "Knob", "family": {"category": "generic", "types": {"K": {}}}}
+            ],
+            "nested_instances": [{"family": "Lever", "type": "L", "label": "Handle"}]
+        }))
+        .unwrap();
+        let stored = crate::editor::FamilyEditor::of("Cabinet", &f).family().unwrap();
+        assert_eq!(stored.parameters, f.parameters);
+        assert_eq!(stored.types, f.types);
+        assert_eq!(stored.nested_instances, f.nested_instances);
+    }
 
     #[test]
     fn adaptive_editor_roundtrip_preserves_identity_and_independent_preview_frames() {

@@ -35,7 +35,7 @@ fn direct(family: &Family, values: &BTreeMap<String, Val>) -> Result<Vec<Piece>,
     Ok(pieces)
 }
 
-fn families() -> BTreeMap<String, Family> {
+pub(super) fn families() -> BTreeMap<String, Family> {
     let mut families = library(Language::English);
     let ring = json!([{"start":[0,0],"end":[40,0]}, {"start":[40,0],"end":[40,30]},
                       {"start":[40,30],"end":[0,30]}, {"start":[0,30],"end":[0,0]}]);
@@ -90,7 +90,8 @@ fn family_kernel_matches_the_direct_mesh_bit_for_bit() {
             }
             assert_eq!(actual.len(), expected.len(), "{name} {kind}");
             for (a, b) in actual.iter().zip(&expected) {
-                assert_eq!(a, b, "{name} {kind}");
+                assert_eq!((a.caps, &a.material, a.round, a.vis), (b.caps, &b.material, b.round, b.vis), "{name} {kind}");
+                assert_eq!((&a.outline, &a.holes), (&b.outline, &b.holes), "{name} {kind}");
                 assert!(bits(a).eq(bits(b)), "{name} {kind}: a floating point bit changed");
             }
         }

@@ -18,6 +18,12 @@ edge between its facets (`view3d::facets`) and shades smoothly across them, each
 its own surface's normals there, so a crease keeps its step (`corner_normals`); IFC writes each form as a closed face set,
 triangles turned out, and reads one family per family name the file gives.
 
+A built piece identifies each triangle's face with an index into its `FormFace` keys. The two caps are `start` and
+`end`. A side carries its sketch line's GUID across flexes and tessellation, including all chords of an arc or circle.
+Sweeps can add a path line's GUID, and blends distinguish sides made by a top line alone. Older profiles use each
+line's index. A cut face carries the cutter's GUID and its local face, including the wall of a through-hole swept with
+the profile. Raw and adaptive mesh surfaces use `all`. Keys are derived from the form recipe as its mesh is built.
+
 A form is swept, or with an `axis` turned about it (`family::revolve`: `from` to `to` degrees, 32 steps to a turn, the profile to
 one side of the axis). A `void` cuts the solid forms listed before it. Parallel extruded voids that pass through a solid
 extrusion and stay inside its outline can become holes in the swept profile (`family/through.rs`). Each hole must clear
@@ -137,7 +143,19 @@ material's. IFC carries it in `IFCSURFACESTYLESHADING`'s second argument (0 opaq
 shading or a rendering. Only the nearest see-through surface is blended, so a glass wall's far face and stacked glass don't
 accumulate; plans and sections ignore it. Paint (`paint.rs`) is `{face: material}` in an element's `params` under `Paint`, a reserved
 name: a triangle's face is read from its winding, so every solid emits triangles turned out (`Solid::tris`, `prism`), and
-`Image::face` says which face a pixel is on. Favorites (`favorites.rs`) are a file of the user's own (`default_path`:
+`Image::face` says which face a pixel is on. Family form paint is a sparse list of `{face, material}` entries. The `family` command accepts
+`{"paint":{"form":id,"face":"end","material":"Finish"}}`, where the material names a library entry or a family material parameter.
+A placed component can override one face with `paint {"id":id,"form":guid,"face":"end","material":"Timber"}`. For nested forms,
+`nested` lists the instance GUIDs down to the form. A shared nested instance uses its own project element ID.
+A type parameter may select a different nested family on the same path. Face paint for an inactive choice is kept
+and reappears when its form returns. Paint on the current choice uses its own shared element when it has one.
+Two alternative definitions with the same form GUID at that path cannot be individually addressed.
+Passing `null` for the material removes a face's paint. In 3D and glTF, the individual instance face takes priority over the
+component's whole-surface paint, then the family face, then the form material. FORMAT 21 writes only populated lists
+and stores materials by GUID. A face's authored sketch or cutter identity survives a flex or retriangulation.
+When an edit removes the identity, it clears the associated instance paint in the same undo step and reports it under `paint_dropped`.
+
+Favorites (`favorites.rs`) are a file of the user's own (`default_path`:
 `BIMCRAFT_FAVORITES`, else the configuration folder) with materials and their pictures, families and their materials, and title blocks and their logos' pictures; they change
 a project only through the `favorite` command (`load` never overwrites without `replace`). The desktop's Family Editor
 (`editor.rs`, `editor/document.rs`) opens every family in a document of its own, with a family ribbon,
@@ -1665,12 +1683,32 @@ across the target: after one changes in the project, every family of the project
 (`Family::replace_shared`). Within the family loaded, too: before it is reconciled, every copy of a shared family nested in
 it is made the first one met going down its nested families in order (`Family::unify_shared`: two branches P and Q each
 holding Leaf, defined otherwise, load with P's Leaf in both and in the project's), and what the target takes is read once
-the answers are applied, so no definition taken brings back a copy another replaced. A shared nested instance is built into its host as any other: its own element in the project
-(Tab-select, schedules, tags, IFC aggregated into its host) is T6b's. A nested family's type chosen by a family type parameter
-is T24's. A door's leaf on a hinge (T26) is a nested instance on a pivoted line's face or on a pivoted plane, placed on its
+the answers are applied, so no definition taken brings back a copy another replaced.
+
+Each placed component exposes its shared nested instances as project elements. Tab over the host in a plan,
+section, elevation or 3D view to select them, outermost first. They can have their own tags and schedule rows.
+A cabinet can expose a shared handle and the two knobs it places. Each knob gets its own project GUID, derived
+from the cabinet's GUID and its path of nested instance GUIDs. A tag therefore follows the same knob when
+the cabinet moves, its type is flexed or the project is reopened. Delete or move the host, or edit the instance in its
+family. The project file stores the family definitions and placements. Opening it rebuilds the derived elements.
+The IFC4 export uses their project GlobalIds and aggregates the knobs into the handle and the handle into the cabinet.
+
+A nested family's type chosen by a family type parameter is T24's. A door's leaf on a hinge (T26) is a nested instance on a pivoted line's face or on a pivoted plane, placed on its
 host's flexed frame, so it turns with the pivot (F7d, *Dimensions and constraints*): `family_pivot_tests` swings a nested leaf
 by an instance `Swing Angle` and finds it, and the door's IFC body, as drawn by hand at 45°. An instance's `angle` may also
 read an instance parameter.
+
+A `familytype` parameter chooses a type of a family nested in the host. Its `of` category limits
+the available choices. Use `{"family":"Handle", "type":"Lever"}` as a parameter default, a value in a host type,
+or an instance override. Set a nested instance’s `label` to the parameter name. The family command reports
+the available choices by parameter. A newly attached label with an empty value starts with the nested
+instance’s own family and type. A later empty choice uses the instance’s authored family and type.
+An unlabelled instance also uses its authored family and type.
+
+Choice formulas may refer to another family-type parameter of the same category or use
+`if(condition, choice_a, choice_b)`. Associating a child’s family-type parameter with a host parameter
+requires the child to include the choices in the host. A shared instance keeps its project element GUID
+when a choice changes it to another shared family. Schedules and IFC show the chosen family and type.
 
 In the family document (`editor/nested.rs`): Insert > Load Family loads a family file into the family, asking Family Already
 Exists and Shared Family Already Loaded against its nested families (`exists.rs`'s `After::Nest`); Create > Component (CM) places
@@ -1694,8 +1732,7 @@ says an older build would leave both fields out of a file.
 
 Shared parameters match by GUID across a rename. Two ordinary parameters match by their case-sensitive name.
 Both parameters must have the same kind and Type/Instance setting.
-Reporting parameters never carry values over. Family Type parameters also require the same `of` category; their values remain
-null until nested-family support. Neither compatible version is driven by
+Reporting parameters never carry values over. Family Type parameters also require the same `of` category and a choice available in the incoming definition. Neither compatible version is driven by
 a formula. Incoming formulas always belong to the new definition. Project-only types remain, keeping compatible values;
 new parameters and types use the incoming values. Placed instances keep their explicit values under the new shared name,
 as do parameter associations on nested instances. A reload is refused if a held value would move to an incompatible

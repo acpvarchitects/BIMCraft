@@ -398,10 +398,33 @@ impl Form {
         self.all_lines().flat_map(FormLine::exprs)
     }
 
+    /// [`Form::loops`], with the face each ring edge sweeps (one key per boundary segment): the side of the profile
+    /// line it lies along, by its GUID ([`super::faces::line_key`]: by its place in the profile, where it has none). A circle's
+    /// every chord is its line's.
+    pub fn loops_tagged<'a>(
+        &'a self,
+        num: &mut dyn FnMut(&'a Expr) -> Result<f64, String>,
+    ) -> Result<(Vec<Region>, Vec<Vec<super::faces::FormFace>>), String> {
+        let mut edges = Vec::new();
+        let regions = self.profile_regions(num, Some(&mut edges))?;
+        Ok((regions, edges))
+    }
+
     /// The loops its profile makes, read by `num` for a type: each outline counter-clockwise with its holes clockwise, the
     /// first drawn first; an arc cut into chords. Refused, saying why: a number it can't read, more lines than it may have,
     /// and the problems [`crate::sketch::solve`] names (lines that don't close, cross or overlap), each line by its id.
     pub fn loops<'a>(&'a self, num: &mut dyn FnMut(&'a Expr) -> Result<f64, String>) -> Result<Vec<Region>, String> {
+        self.profile_regions(num, None)
+    }
+
+    /// Capture boundary provenance while making the same chords used by the solver. A refined view
+    /// charges each curve to its chord budget once, including when face keys are requested.
+    fn profile_regions<'a>(
+        &'a self,
+        num: &mut dyn FnMut(&'a Expr) -> Result<f64, String>,
+        edges: Option<&mut Vec<Vec<super::FormFace>>>,
+    ) -> Result<Vec<Region>, String> {
+        use super::faces::{Traced, line_key, reverse_edges};
         let lines: Vec<&'a FormLine> = self.boundary().collect();
         if self.sketch.len() > MAX_SKETCH {
             return Err(format!("its sketch has {} lines, more than {MAX_SKETCH}", self.sketch.len()));
@@ -416,17 +439,28 @@ impl Form {
                 return Err(format!("its circle's radius is {r}; it needs one above zero"));
             }
             let count = super::chords::steps(360.0, r);
-            let ring = (0..count)
+            let ring: Vec<_> = (0..count)
                 .map(|k| (k as f64 * std::f64::consts::TAU / count as f64).sin_cos())
                 .map(|(s, c)| P2(x + r * c, y + r * s))
                 .collect();
+            if let Some(edges) = edges {
+                edges.push(vec![line_key(0, lines[0].guid); ring.len()]);
+            }
             return Ok(vec![Region { outer: ring, holes: Vec::new() }]);
         }
         if let Some(corners) = self.corner_refs() {
             let ring: Vec<P2> = corners.iter().map(|[a, b]| Ok(P2(num(a)?, num(b)?))).collect::<Result<_, String>>()?;
             let flat = ring.len() < 3 || crate::geom::area(&ring).abs() < 1.0;
-            let ring: Vec<P2> = if crate::geom::area(&ring) < 0.0 { ring.into_iter().rev().collect() } else { ring };
+            let reversed = crate::geom::area(&ring) < 0.0;
+            let ring: Vec<P2> = if reversed { ring.into_iter().rev().collect() } else { ring };
             if !flat && super::cap(&ring).is_ok() {
+                if let Some(edges) = edges {
+                    let mut ring_edges: Vec<_> = lines.iter().enumerate().map(|(i, line)| line_key(i, line.guid)).collect();
+                    if reversed {
+                        reverse_edges(&mut ring_edges);
+                    }
+                    edges.push(ring_edges);
+                }
                 return Ok(vec![Region { outer: ring, holes: Vec::new() }]);
             }
             // A loop that crosses itself is named where, as any sketch's lines are; one that only folds flat has no area.
@@ -453,7 +487,7 @@ impl Form {
                 lines.iter().map(|l| SketchLine { id: l.id, ..SketchLine::new(P2(0.0, 0.0), P2(1.0, 0.0)) }).collect();
             crate::sketch::say(&problems, &crate::sketch::namer(&named))
         })?;
-        Ok(solved
+        let regions: Vec<_> = solved
             .regions
             .into_iter()
             .map(|r| {
@@ -462,7 +496,13 @@ impl Form {
                 };
                 Region { outer: ccw(r.outer, true), holes: r.holes.into_iter().map(|h| ccw(h, false)).collect() }
             })
-            .collect())
+            .collect();
+        if let Some(edges) = edges {
+            let traced =
+                Traced::new(lines.iter().zip(drawn).enumerate().map(|(i, (line, drawn))| (line_key(i, line.guid), drawn.points())));
+            *edges = traced.rings(&regions);
+        }
+        Ok(regions)
     }
 }
 

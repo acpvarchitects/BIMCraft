@@ -330,7 +330,8 @@ impl BimApp {
                 }
             });
         }
-        if (std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab)
+        let tabbed = std::mem::take(&mut self.tab_cycle) || tab;
+        if (std::mem::take(&mut self.face_cycle) || tabbed)
             && let (Some(q), Some(wall)) = (local, hovered)
             && crate::curtain::tab_wall(&model, &self.selection, &[wall], Some(wall), self.tool == Tool::Modify) == Some(wall)
             && let Some((cam, _)) = render::section_camera(&model, id, view)
@@ -345,6 +346,9 @@ impl BimApp {
                 self.selection = vec![wall];
             }
         }
+        let nested = crate::nested_tab::seen(&model, hovered, &self.selection, &|p| render::section_px(&model, id, source, p));
+        let hovered =
+            if self.tool == Tool::Modify { self.nested_tab.step(hovered, &nested, local.map(unproject), tabbed) } else { hovered };
         // A selected group lights its members, and a curtain wall selected stays as it is drawn, for the part Tab picks to be
         // seen on it; a group under the pointer lights its members, as a click would take it; in Edit Group the rest is greyed.
         let lit = crate::curtain::tinted_selection(&model, &self.lit_selection());
@@ -412,6 +416,7 @@ impl BimApp {
         self.paint_underlay(ui.ctx(), &p, rect, view, under.as_ref(), true);
         // Underlay Settings' Move or Rotate is picking here: the view's own clicks wait.
         let picking = self.underlay_pick(ui, &response, &p, rect, &view, id, None);
+        crate::nested_tab::outline(&p, &nested, hovered, &self.selection, &|q| place.pos(q));
         crate::cowork::paint_plan(&p, &self.cowork, &self.cowork_seen, &model, ("section", id), rect, &view, (&d, place));
         if let Some((cam, _)) = render::section_camera(&model, id, view) {
             let screen = |c: [f64; 3]| {
@@ -598,7 +603,7 @@ impl BimApp {
             }
             (Some(q), Tool::Modify) => {
                 // A member of a group is picked as its group, as in a plan.
-                let found: Vec<Id> = pick(&self.cut, &d, q).into_iter().collect();
+                let found: Vec<Id> = (if Some(q) == local { hovered } else { pick(&self.cut, &d, q) }).into_iter().collect();
                 let found = self.group_picks(&self.session.model, &found, true);
                 self.pick_up(found, click_modifiers(ui));
             }

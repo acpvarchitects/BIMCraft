@@ -157,6 +157,7 @@ impl FamilyEditor {
     /// What each thing selected is called, as the Project Browser and Properties name it, with its id and its GUID.
     fn named(&self) -> Vec<(String, Id, Guid)> {
         let family = self.parts();
+        let preview = std::cell::OnceCell::new();
         let name = |p: Picked| match p {
             Picked::Form(i) => format!("{}. {}", i + 1, self.forms.get(i).map(FormText::describe).unwrap_or_default()),
             Picked::Plane(g) => match self.planes.iter().find(|q| q.guid == g) {
@@ -167,9 +168,18 @@ impl FamilyEditor {
             Picked::Dimension(_) => t("Dimension").to_string(),
             Picked::Symbol(i) => self.symbol_name(i),
             Picked::Connector(i) => self.connector_name(i),
-            Picked::Nested(i) => {
-                self.nested_instances.get(i).map(|n| format!("{}. {} : {}", i + 1, n.family, n.type_name)).unwrap_or_default()
-            }
+            Picked::Nested(i) => self
+                .nested_instances
+                .get(i)
+                .map(|n| {
+                    let (name, ty) = if n.label.is_some() {
+                        family.chosen(n, preview.get_or_init(|| self.values()))
+                    } else {
+                        (&*n.family, &*n.type_name)
+                    };
+                    format!("{}. {name} : {ty}", i + 1)
+                })
+                .unwrap_or_default(),
         };
         self.selection.items().iter().filter_map(|p| select::names(&family, *p)).map(|n| (name(n.picked), n.id, n.guid)).collect()
     }
