@@ -146,10 +146,10 @@ fn local_envelope(m: &Model, c: &Component) -> Option<[[f64; 3]; 2]> {
     family.conservative_bounds(&values)
 }
 
-mod plan;
+mod view;
 
 pub(crate) struct Components<'a> {
-    plan: Option<plan::Plan>,
+    view: Option<view::ViewShapes>,
     model: &'a Model,
     local: BTreeMap<Key, Vec<Piece>>,
     /// The heights of the model's components with no values of their own, over their base, by family, type and mirroring:
@@ -166,7 +166,7 @@ impl<'a> Components<'a> {
     pub(crate) fn new(model: &'a Model) -> Self {
         Self {
             model,
-            plan: None,
+            view: None,
             local: BTreeMap::new(),
             plain: Default::default(),
             extremes: BTreeMap::new(),
@@ -176,14 +176,22 @@ impl<'a> Components<'a> {
     }
 
     pub(crate) fn for_plan(model: &'a Model, view: crate::render::View) -> Self {
-        Self { plan: plan::Plan::new(view), ..Self::new(model) }
+        Self { view: view::ViewShapes::new(view), ..Self::new(model) }
+    }
+
+    pub(crate) fn for_section(model: &'a Model, window: Option<crate::view3d::SectionWindow>) -> Self {
+        Self { view: window.map(view::ViewShapes::section), ..Self::new(model) }
     }
 
     fn finer(&mut self, c: &Component) -> Option<std::sync::Arc<Vec<Piece>>> {
-        self.plan.as_ref()?;
+        self.view.as_ref()?;
         let key = self.key(c);
         self.local(c);
-        self.plan.as_ref()?.pieces(self.model, c, &key)
+        self.view.as_ref()?.pieces(self.model, c, &key)
+    }
+
+    pub(crate) fn refined(&mut self, c: &Component) -> bool {
+        self.finer(c).is_some()
     }
 
     /// Supported local form envelopes, placed without building any triangles.
@@ -239,7 +247,7 @@ impl<'a> Components<'a> {
 
     fn local(&mut self, c: &Component) -> &[Piece] {
         let key = self.key(c);
-        self.local.entry(key).or_insert_with_key(|key| match &mut self.plan {
+        self.local.entry(key).or_insert_with_key(|key| match &mut self.view {
             Some(plan) => plan.measure(self.model, c, key),
             None => self.model.component_local_pieces(c),
         })
@@ -281,9 +289,9 @@ impl<'a> Components<'a> {
 
     /// Its geometry's heights over its base, lowest and highest: none (infinity, minus infinity) when it has no pieces.
     pub(crate) fn local_heights(&mut self, c: &Component) -> (f64, f64) {
-        if self.plan.is_some() {
+        if self.view.is_some() {
             self.local(c);
-            if self.plan.as_ref().is_some_and(|p| p.could_change(&self.key(c))) {
+            if self.view.as_ref().is_some_and(|p| p.could_change(&self.key(c))) {
                 // A copy elsewhere on screen can acquire a finer shape with different vertical extrema.
                 // The plan filter tests each candidate's own placed heights.
                 return (f64::NEG_INFINITY, f64::INFINITY);
@@ -358,6 +366,9 @@ impl<'a> Components<'a> {
     /// Its pieces where it is placed, as the 3D view draws them ([`crate::hosting::Placement::solid`]): no outline in plan.
     pub(crate) fn solids(&mut self, c: &Component) -> Vec<Piece> {
         let placed = self.model.component_placement(c);
+        if let Some(fine) = self.finer(c) {
+            return fine.iter().map(|pc| placed.solid(pc)).collect();
+        }
         self.local(c).iter().map(|pc| placed.solid(pc)).collect()
     }
 

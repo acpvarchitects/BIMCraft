@@ -1893,6 +1893,7 @@ pub struct SectionWork {
     /// Each element's box (as `placed` lists them, by id).
     boxes: Vec<Option<[[f64; 3]; 2]>>,
     extent: std::sync::OnceLock<[P2; 2]>,
+    curve_boxes: std::sync::OnceLock<Vec<Option<[view3d::P3; 2]>>>,
     /// Beside `placed`, by place, not by id: a framing query asks of every element, and a hash each would cost more than
     /// the components' points it saves. Empty when nothing is deferred.
     deferred: Vec<Option<std::sync::OnceLock<Vec<[f64; 3]>>>>,
@@ -1917,6 +1918,7 @@ impl SectionWork {
             placed,
             boxes,
             extent: std::sync::OnceLock::new(),
+            curve_boxes: Default::default(),
             deferred: Default::default(),
             deferred_components: 0,
             deferred_runs: 0,
@@ -1995,6 +1997,7 @@ impl SectionWork {
             placed,
             boxes,
             extent: std::sync::OnceLock::new(),
+            curve_boxes: Default::default(),
             deferred: Default::default(),
             deferred_components: 0,
             deferred_runs: 0,
@@ -2006,6 +2009,35 @@ impl SectionWork {
     fn box_of(&self, id: Id) -> Option<&[[f64; 3]; 2]> {
         let at = self.placed.binary_search_by_key(&id, |(id, _)| *id).ok()?;
         self.boxes.get(at)?.as_ref()
+    }
+
+    /// Component boxes for a view that can refine curves. Envelopes of authored curves enclose
+    /// every subdivision. An unsupported recipe stays a candidate until its local mesh is measured.
+    fn drawing_boxes(
+        &self,
+        m: &Model,
+        window: Option<view3d::SectionWindow>,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<&[Option<[view3d::P3; 2]>]> {
+        if window.is_none() {
+            return Some(&self.boxes);
+        }
+        if self.curve_boxes.get().is_none() {
+            let mut components = crate::component_geometry::Components::new(m);
+            let plain = Default::default();
+            let mut boxes = Vec::with_capacity(self.boxes.len());
+            for (i, ((id, _), bounds)) in self.placed.iter().zip(&self.boxes).enumerate() {
+                if i % 256 == 0 && cancelled() {
+                    return None;
+                }
+                boxes.push(match m.elements.get(*id) {
+                    Some(Element::Component(c)) => components.envelope(c, &plain),
+                    _ => *bounds,
+                });
+            }
+            let _ = self.curve_boxes.set(boxes);
+        }
+        self.curve_boxes.get().map(Vec::as_slice)
     }
 
     /// The cell of what `placed` holds at `at`, if its points are deferred.
@@ -2359,7 +2391,7 @@ pub fn section_image(m: &Model, scene: &Scene, id: impl Key, view: View, tints: 
 }
 
 /// What section or elevation `id` sees past its line through `view`, in hidden line, as [`section_image`] draws it from
-/// the whole scene: drawn from a scene of only what can show in it ([`Scene::section`]), the same to the pixel.
+/// the whole scene: drawn from a scene of only what can show in it (the visible section scene), the same to the pixel.
 pub fn section_picture(m: &Model, id: impl Key, view: View, tints: &[(Id, Rgb)]) -> Option<Image> {
     section_picture_in(m, &SectionWork::new(m), id, view, tints)
 }
@@ -2386,7 +2418,7 @@ pub fn section_picture_and_over_with(
         fresh = SectionWork::new(m);
         &fresh
     };
-    let picture = section_picture_in(m, w, id, pixels, tints);
+    let picture = section_pixels_cancellable(m, w, id, (view, pixels), tints, &|| false);
     let drawing = section_in(m, w, id, view, annotation(m, id, view), scale_of(m, id), picture.as_ref());
     (picture, drawing)
 }
@@ -2406,29 +2438,47 @@ pub fn section_picture_cancellable(
     tints: &[(Id, Rgb)],
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<Image> {
+    section_pixels_cancellable(m, work, id, (view, view), tints, cancelled)
+}
+
+/// Render into physical `pixels` with the mesh resolution of the logical overlay `view`.
+pub fn section_pixels_cancellable(
+    m: &Model,
+    work: &SectionWork,
+    id: impl Key,
+    (view, pixels): (View, View),
+    tints: &[(Id, Rgb)],
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Image> {
     if cancelled() {
         return None;
     }
     if !work.is_of(m) {
         let fresh = SectionWork::new_cancellable(m, cancelled)?;
-        return section_picture_cancellable(m, &fresh, id, view, tints, cancelled);
+        return section_pixels_cancellable(m, &fresh, id, (view, pixels), tints, cancelled);
     }
-    let (cam, clip) = section_camera(m, id, view)?;
+    let (cam, clip) = section_camera(m, id, pixels)?;
+    let window = section_window(m, id, view);
+    let boxes = work.drawing_boxes(m, window, cancelled)?;
     let look = Look::of(m, id);
-    let scene = Scene::section_cancellable(m, (&work.solids, &work.ranges, &work.placed, &work.boxes), &cam, &clip, &look, cancelled)?;
+    let scene = Scene::section_cancellable(m, (&work.solids, &work.ranges, &work.placed, boxes), &cam, &clip, &look, window, cancelled)?;
     let image = scene.picture_cancellable(&cam, Some(&clip), tints, &look, cancelled);
     (!cancelled()).then_some(image)
 }
 
+fn section_window(m: &Model, id: impl Key, view: View) -> Option<view3d::SectionWindow> {
+    let (camera, clip) = section_camera(m, id, view)?;
+    view3d::SectionWindow::new(&camera, clip)
+}
+
 /// [`section_picture`], of `w`'s solids and points.
 pub(crate) fn section_picture_in(m: &Model, w: &SectionWork, id: impl Key, view: View, tints: &[(Id, Rgb)]) -> Option<Image> {
-    let (cam, clip) = section_camera(m, id, view)?;
-    let look = Look::of(m, id);
-    let picture = Scene::section(m, (&w.solids, &w.ranges, &w.placed, &w.boxes), &cam, &clip, &look).cut_in(&cam, &clip, tints, &look);
-    // Its twin, which tests hold it to: the picture of the whole scene.
+    let picture = section_pixels_cancellable(m, w, id, (view, view), tints, &|| false)?;
     #[cfg(test)]
-    if let Err(e) = picture.same_as(&Scene::new(m).cut_in(&cam, &clip, tints, &look)) {
-        panic!("a section's picture from what can show in it isn't the whole scene's: {e}");
+    {
+        let (cam, clip) = section_camera(m, id, view)?;
+        let whole = Scene::whole_section(m, section_window(m, id, view));
+        picture.same_as(&whole.cut_in(&cam, &clip, tints, &Look::of(m, id))).expect("section culling must preserve the whole image");
     }
     Some(picture)
 }
@@ -2582,12 +2632,13 @@ fn section_base_cancellable(
     // A mass is outlined where the line cuts it, below, not filled.
     // What lies all on one side of the line's upright plane is cut by none of it, whatever it is made of.
     let side = |q: P2| (q - v.start).dot(u.perp());
-    let one_side = |id: Id| {
-        work.box_of(id).is_some_and(|[lo, hi]| {
+    let one_side_of = |bounds: Option<&[view3d::P3; 2]>| {
+        bounds.is_some_and(|[lo, hi]| {
             let s = [P2(lo[0], lo[1]), P2(hi[0], lo[1]), P2(hi[0], hi[1]), P2(lo[0], hi[1])].map(side);
             s.iter().all(|x| *x > 1e-3) || s.iter().all(|x| *x < -1e-3)
         })
     };
+    let one_side = |id| one_side_of(work.box_of(id));
     // Its twin, which tests hold it to: what is left out cuts nothing.
     #[cfg(test)]
     for s in solids.iter().filter(|s| one_side(s.owner())) {
@@ -2618,7 +2669,9 @@ fn section_base_cancellable(
     }
     // The round runs not made yet, and the components a section cuts (the work holds none of theirs): only those whose
     // boxes the line's plane crosses.
-    let mut lazy = crate::component_geometry::Components::new(m);
+    let window = section_window(m, id, view);
+    let boxes = work.drawing_boxes(m, window, cancelled)?;
+    let mut lazy = crate::component_geometry::Components::for_section(m, window);
     let cut_component = |e: &Element| match e {
         Element::Component(c) => m.families.get(&c.family).is_some_and(crate::family::Family::cuts_in_views),
         _ => false,
@@ -2630,17 +2683,24 @@ fn section_base_cancellable(
         let Some(e) = m.elements.get(*id).filter(|e| (e.run().is_some() && work.cell(at).is_some()) || cut_component(e)) else {
             continue;
         };
-        if cfg!(not(test)) && one_side(*id) {
+        let misses = one_side_of(boxes[at].as_ref());
+        if cfg!(not(test)) && misses {
             continue;
         }
         if cancelled() {
             return None;
         }
+        let (first, last) = if v.crop.is_none() && matches!(e, Element::Component(c) if lazy.refined(c)) {
+            let [lo, hi] = view.shown();
+            (first.min(lo.0), last.max(hi.0))
+        } else {
+            (first, last)
+        };
         for s in view3d::lazy_solids(m, *id, e, &mut lazy).into_iter().filter(|s| look.forms_show(s.vis(), true)) {
             let rings = s.cuts(v.start + u * first, u, last - first);
             // Its twin, which tests hold it to: what is left out cuts nothing.
             #[cfg(test)]
-            assert!(!one_side(*id) || rings.is_empty(), "{id} is cut by a line it lies all on one side of");
+            assert!(!misses || rings.is_empty(), "{id} is cut by a line it lies all on one side of");
             for ring in rings {
                 cuts.entry(*id).or_default().push(ring.into_iter().map(|q| P2(q.0 + first, q.1)).collect());
             }
