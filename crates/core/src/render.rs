@@ -2486,22 +2486,15 @@ pub fn section_camera(m: &Model, id: impl Key, view: View) -> Option<(Camera, Cl
 /// Hatch only the frontmost, painted component triangles from this image's own scene.
 fn painted_fronts(m: &Model, scene: &Scene, cam: &Camera, logical_scale: f64, img: &mut Image, cancelled: &dyn Fn() -> bool) {
     use std::collections::BTreeMap;
-    let painted: std::collections::BTreeSet<Id> = m
-        .elements
-        .iter()
-        .filter(|(_, e)| matches!(e, Element::Component(c) if crate::paint::painted_at_all(m, c)))
-        .map(|(id, _)| *id)
-        .collect();
-    if painted.is_empty() {
+    if !m.materials.values().any(|material| material.surface_pattern.is_some()) {
         return;
     }
     let (back, right, up) = cam.axes();
     // Each shown triangle of a painted face facing the camera, by its element and its material, read from the triangle itself.
     let mut groups: BTreeMap<(Id, u32), std::collections::BTreeSet<u32>> = BTreeMap::new();
-    let Some(shown) = img.shown_of(scene, &painted, cancelled) else { return };
-    for (t, owner) in shown {
-        let paint = scene.paint_of(t);
-        let Some(corners) = scene.corners_of(t).filter(|_| paint != 0) else { continue };
+    let Some(shown) = img.shown_paint(scene, cancelled) else { return };
+    for (t, (owner, paint)) in shown {
+        let Some(corners) = scene.corners_of(t) else { continue };
         if !crate::component_geometry::facing(view3d::cross(view3d::sub(corners[1], corners[0]), view3d::sub(corners[2], corners[0])), back)
         {
             continue;
