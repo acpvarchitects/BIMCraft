@@ -214,6 +214,9 @@ fn ifc_styles_only_the_authored_side_carved_by_the_joined_solid() {
     let tool = json!({"guid":gstr(VOID), "sketch":rect(21,400.,200.,600.,300.), "from":-10,"to":310,"material":"Steel"});
     let f = family(json!([target, tool]));
     let mut s = Session::new();
+    for (name, color) in [("Concrete", [165, 165, 155]), ("Steel", [105, 115, 125]), ("Glass", [85, 150, 200])] {
+        run(&mut s, "material", json!({"name":name,"color":color}));
+    }
     run(&mut s, "family", json!({"name":"Joint","definition":f}));
     run(&mut s, "component", json!({"family":"Joint","type":"A","at":[0,0]}));
     let step = crate::ifc::export(&s.model);
