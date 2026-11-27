@@ -146,6 +146,9 @@ fn local_envelope(m: &Model, c: &Component) -> Option<[[f64; 3]; 2]> {
     family.conservative_bounds(&values)
 }
 
+pub(crate) mod paint_plan;
+pub(crate) use paint_plan::facing;
+pub(crate) use view::top_strokes;
 mod view;
 pub(crate) use view::cached as fine_shape;
 pub(crate) mod index;

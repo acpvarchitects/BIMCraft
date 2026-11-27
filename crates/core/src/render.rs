@@ -38,6 +38,7 @@ use crate::{font, massing, sheet, stairs};
 
 mod crop;
 mod dimensions;
+mod painted_tops;
 use dimensions::dimension;
 mod regions;
 mod spots;
@@ -4093,8 +4094,17 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
                     underlay.insert(id);
                 }
                 // Its forms the plan's Visibility Settings leave out (F8) aren't drawn, nor hide what is under them.
+                let paint = d.detail == Detail::Fine
+                    && crate::paint::painted_at_all(m, c)
+                    && !pattern_style(&d, false).is_some_and(|s| s.foreground.is_some())
+                    && painted_tops::on_screen(d.view, &pieces);
+                let visibility = paint.then(|| pieces.iter().map(|p| plan_draws(p, d.detail, range.cut)).collect::<Vec<_>>());
                 pieces.retain(|p| plan_draws(p, d.detail, range.cut));
                 component(&mut d, m, &pieces);
+                if let Some(mask) = visibility {
+                    let tops = components.painted_tops(c, &mask, &pieces);
+                    painted_tops::draw(&mut d, m, c, &pieces, &tops, &range);
+                }
             } else {
                 pieces.clear();
             }
