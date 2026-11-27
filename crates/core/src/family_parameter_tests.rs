@@ -428,7 +428,8 @@ fn p1_family_commands_keep_multiline_text_and_exact_currency_across_files() {
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&family).unwrap()).unwrap();
     assert_eq!(written["parameters"].as_array().unwrap().iter().find(|p| p["name"] == "Instructions").unwrap()["value"], lf);
     let mut fresh = Session::new();
-    let reloaded = run(&mut fresh, "family", json!({"path":family}));
+    run(&mut fresh, "family", json!({"path":family}));
+    let reloaded = run(&mut fresh, "family", json!({"name":"Cabinet"}));
     assert_eq!(reloaded["values"]["Small"]["Unit Price"], "900719925474.0991");
     assert_eq!(reloaded["values"]["Small"]["Rounded"], "-1.2346");
     let id = place(&mut fresh, "Small", json!({"Instructions":"A\r\n\rB","Credit":"-12.3"}));
@@ -473,4 +474,5 @@ fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
     assert!(fresh.execute("modify", &json!({"id":id,"params":{"Photograph":"img-0000000000000000"}})).is_err());
     run(&mut fresh, "modify", json!({"id":id,"params":{"Photograph":null}}));
     assert_eq!(values(&fresh, id)["Illustration"], key);
+    assert_eq!(values(&fresh, id)["Photograph"], Value::Null);
 }

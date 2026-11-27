@@ -199,7 +199,7 @@ fn a_hand_written_file_in_revits_layout_is_read_in_versions_2_and_1() {
     let cost = find(&r, "Cost").unwrap_or_default();
     assert_eq!(
         (cost["kind"].clone(), cost["datatype"].clone(), cost["line"].clone()),
-        (Value::Null, json!("CURRENCY"), json!(13)),
+        (json!("currency"), json!("CURRENCY"), json!(13)),
         "{cost}"
     );
     run(&mut s, "shared_parameters", json!({"action": "add_group", "path": v2, "group": "More"}));
@@ -259,6 +259,9 @@ fn every_data_type_name_reads_as_its_kind() {
     }
     for kind in [
         Kind::Text,
+        Kind::MultilineText,
+        Kind::Image,
+        Kind::Currency,
         Kind::Integer,
         Kind::Number,
         Kind::Length,
@@ -276,7 +279,7 @@ fn every_data_type_name_reads_as_its_kind() {
         let (datatype, category) = shared_parameters::datatype(Kind::FamilyType, Some(cat)).unwrap_or_default();
         assert_eq!(shared_parameters::kind_of(&datatype, &category), Some((Kind::FamilyType, Some(cat))), "{cat:?}");
     }
-    for unknown in ["CURRENCY", "HVAC_AIR_FLOW", "autodesk.spec.aec.hvac:airFlow-2.0.0", "", "text"] {
+    for unknown in ["HVAC_AIR_FLOW", "autodesk.spec.aec.hvac:airFlow-2.0.0", "", "text"] {
         assert_eq!(shared_parameters::kind_of(unknown, ""), None, "{unknown}");
     }
     // A family type of a category the file says no number BIMCraft knows: the kind, and no category.
@@ -379,7 +382,7 @@ fn the_commands_refuse_what_they_cant_do_and_leave_the_file_as_it_was() {
         (sp(json!({"path": path, "action": "add", "group": "Identity", "name": "Other", "kind": "text", "visible": "no"})), "visible"),
         (sp(json!({"path": path, "action": "load", "family": "Cabinet"})), "`name` or `guid`"),
         (sp(json!({"path": path, "action": "load", "family": "Cabinet", "name": "Nothing"})), "Nothing"),
-        (sp(json!({"path": path, "action": "load", "family": "Cabinet", "guid": COST})), COST),
+        (sp(json!({"path": path, "action": "load", "family": "Cabinet", "guid": "68882222-3333-4444-8555-666677778888"})), "68882222"),
         (sp(json!({"path": path, "action": "load", "name": "Fire Rating"})), "`family`"),
         (sp(json!({"path": path, "action": "load", "family": "Nowhere", "name": "Fire Rating"})), "Nowhere"),
         (sp(json!({"path": path, "action": "load", "family": "Cabinet", "name": "Fire Rating", "under": "two\nlines"})), "under"),

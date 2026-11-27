@@ -1,0 +1,194 @@
+//! Stored family values that require their own input rules.
+use super::{Family, Kind, Parameter};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A signed amount in ten-thousandths. Files and commands carry decimal strings so JSON readers preserve every digit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Currency(i64);
+
+impl Currency {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let invalid = || "currency needs a signed decimal amount with at most four fractional digits".to_string();
+        let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        if whole.is_empty() || digits.len() > 24 || fraction.len() > 4 || !whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let whole = whole.parse::<i128>().map_err(|_| invalid())?;
+        let fraction = fraction.bytes().fold(0_i128, |n, digit| n * 10 + i128::from(digit - b'0'));
+        let places = digits.split_once('.').map_or(0, |(_, f)| f.len());
+        let scaled = whole * 10_000 + fraction * 10_i128.pow(4 - places as u32);
+        i64::try_from(if s.starts_with('-') { -scaled } else { scaled }).map(Currency).map_err(|_| invalid())
+    }
+
+    pub(super) fn from_value(v: &Value) -> Result<Self, String> {
+        match v {
+            Value::Null => Ok(Self(0)),
+            Value::String(s) => Self::parse(s),
+            Value::Number(n) if n.is_i64() || n.is_u64() => Self::parse(&n.to_string()),
+            _ => Err("use a decimal string for a fractional currency amount".into()),
+        }
+    }
+
+    pub(super) fn rounded(x: f64) -> Result<Self, String> {
+        let units = (x * 10_000.0).round();
+        let limit = -(i64::MIN as f64);
+        if !(-limit..limit).contains(&units) {
+            return Err("the calculated currency amount is out of range".into());
+        }
+        Ok(Self(units as i64))
+    }
+
+    pub fn number(self) -> f64 {
+        self.0 as f64 / 10_000.0
+    }
+}
+
+impl std::fmt::Display for Currency {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self.0.unsigned_abs();
+        write!(f, "{}{}.{:04}", if self.0 < 0 { "-" } else { "" }, n / 10_000, n % 10_000)
+    }
+}
+
+impl TryFrom<String> for Currency {
+    type Error = String;
+    fn try_from(v: String) -> Result<Self, String> {
+        Self::parse(&v)
+    }
+}
+
+impl From<Currency> for String {
+    fn from(v: Currency) -> String {
+        v.to_string()
+    }
+}
+
+pub fn multiline(s: &str) -> Result<String, String> {
+    let max = crate::text::MAX_NOTE;
+    let lf = s.replace("\r\n", "\n").replace('\r', "\n");
+    if lf.chars().count() > max || lf.chars().any(|c| c != '\n' && c.is_control()) {
+        return Err(format!("multiline text holds up to {max} characters, with line breaks"));
+    }
+    Ok(lf)
+}
+
+pub(super) fn image_value(v: &Value) -> Result<Option<&str>, String> {
+    match v {
+        Value::Null => Ok(None),
+        Value::String(s) if s.strip_prefix("img-").is_some_and(|key| key.len() == 16 && key.bytes().all(|c| c.is_ascii_hexdigit())) => Ok(Some(s)),
+        _ => Err("an image needs the identifier of an embedded picture or null".into()),
+    }
+}
+
+impl Parameter {
+    pub(crate) fn normalized(&self, v: &Value) -> Result<Option<Value>, String> {
+        let result = match self.kind {
+            Kind::MultilineText if !v.is_null() => multiline(v.as_str().ok_or("multiline text needs a string")?).map(Value::String),
+            Kind::Currency if !v.is_null() => Currency::from_value(v).map(|c| Value::String(c.to_string())),
+            _ => return Ok(None),
+        };
+        result.map(Some).map_err(|e| format!("parameter `{}`: {e}", self.name))
+    }
+}
+
+impl Family {
+    pub(crate) fn normalize_parameters(&mut self) -> Result<(), String> {
+        for p in &mut self.parameters {
+            if let Some(v) = p.normalized(&p.value)? {
+                p.value = v;
+            }
+            for values in self.types.values_mut() {
+                if let Some(v) = values.get_mut(&p.name) && let Some(canonical) = p.normalized(v)? {
+                    *v = canonical;
+                }
+            }
+        }
+        for n in &mut self.nested {
+            n.family.normalize_parameters()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn image_ids<'a>(&'a self, out: &mut BTreeSet<&'a str>) {
+        for p in self.parameters.iter().filter(|p| p.kind == Kind::Image) {
+            for value in std::iter::once(&p.value).chain(self.types.values().filter_map(|set| set.get(&p.name))) {
+                if let Some(id) = value.as_str() { out.insert(id); }
+            }
+        }
+        for inst in &self.nested_instances {
+            for (name, binding) in &inst.params {
+                if let super::Expr::Formula(id) = binding && id.starts_with("img-")
+                    && self.nested.iter().any(|n| (inst.label.is_some() || n.name == inst.family) && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)) {
+                    out.insert(id);
+                }
+            }
+        }
+        for n in &self.nested { n.family.image_ids(out); }
+    }
+
+    pub fn portable(&self, pictures: &BTreeMap<String, crate::texture::Picture>) -> Self {
+        let mut ids = BTreeSet::new();
+        self.image_ids(&mut ids);
+        let mut family = self.clone();
+        family.images.extend(ids.into_iter().filter_map(|id| pictures.get(id).map(|p| (id.to_string(), p.clone()))));
+        family
+    }
+}
+
+impl Family {
+    pub(crate) fn take_pictures(&mut self, incoming: &mut BTreeMap<String, crate::texture::Picture>) -> Result<(), String> {
+        for (id, picture) in std::mem::take(&mut self.images) {
+            if id != picture.id() {
+                return Err(format!("picture `{id}` does not match its embedded data"));
+            }
+            incoming.entry(id).or_insert(picture);
+            if incoming.len() > crate::texture::MAX_IMAGES {
+                return Err(format!("a family holds up to {} pictures", crate::texture::MAX_IMAGES));
+            }
+        }
+        for n in &mut self.nested { n.family.take_pictures(incoming)?; }
+        Ok(())
+    }
+
+    pub(crate) fn check_images(&self, has: impl Fn(&str) -> bool) -> Result<(), String> {
+        let mut ids = BTreeSet::new();
+        self.image_ids(&mut ids);
+        if let Some(id) = ids.into_iter().find(|id| !has(id)) {
+            return Err(format!("image `{id}` is missing from the picture library"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn normalize_overrides(&self, values: &BTreeMap<String, Value>) -> Vec<(String, Value)> {
+        values.iter().filter_map(|(name, value)| {
+            let p = self.parameters.iter().find(|p| p.name == *name)?;
+            let normalized = p.normalized(value).ok()??;
+            (normalized != *value).then(|| (name.clone(), normalized))
+        }).collect()
+    }
+}
+
+impl Family {
+    /// Visit the stable image references in definitions, including literal nested bindings.
+    pub(crate) fn image_refs_mut(&mut self, visit: &mut dyn FnMut(&mut String)) {
+        for p in self.parameters.iter_mut().filter(|p| p.kind == Kind::Image) {
+            if let Value::String(id) = &mut p.value { visit(id); }
+            for set in self.types.values_mut() {
+                if let Some(Value::String(id)) = set.get_mut(&p.name) { visit(id); }
+            }
+        }
+        for inst in &mut self.nested_instances {
+            for (name, expr) in &mut inst.params {
+                if let super::Expr::Formula(id) = expr && !self.parameters.iter().any(|p| p.name == *id)
+                    && self.nested.iter().any(|n| (inst.label.is_some() || n.name == inst.family) && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)) {
+                    visit(id);
+                }
+            }
+        }
+        for n in &mut self.nested { n.family.image_refs_mut(visit); }
+    }
+}

@@ -23,6 +23,7 @@ mod nested;
 pub(crate) mod options;
 pub(crate) mod origin_mark;
 pub(crate) mod paint;
+pub(crate) mod parameter_image;
 mod pin;
 mod pivot;
 mod purge;
@@ -302,6 +303,9 @@ pub(crate) fn kind_name(k: Holds) -> &'static str {
         Holds::YesNo => msg!("Yes/No"),
         Holds::Material => "Material",
         Holds::Text => msg!("Text"),
+        Holds::MultilineText => msg!("Multiline Text"),
+        Holds::Currency => msg!("Currency"),
+        Holds::Image => msg!("Image"),
         Holds::Integer => msg!("Integer"),
         Holds::Area => msg!("Area"),
         Holds::Volume => msg!("Volume"),
@@ -311,7 +315,7 @@ pub(crate) fn kind_name(k: Holds) -> &'static str {
 }
 
 /// Every kind a parameter may be, in the order the editor offers them.
-const KINDS: [Holds; 11] = [
+const KINDS: [Holds; 14] = [
     Holds::Length,
     Holds::Number,
     Holds::Integer,
@@ -320,6 +324,9 @@ const KINDS: [Holds; 11] = [
     Holds::Volume,
     Holds::YesNo,
     Holds::Text,
+    Holds::MultilineText,
+    Holds::Currency,
+    Holds::Image,
     Holds::Url,
     Holds::Material,
     Holds::FamilyType,
@@ -349,12 +356,17 @@ pub(crate) fn text_choice(s: &str) -> Value {
 
 /// What was typed for a parameter of `kind`, as the value it stores; none for blank, where a type goes by the family's.
 fn text_value(kind: Holds, s: &str, who: &str) -> Result<Option<Value>, String> {
+    if kind == Holds::Image && s.is_empty() { return Ok(Some(Value::Null)); }
+    if kind == Holds::MultilineText {
+        return bimcraft_core::family::multiline(s).map(|text| Some(json!(text)));
+    }
     let s = s.trim();
     if s.is_empty() {
         return Ok(None);
     }
     Ok(Some(match kind {
-        Holds::Material | Holds::Text | Holds::Url => json!(s),
+        Holds::Material | Holds::Text | Holds::Url | Holds::MultilineText | Holds::Image => json!(s),
+        Holds::Currency => json!(bimcraft_core::family::Currency::parse(s)?),
         Holds::FamilyType => {
             serde_json::from_str::<Value>(s).ok().filter(Value::is_object).ok_or_else(|| tf("{}: `{}` isn't a family type", &[who, s]))?
         }
@@ -533,6 +545,7 @@ pub(crate) struct FamilyEditor {
     name: String,
     category: Category,
     params: Vec<ParamText>,
+    images: BTreeMap<String, bimcraft_core::texture::Picture>,
     /// Each type's name, and for each parameter of its own what's typed (blank: the family's).
     types: Vec<(String, BTreeMap<String, String>)>,
     forms: Vec<FormText>,
@@ -746,6 +759,7 @@ impl FamilyEditor {
             nested: f.nested.clone(),
             purging: None,
             find_replace: None,
+            images: f.images.clone(),
             nested_instances: f.nested_instances.clone(),
             placing: None,
             into_host: false,
@@ -901,6 +915,7 @@ impl FamilyEditor {
             model_lines: self.model_lines.clone(),
             dimensions: self.dimensions.clone(),
             nested: self.nested.clone(),
+            images: self.images.clone(),
             nested_instances: self.nested_instances.clone(),
             ..Family::default()
         };
@@ -1110,6 +1125,8 @@ fn computed(ui: &mut Ui, label: String, kind: Holds, value: Option<&bimcraft_cor
     let mut text = match value {
         Some(Val::Number(x)) => number_text(*x),
         Some(Val::Text(t)) => t.clone(),
+        Some(Val::Currency(n)) => n.to_string(),
+        Some(Val::Empty) => String::new(),
         Some(v @ Val::Choice { .. }) => bimcraft_core::family::said_choice(v),
         None => "?".into(),
     };

@@ -268,6 +268,12 @@ impl Picture {
         &self.name
     }
 
+    /// A small RGB mip level for a picture selector.
+    pub fn thumbnail(&self) -> Option<([usize; 2], &[u8])> {
+        let level = self.levels.iter().find(|l| l.w.max(l.h) <= 64)?;
+        Some(([level.w, level.h], &level.rgb))
+    }
+
     /// Its width and height, px.
     pub fn size(&self) -> (usize, usize) {
         self.levels.first().map_or((0, 0), |l| (l.w, l.h))

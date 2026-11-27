@@ -249,7 +249,7 @@ pub fn family_kind(k: ParameterKind) -> family::Kind {
 /// A family's parameter's kind, as a definition holds it: a material's name as text.
 pub fn definition_kind(k: family::Kind) -> ParameterKind {
     match k {
-        family::Kind::Text | family::Kind::Material | family::Kind::Url | family::Kind::FamilyType => ParameterKind::Text,
+        family::Kind::Text | family::Kind::MultilineText | family::Kind::Image | family::Kind::Currency | family::Kind::Material | family::Kind::Url | family::Kind::FamilyType => ParameterKind::Text,
         family::Kind::Integer => ParameterKind::Integer,
         family::Kind::Area => ParameterKind::Area,
         family::Kind::Volume => ParameterKind::Volume,

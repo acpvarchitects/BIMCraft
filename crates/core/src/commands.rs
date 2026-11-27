@@ -16218,9 +16218,17 @@ fn material(s: &mut Session, p: &Value) -> R {
 
 /// The pictures no material's texture is made of, taken out of the project.
 fn prune_images(m: &mut Model) {
-    let used: BTreeSet<String> =
-        m.materials.values().filter_map(|x| x.texture.as_ref()).filter(|t| t.kind == Kind::Image).map(|t| t.image.clone()).collect();
-    m.images.retain(|id, _| used.contains(id));
+    let mut used: BTreeSet<&str> =
+        m.materials.values().filter_map(|x| x.texture.as_ref()).filter(|t| t.kind == Kind::Image).map(|t| t.image.as_str()).collect();
+    for family in m.families.values() { family.image_ids(&mut used); }
+    for e in m.elements.values() {
+        if let Some((name, _)) = e.family() && let Some(f) = m.families.get(name) && let Some(params) = e.params() {
+            for p in f.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
+                if let Some(id) = params.get(&p.name).and_then(Value::as_str) { used.insert(id); }
+            }
+        }
+    }
+    m.images.retain(|id, _| used.contains(id.as_str()));
 }
 
 /// Two numbers, `[a, b]`, or one for both.
@@ -16864,6 +16872,8 @@ fn patch_parameter(
                     .iter()
                     .map(|v| match v {
                         crate::family::Val::Number(x) => x.to_string(),
+                        crate::family::Val::Currency(x) => x.to_string(),
+                        crate::family::Val::Empty => String::new(),
                         crate::family::Val::Text(t) => format!("`{t}`"),
                         v @ crate::family::Val::Choice { .. } => format!("`{}`", crate::family::said_choice(v)),
                     })
@@ -17220,6 +17230,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             "kind",
             "ifc",
             "parameters",
+            "images",
             "types",
             "forms",
             "symbols",
@@ -17292,7 +17303,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         if flag(c, &p, "dry_run")? {
             return Ok(json!({"name": name, "dry_run": true, "ok": true, "path": file, "saved": false}));
         }
-        let mut v = serde_json::to_value(f).map_err(|e| bad(c, e))?;
+        let mut v = serde_json::to_value(f.portable(&s.model.images)).map_err(|e| bad(c, e))?;
         v["name"] = json!(name);
         let text = serde_json::to_string_pretty(&v).map_err(|e| bad(c, e))?;
         std::fs::write(&file, text).map_err(|e| bad(c, format!("{file}: {e}")))?;
@@ -17340,6 +17351,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         "kind",
         "ifc",
         "parameters",
+        "images",
         "forms",
         "symbols",
         "operation",
@@ -17448,6 +17460,9 @@ fn family(s: &mut Session, p: &Value) -> R {
     let mut f = if overwrite.is_some() { Default::default() } else { was.clone().unwrap_or_default() };
     let field = |key: &str, e: serde_json::Error| bad(c, format!("`{key}`: {e}"));
     let mut patches = Patches::default();
+    if let Some(v) = p.get("images") {
+        f.images = serde_json::from_value(v.clone()).map_err(|e| field("images", e))?;
+    }
     if let Some(v) = p.get("category").filter(|v| !v.is_null()) {
         f.category = serde_json::from_value(v.clone()).map_err(|e| field("category", e))?;
     }
@@ -17744,6 +17759,9 @@ fn family(s: &mut Session, p: &Value) -> R {
     f.fill_labels(was.as_ref());
     // The instances inside what it nests, each by a GUID of its own, which the elements of shared ones are named by (T6b).
     f.give_inner_guids();
+    f.normalize_parameters().map_err(|e| bad(c, e))?;
+    let mut imported = BTreeMap::new();
+    f.take_pictures(&mut imported).map_err(|e| bad(c, e))?;
     // Every error of what it comes to, each addressed to what has it, and every warning of it.
     let (errors, warnings) = f.problems(&|m| s.model.materials.contains_key(m));
     if !errors.is_empty() {
@@ -17765,12 +17783,20 @@ fn family(s: &mut Session, p: &Value) -> R {
         shared_takes = takes;
         patches.shared_asked.extend(asked);
     }
+    f.check_images(|id| s.model.images.contains_key(id) || imported.contains_key(id)).map_err(|e| bad(c, e))?;
+    let mut referenced = BTreeSet::new();
+    f.image_ids(&mut referenced);
+    imported.retain(|id, _| referenced.contains(id.as_str()) && !s.model.images.contains_key(id));
+    if s.model.images.len() + imported.len() > crate::texture::MAX_IMAGES {
+        return Err(bad(c, format!("the project holds up to {} pictures", crate::texture::MAX_IMAGES)));
+    }
     if f.shared {
         shared_takes.push((to.clone(), f.clone()));
     }
     if dry {
         if overwrite.is_some() {
             let mut preview = (*s.model).clone();
+            preview.images.extend(imported.clone());
             preview.families.insert(to.clone(), f.clone());
             preview.sync_library();
             preview.check().map_err(|e| bad(c, e))?;
@@ -17783,6 +17809,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         return Ok(reply);
     }
     let m = s.model_mut();
+    m.images.extend(imported);
     for (from, to) in &patches.params_renamed {
         m.library.renamed(&LibKind::FamilyParameter, &format!("{name}: {from}"), &format!("{name}: {to}"));
     }
@@ -17840,6 +17867,8 @@ fn family_reply(name: &str, f: &crate::family::Family, warnings: &[String]) -> V
 fn val(v: &crate::family::Val) -> Value {
     match v {
         crate::family::Val::Number(x) => json!(x),
+        crate::family::Val::Currency(x) => json!(x),
+        crate::family::Val::Empty => Value::Null,
         crate::family::Val::Text(t) => json!(t),
         v @ crate::family::Val::Choice { .. } => v.chosen().map_or(Value::Null, |(f, t)| json!({"family": f, "type": t})),
     }
@@ -18439,7 +18468,11 @@ fn favorite(s: &mut Session, p: &Value) -> R {
                         material.bring_into(m, n).map_err(|e| bad(c, e))?;
                     }
                 }
-                m.families.insert(as_name.clone(), entry.family.clone());
+                let mut family = entry.family.clone();
+                let mut pictures = BTreeMap::new();
+                family.take_pictures(&mut pictures).map_err(|e| bad(c, e))?;
+                m.images.extend(pictures);
+                m.families.insert(as_name.clone(), family);
                 m.adopt_materials();
             }
             Ok(json!({"loaded": as_name, "kind": kind}))
@@ -19169,6 +19202,7 @@ fn modify(s: &mut Session, p: &Value) -> R {
     let m = &s.model;
     let ids = ids_param(c, m, p)?;
     let mut edited = Vec::new();
+    let mut pictures = BTreeMap::new();
     let mut rescaled = Vec::new();
     // Footings the command changes itself, and the ones that follow their wall's base as it goes up or down.
     let moving_footings: Vec<Id> =
@@ -19239,6 +19273,20 @@ fn modify(s: &mut Session, p: &Value) -> R {
             }
         }
         let mut e2 = serde_json::from_value::<Element>(v).map_err(|e| bad(c, format!("element {id}: {e}")))?;
+        if let Some((family, _)) = e2.family() && let Some(family) = m.families.get(family) && let Some(params) = e2.params_mut() {
+            for p in family.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
+                if fields.get("params").and_then(|v| v.get(&p.name)).is_some_and(Value::is_null) {
+                    // A cleared instance picture stays empty even if the family supplies a default.
+                    params.insert(p.name.clone(), Value::Null);
+                }
+                if let Some(v) = params.get_mut(&p.name) && v.is_object() {
+                    let picture: crate::texture::Picture = serde_json::from_value(v.take()).map_err(|err| bad(c, err))?;
+                    let key = picture.id();
+                    *v = json!(key);
+                    if !m.images.contains_key(&key) { pictures.entry(key).or_insert(picture); }
+                }
+            }
+        }
         // A note's new text keeps its runs on what didn't change, unless it is given runs of its own.
         if let (Element::Text(old), Element::Text(n)) = (e, &mut e2)
             && old.text != n.text
@@ -19311,6 +19359,7 @@ fn modify(s: &mut Session, p: &Value) -> R {
         }
     }
     let m = s.model_mut();
+    m.images.extend(pictures);
     for (id, e) in edited {
         m.elements.insert(id, e);
     }

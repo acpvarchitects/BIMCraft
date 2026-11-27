@@ -40,8 +40,11 @@ fn kind_name(k: ParameterKind) -> &'static str {
 }
 
 /// What a family's parameter holds, as the window names it.
-const FAMILY_KINDS: [(Holds, &str); 6] = [
+const FAMILY_KINDS: [(Holds, &str); 9] = [
     (Holds::Text, msg!("Text")),
+    (Holds::MultilineText, msg!("Multiline Text")),
+    (Holds::Image, msg!("Image")),
+    (Holds::Currency, msg!("Currency")),
     (Holds::Length, msg!("Length")),
     (Holds::Number, msg!("Number")),
     (Holds::Angle, msg!("Angle")),
@@ -339,7 +342,7 @@ impl FamilyRow {
 
     /// What `family_parameter_add` takes for it, or why what's typed isn't what it holds.
     fn param(&self, m: &Model) -> Result<Value, String> {
-        let typed = self.value.trim();
+        let typed = if self.kind == Holds::MultilineText { self.value.as_str() } else { self.value.trim() };
         let value = match self.kind {
             _ if typed.is_empty() => Value::Null,
             Holds::Length => json!(m.units.parse(typed).ok_or_else(|| tf("{}: `{}` is not a length", &[&self.name, typed]))?),
@@ -354,7 +357,9 @@ impl FamilyRow {
                 )
             }
             Holds::YesNo => json!(typed == "1"),
-            Holds::Material | Holds::Text | Holds::Url => json!(typed),
+            Holds::Material | Holds::Text | Holds::Url | Holds::Image => json!(typed),
+            Holds::MultilineText => json!(bimcraft_core::family::multiline(&self.value)?),
+            Holds::Currency => json!(bimcraft_core::family::Currency::parse(typed)?),
             // A family type parameter holds no value.
             Holds::FamilyType => Value::Null,
         };
