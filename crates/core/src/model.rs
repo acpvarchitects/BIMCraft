@@ -458,6 +458,9 @@ pub struct Wall {
     /// The curtain wall and cell it stands in place of a panel in: kept fitted to that, it joins nothing and bounds no room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel_of: Option<crate::curtain::PanelOf>,
+    /// Placed family instances whose voids cut this wall.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
     /// Its framing type (`types.framing`), whose studs, plates and headers are worked out from it ([`crate::framing`]);
     /// none, it isn't framed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2907,6 +2910,7 @@ macro_rules! visit_refs {
                 if let Some(g) = & $($m)? w.top_level { f(g) }
                 if let Some(g) = & $($m)? w.attach_top { f(g) }
                 if let Some(g) = & $($m)? w.attach_base { f(g) }
+                for g in & $($m)? w.void_cuts { f(g) }
                 if let Some(p) = & $($m)? w.panel_of { f(& $($m)? p.host) }
             }
             Element::Floor(Floor { level, .. }) | Element::Ceiling(Ceiling { level, .. }) => f(level),
@@ -10260,6 +10264,12 @@ impl Model {
                 }
             }
             Element::Wall(w) => {
+                let mut cutters = BTreeSet::new();
+                for cutter in &w.void_cuts {
+                    if !cutters.insert(*cutter) || !matches!(self.elements.get(*cutter), Some(Element::Component(_))) {
+                        return Err(format!("{who}: void_cuts must name distinct placed components"));
+                    }
+                }
                 known(&who, &w.type_name, &self.types.wall)?;
                 level_ok(w.level)?;
                 line(&who, w.start, w.end)?;
@@ -12253,6 +12263,7 @@ mod tests {
             room_bounding: true,
             join: true,
             curtain: None,
+            void_cuts: Vec::new(),
             panel_of: None,
             slant: 0.0,
             profile: Vec::new(),

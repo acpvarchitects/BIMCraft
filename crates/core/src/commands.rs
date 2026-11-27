@@ -43,6 +43,7 @@ use crate::{pdf, render, schedule, sheet, snap, stairs, view3d};
 mod bars;
 mod carrier;
 mod catalogue;
+mod project_geometry;
 mod quantities;
 mod rebar_detail;
 mod work_plane;
@@ -83,6 +84,8 @@ pub static ALL: &[Command] = &[
         "{sources:[{id,host:{type:frame,point}|{type:face|edge|vertex,...}}]} ordered project references captured as full world frames, with persistent source identities; a snapshot, not a live constraint",
         adaptive_capture,
     ),
+    edit("cut_geometry", ui_msg!("Cut Geometry"), &[], "{target,cutter} Cut a wall with a placed family's host-cutting voids", project_geometry::cut),
+    edit("uncut_geometry", ui_msg!("Uncut Geometry"), &[], "{target,cutter} Remove a wall's explicit cut by a placed family", project_geometry::uncut),
     edit(
         "adaptive_place",
         ui_msg!("Place Adaptive Instances"),
@@ -2231,7 +2234,7 @@ other_files(
          component is in (else its insertion point's: `elements` says `room`, IFC references it in that space beside its storey); `cut_in_views` \
          overrides whether sections cut its forms, which by default its category says; `omniclass` is a number of digits and \
          dots (`23.30.20.17`) and a title, which IFC writes as a classification reference on its type; work_plane_based (off), \
-         always_vertical (on) and cut_with_voids_when_loaded (off) are kept for later and change nothing yet; shared (off) makes it a \
+         always_vertical defaults on; cut_with_voids_when_loaded (off) lets placed instances cut walls through cut_geometry; shared (off) makes it a \
          shared nested family (below); \
          a reply's `options` has them all), rename?, delete?: true, dry_run?, path?, definition?, save?, overwrite?: no|version|version_and_values, \
          shared_nested?: {name: project|family}, nest?: {path | definition, name?, overwrite?, shared_nested?}, nested?: [{name, family}], \
@@ -12785,6 +12788,7 @@ fn wall(s: &mut Session, p: &Value) -> R {
                 room_bounding,
                 join: true,
                 curtain: None,
+                void_cuts: Vec::new(),
                 panel_of: None,
                 slant,
                 profile: Vec::new(),
@@ -13718,7 +13722,7 @@ fn curtain_panel_wall(s: &mut Session, p: &Value) -> R {
     }
     let guid = m.guid(id);
     let panel_of = Some(crate::curtain::PanelOf { host: guid, column, row });
-    let new = Wall { type_name, panel_of, curtain: None, room_bounding: false, location: Location::Centre, ..host };
+    let new = Wall { type_name, panel_of, void_cuts: Vec::new(), curtain: None, room_bounding: false, location: Location::Centre, ..host };
     let made = s.model_mut().insert(Element::Wall(new));
     Ok(json!({"id": made}))
 }
@@ -15653,6 +15657,7 @@ fn dormer(s: &mut Session, p: &Value) -> R {
             room_bounding: true,
             join: true,
             curtain: None,
+            void_cuts: Vec::new(),
             panel_of: None,
             slant: 0.0,
             profile: Vec::new(),
@@ -21758,7 +21763,12 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
     // Copied walls attached to roofs or floors copied with them attach to the copies.
     for id in &made {
         let ties = match m.elements.get_mut(id) {
-            Some(Element::Wall(w)) => vec![&mut w.attach_top, &mut w.attach_base],
+            Some(Element::Wall(w)) => {
+                for cutter in &mut w.void_cuts {
+                    *cutter = hosts.get(cutter).copied().unwrap_or(*cutter);
+                }
+                vec![&mut w.attach_top, &mut w.attach_base]
+            }
             Some(Element::Column(col) | Element::StructuralColumn(col)) => vec![&mut col.attach_top, &mut col.attach_base],
             _ => Vec::new(),
         };
@@ -23322,7 +23332,11 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
         .iter()
         .flat_map(|g| lookup.referrers(g))
         .filter(|id| match m.elements.get(*id) {
-            Some(Element::Wall(w)) => w.attach_top.is_some_and(|g| gone.contains(&g)) || w.attach_base.is_some_and(|g| gone.contains(&g)),
+            Some(Element::Wall(w)) => {
+                w.attach_top.is_some_and(|g| gone.contains(&g))
+                    || w.attach_base.is_some_and(|g| gone.contains(&g))
+                    || w.void_cuts.iter().any(|g| gone.contains(g))
+            }
             Some(Element::Column(col) | Element::StructuralColumn(col)) => {
                 col.attach_top.is_some_and(|g| gone.contains(&g)) || col.attach_base.is_some_and(|g| gone.contains(&g))
             }
@@ -23380,6 +23394,7 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
     for id in ties {
         match m.elements.get_mut(id) {
             Some(Element::Wall(w)) => {
+                w.void_cuts.retain(|g| !gone.contains(g));
                 if w.attach_top.is_some_and(|g| gone.contains(&g)) {
                     w.attach_top = None;
                 }
@@ -23555,7 +23570,10 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
     // Walls attached to a roof or a floor that goes come loose, and roofs running into one end nowhere.
     for e in m.elements.values_mut() {
         let ties = match e {
-            Element::Wall(w) => vec![&mut w.attach_top, &mut w.attach_base],
+            Element::Wall(w) => {
+                w.void_cuts.retain(|g| !gone.contains(g));
+                vec![&mut w.attach_top, &mut w.attach_base]
+            }
             Element::Column(col) | Element::StructuralColumn(col) => vec![&mut col.attach_top, &mut col.attach_base],
             Element::Roof(r) => vec![&mut r.join],
             _ => Vec::new(),

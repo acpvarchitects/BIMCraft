@@ -358,6 +358,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
                 room_bounding: true,
                 join: true,
                 curtain: None,
+                void_cuts: Vec::new(),
                 panel_of: None,
                 slant: 0.0,
                 profile: Vec::new(),

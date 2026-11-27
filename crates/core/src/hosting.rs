@@ -571,7 +571,15 @@ impl Model {
     /// component on a level or a plane, of a family with none, or one that doesn't build. Whether each reaches its host is
     /// for the host's solids to find: one that doesn't cuts nothing.
     pub fn face_voids(&self, c: &Component) -> Vec<Vec<P3Tri>> {
-        if !matches!(c.host, Some(Hosted { host: HostRef::Face { .. }, .. })) || self.placed_by_points(c) {
+        if !matches!(c.host, Some(Hosted { host: HostRef::Face { .. }, .. })) {
+            return Vec::new();
+        }
+        self.placed_host_voids(c)
+    }
+
+    /// Voids authored to cut a host, placed in project space including mirroring and work-plane tilt.
+    pub(crate) fn placed_host_voids(&self, c: &Component) -> Vec<Vec<P3Tri>> {
+        if self.placed_by_points(c) {
             return Vec::new();
         }
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
@@ -603,7 +611,8 @@ impl Model {
         let mut ids: Vec<Id> = lookup.referrers(&g).collect();
         ids.sort_unstable();
         ids.dedup();
-        ids.into_iter()
+        let mut cuts: Vec<_> = ids
+            .into_iter()
             .filter_map(|id| match self.elements.get(id) {
                 Some(Element::Component(c)) if matches!(c.host, Some(Hosted { host: HostRef::Face { element, .. }, .. }) if element == g) =>
                 {
@@ -612,7 +621,23 @@ impl Model {
                 }
                 _ => None,
             })
-            .collect()
+            .collect();
+        if let Element::Wall(w) = e {
+            for cutter in &w.void_cuts {
+                let Some(id) = self.elements.id(*cutter) else { continue };
+                if cuts.iter().any(|(existing, _)| *existing == id) {
+                    continue;
+                }
+                let Some(Element::Component(c)) = self.elements.get(id) else { continue };
+                if self.families.get(&c.family).is_some_and(|f| f.cut_with_voids_when_loaded) {
+                    let voids = self.placed_host_voids(c);
+                    if !voids.is_empty() {
+                        cuts.push((id, voids));
+                    }
+                }
+            }
+        }
+        cuts
     }
 
     /// The hosted components' `at` and `offset` worked out again from their hosts, and their place on the host from their

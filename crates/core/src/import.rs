@@ -2486,6 +2486,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             room_bounding: true,
             join: true,
             curtain: None,
+            void_cuts: Vec::new(),
             panel_of: None,
             slant: 0.0,
             profile: Vec::new(),

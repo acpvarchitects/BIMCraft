@@ -1419,6 +1419,26 @@ fn shared_faces(m: &Model, solid: Solid) -> Solid {
     Solid::Mesh { owner, color, tex, tris: rest.into_iter().chain(faces).collect(), caps, round: true, shared: true, cut, vis }
 }
 
+/// Whether a proposed family cutter removes material from the actual placed wall, after openings
+/// and earlier cuts. The same solid builder covers profiled, slanted and ordinary walls.
+pub(crate) fn takes_from_wall(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> bool {
+    let bounds: Vec<_> = voids.iter().map(|v| tri_box(v)).collect();
+    let mut meter = crate::csg::Meter::default();
+    wall_solids(m, id, None).iter().any(|solid| {
+        let mut drawn = Vec::new();
+        solid.tris(&mut drawn);
+        let wall: Vec<_> = drawn.into_iter().map(|tri| tri.p).collect();
+        let (lo, hi) = tri_box(&wall);
+        let volume =
+            |tris: &[[P3; 3]]| tris.iter().map(|[a, b, c]| dot(sub(*a, lo), cross(sub(*b, lo), sub(*c, lo))) / 6.).sum::<f64>().abs();
+        let before = volume(&wall);
+        voids.iter().zip(&bounds).any(|(v, (a, b))| {
+            (0..3).all(|k| a[k] < hi[k] && b[k] > lo[k])
+                && crate::csg::subtract(&wall, v, &mut meter).is_ok_and(|result| before - volume(&result) > 1000.)
+        })
+    })
+}
+
 /// `solids`, element `owner`'s, less `voids`: each solid a void's box reaches as its triangles less them, a mesh in `color`
 /// a section cuts in its own shape; the others as they are, so a host nothing reaches is drawn as before. None where cutting
 /// fails (too many faces).
