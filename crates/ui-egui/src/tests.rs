@@ -7975,6 +7975,7 @@ mod family_sketch_dimensions;
 mod family_sketch_locks;
 mod family_snaps;
 mod family_sweep_modes;
+mod family_tab_cycle;
 mod family_tabs;
 mod family_tabs_async;
 mod family_temporary_hide;
