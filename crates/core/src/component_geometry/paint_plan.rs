@@ -54,15 +54,16 @@ fn xy(p: P3) -> P2 {
 
 /// Project the part of an upward triangle strictly above the candidate face. Keeping the actual
 /// triangles as clippers preserves a hole, an island in that hole, and the edge of a sloped cover.
-fn above(tri: &[P3; 3], z: f64) -> Polygon {
+fn above(tri: &[P3; 3], height: [f64; 3]) -> Polygon {
     let mut out = Vec::with_capacity(4);
     for i in 0..3 {
-        let (a, b) = (tri[i], tri[(i + 1) % 3]);
-        if a[2] > z {
-            out.push(xy(a));
+        let j = (i + 1) % 3;
+        let (a, b) = (xy(tri[i]), xy(tri[j]));
+        if height[i] > 0.0 {
+            out.push(a);
         }
-        if (a[2] > z) != (b[2] > z) {
-            out.push(xy(a) + (xy(b) - xy(a)) * ((z - a[2]) / (b[2] - a[2])));
+        if (height[i] > 0.0) != (height[j] > 0.0) {
+            out.push(a + (b - a) * (height[i] / (height[i] - height[j])));
         }
     }
     out
@@ -71,6 +72,7 @@ fn above(tri: &[P3; 3], z: f64) -> Polygon {
 pub(super) fn faces<'a>(pieces: impl Iterator<Item = (usize, &'a Piece)>) -> Vec<Top> {
     let mut faces = Vec::<Top>::new();
     let mut cover = Vec::new();
+    let mut planes = Vec::<(P3, P3, f64)>::new();
     for (index, p) in pieces {
         let mut groups = BTreeMap::new();
         for (i, tri) in p.tris.iter().enumerate() {
@@ -82,12 +84,21 @@ pub(super) fn faces<'a>(pieces: impl Iterator<Item = (usize, &'a Piece)>) -> Vec
             let high = tri.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
             let key = p.faces.get(i).copied().filter(|k| (*k as usize) < p.keys.len());
             let group = if facing(normal, [0.0, 0.0, 1.0]) {
-                // A raw mesh can have many unrelated upward faces under one key. Keep different heights apart.
-                let level = (high * 1e6).round().to_bits();
-                let idx = *groups.entry((key, level)).or_insert_with(|| {
+                // A raw mesh can have many unrelated upward faces under one key. Keep each
+                // supporting plane separate so an inclined cover clips against the actual face.
+                let slope = normal.map(|v| v / normal[2]);
+                let quantize = |x: f64, m: f64| {
+                    let rounded = (x * m).round();
+                    if rounded == 0.0 { 0 } else { rounded.to_bits() }
+                };
+                let plane = (quantize(slope[0], 1e10), quantize(slope[1], 1e10), quantize(dot(slope, tri[0]), 1e6));
+                let idx = *groups.entry((key, plane)).or_insert_with(|| {
                     faces.push(Top { piece: index, key, z: high, pieces: Vec::new(), rings: Vec::new() });
+                    planes.push((tri[0], slope, f64::INFINITY));
                     faces.len() - 1
                 });
+                planes[idx].2 = tri.iter().map(|p| p[2]).fold(planes[idx].2, f64::min);
+                faces[idx].z = faces[idx].z.max(high);
                 faces[idx].pieces.push(points.to_vec());
                 Some(idx)
             } else {
@@ -99,15 +110,26 @@ pub(super) fn faces<'a>(pieces: impl Iterator<Item = (usize, &'a Piece)>) -> Vec
     cover.sort_by(|a, b| b.2.total_cmp(&a.2));
     for (n, face) in faces.iter_mut().enumerate() {
         let area = bounds(face.pieces.iter().flatten().copied());
-        let z = face.z + 1e-6;
+        let (origin, slope, low) = planes[n];
         for (own, b, high, triangle) in &cover {
-            if *high <= z {
+            if *high < low - 1e-6 {
                 break;
             }
             if *own == Some(n) || !meets(area, *b) {
                 continue;
             }
-            let upper = above(triangle, z);
+            let height = triangle.map(|p| dot(slope, sub(p, origin)));
+            // The depth buffer keeps the earliest authored triangle at an equal depth. Two
+            // coincident faces therefore show one finish in their overlap, with both still
+            // visible wherever only one piece is present.
+            let upper = if height.iter().all(|h| h.abs() <= 1e-6) {
+                if own.is_none_or(|earlier| earlier >= n) {
+                    continue;
+                }
+                triangle.map(xy).to_vec()
+            } else {
+                above(triangle, height.map(|h| h - 1e-6))
+            };
             if upper.len() >= 3 {
                 face.pieces = crate::walls::minus(&face.pieces, &upper);
                 if face.pieces.is_empty() {
