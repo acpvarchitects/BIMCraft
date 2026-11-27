@@ -274,7 +274,10 @@ mod tests {
 
     #[test]
     fn project_camera_shares_each_band_and_spends_the_budget_nearest_first() {
-        let (s, ids, camera) = scene();
+        let (mut s, ids, camera) = scene();
+        // The camera looks north. Give the second copy a distinct, closer depth in
+        // the same resolution band, independent of rounding in the camera axes.
+        s.execute("move", &json!({"ids":[ids[1]],"by":[0,-20]})).unwrap();
         let look = Look::of_3d_view(&s.model, None);
         let coarse = Scene::new(&s.model);
         let fine = coarse.refined_cancellable(&s.model, &camera, &look, usize::MAX, &|| false).unwrap();
@@ -289,10 +292,14 @@ mod tests {
         assert!(mesh.shapes.iter().any(|shape| shape.instances.len() >= 2));
         let close_tris = selected[&ids[0]].pieces.iter().map(|p| p.tris.len()).sum::<usize>();
         let limited = coarse.refined_cancellable(&s.model, &camera, &look, close_tris, &|| false).unwrap();
-        assert_eq!(limited.resolution.chosen.keys().copied().collect::<Vec<_>>(), ids[..1]);
+        assert_eq!(limited.resolution.chosen.keys().copied().collect::<Vec<_>>(), [ids[1]]);
         assert!(
             fine.refined_cancellable(&s.model, &Camera { scale: camera.scale * 1.001, ..camera }, &look, usize::MAX, &|| false).is_none()
         );
+        // Exactly coincident copies have identical depth and tie-break by element id.
+        s.execute("move", &json!({"ids":[ids[1]],"by":[-200,20]})).unwrap();
+        let tied = Scene::new(&s.model).refined_cancellable(&s.model, &camera, &look, close_tris, &|| false).unwrap();
+        assert_eq!(tied.resolution.chosen.keys().copied().collect::<Vec<_>>(), [ids[0]]);
     }
 
     #[test]
