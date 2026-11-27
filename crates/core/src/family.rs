@@ -45,6 +45,12 @@ pub use options::{MAX_OMNICLASS, OPTION_KEYS, OmniClass};
 pub use origin::PlacedOrigin;
 pub use visibility::Visibility;
 
+/// A resolved model line and its project subcategory.
+pub type TaggedModelLine = ([[f64; 3]; 2], Option<&'static str>);
+
+/// A model line before a project's view applies its visibility settings.
+pub type ModelLinePart = ([[f64; 3]; 2], Option<Visibility>, Option<&'static str>);
+
 pub use planes::{
     CENTER_FRONT_BACK, CENTER_LEFT_RIGHT, DATUMS, Face, Frame, MAX_LINES, MAX_PLANES, ModelLine, PlaneRef, Planes, REF_LEVEL, RefLine,
     RefPlane, Reference, datums,
@@ -2621,14 +2627,30 @@ impl Family {
         self.marks_metered(values, Some(detail), &mut nested::Meter::default())
     }
 
-    /// Its model lines for `values`, in its own axes: where its constraints put what they are drawn on; those its
+    /// Its model lines (FE-15) for `values`, in its own axes: where its constraints put what they are drawn on; those its
     /// Visibility Settings show in a plan at `detail` (`plan`), else at `detail` in any view; every one when `detail` is none.
+    /// Each with the subcategory key it is drawn in (`dooropening`; none, its category).
     pub fn model_line_segments(
         &self,
         values: &BTreeMap<String, Val>,
         detail: Option<crate::graphics::Detail>,
         plan: bool,
-    ) -> Vec<[[f64; 3]; 2]> {
+    ) -> Vec<TaggedModelLine> {
+        self.model_line_parts(values)
+            .into_iter()
+            .filter(|(_, vis, _)| match (vis, detail) {
+                (Some(v), Some(d)) => v.at(d) && (!plan || v.plan) && !v.only_when_cut,
+                (Some(v), None) => !plan || v.plan,
+                (None, _) => true,
+            })
+            .map(|(ends, _, sub)| (ends, sub))
+            .collect()
+    }
+
+    /// Every one of its model lines for `values`, in its own axes where its constraints put what they are drawn on, with its
+    /// Visibility Settings and the subcategory key it is drawn in: what a view that asks the settings itself draws from (a
+    /// section's, an elevation's or a 3D view's picture).
+    pub fn model_line_parts(&self, values: &BTreeMap<String, Val>) -> Vec<ModelLinePart> {
         if self.model_lines.is_empty() {
             return Vec::new();
         }
@@ -2636,12 +2658,7 @@ impl Family {
         flexed
             .model_lines
             .iter()
-            .filter(|l| match (l.visibility, detail) {
-                (Some(v), Some(d)) => v.at(d) && (!plan || v.plan) && !v.only_when_cut,
-                (Some(v), None) => !plan || v.plan,
-                (None, _) => true,
-            })
-            .map(|l| [l.start, l.end])
+            .map(|l| ([l.start, l.end], l.visibility, l.subcategory.as_deref().and_then(|n| self.subcategory_key(n))))
             .collect()
     }
 

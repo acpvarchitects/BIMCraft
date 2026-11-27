@@ -34,7 +34,7 @@ fn a_model_line_locked_to_a_plane_follows_the_type_and_survives_a_project_round_
     let Element::Component(c) = opened.elements.get(id).unwrap() else { panic!("expected the placed component") };
     let lines = opened.component_model_lines(c, None, false);
     assert_eq!(lines.len(), 1);
-    assert!((lines[0][0][1] - 1500.0).abs() < 1e-6);
+    assert!((lines[0].0[0][1] - 1500.0).abs() < 1e-6);
 
     s.execute("family", &json!({"name":"Frame","delete_model_line":[LINE]})).unwrap();
     let f = &s.model.families["Frame"];
