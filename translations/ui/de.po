@@ -7114,7 +7114,7 @@ msgstr "Familien paralleler Linien: Zeichnungsmuster in mm auf dem Papier, bei j
 #: crates/ui-egui/src/editor/document.rs:671
 #: crates/ui-egui/src/parameters.rs:1364
 #: crates/ui-egui/src/parameters.rs:1425
-#: crates/ui-egui/src/properties.rs:4920
+#: crates/ui-egui/src/properties.rs:4889
 msgid "Family"
 msgstr "Familie"
 
@@ -8563,7 +8563,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/extrusion.rs:279
 #: crates/ui-egui/src/properties.rs:293
 #: crates/ui-egui/src/properties.rs:302
-#: crates/ui-egui/src/properties.rs:4920
+#: crates/ui-egui/src/properties.rs:4889
 msgid "Host"
 msgstr "Basiselement"
 
@@ -9265,7 +9265,7 @@ msgstr ""
 msgid "It goes from the family's draft; Load into Project takes it out of the project's."
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:4932
+#: crates/ui-egui/src/properties.rs:4901
 msgid "It goes with its host: move the host, or change the instance in its family."
 msgstr ""
 
@@ -11492,7 +11492,7 @@ msgstr ""
 msgid "Nested Instances"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:4926
+#: crates/ui-egui/src/properties.rs:4895
 msgid "Nested in"
 msgstr ""
 
@@ -16648,7 +16648,7 @@ msgstr ""
 msgid "Shared Family Already Loaded"
 msgstr "Gemeinsam genutzte Familie bereits geladen"
 
-#: crates/ui-egui/src/properties.rs:4908
+#: crates/ui-egui/src/properties.rs:4877
 msgid "Shared Nested Instance"
 msgstr ""
 
@@ -19892,7 +19892,7 @@ msgstr ""
 #: crates/ui-egui/src/parameters.rs:59
 #: crates/ui-egui/src/parameters.rs:1444
 #: crates/ui-egui/src/properties.rs:4766
-#: crates/ui-egui/src/properties.rs:4920
+#: crates/ui-egui/src/properties.rs:4889
 msgid "Type"
 msgstr "Typ"
 

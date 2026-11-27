@@ -4872,6 +4872,35 @@ impl BimApp {
     }
 }
 
+/// A shared nested instance's Properties (T6b): its family, its type and the component it is part of, which it goes with.
+fn nested_instance(ui: &mut Ui, model: &bimcraft_core::model::Model, n: &bimcraft_core::nested_elements::NestedElement) {
+    ui.label(egui::RichText::new(t("Shared Nested Instance")).strong());
+    ui.add_space(4.0);
+    let host = match model.elements.get(n.host) {
+        Some(Element::Component(c)) => format!("{} : {}", c.family, c.type_name),
+        _ => String::new(),
+    };
+    // Three levels down and deeper: the shared instance it is part of (a knob, of its handle), by family and type.
+    let within = match model.nested_parent(n).and_then(|id| model.elements.get(id)) {
+        Some(Element::Nested(p)) => Some(format!("{} : {}", p.family, p.type_name)),
+        _ => None,
+    };
+    egui::Grid::new("nested-instance").num_columns(2).striped(true).show(ui, |ui| {
+        for (name, value) in [(t("Family"), n.family.as_str()), (t("Type"), n.type_name.as_str()), (t("Host"), host.as_str())] {
+            ui.label(name);
+            ui.label(value);
+            ui.end_row();
+        }
+        if let Some(within) = &within {
+            let l = ui.label(t("Nested in"));
+            ui.label(within).labelled_by(l.id);
+            ui.end_row();
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(t("It goes with its host: move the host, or change the instance in its family.")).weak());
+}
+
 #[cfg(test)]
 mod type_list {
     use super::*;
@@ -4901,33 +4930,4 @@ mod type_list {
         assert!(!is_curtain_json(&json!({"thickness": 200.0, "curtain": null})));
         assert!(is_curtain_json(&json!({"thickness": 200.0, "curtain": {"horizontal": {}}})));
     }
-}
-
-/// A shared nested instance's Properties (T6b): its family, its type and the component it is part of, which it goes with.
-fn nested_instance(ui: &mut Ui, model: &bimcraft_core::model::Model, n: &bimcraft_core::nested_elements::NestedElement) {
-    ui.label(egui::RichText::new(t("Shared Nested Instance")).strong());
-    ui.add_space(4.0);
-    let host = match model.elements.get(n.host) {
-        Some(Element::Component(c)) => format!("{} : {}", c.family, c.type_name),
-        _ => String::new(),
-    };
-    // Three levels down and deeper: the shared instance it is part of (a knob, of its handle), by family and type.
-    let within = match model.nested_parent(n).and_then(|id| model.elements.get(id)) {
-        Some(Element::Nested(p)) => Some(format!("{} : {}", p.family, p.type_name)),
-        _ => None,
-    };
-    egui::Grid::new("nested-instance").num_columns(2).striped(true).show(ui, |ui| {
-        for (name, value) in [(t("Family"), n.family.as_str()), (t("Type"), n.type_name.as_str()), (t("Host"), host.as_str())] {
-            ui.label(name);
-            ui.label(value);
-            ui.end_row();
-        }
-        if let Some(within) = &within {
-            let l = ui.label(t("Nested in"));
-            ui.label(within).labelled_by(l.id);
-            ui.end_row();
-        }
-    });
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new(t("It goes with its host: move the host, or change the instance in its family.")).weak());
 }
