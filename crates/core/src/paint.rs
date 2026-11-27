@@ -70,15 +70,34 @@ pub struct FaceAt {
 }
 
 impl crate::family::Family {
-    /// The family the nested instances `nested` lead down to from it (by their GUIDs, each its parent's instance, placing the
-    /// family it names), and the place there of form `form`. None where a step or the form isn't there.
+    /// The family owning this form along the path, including currently inactive choices of a nested type parameter.
+    /// A form GUID repeated by alternative definitions at the same path cannot identify one painted face.
     pub fn form_at(&self, nested: &[Guid], form: Guid) -> Option<(&crate::family::Family, usize)> {
-        let f = self.family_at(nested)?;
-        let i = f.forms.iter().position(|x| x.guid == form && !form.is_nil())?;
-        Some((f, i))
+        if form.is_nil() {
+            return None;
+        }
+        if nested.is_empty() {
+            return self.forms.iter().position(|f| f.guid == form).map(|i| (self, i));
+        }
+        let mut candidates = vec![self];
+        for step in nested {
+            if step.is_nil() {
+                return None;
+            }
+            let mut next = Vec::new();
+            for f in candidates {
+                if let Some(inst) = f.nested_instances.iter().find(|inst| inst.guid == *step) {
+                    next.extend(f.instance_families(inst).into_iter().map(|n| &n.family));
+                }
+            }
+            candidates = next;
+        }
+        let mut found = candidates.into_iter().filter_map(|f| f.forms.iter().position(|p| p.guid == form).map(|i| (f, i)));
+        let one = found.next()?;
+        found.next().is_none().then_some(one)
     }
 
-    /// The family the nested instances `nested` lead down to from it; itself for none.
+    /// The authored default definitions along a path, before applying nested type parameters.
     pub fn family_at(&self, nested: &[Guid]) -> Option<&crate::family::Family> {
         let mut f = self;
         for g in nested {
@@ -88,8 +107,8 @@ impl crate::family::Family {
         Some(f)
     }
 
-    /// How many of the nested instances `nested` lead through from the top are shared ones, each in a shared one before it:
-    /// those are elements of their own in a project ([`crate::nested_elements`]).
+    /// The shared prefix of the authored default definitions. A placed component uses [`Model::face_owner`]
+    /// to account for the instance's current type selections.
     pub fn shared_steps(&self, nested: &[Guid]) -> usize {
         let mut f = self;
         for (k, g) in nested.iter().enumerate() {
@@ -159,7 +178,7 @@ pub fn edge_owner(form: Guid, key: &FormFace) -> Option<Guid> {
 /// another line's now, so the paint can't stand.
 pub fn edges_moved(now: &crate::family::Family, before: Option<&crate::family::Family>, p: &FacePaint) -> bool {
     let Some(owner) = edge_owner(p.form, &p.face) else { return false };
-    let print = |f: &crate::family::Family| f.family_at(&p.nested).and_then(|g| g.edge_print(owner));
+    let print = |f: &crate::family::Family| f.form_at(&p.nested, p.form).and_then(|(g, _)| g.edge_print(owner));
     before.is_some_and(|was| print(was) != print(now))
 }
 

@@ -571,3 +571,52 @@ fn renaming_a_family_preserves_a_nested_guidless_edges_paint() {
     assert!(result.get("paint_dropped").is_none());
     assert_eq!(component(&s.model, id).family, "Casework");
 }
+
+#[test]
+fn dynamic_shared_and_absorbed_choices_keep_their_own_paint_on_the_same_path() {
+    let (mut s, host) = cabinet(false);
+    let path = [instance(&s)];
+    const KNOB: u32 = 650;
+    let knob = json!({"category":"generic","shared":true,"types":{"K":{}},
+        "forms":[{"guid":gstr(KNOB),"sketch":rect(81,0.0,0.0,40.0,20.0),"to":50}]});
+    run(&mut s, "family", json!({"name":"Cabinet","nest":{"name":"Knob","definition":knob}}));
+    run(&mut s, "family", json!({"name":"Cabinet","parameter":{"name":"Hardware","kind":"familytype","of":"generic","instance":true}}));
+    run(&mut s, "family", json!({"name":"Cabinet","nested_instance":{"guid":path[0],"label":"Hardware"}}));
+    run(&mut s, "paint", json!({"id":host,"form":gstr(HANDLE),"nested":path,"face":"end","material":"Red"}));
+    let choose =
+        |s: &mut Session, family: &str, ty: &str| run(s, "modify", json!({"id":host,"params":{"Hardware":{"family":family,"type":ty}}}));
+    let r = choose(&mut s, "Knob", "K");
+    assert!(r.get("paint_dropped").is_none());
+    assert_eq!(faces(&s.model, host).len(), 1);
+    let at = s.model.component_face(host, [120.0, 60.0, 850.0], [0.0, 0.0, 1.0]).unwrap();
+    assert_eq!((at.form, at.nested.as_slice(), at.face), (guid(KNOB), path.as_slice(), FormFace::End));
+    let (owner, rest) = s.model.face_owner(host, &path).unwrap();
+    assert_ne!(owner, host);
+    assert!(rest.is_empty());
+    assert_eq!(reds(&s.model, host), 0, "the first choice's paint is dormant");
+    run(&mut s, "material", json!({"name":"Blue","color":[30,40,220]}));
+    run(&mut s, "paint", json!({"id":owner,"form":gstr(KNOB),"face":"end","material":"Blue"}));
+    assert_eq!(colour(&s.model, host, |p| (p[2] - 850.0).abs() < 1e-6), [Rgb(30, 40, 220)]);
+    let (back, lost) = Model::read(&s.model.to_json().unwrap()).unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+    assert_eq!(faces(&back, host), faces(&s.model, host));
+    choose(&mut s, "Handle", "Lever");
+    assert_eq!(faces(&s.model, host).len(), 2);
+    assert_eq!(s.model.face_owner(host, &path), Some((host, path.to_vec())));
+    assert_eq!(colour(&s.model, host, |p| (p[2] - 830.0).abs() < 1e-6), [Rgb(220, 30, 30)]);
+}
+
+#[test]
+fn alternatives_reusing_a_form_guid_cannot_be_painted_individually() {
+    let (mut s, id) = cabinet(false);
+    let path = [instance(&s)];
+    let other = json!({"category":"generic","types":{"K":{}},
+        "forms":[{"guid":gstr(HANDLE),"sketch":rect(81,0.0,0.0,40.0,20.0),"to":50}]});
+    run(&mut s, "family", json!({"name":"Cabinet","nest":{"name":"Other","definition":other}}));
+    run(&mut s, "family", json!({"name":"Cabinet","parameter":{"name":"Hardware","kind":"familytype","of":"generic"}}));
+    run(&mut s, "family", json!({"name":"Cabinet","nested_instance":{"guid":path[0],"label":"Hardware"}}));
+    let before = s.model.clone();
+    let result = s.execute("paint", &json!({"id":id,"nested":path,"form":gstr(HANDLE),"face":"end","material":"Red"}));
+    assert!(result.unwrap_err().contains("ambiguous"));
+    assert_eq!(*s.model, *before);
+}

@@ -147,6 +147,9 @@ name: a triangle's face is read from its winding, so every solid emits triangles
 `{"paint":{"form":id,"face":"end","material":"Finish"}}`, where the material names a library entry or a family material parameter.
 A placed component can override one face with `paint {"id":id,"form":guid,"face":"end","material":"Timber"}`. For nested forms,
 `nested` lists the instance GUIDs down to the form. A shared nested instance uses its own project element ID.
+A type parameter may select a different nested family on the same path. Face paint for an inactive choice is kept
+and reappears when its form returns. Paint on the current choice uses its own shared element when it has one.
+Two alternative definitions with the same form GUID at that path cannot be individually addressed.
 Passing `null` for the material removes a face's paint. In 3D and glTF, the individual instance face takes priority over the
 component's whole-surface paint, then the family face, then the form material. FORMAT 21 writes only populated lists
 and stores materials by GUID. A face's authored sketch or cutter identity survives a flex or retriangulation.
@@ -1641,6 +1644,18 @@ host's flexed frame, so it turns with the pivot (F7d, *Dimensions and constraint
 by an instance `Swing Angle` and finds it, and the door's IFC body, as drawn by hand at 45°. An instance's `angle` may also
 read an instance parameter.
 
+A `familytype` parameter chooses a type of a family nested in the host. Its `of` category limits
+the available choices. Use `{"family":"Handle", "type":"Lever"}` as a parameter default, a value in a host type,
+or an instance override. Set a nested instance’s `label` to the parameter name. The family command reports
+the available choices by parameter. A newly attached label with an empty value starts with the nested
+instance’s own family and type. A later empty choice uses the instance’s authored family and type.
+An unlabelled instance also uses its authored family and type.
+
+Choice formulas may refer to another family-type parameter of the same category or use
+`if(condition, choice_a, choice_b)`. Associating a child’s family-type parameter with a host parameter
+requires the child to include the choices in the host. A shared instance keeps its project element GUID
+when a choice changes it to another shared family. Schedules and IFC show the chosen family and type.
+
 In the family document (`editor/nested.rs`): Insert > Load Family loads a family file into the family, asking Family Already
 Exists and Shared Family Already Loaded against its nested families (`exists.rs`'s `After::Nest`); Create > Component (CM) places
 an instance of one, picked in the Options Bar, by a click in a plan or an elevation, on that view's work plane (from {3D} the floor
@@ -1661,11 +1676,14 @@ says an older build would leave both fields out of a file.
 - `version` replaces the definition but keeps compatible project parameter defaults and existing type values.
 - `version_and_values` replaces the definition and takes its defaults and matching type values from the file.
 
-Compatibility means the same case-sensitive parameter name, kind, Type/Instance setting and shared GUID (including both absent).
-Reporting parameters never carry values over. Family Type parameters also require the same `of` category; their values remain
-null until nested-family support. Neither compatible version is driven by
+Shared parameters match by GUID across a rename. Two ordinary parameters match by their case-sensitive name.
+Both parameters must have the same kind and Type/Instance setting.
+Reporting parameters never carry values over. Family Type parameters also require the same `of` category and a choice available in the incoming definition. Neither compatible version is driven by
 a formula. Incoming formulas always belong to the new definition. Project-only types remain, keeping compatible values;
-new parameters and types use the incoming values. Explicit instance overrides are never rewritten by a family reload.
+new parameters and types use the incoming values. Placed instances keep their explicit values under the new shared name,
+as do parameter associations on nested instances. A reload is refused if a held value would move to an incompatible
+parameter or its destination already holds another override. The project library entry keeps its id and GUID on a shared rename.
+`family/reload.rs` matches parameters and moves values for project and nested instances.
 Optional definition fields omitted from an explicit replacement are reset, rather than retained from the old definition.
 Parts keep identities through the existing `keep_parts` rule. Model validation refuses an incompatible reload atomically;
 the normal undo restores a successful reload. `dry_run` previews the change without writing it.

@@ -2248,7 +2248,7 @@ other_files(
          a reply's `options` has them all), rename?, delete?: true, dry_run?, path?, definition?, save?, overwrite?: no|version|version_and_values, \
          shared_nested?: {name: project|family}, nest?: {path | definition, name?, overwrite?, shared_nested?}, nested?: [{name, family}], \
          delete_nested?: [names], nested_instances?: [...], nested_instance?: {id | guid?, family, type, host?, at?: [x, y], offset?, \
-         angle?, visible?, visibility?, params?: {name: number | formula}}, delete_nested_instance?: [ids or GUIDs]} a family of \
+         angle?, visible?, visibility?, params?: {name: number | formula}, label?: parameter | null}, delete_nested_instance?: [ids or GUIDs]} a family of \
          the project's, BIMCraft's own parametric component: created, changed, read, or loaded from the .bimf file (or the .json of earlier versions) at `path` (a \
          family as `inspect` shows it, with its `name`). Without `name` it lists the project's families, each its category and \
          how many types, forms and symbols it has; with only a `name` it reads one — its definition, each of its types' \
@@ -2272,8 +2272,14 @@ other_files(
          takes what its components agree on, refused where they don't). `delete_parameter` takes parameters away, with their \
          values, refused while a formula, form or label names one. A parameter's `kind`: lengths in mm, areas in mm² and \
          volumes in mm³ (schedules and labels show m² and m³), an `integer` whole (its formula rounds), `text` and `url` words \
-         that no formula reads or works out, `familytype` a type of a family of category `of`, for nested families, holding no \
-         value yet. `group` is the heading it is listed under (by default its kind's: Dimensions for lengths, areas, volumes and \
+         that no formula reads or works out, `familytype` a type of a family of category `of` that the family nests (T24): \
+         `{\"family\": nested family, \"type\": its type}` or null for none, in `value`, a type's values and a component's \
+         `params` (`modify`), its formula another family type parameter of its category or `if(condition, one, other)` of \
+         them; a nested instance's `label` names one, and shows the family and type it holds (labelling fills its values that \
+         hold none with the instance's own family and type; unlabelled, the instance shows its own); a labelled instance's \
+         `params` name parameters of any family of that category, and a nested family type parameter is set only by \
+         associating it with one of the host's of its category (`{\"Handle\": \"Handle\"}`), whose every choice the nested \
+         family nests too; a reading of the family says each one's `choices`. `group` is the heading it is listed under (by default its kind's: Dimensions for lengths, areas, volumes and \
          angles, Materials and Finishes for materials, else Other). `shared` makes it a shared parameter, by a GUID that is one \
          name and one kind across the project's families (its name and kind can't change while shared); without it, it is the \
          family's own. `reporting`, a length or an angle, reads a dimension and drives none: no formula, type or component sets \
@@ -2298,7 +2304,7 @@ other_files(
          worth knowing and doesn't stop the change (a void cutting no solid, a form outside the opening or thicker than its \
          wall, a door's or window's plan with no symbols, a key a file at `path` holds that isn't a family's, which is left out). `definition` is a family as such a file holds it, given in place of `path` and loaded as the file would be (read strictly). On `path` or `definition`, `overwrite` chooses `no` (keep the project family), \
          `version` (replace the definition, retaining compatible values) or `version_and_values` (also use incoming values). \
-         Omitted: legacy merge. Project-only types and instance overrides stay; incoming formulas replace the old ones. \
+         Shared parameters match by GUID across renames, other parameters by name. Omitted: legacy merge. Project-only types and instance overrides stay; incoming formulas replace the old ones. \
          Nested families (T6a): `nest` loads a family (a file or a definition) into this one, carried whole inside it; one it \
          nests already defined otherwise is refused unless `overwrite` says version or version_and_values. A nested instance places \
          one of its types on a plane of this family (`host`, by GUID or by name as the Work Plane dialog names it; Ref. Level when \
@@ -17816,14 +17822,21 @@ fn paint_faces(s: &mut Session, p: &Value) -> R {
         let f = m.families.get(&comp.family).ok_or_else(|| bad(c, format!("family `{}` doesn't exist", comp.family)))?;
         // A shared nested instance below the element is an element of its own: its faces are painted on it.
         let held = path.len() - nested.len();
-        if f.shared_steps(&path) > held {
-            let (element, _) = m.face_owner(host, &path).unwrap_or((host, Vec::new()));
+        if let Some((element, rest)) = m.face_owner(host, &path)
+            && path.len() - rest.len() > held
+        {
             return Err(bad(
                 c,
                 format!("nested instance {} is shared: it is element {element} of its own, so paint it with `id`: {element}", path[held]),
             ));
         }
-        let g = f.family_at(&path).ok_or_else(|| {
+        let selected = if path.is_empty() {
+            Some(f)
+        } else {
+            let values = f.values(&comp.type_name, &comp.params).map_err(|e| bad(c, e))?;
+            f.chosen_at(&path, &values)
+        };
+        let g = selected.ok_or_else(|| {
             let said: Vec<String> = nested.iter().map(Guid::to_string).collect();
             bad(c, format!("family `{}` has no nested instances [{}] down to a form", comp.family, said.join(", ")))
         })?;
@@ -17833,6 +17846,9 @@ fn paint_faces(s: &mut Session, p: &Value) -> R {
         })?;
         // A form named by its id: the family's own, whose forms are parts with ids.
         let form = g.forms[at].guid;
+        if f.form_at(&path, form).is_none() {
+            return Err(bad(c, format!("multiple nested choices use form {form} at this path; its face is ambiguous")));
+        }
         if g.forms[at].void {
             return Err(bad(c, format!("form {form} is a void, never seen: it takes no paint")));
         }
@@ -18291,6 +18307,7 @@ fn patch_parameter(
                     .map(|v| match v {
                         crate::family::Val::Number(x) => x.to_string(),
                         crate::family::Val::Text(t) => format!("`{t}`"),
+                        v @ crate::family::Val::Choice { .. } => format!("`{}`", crate::family::said_choice(v)),
                     })
                     .collect();
                 return Err(bad(
@@ -18442,7 +18459,9 @@ fn nested_edits(c: &str, name: &str, f: &mut crate::family::Family, p: &Value, p
             Some(o) => return Err(bad(c, format!("`nest`'s `overwrite` is no, version or version_and_values, not `{o}`"))),
         };
         let answers = shared_answers(c, v.get("shared_nested"))?;
-        let done = crate::family::nested::nest_into(&mut f.nested, &nested_name, incoming, overwrite, &answers).map_err(|e| bad(c, e))?;
+        let done =
+            crate::family::nested::nest_with_instances(&mut f.nested, &mut f.nested_instances, &nested_name, incoming, overwrite, &answers)
+                .map_err(|e| bad(c, e))?;
         patches.shared_asked.extend(done.shared_asked);
         patches.nested_loaded.extend(done.shared_added);
         if !done.unchanged {
@@ -18514,19 +18533,6 @@ fn nested_edits(c: &str, name: &str, f: &mut crate::family::Family, p: &Value, p
 pub(crate) fn family_reload(mut incoming: crate::family::Family, old: &crate::family::Family, keep_values: bool) -> crate::family::Family {
     // What stands of the family was placed against its origin as it was: kept, so it stays put where the origin moves (O1).
     incoming.placed_origin = old.placed_origin;
-    let compatible = |p: &crate::family::Parameter| {
-        old.parameters.iter().find(|q| {
-            q.name == p.name
-                && q.kind == p.kind
-                && q.instance == p.instance
-                && q.shared == p.shared
-                && !q.reporting
-                && !p.reporting
-                && q.of == p.of
-                && q.formula.is_none()
-                && p.formula.is_none()
-        })
-    };
     // Keep incoming defaults on new types before replacing the family's defaults.
     if keep_values {
         for (name, values) in &mut incoming.types {
@@ -18539,19 +18545,28 @@ pub(crate) fn family_reload(mut incoming: crate::family::Family, old: &crate::fa
     }
     for (name, values) in &old.types {
         let only_in_project = !incoming.types.contains_key(name);
-        let target = incoming.types.entry(name.clone()).or_default();
+        let mut kept = Vec::new();
         if keep_values || only_in_project {
             for p in incoming.parameters.iter().filter(|p| !p.instance) {
-                if let Some(q) = compatible(p) {
-                    target.insert(p.name.clone(), values.get(&p.name).unwrap_or(&q.value).clone());
+                if let Some(q) = old.reload_source(p) {
+                    let value = values.get(&q.name).unwrap_or(&q.value);
+                    if incoming.choice_ok(p, value).is_ok() {
+                        kept.push((p.name.clone(), value.clone()));
+                    }
                 }
             }
         }
+        incoming.types.entry(name.clone()).or_default().extend(kept);
     }
     if keep_values {
-        for p in &mut incoming.parameters {
-            if let Some(q) = compatible(p) {
-                p.value.clone_from(&q.value);
+        let kept: Vec<_> = incoming
+            .parameters
+            .iter()
+            .map(|p| old.reload_source(p).filter(|q| incoming.choice_ok(p, &q.value).is_ok()).map(|q| &q.value))
+            .collect();
+        for (parameter, value) in incoming.parameters.iter_mut().zip(kept) {
+            if let Some(value) = value {
+                parameter.value.clone_from(value);
             }
         }
     }
@@ -18566,6 +18581,30 @@ pub(crate) fn family_reload(mut incoming: crate::family::Family, old: &crate::fa
     crate::library::keep_parts(&mut old.nested, &mut incoming.nested);
     crate::library::keep_parts(&mut old.nested_instances, &mut incoming.nested_instances);
     incoming
+}
+
+/// A reload keeps the project identity of a renamed shared parameter and any value a placed element holds for it.
+fn reload_parameter_names(m: &mut Model, name: &str, incoming: &crate::family::Family) -> Result<(), String> {
+    let Some(old) = m.families.get(name) else { return Ok(()) };
+    let names = crate::family::reload::ReloadNames::between(old, incoming);
+    m.library.rename_family_parameters(name, &names);
+    if !names.checks_values() {
+        return Ok(());
+    }
+    let held = |e: &Element| e.family().is_some_and(|(f, _)| f == name) && e.params().is_some_and(|p| !p.is_empty());
+    // Look up the users before mutating, so elements of other families keep their revision stamps.
+    let ids: Vec<_> = m.elements.iter().filter(|(_, e)| held(e)).map(|(id, _)| *id).collect();
+    for id in ids {
+        if let Some(values) = m.elements.get_mut(id).and_then(Element::params_mut) {
+            names.move_values(values).map_err(|e| format!("element {id}: {e}"))?;
+        }
+    }
+    for e in crate::groups::member_elements_mut(m).filter(|e| held(e)) {
+        if let Some(values) = e.params_mut() {
+            names.move_values(values).map_err(|e| format!("group member of family `{name}`: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// A project's families: read one (`family {name}` alone costs no undo step), change one, make one
@@ -19136,6 +19175,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         None => None,
     };
     let to = rename.clone().unwrap_or_else(|| name.clone());
+    f.fill_labels(was.as_ref());
     f.give_inner_guids();
     // Every error of what it comes to, each addressed to what has it, and every warning of it.
     let (errors, mut warnings) = f.problems(&|m| s.model.materials.contains_key(m));
@@ -19155,18 +19195,38 @@ fn family(s: &mut Session, p: &Value) -> R {
     if loading || bringing {
         let project = &s.model.families;
         let has = |n: &str| if n == to { None } else { project.get(n).cloned() };
-        let (takes, asked) = crate::family::nested::reconcile_shared(&mut f, &to, &has, &answers);
+        let (takes, asked) = crate::family::nested::try_reconcile_shared(&mut f, &to, &has, &answers).map_err(|e| bad(c, e))?;
         shared_takes = takes;
         patches.shared_asked.extend(asked);
     }
     if f.shared {
         shared_takes.push((to.clone(), f.clone()));
     }
-    if dry {
+    let install = |m: &mut Model| -> Result<(), String> {
         if overwrite.is_some() {
+            reload_parameter_names(m, &to, &f)?;
+        }
+        m.families.insert(to.clone(), f.clone());
+        for (shared, definition) in &shared_takes {
+            if *shared != to {
+                reload_parameter_names(m, shared, definition)?;
+                m.families.insert(shared.clone(), definition.clone());
+            }
+            for family in m.families.values_mut() {
+                family.try_replace_shared(shared, definition)?;
+            }
+        }
+        Ok(())
+    };
+    if dry {
+        let shared_replacement =
+            (loading || bringing) && shared_takes.iter().any(|(n, def)| s.model.families.get(n).is_some_and(|was| was != def));
+        if overwrite.is_some() || shared_replacement || !patches.shared_asked.is_empty() {
             let mut preview = (*s.model).clone();
-            preview.families.insert(to.clone(), f.clone());
+            install(&mut preview).map_err(|e| bad(c, e))?;
             preview.sync_library();
+            preview.settle_origins(Some(&s.model));
+            preview.sync_nested();
             preview.check().map_err(|e| bad(c, e))?;
         }
         let mut reply = family_reply(&to, &f, &warnings);
@@ -19194,15 +19254,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             }
         }
     }
-    m.families.insert(to.clone(), f.clone());
-    for (shared, definition) in &shared_takes {
-        if *shared != to {
-            m.families.insert(shared.clone(), definition.clone());
-        }
-        for family in m.families.values_mut() {
-            family.replace_shared(shared, definition);
-        }
-    }
+    install(m).map_err(|e| bad(c, e))?;
     Ok(json!({"name": to, "family": f, "options": f.options_json(), "warnings": warnings, "deleted_dimensions": patches.dimensions_dropped,
         "shared_conflicts": patches.shared_asked, "shared_loaded": shared_takes.iter().map(|(n, _)| n).collect::<Vec<_>>()}))
 }
@@ -19216,14 +19268,26 @@ fn family_reply(name: &str, f: &crate::family::Family, warnings: &[String]) -> V
         .filter_map(|t| f.values_in(t, &BTreeMap::new(), crate::family::DEFAULT_WALL).ok().map(|v| (t.clone(), v)))
         .map(|(t, v)| (t, Value::Object(v.iter().map(|(k, v)| (k.clone(), val(v))).collect())))
         .collect::<Map<String, Value>>();
-    json!({"name": name, "family": f, "options": f.options_json(), "values": Value::Object(values), "warnings": warnings})
+    // What each family type parameter may pick (T24): a family it nests of its category, and a type of it.
+    let choices = f
+        .parameters
+        .iter()
+        .filter(|p| p.kind == crate::family::Kind::FamilyType)
+        .map(|p| {
+            let all = f.choices(p.of.unwrap_or_default()).into_iter().map(|(fam, t)| json!({"family": fam, "type": t})).collect();
+            (p.name.clone(), Value::Array(all))
+        })
+        .collect::<Map<String, Value>>();
+    json!({"name": name, "family": f, "options": f.options_json(), "values": Value::Object(values), "choices": choices, "warnings": warnings})
 }
 
-/// A parameter's value worked out, as JSON: a number, or a material's name.
+/// A parameter's value worked out, as JSON: a number, a material's name or words, or a family type's
+/// `{"family", "type"}` (null for none).
 fn val(v: &crate::family::Val) -> Value {
     match v {
         crate::family::Val::Number(x) => json!(x),
         crate::family::Val::Text(t) => json!(t),
+        v @ crate::family::Val::Choice { .. } => v.chosen().map_or(Value::Null, |(f, t)| json!({"family": f, "type": t})),
     }
 }
 
@@ -19926,9 +19990,9 @@ fn families(m: &Model) -> Value {
 fn values_json(v: BTreeMap<String, crate::family::Val>) -> Value {
     Value::Object(
         v.into_iter()
-            .map(|(k, v)| match v {
-                crate::family::Val::Number(x) => (k, json!(x)),
-                crate::family::Val::Text(t) => (k, json!(t)),
+            .map(|(k, v)| {
+                let j = val(&v);
+                (k, j)
             })
             .collect::<Map<String, Value>>(),
     )

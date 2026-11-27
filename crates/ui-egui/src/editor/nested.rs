@@ -83,7 +83,7 @@ impl FamilyEditor {
         if name.trim() == self.name.trim() || incoming.nests(self.name.trim()) {
             return Err(tf("{} can't be loaded into itself, nor into a family it nests", &[name]));
         }
-        nested::nest_into(&mut self.nested, name, incoming, overwrite, answers)
+        nested::nest_with_instances(&mut self.nested, &mut self.nested_instances, name, incoming, overwrite, answers)
     }
 
     /// Nested family `name` taken away, refused while an instance places it.
@@ -343,6 +343,7 @@ impl BimApp {
                         let mut value = e.take().unwrap_or_else(|| match own.get(&p.name) {
                             Some(Val::Number(x)) => Expr::Number(*x),
                             Some(Val::Text(s)) => Expr::Formula(s.clone()),
+                            Some(v @ Val::Choice { .. }) => Expr::Formula(bimcraft_core::family::said_choice(v)),
                             None => Expr::Number(0.0),
                         });
                         let before = value.clone();

@@ -268,14 +268,15 @@ impl crate::model::Model {
     /// the deepest shared nested instance on the path ([`crate::nested_elements`]), an element of its own, with the rest of the
     /// path below it; else the component, with the whole path. None where `id` is no component.
     pub fn face_owner(&self, id: crate::model::Id, nested: &[Guid]) -> Option<(crate::model::Id, Vec<Guid>)> {
-        let crate::model::Element::Component(c) = self.elements.get(id)? else { return None };
-        let f = self.families.get(&c.family)?;
-        let k = f.shared_steps(nested);
-        if k == 0 {
-            return Some((id, nested.to_vec()));
-        }
+        let crate::model::Element::Component(_) = self.elements.get(id)? else { return None };
         let host = self.elements.guid(id)?;
-        let element = self.elements.id(crate::nested_elements::guid_of(host, &nested[..k]))?;
-        Some((element, nested[k..].to_vec()))
+        for k in (1..=nested.len()).rev() {
+            let prefix = &nested[..k];
+            let Some(element) = self.elements.id(crate::nested_elements::guid_of(host, prefix)) else { continue };
+            if matches!(self.elements.get(element), Some(crate::model::Element::Nested(n)) if n.host == host && n.path == prefix) {
+                return Some((element, nested[k..].to_vec()));
+            }
+        }
+        Some((id, nested.to_vec()))
     }
 }
