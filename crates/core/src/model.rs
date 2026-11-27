@@ -5718,8 +5718,8 @@ impl Model {
     fn after_read((mut m, mut left_out): (Model, Vec<String>), budget: &crate::memory::Budget) -> Result<(Model, Vec<String>), String> {
         let was = m.format;
         m.migrate();
-        left_out.extend(m.drop_curtain_joins());
         m.names_from_file();
+        left_out.extend(m.drop_curtain_joins());
         // A detail group of a file of 20 had no members of its own, its type's being drawn in its place (FORMAT 21, with model
         // groups): its members are made, elements of its view where it drew them, once its type is named.
         if was <= 20 {

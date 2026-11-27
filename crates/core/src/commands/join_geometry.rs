@@ -1,6 +1,6 @@
 //! Join Geometry, Switch Join Order and Unjoin Geometry in the project: two of the walls, floors, roofs and ceilings that
 //! meet (overlap, or share a face) are joined, and the first cuts the second, which names it in its `joined_by` and loses what
-//! the first's own solids take of it, in section and in 3D ([`crate::view3d::join_voids`]). A pair an edit parts stays joined,
+//! the first's own solids take of it, in section and in 3D (the project solid builder). A pair an edit parts stays joined,
 //! cutting nothing, and `Model::warnings` says so. A pair is joined one way at a time, and joins never go round in a loop:
 //! each is cut by the others' own solids, so a loop would take what they all share out of every one of them.
 

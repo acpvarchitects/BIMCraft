@@ -76,3 +76,25 @@ fn copies_keep_the_original_cutter_unless_the_cutter_is_copied_too() {
     let copied_cutter = *ids.iter().find(|id| matches!(s.model.elements.get(**id), Some(Element::Component(_)))).unwrap();
     assert_eq!(copied_wall.void_cuts, [s.model.guid(copied_cutter)]);
 }
+
+#[test]
+fn two_small_recesses_are_effective_and_a_lofted_wall_exports_only_actual_openings() {
+    let mut s = Session::new();
+    let wall = s.execute("wall", &json!({"points":[[0,0],[6000,0]],"height":3000,"slant":30})).unwrap()["ids"][0].as_u64().unwrap();
+    s.execute(
+        "family",
+        &json!({"name":"Small cutter","types":{"A":{}},"options":{"cut_with_voids_when_loaded":true},"forms":[
+            {"void":true,"profile":[[-20,-4],[-12,-4],[-12,4],[-20,4]],"from":2500,"to":2510},
+            {"void":true,"profile":[[12,-4],[20,-4],[20,4],[12,4]],"from":2500,"to":2510},
+            {"profile":[[0,200],[25,200],[25,225],[0,225]],"from":0,"to":25}
+        ]}),
+    )
+    .unwrap();
+    let y = 2505.0 * 30f64.to_radians().tan();
+    let by = s.execute("component", &json!({"family":"Small cutter","type":"A","at":[3000,y]})).unwrap()["id"].as_u64().unwrap();
+    s.execute("cut_geometry", &json!({"target":wall,"cutter":by})).unwrap();
+    assert!(ifc::export(&s.model).contains("IFCOPENINGELEMENT("));
+    s.execute("move", &json!({"ids":[by],"by":[0,-y]})).unwrap();
+    assert_eq!(s.model.wall(wall).unwrap().void_cuts.len(), 1);
+    assert!(!ifc::export(&s.model).contains("IFCOPENINGELEMENT("));
+}

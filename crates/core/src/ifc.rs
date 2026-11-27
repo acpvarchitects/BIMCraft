@@ -3033,7 +3033,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     // Join Geometry (T23): each pair said to be joined, the element that cuts relating, the one it cuts related. Neither body
     // is clipped: each goes out whole, for IfcRelConnectsElements connects two elements and changes neither's shape. A join
     // naming a curtain wall or a wall in a curtain panel's place (made before its type became a curtain one) cuts nothing in
-    // 3D or in a section (`view3d::join_voids`), so it isn't written either ([`Model::curtain_refusal`]).
+    // 3D or in a section (`view3d::project_cuts`), so it isn't written either ([`Model::curtain_refusal`]).
     for (&id, e) in &m.elements {
         let Some(&cut) = products.get(&id) else { continue };
         if m.curtain_refusal(id).is_some() {
