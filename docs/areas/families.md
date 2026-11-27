@@ -1792,6 +1792,11 @@ comes back over the camera it restored. The three new commands have no keys yet:
 are not in `shortcuts::ACTIONS` or `SHORTCUTS`, and their keys (ZR and ZZ, ZO and ZV, ZP and ZC) wait for a family document
 to have keys of its own. Tests: `tests/family_zoom.rs`.
 
+An IFC4 or IFC4.3 component with explicit cuts, excluded voids, joins or individual painted faces
+uses its evaluated triangle mesh. Eligible unpainted extrusions and revolutions can use IFC swept solids.
+Shared nested products keep their own bodies and aggregation relationships. IFC assigns each faceted form
+its base material. Per-face paint appears in the native 3D view and glTF.
+
 ## Where the code lives
 
 Moved from the root `CLAUDE.md`'s module map, which names the files and points here for what each owns.
@@ -1846,3 +1851,11 @@ In `crates/ui-egui`, the Family Editor:
 - `editor/modify.rs`: the Modify panel's tools, in a plan, an elevation and a sketch.
 - `editor/measure.rs`: Measure and Create Similar.
 - `editor/clipboard.rs`: the family's Clipboard panel, Ctrl+C, Ctrl+X and Ctrl+V, Paste Aligned.
+
+### IFC4 family solids
+
+A placed component whose visible forms are extrusions and revolutions exports their original profile lines, arcs and circles, evaluated for its type and instance parameters. Holes and separate islands keep their sketch boundaries. A cutting void subtracts from the solid forms that precede it. Form materials style the resulting IFC items.
+
+A full revolution has one swept solid. A partial revolution uses two half-sweeps about opposing axes at the midpoint, joined by an IFC Boolean union. This preserves the angular sector across readers with different conventions for a positive turn. On import these matching halves form a continuous sweep with caps only at its two ends.
+
+The writer keeps a component's faceted representation for IFC2x3, types with mirrored placements, adaptive components, nested geometry, unsupported forms, larger Boolean trees and profiles whose authored curves cannot be matched to the built boundary. IFC geometry is independent of the current view's zoom.

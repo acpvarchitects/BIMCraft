@@ -28,6 +28,7 @@ pub mod handles;
 pub use faces::FormFace;
 #[cfg(test)]
 mod face_tests;
+pub(crate) mod ifc_recipe;
 mod kernel;
 #[cfg(test)]
 mod kernel_tests;
