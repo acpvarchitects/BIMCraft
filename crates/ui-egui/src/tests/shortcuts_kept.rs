@@ -158,3 +158,22 @@ fn default_settings() -> Settings {
     h.state_mut().use_settings(tempfile::tempdir().unwrap().path().join("settings.json"));
     h.state().settings_kept.clone().unwrap()
 }
+
+#[test]
+fn a_core_join_alias_needs_arguments_and_is_free_for_a_desktop_shortcut() {
+    let join = bimcraft_core::engine::find("JO").unwrap();
+    assert_eq!(join.id, "join_geometry");
+    let id = resolve_action(join.label).unwrap();
+    let expected = crate::find::Found::Action(id.clone());
+    let app = BimApp::new(Session::new());
+    assert!(app.find_matches(join.label).iter().all(|(_, _, action)| *action != expected));
+    assert!(app.shortcuts.action_for_text("JO").is_none());
+
+    let mut config = app.shortcuts.to_config();
+    config.bindings =
+        vec![(id.to_string(), vec!["JO".into()]), ("cmd.wall".into(), vec!["JO".into()]), ("cmd.roof".into(), vec!["ZR".into()])];
+    let loaded = Shortcuts::from_config(&config);
+    assert_eq!(loaded.action_for_text("JO").as_deref(), Some("cmd.wall"));
+    assert!(loaded.bindings(&id).is_empty());
+    assert_eq!(loaded.action_for_text("ZR").as_deref(), Some("cmd.roof"), "preserve a user's binding to the existing roof tool");
+}

@@ -506,6 +506,32 @@ const IMMEDIATE_COMMANDS: &[&str] = &[
     "ungroup",
     "delete",
     "match_properties",
+    // Commands dispatched by their desktop labels can also be started with their core aliases.
+    "reference_plane",
+    "curtain_grid",
+    "curtain_segment",
+    "curtain_panel_wall",
+    "steel_list",
+    "cut_plan",
+    "quantities",
+    "specify_coordinates",
+    "rotate_project_north",
+    "structural_column",
+    "strip_footing",
+    "down_conductor",
+    "ground_conductor",
+    "cabling",
+    "spot_coordinate",
+    "tag",
+    "pin",
+    "unpin",
+    "scale_elements",
+    "fillet",
+    "model_group",
+    "exclude_member",
+    "restore_excluded",
+    "edit_group",
+    "measure",
     "select_by_id",
     "ids_of",
     "purge",
@@ -649,7 +675,7 @@ fn build_registry() -> Registry {
             ActionKind::Tool
         } else if DIALOG_COMMANDS.contains(&c.id) {
             ActionKind::Dialog
-        } else if IMMEDIATE_COMMANDS.contains(&c.id) || !c.aliases.is_empty() {
+        } else if IMMEDIATE_COMMANDS.contains(&c.id) {
             ActionKind::Immediate
         } else {
             ActionKind::Input
@@ -661,7 +687,7 @@ fn build_registry() -> Registry {
                 label: c.label,
                 category: command_category(c.id, c.menu),
                 kind,
-                defaults: c.aliases.to_vec(),
+                defaults: if kind.bindable() { c.aliases.to_vec() } else { Vec::new() },
                 menu: c.menu,
                 legacy: Some(c.label),
             },
@@ -1780,8 +1806,13 @@ impl Shortcuts {
     }
 
     /// Adds a binding to `id`. A binding another action has is refused unless `replace`, in which
-    /// case it is taken from the other action.
+    /// case it is taken from the other action. An engine-only alias cannot claim a desktop binding.
     pub fn add_binding(&mut self, id: &str, b: Binding, replace: bool) -> Result<(), ActionId> {
+        if registry().get(id).is_some_and(|a| !a.kind.bindable())
+            && id.strip_prefix("cmd.").and_then(bimcraft_core::engine::find).is_some_and(|c| !c.aliases.is_empty())
+        {
+            return Err(Arc::from(""));
+        }
         if let Some(owner) = self.binding_owner(b)
             && owner.as_ref() != id
         {
