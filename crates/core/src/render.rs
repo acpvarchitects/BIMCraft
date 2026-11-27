@@ -979,8 +979,9 @@ fn plan_filter<'a>(
             Element::Component(c) => {
                 let (bottom, top) = components.heights_of(c);
                 // Its plan symbols are annotation of its level, whatever height its forms reach.
-                bottom < r.cut && top > r.depth
-                    || over_cut(m, e, r, bottom)
+                let reaches = |bottom, top| bottom < r.cut && top > r.depth || over_cut(m, e, r, bottom);
+                reaches(bottom, top)
+                    || components.fine_heights(c).is_some_and(|(lo, hi)| reaches(lo, hi))
                     || c.level == level && m.families.get(&c.family).is_some_and(|f| !f.symbols.is_empty())
             }
             Element::Room(x) => x.level == level,
@@ -3807,7 +3808,8 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
         range.cut = m.elevation(level) + CEILING_CUT;
         range.top = range.top.max(range.cut);
     }
-    let mut components = crate::component_geometry::Components::new(m);
+    let mut components =
+        if up { crate::component_geometry::Components::new(m) } else { crate::component_geometry::Components::for_plan(m, view) };
     let elements: Vec<(Id, &Element)> =
         if among { plan_elements(m, key, level, &range, up, &mut components) } else { m.elements.iter().map(|(id, e)| (*id, e)).collect() };
     let all = || elements.iter().map(|(id, e)| (id, *e));
@@ -3920,7 +3922,10 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
         d.owner = Some(id);
         if !up && !pieces.is_empty() {
             let (bottom, top) = components.heights(c);
-            if bottom < range.cut && top > range.depth || over_cut(m, e, &range, bottom) {
+            let reaches = |bottom, top| bottom < range.cut && top > range.depth || over_cut(m, e, &range, bottom);
+            let fine = components.fine_heights(c);
+            if reaches(bottom, top) || fine.is_some_and(|(lo, hi)| reaches(lo, hi)) {
+                let top = fine.map_or(top, |(_, hi)| hi);
                 if range.under(top) {
                     underlay.insert(id);
                 }
@@ -7303,6 +7308,7 @@ pub(crate) fn family_plan(m: &Model, level: Id, view: View) -> Drawing {
     let mut d = draw(m, level, view);
     let cut = m.level(level).map_or(crate::model::CUT_HEIGHT, |l| l.view_range.cut);
     let look = Look::of(m, level);
+    let mut components = crate::component_geometry::Components::for_plan(m, view);
     let mut extra = Drawing::new(view);
     (extra.k, extra.paper, extra.detail, extra.weights) = (d.k, d.paper, d.detail, d.weights);
     for (&id, e) in m.elements.iter() {
@@ -7310,7 +7316,7 @@ pub(crate) fn family_plan(m: &Model, level: Id, view: View) -> Drawing {
         if !look.shows(id) {
             continue;
         }
-        let mut pieces = m.component_pieces(c);
+        let mut pieces = components.pieces(c);
         pieces.retain(|p| plan_draws(p, d.detail, cut));
         extra.owner = Some(id);
         extra.part(Part::Projection);
