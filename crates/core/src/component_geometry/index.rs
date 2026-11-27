@@ -20,7 +20,6 @@ pub(crate) struct Candidate {
 }
 
 pub(crate) type Candidates = BTreeMap<Id, Candidate>;
-type Box3 = [P3; 2];
 
 /// The viewport plus a screen's margin each way for pans and picks, in model coordinates.
 pub(crate) fn window(view: View) -> Option<[P2; 2]> {
