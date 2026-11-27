@@ -113,6 +113,8 @@ pub struct Clip {
 pub enum PasteRefused {
     /// What a copy is drawn on isn't in the family any more (it was deleted, or cut along with nothing drawn on it): its GUID.
     Host(Guid),
+    /// At least one appended solid would exceed its cutter limit.
+    TooManyCutters,
     /// A dimension pasted into a view measures what the family no longer has.
     Gone,
     /// Model elements are pasted where they go, not into views; dimensions alone are pasted into views alone.
@@ -228,7 +230,10 @@ impl Family {
             dimensions: h.dimensions.iter().map(|d| d.guid).collect(),
         };
         // Copied once already, so nothing in it is a datum, the origin's plane or what a pivot turns.
-        let mut out = h.copies(&all).map_err(|_| PasteRefused::Kind)?;
+        let mut out = h.copies(&all).map_err(|e| match e {
+            CopyRefused::TooManyCutters(_) => PasteRefused::TooManyCutters,
+            _ => PasteRefused::Kind,
+        })?;
         // What cut a form copied (its `cut_by`, FE-16) and is a form of this family still cuts its copy here.
         for (copy, held) in out.forms.iter_mut().zip(&h.forms) {
             for g in &held.cut_by {
@@ -238,6 +243,9 @@ impl Family {
                     copy.cut_by.push(*g);
                 }
             }
+        }
+        if out.forms.iter().any(|f| f.cut_by.len() > super::cutting::MAX_CUTTERS) {
+            return Err(PasteRefused::TooManyCutters);
         }
         // A void told not to cut a form copied stays off its copy, where this family still has it or the paste brings its copy.
         let brought: Vec<Guid> = out.forms.iter().map(|f| f.guid).collect();
