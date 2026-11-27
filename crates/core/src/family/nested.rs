@@ -101,7 +101,23 @@ pub struct Meter {
     builds: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    static VALIDATION_BUILD_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The largest number of nested builds in one completed family validation since the last reading on this test thread.
+#[cfg(test)]
+pub(crate) fn take_validation_build_peak() -> usize {
+    VALIDATION_BUILD_PEAK.replace(0)
+}
+
 impl Meter {
+    #[cfg(test)]
+    pub(super) fn record_validation(&self) {
+        VALIDATION_BUILD_PEAK.set(VALIDATION_BUILD_PEAK.get().max(self.builds));
+    }
+
     fn spend(&mut self) -> Result<(), String> {
         self.builds += 1;
         if self.builds > MAX_NESTED_BUILDS {

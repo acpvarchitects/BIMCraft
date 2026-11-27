@@ -646,8 +646,11 @@ fn the_association_check_grows_with_the_choices_not_their_square() {
         s
     }
     let timed = |n: usize| {
+        use crate::family::nested::{MAX_NESTED_BUILDS, take_validation_build_peak};
+
+        take_validation_build_peak();
         let mut s = with_types(n);
-        (0..3)
+        let seconds = (0..3)
             .map(|i| {
                 let t = std::time::Instant::now();
                 run(
@@ -657,9 +660,14 @@ fn the_association_check_grows_with_the_choices_not_their_square() {
                 );
                 t.elapsed().as_secs_f64()
             })
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, f64::min);
+        let builds = take_validation_build_peak();
+        println!("4 × {n} types: peak {builds} nested builds per validation, {} below {MAX_NESTED_BUILDS}", MAX_NESTED_BUILDS - builds);
+        (seconds, builds)
     };
-    let (small, large) = (timed(250), timed(1000));
+    let ((small, small_builds), (large, large_builds)) = (timed(250), timed(1000));
+    assert!(small_builds > 0, "the fixture validates a nested instance");
+    assert_eq!(large_builds, small_builds, "extra choices forwarded without geometric overrides need no more nested builds");
     assert!(large < 20.0, "4 × 1000 types took {large} s a command");
     assert!(large < small * 9.0 + 0.05, "four times the choices took {:.1} times as long ({small} s, {large} s)", large / small);
 }

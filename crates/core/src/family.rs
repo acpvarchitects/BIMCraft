@@ -2609,6 +2609,8 @@ impl Family {
                 return Err(format!("its types build more than {MAX_BUILT} triangles together"));
             }
         }
+        #[cfg(test)]
+        meter.record_validation();
         Ok(())
     }
 
