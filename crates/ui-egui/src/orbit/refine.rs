@@ -133,6 +133,7 @@ impl Orbit {
 mod tests {
     use super::*;
     use bimcraft_core::engine::Session;
+    use bimcraft_core::model::Element;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -154,8 +155,7 @@ mod tests {
         assert!(frame(10.35, moved));
     }
 
-    #[test]
-    fn settled_project_zoom_changes_its_scene_and_drops_a_superseded_camera_result() {
+    fn curved_project() -> (Session, Camera) {
         let mut s = Session::new();
         s.script(
             r#"family {"name":"Wheel","types":{"One":{}},"forms":[{"circle":{"centre":[0,0],"radius":2000},"to":500}]}
@@ -163,6 +163,49 @@ component {"family":"Wheel","at":[0,0]}"#,
         )
         .unwrap();
         let camera = Camera { azimuth: -90.0, elevation: 40.0, scale: 0.5, target: [0.0, 0.0, 250.0], width: 500, height: 400, lens: None };
+        (s, camera)
+    }
+
+    #[test]
+    fn a_lost_card_drops_the_staged_gpu_refinement_and_the_processor_refines_and_picks_the_curve() {
+        let Some(gpu) = crate::gpu::headless() else {
+            eprintln!("no graphics adapter here: staged refinement after device loss is not tried");
+            return;
+        };
+        let (s, camera) = curved_project();
+        let base = Arc::new(Scene::new(&s.model));
+        let mut orbit = Orbit { scene: Some((Arc::clone(&s.model), Arc::clone(&base))), camera: Some(camera), ..Default::default() };
+        let mut card = crate::gpu::Card::with(gpu);
+        let ctx = egui::Context::default();
+        orbit.refine_project(&ctx, &s.model, camera, &mut card);
+        let target = orbit.refinement.target.as_ref().unwrap().0.clone();
+        let staged = build(target, &crate::view_worker::Cancel::default()).unwrap();
+        assert!(staged.mesh.is_some());
+        let stale = Arc::clone(&staged.scene);
+        orbit.refinement.staging = Some(staged);
+        orbit.refinement.requested = true;
+        card.gpu.as_ref().unwrap().lose();
+        assert!(matches!(orbit.card_mesh(&ctx, &mut card, true), OnCard::Ready(None, Some(_))));
+        orbit.refine_project(&ctx, &s.model, camera, &mut card);
+        assert!(orbit.refinement.staging.is_none());
+        assert!(Arc::ptr_eq(&orbit.scene.as_ref().unwrap().1, &base));
+        ctx.input_mut(|i| i.time += 1.0);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Arc::ptr_eq(&orbit.scene.as_ref().unwrap().1, &base) {
+            orbit.refine_project(&ctx, &s.model, camera, &mut card);
+            assert!(Instant::now() < deadline, "the processor's refinement did not settle");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let scene = &orbit.scene.as_ref().unwrap().1;
+        assert!(!Arc::ptr_eq(scene, &stale));
+        assert!(orbit.mesh.is_none());
+        let wheel = s.model.elements.iter().find(|(_, e)| matches!(e, Element::Component(_))).unwrap().0;
+        assert_eq!(scene.render(&camera, &[]).pick(250.0, 200.0), Some(*wheel));
+    }
+
+    #[test]
+    fn settled_project_zoom_changes_its_scene_and_drops_a_superseded_camera_result() {
+        let (s, camera) = curved_project();
         let base = Arc::new(Scene::new(&s.model));
         let mut orbit = Orbit { scene: Some((Arc::clone(&s.model), Arc::clone(&base))), camera: Some(camera), ..Default::default() };
         let mut card = crate::gpu::Card::default();
