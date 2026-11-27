@@ -2200,7 +2200,7 @@ other_files(
          fields}, delete_parameter?: [name, …], types?: {type: {parameter: value}}, forms?: [{host?: {plane: guid} | {line: guid, face: \
          horizontal|vertical|start|end}, plane?: xy|xz|yz, sketch?: [{start: [a, b], end: [a, b], turn?, axis?} | {centre: [a, b], radius}, …], \
          profile?: [[a, b], …], circle?: {centre: [a, b], radius}, axis?: [[a, b], [a, b]], from?, to, material?, visible?, visibility?, \
-         void?, top?: [sketch lines] (a Blend: `sketch` its base at `from`, `top` its top at `to`, each one closed loop in the \
+         void?, cuts?: both|host|forms, cut_by?: [form GUIDs], uncut_by?: [void form GUIDs], joined_by?: [solid form GUIDs], top?: [sketch lines] (a Blend: `sketch` its base at `from`, `top` its top at `to`, each one closed loop in the \
          host plane's axes), sweep?: {profile: [sketch lines], end?: [sketch lines]} (a Sweep: `sketch` is its path, a chain of \
          lines and arcs, open or closed, or one circle, and `profile` its profile drawn square to the path, x to the right \
          looking along it and y the host's normal; with `end`, a Swept Blend: a path of one line or arc, `profile` at its start \
@@ -18844,6 +18844,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             if !gone.guid.is_nil() {
                 patches.dimensions_dropped += f.forget_reference(gone.guid);
                 f.forget_pivots(gone.guid);
+                f.forget_cuts(gone.guid);
             }
             patches.forms_deleted.push(gone.id);
         }
@@ -19004,6 +19005,7 @@ fn family(s: &mut Session, p: &Value) -> R {
     };
     let to = rename.clone().unwrap_or_else(|| name.clone());
     // Every error of what it comes to, each addressed to what has it, and every warning of it.
+    f.tidy_cutting();
     let (errors, mut warnings) = f.problems(&|m| s.model.materials.contains_key(m));
     warnings.extend(left_out);
     if !errors.is_empty() {

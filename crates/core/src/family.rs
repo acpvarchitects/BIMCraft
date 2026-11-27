@@ -21,6 +21,7 @@ use crate::view3d::{P3, add, cross, dot, mul, sub};
 mod bounds;
 pub mod clipboard;
 pub mod constraints;
+pub mod cutting;
 pub mod forms;
 pub mod handles;
 pub mod nested;
@@ -915,6 +916,16 @@ pub struct Form {
     /// What a void cuts (F10d): none, [`Cuts::Both`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuts: Option<Cuts>,
+    /// More forms that cut this solid than the voids listed after it (FE-16): a void listed before it, or a solid form
+    /// (a solid cuts a solid), by GUID ([`cutting`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut_by: Vec<crate::ids::Guid>,
+    /// Voids listed after this solid that would cut it and must not (FE-16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncut_by: Vec<crate::ids::Guid>,
+    /// Solid forms joined to this one (FE-16): each cuts it, and both are drawn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined_by: Vec<crate::ids::Guid>,
 }
 
 /// What a void cuts (F10d): the solid forms listed before it that it reaches, and in a door's or a window's family the wall
@@ -999,6 +1010,12 @@ struct FormIn {
     visibility: Option<Visibility>,
     #[serde(default)]
     cuts: Option<Cuts>,
+    #[serde(default)]
+    cut_by: Vec<crate::ids::Guid>,
+    #[serde(default)]
+    uncut_by: Vec<crate::ids::Guid>,
+    #[serde(default)]
+    joined_by: Vec<crate::ids::Guid>,
 }
 
 impl TryFrom<FormIn> for Form {
@@ -1048,6 +1065,9 @@ impl TryFrom<FormIn> for Form {
             twist: f.twist,
             visibility: f.visibility,
             cuts: f.cuts,
+            cut_by: f.cut_by,
+            uncut_by: f.uncut_by,
+            joined_by: f.joined_by,
         })
     }
 }
@@ -2306,7 +2326,7 @@ impl Family {
                 return Err(format!("{who}: it takes a `sketch` (or its `profile` or `circle`) or a `mesh`, one of them"));
             }
             if form.cuts.is_some() && !form.void {
-                return Err(format!("{who}: `cuts` says what a void cuts; a solid form cuts nothing, so leave it out"));
+                return Err(format!("{who}: `cuts` says what a void cuts; use `cut_by` or `joined_by` on a solid form"));
             }
             if form.revolves() && !form.mesh.is_empty() {
                 return Err(format!("{who}: a `mesh` is as it is; an `axis` turns a `sketch`, a `profile` or a `circle`"));
@@ -2326,6 +2346,7 @@ impl Family {
                 return Err(format!("{who}: a formula of it is longer than {MAX_FORMULA} characters"));
             }
         }
+        cutting::check_cutting(&self.forms)?;
         if let Some(definition) = &self.adaptive {
             for node in &definition.nodes {
                 if node.is_form()
@@ -2753,6 +2774,10 @@ impl Family {
         mut removed: Option<&mut BTreeSet<usize>>,
     ) -> Result<Vec<Piece>, String> {
         let (mut out, mut voids) = (Vec::new(), Vec::new());
+        let explicit = cutting::has_explicit(&self.forms);
+        let named: BTreeSet<_> = self.forms.iter().flat_map(|f| f.cut_by.iter().chain(&f.joined_by)).copied().collect();
+        let mut originals = BTreeMap::new();
+        let mut indices = Vec::new();
         for i in 0..self.forms.len() {
             let what = format!("form {}", i + 1);
             let Some(piece) = self.solid(i, values, read).map_err(|e| format!("{what}: {e}"))? else {
@@ -2764,33 +2789,54 @@ impl Family {
                     voids.push((i, out.len(), piece.tris));
                 }
             } else {
+                if named.contains(&self.forms[i].guid) {
+                    originals.insert(i, piece.tris.clone());
+                }
+                if explicit {
+                    indices.push(i);
+                }
                 out.push(piece);
             }
         }
-        // Each void cut from the solids listed before it that it reaches. A cut solid is no longer one round surface,
-        // and its outline seen from above is as it was. ponytail: a notch or a hole doesn't show in plan; trace it if it must.
-        for (i, before, void) in &voids {
-            for piece in out.iter_mut().take(*before) {
-                let tris = csg::subtract(&piece.tris, void, cuts).map_err(|e| format!("form {}: {e}", i + 1))?;
-                if tris != piece.tris {
-                    if let Some(found) = removed.as_deref_mut()
-                        && !found.contains(i)
-                        && removes_material(&piece.tris, &tris)
-                    {
-                        found.insert(*i);
+        let mut apply = |piece: &mut Piece, i: usize, void: &[[P3; 3]]| -> Result<(), String> {
+            let tris = csg::subtract(&piece.tris, void, cuts).map_err(|e| format!("form {}: {e}", i + 1))?;
+            if tris != piece.tris {
+                if let Some(found) = removed.as_deref_mut()
+                    && !found.contains(&i)
+                    && removes_material(&piece.tris, &tris)
+                {
+                    found.insert(i);
+                }
+                let (bottom, top) = heights(&tris);
+                *piece = Piece {
+                    caps: tris.len(),
+                    tris,
+                    bottom,
+                    top,
+                    round: false,
+                    outline: std::mem::take(&mut piece.outline),
+                    holes: std::mem::take(&mut piece.holes),
+                    material: std::mem::take(&mut piece.material),
+                    vis: piece.vis,
+                };
+            }
+            Ok(())
+        };
+        if explicit {
+            // A joined solid cuts as it was authored, even if another form cuts its own displayed piece.
+            originals.extend(voids.into_iter().map(|(i, _, tris)| (i, tris)));
+            for (piece, form) in out.iter_mut().zip(indices) {
+                for i in self.cutters(form) {
+                    if let Some(cutter) = originals.get(&i) {
+                        apply(piece, i, cutter)?;
                     }
-                    let (bottom, top) = heights(&tris);
-                    *piece = Piece {
-                        caps: tris.len(),
-                        tris,
-                        bottom,
-                        top,
-                        round: false,
-                        outline: std::mem::take(&mut piece.outline),
-                        holes: std::mem::take(&mut piece.holes),
-                        material: std::mem::take(&mut piece.material),
-                        vis: piece.vis,
-                    };
+                }
+            }
+        } else {
+            // Keep the same operation and budget order for all existing families.
+            for (i, before, cutter) in &voids {
+                for piece in out.iter_mut().take(*before) {
+                    apply(piece, *i, cutter)?;
                 }
             }
         }

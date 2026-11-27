@@ -219,14 +219,17 @@ fn geometry(f: &Family, removed: &BTreeMap<String, BTreeSet<usize>>, out: &mut V
             let cuts = f.forms.get(void.index).map(super::Form::cuts).unwrap_or_default();
             // Where an invalid type could not finish building, keep reporting the other faults we can establish by its boxes.
             let cut = removed.get(ty).map_or_else(
-                || cuts.forms() && shapes.iter().any(|solid| !solid.void && solid.index < void.index && void.over(solid)),
+                || {
+                    cuts.forms()
+                        && shapes.iter().any(|solid| !solid.void && f.cutters(solid.index).contains(&void.index) && void.over(solid))
+                },
                 |indices| indices.contains(&void.index),
             );
             // A door's or a window's cuts its wall ([`Family::host_voids`]), where it reaches it, unless it cuts the forms alone.
             let host = f.category.hosted() && cuts.host();
             // A work plane-based family's cuts the face it is placed on ([`Family::face_voids`]), where it reaches it.
             if !cut && !(f.work_plane_based && cuts.host()) && (!host || void.max[1] <= -wall / 2.0 || void.min[1] >= wall / 2.0) {
-                let what = if host { "the preceding forms or its wall" } else { "the preceding solid forms" };
+                let what = if host { "its target forms or its wall" } else { "its target forms" };
                 faults
                     .entry(format!("form {}: its void removes no material from {what}; it cuts nothing", void.index + 1))
                     .or_default()

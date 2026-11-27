@@ -28,6 +28,13 @@ exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbo
 `Opening` holds a `family`, or none (one of the project's own types): `Model::opening_dims` gives its size either way
 (`opening_type` returns it by value), its flips are mirrors (`opening_local`), and `Element::family()` is the one way to ask what
 family a component or an opening is of. A section cuts a family opening's forms where its line passes through them.
+A solid family form may name other forms by GUID. `cut_by` names additional cutters, including an earlier void or a
+solid form. `uncut_by` excludes a later void that would normally cut it. `joined_by` names a solid whose material remains
+at the overlap while both forms are drawn. Changing join order swaps which form keeps the overlap. The `family` command
+accepts these fields on a form and in a definition. Deleting a cutter removes its references. Copying related forms maps
+their relationships to the copies. A form cannot cut itself, form a cycle, or serve as both a direct cutter and a join
+for the same target. A hidden cutter removes no material. Files without these fields keep their existing cut order.
+
 A hosted family's voids cut its wall as Revit's do (`Family::host_voids`): a void that reaches into the wall (its `Wall
 Thickness` about the opening's middle plane), wherever it is listed, is the opening's shape in the wall in place of the
 rectangle of its `Width` and `Height`, unless its `cuts` says otherwise (F10d, below); a family with no such void cuts the
