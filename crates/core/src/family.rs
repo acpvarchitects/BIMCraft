@@ -1254,6 +1254,10 @@ pub struct Piece {
     /// The face of each triangle, indexed into `keys`. Empty for geometry with no authored faces.
     pub faces: Vec<u32>,
     pub keys: Vec<FormFace>,
+    /// The shared nested instance it is part of (T6b), as the GUIDs of the nested instances from the family's down to it: an
+    /// element of its own in a project ([`crate::nested_elements`]). Empty for the family's own forms and what a nested
+    /// instance that isn't shared absorbs.
+    pub nested: Vec<crate::ids::Guid>,
 }
 
 /// Where one form lies before any void cuts it: its box in the family's own axes (x along a
@@ -2799,7 +2803,20 @@ impl Family {
             // Seen from above: a sweep on a level plane, the band it covers; else the hull of what it builds.
             let (outline, holes) =
                 plan.unwrap_or_else(|| (crate::geom::hull(tris.iter().flatten().map(|p| P2(p[0], p[1])).collect()), Vec::new()));
-            Piece { caps: tris.len(), tris, outline, holes, bottom, top, material, round: false, vis: None, faces, keys }
+            Piece {
+                caps: tris.len(),
+                tris,
+                outline,
+                holes,
+                bottom,
+                top,
+                material,
+                round: false,
+                vis: None,
+                faces,
+                keys,
+                nested: Vec::new(),
+            }
         } else {
             let (regions, edges) = form.loops_tagged(&mut num)?;
             let (from, to) = (num(&form.from)?, num(&form.to)?);
@@ -2828,6 +2845,7 @@ impl Family {
                         vis: None,
                         faces,
                         keys,
+                        nested: Vec::new(),
                     }
                 }
                 None => {
@@ -2856,6 +2874,7 @@ impl Family {
                         vis: None,
                         faces,
                         keys,
+                        nested: Vec::new(),
                     }
                 }
             }
@@ -3355,6 +3374,7 @@ fn mesh(tris: &[[P3; 3]], material: String) -> Result<Piece, String> {
         vis: None,
         faces: vec![0; tris.len()],
         keys: vec![FormFace::All],
+        nested: Vec::new(),
     })
 }
 

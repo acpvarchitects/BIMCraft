@@ -1617,9 +1617,17 @@ across the target: after one changes in the project, every family of the project
 (`Family::replace_shared`). Within the family loaded, too: before it is reconciled, every copy of a shared family nested in
 it is made the first one met going down its nested families in order (`Family::unify_shared`: two branches P and Q each
 holding Leaf, defined otherwise, load with P's Leaf in both and in the project's), and what the target takes is read once
-the answers are applied, so no definition taken brings back a copy another replaced. A shared nested instance is built into its host as any other: its own element in the project
-(Tab-select, schedules, tags, IFC aggregated into its host) is T6b's. A nested family's type chosen by a family type parameter
-is T24's. A door's leaf on a hinge (T26) is a nested instance on a pivoted line's face or on a pivoted plane, placed on its
+the answers are applied, so no definition taken brings back a copy another replaced.
+
+Each placed component exposes its shared nested instances as project elements. Tab over the host in a plan,
+section, elevation or 3D view to select them, outermost first. They can have their own tags and schedule rows.
+A cabinet can expose a shared handle and the two knobs it places. Each knob gets its own project GUID, derived
+from the cabinet's GUID and its path of nested instance GUIDs. A tag therefore follows the same knob when
+the cabinet moves, its type is flexed or the project is reopened. Delete or move the host, or edit the instance in its
+family. The project file stores the family definitions and placements. Opening it rebuilds the derived elements.
+The IFC4 export uses their project GlobalIds and aggregates the knobs into the handle and the handle into the cabinet.
+
+A nested family's type chosen by a family type parameter is T24's. A door's leaf on a hinge (T26) is a nested instance on a pivoted line's face or on a pivoted plane, placed on its
 host's flexed frame, so it turns with the pivot (F7d, *Dimensions and constraints*): `family_pivot_tests` swings a nested leaf
 by an instance `Swing Angle` and finds it, and the door's IFC body, as drawn by hand at 45°. An instance's `angle` may also
 read an instance parameter.

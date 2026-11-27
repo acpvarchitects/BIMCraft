@@ -48,6 +48,7 @@ pub(crate) fn pieces(operation: Operation, width: f64, height: f64, face: f64, m
                 vis: None,
                 faces: mesh.faces,
                 keys: mesh.keys,
+                nested: Vec::new(),
             })
         })
         .collect()
