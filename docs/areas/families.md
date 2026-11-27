@@ -1282,7 +1282,7 @@ at the press). Greyed handles are the only ones never lit; the handle under the 
 hover colour (`handles3d::paint_arrow`, in every view). A lock, an Align lock or EQ holding a side or an end with no label on it
 isn't a parameter, and its handle isn't drawn.
 
-### Chords in floor plans
+### Chords in floor plans, sections and elevations
 
 A floor plan uses the view scale for visible curved components. The target deviation is half a pixel in model units,
 rounded down to a power of two. Arcs, circles, swept paths and revolves use the number of segments their radius needs,
@@ -1293,6 +1293,11 @@ An ordinary build measures its curves' largest chord error. Only a component tha
 the view needs a finer build. A floor plan keeps a form when the ordinary or the finer mesh reaches its view range. A family editor floor plan takes its projection and cut from that same mesh. A fine build
 that reaches a geometry or CSG limit falls back to the ordinary shape. The drawing cache keys local geometry by family
 definitions, type, instance values, mirroring, adaptive placement and tolerance. The cache retains at most 64 MiB.
+
+A section or elevation uses the logical drawing scale for both the cut overlay and the projected picture.
+The drawing window, crop and depth range determine which placed shapes need finer curves.
+Conservative bounds of the authored profile enclose curved edges between the ordinary mesh vertices.
+An unknown envelope remains eligible for drawing. Framing and datum extents use their ordinary geometry.
 
 ## Blends, sweeps and swept blends
 

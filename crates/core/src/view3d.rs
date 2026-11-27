@@ -2945,8 +2945,20 @@ impl Scene {
         if cancelled() {
             return None;
         }
+        Self::from_solids(m, solids_among_cancellable(m, among, cancelled)?, cancelled)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn whole_section(m: &Model, window: Option<SectionWindow>) -> Scene {
+        let mut components = crate::component_geometry::Components::for_section(m, window);
+        let all: Vec<_> = m.elements.iter().map(|(&id, e)| (id, e)).collect();
+        let solids = solids_in_with(m, &all, Some(&walls::Index::new(m)), &mut components);
+        Self::from_solids(m, solids, &|| false).unwrap()
+    }
+
+    fn from_solids(m: &Model, solids: Vec<Solid>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
         let mut tris = Vec::new();
-        for solid in solids_among_cancellable(m, among, cancelled)?.into_iter().flat_map(|s| layered(m, s)) {
+        for solid in solids.into_iter().flat_map(|s| layered(m, s)) {
             if cancelled() {
                 return None;
             }
@@ -3015,8 +3027,9 @@ impl Scene {
     ///
     /// Every pixel of its picture is what the whole scene's is: what is left out was behind, and the rest are drawn in the
     /// order they are in the whole scene.
+    #[cfg(test)]
     pub(crate) fn section(m: &Model, work: Work<'_>, cam: &Camera, clip: &Clip, look: &Look) -> Scene {
-        Self::section_cancellable(m, work, cam, clip, look, &|| false).unwrap_or_else(|| Self::bare(Vec::new()))
+        Self::section_cancellable(m, work, cam, clip, look, None, &|| false).unwrap_or_else(|| Self::bare(Vec::new()))
     }
 
     pub(crate) fn section_cancellable(
@@ -3025,6 +3038,7 @@ impl Scene {
         cam: &Camera,
         clip: &Clip,
         look: &Look,
+        window: Option<SectionWindow>,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<Scene> {
         if cancelled() {
@@ -3120,7 +3134,7 @@ impl Scene {
             in_order(&screened, |(b, s)| tiles.may_show_on(clip, s.as_ref()).then_some(*b)).into_iter().flatten().collect();
         let groups: Vec<&[&Boxed3]> = kept.chunks(TRIS_AT_ONCE).collect();
         let made = in_order(&groups, |group| {
-            let mut components = crate::component_geometry::Components::new(m);
+            let mut components = crate::component_geometry::Components::for_section(m, window);
             let mut tris = Vec::new();
             for (id, _, at) in group.iter().copied() {
                 if cancelled() {
@@ -4501,6 +4515,38 @@ pub struct Clip {
     pub far: Option<f64>,
     pub x: (f64, f64),
     pub y: (f64, f64),
+}
+
+/// Screen pixels and clipping planes of the logical drawing. Raster pixel density does not
+/// change the mesh picked for its cut lines and projected faces.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionWindow {
+    pub(crate) tolerance: f64,
+    screen: Projector,
+    clip: Clip,
+    size: [f64; 2],
+}
+
+impl SectionWindow {
+    pub(crate) fn new(cam: &Camera, clip: Clip) -> Option<Self> {
+        Some(Self {
+            tolerance: crate::family::chords::tolerance(cam.scale)?,
+            screen: cam.projector(),
+            clip,
+            size: [cam.width.into(), cam.height.into()],
+        })
+    }
+
+    pub(crate) fn meets(&self, bounds: &[P3; 2]) -> bool {
+        let Some([left, right, top, bottom, far, near]) = Tiles::screen(&self.screen, bounds) else { return true };
+        let clip = self.clip;
+        right >= clip.x.0.max(0.0) - 1.0
+            && left <= clip.x.1.min(self.size[0]) + 1.0
+            && bottom >= clip.y.0.max(0.0) - 1.0
+            && top <= clip.y.1.min(self.size[1]) + 1.0
+            && far <= clip.near + 1e-3
+            && clip.far.is_none_or(|depth| near >= clip.near - depth - 1e-3)
+    }
 }
 
 /// A 3D view's section box as `cam` sees it: what of a pixel's depth, or of the model, it keeps. In a parallel view, the

@@ -9,16 +9,25 @@ use crate::view3d::P3;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-pub(super) struct Plan {
-    window: [P2; 2],
+enum Window {
+    Plan([P2; 2]),
+    Section(crate::view3d::SectionWindow),
+}
+
+pub(super) struct ViewShapes {
+    window: Window,
     tolerance: f64,
     /// Default shapes whose curves need shorter chords in this view, and their padded local boxes.
     shapes: BTreeMap<Key, [P3; 2]>,
 }
 
-impl Plan {
+impl ViewShapes {
     pub(super) fn new(view: View) -> Option<Self> {
-        Some(Self { window: view.shown(), tolerance: chords::tolerance(view.scale)?, shapes: BTreeMap::new() })
+        Some(Self { window: Window::Plan(view.shown()), tolerance: chords::tolerance(view.scale)?, shapes: BTreeMap::new() })
+    }
+
+    pub(super) fn section(window: crate::view3d::SectionWindow) -> Self {
+        Self { tolerance: window.tolerance, window: Window::Section(window), shapes: BTreeMap::new() }
     }
 
     pub(super) fn measure(&mut self, model: &Model, c: &Component, key: &Key) -> Vec<Piece> {
@@ -43,11 +52,17 @@ impl Plan {
         let bounds = self.shapes.get(key)?;
         let placed = model.component_placement(c);
         let corners = (0..8).map(|k| placed.place([bounds[k & 1][0], bounds[(k >> 1) & 1][1], bounds[(k >> 2) & 1][2]]));
-        let [a, b] = self.window;
-        if let crate::bounds::Bounds::Box([lo, hi]) = crate::bounds::padded(corners)
-            && (hi[0] < a.0 || hi[1] < a.1 || lo[0] > b.0 || lo[1] > b.1)
-        {
-            return None;
+        if let crate::bounds::Bounds::Box(world) = crate::bounds::padded(corners) {
+            let meets = match self.window {
+                Window::Plan([a, b]) => {
+                    let [lo, hi] = world;
+                    hi[0] >= a.0 && hi[1] >= a.1 && lo[0] <= b.0 && lo[1] <= b.1
+                }
+                Window::Section(section) => section.meets(&world),
+            };
+            if !meets {
+                return None;
+            }
         }
         cached(model, c, key, self.tolerance)
     }
