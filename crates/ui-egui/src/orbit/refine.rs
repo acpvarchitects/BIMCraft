@@ -145,7 +145,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut frame = |time, camera| {
             let input = egui::RawInput { time: Some(time), predicted_dt: 0.25, ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| orbit.refine_project(ui.ctx(), &s.model, camera, &mut card));
+            ctx.run_ui(input, |ui| orbit.refine_project(ui.ctx(), &s.model, camera, &mut card)).drop_without_applying_deltas();
             orbit.refinement.requested
         };
         assert!(!frame(10.0, camera));
