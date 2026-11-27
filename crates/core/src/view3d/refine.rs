@@ -188,18 +188,25 @@ impl Scene {
         self.apply_choices(m, chosen, cancelled)
     }
 
-    pub(super) fn resolution_after(&self, m: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Resolution> {
-        let mut chosen = BTreeMap::new();
-        for (&id, old) in &self.resolution.chosen {
+    /// Carry only an already-budgeted, identical local mesh across an edit. A more expensive
+    /// recipe must earn its place in the next camera pass with the other visible placements.
+    pub(super) fn resolution_after(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Resolution> {
+        let mut resolution = Resolution::default();
+        if !before.families.same_allocation(&after.families) {
+            return Some(resolution);
+        }
+        for (&id, choice) in &self.resolution.chosen {
             if cancelled() {
                 return None;
             }
-            let Some(Element::Component(c)) = m.elements.get(id) else { continue };
-            if let Some(pieces) = component_geometry::fine_shape(m, c, &m.shape_key(c), old.tolerance) {
-                chosen.insert(id, Choice { tolerance: old.tolerance, pieces });
+            let (Some(Element::Component(was)), Some(Element::Component(now))) = (before.elements.get(id), after.elements.get(id)) else {
+                continue;
+            };
+            if before.shape_key(was) == after.shape_key(now) {
+                resolution.chosen.insert(id, choice.clone());
             }
         }
-        Some(Resolution { chosen, ..Default::default() })
+        Some(resolution)
     }
 
     pub(super) fn apply_choices(&self, m: &Model, chosen: BTreeMap<Id, Choice>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
@@ -350,6 +357,24 @@ mod tests {
             assert_eq!(before.shapes, rebuilt.shapes);
             assert!(crate::gltf::export(m).unwrap().bytes == glb);
         }
+    }
+
+    #[test]
+    fn a_more_expensive_family_after_an_edit_reenters_through_the_camera_budget() {
+        let (mut s, ids, cam) = scene();
+        let before = Arc::clone(&s.model);
+        let look = Look::of_3d_view(&before, None);
+        let coarse = Scene::new(&before);
+        let fine = coarse.refined_cancellable(&before, &cam, &look, usize::MAX, &|| false).unwrap();
+        assert!(fine.resolution.chosen.contains_key(&ids[0]));
+        let forms: Vec<_> = (0..30).map(|i| json!({"circle":{"centre":[0,i*100],"radius":3000},"plane":"xz","from":-50,"to":50})).collect();
+        let edited = serde_json::from_value(json!({"types":{"One":{}},"forms":forms})).unwrap();
+        s.model_mut().families.insert("Wheel".into(), edited);
+        let updated = fine.update(&before, &s.model);
+        assert!(updated.resolution.chosen.is_empty());
+        let look = Look::of_3d_view(&s.model, None);
+        assert!(updated.refined_cancellable(&s.model, &cam, &look, 100, &|| false).is_none());
+        assert_eq!(updated.tris, Scene::new(&s.model).tris);
     }
 
     #[test]

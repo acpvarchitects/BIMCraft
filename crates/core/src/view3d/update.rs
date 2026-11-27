@@ -37,7 +37,7 @@ impl Scene {
 
     /// [`Scene::update`], none when `cancelled`.
     pub fn update_cancellable(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
-        let resolution = self.resolution_after(after, cancelled)?;
+        let resolution = self.resolution_after(before, after, cancelled)?;
         match self.made_again(before, after, &resolution, cancelled) {
             Made::Some(made) => self.spliced(after, made, resolution, cancelled),
             Made::Whole => {

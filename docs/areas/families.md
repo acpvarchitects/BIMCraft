@@ -1288,7 +1288,7 @@ keeps small camera movements from toggling between segment counts. The view spen
 placements first, counting each copy. Copies of the same family geometry and resolution share one GPU shape.
 
 The ordinary scene stays available while the new geometry and picking data are prepared. A camera move, model edit
-or view change makes a pending result obsolete. A streamed model keeps its ordinary mesh. The refinement worker checks
+or view change makes a pending result obsolete. A placement edit can retain an already-budgeted local mesh. Changes to its shape inputs or family library return it to ordinary detail until the next budgeted camera pass. A streamed model keeps its ordinary mesh. The refinement worker checks
 free memory before starting. On the GPU the current mesh stays available during upload, including when the new mesh
 does not fit. Scene and model exports keep using the ordinary meshes.
 
