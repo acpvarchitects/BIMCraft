@@ -813,8 +813,20 @@ impl FamilyEditor {
                             moving.push(l.guid);
                         }
                     }
+                    for line in &mut self.model_lines {
+                        if line.guid == g || matches!(line.host, PlaneRef::Line(host, _) if moving.contains(&host)) {
+                            for (k, delta) in by.iter().enumerate() {
+                                line.start[k] += delta;
+                                line.end[k] += delta;
+                            }
+                        }
+                    }
                 }
                 Edit::LineEnds(g, start, end) => {
+                    if let Some(l) = self.model_lines.iter_mut().find(|l| l.guid == g) {
+                        l.start = start;
+                        l.end = end;
+                    }
                     if let Some(l) = self.lines.iter_mut().find(|l| l.guid == g) {
                         l.start = start;
                         l.end = end;
