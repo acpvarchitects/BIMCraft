@@ -37,6 +37,22 @@ pub(crate) enum Draw {
     },
 }
 
+/// The candidates the tool handles on a click. Other clicks fall through to its work plane.
+fn takes(tool: &Draw, hit: &Picked) -> bool {
+    match tool {
+        Draw::Modify => true,
+        Draw::Point => matches!(hit, Picked::Point(_) | Picked::Curve(_, _)),
+        Draw::Line(_) | Draw::Move { .. } | Draw::Rotate { .. } => matches!(hit, Picked::Point(_)),
+    }
+}
+
+/// Keep the cycled id at the click position and take its current curve parameter. A different stack starts at its first hit.
+fn taken(here: Vec<Picked>, under: &[String], cycle: usize) -> Option<Picked> {
+    let same = here.len() > 1 && here.iter().map(Picked::id).eq(under.iter().map(String::as_str));
+    let index = if same { cycle % here.len() } else { 0 };
+    here.into_iter().nth(index)
+}
+
 /// A drag under way in the view.
 #[derive(Clone, Debug)]
 enum Drag {
@@ -54,6 +70,9 @@ pub(crate) struct Modeller {
     pub(crate) rect: Rect,
     pub(crate) tool: Draw,
     pub(crate) selection: Vec<String>,
+    /// Candidate ids under the pointer in the order the current tool takes them. Tab advances the click through them.
+    under: Vec<String>,
+    cycle: usize,
     drag: Option<Drag>,
     /// How the view turns, pans and zooms: the project's 3D view's navigation (`Orbit::navigate`), in the view's points.
     nav: Orbit,
@@ -89,6 +108,8 @@ impl Default for Modeller {
             rect: Rect::ZERO,
             tool: Draw::Modify,
             selection: Vec::new(),
+            under: Vec::new(),
+            cycle: 0,
             drag: None,
             nav: Orbit::named("adaptive-view"),
             depth: 300.,
@@ -454,7 +475,25 @@ pub(crate) fn show(
     }
     m.camera = Some(cam);
     let seen = hidden.seen(&r);
-    let hovered = hover.filter(|_| m.drag.is_none() && !m.nav.turning()).and_then(|at| seen.pick(&|p| screen_of(&cam, p), px(at)));
+    let candidates_at =
+        |at| seen.pick_all(&|p| screen_of(&cam, p), px(at)).into_iter().filter(|hit| takes(&m.tool, hit)).collect::<Vec<_>>();
+    let here = hover.filter(|_| m.drag.is_none() && !m.nav.turning()).map(candidates_at).unwrap_or_default();
+    if !here.iter().map(Picked::id).eq(m.under.iter().map(String::as_str)) {
+        m.under = here.iter().map(|hit| hit.id().to_owned()).collect();
+        m.cycle = 0;
+    }
+    // A window over the view keeps its Tab. Over the view, give back the focus egui assigned to a widget for this key.
+    if response.hovered() && ui.input(|i| i.key_pressed(Key::Tab)) {
+        ui.ctx().memory_mut(|mem| {
+            if let Some(id) = mem.focused() {
+                mem.surrender_focus(id);
+            }
+        });
+        if here.len() > 1 {
+            m.cycle = (m.cycle + 1) % here.len();
+        }
+    }
+    let hovered = here.get(m.cycle).cloned();
     // Placement Plane's Pick: the plane under the pointer lights up, and a click makes it the work plane; Escape gives up.
     let plane_at = |at: Pos2| {
         let half = PLANE_REACH / cam.scale.max(1e-9);
@@ -481,7 +520,7 @@ pub(crate) fn show(
         && let Some(at) = response.interact_pointer_pos()
     {
         let mods = crate::canvas::click_modifiers(ui);
-        let mut picked = seen.pick(&|p| screen_of(&cam, p), px(at));
+        let mut picked = taken(candidates_at(at), &m.under, m.cycle);
         // Where the click falls on the work plane (Ref. Level when the one chosen has gone).
         let plane = m.work_plane.frame(&r, planes).unwrap_or_default();
         let mut on_plane = cam.on(px(at), plane.origin, plane.z);
@@ -939,15 +978,6 @@ mod ortho_tests {
 #[cfg(test)]
 mod cycle_tests {
     use super::*;
-
-    // Before the cycle is implemented, every hit can be highlighted and the first hit wins.
-    fn takes(_: &Draw, _: &Picked) -> bool {
-        true
-    }
-
-    fn taken(here: Vec<Picked>, _: &[String], _: usize) -> Option<Picked> {
-        here.into_iter().next()
-    }
 
     #[test]
     fn each_tool_cycles_through_what_its_click_handles() {

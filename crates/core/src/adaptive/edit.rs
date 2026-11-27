@@ -42,62 +42,72 @@ fn on_segment(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> (f64, f64) {
 }
 
 impl Evaluation {
-    /// What shows at pixel `at` when `screen` gives where a model point shows and how near the camera it is (larger is
-    /// nearer; `None` behind the eye): a point within [`REACH`] first, then a line, then the nearest form under it.
+    /// The first candidate at pixel `at`. See [`Self::pick_all`] for their order.
     pub fn pick(&self, screen: &dyn Fn(P3) -> Option<(f64, f64, f64)>, at: (f64, f64)) -> Option<Picked> {
+        self.pick_all(screen, at).into_iter().next()
+    }
+
+    /// Everything under the pointer in Tab order. Points and curves within [`REACH`] come first, nearest first in each
+    /// group. Each curve occurs once, at its nearest parameter. Forms follow from front to back. Equal hits keep evaluation
+    /// order. `screen` returns the projected pixel and its depth (larger is nearer), or `None` behind the eye.
+    pub fn pick_all(&self, screen: &dyn Fn(P3) -> Option<(f64, f64, f64)>, at: (f64, f64)) -> Vec<Picked> {
         let xy = |p: P3| screen(p).map(|(x, y, _)| (x, y));
-        let mut best: Option<(f64, Picked)> = None;
+        let mut points = Vec::new();
+        let mut curves = Vec::new();
+        let mut forms = Vec::new();
         for id in &self.order {
-            if let Some(Evaluated::Point { frame }) = self.values.get(id)
-                && let Some(s) = xy(frame.origin)
-            {
-                let d = (s.0 - at.0).hypot(s.1 - at.1);
-                if d <= REACH && best.as_ref().is_none_or(|(b, _)| d < *b) {
-                    best = Some((d, Picked::Point(id.clone())));
-                }
-            }
-        }
-        if best.is_some() {
-            return best.map(|(_, p)| p);
-        }
-        for id in &self.order {
-            if let Some(Evaluated::Curve { curve }) = self.values.get(id) {
-                let mut samples = curve.samples();
-                if curve.closed
-                    && let Some(first) = samples.first().copied()
-                {
-                    samples.push(first);
-                }
-                let n = samples.len().saturating_sub(1);
-                for (i, pair) in samples.windows(2).enumerate() {
-                    let (Some(a), Some(b)) = (xy(pair[0]), xy(pair[1])) else { continue };
-                    let (f, d) = on_segment(a, b, at);
-                    if d <= REACH && best.as_ref().is_none_or(|(b, _)| d < *b) {
-                        best = Some((d, Picked::Curve(id.clone(), ((i as f64 + f) / n.max(1) as f64).clamp(0.0, 1.0))));
+            match self.values.get(id) {
+                Some(Evaluated::Point { frame }) => {
+                    if let Some((x, y)) = xy(frame.origin) {
+                        let distance = (x - at.0).hypot(y - at.1);
+                        if distance <= REACH {
+                            points.push((distance, Picked::Point(id.clone())));
+                        }
                     }
                 }
-            }
-        }
-        if best.is_some() {
-            return best.map(|(_, p)| p);
-        }
-        // A form under the pointer: the triangle nearest the camera there.
-        let mut nearest: Option<(f64, String)> = None;
-        for id in &self.order {
-            if let Some(Evaluated::Form { mesh, .. }) = self.values.get(id) {
-                for t in mesh.triangles() {
-                    let (Some(a), Some(b), Some(c)) = (screen(t[0]), screen(t[1]), screen(t[2])) else { continue };
-                    let side = |p: (f64, f64, f64), q: (f64, f64, f64)| (q.0 - p.0) * (at.1 - p.1) - (q.1 - p.1) * (at.0 - p.0);
-                    let (s1, s2, s3) = (side(a, b), side(b, c), side(c, a));
-                    let inside = (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);
-                    let z = (a.2 + b.2 + c.2) / 3.;
-                    if inside && nearest.as_ref().is_none_or(|(n, _)| z > *n) {
-                        nearest = Some((z, id.clone()));
+                Some(Evaluated::Curve { curve }) => {
+                    let mut samples = curve.samples();
+                    if curve.closed
+                        && let Some(first) = samples.first().copied()
+                    {
+                        samples.push(first);
+                    }
+                    let segments = samples.windows(2);
+                    let count = segments.len() as f64;
+                    let nearest = segments
+                        .enumerate()
+                        .filter_map(|(i, segment)| {
+                            let (fraction, distance) = on_segment(xy(segment[0])?, xy(segment[1])?, at);
+                            (distance <= REACH).then_some((distance, (i as f64 + fraction) / count))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((distance, parameter)) = nearest {
+                        curves.push((distance, Picked::Curve(id.clone(), parameter)));
                     }
                 }
+                Some(Evaluated::Form { mesh, .. }) => {
+                    let depth = mesh
+                        .triangles()
+                        .iter()
+                        .filter_map(|t| {
+                            let (a, b, c) = (screen(t[0])?, screen(t[1])?, screen(t[2])?);
+                            let side = |p: (f64, f64, f64), q: (f64, f64, f64)| (q.0 - p.0) * (at.1 - p.1) - (q.1 - p.1) * (at.0 - p.0);
+                            let (s1, s2, s3) = (side(a, b), side(b, c), side(c, a));
+                            let inside = (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);
+                            inside.then_some((a.2 + b.2 + c.2) / 3.)
+                        })
+                        .max_by(f64::total_cmp);
+                    if let Some(depth) = depth {
+                        forms.push((depth, Picked::Form(id.clone())));
+                    }
+                }
+                None => {}
             }
         }
-        nearest.map(|(_, id)| Picked::Form(id))
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        curves.sort_by(|a, b| a.0.total_cmp(&b.0));
+        forms.sort_by(|a, b| b.0.total_cmp(&a.0));
+        points.into_iter().chain(curves).chain(forms).map(|(_, hit)| hit).collect()
     }
 
     /// The work plane under the pointer, for Placement Plane's Pick: of each point's three planes (squares `half` mm from it

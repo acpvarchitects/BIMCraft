@@ -164,13 +164,6 @@ fn an_instances_adaptive_point_moves_to_where_its_grip_is_dragged_in_one_undo_st
     assert!(s.execute("adaptive_move", &json!({"id": id, "number": 1, "to": [1e12, 0, 0]})).is_err());
 }
 
-// Baseline for the regression: the current picker exposes the first hit only.
-impl Evaluation {
-    fn pick_all(&self, screen: &dyn Fn(P3) -> Option<(f64, f64, f64)>, at: (f64, f64)) -> Vec<Picked> {
-        self.pick(screen, at).into_iter().collect()
-    }
-}
-
 #[test]
 fn the_pointer_is_over_points_then_lines_then_forms_each_nearest_first() {
     let (mut d, points, profile, form) = drawn();
