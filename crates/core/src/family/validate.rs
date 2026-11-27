@@ -16,13 +16,14 @@ pub(crate) fn problems(f: &Family, has_material: &dyn Fn(&str) -> bool) -> (Vec<
     let mut errors = Vec::new();
     formulas(f, &mut errors);
     // A room calculation point's name is the check's to refuse too, in the same words: said once.
-    if let Err(e) = f.check(has_material)
+    let mut removed = BTreeMap::new();
+    if let Err(e) = f.check_with_cuts(has_material, &mut Vec::new(), &mut 0, Some(&mut removed))
         && !errors.contains(&e)
     {
         errors.push(e);
     }
     let mut warnings = Vec::new();
-    geometry(f, &mut warnings);
+    geometry(f, &removed, &mut warnings);
     // A reporting parameter no dimension is labelled with holds what it was given.
     warnings.extend(
         f.parameters
@@ -193,7 +194,7 @@ pub(crate) fn every_formula(f: &Family) -> Vec<(String, &str)> {
 /// cuts its wall), a door's or
 /// a window's form wholly outside the opening it stands in, one thicker than the wall it's in, and
 /// a plan with nothing drawn on it. A fault every type has is one warning naming all of them.
-fn geometry(f: &Family, out: &mut Vec<String>) {
+fn geometry(f: &Family, removed: &BTreeMap<String, BTreeSet<usize>>, out: &mut Vec<String>) {
     if f.category.hosted() && f.symbols.is_empty() {
         out.push("its plan draws no symbols: a door's or a window's plan shows its swing or its sill, and this one shows nothing".into());
     }
@@ -216,14 +217,21 @@ fn geometry(f: &Family, out: &mut Vec<String>) {
         let wall = number(&values, WALL).unwrap_or(DEFAULT_WALL);
         for void in shapes.iter().filter(|s| s.void) {
             let cuts = f.forms.get(void.index).map(super::Form::cuts).unwrap_or_default();
-            let cut = cuts.forms() && shapes.iter().any(|solid| !solid.void && solid.index < void.index && void.over(solid));
+            // Where an invalid type could not finish building, keep reporting the other faults we can establish by its boxes.
+            let cut = removed.get(ty).map_or_else(
+                || {
+                    cuts.forms()
+                        && shapes.iter().any(|solid| !solid.void && f.cutters(solid.index).contains(&void.index) && void.over(solid))
+                },
+                |indices| indices.contains(&void.index),
+            );
             // A door's or a window's cuts its wall ([`Family::host_voids`]), where it reaches it, unless it cuts the forms alone.
             let host = f.category.hosted() && cuts.host();
             // A work plane-based family's cuts the face it is placed on ([`Family::face_voids`]), where it reaches it.
             if !cut && !(f.work_plane_based && cuts.host()) && (!host || void.max[1] <= -wall / 2.0 || void.min[1] >= wall / 2.0) {
-                let what = if host { "no solid form listed before it, nor its wall" } else { "no solid form listed before it" };
+                let what = if host { "its target forms or its wall" } else { "its target forms" };
                 faults
-                    .entry(format!("form {}: its void passes through {what}; it cuts nothing", void.index + 1))
+                    .entry(format!("form {}: its void removes no material from {what}; it cuts nothing", void.index + 1))
                     .or_default()
                     .insert(ty.clone());
             }

@@ -38,6 +38,13 @@ exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbo
 `Opening` holds a `family`, or none (one of the project's own types): `Model::opening_dims` gives its size either way
 (`opening_type` returns it by value), its flips are mirrors (`opening_local`), and `Element::family()` is the one way to ask what
 family a component or an opening is of. A section cuts a family opening's forms where its line passes through them.
+A solid family form may name other forms by GUID. `cut_by` names additional cutters, including an earlier void or a
+solid form. `uncut_by` excludes a later void that would normally cut it. `joined_by` names a solid whose material remains
+at the overlap while both forms are drawn. Changing join order swaps which form keeps the overlap. The `family` command
+accepts these fields on a form and in a definition. Deleting a cutter removes its references. Copying related forms maps
+their relationships to the copies. A form cannot cut itself, form a cycle, or serve as both a direct cutter and a join
+for the same target. A hidden cutter removes no material. Files without these fields keep their existing cut order.
+
 A hosted family's voids cut its wall as Revit's do (`Family::host_voids`): a void that reaches into the wall (its `Wall
 Thickness` about the opening's middle plane), wherever it is listed, is the opening's shape in the wall in place of the
 rectangle of its `Width` and `Height`, unless its `cuts` says otherwise (F10d, below); a family with no such void cuts the
@@ -76,7 +83,8 @@ Window's starter has its two). Before `cuts`, a void cut the wall only if it cut
 their boxes, so the order mattered: a void had to be put first. `Family::check` refuses `cuts` on a solid; the "cuts
 nothing" warning reads it (a void of `host` in a generic family cuts nothing); a work plane-based family's face voids follow
 the same rule as a door's wall: a `both` or a `host` void whatever it overlaps and wherever it is listed, never a `forms`
-one (`Family::face_voids`). In the family document, a void's Properties
+one (`Family::face_voids`). For each type that builds successfully, the validator checks how much material each void actually removes. It warns about
+a void inside a concave notch or an opening that an earlier void already cut. In the family document, a void's Properties
 (Identity Data) has Cuts (Forms and Host, Host, Forms) in a door's or a window's family.
 `Model::migrate` takes a file of 17 to 18 (`Family::pin_cuts`): each void of a door's or a window's family that the old rule didn't cut the wall with, though it reaches into
 it (it overlapped a solid listed before it in any of the family's types), says `forms`, so it cuts what it did; one that cut

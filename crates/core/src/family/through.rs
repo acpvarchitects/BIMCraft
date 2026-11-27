@@ -32,6 +32,7 @@ impl Profiles {
         cutters: impl Iterator<Item = usize>,
         values: &BTreeMap<String, Val>,
         read: &mut HashMap<&'a str, Result<Node, String>>,
+        mut removed: Option<&mut Vec<usize>>,
     ) -> Option<Extrusion> {
         let mut cutters = cutters.peekable();
         cutters.peek()?;
@@ -59,7 +60,12 @@ impl Profiles {
         for i in cutters {
             self.checks.work(1).ok()?;
             let cutter = self.shapes.entry(i).or_insert_with(|| shape(i, read)).as_ref()?;
-            drilled |= body.add_holes(cutter, &mut self.checks)?;
+            if body.add_holes(cutter, &mut self.checks)? {
+                drilled = true;
+                if let Some(found) = removed.as_deref_mut() {
+                    found.push(i);
+                }
+            }
         }
         if !drilled {
             return None;
