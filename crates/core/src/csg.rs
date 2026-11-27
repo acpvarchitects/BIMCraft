@@ -13,6 +13,7 @@ const EPS: f64 = 1e-5;
 const SLIVER: f64 = 1e-6;
 
 /// What cutting may cost: corners checked against planes, and polygons split in two.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Meter {
     work: u64,
     splits: u64,
@@ -27,7 +28,7 @@ impl Default for Meter {
 const TOO_MUCH: &str = "it has too many faces to cut: give it fewer sides, or fewer triangles";
 
 impl Meter {
-    fn work(&mut self, corners: usize) -> Result<(), String> {
+    pub(crate) fn work(&mut self, corners: usize) -> Result<(), String> {
         self.work = self.work.checked_sub(corners as u64 + 1).ok_or(TOO_MUCH)?;
         Ok(())
     }
@@ -265,6 +266,12 @@ fn bounds(tris: &[[P3; 3]]) -> (P3, P3) {
     })
 }
 
+/// Two triangle meshes whose boxes do not meet cannot cut each other.
+pub(crate) fn misses(solid: &[[P3; 3]], void: &[[P3; 3]]) -> bool {
+    let ((lo_s, hi_s), (lo_v, hi_v)) = (bounds(solid), bounds(void));
+    (0..3).any(|k| lo_v[k] > hi_s[k] + EPS || hi_v[k] < lo_s[k] - EPS)
+}
+
 /// `solid` less what `void` takes of it: each a closed surface of triangles turned outward; what's
 /// left, as triangles, none if the void swallows it. A void away from it leaves it as it was.
 pub fn subtract(solid: &[[P3; 3]], void: &[[P3; 3]], meter: &mut Meter) -> Result<Vec<[P3; 3]>, String> {
@@ -273,8 +280,7 @@ pub fn subtract(solid: &[[P3; 3]], void: &[[P3; 3]], meter: &mut Meter) -> Resul
             return Err(format!("{what} has {n} triangles; it can't have more than {MAX_TRIANGLES} to cut"));
         }
     }
-    let ((lo_s, hi_s), (lo_v, hi_v)) = (bounds(solid), bounds(void));
-    if (0..3).any(|k| lo_v[k] > hi_s[k] + EPS || hi_v[k] < lo_s[k] - EPS) {
+    if misses(solid, void) {
         return Ok(solid.to_vec());
     }
     let (mut a, mut b) = (Bsp::of(solid, meter)?, Bsp::of(void, meter)?);

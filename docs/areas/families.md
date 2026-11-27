@@ -19,9 +19,13 @@ its own surface's normals there, so a crease keeps its step (`corner_normals`); 
 triangles turned out, and reads one family per family name the file gives.
 
 A form is swept, or with an `axis` turned about it (`family::revolve`: `from` to `to` degrees, 32 steps to a turn, the profile to
-one side of the axis); a `void` cuts the solid forms listed before it (`csg::subtract`: convex polygons in binary space
-partitions, built and walked with a worklist rather than recursion and bounded by a `Meter`, so a hostile shape ends in an error;
-a cut piece keeps its uncut outline in plan). A family of category `door` or `window` is hosted: its `Width` and `Height` (English
+one side of the axis). A `void` cuts the solid forms listed before it. Parallel extruded voids that pass through a solid
+extrusion and stay inside its outline can become holes in the swept profile (`family/through.rs`). Each hole must clear
+the other boundaries by the cap triangulator's corner tolerance. The profile checks have a separate work budget.
+A pocket, a crossing or touching boundary, or a profile that cannot be capped sends all cuts on that solid through
+`csg::subtract` in their original order. This bounded mesh fallback uses binary space partitions. The cut solid keeps
+its uncut outline in plan. The ignored test `time_through_openings_against_mesh_booleans` measures both builds on the
+same 32 panel types with circular openings. A family of category `door` or `window` is hosted: its `Width` and `Height` (English
 names, whatever the project's language) size the wall's opening, `Sill Height` is a window's default sill, its forms are drawn in
 the opening's axes (x along the wall from the middle of the opening, y across it from the wall's middle plane and + toward its
 exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbols` also draw in plan (a door's swing). Its `connectors` say what an electrical device draws ([structure and MEP](structure-and-mep.md)); a family file keeps them. An
