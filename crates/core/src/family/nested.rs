@@ -308,7 +308,10 @@ impl Family {
                     },
                     Expr::Number(_) => Val::no_choice(),
                 }
-            } else if p.kind == Kind::Currency && let Expr::Formula(s) = e && let Some(v @ Val::Currency(_)) = values.get(s.as_str()) {
+            } else if p.kind == Kind::Currency
+                && let Expr::Formula(s) = e
+                && let Some(v @ Val::Currency(_)) = values.get(s.as_str())
+            {
                 v.clone()
             } else if p.kind.text() {
                 match e {
@@ -772,7 +775,9 @@ impl Family {
             let Expr::Formula(s) = e else {
                 return Err(format!("{who}: `{name}` is {}: it takes words or a parameter's name, not a number", p.kind.said()));
             };
-            if p.kind == Kind::MultilineText { super::multiline(s)?; } else if s.chars().count() > MAX_TEXT || s.chars().any(char::is_control) {
+            if p.kind == Kind::MultilineText {
+                super::multiline(s)?;
+            } else if s.chars().count() > MAX_TEXT || s.chars().any(char::is_control) {
                 return Err(format!("{who}: `{name}`: words of up to {MAX_TEXT} characters on one line"));
             }
             match self.parameters.iter().find(|q| q.name == *s) {
@@ -784,7 +789,9 @@ impl Family {
                     ));
                 }
                 Some(_) => {}
-                None if p.kind == Kind::Image => { super::parameter_values::image_value(&serde_json::json!(s))?; }
+                None if p.kind == Kind::Image => {
+                    super::parameter_values::image_value(&serde_json::json!(s))?;
+                }
                 None if p.kind == Kind::Material && !has_material(s) => {
                     return Err(format!("{who}: `{name}`: there's no material or material parameter `{s}`"));
                 }

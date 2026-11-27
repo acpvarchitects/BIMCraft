@@ -34,7 +34,9 @@ pub(crate) fn pick(
     let selected = draft.get(current).or_else(|| project.get(current));
     let mut selection = None;
     ui.horizontal(|ui| {
-        if let Some(picture) = selected && let Some((size, rgb)) = picture.thumbnail() {
+        if let Some(picture) = selected
+            && let Some((size, rgb)) = picture.thumbnail()
+        {
             let texture_id = egui::Id::new(("parameter-picture-thumbnail", current));
             let handle = ui.ctx().data_mut(|data| data.get_temp::<TextureHandle>(texture_id)).unwrap_or_else(|| {
                 let h = ui.ctx().load_texture(current, ColorImage::from_rgb(size, rgb), TextureOptions::LINEAR);
@@ -43,27 +45,28 @@ pub(crate) fn pick(
             });
             ui.image((handle.id(), handle.size_vec2() * (30.0 / handle.size_vec2().max_elem().max(1.0))));
         }
-        let r = ComboBox::from_id_salt(id).selected_text(selected.map_or_else(|| t("(none)"), Picture::name)).width(96.0).show_ui(ui, |ui| {
-            if ui.selectable_label(current.is_empty(), t("(none)")).clicked() {
-                selection = Some(Ok(Selection { key: String::new(), picture: None }));
-            }
-            for (key, picture) in project.iter().chain(draft.iter().filter(|(k, _)| !project.contains_key(*k))) {
-                if ui.selectable_label(key == current, picture.name()).clicked() {
-                    selection = Some(Ok(Selection { key: key.clone(), picture: None }));
+        let r =
+            ComboBox::from_id_salt(id).selected_text(selected.map_or_else(|| t("(none)"), Picture::name)).width(96.0).show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_empty(), t("(none)")).clicked() {
+                    selection = Some(Ok(Selection { key: String::new(), picture: None }));
                 }
-            }
-            if ui.button(t("Browse…")).clicked() {
-                let ctx = ui.ctx().clone();
-                let filter = t("Pictures").to_string();
-                std::thread::spawn(move || {
-                    if let Some(path) = rfd::FileDialog::new().add_filter(filter, &["png", "jpg", "jpeg"]).pick_file() {
-                        let result = load(&path);
-                        ctx.data_mut(|data| data.insert_temp(id.with("file"), Some(result)));
-                        ctx.request_repaint();
+                for (key, picture) in project.iter().chain(draft.iter().filter(|(k, _)| !project.contains_key(*k))) {
+                    if ui.selectable_label(key == current, picture.name()).clicked() {
+                        selection = Some(Ok(Selection { key: key.clone(), picture: None }));
                     }
-                });
-            }
-        });
+                }
+                if ui.button(t("Browse…")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    let filter = t("Pictures").to_string();
+                    std::thread::spawn(move || {
+                        if let Some(path) = rfd::FileDialog::new().add_filter(filter, &["png", "jpg", "jpeg"]).pick_file() {
+                            let result = load(&path);
+                            ctx.data_mut(|data| data.insert_temp(id.with("file"), Some(result)));
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+            });
         r.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, label));
     });
     if let Some(result) = ui.ctx().data_mut(|data| data.remove_temp::<Option<Result<Picture, String>>>(id.with("file"))).flatten() {

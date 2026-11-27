@@ -11,17 +11,25 @@ pub struct Currency(i64);
 
 impl Currency {
     pub fn parse(s: &str) -> Result<Self, String> {
-        let invalid = || "currency needs a signed decimal amount with at most four fractional digits".to_string();
+        Self::decimal(s, false)
+    }
+
+    fn decimal(s: &str, round: bool) -> Result<Self, String> {
+        let invalid = || "currency needs a signed decimal amount within the four-place range".to_string();
         let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
         let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-        if whole.is_empty() || digits.len() > 24 || fraction.len() > 4 || !whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit()) {
+        if whole.is_empty()
+            || whole.len() > 16
+            || (!round && fraction.len() > 4)
+            || !whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
+        {
             return Err(invalid());
         }
-        let whole = whole.parse::<i128>().map_err(|_| invalid())?;
-        let fraction = fraction.bytes().fold(0_i128, |n, digit| n * 10 + i128::from(digit - b'0'));
-        let places = digits.split_once('.').map_or(0, |(_, f)| f.len());
-        let scaled = whole * 10_000 + fraction * 10_i128.pow(4 - places as u32);
-        i64::try_from(if s.starts_with('-') { -scaled } else { scaled }).map(Currency).map_err(|_| invalid())
+        let whole = whole.parse::<u64>().map_err(|_| invalid())?;
+        let mut fractional = fraction.bytes().take(4).fold(0_i128, |n, digit| n * 10 + i128::from(digit - b'0'));
+        fractional *= 10_i128.pow(4 - fraction.len().min(4) as u32);
+        let magnitude = i128::from(whole) * 10_000 + fractional + i128::from(fraction.as_bytes().get(4).is_some_and(|d| *d >= b'5'));
+        i64::try_from(if s.starts_with('-') { -magnitude } else { magnitude }).map(Currency).map_err(|_| invalid())
     }
 
     pub(super) fn from_value(v: &Value) -> Result<Self, String> {
@@ -34,12 +42,11 @@ impl Currency {
     }
 
     pub(super) fn rounded(x: f64) -> Result<Self, String> {
-        let units = (x * 10_000.0).round();
-        let limit = -(i64::MIN as f64);
-        if !(-limit..limit).contains(&units) {
-            return Err("the calculated currency amount is out of range".into());
+        if x.is_finite() && x.abs() < 0.00005 {
+            return Ok(Self(0));
         }
-        Ok(Self(units as i64))
+        // Round the evaluator's decimal result directly. Multiplication in f64 would turn e.g. -0.00015 into -1.4999999999999998 units.
+        Self::decimal(&x.to_string(), true).map_err(|_| "the calculated currency amount is out of range".into())
     }
 
     pub fn number(self) -> f64 {
@@ -69,6 +76,9 @@ impl From<Currency> for String {
 
 pub fn multiline(s: &str) -> Result<String, String> {
     let max = crate::text::MAX_NOTE;
+    if s.len() > max * 4 {
+        return Err(format!("multiline text holds up to {max} characters"));
+    }
     let lf = s.replace("\r\n", "\n").replace('\r', "\n");
     if lf.chars().count() > max || lf.chars().any(|c| c != '\n' && c.is_control()) {
         return Err(format!("multiline text holds up to {max} characters, with line breaks"));
@@ -79,7 +89,9 @@ pub fn multiline(s: &str) -> Result<String, String> {
 pub(super) fn image_value(v: &Value) -> Result<Option<&str>, String> {
     match v {
         Value::Null => Ok(None),
-        Value::String(s) if s.strip_prefix("img-").is_some_and(|key| key.len() == 16 && key.bytes().all(|c| c.is_ascii_hexdigit())) => Ok(Some(s)),
+        Value::String(s) if s.strip_prefix("img-").is_some_and(|key| key.len() == 16 && key.bytes().all(|c| c.is_ascii_hexdigit())) => {
+            Ok(Some(s))
+        }
         _ => Err("an image needs the identifier of an embedded picture or null".into()),
     }
 }
@@ -97,12 +109,14 @@ impl Parameter {
 
 impl Family {
     pub(crate) fn normalize_parameters(&mut self) -> Result<(), String> {
-        for p in &mut self.parameters {
+        for p in self.parameters.iter_mut().filter(|p| matches!(p.kind, Kind::MultilineText | Kind::Currency)) {
             if let Some(v) = p.normalized(&p.value)? {
                 p.value = v;
             }
             for values in self.types.values_mut() {
-                if let Some(v) = values.get_mut(&p.name) && let Some(canonical) = p.normalized(v)? {
+                if let Some(v) = values.get_mut(&p.name)
+                    && let Some(canonical) = p.normalized(v)?
+                {
                     *v = canonical;
                 }
             }
@@ -116,18 +130,27 @@ impl Family {
     pub(crate) fn image_ids<'a>(&'a self, out: &mut BTreeSet<&'a str>) {
         for p in self.parameters.iter().filter(|p| p.kind == Kind::Image) {
             for value in std::iter::once(&p.value).chain(self.types.values().filter_map(|set| set.get(&p.name))) {
-                if let Some(id) = value.as_str() { out.insert(id); }
-            }
-        }
-        for inst in &self.nested_instances {
-            for (name, binding) in &inst.params {
-                if let super::Expr::Formula(id) = binding && id.starts_with("img-")
-                    && self.nested.iter().any(|n| (inst.label.is_some() || n.name == inst.family) && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)) {
+                if let Some(id) = value.as_str() {
                     out.insert(id);
                 }
             }
         }
-        for n in &self.nested { n.family.image_ids(out); }
+        for inst in &self.nested_instances {
+            for (name, binding) in &inst.params {
+                if let super::Expr::Formula(id) = binding
+                    && id.starts_with("img-")
+                    && self.nested.iter().any(|n| {
+                        (inst.label.is_some() || n.name == inst.family)
+                            && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)
+                    })
+                {
+                    out.insert(id);
+                }
+            }
+        }
+        for n in &self.nested {
+            n.family.image_ids(out);
+        }
     }
 
     pub fn portable(&self, pictures: &BTreeMap<String, crate::texture::Picture>) -> Self {
@@ -150,7 +173,9 @@ impl Family {
                 return Err(format!("a family holds up to {} pictures", crate::texture::MAX_IMAGES));
             }
         }
-        for n in &mut self.nested { n.family.take_pictures(incoming)?; }
+        for n in &mut self.nested {
+            n.family.take_pictures(incoming)?;
+        }
         Ok(())
     }
 
@@ -164,11 +189,14 @@ impl Family {
     }
 
     pub(crate) fn normalize_overrides(&self, values: &BTreeMap<String, Value>) -> Vec<(String, Value)> {
-        values.iter().filter_map(|(name, value)| {
-            let p = self.parameters.iter().find(|p| p.name == *name)?;
-            let normalized = p.normalized(value).ok()??;
-            (normalized != *value).then(|| (name.clone(), normalized))
-        }).collect()
+        values
+            .iter()
+            .filter_map(|(name, value)| {
+                let p = self.parameters.iter().find(|p| p.name == *name)?;
+                let normalized = p.normalized(value).ok()??;
+                (normalized != *value).then(|| (name.clone(), normalized))
+            })
+            .collect()
     }
 }
 
@@ -176,19 +204,48 @@ impl Family {
     /// Visit the stable image references in definitions, including literal nested bindings.
     pub(crate) fn image_refs_mut(&mut self, visit: &mut dyn FnMut(&mut String)) {
         for p in self.parameters.iter_mut().filter(|p| p.kind == Kind::Image) {
-            if let Value::String(id) = &mut p.value { visit(id); }
-            for set in self.types.values_mut() {
-                if let Some(Value::String(id)) = set.get_mut(&p.name) { visit(id); }
+            if let Value::String(id) = &mut p.value {
+                visit(id);
             }
-        }
-        for inst in &mut self.nested_instances {
-            for (name, expr) in &mut inst.params {
-                if let super::Expr::Formula(id) = expr && !self.parameters.iter().any(|p| p.name == *id)
-                    && self.nested.iter().any(|n| (inst.label.is_some() || n.name == inst.family) && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)) {
+            for set in self.types.values_mut() {
+                if let Some(Value::String(id)) = set.get_mut(&p.name) {
                     visit(id);
                 }
             }
         }
-        for n in &mut self.nested { n.family.image_refs_mut(visit); }
+        for inst in &mut self.nested_instances {
+            for (name, expr) in &mut inst.params {
+                if let super::Expr::Formula(id) = expr
+                    && !self.parameters.iter().any(|p| p.name == *id)
+                    && self.nested.iter().any(|n| {
+                        (inst.label.is_some() || n.name == inst.family)
+                            && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)
+                    })
+                {
+                    visit(id);
+                }
+            }
+        }
+        for n in &mut self.nested {
+            n.family.image_refs_mut(visit);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Currency;
+
+    #[test]
+    fn p1_currency_bounds_and_decimal_rounding_are_exact() {
+        for s in ["-922337203685477.5808", "922337203685477.5807", "900719925474.0991"] {
+            assert_eq!(Currency::parse(s).unwrap().to_string(), s);
+        }
+        for bad in ["922337203685477.5808", "-922337203685477.5809", "1.00001", "NaN", "1e3"] {
+            assert!(Currency::parse(bad).is_err(), "{bad}");
+        }
+        for (x, shown) in [(0.00015, "0.0002"), (-0.00015, "-0.0002"), (-0.12344, "-0.1234"), (0.00004999, "0.0000")] {
+            assert_eq!(Currency::rounded(x).unwrap().to_string(), shown);
+        }
     }
 }

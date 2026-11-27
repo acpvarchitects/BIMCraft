@@ -311,6 +311,7 @@ struct FamilyRow {
     group: String,
     instance: bool,
     value: String,
+    picture: Option<bimcraft_core::texture::Picture>,
     formula: String,
 }
 
@@ -325,6 +326,7 @@ impl FamilyRow {
             group: String::new(),
             instance: false,
             value: String::new(),
+            picture: None,
             formula: String::new(),
         }
     }
@@ -357,7 +359,8 @@ impl FamilyRow {
                 )
             }
             Holds::YesNo => json!(typed == "1"),
-            Holds::Material | Holds::Text | Holds::Url | Holds::Image => json!(typed),
+            Holds::Image => self.picture.as_ref().map_or_else(|| json!(typed), |p| json!(p)),
+            Holds::Material | Holds::Text | Holds::Url => json!(typed),
             Holds::MultilineText => json!(bimcraft_core::family::multiline(&self.value)?),
             Holds::Currency => json!(bimcraft_core::family::Currency::parse(typed)?),
             // A family type parameter holds no value.
@@ -1389,10 +1392,23 @@ impl BimApp {
                                 if tick(ui, &mut on, &tf("Value of {}", &[&label])) {
                                     r.value = (if on { "1" } else { "0" }).to_string();
                                 }
+                            } else if r.kind == Holds::MultilineText {
+                                let edit = ui.add(egui::TextEdit::multiline(&mut r.value).desired_rows(2).desired_width(84.0));
+                                edit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, tf("Value of {}", &[&label])));
+                            } else if r.kind == Holds::Image {
+                                let draft = r.picture.iter().map(|p| (r.value.clone(), p.clone())).collect();
+                                match crate::editor::parameter_image::pick(ui, &tf("Value of {}", &[&label]), &r.value, &model.images, &draft) {
+                                    Some(Ok(selection)) => {
+                                        if selection.key != r.value || selection.picture.is_some() { r.picture = selection.picture; }
+                                        r.value = selection.key;
+                                    }
+                                    Some(Err(e)) => d.message = Some((e, true)),
+                                    None => {}
+                                }
                             } else {
                                 field(ui, &mut r.value, 70.0, &tf("Value of {}", &[&label]));
                             }
-                            if matches!(r.kind, Holds::Text | Holds::Material) {
+                            if r.kind.text() {
                                 ui.label("");
                             } else {
                                 field(ui, &mut r.formula, 100.0, &tf("Formula of {}", &[&label]));

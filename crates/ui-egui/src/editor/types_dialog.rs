@@ -358,11 +358,15 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
                     r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &value_label));
                 }
                 Holds::Image => {
-                    if let Some(result) = cell(ui, VALUE_W, |ui| super::parameter_image::pick(ui, &value_label, &text, &base.images, images)) {
+                    if let Some(result) =
+                        cell(ui, VALUE_W, |ui| super::parameter_image::pick(ui, &value_label, &text, &base.images, images))
+                    {
                         match result {
                             Ok(selection) => {
                                 text = selection.key;
-                                if let Some(picture) = selection.picture { images.insert(text.clone(), picture); }
+                                if let Some(picture) = selection.picture {
+                                    images.insert(text.clone(), picture);
+                                }
                             }
                             Err(e) => types_dialog.said = Some(e),
                         }

@@ -8161,7 +8161,7 @@ msgstr "Se não salvar, as alterações desde a última vez em que foi salvo ser
 
 #: crates/ui-egui/src/editor/document.rs:881
 msgid "Image"
-msgstr ""
+msgstr "Imagem"
 
 #: crates/ui-egui/src/editor/document.rs:879
 #: crates/ui-egui/src/lib.rs:5822
@@ -22601,3 +22601,9 @@ msgstr "Superior"
 #: crates/ui-egui/src/lib.rs:6453
 #~ msgid "Cut Geometry (CU): pick a wall, then a component whose voids cut it; Uncut Geometry takes a cut back"
 #~ msgstr ""
+
+msgid "Multiline Text"
+msgstr "Texto multilinha"
+
+msgid "Currency"
+msgstr "Moeda"

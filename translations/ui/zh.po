@@ -8161,7 +8161,7 @@ msgstr "如果不保存，自上次保存以来的更改将会丢失。"
 
 #: crates/ui-egui/src/editor/document.rs:881
 msgid "Image"
-msgstr ""
+msgstr "图像"
 
 #: crates/ui-egui/src/editor/document.rs:879
 #: crates/ui-egui/src/lib.rs:5822
@@ -22601,3 +22601,9 @@ msgstr "上"
 #: crates/ui-egui/src/lib.rs:6453
 #~ msgid "Cut Geometry (CU): pick a wall, then a component whose voids cut it; Uncut Geometry takes a cut back"
 #~ msgstr ""
+
+msgid "Multiline Text"
+msgstr "多行文本"
+
+msgid "Currency"
+msgstr "货币"

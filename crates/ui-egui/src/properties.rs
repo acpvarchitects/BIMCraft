@@ -2909,7 +2909,15 @@ impl BimApp {
         self.text_entry(ui, (id, key), current, label, hint, false)
     }
 
-    fn text_entry(&mut self, ui: &mut Ui, (id, key): (Id, &str), current: String, label: UiId, hint: &str, multiline: bool) -> Option<String> {
+    fn text_entry(
+        &mut self,
+        ui: &mut Ui,
+        (id, key): (Id, &str),
+        current: String,
+        label: UiId,
+        hint: &str,
+        multiline: bool,
+    ) -> Option<String> {
         let wid = ui.make_persistent_id(("field", id, key));
         let focused = ui.memory(|m| m.has_focus(wid));
         let mut typed = match &self.edit {
@@ -3006,7 +3014,14 @@ impl BimApp {
             match p.kind {
                 // What a formula works out, or a reporting parameter reads: shown, not typed.
                 _ if p.formula.is_some() || p.reporting => {
-                    ui.label(RichText::new(if p.kind == Holds::Currency { val.as_str().unwrap_or_default().to_string() } else { shown(kind, &val, units) }).color(pal().muted));
+                    ui.label(
+                        RichText::new(if p.kind == Holds::Currency {
+                            val.as_str().unwrap_or_default().to_string()
+                        } else {
+                            shown(kind, &val, units)
+                        })
+                        .color(pal().muted),
+                    );
                 }
                 // A family it nests of the parameter's category and one of its types (T24), picked.
                 Holds::FamilyType => {
@@ -3017,12 +3032,18 @@ impl BimApp {
                 }
                 Holds::Image => {
                     let pictures = &self.session.model.images;
-                    if let Some(result) = crate::editor::parameter_image::pick(ui, &p.name, val.as_str().unwrap_or_default(), pictures, &BTreeMap::new()) {
-                        change = Some((p.name.clone(), result.map(|selection| selection.picture.as_ref().map_or_else(|| selection.value(), |pic| json!(pic)))));
+                    if let Some(result) =
+                        crate::editor::parameter_image::pick(ui, &p.name, val.as_str().unwrap_or_default(), pictures, &BTreeMap::new())
+                    {
+                        change = Some((
+                            p.name.clone(),
+                            result.map(|selection| selection.picture.as_ref().map_or_else(|| selection.value(), |pic| json!(pic))),
+                        ));
                     }
                 }
                 Holds::MultilineText => {
-                    if let Some(typed) = self.text_entry(ui, (id, &p.name), val.as_str().unwrap_or_default().to_string(), name.id, "", true) {
+                    if let Some(typed) = self.text_entry(ui, (id, &p.name), val.as_str().unwrap_or_default().to_string(), name.id, "", true)
+                    {
                         change = Some((p.name.clone(), Ok(json!(typed))));
                     }
                 }
@@ -4082,7 +4103,9 @@ impl FamilyDialog {
             set.insert(key.clone(), v);
         }
         let mut p = json!({"name": self.family, "types": {name: set}});
-        if !self.images.is_empty() { p["images"] = json!(self.images); }
+        if !self.images.is_empty() {
+            p["images"] = json!(self.images);
+        }
         Ok(p)
     }
 }
@@ -4113,13 +4136,19 @@ impl BimApp {
                                     tb.check(key, &mut on);
                                     *typed = (if on { "1" } else { "0" }).to_string();
                                 }
-                                Holds::MultilineText => { tb.row(key, |ui, label| ui.add(TextEdit::multiline(typed).desired_rows(2)).labelled_by(label)); }
+                                Holds::MultilineText => {
+                                    tb.row(key, |ui, label| ui.add(TextEdit::multiline(typed).desired_rows(2)).labelled_by(label));
+                                }
                                 Holds::Image => {
-                                    let selected = tb.row(key, |ui, _| crate::editor::parameter_image::pick(ui, key, typed, &model.images, &d.images)).flatten();
+                                    let selected = tb
+                                        .row(key, |ui, _| crate::editor::parameter_image::pick(ui, key, typed, &model.images, &d.images))
+                                        .flatten();
                                     match selected {
                                         Some(Ok(choice)) => {
                                             *typed = choice.key;
-                                            if let Some(pic) = choice.picture { d.images.insert(typed.clone(), pic); }
+                                            if let Some(pic) = choice.picture {
+                                                d.images.insert(typed.clone(), pic);
+                                            }
                                         }
                                         Some(Err(e)) => d.error = Some(e),
                                         None => {}

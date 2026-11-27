@@ -285,3 +285,73 @@ fn a_parameter_goes_under_a_heading_of_the_familys_own_listed_after_revits_group
     // Its heading comes after the groups of Revit's the family uses.
     assert!(h.get_by_label("Finishes").rect().top() > h.get_by_label("Dimensions").rect().top());
 }
+
+fn p1_script() -> String {
+    use bimcraft_core::texture::Picture;
+    let mut png = std::io::Cursor::new(Vec::new());
+    let tile =
+        image::RgbImage::from_fn(
+            36,
+            24,
+            |x, y| {
+                if (x / 6 + y / 6) % 2 == 0 { image::Rgb([186, 116, 64]) } else { image::Rgb([104, 60, 36]) }
+            },
+        );
+    tile.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let pic = Picture::import("Walnut sample", png.get_ref()).unwrap();
+    let key = pic.id();
+    let definition = json!({"name":"Sample cabinet","parameters":[
+        {"name":"Installation","kind":"multilinetext","instance":true,"value":"Anchor to backing.\nLeave clearance."},
+        {"name":"Sample","kind":"image","instance":true,"value":key},
+        {"name":"Unit Price","kind":"currency","instance":true,"value":"134.8500"}],
+        "images":{(key):pic}, "types":{"Standard":{}},
+        "forms":[{"profile":[[0,0],[750,0],[750,450],[0,450]],"to":700}]});
+    format!("family {definition}\ncomponent {{\"family\":\"Sample cabinet\",\"type\":\"Standard\",\"at\":[0,0]}}")
+}
+
+#[test]
+fn p1_family_types_edit_multiline_currency_and_clear_an_image() {
+    let mut h = app(&p1_script());
+    h.set_size(vec2(1600.0, 1000.0));
+    h.state_mut().edit_family("Sample cabinet");
+    h.run();
+    press(&mut h, "Family Types");
+    assert_eq!(value(&h, "Parameter Value Unit Price").as_deref(), Some("134.8500"));
+    type_into(&mut h, "Parameter Value Installation", "Fasten to wall.\n\nCheck plumb.");
+    type_into(&mut h, "Parameter Value Unit Price", "-0.7654");
+    press(&mut h, "Parameter Value Sample");
+    press(&mut h, "(none)");
+    press(&mut h, "Apply");
+    let f = draft(&h);
+    let v = f.values("Standard", &Default::default()).unwrap();
+    assert_eq!(v["Installation"], bimcraft_core::family::Val::Text("Fasten to wall.\n\nCheck plumb.".into()));
+    assert_eq!(serde_json::to_value(&v["Unit Price"]).unwrap(), "-0.7654");
+    assert_eq!(serde_json::to_value(&v["Sample"]).unwrap(), Value::Null);
+}
+
+#[test]
+fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
+    let Some(folder) = std::env::var_os("BIMCRAFT_P1_DUMP") else { return };
+    let folder = std::path::Path::new(&folder);
+    std::fs::create_dir_all(folder).unwrap();
+    let script = p1_script();
+    for profile in [crate::style::Profile::BimCraft, crate::style::Profile::Rev] {
+        let name = if profile == crate::style::Profile::Rev { "rev" } else { "bimcraft" };
+        for (look, dark, light) in [("light", false, true), ("dark", true, false), ("dark-light-canvas", true, true)] {
+            let mut h = harness(&script, 0.25, profile);
+            h.set_size(vec2(1600.0, 1000.0));
+            h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+            h.state_mut().light_canvas = light;
+            let id = find(&h, |e| matches!(e, Element::Component(_)));
+            h.state_mut().selection = vec![id];
+            h.run();
+            h.run();
+            h.render().unwrap().save(folder.join(format!("p1-instance-{name}-{look}.png"))).unwrap();
+            h.state_mut().edit_family("Sample cabinet");
+            h.run();
+            press(&mut h, "Family Types");
+            h.run();
+            h.render().unwrap().save(folder.join(format!("p1-family-types-{name}-{look}.png"))).unwrap();
+        }
+    }
+}

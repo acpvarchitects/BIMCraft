@@ -475,4 +475,12 @@ fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
     run(&mut fresh, "modify", json!({"id":id,"params":{"Photograph":null}}));
     assert_eq!(values(&fresh, id)["Illustration"], key);
     assert_eq!(values(&fresh, id)["Photograph"], Value::Null);
+    let project = dir.path().join("pictured.bimcraft");
+    run(&mut fresh, "save", json!({"path":project}));
+    let mut again = Session::new();
+    run(&mut again, "open", json!({"path":project}));
+    assert_eq!(values(&again, id)["Illustration"], key);
+    assert_eq!(values(&again, id)["Photograph"], Value::Null);
+    run(&mut again, "material", json!({"name":"Unrelated","color":"#cccccc"}));
+    assert_eq!(again.model.images[&key].size(), (4, 3));
 }

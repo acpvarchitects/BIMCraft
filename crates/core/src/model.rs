@@ -4867,7 +4867,10 @@ impl Model {
             if p.reporting {
                 return Err(format!("{who}: `{k}` is a reporting parameter: its dimension says what it is, and nothing sets it"));
             }
-            if p.kind == crate::family::Kind::Image && let Some(id) = v.as_str() && !self.images.contains_key(id) {
+            if p.kind == crate::family::Kind::Image
+                && let Some(id) = v.as_str()
+                && !self.images.contains_key(id)
+            {
                 return Err(format!("{who}: image `{id}` is missing from the picture library"));
             }
             // A family type, a family it nests of its category (T24).
@@ -5830,7 +5833,10 @@ impl Model {
 
     fn resolve_in(&mut self, among: Option<BTreeSet<Id>>) {
         let edits = |id: Id, e: &Element| {
-            let values = e.family().and_then(|(name, _)| self.families.get(name)).zip(e.params())
+            let values = e
+                .family()
+                .and_then(|(name, _)| self.families.get(name))
+                .zip(e.params())
                 .map_or_else(Vec::new, |(family, params)| family.normalize_overrides(params));
             (!values.is_empty() || e.refs().iter().any(|g| g.pending().is_some())).then_some((id, values))
         };
@@ -5840,7 +5846,11 @@ impl Model {
         };
         for (id, values) in changes {
             let Some(mut e) = self.elements.get(id).cloned() else { continue };
-            if !values.is_empty() && let Some(params) = e.params_mut() { params.extend(values); }
+            if !values.is_empty()
+                && let Some(params) = e.params_mut()
+            {
+                params.extend(values);
+            }
             e.refs_mut(&mut |g| {
                 if let Some(guid) = g.pending().and_then(|i| self.elements.guid(i)) {
                     *g = guid;

@@ -2090,6 +2090,18 @@ creates a separate library definition; imported part identities are reconciled b
 or replace an existing family by GUID. A renamed type is added while the old type and its placed instances remain. Switching
 instances to the new family or type is a separate explicit edit.
 
+## Multiline Text, Image and Currency
+
+Family Types and instance Properties support three additional parameter kinds in format 21.
+
+| Kind in a command | Value | Editing and portability |
+| --- | --- | --- |
+| `multilinetext` | A string up to 4,000 characters | Enter inserts a line break. CRLF and CR become LF. Blank lines and leading and trailing spaces are retained. Other control characters are rejected. |
+| `image` | An embedded picture identifier such as `img-…`, or null | Choose an existing picture, browse for a PNG/JPEG, or select **(none)**. Family files carry one copy of each referenced picture, including images used by nested families. A project stores one canonical picture and shares it among parameters and materials. |
+| `currency` | A signed decimal string such as `"132.4950"` | The amount is stored in ten-thousandths, from `-922337203685477.5808` to `922337203685477.5807`. Whole JSON integers also work. Formulas use the family's numeric evaluator and round the result at assignment, with halfway values rounded away from zero. The numeric field uses a decimal point and displays four places. |
+
+For example, a type may set `"Unit Price": "89.9500"`, while an instance supplies its own installation instructions or photograph. The family's shared-parameter dictionary can declare these kinds as `MULTILINETEXT`, `IMAGE` and `CURRENCY`. Existing Text fields retain their single-line rules.
+
 ## Exit test (F10)
 
 0.8's exit criterion: a parametric window drawn from blank and taken all the way through, as a user does it. Two twins build the

@@ -356,7 +356,9 @@ pub(crate) fn text_choice(s: &str) -> Value {
 
 /// What was typed for a parameter of `kind`, as the value it stores; none for blank, where a type goes by the family's.
 fn text_value(kind: Holds, s: &str, who: &str) -> Result<Option<Value>, String> {
-    if kind == Holds::Image && s.is_empty() { return Ok(Some(Value::Null)); }
+    if kind == Holds::Image && s.is_empty() {
+        return Ok(Some(Value::Null));
+    }
     if kind == Holds::MultilineText {
         return bimcraft_core::family::multiline(s).map(|text| Some(json!(text)));
     }

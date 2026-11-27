@@ -8161,7 +8161,7 @@ msgstr "Zo niet, verliest u de wijzigingen sinds het laatst werd opgeslagen."
 
 #: crates/ui-egui/src/editor/document.rs:881
 msgid "Image"
-msgstr ""
+msgstr "Afbeelding"
 
 #: crates/ui-egui/src/editor/document.rs:879
 #: crates/ui-egui/src/lib.rs:5822
@@ -22601,3 +22601,9 @@ msgstr "Boven"
 #: crates/ui-egui/src/lib.rs:6453
 #~ msgid "Cut Geometry (CU): pick a wall, then a component whose voids cut it; Uncut Geometry takes a cut back"
 #~ msgstr ""
+
+msgid "Multiline Text"
+msgstr "Tekst met meerdere regels"
+
+msgid "Currency"
+msgstr "Valuta"

@@ -22601,3 +22601,9 @@ msgstr ""
 #: crates/ui-egui/src/lib.rs:6453
 #~ msgid "Cut Geometry (CU): pick a wall, then a component whose voids cut it; Uncut Geometry takes a cut back"
 #~ msgstr ""
+
+msgid "Multiline Text"
+msgstr "Tekst wielowierszowy"
+
+msgid "Currency"
+msgstr "Waluta"

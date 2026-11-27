@@ -8160,7 +8160,7 @@ msgstr "Pokud tak neučiníte, změny od posledního uložení budou ztraceny."
 
 #: crates/ui-egui/src/editor/document.rs:881
 msgid "Image"
-msgstr ""
+msgstr "Obrázek"
 
 #: crates/ui-egui/src/editor/document.rs:879
 #: crates/ui-egui/src/lib.rs:5822
@@ -22600,3 +22600,9 @@ msgstr "Horní"
 #: crates/ui-egui/src/lib.rs:6453
 #~ msgid "Cut Geometry (CU): pick a wall, then a component whose voids cut it; Uncut Geometry takes a cut back"
 #~ msgstr ""
+
+msgid "Multiline Text"
+msgstr "Víceřádkový text"
+
+msgid "Currency"
+msgstr "Měna"

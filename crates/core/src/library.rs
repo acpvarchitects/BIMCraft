@@ -688,7 +688,10 @@ impl Model {
         let mut uses = BTreeMap::new();
         self.clone().lib_refs_mut(&mut |kind, name| *uses.entry((kind.clone(), name.clone())).or_insert(0) += 1);
         for e in self.elements.values() {
-            if let Some((name, _)) = e.family() && let Some(f) = self.families.get(name) && let Some(params) = e.params() {
+            if let Some((name, _)) = e.family()
+                && let Some(f) = self.families.get(name)
+                && let Some(params) = e.params()
+            {
                 for p in f.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
                     if let Some(id) = params.get(&p.name).and_then(serde_json::Value::as_str) {
                         *uses.entry((Kind::Picture, id.to_string())).or_default() += 1;
@@ -1810,7 +1813,10 @@ impl Model {
         m.sync_library();
         let lib = m.library.clone();
         // While the families have their names: their instance parameters' values, by the parameters' GUIDs.
-        m.rekey_family_params(&|family, n| lib.guid(&Kind::FamilyParameter, &format!("{family}: {n}")).map(|g| g.to_string()), &|kind, name| lib.guid(kind, name).map(|g| g.to_string()));
+        m.rekey_family_params(
+            &|family, n| lib.guid(&Kind::FamilyParameter, &format!("{family}: {n}")).map(|g| g.to_string()),
+            &|kind, name| lib.guid(kind, name).map(|g| g.to_string()),
+        );
         m.lib_refs_mut(&mut |kind, name| {
             if let Some(g) = lib.guid(kind, name) {
                 *name = g.to_string();

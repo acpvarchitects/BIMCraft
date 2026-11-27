@@ -1752,7 +1752,7 @@ other_files(
         "Shared Parameters",
         &[],
         "{path, action?: list|create|add_group|add|load|export, group?, name?, guid?, kind?: length|number|integer|angle|area|\
-         volume|yesno|material|text|url|familytype, of?: category, description?, visible?, modifiable?, family?, instance?, \
+         volume|yesno|material|text|multilinetext|image|currency|url|familytype, of?: category, description?, visible?, modifiable?, family?, instance?, \
          under?: constraints|construction|dimensions|graphics|identity-data|materials-and-finishes|text|visibility|electrical|\
          mechanical|plumbing|structural|data|other, replace?} a shared parameters file, as Revit's Manage > Shared Parameters \
          keeps one: a plain-text file of the user's own at `path` (given on every call; it is never part of the project), in \
@@ -1912,7 +1912,7 @@ other_files(
         "family_parameter_add",
         "Add Family Parameters",
         &[],
-        "{families: [..], parameters: [{name, kind?: length|number|angle|yesno|material|text, instance?: true, value?, formula?, group?, \
+        "{families: [..], parameters: [{name, kind?: length|number|angle|yesno|material|text|multilinetext|image|currency, instance?: true, value?, formula?, group?, \
          definition?: GUID}]} new parameters added to each family, all or none. A type parameter's `value` is every type's until a type \
          sets its own. `definition` ties it to a dictionary's or a project parameter's GUID, so a family's and the project's are one \
          parameter. A name a family has already is skipped and listed",
@@ -2010,7 +2010,7 @@ other_files(
         "Load Family",
         &[],
         "{name?, category?: furniture|casework|plumbing|lighting|generic|door|window, parameters?: [{name, kind?: length|number|\
-         integer|angle|area|volume|yesno|material|text|url|familytype, instance?, value?, formula?, group?: constraints|\
+         integer|angle|area|volume|yesno|material|text|multilinetext|image|currency|url|familytype, instance?, value?, formula?, group?: constraints|\
          construction|dimensions|graphics|identity-data|materials-and-finishes|text|visibility|electrical|mechanical|plumbing|\
          structural|data|other, shared?: guid, reporting?, of?: category}], parameter?: {name, rename?, …a parameter's \
          fields}, delete_parameter?: [name, …], types?: {type: {parameter: value}}, forms?: [{host?: {plane: guid} | {line: guid, face: \
@@ -16220,11 +16220,18 @@ fn material(s: &mut Session, p: &Value) -> R {
 fn prune_images(m: &mut Model) {
     let mut used: BTreeSet<&str> =
         m.materials.values().filter_map(|x| x.texture.as_ref()).filter(|t| t.kind == Kind::Image).map(|t| t.image.as_str()).collect();
-    for family in m.families.values() { family.image_ids(&mut used); }
+    for family in m.families.values() {
+        family.image_ids(&mut used);
+    }
     for e in m.elements.values() {
-        if let Some((name, _)) = e.family() && let Some(f) = m.families.get(name) && let Some(params) = e.params() {
+        if let Some((name, _)) = e.family()
+            && let Some(f) = m.families.get(name)
+            && let Some(params) = e.params()
+        {
             for p in f.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
-                if let Some(id) = params.get(&p.name).and_then(Value::as_str) { used.insert(id); }
+                if let Some(id) = params.get(&p.name).and_then(Value::as_str) {
+                    used.insert(id);
+                }
             }
         }
     }
@@ -18471,7 +18478,9 @@ fn favorite(s: &mut Session, p: &Value) -> R {
                 let mut family = entry.family.clone();
                 let mut pictures = BTreeMap::new();
                 family.take_pictures(&mut pictures).map_err(|e| bad(c, e))?;
-                m.images.extend(pictures);
+                for (id, picture) in pictures {
+                    m.images.entry(id).or_insert(picture);
+                }
                 m.families.insert(as_name.clone(), family);
                 m.adopt_materials();
             }
@@ -19273,17 +19282,24 @@ fn modify(s: &mut Session, p: &Value) -> R {
             }
         }
         let mut e2 = serde_json::from_value::<Element>(v).map_err(|e| bad(c, format!("element {id}: {e}")))?;
-        if let Some((family, _)) = e2.family() && let Some(family) = m.families.get(family) && let Some(params) = e2.params_mut() {
+        if let Some((family, _)) = e2.family()
+            && let Some(family) = m.families.get(family)
+            && let Some(params) = e2.params_mut()
+        {
             for p in family.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
                 if fields.get("params").and_then(|v| v.get(&p.name)).is_some_and(Value::is_null) {
                     // A cleared instance picture stays empty even if the family supplies a default.
                     params.insert(p.name.clone(), Value::Null);
                 }
-                if let Some(v) = params.get_mut(&p.name) && v.is_object() {
+                if let Some(v) = params.get_mut(&p.name)
+                    && v.is_object()
+                {
                     let picture: crate::texture::Picture = serde_json::from_value(v.take()).map_err(|err| bad(c, err))?;
                     let key = picture.id();
                     *v = json!(key);
-                    if !m.images.contains_key(&key) { pictures.entry(key).or_insert(picture); }
+                    if !m.images.contains_key(&key) {
+                        pictures.entry(key).or_insert(picture);
+                    }
                 }
             }
         }
