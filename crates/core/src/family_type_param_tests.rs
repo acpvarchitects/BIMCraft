@@ -119,6 +119,35 @@ fn an_instance_value_in_the_project_swaps_the_component() {
 }
 
 #[test]
+fn a_binding_that_breaks_an_unselected_family_type_choice_is_refused() {
+    let mut s = cabinet(false);
+    run(&mut s, "family", json!({"name": "Cabinet", "parameter": {"name": "Handle", "instance": true}}));
+    let mut pull = part("generic", "Shallow", 40.0, 20.0, 10.0, false);
+    pull["parameters"] = json!([{"name": "Height", "value": 10}, {"name": "Recess", "value": 2}]);
+    pull["types"]["Deep"] = json!({"Height": 30});
+    pull["forms"][0]["to"] = json!("Height - Recess");
+    run(&mut s, "family", json!({"name": "Cabinet", "nest": {"name": "Pull", "definition": pull}}));
+    let selected = choice("Pull", "Shallow");
+    assert_eq!(top(&mut s, "Small", json!({})), 830.0);
+    assert_eq!(top(&mut s, "Small", json!({"Handle": selected})), 808.0);
+    let guid = s.model.families["Cabinet"].nested_instances[0].guid;
+    let before = s.model.to_json().unwrap();
+    let edit = json!({"name": "Cabinet", "nested_instance": {"guid": guid, "params": {"Recess": 10}}});
+    let message = match s.execute("family", &edit) {
+        Err(e) => e,
+        Ok(_) => {
+            let f = &s.model.families["Cabinet"];
+            let values = f.values("Small", &[("Handle".into(), selected)].into()).unwrap();
+            panic!("family accepted the binding; the Shallow Pull preview has {} pieces", f.instance_pieces(0, &values).len());
+        }
+    };
+    for detail in ["Handle", "Pull", "Shallow", "sweeps nothing"] {
+        assert!(message.contains(detail), "{message}");
+    }
+    assert_eq!(s.model.to_json().unwrap(), before, "the previous family and its choices survive the refused edit");
+}
+
+#[test]
 fn a_family_type_value_must_name_a_nested_family_of_its_category() {
     let mut s = cabinet(false);
     let e = err(&mut s, "family", json!({"name": "Cabinet", "types": {"Big": {"Handle": choice("Shelf", "S")}}}));
