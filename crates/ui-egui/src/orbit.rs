@@ -59,6 +59,8 @@ use crate::{BimApp, Status, Tool, icon_button};
 
 /// What a picture is of: the model, the camera, the elements tinted, the ground it is drawn on (which says whether it is dark
 /// too), whether the card drew it, the section box it is cut to while one is dragged, and the caps it shows.
+mod refine;
+
 type Shot = (Arc<Model>, Camera, Vec<(Id, Rgb)>, Color32, bool, Option<(P3, P3)>, Option<Arc<Caps>>);
 
 /// A model's mesh for the card, or why the card can't draw it.
@@ -381,6 +383,7 @@ pub struct Orbit {
     /// How big the last picture was drawn, points, which a wait shows it at.
     picture_size: Option<egui::Vec2>,
     fit_worker: Option<crate::view_worker::Latest<FitJob, FitDone>>,
+    refinement: refine::Refinement,
     fit_target: Option<Camera>,
     fit_requested: Option<Camera>,
     fit_from: Option<Camera>,
@@ -485,6 +488,7 @@ impl Default for Orbit {
             loading_error: None,
             picture_size: None,
             fit_worker: None,
+            refinement: Default::default(),
             fit_target: None,
             fit_requested: None,
             fit_from: None,
@@ -2759,6 +2763,11 @@ impl BimApp {
             Some(Ask::Plane(end)) => self.triad_plane(end, cam.target),
             Some(Ask::Level) => self.triad_level(),
             _ => {}
+        }
+        // Navigation and picks for this frame are complete. Only its final camera may accept a
+        // prepared scene, and the next frame will draw and pick from that scene together.
+        if let Some(camera) = self.orbit.camera {
+            self.orbit.refine_project(ui.ctx(), &self.session.model, camera, &mut self.card);
         }
         // A camera view remembers where the hand, the wheel and the 3D mouse left it: once they let it be, its eye and target are written
         // back, so leaving the view and returning comes back to the same place (and Properties shows them). A view drawn

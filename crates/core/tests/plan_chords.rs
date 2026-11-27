@@ -142,3 +142,24 @@ fn a_revolved_form_can_reach_the_plan_range_only_when_refined() {
     assert!(!visible(0.00001));
     assert!(visible(1.0));
 }
+
+#[test]
+fn a_finer_revolution_that_recedes_below_the_view_depth_stays_hidden() {
+    let mut s = Session::new();
+    s.execute(
+        "family",
+        &json!({"name":"Sleeve","types":{"One":{}},"forms":[{
+            "profile":[[19900,0],[20000,0],[20000,500],[19900,500]],"axis":[[0,0],[0,1]],"to":360
+        }]}),
+    )
+    .unwrap();
+    // The 32-sided ring has a vertex at its highest point. The fine ring misses it by more than 0.03 mm.
+    let offset = s.model.shown_range(100000).depth - 19999.97;
+    let id = s.execute("component", &json!({"family":"Sleeve","at":[0,0],"offset":offset})).unwrap()["id"].as_u64().unwrap();
+    let shown = |scale| {
+        let v = View { scale, cx: 0.0, cy: 250.0, width: 800, height: 600, angle: 0.0 };
+        draw(&s.model, 100000, v).owners.contains(&Some(id))
+    };
+    assert!(shown(0.00001));
+    assert!(!shown(1.0));
+}

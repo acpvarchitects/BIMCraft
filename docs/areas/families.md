@@ -1286,11 +1286,10 @@ isn't a parameter, and its handle isn't drawn.
 
 A floor plan uses the view scale for visible curved components. The target deviation is half a pixel in model units,
 rounded down to a power of two. Arcs, circles, swept paths and revolves use the number of segments their radius needs,
-between 32 and 2,048 per turn. The finest target is 1/16 mm. At either limit a chord may stray farther than half a pixel. Zoom to Fit, exports of model geometry and 3D views use
-the usual family mesh.
+between 32 and 2,048 per turn. The finest target is 1/16 mm. At either limit a chord may stray farther than half a pixel. Framing and model exports use the usual family mesh.
 
 An ordinary build measures its curves' largest chord error. Only a component that can change and whose padded box meets
-the view needs a finer build. A floor plan keeps a form when the ordinary or the finer mesh reaches its view range. A family editor floor plan takes its projection and cut from that same mesh. A fine build
+the view needs a finer build. The displayed mesh determines whether the form reaches the plan's view range. A family editor floor plan takes its projection and cut from that same mesh. A fine build
 that reaches a geometry or CSG limit falls back to the ordinary shape. The drawing cache keys local geometry by family
 definitions, type, instance values, mirroring, adaptive placement and tolerance. The cache retains at most 64 MiB.
 
@@ -1298,6 +1297,18 @@ A section or elevation uses the logical drawing scale for both the cut overlay a
 The drawing window, crop and depth range determine which placed shapes need finer curves.
 Conservative bounds of the authored profile enclose curved edges between the ordinary mesh vertices.
 An unknown envelope remains eligible for drawing. Framing and datum extents use their ordinary geometry.
+
+### Curves in the project 3D view
+
+After the camera rests for 200 milliseconds, the project view can replace visible curves with finer meshes. A parallel
+camera uses its scale. A perspective camera uses the scale at each placement's nearest corner. A half-octave margin
+keeps small camera movements from toggling between segment counts. The view spends its triangle allowance on the nearest
+placements first, counting each copy. Copies of the same family geometry and resolution share one GPU shape.
+
+The ordinary scene stays available while the new geometry and picking data are prepared. A camera move, model edit
+or view change makes a pending result obsolete. A placement edit can retain an already-budgeted local mesh. Changes to its shape inputs or family library return it to ordinary detail until the next budgeted camera pass. A streamed model keeps its ordinary mesh. The refinement worker checks
+free memory before starting. On the GPU the current mesh stays available during upload, including when the new mesh
+does not fit. Scene and model exports keep using the ordinary meshes.
 
 ## Blends, sweeps and swept blends
 

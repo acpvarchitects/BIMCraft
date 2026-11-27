@@ -4012,11 +4012,8 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
         let mut pieces = components.pieces(c);
         d.owner = Some(id);
         if !up && !pieces.is_empty() {
-            let (bottom, top) = components.heights(c);
-            let reaches = |bottom, top| bottom < range.cut && top > range.depth || over_cut(m, e, &range, bottom);
-            let fine = components.fine_heights(c);
-            if reaches(bottom, top) || fine.is_some_and(|(lo, hi)| reaches(lo, hi)) {
-                let top = fine.map_or(top, |(_, hi)| hi);
+            let (bottom, top) = pieces.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.bottom), hi.max(p.top)));
+            if bottom < range.cut && top > range.depth || over_cut(m, e, &range, bottom) {
                 if range.under(top) {
                     underlay.insert(id);
                 }

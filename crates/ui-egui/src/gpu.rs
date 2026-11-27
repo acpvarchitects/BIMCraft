@@ -1144,6 +1144,15 @@ impl Gpu {
     /// Starts the large first upload away from the interface thread. A result belongs to its exact mesh snapshot.
     /// Tests that call `draw` directly retain the synchronous path there.
     pub(crate) fn prepare_upload(&mut self, ctx: &egui::Context, mesh: &Arc<Mesh>) -> Result<bool, String> {
+        self.prepare_upload_mode(ctx, mesh, false)
+    }
+
+    /// Stage a camera refinement while the old mesh remains available for drawing and picking.
+    pub(crate) fn prepare_refinement(&mut self, ctx: &egui::Context, mesh: &Arc<Mesh>) -> Result<bool, String> {
+        self.prepare_upload_mode(ctx, mesh, true)
+    }
+
+    fn prepare_upload_mode(&mut self, ctx: &egui::Context, mesh: &Arc<Mesh>, beside: bool) -> Result<bool, String> {
         if self.mesh.as_ref().is_some_and(|u| Arc::ptr_eq(&u.mesh, mesh)) || self.unpark(mesh) {
             return Ok(true);
         }
@@ -1151,17 +1160,26 @@ impl Gpu {
             && Arc::ptr_eq(&done.mesh, mesh)
         {
             let up = done.uploaded?;
-            self.card_bytes = self.card_bytes.min(up.room.saturating_add(self.parked_bytes()));
+            let old = if beside { self.mesh.as_ref().map_or(0, |current| current.held) } else { 0 };
+            self.card_bytes = self.card_bytes.min(up.room.saturating_add(self.parked_bytes()).saturating_add(old));
             self.mesh = Some(up);
             return Ok(true);
         }
         if !self.upload_requested.as_ref().is_some_and(|m| Arc::ptr_eq(m, mesh)) {
-            self.mesh = None;
+            let mut room = self.room();
+            if beside {
+                room.bytes = room.bytes.saturating_sub(self.mesh.as_ref().map_or(0, |up| up.held));
+                if room.bytes < self.vertex_bytes.min(2 << 20) {
+                    return Err(TOO_LITTLE.into());
+                }
+            } else {
+                self.mesh = None;
+            }
             let job = UploadJob {
                 device: self.device.clone(),
                 queue: self.queue.clone(),
                 vertex_bytes: self.vertex_bytes,
-                room: self.room(),
+                room,
                 mesh: Arc::clone(mesh),
             };
             let wake = ctx.clone();
@@ -2360,6 +2378,31 @@ mod tests {
         // Without them, the card's picture is hollow again: the same camera and box draw anew.
         gpu.draw_capped(&mesh, &cam, &[], PAPER, mesh.section_box, None).unwrap();
         assert!(differ(&read(&gpu), &hollow.rgba) * 10 < capped);
+    }
+
+    #[test]
+    fn refinement_upload_keeps_the_current_mesh_until_the_new_one_fits() {
+        let Some(mut gpu) = headless() else { return };
+        let s = sample();
+        let (scene, look) = (Scene::new(&s.model), Look::of_3d(&s.model));
+        let cam = scene.fit_in(AZIMUTH, ELEVATION, 320, 200, &look);
+        let original = Arc::new(Mesh::new(&scene, &look).unwrap());
+        let next = Arc::new(Mesh::new(&scene, &look).unwrap());
+        gpu.draw(&original, &cam, &[], PAPER).unwrap();
+        let ctx = egui::Context::default();
+        let capacity = gpu.card_bytes;
+        gpu.card_bytes = gpu.holding();
+        assert!(gpu.prepare_refinement(&ctx, &next).is_err());
+        assert!(Arc::ptr_eq(&gpu.mesh.as_ref().unwrap().mesh, &original));
+        gpu.card_bytes = capacity;
+        assert!(!gpu.prepare_refinement(&ctx, &next).unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !gpu.prepare_refinement(&ctx, &next).unwrap() {
+            assert!(Arc::ptr_eq(&gpu.mesh.as_ref().unwrap().mesh, &original));
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(Arc::ptr_eq(&gpu.mesh.as_ref().unwrap().mesh, &next));
     }
 
     #[test]
