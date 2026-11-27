@@ -435,8 +435,7 @@ the session's, Fine when a family opens). Its views draw a form its settings lea
 **halftone**, as Revit's family views grey it, so it can still be seen and picked; Preview Visibility on leaves it out, as the
 project would. The plans and elevations take it into the ghost component of forms the type hides (`views.rs::ghosts`), which a
 door's or a window's now has too: a generic copy of the family, its wall's thickness a parameter, placed at the opening's
-frame. {3D} ghosts the forms its Detail Level leaves out in the ghost material. Model lines and model text in families, and
-symbolic lines drawn in elevations, are not here.
+frame. {3D} ghosts the forms its Detail Level leaves out in the ghost material. Drawing model lines, model text and elevation symbols in the family editor remains a desktop follow-up.
 
 ## Manage in the family document
 
@@ -514,6 +513,21 @@ A family's `lines` are its reference lines (T18), each `start` to `end` drawn on
 host's through it (`horizontal`), square to that through it (`vertical`), and square to it at each end (`start`, `end`), their
 origin the line's start (`end`'s its end), so what is drawn on one turns with it when its constraints turn it (F7c, below).
 A line may be drawn on an earlier line's plane, never a later one's.
+
+The `family` command also accepts straight `model_lines`. Each line has a `start` and an `end` in family coordinates,
+an optional `host` (default Ref. Level), and a part id and GUID. Both endpoints must lie on the host. Replace the list
+with `model_lines`, patch a line by id or GUID with `model_line`, or remove it with `delete_model_line`. Removing a line
+takes it out of any dimension that references it. Earlier families open with an empty list.
+
+A family dimension references a model line with `{"model_line": guid}` for its edge or
+`{"model_line": guid, "point": "start" | "end"}` for an endpoint. An aligned dimension measures to the plane through the
+line perpendicular to its host. An Align lock keeps that edge on its reference as a type changes. A labelled endpoint
+dimension can change the length of the line. Model lines and dimension references to them belong to FORMAT 21.
+
+Placed components show their lines in project plans, sections, elevations and 3D. Selecting a line selects its
+component. Project plans draw lines that reach the view range, including a line that lies below the component's
+solid forms. The line's Visibility Settings and subcategory control its appearance. Door and window lines follow
+the opening's hand, facing, origin and wall placement.
 
 A form's `host` is a `PlaneRef`, `{"plane": guid}` or `{"line": guid, "face": …}`, Ref. Level when none: its profile is
 drawn in the host's axes and `from` and `to` run along its normal (Revit's Extrusion Start and End); a revolve turns in it
@@ -1313,6 +1327,18 @@ The ordinary scene stays available while the new geometry and picking data are p
 or view change makes a pending result obsolete. A placement edit can retain an already-budgeted local mesh. Changes to its shape inputs or family library return it to ordinary detail until the next budgeted camera pass. A streamed model keeps its ordinary mesh. The refinement worker checks
 free memory before starting. On the GPU the current mesh stays available during upload, including when the new mesh
 does not fit. Scene and model exports keep using the ordinary meshes.
+
+### Finding components for a floor plan
+
+The plan uses a 4,096 mm grid to find component forms and model lines in the viewport and a one-screen margin.
+The index keeps their bounds separate. A nearby line can draw and pick independently of a distant form in the same
+family. The query spans every level and checks the plan's current height range. Unknown envelopes remain candidates,
+and a family's plan symbols remain candidates on the placement's level. Very large placements are checked directly.
+
+A project's immutable snapshots share an index per family-library generation. A pan reuses it. An edit updates the changed
+owners and placements depending on their levels, hosts or the host's references. Changing host types updates hosted
+placements. Once the last placement of a parameterized shape is removed, its key and local bounds are released.
+Two workers asking for the same generation share one build.
 
 ## Blends, sweeps and swept blends
 

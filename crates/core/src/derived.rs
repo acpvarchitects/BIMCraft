@@ -578,6 +578,8 @@ impl Lookup {
 /// types too: a `&mut Model` change to any of those, outside a command, must reset `Derived` or replace the model.
 #[derive(Default)]
 pub struct Derived {
+    /// Project snapshots share revision-keyed component bounds used by viewport drawing.
+    pub(crate) component_index: crate::component_geometry::index::Store,
     /// The lookup, with the elements' token and version it is of.
     now: Mutex<Option<(u64, u64, Arc<Lookup>)>>,
     /// The lookup of the model this was copied from, with the token and version of the elements it is of.
@@ -782,6 +784,7 @@ impl Clone for Derived {
     /// were cloned from the elements this lookup is of, as they were then.
     fn clone(&self) -> Derived {
         Derived {
+            component_index: self.component_index.clone(),
             now: Mutex::new(None),
             parent: self.current(),
             shafts: Mutex::new(None),
