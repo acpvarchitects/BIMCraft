@@ -7106,7 +7106,7 @@ msgstr "Skupiny rovnoběžných čar: výkresové v mm na papíře, stejné v li
 #: crates/ui-egui/src/editor/document.rs:668
 #: crates/ui-egui/src/parameters.rs:1364
 #: crates/ui-egui/src/parameters.rs:1425
-#: crates/ui-egui/src/properties.rs:4915
+#: crates/ui-egui/src/properties.rs:4884
 msgid "Family"
 msgstr "Rodina"
 
@@ -8555,7 +8555,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/extrusion.rs:279
 #: crates/ui-egui/src/properties.rs:293
 #: crates/ui-egui/src/properties.rs:302
-#: crates/ui-egui/src/properties.rs:4915
+#: crates/ui-egui/src/properties.rs:4884
 msgid "Host"
 msgstr "Hostitel"
 
@@ -9257,7 +9257,7 @@ msgstr ""
 msgid "It goes from the family's draft; Load into Project takes it out of the project's."
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:4927
+#: crates/ui-egui/src/properties.rs:4896
 msgid "It goes with its host: move the host, or change the instance in its family."
 msgstr ""
 
@@ -11480,7 +11480,7 @@ msgstr ""
 msgid "Nested Instances"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:4921
+#: crates/ui-egui/src/properties.rs:4890
 msgid "Nested in"
 msgstr ""
 
@@ -16632,7 +16632,7 @@ msgstr ""
 msgid "Shared Family Already Loaded"
 msgstr "Sdílená rodina je již načtena"
 
-#: crates/ui-egui/src/properties.rs:4903
+#: crates/ui-egui/src/properties.rs:4872
 msgid "Shared Nested Instance"
 msgstr ""
 
@@ -19872,7 +19872,7 @@ msgstr ""
 #: crates/ui-egui/src/parameters.rs:59
 #: crates/ui-egui/src/parameters.rs:1444
 #: crates/ui-egui/src/properties.rs:4761
-#: crates/ui-egui/src/properties.rs:4915
+#: crates/ui-egui/src/properties.rs:4884
 msgid "Type"
 msgstr "Typ"
 
