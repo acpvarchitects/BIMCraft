@@ -1622,6 +1622,18 @@ host's flexed frame, so it turns with the pivot (F7d, *Dimensions and constraint
 by an instance `Swing Angle` and finds it, and the door's IFC body, as drawn by hand at 45°. An instance's `angle` may also
 read an instance parameter.
 
+A `familytype` parameter chooses a type of a family nested in the host. Its `of` category limits
+the available choices. Use `{"family":"Handle", "type":"Lever"}` as a parameter default, a value in a host type,
+or an instance override. Set a nested instance’s `label` to the parameter name. The family command reports
+the available choices by parameter. A newly attached label with an empty value starts with the nested
+instance’s own family and type. A later empty choice uses the instance’s authored family and type.
+An unlabelled instance also uses its authored family and type.
+
+Choice formulas may refer to another family-type parameter of the same category or use
+`if(condition, choice_a, choice_b)`. Associating a child’s family-type parameter with a host parameter
+requires the child to include the choices in the host. A shared instance keeps its project element GUID
+when a choice changes it to another shared family. Schedules and IFC show the chosen family and type.
+
 In the family document (`editor/nested.rs`): Insert > Load Family loads a family file into the family, asking Family Already
 Exists and Shared Family Already Loaded against its nested families (`exists.rs`'s `After::Nest`); Create > Component (CM) places
 an instance of one, picked in the Options Bar, by a click in a plan or an elevation, on that view's work plane (from {3D} the floor
@@ -1644,8 +1656,7 @@ says an older build would leave both fields out of a file.
 
 Shared parameters match by GUID across a rename. Two ordinary parameters match by their case-sensitive name.
 Both parameters must have the same kind and Type/Instance setting.
-Reporting parameters never carry values over. Family Type parameters also require the same `of` category; their values remain
-null until nested-family support. Neither compatible version is driven by
+Reporting parameters never carry values over. Family Type parameters also require the same `of` category and a choice available in the incoming definition. Neither compatible version is driven by
 a formula. Incoming formulas always belong to the new definition. Project-only types remain, keeping compatible values;
 new parameters and types use the incoming values. Placed instances keep their explicit values under the new shared name,
 as do parameter associations on nested instances. A reload is refused if a held value would move to an incompatible
