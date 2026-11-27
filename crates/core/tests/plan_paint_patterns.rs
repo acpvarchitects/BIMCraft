@@ -110,7 +110,8 @@ fn time_plan_paint_for_repeated_facade_panels() {
     use std::time::Instant;
     let mut s = setup(vec![json!({"guid":FORM,"profile":[[0,0],[1000,0],[1000,600],[0,600]],"to":200})]);
     let id = place(&mut s, 0.0, 0.0);
-    let mut clean = s.clone();
+    let mut clean = Session::new();
+    clean.model = s.model.clone();
     paint(&mut s, id, json!("end"));
     let camera = View { cx: 6000.0, cy: 3000.0, width: 800, height: 500, scale: 0.05, angle: 0.0 };
     for (name, session) in [("plain", &mut clean), ("painted", &mut s)] {
