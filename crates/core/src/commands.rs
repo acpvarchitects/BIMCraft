@@ -18476,11 +18476,7 @@ fn favorite(s: &mut Session, p: &Value) -> R {
                     }
                 }
                 let mut family = entry.family.clone();
-                let mut pictures = BTreeMap::new();
-                family.take_pictures(&mut pictures).map_err(|e| bad(c, e))?;
-                for (id, picture) in pictures {
-                    m.images.entry(id).or_insert(picture);
-                }
+                family.intern_pictures(&mut m.images).map_err(|e| bad(c, e))?;
                 m.families.insert(as_name.clone(), family);
                 m.adopt_materials();
             }

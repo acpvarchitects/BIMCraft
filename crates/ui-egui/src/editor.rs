@@ -980,7 +980,9 @@ impl FamilyEditor {
             // What a ghosted form is made of.
             m.materials
                 .insert(GHOST.into(), bimcraft_core::model::Material { color: [150, 150, 150], transparency: 65, ..Default::default() });
-            m.families.insert(name.to_string(), family.clone());
+            let mut local = family.clone();
+            local.intern_pictures(&mut m.images)?;
+            m.families.insert(name.to_string(), local);
         }
         let place = |s: &mut Session, id: &str, p: Value| s.execute(id, &p);
         // Its forms stand where its planes are drawn: its insertion point at its origin (O1).

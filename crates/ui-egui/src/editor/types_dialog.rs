@@ -300,6 +300,7 @@ fn table(ed: &mut FamilyEditor, ui: &mut Ui, materials: &[String], base: &Model)
 /// Row `i` of the table: its name (selecting it), its value, its formula and its lock. Whether its name was clicked.
 fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, Val>, materials: &[String], base: &Model) -> bool {
     let h = ui.spacing().interact_size.y;
+    let owner = (ed.name.clone(), ed.types.get(ed.picked).map(|(name, _)| name.clone()));
     let FamilyEditor { params, types, picked, types_dialog, dimensions, nested, images, .. } = ed;
     let p = &mut params[i];
     let name = p.name.trim().to_string();
@@ -359,7 +360,7 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
                 }
                 Holds::Image => {
                     if let Some(result) =
-                        cell(ui, VALUE_W, |ui| super::parameter_image::pick(ui, &value_label, &text, &base.images, images))
+                        cell(ui, VALUE_W, |ui| super::parameter_image::pick(ui, &owner, &value_label, &text, &base.images, images))
                     {
                         match result {
                             Ok(selection) => {

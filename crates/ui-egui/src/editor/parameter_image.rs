@@ -25,12 +25,13 @@ fn load(path: &std::path::Path) -> Result<Picture, String> {
 
 pub(crate) fn pick(
     ui: &mut Ui,
+    owner: impl std::hash::Hash,
     label: &str,
     current: &str,
     project: &BTreeMap<String, Picture>,
     draft: &BTreeMap<String, Picture>,
 ) -> Option<Result<Selection, String>> {
-    let id = ui.make_persistent_id(("family-parameter-image", label));
+    let id = ui.make_persistent_id(("family-parameter-image", owner, label));
     let selected = draft.get(current).or_else(|| project.get(current));
     let mut selection = None;
     ui.horizontal(|ui| {

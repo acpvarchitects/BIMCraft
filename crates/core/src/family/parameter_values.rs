@@ -127,6 +127,23 @@ impl Family {
         Ok(())
     }
 
+    fn image_bindings(&self, i: usize) -> Vec<String> {
+        let inst = &self.nested_instances[i];
+        if inst.params.is_empty() {
+            return Vec::new();
+        }
+        let families = self.instance_families(inst);
+        inst.params
+            .iter()
+            .filter_map(|(name, expr)| {
+                let super::Expr::Formula(value) = expr else { return None };
+                let literal = !self.parameters.iter().any(|p| p.name == *value);
+                (literal && families.iter().any(|n| n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)))
+                    .then(|| name.clone())
+            })
+            .collect()
+    }
+
     pub(crate) fn image_ids<'a>(&'a self, out: &mut BTreeSet<&'a str>) {
         for p in self.parameters.iter().filter(|p| p.kind == Kind::Image) {
             for value in std::iter::once(&p.value).chain(self.types.values().filter_map(|set| set.get(&p.name))) {
@@ -135,15 +152,9 @@ impl Family {
                 }
             }
         }
-        for inst in &self.nested_instances {
-            for (name, binding) in &inst.params {
-                if let super::Expr::Formula(id) = binding
-                    && id.starts_with("img-")
-                    && self.nested.iter().any(|n| {
-                        (inst.label.is_some() || n.name == inst.family)
-                            && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)
-                    })
-                {
+        for (i, inst) in self.nested_instances.iter().enumerate() {
+            for name in self.image_bindings(i) {
+                if let Some(super::Expr::Formula(id)) = inst.params.get(&name) {
                     out.insert(id);
                 }
             }
@@ -176,6 +187,19 @@ impl Family {
         for n in &mut self.nested {
             n.family.take_pictures(incoming)?;
         }
+        Ok(())
+    }
+
+    /// Install a portable definition's payloads into a project or preview. The definition keeps its content keys.
+    pub fn intern_pictures(&mut self, library: &mut BTreeMap<String, crate::texture::Picture>) -> Result<(), String> {
+        let mut pictures = BTreeMap::new();
+        self.take_pictures(&mut pictures)?;
+        self.check_images(|id| library.contains_key(id) || pictures.contains_key(id))?;
+        pictures.retain(|id, _| !library.contains_key(id));
+        if library.len() + pictures.len() > crate::texture::MAX_IMAGES {
+            return Err(format!("the project holds up to {} pictures", crate::texture::MAX_IMAGES));
+        }
+        library.extend(pictures);
         Ok(())
     }
 
@@ -213,15 +237,9 @@ impl Family {
                 }
             }
         }
-        for inst in &mut self.nested_instances {
-            for (name, expr) in &mut inst.params {
-                if let super::Expr::Formula(id) = expr
-                    && !self.parameters.iter().any(|p| p.name == *id)
-                    && self.nested.iter().any(|n| {
-                        (inst.label.is_some() || n.name == inst.family)
-                            && n.family.parameters.iter().any(|p| p.name == *name && p.kind == Kind::Image)
-                    })
-                {
+        for i in 0..self.nested_instances.len() {
+            for name in self.image_bindings(i) {
+                if let Some(super::Expr::Formula(id)) = self.nested_instances[i].params.get_mut(&name) {
                     visit(id);
                 }
             }

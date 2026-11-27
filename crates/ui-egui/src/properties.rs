@@ -3032,9 +3032,14 @@ impl BimApp {
                 }
                 Holds::Image => {
                     let pictures = &self.session.model.images;
-                    if let Some(result) =
-                        crate::editor::parameter_image::pick(ui, &p.name, val.as_str().unwrap_or_default(), pictures, &BTreeMap::new())
-                    {
+                    if let Some(result) = crate::editor::parameter_image::pick(
+                        ui,
+                        (id, &self.selection),
+                        &p.name,
+                        val.as_str().unwrap_or_default(),
+                        pictures,
+                        &BTreeMap::new(),
+                    ) {
                         change = Some((
                             p.name.clone(),
                             result.map(|selection| selection.picture.as_ref().map_or_else(|| selection.value(), |pic| json!(pic))),
@@ -4141,7 +4146,16 @@ impl BimApp {
                                 }
                                 Holds::Image => {
                                     let selected = tb
-                                        .row(key, |ui, _| crate::editor::parameter_image::pick(ui, key, typed, &model.images, &d.images))
+                                        .row(key, |ui, _| {
+                                            crate::editor::parameter_image::pick(
+                                                ui,
+                                                (&d.family, &d.name),
+                                                key,
+                                                typed,
+                                                &model.images,
+                                                &d.images,
+                                            )
+                                        })
                                         .flatten();
                                     match selected {
                                         Some(Ok(choice)) => {

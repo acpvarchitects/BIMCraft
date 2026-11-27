@@ -1397,7 +1397,7 @@ impl BimApp {
                                 edit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, tf("Value of {}", &[&label])));
                             } else if r.kind == Holds::Image {
                                 let draft = r.picture.iter().map(|p| (r.value.clone(), p.clone())).collect();
-                                match crate::editor::parameter_image::pick(ui, &tf("Value of {}", &[&label]), &r.value, &model.images, &draft) {
+                                match crate::editor::parameter_image::pick(ui, (i, &r.name), &tf("Value of {}", &[&label]), &r.value, &model.images, &draft) {
                                     Some(Ok(selection)) => {
                                         if selection.key != r.value || selection.picture.is_some() { r.picture = selection.picture; }
                                         r.value = selection.key;
