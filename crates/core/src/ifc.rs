@@ -1406,33 +1406,72 @@ fn member_quantities(
     values
 }
 
-/// What a wall measures, for its `Qto_WallBaseQuantities`: its length along its axis, its thickness and height, its side
-/// (length by height, m²) and that less the doors and windows in it (`holes`, as (width, height, sill), each cut to the
-/// wall's height), and both through its thickness (m³), its joins aside. An attached wall has no single height; its
-/// volumes follow its clipped prisms, its side areas those volumes over its thickness.
-fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, holes: &[(f64, f64, f64)]) -> Vec<(&'static str, &'static str, f64)> {
+/// Volume removed by the shaped openings after rectangular openings have been taken out of the wall. Cutting each
+/// remaining prism by every void handles overlaps, wall ends, and the bases and tops of attached walls.
+fn shaped_cut_volume(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> Option<f64> {
+    if voids.is_empty() {
+        return Some(0.0);
+    }
+    use crate::view3d::{cross, dot, sub};
+    let volume = |tris: &[[P3; 3]]| {
+        let Some([origin, _, _]) = tris.first().copied() else { return 0.0 };
+        tris.iter().map(|[a, b, c]| dot(sub(*a, origin), cross(sub(*b, origin), sub(*c, origin)))).sum::<f64>().abs() / 6.0
+    };
+    let mut cut = 0.0;
+    let mut meter = crate::csg::Meter::default();
+    for mut triangles in crate::view3d::own_meshes(m, id, None) {
+        let before = volume(&triangles);
+        for void in voids {
+            if !triangles.is_empty() && !crate::csg::misses(&triangles, void) {
+                triangles = crate::csg::subtract(&triangles, void, &mut meter).ok()?;
+            }
+        }
+        cut += (before - volume(&triangles)).max(0.0);
+    }
+    Some(cut)
+}
+
+/// A wall’s length, thickness, side areas and volumes for `Qto_WallBaseQuantities`. Rectangular openings use their
+/// clipped dimensions. For NetVolume, a family with its own voids takes only the material it actually cuts.
+fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, openings: &[&Element]) -> Vec<(&'static str, &'static str, f64)> {
     let (length, width) = (Axis::of(wl).length(), m.thickness(wl));
+    let height = m.top_z(wl) - m.base_z(wl);
+    let (mut all_rectangles, mut plain_rectangles) = (0.0, 0.0);
+    let mut voids = Vec::new();
+    for opening in openings {
+        let (Element::Door(o) | Element::Window(o)) = opening else { continue };
+        let Some(t) = m.opening_type(opening) else { continue };
+        let area = t.width.min(length) * t.height.min(height - o.sill).max(0.0);
+        all_rectangles += area;
+        let cuts = m.opening_voids(opening);
+        if cuts.is_empty() {
+            plain_rectangles += area;
+        }
+        voids.extend(cuts);
+    }
+    let cut_volume = shaped_cut_volume(m, id, &voids);
     let mut values = vec![("Length", "LENGTH", length), ("Width", "LENGTH", width)];
     if wl.attach_top.is_none() && wl.attach_base.is_none() {
-        let height = m.top_z(wl) - m.base_z(wl);
         let gross = length * height;
-        let cut: f64 = holes.iter().map(|&(wd, h, sill)| wd.min(length) * h.min(height - sill).max(0.0)).sum();
-        let net = (gross - cut).max(0.0);
+        let net = (gross - all_rectangles).max(0.0);
+        let volume = cut_volume.map_or(net * width, |cut| ((gross - plain_rectangles) * width - cut).max(0.0));
         values.extend([
             ("Height", "LENGTH", height),
             ("GrossSideArea", "AREA", gross / 1e6),
             ("NetSideArea", "AREA", net / 1e6),
             ("GrossVolume", "VOLUME", gross * width / 1e9),
-            ("NetVolume", "VOLUME", net * width / 1e9),
+            ("NetVolume", "VOLUME", volume / 1e9),
         ]);
     } else {
-        let volume = |openings| walls::prisms(m, id, openings).iter().map(|p| prism_volume(&p.ring, &p.bottom, &p.top)).sum::<f64>();
-        let (gross, net) = (volume(false), volume(true));
-        // Of a type the project doesn't have, it is 0 thick: no side is known from its volume.
+        let volume = |prisms: Vec<walls::Prism>| prisms.iter().map(|p| prism_volume(&p.ring, &p.bottom, &p.top)).sum::<f64>();
+        let gross = volume(walls::prisms(m, id, false));
+        let net = volume(walls::prisms(m, id, true));
+        // If the CSG budget is exceeded the wall's 3D geometry uses the rectangular openings too.
+        let net_volume = cut_volume.map_or_else(|| volume(walls::prisms_rect_in(m, id, None)), |cut| (net - cut).max(0.0));
         if width > 0.0 {
             values.extend([("GrossSideArea", "AREA", gross / width / 1e6), ("NetSideArea", "AREA", net / width / 1e6)]);
         }
-        values.extend([("GrossVolume", "VOLUME", gross / 1e9), ("NetVolume", "VOLUME", net / 1e9)]);
+        values.extend([("GrossVolume", "VOLUME", gross / 1e9), ("NetVolume", "VOLUME", net_volume / 1e9)]);
     }
     values
 }
@@ -1775,13 +1814,13 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     let mut systems: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
     // The boards on each distribution system, by its name, for the IfcDistributionSystem they are assigned to.
     let mut distribution: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
-    // The doors and windows in each wall as (width, height, sill), for what its sides measure less them.
-    let mut holes: BTreeMap<Id, Vec<(f64, f64, f64)>> = BTreeMap::new();
+    // The doors and windows in each wall, for its side areas and net volume.
+    let mut holes: BTreeMap<Id, Vec<&Element>> = BTreeMap::new();
     for e in m.elements.values() {
         if let Element::Door(o) | Element::Window(o) = e
-            && let (Some(t), Some(host)) = (m.opening_type(e), m.elements.id(o.host))
+            && let Some(host) = m.elements.id(o.host)
         {
-            holes.entry(host).or_default().push((t.width, t.height, o.sill));
+            holes.entry(host).or_default().push(e);
         }
     }
     // A member's net volume by the rules of `quantities`, which the schedule's Volume follows too.

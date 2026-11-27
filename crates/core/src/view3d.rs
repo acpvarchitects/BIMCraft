@@ -1420,7 +1420,7 @@ pub(crate) fn takes_from_wall(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> bool
 /// Element `id`'s own solids, each as the triangles of one closed mesh, before anything cuts it: a wall's prisms round its
 /// doors' and windows' rectangles, a floor's, a ceiling's or a roof's slabs ([`slab_solids`]); none for another kind. A
 /// wall's neighbours are found through `index` where there is one.
-fn own_meshes(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Vec<[P3; 3]>> {
+pub(crate) fn own_meshes(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Vec<[P3; 3]>> {
     let solids: Vec<Solid> = match m.elements.get(id) {
         Some(Element::Wall(_)) => walls::prisms_in(m, id, true, index)
             .into_iter()
