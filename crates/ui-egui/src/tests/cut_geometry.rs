@@ -24,8 +24,8 @@ fn cut_geometry_takes_the_wall_then_the_cutter_and_uncut_takes_it_back() {
     press(&mut h, "Cut");
     press(&mut h, "Cut Geometry");
     assert!(h.state().prompt() == "Target", "{}", h.state().prompt());
-    // A click on the cutter first picks nothing: the wall comes first.
-    click(&mut h, P2(3000.0, -600.0));
+    // A click on empty canvas selects no target.
+    click(&mut h, P2(3000.0, -1000.0));
     assert!(matches!(h.state().tool, Tool::CutGeometry { wall: None, .. }));
     click(&mut h, P2(1000.0, 0.0));
     assert!(h.state().prompt().contains("component"), "{}", h.state().prompt());
@@ -158,4 +158,67 @@ fn cut_geometry_screenshots() {
     click(&mut h, P2(1000.0, 0.0));
     click(&mut h, EDGE);
     save(&mut h, "refused");
+}
+
+/// The actual desktop pick, cut and restoration of one of two panel occurrences, in each canvas look.
+#[test]
+fn a_panel_can_be_cut_and_restored_in_the_desktop_plan() {
+    let folder = std::env::var_os("BIMCRAFT_PROJECT_CUT_DUMP").map(std::path::PathBuf::from);
+    let source = format!(
+        r#"{}
+family {{"name":"Panel","types":{{"A":{{}}}},"forms":[{{"profile":[[0,-1000],[5000,-1000],[5000,1000],[0,1000]],"from":1050,"to":1250}}]}}
+component {{"family":"Panel","at":[0,0]}}
+component {{"family":"Panel","at":[5500,0]}}
+component {{"family":"Cutter","at":[3000,0]}}"#,
+        CUTTER.lines().next().unwrap()
+    );
+    for (look, dark, light_canvas) in [("light", false, false), ("dark", true, false), ("dark-ui-light-canvas", true, true)] {
+        if folder.is_none() && dark {
+            continue;
+        }
+        let mut h = wide(&source);
+        h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        h.state_mut().light_canvas = light_canvas;
+        h.set_size(egui::vec2(1600., 900.));
+        h.run();
+        press(&mut h, "Zoom to Fit");
+        topmost(&mut h, "Modify");
+        let save = |h: &mut Harness<BimApp>, stage: &str| {
+            if let Some(folder) = &folder {
+                let dir = folder.join(look);
+                std::fs::create_dir_all(&dir).unwrap();
+                h.run();
+                h.render().unwrap().save(dir.join(format!("{stage}.png"))).unwrap();
+            }
+        };
+        shortcut(&mut h, "GU");
+        let panel_edge = P2(1500., -1000.);
+        h.hover_at(h.state().screen(panel_edge));
+        h.run();
+        assert_eq!(h.state().prompt(), "Target");
+        save(&mut h, "01-target");
+        click(&mut h, panel_edge);
+        let Tool::CutGeometry { wall: Some(panel), .. } = h.state().tool else { panic!("expected a selected panel") };
+        assert!(
+            matches!(h.state().session.model.elements.get(panel),Some(bimcraft_core::model::Element::Component(c)) if c.family=="Panel" && c.at==P2(0.,0.))
+        );
+        assert_eq!(h.state().prompt(), "Component");
+        h.hover_at(h.state().screen(EDGE));
+        save(&mut h, "02-cutter");
+        click(&mut h, EDGE);
+        let linked = |h: &Harness<BimApp>| h.state().session.model.elements.get(panel).unwrap().void_cuts().unwrap().len();
+        assert_eq!(linked(&h), 1, "{:?}", h.state().status);
+        key(&mut h, Key::Escape);
+        h.hover_at(h.state().screen(P2(5250., -1250.)));
+        save(&mut h, "03-cut");
+        topmost(&mut h, "Modify");
+        press(&mut h, "Cut");
+        press(&mut h, "Uncut Geometry");
+        click(&mut h, panel_edge);
+        click(&mut h, EDGE);
+        assert_eq!(linked(&h), 0, "{:?}", h.state().status);
+        key(&mut h, Key::Escape);
+        h.hover_at(h.state().screen(P2(5250., -1250.)));
+        save(&mut h, "04-restored");
+    }
 }
