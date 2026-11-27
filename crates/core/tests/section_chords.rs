@@ -37,8 +37,8 @@ fn projected_elevation_and_section_follow_the_analytic_edge() {
     let owner = s.execute("component", &json!({"family":"Wheel","at":[0,0]})).unwrap()["id"].as_u64().unwrap();
     let theta = std::f64::consts::PI / 32.0;
     let (x, z) = (20000.0 * theta.cos(), 20000.0 * theta.sin());
-    for (command, args) in [("section", json!({"start":[-25000,-100],"end":[25000,-100]})), ("elevation", json!({"facing":"south"}))] {
-        let id = s.execute(command, &args).unwrap()["id"].as_u64().unwrap();
+    for (command, y) in [("section", -100), ("elevation", -500)] {
+        let id = s.execute(command, &json!({"start":[-25000,y],"end":[25000,y]})).unwrap()["id"].as_u64().unwrap();
         let line = s.model.section_geometry(id).unwrap();
         let along = (P2(x, 0.0) - line.start).dot((line.end - line.start).unit());
         let view = View { cx: along, cy: z, width: 320, height: 200, scale: 1.0, angle: 0.0 };
