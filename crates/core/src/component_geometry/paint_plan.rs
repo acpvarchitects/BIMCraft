@@ -149,7 +149,10 @@ impl Components<'_> {
             return Tops { faces: Arc::new(faces(placed.iter().enumerate())), placement: None, cache_key: None };
         }
         let fine = self.finer(c);
-        let band = if fine.is_some() { self.view.as_ref().unwrap().band() } else { 0 };
+        let band = match (&fine, &self.view) {
+            (Some(_), Some(view)) => view.band(),
+            _ => 0,
+        };
         let cache_key = (band, self.key(c), visible.to_vec());
         let model = self.model;
         let faces = view::tops(model, &cache_key, || {
