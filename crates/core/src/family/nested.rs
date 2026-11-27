@@ -137,6 +137,99 @@ impl Placed {
     }
 }
 
+/// A flexed model line with its shared-instance path. An instance can turn relative to its
+/// host, so each enclosing family's visibility settings retain their own direction.
+pub(crate) struct ResolvedLine {
+    pub ends: [P3; 2],
+    pub sub: Option<&'static str>,
+    pub nested: Vec<Guid>,
+    settings: Vec<(Visibility, P3)>,
+}
+
+impl ResolvedLine {
+    pub(crate) fn shown(&self, detail: Option<crate::graphics::Detail>, plan: bool) -> bool {
+        self.settings.iter().all(|(v, _)| (!plan || v.plan) && detail.is_none_or(|d| v.at(d) && !v.only_when_cut))
+    }
+
+    pub(crate) fn packed(&self) -> Vec<u32> {
+        self.settings.iter().map(|(v, x)| visibility::packed(Some(*v), P2(x[0], x[1]))).collect()
+    }
+
+    pub(crate) fn part(self) -> ModelLinePart {
+        let vis = self.settings.into_iter().fold(None, |vis, (v, _)| Visibility::both(vis, Some(v)));
+        (self.ends, vis, self.sub)
+    }
+
+    pub(crate) fn transform(&mut self, point: impl Fn(P3) -> P3, dir: impl Fn(P3) -> P3) {
+        self.ends = self.ends.map(point);
+        for (_, x) in &mut self.settings {
+            *x = dir(*x);
+        }
+    }
+
+    pub(crate) fn place(&mut self, p: crate::hosting::Placement) {
+        self.transform(|q| p.place(q), |q| std::array::from_fn(|i| (0..3).map(|j| q[j] * p.axes[j][i]).sum()));
+    }
+}
+
+impl Family {
+    /// Whether a loaded definition can supply model lines. The nested family can change with
+    /// a type or instance parameter.
+    pub(crate) fn has_model_lines(&self) -> bool {
+        self.any_placed_definition(|f| !f.model_lines.is_empty())
+    }
+
+    /// Include all loadable choices. A tree beyond the validation depth is unknown and must
+    /// remain a candidate for callers using this to prove geometry absent.
+    pub(crate) fn any_placed_definition(&self, predicate: fn(&Family) -> bool) -> bool {
+        fn any(f: &Family, predicate: fn(&Family) -> bool, depth: usize) -> bool {
+            predicate(f)
+                || (!f.nested_instances.is_empty() && (depth == 0 || f.nested.iter().any(|n| any(&n.family, predicate, depth - 1))))
+        }
+        any(self, predicate, MAX_NESTING)
+    }
+
+    pub(crate) fn resolved_model_lines(&self, values: &BTreeMap<String, Val>) -> Result<Vec<ResolvedLine>, String> {
+        self.lines_at(values, &mut Meter::default(), MAX_NESTING)
+    }
+
+    fn lines_at(&self, values: &BTreeMap<String, Val>, meter: &mut Meter, depth: usize) -> Result<Vec<ResolvedLine>, String> {
+        if self.nested_instances.is_empty() && self.model_lines.is_empty() {
+            return Ok(Vec::new());
+        }
+        let f = self.flexed(values).map_err(|e| e.to_string())?;
+        let x = [1.0, 0.0, 0.0];
+        let mut lines: Vec<_> = f
+            .model_lines
+            .iter()
+            .map(|l| ResolvedLine {
+                ends: [l.start, l.end],
+                sub: l.subcategory.as_deref().and_then(|n| f.subcategory_key(n)),
+                nested: Vec::new(),
+                settings: l.visibility.into_iter().map(|v| (v, x)).collect(),
+            })
+            .collect();
+        for (i, inst) in f.nested_instances.iter().enumerate() {
+            let Some((child, own, placed)) = f.placed_instance(i, values)? else { continue };
+            let left = depth.checked_sub(1).ok_or_else(|| format!("its families are nested more than {MAX_NESTING} deep"))?;
+            meter.spend()?;
+            for mut line in child.lines_at(&own, meter, left)? {
+                line.transform(|p| placed.point(p), |v| placed.dir(v));
+                if let Some(v) = inst.visibility {
+                    line.settings.push((v, x));
+                }
+                if child.shared {
+                    line.nested.insert(0, inst.guid);
+                } else {
+                    line.nested.clear();
+                }
+                lines.push(line);
+            }
+        }
+        Ok(lines)
+    }
+}
+
 /// A nested instance worked out: its family, that family's values, and where it stands.
 type Instanced<'a> = (&'a Family, BTreeMap<String, Val>, Placed);
 

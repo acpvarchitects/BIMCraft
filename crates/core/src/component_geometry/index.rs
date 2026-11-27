@@ -20,7 +20,6 @@ pub(crate) struct Candidate {
 }
 
 pub(crate) type Candidates = BTreeMap<Id, Candidate>;
-type Box3 = [P3; 2];
 
 /// The viewport plus a screen's margin each way for pans and picks, in model coordinates.
 pub(crate) fn window(view: View) -> Option<[P2; 2]> {
@@ -36,26 +35,20 @@ pub(crate) fn window(view: View) -> Option<[P2; 2]> {
 #[derive(Clone)]
 struct Local {
     forms: Bounds,
-    lines: Vec<P3>,
+    lines: Option<Vec<P3>>,
 }
 
 fn local(m: &Model, c: &Component) -> Local {
     let Some(f) = m.families.get(&c.family) else {
-        return Local { forms: Bounds::Unknown, lines: Vec::new() };
+        return Local { forms: Bounds::Unknown, lines: None };
     };
-    let forms = if f.forms.is_empty() && f.nested_instances.is_empty() && f.adaptive.is_none() {
-        Bounds::Empty
-    } else {
-        super::local_envelope(m, c).map_or(Bounds::Unknown, Bounds::Box)
-    };
-    let mut lines = Vec::new();
-    if !f.model_lines.is_empty()
-        && let Ok(v) = f.values(&c.type_name, &c.params)
-    {
-        for (ends, _) in f.model_line_segments(&v, None, true) {
-            lines.extend(ends.map(|[x, y, z]| [x, if c.mirrored { -y } else { y }, z]));
-        }
-    }
+    // Nested symbols are drawn on the host's level and can extend beyond the model lines.
+    let line_only = f.forms.is_empty()
+        && f.adaptive.is_none()
+        && (f.nested_instances.is_empty()
+            || !f.any_placed_definition(|f| !f.symbols.is_empty() || !f.forms.is_empty() || f.adaptive.is_some()));
+    let forms = if line_only { Bounds::Empty } else { super::local_envelope(m, c).map_or(Bounds::Unknown, Bounds::Box) };
+    let lines = m.local_model_lines(c).ok().map(|lines| lines.into_iter().filter(|l| l.shown(None, true)).flat_map(|l| l.ends).collect());
     Local { forms, lines }
 }
 
@@ -64,11 +57,13 @@ fn extent(m: &Model, c: &Component, local: &Local) -> (Bounds, Bounds) {
         Bounds::Box(b) => crate::bounds::place_component(m, c, b),
         other => other,
     };
-    let lines = if local.lines.is_empty() {
-        Bounds::Empty
-    } else {
-        let place = m.component_placement(c);
-        crate::bounds::padded(local.lines.iter().map(|p| place.place(*p)))
+    let lines = match &local.lines {
+        None => Bounds::Unknown,
+        Some(lines) if lines.is_empty() => Bounds::Empty,
+        Some(lines) => {
+            let place = m.component_placement(c);
+            crate::bounds::padded(lines.iter().map(|p| place.place(*p)))
+        }
     };
     (forms, lines)
 }
@@ -442,6 +437,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nested_model_line_index_keeps_local_shape_but_resolves_each_placement_and_height() {
+        let mut s = Session::new();
+        s.execute("family", &json!({"name":"Box","types":{"A":{}}})).unwrap();
+        s.execute(
+            "family",
+            &json!({"name":"Box","nest":{"name":"Rail","definition":{"category":"generic","shared":true,
+            "types":{"R":{}},"model_lines":[{"start":[0,0,0],"end":[800,0,0]}]}}}),
+        )
+        .unwrap();
+        s.execute("family", &json!({"name":"Box","nested_instance":{"family":"Rail","type":"R","at":[7000,0],"offset":500,"angle":90}}))
+            .unwrap();
+        let a = place(&mut s, json!({"at":[0,0]}));
+        let b = place(&mut s, json!({"at":[30000,0],"angle":180}));
+        let level = s.model.guid(100000);
+        for (host, x, y) in [(a, 7000., 400.), (b, 23000., -400.)] {
+            let w = [P2(x - 80., y - 80.), P2(x + 80., y + 80.)];
+            for (z, shown) in [([480., 520.], true), ([580., 620.], false)] {
+                let found = candidates(&s.model, w, z, level);
+                assert_eq!(found, scan(&s.model, w, z, level));
+                assert_eq!(found.get(&host).is_some_and(|c| c.lines), shown);
+                assert_eq!(found.len(), usize::from(shown));
+            }
+            let view = View { cx: x, cy: y, scale: 0.35, angle: 0., width: 240, height: 160 };
+            let indexed = crate::render::draw(&s.model, level, view);
+            WITHOUT.set(true);
+            let all = crate::render::draw(&s.model, level, view);
+            WITHOUT.set(false);
+            let child = s.model.nested_in(s.model.guid(host))[0].0;
+            assert_eq!(indexed.pick_all((120., 80.), 2.), [host, child]);
+            assert_eq!(all.pick_all((120., 80.), 2.), [host, child]);
+            assert!(crate::render::png(&indexed).unwrap() == crate::render::png(&all).unwrap());
+        }
+        assert_eq!(stats(&s.model).1, 1);
     }
 
     #[test]

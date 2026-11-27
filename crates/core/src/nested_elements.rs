@@ -252,10 +252,38 @@ impl Model {
             .collect()
     }
 
+    /// Resolve a shared path for this placement only. An absorbed line, or an opening with
+    /// no separate project element for its nested instances, belongs to its top-level host.
+    pub(crate) fn line_owner(&self, host: Id, path: &[Guid]) -> Id {
+        if path.is_empty() {
+            return host;
+        }
+        let guid = self.guid(host);
+        self.elements
+            .id(guid_of(guid, path))
+            .filter(|id| matches!(self.elements.get(*id), Some(Element::Nested(n)) if n.host == guid && n.path == path))
+            .unwrap_or(host)
+    }
+
     /// Each of component `host`'s shared nested instances as a view through `project` (a model point to its pixel there, none
     /// where it can't be seen) sees it: the outline round each of its own solids' corners. What a section, an elevation and
     /// the 3D view pick it by after its host, and outline it with, as a plan does by `render::NestedPick`.
     pub fn nested_seen(&self, host: Id, project: &dyn Fn(P3) -> Option<(f32, f32)>) -> Vec<crate::render::NestedPick> {
+        self.nested_seen_in(host, &crate::graphics::Look::default(), project, &|[a, b]| Some([project(a)?, project(b)?]))
+    }
+
+    /// Shared-child picks with the view's visibility and segment clipping. The caller supplies
+    /// the same section box, near plane and pixel scale that draw the line.
+    pub fn nested_seen_in(
+        &self,
+        host: Id,
+        look: &crate::graphics::Look,
+        project: &dyn Fn(P3) -> Option<(f32, f32)>,
+        project_line: &dyn Fn([P3; 2]) -> Option<[(f32, f32); 2]>,
+    ) -> Vec<crate::render::NestedPick> {
+        if !look.shows(host) {
+            return Vec::new();
+        }
         let Some(guid) = self.elements.guid(host) else { return Vec::new() };
         let Some(Element::Component(c)) = self.elements.get(host) else { return Vec::new() };
         if !self.families.get(&c.family).is_some_and(|f| f.nested.iter().any(|n| n.family.shared)) {
@@ -266,8 +294,19 @@ impl Model {
             return Vec::new();
         }
         let pieces = self.component_pieces(c);
+        let mut drawn = std::collections::BTreeMap::<Id, Vec<Vec<(f32, f32)>>>::new();
+        for line in self.placed_model_lines(c).iter().filter(|l| !l.nested.is_empty()) {
+            let stroke = crate::view3d::Stroke::of_line(self, host, line);
+            if stroke.element != host
+                && stroke.color(look).is_some()
+                && let Some(ends) = project_line(stroke.ends)
+            {
+                drawn.entry(stroke.element).or_default().push(ends.to_vec());
+            }
+        }
         shared
             .into_iter()
+            .filter(|(id, _)| look.shows(*id))
             .filter_map(|(id, path)| {
                 let rings: Vec<Vec<(f32, f32)>> = pieces
                     .iter()
@@ -283,7 +322,8 @@ impl Model {
                         (hull.len() > 2).then(|| hull.iter().map(|q| (q.0 as f32, q.1 as f32)).collect())
                     })
                     .collect();
-                (!rings.is_empty()).then_some(crate::render::NestedPick { id, host, depth: path.len(), rings, lines: Vec::new() })
+                let lines = drawn.remove(&id).unwrap_or_default();
+                (!rings.is_empty() || !lines.is_empty()).then_some(crate::render::NestedPick { id, host, depth: path.len(), rings, lines })
             })
             .collect()
     }

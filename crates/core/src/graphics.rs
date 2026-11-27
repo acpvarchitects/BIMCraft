@@ -9,6 +9,7 @@
 
 use bimcraft_i18n::{msg, ui_msg};
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -1482,6 +1483,29 @@ impl Look {
         Some(if o.halftone { self.fade.apply(c) } else { c })
     }
 
+    fn line_override(&self, owner: Id, host: Option<Id>, sub: Option<&'static str>) -> Option<Cow<'_, Override>> {
+        let key = |id| sub.and_then(|k| self.sub_paint.get(&(id, k))).or_else(|| self.paint.get(&id));
+        match (key(owner), host.and_then(key)) {
+            (Some(own), Some(parent)) => Some(Cow::Owned(own.over(parent))),
+            (Some(o), None) | (None, Some(o)) => Some(Cow::Borrowed(o)),
+            (None, None) => None,
+        }
+    }
+
+    /// The effective projection line colour of a shared child, retaining its host's visibility
+    /// and any settings the child did not override. Apply the combined halftone only once.
+    pub(crate) fn placed_line_color(&self, host: Id, owner: Id, sub: Option<&'static str>, base: Rgb) -> Option<Rgb> {
+        if !self.shows(host) || !self.shows(owner) {
+            return None;
+        }
+        let Some(o) = self.line_override(owner, (host != owner).then_some(host), sub) else { return Some(base) };
+        if o.hidden {
+            return None;
+        }
+        let color = o.projection.color.map_or(base, |[r, g, b]| Rgb(r, g, b));
+        Some(if o.halftone { self.fade.apply(color) } else { color })
+    }
+
     /// How much of element `id`'s surface a 3D view sees through, percent.
     pub fn transparency(&self, id: Id) -> u8 {
         self.paint.get(&id).map_or(0, |o| o.transparency)
@@ -1536,6 +1560,10 @@ impl Look {
     /// `d` with its primitives drawn as the view says: the colours, weights and dashes of each
     /// element's lines in projection and cut, its fills, lighter in halftone.
     pub fn dress(&self, d: &mut Drawing) {
+        self.dress_nested(d, &BTreeMap::new());
+    }
+
+    pub(crate) fn dress_nested(&self, d: &mut Drawing, hosts: &BTreeMap<Id, Id>) {
         if self.paint.is_empty() && self.sub_paint.is_empty() {
             return;
         }
@@ -1543,8 +1571,7 @@ impl Look {
         let subs = &d.subs;
         for (i, (((prim, owner), part), pen)) in d.prims.iter_mut().zip(&d.owners).zip(&d.parts).zip(d.pens.iter_mut()).enumerate() {
             let sub = subs.get(i).copied().flatten();
-            let of_sub = owner.zip(sub).and_then(|k| self.sub_paint.get(&k));
-            let Some(over) = of_sub.or_else(|| owner.and_then(|id| self.paint.get(&id))) else { continue };
+            let Some(over) = owner.and_then(|id| self.line_override(id, hosts.get(&id).copied(), sub)) else { continue };
             let style = if *part == Part::Cut { &over.cut } else { &over.projection };
             for prim in prim.paint_mut() {
                 match prim {

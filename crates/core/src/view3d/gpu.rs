@@ -577,12 +577,7 @@ impl Mesh {
         let drawn = shown.iter().filter(|&&i| !is_taken(i)).count();
         let levels: Vec<_> = scene.levels.iter().filter(|(id, ..)| !wireframe && (plain || look.shows(*id))).cloned().collect();
         // The model lines those Visibility Settings show in a 3D view, in their colours.
-        let strokes: Vec<(Id, [P3; 2], Rgb)> = scene
-            .strokes
-            .iter()
-            .filter(|st| (plain || look.shows(st.owner)) && look.forms_show(st.vis, false))
-            .filter_map(|st| Some((st.owner, st.ends, look.line_edge(st.owner, st.sub, EDGE)?)))
-            .collect();
+        let strokes: Vec<(Id, [P3; 2], Rgb)> = scene.strokes.iter().filter_map(|st| Some((st.owner, st.ends, st.color(look)?))).collect();
         // The box round what is shown (the box round its elements' boxes), the levels and the model lines.
         let corners = levels.iter().flat_map(|(.., c)| c.iter());
         let reached = reach.iter().flat_map(|(lo, hi)| [lo, hi]);

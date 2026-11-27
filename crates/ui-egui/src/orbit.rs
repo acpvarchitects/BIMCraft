@@ -2125,7 +2125,10 @@ impl BimApp {
             let (x, y, _) = cam.project(p);
             (x.is_finite() && y.is_finite()).then_some((x as f32 / ppp, y as f32 / ppp))
         };
-        let nested = crate::nested_tab::seen(&model, hovered, &selection, &project);
+        let hosts = crate::nested_tab::hosts(&model, hovered, &selection);
+        let nested = crate::nested_tab::seen(&model, hosts, &look3, &project, &|ends| {
+            Some(cam.model_line_pixels(&look3, None, ends)?.map(|(x, y)| (x / ppp, y / ppp)))
+        });
         let hovered = if modify {
             let at = hover.map(|h| (h.x - rect.min.x, h.y - rect.min.y));
             self.nested_tab.step(hovered, &nested, at, tabbed)
