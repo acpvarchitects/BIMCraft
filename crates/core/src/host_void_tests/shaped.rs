@@ -192,9 +192,14 @@ fn an_arched_exterior_blended_to_a_rectangular_interior_has_a_slanting_jamb() {
     let (mut s, _, window) = Shape::ArchToRect.placed();
     let drawing = plan(&mut s, 2100);
     let at = pixels(&drawing);
-    assert_eq!(at(2600.0, 140.0), POCHE);
-    assert_ne!(at(2650.0, -140.0), POCHE);
+    // Both probes clear the wall face pen, which extends 17.5 mm into the wall at this view scale.
+    assert_eq!(at(2600.0, 120.0), POCHE, "solid beside the arch");
+    assert_eq!(at(2650.0, -120.0), render::PAPER, "open at the rectangular end");
     assert!(jambs(&drawing, window).iter().any(|(a, b)| (a.0 - b.0).abs() > 5.0 && (a.1 - b.1).abs() > 1.0));
+    run(&mut s, "delete", json!({"ids": [window]}));
+    let uncut = pixels(&plan(&mut s, 2100));
+    assert_eq!(uncut(2600.0, 120.0), POCHE);
+    assert_eq!(uncut(2650.0, -120.0), POCHE);
 }
 
 #[test]
