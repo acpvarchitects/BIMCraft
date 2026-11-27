@@ -323,11 +323,10 @@ pub(crate) fn candidates(m: &Model, w: [P2; 2], z: [f64; 2], level: Guid) -> Can
         slot.clear_poison();
         guard
     });
-    match guard.as_mut() {
-        Some(index) => index.update(m),
-        None => *guard = Some(Index::new(m)),
+    if let Some(index) = guard.as_mut() {
+        index.update(m);
     }
-    guard.as_ref().unwrap().query(w, z, level)
+    guard.get_or_insert_with(|| Index::new(m)).query(w, z, level)
 }
 
 #[cfg(test)]
