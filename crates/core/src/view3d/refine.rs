@@ -325,6 +325,34 @@ mod tests {
     }
 
     #[test]
+    fn building_fresh_house_and_curved_scenes_keeps_export_geometry_after_view_changes() {
+        let mut house = Session::new();
+        house.script(crate::sample::SAMPLE).unwrap();
+        let (curved, _, curved_camera) = scene();
+        for s in [&house, &curved] {
+            let m = &s.model;
+            let look = Look::of_3d_view(m, None);
+            let before = Scene::new(m);
+            let glb = crate::gltf::export(m).unwrap().bytes;
+            let fitted = before.fit_in(AZIMUTH, ELEVATION, 400, 300, &look);
+            let camera = if std::ptr::eq(s, &house) { Camera { scale: fitted.scale * 8.0, ..fitted } } else { curved_camera };
+            if let Some(fine) = before.refined_cancellable(m, &camera, &look, 2_000_000, &|| false) {
+                let reverted =
+                    fine.refined_cancellable(m, &Camera { lens: None, scale: 1e-6, ..camera }, &look, 2_000_000, &|| false).unwrap();
+                reverted.render_in(&camera, &[], &look).same_as(&before.render_in(&camera, &[], &look)).unwrap();
+            }
+            let rebuilt = Scene::new(m);
+            let bits = |s: &Scene| s.tris.iter().map(|t| t.p.map(|p| p.map(f64::to_bits))).collect::<Vec<_>>();
+            assert_eq!(bits(&before), bits(&rebuilt));
+            assert_eq!(before.planes, rebuilt.planes);
+            assert_eq!(before.faces, rebuilt.faces);
+            assert_eq!(before.placements, rebuilt.placements);
+            assert_eq!(before.shapes, rebuilt.shapes);
+            assert!(crate::gltf::export(m).unwrap().bytes == glb);
+        }
+    }
+
+    #[test]
     fn cancelled_or_invalid_camera_refinements_leave_the_source_drawable() {
         let (s, _, cam) = scene();
         let look = Look::of_3d_view(&s.model, None);
