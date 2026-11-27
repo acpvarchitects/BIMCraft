@@ -537,3 +537,32 @@ fn p1_rejects_an_oversize_family_picture_table_before_decoding_pixels() {
     assert!(error.contains("more than 24 pictures"), "{error}");
     assert!(!s.model.families.contains_key("Too many"));
 }
+
+#[test]
+fn p1_adaptive_evaluation_replays_currency_and_preserves_numeric_looking_text() {
+    let mut s = Session::new();
+    let mut definition = json!(crate::adaptive::four_point_panel());
+    definition["nodes"].as_array_mut().unwrap().push(json!({
+        "id":"probe", "operation":{"kind":"point","host":{"type":"world"},"transform":{"offset":["Price",0,0]}}
+    }));
+    run(
+        &mut s,
+        "family",
+        json!({
+            "name":"Panel", "types":{"Standard":{}}, "adaptive":definition,
+            "parameters":[
+                {"name":"Price","kind":"currency","value":"12.5000"},
+                {"name":"Reference","kind":"text","value":"12.5000"}
+            ]
+        }),
+    );
+    let id = run(&mut s, "component", json!({"family":"Panel","type":"Standard","at":[0,0]}))["id"].clone();
+    let result = run(&mut s, "adaptive_evaluate", json!({"id":id}));
+    let report: crate::adaptive::Evaluation = serde_json::from_value(result["evaluation"].clone()).unwrap();
+    assert!(!report.failed(), "{:?}", report.diagnostics);
+    assert_eq!(result["evaluation"]["values"]["probe"]["frame"]["origin"][0], 12.5);
+    assert!(matches!(report.parameters["Price"], crate::family::Val::Currency(_)));
+    assert_eq!(report.parameters["Reference"], crate::family::Val::Text("12.5000".into()));
+    let definition: crate::adaptive::Definition = serde_json::from_value(result["definition"].clone()).unwrap();
+    assert_eq!(report.replay(&definition), report);
+}
