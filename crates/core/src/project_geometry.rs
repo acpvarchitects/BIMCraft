@@ -1,6 +1,6 @@
 //! What Cut Geometry and Uncut Geometry pick in a plan (T23), whether or not the component draws anything there: a family that
 //! is only a void shows no forms and no symbols, so the tool picks through the voids' own outlines. For Cut, every component with
-//! voids that cut a host ([`Model::placed_host_voids`]); for Uncut, the components a wall's `void_cuts` names, each even while its
+//! voids that cut a host ([`Model::placed_host_voids`]); for Uncut, the components a target's `void_cuts` names, each even while its
 //! tie sleeps (its family's flag off), and one whose voids are gone by its placement point alone.
 
 mod occupied;
@@ -21,16 +21,16 @@ pub struct Candidate {
     pub anchor: P2,
 }
 
-/// What the second pick on wall `wall` can take: with `uncut`, the components that cut it by Cut Geometry; else every
+/// What the second pick on `target` can take: with `uncut`, the components that cut it by Cut Geometry; else every
 /// component with voids that cut a host and doesn't cut it yet. Whether Cut takes one is the command's to say.
-pub fn cutters(m: &Model, wall: Id, uncut: bool) -> Vec<Candidate> {
-    let Some(cuts) = m.elements.get(wall).and_then(Element::void_cuts) else { return Vec::new() };
+pub fn cutters(m: &Model, target: Id, uncut: bool) -> Vec<Candidate> {
+    let Some(cuts) = m.elements.get(target).and_then(Element::void_cuts) else { return Vec::new() };
     let ids: Vec<Id> = if uncut {
         cuts.iter().filter_map(|g| m.elements.id(*g)).collect()
     } else {
         m.elements
             .iter()
-            .filter(|(id, e)| matches!(e, Element::Component(_)) && **id != wall && !cuts.contains(&m.guid(**id)))
+            .filter(|(id, e)| matches!(e, Element::Component(_)) && **id != target && !cuts.contains(&m.guid(**id)))
             .map(|(id, _)| *id)
             .collect()
     };
@@ -94,8 +94,11 @@ pub(crate) fn cut_pieces(m: &Model, c: &crate::model::Component, own: &[crate::f
         return None;
     }
     let place = m.component_placement(c);
-    let voids: Vec<Vec<[P3; 3]>> =
-        m.explicit_voids(&c.void_cuts).flat_map(|(_, v)| v).map(|v| v.into_iter().map(|t| t.map(|p| place.local(p))).collect()).collect();
+    let voids: Vec<Vec<[P3; 3]>> = m
+        .explicit_voids(&c.void_cuts, true)
+        .flat_map(|(_, v)| v)
+        .map(|v| v.into_iter().map(|t| t.map(|p| place.local(p))).collect())
+        .collect();
     if voids.is_empty() {
         return None;
     }

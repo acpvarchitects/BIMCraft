@@ -1,18 +1,17 @@
-//! Cut Geometry and Uncut Geometry in the project (T23): a component whose family is set to Cut with Voids When Loaded, placed
-//! where its voids that cut a host (`cuts` `both` or `host`, as a face-hosted one's) pass through a wall, is named in the wall's
-//! `void_cuts`, and from then on its voids cut the wall wherever it stands: in plan, in section, in 3D and as an IFC opening.
-//! The tie is kept while the wall and the component stand, and does nothing while the family's flag is off or the voids are
-//! gone or out of reach; Uncut takes it off.
+//! Cut Geometry links a target occurrence to a placed component whose family is set to Cut with Voids When Loaded.
+//! Its host-cutting voids subtract material in plan, section, 3D and IFC while they reach the target.
+//! Uncut Geometry or deletion of either endpoint removes the link.
 
 use super::*;
 
-/// The wall and the component a Cut or an Uncut names, by id or GUID, as `target` and `cutter`.
+/// The target and the cutting component a Cut or an Uncut names, by id or GUID, as `target` and `cutter`.
 fn pair(c: &str, m: &Model, p: &Value) -> Result<(Id, Id), String> {
     only(c, p, &["target", "cutter"])?;
     let get = |key: &str| match p.get(key) {
-        v if absent(v) => {
-            Err(bad(c, format!("`{key}` is required: {}", if key == "target" { "the wall to cut" } else { "the component that cuts it" })))
-        }
+        v if absent(v) => Err(bad(
+            c,
+            format!("`{key}` is required: {}", if key == "target" { "the element to cut" } else { "the component that cuts it" }),
+        )),
         Some(v) => element_id(c, m, v),
         None => Err(bad(c, format!("`{key}` is required"))),
     };
@@ -39,7 +38,7 @@ fn kind(m: &Model, id: Id) -> &'static str {
     m.elements.get(id).map_or("nothing", Element::category)
 }
 
-/// Cut Geometry: wall `target` is cut by component `cutter`'s voids from now on.
+/// Cut Geometry: `target` is cut by component `cutter`'s voids from now on.
 pub(super) fn cut_geometry(s: &mut Session, p: &Value) -> R {
     let c = "cut_geometry";
     let m = &s.model;
@@ -48,7 +47,7 @@ pub(super) fn cut_geometry(s: &mut Session, p: &Value) -> R {
         return Err(bad(c, why));
     }
     let Some(Element::Component(comp)) = m.elements.get(cutter) else { return Err(bad(c, "the cutter is a component")) };
-    let (wall, by) = (m.shown(target), m.shown(cutter));
+    let (shown, by) = (m.shown(target), m.shown(cutter));
     let Some(f) = m.families.get(&comp.family) else { return Err(bad(c, format!("{by}'s family `{}` isn't loaded", comp.family))) };
     if !f.cut_with_voids_when_loaded {
         return Err(bad(
@@ -60,12 +59,12 @@ pub(super) fn cut_geometry(s: &mut Session, p: &Value) -> R {
         ));
     }
     if m.elements.get(target).and_then(Element::void_cuts).is_some_and(|cuts| cuts.contains(&m.guid(cutter))) {
-        return Err(bad(c, format!("{by} already cuts {wall}")));
+        return Err(bad(c, format!("{by} already cuts {shown}")));
     }
     if m.hosted_voids(target).iter().any(|(id, _)| *id == cutter) {
-        return Err(bad(c, format!("{by} stands on a face of {wall} and already cuts it as its host")));
+        return Err(bad(c, format!("{by} stands on a face of {shown} and already cuts it as its host")));
     }
-    let voids = m.cut_voids(comp);
+    let voids = m.target_voids(comp, m.wall(target).is_none());
     if voids.is_empty() {
         return Err(bad(
             c,
@@ -76,7 +75,7 @@ pub(super) fn cut_geometry(s: &mut Session, p: &Value) -> R {
         ));
     }
     if !crate::view3d::takes_from_target(m, target, &voids)? {
-        return Err(bad(c, format!("{by}'s voids don't pass into {wall}: move it so they meet the target, then cut")));
+        return Err(bad(c, format!("{by}'s voids don't pass into {shown}: move it so they meet the target, then cut")));
     }
     let g = m.guid(cutter);
     if let Some(cuts) = s.model_mut().elements.get_mut(target).and_then(Element::void_cuts_mut) {
@@ -85,7 +84,7 @@ pub(super) fn cut_geometry(s: &mut Session, p: &Value) -> R {
     Ok(json!({"id": target, "cutter": cutter}))
 }
 
-/// Uncut Geometry: wall `target` is no longer cut by component `cutter`.
+/// Uncut Geometry: `target` is no longer cut by component `cutter`.
 pub(super) fn uncut_geometry(s: &mut Session, p: &Value) -> R {
     let c = "uncut_geometry";
     let m = &s.model;

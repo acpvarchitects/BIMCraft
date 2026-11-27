@@ -555,6 +555,35 @@ fn component_void_uses_rotated_mirrored_target_axes_in_ifc_and_plan() {
 }
 
 #[test]
+fn a_nonwall_cut_accepts_a_closed_reversed_mesh_and_leaves_an_open_sheet_dormant() {
+    use crate::face_void_tests::plumb;
+    let mut s = Session::new();
+    cutter_family(&mut s, "Template", true);
+    let f = &s.model.families["Template"];
+    let mut mesh = f.face_voids(&f.values("A", &Default::default()).unwrap()).unwrap().remove(0);
+    for tri in &mut mesh {
+        tri.swap(1, 2);
+    }
+    let open = &mesh[1..];
+    let forms = |m: &[[crate::view3d::P3; 3]]| json!([{"void":true,"cuts":"host","mesh":m}]);
+    run(&mut s, "family", json!({"name":"Mesh tool","types":{"A":{}},"options":{"cut_with_voids_when_loaded":true},"forms":forms(open)}));
+    let cutter = place(&mut s, "Mesh tool", [1500., 0.]);
+    let floor = id_of(&run(&mut s, "floor", json!({"boundary":[[0,-1000],[3000,-1000],[3000,1000],[0,1000]],"level":LEVEL,"offset":1150})));
+    assert!(cut(&mut s, floor, cutter).is_err());
+    assert!(s.model.elements.get(floor).unwrap().void_cuts().unwrap().is_empty());
+    assert_eq!(plumb(&s, floor, 1511., 17.).len(), 2);
+
+    run(&mut s, "family", json!({"name":"Mesh tool","forms":forms(&mesh)}));
+    cut(&mut s, floor, cutter).unwrap();
+    assert!(plumb(&s, floor, 1511., 17.).is_empty());
+
+    run(&mut s, "family", json!({"name":"Mesh tool","forms":forms(open)}));
+    assert_eq!(plumb(&s, floor, 1511., 17.).len(), 2);
+    assert!(crate::view3d::reaching_voids(&s.model, floor).is_empty());
+    assert_eq!(s.model.elements.get(floor).unwrap().void_cuts().unwrap(), &[s.model.guid(cutter)]);
+}
+
+#[test]
 fn explicit_floor_opening_and_an_ordinary_storey_shaft_keep_their_distinct_ifc_scope() {
     use crate::face_void_tests::plumb;
     let mut s = Session::new();
