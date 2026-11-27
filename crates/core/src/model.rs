@@ -5315,8 +5315,14 @@ impl Model {
         marks.iter().map(|k| k.map(place)).collect()
     }
 
-    /// The family's resolved model lines in the coordinate system of a placed component.
-    pub fn component_model_lines(&self, c: &Component, detail: Option<crate::graphics::Detail>, plan: bool) -> Vec<[[f64; 3]; 2]> {
+    /// Component `c`'s model lines (FE-15) in the model, at `detail` in a plan (`plan`) if it says: its family's for its
+    /// values, mirrored if it is, then placed as its family's axes are ([`Model::component_placement`]).
+    pub fn component_model_lines(
+        &self,
+        c: &Component,
+        detail: Option<crate::graphics::Detail>,
+        plan: bool,
+    ) -> Vec<crate::family::TaggedModelLine> {
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
         if f.model_lines.is_empty() {
             return Vec::new();
@@ -5324,7 +5330,26 @@ impl Model {
         let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
         let placed = self.component_placement(c);
         let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
-        f.model_line_segments(&values, detail, plan).into_iter().map(|[a, b]| [placed.place(flip(a)), placed.place(flip(b))]).collect()
+        f.model_line_segments(&values, detail, plan)
+            .into_iter()
+            .map(|([a, b], sub)| ([placed.place(flip(a)), placed.place(flip(b))], sub))
+            .collect()
+    }
+
+    /// Component `c`'s model lines (FE-15) placed in the model, every one, with its Visibility Settings and subcategory key:
+    /// what a section, an elevation and a 3D view draw, asking the settings by the way they look.
+    pub fn component_model_line_parts(&self, c: &Component) -> Vec<crate::family::ModelLinePart> {
+        let Some(f) = self.families.get(&c.family) else { return Vec::new() };
+        if f.model_lines.is_empty() {
+            return Vec::new();
+        }
+        let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
+        let placed = self.component_placement(c);
+        let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
+        f.model_line_parts(&values)
+            .into_iter()
+            .map(|([a, b], vis, sub)| ([placed.place(flip(a)), placed.place(flip(b))], vis, sub))
+            .collect()
     }
 
     /// The lines dimensions measure to on component `c` in plan, as Revit's dimension a family instance: its family's
@@ -6987,6 +7012,34 @@ impl Model {
             P2(p[0], p[1])
         };
         marks.iter().map(|(k, sub)| (k.map(place), *sub)).collect()
+    }
+
+    /// The model lines (FE-15) a door's or window's family draws in a plan at `detail`, in plan where it stands (flipped and
+    /// placed as its marks are), each with the subcategory key it is drawn in.
+    pub fn opening_model_lines(&self, e: &Element, detail: crate::graphics::Detail) -> Vec<([P2; 2], Option<&'static str>)> {
+        self.opening_model_line_parts(e)
+            .into_iter()
+            .filter(|(_, vis, _)| vis.is_none_or(|v| v.at(detail) && v.plan && !v.only_when_cut))
+            .map(|(ends, _, sub)| (ends.map(|p| P2(p[0], p[1])), sub))
+            .collect()
+    }
+
+    /// A wall-hosted family's resolved lines in world coordinates, including its slant, flips and insertion origin.
+    pub(crate) fn opening_model_line_parts(&self, e: &Element) -> Vec<crate::family::ModelLinePart> {
+        let (Element::Door(o) | Element::Window(o)) = e else { return Vec::new() };
+        let Some(f) = o.family.as_ref().and_then(|n| self.families.get(n)) else { return Vec::new() };
+        if f.model_lines.is_empty() {
+            return Vec::new();
+        }
+        let Some(values) = self.wall(o.host).and_then(|w| f.values_in(&o.type_name, &o.params, self.thickness(w)).ok()) else {
+            return Vec::new();
+        };
+        let Some(placed) = self.opening_placement(o) else { return Vec::new() };
+        let (fx, fy) = (if o.flip_hand { -1.0 } else { 1.0 }, if o.flip_facing { -1.0 } else { 1.0 });
+        f.model_line_parts(&values)
+            .into_iter()
+            .map(|(ends, vis, sub)| (ends.map(|p| placed.place([fx * p[0], fy * p[1], p[2]])), vis, sub))
+            .collect()
     }
 
     /// The level an element stands on: a door's or window's is its wall's, a tag's its door's or
