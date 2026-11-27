@@ -5410,6 +5410,10 @@ impl Camera {
     /// Turned as [`orbit`](Self::orbit) turns it, but about `pivot` rather than the target: the whole camera turns round
     /// `pivot` as its axes turn, so `pivot` stays on the pixel it showed at, in perspective too.
     pub fn orbit_about(self, around: f64, up: f64, pivot: P3) -> Camera {
+        // A held drag or an idle fly frame must keep even an off-centre pivot exactly still.
+        if around == 0.0 && up == 0.0 && self.azimuth > -180.0 && self.azimuth <= 180.0 && self.elevation.abs() <= 89.0 {
+            return self;
+        }
         let turned = self.orbit(around, up);
         let ((b0, r0, u0), (b1, r1, u1)) = (self.axes(), turned.axes());
         let v = sub(self.target, pivot);
@@ -5433,8 +5437,7 @@ impl Camera {
     pub fn flown(self, step: P3, around: f64, up: f64) -> Camera {
         let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
         let (around, up) = (finite(around), finite(up));
-        // Translating or holding still leaves the target out of the rotation's floating-point round trip.
-        let turned = if around == 0.0 && up == 0.0 { self } else { self.orbit_about(around, up, self.eye().unwrap_or(self.target)) };
+        let turned = self.orbit_about(around, up, self.eye().unwrap_or(self.target));
         let (back, right, _) = turned.axes();
         let [ahead, aside, rise] = step.map(finite);
         let moved = add(add(mul(back, -ahead), mul(right, aside)), [0.0, 0.0, rise]);
@@ -6155,8 +6158,12 @@ mod tests {
         assert!(near(moved.target, [500.0, 1_000.0, 1_800.0]), "{:?}", moved.target);
         assert!((moved.eye_distance().unwrap() - cam.eye_distance().unwrap()).abs() < 1e-6);
         // An idle frame keeps even an oblique perspective camera exactly still.
-        let oblique = Camera { azimuth: AZIMUTH, elevation: ELEVATION, target: [1234.5, 678.9, 1600.0], ..cam };
+        let oblique = Camera { azimuth: -42.1234, elevation: ELEVATION, target: [1234.5, 678.9, 1600.0], ..cam };
         assert_eq!(oblique.flown([0.0; 3], 0.0, 0.0), oblique);
+        let pivot = [5000.0, -100.0, 1500.0];
+        assert_eq!(oblique.orbit_about(0.0, 0.0, pivot), oblique);
+        let outside = Camera { azimuth: 270.0, elevation: 91.0, ..oblique }.orbit_about(0.0, 0.0, pivot);
+        assert_eq!((outside.azimuth, outside.elevation), (-90.0, 89.0));
         // What isn't a number moves nothing.
         assert_eq!(cam.flown([f64::NAN, f64::INFINITY, 0.0], f64::NAN, 0.0), cam);
     }
