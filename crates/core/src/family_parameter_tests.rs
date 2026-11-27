@@ -406,3 +406,71 @@ fn a_group_is_one_of_revits_by_its_name_or_heading_or_a_heading_of_its_own() {
     assert_eq!(listed, [Under::Group(Group::Constraints), Under::Group(Group::Other), Under::Own("A".into()), Under::Own("b".into())]);
     assert!(Under::Own("two\nlines".into()).check("p").is_err());
 }
+
+#[test]
+fn p1_family_commands_keep_multiline_text_and_exact_currency_across_files() {
+    let mut s = Session::new();
+    let dir = tempfile::tempdir().unwrap();
+    let family = dir.path().join("priced.json");
+    let project = dir.path().join("priced.bimcraft");
+    let notes = "  First\r\n\r\nSecond\r";
+    let lf = "  First\n\nSecond\n";
+    cabinet(&mut s);
+    for parameter in [
+        json!({"name":"Instructions","kind":"multilinetext","instance":true,"value":notes}),
+        json!({"name":"Unit Price","kind":"currency","value":"900719925474.0991"}),
+        json!({"name":"Credit","kind":"currency","instance":true,"value":"-0.75"}),
+        json!({"name":"Rounded","kind":"currency","formula":"-1.23455"}),
+    ] {
+        run(&mut s, "family", json!({"name":"Cabinet","parameter":parameter}));
+    }
+    run(&mut s, "family", json!({"name":"Cabinet","save":family}));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&family).unwrap()).unwrap();
+    assert_eq!(written["parameters"].as_array().unwrap().iter().find(|p| p["name"] == "Instructions").unwrap()["value"], lf);
+    let mut fresh = Session::new();
+    let reloaded = run(&mut fresh, "family", json!({"path":family}));
+    assert_eq!(reloaded["values"]["Small"]["Unit Price"], "900719925474.0991");
+    assert_eq!(reloaded["values"]["Small"]["Rounded"], "-1.2346");
+    let id = place(&mut fresh, "Small", json!({"Instructions":"A\r\n\rB","Credit":"-12.3"}));
+    run(&mut fresh, "save", json!({"path":project}));
+    let mut reopened = Session::new();
+    run(&mut reopened, "open", json!({"path":project}));
+    assert_eq!(values(&reopened, id)["Credit"], "-12.3000");
+    assert_eq!(values(&reopened, id)["Instructions"], "A\n\nB");
+    for bad in [json!({"Credit":"1.12345"}), json!({"Credit":"999999999999999999999"}), json!({"Instructions":"bad\u{1}text"})] {
+        assert!(reopened.execute("modify", &json!({"id":id,"params":bad})).is_err());
+    }
+    assert_eq!(values(&reopened, id)["Credit"], "-12.3000");
+}
+
+#[test]
+fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
+    let mut s = Session::new();
+    let dir = tempfile::tempdir().unwrap();
+    let picture = dir.path().join("sample.png");
+    let file = dir.path().join("pictured.json");
+    let pixmap = tiny_skia::Pixmap::new(4, 3).unwrap();
+    std::fs::write(&picture, pixmap.encode_png().unwrap()).unwrap();
+    run(&mut s, "material", json!({"name":"P1 sample","texture":{"kind":"image","path":picture}}));
+    let key = s.model.images.keys().next().unwrap().clone();
+    cabinet(&mut s);
+    for (name, instance) in [("Illustration", false), ("Photograph", true)] {
+        run(&mut s, "family", json!({"name":"Cabinet","parameter":{"name":name,"kind":"image","value":key,"instance":instance}}));
+    }
+    run(&mut s, "family", json!({"name":"Cabinet","save":file}));
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(written.matches("\"png\"").count(), 1);
+    std::fs::remove_file(picture).unwrap();
+    let mut fresh = Session::new();
+    assert!(!fresh.model.images.contains_key(&key));
+    run(&mut fresh, "family", json!({"path":file,"dry_run":true}));
+    assert!(!fresh.model.images.contains_key(&key));
+    run(&mut fresh, "family", json!({"path":file}));
+    assert_eq!(fresh.model.images[&key].size(), (4, 3));
+    let id = place(&mut fresh, "Small", json!({}));
+    assert_eq!(values(&fresh, id)["Illustration"], key);
+    assert_eq!(values(&fresh, id)["Photograph"], key);
+    assert!(fresh.execute("modify", &json!({"id":id,"params":{"Photograph":"img-0000000000000000"}})).is_err());
+    run(&mut fresh, "modify", json!({"id":id,"params":{"Photograph":null}}));
+    assert_eq!(values(&fresh, id)["Illustration"], key);
+}
