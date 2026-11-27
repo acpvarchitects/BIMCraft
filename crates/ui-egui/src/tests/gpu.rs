@@ -337,7 +337,7 @@ fn a_card_that_failed_leaves_the_view_on_the_processor_and_the_page_says_why() {
     assert!(h.query_by_label_contains("the card ran away").is_some());
 }
 
-/// What the status says once the card's device is lost (Emiliano's words, untranslated until an approved batch).
+/// The status tells the user how to restore the 3D view after the graphics device is lost.
 const RESTART: &str = "The graphics card stopped responding: restart BIMCraft to draw the 3D view again";
 
 /// A card whose device was lost says to restart BIMCraft: the window draws through that device too, and nothing makes it again
