@@ -390,6 +390,17 @@ mod tests {
         (index.refreshed, index.locals.len())
     }
 
+    fn indexed_at(m: &Model, owner: Id, offset: P2) -> bool {
+        let Some(Element::Component(c)) = m.elements.get(owner) else { panic!("component") };
+        let point = c.at + offset;
+        let margin = P2(5.0, 5.0);
+        let window = [point - margin, point + margin];
+        let heights = [-2000.0, 2000.0];
+        let found = candidates(m, window, heights, c.level);
+        assert_eq!(found, scan(m, window, heights, c.level));
+        found.contains_key(&owner)
+    }
+
     #[test]
     fn repeated_queries_share_one_build_and_edits_keep_only_live_shape_keys() {
         let mut s = setup();
@@ -462,16 +473,20 @@ mod tests {
         let mut s = setup();
         let wall = s.execute("wall", &json!({"points":[[0,0],[8000,0]]})).unwrap()["ids"][0].as_u64().unwrap();
         let owner = place(&mut s, json!({"at":[2000,0,500],"host":{"face":{"element":wall,"face":"exterior"}}}));
-        assert!(lookup(&s.model, 2000.0, 0.0).contains_key(&owner));
+        // Only the host revision changes. The insertion point stays put, but the local
+        // box follows the wall normal, stands upright without a wall, then turns again.
+        let (original, upright, turned) = (P2(-300., 200.), P2(300., 200.), P2(-300., -200.));
+        assert!(indexed_at(&s.model, owner, original));
+        assert!(!indexed_at(&s.model, owner, upright));
         let m = s.model_mut();
         let guid = m.guid(wall);
         let Some(Element::Wall(mut moved)) = m.elements.remove(wall) else { panic!("wall") };
-        assert!(!lookup(m, 2000.0, 30000.0).contains_key(&owner));
-        moved.start.1 += 30000.0;
-        moved.end.1 += 30000.0;
+        assert!(indexed_at(m, owner, upright));
+        assert!(!indexed_at(m, owner, original));
+        moved.end = moved.start + P2(0., 8000.);
         m.elements.insert_as(wall + 10000, guid, Element::Wall(moved)).unwrap();
-        assert!(lookup(m, 2000.0, 30000.0).contains_key(&owner));
-        assert!(!lookup(m, 2000.0, 0.0).contains_key(&owner));
+        assert!(indexed_at(m, owner, turned));
+        assert!(!indexed_at(m, owner, upright));
     }
 
     #[test]
@@ -481,13 +496,15 @@ mod tests {
             .as_u64()
             .unwrap();
         let owner = place(&mut s, json!({"at":[2000,1000],"host":{"plane":"Shelf"}}));
-        assert!(lookup(&s.model, 2000.0, 1000.0).contains_key(&owner));
+        // A tilt about the x axis changes the 400 mm profile's y reach from
+        // [0,400] to [-360,320], including the 600 mm extrusion along its new normal.
+        let (level, tilted) = (P2(300., 380.), P2(300., -200.));
+        assert!(indexed_at(&s.model, owner, level));
+        assert!(!indexed_at(&s.model, owner, tilted));
         let Some(Element::RefPlane(p)) = s.model_mut().elements.get_mut(plane) else { panic!("reference plane") };
-        p.start[0] -= 24000.0;
-        p.end[0] -= 24000.0;
         p.up = [0.0, 0.8, 0.6];
-        assert!(lookup(&s.model, -22000.0, 1000.0).contains_key(&owner));
-        assert!(!lookup(&s.model, 2000.0, 1000.0).contains_key(&owner));
+        assert!(indexed_at(&s.model, owner, tilted));
+        assert!(!indexed_at(&s.model, owner, level));
     }
 
     #[test]
