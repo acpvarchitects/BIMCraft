@@ -377,3 +377,22 @@ fn p1_placed_instance_properties_edit_its_note_price_and_picture() {
     let family = &h.state().session.model.families["Sample cabinet"];
     assert_eq!(family.parameters[0].value, "Anchor to backing.\nLeave clearance.");
 }
+
+#[test]
+fn p1_an_uncommitted_multiline_draft_expires_when_its_properties_row_disappears() {
+    let mut h = app(&p1_script());
+    h.set_size(vec2(1600.0, 1000.0));
+    let id = find(&h, |e| matches!(e, Element::Component(_)));
+    h.state_mut().selection = vec![id];
+    h.run();
+    h.run();
+    type_into(&mut h, "Installation", "Uncommitted note");
+    assert_eq!(value(&h, "Installation").as_deref(), Some("Uncommitted note"));
+    h.state_mut().selection.clear();
+    h.run();
+    h.run();
+    h.state_mut().selection = vec![id];
+    h.run();
+    h.run();
+    assert_eq!(value(&h, "Installation").as_deref(), Some("Anchor to backing.\nLeave clearance."));
+}

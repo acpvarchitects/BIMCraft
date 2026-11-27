@@ -1073,6 +1073,7 @@ pub struct BimApp {
     /// The palette field being typed in: element, field, text so far.
     edit: Option<(Id, String, String)>,
     property_picture: editor::parameter_image::Picker,
+    property_notes: HashMap<egui::Id, (u64, String)>,
     /// The Level tool's elevation and name, as typed in the Options Bar.
     new_level: (String, String),
     /// The letters typed for two-letter shortcuts: the last two plain letters, or those typed with Ctrl held when Shortcuts
@@ -1987,6 +1988,7 @@ impl BimApp {
             paper: paper::Papers::default(),
             edit: None,
             property_picture: Default::default(),
+            property_notes: HashMap::new(),
             new_level: (String::new(), String::new()),
             typed: String::new(),
             typed_at: 0.0,
@@ -2373,7 +2375,9 @@ impl BimApp {
     /// The whole window.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.property_picture.advance(ctx.cumulative_frame_nr());
+        let frame = ctx.cumulative_frame_nr();
+        self.property_picture.advance(frame);
+        self.property_notes.retain(|_, (seen, _)| frame.saturating_sub(*seen) <= 1);
         // What `pace` held is for the next frame, which a window with nothing new to say won't run.
         if !self.held.is_empty() {
             ctx.request_repaint();

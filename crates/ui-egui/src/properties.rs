@@ -2906,45 +2906,35 @@ impl BimApp {
     /// A text field that edits as the user types and commits once, when they press Enter or
     /// click away (Escape drops the edit): the text typed, if it changed.
     pub(crate) fn field(&mut self, ui: &mut Ui, id: Id, key: &str, current: String, label: UiId, hint: &str) -> Option<String> {
-        self.text_entry(ui, (id, key), current, label, hint, false)
-    }
-
-    fn text_entry(
-        &mut self,
-        ui: &mut Ui,
-        (id, key): (Id, &str),
-        current: String,
-        label: UiId,
-        hint: &str,
-        multiline: bool,
-    ) -> Option<String> {
         let wid = ui.make_persistent_id(("field", id, key));
         let focused = ui.memory(|m| m.has_focus(wid));
-        let mut typed = if multiline {
-            ui.data_mut(|data| data.get_temp::<String>(wid)).unwrap_or_else(|| current.clone())
-        } else {
-            match &self.edit {
-                Some((i, k, t)) if focused && *i == id && k == key => t.clone(),
-                _ => current.clone(),
-            }
+        let mut typed = match &self.edit {
+            Some((i, k, t)) if focused && *i == id && k == key => t.clone(),
+            _ => current.clone(),
         };
-        let edit = if multiline { TextEdit::multiline(&mut typed).desired_rows(2) } else { TextEdit::singleline(&mut typed) };
-        let r = ui.add(edit.id(wid).desired_width(f32::INFINITY).hint_text(hint)).labelled_by(label);
+        let r = ui.add(TextEdit::singleline(&mut typed).id(wid).desired_width(f32::INFINITY).hint_text(hint)).labelled_by(label);
         if r.has_focus() {
-            if multiline {
-                ui.data_mut(|data| data.insert_temp(wid, typed));
-            } else {
-                self.edit = Some((id, key.to_string(), typed));
-            }
+            self.edit = Some((id, key.to_string(), typed));
             return None;
         }
         if r.lost_focus() {
-            if multiline {
-                ui.data_mut(|data| data.remove::<String>(wid));
-            } else {
-                self.edit = None;
-            }
+            self.edit = None;
             if typed != current && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                return Some(typed);
+            }
+        }
+        None
+    }
+
+    /// Retain the note only while this selection's field is being edited. A different row can gain focus before this one draws.
+    fn family_note(&mut self, ui: &mut Ui, owner: UiId, name: &str, current: &str, label: UiId) -> Option<String> {
+        let wid = ui.make_persistent_id((owner, name));
+        let mut typed = self.property_notes.remove(&wid).map_or_else(|| current.to_owned(), |(_, value)| value);
+        let r = ui.add(TextEdit::multiline(&mut typed).id(wid).desired_rows(2).desired_width(f32::INFINITY)).labelled_by(label);
+        if typed != current {
+            if r.has_focus() {
+                self.property_notes.insert(wid, (ui.ctx().cumulative_frame_nr(), typed));
+            } else if r.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                 return Some(typed);
             }
         }
@@ -2958,6 +2948,7 @@ impl BimApp {
         let headed = std::mem::take(&mut self.headed);
         let (Some(&id), Some((f, values))) = (ids.first(), self.one_family(model, ids)) else { return };
         let (units, materials): (Units, Vec<String>) = (model.units, model.materials.keys().cloned().collect());
+        let owner = ids.iter().fold(UiId::new("component parameters"), |key, id| key.with(model.guid(*id)));
         let mut change: Option<(String, Result<Value, String>)> = None;
         // Revit's groups, then the family's own headings; a group of Revit's the element's own fields headed already holds its
         // parameters (`parameters`).
@@ -3044,8 +3035,6 @@ impl BimApp {
                 }
                 Holds::Image => {
                     let pictures = &self.session.model.images;
-                    let owner =
-                        self.selection.iter().fold(UiId::new("component-picture"), |key, id| key.with(self.session.model.guid(*id)));
                     if let Some(result) = crate::editor::parameter_image::pick(
                         ui,
                         &mut self.property_picture,
@@ -3062,8 +3051,7 @@ impl BimApp {
                     }
                 }
                 Holds::MultilineText => {
-                    if let Some(typed) = self.text_entry(ui, (id, &p.name), val.as_str().unwrap_or_default().to_string(), name.id, "", true)
-                    {
+                    if let Some(typed) = self.family_note(ui, owner, &p.name, val.as_str().unwrap_or_default(), name.id) {
                         change = Some((p.name.clone(), Ok(json!(typed))));
                     }
                 }
