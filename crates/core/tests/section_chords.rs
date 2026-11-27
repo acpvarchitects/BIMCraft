@@ -88,3 +88,36 @@ fn high_density_picture_uses_the_chords_of_its_logical_cut_drawing() {
     assert!(retina == expected, "the raster and the logical drawing picked different polygons");
     assert!(retina != physical_mesh, "the fixture must distinguish both resolutions");
 }
+
+#[test]
+#[ignore = "measures repeated section draws; run on a quiet machine with --nocapture"]
+fn time_a_section_of_curved_copies() {
+    use bimcraft_core::render::SectionWork;
+    let mut s = Session::new();
+    s.execute(
+        "family",
+        &json!({"name":"Wheel","types":{"One":{}},"parameters":[{"name":"R","value":2000,"instance":true}],
+        "forms":[{"circle":{"centre":[0,0],"radius":"R"},"plane":"xz","from":-200,"to":200}]}),
+    )
+    .unwrap();
+    for x in 0..20 {
+        for y in 0..4 {
+            s.execute("component", &json!({"family":"Wheel","at":[x*6000,y*6000],"params":{"R":2000+4*x+y}})).unwrap();
+        }
+    }
+    let section = s.execute("section", &json!({"start":[-4000,0],"end":[120000,0],"depth":6500})).unwrap()["id"].as_u64().unwrap();
+    let w = SectionWork::new_deferred(&s.model);
+    let view = View { cx: 4000.0, cy: 0.0, scale: 0.2, width: 480, height: 300, angle: 0.0 };
+    for shift in [0.0, 0.0, 2000.0, 2000.0, 0.0, 0.0] {
+        let t = std::time::Instant::now();
+        let v = View { cx: view.cx + shift, ..view };
+        let (image, drawing) = render::section_picture_and_over_with(&s.model, &w, section, v, v, &[]);
+        let dt = t.elapsed();
+        let img = image.unwrap();
+        let painted = (0..img.height)
+            .flat_map(|y| (0..img.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| img.pick(f64::from(x), f64::from(y)).is_some())
+            .count();
+        println!("80 parameterized wheels; shift {shift}, hits {painted}, cut primitives {}: {dt:?}", drawing.prims.len());
+    }
+}
