@@ -269,7 +269,8 @@ impl Family {
             // Part of this instance where its family is shared (T6b), and of what is shared inside it; else absorbed.
             let nested =
                 if nested.shared { std::iter::once(self.nested_instances[i].guid).chain(piece.nested).collect() } else { Vec::new() };
-            out.push(Piece { tris, outline, holes, bottom, top, vis, nested, ..piece });
+            let path = std::iter::once(self.nested_instances[i].guid).chain(piece.path).collect();
+            out.push(Piece { tris, outline, holes, bottom, top, vis, nested, path, ..piece });
         }
         Ok(out)
     }

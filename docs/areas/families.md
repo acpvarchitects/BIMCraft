@@ -143,7 +143,16 @@ material's. IFC carries it in `IFCSURFACESTYLESHADING`'s second argument (0 opaq
 shading or a rendering. Only the nearest see-through surface is blended, so a glass wall's far face and stacked glass don't
 accumulate; plans and sections ignore it. Paint (`paint.rs`) is `{face: material}` in an element's `params` under `Paint`, a reserved
 name: a triangle's face is read from its winding, so every solid emits triangles turned out (`Solid::tris`, `prism`), and
-`Image::face` says which face a pixel is on. Favorites (`favorites.rs`) are a file of the user's own (`default_path`:
+`Image::face` says which face a pixel is on. Family form paint is a sparse list of `{face, material}` entries. The `family` command accepts
+`{"paint":{"form":id,"face":"end","material":"Finish"}}`, where the material names a library entry or a family material parameter.
+A placed component can override one face with `paint {"id":id,"form":guid,"face":"end","material":"Timber"}`. For nested forms,
+`nested` lists the instance GUIDs down to the form. A shared nested instance uses its own project element ID.
+Passing `null` for the material removes a face's paint. In 3D and glTF, the individual instance face takes priority over the
+component's whole-surface paint, then the family face, then the form material. FORMAT 21 writes only populated lists
+and stores materials by GUID. A face's authored sketch or cutter identity survives a flex or retriangulation.
+When an edit removes the identity, it clears the associated instance paint in the same undo step and reports it under `paint_dropped`.
+
+Favorites (`favorites.rs`) are a file of the user's own (`default_path`:
 `BIMCRAFT_FAVORITES`, else the configuration folder) with materials and their pictures, families and their materials, and title blocks and their logos' pictures; they change
 a project only through the `favorite` command (`load` never overwrites without `replace`). The desktop's Family Editor
 (`editor.rs`, `editor/document.rs`) opens every family in a document of its own, with a family ribbon,
