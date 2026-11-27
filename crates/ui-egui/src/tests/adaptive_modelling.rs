@@ -911,9 +911,11 @@ fn what_is_hidden_for_now_is_no_candidate_for_tab() {
     h.state_mut().active_family_mut().unwrap().modeller.selection = vec![form];
     h.run();
     shortcut(&mut h, "HH");
+    hover_model(&mut h, OVERLAP);
+    assert_eq!(h.state().active_family().unwrap().modeller.under, [points[1].clone(), curve]);
+    // Keep the pointer over the same candidates. Clicking opens Properties for the new selection and can resize the view.
     tab_at(&mut h, OVERLAP);
-    click_model(&mut h, OVERLAP, Modifiers::NONE);
-    assert_eq!(selected(&h), [curve]);
+    assert!(profile_lit(&h), "the first Tab highlights the visible line");
     tab_at(&mut h, OVERLAP);
     click_model(&mut h, OVERLAP, Modifiers::NONE);
     assert_eq!(selected(&h), &points[1..2], "the hidden solid is skipped when cycling");

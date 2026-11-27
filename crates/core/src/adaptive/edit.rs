@@ -91,6 +91,12 @@ impl Evaluation {
                         .iter()
                         .filter_map(|t| {
                             let (a, b, c) = (screen(t[0])?, screen(t[1])?, screen(t[2])?);
+                            // An edge-on triangle has zero side tests everywhere along its line. Only its segment is a hit.
+                            let x = a.0.min(b.0).min(c.0)..=a.0.max(b.0).max(c.0);
+                            let y = a.1.min(b.1).min(c.1)..=a.1.max(b.1).max(c.1);
+                            if !x.contains(&at.0) || !y.contains(&at.1) {
+                                return None;
+                            }
                             let side = |p: (f64, f64, f64), q: (f64, f64, f64)| (q.0 - p.0) * (at.1 - p.1) - (q.1 - p.1) * (at.0 - p.0);
                             let (s1, s2, s3) = (side(a, b), side(b, c), side(c, a));
                             let inside = (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);

@@ -71,7 +71,7 @@ pub(crate) struct Modeller {
     pub(crate) tool: Draw,
     pub(crate) selection: Vec<String>,
     /// Candidate ids under the pointer in the order the current tool takes them. Tab advances the click through them.
-    under: Vec<String>,
+    pub(crate) under: Vec<String>,
     cycle: usize,
     drag: Option<Drag>,
     /// How the view turns, pans and zooms: the project's 3D view's navigation (`Orbit::navigate`), in the view's points.
