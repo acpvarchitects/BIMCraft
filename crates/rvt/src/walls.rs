@@ -342,6 +342,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
             // The exterior is to the left of a BIMCraft wall; to the right of a Revit wall whose flip is set.
             let (start, end, arc) = if flip == Some(true) { (end, start, -arc) } else { (start, end, arc) };
             let wall = Wall {
+                joined_by: Vec::new(),
                 params: Default::default(),
                 type_name,
                 level,
@@ -358,6 +359,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
                 room_bounding: true,
                 join: true,
                 curtain: None,
+                void_cuts: Vec::new(),
                 panel_of: None,
                 slant: 0.0,
                 profile: Vec::new(),

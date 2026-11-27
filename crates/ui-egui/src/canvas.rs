@@ -4147,6 +4147,7 @@ impl BimApp {
         let across = (c - a).dot((b - a).unit().perp());
         let type_name = self.types.get("roof").cloned().or_else(|| m.default_type("roof").map(String::from)).unwrap_or_default();
         Ok(Roof {
+            joined_by: Vec::new(),
             type_name,
             level: m.level_above(level).unwrap_or(m.guid(level)),
             extrusion: Some(Extrusion { line: [a, b], profile, from: across.min(0.0), to: across.max(0.0) }),
@@ -6805,6 +6806,7 @@ impl BimApp {
                     let type_name =
                         self.types.get("roof").cloned().or_else(|| m.default_type("roof").map(String::from)).unwrap_or_default();
                     sketched(&Element::Roof(Roof {
+                        joined_by: Vec::new(),
                         type_name,
                         level: on,
                         boundary,

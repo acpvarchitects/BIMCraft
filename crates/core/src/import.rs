@@ -2558,6 +2558,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
     for w in raw {
         let (top_level, height) = topped(w.level, w.z.0, w.z.1);
         let wall = Wall {
+            joined_by: Vec::new(),
             params: Default::default(),
             type_name: w.type_name,
             level: w.level,
@@ -2574,6 +2575,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             room_bounding: true,
             join: true,
             curtain: None,
+            void_cuts: Vec::new(),
             panel_of: None,
             slant: 0.0,
             profile: Vec::new(),
@@ -2688,6 +2690,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                 lines: creases.into_iter().map(|(a, b)| crate::model::SplitLine { a: flat(a), b: flat(b), ..Default::default() }).collect(),
             };
             let floor = Floor {
+                joined_by: Vec::new(),
                 params: Default::default(),
                 sketch: Vec::new(),
                 shape,
@@ -2751,6 +2754,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
         let z = top.at(tail);
         let level = level_near(z).unwrap_or_else(|| level_for(id, z));
         let floor = Floor {
+            joined_by: Vec::new(),
             params: Default::default(),
             sketch: Vec::new(),
             shape: Default::default(),
@@ -2804,6 +2808,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
         let boundary = ring.into_iter().map(|p| micron(r.flat([p.0, p.1, 0.0]))).collect();
         let offset = ((z0 - elevation(level)) * 1000.0).round() / 1000.0 + 0.0;
         let cid = m.insert(Element::Ceiling(Ceiling {
+            joined_by: Vec::new(),
             params: Default::default(),
             sketch: Vec::new(),
             type_name,
@@ -2841,6 +2846,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             let pitched_fits = read.as_ref().is_ok_and(|rd| rd.extrusion.is_some())
                 || read.as_ref().is_ok_and(|rd| {
                     let roof = Roof {
+                        joined_by: Vec::new(),
                         boundary: rd.boundary.clone(),
                         courtyards: rd.courtyards.clone(),
                         slope: rd.slope,
@@ -2883,6 +2889,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                 let (openings, courtyards): (Vec<Vec<P2>>, Vec<Vec<P2>>) =
                     holes.into_iter().map(tidy_ring).partition(|h| cut.iter().any(|c| same(h, c)));
                 let roof = Roof {
+                    joined_by: Vec::new(),
                     params: Default::default(),
                     sketch: Vec::new(),
                     type_name,
@@ -2945,6 +2952,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                 let overhang = if pitched && below > 0.0 { below / rd.slope.to_radians().tan() } else { 0.0 };
                 let offset = if pitched && below > 0.0 { 0.0 } else { -below };
                 let roof = Roof {
+                    joined_by: Vec::new(),
                     params: Default::default(),
                     sketch: Vec::new(),
                     type_name,
