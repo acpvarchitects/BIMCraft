@@ -1762,6 +1762,10 @@ fn sill_plane(family: &mut Family) {
 }
 
 #[cfg(test)]
+#[path = "editor/starter_tests.rs"]
+mod starter_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
