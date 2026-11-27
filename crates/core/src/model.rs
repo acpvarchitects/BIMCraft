@@ -244,6 +244,7 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// `framing` (its rafters worked out as a floor's joists are) and a framing type's `ridge`, held with them.
 /// And a ramp may be drawn along a line (`path`), sketched (`sketch`, its run lines styled `ramp run`) or `flipped`; a build that
 /// reads up to 20 would leave those out and lay it as one straight run. A file of 20 needs no step: it holds none.
+/// Family model lines and dimension references to them also belong to 21. A family from 20 has no model lines.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -5312,6 +5313,18 @@ impl Model {
             P2(p[0], p[1])
         };
         marks.iter().map(|k| k.map(place)).collect()
+    }
+
+    /// The family's resolved model lines in the coordinate system of a placed component.
+    pub fn component_model_lines(&self, c: &Component, detail: Option<crate::graphics::Detail>, plan: bool) -> Vec<[[f64; 3]; 2]> {
+        let Some(f) = self.families.get(&c.family) else { return Vec::new() };
+        if f.model_lines.is_empty() {
+            return Vec::new();
+        }
+        let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
+        let placed = self.component_placement(c);
+        let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
+        f.model_line_segments(&values, detail, plan).into_iter().map(|[a, b]| [placed.place(flip(a)), placed.place(flip(b))]).collect()
     }
 
     /// The lines dimensions measure to on component `c` in plan, as Revit's dimension a family instance: its family's
