@@ -286,7 +286,7 @@ fn a_parameter_goes_under_a_heading_of_the_familys_own_listed_after_revits_group
     assert!(h.get_by_label("Finishes").rect().top() > h.get_by_label("Dimensions").rect().top());
 }
 
-fn p1_script() -> String {
+fn p1_script(instance: bool) -> String {
     use bimcraft_core::texture::Picture;
     let mut png = std::io::Cursor::new(Vec::new());
     let tile =
@@ -301,9 +301,9 @@ fn p1_script() -> String {
     let pic = Picture::import("Walnut sample", png.get_ref()).unwrap();
     let key = pic.id();
     let definition = json!({"name":"Sample cabinet","parameters":[
-        {"name":"Installation","kind":"multilinetext","instance":true,"value":"Anchor to backing.\nLeave clearance."},
-        {"name":"Sample","kind":"image","instance":true,"value":key},
-        {"name":"Unit Price","kind":"currency","instance":true,"value":"134.8500"}],
+        {"name":"Installation","kind":"multilinetext","instance":instance,"value":"Anchor to backing.\nLeave clearance."},
+        {"name":"Sample","kind":"image","instance":instance,"value":key},
+        {"name":"Unit Price","kind":"currency","instance":instance,"value":"134.8500"}],
         "images":{(key):pic}, "types":{"Standard":{}},
         "forms":[{"profile":[[0,0],[750,0],[750,450],[0,450]],"to":700}]});
     format!("family {definition}\ncomponent {{\"family\":\"Sample cabinet\",\"type\":\"Standard\",\"at\":[0,0]}}")
@@ -311,7 +311,7 @@ fn p1_script() -> String {
 
 #[test]
 fn p1_family_types_edit_multiline_currency_and_clear_an_image() {
-    let mut h = app(&p1_script());
+    let mut h = app(&p1_script(true));
     h.set_size(vec2(1600.0, 1000.0));
     h.state_mut().edit_family("Sample cabinet");
     h.run();
@@ -334,7 +334,7 @@ fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
     let Some(folder) = std::env::var_os("BIMCRAFT_P1_DUMP") else { return };
     let folder = std::path::Path::new(&folder);
     std::fs::create_dir_all(folder).unwrap();
-    let script = p1_script();
+    let script = p1_script(true);
     for profile in [crate::style::Profile::BimCraft, crate::style::Profile::Rev] {
         let name = if profile == crate::style::Profile::Rev { "rev" } else { "bimcraft" };
         for (look, dark, light) in [("light", false, true), ("dark", true, false), ("dark-light-canvas", true, true)] {
@@ -358,7 +358,7 @@ fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
 
 #[test]
 fn p1_placed_instance_properties_edit_its_note_price_and_picture() {
-    let mut h = app(&p1_script());
+    let mut h = app(&p1_script(true));
     h.set_size(vec2(1600.0, 1000.0));
     let id = find(&h, |e| matches!(e, Element::Component(_)));
     h.state_mut().selection = vec![id];
@@ -379,8 +379,31 @@ fn p1_placed_instance_properties_edit_its_note_price_and_picture() {
 }
 
 #[test]
+fn p1_project_edit_type_leaves_inherited_values_and_keeps_edited_values_exact() {
+    let mut h = app(&p1_script(false));
+    h.set_size(vec2(1600.0, 1000.0));
+    let id = find(&h, |e| matches!(e, Element::Component(_)));
+    h.state_mut().selection = vec![id];
+    h.run();
+    press(&mut h, "Edit Type");
+    press(&mut h, "OK");
+    assert!(h.state().session.model.families["Sample cabinet"].types["Standard"].is_empty());
+
+    press(&mut h, "Edit Type");
+    type_into(&mut h, "Installation", "Level cabinet.\n\nCheck shelf.");
+    type_into(&mut h, "Unit Price", "922337203685477.5807");
+    press(&mut h, "Sample");
+    press(&mut h, "(none)");
+    press(&mut h, "OK");
+    let values = &h.state().session.model.families["Sample cabinet"].types["Standard"];
+    assert_eq!(values["Installation"], "Level cabinet.\n\nCheck shelf.");
+    assert_eq!(values["Unit Price"], "922337203685477.5807");
+    assert_eq!(values.get("Sample"), Some(&Value::Null));
+}
+
+#[test]
 fn p1_an_uncommitted_multiline_draft_expires_when_its_properties_row_disappears() {
-    let mut h = app(&p1_script());
+    let mut h = app(&p1_script(true));
     h.set_size(vec2(1600.0, 1000.0));
     let id = find(&h, |e| matches!(e, Element::Component(_)));
     h.state_mut().selection = vec![id];

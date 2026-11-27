@@ -4041,8 +4041,9 @@ pub(crate) struct FamilyDialog {
     error: Option<String>,
     /// The type's values of the project's type parameters, as typed.
     project: Vec<TypeValue>,
-    /// Each family type parameter's value as the dialog opened (T24): one OK leaves as it was isn't sent.
+    /// Pictures browsed for in this dialog, installed when the type is applied.
     images: BTreeMap<String, bimcraft_core::texture::Picture>,
+    /// The initial text of fields which keep an inherited family value until explicitly edited.
     opened: BTreeMap<String, String>,
 }
 
@@ -4078,7 +4079,11 @@ impl FamilyDialog {
         let guid = m.library.guid(&LibKind::FamilyType, &format!("{family}: {name}"));
         let own = |n: &str| m.families.get(&family).is_some_and(|f| f.parameters.iter().any(|q| q.name == n));
         let project = type_values(m, category, guid).into_iter().filter(|v| !own(&v.name)).collect();
-        let opened = fields.iter().filter(|f| f.1 == Holds::FamilyType).map(|f| (f.0.clone(), f.2.clone())).collect();
+        let opened = fields
+            .iter()
+            .filter(|f| matches!(f.1, Holds::FamilyType | Holds::MultilineText | Holds::Image | Holds::Currency))
+            .map(|f| (f.0.clone(), f.2.clone()))
+            .collect();
         FamilyDialog {
             pictures: Default::default(),
             family,
@@ -4109,6 +4114,9 @@ impl FamilyDialog {
             }
         }
         for (key, kind, typed, ..) in self.fields.iter().filter(|f| !f.3 && f.1 != Holds::FamilyType) {
+            if name == self.name && self.opened.get(key) == Some(typed) {
+                continue;
+            }
             let v = match kind {
                 Holds::Length => json!(units.parse(typed).ok_or_else(|| tf("{}: `{}` is not a length", &[key, typed]))?),
                 Holds::Number | Holds::Angle | Holds::Integer | Holds::Area | Holds::Volume => {
