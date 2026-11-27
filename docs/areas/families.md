@@ -1973,6 +1973,9 @@ and `Model::nested_pieces` reads the host's pieces that are its own.
   A child without authored parameters carries its family and type names in `BIMCraft_NestedFamily`. Where the IFC schema
   provides a type class, `IfcRelDefinesByType` links occurrences to the shared type object. Its `HasPropertySets` carries
   the family's declared type values. A host binding can give two instances of that type different values.
+  Multiline Text carries its line breaks and whitespace in `IfcText`. Currency travels as an exact signed four-place
+  decimal in `IfcText`. Embedded Image values are portable in native families. Generic IFC reimport stores scalar
+  family properties as project parameters, whose text fields hold up to 256 characters.
 - **Edits.** It goes with its host: a move, a rotation or a mirror of the host takes it along, and deleting the host deletes
   it and its tags. Moved, turned, mirrored or deleted apart from its host, it is refused, saying it is part of it.
 

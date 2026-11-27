@@ -269,6 +269,7 @@ fn nested_ifc_metadata_keeps_exact_prices_and_multiline_type_and_occurrence_text
     for schema in [Schema::Ifc4, Schema::Ifc2x3, Schema::Ifc4x3] {
         let exchange = crate::ifc::export_as(&session.model, Origin::Internal, schema);
         let file = crate::step::parse(exchange.as_bytes()).unwrap();
+        let imported = crate::import::ifc(exchange.as_bytes(), "Family parameters").unwrap().model;
         let mut types = Vec::new();
         for (id, instance) in &children {
             let part = occurrence(&file, &session.model, *id);
@@ -277,6 +278,9 @@ fn nested_ifc_metadata_keeps_exact_prices_and_multiline_type_and_occurrence_text
             assert_eq!(props.get("Instructions"), Some(&text(info)), "{schema:?}: occurrence instructions");
             assert_eq!(props.get("Price"), Some(&text(amount)), "{schema:?}: the full four-place decimal");
             assert!(!props.contains_key("Photograph"));
+            let imported_part = imported.elements.get(session.model.guid(*id)).unwrap().params().unwrap();
+            assert_eq!(imported_part["Instructions"], info.chars().take(crate::model::MAX_TEXT).collect::<String>());
+            assert_eq!(imported_part["Price"], amount);
             let assigned = related(&file, part, "IFCRELDEFINESBYTYPE");
             assert_eq!(assigned.len(), 1);
             types.push(assigned[0]);
