@@ -165,6 +165,15 @@ fn an_instances_adaptive_point_moves_to_where_its_grip_is_dragged_in_one_undo_st
 }
 
 #[test]
+fn an_edge_on_form_face_does_not_extend_beyond_its_projected_segment() {
+    let (d, _, _, form) = drawn();
+    let r = d.evaluate(&BTreeMap::new(), &d.preview);
+    assert!(r.pick_all(&plan, (500., 0.)).contains(&Picked::Form(form)), "the projected edge belongs to the form");
+    let hits = r.pick_all(&plan, (3000., 0.));
+    assert!(hits.is_empty(), "the form ends at x=1000, far from this collinear pixel: {hits:?}");
+}
+
+#[test]
 fn the_pointer_is_over_points_then_lines_then_forms_each_nearest_first() {
     let (mut d, points, profile, form) = drawn();
     let beside = d.add_point([1000., 5., 0.]);
