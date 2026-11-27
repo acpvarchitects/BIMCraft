@@ -647,6 +647,9 @@ impl Session {
                         self.model_mut().sync_library();
                     }
                 }
+                if let Some(changes) = self.model.nested_changes(Some(&before)) {
+                    self.model_mut().apply_nested(changes);
+                }
                 // What was made or changed must be as a sketch of it solves too (an outline that is simple), which a file
                 // from before may break; Insert from File brings in what it finds.
                 // (Before the check, which would name a bow tie of no area by that, not by what to redraw.)
@@ -720,6 +723,9 @@ impl Session {
                     self.model_mut().prune_publish_sets();
                 }
                 self.model_mut().sync_library();
+                if let Some(changes) = self.model.nested_changes(Some(&before)) {
+                    self.model_mut().apply_nested(changes);
+                }
                 self.model.check().map(|()| v)
             });
         match result {

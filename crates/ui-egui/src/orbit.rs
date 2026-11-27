@@ -2097,7 +2097,8 @@ impl BimApp {
             .filter(|id| !trimming || model.wall(*id).is_some());
         // On the selected curtain wall under the cursor, Tab goes through its parts there.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
-        if (std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab)
+        let tabbed = std::mem::take(&mut self.tab_cycle) || tab;
+        if (std::mem::take(&mut self.face_cycle) || tabbed)
             && let (Some(at), Some(id)) = (hover, hovered)
             && crate::curtain::tab_wall(&model, &selection, &[id], Some(id), self.tool == Tool::Modify) == Some(id)
             && let Some(w) = model.wall(id)
@@ -2116,6 +2117,17 @@ impl BimApp {
                 self.selection = vec![id];
             }
         }
+        let project = |p: [f64; 3]| {
+            let (x, y, _) = cam.project(p);
+            (x.is_finite() && y.is_finite()).then_some((x as f32 / ppp, y as f32 / ppp))
+        };
+        let nested = crate::nested_tab::seen(&model, hovered, &selection, &project);
+        let hovered = if modify {
+            let at = hover.map(|h| (h.x - rect.min.x, h.y - rect.min.y));
+            self.nested_tab.step(hovered, &nested, at, tabbed)
+        } else {
+            hovered
+        };
         // The floor or roof being shaped is drawn as it is, not in the selection's colour: edit mode's marks are what's lit.
         // A group selected lights its members, and one under the pointer (as a click would take it) does too; a curtain wall
         // selected stays as it is drawn, for the part Tab picks to be seen on it.
@@ -2363,6 +2375,7 @@ impl BimApp {
             crate::section_box::draw(&p, &cam, b, modify, (o.boxing.map(|(k, _)| k), o.hot_grip), screen);
         }
         // The others in a Co-Work session: what they selected, and where they look from.
+        crate::nested_tab::outline(&p, &nested, hovered, &selection, &|(x, y)| rect.min + vec2(x, y));
         crate::cowork::paint_3d(&p, &self.cowork, &mut self.cowork_seen, &model, scene, &|q: P3| on_screen(&cam, rect, ppp, q));
         // The held handle's element as it would stand, and its height beside the arrow; then the handles, where they are now.
         if let (Some((id, h, ..)), Some((to, z))) = (o.handle, held_to) {
@@ -2579,9 +2592,9 @@ impl BimApp {
             .filter(|_| modify && sketch_z.is_none() && !picking)
             .and_then(|at| points.iter().find(|(_, c)| c.distance(at) <= 10.0))
             .and_then(|(pt, _)| pt.id(&model));
-        let clicked = click
-            .filter(|_| sketch_z.is_none() && !picking && point_hit.is_none())
-            .map(|at| dim_at(at).filter(|_| modify).or_else(|| pick(&o.picker, at).map(|h| h.id)));
+        let clicked = click.filter(|_| sketch_z.is_none() && !picking && point_hit.is_none()).map(|at| {
+            dim_at(at).filter(|_| modify).or_else(|| if modify && hover == Some(at) { hovered } else { pick(&o.picker, at).map(|h| h.id) })
+        });
 
         let dim_click = click.filter(|_| dimming).map(|at| (px(at), dim_pick(at)));
         let measure_click = click.filter(|_| measuring).map(measure_pick);

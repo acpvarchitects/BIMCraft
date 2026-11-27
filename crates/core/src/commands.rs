@@ -4839,6 +4839,13 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
             extra.insert("values".into(), json!(m.dimension_values(d).into_iter().map(hundredth).collect::<Vec<_>>()));
             extra.insert("labels".into(), json!(m.dimension_labels(d)));
         }
+        // A shared nested instance (T6b): what it is part of, and its family's values for its type.
+        Element::Nested(n) => {
+            extra.insert("host_component".into(), json!(m.elements.id(n.host)));
+            if let Some(v) = m.families.get(&n.family).and_then(|f| f.values(&n.type_name, &BTreeMap::new()).ok()) {
+                extra.insert("values".into(), values_json(v));
+            }
+        }
         // Every parameter's value, worked out, and how high it reaches over its base.
         Element::Component(cp) => {
             if let Some(v) = m.families.get(&cp.family).and_then(|f| f.values(&cp.type_name, &cp.params).ok()) {
@@ -19003,6 +19010,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         None => None,
     };
     let to = rename.clone().unwrap_or_else(|| name.clone());
+    f.give_inner_guids();
     // Every error of what it comes to, each addressed to what has it, and every warning of it.
     let (errors, mut warnings) = f.problems(&|m| s.model.materials.contains_key(m));
     warnings.extend(left_out);
@@ -20851,6 +20859,15 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         Element::Column(col) | Element::StructuralColumn(col) | Element::Footing(col) => (col.at, col.angle) = turned(f, col.at, col.angle),
         // A run keeps its heights at its ends; its section is the same either way round.
         crate::model::run_arm!(r) => (r.start, r.end) = (f(r.start), f(r.end)),
+        // A shared nested instance goes with its host, worked out again from it; never on its own.
+        Element::Nested(n) => {
+            if !within(n.host) {
+                return Err(bad(
+                    c,
+                    format!("element {id} is part of component {}: move its host, or the instance in its family", m.shown(n.host)),
+                ));
+            }
+        }
         // A mirror image is the family's, flipped. A tilt is taken before `angle`, which the mirror reflects across its own
         // line, so what is left of it is a reflection across the family's x and z: its directions' y the other way.
         Element::Component(cp) => {
@@ -23240,9 +23257,23 @@ fn deletable(c: &str, m: &Model, ids: &[Id]) -> Result<(), String> {
     }
 }
 
+/// Refused where `ids` names a shared nested instance's element (T6b), which is part of its host and goes only with it.
+fn apart_from_host(c: &str, m: &Model, ids: &[Id]) -> Result<(), String> {
+    match ids.iter().find_map(|id| match m.elements.get(*id) {
+        Some(Element::Nested(n)) => Some((*id, n.host)),
+        _ => None,
+    }) {
+        Some((id, host)) => {
+            Err(bad(c, format!("element {id} is part of component {}: delete its host, or the instance in its family", m.shown(host))))
+        }
+        None => Ok(()),
+    }
+}
+
 fn delete_indexed(s: &mut Session, p: &Value) -> R {
     let m = &s.model;
     let ids = ids_param("delete", m, p)?;
+    apart_from_host("delete", m, &ids)?;
     deletable("delete", m, &ids)?;
     let lookup = m.lookup();
     let mut gone: BTreeSet<Guid> = ids.iter().map(|id| m.guid(*id)).collect();
@@ -23262,6 +23293,7 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 Some(Element::Railing(r)) => r.host.is_some_and(|h| gone.contains(&h)),
                 Some(Element::Rebar(rb)) => rb.host.is_some_and(|h| gone.contains(&h)),
                 Some(Element::Component(cp)) => cp.host.is_some_and(|h| gone.contains(&h.host.guid())),
+                Some(Element::Nested(n)) => gone.contains(&n.host),
                 Some(Element::PlanView(v)) => gone.contains(&v.level) || v.parent.is_some_and(|p| gone.contains(&p)),
                 // A detail goes with its parent, as its callout does with it.
                 Some(Element::DetailView(v)) => gone.contains(&v.parent),
@@ -23418,6 +23450,7 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
     let c = "delete";
     let m = &s.model;
     let ids = ids_param(c, m, p)?;
+    apart_from_host(c, m, &ids)?;
     deletable(c, m, &ids)?;
     let mut gone: BTreeSet<Guid> = ids.iter().map(|id| m.guid(*id)).collect();
     // What hangs on what goes, goes: a wall's doors and windows, and their tags.
@@ -23433,6 +23466,7 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
                         Element::Railing(r) => r.host.is_some_and(|h| gone.contains(&h)),
                         Element::Rebar(rb) => rb.host.is_some_and(|h| gone.contains(&h)),
                         Element::Component(cp) => cp.host.is_some_and(|h| gone.contains(&h.host.guid())),
+                        Element::Nested(n) => gone.contains(&n.host),
                         // A circuit hangs on its board.
                         Element::Circuit(x) => gone.contains(&x.panel),
                         // A panel schedule hangs on its board, as its viewports hang on it.

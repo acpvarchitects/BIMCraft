@@ -73,6 +73,7 @@ mod mep;
 mod mesh;
 mod minimap;
 mod motion;
+mod nested_tab;
 mod notes;
 mod objectstyles;
 mod opening;
@@ -1072,6 +1073,7 @@ pub struct BimApp {
     /// Tab pressed over the plan, taken from egui's focus keys: step the numbers a shape is typed by, or before its first
     /// point cycle what's under the cursor.
     tab_cycle: bool,
+    nested_tab: nested_tab::Cycle,
     /// Shift+Tab pressed over the plan: cycle the lines of the wall under the pointer, mid-chain or before the first point.
     face_cycle: bool,
     /// What a window handed over that `pace` kept back for the frames after the one it came in.
@@ -2088,6 +2090,7 @@ impl BimApp {
             cad_box: None,
             link_box: None,
             tab_cycle: false,
+            nested_tab: Default::default(),
             face_cycle: false,
             held: Vec::new(),
             show_shortcuts: false,

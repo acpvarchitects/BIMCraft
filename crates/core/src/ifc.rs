@@ -17,7 +17,7 @@ mod v2x3;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use crate::family::ConnectorKind;
+use crate::family::{ConnectorKind, Piece};
 use crate::geom::{self, P2};
 use serde_json::Value;
 
@@ -802,6 +802,26 @@ impl Step {
         kept.map_or_else(|| self.guid(role, 0), |g| s(&compress(g.as_u128())))
     }
 
+    /// Shared nested instance `n` (element `id`, T6b) of a component placed at `#host_at`: an element of its own of its
+    /// family's class, named by its family and type, placed with its host, its body `pieces` (in the host's axes) styled in
+    /// their materials. Its whole aggregates it.
+    fn nested_part(&mut self, m: &Model, id: Id, n: &crate::nested_elements::NestedElement, pieces: &[&Piece], host_at: u64) -> u64 {
+        let at = self.place(Some(host_at), (0.0, 0.0, 0.0), None);
+        let (shape, made_of) = self.family_shape(m, pieces.iter().copied());
+        let (entity, kind, object_type) = match m.families.get(&n.family) {
+            Some(f) => f.ifc(),
+            None => ("IFCBUILDINGELEMENTPROXY".into(), ".NOTDEFINED.".into(), None),
+        };
+        let name = s(&format!("{}:{}", n.family, n.type_name));
+        let object = object_type.map_or_else(|| name.clone(), |o| s(&o));
+        let tail = classes::class(&entity).map_or_else(|| format!(",{kind}"), |c| classes::fill(c.1, &kind));
+        let ent = self.add(format!("{entity}({},$,{name},$,{object},#{at},{shape},'{id}'{tail})", self.guid(ELEMENT, id)));
+        if let [one] = made_of.as_slice() {
+            self.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,(#{ent}),#{one})", self.guid(COMPONENT_MATERIALS, id)));
+        }
+        ent
+    }
+
     /// Part `i` of element `id`, for its GlobalId.
     fn part(&self, id: Id, i: usize) -> u64 {
         mix(self.own.get(&id).map_or(id, |g| fold(*g))).wrapping_add(i as u64)
@@ -1058,7 +1078,28 @@ impl Step {
         self.add(format!("IFCMATERIALCONSTITUENTSET({name},$,({}))", refs(&parts)))
     }
 
-    /// A body of tessellated `items`, the closed face sets.
+    /// One shape representation for a component or shared subcomponent, and the materials attached to its faces.
+    fn family_shape<'a>(&mut self, m: &Model, pieces: impl IntoIterator<Item = &'a Piece>) -> (String, Vec<u64>) {
+        let mut items = Vec::new();
+        let mut made_of: Vec<u64> = Vec::new();
+        for piece in pieces {
+            let set = self.faceset(&piece.tris);
+            if !piece.material.trim().is_empty() {
+                let (material, style) = self.material_style(m, piece.material.trim());
+                if let Some(style) = style {
+                    self.add(format!("IFCSTYLEDITEM(#{set},(#{style}),$)"));
+                }
+                if !made_of.contains(&material) {
+                    made_of.push(material);
+                }
+            }
+            items.push(set);
+        }
+        let shape = if items.is_empty() { "$".into() } else { format!("#{}", self.tessellated(&items)) };
+        (shape, made_of)
+    }
+
+    /// A body of tessellated items.
     fn tessellated(&mut self, items: &[u64]) -> u64 {
         let rep = self.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", self.body, self.meshed(), refs(items)));
         self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"))
@@ -1801,6 +1842,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     // Stairs and ramps as (entity, placement, its height, its parts), for the railings along them.
     let mut wholes: BTreeMap<Id, (u64, u64, f64, Vec<u64>)> = BTreeMap::new();
     // Reinforcing bars as (level, host, entity): aggregated to their host, else in their level.
+    let mut nested_parts: BTreeMap<Id, Vec<u64>> = BTreeMap::new();
     let mut bars: Vec<(Guid, Option<Id>, u64)> = Vec::new();
     // Framed walls' and floors' members, by their host: its parts.
     let mut framed: Vec<(Id, Vec<u64>)> = Vec::new();
@@ -2213,10 +2255,20 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
             // each form a closed face set styled in its material's colour.
             Element::Component(cp) => {
                 let (Some(&(_, storey)), Some(f)) = (storeys.get(&cp.level), m.families.get(&cp.family)) else { continue };
-                let pieces = m.component_local_pieces(cp);
-                if pieces.is_empty() {
+                let mut pieces = m.component_local_pieces(cp);
+                // Its shared nested instances' solids are theirs, written below as elements of their own (T6b).
+                let host_guid = m.guid(id);
+                let shared = if f.nested.is_empty() { Vec::new() } else { m.nested_in(host_guid) };
+                if shared.is_empty() && pieces.is_empty() {
                     continue;
                 }
+                let theirs: Vec<Piece> = if shared.is_empty() {
+                    Vec::new()
+                } else {
+                    let (theirs, own): (Vec<Piece>, Vec<Piece>) = pieces.into_iter().partition(|p| !p.nested.is_empty());
+                    pieces = own;
+                    theirs
+                };
                 // Upright, turned about z; tilted with its work plane, its own axes. Its pieces are in its family's axes, so it
                 // is placed where their zero is ([`Model::component_placement`]): its insertion point less its family's origin.
                 let placed = m.component_placement(cp);
@@ -2227,22 +2279,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 } else {
                     w.place_tilted(storey, xyz, placed.axes[2], placed.axes[0])
                 };
-                let mut items = Vec::new();
-                let mut made_of: Vec<u64> = Vec::new();
-                for piece in &pieces {
-                    let set = w.faceset(&piece.tris);
-                    if !piece.material.trim().is_empty() {
-                        let (material, style) = w.material_style(m, piece.material.trim());
-                        if let Some(style) = style {
-                            w.add(format!("IFCSTYLEDITEM(#{set},(#{style}),$)"));
-                        }
-                        if !made_of.contains(&material) {
-                            made_of.push(material);
-                        }
-                    }
-                    items.push(set);
-                }
-                let shape = w.tessellated(&items);
+                let (shape, made_of) = w.family_shape(m, &pieces);
                 // A door's or a window's family is placed in a wall, never as a component.
                 let (entity, kind, object_type) = f.ifc();
                 let label = format!("{}:{}", cp.family, cp.type_name);
@@ -2251,13 +2288,29 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 // What follows its tag, as IFC4 has its class: its predefined type, and what comes round it.
                 let class = classes::class(&entity);
                 let tail = class.map_or_else(|| format!(",{kind}"), |c| classes::fill(c.1, &kind));
-                let ent = w.add(format!("{entity}({},$,{name},$,{object},#{at},#{shape},'{id}'{tail})", w.guid(ELEMENT, id)));
+                let ent = w.add(format!("{entity}({},$,{name},$,{object},#{at},{shape},'{id}'{tail})", w.guid(ELEMENT, id)));
                 contained.entry(cp.level).or_default().push(ent);
                 // Also in the room its family's room calculation point (else its insertion point) is in.
                 if let Some(room) = rooms.component(cp) {
                     in_rooms.entry(room).or_default().push(ent);
                 }
                 products.insert(id, ent);
+                let mut written: BTreeMap<&[Guid], Id> = BTreeMap::new();
+                for (nid, path) in &shared {
+                    let own: Vec<&Piece> = theirs.iter().filter(|p| p.nested == *path).collect();
+                    let Some(Element::Nested(n)) = m.elements.get(*nid) else { continue };
+                    let part = w.nested_part(m, *nid, n, &own, at);
+                    products.insert(*nid, part);
+                    written.insert(path, *nid);
+                }
+                // Each a part of the shared instance it is nested in, the nearest written, else of its host: one
+                // aggregation for each level (a knob of a handle of a cabinet).
+                for (path, nid) in &written {
+                    let whole = (1..path.len()).rev().find_map(|k| written.get(&path[..k]).copied()).unwrap_or(id);
+                    if let Some(part) = products.get(nid) {
+                        nested_parts.entry(whole).or_default().push(*part);
+                    }
+                }
                 let omniclass = f.omniclass.as_ref().map(|o| (o.number.clone(), o.title.clone()));
                 // Its type object, of the class it is written as, where IFC4 has one: with its family's kind's predefined type,
                 // or the one it remembers but `USERDEFINED` (which a type object would have to say), else none defined.
@@ -2680,6 +2733,9 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     // A bar is a part of the element it reinforces; one with none, or whose host isn't written, is in its level. A framed
     // wall's, floor's or roof's members are its parts with them.
     let mut reinforced: BTreeMap<Id, Vec<u64>> = framed.into_iter().collect();
+    for (whole, parts) in nested_parts {
+        reinforced.entry(whole).or_default().extend(parts);
+    }
     for (level, host, ent) in bars {
         match host.filter(|h| products.contains_key(h)) {
             Some(h) => reinforced.entry(h).or_default().push(ent),
