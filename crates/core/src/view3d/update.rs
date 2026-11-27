@@ -37,15 +37,25 @@ impl Scene {
 
     /// [`Scene::update`], none when `cancelled`.
     pub fn update_cancellable(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
-        match self.made_again(before, after, cancelled) {
-            Made::Some(made) => self.spliced(after, made, cancelled),
-            Made::Whole => Scene::new_cancellable(after, cancelled),
+        let resolution = self.resolution_after(before, after, cancelled)?;
+        match self.made_again(before, after, &resolution, cancelled) {
+            Made::Some(made) => self.spliced(after, made, resolution, cancelled),
+            Made::Whole => {
+                let ordinary = Scene::new_cancellable(after, cancelled)?;
+                if resolution.chosen.is_empty() { Some(ordinary) } else { ordinary.apply_choices(after, resolution.chosen, cancelled) }
+            }
             Made::Cancelled => None,
         }
     }
 
     /// The elements of `after` whose triangles an edit from `before` changed, each made again.
-    fn made_again(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Made {
+    fn made_again(
+        &self,
+        before: &Model,
+        after: &Model,
+        resolution: &super::refine::Resolution,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Made {
         let Changed::Ids(changed) = after.changed_since(before) else { return Made::Whole };
         // Numbers past a card's planes and copies would need the whole scene numbered again.
         if self.table.next > u32::MAX as usize / 4 {
@@ -86,7 +96,7 @@ impl Scene {
             if (made.len() + fresh.len()) * MOST > after.elements.len().max(1) {
                 return Made::Whole;
             }
-            let tris = element_tris(after, &fresh, &index);
+            let tris = element_tris(after, &fresh, &index, resolution);
             // Where what came out otherwise was and is: what the edit touched (gone, too) and what was made unlike before.
             let mut regions: Vec<[P3; 2]> = Vec::new();
             moved = Vec::new();
@@ -128,7 +138,13 @@ impl Scene {
 
     /// This scene with `made`'s elements' triangles in place of theirs, and every element of `after` that isn't any more taken
     /// out.
-    fn spliced(&self, after: &Model, mut made: HashMap<Id, Vec<Tri>>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
+    pub(super) fn spliced(
+        &self,
+        after: &Model,
+        mut made: HashMap<Id, Vec<Tri>>,
+        resolution: super::refine::Resolution,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Scene> {
         let mut skins = self.skins.clone();
         for own in made.values() {
             skins_for(after, &mut skins, own);
@@ -158,8 +174,8 @@ impl Scene {
                 out.faces.extend(faces);
                 out.tris.extend(own);
                 let own = out.tris.get(start..).unwrap_or_default();
-                for (first, copy) in copies_of(after, *id, e, &mut keys, &mut shapes) {
-                    let len = shapes.get(copy.shape).map_or(0, Vec::len);
+                for (first, copy) in copies_of(after, *id, e, &resolution, &mut keys, &mut shapes) {
+                    let len = shapes.get(copy.shape).map_or(0, |s| s.len());
                     if let (Some(local), Some(own)) = (shapes.get(copy.shape), own.get(first..first + len))
                         && placed(local, &copy, own)
                     {
@@ -186,6 +202,20 @@ impl Scene {
                 out.spans.push(Span { id: *id, at: start..end, bounds });
             }
         }
+        if !self.resolution.chosen.is_empty() {
+            // A discarded fine band must release its local shape even after repeated zooms.
+            let drawn: std::collections::HashSet<_> = out.placements.iter().map(|(_, copy)| copy.shape).collect();
+            keys.retain(|key, n| !matches!(key, ShapeKey::Family(_, band) if *band != 0) || drawn.contains(n));
+            let kept: std::collections::BTreeSet<_> = keys.values().copied().collect();
+            let remap: HashMap<_, _> = kept.iter().copied().enumerate().map(|(new, old)| (old, new)).collect();
+            shapes = kept.into_iter().map(|old| Arc::clone(&shapes[old])).collect();
+            for (_, copy) in &mut out.placements {
+                copy.shape = remap[&copy.shape];
+            }
+            for n in keys.values_mut() {
+                *n = remap[n];
+            }
+        }
         let (masses, levels, scans) = whole_model(after, &out.spans);
         Some(Scene {
             tris: out.tris,
@@ -200,6 +230,7 @@ impl Scene {
             scans,
             placements: out.placements,
             shapes,
+            resolution,
             shape_keys: keys,
             spans: out.spans,
             table,
@@ -326,10 +357,31 @@ fn shaft_reach(m: &Model, id: Id) -> Option<[P3; 2]> {
 }
 
 /// The triangles of `elements`, each element's as the whole scene makes them: painted, its curves numbered its own.
-fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::Index) -> HashMap<Id, Vec<Tri>> {
+fn element_tris(
+    m: &Model,
+    elements: &[(Id, &Element)],
+    index: &crate::walls::Index,
+    resolution: &super::refine::Resolution,
+) -> HashMap<Id, Vec<Tri>> {
     let made = |chunk: &[(Id, &Element)]| {
         let mut tris = Vec::new();
-        for solid in solids_in(m, chunk, Some(index)).into_iter().flat_map(|s| layered(m, s)) {
+        let solids = if resolution.chosen.is_empty() {
+            solids_in(m, chunk, Some(index))
+        } else {
+            let mut shapes = crate::component_geometry::Components::new(m);
+            chunk
+                .iter()
+                .flat_map(|&(id, e)| match (e, resolution.chosen.get(&id)) {
+                    (Element::Component(c), Some(choice)) => {
+                        let placement = m.component_placement(c);
+                        let placed = choice.pieces.iter().map(|p| placement.solid(p)).collect();
+                        super::component_solids(m, id, c, placed)
+                    }
+                    _ => super::solids_in_with(m, &[(id, e)], Some(index), &mut shapes),
+                })
+                .collect()
+        };
+        for solid in solids.into_iter().flat_map(|s| layered(m, s)) {
             solid.tris(&mut tris);
         }
         tris
@@ -363,13 +415,14 @@ fn copies_of(
     m: &Model,
     id: Id,
     e: &Element,
+    resolution: &super::refine::Resolution,
     keys: &mut HashMap<ShapeKey, usize>,
-    shapes: &mut Vec<Vec<[P3; 3]>>,
+    shapes: &mut Vec<Arc<Vec<[P3; 3]>>>,
 ) -> Vec<(usize, ComponentInstance)> {
     if let Element::Wall(w) = e {
         return if crate::curtain::pattern(m, w).is_some() { super::curtain_copies(m, id, w, keys, shapes) } else { Vec::new() };
     }
-    copy_of(m, id, e, keys, shapes).map(|copy| (0, copy)).into_iter().collect()
+    copy_of(m, id, e, resolution, keys, shapes).map(|copy| (0, copy)).into_iter().collect()
 }
 
 /// The one copy a component or a round run is.
@@ -377,16 +430,26 @@ fn copy_of(
     m: &Model,
     id: Id,
     e: &Element,
+    resolution: &super::refine::Resolution,
     keys: &mut HashMap<ShapeKey, usize>,
-    shapes: &mut Vec<Vec<[P3; 3]>>,
+    shapes: &mut Vec<Arc<Vec<[P3; 3]>>>,
 ) -> Option<ComponentInstance> {
     match e {
         Element::Component(c) => {
-            let key = ShapeKey::Family(crate::component_geometry::SharedComponents::key(m, c));
+            let fine = resolution.chosen.get(&id);
+            let key = ShapeKey::Family(m.shape_key(c), fine.map_or(0, |shape| shape.tolerance.to_bits()));
             let shape = match keys.get(&key) {
                 Some(n) => *n,
                 None => {
-                    shapes.push(m.component_local_pieces(c).iter().flat_map(|p| p.tris.iter().copied()).collect());
+                    let default;
+                    let pieces = match fine {
+                        Some(shape) => shape.pieces.as_slice(),
+                        None => {
+                            default = m.component_local_pieces(c);
+                            &default
+                        }
+                    };
+                    shapes.push(Arc::new(pieces.iter().flat_map(|p| p.tris.iter().copied()).collect()));
                     keys.insert(key, shapes.len() - 1);
                     shapes.len() - 1
                 }
@@ -402,7 +465,7 @@ fn copy_of(
             let shape = match keys.get(&key) {
                 Some(n) => *n,
                 None => {
-                    shapes.push(crate::runs::unit_tube().0);
+                    shapes.push(Arc::new(crate::runs::unit_tube().0));
                     keys.insert(key, shapes.len() - 1);
                     shapes.len() - 1
                 }
@@ -777,7 +840,9 @@ mod tests {
         let scene = Scene::new(&s.model);
         let before = Arc::clone(&s.model);
         let wall = of(&s, "wall").into_iter().find(|w| s.execute("move", &json!({"ids": [w], "by": [0, 200]})).is_ok()).unwrap();
-        let Made::Some(made) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
+        let Made::Some(made) = scene.made_again(&before, &s.model, &Default::default(), &|| false) else {
+            panic!("the whole scene made again")
+        };
         let all = s.model.elements.len();
         assert!(made.contains_key(&wall));
         assert!(made.len() * 20 < all, "{} of {all} made again", made.len());
@@ -814,7 +879,7 @@ fn update_speed() {
         }
         s.model.lookup();
         let t = Instant::now();
-        let made = match scene.made_again(&before, &s.model, &|| false) {
+        let made = match scene.made_again(&before, &s.model, &Default::default(), &|| false) {
             Made::Some(m) => m.len(),
             _ => usize::MAX,
         };

@@ -84,7 +84,7 @@ impl Renderer {
         if rebuilt {
             self.base = None;
             let overlay = render::SectionOverlay::new_cancellable(m, work, request.id, view, cancelled)?;
-            let picture = render::section_picture_cancellable(m, work, request.id, pixels, &[], cancelled).map(Arc::new);
+            let picture = render::section_pixels_cancellable(m, work, request.id, (view, pixels), &[], cancelled).map(Arc::new);
             if cancelled() {
                 return None;
             }

@@ -374,6 +374,7 @@ impl PreparedSolids {
 
 mod caps;
 mod fragments;
+mod refine;
 mod update;
 pub use caps::{CapSource, CapTri, Caps};
 pub use fragments::{FragmentStats, SectionCache};
@@ -1731,7 +1732,7 @@ fn curtain_copies(
     id: Id,
     w: &crate::model::Wall,
     keys: &mut HashMap<ShapeKey, usize>,
-    shapes: &mut Vec<Vec<[P3; 3]>>,
+    shapes: &mut Vec<Arc<Vec<[P3; 3]>>>,
 ) -> Vec<(usize, crate::component_geometry::ComponentInstance)> {
     use crate::curtain;
     let l = curtain::layout(m, w);
@@ -1751,7 +1752,7 @@ fn curtain_copies(
             let mut tris = Vec::with_capacity(12);
             let local = Frame { o: P2(0.0, 0.0), u: P2(1.0, 0.0), n: P2(0.0, 1.0) };
             local.cuboid(&mut tris, id, (WALL, 0), (-da, da), (-dc, dc), (-dz, dz));
-            shapes.push(tris.into_iter().map(|t| t.p).collect());
+            shapes.push(Arc::new(tris.into_iter().map(|t| t.p).collect()));
             shapes.len() - 1
         });
         let [along, up, across] = piece.centre;
@@ -1768,6 +1769,31 @@ fn curtain_copies(
 
 fn solids_in(m: &Model, elements: &[(Id, &Element)], index: Option<&walls::Index>) -> Vec<Solid> {
     solids_in_with(m, elements, index, &mut crate::component_geometry::Components::new(m))
+}
+
+fn component_solids(m: &Model, id: Id, c: &crate::model::Component, pieces: Vec<crate::family::Piece>) -> Vec<Solid> {
+    let cut = m.families.get(&c.family).is_some_and(crate::family::Family::cuts_in_views);
+    let x = m.component_placement(c).axes[0];
+    pieces
+        .into_iter()
+        .map(|piece| {
+            let color = m.materials.get(&piece.material).map_or(COMPONENT, |x| Rgb(x.color[0], x.color[1], x.color[2]));
+            let tex = skin(m, &piece.material);
+            let skins = component_skins(m, c, &piece, (color, tex));
+            Solid::Mesh {
+                owner: id,
+                color,
+                tex,
+                skins,
+                tris: piece.tris,
+                caps: piece.caps,
+                round: piece.round,
+                shared: false,
+                cut,
+                vis: crate::family::visibility::packed(piece.vis, P2(x[0], x[1])),
+            }
+        })
+        .collect()
 }
 
 /// [`solids_in`], its families' geometry from `components`.
@@ -1906,27 +1932,7 @@ fn solids_in_with(
             }
             Element::Mass(ms) => out.push(slab(id, MASS, &ms.footprint(), m.span(ms.level, ms.base_offset, ms.top_level, ms.height))),
             // Each form in its material's colour; a curved one's facets one surface, as a curved wall's are.
-            Element::Component(c) => {
-                let cut = m.families.get(&c.family).is_some_and(crate::family::Family::cuts_in_views);
-                let x = m.component_placement(c).axes[0];
-                for piece in components.solids(c) {
-                    let color = m.materials.get(&piece.material).map_or(COMPONENT, |x| Rgb(x.color[0], x.color[1], x.color[2]));
-                    let tex = skin(m, &piece.material);
-                    let skins = component_skins(m, c, &piece, (color, tex));
-                    out.push(Solid::Mesh {
-                        skins,
-                        owner: id,
-                        color,
-                        tex,
-                        tris: piece.tris,
-                        caps: piece.caps,
-                        round: piece.round,
-                        shared: false,
-                        cut,
-                        vis: crate::family::visibility::packed(piece.vis, P2(x[0], x[1])),
-                    });
-                }
-            }
+            Element::Component(c) => out.extend(component_solids(m, id, c, components.solids(c))),
             // Each tread a block from the floor up to it, each landing a slab up to its top; the last
             // riser of a run climbs onto a landing, or the floor above.
             // A stair of a type, built as the type says.
@@ -2718,7 +2724,8 @@ pub struct Scene {
     /// how it is placed. A card draws each shape once and places it for each copy.
     placements: Vec<(usize, crate::component_geometry::ComponentInstance)>,
     /// Each component shape's triangles in its family's own axes, in the order a copy's are in `tris`.
-    shapes: Vec<Vec<[P3; 3]>>,
+    shapes: Vec<Arc<Vec<[P3; 3]>>>,
+    resolution: refine::Resolution,
     /// What each shape is the shape of, so a copy an edit makes finds its own.
     shape_keys: HashMap<ShapeKey, usize>,
     /// Each element's run of triangles and the box round them, in the elements' order: what an edit replaces.
@@ -2739,7 +2746,7 @@ struct Span {
 /// tube the round runs of a material are.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ShapeKey {
-    Family(crate::component_geometry::Key),
+    Family(crate::component_geometry::Key, u64),
     Tube(String),
     /// A curtain wall's box part: its material, and its size to the last bit.
     Part(String, [u64; 3]),
@@ -2975,6 +2982,7 @@ impl Scene {
             edges: OnceLock::new(),
             placements: Vec::new(),
             shapes: Vec::new(),
+            resolution: Default::default(),
             shape_keys: HashMap::new(),
             spans: Vec::new(),
             table: PlaneTable::default(),
@@ -2992,8 +3000,20 @@ impl Scene {
         if cancelled() {
             return None;
         }
+        Self::from_solids(m, solids_among_cancellable(m, among, cancelled)?, cancelled)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn whole_section(m: &Model, window: Option<SectionWindow>) -> Scene {
+        let mut components = crate::component_geometry::Components::for_section(m, window);
+        let all: Vec<_> = m.elements.iter().map(|(&id, e)| (id, e)).collect();
+        let solids = solids_in_with(m, &all, Some(&walls::Index::new(m)), &mut components);
+        Self::from_solids(m, solids, &|| false).unwrap()
+    }
+
+    fn from_solids(m: &Model, solids: Vec<Solid>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
         let mut tris = Vec::new();
-        for solid in solids_among_cancellable(m, among, cancelled)?.into_iter().flat_map(|s| layered(m, s)) {
+        for solid in solids.into_iter().flat_map(|s| layered(m, s)) {
             if cancelled() {
                 return None;
             }
@@ -3045,6 +3065,7 @@ impl Scene {
             edges: OnceLock::new(),
             placements,
             shapes,
+            resolution: Default::default(),
             shape_keys,
             spans,
             table,
@@ -3061,8 +3082,9 @@ impl Scene {
     ///
     /// Every pixel of its picture is what the whole scene's is: what is left out was behind, and the rest are drawn in the
     /// order they are in the whole scene.
+    #[cfg(test)]
     pub(crate) fn section(m: &Model, work: Work<'_>, cam: &Camera, clip: &Clip, look: &Look) -> Scene {
-        Self::section_cancellable(m, work, cam, clip, look, &|| false).unwrap_or_else(|| Self::bare(Vec::new()))
+        Self::section_cancellable(m, work, cam, clip, look, None, &|| false).unwrap_or_else(|| Self::bare(Vec::new()))
     }
 
     pub(crate) fn section_cancellable(
@@ -3071,6 +3093,7 @@ impl Scene {
         cam: &Camera,
         clip: &Clip,
         look: &Look,
+        window: Option<SectionWindow>,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<Scene> {
         if cancelled() {
@@ -3166,7 +3189,7 @@ impl Scene {
             in_order(&screened, |(b, s)| tiles.may_show_on(clip, s.as_ref()).then_some(*b)).into_iter().flatten().collect();
         let groups: Vec<&[&Boxed3]> = kept.chunks(TRIS_AT_ONCE).collect();
         let made = in_order(&groups, |group| {
-            let mut components = crate::component_geometry::Components::new(m);
+            let mut components = crate::component_geometry::Components::for_section(m, window);
             let mut tris = Vec::new();
             for (id, _, at) in group.iter().copied() {
                 if cancelled() {
@@ -3215,6 +3238,7 @@ impl Scene {
             edges: OnceLock::new(),
             placements: Vec::new(),
             shapes: Vec::new(),
+            resolution: Default::default(),
             shape_keys: HashMap::new(),
             spans: Vec::new(),
             table: PlaneTable::default(),
@@ -3261,11 +3285,11 @@ fn placements(
     m: &Model,
     tris: &[Tri],
     cancelled: &(dyn Fn() -> bool + Sync),
-) -> Option<(Vec<Vec<[P3; 3]>>, HashMap<ShapeKey, usize>, Vec<(usize, crate::component_geometry::ComponentInstance)>)> {
+) -> Option<(Vec<Arc<Vec<[P3; 3]>>>, HashMap<ShapeKey, usize>, Vec<(usize, crate::component_geometry::ComponentInstance)>)> {
     let shared = crate::component_geometry::SharedComponents::new(m, cancelled)?;
-    let mut shapes: Vec<Vec<[P3; 3]>> =
-        shared.shapes.iter().map(|pieces| pieces.iter().flat_map(|p| p.tris.iter().copied()).collect()).collect();
-    let mut keys: HashMap<ShapeKey, usize> = shared.keys.into_iter().map(|(k, n)| (ShapeKey::Family(k), n)).collect();
+    let mut shapes: Vec<Arc<Vec<[P3; 3]>>> =
+        shared.shapes.iter().map(|pieces| Arc::new(pieces.iter().flat_map(|p| p.tris.iter().copied()).collect())).collect();
+    let mut keys: HashMap<ShapeKey, usize> = shared.keys.into_iter().map(|(k, n)| (ShapeKey::Family(k, 0), n)).collect();
     let mut copies: HashMap<Id, crate::component_geometry::ComponentInstance> = shared.instances.iter().map(|i| (i.owner, *i)).collect();
     // Each round run a copy of one tube, a tube for each material, so a copy takes its shape's colour and texture.
     let tube = crate::runs::unit_tube().0;
@@ -3287,7 +3311,7 @@ fn placements(
             continue;
         }
         let shape = *tubes.entry(t.material.as_str()).or_insert_with(|| {
-            shapes.push(tube.clone());
+            shapes.push(Arc::new(tube.clone()));
             keys.insert(ShapeKey::Tube(t.material.clone()), shapes.len() - 1);
             shapes.len() - 1
         });
@@ -3316,7 +3340,7 @@ fn placements(
             out.push((i, *copy));
         }
         for (first, copy) in curtains.get(&owner).into_iter().flatten() {
-            let (at, len) = (i + first, shapes.get(copy.shape).map_or(0, Vec::len));
+            let (at, len) = (i + first, shapes.get(copy.shape).map_or(0, |s| s.len()));
             if let (Some(local), Some(own)) = (shapes.get(copy.shape), tris.get(at..at + len).filter(|_| at + len <= end))
                 && update::placed(local, copy, own)
             {
@@ -4470,6 +4494,38 @@ pub struct Clip {
     pub far: Option<f64>,
     pub x: (f64, f64),
     pub y: (f64, f64),
+}
+
+/// Screen pixels and clipping planes of the logical drawing. Raster pixel density does not
+/// change the mesh picked for its cut lines and projected faces.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionWindow {
+    pub(crate) tolerance: f64,
+    screen: Projector,
+    clip: Clip,
+    size: [f64; 2],
+}
+
+impl SectionWindow {
+    pub(crate) fn new(cam: &Camera, clip: Clip) -> Option<Self> {
+        Some(Self {
+            tolerance: crate::family::chords::tolerance(cam.scale)?,
+            screen: cam.projector(),
+            clip,
+            size: [cam.width.into(), cam.height.into()],
+        })
+    }
+
+    pub(crate) fn meets(&self, bounds: &[P3; 2]) -> bool {
+        let Some([left, right, top, bottom, far, near]) = Tiles::screen(&self.screen, bounds) else { return true };
+        let clip = self.clip;
+        right >= clip.x.0.max(0.0) - 1.0
+            && left <= clip.x.1.min(self.size[0]) + 1.0
+            && bottom >= clip.y.0.max(0.0) - 1.0
+            && top <= clip.y.1.min(self.size[1]) + 1.0
+            && far <= clip.near + 1e-3
+            && clip.far.is_none_or(|depth| near >= clip.near - depth - 1e-3)
+    }
 }
 
 /// A 3D view's section box as `cam` sees it: what of a pixel's depth, or of the model, it keeps. In a parallel view, the

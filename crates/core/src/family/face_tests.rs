@@ -564,3 +564,18 @@ fn a_placed_component_keeps_its_family_face_keys_in_project_coordinates() {
     assert!(world.keys.iter().any(|f| matches!(f, FormFace::Side { .. })));
     assert_ne!(world.tris, local.tris);
 }
+
+#[test]
+fn refined_circular_through_void_keeps_its_face_keys_and_cut_provenance() {
+    let f = family(json!([
+        {"guid":gstr(100), "sketch":rect(1,0.,0.,2000.,2000.), "from":0,"to":200},
+        {"guid":gstr(200), "sketch":[{"guid":gstr(27),"centre":[1000,1000],"radius":500}],"from":-10,"to":210,"void":true}
+    ]));
+    let coarse = one(&f);
+    let fine = super::chords::refine(0.125, || one(&f)).unwrap();
+    assert!(fine.tris.len() > coarse.tris.len());
+    assert_eq!(keys(&fine), keys(&coarse));
+    let cut = FormFace::Cut { by: guid(200), face: Box::new(side(27)) };
+    let count = |p: &Piece| tagged(p).iter().filter(|(_, k)| **k == cut).count();
+    assert!(count(&fine) > count(&coarse) && count(&coarse) > 0);
+}
