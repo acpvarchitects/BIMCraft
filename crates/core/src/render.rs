@@ -904,13 +904,18 @@ fn plan_candidates<'a>(
     // Every height a plan asks of an element, a hair over and under.
     let lo = r.depth.min(r.cut).min(r.top) - TOL - 1.0;
     let hi = r.cut.max(r.top).max(r.depth) + 1.0;
-    let mut out: std::collections::BTreeSet<Id> = lookup.other().collect();
+    let indexed = components.candidates().is_some();
+    let include = |id: &Id| !indexed || !matches!(m.elements.get(*id), Some(Element::Component(_)));
+    let mut out: std::collections::BTreeSet<Id> = lookup.other().filter(include).collect();
     for wall in lookup.walls_between(lo, hi) {
         out.insert(wall);
         let g = m.guid(wall);
         out.extend(lookup.referrers(&g).filter(|id| matches!(m.elements.get(*id), Some(Element::Door(_) | Element::Window(_)))));
     }
     for (group, one) in lookup.groups() {
+        if indexed && matches!(group, crate::derived::Group::Component { .. }) {
+            continue;
+        }
         let found = match (group, m.elements.get(one)) {
             (crate::derived::Group::Component { .. }, Some(Element::Component(c))) => {
                 let (mut under, mut over) = components.local_heights(c);
@@ -941,11 +946,14 @@ fn plan_candidates<'a>(
         };
         out.extend(found);
     }
-    out.extend(lookup.referrers(&key));
+    out.extend(lookup.referrers(&key).filter(include));
     if let Some(Element::PlanView(crate::model::PlanView { parent: Some(p), .. })) = m.elements.get(key) {
-        out.extend(lookup.referrers(p));
+        out.extend(lookup.referrers(p).filter(include));
     }
-    out.extend(lookup.referrers(&level));
+    out.extend(lookup.referrers(&level).filter(include));
+    if let Some(candidates) = components.candidates() {
+        out.extend(candidates.keys().copied());
+    }
     out.extend(tags_of_level(m, &lookup, level));
     out.extend(lookup.rare("column"));
     out.extend(lookup.rare("structuralcolumn"));
@@ -992,13 +1000,15 @@ fn plan_filter<'a>(
             Element::Wall(w) => m.base_z(w) <= r.cut && m.top_z(w) > r.depth - TOL,
             Element::Door(o) | Element::Window(o) => m.wall(o.host).is_some_and(|w| m.spans(w, r.cut)),
             Element::Component(c) => {
-                let (bottom, top) = components.heights_of(c);
-                // Its plan symbols are annotation of its level, whatever height its forms reach.
-                let reaches = |bottom, top| bottom < r.cut && top > r.depth || over_cut(m, e, r, bottom);
-                reaches(bottom, top)
-                    || components.fine_heights(c).is_some_and(|(lo, hi)| reaches(lo, hi))
+                let (forms, lines) = components.select(*id, c);
+                let visible = forms && {
+                    let (bottom, top) = components.heights_of(c);
+                    let reaches = |lo, hi| lo < r.cut && hi > r.depth || over_cut(m, e, r, lo);
+                    reaches(bottom, top) || components.fine_heights(c).is_some_and(|(lo, hi)| reaches(lo, hi))
+                };
+                visible
                     || c.level == level && m.families.get(&c.family).is_some_and(|f| !f.symbols.is_empty())
-                    || m.component_model_lines(c, None, true).iter().any(|(ends, _)| model_line_in_plan(*ends, r))
+                    || lines && m.component_model_lines(c, None, true).iter().any(|(ends, _)| model_line_in_plan(*ends, r))
             }
             Element::Room(x) => x.level == level,
             Element::RoomSeparator(x) => x.level == level,
@@ -3841,6 +3851,11 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     }
     let mut components =
         if up { crate::component_geometry::Components::new(m) } else { crate::component_geometry::Components::for_plan(m, view) };
+    if !up {
+        let low = range.depth.min(range.cut).min(range.top) - TOL - 1.0;
+        let high = range.depth.max(range.cut).max(range.top) + TOL + 1.0;
+        components.index_plan(view, level, [low, high], among);
+    }
     let elements: Vec<(Id, &Element)> =
         if among { plan_elements(m, key, level, &range, up, &mut components) } else { m.elements.iter().map(|(id, e)| (*id, e)).collect() };
     let all = || elements.iter().map(|(id, e)| (id, *e));
@@ -3949,14 +3964,12 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     // (casework, generic models); and the symbols of those on its level.
     for (&id, e) in all().filter(|(id, _)| shown(**id)) {
         let Element::Component(c) = e else { continue };
-        let mut pieces = components.pieces(c);
+        let (forms, lines) = components.select(id, c);
+        let mut pieces = if forms && !up { components.pieces(c) } else { Vec::new() };
         d.owner = Some(id);
         if !up && !pieces.is_empty() {
-            let (bottom, top) = components.heights(c);
-            let reaches = |bottom, top| bottom < range.cut && top > range.depth || over_cut(m, e, &range, bottom);
-            let fine = components.fine_heights(c);
-            if reaches(bottom, top) || fine.is_some_and(|(lo, hi)| reaches(lo, hi)) {
-                let top = fine.map_or(top, |(_, hi)| hi);
+            let (bottom, top) = pieces.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.bottom), hi.max(p.top)));
+            if bottom < range.cut && top > range.depth || over_cut(m, e, &range, bottom) {
                 if range.under(top) {
                     underlay.insert(id);
                 }
@@ -3966,10 +3979,12 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             }
         }
         // Its model lines (FE-15) the plan sees between its cut plane and its view depth, in projection, as Revit draws them.
-        for ([a, b], sub) in m.component_model_lines(c, Some(d.detail), true) {
-            if model_line_in_plan([a, b], &range) {
-                d.sub(sub);
-                d.line(&[P2(a[0], a[1]), P2(b[0], b[1])], BY_CATEGORY, INK, false);
+        if lines {
+            for ([a, b], sub) in m.component_model_lines(c, Some(d.detail), true) {
+                if model_line_in_plan([a, b], &range) {
+                    d.sub(sub);
+                    d.line(&[P2(a[0], a[1]), P2(b[0], b[1])], BY_CATEGORY, INK, false);
+                }
             }
         }
         d.sub(None);
@@ -7356,11 +7371,12 @@ pub(crate) fn family_plan(m: &Model, level: Id, view: View) -> Drawing {
     let cut = m.level(level).map_or(crate::model::CUT_HEIGHT, |l| l.view_range.cut);
     let look = Look::of(m, level);
     let mut components = crate::component_geometry::Components::for_plan(m, view);
+    components.index_plan(view, m.guid(level), [f64::NEG_INFINITY, f64::INFINITY], true);
     let mut extra = Drawing::new(view);
     (extra.k, extra.paper, extra.detail, extra.weights) = (d.k, d.paper, d.detail, d.weights);
     for (&id, e) in m.elements.iter() {
         let Element::Component(c) = e else { continue };
-        if !look.shows(id) {
+        if !look.shows(id) || !components.select(id, c).0 {
             continue;
         }
         let mut pieces = components.pieces(c);

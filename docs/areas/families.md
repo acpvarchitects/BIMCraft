@@ -1286,9 +1286,21 @@ between 32 and 2,048 per turn. The finest target is 1/16 mm. At either limit a c
 the usual family mesh.
 
 An ordinary build measures its curves' largest chord error. Only a component that can change and whose padded box meets
-the view needs a finer build. A floor plan keeps a form when the ordinary or the finer mesh reaches its view range. A family editor floor plan takes its projection and cut from that same mesh. A fine build
+the view needs a finer build. The displayed mesh determines whether the form reaches the plan's view range. A family editor floor plan takes its projection and cut from that same mesh. A fine build
 that reaches a geometry or CSG limit falls back to the ordinary shape. The drawing cache keys local geometry by family
 definitions, type, instance values, mirroring, adaptive placement and tolerance. The cache retains at most 64 MiB.
+
+### Finding components for a floor plan
+
+The plan uses a 4,096 mm grid to find component forms and model lines in the viewport and a one-screen margin.
+The index keeps their bounds separate. A nearby line can draw and pick independently of a distant form in the same
+family. The query spans every level and checks the plan's current height range. Unknown envelopes remain candidates,
+and a family's plan symbols remain candidates on the placement's level. Very large placements are checked directly.
+
+A project's immutable snapshots share an index per family-library generation. A pan reuses it. An edit updates the changed
+owners and placements depending on their levels, hosts or the host's references. Changing host types updates hosted
+placements. Once the last placement of a parameterized shape is removed, its key and local bounds are released.
+Two workers asking for the same generation share one build.
 
 ## Blends, sweeps and swept blends
 

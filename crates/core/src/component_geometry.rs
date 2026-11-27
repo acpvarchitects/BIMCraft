@@ -146,11 +146,14 @@ fn local_envelope(m: &Model, c: &Component) -> Option<[[f64; 3]; 2]> {
     family.conservative_bounds(&values)
 }
 
+pub(crate) mod index;
 mod plan;
 
 pub(crate) struct Components<'a> {
     plan: Option<plan::Plan>,
     model: &'a Model,
+    candidates: Option<index::Candidates>,
+    current: Option<(usize, std::sync::Arc<Key>)>,
     local: BTreeMap<Key, Vec<Piece>>,
     /// The heights of the model's components with no values of their own, over their base, by family, type and mirroring:
     /// most of a project's, found without a key made for each.
@@ -166,6 +169,8 @@ impl<'a> Components<'a> {
     pub(crate) fn new(model: &'a Model) -> Self {
         Self {
             model,
+            candidates: None,
+            current: None,
             plan: None,
             local: BTreeMap::new(),
             plain: Default::default(),
@@ -177,6 +182,36 @@ impl<'a> Components<'a> {
 
     pub(crate) fn for_plan(model: &'a Model, view: crate::render::View) -> Self {
         Self { plan: plan::Plan::new(view), ..Self::new(model) }
+    }
+
+    pub(crate) fn index_plan(&mut self, view: crate::render::View, level: crate::ids::Guid, heights: [f64; 2], indexed: bool) {
+        #[cfg(test)]
+        if index::disabled() {
+            return;
+        }
+        let Some(w) = index::window(view) else { return };
+        #[cfg(test)]
+        if !indexed {
+            self.candidates = Some(index::scan(self.model, w, heights, level));
+            return;
+        }
+        let _ = indexed;
+        self.candidates = Some(index::candidates(self.model, w, heights, level));
+    }
+
+    pub(crate) fn candidates(&self) -> Option<&index::Candidates> {
+        self.candidates.as_ref()
+    }
+
+    /// The form and model-line bounds of this placement are tested independently.
+    pub(crate) fn select(&mut self, id: Id, c: &Component) -> (bool, bool) {
+        let Some(candidates) = &self.candidates else { return (true, true) };
+        let Some(hit) = candidates.get(&id) else {
+            self.current = None;
+            return (false, false);
+        };
+        self.current = Some((std::ptr::from_ref(c).addr(), std::sync::Arc::clone(&hit.key)));
+        (hit.forms, hit.lines)
     }
 
     fn finer(&mut self, c: &Component) -> Option<std::sync::Arc<Vec<Piece>>> {
@@ -234,6 +269,11 @@ impl<'a> Components<'a> {
     }
 
     fn key(&self, c: &Component) -> Key {
+        if let Some((addr, key)) = &self.current
+            && *addr == std::ptr::from_ref(c).addr()
+        {
+            return (**key).clone();
+        }
         self.model.shape_key(c)
     }
 
