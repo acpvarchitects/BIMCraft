@@ -4254,6 +4254,21 @@ mod tests {
     }
 
     #[test]
+    fn a_splayed_windows_net_wall_volume_excludes_the_part_of_the_void_below_the_wall_base() {
+        use crate::graphics::testing::run;
+        use crate::host_void_tests::shaped::Shape;
+        let (mut s, _, window) = Shape::Splayed.placed();
+        run(&mut s, "modify", json!({"id":window, "sill":0}));
+        // The part below the wall tapers from 1300 x 200 at the exterior
+        // to 900 x 0 at the interior. Its midsection is 1100 x 100.
+        let below = (1300.0 * 200.0 + 4.0 * 1100.0 * 100.0) * 300.0 / 6.0;
+        let expected = 5.4 - (466_000_000.0 - below) / 1e9;
+        let f = export(&s.model);
+        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
+        assert!((q["NetVolume"] - expected).abs() < 1e-6, "{q:?}, expected {expected} cubic metres");
+    }
+
+    #[test]
     fn a_half_splayed_windows_net_wall_volume_accounts_for_both_voids() {
         check_shaped_window_volume(crate::host_void_tests::shaped::Shape::HalfSplayed);
     }

@@ -84,12 +84,12 @@ impl Shape {
 
     pub(crate) fn cut_volume(self, s: &Session, window: Id) -> f64 {
         let voids = s.model.opening_voids(&s.model.elements[&window]);
-        let measured: f64 = voids.iter().map(|mesh| volume(mesh).abs()).sum();
+        let measured: f64 = voids.iter().map(|mesh| volume(mesh)).sum();
         let expected = match self {
             Self::Splayed => 466_000_000.0,
             Self::HalfSplayed => 377_500_000.0,
             Self::ArchToRect => {
-                assert!((338_400_000.0..364_500_000.0).contains(&measured), "arch volume {measured}");
+                assert!(338_400_000.0 < measured && measured < 364_500_000.0, "arch volume {measured}");
                 measured
             }
         };
@@ -115,15 +115,19 @@ fn pixels(d: &Drawing) -> impl Fn(f64, f64) -> render::Rgb + use<> {
 }
 
 fn jambs(d: &Drawing, window: Id) -> Vec<(P2, P2)> {
-    d.prims
-        .iter()
-        .zip(&d.owners)
-        .filter_map(|(p, owner)| match p {
-            Prim::Line { pts, .. } if *owner == Some(window) => Some(pts.windows(2).map(|w| (VIEW.mm(w[0]), VIEW.mm(w[1])))),
-            _ => None,
-        })
-        .flatten()
-        .collect()
+    let mut edges = Vec::new();
+    for (p, owner) in d.prims.iter().zip(&d.owners) {
+        let Prim::Line { pts, closed, .. } = p else { continue };
+        if *owner != Some(window) || pts.len() < 2 {
+            continue;
+        }
+        edges.extend(pts.windows(2).map(|w| (VIEW.mm(w[0]), VIEW.mm(w[1]))));
+        if *closed {
+            edges.push((VIEW.mm(pts[pts.len() - 1]), VIEW.mm(pts[0])));
+        }
+    }
+    edges.retain(|(a, b)| a.dist(*b) > 1e-6);
+    edges
 }
 
 #[test]
@@ -143,6 +147,7 @@ fn the_splayed_plan_shows_both_jambs_and_clears_the_face_strokes() {
     assert_eq!(at(2400.0, -130.0), POCHE);
     let edges = jambs(&drawing, window);
     // A straight jamb can be split where its section crosses a triangle edge.
+    let mut matched = 0;
     for (outer, inner) in [(2350.0, 2550.0), (3650.0, 3450.0)] {
         let expected_x = |y: f64| outer + (inner - outer) * (150.0 - y) / 300.0;
         let mut spans: Vec<_> = edges
@@ -150,6 +155,7 @@ fn the_splayed_plan_shows_both_jambs_and_clears_the_face_strokes() {
             .filter(|(a, b)| (a.0 - expected_x(a.1)).abs() < 2.0 && (b.0 - expected_x(b.1)).abs() < 2.0)
             .map(|(a, b)| (a.1.min(b.1), a.1.max(b.1)))
             .collect();
+        matched += spans.len();
         spans.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut end = -150.0;
         for (lo, hi) in spans {
@@ -158,6 +164,7 @@ fn the_splayed_plan_shows_both_jambs_and_clears_the_face_strokes() {
         }
         assert!((end - 150.0).abs() < 2.0, "missing jamb at {outer}: {edges:?}");
     }
+    assert_eq!(matched, edges.len(), "all opening strokes belong to the two sloping jambs: {edges:?}");
     for sign in [-1.0, 1.0] {
         assert_eq!(at(3000.0, sign * 151.0), render::PAPER, "the open face stroke");
         let cleared = drawing.prims.iter().zip(&drawing.owners).any(|(p, owner)| {
@@ -240,7 +247,7 @@ fn check_cut_wall(s: &Session, wall: Id, expected: f64) {
         let Solid::Mesh { cut: true, tris, .. } = solid else { panic!("expected the cut wall mesh") };
         triangles.extend_from_slice(tris);
     }
-    let actual = volume(&triangles).abs();
+    let actual = volume(&triangles);
     assert!((actual - expected).abs() < 100_000.0, "net solid volume {actual}, expected {expected}");
     assert_eq!(crossings(&triangles, 3000.0), 0, "clear through the opening");
     assert!(crossings(&triangles, 1000.0) >= 2, "both faces of the solid wall");
@@ -328,6 +335,17 @@ fn exported_ifc_openings_have_the_vertices_and_triangles_of_each_shaped_void() {
             let points: Vec<_> = list(&coords.args[0]).iter().map(point).collect();
             let unique = |pts: Vec<P3>| pts.into_iter().map(key).collect::<std::collections::BTreeSet<_>>();
             assert_eq!(unique(points.clone()), unique(mesh.iter().flatten().copied().collect()), "{shape:?} vertices");
+            if matches!(shape, Shape::Splayed) {
+                let mut corners = Vec::new();
+                for (half_width, y, bottom, top) in [(650.0, 150.0, -200.0, 1400.0), (450.0, -150.0, 0.0, 1200.0)] {
+                    for x in [-half_width, half_width] {
+                        for z in [bottom, top] {
+                            corners.push([x, y, z]);
+                        }
+                    }
+                }
+                assert_eq!(unique(points.clone()), unique(corners), "eight corners at the two specified wall faces");
+            }
             let faces: Vec<[P3; 3]> = list(&item.args[3])
                 .iter()
                 .map(|face| {
