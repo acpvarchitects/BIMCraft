@@ -1475,7 +1475,10 @@ impl BimApp {
     /// The family the selection is of, else the one the Component tool places.
     pub(crate) fn family_in_hand(&self) -> Option<String> {
         let m = &self.session.model;
-        let selected = self.selection.iter().find_map(|id| m.elements.get(id)?.family().map(|(f, _)| f.to_string()));
+        let selected = self
+            .selection
+            .iter()
+            .find_map(|id| m.elements.get(id)?.family().filter(|(family, _)| m.families.contains_key(*family)).map(|(f, _)| f.to_string()));
         selected.or_else(|| if matches!(self.tool, Tool::Component | Tool::Fixture(_)) { self.placing().map(|(f, _)| f) } else { None })
     }
 

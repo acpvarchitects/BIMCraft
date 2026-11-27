@@ -6,7 +6,7 @@
 //! GUID and its own face), and anything else ([`FormFace::All`]: a mesh form). Nothing here is kept in a file: the tags are
 //! worked out with the triangles ([`super::Piece::faces`]) and never change them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,32 @@ pub enum FormFace {
 }
 
 impl FormFace {
+    /// A copied face uses the new GUIDs of its profile, path, and any copied cutter. References to
+    /// cutters that stay in the source family keep their identities.
+    pub(super) fn remap_copy(&mut self, guids: &BTreeMap<Guid, Guid>) {
+        let remap = |g: &mut Guid| {
+            if let Some(&copy) = guids.get(g) {
+                *g = copy;
+            }
+        };
+        match self {
+            Self::Side { line, along } => {
+                remap(line);
+                if let Some(path) = along {
+                    remap(path);
+                }
+            }
+            Self::TopSide(line) => remap(line),
+            Self::Cut { by, face } => {
+                if guids.contains_key(by) {
+                    remap(by);
+                    face.remap_copy(guids);
+                }
+            }
+            Self::Start | Self::End | Self::All | Self::Edge(_) => {}
+        }
+    }
+
     /// The side profile line `line` sweeps.
     pub fn side(line: Guid) -> FormFace {
         FormFace::Side { line, along: None }

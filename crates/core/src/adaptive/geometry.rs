@@ -86,6 +86,10 @@ impl Mesh {
             material,
             round: false,
             vis: None,
+            nested: Vec::new(),
+            path: Vec::new(),
+            form: crate::ids::Guid::default(),
+            paint: Vec::new(),
         }
     }
     pub fn face_frame(&self, index: usize, barycentric: P3) -> Result<Frame, String> {

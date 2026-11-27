@@ -212,6 +212,11 @@ impl Family {
             out.forms.push(c);
         }
         out.carry_cuts(&self.forms, &copying.forms)?;
+        for form in &mut out.forms {
+            for paint in &mut form.paint {
+                paint.face.remap_copy(&out.guids);
+            }
+        }
         for &i in &copying.symbols {
             let Some(s) = self.symbols.get(i) else { continue };
             out.symbols.push(Symbol { id: 0, guid: if s.guid.is_nil() { s.guid } else { Guid::new() }, ..s.clone() });

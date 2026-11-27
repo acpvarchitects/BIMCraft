@@ -2935,6 +2935,17 @@ impl BimApp {
             }
         }
         // A group hovered or selected: a dashed frame round its members and a cross at its origin, as Revit draws one.
+        for (i, id) in lit.iter().enumerate() {
+            for n in d.nested.iter().filter(|n| n.id == *id) {
+                let accent = if i < hover_lit { canvas_pal().hover } else { canvas_pal().accent };
+                for ring in &n.rings {
+                    p.add(Shape::closed_line(ring.iter().map(|q| d.place.pos(*q)).collect(), Stroke::new(2., accent)));
+                }
+                for line in &n.lines {
+                    p.add(Shape::line(line.iter().map(|q| d.place.pos(*q)).collect(), Stroke::new(2., accent)));
+                }
+            }
+        }
         group_frames(&p, &model, &d, &lit, hover_lit);
         match (self.canvas.drag, local) {
             (Some(Drag::Move(from)), Some(q)) => {
@@ -6668,6 +6679,7 @@ impl BimApp {
                         params: Default::default(),
                         host: None,
                         panel: None,
+                        face_paint: Vec::new(),
                     };
                     let e = Element::Component(c);
                     sketched(&e);

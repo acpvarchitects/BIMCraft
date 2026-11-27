@@ -113,6 +113,7 @@ pub fn kind_of(e: &Element) -> Result<Kind, String> {
         E::Text(_) | E::DetailLine(_) | E::FilledRegion(_) | E::Dimension(_) => Ok(Kind::Detail),
         E::ModelGroup(_) | E::DetailGroup(_) => Err("a group can't hold another group yet; ungroup it first".into()),
         E::Level(_) | E::Grid(_) | E::RefPlane(_) => Err("a datum is no group's: groups stand on levels and among grids".into()),
+        E::Nested(_) => Err("a shared nested component is grouped with its host".into()),
         E::Tag(_) | E::Spot(_) => Err("a tag or a spot reads a model element, which no detail group may hold".into()),
         E::RepeatingDetail(_) => Err("a repeating detail is placed by its own line; ungroup its group or leave it out".into()),
         E::Dimension3D(_) => Err("a 3D view's dimension is that view's".into()),
