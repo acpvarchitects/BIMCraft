@@ -1074,6 +1074,59 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
+    /// Equal revolutions of one profile about opposite axes with a common origin form one
+    /// continuous sweep about their shared midplane. Building it once omits the internal caps.
+    fn paired_revolve(&self, e: &Entity) -> Option<&Entity> {
+        if e.name != "IFCBOOLEANRESULT" || enumeration(e.args.first()) != Some("UNION") {
+            return None;
+        }
+        let (a, b) = (self.at(e.args.get(1))?, self.at(e.args.get(2))?);
+        if a.name != "IFCREVOLVEDAREASOLID"
+            || b.name != a.name
+            || reference(a.args.first())? != reference(b.args.first())?
+            || reference(a.args.get(1)) != reference(b.args.get(1))
+            || real(a.args.get(3))? != real(b.args.get(3))?
+            || !(0. ..=PI).contains(&(real(a.args.get(3))? * self.rad))
+        {
+            return None;
+        }
+        let (ax, bx) = (self.at(a.args.get(2))?, self.at(b.args.get(2))?);
+        let (ad, bd) = (self.direction(reference(ax.args.get(1)))?, self.direction(reference(bx.args.get(1)))?);
+        (reference(ax.args.first())? == reference(bx.args.first())? && ad == bd.map(|v| -v)).then_some(a)
+    }
+
+    /// Evaluate a bounded tree of swept solids, keeping every subtraction on one CSG budget.
+    /// Unsupported operands are reported for the whole body so a hole never comes back filled.
+    fn swept_csg(&self, id: u64, depth: usize, cuts: &mut crate::csg::Meter, nodes: &mut usize) -> Option<Vec<[P3; 3]>> {
+        *nodes = nodes.checked_sub(1)?;
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let e = self.get(id)?;
+        match e.name.as_str() {
+            "IFCBOOLEANRESULT" if enumeration(e.args.first()) == Some("DIFFERENCE") => {
+                let body = self.swept_csg(reference(e.args.get(1))?, depth + 1, cuts, nodes)?;
+                let tool = self.swept_csg(reference(e.args.get(2))?, depth + 1, cuts, nodes)?;
+                if body.is_empty() || tool.is_empty() {
+                    return Some(body);
+                }
+                crate::csg::subtract(&body, &tool, cuts).ok()
+            }
+            _ if matches!(e.name.as_str(), "IFCEXTRUDEDAREASOLID" | "IFCREVOLVEDAREASOLID") || self.paired_revolve(e).is_some() => {
+                let mut faces = Vec::new();
+                self.faces(id, depth, &mut faces);
+                if faces.is_empty()
+                    || faces.iter().try_fold(0usize, |n, f| n.checked_add(f.len().saturating_sub(2)))? > crate::csg::MAX_TRIANGLES
+                {
+                    return None;
+                }
+                let tris: Vec<_> = faces.iter().flat_map(|f| triangles(f)).collect();
+                (!tris.is_empty()).then_some(tris)
+            }
+            _ => None,
+        }
+    }
+
     /// The faces of representation item `id`, as polygons in its own coordinates.
     fn faces(&self, id: u64, depth: usize, out: &mut Vec<Vec<P3>>) {
         let Some(e) = self.get(id) else { return };
@@ -1099,7 +1152,7 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
-            "IFCREVOLVEDAREASOLID" | "IFCREVOLVEDAREASOLIDTAPERED" => self.revolved(e, depth, out),
+            "IFCREVOLVEDAREASOLID" | "IFCREVOLVEDAREASOLIDTAPERED" => self.revolved(e, depth, out, false),
             "IFCFIXEDREFERENCESWEPTAREASOLID" | "IFCSURFACECURVESWEPTAREASOLID" => self.along(e, depth, out),
             "IFCADVANCEDBREP" | "IFCADVANCEDBREPWITHVOIDS" => self.advanced(e, out),
             "IFCADVANCEDFACE" => match self.advanced_face(e) {
@@ -1130,8 +1183,26 @@ impl<'a> Reader<'a> {
                     prism(out, ring.collect(), along);
                 }
             }
+            "IFCBOOLEANRESULT"
+                if enumeration(a(0)) == Some("DIFFERENCE")
+                    && self.at(a(2)).is_some_and(|tool| {
+                        matches!(tool.name.as_str(), "IFCEXTRUDEDAREASOLID" | "IFCREVOLVEDAREASOLID") || self.paired_revolve(tool).is_some()
+                    })
+                    && self.at(a(1)).is_some_and(|solid| {
+                        matches!(solid.name.as_str(), "IFCEXTRUDEDAREASOLID" | "IFCREVOLVEDAREASOLID" | "IFCBOOLEANRESULT")
+                    }) =>
+            {
+                let mut nodes = MAX_DEPTH * 2;
+                match self.swept_csg(id, depth, &mut crate::csg::Meter::default(), &mut nodes) {
+                    Some(tris) => out.extend(tris.into_iter().map(Vec::from)),
+                    None => self.give_up("its CSG solid has unsupported operands or exceeds the cutting budget"),
+                }
+            }
             // What a clipping cuts away doesn't change what the element is.
             "IFCBOOLEANCLIPPINGRESULT" | "IFCBOOLEANRESULT" => {
+                if let Some(half) = self.paired_revolve(e) {
+                    return self.revolved(half, depth, out, true);
+                }
                 if let Some(first) = reference(a(1)) {
                     self.faces(first, depth + 1, out);
                 }

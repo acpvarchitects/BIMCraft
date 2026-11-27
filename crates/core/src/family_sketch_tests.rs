@@ -82,7 +82,7 @@ fn built(m: &Model) -> BTreeMap<String, Value> {
             );
         }
     }
-    let ifc = crate::ifc::export(m);
+    let ifc = crate::ifc::export_mesh(m);
     let geometry: Vec<&str> = ifc
         .lines()
         .filter(|l| l.contains("IFCCARTESIANPOINTLIST3D") || l.contains("FACESET") || l.contains("IFCINDEXEDPOLYGONALFACE"))
@@ -150,6 +150,9 @@ fn a_file_of_17_reads_as_sketches_and_builds_the_same_triangles_and_ifc() {
     let lines: Vec<_> = m.families.values().flat_map(|f| f.forms.iter().flat_map(|x| x.sketch.iter())).collect();
     assert!(lines.iter().all(|l| l.id != 0 && !l.guid.is_nil()));
     assert!(m.library_in_step());
+    // The migrated form recipes remain available to the current exporter as well.
+    let procedural = crate::ifc::export(&m);
+    assert!(procedural.contains("IFCREVOLVEDAREASOLID") && procedural.contains("IFCEXTRUDEDAREASOLID"));
 }
 
 #[test]
@@ -381,10 +384,10 @@ fn a_sketch_with_formulas_flexes_with_its_types() {
     };
     assert!((volume("A") - (100_000.0 - 3600.0) * 10.0).abs() < 1e-3);
     assert!((volume("B") - (50_000.0 - 3600.0) * 10.0).abs() < 1e-3);
-    // A new sketch's IFC: the holed box as one face set, its triangles as the form builds them.
+    // A new sketch's IFC keeps the box and its hole as one swept profile.
     run(&mut s, "component", json!({"family": "S", "type": "B", "at": [0, 0]}));
     let ifc = crate::ifc::export(&s.model);
-    assert!(ifc.contains("IFCTRIANGULATEDFACESET") || ifc.contains("IFCPOLYGONALFACESET"));
+    assert!(ifc.contains("IFCARBITRARYPROFILEDEFWITHVOIDS") && ifc.contains("IFCEXTRUDEDAREASOLID"));
     // Wrong in a type only: refused, and said.
     let e = err(&mut s, "family", json!({"name": "S", "types": {"C": {"W": 50}}}));
     assert!(e.contains("line"), "{e}");

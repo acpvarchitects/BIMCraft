@@ -23,6 +23,7 @@ pub mod clipboard;
 pub mod constraints;
 pub mod forms;
 pub mod handles;
+pub(crate) mod ifc_recipe;
 pub mod nested;
 mod options;
 mod origin;

@@ -552,12 +552,14 @@ impl Reader<'_> {
 
     /// A profile turned about an axis in its plane through its angle (`IfcRevolvedAreaSolid`): a ring a step, a whole turn
     /// closed on itself. A positive angle turns it against the right hand, as IfcOpenShell reads it (about y, x toward z).
-    pub(super) fn revolved(&self, e: &Entity, depth: usize, out: &mut Vec<Vec<P3>>) {
+    pub(super) fn revolved(&self, e: &Entity, depth: usize, out: &mut Vec<Vec<P3>>, paired: bool) {
         let a = |i: usize| e.args.get(i);
         let Some(axis) = self.at(a(2)) else { return };
         let o = self.point(reference(axis.args.first())).unwrap_or_default();
         let d = self.direction(reference(axis.args.get(1))).unwrap_or([0.0, 0.0, 1.0]);
         let Some(angle) = real(a(3)).map(|t| (t * self.rad).clamp(-TAU, TAU)).filter(|t| t.abs() > 1e-9) else { return };
+        let start = if paired { -angle } else { 0. };
+        let angle = angle - start;
         let whole = angle.abs() > TAU - 1e-6;
         let steps = (angle.abs() / TAU * TURN).ceil().max(1.0) as usize;
         let pos = self.axes(reference(a(1)));
@@ -568,7 +570,7 @@ impl Reader<'_> {
         for piece in pieces {
             let rings: Vec<Vec<P3>> = (0..if whole { steps } else { steps + 1 })
                 .map(|k| {
-                    let t = -angle * k as f64 / steps as f64;
+                    let t = -start - angle * k as f64 / steps as f64;
                     piece.iter().map(|p| pos.at(turn([p.0, p.1, 0.0], o, d, t))).collect()
                 })
                 .collect();
