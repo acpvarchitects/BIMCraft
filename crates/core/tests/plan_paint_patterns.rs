@@ -136,3 +136,32 @@ fn time_plan_paint_for_repeated_facade_panels() {
         }
     }
 }
+
+#[test]
+fn partially_coincident_tops_show_only_the_frontmost_finish_in_their_overlap() {
+    const OTHER: &str = "c21bb82e-ef20-40fb-a093-cce66e4d3409";
+    let a = json!({"guid":FORM,"profile":[[0,0],[650,0],[650,600],[0,600]],"to":200});
+    let b = json!({"guid":OTHER,"profile":[[300,0],[950,0],[950,600],[300,600]],"to":200});
+    let v = View { cx: 475.0, cy: 300.0, scale: 0.5, width: 700, height: 500, angle: 0.0 };
+    for reverse in [false, true] {
+        let forms = if reverse { vec![b.clone(), a.clone()] } else { vec![a.clone(), b.clone()] };
+        let mut s = setup(forms);
+        run(&mut s, "fill_pattern", json!({"name":"Vertical","target":"model","lines":[{"angle":90,"spacing":100}]}));
+        run(&mut s, "material", json!({"name":"Slats","color":[80,100,150],"surface":"Vertical"}));
+        let id = place(&mut s, 0.0, 0.0);
+        paint(&mut s, id, json!("end"));
+        run(&mut s, "paint", json!({"id":id,"form":OTHER,"face":"end","material":"Slats"}));
+        run(&mut s, "detail", json!({"view":100000,"detail":"fine"}));
+        let lines = courses(&s, id, v);
+        let across = |x: f64, y: f64| {
+            lines.iter().any(|[a, b]| (a.1 - y).abs() < 0.1 && (b.1 - y).abs() < 0.1 && a.0.min(b.0) < x && x < a.0.max(b.0))
+        };
+        let along = |x: f64, y: f64| {
+            lines.iter().any(|[a, b]| (a.0 - x).abs() < 0.1 && (b.0 - x).abs() < 0.1 && a.1.min(b.1) < y && y < a.1.max(b.1))
+        };
+        assert!(across(151.0, 300.0));
+        assert!(along(800.0, 307.0));
+        assert_eq!(across(461.0, 300.0), !reverse);
+        assert_eq!(along(500.0, 307.0), reverse);
+    }
+}
