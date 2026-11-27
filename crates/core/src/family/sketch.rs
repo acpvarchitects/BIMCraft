@@ -415,8 +415,9 @@ impl Form {
             if r <= 0.0 {
                 return Err(format!("its circle's radius is {r}; it needs one above zero"));
             }
-            let ring = (0..SEGMENTS)
-                .map(|k| (k as f64 * std::f64::consts::TAU / SEGMENTS as f64).sin_cos())
+            let count = super::chords::steps(360.0, r);
+            let ring = (0..count)
+                .map(|k| (k as f64 * std::f64::consts::TAU / count as f64).sin_cos())
                 .map(|(s, c)| P2(x + r * c, y + r * s))
                 .collect();
             return Ok(vec![Region { outer: ring, holes: Vec::new() }]);
@@ -506,11 +507,10 @@ pub enum Finish {
 /// form is built of, and what its loops are found from. It keeps its id and GUID.
 pub(crate) fn chorded(l: &SketchLine) -> SketchLine {
     use crate::curves::Curve;
-    let steps = |turn: f64| ((turn.abs() / 360.0 * SEGMENTS as f64) - 1e-9).ceil().max(1.0) as usize;
     let curve = match &l.curve {
         Curve::Poly { points, arcs, closed: false } if points.len() == 2 && arcs.first().is_some_and(|t| *t != 0.0) => {
             let ax = Axis::new(points[0], points[1], arcs[0]);
-            let n = steps(arcs[0]);
+            let n = super::chords::steps(arcs[0], ax.radius().unwrap_or_default());
             let len = ax.length();
             let mut pts: Vec<P2> = (0..n).map(|k| ax.at(len * k as f64 / n as f64, 0.0)).collect();
             pts[0] = points[0];
@@ -518,8 +518,9 @@ pub(crate) fn chorded(l: &SketchLine) -> SketchLine {
             Curve::Poly { points: pts, arcs: Vec::new(), closed: false }
         }
         Curve::Circle { centre, radius } => {
-            let ring = (0..SEGMENTS)
-                .map(|k| (k as f64 * std::f64::consts::TAU / SEGMENTS as f64).sin_cos())
+            let count = super::chords::steps(360.0, *radius);
+            let ring = (0..count)
+                .map(|k| (k as f64 * std::f64::consts::TAU / count as f64).sin_cos())
                 .map(|(s, c)| P2(centre.0 + radius * c, centre.1 + radius * s))
                 .collect();
             Curve::Poly { points: ring, arcs: Vec::new(), closed: true }

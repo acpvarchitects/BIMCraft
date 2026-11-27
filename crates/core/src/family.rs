@@ -19,6 +19,7 @@ use crate::model::{MAX_COORD, MAX_TEXT};
 use crate::view3d::{P3, add, cross, dot, mul};
 
 mod bounds;
+pub(crate) mod chords;
 pub mod clipboard;
 pub mod constraints;
 pub mod forms;
@@ -2820,6 +2821,7 @@ impl Family {
                 }
             }
         };
+        chords::triangles(piece.tris.len())?;
         Ok(Some(Piece { vis: form.visibility, ..piece }))
     }
 
@@ -3203,7 +3205,10 @@ fn revolve(
     let w = cross(u, n);
     let turn = to - from;
     let full = turn > 360.0 - 1e-9;
-    let steps = (turn / 360.0 * SEGMENTS as f64 - 1e-9).ceil().max(1.0) as usize;
+    let steps = chords::steps(turn, most.max(-least));
+    if chords::refining() && reach.len().saturating_mul(steps).saturating_mul(2) > MAX_TRIANGLES {
+        return Err("the refined revolve exceeds the geometry budget".into());
+    }
     let angle = |k: usize| (from + turn * (if full { k % steps } else { k }) as f64 / steps as f64).to_radians().sin_cos();
     let at = |c: P2, k: usize| -> P3 {
         let (t, r) = reach_of(c);
