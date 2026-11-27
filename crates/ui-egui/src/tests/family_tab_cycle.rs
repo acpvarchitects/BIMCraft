@@ -45,3 +45,31 @@ fn the_apps_tab_hook_leaves_tab_and_shift_tab_to_a_family_view() {
         assert_eq!(raw.events, [event], "the family view receives the key");
     }
 }
+
+#[test]
+fn switching_from_a_hovered_project_to_a_family_leaves_the_next_tab_to_the_family() {
+    use eframe::App as _;
+
+    let (mut h, _) = open(OVERLAP, "Overlap");
+    view(&mut h, Some(Which::Plan));
+    let family_plan = h.state().sheet;
+    let project_plan = h.state().views.iter().copied().find(|v| matches!(v, Sheet::Plan(_))).unwrap();
+    h.state_mut().open_sheet(project_plan);
+    h.run();
+    let at = h.state().canvas.rect.center();
+    h.hover_at(at);
+    h.run();
+    let ctx = h.ctx.clone();
+    assert!(h.state().canvas.hovering() && !ctx.egui_wants_keyboard_input());
+    let tab = Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    let mut project_input = egui::RawInput { events: vec![tab.clone()], ..Default::default() };
+    h.state_mut().raw_input_hook(&ctx, &mut project_input);
+    assert!(project_input.events.is_empty(), "the hovered project consumes Tab");
+
+    // The input hook runs before the family view can clear the previous frame's project cursor.
+    h.state_mut().open_sheet(family_plan);
+    assert!(h.state().active_family().is_some() && h.state().canvas.hovering());
+    let mut family_input = egui::RawInput { events: vec![tab.clone()], ..Default::default() };
+    h.state_mut().raw_input_hook(&ctx, &mut family_input);
+    assert_eq!(family_input.events, [tab]);
+}
