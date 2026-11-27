@@ -53,6 +53,29 @@ fn shift_and_a_middle_drag_orbit_round_the_point_under_the_cursor_which_stays_wh
 }
 
 #[test]
+fn holding_an_orbit_drag_still_keeps_the_camera_in_place_until_the_pointer_moves_again() {
+    let mut h = app(BOX);
+    shortcut(&mut h, "3D");
+    let at = h.state().screen3(FACE);
+    h.hover_at(at);
+    h.run();
+    h.event(Event::ModifiersChanged(Modifiers::SHIFT));
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Middle, pressed: true, modifiers: Modifiers::SHIFT });
+    h.run();
+    let before = h.state().orbit.camera.unwrap();
+    let moved = at + vec2(22.5, 10.0);
+    h.hover_at(moved);
+    h.step();
+    let paused = h.state().orbit.camera.unwrap();
+    assert_ne!(paused.azimuth, before.azimuth);
+    h.run_steps(4);
+    assert_eq!(h.state().orbit.camera, Some(paused));
+    h.hover_at(moved + vec2(20.0, 10.0));
+    h.step();
+    assert_ne!(h.state().orbit.camera.unwrap().azimuth, paused.azimuth);
+}
+
+#[test]
 fn a_primary_drag_never_moves_the_camera_in_any_tool() {
     for (name, mut h) in views(BOX) {
         let before = h.state().orbit.camera;
