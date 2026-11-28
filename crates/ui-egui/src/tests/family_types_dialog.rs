@@ -315,29 +315,41 @@ fn p1_instance_panel(h: &Harness<BimApp>) -> egui::Rect {
     egui::PanelState::load(&h.ctx, egui::Id::new(("dock", side, Palette::Properties))).unwrap().outer_rect
 }
 
-fn p1_enlarge_instance_panel(h: &mut Harness<BimApp>, widen: bool) {
-    let panel = p1_instance_panel(h);
-    if widen {
-        let left = h.state().docking.docked(Palette::Properties) == Some(Side::Left);
-        let (edge, delta) = if left { (panel.right(), 80.0) } else { (panel.left(), -80.0) };
-        let from = pos2(edge, panel.center().y);
-        drag_screen(h, from, from + vec2(delta, 0.0), PointerButton::Primary);
-    }
+fn p1_instance_dock(h: &Harness<BimApp>) -> egui::Rect {
+    let name = match h.state().docking.docked(Palette::Properties) {
+        Some(Side::Left) => "dock-left",
+        Some(Side::Right) => "dock-right",
+        side => panic!("expected the profile's side dock, got {side:?}"),
+    };
+    egui::PanelState::load(&h.ctx, egui::Id::new(name)).unwrap().outer_rect
+}
+
+fn p1_widen_instance_dock(h: &mut Harness<BimApp>) {
+    let dock = p1_instance_dock(h);
+    let left = h.state().docking.docked(Palette::Properties) == Some(Side::Left);
+    let (edge, delta) = if left { (dock.right() - 2.0, 80.0) } else { (dock.left() + 2.0, -80.0) };
+    let from = pos2(edge, p1_instance_panel(h).center().y);
+    drag_screen(h, from, from + vec2(delta, 0.0), PointerButton::Primary);
+}
+
+fn p1_make_instance_panel_taller(h: &mut Harness<BimApp>) {
     let from = p1_instance_panel(h).center_bottom();
     drag_screen(h, from, from + vec2(0.0, 140.0), PointerButton::Primary);
     h.run();
 }
 
-fn p1_assert_instance_fields_visible(h: &Harness<BimApp>) {
+fn p1_assert_instance_fields_visible(h: &Harness<BimApp>, context: &str) {
     let panel = p1_instance_panel(h);
     for (role, label, text) in [
         (Role::MultilineTextInput, "Installation", "Anchor to backing.\nLeave clearance."),
         (Role::ComboBox, "Sample", "Walnut sample"),
         (Role::TextInput, "Unit Price", "134.8500"),
     ] {
-        let node = h.get_by_role_and_label(role, label);
-        assert_eq!(node.value().as_deref(), Some(text));
-        assert!(panel.contains_rect(node.rect()), "{label} is clipped: {:?} outside {panel:?}", node.rect());
+        let node = h
+            .query_by_role_and_label(role, label)
+            .unwrap_or_else(|| panic!("{context}: missing {role:?} {label:?}, panel {panel:?}, selection {:?}", h.state().selection));
+        assert_eq!(node.value().as_deref(), Some(text), "{context}: {label} at {:?} in {panel:?}", node.rect());
+        assert!(panel.contains_rect(node.rect()), "{context}: {label} is clipped: {:?} outside {panel:?}", node.rect());
     }
 }
 
@@ -374,12 +386,26 @@ fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
             h.set_size(vec2(1600.0, 1000.0));
             h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
             h.state_mut().light_canvas = light;
-            let id = find(&h, |e| matches!(e, Element::Component(_)));
-            h.state_mut().selection = vec![id];
             h.run();
-            p1_enlarge_instance_panel(&mut h, true);
-            p1_assert_instance_fields_visible(&h);
-            h.render().unwrap().save(folder.join(format!("p1-instance-{name}-{look}.png"))).unwrap();
+            let (old_dock, old_panel) = (p1_instance_dock(&h), p1_instance_panel(&h));
+            p1_widen_instance_dock(&mut h);
+            p1_make_instance_panel_taller(&mut h);
+
+            let id = find(&h, |e| matches!(e, Element::Component(_)));
+            click(&mut h, P2(750.0, 225.0));
+            h.event(Event::PointerGone);
+            h.run();
+
+            let filename = format!("p1-instance-{name}-{look}.png");
+            let diagnostic = folder.join(format!("diagnostic-{filename}"));
+            h.render().unwrap().save(&diagnostic).unwrap();
+            let (dock, panel) = (p1_instance_dock(&h), p1_instance_panel(&h));
+            let context = format!("{name}/{look}, dock {old_dock:?} → {dock:?}, panel {old_panel:?} → {panel:?}");
+            assert!(dock.width() >= old_dock.width() + 60.0, "{context}: the dock did not widen");
+            assert!(panel.height() >= old_panel.height() + 120.0, "{context}: the Properties panel did not grow");
+            assert_eq!(h.state().selection, [id], "{context}: the cabinet outline was not selected");
+            p1_assert_instance_fields_visible(&h, &context);
+            std::fs::rename(diagnostic, folder.join(filename)).unwrap();
             h.state_mut().edit_family("Sample cabinet");
             h.run();
             press(&mut h, "Family Types");
@@ -396,8 +422,8 @@ fn p1_placed_instance_properties_edit_its_note_price_and_picture() {
     let id = find(&h, |e| matches!(e, Element::Component(_)));
     h.state_mut().selection = vec![id];
     h.run();
-    p1_enlarge_instance_panel(&mut h, false);
-    p1_assert_instance_fields_visible(&h);
+    p1_make_instance_panel_taller(&mut h);
+    p1_assert_instance_fields_visible(&h, "rev/default");
     type_into(&mut h, "Installation", "North wall\n\nAlign shelf.");
     type_into(&mut h, "Unit Price", "-9.8765");
     h.key_press(Key::Enter);
