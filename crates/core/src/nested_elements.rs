@@ -17,8 +17,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::family::Piece;
+use crate::geom::P2;
 use crate::ids::{Guid, Id};
 use crate::model::{Component, Element, Model};
+use crate::render::NestedPick;
+use crate::view3d::NestedProjection;
 
 type P3 = [f64; 3];
 
@@ -183,10 +186,23 @@ impl Model {
             .collect()
     }
 
-    /// Each of component `host`'s shared nested instances as a view through `project` (a model point to its pixel there, none
-    /// where it can't be seen) sees it: the outline round each of its own solids' corners. What a section, an elevation and
-    /// the 3D view pick it by after its host, and outline it with, as a plan does by `render::NestedPick`.
-    pub fn nested_seen(&self, host: Id, project: &dyn Fn(P3) -> Option<(f32, f32)>) -> Vec<crate::render::NestedPick> {
+    /// Each shared instance's outline in the point projection, for solids whose corners all project.
+    pub fn nested_seen(&self, host: Id, project: &dyn Fn(P3) -> Option<(f32, f32)>) -> Vec<NestedPick> {
+        self.nested_seen_by(host, |tris| {
+            tris.iter()
+                .flatten()
+                .map(|q| project(*q).map(|(x, y)| P2(f64::from(x), f64::from(y))))
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default()
+        })
+    }
+
+    /// Each shared instance's retained outline in a section, elevation or orbit view, for picking and highlighting.
+    pub fn nested_seen_in(&self, host: Id, view: &NestedProjection) -> Vec<NestedPick> {
+        self.nested_seen_by(host, |tris| view.piece(tris))
+    }
+
+    fn nested_seen_by(&self, host: Id, project: impl Fn(&[[P3; 3]]) -> Vec<P2>) -> Vec<NestedPick> {
         let Some(guid) = self.elements.guid(host) else { return Vec::new() };
         let Some(Element::Component(c)) = self.elements.get(host) else { return Vec::new() };
         if !self.families.get(&c.family).is_some_and(|f| f.nested.iter().any(|n| n.family.shared)) {
@@ -204,17 +220,11 @@ impl Model {
                     .iter()
                     .filter(|p| p.nested == path)
                     .filter_map(|p| {
-                        let seen: Option<Vec<crate::geom::P2>> = p
-                            .tris
-                            .iter()
-                            .flatten()
-                            .map(|q| project(*q).map(|(x, y)| crate::geom::P2(f64::from(x), f64::from(y))))
-                            .collect();
-                        let hull = crate::geom::hull(seen?);
+                        let hull = crate::geom::hull(project(&p.tris));
                         (hull.len() > 2).then(|| hull.iter().map(|q| (q.0 as f32, q.1 as f32)).collect())
                     })
                     .collect();
-                (!rings.is_empty()).then_some(crate::render::NestedPick { id, host, depth: path.len(), rings, lines: Vec::new() })
+                (!rings.is_empty()).then_some(NestedPick { id, host, depth: path.len(), rings, lines: Vec::new() })
             })
             .collect()
     }

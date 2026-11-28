@@ -2491,20 +2491,25 @@ impl BimApp {
             curtain_tabbed = self.curtain_part.is_some();
         }
         // The nested instances, seen through the camera, in the view's points from its corner.
-        let project = |p: [f64; 3]| {
-            let (x, y, _) = cam.project(p);
-            (x.is_finite() && y.is_finite()).then_some((x as f32 / ppp, y as f32 / ppp))
-        };
-        let nested = crate::nested_tab::seen(&model, hovered, &selection, &project);
+        let section_box = reboxed.or(boxed);
+        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, section_box, ppp);
+        let children = |host| model.nested_seen_in(host, &projection);
+        let nested = crate::nested_tab::seen(&model, hovered, &selection, &children);
         let hovered = if modify {
             let at = hover.map(|h| (h.x - rect.min.x, h.y - rect.min.y));
             let target = crate::nested_tab::Target {
                 model: &model,
-                frame: crate::nested_tab::Frame::Orbit(active, cam, o.scene_generation, o.shown.as_ref().is_some_and(|s| s.6.is_some())),
+                frame: crate::nested_tab::Frame::Orbit(
+                    active,
+                    cam,
+                    o.scene_generation,
+                    o.shown.as_ref().is_some_and(|s| s.6.is_some()),
+                    section_box,
+                ),
                 hovered,
                 at,
                 seen: &nested,
-                project: &project,
+                children: &children,
             };
             self.nested_tab.step(target, tabbed && !curtain_tabbed && fresh, |at| {
                 let pixel = (f64::from(at.0 * ppp), f64::from(at.1 * ppp));

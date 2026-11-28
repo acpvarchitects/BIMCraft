@@ -10,7 +10,7 @@ use crate::style::canvas_pal;
 /// The view whose projected coordinates are used by the current pick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Frame {
-    Orbit(Option<Id>, bimcraft_core::view3d::Camera, u64, bool),
+    Orbit(Option<Id>, bimcraft_core::view3d::Camera, u64, bool, Option<([f64; 3], [f64; 3])>),
     Section(Id, render::View, render::View),
 }
 
@@ -20,7 +20,7 @@ pub(crate) struct Target<'a> {
     pub hovered: Option<Id>,
     pub at: Option<(f32, f32)>,
     pub seen: &'a [NestedPick],
-    pub project: &'a dyn Fn([f64; 3]) -> Option<(f32, f32)>,
+    pub children: &'a dyn Fn(Id) -> Vec<NestedPick>,
 }
 
 /// Keep an expanded candidate list only for the displayed model, view and pointer location.
@@ -36,9 +36,9 @@ pub(crate) struct Cycle {
     expanded: bool,
 }
 
-/// The shared nested instances a view through `project` sees of the hosts it may show lit: `hovered`, and the hosts of the
+/// The shared nested instances a view sees of the hosts it may show lit: `hovered`, and the hosts of the
 /// selected nested instances.
-pub(crate) fn seen(m: &Model, hovered: Option<Id>, selection: &[Id], project: &dyn Fn([f64; 3]) -> Option<(f32, f32)>) -> Vec<NestedPick> {
+pub(crate) fn seen(m: &Model, hovered: Option<Id>, selection: &[Id], children: &dyn Fn(Id) -> Vec<NestedPick>) -> Vec<NestedPick> {
     let mut hosts: Vec<Id> = hovered.into_iter().collect();
     for id in selection {
         if let Some(Element::Nested(n)) = m.elements.get(id)
@@ -48,7 +48,7 @@ pub(crate) fn seen(m: &Model, hovered: Option<Id>, selection: &[Id], project: &d
             hosts.push(h);
         }
     }
-    hosts.into_iter().flat_map(|h| m.nested_seen(h, project)).collect()
+    hosts.into_iter().flat_map(children).collect()
 }
 
 impl Cycle {
@@ -82,7 +82,7 @@ impl Cycle {
         tabbed: bool,
         candidates: impl FnOnce((f32, f32)) -> (Vec<Id>, Vec<bimcraft_core::view3d::PickCandidate>),
     ) -> Option<Id> {
-        let Target { model, frame, hovered, at, seen, project } = target;
+        let Target { model, frame, hovered, at, seen, children } = target;
         let (Some(at), Some(front)) = (at, hovered) else {
             self.clear();
             return None;
@@ -105,18 +105,15 @@ impl Cycle {
                     continue;
                 }
                 self.under.push(owner);
-                let children: Vec<_> = if Some(owner) == hovered {
-                    seen.iter().filter(|n| n.host == owner).cloned().collect()
-                } else {
-                    model.nested_seen(owner, project)
-                };
-                for child in render::nested_at(&children, at, PICK) {
+                let child_picks: Vec<_> =
+                    if Some(owner) == hovered { seen.iter().filter(|n| n.host == owner).cloned().collect() } else { children(owner) };
+                for child in render::nested_at(&child_picks, at, PICK) {
                     if visited.insert(child) {
                         self.under.push(child);
                     }
                 }
                 if Some(owner) != hovered {
-                    self.nested.extend(children);
+                    self.nested.extend(child_picks);
                 }
             }
             self.geometry = geometry;

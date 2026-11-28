@@ -349,8 +349,10 @@ impl BimApp {
             curtain_tabbed = self.curtain_part.is_some();
         }
         // Elsewhere, Tab over a component reaches its shared nested instances after it (T6b), as in a plan.
-        let project = |p| render::section_px(&model, id, source, p);
-        let nested = crate::nested_tab::seen(&model, hovered, &self.selection, &project);
+        let projection =
+            render::section_camera(&model, id, source).map(|(cam, clip)| bimcraft_core::view3d::NestedProjection::section(&cam, clip));
+        let children = |host| projection.as_ref().map_or_else(Vec::new, |view| model.nested_seen_in(host, view));
+        let nested = crate::nested_tab::seen(&model, hovered, &self.selection, &children);
         let hovered = if matches!(self.tool, Tool::Modify) {
             let at = local.map(unproject);
             let pixels = displayed.map_or(source, |(_, _, _, pixels)| *pixels);
@@ -360,7 +362,7 @@ impl BimApp {
                 hovered,
                 at,
                 seen: &nested,
-                project: &project,
+                children: &children,
             };
             self.nested_tab.step(target, tabbed && !curtain_tabbed, |at| {
                 let overlay = d.pick_all(at, PICK / k);

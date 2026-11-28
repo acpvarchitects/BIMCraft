@@ -9,6 +9,70 @@ pub struct PickCandidate {
     depth: f64,
 }
 
+/// Projection for the outlines used to pick and highlight a component's shared nested instances.
+pub struct NestedProjection {
+    project: Projector,
+    section: Option<Clip>,
+    section_box: Option<(P3, P3)>,
+    pixels_per_point: f64,
+}
+
+impl NestedProjection {
+    /// What the parallel camera and clip of a section or elevation keep, in the camera's own pixels.
+    pub fn section(camera: &Camera, clip: Clip) -> Self {
+        Self { project: camera.projector(), section: Some(clip), section_box: None, pixels_per_point: 1.0 }
+    }
+
+    /// What an orbit camera and its section box keep, in points from the corner of the view.
+    pub fn orbit(camera: &Camera, section_box: Option<(P3, P3)>, pixels_per_point: f32) -> Self {
+        Self { project: camera.projector(), section: None, section_box, pixels_per_point: f64::from(pixels_per_point) }
+    }
+
+    /// Project the retained parts of a solid's triangles, including intersections with the clip planes.
+    pub(crate) fn piece(&self, triangles: &[[P3; 3]]) -> Vec<P2> {
+        const CORNERS: [P2; 3] = [P2(0.0, 0.0), P2(1.0, 0.0), P2(0.0, 1.0)];
+        let mut points = Vec::new();
+        for &tri in triangles {
+            // Clip in barycentric coordinates. Distances to each plane interpolate linearly
+            // across the triangle, including the section's screen crop in a parallel camera.
+            let mut ring: Option<Vec<P2>> = None;
+            let mut keep = |[a, b, c]: [f64; 3]| {
+                if [a, b, c].iter().any(|d| *d < 0.0) {
+                    ring = Some(geom::clip(ring.as_deref().unwrap_or(&CORNERS), |P2(u, v)| a + (b - a) * u + (c - a) * v));
+                }
+            };
+            if let Some(clip) = self.section {
+                let px = tri.map(|p| self.project.at(p));
+                keep(px.map(|(_, _, z)| clip.near - z));
+                if let Some(far) = clip.far {
+                    keep(px.map(|(_, _, z)| z - (clip.near - far)));
+                }
+                keep(px.map(|(x, _, _)| x - clip.x.0));
+                keep(px.map(|(x, _, _)| clip.x.1 - x));
+                keep(px.map(|(_, y, _)| y - clip.y.0));
+                keep(px.map(|(_, y, _)| clip.y.1 - y));
+            }
+            if let Some((lo, hi)) = self.section_box {
+                for axis in 0..3 {
+                    keep(tri.map(|p| p[axis] - lo[axis]));
+                    keep(tri.map(|p| hi[axis] - p[axis]));
+                }
+            }
+            if self.project.eye.is_some() {
+                keep(tri.map(|p| self.project.ahead(p) - NEAR));
+            }
+            let [a, b, c] = tri;
+            points.extend(ring.as_deref().unwrap_or(&CORNERS).iter().filter_map(|&P2(u, v)| {
+                let p = add(a, add(mul(sub(b, a), u), mul(sub(c, a), v)));
+                let (x, y, _) = self.project.at(p);
+                let q = P2(x / self.pixels_per_point, y / self.pixels_per_point);
+                q.is_finite().then_some(q)
+            }));
+        }
+        points
+    }
+}
+
 struct Ray<'a> {
     camera: &'a Camera,
     section: Option<&'a Clip>,

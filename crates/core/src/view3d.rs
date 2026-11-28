@@ -21,7 +21,7 @@ use crate::walls::{self, Axis, Plane};
 
 pub mod gpu;
 mod picking;
-pub use picking::PickCandidate;
+pub use picking::{NestedProjection, PickCandidate};
 
 /// Shared CPU rendering workers, bounded so background work leaves input and I/O capacity.
 fn render_pool() -> Option<&'static rayon::ThreadPool> {
