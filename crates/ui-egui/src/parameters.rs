@@ -1403,7 +1403,11 @@ impl BimApp {
                                 edit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, tf("Value of {}", &[&label])));
                             } else if r.kind == Holds::Image {
                                 let draft = r.picture.iter().map(|p| (r.value.clone(), p.clone())).collect();
-                                match crate::editor::parameter_image::pick(ui, &mut d.pictures, (families, i, &r.name), &tf("Value of {}", &[&label]), &r.value, &model.images, &draft) {
+                                let size = vec2(160.0, ui.spacing().interact_size.y);
+                                let selection = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                                    crate::editor::parameter_image::pick(ui, &mut d.pictures, (families, i, &r.name), &tf("Value of {}", &[&label]), &r.value, &model.images, &draft)
+                                }).inner;
+                                match selection {
                                     Some(Ok(selection)) => {
                                         if selection.key != r.value || selection.picture.is_some() { r.picture = selection.picture; }
                                         r.value = selection.key;

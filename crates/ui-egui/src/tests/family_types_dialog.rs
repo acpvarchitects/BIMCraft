@@ -2,6 +2,7 @@
 //! search, one table (Parameter, Value, Formula, Lock) under the groups' headings, and New, Edit and Delete Parameter under it.
 //! Everything goes to the draft; Cancel puts back what the dialog began from.
 use super::*;
+use crate::dock::{Palette, Side};
 use bimcraft_core::family::{Expr, Family, Group};
 use egui_kittest::kittest::NodeT;
 
@@ -309,6 +310,37 @@ fn p1_script(instance: bool) -> String {
     format!("family {definition}\ncomponent {{\"family\":\"Sample cabinet\",\"type\":\"Standard\",\"at\":[0,0]}}")
 }
 
+fn p1_instance_panel(h: &Harness<BimApp>) -> egui::Rect {
+    let side = h.state().docking.docked(Palette::Properties).unwrap();
+    egui::PanelState::load(&h.ctx, egui::Id::new(("dock", side, Palette::Properties))).unwrap().outer_rect
+}
+
+fn p1_enlarge_instance_panel(h: &mut Harness<BimApp>, widen: bool) {
+    let panel = p1_instance_panel(h);
+    if widen {
+        let left = h.state().docking.docked(Palette::Properties) == Some(Side::Left);
+        let (edge, delta) = if left { (panel.right(), 80.0) } else { (panel.left(), -80.0) };
+        let from = pos2(edge, panel.center().y);
+        drag_screen(h, from, from + vec2(delta, 0.0), PointerButton::Primary);
+    }
+    let from = p1_instance_panel(h).center_bottom();
+    drag_screen(h, from, from + vec2(0.0, 140.0), PointerButton::Primary);
+    h.run();
+}
+
+fn p1_assert_instance_fields_visible(h: &Harness<BimApp>) {
+    let panel = p1_instance_panel(h);
+    for (role, label, text) in [
+        (Role::MultilineTextInput, "Installation", "Anchor to backing.\nLeave clearance."),
+        (Role::ComboBox, "Sample", "Walnut sample"),
+        (Role::TextInput, "Unit Price", "134.8500"),
+    ] {
+        let node = h.get_by_role_and_label(role, label);
+        assert_eq!(node.value().as_deref(), Some(text));
+        assert!(panel.contains_rect(node.rect()), "{label} is clipped: {:?} outside {panel:?}", node.rect());
+    }
+}
+
 #[test]
 fn p1_family_types_edit_multiline_currency_and_clear_an_image() {
     let mut h = app(&p1_script(true));
@@ -345,7 +377,8 @@ fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
             let id = find(&h, |e| matches!(e, Element::Component(_)));
             h.state_mut().selection = vec![id];
             h.run();
-            h.run();
+            p1_enlarge_instance_panel(&mut h, true);
+            p1_assert_instance_fields_visible(&h);
             h.render().unwrap().save(folder.join(format!("p1-instance-{name}-{look}.png"))).unwrap();
             h.state_mut().edit_family("Sample cabinet");
             h.run();
@@ -363,17 +396,18 @@ fn p1_placed_instance_properties_edit_its_note_price_and_picture() {
     let id = find(&h, |e| matches!(e, Element::Component(_)));
     h.state_mut().selection = vec![id];
     h.run();
-    h.run();
+    p1_enlarge_instance_panel(&mut h, false);
+    p1_assert_instance_fields_visible(&h);
     type_into(&mut h, "Installation", "North wall\n\nAlign shelf.");
     type_into(&mut h, "Unit Price", "-9.8765");
     h.key_press(Key::Enter);
     h.run();
-    press(&mut h, "Sample");
+    pick(&mut h, Role::ComboBox, "Sample");
     press(&mut h, "(none)");
     let current = bimcraft_core::element_json(&h.state().session.model, id);
     assert_eq!(current["values"]["Installation"], "North wall\n\nAlign shelf.");
     assert_eq!(current["values"]["Unit Price"], "-9.8765");
-    assert!(current["values"]["Sample"].is_null());
+    assert_eq!(current["values"].get("Sample"), Some(&Value::Null));
     let family = &h.state().session.model.families["Sample cabinet"];
     assert_eq!(family.parameters[0].value, "Anchor to backing.\nLeave clearance.");
 }
@@ -391,8 +425,12 @@ fn p1_project_edit_type_leaves_inherited_values_and_keeps_edited_values_exact() 
 
     press(&mut h, "Edit Type");
     type_into(&mut h, "Installation", "Level cabinet.\n\nCheck shelf.");
+    let note = h.get_by_role_and_label(Role::MultilineTextInput, "Installation").rect();
+    let picture = h.get_by_role_and_label(Role::ComboBox, "Sample");
+    assert!(note.bottom() <= picture.rect().top(), "the note overlaps the picture selector");
+    assert_eq!(picture.value().as_deref(), Some("Walnut sample"));
     type_into(&mut h, "Unit Price", "922337203685477.5807");
-    press(&mut h, "Sample");
+    pick(&mut h, Role::ComboBox, "Sample");
     press(&mut h, "(none)");
     press(&mut h, "OK");
     let values = &h.state().session.model.families["Sample cabinet"].types["Standard"];

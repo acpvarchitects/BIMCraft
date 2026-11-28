@@ -77,7 +77,10 @@ pub(crate) fn pick(
     let selected = draft.get(current).or_else(|| project.get(current));
     let mut selection = None;
     ui.horizontal(|ui| {
-        if let Some(picture) = selected
+        // Leave room for the picture name and arrow even in a narrow Inspector.
+        let edge = (ui.available_width() - ui.spacing().item_spacing.x - 80.0).clamp(0.0, 30.0);
+        if edge >= 12.0
+            && let Some(picture) = selected
             && let Some((size, rgb)) = picture.thumbnail()
         {
             let texture_id = egui::Id::new(("parameter-picture-thumbnail", current));
@@ -86,10 +89,13 @@ pub(crate) fn pick(
                 ui.ctx().data_mut(|data| data.insert_temp(texture_id, h.clone()));
                 h
             });
-            ui.image((handle.id(), handle.size_vec2() * (30.0 / handle.size_vec2().max_elem().max(1.0))));
+            ui.image((handle.id(), handle.size_vec2() * (edge / handle.size_vec2().max_elem().max(1.0))));
         }
-        let r =
-            ComboBox::from_id_salt(id).selected_text(selected.map_or_else(|| t("(none)"), Picture::name)).width(96.0).show_ui(ui, |ui| {
+        let r = ComboBox::from_id_salt(id)
+            .selected_text(selected.map_or_else(|| t("(none)"), Picture::name))
+            .width(ui.available_width())
+            .truncate()
+            .show_ui(ui, |ui| {
                 if ui.selectable_label(current.is_empty(), t("(none)")).clicked() {
                     selection = Some(Ok(Selection { key: String::new(), picture: None }));
                 }
@@ -111,7 +117,10 @@ pub(crate) fn pick(
                     });
                 }
             });
-        r.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, label));
+        r.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, ui.is_enabled(), label));
+        if let Some(picture) = selected {
+            r.response.on_hover_text(picture.name());
+        }
     });
     if selection.is_some() {
         picker.pending = None;

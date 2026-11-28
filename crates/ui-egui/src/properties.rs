@@ -2971,12 +2971,10 @@ impl BimApp {
             if !open {
                 continue;
             }
-            Frame::new().inner_margin(Margin { left: 8, right: 0, top: 2, bottom: 6 }).show(ui, |ui| {
-                Grid::new(("component", id, group)).num_columns(2).min_col_width(124.0).show(ui, |ui| {
-                    if let Some(c) = self.component_rows(ui, id, f, &values, &params, units, &materials) {
-                        change = Some(c);
-                    }
-                });
+            grid(ui, ("component", id, group), |ui| {
+                if let Some(c) = self.component_rows(ui, id, f, &values, &params, units, &materials) {
+                    change = Some(c);
+                }
             });
         }
         self.apply_component_change(ids, change);
@@ -4165,7 +4163,9 @@ impl BimApp {
                                     *typed = (if on { "1" } else { "0" }).to_string();
                                 }
                                 Holds::MultilineText => {
-                                    tb.row(key, |ui, label| ui.add(TextEdit::multiline(typed).desired_rows(2)).labelled_by(label));
+                                    tb.row(key, |ui, label| {
+                                        ui.add(TextEdit::multiline(typed).desired_rows(2).desired_width(f32::INFINITY)).labelled_by(label)
+                                    });
                                 }
                                 Holds::Image => {
                                     let selected = tb
