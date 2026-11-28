@@ -193,6 +193,33 @@ fn family_3d_passes_over_a_pinned_top_when_pinned_elements_cannot_be_selected() 
 }
 
 #[test]
+fn family_3d_skips_a_nested_part_hidden_by_the_view_category() {
+    use crate::editor::select_box::Picked;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, pictures) = cabinet_kept(dir.path());
+    let (_, at) = in_3d(&h, &pictures, NESTED);
+    h.hover_at(at);
+    h.run();
+    assert_eq!(editor(&h).lit(), Some(Picked::Nested(0)), "the box is under the pointer before hiding furniture");
+
+    let ed = ed_mut(&mut h);
+    let category = ed.forms_category();
+    ed.views.kept.hide_category(None, category, true);
+    h.run();
+    let ed = editor(&h);
+    let scene = ed.scene3d.as_ref().unwrap();
+    let nested = scene.part.iter().find(|(_, p)| **p == Part::Nested(0)).unwrap().0;
+    assert!(!bimcraft_core::graphics::Look::of_3d(&scene.model).shows(*nested), "the scratch view hides this component");
+    let drawn = ed.drawn_3d().unwrap();
+    let at = drawn.screen(h.state().view_rect, NESTED);
+    h.hover_at(at);
+    h.run();
+    assert!(editor(&h).views.stack.is_empty(), "hidden components cannot be hovered or reached with Tab");
+    click_at(&mut h, at);
+    assert_eq!(editor(&h).selected_nested(), None);
+}
+
+#[test]
 fn a_reference_plane_or_line_selected_in_a_plan_is_drawn_in_3d_in_the_selection_s_colour() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, pictures) = cabinet_kept(dir.path());
