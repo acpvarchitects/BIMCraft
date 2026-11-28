@@ -94,6 +94,10 @@ fn tab_follows_the_rear_face_of_a_section_box_during_a_drag() {
         assert_eq!(h.state().nested_tab.current(), Some(front), "the front item remains under the pointer");
         key(&mut h, Key::Tab);
         assert_eq!(h.state().nested_tab.current(), Some(expected), "Tab while dragging the back face from {before} to {to}");
+        if let Some(dir) = std::env::var_os("BIMCRAFT_PROJECT_TAB_CAPTURE") {
+            let phase = if expected == front { "shrink" } else { "expand" };
+            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("tab-box-preview-{phase}.png"))).unwrap();
+        }
         h.event(Event::PointerButton { pos: b, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
         h.run();
         assert!((back(&h) - to).abs() < 20.0, "the grip moved the back face");
@@ -214,6 +218,11 @@ component {"family":"Rear","type":"Standard","at":[5000,0]}"#,
     for id in [child, rear, host] {
         key(&mut h, Key::Tab);
         assert_eq!(h.state().nested_tab.current(), Some(id), "only the enclosing child supplies a cap");
+        if id == child
+            && let Some(dir) = std::env::var_os("BIMCRAFT_PROJECT_TAB_CAPTURE")
+        {
+            h.render().unwrap().save(std::path::Path::new(&dir).join("tab-cap-child.png")).unwrap();
+        }
         click_at(&mut h, at);
         assert_eq!(h.state().selection, [id]);
     }
@@ -225,6 +234,9 @@ component {"family":"Rear","type":"Standard","at":[5000,0]}"#,
     assert_eq!(h.state().selection, [rear], "with the box hollow, only the component inside it has a surface here");
     key(&mut h, Key::Tab);
     assert_eq!(h.state().nested_tab.current(), Some(rear));
+    if let Some(dir) = std::env::var_os("BIMCRAFT_PROJECT_TAB_CAPTURE") {
+        h.render().unwrap().save(std::path::Path::new(&dir).join("tab-hollow-rear.png")).unwrap();
+    }
     click_at(&mut h, at);
     assert_eq!(h.state().selection, [rear]);
 }
