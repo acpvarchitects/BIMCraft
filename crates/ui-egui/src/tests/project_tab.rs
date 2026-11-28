@@ -84,3 +84,62 @@ fn tab_reaches_the_instance_behind_the_front_one_in_a_section() {
 fn tab_reaches_the_instance_behind_the_front_one_in_an_elevation() {
     vertical("elevation");
 }
+
+// The front component and a rear component cover the three test points. Short of y=600, only
+// the left end of the sloped child remains. The other child lies entirely beyond that plane.
+const NESTED_CLIP: &str = r#"family {"name":"Front Box","category":"generic","types":{"Standard":{}},"forms":[{"profile":[[0,0],[1800,0],[1800,200],[0,200]],"to":900}]}
+family {"name":"Front Box","nest":{"name":"Sloped Child","definition":{"category":"generic","shared":true,"types":{"Standard":{}},"forms":[{"profile":[[200,450],[1100,900],[1100,1100],[200,650]],"to":300}]}}}
+family {"name":"Front Box","nested_instance":{"family":"Sloped Child","type":"Standard","offset":300}}
+family {"name":"Front Box","nest":{"name":"Far Child","definition":{"category":"generic","shared":true,"types":{"Standard":{}},"forms":[{"profile":[[1300,800],[1500,800],[1500,1000],[1300,1000]],"to":300}]}}}
+family {"name":"Front Box","nested_instance":{"family":"Far Child","type":"Standard","offset":300}}
+family {"name":"Rear Box","category":"generic","types":{"Standard":{}},"forms":[{"profile":[[0,0],[1800,0],[1800,150],[0,150]],"to":900}]}
+component {"family":"Front Box","type":"Standard","at":[5000,0]}
+component {"family":"Rear Box","type":"Standard","at":[5000,250]}
+section {"start":[4000,-2000],"end":[7800,-2000],"depth":2600}"#;
+
+fn tab_skips_clipped_nested_geometry(h: &mut Harness<BimApp>, view: &str, screen: impl Fn(&BimApp, f64) -> Pos2) {
+    let front = find(h, |e| matches!(e, Element::Component(c) if c.family == "Front Box"));
+    let rear = find(h, |e| matches!(e, Element::Component(c) if c.family == "Rear Box"));
+    let sloped = find(h, |e| matches!(e, Element::Nested(n) if n.family == "Sloped Child"));
+    find(h, |e| matches!(e, Element::Nested(n) if n.family == "Far Child"));
+    for (x, child, part) in [(6400., None, "fully clipped child"), (5900., None, "clipped end"), (5300., Some(sloped), "kept end")] {
+        let at = screen(h.state(), x);
+        click_at(h, at);
+        assert_eq!(h.state().selection, [front], "{part} in {view} starts at the front owner");
+        for id in child.into_iter().chain([rear, front]) {
+            h.hover_at(at);
+            h.run();
+            key(h, Key::Tab);
+            assert_eq!(h.state().nested_tab.current(), Some(id), "{part} in {view}");
+            if child == Some(id)
+                && let Some(dir) = std::env::var_os("BIMCRAFT_PROJECT_TAB_CAPTURE")
+            {
+                h.render().unwrap().save(std::path::Path::new(&dir).join(format!("tab-clipped-nested-{view}.png"))).unwrap();
+            }
+            click_at(h, at);
+            assert_eq!(h.state().selection, [id], "Tab and click at the {part} in {view}");
+        }
+    }
+}
+
+#[test]
+fn tab_skips_clipped_shared_children_in_a_section() {
+    let mut h = app(NESTED_CLIP);
+    let section = find(&h, |e| matches!(e, Element::Section(_)));
+    h.state_mut().open_sheet(Sheet::Section(section));
+    h.run();
+    h.run();
+    tab_skips_clipped_nested_geometry(&mut h, "section", |app, x| app.screen(P2(x - 4000., 450.)));
+}
+
+#[test]
+fn tab_skips_clipped_shared_children_in_a_3d_section_box() {
+    let mut h = app(NESTED_CLIP);
+    h.state_mut().run("section_box", json!({"min": [4800, -300, -500], "max": [7000, 600, 1200]}));
+    press(&mut h, "Default 3D View");
+    let camera = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera =
+        Some(bimcraft_core::view3d::Camera { azimuth: -90., elevation: 0., target: [5900., 0., 450.], scale: 0.3, lens: None, ..camera });
+    h.run();
+    tab_skips_clipped_nested_geometry(&mut h, "3d", |app, x| app.screen3([x, 0., 450.]));
+}
