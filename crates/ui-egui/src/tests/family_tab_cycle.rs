@@ -1,5 +1,8 @@
 //! S2: picking through overlapping elements in a family view.
-use super::family_box_select::selected;
+mod evidence;
+
+use super::family_box_select::{BOXES, click_with_mods, selected};
+use super::family_drag_move::{drag, near, points, shift};
 use super::family_views::{click_family, editor, open, view};
 use super::*;
 use crate::editor::select_box::Picked;
@@ -20,12 +23,15 @@ fn tab_over_two_overlapping_forms_in_plan_selects_the_second_then_wraps() {
     assert!(h.state().select_by_face);
     click_family(&mut h, PROBE);
     assert_eq!(selected(&h), vec![Picked::Form(0)], "the taller form is first");
+    assert_eq!(editor(&h).views.stack, [Picked::Form(0), Picked::Form(1)]);
     key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).views.stack_at, 1);
+    assert_eq!(editor(&h).lit_name().as_deref(), Some("2. Extrusion"));
     click_family(&mut h, PROBE);
     assert_eq!(selected(&h), vec![Picked::Form(1)], "Tab then click selects the lower form");
-    key(&mut h, Key::Tab);
+    shift_key(&mut h, Key::Tab);
     click_family(&mut h, PROBE);
-    assert_eq!(selected(&h), vec![Picked::Form(0)], "the next Tab wraps to the taller form");
+    assert_eq!(selected(&h), vec![Picked::Form(0)], "Shift+Tab wraps to the taller form");
 }
 
 #[test]
@@ -35,12 +41,145 @@ fn tab_in_front_elevation_selects_the_farther_form_at_the_same_point() {
     let probe = [700.0, 0.0, 150.0];
     click_family(&mut h, probe);
     assert_eq!(selected(&h), vec![Picked::Form(1)], "the nearer front face takes the ordinary click");
+    assert_eq!(editor(&h).views.stack, [Picked::Form(1), Picked::Form(0)]);
     key(&mut h, Key::Tab);
     click_family(&mut h, probe);
     assert_eq!(selected(&h), vec![Picked::Form(0)], "Tab reaches the farther form in elevation");
     key(&mut h, Key::Tab);
     click_family(&mut h, probe);
     assert_eq!(selected(&h), vec![Picked::Form(1)], "the same pointer wraps back to the nearer face");
+}
+
+fn hover_family(h: &mut Harness<BimApp>, point: [f64; 3]) {
+    h.hover_at(editor(h).views.screen_of(point).expect("point in the test view"));
+    h.run();
+}
+
+#[test]
+fn a_drag_after_tab_moves_only_the_unselected_lower_form() {
+    let (mut h, _) = open(OVERLAP, "Overlap");
+    view(&mut h, Some(Which::Plan));
+    assert!(!h.state().drag_on_selection);
+    let (top, bottom) = (points(&h, 0), points(&h, 1));
+    hover_family(&mut h, PROBE);
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit(), Some(Picked::Form(1)));
+    assert!(selected(&h).is_empty());
+    drag(&mut h, PROBE, [200.0, 0.0, 0.0], Modifiers::NONE);
+    assert_eq!(selected(&h), [Picked::Form(1)]);
+    assert_eq!(points(&h, 0), top);
+    let [dx, dy] = shift(&bottom, &points(&h, 1));
+    assert!(near(dx, 200.0) && near(dy, 0.0), "{dx}, {dy}");
+}
+
+#[test]
+fn modifiers_apply_to_the_form_chosen_with_tab() {
+    let (mut h, _) = open(OVERLAP, "Overlap");
+    view(&mut h, Some(Which::Plan));
+    click_family(&mut h, PROBE);
+    key(&mut h, Key::Tab);
+    click_with_mods(&mut h, PROBE, Modifiers::CTRL);
+    assert_eq!(selected(&h), [Picked::Form(0), Picked::Form(1)]);
+    click_with_mods(&mut h, PROBE, Modifiers::SHIFT);
+    assert_eq!(selected(&h), [Picked::Form(0)]);
+}
+
+#[test]
+fn a_double_click_edits_the_form_chosen_with_tab() {
+    let (mut h, _) = open(OVERLAP, "Overlap");
+    view(&mut h, Some(Which::Plan));
+    hover_family(&mut h, PROBE);
+    key(&mut h, Key::Tab);
+    let p = editor(&h).views.screen_of(PROBE).unwrap();
+    for down in [true, false, true, false] {
+        h.event(button(p, down));
+    }
+    h.run();
+    assert_eq!(editor(&h).sketch.as_ref().map(|s| s.index), Some(Some(1)));
+}
+
+#[test]
+fn a_symbol_stroke_alone_is_lit_and_selected() {
+    let (mut h, _) = open(BOXES, "Boxes");
+    view(&mut h, Some(Which::Plan));
+    let stroke = [70.0, -700.0, 0.0];
+    hover_family(&mut h, stroke);
+    assert!(editor(&h).views.under.is_empty());
+    assert_eq!(editor(&h).views.stack, [Picked::Symbol(0)]);
+    click_family(&mut h, stroke);
+    assert_eq!(selected(&h), [Picked::Symbol(0)]);
+}
+
+#[test]
+fn a_dimension_tool_clears_the_free_selection_until_escape() {
+    let (mut h, _) = open(OVERLAP, "Overlap");
+    view(&mut h, Some(Which::Plan));
+    hover_family(&mut h, PROBE);
+    assert_eq!(editor(&h).views.stack.len(), 2);
+    h.get_by_role_and_label(Role::Button, "Aligned Dimension").click();
+    h.run();
+    hover_family(&mut h, PROBE);
+    key(&mut h, Key::Tab);
+    assert!(editor(&h).views.stack.is_empty());
+    assert_eq!(editor(&h).views.stack_at, 0);
+    key(&mut h, Key::Escape);
+    hover_family(&mut h, PROBE);
+    assert_eq!(editor(&h).views.stack.len(), 2);
+}
+
+#[test]
+fn hidden_and_pinned_forms_are_excluded_by_the_selection_settings() {
+    let script = OVERLAP.replace(r#""to": 300"#, r#""to": 300, "pinned": true"#);
+    let (mut h, _) = open(&script, "Overlap");
+    view(&mut h, Some(Which::Plan));
+    h.state_mut().select_pinned = false;
+    hover_family(&mut h, PROBE);
+    assert_eq!(editor(&h).views.stack, [Picked::Form(0)]);
+    click_family(&mut h, PROBE);
+    h.state_mut().select_pinned = true;
+    shortcut(&mut h, "HH");
+    hover_family(&mut h, PROBE);
+    assert_eq!(editor(&h).views.stack, [Picked::Form(1)]);
+}
+
+#[test]
+fn free_selection_steps_the_stacked_sill_independently_of_the_tool_and_drags_it() {
+    use bimcraft_core::family::REF_LEVEL;
+    let script = r#"family {"name":"Loose Sill","category":"window","types":{"T":{}},"ref_planes":[{"guid":"f1000000-0000-4000-8000-000000000004","name":"Sill","start":[-1500,0,0],"end":[1500,0,0],"up":[0,1,0]}],"forms":[{"plane":"xz","profile":[[-450,0],[450,0],[450,1200],[-450,1200]],"from":-40,"to":40}]}"#;
+    let (mut h, _) = open(script, "Loose Sill");
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    let probe = [-1300.0, 0.0, 0.0];
+    let sill = editor(&h).planes.iter().find(|p| p.name == "Sill").unwrap().guid;
+    hover_family(&mut h, probe);
+    assert_eq!(editor(&h).views.stack, editor(&h).views.under.iter().copied().map(Picked::Plane).collect::<Vec<_>>());
+    assert_eq!(editor(&h).views.stack, [Picked::Plane(REF_LEVEL), Picked::Plane(sill)]);
+    h.state_mut().select_pinned = false;
+    h.run();
+    assert_eq!(editor(&h).views.stack, [Picked::Plane(sill)]);
+    h.state_mut().select_pinned = true;
+    h.run();
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit(), Some(Picked::Plane(sill)));
+    assert_eq!(editor(&h).views.cycle, 0);
+    click_family(&mut h, probe);
+    assert_eq!(editor(&h).selected_plane(), Some(sill));
+    drag(&mut h, probe, [0.0, 0.0, 200.0], Modifiers::NONE);
+    let plane = editor(&h).planes.iter().find(|p| p.guid == sill).unwrap();
+    assert!(near(plane.start[2], 200.0) && near(plane.end[2], 200.0));
+}
+
+#[test]
+fn shift_tab_in_a_ceiling_plan_steps_forward_and_wraps() {
+    let (mut h, _) = open(OVERLAP, "Overlap");
+    view(&mut h, Some(Which::Ceiling));
+    hover_family(&mut h, PROBE);
+    let stack = editor(&h).views.stack.clone();
+    assert_eq!(stack.len(), 2);
+    shift_key(&mut h, Key::Tab);
+    click_family(&mut h, PROBE);
+    assert_eq!(selected(&h), [stack[1]]);
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit(), Some(stack[0]));
 }
 
 #[test]

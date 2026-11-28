@@ -7395,6 +7395,18 @@ impl BimApp {
                 }
                 self.option_selector(ui);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some(ed) = self.active_family()
+                        && let Some(name) = ed.lit_name()
+                    {
+                        ui.label(RichText::new(name).color(pal().accent_ink));
+                        let count = ed.views.stack.len();
+                        if count > 1 {
+                            ui.label(tf(
+                                "{} of {} under the pointer; Tab for the next",
+                                &[&(ed.views.stack_at + 1).to_string(), &count.to_string()],
+                            ));
+                        }
+                    }
                     ui.add(egui::Label::new(RichText::new(t(self.prompt())).color(pal().muted)).truncate());
                 });
             });
