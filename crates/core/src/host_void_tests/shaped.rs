@@ -188,6 +188,22 @@ fn adjoining_half_depth_voids_have_no_jamb_across_the_middle_of_the_wall() {
 }
 
 #[test]
+fn a_window_is_picked_through_the_overlap_of_its_two_host_cutters() {
+    let (mut s, _, window) = Shape::HalfSplayed.placed();
+    // Carry the straight cutter 75 mm into the splayed half of the opening.
+    s.model.families.get_mut("Shaped Window").unwrap().forms[0].to = crate::family::Expr::Number(75.0);
+    let drawing = plan(&mut s, 1200);
+    let cutters = s.model.opening_voids(&s.model.elements[&window]);
+    for (y, n) in [(75.0, 1), (-50.0, 2), (-110.0, 1)] {
+        let p = P2(3000.0, y);
+        let covers =
+            cutters.iter().filter(|cut| crate::view3d::level_slice(cut, 1200.0).iter().any(|r| crate::geom::contains(r, p))).count();
+        assert_eq!(covers, n, "fixture at {y}");
+        assert_eq!(drawing.pick(VIEW.px(p), 0.0), Some(window), "click inside {n} cutters at {y}");
+    }
+}
+
+#[test]
 fn an_arched_exterior_blended_to_a_rectangular_interior_has_a_slanting_jamb() {
     let (mut s, _, window) = Shape::ArchToRect.placed();
     let drawing = plan(&mut s, 2100);
