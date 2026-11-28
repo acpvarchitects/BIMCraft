@@ -200,6 +200,11 @@ fn an_arched_exterior_blended_to_a_rectangular_interior_has_a_slanting_jamb() {
     let uncut = pixels(&plan(&mut s, 2100));
     assert_eq!(uncut(2600.0, 120.0), POCHE);
     assert_eq!(uncut(2650.0, -120.0), POCHE);
+    // Even outside the permitted 6 mm paper mask the wall's wide printed outline must break at the opening.
+    for y in [-161.0, 161.0] {
+        assert_ne!(uncut(3000.0, y), render::PAPER, "the uncut wall's face pen reaches this point");
+        assert_eq!(at(3000.0, y), render::PAPER, "the cut interrupts the host's full pen");
+    }
 }
 
 #[test]
