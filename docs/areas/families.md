@@ -1379,8 +1379,9 @@ instance previewed sets, a type parameter of a family with no type (these handle
 the profile inside out, leaves it nothing or the form no depth (whatever the parameter's kind: the profile is checked, not the
 kind), one the search can't reach, and one a type that built as the drag began can't build with (which types built is read once,
 at the press). Greyed handles are the only ones never lit; the handle under the pointer that a drag takes is drawn larger in the
-hover colour (`handles3d::paint_arrow`, in every view). A lock, an Align lock or EQ holding a side or an end with no label on it
-isn't a parameter, and its handle isn't drawn, nor any on a pinned form.
+hover colour (`handles3d::paint_arrow`, in every view). An unlabelled lock or EQ ordinarily hides the handle of the side or end
+it holds. In a hosted opening's void, the held sides of its profile show grey handles. Trying to drag one says which constraint
+holds it. Pinning a form hides all its handles.
 
 ## Blends, sweeps and swept blends
 
