@@ -464,6 +464,15 @@ fn mixed_tab_cycle(h: &mut Harness<BimApp>, at: Pos2, view: &str) {
     click_at(h, at);
     assert_eq!(h.state().selection, [front], "the cycle wraps to the front wall in {view}");
     assert_eq!(h.state().curtain_part, None);
+
+    key(h, Key::Tab);
+    assert_eq!(h.state().curtain_part, Some((front, Cell { column: 0, row: 1 })), "parts remain reachable after wrapping");
+    key(h, Key::Tab);
+    assert_eq!(h.state().curtain_part, None);
+    h.hover_at(at + vec2(4., 0.));
+    h.run();
+    key(h, Key::Tab);
+    assert_eq!(h.state().curtain_part, Some((front, Cell { column: 0, row: 1 })), "moving within the panel resets the cycle");
 }
 
 #[test]
