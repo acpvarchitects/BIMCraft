@@ -21,15 +21,15 @@ msgstr "(padrão)"
 #: crates/ui-egui/src/editor/document.rs:2610
 #: crates/ui-egui/src/editor/extrusion.rs:245
 #: crates/ui-egui/src/editor/extrusion.rs:248
-#: crates/ui-egui/src/editor/parameter_image.rs:92
-#: crates/ui-egui/src/editor/parameter_image.rs:93
+#: crates/ui-egui/src/editor/parameter_image.rs:95
+#: crates/ui-egui/src/editor/parameter_image.rs:99
 #: crates/ui-egui/src/editor/sketch.rs:2171
 #: crates/ui-egui/src/editor/sketch.rs:2174
 #: crates/ui-egui/src/editor/types_dialog.rs:660
 #: crates/ui-egui/src/editor.rs:1107
 #: crates/ui-egui/src/editor.rs:1110
 #: crates/ui-egui/src/filter.rs:58
-#: crates/ui-egui/src/properties.rs:3973
+#: crates/ui-egui/src/properties.rs:3971
 msgid "(none)"
 msgstr "(nenhum)"
 
@@ -242,7 +242,7 @@ msgstr ""
 msgid "A detail group of the lines, regions, notes and dimensions selected in one view; the rest is left out"
 msgstr "Um grupo de detalhes das linhas, regiões, notas e cotas selecionadas numa vista; o resto fica de fora"
 
-#: crates/ui-egui/src/parameters.rs:1647
+#: crates/ui-egui/src/parameters.rs:1651
 msgid "A dictionary is a file of parameter definitions to share between projects: keep it on a shared drive or in a Git repository."
 msgstr "Um dicionário é um arquivo de definições de parâmetros para compartilhar entre projetos: mantenha-o em uma unidade compartilhada ou em um repositório Git."
 
@@ -366,7 +366,7 @@ msgstr "Uma malha de um arquivo não tem esboço para editar."
 msgid "A model group of the walls, floors, doors, components and the like selected; the rest is left out"
 msgstr "Um grupo de modelos das paredes, pisos, portas, componentes e afins selecionados; o resto fica de fora"
 
-#: crates/ui-egui/src/parameters.rs:1656
+#: crates/ui-egui/src/parameters.rs:1660
 msgid "A name of your own for this state, such as 2026 standard. Nothing compares it."
 msgstr "Um nome à sua escolha para este estado, como norma 2026. Nada o compara."
 
@@ -663,11 +663,11 @@ msgstr ""
 msgid "Add"
 msgstr "Adicionar"
 
-#: crates/ui-egui/src/parameters.rs:1678
+#: crates/ui-egui/src/parameters.rs:1682
 msgid "Add Checked Project Parameters"
 msgstr "Adicionar parâmetros do projeto marcados"
 
-#: crates/ui-egui/src/parameters.rs:1720
+#: crates/ui-egui/src/parameters.rs:1724
 msgid "Add Checked to Project"
 msgstr "Adicionar marcados ao projeto"
 
@@ -722,11 +722,11 @@ msgstr "Adicionar opção"
 
 #: crates/ui-egui/src/parameters.rs:780
 #: crates/ui-egui/src/parameters.rs:1217
-#: crates/ui-egui/src/parameters.rs:1665
+#: crates/ui-egui/src/parameters.rs:1669
 msgid "Add Parameter"
 msgstr "Adicionar parâmetro"
 
-#: crates/ui-egui/src/parameters.rs:1427
+#: crates/ui-egui/src/parameters.rs:1431
 msgid "Add Parameter makes one for the families checked. A type parameter's value goes on all their types; each type can then change it in Type Properties."
 msgstr "Adicionar Parâmetro cria um para as famílias marcadas. O valor de um parâmetro de tipo vai para todos os seus tipos; cada tipo pode depois alterá-lo em Propriedades do Tipo."
 
@@ -1057,7 +1057,7 @@ msgstr "Alinhados por tipo de grupo"
 msgid "Aligned per group type: a grouped element's value is its group type's, the same in every group of it, and changes in Edit Group. Vary by group instance: each group's element holds its own, set in Properties with the element Tab-selected, without Edit Group."
 msgstr "Alinhados por tipo de grupo: o valor de um elemento agrupado é o do seu tipo de grupo, o mesmo em todos os grupos dele, e muda em Editar grupo. Variam por instância de grupo: o elemento de cada grupo tem o seu, definido em Propriedades com o elemento selecionado com Tab, sem Editar grupo."
 
-#: crates/ui-egui/src/properties.rs:3337
+#: crates/ui-egui/src/properties.rs:3335
 msgid "Aligned per group type: change it in Edit Group."
 msgstr "Alinhado por tipo de grupo: altere-o em Editar grupo."
 
@@ -1446,7 +1446,7 @@ msgstr "Vale para todas as vistas; faz snap na grade principal ou na subgrade at
 #: crates/ui-egui/src/properties.rs:912
 #: crates/ui-egui/src/standards.rs:333
 #: crates/ui-egui/src/titleblocks.rs:686
-#: crates/ui-egui/src/typeprops.rs:358
+#: crates/ui-egui/src/typeprops.rs:360
 msgid "Apply"
 msgstr "Aplicar"
 
@@ -1719,7 +1719,7 @@ msgstr "Auto - Origem a origem"
 msgid "Auto - Project Base Point to Project Base Point"
 msgstr "Auto - Ponto Base do Projeto a Ponto Base do Projeto"
 
-#: crates/ui-egui/src/properties.rs:3601
+#: crates/ui-egui/src/properties.rs:3599
 msgid "Auto Rotation"
 msgstr ""
 
@@ -2151,7 +2151,7 @@ msgstr ""
 msgid "Brought in {} objects as Generic Model families."
 msgstr "{} objetos trazidos como famílias de Modelo Genérico."
 
-#: crates/ui-egui/src/editor/parameter_image.rs:101
+#: crates/ui-egui/src/editor/parameter_image.rs:107
 #: crates/ui-egui/src/project_templates.rs:222
 #: crates/ui-egui/src/publisher.rs:413
 msgid "Browse…"
@@ -2209,7 +2209,7 @@ msgstr ""
 msgid "Building information modelling, open and free."
 msgstr "Modelagem da informação da construção, aberta e livre."
 
-#: crates/ui-egui/src/properties.rs:3395
+#: crates/ui-egui/src/properties.rs:3393
 msgid "Built-in"
 msgstr "Padrão"
 
@@ -2380,7 +2380,7 @@ msgstr "Câmera: clique onde fica o olho e depois no ponto para onde ela olha: u
 #: crates/ui-egui/src/standards.rs:334
 #: crates/ui-egui/src/templates.rs:755
 #: crates/ui-egui/src/titleblocks.rs:687
-#: crates/ui-egui/src/typeprops.rs:359
+#: crates/ui-egui/src/typeprops.rs:361
 #: crates/ui-egui/src/workplane.rs:353
 msgid "Cancel"
 msgstr "Cancelar"
@@ -2465,8 +2465,8 @@ msgstr "Marcenaria"
 
 #: crates/ui-egui/src/graphics.rs:509
 #: crates/ui-egui/src/parameters.rs:708
-#: crates/ui-egui/src/parameters.rs:1753
-#: crates/ui-egui/src/parameters.rs:1859
+#: crates/ui-egui/src/parameters.rs:1757
+#: crates/ui-egui/src/parameters.rs:1863
 msgid "Categories"
 msgstr "Categorias"
 
@@ -2478,11 +2478,11 @@ msgstr "Categorias para linhas que não indicam nenhuma"
 msgid "Categories not overridden are drawn as Object Styles sets them."
 msgstr "As categorias sem substituição são desenhadas como os Estilos de objeto definem."
 
-#: crates/ui-egui/src/parameters.rs:1695
+#: crates/ui-egui/src/parameters.rs:1699
 msgid "Categories of Checked"
 msgstr "Categorias dos Marcados"
 
-#: crates/ui-egui/src/parameters.rs:1809
+#: crates/ui-egui/src/parameters.rs:1813
 msgid "Categories of {}"
 msgstr "Categorias de {}"
 
@@ -2490,7 +2490,7 @@ msgstr "Categorias de {}"
 #: crates/ui-egui/src/editor/document.rs:2796
 #: crates/ui-egui/src/editor/selection.rs:256
 #: crates/ui-egui/src/objectstyles.rs:76
-#: crates/ui-egui/src/properties.rs:3490
+#: crates/ui-egui/src/properties.rs:3488
 #: crates/ui-egui/src/standards.rs:193
 #: crates/ui-egui/src/steel.rs:331
 msgid "Category"
@@ -2501,7 +2501,7 @@ msgid "Category Mapping"
 msgstr "Mapeamento de categorias"
 
 #: crates/ui-egui/src/parameters.rs:1318
-#: crates/ui-egui/src/parameters.rs:1482
+#: crates/ui-egui/src/parameters.rs:1486
 msgid "Category Name"
 msgstr "Nome da Categoria"
 
@@ -2666,12 +2666,12 @@ msgstr "Verificação"
 
 #: crates/ui-egui/src/filter.rs:44
 #: crates/ui-egui/src/parameters.rs:852
-#: crates/ui-egui/src/parameters.rs:1856
+#: crates/ui-egui/src/parameters.rs:1860
 #: crates/ui-egui/src/printsets.rs:207
 msgid "Check All"
 msgstr "Marcar todos"
 
-#: crates/ui-egui/src/parameters.rs:1742
+#: crates/ui-egui/src/parameters.rs:1746
 msgid "Check All Definitions"
 msgstr "Marcar Todas as Definições"
 
@@ -2708,20 +2708,20 @@ msgstr "Procurar atualizações"
 msgid "Check for updates at startup"
 msgstr "Verificar atualizações ao iniciar"
 
-#: crates/ui-egui/src/parameters.rs:1885
+#: crates/ui-egui/src/parameters.rs:1889
 msgid "Check parameters to give them categories."
 msgstr "Marque parâmetros para dar-lhes categorias."
 
-#: crates/ui-egui/src/parameters.rs:1679
+#: crates/ui-egui/src/parameters.rs:1683
 msgid "Check them on the Parameters tab first."
 msgstr "Marque-os primeiro na aba Parâmetros."
 
 #: crates/ui-egui/src/parameters.rs:879
 #: crates/ui-egui/src/parameters.rs:1367
-#: crates/ui-egui/src/parameters.rs:1462
-#: crates/ui-egui/src/parameters.rs:1576
-#: crates/ui-egui/src/parameters.rs:1777
-#: crates/ui-egui/src/parameters.rs:1865
+#: crates/ui-egui/src/parameters.rs:1466
+#: crates/ui-egui/src/parameters.rs:1580
+#: crates/ui-egui/src/parameters.rs:1781
+#: crates/ui-egui/src/parameters.rs:1869
 msgid "Check {}"
 msgstr "Marcar {}"
 
@@ -2788,8 +2788,8 @@ msgstr ""
 msgid "Circle: click its centre, then a point on it (or only its centre, with Radius)"
 msgstr "Círculo: clique no centro e depois num ponto dele (ou só no centro, com Raio)"
 
-#: crates/ui-egui/src/properties.rs:3211
-#: crates/ui-egui/src/properties.rs:3216
+#: crates/ui-egui/src/properties.rs:3209
+#: crates/ui-egui/src/properties.rs:3214
 msgid "Circuit Number"
 msgstr "Número do circuito"
 
@@ -2817,7 +2817,7 @@ msgstr ""
 #: crates/core/src/panel_schedule.rs:276
 #: crates/core/src/panel_schedule.rs:380
 #: crates/ui-egui/src/editor/connectors.rs:331
-#: crates/ui-egui/src/properties.rs:3253
+#: crates/ui-egui/src/properties.rs:3251
 msgid "Classification"
 msgstr "Classificação"
 
@@ -3676,7 +3676,7 @@ msgstr ""
 #: crates/ui-egui/src/plugins.rs:362
 #: crates/ui-egui/src/plugins.rs:439
 #: crates/ui-egui/src/popup.rs:98
-#: crates/ui-egui/src/properties.rs:3906
+#: crates/ui-egui/src/properties.rs:3904
 #: crates/ui-egui/src/properties.rs:4363
 #: crates/ui-egui/src/properties.rs:4864
 #: crates/ui-egui/src/publisher.rs:476
@@ -3808,7 +3808,7 @@ msgstr ""
 #: crates/ui-egui/src/dimtypes.rs:140
 #: crates/ui-egui/src/gridtypes.rs:77
 #: crates/ui-egui/src/notes.rs:535
-#: crates/ui-egui/src/properties.rs:3785
+#: crates/ui-egui/src/properties.rs:3783
 #: crates/ui-egui/src/underlay.rs:392
 msgid "Color"
 msgstr "Cor"
@@ -4227,7 +4227,7 @@ msgstr "Copiar tudo"
 msgid "Copy Brief"
 msgstr "Copiar briefing"
 
-#: crates/ui-egui/src/parameters.rs:1892
+#: crates/ui-egui/src/parameters.rs:1896
 msgid "Copy Categories From"
 msgstr "Copiar categorias de"
 
@@ -4396,7 +4396,7 @@ msgstr ""
 msgid "Country"
 msgstr "País"
 
-#: crates/ui-egui/src/parameters.rs:1655
+#: crates/ui-egui/src/parameters.rs:1659
 msgid "Counts up by itself each time the file is saved, so a project can tell it is behind."
 msgstr "Aumenta sozinho a cada gravação do arquivo, para que um projeto saiba que está desatualizado."
 
@@ -4597,7 +4597,7 @@ msgstr ""
 msgid "Currency"
 msgstr "Moeda"
 
-#: crates/ui-egui/src/properties.rs:3269
+#: crates/ui-egui/src/properties.rs:3267
 msgid "Current"
 msgstr "Corrente"
 
@@ -4713,7 +4713,7 @@ msgstr ""
 msgid "Cut Opening"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:3802
+#: crates/ui-egui/src/properties.rs:3800
 msgid "Cut Pattern"
 msgstr "Padrão de corte"
 
@@ -4937,8 +4937,8 @@ msgstr ""
 #: crates/ui-egui/src/lineweights.rs:55
 #: crates/ui-egui/src/phasing.rs:587
 #: crates/ui-egui/src/presets.rs:204
-#: crates/ui-egui/src/properties.rs:3768
-#: crates/ui-egui/src/properties.rs:4000
+#: crates/ui-egui/src/properties.rs:3766
+#: crates/ui-egui/src/properties.rs:3998
 #: crates/ui-egui/src/templates.rs:477
 #: crates/ui-egui/src/titleblocks.rs:606
 msgid "Delete"
@@ -5064,8 +5064,8 @@ msgstr "Excluir {}"
 
 #: crates/core/src/panel_schedule.rs:273
 #: crates/core/src/panel_schedule.rs:380
-#: crates/ui-egui/src/properties.rs:3258
-#: crates/ui-egui/src/properties.rs:3262
+#: crates/ui-egui/src/properties.rs:3256
+#: crates/ui-egui/src/properties.rs:3260
 msgid "Demand Factor"
 msgstr "Fator de demanda"
 
@@ -5115,12 +5115,12 @@ msgstr "Decrescente"
 #: crates/core/src/panel_schedule.rs:267
 #: crates/core/src/panel_schedule.rs:276
 #: crates/ui-egui/src/parameters.rs:863
-#: crates/ui-egui/src/parameters.rs:1751
+#: crates/ui-egui/src/parameters.rs:1755
 msgid "Description"
 msgstr "Descrição"
 
 #: crates/ui-egui/src/parameters.rs:916
-#: crates/ui-egui/src/parameters.rs:1802
+#: crates/ui-egui/src/parameters.rs:1806
 msgid "Description of {}"
 msgstr "Descrição de {}"
 
@@ -5221,7 +5221,7 @@ msgstr "Dispositivo"
 msgid "Device (DV): an outlet or a switch, where you click on the wall; Space turns it"
 msgstr "Dispositivo (DV): uma tomada ou um interruptor, onde você clicar na parede; Espaço gira"
 
-#: crates/ui-egui/src/properties.rs:3270
+#: crates/ui-egui/src/properties.rs:3268
 msgid "Devices"
 msgstr "Dispositivos"
 
@@ -5283,17 +5283,17 @@ msgstr "Dicionários"
 
 #: crates/ui-egui/src/parameters.rs:814
 #: crates/ui-egui/src/parameters.rs:1267
-#: crates/ui-egui/src/parameters.rs:1554
-#: crates/ui-egui/src/parameters.rs:1616
+#: crates/ui-egui/src/parameters.rs:1558
 #: crates/ui-egui/src/parameters.rs:1620
+#: crates/ui-egui/src/parameters.rs:1624
 msgid "Dictionary"
 msgstr "Dicionário"
 
-#: crates/ui-egui/src/parameters.rs:1608
+#: crates/ui-egui/src/parameters.rs:1612
 msgid "Dictionary in use"
 msgstr "Dicionário em uso"
 
-#: crates/ui-egui/src/parameters.rs:1595
+#: crates/ui-egui/src/parameters.rs:1599
 msgid "Dictionary:"
 msgstr "Dicionário:"
 
@@ -5462,7 +5462,7 @@ msgid "Distribution Board"
 msgstr "Quadro de distribuição"
 
 #: crates/core/src/panel_schedule.rs:352
-#: crates/ui-egui/src/properties.rs:3131
+#: crates/ui-egui/src/properties.rs:3129
 msgid "Distribution System"
 msgstr "Sistema de distribuição"
 
@@ -5877,7 +5877,7 @@ msgid "East / West Indicator"
 msgstr "Indicador Leste / Oeste"
 
 #: crates/ui-egui/src/linestyles.rs:245
-#: crates/ui-egui/src/parameters.rs:1664
+#: crates/ui-egui/src/parameters.rs:1668
 #: crates/ui-egui/src/pyaddins.rs:764
 #: crates/ui-egui/src/shortcuts.rs:693
 msgid "Edit"
@@ -6022,7 +6022,7 @@ msgstr "Editar mesclagem de varredura"
 msgid "Edit Swept Blend: sketch its path and its profiles again"
 msgstr "Editar mesclagem de varredura: desenhar de novo o caminho e os perfis"
 
-#: crates/ui-egui/src/properties.rs:3443
+#: crates/ui-egui/src/properties.rs:3441
 msgid "Edit Title Blocks…"
 msgstr "Editar carimbos…"
 
@@ -6086,13 +6086,13 @@ msgid "Edit the type"
 msgstr "Editar o tipo"
 
 #: crates/ui-egui/src/graphics.rs:738
-#: crates/ui-egui/src/properties.rs:3497
+#: crates/ui-egui/src/properties.rs:3495
 #: crates/ui-egui/src/templates.rs:655
 msgid "Edit {}"
 msgstr "Editar {}"
 
 #: crates/ui-egui/src/parameters.rs:864
-#: crates/ui-egui/src/parameters.rs:1752
+#: crates/ui-egui/src/parameters.rs:1756
 msgid "Editable"
 msgstr "Editável"
 
@@ -6120,8 +6120,8 @@ msgstr ""
 #: crates/ui-egui/src/editor.rs:1287
 #: crates/ui-egui/src/graphics.rs:675
 #: crates/ui-egui/src/graphics.rs:737
-#: crates/ui-egui/src/properties.rs:3495
-#: crates/ui-egui/src/properties.rs:3615
+#: crates/ui-egui/src/properties.rs:3493
+#: crates/ui-egui/src/properties.rs:3613
 #: crates/ui-egui/src/templates.rs:657
 #: crates/ui-egui/src/underlay.rs:321
 msgid "Edit…"
@@ -6583,7 +6583,7 @@ msgstr "Famílias de linhas paralelas: as de desenho em mm no papel, iguais em q
 #: crates/core/src/schedule.rs:203
 #: crates/ui-egui/src/editor/document.rs:869
 #: crates/ui-egui/src/parameters.rs:1378
-#: crates/ui-egui/src/parameters.rs:1452
+#: crates/ui-egui/src/parameters.rs:1456
 #: crates/ui-egui/src/properties.rs:4894
 msgid "Family"
 msgstr "Família"
@@ -6618,7 +6618,7 @@ msgid "Family Element Visibility Settings: the views and detail levels it is dra
 msgstr "Configurações de visibilidade de elementos da família: as vistas e os níveis de detalhe em que é desenhado"
 
 #: crates/ui-egui/src/parameters.rs:1317
-#: crates/ui-egui/src/parameters.rs:1481
+#: crates/ui-egui/src/parameters.rs:1485
 msgid "Family Name"
 msgstr "Nome da Família"
 
@@ -6664,7 +6664,7 @@ msgstr "Parâmetro de família"
 msgid "Family parameter: {}"
 msgstr ""
 
-#: crates/ui-egui/src/parameters.rs:1443
+#: crates/ui-egui/src/parameters.rs:1447
 #: crates/ui-egui/src/typeprops.rs:69
 msgid "Family:"
 msgstr "Família:"
@@ -6696,7 +6696,7 @@ msgstr "Favoritos"
 msgid "Favorites: the materials and families you keep for every project; add one to this project with a click"
 msgstr "Favoritos: os materiais e as famílias que você guarda para todos os projetos; adicione um a este projeto com um clique"
 
-#: crates/ui-egui/src/properties.rs:3898
+#: crates/ui-egui/src/properties.rs:3896
 msgid "Favorites…"
 msgstr "Favoritos…"
 
@@ -6724,7 +6724,7 @@ msgstr "Campos"
 #: crates/ui-egui/src/export/mod.rs:501
 #: crates/ui-egui/src/export/mod.rs:505
 #: crates/ui-egui/src/lib.rs:4830
-#: crates/ui-egui/src/parameters.rs:1554
+#: crates/ui-egui/src/parameters.rs:1558
 msgid "File"
 msgstr "Arquivo"
 
@@ -6812,7 +6812,7 @@ msgstr "Preenchimentos"
 #: crates/ui-egui/src/filter.rs:91
 #: crates/ui-egui/src/graphics.rs:497
 #: crates/ui-egui/src/lib.rs:5284
-#: crates/ui-egui/src/parameters.rs:1880
+#: crates/ui-egui/src/parameters.rs:1884
 msgid "Filter"
 msgstr "Filtro"
 
@@ -6836,7 +6836,7 @@ msgid "Filter by:"
 msgstr "Filtrar por:"
 
 #: crates/ui-egui/src/graphics.rs:486
-#: crates/ui-egui/src/parameters.rs:1879
+#: crates/ui-egui/src/parameters.rs:1883
 msgid "Filter:"
 msgstr "Filtro:"
 
@@ -6856,7 +6856,7 @@ msgstr "Filtros (FT): regras que escolhem elementos para uma vista ocultar ou de
 #: crates/ui-egui/src/find.rs:42
 #: crates/ui-egui/src/lib.rs:4882
 #: crates/ui-egui/src/parameters.rs:833
-#: crates/ui-egui/src/parameters.rs:1505
+#: crates/ui-egui/src/parameters.rs:1509
 msgid "Find"
 msgstr "Buscar"
 
@@ -6915,7 +6915,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/find_replace.rs:80
 #: crates/ui-egui/src/parameters.rs:832
-#: crates/ui-egui/src/parameters.rs:1504
+#: crates/ui-egui/src/parameters.rs:1508
 msgid "Find:"
 msgstr "Localizar:"
 
@@ -7355,13 +7355,13 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:264
 #: crates/ui-egui/src/parameters.rs:1357
-#: crates/ui-egui/src/parameters.rs:1456
+#: crates/ui-egui/src/parameters.rs:1460
 #: crates/ui-egui/src/properties.rs:4753
 #: crates/ui-egui/src/properties.rs:4780
 msgid "Formula"
 msgstr "Fórmula"
 
-#: crates/ui-egui/src/parameters.rs:1420
+#: crates/ui-egui/src/parameters.rs:1424
 msgid "Formula of {}"
 msgstr "Fórmula de {}"
 
@@ -7441,7 +7441,7 @@ msgstr "Congelado"
 msgid "Full"
 msgstr "Total"
 
-#: crates/ui-egui/src/properties.rs:3955
+#: crates/ui-egui/src/properties.rs:3953
 msgid "Function"
 msgstr "Função"
 
@@ -7684,18 +7684,18 @@ msgstr "Grupo alterado"
 
 #: crates/ui-egui/src/parameters.rs:862
 #: crates/ui-egui/src/parameters.rs:1354
-#: crates/ui-egui/src/parameters.rs:1750
+#: crates/ui-egui/src/parameters.rs:1754
 msgid "Group Under"
 msgstr "Agrupar em"
 
 #: crates/ui-egui/src/parameters.rs:861
-#: crates/ui-egui/src/parameters.rs:1749
+#: crates/ui-egui/src/parameters.rs:1753
 msgid "Group Values"
 msgstr "Valores em Grupos"
 
 #: crates/ui-egui/src/parameters.rs:904
 #: crates/ui-egui/src/parameters.rs:1391
-#: crates/ui-egui/src/parameters.rs:1801
+#: crates/ui-egui/src/parameters.rs:1805
 msgid "Group of {}"
 msgstr "Grupo de {}"
 
@@ -7704,7 +7704,7 @@ msgid "Group parameter under:"
 msgstr "Agrupar parâmetro em:"
 
 #: crates/ui-egui/src/parameters.rs:901
-#: crates/ui-egui/src/parameters.rs:1796
+#: crates/ui-egui/src/parameters.rs:1800
 msgid "Group values of {}"
 msgstr "Valores em grupos de {}"
 
@@ -7874,7 +7874,7 @@ msgstr "Ocultar Elemento (HH)"
 msgid "Hide Unchecked"
 msgstr "Ocultar Não Marcados"
 
-#: crates/ui-egui/src/parameters.rs:1881
+#: crates/ui-egui/src/parameters.rs:1885
 msgid "Hide Unselected"
 msgstr "Ocultar não selecionados"
 
@@ -8231,7 +8231,7 @@ msgstr "Importar: um padrão do arquivo substitui o de mesmo nome nesta lista; d
 msgid "Imported Categories"
 msgstr "Categorias importadas"
 
-#: crates/ui-egui/src/parameters.rs:1564
+#: crates/ui-egui/src/parameters.rs:1568
 msgid "Imported from this file"
 msgstr "Importado deste arquivo"
 
@@ -8247,7 +8247,7 @@ msgstr "Importado: {} criados, {} alterados."
 msgid "Import…"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:3622
+#: crates/ui-egui/src/properties.rs:3620
 msgid "In"
 msgstr "Para dentro"
 
@@ -8260,7 +8260,7 @@ msgstr ""
 msgid "In Entire Project"
 msgstr ""
 
-#: crates/ui-egui/src/parameters.rs:1545
+#: crates/ui-egui/src/parameters.rs:1549
 msgid "In This Project"
 msgstr "Neste projeto"
 
@@ -8351,7 +8351,7 @@ msgstr "Inserir depois"
 msgid "Insert Before"
 msgstr "Inserir antes"
 
-#: crates/ui-egui/src/properties.rs:4022
+#: crates/ui-egui/src/properties.rs:4020
 msgid "Insert Layer"
 msgstr "Inserir camada"
 
@@ -8388,7 +8388,7 @@ msgstr "Instalando o BIMCraft {}…"
 #: crates/ui-egui/src/editor/dimensions.rs:1170
 #: crates/ui-egui/src/editor/types_dialog.rs:633
 #: crates/ui-egui/src/parameters.rs:61
-#: crates/ui-egui/src/parameters.rs:1471
+#: crates/ui-egui/src/parameters.rs:1475
 msgid "Instance"
 msgstr "Instância"
 
@@ -8403,15 +8403,15 @@ msgstr ""
 #: crates/ui-egui/src/parameters.rs:898
 #: crates/ui-egui/src/parameters.rs:1120
 #: crates/ui-egui/src/parameters.rs:1393
-#: crates/ui-egui/src/parameters.rs:1790
+#: crates/ui-egui/src/parameters.rs:1794
 msgid "Instance or Type of {}"
 msgstr "Instância ou Tipo de {}"
 
 #: crates/ui-egui/src/parameters.rs:860
 #: crates/ui-egui/src/parameters.rs:1102
 #: crates/ui-egui/src/parameters.rs:1355
-#: crates/ui-egui/src/parameters.rs:1456
-#: crates/ui-egui/src/parameters.rs:1748
+#: crates/ui-egui/src/parameters.rs:1460
+#: crates/ui-egui/src/parameters.rs:1752
 msgid "Instance/Type"
 msgstr "Instância/Tipo"
 
@@ -8772,14 +8772,14 @@ msgstr ""
 #: crates/ui-egui/src/editor/dimensions.rs:1271
 #: crates/ui-egui/src/editor/nested.rs:38
 #: crates/ui-egui/src/electrical.rs:447
-#: crates/ui-egui/src/parameters.rs:1554
-#: crates/ui-egui/src/parameters.rs:1657
+#: crates/ui-egui/src/parameters.rs:1558
+#: crates/ui-egui/src/parameters.rs:1661
 #: crates/ui-egui/src/titleblocks.rs:153
 msgid "Label"
 msgstr "Rótulo"
 
 #: crates/ui-egui/src/lib.rs:6794
-#: crates/ui-egui/src/parameters.rs:1656
+#: crates/ui-egui/src/parameters.rs:1660
 msgid "Label:"
 msgstr "Rótulo:"
 
@@ -8842,7 +8842,7 @@ msgstr "Latitude"
 msgid "Latitude, longitude"
 msgstr "Latitude, longitude"
 
-#: crates/ui-egui/src/properties.rs:3951
+#: crates/ui-egui/src/properties.rs:3949
 msgid "Layers"
 msgstr "Camadas"
 
@@ -8854,7 +8854,7 @@ msgstr "Camadas que esta vista mostra de cada desenho"
 msgid "Layers, top down"
 msgstr "Camadas, de cima para baixo"
 
-#: crates/ui-egui/src/properties.rs:3614
+#: crates/ui-egui/src/properties.rs:3612
 #: crates/ui-egui/src/settings.rs:660
 msgid "Layout"
 msgstr "Disposição"
@@ -9269,7 +9269,7 @@ msgid "Listening on 127.0.0.1, port {}: agents connect with bimcraft-cli mcp --c
 msgstr "Escutando em 127.0.0.1, porta {}: os agentes se conectam com bimcraft-cli mcp --connect {}"
 
 #: crates/core/src/fixtures.rs:289
-#: crates/ui-egui/src/properties.rs:3268
+#: crates/ui-egui/src/properties.rs:3266
 msgid "Load"
 msgstr "Carga"
 
@@ -9372,7 +9372,7 @@ msgstr "Carregado"
 msgid "Loaded {} shortcuts from file."
 msgstr "Carregados {} atalhos do arquivo."
 
-#: crates/ui-egui/src/parameters.rs:1566
+#: crates/ui-egui/src/parameters.rs:1570
 msgid "Loaded; nothing taken from it yet"
 msgstr "Carregado; nada foi usado dele ainda"
 
@@ -9560,8 +9560,8 @@ msgid "Main spacing Y"
 msgstr "Espaçamento principal Y"
 
 #: crates/core/src/panel_schedule.rs:368
-#: crates/ui-egui/src/properties.rs:3137
-#: crates/ui-egui/src/properties.rs:3144
+#: crates/ui-egui/src/properties.rs:3135
+#: crates/ui-egui/src/properties.rs:3142
 msgid "Mains"
 msgstr "Disjuntor geral"
 
@@ -9777,22 +9777,22 @@ msgstr "Propriedades igualadas: tipo '{}' aplicado a {} elemento(s)"
 #: crates/ui-egui/src/editor/extrusion.rs:234
 #: crates/ui-egui/src/editor/sketch.rs:2170
 #: crates/ui-egui/src/parameters.rs:52
-#: crates/ui-egui/src/properties.rs:3605
-#: crates/ui-egui/src/properties.rs:3764
-#: crates/ui-egui/src/properties.rs:3956
+#: crates/ui-egui/src/properties.rs:3603
+#: crates/ui-egui/src/properties.rs:3762
+#: crates/ui-egui/src/properties.rs:3954
 msgid "Material"
 msgstr "Material"
 
 #: crates/ui-egui/src/editor/document.rs:2023
 #: crates/ui-egui/src/electrical.rs:423
 #: crates/ui-egui/src/lib.rs:6606
-#: crates/ui-egui/src/properties.rs:3752
+#: crates/ui-egui/src/properties.rs:3750
 msgid "Material:"
 msgstr "Material:"
 
 #: crates/ui-egui/src/editor/document.rs:934
 #: crates/ui-egui/src/lib.rs:5859
-#: crates/ui-egui/src/properties.rs:3744
+#: crates/ui-egui/src/properties.rs:3742
 #: crates/ui-egui/src/stairtype.rs:359
 #: crates/ui-egui/src/steel.rs:394
 #: crates/ui-egui/src/structure.rs:113
@@ -9811,7 +9811,7 @@ msgstr "Resumo de materiais"
 #: crates/ui-egui/src/adaptive_editor.rs:554
 #: crates/ui-egui/src/editor/extrusion.rs:233
 #: crates/ui-egui/src/editor/sketch.rs:2169
-#: crates/ui-egui/src/properties.rs:3542
+#: crates/ui-egui/src/properties.rs:3540
 msgid "Materials and Finishes"
 msgstr "Materiais e acabamentos"
 
@@ -9823,8 +9823,8 @@ msgstr "Materiais: a biblioteca do projeto, a cor de cada material em 3D e os pa
 msgid "Materials: the project's materials, which the family's forms and parameters name; it changes the project now"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:3149
-#: crates/ui-egui/src/properties.rs:3157
+#: crates/ui-egui/src/properties.rs:3147
+#: crates/ui-egui/src/properties.rs:3155
 msgid "Max #1 Pole Breakers"
 msgstr "Máx. de disjuntores unipolares"
 
@@ -9913,7 +9913,7 @@ msgstr "Mesclar"
 msgid "Merge Checked Into:"
 msgstr "Mesclar marcados em:"
 
-#: crates/ui-egui/src/parameters.rs:1685
+#: crates/ui-egui/src/parameters.rs:1689
 msgid "Merge File..."
 msgstr "Mesclar arquivo..."
 
@@ -10571,13 +10571,13 @@ msgstr "NÃO DELIMITADO"
 #: crates/ui-egui/src/electrical.rs:347
 #: crates/ui-egui/src/lib.rs:7025
 #: crates/ui-egui/src/parameters.rs:857
-#: crates/ui-egui/src/parameters.rs:1456
-#: crates/ui-egui/src/parameters.rs:1746
-#: crates/ui-egui/src/parameters.rs:1859
+#: crates/ui-egui/src/parameters.rs:1460
+#: crates/ui-egui/src/parameters.rs:1750
+#: crates/ui-egui/src/parameters.rs:1863
 #: crates/ui-egui/src/printsets.rs:123
 #: crates/ui-egui/src/printsets.rs:290
-#: crates/ui-egui/src/properties.rs:3221
-#: crates/ui-egui/src/properties.rs:3778
+#: crates/ui-egui/src/properties.rs:3219
+#: crates/ui-egui/src/properties.rs:3776
 #: crates/ui-egui/src/properties.rs:4768
 #: crates/ui-egui/src/pyaddins.rs:902
 #: crates/ui-egui/src/titleblocks.rs:631
@@ -10595,7 +10595,7 @@ msgstr ""
 
 #: crates/ui-egui/src/parameters.rs:887
 #: crates/ui-egui/src/parameters.rs:1373
-#: crates/ui-egui/src/parameters.rs:1778
+#: crates/ui-egui/src/parameters.rs:1782
 msgid "Name of {}"
 msgstr "Nome de {}"
 
@@ -10653,7 +10653,7 @@ msgstr "Nunca"
 
 #: crates/ui-egui/src/graphics.rs:495
 #: crates/ui-egui/src/lib.rs:5198
-#: crates/ui-egui/src/properties.rs:3762
+#: crates/ui-egui/src/properties.rs:3760
 #: crates/ui-egui/src/titleblocks.rs:600
 msgid "New"
 msgstr "Novo"
@@ -10662,7 +10662,7 @@ msgstr "Novo"
 msgid "New Construction"
 msgstr "Nova construção"
 
-#: crates/ui-egui/src/parameters.rs:1614
+#: crates/ui-egui/src/parameters.rs:1618
 msgid "New Dictionary..."
 msgstr "Novo dicionário..."
 
@@ -10828,7 +10828,7 @@ msgstr "Nenhuma categoria tem esse nome."
 msgid "No design option sets yet: New Set makes one."
 msgstr "Ainda não há conjuntos de opções: Novo conjunto cria um."
 
-#: crates/ui-egui/src/parameters.rs:1547
+#: crates/ui-egui/src/parameters.rs:1551
 msgid "No dictionary is loaded in this project yet."
 msgstr "Nenhum dicionário está carregado neste projeto."
 
@@ -10991,10 +10991,10 @@ msgstr ""
 #: crates/ui-egui/src/export/mod.rs:173
 #: crates/ui-egui/src/plugins.rs:387
 #: crates/ui-egui/src/properties.rs:1192
-#: crates/ui-egui/src/properties.rs:3270
-#: crates/ui-egui/src/properties.rs:3395
+#: crates/ui-egui/src/properties.rs:3268
+#: crates/ui-egui/src/properties.rs:3393
+#: crates/ui-egui/src/properties.rs:3826
 #: crates/ui-egui/src/properties.rs:3828
-#: crates/ui-egui/src/properties.rs:3830
 #: crates/ui-egui/src/reinforce.rs:517
 #: crates/ui-egui/src/reinforce.rs:519
 #: crates/ui-egui/src/spots.rs:86
@@ -11104,7 +11104,7 @@ msgstr "Não está neste sistema: desenhado com {}"
 msgid "Not saved with the passphrase yet."
 msgstr "Ainda não salva com a senha-frase."
 
-#: crates/ui-egui/src/properties.rs:3565
+#: crates/ui-egui/src/properties.rs:3563
 msgid "Not used: a stair with a Monolithic Slab Thickness is one slab, with no treads, risers or stringers of their own"
 msgstr ""
 
@@ -11232,8 +11232,8 @@ msgid "Number each tread in plan, from the bottom up."
 msgstr ""
 
 #: crates/ui-egui/src/editor/connectors.rs:314
-#: crates/ui-egui/src/properties.rs:3236
-#: crates/ui-egui/src/properties.rs:3242
+#: crates/ui-egui/src/properties.rs:3234
+#: crates/ui-egui/src/properties.rs:3240
 msgid "Number of Poles"
 msgstr "Número de polos"
 
@@ -11288,7 +11288,7 @@ msgstr ""
 #: crates/ui-egui/src/standards.rs:335
 #: crates/ui-egui/src/templates.rs:756
 #: crates/ui-egui/src/titleblocks.rs:688
-#: crates/ui-egui/src/typeprops.rs:360
+#: crates/ui-egui/src/typeprops.rs:362
 #: crates/ui-egui/src/workplane.rs:354
 msgid "OK"
 msgstr "OK"
@@ -11496,7 +11496,7 @@ msgstr "Seta aberta"
 msgid "Open Camera View"
 msgstr "Abrir vista da câmera"
 
-#: crates/ui-egui/src/parameters.rs:1619
+#: crates/ui-egui/src/parameters.rs:1623
 msgid "Open Dictionary..."
 msgstr "Abrir dicionário..."
 
@@ -11692,7 +11692,7 @@ msgstr "Outros nesta rede veem a sessão na lista Entrar: seu nome e o do projet
 msgid "Otherwise a file already there is kept and the new one is numbered"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:3622
+#: crates/ui-egui/src/properties.rs:3620
 msgid "Out"
 msgstr "Para fora"
 
@@ -11840,7 +11840,7 @@ msgstr "Paletas"
 #: crates/core/src/panel_schedule.rs:351
 #: crates/ui-egui/src/curtain.rs:171
 #: crates/ui-egui/src/curtain.rs:566
-#: crates/ui-egui/src/properties.rs:3267
+#: crates/ui-egui/src/properties.rs:3265
 msgid "Panel"
 msgstr "Quadro"
 
@@ -11892,7 +11892,7 @@ msgstr "Linhas paralelas com um ângulo e um espaçamento, cruzadas ou não"
 #: crates/ui-egui/src/editor/types_dialog.rs:264
 #: crates/ui-egui/src/parameters.rs:782
 #: crates/ui-egui/src/parameters.rs:1221
-#: crates/ui-egui/src/parameters.rs:1668
+#: crates/ui-egui/src/parameters.rs:1672
 #: crates/ui-egui/src/templates.rs:567
 #: crates/ui-egui/src/typeprops.rs:164
 msgid "Parameter"
@@ -11928,7 +11928,7 @@ msgstr "Parâmetro:"
 #: crates/ui-egui/src/parameters.rs:707
 #: crates/ui-egui/src/parameters.rs:805
 #: crates/ui-egui/src/parameters.rs:1259
-#: crates/ui-egui/src/parameters.rs:1687
+#: crates/ui-egui/src/parameters.rs:1691
 msgid "Parameters"
 msgstr "Parâmetros"
 
@@ -12614,12 +12614,12 @@ msgstr ""
 msgid "Picture"
 msgstr "Imagem"
 
-#: crates/ui-egui/src/editor/parameter_image.rs:104
-#: crates/ui-egui/src/properties.rs:3926
+#: crates/ui-egui/src/editor/parameter_image.rs:110
+#: crates/ui-egui/src/properties.rs:3924
 msgid "Pictures"
 msgstr "Imagens"
 
-#: crates/ui-egui/src/properties.rs:3838
+#: crates/ui-egui/src/properties.rs:3836
 msgid "Picture…"
 msgstr "Imagem…"
 
@@ -13121,7 +13121,7 @@ msgid "Power Factor"
 msgstr "Fator de potência"
 
 #: crates/ui-egui/src/parameters.rs:829
-#: crates/ui-egui/src/parameters.rs:1501
+#: crates/ui-egui/src/parameters.rs:1505
 #: crates/ui-egui/src/properties.rs:240
 #: crates/ui-egui/src/spots.rs:342
 msgid "Prefix"
@@ -13129,7 +13129,7 @@ msgstr "Prefixo"
 
 #: crates/ui-egui/src/dimtypes.rs:255
 #: crates/ui-egui/src/parameters.rs:828
-#: crates/ui-egui/src/parameters.rs:1500
+#: crates/ui-egui/src/parameters.rs:1504
 msgid "Prefix:"
 msgstr "Prefixo:"
 
@@ -13239,7 +13239,7 @@ msgstr "Perfil 2: desenhar o perfil no fim do caminho, perpendicular a ele"
 #: crates/ui-egui/src/parameters.rs:888
 #: crates/ui-egui/src/parameters.rs:1232
 #: crates/ui-egui/src/parameters.rs:1376
-#: crates/ui-egui/src/parameters.rs:1867
+#: crates/ui-egui/src/parameters.rs:1871
 #: crates/ui-egui/src/titleblocks.rs:161
 #: crates/ui-egui/src/titleblocks.rs:165
 #: crates/ui-egui/src/titleblocks.rs:516
@@ -13590,8 +13590,8 @@ msgstr "Executou {} linhas como um passo de desfazer. {}"
 msgid "Raster"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:3226
-#: crates/ui-egui/src/properties.rs:3231
+#: crates/ui-egui/src/properties.rs:3224
+#: crates/ui-egui/src/properties.rs:3229
 msgid "Rating"
 msgstr "Corrente nominal"
 
@@ -13909,7 +13909,7 @@ msgstr "Remover barras"
 msgid "Remove Button"
 msgstr ""
 
-#: crates/ui-egui/src/parameters.rs:1690
+#: crates/ui-egui/src/parameters.rs:1694
 msgid "Remove Checked"
 msgstr "Remover marcados"
 
@@ -13951,7 +13951,7 @@ msgstr "Remover do grupo: clique num membro, ou arraste uma caixa, para tirá-lo
 msgid "Remove from List"
 msgstr "Remover da lista"
 
-#: crates/ui-egui/src/parameters.rs:1624
+#: crates/ui-egui/src/parameters.rs:1628
 msgid "Remove from Project"
 msgstr "Remover do Projeto"
 
@@ -14069,7 +14069,7 @@ msgid "Repeating Detail: click its start and end; the group on the Options Bar r
 msgstr "Detalhe repetido: clique o início e o fim; o grupo da Barra de opções se repete ao longo dele a cada espaçamento"
 
 #: crates/ui-egui/src/parameters.rs:835
-#: crates/ui-egui/src/parameters.rs:1507
+#: crates/ui-egui/src/parameters.rs:1511
 msgid "Replace"
 msgstr "Substituir"
 
@@ -14102,7 +14102,7 @@ msgid "Replace with:"
 msgstr ""
 
 #: crates/ui-egui/src/parameters.rs:834
-#: crates/ui-egui/src/parameters.rs:1506
+#: crates/ui-egui/src/parameters.rs:1510
 msgid "Replace:"
 msgstr "Substituir:"
 
@@ -14282,7 +14282,7 @@ msgstr "Revelando elementos ocultos"
 msgid "Revert changes"
 msgstr ""
 
-#: crates/ui-egui/src/parameters.rs:1554
+#: crates/ui-egui/src/parameters.rs:1558
 #: crates/ui-egui/src/properties.rs:276
 msgid "Revision"
 msgstr "Revisão"
@@ -14295,7 +14295,7 @@ msgstr "Nuvem de revisão"
 msgid "Revision Cloud: a cloud round what changed, of the revision on the Options Bar; a rectangle by default, any shape from the Draw panel"
 msgstr "Nuvem de revisão: uma nuvem em volta do que mudou, da revisão na barra de opções; um retângulo por padrão, qualquer forma do painel Desenhar"
 
-#: crates/ui-egui/src/parameters.rs:1654
+#: crates/ui-egui/src/parameters.rs:1658
 msgid "Revision {}, changed {}"
 msgstr "Revisão {}, alterada em {}"
 
@@ -14606,7 +14606,7 @@ msgstr ""
 msgid "Rotation Z"
 msgstr ""
 
-#: crates/ui-egui/src/properties.rs:3604
+#: crates/ui-egui/src/properties.rs:3602
 msgid "Round"
 msgstr "Redonda"
 
@@ -14726,11 +14726,11 @@ msgstr "Salvar como"
 msgid "Save Code"
 msgstr ""
 
-#: crates/ui-egui/src/parameters.rs:1716
+#: crates/ui-egui/src/parameters.rs:1720
 msgid "Save Dictionary"
 msgstr "Salvar Dicionário"
 
-#: crates/ui-egui/src/parameters.rs:1610
+#: crates/ui-egui/src/parameters.rs:1614
 msgid "Save Dictionary first: there are changes not saved."
 msgstr "Salve o dicionário primeiro: há alterações não salvas."
 
@@ -14799,7 +14799,7 @@ msgstr "Salve este projeto primeiro: ao entrar, o projeto do host passa a ocupar
 msgid "Save this tab's rules to an XML file, to use in another project"
 msgstr "Salvar as regras desta aba em um arquivo XML, para usar em outro projeto"
 
-#: crates/ui-egui/src/properties.rs:3895
+#: crates/ui-egui/src/properties.rs:3893
 msgid "Save to Favorites"
 msgstr "Guardar nos Favoritos"
 
@@ -14812,7 +14812,7 @@ msgid "Saved the template {}; New lists it."
 msgstr "Modelo {} salvo; Novo o lista."
 
 #: crates/ui-egui/src/editor.rs:1707
-#: crates/ui-egui/src/properties.rs:3916
+#: crates/ui-egui/src/properties.rs:3914
 msgid "Saved {} to your Favorites"
 msgstr "{} guardado nos seus Favoritos"
 
@@ -15417,7 +15417,7 @@ msgstr "Arquivo de parâmetros compartilhados:"
 
 #: crates/ui-egui/src/parameters.rs:888
 #: crates/ui-egui/src/parameters.rs:1377
-#: crates/ui-egui/src/parameters.rs:1867
+#: crates/ui-egui/src/parameters.rs:1871
 msgid "Shared: {}"
 msgstr "Compartilhado: {}"
 
@@ -15642,11 +15642,11 @@ msgstr "Mostrar guias de alinhamento temporárias ao desenhar"
 msgid "Show the view's name in the corner of plans"
 msgstr "Mostrar o nome da vista no canto das plantas"
 
-#: crates/ui-egui/src/parameters.rs:1577
+#: crates/ui-egui/src/parameters.rs:1581
 msgid "Show what its file would change."
 msgstr "Mostrar o que o arquivo alteraria."
 
-#: crates/ui-egui/src/parameters.rs:1732
+#: crates/ui-egui/src/parameters.rs:1736
 msgid "Show what the project's copies of these parameters would change to match this dictionary, categories too."
 msgstr "Mostra o que mudaria nas cópias destes parâmetros no projeto para coincidir com este dicionário, inclusive as categorias."
 
@@ -16007,7 +16007,7 @@ msgstr "Classificação/agrupamento"
 #: crates/ui-egui/src/codes.rs:1161
 #: crates/ui-egui/src/parameters.rs:858
 #: crates/ui-egui/src/parameters.rs:1352
-#: crates/ui-egui/src/parameters.rs:1859
+#: crates/ui-egui/src/parameters.rs:1863
 msgid "Source"
 msgstr "Origem"
 
@@ -16472,7 +16472,7 @@ msgid "Substrate"
 msgstr "Substrato"
 
 #: crates/ui-egui/src/parameters.rs:831
-#: crates/ui-egui/src/parameters.rs:1503
+#: crates/ui-egui/src/parameters.rs:1507
 #: crates/ui-egui/src/properties.rs:241
 #: crates/ui-egui/src/spots.rs:342
 msgid "Suffix"
@@ -16480,7 +16480,7 @@ msgstr "Sufixo"
 
 #: crates/ui-egui/src/dimtypes.rs:256
 #: crates/ui-egui/src/parameters.rs:830
-#: crates/ui-egui/src/parameters.rs:1502
+#: crates/ui-egui/src/parameters.rs:1506
 msgid "Suffix:"
 msgstr "Sufixo:"
 
@@ -16488,15 +16488,15 @@ msgstr "Sufixo:"
 msgid "Suggested Units:"
 msgstr "Unidades sugeridas:"
 
-#: crates/ui-egui/src/properties.rs:3169
+#: crates/ui-egui/src/properties.rs:3167
 msgid "Supplies"
 msgstr "Alimenta"
 
-#: crates/ui-egui/src/properties.rs:3162
+#: crates/ui-egui/src/properties.rs:3160
 msgid "Supply From"
 msgstr "Alimentado por"
 
-#: crates/ui-egui/src/properties.rs:3803
+#: crates/ui-egui/src/properties.rs:3801
 msgid "Surface Pattern"
 msgstr "Padrão de superfície"
 
@@ -16683,7 +16683,7 @@ msgstr "Sistema"
 #: crates/ui-egui/src/fillpatterns.rs:431
 #: crates/ui-egui/src/gridtypes.rs:69
 #: crates/ui-egui/src/notes.rs:530
-#: crates/ui-egui/src/properties.rs:3531
+#: crates/ui-egui/src/properties.rs:3529
 #: crates/ui-egui/src/spots.rs:127
 msgid "System Family: {}"
 msgstr "Família de sistema: {}"
@@ -16797,7 +16797,7 @@ msgstr ""
 msgid "Takes out what nothing in the project uses. Each category keeps a type; Undo brings it back."
 msgstr "Tira o que nada no projeto usa. Cada categoria mantém um tipo; Desfazer traz de volta."
 
-#: crates/ui-egui/src/properties.rs:3988
+#: crates/ui-egui/src/properties.rs:3986
 msgid "Takes up a shaped top's falls: one layer at most"
 msgstr "Assume as quedas de um topo modelado: no máximo uma camada"
 
@@ -16980,19 +16980,19 @@ msgstr "Texto: um rótulo que as plantas da família desenham"
 msgid "Texts"
 msgstr "Textos"
 
-#: crates/ui-egui/src/properties.rs:3826
+#: crates/ui-egui/src/properties.rs:3824
 msgid "Texture"
 msgstr "Textura"
 
-#: crates/ui-egui/src/properties.rs:3860
+#: crates/ui-egui/src/properties.rs:3858
 msgid "Texture Angle"
 msgstr "Ângulo da textura"
 
-#: crates/ui-egui/src/properties.rs:3861
+#: crates/ui-egui/src/properties.rs:3859
 msgid "Texture Offset Across"
 msgstr "Deslocamento horizontal da textura"
 
-#: crates/ui-egui/src/properties.rs:3862
+#: crates/ui-egui/src/properties.rs:3860
 msgid "Texture Offset Up"
 msgstr "Deslocamento vertical da textura"
 
@@ -17476,7 +17476,7 @@ msgid "The project has no design options: Manage > Design Options makes them."
 msgstr "O projeto não tem opções de projeto: Gerenciar > Opções de projeto as cria."
 
 #: crates/ui-egui/src/parameters.rs:1213
-#: crates/ui-egui/src/parameters.rs:1437
+#: crates/ui-egui/src/parameters.rs:1441
 msgid "The project has no families."
 msgstr "O projeto não tem famílias."
 
@@ -17504,7 +17504,7 @@ msgstr "O projeto não tem carimbos próprios; as folhas usam o carimbo padrão.
 msgid "The project stays as you left it."
 msgstr "O projeto fica como você o deixou."
 
-#: crates/ui-egui/src/parameters.rs:1625
+#: crates/ui-egui/src/parameters.rs:1629
 msgid "The project stops loading this dictionary. Its file stays where it is."
 msgstr "O projeto deixa de carregar este dicionário. O arquivo permanece onde está."
 
@@ -17861,8 +17861,8 @@ msgstr "Seguem o cursor sobre o plano de trabalho da vista; clique onde ficam"
 #: crates/ui-egui/src/properties.rs:615
 #: crates/ui-egui/src/properties.rs:632
 #: crates/ui-egui/src/properties.rs:1359
-#: crates/ui-egui/src/properties.rs:3619
-#: crates/ui-egui/src/properties.rs:3957
+#: crates/ui-egui/src/properties.rs:3617
+#: crates/ui-egui/src/properties.rs:3955
 msgid "Thickness"
 msgstr "Espessura"
 
@@ -17968,7 +17968,7 @@ msgstr ""
 msgid "This project has no levels. Add one with the Level tool."
 msgstr "Este projeto não tem níveis. Adicione um com a ferramenta Nível."
 
-#: crates/ui-egui/src/parameters.rs:1568
+#: crates/ui-egui/src/parameters.rs:1572
 msgid "This project has {}, the file {}"
 msgstr "Este projeto tem {}, o arquivo {}"
 
@@ -18068,7 +18068,7 @@ msgstr "Ladrilho"
 msgid "Tile 300"
 msgstr "Ladrilho 300"
 
-#: crates/ui-egui/src/properties.rs:3859
+#: crates/ui-egui/src/properties.rs:3857
 msgid "Tile Height"
 msgstr "Altura do ladrilho"
 
@@ -18076,7 +18076,7 @@ msgstr "Altura do ladrilho"
 msgid "Tile Size"
 msgstr "Tamanho da placa"
 
-#: crates/ui-egui/src/properties.rs:3858
+#: crates/ui-egui/src/properties.rs:3856
 msgid "Tile Width"
 msgstr "Largura do ladrilho"
 
@@ -18101,7 +18101,7 @@ msgstr "Madeira"
 msgid "Title"
 msgstr "Título"
 
-#: crates/ui-egui/src/properties.rs:3406
+#: crates/ui-egui/src/properties.rs:3404
 msgid "Title Block"
 msgstr "Carimbo"
 
@@ -18262,21 +18262,21 @@ msgstr ""
 msgid "Transfer"
 msgstr "Transferir"
 
-#: crates/ui-egui/src/parameters.rs:1510
+#: crates/ui-egui/src/parameters.rs:1514
 msgid "Transfer Checked"
 msgstr "Transferir Marcados"
 
-#: crates/ui-egui/src/parameters.rs:1477
+#: crates/ui-egui/src/parameters.rs:1481
 msgid "Transfer To"
 msgstr "Transferir para"
 
-#: crates/ui-egui/src/parameters.rs:1486
+#: crates/ui-egui/src/parameters.rs:1490
 msgid "Transfer to {}"
 msgstr "Transferir para {}"
 
 #: crates/ui-egui/src/graphics.rs:1098
 #: crates/ui-egui/src/graphics.rs:1419
-#: crates/ui-egui/src/properties.rs:3793
+#: crates/ui-egui/src/properties.rs:3791
 msgid "Transparency"
 msgstr "Transparência"
 
@@ -18464,7 +18464,7 @@ msgstr "Nome repetido em {}: {}."
 #: crates/ui-egui/src/editor/nested.rs:614
 #: crates/ui-egui/src/editor/types_dialog.rs:632
 #: crates/ui-egui/src/parameters.rs:62
-#: crates/ui-egui/src/parameters.rs:1471
+#: crates/ui-egui/src/parameters.rs:1475
 #: crates/ui-egui/src/properties.rs:4771
 #: crates/ui-egui/src/properties.rs:4894
 msgid "Type"
@@ -18486,8 +18486,8 @@ msgstr "Parâmetros de tipo"
 #: crates/ui-egui/src/gridtypes.rs:67
 #: crates/ui-egui/src/lib.rs:6073
 #: crates/ui-egui/src/notes.rs:528
-#: crates/ui-egui/src/properties.rs:3529
-#: crates/ui-egui/src/properties.rs:4150
+#: crates/ui-egui/src/properties.rs:3527
+#: crates/ui-egui/src/properties.rs:4148
 #: crates/ui-egui/src/spots.rs:122
 msgid "Type Properties"
 msgstr "Propriedades de tipo"
@@ -18506,9 +18506,9 @@ msgstr "Nome do tipo:"
 
 #: crates/ui-egui/src/parameters.rs:859
 #: crates/ui-egui/src/parameters.rs:1353
-#: crates/ui-egui/src/parameters.rs:1456
-#: crates/ui-egui/src/parameters.rs:1747
-#: crates/ui-egui/src/parameters.rs:1859
+#: crates/ui-egui/src/parameters.rs:1460
+#: crates/ui-egui/src/parameters.rs:1751
+#: crates/ui-egui/src/parameters.rs:1863
 msgid "Type of Parameter"
 msgstr "Tipo de parâmetro"
 
@@ -18519,7 +18519,7 @@ msgstr "Tipo de parâmetro:"
 
 #: crates/ui-egui/src/parameters.rs:896
 #: crates/ui-egui/src/parameters.rs:1388
-#: crates/ui-egui/src/parameters.rs:1787
+#: crates/ui-egui/src/parameters.rs:1791
 msgid "Type of {}"
 msgstr "Tipo de {}"
 
@@ -18811,7 +18811,7 @@ msgstr "Para cima, depois à esquerda"
 msgid "Up, then Right"
 msgstr "Para cima, depois à direita"
 
-#: crates/ui-egui/src/parameters.rs:1730
+#: crates/ui-egui/src/parameters.rs:1734
 msgid "Update Project"
 msgstr "Atualizar Projeto"
 
@@ -18874,7 +18874,7 @@ msgstr "Usar a versão desta família"
 msgid "Used"
 msgstr "Usado"
 
-#: crates/ui-egui/src/properties.rs:3568
+#: crates/ui-egui/src/properties.rs:3566
 msgid "Used by a monolithic stair only with the Slanted Riser profile, as how far the riser leans back"
 msgstr ""
 
@@ -18915,13 +18915,13 @@ msgstr "Valor"
 
 #: crates/ui-egui/src/parameters.rs:1398
 #: crates/ui-egui/src/parameters.rs:1403
-#: crates/ui-egui/src/parameters.rs:1406
-#: crates/ui-egui/src/parameters.rs:1415
+#: crates/ui-egui/src/parameters.rs:1408
+#: crates/ui-egui/src/parameters.rs:1419
 msgid "Value of {}"
 msgstr "Valor de {}"
 
-#: crates/ui-egui/src/properties.rs:3959
-#: crates/ui-egui/src/properties.rs:3988
+#: crates/ui-egui/src/properties.rs:3957
+#: crates/ui-egui/src/properties.rs:3986
 msgid "Variable"
 msgstr "Variável"
 
@@ -18984,7 +18984,7 @@ msgid "View Filters"
 msgstr "Filtros de vista"
 
 #: crates/ui-egui/src/camera.rs:65
-#: crates/ui-egui/src/properties.rs:3475
+#: crates/ui-egui/src/properties.rs:3473
 msgid "View Name"
 msgstr "Nome da vista"
 
@@ -19224,7 +19224,7 @@ msgstr ""
 #: crates/core/src/panel_schedule.rs:270
 #: crates/core/src/panel_schedule.rs:354
 #: crates/ui-egui/src/editor/connectors.rs:320
-#: crates/ui-egui/src/properties.rs:3247
+#: crates/ui-egui/src/properties.rs:3245
 msgid "Voltage"
 msgstr "Tensão"
 
@@ -19940,7 +19940,7 @@ msgstr "`{}` não é um ponto; digite x, y em mm"
 msgid "`{}` is not a scale"
 msgstr "`{}` não é uma escala"
 
-#: crates/ui-egui/src/properties.rs:3878
+#: crates/ui-egui/src/properties.rs:3876
 msgid "`{}` is not a size, an angle or an offset"
 msgstr "`{}` não é um tamanho, um ângulo nem um deslocamento"
 
@@ -20812,7 +20812,7 @@ msgstr "{} (desenho CAD)"
 msgid "{} (HR resets)"
 msgstr "{} (HR redefine)"
 
-#: crates/ui-egui/src/properties.rs:3401
+#: crates/ui-egui/src/properties.rs:3399
 msgid "{} (by paper size)"
 msgstr "{} (pelo papel)"
 
@@ -20889,7 +20889,7 @@ msgid "{} Template"
 msgstr "Modelo de {}"
 
 #: crates/ui-egui/src/parameters.rs:1204
-#: crates/ui-egui/src/parameters.rs:1526
+#: crates/ui-egui/src/parameters.rs:1530
 msgid "{} added, {} skipped: their names are taken."
 msgstr "{} adicionados, {} ignorados: seus nomes já existem."
 
@@ -20930,7 +20930,7 @@ msgstr "Não é possível excluir {}: {}"
 msgid "{} can't be loaded into itself, nor into a family it nests"
 msgstr "{} não pode ser carregada em si mesma nem numa família aninhada nela"
 
-#: crates/ui-egui/src/parameters.rs:1646
+#: crates/ui-egui/src/parameters.rs:1650
 msgid "{} can't be read. Open Dictionary finds it again where it is now."
 msgstr "{} não pode ser lido. Abrir Dicionário o encontra novamente onde está agora."
 
@@ -20985,7 +20985,7 @@ msgid "{} doesn't lend their AI key"
 msgstr "{} não empresta a chave de IA"
 
 #: crates/ui-egui/src/parameters.rs:918
-#: crates/ui-egui/src/parameters.rs:1805
+#: crates/ui-egui/src/parameters.rs:1809
 msgid "{} editable"
 msgstr "{} editável"
 
@@ -21459,7 +21459,7 @@ msgstr "A chave de {} já fez {} requisições neste minuto: pergunte de novo da
 msgid "{}'s window has no network for the assistant"
 msgstr "A janela de {} não tem rede para o assistente"
 
-#: crates/ui-egui/src/parameters.rs:1571
+#: crates/ui-egui/src/parameters.rs:1575
 msgid "{}, up to date"
 msgstr "{}, atualizado"
 
@@ -21529,27 +21529,27 @@ msgstr "{}: `{}` não é uma altura"
 #: crates/ui-egui/src/properties.rs:1238
 #: crates/ui-egui/src/properties.rs:1359
 #: crates/ui-egui/src/properties.rs:1377
-#: crates/ui-egui/src/properties.rs:4121
+#: crates/ui-egui/src/properties.rs:4119
 msgid "{}: `{}` is not a length"
 msgstr "{}: `{}` não é um comprimento"
 
 #: crates/ui-egui/src/panelsched.rs:176
 #: crates/ui-egui/src/parameters.rs:358
-#: crates/ui-egui/src/properties.rs:3262
-#: crates/ui-egui/src/properties.rs:4123
+#: crates/ui-egui/src/properties.rs:3260
+#: crates/ui-egui/src/properties.rs:4121
 #: crates/ui-egui/src/stairtype.rs:236
 msgid "{}: `{}` is not a number"
 msgstr "{}: `{}` não é um número"
 
 #: crates/ui-egui/src/panelsched.rs:163
-#: crates/ui-egui/src/properties.rs:3144
-#: crates/ui-egui/src/properties.rs:3231
+#: crates/ui-egui/src/properties.rs:3142
+#: crates/ui-egui/src/properties.rs:3229
 msgid "{}: `{}` is not a number of amperes"
 msgstr "{}: `{}` não é um número de ampères"
 
-#: crates/ui-egui/src/properties.rs:3157
-#: crates/ui-egui/src/properties.rs:3216
-#: crates/ui-egui/src/properties.rs:3242
+#: crates/ui-egui/src/properties.rs:3155
+#: crates/ui-egui/src/properties.rs:3214
+#: crates/ui-egui/src/properties.rs:3240
 msgid "{}: `{}` is not a whole number"
 msgstr "{}: `{}` não é um número inteiro"
 
@@ -21603,7 +21603,7 @@ msgstr "{}: {}, {} selecionados. Clique para seguir"
 msgid "{}; and {} more"
 msgstr "{}; e mais {}"
 
-#: crates/ui-egui/src/parameters.rs:1565
+#: crates/ui-egui/src/parameters.rs:1569
 msgid "{}; the file can't be read"
 msgstr "{}; o arquivo não pode ser lido"
 
