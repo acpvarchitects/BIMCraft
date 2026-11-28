@@ -41,7 +41,7 @@ fn nest_box(h: &mut Harness<BimApp>, dir: &std::path::Path) {
 }
 
 /// [`nest_box`] in a window that draws.
-fn cabinet(dir: &std::path::Path) -> Harness<'static, BimApp> {
+pub(super) fn cabinet(dir: &std::path::Path) -> Harness<'static, BimApp> {
     let mut h = app(CABINET);
     h.set_size(vec2(1600., 1000.));
     h.state_mut().edit_family("Cabinet");
@@ -82,7 +82,7 @@ fn blue(c: Color32) -> i32 {
 }
 
 /// The top's front, the plinth's and the nested box's.
-const TOP: [f64; 3] = [0.0, -200.0, 750.0];
+pub(super) const TOP: [f64; 3] = [0.0, -200.0, 750.0];
 const PLINTH: [f64; 3] = [0.0, -200.0, 150.0];
 const NESTED: [f64; 3] = [0.0, -100.0, 500.0];
 
@@ -139,18 +139,57 @@ fn the_pointer_over_a_form_or_a_nested_instance_lights_it_and_a_click_selects_it
 
 #[test]
 fn tab_in_family_3d_highlights_then_selects_the_box_behind_the_top() {
+    use crate::editor::select_box::Picked;
     let dir = tempfile::tempdir().unwrap();
     let (mut h, pictures) = cabinet_kept(dir.path());
+    let ed = editor(&h);
+    let cam = ed.drawn_3d().unwrap().cam;
+    let (x, y, _) = cam.project(TOP);
+    let hits = bimcraft_core::family::views::parts_at_3d(&ed.draft_family().unwrap(), &ed.values(), &cam, (x, y));
+    assert_eq!(hits, [Part::Form(1), Part::Nested(0)], "the ray goes through the cabinet top and into the box");
+
+    let save = |h: &Harness<BimApp>, name: &str| {
+        if let Some(folder) = std::env::var_os("BIMCRAFT_S2_DUMP") {
+            let folder = std::path::Path::new(&folder);
+            std::fs::create_dir_all(folder).unwrap();
+            let frame = kept(h, &pictures, "family-preview");
+            let image = image::RgbaImage::from_fn(frame.width() as u32, frame.height() as u32, |x, y| {
+                image::Rgba(frame[(x as usize, y as usize)].to_array())
+            });
+            image.save(folder.join(format!("s2-3d-{name}.png"))).unwrap();
+        }
+    };
     let (top, at) = in_3d(&h, &pictures, TOP);
     let box_colour = in_3d(&h, &pictures, NESTED).0;
     h.hover_at(at);
     h.run();
+    assert_eq!(editor(&h).views.stack, [Picked::Form(1), Picked::Nested(0)]);
     assert!(blue(in_3d(&h, &pictures, TOP).0) > blue(top) + 20, "the pointer first lights the cabinet top");
+    save(&h, "top");
     key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).views.stack_at, 1);
     assert!(blue(in_3d(&h, &pictures, NESTED).0) > blue(box_colour) + 20, "Tab lights the box behind the top");
     assert_eq!(in_3d(&h, &pictures, TOP).0, top, "the top returns to its ordinary colour");
+    save(&h, "nested");
     click_at(&mut h, at);
     assert_eq!(editor(&h).selected_nested(), Some(0), "the click takes the highlighted box");
+}
+
+#[test]
+fn family_3d_passes_over_a_pinned_top_when_pinned_elements_cannot_be_selected() {
+    use crate::editor::select_box::Picked;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, pictures) = cabinet_kept(dir.path());
+    let (_, at) = in_3d(&h, &pictures, TOP);
+    h.hover_at(at);
+    h.run();
+    assert_eq!(editor(&h).views.stack.first(), Some(&Picked::Form(1)));
+    ed_mut(&mut h).forms[1].original.pinned = true;
+    h.state_mut().select_pinned = false;
+    h.run();
+    assert_eq!(editor(&h).views.stack, [Picked::Nested(0)]);
+    click_at(&mut h, at);
+    assert_eq!(editor(&h).selected_nested(), Some(0), "the click takes the first selectable part behind the pinned top");
 }
 
 #[test]
