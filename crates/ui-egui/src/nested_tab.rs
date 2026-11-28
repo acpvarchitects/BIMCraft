@@ -23,6 +23,12 @@ pub(crate) struct Target<'a> {
     pub project: &'a dyn Fn([f64; 3]) -> Option<(f32, f32)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CurtainStop {
+    Part,
+    Wall,
+}
+
 /// Keep an expanded candidate list only for the displayed model, view and pointer location.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cycle {
@@ -34,6 +40,7 @@ pub(crate) struct Cycle {
     geometry: Vec<bimcraft_core::view3d::PickCandidate>,
     nested: Vec<NestedPick>,
     expanded: bool,
+    curtain_parts_finished: bool,
 }
 
 /// The shared nested instances a view through `project` sees of the hosts it may show lit: `hovered`, and the hosts of the
@@ -72,14 +79,15 @@ impl Cycle {
         })
     }
 
-    pub(crate) fn passed_front(&self, at: Option<(f32, f32)>) -> bool {
-        self.at > 0 && self.pointer.map(|(_, point)| point) == at.map(|(x, y)| (x.floor() as i32, y.floor() as i32))
+    pub(crate) fn can_cycle_curtain(&self) -> bool {
+        self.at == 0 && !self.curtain_parts_finished
     }
 
     pub(crate) fn step(
         &mut self,
         target: Target<'_>,
         tabbed: bool,
+        curtain: impl FnOnce() -> Option<CurtainStop>,
         candidates: impl FnOnce((f32, f32)) -> (Vec<Id>, Vec<bimcraft_core::view3d::PickCandidate>),
     ) -> Option<Id> {
         let Target { model, frame, hovered, at, seen, project } = target;
@@ -96,7 +104,14 @@ impl Cycle {
             self.front = hovered;
             self.under.push(front);
         }
-        if tabbed && !self.expanded {
+        if !tabbed {
+            return self.current();
+        }
+        let stop = self.can_cycle_curtain().then(curtain).flatten();
+        if stop == Some(CurtainStop::Part) {
+            return self.current();
+        }
+        if !self.expanded {
             let (overlay, geometry) = candidates(at);
             let mut visited = std::collections::BTreeSet::new();
             self.under.clear();
@@ -122,7 +137,11 @@ impl Cycle {
             self.geometry = geometry;
             self.expanded = true;
         }
-        if tabbed && !self.under.is_empty() {
+        if stop == Some(CurtainStop::Wall) {
+            // Give the whole wall a keystroke before advancing to another owner. On its own, the wall cycles back to its parts.
+            self.curtain_parts_finished = self.under.len() > 1;
+        } else {
+            self.curtain_parts_finished = false;
             self.at = (self.at + 1) % self.under.len();
         }
         self.current()

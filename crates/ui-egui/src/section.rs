@@ -320,7 +320,6 @@ impl BimApp {
             Tool::PickLevel => pick_level(&d, q),
             _ => None,
         });
-        // On the selected curtain wall under the cursor, Tab goes through its parts there, on the plane the view looks at.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab)) && local.is_some();
         if tab {
             ui.ctx().memory_mut(|m| {
@@ -330,28 +329,30 @@ impl BimApp {
             });
         }
         let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab;
-        let mut curtain_tabbed = false;
-        if tabbed
-            && !self.nested_tab.passed_front(local.map(unproject))
-            && let (Some(q), Some(wall)) = (local, hovered)
-            && crate::curtain::tab_wall(&model, &self.selection, &[wall], Some(wall), self.tool == Tool::Modify) == Some(wall)
-            && let Some((cam, _)) = render::section_camera(&model, id, view)
-            && let at = (f64::from(q.0), f64::from(q.1))
-            && let laid = self.curtain_laid.of(&model, wall)
-            && let Some(list) =
-                crate::curtain::parts_on_ray(&model, &laid, id, wall, cam.point_at(at, 0.0), cam.point_at(at, 1000.0), 1.0 / view.scale)
-        {
+        // Tab can take the front curtain wall's parts on this plane, then the whole wall, before the owners behind it.
+        let project = |p| render::section_px(&model, id, source, p);
+        let nested = crate::nested_tab::seen(&model, hovered, &self.selection, &project);
+        let modify = self.tool == Tool::Modify;
+        let mut curtain = || {
+            use crate::nested_tab::CurtainStop;
+            let q = local?;
+            let front = hovered?;
+            let wall = crate::curtain::tab_wall(&model, &self.selection, &[front], hovered, modify)?;
+            let (cam, _) = render::section_camera(&model, id, view)?;
+            let at = (f64::from(q.0), f64::from(q.1));
+            let laid = self.curtain_laid.of(&model, wall);
+            let list =
+                crate::curtain::parts_on_ray(&model, &laid, id, wall, cam.point_at(at, 0.0), cam.point_at(at, 1000.0), 1.0 / view.scale)?;
             self.curtain_part = crate::curtain::next_part(self.curtain_part, wall, &list);
             self.curtain_more.clear();
             if self.curtain_part.is_some() {
                 self.selection = vec![wall];
+                Some(CurtainStop::Part)
+            } else {
+                (!list.is_empty()).then_some(CurtainStop::Wall)
             }
-            curtain_tabbed = self.curtain_part.is_some();
-        }
-        // Elsewhere, Tab over a component reaches its shared nested instances after it (T6b), as in a plan.
-        let project = |p| render::section_px(&model, id, source, p);
-        let nested = crate::nested_tab::seen(&model, hovered, &self.selection, &project);
-        let hovered = if matches!(self.tool, Tool::Modify) {
+        };
+        let hovered = if modify {
             let at = local.map(unproject);
             let pixels = displayed.map_or(source, |(_, _, _, pixels)| *pixels);
             let target = crate::nested_tab::Target {
@@ -362,7 +363,7 @@ impl BimApp {
                 seen: &nested,
                 project: &project,
             };
-            self.nested_tab.step(target, tabbed && !curtain_tabbed, |at| {
+            self.nested_tab.step(target, tabbed, curtain, |at| {
                 let overlay = d.pick_all(at, PICK / k);
                 let owners = self
                     .cut
@@ -384,6 +385,9 @@ impl BimApp {
             })
         } else {
             self.nested_tab.clear();
+            if tabbed {
+                let _ = curtain();
+            }
             hovered
         };
         // A selected group lights its members, and a curtain wall selected stays as it is drawn, for the part Tab picks to be
@@ -469,20 +473,23 @@ impl BimApp {
                     crate::curtain::mark_wall(&p, ring);
                 }
             }
-            let aim = crate::curtain::wall_to_tab(&model, &self.selection, &self.tool).zip(local).and_then(|(wall, q)| {
-                let at = (f64::from(q.0), f64::from(q.1));
-                let laid = self.curtain_laid.of(&model, wall);
-                let list = crate::curtain::parts_on_ray(
-                    &model,
-                    &laid,
-                    id,
-                    wall,
-                    cam.point_at(at, 0.0),
-                    cam.point_at(at, 1000.0),
-                    1.0 / view.scale,
-                )?;
-                Some((wall, list))
-            });
+            let aim = crate::curtain::wall_to_tab(&model, &self.selection, &self.tool)
+                .filter(|_| self.nested_tab.can_cycle_curtain())
+                .zip(local)
+                .and_then(|(wall, q)| {
+                    let at = (f64::from(q.0), f64::from(q.1));
+                    let laid = self.curtain_laid.of(&model, wall);
+                    let list = crate::curtain::parts_on_ray(
+                        &model,
+                        &laid,
+                        id,
+                        wall,
+                        cam.point_at(at, 0.0),
+                        cam.point_at(at, 1000.0),
+                        1.0 / view.scale,
+                    )?;
+                    Some((wall, list))
+                });
             self.curtain_part_aim(aim);
             let face_mark = |p: &egui::Painter, wall: Id, part, picked: bool| {
                 let l = self.curtain_laid.of(&model, wall);
