@@ -330,7 +330,7 @@ msgid "Gate Valve"
 msgstr "Slidventil"
 
 #: crates/core/src/family.rs:4131
-#: crates/core/src/view3d.rs:2042
+#: crates/core/src/view3d.rs:2044
 msgid "Glass"
 msgstr "Glas"
 
