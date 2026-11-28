@@ -2469,7 +2469,18 @@ impl BimApp {
         let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab;
         // The nested instances, seen through the camera, in the view's points from its corner.
         let section_box = reboxed.or(boxed);
-        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, section_box, ppp);
+        let shown_caps = o
+            .shown
+            .as_ref()
+            .filter(|shot| {
+                self.cut_fills_3d
+                    && look3.style() != VisualStyle::Wireframe
+                    && Arc::ptr_eq(&shot.0, &model)
+                    && shot.1 == cam
+                    && shot.5 == reboxed
+            })
+            .and_then(|shot| shot.6.as_deref());
+        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, section_box, ppp, shown_caps.map(|caps| (&look3, caps)));
         let children = |host| model.nested_seen_in(host, &projection);
         let nested = crate::nested_tab::seen(&model, hovered, &selection, &children);
         let mut curtain = || {
@@ -2499,13 +2510,7 @@ impl BimApp {
             let at = hover.map(|h| (h.x - rect.min.x, h.y - rect.min.y));
             let target = crate::nested_tab::Target {
                 model: &model,
-                frame: crate::nested_tab::Frame::Orbit(
-                    active,
-                    cam,
-                    o.scene_generation,
-                    o.shown.as_ref().is_some_and(|s| s.6.is_some()),
-                    section_box,
-                ),
+                frame: crate::nested_tab::Frame::Orbit(active, cam, o.scene_generation, shown_caps.is_some(), section_box),
                 hovered,
                 at,
                 seen: &nested,

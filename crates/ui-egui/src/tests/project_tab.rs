@@ -143,3 +143,49 @@ fn tab_skips_clipped_shared_children_in_a_3d_section_box() {
     h.run();
     tab_skips_clipped_nested_geometry(&mut h, "3d", |app, x| app.screen3([x, 0., 450.]));
 }
+
+#[test]
+fn tab_reaches_the_shared_child_whose_solid_fills_the_3d_section_box() {
+    let mut h = app(
+        r#"family {"name":"Host","category":"generic","options":{"cut_in_views":true},"types":{"Standard":{}},"forms":[{"profile":[[0,-900],[1000,-900],[1000,-700],[0,-700]],"to":1000}]}
+family {"name":"Host","nest":{"name":"Enclosing Child","definition":{"category":"generic","shared":true,"types":{"Standard":{}},"forms":[{"profile":[[-400,-400],[1400,-400],[1400,1400],[-400,1400]],"from":-400,"to":1400}]}}}
+family {"name":"Host","nested_instance":{"family":"Enclosing Child","type":"Standard"}}
+family {"name":"Host","nest":{"name":"Far Sibling","definition":{"category":"generic","shared":true,"types":{"Standard":{}},"forms":[{"profile":[[0,1450],[1000,1450],[1000,1700],[0,1700]],"to":1000}]}}}
+family {"name":"Host","nested_instance":{"family":"Far Sibling","type":"Standard"}}
+family {"name":"Rear","category":"generic","types":{"Standard":{}},"forms":[{"profile":[[200,400],[700,400],[700,500],[200,500]],"from":300,"to":700}]}
+component {"family":"Host","type":"Standard","at":[5000,0]}
+component {"family":"Rear","type":"Standard","at":[5000,0]}"#,
+    );
+    let host = find(&h, |e| matches!(e, Element::Component(c) if c.family == "Host"));
+    let rear = find(&h, |e| matches!(e, Element::Component(c) if c.family == "Rear"));
+    let child = find(&h, |e| matches!(e, Element::Nested(n) if n.family == "Enclosing Child"));
+    find(&h, |e| matches!(e, Element::Nested(n) if n.family == "Far Sibling"));
+    h.state_mut().run("section_box", json!({"min": [5000, 0, 0], "max": [6000, 1000, 1000]}));
+    press(&mut h, "Default 3D View");
+    let camera = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera =
+        Some(bimcraft_core::view3d::Camera { azimuth: -90., elevation: 0., target: [5500., 0., 500.], scale: 0.3, lens: None, ..camera });
+    h.run();
+    let (caps, _) = h.state().orbit.caps_shown();
+    let caps = caps.unwrap();
+    assert!(!caps.tris.is_empty() && caps.tris.iter().all(|t| t.owner == host));
+    let at = h.state().screen3([5300., 0., 400.]);
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, [host], "the filled cap picks the enclosing child's host first");
+    for id in [child, rear, host] {
+        key(&mut h, Key::Tab);
+        assert_eq!(h.state().nested_tab.current(), Some(id), "only the enclosing child supplies a cap");
+        click_at(&mut h, at);
+        assert_eq!(h.state().selection, [id]);
+    }
+    h.state_mut().cut_fills_3d = false;
+    h.run();
+    h.run();
+    assert!(h.state().orbit.caps_shown().0.is_none());
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, [rear], "with the box hollow, only the component inside it has a surface here");
+    key(&mut h, Key::Tab);
+    assert_eq!(h.state().nested_tab.current(), Some(rear));
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, [rear]);
+}
