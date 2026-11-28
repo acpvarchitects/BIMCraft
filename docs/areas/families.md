@@ -33,7 +33,7 @@ exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbo
 `Opening` holds a `family`, or none (one of the project's own types): `Model::opening_dims` gives its size either way
 (`opening_type` returns it by value), its flips are mirrors (`opening_local`), and `Element::family()` is the one way to ask what
 family a component or an opening is of. A section cuts a family opening's forms where its line passes through them.
-A hosted family's voids cut its wall as Revit's do (`Family::host_voids`): a void that reaches into the wall (its `Wall
+A hosted family's voids cut its wall (`Family::host_voids`): a void that reaches into the wall (its `Wall
 Thickness` about the opening's middle plane), wherever it is listed, is the opening's shape in the wall in place of the
 rectangle of its `Width` and `Height`, unless its `cuts` says otherwise (F10d, below); a family with no such void cuts the
 rectangle as before. `Model::opening_voids_local` gives them in the family's axes with the opening's flips, `Model::opening_voids` where it
@@ -42,8 +42,9 @@ stands. The wall's prisms leave such an opening out (`walls::prisms_in`; `prisms
 (`cut: true`), so the 3D view and sections show an arch as an arch and a void deeper than the wall goes right through it;
 should cutting fail, every opening cuts its rectangle. `view3d::layered` splits such a piece into the wall type's layers (each
 the piece within its two boundaries in plan, `walls::layer_lines`), and a section's lines between layers follow the cut round
-the void. A plan clears the void's slice at its cut plane (`render::level_slice`) within the wall's faces, its edges across the
-wall the jambs; whether the opening is drawn at all is still its rectangle's height. IFC writes the voids as the
+the void. A plan uses the voids' heights to determine where the opening can appear. At the plan cut, it clears their combined
+slices within the wall and interrupts the outline on each face they reach. The exposed edges of the cut are the jambs.
+IFC subtracts the actual intersected volume from a wall's NetVolume, including walls attached to roofs. It writes the voids as the
 `IfcOpeningElement`'s body, closed face sets placed at the opening's middle as its forms are, in place of the extruded
 rectangle. A plan draws a family opening's forms the cut plane passes through as it cuts them (`view3d::level_slice`: a frame
 extruded across the wall, its jambs), each edge of a void's cut from one face of the wall to the other a jamb. A void's size may read an instance parameter (a depth in its `from` and `to`), so each opening cuts its own.

@@ -42,6 +42,8 @@ mod joins;
 use dimensions::dimension;
 #[cfg(test)]
 pub(crate) use joins::{joint_work, joint_work_reset};
+mod opening_cut;
+use opening_cut::{OpeningCut, WallCut};
 mod regions;
 mod spots;
 pub use spots::leader_end;
@@ -1591,7 +1593,10 @@ pub fn sketch(m: &Model, view: View, id: Id, e: &Element) -> Drawing {
         // Drawn at its sill, where the cut plane would pass through it whatever the plan's cut is.
         Element::Door(o) | Element::Window(o) => {
             if let Some(w) = m.wall(o.host) {
-                opening(&mut d, m, e, o, w, m.own_base(w) + o.sill, true, &|_| false, None);
+                let cut = m.own_base(w) + o.sill;
+                if let Some(aperture) = OpeningCut::at(m, e, w, cut, 3.0 / view.scale) {
+                    opening(&mut d, m, e, o, w, &aperture, cut, true, &|_| false, None);
+                }
             }
         }
         Element::Stair(st) => stair(&mut d, m, st, st.level, &StairSubs::default()),
@@ -3889,10 +3894,38 @@ fn draw_plan_among<'m>(
             d.fill(&pieces, POCHE);
         }
     }
+    // Prepare each opening once. Its face strips cut the host's own outline here, before the
+    // opening clears the wall fill and draws its jambs, family solids and pick geometry below.
+    let past = 3.0 / d.view.scale;
+    let openings: std::collections::BTreeMap<_, _> = all()
+        .filter_map(|(&id, e)| {
+            let (Element::Door(o) | Element::Window(o)) = e else { return None };
+            let host = m.elements.id(o.host)?;
+            let wall = m.elements.get(host)?;
+            let Element::Wall(w) = wall else { return None };
+            if !(shown(id) || shown(host)) || !m.spans(w, range.cut) || look.fills(m, e, wall) {
+                return None;
+            }
+            Some((id, (host, OpeningCut::at(m, e, w, range.cut, past)?)))
+        })
+        .collect();
+    let mut face_strips: std::collections::BTreeMap<Id, Vec<&[P2]>> = std::collections::BTreeMap::new();
+    for (host, aperture) in openings.values() {
+        if let Some(cut) = &aperture.shaped {
+            face_strips.entry(*host).or_default().extend(cut.face_strips.iter().map(Vec::as_slice));
+        }
+    }
     for (id, runs) in cut_edges(&outlines, 1.0 / d.view.scale) {
         d.owner = Some(id);
         for run in runs {
-            ink_cut(&mut d, &run);
+            match face_strips.get(&id) {
+                Some(holes) => {
+                    for part in lines_outside_convex_rings(&run, holes) {
+                        ink_cut(&mut d, &part);
+                    }
+                }
+                None => ink_cut(&mut d, &run),
+            }
         }
     }
     for (id, _) in &outlines {
@@ -3931,7 +3964,7 @@ fn draw_plan_among<'m>(
         // The lines between the layers are detail, as the hatching is: a cut's weight is its outline's.
         d.part(Part::Pattern);
         for line in geometry.interfaces() {
-            for part in lines_outside_columns(line, &columns) {
+            for part in lines_outside_convex_rings(line, &columns) {
                 d.line(&part, Pen::PROJECTION, INK, false);
             }
         }
@@ -3945,15 +3978,14 @@ fn draw_plan_among<'m>(
         // In the phase it comes down in, what fills it is new: drawn by its category, whatever the view does to its wall.
         if let Element::Door(o) | Element::Window(o) = e
             && let Some(w) = m.wall(o.host)
-            && m.spans(w, range.cut)
-            && (shown(id) || m.elements.id(o.host).is_some_and(shown))
         {
-            let wall = m.elements.id(o.host).and_then(|h| m.elements.get(h));
-            if !wall.is_some_and(|wall| look.fills(m, e, wall)) {
+            if let Some((_, aperture)) = openings.get(&id) {
                 d.owner = Some(id);
-                opening(&mut d, m, e, o, w, range.cut, shown(id), &|sub| graphics.hides(sub), picks.as_deref_mut());
+                opening(&mut d, m, e, o, w, aperture, range.cut, shown(id), &|sub| graphics.hides(sub), picks.as_deref_mut());
             } else if m.elements.id(o.host).is_some_and(shown)
                 && look.phase_at().is_some_and(|at| crate::phasing::openings::lifetime(m, e).1 == Some(at))
+                && m.spans(w, range.cut)
+                && m.elements.get(o.host).is_some_and(|wall| look.fills(m, e, wall))
             {
                 d.owner = None;
                 infill(&mut d, m, e, o, w, range.cut);
@@ -3967,8 +3999,7 @@ fn draw_plan_among<'m>(
         {
             for (by, voids) in m.hosted_voids(id) {
                 d.owner = Some(by).filter(|c| shown(*c));
-                let past = 3.0 / d.view.scale;
-                wall_voids(&mut d, &Axis::of(w), walls::faces(m, w), past, &voids, range.cut);
+                WallCut::new(&Axis::of(w), walls::faces(m, w), past, &voids, range.cut).draw(&mut d);
             }
         }
     }
@@ -4597,9 +4628,9 @@ fn outside_columns(rings: Vec<Vec<P2>>, columns: &[&[P2]]) -> Vec<Vec<P2>> {
     })
 }
 
-/// The parts of `line` outside the columns' outlines.
-fn lines_outside_columns(line: &[P2], columns: &[&[P2]]) -> Vec<Vec<P2>> {
-    columns.iter().fold(vec![line.to_vec()], |lines, hole| {
+/// The parts of a polyline outside all the convex rings that mask it.
+fn lines_outside_convex_rings(line: &[P2], rings: &[&[P2]]) -> Vec<Vec<P2>> {
+    rings.iter().fold(vec![line.to_vec()], |lines, hole| {
         lines.into_iter().flat_map(|l| if boxes_meet(&l, hole) { geom::line_outside_convex(&l, hole) } else { vec![l] }).collect()
     })
 }
@@ -4991,29 +5022,6 @@ fn quad(r: &[P2]) -> Option<[P2; 4]> {
     Some([a0, b0, b1, a1])
 }
 
-/// Where the cut plane at height `cut` passes through `voids` in a wall along `axis` with faces `ext` and `int` off it: the
-/// wall cleared there, inside its faces (and `past` beyond them, where the outlines' outer halves are), so a void deeper than
-/// the wall clears no more than the wall; its edges across the wall, the jambs.
-fn wall_voids(d: &mut Drawing, axis: &Axis, (ext, int): (f64, f64), past: f64, voids: &[Vec<[view3d::P3; 3]>], cut: f64) {
-    let off = |q: P2| axis.project(q).1;
-    for ring in voids.iter().flat_map(|v| view3d::level_slice(v, cut)) {
-        let clear = geom::clip(&geom::clip(&ring, |q| ext + past - off(q)), |q| off(q) - (int - past));
-        if clear.len() >= 3 {
-            d.fill(&[clear], PAPER);
-        }
-        let inside = geom::clip(&geom::clip(&ring, |q| ext - off(q)), |q| off(q) - int);
-        // An edge along a face is the face's; one across the wall, from face to face, is a jamb (F10: a ring whose jambs
-        // ran straight from one face to the other lost them).
-        let on = |q: P2, face: f64| (off(q) - face).abs() < 1e-6;
-        for (a, b) in geom::ring_edges(&inside) {
-            let along = (on(a, ext) && on(b, ext)) || (on(a, int) && on(b, int));
-            if inside.len() >= 3 && !along {
-                d.line(&[a, b], Pen::HEAVY, INK, false);
-            }
-        }
-    }
-}
-
 /// What covers a point besides the cut, for [`below_cut`], and the edges where that cover starts and stops.
 type Cover<'a> = (&'a dyn Fn(P2) -> bool, &'a [(P2, P2)]);
 
@@ -5164,17 +5172,14 @@ fn opening(
     e: &Element,
     o: &Opening,
     w: &Wall,
+    aperture: &OpeningCut,
     cut: f64,
     shown: bool,
     hides: &dyn Fn(&str) -> bool,
     picks: Option<&mut crate::family::views::DisplayedForms>,
 ) {
-    let Some(h) = m.opening_hole(e, cut) else { return };
     let (axis, (ext, int)) = (Axis::of(w), walls::faces(m, w));
-    let (s0, s1) = (h.s0, h.s1);
-    // Clear a little past the faces too, where the outlines' outer halves are; along an arc, an arc.
-    let past = 3.0 / d.view.scale;
-    let gap: Vec<P2> = axis.points(s0, s1, int - past).into_iter().chain(axis.points(s1, s0, ext + past)).collect();
+    let (s0, s1) = (aperture.hole.s0, aperture.hole.s1);
     // The opening is the wall's: a hidden door or window leaves it, outlined, owned by no one.
     let owner = d.owner;
     if !shown {
@@ -5182,14 +5187,15 @@ fn opening(
     }
     // Of a family whose voids cut the wall: where the cut plane passes through them, inside the wall's faces (a void deeper
     // than the wall clears no more than the wall), its edges across the wall the jambs.
-    let voids = if o.family.is_some() { m.opening_voids(e) } else { Vec::new() };
-    if voids.is_empty() {
+    if let Some(shaped) = &aperture.shaped {
+        shaped.draw(d);
+    } else {
+        let past = 3.0 / d.view.scale;
+        let gap: Vec<P2> = axis.points(s0, s1, int - past).into_iter().chain(axis.points(s1, s0, ext + past)).collect();
         d.fill(&[gap], PAPER);
         for s in [s0, s1] {
             d.line(&[axis.at(s, int), axis.at(s, ext)], Pen::HEAVY, INK, false);
         }
-    } else {
-        wall_voids(d, &axis, (ext, int), past, &voids, cut);
     }
     d.own(owner);
     if !shown {
@@ -5247,11 +5253,12 @@ fn opening(
         let below: Vec<(usize, &crate::family::Piece)> =
             pieces.iter().enumerate().filter(|(_, p)| p.bottom < cut - 1e-6 && seen(p)).collect();
         // The wall cut round the opening covers what lies under it: within its faces, but where the opening clears it.
-        let void_rings: Vec<Vec<P2>> = voids.iter().flat_map(|v| view3d::level_slice(v, cut)).collect();
+        let void_rings = aperture.shaped.as_ref().map_or(&[][..], |shape| shape.rings.as_slice());
         let (lo, hi) = (ext.min(int), ext.max(int));
         let wall_covers = |q: P2| {
             let (s, off) = axis.project(q);
-            let cleared = if voids.is_empty() { s0 < s && s < s1 } else { void_rings.iter().any(|r| r.len() >= 3 && geom::contains(r, q)) };
+            let cleared =
+                if aperture.shaped.is_none() { s0 < s && s < s1 } else { void_rings.iter().any(|r| r.len() >= 3 && geom::contains(r, q)) };
             lo < off && off < hi && !cleared
         };
         // Where the wall's cover starts and stops: its faces, and the opening's sides or its voids' slices.
@@ -5260,7 +5267,7 @@ fn opening(
             let face = axis.points(0.0, axis.length(), off);
             edges.extend(face.windows(2).map(|w| (w[0], w[1])));
         }
-        if voids.is_empty() {
+        if aperture.shaped.is_none() {
             edges.extend([s0, s1].map(|s| (axis.at(s, int), axis.at(s, ext))));
         } else {
             edges.extend(void_rings.iter().flat_map(|r| geom::ring_edges(r)));
@@ -5276,7 +5283,7 @@ fn opening(
         if let (Some(picks), Some(strokes), Some(caps)) = (picks, strokes, caps) {
             let strip = |from: f64, to: f64| axis.points(from, to, ext).into_iter().chain(axis.points(to, from, int)).collect::<Vec<_>>();
             let wall = vec![strip(0.0, axis.length())];
-            let wall = if voids.is_empty() {
+            let wall = if aperture.shaped.is_none() {
                 walls::minus(&wall, &strip(s0, s1))
             } else {
                 void_rings.iter().fold(wall, |parts, ring| walls::minus(&parts, ring))
