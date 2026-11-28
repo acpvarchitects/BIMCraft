@@ -20,8 +20,8 @@ msgstr "(výchozí)"
 #: crates/ui-egui/src/editor/document.rs:2610
 #: crates/ui-egui/src/editor/extrusion.rs:245
 #: crates/ui-egui/src/editor/extrusion.rs:248
-#: crates/ui-egui/src/editor/parameter_image.rs:95
-#: crates/ui-egui/src/editor/parameter_image.rs:99
+#: crates/ui-egui/src/editor/parameter_image.rs:102
+#: crates/ui-egui/src/editor/parameter_image.rs:106
 #: crates/ui-egui/src/editor/sketch.rs:2171
 #: crates/ui-egui/src/editor/sketch.rs:2174
 #: crates/ui-egui/src/editor/types_dialog.rs:660
@@ -2150,7 +2150,7 @@ msgstr ""
 msgid "Brought in {} objects as Generic Model families."
 msgstr "Načteno {} objektů jako rodiny Obecný model."
 
-#: crates/ui-egui/src/editor/parameter_image.rs:107
+#: crates/ui-egui/src/editor/parameter_image.rs:114
 #: crates/ui-egui/src/project_templates.rs:222
 #: crates/ui-egui/src/publisher.rs:413
 msgid "Browse…"
@@ -12613,7 +12613,7 @@ msgstr ""
 msgid "Picture"
 msgstr "Obrázek"
 
-#: crates/ui-egui/src/editor/parameter_image.rs:110
+#: crates/ui-egui/src/editor/parameter_image.rs:117
 #: crates/ui-egui/src/properties.rs:3924
 msgid "Pictures"
 msgstr "Obrázky"
