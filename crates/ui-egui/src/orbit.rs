@@ -2464,18 +2464,21 @@ impl BimApp {
             .filter(|id| !attaching || attach_target(&model, *id))
             .filter(|id| !trimming || model.wall(*id).is_some())
             .or(overlay);
-        // On the selected curtain wall under the cursor, Tab goes through its parts there; elsewhere, Tab over a component
-        // reaches its shared nested instances after it (T6b), as in a plan.
+        // Tab can take the front curtain wall's parts, then the whole wall, before the owners behind it.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
         let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab;
-        let mut curtain_tabbed = false;
-        if tabbed
-            && !self.nested_tab.passed_front(hover.map(|h| (h.x - rect.min.x, h.y - rect.min.y)))
-            && let (Some(at), Some(id)) = (hover, hovered)
-            && crate::curtain::tab_wall(&model, &selection, &[id], Some(id), self.tool == Tool::Modify) == Some(id)
-            && let Some(w) = model.wall(id)
-            && let Some((along, up)) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))
-        {
+        // The nested instances, seen through the camera, in the view's points from its corner.
+        let section_box = reboxed.or(boxed);
+        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, section_box, ppp);
+        let children = |host| model.nested_seen_in(host, &projection);
+        let nested = crate::nested_tab::seen(&model, hovered, &selection, &children);
+        let mut curtain = || {
+            use crate::nested_tab::CurtainStop;
+            let at = hover?;
+            let front = hovered?;
+            let id = crate::curtain::tab_wall(&model, &selection, &[front], hovered, modify)?;
+            let w = model.wall(id)?;
+            let (along, up) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))?;
             let reach = crate::curtain::REACH.max(f64::from(crate::canvas::PICK) * wall_mm_per_pixel(&cam, &model, w, along, up));
             let list = self.curtain_laid.of(&model, id).at(along, up, reach);
             // As the 3D view on screen draws them, a camera view's own graphics included.
@@ -2487,14 +2490,11 @@ impl BimApp {
             self.curtain_more.clear();
             if self.curtain_part.is_some() {
                 self.selection = vec![id];
+                Some(CurtainStop::Part)
+            } else {
+                (!list.is_empty()).then_some(CurtainStop::Wall)
             }
-            curtain_tabbed = self.curtain_part.is_some();
-        }
-        // The nested instances, seen through the camera, in the view's points from its corner.
-        let section_box = reboxed.or(boxed);
-        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, section_box, ppp);
-        let children = |host| model.nested_seen_in(host, &projection);
-        let nested = crate::nested_tab::seen(&model, hovered, &selection, &children);
+        };
         let hovered = if modify {
             let at = hover.map(|h| (h.x - rect.min.x, h.y - rect.min.y));
             let target = crate::nested_tab::Target {
@@ -2511,7 +2511,7 @@ impl BimApp {
                 seen: &nested,
                 children: &children,
             };
-            self.nested_tab.step(target, tabbed && !curtain_tabbed && fresh, |at| {
+            self.nested_tab.step(target, tabbed && fresh, curtain, |at| {
                 let pixel = (f64::from(at.0 * ppp), f64::from(at.1 * ppp));
                 let overlays =
                     point_at(rect.min + vec2(at.0, at.1)).chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp))).collect();
@@ -2520,6 +2520,9 @@ impl BimApp {
             })
         } else {
             self.nested_tab.clear();
+            if tabbed {
+                let _ = curtain();
+            }
             hovered
         };
         // The floor or roof being shaped is drawn as it is, not in the selection's colour: edit mode's marks are what's lit.
@@ -2714,19 +2717,22 @@ impl BimApp {
                 crate::curtain::mark_wall(&p, ring);
             }
         }
-        let under_cursor = crate::curtain::wall_to_tab(&model, &self.selection, &self.tool).zip(hover).and_then(|(id, at)| {
-            let w = model.wall(id)?;
-            let (along, up) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))?;
-            let reach = crate::curtain::REACH.max(f64::from(crate::canvas::PICK) * wall_mm_per_pixel(&cam, &model, w, along, up));
-            let list = self.curtain_laid.of(&model, id).at(along, up, reach);
-            Some((
-                id,
-                match active {
-                    Some(view) => crate::curtain::shown_parts(&model, view, list),
-                    None => list,
-                },
-            ))
-        });
+        let under_cursor = crate::curtain::wall_to_tab(&model, &self.selection, &self.tool)
+            .filter(|_| self.nested_tab.can_cycle_curtain())
+            .zip(hover)
+            .and_then(|(id, at)| {
+                let w = model.wall(id)?;
+                let (along, up) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))?;
+                let reach = crate::curtain::REACH.max(f64::from(crate::canvas::PICK) * wall_mm_per_pixel(&cam, &model, w, along, up));
+                let list = self.curtain_laid.of(&model, id).at(along, up, reach);
+                Some((
+                    id,
+                    match active {
+                        Some(view) => crate::curtain::shown_parts(&model, view, list),
+                        None => list,
+                    },
+                ))
+            });
         self.curtain_aim = under_cursor.and_then(|(id, list)| crate::curtain::next_part(self.curtain_part, id, &list));
         if let Some((id, part)) = self.curtain_aim {
             let l = self.curtain_laid.of(&model, id);
