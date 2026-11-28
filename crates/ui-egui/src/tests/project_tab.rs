@@ -61,6 +61,45 @@ fn tab_reaches_a_second_overlapping_project_instance_in_3d() {
     other_after_tab(&mut h, at, "3d");
 }
 
+#[test]
+fn tab_follows_the_rear_face_of_a_section_box_during_a_drag() {
+    let mut h = app(&format!("{BOXES}\n{}", r#"component {"family":"Rear Box","type":"Standard","at":[5000,700]}"#));
+    h.state_mut().run("section_box", json!({"min":[4800,-200,-200],"max":[5800,1150,1100]}));
+    h.state_mut().cut_fills_3d = false;
+    press(&mut h, "Default 3D View");
+    let cam = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera =
+        Some(bimcraft_core::view3d::Camera { azimuth: -90., elevation: 16., target: [5300., 450., 450.], scale: 0.3, lens: None, ..cam });
+    h.run();
+    let front = find(&h, |e| matches!(e, Element::Component(c) if c.family == "Front Box"));
+    let rear = find(&h, |e| matches!(e, Element::Component(c) if c.family == "Rear Box"));
+    let back = |h: &Harness<BimApp>| {
+        let m = &h.state().session.model;
+        m.default_3d().and_then(|id| m.section_box(id)).unwrap().1[1]
+    };
+    for (to, expected) in [(550., front), (1150., rear)] {
+        let before = back(&h);
+        let a = h.state().screen3([5300., before, 450.]);
+        let b = h.state().screen3([5300., to, 450.]);
+        h.hover_at(a);
+        h.run();
+        h.event(Event::PointerButton { pos: a, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.run();
+        for ratio in [0.5, 1.0] {
+            h.hover_at(a + (b - a) * ratio);
+            h.run();
+        }
+        h.run();
+        assert_eq!(back(&h), before, "the dragged face has not been written to the model");
+        assert_eq!(h.state().nested_tab.current(), Some(front), "the front item remains under the pointer");
+        key(&mut h, Key::Tab);
+        assert_eq!(h.state().nested_tab.current(), Some(expected), "Tab while dragging the back face from {before} to {to}");
+        h.event(Event::PointerButton { pos: b, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.run();
+        assert!((back(&h) - to).abs() < 20.0, "the grip moved the back face");
+    }
+}
+
 fn vertical(view: &str) {
     let mut h = app(&format!(
         "{BOXES}\n{}\n{view} {}",
