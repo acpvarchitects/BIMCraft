@@ -1,7 +1,7 @@
 //! An embedded picture selected in Family Types or project Properties.
 use crate::lang::t;
 use bimcraft_core::texture::{MAX_BYTES, Picture};
-use egui::{ColorImage, ComboBox, TextureHandle, TextureOptions, Ui, WidgetInfo, WidgetType};
+use egui::{ColorImage, ComboBox, TextStyle, TextWrapMode, TextureHandle, TextureOptions, Ui, WidgetInfo, WidgetText, WidgetType};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -77,8 +77,15 @@ pub(crate) fn pick(
     let selected = draft.get(current).or_else(|| project.get(current));
     let mut selection = None;
     ui.horizontal(|ui| {
-        // Leave room for the picture name and arrow even in a narrow Inspector.
-        let edge = (ui.available_width() - ui.spacing().item_spacing.x - 80.0).clamp(0.0, 30.0);
+        let edge = selected.map_or(0.0, |picture| {
+            let name_width =
+                WidgetText::from(picture.name()).into_galley(ui, Some(TextWrapMode::Extend), f32::INFINITY, TextStyle::Button).size().x;
+            let spacing = ui.spacing();
+            let button_overhead = spacing.icon_width + spacing.icon_spacing + 2.0 * spacing.button_padding.x;
+            let room = ui.available_width() - spacing.item_spacing.x - button_overhead;
+            // Shrink the thumbnail to fit the name. For a long name, keep a small thumbnail and let the button elide the text.
+            (room - name_width - 1.0).floor().max(12.0).min(room - 48.0).min(30.0)
+        });
         if edge >= 12.0
             && let Some(picture) = selected
             && let Some((size, rgb)) = picture.thumbnail()

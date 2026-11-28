@@ -353,6 +353,38 @@ fn p1_assert_instance_fields_visible(h: &Harness<BimApp>, context: &str) {
     }
 }
 
+fn p1_assert_picture_is_painted(h: &Harness<BimApp>, label: &str, context: &str) {
+    fn scan(shape: &egui::Shape, clip: egui::Rect, button: egui::Rect, name: &str, text: &mut Option<bool>, thumbnail: &mut bool) {
+        match shape {
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    scan(shape, clip, button, name, text, thumbnail);
+                }
+            }
+            egui::Shape::Text(t) if t.galley.text() == name && button.contains(t.visual_bounding_rect().center()) => {
+                *text = Some(!t.galley.elided && clip.intersect(button).contains_rect(t.visual_bounding_rect()));
+            }
+            _ if shape.texture_id() != egui::TextureId::default() => {
+                let bounds = shape.visual_bounding_rect();
+                let gap = button.left() - bounds.right();
+                *thumbnail |= (0.0..=16.0).contains(&gap)
+                    && (button.top()..=button.bottom()).contains(&bounds.center().y)
+                    && bounds.width() >= 10.0
+                    && clip.contains_rect(bounds);
+            }
+            _ => {}
+        }
+    }
+    let picker = h.get_by_role_and_label(Role::ComboBox, label);
+    let button = picker.rect();
+    let (mut text, mut thumbnail) = (None, false);
+    for paint in &h.output().shapes {
+        scan(&paint.shape, paint.clip_rect, button, "Walnut sample", &mut text, &mut thumbnail);
+    }
+    assert_eq!(text, Some(true), "{context}: the picture name is missing, elided or clipped within {button:?}");
+    assert!(thumbnail, "{context}: no thumbnail was painted next to {button:?}");
+}
+
 #[test]
 fn p1_family_types_edit_multiline_currency_and_clear_an_image() {
     let mut h = app(&p1_script(true));
@@ -375,13 +407,17 @@ fn p1_family_types_edit_multiline_currency_and_clear_an_image() {
 
 #[test]
 fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
-    let Some(folder) = std::env::var_os("BIMCRAFT_P1_DUMP") else { return };
-    let folder = std::path::Path::new(&folder);
-    std::fs::create_dir_all(folder).unwrap();
+    let folder = std::env::var_os("BIMCRAFT_P1_DUMP").map(std::path::PathBuf::from);
+    if let Some(folder) = &folder {
+        std::fs::create_dir_all(folder).unwrap();
+    }
     let script = p1_script(true);
     for profile in [crate::style::Profile::BimCraft, crate::style::Profile::Rev] {
         let name = if profile == crate::style::Profile::Rev { "rev" } else { "bimcraft" };
         for (look, dark, light) in [("light", false, true), ("dark", true, false), ("dark-light-canvas", true, true)] {
+            if folder.is_none() && dark {
+                continue;
+            }
             let mut h = harness(&script, 0.25, profile);
             h.set_size(vec2(1600.0, 1000.0));
             h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
@@ -396,21 +432,34 @@ fn p1_parameter_kinds_show_in_family_types_and_instance_properties() {
             h.event(Event::PointerGone);
             h.run();
 
-            let filename = format!("p1-instance-{name}-{look}.png");
-            let diagnostic = folder.join(format!("diagnostic-{filename}"));
-            h.render().unwrap().save(&diagnostic).unwrap();
+            let capture = |h: &mut Harness<BimApp>, view| {
+                folder.as_ref().map(|folder| {
+                    let filename = format!("p1-{view}-{name}-{look}.png");
+                    let diagnostic = folder.join(format!("diagnostic-{filename}"));
+                    h.render().unwrap().save(&diagnostic).unwrap();
+                    (diagnostic, folder.join(filename))
+                })
+            };
+            let instance = capture(&mut h, "instance");
             let (dock, panel) = (p1_instance_dock(&h), p1_instance_panel(&h));
             let context = format!("{name}/{look}, dock {old_dock:?} → {dock:?}, panel {old_panel:?} → {panel:?}");
             assert!(dock.width() >= old_dock.width() + 60.0, "{context}: the dock did not widen");
             assert!(panel.height() >= old_panel.height() + 120.0, "{context}: the Properties panel did not grow");
             assert_eq!(h.state().selection, [id], "{context}: the cabinet outline was not selected");
             p1_assert_instance_fields_visible(&h, &context);
-            std::fs::rename(diagnostic, folder.join(filename)).unwrap();
+            p1_assert_picture_is_painted(&h, "Sample", &context);
+            if let Some((diagnostic, filename)) = instance {
+                std::fs::rename(diagnostic, filename).unwrap();
+            }
             h.state_mut().edit_family("Sample cabinet");
             h.run();
             press(&mut h, "Family Types");
             h.run();
-            h.render().unwrap().save(folder.join(format!("p1-family-types-{name}-{look}.png"))).unwrap();
+            let family_types = capture(&mut h, "family-types");
+            p1_assert_picture_is_painted(&h, "Parameter Value Sample", &format!("{name}/{look}, Family Types"));
+            if let Some((diagnostic, filename)) = family_types {
+                std::fs::rename(diagnostic, filename).unwrap();
+            }
         }
     }
 }
