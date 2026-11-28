@@ -541,6 +541,20 @@ impl Staged {
             .map(|(i, _)| i)
     }
 
+    /// Every reference line within `reach` of the view point, nearest first. Equal distances keep the family's line order.
+    pub fn lines_at(&self, which: Which, q: P2, reach: f64) -> Vec<usize> {
+        nearest_first(
+            self.lines
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (a, b))| {
+                    let distance = geom::dist_to_segment(q, self.to_view(which, *a), self.to_view(which, *b));
+                    (distance.is_finite() && distance <= reach).then_some((i, distance))
+                })
+                .collect(),
+        )
+    }
+
     /// The family's plane a reference plane of the scratch model drawn by `owner` stands for: Ref. Level for the level an
     /// elevation draws it as, so it is picked as the planes are (a dimension to the sill, Align, a work plane).
     pub fn plane_of(&self, owner: Id) -> Option<Guid> {
@@ -704,6 +718,60 @@ pub fn nested_at(family: &Family, values: &BTreeMap<String, Val>, st: &Staged, w
     best.map(|(_, i)| i)
 }
 
+/// Order distinct owners by distance. Several pieces can belong to one nested instance, which keeps its nearest hit.
+fn nearest_first<T: Copy + Eq + std::hash::Hash>(mut hits: Vec<(T, f64)>) -> Vec<T> {
+    hits.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut seen = std::collections::HashSet::new();
+    hits.into_iter().filter_map(|(owner, _)| seen.insert(owner).then_some(owner)).collect()
+}
+
+/// Every shown solid form or nested instance whose face covers the point, nearest the eye first. Use the pieces the view
+/// drew when available, including those beneath another family part. A wall covering the family hides its faces.
+pub fn parts_at(
+    family: &Family,
+    values: &BTreeMap<String, Val>,
+    st: &Staged,
+    which: Which,
+    at: P2,
+    shown: &dyn Fn(Part) -> bool,
+) -> Vec<Part> {
+    if let Some(drawn) = st.displayed(which) {
+        return drawn.faces_at(st, which, at, shown);
+    }
+    let mut hits = Vec::new();
+    // Before the first drawing a draft hit uses the nearest vertex of every triangle covering the point, as form_at_among does.
+    let mut see = |part, tris: &[[P3; 3]]| {
+        let near = tris
+            .iter()
+            .filter(|t| inside(&t.map(|p| st.to_view(which, p)), at))
+            .flat_map(|t| t.iter())
+            .map(|p| match which {
+                Which::Plan => p[2],
+                Which::Ceiling => -p[2],
+                Which::Elevation(side) => -P2(p[0], p[1]).dot(side.looking()),
+            })
+            .max_by(f64::total_cmp);
+        if let Some(near) = near {
+            hits.push((part, -near));
+        }
+    };
+    let mut read = HashMap::new();
+    for (i, form) in family.forms.iter().enumerate() {
+        if !form.void
+            && shown(Part::Form(i))
+            && let Ok(Some(piece)) = family.solid(i, values, &mut read)
+        {
+            see(Part::Form(i), &piece.tris);
+        }
+    }
+    for i in 0..family.nested_instances.len() {
+        if shown(Part::Nested(i)) {
+            see(Part::Nested(i), &nested_drawn(family, values, st, which, i));
+        }
+    }
+    nearest_first(hits)
+}
+
 /// How near point `at` of view `which` the edges solid `tris` is seen with there pass ([`outline_edges`]), when within
 /// `reach`: none past it, or where it has no edge.
 fn edge_near(tris: &[[P3; 3]], st: &Staged, which: Which, at: P2, reach: f64) -> Option<f64> {
@@ -771,6 +839,59 @@ pub fn nested_edge_at(family: &Family, values: &BTreeMap<String, Val>, st: &Stag
         .filter_map(|i| edge_near(&nested_drawn(family, values, st, which, i), st, which, at, reach).map(|d| (d, i)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, i)| i)
+}
+
+/// Every shown solid form with an edge within `reach` of the point, nearest visible edge first.
+pub fn form_edges_at_among(
+    family: &Family,
+    values: &BTreeMap<String, Val>,
+    st: &Staged,
+    which: Which,
+    at: P2,
+    reach: f64,
+    shown: &dyn Fn(usize) -> bool,
+) -> Vec<usize> {
+    if let Some(drawn) = st.displayed(which) {
+        return drawn
+            .edges_at(st, which, at, reach, |p| matches!(p, Part::Form(i) if shown(i)))
+            .into_iter()
+            .filter_map(|p| match p {
+                Part::Form(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+    }
+    let mut read = HashMap::new();
+    let hits = family
+        .forms
+        .iter()
+        .enumerate()
+        .filter(|(i, f)| !f.void && shown(*i))
+        .filter_map(|(i, _)| {
+            let piece = family.solid(i, values, &mut read).ok().flatten()?;
+            edge_near(&piece.tris, st, which, at, reach).map(|d| (i, d))
+        })
+        .collect();
+    nearest_first(hits)
+}
+
+/// Every nested instance with a visible edge within `reach`, nearest edge first.
+pub fn nested_edges_at(family: &Family, values: &BTreeMap<String, Val>, st: &Staged, which: Which, at: P2, reach: f64) -> Vec<usize> {
+    if let Some(drawn) = st.displayed(which) {
+        return drawn
+            .edges_at(st, which, at, reach, |p| matches!(p, Part::Nested(_)))
+            .into_iter()
+            .filter_map(|p| match p {
+                Part::Nested(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+    }
+    nearest_first(
+        (0..family.nested_instances.len())
+            .filter_map(|i| edge_near(&nested_drawn(family, values, st, which, i), st, which, at, reach).map(|d| (i, d)))
+            .collect(),
+    )
 }
 
 /// Whether selection box `boxed`, in view `which`'s millimetres, takes `part` of `family` (sized by `values`) by its faces,
@@ -892,6 +1013,31 @@ pub fn part_at_3d(family: &Family, values: &BTreeMap<String, Val>, cam: &view3d:
         }
     }
     best.map(|(_, part)| part)
+}
+
+/// All solid forms and nested instances under the camera pixel, each once, ordered by the depth of its nearest surface.
+pub fn parts_at_3d(family: &Family, values: &BTreeMap<String, Val>, cam: &view3d::Camera, px: (f64, f64)) -> Vec<Part> {
+    let Ok(flexed) = family.flexed(values) else { return Vec::new() };
+    let mut hits = Vec::new();
+    let mut see = |part, tris: &[[P3; 3]]| {
+        if let Some(z) = tris.iter().filter_map(|t| depth_at(t.map(|p| cam.project(p)), px)).max_by(f64::total_cmp) {
+            hits.push((part, -z));
+        }
+    };
+    let mut read = HashMap::new();
+    for (i, form) in flexed.forms.iter().enumerate() {
+        if !form.void
+            && let Ok(Some(piece)) = flexed.solid(i, values, &mut read)
+        {
+            see(Part::Form(i), &piece.tris);
+        }
+    }
+    for i in 0..family.nested_instances.len() {
+        for piece in family.instance_pieces(i, values) {
+            see(Part::Nested(i), &piece.tris);
+        }
+    }
+    nearest_first(hits)
 }
 
 /// A reference {3D} picks (FE-24b): a reference plane (a datum too), by the line it was drawn as; a reference line; a model

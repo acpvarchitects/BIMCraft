@@ -103,22 +103,54 @@ impl DisplayedForms {
             .iter()
             .filter_map(|piece| {
                 let part = piece.part(st).filter(|part| keep(*part))?;
-                if let Which::Elevation(_) = which {
-                    let [lo, hi] = *piece.bounds(st, which);
-                    if at.0 < lo[0] - reach || at.0 > hi[0] + reach || at.1 < lo[1] - reach || at.1 > hi[1] + reach {
-                        return None;
-                    }
-                }
-                let distance = self
-                    .edges(st, which, piece)
-                    .iter()
-                    .map(|(a, b)| geom::dist_to_segment(at, *a, *b))
-                    .filter(|d| d.is_finite() && *d <= reach)
-                    .min_by(f64::total_cmp)?;
+                let distance = self.edge_distance(st, which, at, reach, piece)?;
                 Some((part, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(part, _)| part)
+    }
+
+    /// Every distinct owner under the point with its closest surface first. A wall covering the point still hides the family.
+    pub(super) fn faces_at(&self, st: &Staged, which: Which, at: P2, keep: impl Fn(Part) -> bool) -> Vec<Part> {
+        if self.host.as_ref().is_some_and(|host| host.hides(at)) {
+            return Vec::new();
+        }
+        nearest_first(
+            self.pieces
+                .iter()
+                .filter_map(|piece| {
+                    let part = piece.part(st).filter(|p| keep(*p))?;
+                    piece.depth(st, which, at).map(|z| (part, -z))
+                })
+                .collect(),
+        )
+    }
+
+    /// All owners of visible edges within the reach, ordered by the distance to each owner's closest stroke.
+    pub(super) fn edges_at(&self, st: &Staged, which: Which, at: P2, reach: f64, keep: impl Fn(Part) -> bool) -> Vec<Part> {
+        nearest_first(
+            self.pieces
+                .iter()
+                .filter_map(|piece| {
+                    let part = piece.part(st).filter(|p| keep(*p))?;
+                    self.edge_distance(st, which, at, reach, piece).map(|d| (part, d))
+                })
+                .collect(),
+        )
+    }
+
+    fn edge_distance(&self, st: &Staged, which: Which, at: P2, reach: f64, piece: &DisplayedPiece) -> Option<f64> {
+        if let Which::Elevation(_) = which {
+            let [lo, hi] = *piece.bounds(st, which);
+            if at.0 < lo[0] - reach || at.0 > hi[0] + reach || at.1 < lo[1] - reach || at.1 > hi[1] + reach {
+                return None;
+            }
+        }
+        self.edges(st, which, piece)
+            .iter()
+            .map(|(a, b)| geom::dist_to_segment(at, *a, *b))
+            .filter(|d| d.is_finite() && *d <= reach)
+            .min_by(f64::total_cmp)
     }
 
     /// `piece`'s edges as the view shows them: in plan its strokes; in an elevation its seen edges ([`seen_edges`]), each less
