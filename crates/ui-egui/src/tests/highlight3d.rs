@@ -138,6 +138,22 @@ fn the_pointer_over_a_form_or_a_nested_instance_lights_it_and_a_click_selects_it
 }
 
 #[test]
+fn tab_in_family_3d_highlights_then_selects_the_box_behind_the_top() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, pictures) = cabinet_kept(dir.path());
+    let (top, at) = in_3d(&h, &pictures, TOP);
+    let box_colour = in_3d(&h, &pictures, NESTED).0;
+    h.hover_at(at);
+    h.run();
+    assert!(blue(in_3d(&h, &pictures, TOP).0) > blue(top) + 20, "the pointer first lights the cabinet top");
+    key(&mut h, Key::Tab);
+    assert!(blue(in_3d(&h, &pictures, NESTED).0) > blue(box_colour) + 20, "Tab lights the box behind the top");
+    assert_eq!(in_3d(&h, &pictures, TOP).0, top, "the top returns to its ordinary colour");
+    click_at(&mut h, at);
+    assert_eq!(editor(&h).selected_nested(), Some(0), "the click takes the highlighted box");
+}
+
+#[test]
 fn a_reference_plane_or_line_selected_in_a_plan_is_drawn_in_3d_in_the_selection_s_colour() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, pictures) = cabinet_kept(dir.path());

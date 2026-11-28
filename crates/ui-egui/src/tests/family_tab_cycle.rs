@@ -3,7 +3,7 @@ use super::family_box_select::selected;
 use super::family_views::{click_family, editor, open, view};
 use super::*;
 use crate::editor::select_box::Picked;
-use bimcraft_core::family::views::Which;
+use bimcraft_core::family::views::{Side, Which};
 
 // The probe lies inside both forms, away from their edges, shape handles and the centre planes.
 const OVERLAP: &str = concat!(
@@ -26,6 +26,21 @@ fn tab_over_two_overlapping_forms_in_plan_selects_the_second_then_wraps() {
     key(&mut h, Key::Tab);
     click_family(&mut h, PROBE);
     assert_eq!(selected(&h), vec![Picked::Form(0)], "the next Tab wraps to the taller form");
+}
+
+#[test]
+fn tab_in_front_elevation_selects_the_farther_form_at_the_same_point() {
+    let (mut h, _) = open(OVERLAP, "Overlap");
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    let probe = [700.0, 0.0, 150.0];
+    click_family(&mut h, probe);
+    assert_eq!(selected(&h), vec![Picked::Form(1)], "the nearer front face takes the ordinary click");
+    key(&mut h, Key::Tab);
+    click_family(&mut h, probe);
+    assert_eq!(selected(&h), vec![Picked::Form(0)], "Tab reaches the farther form in elevation");
+    key(&mut h, Key::Tab);
+    click_family(&mut h, probe);
+    assert_eq!(selected(&h), vec![Picked::Form(1)], "the same pointer wraps back to the nearer face");
 }
 
 #[test]

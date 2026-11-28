@@ -243,6 +243,11 @@ fn front_and_back_pick_the_nearer_of_a_form_and_a_nested_disc_overlapping() {
         let (camera, _) = render::section_camera(&st.model, st.elevation(side).unwrap(), shown.view).unwrap();
         let surface = picture.point(&camera, f64::from(x), f64::from(y)).unwrap();
         assert_eq!(surface[1] > 250.0, nested, "the disc nearest the eye from the {side:?}");
+        // Both owners cover this pixel. The frontmost owner changes with the side of the elevation.
+        let displayed = st.displayed(which).unwrap();
+        let (front, rear) = if nested { (Part::Nested(0), Part::Form(0)) } else { (Part::Form(0), Part::Nested(0)) };
+        assert_eq!(displayed.face(&st, which, q, |_| true), Some(front));
+        assert_eq!(displayed.face(&st, which, q, |part| part != front), Some(rear));
         assert_eq!(form_at(&f, &values, &st, which, q), (!nested).then_some(0));
         assert_eq!(nested_at(&f, &values, &st, which, q), nested.then_some(0));
         let rim = st.to_view(which, [360.0, 500.0, 0.0]);
