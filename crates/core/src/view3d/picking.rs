@@ -10,29 +10,35 @@ pub struct PickCandidate {
 }
 
 /// Projection for the outlines used to pick and highlight a component's shared nested instances.
-pub struct NestedProjection {
+pub struct NestedProjection<'a> {
     project: Projector,
     section: Option<Clip>,
     section_box: Option<(P3, P3)>,
+    filled_caps: Option<(&'a Look, &'a Caps)>,
     pixels_per_point: f64,
 }
 
-impl NestedProjection {
+impl<'a> NestedProjection<'a> {
     /// What the parallel camera and clip of a section or elevation keep, in the camera's own pixels.
     pub fn section(camera: &Camera, clip: Clip) -> Self {
-        Self { project: camera.projector(), section: Some(clip), section_box: None, pixels_per_point: 1.0 }
+        Self { project: camera.projector(), section: Some(clip), section_box: None, filled_caps: None, pixels_per_point: 1.0 }
     }
 
     /// What an orbit camera and its section box keep, in points from the corner of the view.
-    pub fn orbit(camera: &Camera, section_box: Option<(P3, P3)>, pixels_per_point: f32) -> Self {
-        Self { project: camera.projector(), section: None, section_box, pixels_per_point: f64::from(pixels_per_point) }
+    pub fn orbit(camera: &Camera, section_box: Option<(P3, P3)>, pixels_per_point: f32, filled_caps: Option<(&'a Look, &'a Caps)>) -> Self {
+        Self { project: camera.projector(), section: None, section_box, filled_caps, pixels_per_point: f64::from(pixels_per_point) }
+    }
+
+    pub(crate) fn cap_look(&self, host: Id) -> Option<&'a Look> {
+        self.filled_caps.filter(|(_, caps)| caps.tris.iter().any(|tri| tri.owner == host)).map(|(look, _)| look)
     }
 
     /// Project the retained parts of a solid's triangles, including intersections with the clip planes.
-    pub(crate) fn piece(&self, triangles: &[[P3; 3]]) -> Vec<P2> {
+    pub(crate) fn piece(&self, triangles: &[[P3; 3]], fill_caps: bool) -> Vec<P2> {
         const CORNERS: [P2; 3] = [P2(0.0, 0.0), P2(1.0, 0.0), P2(0.0, 1.0)];
+        let caps = self.section_box.filter(|_| fill_caps).map_or_else(Vec::new, |cut| caps::mesh_box_caps(triangles, cut));
         let mut points = Vec::new();
-        for &tri in triangles {
+        for &tri in triangles.iter().chain(&caps) {
             // Clip in barycentric coordinates. Distances to each plane interpolate linearly
             // across the triangle, including the section's screen crop in a parallel camera.
             let mut ring: Option<Vec<P2>> = None;

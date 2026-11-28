@@ -600,28 +600,8 @@ impl Solid {
     /// line, level or along a sloped face; a convex mesh that `cut` allows is cut by the plane through the line, where its
     /// edges cross it (a tube across is its ring, an ellipse if it is oblique).
     pub(crate) fn cuts(&self, p: P2, u: P2, len: f64) -> Vec<Vec<P2>> {
-        // A closed mesh, cut where it is: a form that isn't convex (a frame, a chair) as it is, a hole in it a hole.
-        if let Solid::Mesh { tris, cut: true, .. } = self
-            && let Some(rings) = slice(tris, p, u, len)
-        {
-            return rings;
-        }
         if let Solid::Mesh { tris, cut: true, .. } = self {
-            let side = |q: P3| (P2(q[0], q[1]) - p).dot(u.perp());
-            let at = |q: P3| P2((P2(q[0], q[1]) - p).dot(u), q[2]);
-            let mut pts = Vec::new();
-            for [a, b, c] in tris {
-                for (x, y) in [(a, b), (b, c), (c, a)] {
-                    let (dx, dy) = (side(*x), side(*y));
-                    if dx.abs() < 1e-9 {
-                        pts.push(at(*x));
-                    } else if dx * dy < 0.0 {
-                        pts.push(at(*x) + (at(*y) - at(*x)) * (dx / (dx - dy)));
-                    }
-                }
-            }
-            let ring = geom::clip(&geom::clip(&geom::hull(pts), |q| q.0), |q| len - q.0);
-            return if ring.len() >= 3 && geom::area(&ring) > 1e-6 { vec![ring] } else { Vec::new() };
+            return mesh_cuts(tris, p, u, len);
         }
         self.across(p, u)
             .into_iter()
@@ -720,6 +700,28 @@ impl Solid {
             }
         }
     }
+}
+
+/// What the section line cuts from a mesh. An open mesh falls back to the hull of its intersections.
+fn mesh_cuts(tris: &[[P3; 3]], p: P2, u: P2, len: f64) -> Vec<Vec<P2>> {
+    if let Some(rings) = slice(tris, p, u, len) {
+        return rings;
+    }
+    let side = |q: P3| (P2(q[0], q[1]) - p).dot(u.perp());
+    let at = |q: P3| P2((P2(q[0], q[1]) - p).dot(u), q[2]);
+    let mut pts = Vec::new();
+    for [a, b, c] in tris {
+        for (x, y) in [(a, b), (b, c), (c, a)] {
+            let (dx, dy) = (side(*x), side(*y));
+            if dx.abs() < 1e-9 {
+                pts.push(at(*x));
+            } else if dx * dy < 0.0 {
+                pts.push(at(*x) + (at(*y) - at(*x)) * (dx / (dx - dy)));
+            }
+        }
+    }
+    let ring = geom::clip(&geom::clip(&geom::hull(pts), |q| q.0), |q| len - q.0);
+    if ring.len() >= 3 && geom::area(&ring) > 1e-6 { vec![ring] } else { Vec::new() }
 }
 
 /// Where the upright plane through the line from `p` along unit `u` cuts closed mesh `tris`, `len` along it, as rings of
