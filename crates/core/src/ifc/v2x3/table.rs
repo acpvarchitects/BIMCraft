@@ -785,13 +785,7 @@ pub(super) static ROWS: [Row; 302] = [
         kind: 'R',
         attributes: &[(4, true, ""), (5, true, "")],
     },
-    Row {
-        from: "IFCRELCONNECTSELEMENTS",
-        to: "IFCRELCONNECTSELEMENTS",
-        count: 7,
-        kind: 'R',
-        attributes: &[(5, true, ""), (6, true, "")],
-    },
+    Row { from: "IFCRELCONNECTSELEMENTS", to: "IFCRELCONNECTSELEMENTS", count: 7, kind: 'R', attributes: &[(5, true, ""), (6, true, "")] },
     Row {
         from: "IFCRELCONTAINEDINSPATIALSTRUCTURE",
         to: "IFCRELCONTAINEDINSPATIALSTRUCTURE",
