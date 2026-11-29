@@ -12026,7 +12026,7 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
     let types = if is_door { &m.types.door } else { &m.types.window };
     // Of a family's type, or one of the project's own.
     let family = string(c, p, "family")?;
-    let (type_name, family_sill) = match &family {
+    let (type_name, definition) = match &family {
         Some(name) => {
             let kind = if is_door { crate::family::Category::Door } else { crate::family::Category::Window };
             let f = m.families.get(name).filter(|f| f.category == kind).ok_or_else(|| {
@@ -12037,12 +12037,7 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
                 Some(t) => t,
                 None => f.types.keys().next().cloned().ok_or_else(|| bad(c, format!("family `{name}` has no type")))?,
             };
-            let values = f.values(&type_name, &BTreeMap::new()).map_err(|e| bad(c, e))?;
-            let sill = match values.get(crate::family::SILL) {
-                Some(crate::family::Val::Number(x)) => Some(*x),
-                _ => None,
-            };
-            (type_name, sill)
+            (type_name, Some(f))
         }
         None => (type_param(c, p, m, c)?, None),
     };
@@ -12063,16 +12058,24 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
         }
     };
     let offset = num(c, p, "offset")?.unwrap_or(along_at);
-    let default_sill = family_sill.unwrap_or_else(|| match &family {
-        Some(_) if is_door => 0.0,
-        Some(_) => 900.0,
+    let host_wall = m.wall(host);
+    let default_sill = match definition {
+        Some(f) => {
+            let thickness = host_wall.map_or(crate::family::DEFAULT_WALL, |w| m.thickness(w));
+            let values = f.values_in(&type_name, &BTreeMap::new(), thickness).map_err(|e| bad(c, e))?;
+            match values.get(crate::family::SILL) {
+                Some(crate::family::Val::Number(x)) => *x,
+                _ if is_door => 0.0,
+                _ => 900.0,
+            }
+        }
         None => types.get(&type_name).map_or(0.0, |t| t.sill),
-    });
+    };
     let sill = if is_door { 0.0 } else { num(c, p, "sill")?.unwrap_or(default_sill) };
     // Files and all geometry keep the sill relative to the host's own base. Only an explicitly requested different
     // level changes the placement datum; same-level raised walls keep their host-relative placement.
     let sill = if let Some(level) = requested_level
-        && let Some(w) = m.wall(host)
+        && let Some(w) = host_wall
         && level != w.level
     {
         m.elevation(level) + sill - m.own_base(w)
