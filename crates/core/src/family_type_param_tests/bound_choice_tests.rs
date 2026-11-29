@@ -134,10 +134,13 @@ fn a_sole_forwarded_choice_checks_the_longest_name_in_visible_symbol_text() {
     host["nested"].as_array_mut().unwrap().push(json!({"name":"Carrier","family":carrier}));
     host["nested_instances"] = json!([{"family":"Carrier","type":"C"}]);
     let mut s = Session::new();
-    run(&mut s, "family", host);
+    run(&mut s, "family", host.clone());
     let place = |name: &str| json!({"family":"Named symbol host","type":"H","at":[0,0],"params":{"Foot":choice(name,"Normal")}});
-    let guid = s.model.families["Named symbol host"].nested_instances[0].guid;
-    let edit = json!({"name":"Named symbol host","nested_instance":{"guid":guid,"params":{"Choice":"Foot"}}});
+    let association = |s: &Session| {
+        let guid = s.model.families["Named symbol host"].nested_instances[0].guid;
+        json!({"name":"Named symbol host","nested_instance":{"guid":guid,"params":{"Choice":"Foot"}}})
+    };
+    let edit = association(&s);
     let error = match s.execute("family", &edit) {
         Err(error) => error,
         Ok(_) => {
@@ -150,5 +153,15 @@ fn a_sole_forwarded_choice_checks_the_longest_name_in_visible_symbol_text() {
         error.contains("parameter `Foot`") && error.contains(long) && error.contains("its text is longer than 256 characters"),
         "{error}"
     );
+    assert!(s.model.families["Named symbol host"].nested_instances[0].params.is_empty());
     run(&mut s, "component", place(long));
+
+    // Both shorter names can actually be forwarded and placed when the overlong option is absent.
+    host["nested"].as_array_mut().unwrap().retain(|n| n["name"] != long);
+    let mut short = Session::new();
+    run(&mut short, "family", host);
+    let edit = association(&short);
+    run(&mut short, "family", edit);
+    run(&mut short, "component", place("Safe"));
+    run(&mut short, "component", place(&medium));
 }

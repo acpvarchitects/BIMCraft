@@ -194,11 +194,14 @@ impl Family {
     /// The families it nests of category `of`, each with each of its types, in the order it nests them: what a family type
     /// parameter of that category may pick (T24).
     pub fn choices(&self, of: Category) -> Vec<(String, String)> {
+        self.choice_names(of).map(|(family, ty)| (family.to_owned(), ty.to_owned())).collect()
+    }
+
+    fn choice_names(&self, of: Category) -> impl Iterator<Item = (&str, &str)> {
         self.nested
             .iter()
-            .filter(|n| n.family.category == of)
-            .flat_map(|n| n.family.types.keys().map(|t| (n.name.clone(), t.clone())))
-            .collect()
+            .filter(move |n| n.family.category == of)
+            .flat_map(|n| n.family.types.keys().map(move |ty| (n.name.as_str(), ty.as_str())))
     }
 
     /// Whether `v` is a value family type parameter `p` may hold: none, or a family it nests of `p`'s category and one of that
@@ -302,14 +305,13 @@ impl Family {
                 }
             }
             for (source, (of, forwarded)) in sources {
-                // Geometry in a fixed child with only this selector uses its own parameter defaults for named alternatives.
-                let check_named = inst.label.is_some() || inst.params.len() > 1;
-                let choices = check_named
-                    .then_some(&self.nested)
-                    .into_iter()
-                    .flatten()
-                    .filter(|n| n.family.category == of)
-                    .flat_map(|n| n.family.types.keys().map(move |ty| Some((n.name.as_str(), ty.as_str()))));
+                // For a fixed child whose only binding is this selector, the child's own validation already covered
+                // the named geometries at its defaults. Its plan text can still change when it spells the forwarded choice.
+                let check_geometry = inst.label.is_some() || inst.params.len() > 1;
+                if !check_geometry && let Some(binding) = inst.params.keys().next() {
+                    self.check_bound_choice_text(i, ty, source, of, binding, values)?;
+                }
+                let choices = check_geometry.then(|| self.choice_names(of)).into_iter().flatten().map(Some);
                 // A labelled instance's own fallback is in this catalog. Forwarding none can reach a fallback
                 // available only in the child, with the other parameters supplied by this instance.
                 for pick in choices.chain(forwarded.then_some(None)) {
@@ -331,6 +333,65 @@ impl Family {
         Ok(())
     }
 
+    /// With a single Family Type association, only fields that read it can lengthen a label. All such fields take
+    /// the same name, including through choice formulas. Trying the longest name therefore checks every named value.
+    fn check_bound_choice_text(
+        &self,
+        i: usize,
+        ty: &str,
+        source: &str,
+        of: Category,
+        binding: &str,
+        values: &BTreeMap<String, Val>,
+    ) -> Result<(), String> {
+        let Some((child, own, placed)) = self.placed_instance(i, values)? else { return Ok(()) };
+        if !placed.level() {
+            return Ok(());
+        }
+        let mut labels = Vec::new();
+        let mut read = HashMap::new();
+        for (index, symbol) in child.symbols.iter().enumerate() {
+            let Some(text) = &symbol.text else { continue };
+            if let Some(visible) = &symbol.visible
+                && number(visible, &own, &mut read)? == 0.0
+            {
+                continue;
+            }
+            for field in fields(&text.value)? {
+                if let Some(p) = child.parameters.iter().find(|p| p.name == field && p.kind == Kind::FamilyType)
+                    && child.choice_source(p, &own)?.name == binding
+                {
+                    labels.push(index);
+                    break;
+                }
+            }
+        }
+        if labels.is_empty() {
+            return Ok(());
+        }
+        let Some(pick) = self.choice_names(of).max_by_key(|(family, ty)| family.chars().count() + ty.chars().count()) else {
+            return Ok(());
+        };
+        if values.get(source).and_then(Val::chosen) == Some(pick) {
+            return Ok(());
+        }
+        let check = || {
+            let trial = self.bound_choice_values(ty, source, Some(pick))?;
+            let (child, own) = self.chosen_values(&self.nested_instances[i], &trial)?;
+            for index in labels {
+                child.symbol_mark(index, &own, None)?;
+            }
+            Ok(())
+        };
+        check().map_err(|e| choice_error(i, source, pick, e))
+    }
+
+    fn bound_choice_values(&self, ty: &str, source: &str, pick: Option<(&str, &str)>) -> Result<BTreeMap<String, Val>, String> {
+        let choice = pick.map_or_else(Val::no_choice, |(family, ty)| Val::Choice { family: family.into(), type_name: ty.into() });
+        // Reporting dimensions measure from the authored references, just as they do on a placed component.
+        self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))
+    }
+
     fn bound_choice_triangles(
         &self,
         flexed: &Family,
@@ -340,9 +401,7 @@ impl Family {
         pick: Option<(&str, &str)>,
         meter: &mut Meter,
     ) -> Result<usize, String> {
-        let choice = pick.map_or_else(Val::no_choice, |(family, ty)| Val::Choice { family: family.into(), type_name: ty.into() });
-        // Reporting dimensions measure from the authored references, just as they do on a placed component.
-        let trial = self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))?;
+        let trial = self.bound_choice_values(ty, source, pick)?;
         // Placement draws plan symbols on the authored frame and builds solid geometry on the flexed frame.
         self.instance_marks(i, &trial, None, meter)?;
         Ok(flexed.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
