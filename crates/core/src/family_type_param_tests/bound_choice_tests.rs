@@ -81,3 +81,38 @@ fn a_dependency_first_chain_of_choice_aliases_uses_the_resolved_base_parameter()
     let error = err(&mut s, "family", json!({"name":"Cabinet", "nested_instance":{"guid":guid,"params":{"Recess":10}}}));
     assert!(error.contains("parameter `Handle` picks `Pull`'s type `Shallow`"), "{error}");
 }
+
+#[test]
+fn a_sole_forwarded_choice_checks_the_empty_symbol_before_an_instance_switch_can_reach_it() {
+    let safe = part("generic", "Normal", 4.0, 4.0, 3.0, false);
+    let carrier = json!({"category":"casework", "types":{"C":{}},
+        "parameters":[{"name":"Choice","kind":"familytype","of":"generic","value":choice("Safe","Normal")}],
+        "nested":[{"name":"Safe","family":safe}],
+        "symbols":[{"text":{"at":[0,0],"height":10,"value":"{Choice}"}}]});
+    let mut host = part("furniture", "H", 40.0, 40.0, 4.0, false);
+    host["name"] = json!("Foot symbol carrier");
+    host["parameters"] = json!([
+        {"name":"ShowFoot","kind":"yesno","instance":true,"value":true},
+        {"name":"Preferred","kind":"familytype","of":"generic","value":choice("Safe","Normal")},
+        {"name":"Empty","kind":"familytype","of":"generic","value":null},
+        {"name":"ActiveFoot","kind":"familytype","of":"generic","formula":"if(ShowFoot, Preferred, Empty)"}
+    ]);
+    host["nested"] = json!([{"name":"Safe","family":safe}, {"name":"Carrier","family":carrier}]);
+    host["nested_instances"] = json!([{"family":"Carrier","type":"C"}]);
+    let mut s = Session::new();
+    run(&mut s, "family", host);
+    let placement = |show| json!({"family":"Foot symbol carrier", "type":"H", "at":[0,0], "params":{"ShowFoot":show}});
+    let guid = s.model.families["Foot symbol carrier"].nested_instances[0].guid;
+    let edit = json!({"name":"Foot symbol carrier", "nested_instance":{"guid":guid,"params":{"Choice":"ActiveFoot"}}});
+    let error = match s.execute("family", &edit) {
+        Err(error) => error,
+        Ok(_) => {
+            run(&mut s, "component", placement(true));
+            let failure = err(&mut s, "component", placement(false));
+            panic!("one association accepted an empty symbol until ShowFoot was turned off: {failure}");
+        }
+    };
+    assert!(error.contains("parameter `Preferred` passes no choice") && error.contains("its text is empty"), "{error}");
+    assert!(s.model.families["Foot symbol carrier"].nested_instances[0].params.is_empty());
+    run(&mut s, "component", placement(false));
+}

@@ -737,9 +737,14 @@ fn the_association_check_grows_with_the_choices_not_their_square() {
             .fold(f64::INFINITY, f64::min);
         let builds = take_validation_build_peak();
         println!("4 × {n} types: peak {builds} nested builds per validation, {} below {MAX_NESTED_BUILDS}", MAX_NESTED_BUILDS - builds);
-        (seconds, builds)
+        run(&mut s, "family", json!({"name":"Cabinet","parameter":{"name":"Pick","value":choice("F0","T0")}}));
+        let named_builds = take_validation_build_peak();
+        println!("4 × {n} types and a named default: peak {named_builds} nested builds with the empty choice checked");
+        assert!(named_builds <= builds * 2, "one extra empty trial is sufficient");
+        (seconds, builds, named_builds)
     };
-    let ((small, small_builds), (large, large_builds)) = (timed(250), timed(1000));
+    let ((small, small_builds, small_named), (large, large_builds, large_named)) = (timed(250), timed(1000));
+    assert_eq!(small_named, large_named, "the empty trial does not enumerate the other named choices");
     assert!(small_builds > 0, "the fixture validates a nested instance");
     assert_eq!(large_builds, small_builds, "extra choices forwarded without geometric overrides need no more nested builds");
     assert!(large < 20.0, "4 × 1000 types took {large} s a command");
