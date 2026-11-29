@@ -38,7 +38,7 @@ pub(super) fn keep_cutters(g: &mut Family) -> bool {
             nested.visible = Some(Expr::Number(0.0));
         }
         child.symbols.clear();
-        child.model_lines.clear();
+        // The staged component draws only its top-level model lines. The child's own lines still drive its constraints.
     }
     true
 }

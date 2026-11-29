@@ -1873,10 +1873,7 @@ impl BimApp {
     /// none of its own, the whole component's, as Remove Paint took off before.
     pub(crate) fn paint_component_face(&mut self, id: bimcraft_core::model::Id, at: bimcraft_core::paint::FaceAt, remove: bool) {
         let model = Arc::clone(&self.session.model);
-        if let Some(bimcraft_core::model::Element::Component(c)) = model.elements.get(id)
-            && let Some(f) = model.families.get(&c.family).and_then(|f| f.family_at(&at.nested))
-            && f.nested_cut_face(&at.face)
-        {
+        if model.component_nested_cut_face(id, &at) {
             return;
         }
         let Some((target, rest)) = model.face_owner(id, &at.nested) else { return };
