@@ -84,7 +84,7 @@ fn family_hits_3d(
             .unwrap_or_default();
         for part in picture.into_iter().chain(others) {
             let hit = picked_3d(part);
-            if staged.part.values().any(|p| *p == part) && !hits.contains(&hit) {
+            if staged.visible_parts.contains(&part) && !hits.contains(&hit) {
                 hits.push(hit);
             }
         }

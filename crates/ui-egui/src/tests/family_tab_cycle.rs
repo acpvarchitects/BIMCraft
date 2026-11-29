@@ -86,10 +86,16 @@ fn modifiers_apply_to_the_form_chosen_with_tab() {
 
 #[test]
 fn a_double_click_edits_the_form_chosen_with_tab() {
-    let (mut h, _) = open(OVERLAP, "Overlap");
+    // Each queued button event consumes a frame. Keep both clicks within the desktop double-click interval.
+    let mut h = app_at(OVERLAP, 0.05);
+    h.set_size(vec2(1600.0, 1200.0));
+    h.state_mut().edit_family("Overlap");
+    h.run();
     view(&mut h, Some(Which::Plan));
+    h.run_steps(15);
     hover_family(&mut h, PROBE);
     key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit(), Some(Picked::Form(1)));
     let p = editor(&h).views.screen_of(PROBE).unwrap();
     for down in [true, false, true, false] {
         h.event(button(p, down));
@@ -145,7 +151,7 @@ fn hidden_and_pinned_forms_are_excluded_by_the_selection_settings() {
 #[test]
 fn free_selection_steps_the_stacked_sill_independently_of_the_tool_and_drags_it() {
     use bimcraft_core::family::REF_LEVEL;
-    let script = r#"family {"name":"Loose Sill","category":"window","types":{"T":{}},"ref_planes":[{"guid":"f1000000-0000-4000-8000-000000000004","name":"Sill","start":[-1500,0,0],"end":[1500,0,0],"up":[0,1,0]}],"forms":[{"plane":"xz","profile":[[-450,0],[450,0],[450,1200],[-450,1200]],"from":-40,"to":40}]}"#;
+    let script = r#"family {"name":"Loose Sill","category":"window","parameters":[{"name":"Width","value":900},{"name":"Height","value":1200}],"types":{"T":{}},"ref_planes":[{"guid":"f1000000-0000-4000-8000-000000000004","name":"Sill","start":[-1500,0,0],"end":[1500,0,0],"up":[0,1,0]}],"forms":[{"plane":"xz","profile":[[-450,0],[450,0],[450,1200],[-450,1200]],"from":-40,"to":40}]}"#;
     let (mut h, _) = open(script, "Loose Sill");
     view(&mut h, Some(Which::Elevation(Side::Front)));
     let probe = [-1300.0, 0.0, 0.0];
