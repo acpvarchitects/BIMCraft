@@ -17887,6 +17887,15 @@ fn family_changes(was: Option<&crate::family::Family>, now: &crate::family::Fami
         "changed": now.types.iter().filter(|(k, v)| was.is_some_and(|w| w.types.get(*k).is_some_and(|o| o != *v))).map(|(k, _)| k.clone())
             .collect::<Vec<_>>(),
     });
+    let previous_cut_host: BTreeMap<_, _> = was.into_iter().flat_map(|f| &f.nested).map(|n| (n.name.as_str(), n.cut_host)).collect();
+    let cut_host: Vec<_> = now
+        .nested
+        .iter()
+        .filter_map(|entry| {
+            let before = *previous_cut_host.get(entry.name.as_str())?;
+            (before != entry.cut_host).then(|| json!({"name": entry.name, "from": before, "to": entry.cut_host}))
+        })
+        .collect();
     json!({
         "parameters": parameters,
         "types": types,
@@ -17900,7 +17909,7 @@ fn family_changes(was: Option<&crate::family::Family>, now: &crate::family::Fami
         "parameters_renamed": patches.params_renamed.iter().map(|(a, b)| json!({"from": a, "to": b})).collect::<Vec<_>>(),
         "component_values_changed": patches.component_ops.len(),
         "options": now.options_changed(was),
-        "nested": {"loaded": patches.nested_loaded, "deleted": patches.nested_deleted},
+        "nested": {"loaded": patches.nested_loaded, "deleted": patches.nested_deleted, "cut_host": cut_host},
         "nested_instances": {"replaced": patches.instances_replaced, "patched": patches.instances_patched,
             "added": patches.instances_added, "deleted": patches.instances_deleted},
         "deleted": false,
