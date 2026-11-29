@@ -2760,7 +2760,7 @@ msgstr ""
 msgid "Choose Amendments…"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:912
+#: crates/ui-egui/src/adaptive_view.rs:965
 msgid "Choose Point and click on the work plane."
 msgstr ""
 
@@ -3159,7 +3159,7 @@ msgstr ""
 msgid "Click on the top: a point there, the Options Bar's offset over the surface, or at its Absolute elevation."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:240
+#: crates/ui-egui/src/adaptive_view.rs:275
 msgid "Click on the work plane for a reference point, on a line for a point hosted on it."
 msgstr ""
 
@@ -3181,7 +3181,7 @@ msgstr ""
 msgid "Click points along what to measure: each length and the total read beside them. Click the first point again to close it and read its area; Enter ends the chain, Esc clears it."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:241
+#: crates/ui-egui/src/adaptive_view.rs:276
 msgid "Click points or the work plane; click the first point again to close the profile."
 msgstr ""
 
@@ -3286,7 +3286,7 @@ msgstr ""
 msgid "Click the next point; Enter or Esc ends the chain, Shift keeps it square. Tab steps length and angle, or the wall's lines; Backspace or Ctrl+Z takes back the last point and wall; Q pins a guide."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:242
+#: crates/ui-egui/src/adaptive_view.rs:277
 msgid "Click the next point; the first again closes the profile; Enter or Escape finishes it open."
 msgstr ""
 
@@ -3438,12 +3438,12 @@ msgstr ""
 msgid "Click to select what the view cuts or sees; the middle button pans, the wheel zooms."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:238
-msgid "Click to select, Ctrl adds; drag a box to select (left to right what is inside it, right to left what it touches); drag a point or a gizmo arrow to move it; Shift and the middle button orbit."
-msgstr ""
-
 #: crates/ui-egui/src/lib.rs:7133
 msgid "Click to select, Tab for what's underneath, Ctrl adds, Shift takes away; drag to box or to move."
+msgstr ""
+
+#: crates/ui-egui/src/adaptive_view.rs:273
+msgid "Click to select, Tab for what's underneath, Ctrl adds; box: left to right inside, right to left touching; drag a point or arrow to move; Shift+middle orbits."
 msgstr ""
 
 #: crates/ui-egui/src/lib.rs:7071
@@ -3498,7 +3498,7 @@ msgstr ""
 msgid "Click where it ends: the top folds along it. Esc cancels."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:245
+#: crates/ui-egui/src/adaptive_view.rs:280
 msgid "Click where it goes."
 msgstr ""
 
@@ -3514,7 +3514,7 @@ msgstr ""
 msgid "Click where its run ends: past its top, one run, as high as the Options Bar says; short of it, a landing. Esc cancels."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:247
+#: crates/ui-egui/src/adaptive_view.rs:282
 msgid "Click where the angle ends."
 msgstr ""
 
@@ -4270,7 +4270,7 @@ msgstr ""
 msgid "Copy to Clipboard (Ctrl+C): what is selected, or the lines picked in a sketch, for Paste"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:244
+#: crates/ui-egui/src/adaptive_view.rs:279
 #: crates/ui-egui/src/editor/modify.rs:443
 msgid "Copy: click the point to copy from."
 msgstr ""
@@ -10440,7 +10440,7 @@ msgstr ""
 msgid "Move up"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:243
+#: crates/ui-egui/src/adaptive_view.rs:278
 #: crates/ui-egui/src/editor/modify.rs:442
 msgid "Move: click the point to move from."
 msgstr ""
@@ -12316,7 +12316,7 @@ msgstr ""
 msgid "Pick a plane: click a reference plane or a datum in the view."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:234
+#: crates/ui-egui/src/adaptive_view.rs:269
 msgid "Pick a plane: one of a point's planes, the level or a reference plane; Escape gives up."
 msgstr ""
 
@@ -14556,7 +14556,7 @@ msgstr ""
 msgid "Rotate: click the centre of rotation."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:246
+#: crates/ui-egui/src/adaptive_view.rs:281
 msgid "Rotate: click where the angle starts, about the centre shown."
 msgstr ""
 
@@ -22600,4 +22600,7 @@ msgstr ""
 #~ msgstr ""
 #: crates/ui-egui/src/lib.rs:6453
 #~ msgid "Cut Geometry (CU): pick a wall, then a component whose voids cut it; Uncut Geometry takes a cut back"
+#~ msgstr ""
+#: crates/ui-egui/src/adaptive_view.rs:259
+#~ msgid "Click to select, Ctrl adds; drag a box to select (left to right what is inside it, right to left what it touches); drag a point or a gizmo arrow to move it; Shift and the middle button orbit."
 #~ msgstr ""
