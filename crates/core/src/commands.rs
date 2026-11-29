@@ -17436,7 +17436,9 @@ fn family(s: &mut Session, p: &Value) -> R {
                 // Its sketch and a Blend's top in the host's axes; a sweep's profiles apart, each in its own plane's axes.
                 let mut sketch = listed(&x.sketch);
                 sketch.extend(listed(&x.top));
-                let mut out = json!({"guid": x.guid, "id": x.id, "from": x.from, "to": x.to, "sketch": sketch});
+                let from = crate::family::worth(&x.from, &values)?;
+                let to = crate::family::worth(&x.to, &values)?;
+                let mut out = json!({"guid": x.guid, "id": x.id, "from": from, "to": to, "sketch": sketch});
                 if let Some(sw) = &x.sweep {
                     let mut profiles = vec![listed(&sw.profile)];
                     if !sw.end.is_empty() {
@@ -17444,9 +17446,10 @@ fn family(s: &mut Session, p: &Value) -> R {
                     }
                     out["profiles"] = json!(profiles);
                 }
-                out
+                Ok(out)
             })
-            .collect();
+            .collect::<Result<_, String>>()
+            .map_err(|e| bad(c, e))?;
         // Each reference line where the type has it: turned and moved by its constraints (F7c).
         let lines: Vec<Value> = flexed.lines.iter().map(|l| json!({"guid": l.guid, "id": l.id, "start": l.start, "end": l.end})).collect();
         let lengths = f.measured(&values).map_err(|e| bad(c, e))?;
