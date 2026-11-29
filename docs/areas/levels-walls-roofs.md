@@ -152,6 +152,7 @@ takes that outline, and its `Qto_SpaceBaseQuantities` give both whichever is set
 the centre lines, `NetFloorArea` and `NetPerimeter` at the faces, `Height` (the room's Unbounded Height) and `GrossVolume` and `NetVolume`. Walls, slabs, doors and windows
 carry theirs too (`ifc::wall_quantities`): a wall its `Length` on its axis, `Width`, `Height` and side and volume, gross and less the
 doors and windows in it. For an opening cut by its family's voids, `NetVolume` deducts their intersection with the wall.
+`NetSideArea` deducts the opening's area on the wall's middle surface, following the length of a curved wall.
 Overlapping voids remove the shared material once. A level wall measures its gross volume along its axis, with joins aside.
 An attached wall omits `Height` because it varies and integrates its clipped prisms, including joins. Side areas are omitted
 for an attached wall of unknown thickness.

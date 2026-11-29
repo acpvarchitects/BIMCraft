@@ -1449,33 +1449,52 @@ fn member_quantities(
     values
 }
 
-/// Volume removed by the shaped openings after rectangular openings have been taken out of the wall. Cutting each
-/// remaining prism by every void handles overlaps, wall ends, and the bases and tops of attached walls.
-fn shaped_cut_volume(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> Option<f64> {
+struct WallCutQuantities {
+    volume: f64,
+    middle_area: Option<f64>,
+}
+
+/// Material removed after rectangular openings have been taken out of the wall. Cutting each remaining prism by
+/// every void handles overlaps, wall ends, and the bases and tops of attached walls. Its middle follows its axis.
+fn shaped_cut_quantities(m: &Model, id: Id, wl: &crate::model::Wall, voids: &[Vec<[P3; 3]>]) -> Option<WallCutQuantities> {
+    let mut cut = WallCutQuantities { volume: 0.0, middle_area: Some(0.0) };
     if voids.is_empty() {
-        return Some(0.0);
+        return Some(cut);
     }
     use crate::view3d::{cross, dot, sub};
     let volume = |tris: &[[P3; 3]]| {
         let Some([origin, _, _]) = tris.first().copied() else { return 0.0 };
         tris.iter().map(|[a, b, c]| dot(sub(*a, origin), cross(sub(*b, origin), sub(*c, origin)))).sum::<f64>().abs() / 6.0
     };
-    let mut cut = 0.0;
+    let axis = Axis::of(wl);
+    let middle = axis.points(0.0, axis.length(), walls::centre(m, wl));
+    let middle_area = |tris: &[[P3; 3]]| {
+        middle.windows(2).try_fold(0.0, |area, span| {
+            let along = span[1] - span[0];
+            let regions = crate::view3d::slice(tris, span[0], along.unit(), along.length())?;
+            Some(area + regions.iter().map(|r| crate::geom::area(r).abs()).sum::<f64>())
+        })
+    };
     let mut meter = crate::csg::Meter::default();
     for mut triangles in crate::view3d::own_meshes(m, id, None) {
-        let before = volume(&triangles);
+        if voids.iter().all(|v| crate::csg::misses(&triangles, v)) {
+            continue;
+        }
+        let before_volume = volume(&triangles);
+        let before_area = middle_area(&triangles);
         for void in voids {
             if !triangles.is_empty() && !crate::csg::misses(&triangles, void) {
                 triangles = crate::csg::subtract(&triangles, void, &mut meter).ok()?;
             }
         }
-        cut += (before - volume(&triangles)).max(0.0);
+        cut.volume += (before_volume - volume(&triangles)).max(0.0);
+        cut.middle_area = cut.middle_area.zip(before_area).zip(middle_area(&triangles)).map(|((total, a), b)| total + (a - b).max(0.0));
     }
     Some(cut)
 }
 
 /// A wall’s length, thickness, side areas and volumes for `Qto_WallBaseQuantities`. Rectangular openings use their
-/// clipped dimensions. For NetVolume, a family with its own voids takes only the material it actually cuts.
+/// clipped dimensions. A family with its own voids takes the volume it cuts and the area it cuts at mid-thickness.
 fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, openings: &[&Element]) -> Vec<(&'static str, &'static str, f64)> {
     let (length, width) = (Axis::of(wl).length(), m.thickness(wl));
     let height = m.top_z(wl) - m.base_z(wl);
@@ -1492,12 +1511,14 @@ fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, openings: &[&Elem
         }
         voids.extend(cuts);
     }
-    let cut_volume = shaped_cut_volume(m, id, &voids);
+    let cut = shaped_cut_quantities(m, id, wl, &voids);
+    let middle_area = cut.as_ref().and_then(|c| c.middle_area);
     let mut values = vec![("Length", "LENGTH", length), ("Width", "LENGTH", width)];
     if wl.attach_top.is_none() && wl.attach_base.is_none() {
         let gross = length * height;
-        let net = (gross - all_rectangles).max(0.0);
-        let volume = cut_volume.map_or(net * width, |cut| ((gross - plain_rectangles) * width - cut).max(0.0));
+        let rectangles = (gross - all_rectangles).max(0.0);
+        let net = middle_area.map_or(rectangles, |area| (gross - plain_rectangles - area).max(0.0));
+        let volume = cut.map_or(rectangles * width, |cut| ((gross - plain_rectangles) * width - cut.volume).max(0.0));
         values.extend([
             ("Height", "LENGTH", height),
             ("GrossSideArea", "AREA", gross / 1e6),
@@ -1510,9 +1531,11 @@ fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, openings: &[&Elem
         let gross = volume(walls::prisms(m, id, false));
         let net = volume(walls::prisms(m, id, true));
         // If the CSG budget is exceeded the wall's 3D geometry uses the rectangular openings too.
-        let net_volume = cut_volume.map_or_else(|| volume(walls::prisms_rect_in(m, id, None)), |cut| (net - cut).max(0.0));
+        let rectangular_net = || volume(walls::prisms_rect_in(m, id, None));
+        let net_volume = cut.map_or_else(rectangular_net, |cut| (net - cut.volume).max(0.0));
         if width > 0.0 {
-            values.extend([("GrossSideArea", "AREA", gross / width / 1e6), ("NetSideArea", "AREA", net / width / 1e6)]);
+            let side = middle_area.map_or_else(|| rectangular_net() / width, |area| (net / width - area).max(0.0));
+            values.extend([("GrossSideArea", "AREA", gross / width / 1e6), ("NetSideArea", "AREA", side / 1e6)]);
         }
         values.extend([("GrossVolume", "VOLUME", gross / 1e9), ("NetVolume", "VOLUME", net_volume / 1e9)]);
     }
