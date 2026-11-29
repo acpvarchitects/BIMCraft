@@ -86,7 +86,7 @@ fn removing_a_historical_face_plane_cannot_retarget_a_saved_dimension() {
         s.execute("family", &definition).unwrap();
         let (opened, omitted) = Model::read(&s.model.to_json().unwrap()).unwrap();
         assert!(omitted.is_empty());
-        s.model = opened;
+        s.model = opened.into();
         let query = json!({"name":"Lined Door","solve":"A","wall_thickness":300});
         assert_eq!(s.execute("family", &query).unwrap()["forms"][form][end], json!(-y));
         let saved = s.model.to_json().unwrap();
