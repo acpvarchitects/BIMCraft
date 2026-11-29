@@ -6536,9 +6536,22 @@ impl Model {
     /// The nominal jambs and sill/head of an opening visible at `cut`. For a family that cuts its wall
     /// with voids, their heights determine visibility. The jambs remain the opening's dimension references.
     pub fn opening_hole(&self, e: &Element, cut: f64) -> Option<crate::walls::Hole> {
+        self.opening_hole_near(e, cut, |_| true)
+    }
+
+    /// Check the nominal jambs against the pointer's reach before looking up a hosted family's cut heights.
+    pub(crate) fn opening_hole_near(
+        &self,
+        e: &Element,
+        cut: f64,
+        near: impl FnOnce(crate::walls::Hole) -> bool,
+    ) -> Option<crate::walls::Hole> {
         let (Element::Door(o) | Element::Window(o)) = e else { return None };
         let wall = self.wall(o.host)?;
         let h = crate::walls::hole(self, wall, e, o)?;
+        if !near(h) {
+            return None;
+        }
         let Some(name) = &o.family else { return h.at_height(cut, std::iter::empty()) };
         let heights = self.derived.opening_heights(self, name, o, self.thickness(wall), || {
             self.opening_voids_local(e).iter().map(|v| Self::void_height(v)).collect()
