@@ -102,6 +102,8 @@ pub enum Keep {
 #[derive(Debug, Default)]
 pub struct Meter {
     builds: usize,
+    cutter_triangles: usize,
+    cuts: csg::Meter,
 }
 
 impl Meter {
@@ -134,6 +136,17 @@ impl Placed {
         std::array::from_fn(|k| self.x[k] * v[0] + self.y[k] * v[1] + self.z[k] * v[2])
     }
 
+    /// Place a mesh in host axes, keeping its faces oriented outwards.
+    fn triangles(&self, tris: &mut [[P3; 3]]) {
+        let mirrored = !self.right_handed();
+        for tri in tris {
+            *tri = tri.map(|p| self.point(p));
+            if mirrored {
+                tri.swap(1, 2);
+            }
+        }
+    }
+
     fn right_handed(&self) -> bool {
         dot(cross(self.x, self.y), self.z) > 0.0
     }
@@ -145,7 +158,15 @@ impl Placed {
 }
 
 /// A nested instance worked out: its family, that family's values, and where it stands.
-type Instanced<'a> = (&'a Family, BTreeMap<String, Val>, Placed);
+type Instanced<'a> = (&'a NestedFamily, BTreeMap<String, Val>, Placed);
+
+/// A direct child's tagged void in host axes, with the bounds used for each candidate solid.
+pub(super) struct HostCutter {
+    pub(super) solid: kernel::MeshSolid,
+    pub(super) bounds: (P3, P3),
+    pub(super) instance: usize,
+    pub(super) form: usize,
+}
 
 /// A shared nested instance where its host places it (T6b): what a project makes an element of its own of, for each
 /// component of the host. `path` names it by the GUIDs of the nested instances from the host's down to it (one for an
@@ -169,6 +190,12 @@ pub fn find<'a>(list: &'a [NestedFamily], name: &str) -> Option<&'a NestedFamily
 }
 
 impl Family {
+    /// An opening whose face is identified by a placed nested instance. Saved face paint only names the
+    /// host's own cutting forms, so neither Paint nor Remove Paint acts on such a face.
+    pub fn nested_cut_face(&self, key: &FormFace) -> bool {
+        matches!(key, FormFace::Cut { by, .. } if self.nested_instances.iter().any(|inst| inst.guid == *by && !by.is_nil()))
+    }
+
     /// The family it nests under `name`.
     pub fn nested_family(&self, name: &str) -> Option<&NestedFamily> {
         find(&self.nested, name)
@@ -346,13 +373,18 @@ impl Family {
         let (s, c) = angle.to_radians().sin_cos();
         let (x, y, z) = (add(mul(frame.x, c), mul(frame.y, s)), add(mul(frame.x, -s), mul(frame.y, c)), frame.z);
         // Its family stands by its origin at the point it is placed at (O1), as a component does.
-        let origin = crate::hosting::Placement::by_origin(frame.point(P2(x_at, y_at), offset), [x, y, z], false, nested.origin()).origin;
+        let origin =
+            crate::hosting::Placement::by_origin(frame.point(P2(x_at, y_at), offset), [x, y, z], false, nested.family.origin()).origin;
         let placed = Placed { origin, x, y, z };
         Ok(Some((nested, own, placed)))
     }
 
     /// The selected child and its evaluated parameter values, including its host's bindings.
-    fn chosen_values(&self, inst: &NestedInstance, values: &BTreeMap<String, Val>) -> Result<(&Family, BTreeMap<String, Val>), String> {
+    fn chosen_values(
+        &self,
+        inst: &NestedInstance,
+        values: &BTreeMap<String, Val>,
+    ) -> Result<(&NestedFamily, BTreeMap<String, Val>), String> {
         let (family, type_name) = self.chosen(inst, values);
         let nested = self.nested_family(family).ok_or_else(|| format!("it places `{family}`, which it doesn't nest"))?;
         let seeds = self.instance_seeds(inst, &nested.family, values)?;
@@ -361,7 +393,7 @@ impl Family {
             _ => DEFAULT_WALL,
         };
         let own = nested.family.values_seeded(type_name, &BTreeMap::new(), wall, &seeds).map_err(|e| format!("`{family}`: {e}"))?;
-        Ok((&nested.family, own))
+        Ok((nested, own))
     }
 
     /// The definition and effective values at a shared project occurrence's authored path.
@@ -369,7 +401,7 @@ impl Family {
         let (first, rest) = path.split_first()?;
         let inst = self.nested_instances.iter().find(|i| i.guid == *first)?;
         let (child, own) = self.chosen_values(inst, values).ok()?;
-        if rest.is_empty() { Some((child, own)) } else { child.nested_values(rest, &own) }
+        if rest.is_empty() { Some((&child.family, own)) } else { child.family.nested_values(rest, &own) }
     }
 
     /// Its nested instances' pieces, sized by `values` (the host's), where each stands in it.
@@ -381,6 +413,83 @@ impl Family {
         Ok(out)
     }
 
+    /// Resolve each instance once for both its cutters and the nested pieces emitted after the host's own solids.
+    pub(super) fn build_cut_by_nested<'a>(
+        &'a self,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        meter: &mut Meter,
+    ) -> Result<Vec<Piece>, String> {
+        let mut placed = Vec::new();
+        let mut tools = Vec::new();
+        for i in 0..self.nested_instances.len() {
+            let who = |e: String| format!("nested instance {}: {e}", i + 1);
+            if let Some(instance) = self.placed_instance(i, values).map_err(who)? {
+                self.host_cutters(i, &instance, &mut tools, meter, cuts).map_err(who)?;
+                placed.push((i, instance));
+            }
+        }
+        let mut out = if tools.is_empty() {
+            self.build(values, read, cuts)?
+        } else {
+            let host = cuts.together(&mut meter.cuts, |budget| self.build_of(values, read, budget, &tools))?;
+            host.into_iter().map(|(_, p)| p).collect()
+        };
+        for (i, instance) in placed {
+            out.extend(self.instance_built_at(i, instance, meter).map_err(|e| format!("nested instance {}: {e}", i + 1))?);
+        }
+        Ok(out)
+    }
+
+    fn host_cutters(
+        &self,
+        i: usize,
+        (entry, values, placed): &Instanced<'_>,
+        out: &mut Vec<HostCutter>,
+        meter: &mut Meter,
+        cuts: &mut csg::Meter,
+    ) -> Result<(), String> {
+        let child = &entry.family;
+        if !entry.cut_host || child.adaptive.is_some() || !child.forms.iter().any(|f| f.void && f.cuts().host()) {
+            return Ok(());
+        }
+        let flexed = child.flexed(values).map_err(|e| e.to_string())?;
+        let mut read = HashMap::new();
+        let start = out.len();
+        for (form, void) in flexed.forms.iter().enumerate().filter(|(_, f)| f.void && f.cuts().host()) {
+            let Some(piece) = flexed.solid(form, values, &mut read).map_err(|e| format!("form {}: {e}", form + 1))? else { continue };
+            let count = piece.tris.len();
+            if count == 0 {
+                continue;
+            }
+            if count > csg::MAX_TRIANGLES {
+                return Err(format!("the void has {count} triangles; it can't have more than {} to cut", csg::MAX_TRIANGLES));
+            }
+            let work = count * 3;
+            cuts.spend(work)?;
+            meter.cuts.spend(work)?;
+            let mut tris = piece.tris;
+            placed.triangles(&mut tris);
+            if !tris.iter().flatten().flatten().all(|x| x.is_finite()) {
+                continue;
+            }
+            if out.len() == start {
+                meter.spend()?;
+            }
+            meter.cutter_triangles += count;
+            if meter.cutter_triangles > MAX_BUILT {
+                return Err(format!("its nested voids build more than {MAX_BUILT} triangles together"));
+            }
+            let bounds = csg::bounds(&tris);
+            let by = self.nested_instances[i].guid;
+            let keys = piece.keys.iter().map(|key| cut_key(by, &cut_key(void.guid, key))).collect();
+            let mesh = kernel::Mesh { tris, caps: 0, faces: piece.faces, keys };
+            out.push(HostCutter { solid: kernel::MeshSolid { mesh, plan: None }, bounds, instance: i, form });
+        }
+        Ok(())
+    }
+
     /// Nested instance `i`'s pieces, sized by `values` (the host's), where it stands in the host flexed for them: what a view
     /// picks it by. Empty where it isn't there or doesn't build.
     pub fn instance_pieces(&self, i: usize, values: &BTreeMap<String, Val>) -> Vec<Piece> {
@@ -390,19 +499,20 @@ impl Family {
 
     /// Nested instance `i`'s pieces, sized by `values`, in the host's axes.
     fn instance_built(&self, i: usize, values: &BTreeMap<String, Val>, meter: &mut Meter) -> Result<Vec<Piece>, String> {
-        let mut out = Vec::new();
         if i >= self.nested_instances.len() {
-            return Ok(out);
+            return Ok(Vec::new());
         }
-        let Some((nested, own, placed)) = self.placed_instance(i, values)? else { return Ok(out) };
+        let Some(instance) = self.placed_instance(i, values)? else { return Ok(Vec::new()) };
+        self.instance_built_at(i, instance, meter)
+    }
+
+    fn instance_built_at(&self, i: usize, (entry, own, placed): Instanced<'_>, meter: &mut Meter) -> Result<Vec<Piece>, String> {
         meter.spend()?;
-        let pieces = nested.pieces_metered(&own, None, meter)?;
-        let mirrored = !placed.right_handed();
-        for piece in pieces {
-            let mut tris: Vec<[P3; 3]> = piece.tris.iter().map(|t| t.map(|p| placed.point(p))).collect();
-            if mirrored {
-                tris.iter_mut().for_each(|t| t.swap(1, 2));
-            }
+        let nested = &entry.family;
+        let mut out = Vec::new();
+        for piece in nested.pieces_metered(&own, None, meter)? {
+            let mut tris = piece.tris;
+            placed.triangles(&mut tris);
             let (bottom, top) = heights(&tris);
             let at = |ring: &[P2]| -> Vec<P2> { ring.iter().map(|p| placed.point([p.0, p.1, 0.0])).map(|q| P2(q[0], q[1])).collect() };
             let (outline, holes) = if placed.level() {
@@ -452,6 +562,7 @@ impl Family {
         let Ok(flexed) = self.flexed(values) else { return };
         for (i, inst) in flexed.nested_instances.iter().enumerate() {
             let Ok(Some((nested, own, placed))) = flexed.placed_instance(i, values) else { continue };
+            let nested = &nested.family;
             if !nested.shared || meter.spend().is_err() {
                 continue;
             }
@@ -519,7 +630,7 @@ impl Family {
             let q = placed.point([p.0, p.1, 0.0]);
             P2(q[0], q[1])
         };
-        Ok(nested.marks_metered(&own, detail, meter).map_err(who)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
+        Ok(nested.family.marks_metered(&own, detail, meter).map_err(who)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
     }
 
     /// Whether a plan at `detail` draws plan marks of nested instance `i`, sized by `values` (the host's), where it stands

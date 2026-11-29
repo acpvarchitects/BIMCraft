@@ -1466,8 +1466,8 @@ found for). Where the agreed shapes have no key, a face is `"all"`: a blend's or
 is no top edge by place), and the faces a cutter without a GUID makes (two such voids couldn't be told apart). A swept
 blend's `{"top_side": T}` carries no `along`: its path is one line. A piece lists only the keys its triangles use
 (`faces::prune`, at the end of `Family::build`): a full revolve has no `"start"` or `"end"`, a flush void's face that made
-none of the slab's is not listed. A host's voids cut the host's own forms only, never a nested instance's pieces, which keep
-their own keys. Nothing is stored: the tags are worked out with the triangles, never change them (`family_kernel_tests` still
+none of the slab's is not listed. A host's own voids cut its own forms. Nested pieces keep their own keys. When a loaded entry cuts the host,
+the face of the opening is keyed by the placed nested instance, then by the void inside it (see *Nested families*). Nothing is stored: the tags are worked out with the triangles, never change them (`family_kernel_tests` still
 hashes them bit for bit), and no `FORMAT` changed.
 
 Where they come from: `Form::loops_tagged` (and `forms::profile_loops`, `one_loop`) key each ring edge by the line it lies
@@ -1884,14 +1884,32 @@ instance's `params` worked out over the host's values and seeded over the type's
 instances too), then placed on its host plane's frame, flexed with the host's type, so an instance follows a plane a label moves.
 Plans, sections, the 3D view, the family's own views, `render` and IFC all read `pieces_at`, so the nested geometry is in the
 host's triangles and in its IFC body with nothing else to do; an instance standing upright on a level plane adds its plan
-symbols to the host's marks. A host's voids don't cut nested instances and a nested void cuts its own family only (Revit's
-default; a void cutting the host is T23's). `Family::check` builds every type with them and checks each definition in turn: no
+symbols to the host's marks. By default a nested family's voids cut only its own forms. `Family::check` builds every type with them and checks each definition in turn: no
 family nested in itself or in one it is nested in (`Model::check` knows the project family's name), names unique, at most
 `MAX_NESTING` (5) levels, `MAX_NESTED` (32) families and `MAX_NESTED_INSTANCES` (256) instances to a family, `MAX_NESTED_TOTAL`
 (128) definitions in a tree, and a build meter of `MAX_NESTED_BUILDS` (2048) instance builds shared by the tree, so a hostile
 file ends in an error.
 
-The `family` command: `nest {path | definition, name?, overwrite?, shared_nested?}` loads a family into the family
+In the Family Editor's Families browser, right-click a loaded family and choose **Cut Host with Voids**. Each visible instance
+of that entry places its visible `host` and `both` voids into the direct host. Those voids cut the host's solid forms in their
+flexed positions. A family type parameter uses the switch on the entry it actually selects. Sibling instances, the next host
+up, project walls and adaptive forms keep their geometry. A host that also stands in a project wall still uses the usual wall
+opening and project Cut Geometry rules. The switch belongs to this host's loaded entry, so two hosts can make different choices
+for the same shared definition, including after a reload.
+
+An authored invisible instance or void makes no cut. Temporary Hide/Isolate and view graphics affect the display only, so
+the hole survives them. Sections through the opening and the project's IFC body carry the same cut. Below the plan cut plane
+the existing projected outline convention still applies. In the family document, a face pick in plan or elevation can pass
+through the opening. Raw 3D geometry references can still reach the host form there. Select by ID or an existing plan symbol
+can reach a void-only nested instance. Faces made by a nested cutter carry the instance and inner void GUIDs for identification.
+These faces cannot store separate face paint.
+
+The entry stores `cut_host: true` in fork FORMAT 21. The default is off and is omitted on save. The current reader opens
+existing 21 projects and family files with this default. A pre-feature 21 project reader lists the unfamiliar field in
+`left_out` and opens the host whole. Its strict standalone family reader rejects a family file containing the field.
+
+The `family` command: `nest {name, cut_host: true | false}` changes one loaded entry. A load can take the choice too.
+`nest {path | definition, name?, overwrite?, shared_nested?, cut_host?}` loads a family into the family
 (`nested::nest_into`), refused over one it nests defined otherwise unless `overwrite` says `version` (its values kept where they
 fit, through the reload rules above) or `version_and_values`; `nested` replaces the list, `delete_nested` takes families away
 (refused while an instance places one); `nested_instance` patches one by id or GUID (none adds one; a `host` may be the Work

@@ -2249,9 +2249,11 @@ pub(super) fn apart_family(
         g.category = Category::Generic;
         g.operation = None;
     }
-    // Its symbols and nested instances are the family's, drawn as it draws them.
+    // The family draws the symbols and nested parts. Its direct cutters still shape these host forms.
     g.symbols.clear();
-    g.nested_instances.clear();
+    if !super::nested::keep_cutters(&mut g) {
+        g.nested_instances.clear();
+    }
     Some(g)
 }
 

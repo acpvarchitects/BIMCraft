@@ -277,15 +277,20 @@ fn alone(f: &Family, p: Part) -> Family {
             form.visible = off();
         }
     }
-    for (k, n) in g.nested_instances.iter_mut().enumerate() {
-        if p != Part::Nested(k) {
-            n.visible = off();
-        }
-    }
-    if let Part::Form(k) = p
+    let keeps = if let Part::Form(k) = p
         && f.forms.get(k).is_some_and(|x| !x.void)
     {
         solid_cutters_as_voids(f, &mut g, k);
+        super::nested::keep_cutters(&mut g)
+    } else {
+        false
+    };
+    if !keeps {
+        for (k, n) in g.nested_instances.iter_mut().enumerate() {
+            if p != Part::Nested(k) {
+                n.visible = off();
+            }
+        }
     }
     // Its symbols are drawn in plans only.
     g.symbols.clear();
