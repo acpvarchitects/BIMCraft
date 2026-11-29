@@ -1233,22 +1233,23 @@ impl FamilyEditor {
                 self.views.step_stack();
             }
         }
-        let lit = self.lit();
+        let candidate = self.lit();
         let stack_key = self.views.stack_key.as_ref();
         let stack = &self.views.stack;
         // A drag is reported after the pointer has moved. Resolve its press against the candidate chosen at the origin.
         let candidate_at = |p| {
-            lit.filter(|_| {
+            candidate.filter(|_| {
                 idle && (stack_key == Some(&key_at(p)) || scene.as_ref().is_some_and(|s| s.stack(p, pins, &is_pinned) == *stack))
             })
         };
+        let click_candidate = |p| candidate_at(p).or_else(|| scene.as_ref()?.stack(p, pins, &is_pinned).first().copied());
         let stepped = self.views.stack_at > 0;
         let override_at = |p| stepped.then(|| candidate_at(p)).flatten();
         let pick_plane = |p| match override_at(p) {
             Some(Picked::Plane(g)) => Some(g),
             _ => pick_plane(p),
         };
-        let highlight = lit.filter(|p| idle && !primary_down && !self.selection.contains(*p));
+        let highlight = candidate.filter(|p| idle && !primary_down && !self.selection.contains(*p));
         self.connector_hover = if free_selection {
             match highlight {
                 Some(Picked::Connector(i)) => Some(i),
@@ -1265,7 +1266,7 @@ impl FamilyEditor {
             s.paint_lit(&painter, hit);
         }
         if editable && let Some(scene) = scene.as_ref() {
-            scene.paint_selected(&painter, self.selection.items());
+            scene.paint_selected(&painter, self.selection.items(), candidate.filter(|_| idle));
         }
         // A Modify tool (FE-8): what of the selection the view shows and takes, the view's way into the family, the axis Mirror
         // - Pick Axis would take under the pointer, and what Offset takes where a click is.
@@ -1686,7 +1687,7 @@ impl FamilyEditor {
             if !idle {
                 return scene.form_hit(at_view(p));
             }
-            match candidate_at(p).or_else(|| scene.stack(p, pins, &is_pinned).first().copied()) {
+            match click_candidate(p) {
                 Some(Picked::Form(i)) => Some(i),
                 _ => None,
             }
@@ -1806,7 +1807,7 @@ impl FamilyEditor {
             } else if on_handle(p) || (stepped && grips.iter().any(|(_, at)| at.distance(p) <= super::pivot::REACH)) {
                 // Leave a shape handle or grip ready to drag its selected element.
             } else if let Some(hit) = dims::clicked(&marks, &self.dimensions, selected_dim, align_lock, &locks, p, &on_screen)
-                .filter(|hit| !matches!(hit, Clicked::Select(_)) || override_at(p).is_none())
+                .filter(|hit| !matches!(hit, Clicked::Select(_)) || !idle)
             {
                 let lengths = match &hit {
                     Clicked::Lock(g, _) => marks
@@ -1817,8 +1818,9 @@ impl FamilyEditor {
                     _ => Vec::new(),
                 };
                 on_dims = Some((hit, lengths));
-            } else if let Some(hit) = override_at(p) {
-                select = Some(Some(hit));
+            } else if idle {
+                // The idle click takes the lit candidate even when filtering leaves only one, or Tab has wrapped.
+                select = Some(click_candidate(p));
             } else if let Some(i) = super::connector_marks::pick(&connector_marks, &project, p) {
                 select = Some(Some(Picked::Connector(i)));
             } else if let Some(i) = scene.as_ref().and_then(|s| s.nested_face(q)) {
@@ -1851,7 +1853,7 @@ impl FamilyEditor {
                     (Some(g), _, _) => Some(Picked::Plane(g)),
                     (None, Some(g), _) => Some(Picked::Line(g)),
                     (None, None, _) if model.is_some() => model,
-                    (None, None, body) => body.or_else(|| candidate_at(p).filter(|p| matches!(p, Picked::Symbol(_)))),
+                    (None, None, body) => body,
                 });
             }
         }
@@ -1914,7 +1916,10 @@ impl FamilyEditor {
                 .iter()
                 .copied()
                 .chain([hit])
-                .filter(|p| !matches!(p, Picked::Form(i) if hidden.get(*i).copied().unwrap_or(false)) && !s.pieces(*p).is_empty())
+                .filter(|p| {
+                    !matches!(p, Picked::Form(i) if hidden.get(*i).copied().unwrap_or(false))
+                        && if *p == hit { !s.lit_pieces(*p).is_empty() } else { !s.pieces(*p).is_empty() }
+                })
                 .collect(),
             _ => Vec::new(),
         };

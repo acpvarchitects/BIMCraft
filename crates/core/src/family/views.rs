@@ -318,6 +318,12 @@ impl Staged {
         self.displayed.as_ref().filter(|(drawn, _)| *drawn == which).map(|(_, forms)| forms)
     }
 
+    /// The outline of a staged part taken through another solid in a family view. Its displayed mesh retains its
+    /// cuts and self-occlusion, and the host wall still clips its outline.
+    pub fn isolated_outline(&self, which: Which, part: Part) -> Vec<(P2, P2)> {
+        self.displayed(which).map(|drawn| drawn.outline(self, which, part, true)).unwrap_or_default()
+    }
+
     /// The elevation looking from `side`.
     pub fn elevation(&self, side: Side) -> Option<Id> {
         self.elevations.iter().find(|(s, ..)| *s == side).map(|(_, id, _)| *id)
@@ -931,7 +937,7 @@ pub fn face_in_box(
 /// view draws none of it.
 pub fn nested_outline_edges(family: &Family, values: &BTreeMap<String, Val>, st: &Staged, which: Which, i: usize) -> Vec<(P2, P2)> {
     if let Some(drawn) = st.displayed(which) {
-        return drawn.outline(st, which, Part::Nested(i));
+        return drawn.outline(st, which, Part::Nested(i), false);
     }
     draft_outline_edges(family, values, st, which, Part::Nested(i))
 }
@@ -1192,7 +1198,7 @@ pub fn outline_edges(family: &Family, values: &BTreeMap<String, Val>, st: &Stage
     if let Some(drawn) = st.displayed(which)
         && family.forms.get(i).is_some_and(|f| !f.void)
     {
-        return drawn.outline(st, which, Part::Form(i));
+        return drawn.outline(st, which, Part::Form(i), false);
     }
     draft_outline_edges(family, values, st, which, Part::Form(i))
 }

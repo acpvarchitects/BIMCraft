@@ -695,6 +695,21 @@ impl Scene<'_> {
         line.or_else(model).or(plane.map(Picked::Plane)).or_else(body).or_else(|| self.held_face(q, selected)).or_else(symbol)
     }
 
+    /// A face can be taken through a nearer solid even when none of its edges show. In that case only the
+    /// highlight and drag use its isolated displayed rim; ordinary edge and box picking use the visible strokes.
+    pub(super) fn lit_pieces(&self, p: Picked) -> Vec<[Pos2; 2]> {
+        let visible = self.pieces(p);
+        if !visible.is_empty() {
+            return visible;
+        }
+        let part = match p {
+            Picked::Form(i) => fv::Part::Form(i),
+            Picked::Nested(i) => fv::Part::Nested(i),
+            _ => return visible,
+        };
+        self.staged.isolated_outline(self.which, part).into_iter().map(|(a, b)| [self.screen(a), self.screen(b)]).collect()
+    }
+
     /// Light the current candidate over the drawing. A connector's own painter lights its entire symbol and arrow.
     pub(super) fn paint_lit(&self, painter: &Painter, p: Picked) {
         let width = match p {
@@ -703,7 +718,7 @@ impl Scene<'_> {
             _ => 2.0,
         };
         let stroke = Stroke::new(width, crate::style::canvas_pal().hover);
-        for segment in self.pieces(p) {
+        for segment in self.lit_pieces(p) {
             painter.line_segment(segment, stroke);
         }
     }
@@ -711,14 +726,15 @@ impl Scene<'_> {
     /// What is selected, over the picture, as one selected alone is drawn: a form's and a nested instance's edges as seen, a
     /// plane's trace, a reference line, a symbol's strokes, in the selection's colour. A dimension and a connector are lit by
     /// their own painters.
-    pub(super) fn paint_selected(&self, painter: &Painter, selected: &[Picked]) {
+    pub(super) fn paint_selected(&self, painter: &Painter, selected: &[Picked], candidate: Option<Picked>) {
         let picked = super::views::PICKED;
         for p in selected {
             match p {
                 // A form or a nested instance by its own edges as the view sees it (its notches, its holes): what it is
                 // picked and boxed by too.
                 Picked::Form(_) | Picked::Nested(_) => {
-                    for s in self.edges(*p) {
+                    let edges = if candidate == Some(*p) { self.lit_pieces(*p) } else { self.edges(*p) };
+                    for s in edges {
                         painter.line_segment(s, Stroke::new(2.0, picked));
                     }
                 }
