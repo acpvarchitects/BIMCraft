@@ -125,6 +125,24 @@ fn updating_a_historical_face_plane_keeps_its_lock_and_a_new_lock_can_target_the
 }
 
 #[test]
+fn replacing_a_historical_face_plane_and_its_lock_can_assign_a_fresh_dimension_id() {
+    let mut s = Session::new();
+    let mut definition = lined_door();
+    let lock = definition["dimensions"][0].clone();
+    definition["ref_planes"] = json!([plane(EXTERIOR, 63.0)]);
+    definition["dimensions"] = json!([lock]);
+    s.execute("family", &definition).unwrap();
+    let old_id = s.model.families["Lined Door"].dimensions[0].id;
+    let edit = json!({"name":"Lined Door","ref_planes":[],"delete_dimension":[old_id],"dimension":lock});
+    s.execute("family", &edit).unwrap();
+    let dimensions = &s.model.families["Lined Door"].dimensions;
+    assert_eq!(dimensions.len(), 1);
+    assert_ne!(dimensions[0].id, old_id);
+    let query = json!({"name":"Lined Door","solve":"A","wall_thickness":300});
+    assert_eq!(s.execute("family", &query).unwrap()["forms"][0]["from"], -150.0);
+}
+
+#[test]
 fn solve_reports_only_available_faces_at_the_requested_thickness_and_changes_nothing() {
     let mut s = Session::new();
     let mut definition = lined_door();
