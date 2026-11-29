@@ -288,3 +288,34 @@ fn placement_and_a_wall_type_change_roll_back_if_its_face_locks_collapse_the_fra
     assert!(s.execute("modify", &json!({"id":thick,"type":"Host 80"})).is_err());
     assert_eq!(s.model.to_json().unwrap(), before);
 }
+
+#[test]
+fn copying_a_family_rekeys_its_own_geometry_but_keeps_implicit_face_witnesses() {
+    use crate::family::{DimRef, HOST_EXTERIOR};
+    for collision in ["form", "line", "plane"] {
+        let mut s = Session::new();
+        let mut source = lined_door();
+        match collision {
+            "form" => {
+                source["forms"][0]["guid"] = json!(EXTERIOR);
+                for reference in source["dimensions"].as_array_mut().unwrap().iter_mut().flat_map(|d| d["refs"].as_array_mut().unwrap()) {
+                    if reference.get("form") == Some(&json!(OUTER_LINING)) {
+                        reference["form"] = json!(EXTERIOR);
+                    }
+                }
+            }
+            "line" => source["ref_lines"] = json!([{"guid":EXTERIOR,"start":[0,0,0],"end":[500,0,0]}]),
+            _ => source["ref_planes"] = json!([plane(EXTERIOR, 100.0)]),
+        }
+        s.execute("family", &source).unwrap();
+        source["name"] = json!("Copied Door");
+        s.execute("family", &source).unwrap();
+        let f = &s.model.families["Copied Door"];
+        let expected = if collision == "plane" { f.planes.iter().find(|p| !p.datum()).unwrap().guid } else { HOST_EXTERIOR };
+        assert_eq!(f.dimensions[0].refs[0], DimRef::Plane(expected), "{collision}");
+        assert_eq!(f.dimensions[0].refs[1], DimRef::Form(f.forms[0].guid, crate::family::constraints::Extent::Start));
+        let (reopened, omitted) = Model::read(&s.model.to_json().unwrap()).unwrap();
+        assert!(omitted.is_empty(), "{collision}: {omitted:?}");
+        assert_eq!(reopened.families["Copied Door"].dimensions, f.dimensions);
+    }
+}
