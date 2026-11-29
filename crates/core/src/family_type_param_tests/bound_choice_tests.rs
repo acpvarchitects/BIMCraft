@@ -42,17 +42,17 @@ fn forwarding_no_choice_checks_the_childs_own_fallback_with_the_instance_binding
     carrier["nested"] = json!([{"name":"Safe", "family":safe}, {"name":"Short foot", "family":fallback}]);
     carrier["nested_instances"] = json!([{"family":"Short foot", "type":"Short", "label":"Choice", "params":{"Rise":"Height"}}]);
     let mut host = part("furniture", "H", 40.0, 40.0, 4.0, false);
-    host["name"] = json!("Table");
+    host["name"] = json!("Table with short foot");
     host["parameters"] = json!([{"name":"Foot", "kind":"familytype", "of":"generic", "instance":true, "value":choice("Safe","Normal")}]);
     host["nested"] = json!([{"name":"Safe", "family":safe}, {"name":"Carrier", "family":carrier}]);
     host["nested_instances"] = json!([{"family":"Carrier", "type":"C", "params":{"Choice":"Foot", "Height":2}}]);
-    let placement = json!({"family":"Table", "type":"H", "at":[0,0], "params":{"Foot":null}});
+    let placement = json!({"family":"Table with short foot", "type":"H", "at":[0,0], "params":{"Foot":null}});
     let mut s = Session::new();
     run(&mut s, "family", host);
     run(&mut s, "component", placement.clone());
     run(&mut s, "undo", json!({}));
-    let guid = s.model.families["Table"].nested_instances[0].guid;
-    let edit = json!({"name":"Table", "nested_instance":{"guid":guid,"params":{"Choice":"Foot", "Height":0}}});
+    let guid = s.model.families["Table with short foot"].nested_instances[0].guid;
+    let edit = json!({"name":"Table with short foot", "nested_instance":{"guid":guid,"params":{"Choice":"Foot", "Height":0}}});
     let error = match s.execute("family", &edit) {
         Err(error) => error,
         Ok(_) => panic!("the family accepted its forwarded null until placement: {}", err(&mut s, "component", placement)),
