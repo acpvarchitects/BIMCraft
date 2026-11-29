@@ -207,6 +207,7 @@ pub mod nbr5410;
 pub mod nested_elements;
 pub mod network;
 pub mod ods;
+mod opening_areas;
 #[cfg(test)]
 mod opening_subcategory_tests;
 #[cfg(test)]
