@@ -184,7 +184,9 @@ fn family_3d_passes_over_a_pinned_top_when_pinned_elements_cannot_be_selected() 
     h.hover_at(at);
     h.run();
     assert_eq!(editor(&h).views.stack.first(), Some(&Picked::Form(1)));
-    ed_mut(&mut h).forms[1].original.pinned = true;
+    ed_mut(&mut h).select_only(Picked::Form(1));
+    ed_mut(&mut h).pin_selected(true);
+    key(&mut h, Key::Escape);
     h.state_mut().select_pinned = false;
     h.run();
     assert_eq!(editor(&h).views.stack, [Picked::Nested(0)]);
