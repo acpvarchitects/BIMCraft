@@ -277,6 +277,37 @@ fn placed_door_and_window_faces_follow_the_host_location_origin_and_facing_flip(
 }
 
 #[test]
+fn a_window_sill_driven_by_the_reported_face_span_uses_its_actual_host_in_preview_and_placement() {
+    let mut definition = lined_door();
+    definition["category"] = json!("window");
+    let params = definition["parameters"].as_array_mut().unwrap();
+    params.push(json!({"name":"Span","kind":"length","reporting":true,"value":0}));
+    params.push(json!({"name":"Sill Height","kind":"length","formula":"Span * 3"}));
+    definition["dimensions"].as_array_mut().unwrap().push(json!({"refs":[{"plane":EXTERIOR},{"plane":INTERIOR}],
+        "view":"plan","at":[0,0,0],"label":"Span"}));
+
+    for (width, explicit_sill, expected) in [(200, None, 600.), (300, None, 900.), (100, None, 300.), (300, Some(740.), 740.)] {
+        let mut s = Session::new();
+        s.execute("family", &definition).unwrap();
+        let host = wall(&mut s, width, 0, "centre");
+        let mut args = json!({"family":"Lined Door", "at":[3000,0]});
+        if let Some(sill) = explicit_sill {
+            args["sill"] = json!(sill);
+        }
+        let preview = crate::commands::opening_of(&s.model, &args, false).unwrap();
+        let crate::model::Element::Window(ref opening) = preview else { panic!("expected a window") };
+        assert_eq!(s.model.opening_dims(&preview).unwrap().sill, 3. * f64::from(width), "host-derived formula");
+        assert_eq!(opening.sill, expected, "preview on wall {width}, explicit {explicit_sill:?}");
+
+        args["wall"] = json!(host);
+        let id = s.execute("window", &args).unwrap()["id"].as_u64().unwrap();
+        let crate::model::Element::Window(o) = &s.model.elements[&id] else { panic!("expected a window") };
+        assert_eq!(o.sill, expected);
+        assert_eq!(s.model.opening_frame(o).unwrap().2, expected);
+    }
+}
+
+#[test]
 fn the_ifc_points_of_face_locked_linings_match_those_of_a_formula_drawn_door() {
     let points = |mut definition: Value, width| {
         let mut s = Session::new();
