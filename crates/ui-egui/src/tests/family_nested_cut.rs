@@ -170,3 +170,27 @@ fn nested_cut_host_unpaintable_cut_face_keeps_the_components_whole_paint() {
     h.state_mut().paint_component_face(id, face, true);
     assert_eq!(field(&h, id, "params"), before);
 }
+
+#[test]
+fn nested_cut_host_an_adaptive_child_stays_on_its_own_3d_part() {
+    let mut adaptive = bimcraft_core::adaptive::Definition::default();
+    let points = [[400., 400., 0.], [600., 400., 0.], [600., 600., 0.], [400., 600., 0.]].map(|p| adaptive.add_point(p));
+    let line = adaptive.add_chain(&points, true).unwrap();
+    adaptive.create_form(&[line], 100., false).unwrap();
+    let cmd = host_script(false, false);
+    let mut args: serde_json::Value = serde_json::from_str(cmd.strip_prefix("family ").unwrap()).unwrap();
+    args["definition"]["nested"][0]["family"]["adaptive"] = json!(adaptive);
+    let (mut h, _) = open(&format!("family {args}"), "Host");
+    view(&mut h, None);
+    h.run();
+    let scene = editor(&h).scene3d.as_ref().expect("family 3D scene");
+    let pieces = |part| {
+        let (&id, _) = scene.part.iter().find(|(_, got)| **got == part).unwrap();
+        let Some(Element::Component(c)) = scene.model.elements.get(id) else { panic!("staged component") };
+        scene.model.component_local_pieces(c)
+    };
+    assert_eq!(pieces(Part::Nested(0)).len(), 2, "the nested part has its own conventional and adaptive solids");
+    let host = pieces(Part::Form(0));
+    assert_eq!(host.len(), 1, "the adaptive child's pieces belong only to the child");
+    assert_eq!(host[0].tris.len(), 12, "even an adaptive child with a conventional void supplies no cutter");
+}

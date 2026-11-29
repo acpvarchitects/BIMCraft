@@ -159,10 +159,16 @@ fn nested_cut_host_caps_accumulated_cutter_geometry_even_when_every_instance_mis
     assert_eq!(volumes(&one), [WHOLE], "256 disjoint tools are valid and leave the host whole");
     // 256 placements x 140 rectangular voids x 12 triangles exceeds 400,000 triangles before any BSP is needed.
     raw["nested"][0]["family"]["forms"] = (0..140).map(|i| hole(500 + i)).collect();
-    let crowded: Family = serde_json::from_value(raw).unwrap();
+    let mut crowded: Family = serde_json::from_value(raw).unwrap();
+    crowded.forms[0].material.clear();
     let values = crowded.values("A", &BTreeMap::new()).unwrap();
     let why = crowded.pieces(&values).unwrap_err();
     assert!(why.contains("400000") || why.contains("too many faces to cut"), "{why}");
+    let mut session = Session::new();
+    let before = session.model.to_json().unwrap();
+    let rejected = session.execute("family", &json!({"name":"Over budget","definition":crowded})).unwrap_err();
+    assert!(rejected.contains("400000") || rejected.contains("too many faces to cut"), "{rejected}");
+    assert_eq!(session.model.to_json().unwrap(), before, "a failed load leaves the project untouched");
 }
 
 #[test]
@@ -251,4 +257,21 @@ fn nested_cut_host_meters_disjoint_pair_checks_and_preserves_the_legacy_build_bu
     let one = left_after(1, true);
     assert!(one < 100_000);
     assert!(left_after(48, true) < one, "more disjoint pairs spent additional work without entering the BSP");
+}
+
+#[test]
+fn nested_cut_host_preserves_an_invisible_void_and_the_later_adaptive_host_piece() {
+    let mut raw = nested_cutter();
+    raw["nested"][0]["cut_host"] = json!(true);
+    raw["nested"][0]["family"]["forms"][0]["visible"] = json!(0);
+    let invisible: Family = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(volumes(&invisible), [WHOLE]);
+    raw["nested"][0]["family"]["forms"][0]["visible"] = json!(1);
+    let mut def = crate::adaptive::Definition::default();
+    let points = [[400., 400., 0.], [600., 400., 0.], [600., 600., 0.], [400., 600., 0.]].map(|at| def.add_point(at));
+    let chain = def.add_chain(&points, true).unwrap();
+    def.create_form(&[chain], 100., false).unwrap();
+    raw["adaptive"] = json!(def);
+    let host: Family = serde_json::from_value(raw).unwrap();
+    assert_eq!(volumes(&host), [HOLED, WHOLE - HOLED], "its conventional slab is cut; the adaptive solid inside the opening survives");
 }
