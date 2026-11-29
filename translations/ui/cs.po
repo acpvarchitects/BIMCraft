@@ -2759,7 +2759,7 @@ msgstr ""
 msgid "Choose Amendments…"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:951
+#: crates/ui-egui/src/adaptive_view.rs:965
 msgid "Choose Point and click on the work plane."
 msgstr ""
 
@@ -3158,7 +3158,7 @@ msgstr "Klikněte na model: bod na jeho povrchu."
 msgid "Click on the top: a point there, the Options Bar's offset over the surface, or at its Absolute elevation."
 msgstr "Klikněte na horní líc: bod v daném místě, s odsazením z panelu Možnosti nad povrchem, nebo na jeho absolutní výšce."
 
-#: crates/ui-egui/src/adaptive_view.rs:261
+#: crates/ui-egui/src/adaptive_view.rs:275
 msgid "Click on the work plane for a reference point, on a line for a point hosted on it."
 msgstr ""
 
@@ -3180,7 +3180,7 @@ msgstr "Klikněte na rovnoběžné referenční roviny, konce vysunutí nebo č�
 msgid "Click points along what to measure: each length and the total read beside them. Click the first point again to close it and read its area; Enter ends the chain, Esc clears it."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:262
+#: crates/ui-egui/src/adaptive_view.rs:276
 msgid "Click points or the work plane; click the first point again to close the profile."
 msgstr ""
 
@@ -3285,7 +3285,7 @@ msgstr "Klikněte na další bod, kterým prochází; klávesa Enter operaci dok
 msgid "Click the next point; Enter or Esc ends the chain, Shift keeps it square. Tab steps length and angle, or the wall's lines; Backspace or Ctrl+Z takes back the last point and wall; Q pins a guide."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:263
+#: crates/ui-egui/src/adaptive_view.rs:277
 msgid "Click the next point; the first again closes the profile; Enter or Escape finishes it open."
 msgstr ""
 
@@ -3441,7 +3441,7 @@ msgstr "Kliknutím vyberete prvky, které pohled protíná nebo zobrazuje; prost
 msgid "Click to select, Tab for what's underneath, Ctrl adds, Shift takes away; drag to box or to move."
 msgstr "Kliknutím vyberete prvek, klávesa Tab prochází překryté prvky, Ctrl přidává do výběru, Shift odebírá; tažením vyberete oknem nebo přesunete."
 
-#: crates/ui-egui/src/adaptive_view.rs:259
+#: crates/ui-egui/src/adaptive_view.rs:273
 msgid "Click to select, Tab for what's underneath, Ctrl adds; box: left to right inside, right to left touching; drag a point or arrow to move; Shift+middle orbits."
 msgstr ""
 
@@ -3497,7 +3497,7 @@ msgstr "Klikněte na místo ukončení: skupina se opakuje podél čáry v zadan
 msgid "Click where it ends: the top folds along it. Esc cancels."
 msgstr "Klikněte do místa jejího konce: horní líc se podél ní zalomí. Klávesa Esc operaci zruší."
 
-#: crates/ui-egui/src/adaptive_view.rs:266
+#: crates/ui-egui/src/adaptive_view.rs:280
 msgid "Click where it goes."
 msgstr ""
 
@@ -3513,7 +3513,7 @@ msgstr ""
 msgid "Click where its run ends: past its top, one run, as high as the Options Bar says; short of it, a landing. Esc cancels."
 msgstr "Klikněte na místo ukončení ramene: za horní hranou vznikne jedno rameno do výšky z panelu Možnosti; před ní vznikne podesta. Klávesa Esc operaci zruší."
 
-#: crates/ui-egui/src/adaptive_view.rs:268
+#: crates/ui-egui/src/adaptive_view.rs:282
 msgid "Click where the angle ends."
 msgstr ""
 
@@ -4269,7 +4269,7 @@ msgstr ""
 msgid "Copy to Clipboard (Ctrl+C): what is selected, or the lines picked in a sketch, for Paste"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:265
+#: crates/ui-egui/src/adaptive_view.rs:279
 #: crates/ui-egui/src/editor/modify.rs:443
 msgid "Copy: click the point to copy from."
 msgstr ""
@@ -10439,7 +10439,7 @@ msgstr ""
 msgid "Move up"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:264
+#: crates/ui-egui/src/adaptive_view.rs:278
 #: crates/ui-egui/src/editor/modify.rs:442
 msgid "Move: click the point to move from."
 msgstr ""
@@ -12315,7 +12315,7 @@ msgstr "Vybrat rovinu: po OK klikněte ve 3D pohledu na plochu modelu, např. st
 msgid "Pick a plane: click a reference plane or a datum in the view."
 msgstr "Vybrat rovinu: klikněte v pohledu na referenční rovinu nebo základní prvek."
 
-#: crates/ui-egui/src/adaptive_view.rs:255
+#: crates/ui-egui/src/adaptive_view.rs:269
 msgid "Pick a plane: one of a point's planes, the level or a reference plane; Escape gives up."
 msgstr ""
 
@@ -14555,7 +14555,7 @@ msgstr ""
 msgid "Rotate: click the centre of rotation."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:267
+#: crates/ui-egui/src/adaptive_view.rs:281
 msgid "Rotate: click where the angle starts, about the centre shown."
 msgstr ""
 

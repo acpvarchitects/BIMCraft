@@ -2760,7 +2760,7 @@ msgstr ""
 msgid "Choose Amendments…"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:951
+#: crates/ui-egui/src/adaptive_view.rs:965
 msgid "Choose Point and click on the work plane."
 msgstr ""
 
@@ -3159,7 +3159,7 @@ msgstr "请点击模型：其表面上的一点。"
 msgid "Click on the top: a point there, the Options Bar's offset over the surface, or at its Absolute elevation."
 msgstr "在顶面上单击：在该处添加一个点，位于表面之上选项栏所设的偏移处，或位于其绝对高程处。"
 
-#: crates/ui-egui/src/adaptive_view.rs:261
+#: crates/ui-egui/src/adaptive_view.rs:275
 msgid "Click on the work plane for a reference point, on a line for a point hosted on it."
 msgstr ""
 
@@ -3181,7 +3181,7 @@ msgstr "单击平行的参照平面、拉伸端面或形状的线，然后单击
 msgid "Click points along what to measure: each length and the total read beside them. Click the first point again to close it and read its area; Enter ends the chain, Esc clears it."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:262
+#: crates/ui-egui/src/adaptive_view.rs:276
 msgid "Click points or the work plane; click the first point again to close the profile."
 msgstr ""
 
@@ -3286,7 +3286,7 @@ msgstr "单击它经过的下一个点；按 Enter 完成。按 Esc 取消。"
 msgid "Click the next point; Enter or Esc ends the chain, Shift keeps it square. Tab steps length and angle, or the wall's lines; Backspace or Ctrl+Z takes back the last point and wall; Q pins a guide."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:263
+#: crates/ui-egui/src/adaptive_view.rs:277
 msgid "Click the next point; the first again closes the profile; Enter or Escape finishes it open."
 msgstr ""
 
@@ -3442,7 +3442,7 @@ msgstr "单击可选择视图剖切到或看到的图元；中键平移，滚轮
 msgid "Click to select, Tab for what's underneath, Ctrl adds, Shift takes away; drag to box or to move."
 msgstr "单击选择，按 Tab 选择下方的图元，Ctrl 添加，Shift 移除；拖动可框选或移动。"
 
-#: crates/ui-egui/src/adaptive_view.rs:259
+#: crates/ui-egui/src/adaptive_view.rs:273
 msgid "Click to select, Tab for what's underneath, Ctrl adds; box: left to right inside, right to left touching; drag a point or arrow to move; Shift+middle orbits."
 msgstr ""
 
@@ -3498,7 +3498,7 @@ msgstr "单击终点：组沿该线按间距重复。"
 msgid "Click where it ends: the top folds along it. Esc cancels."
 msgstr "单击其终点：顶面沿其折叠。按 Esc 取消。"
 
-#: crates/ui-egui/src/adaptive_view.rs:266
+#: crates/ui-egui/src/adaptive_view.rs:280
 msgid "Click where it goes."
 msgstr ""
 
@@ -3514,7 +3514,7 @@ msgstr ""
 msgid "Click where its run ends: past its top, one run, as high as the Options Bar says; short of it, a landing. Esc cancels."
 msgstr "单击坡段的终点：越过顶端则为单跑，高度由选项栏指定；未到则为平台。按 Esc 取消。"
 
-#: crates/ui-egui/src/adaptive_view.rs:268
+#: crates/ui-egui/src/adaptive_view.rs:282
 msgid "Click where the angle ends."
 msgstr ""
 
@@ -4270,7 +4270,7 @@ msgstr ""
 msgid "Copy to Clipboard (Ctrl+C): what is selected, or the lines picked in a sketch, for Paste"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:265
+#: crates/ui-egui/src/adaptive_view.rs:279
 #: crates/ui-egui/src/editor/modify.rs:443
 msgid "Copy: click the point to copy from."
 msgstr ""
@@ -10440,7 +10440,7 @@ msgstr ""
 msgid "Move up"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:264
+#: crates/ui-egui/src/adaptive_view.rs:278
 #: crates/ui-egui/src/editor/modify.rs:442
 msgid "Move: click the point to move from."
 msgstr ""
@@ -12316,7 +12316,7 @@ msgstr "拾取一个平面：单击“确定”后，在三维视图中单击模
 msgid "Pick a plane: click a reference plane or a datum in the view."
 msgstr "拾取一个平面：在视图中单击参照平面或基准。"
 
-#: crates/ui-egui/src/adaptive_view.rs:255
+#: crates/ui-egui/src/adaptive_view.rs:269
 msgid "Pick a plane: one of a point's planes, the level or a reference plane; Escape gives up."
 msgstr ""
 
@@ -14556,7 +14556,7 @@ msgstr ""
 msgid "Rotate: click the centre of rotation."
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_view.rs:267
+#: crates/ui-egui/src/adaptive_view.rs:281
 msgid "Rotate: click where the angle starts, about the centre shown."
 msgstr ""
 
