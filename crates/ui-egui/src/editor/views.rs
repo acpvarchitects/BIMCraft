@@ -1681,9 +1681,15 @@ impl FamilyEditor {
             && self.views.pasting.is_none())
         .then(|| response.interact_pointer_pos())
         .flatten()
-        .and_then(|p| match override_at(p) {
-            Some(Picked::Form(i)) => Some(i),
-            _ => scene.as_ref().and_then(|s| s.form_hit(at_view(p))),
+        .and_then(|p| {
+            let scene = scene.as_ref()?;
+            if !idle {
+                return scene.form_hit(at_view(p));
+            }
+            match candidate_at(p).or_else(|| scene.stack(p, pins, &is_pinned).first().copied()) {
+                Some(Picked::Form(i)) => Some(i),
+                _ => None,
+            }
         });
         // A box let go where it began (a slow or a shaky click, which egui calls a drag) is the click there (FE-20).
         let box_click = self.selection.box_click(ui, &response);

@@ -3105,29 +3105,21 @@ impl BimApp {
             };
             let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
             // A click on a handle, with no drag: the selection stays.
-            if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p) && on_handle(*p).is_none()) {
+            if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p)) {
                 let picture = part_at(ed, p);
                 let hit = stepped(ed, p, picture).or_else(|| {
                     let first = first(p, picture)?;
                     if selecting && !selectable_3d(ed, first) { hits_at(ed, p, picture).first().copied() } else { Some(first) }
                 });
-                match hit {
-                    Some(Picked::Connector(i)) => ed.select_connector(i),
-                    _ => ed.click_3d(part_3d(hit)),
+                if on_handle(p).is_none() {
+                    match hit {
+                        Some(Picked::Connector(i)) => ed.select_connector(i),
+                        _ => ed.click_3d(part_3d(hit)),
+                    }
                 }
-            }
-            if response.double_clicked()
-                && let Some(p) = response.interact_pointer_pos()
-            {
-                let picture = part_at(ed, p);
-                let form = match stepped(ed, p, picture) {
-                    Some(Picked::Form(i)) => Some(i),
-                    _ => match picture {
-                        Some(Part::Form(i)) if !selecting || selectable_3d(ed, Picked::Form(i)) => Some(i),
-                        _ => None,
-                    },
-                };
-                if let Some(i) = form {
+                if response.double_clicked()
+                    && let Some(Picked::Form(i)) = hit
+                {
                     ed.select_form_at(i);
                     if let Err(e) = ed.edit_form_sketch(i) {
                         self.status = Status { text: e, error: true };
