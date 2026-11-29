@@ -629,6 +629,30 @@ fn a_hostile_choice_formula_and_association_are_worked_out_or_refused() {
 /// The association check compares every choice of the host with the nested family's once: four families of `n` types each,
 /// checked at two sizes, grow as the choices do, not as their square.
 #[test]
+fn identical_host_types_reuse_the_labelled_instances_bound_choice_checks() {
+    use crate::family::nested::take_validation_build_peak;
+
+    let mut leaf = part("generic", "One", 20.0, 20.0, 10.0, false);
+    leaf["types"] = json!({"One": {}, "Two": {}, "Three": {}});
+    leaf["parameters"] = json!([{"name": "Depth", "value": 10}]);
+    leaf["forms"][0]["to"] = json!("Depth");
+    let types = (0..342).map(|i| (format!("Host {i:03}"), json!({}))).collect::<serde_json::Map<_, _>>();
+    let mut host = json!({"name": "Cabinet", "types": types,
+        "parameters": [{"name": "Pick", "kind": "familytype", "of": "generic", "value": choice("Pull", "One")}],
+        "nested": [{"name": "Pull", "family": leaf}],
+        "nested_instances": [{"family": "Pull", "type": "One", "label": "Pick"}]});
+    let validate = |host: &Value| {
+        take_validation_build_peak();
+        Session::new().execute("family", host).unwrap();
+        take_validation_build_peak()
+    };
+    let base = validate(&host);
+    host["nested_instances"][0]["params"] = json!({"Depth": 10});
+    let bound = validate(&host);
+    assert!(bound <= base + 6, "{base} builds without a binding, {bound} for the same three choices across 342 host types");
+}
+
+#[test]
 fn the_association_check_grows_with_the_choices_not_their_square() {
     fn with_types(n: usize) -> Session {
         let names: serde_json::Map<String, Value> = (0..n).map(|i| (format!("T{i}"), json!({}))).collect();
