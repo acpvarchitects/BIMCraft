@@ -72,8 +72,7 @@ fn nested_cut_host_3d_isolated_host_form_shows_its_hole_and_only_its_own_mesh() 
                 h.run();
                 h.run();
                 h.render().unwrap().save(dir.join(format!("nested-cut-{name}-{mode}-3d.png"))).unwrap();
-                h.get_by_label("Cutter").click_secondary();
-                h.run();
+                cutter_menu(&mut h);
                 assert!(h.query_by_label("Cut Host with Voids").is_some());
                 h.render().unwrap().save(dir.join(format!("nested-cut-{name}-{mode}-menu.png"))).unwrap();
                 h.key_press(egui::Key::Escape);
@@ -110,14 +109,20 @@ fn nested_cut_host_pick_passes_through_the_ordinary_and_overridden_plan_and_elev
     }
 }
 
+fn cutter_menu(h: &mut Harness<BimApp>) {
+    h.get_by_role_and_label(Role::Button, "Cutter").scroll_to_me();
+    h.run();
+    let at = h.get_by_role_and_label(Role::Button, "Cutter").rect().center();
+    right_click_at(h, at);
+}
+
 #[test]
 fn nested_cut_host_switch_is_on_the_nested_family_browser_entry() {
     let (mut h, _) = open(&host_script(false, false), "Host");
     let child = editor(&h).nested[0].family.clone();
     let instances = editor(&h).nested_instances.clone();
     assert!(editor(&h).nested[0].cut_host);
-    h.get_by_label("Cutter").click_secondary();
-    h.run();
+    cutter_menu(&mut h);
     pick(&mut h, Role::CheckBox, "Cut Host with Voids");
     let now = editor(&h);
     assert!(!now.nested[0].cut_host);
