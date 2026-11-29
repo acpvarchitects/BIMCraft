@@ -853,6 +853,12 @@ fn pick_points<const N: usize>(points: [[f64; 3]; N]) -> (Harness<'static, BimAp
     (h, ids)
 }
 
+fn point_lit(h: &Harness<BimApp>, world: [f64; 3]) -> bool {
+    let at = h.state().active_family().unwrap().modeller.screen(world);
+    let ink = crate::style::canvas_pal().hover;
+    h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.center.distance(at) < 0.1 && c.fill == ink))
+}
+
 #[test]
 fn adaptive_review_preserves_the_explicitly_cycled_point_when_distances_reorder() {
     let (mut h, [a, b, c]) = pick_points([[0.0; 3], [10.0, 0.0, 0.0], [5.0, 7.0, 0.0]]);
@@ -864,6 +870,9 @@ fn adaptive_review_preserves_the_explicitly_cycled_point_when_distances_reorder(
     for _ in 0..3 {
         key(&mut h, Key::Tab);
     }
+    hover_model(&mut h, right);
+    assert!(point_lit(&h, [0.0; 3]), "the cycled point remains in the hover colour before clicking");
+    assert!(!point_lit(&h, [10.0, 0.0, 0.0]), "the newly nearest point stays in its ordinary colour");
     click_model(&mut h, right, Modifiers::NONE);
     assert_eq!(selected(&h), [a], "reordering the same three candidates keeps the explicitly cycled point");
     hover_model(&mut h, [40.0, 0.0, 0.0]);
@@ -923,9 +932,7 @@ fn shift_snap_at_the_cycled_point(tool: Draw) {
         h.event(Event::Key { key: Key::Tab, physical_key: None, pressed, repeat: false, modifiers: Modifiers::SHIFT });
     }
     h.run();
-    let at = h.state().active_family().unwrap().modeller.screen(target);
-    let ink = crate::style::canvas_pal().hover;
-    let lit = h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.center.distance(at) < 0.1 && c.fill == ink));
+    let lit = point_lit(&h, target);
     click_model(&mut h, pointer, Modifiers::SHIFT);
     let ed = h.state().active_family().unwrap();
     if let Draw::Line(chain) = &ed.modeller.tool {

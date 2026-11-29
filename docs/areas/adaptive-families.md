@@ -148,8 +148,10 @@ Its tools:
 - **Create Solid Form** and **Create Void Form**: one closed profile selected is extruded `Depth` along its normal, two or more
   profiles are lofted in the order selected (`create_form`).
 - **Modify** selects the highlighted candidate on a click. Ctrl or Shift toggles it in the selection. Where several elements overlap,
-  Tab steps through the points and then the lines in order of distance from the pointer, followed by forms from front to back.
-  Moving to a different set of candidates starts again at the first. An already selected candidate keeps its selection colour.
+  Tab steps through the points and then the lines in order of distance from the pointer, followed by forms from front to back at that pixel.
+  The candidate chosen with Tab stays highlighted while the same elements remain under the pointer, even if their order changes.
+  Moving to a different set starts at its first candidate. Placement Plane’s Pick and the ViewCube handle their own hover.
+  An already selected candidate keeps its selection colour.
   Point Element cycles through points to snap to and lines to host on. Line, Move, Copy and Rotate cycle through points and
   otherwise use the work plane. A drag of a point moves it over its height, and a point selected alone shows a gizmo:
   a drag of its red, green or blue arrow moves it along x, y or z (`move_point`; a point on a line slides along it, one hosted on
