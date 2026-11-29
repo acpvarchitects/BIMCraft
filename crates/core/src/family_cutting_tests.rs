@@ -63,6 +63,27 @@ fn nested_cutter() -> Value {
 }
 
 #[test]
+fn nested_cut_host_dry_run_reports_each_switch_without_editing_the_entry() {
+    let mut raw = nested_cutter();
+    raw["forms"][0].as_object_mut().unwrap().remove("material");
+    let mut s = Session::new();
+    s.execute("family", &json!({"name": "Host", "definition": raw})).unwrap();
+    for (before, after) in [(false, true), (true, false)] {
+        let preview = |s: &mut Session, value| {
+            s.execute("family", &json!({"name": "Host", "nest": {"name": "Cutter", "cut_host": value}, "dry_run": true})).unwrap()
+        };
+        let reply = preview(&mut s, after);
+        let changed = &reply["changes"]["nested"];
+        assert_eq!(changed["loaded"], json!([]));
+        assert_eq!(changed["deleted"], json!([]));
+        assert_eq!(changed["cut_host"], json!([{"name": "Cutter", "from": before, "to": after}]));
+        assert_eq!(preview(&mut s, before)["changes"]["nested"]["cut_host"], json!([]));
+        assert_eq!(s.model.families["Host"].nested[0].cut_host, before);
+        s.execute("family", &json!({"name": "Host", "nest": {"name": "Cutter", "cut_host": after}})).unwrap();
+    }
+}
+
+#[test]
 fn nested_cut_host_round_trips_only_when_enabled() {
     let mut raw = nested_cutter();
     let legacy: Family = serde_json::from_value(raw.clone()).unwrap();
