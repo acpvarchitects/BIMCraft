@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use crate::engine::Session;
 use crate::model::Model;
 
+mod signed_offsets;
+
 const EXTERIOR: &str = "9e3c0a10-1f0b-4d8c-8a5e-0000000000a4";
 const INTERIOR: &str = "9e3c0a10-1f0b-4d8c-8a5e-0000000000a5";
 const CENTER: &str = "9e3c0a10-1f0b-4d8c-8a5e-0000000000a2";
