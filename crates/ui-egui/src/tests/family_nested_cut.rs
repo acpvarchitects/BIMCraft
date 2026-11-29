@@ -59,7 +59,11 @@ fn nested_cut_host_3d_isolated_host_form_shows_its_hole_and_only_its_own_mesh() 
         let dir = std::path::Path::new(&folder);
         std::fs::create_dir_all(dir).unwrap();
         for (name, profile) in [("bimcraft", crate::style::Profile::BimCraft), ("rev", crate::style::Profile::Rev)] {
-            h.state_mut().profile = profile;
+            let mut h = harness(&script, 0.25, profile);
+            h.set_size(vec2(1600.0, 1100.0));
+            h.state_mut().edit_family("Host");
+            h.run();
+            view(&mut h, None);
             for (mode, theme, light_canvas) in
                 [("light", egui::Theme::Light, false), ("dark", egui::Theme::Dark, false), ("mixed", egui::Theme::Dark, true)]
             {
@@ -68,6 +72,12 @@ fn nested_cut_host_3d_isolated_host_form_shows_its_hole_and_only_its_own_mesh() 
                 h.run();
                 h.run();
                 h.render().unwrap().save(dir.join(format!("nested-cut-{name}-{mode}-3d.png"))).unwrap();
+                h.get_by_label("Cutter").click_secondary();
+                h.run();
+                assert!(h.query_by_label("Cut Host with Voids").is_some());
+                h.render().unwrap().save(dir.join(format!("nested-cut-{name}-{mode}-menu.png"))).unwrap();
+                h.key_press(egui::Key::Escape);
+                h.run();
             }
         }
     }
