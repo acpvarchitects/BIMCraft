@@ -63,6 +63,30 @@ fn nested_cutter() -> Value {
 }
 
 #[test]
+fn nested_cut_host_does_not_spend_projection_budget_after_the_first_cut_consumes_the_host() {
+    let build = |x: i32, work| {
+        let mut raw = nested_cutter();
+        raw["nested"][0]["cut_host"] = json!(true);
+        let mut tools = vec![json!({"void":true, "profile":[[-10,-10],[1010,-10],[1010,1010],[-10,1010]], "from":-10, "to":110})];
+        for i in 0..8 {
+            let left = x + i * 20;
+            tools.push(json!({"void":true, "profile":[[left,100],[left+10,100],[left+10,110],[left,110]], "from":-10, "to":110}));
+        }
+        raw["nested"][0]["family"]["forms"] = json!(tools);
+        let host: Family = serde_json::from_value(raw).unwrap();
+        let values = host.values("A", &BTreeMap::new()).unwrap();
+        let mut cuts = crate::csg::Meter::poor(work);
+        let pieces = host.build_with_nested(&values, &mut Default::default(), &mut cuts, &mut Default::default()).unwrap();
+        assert!(pieces.is_empty(), "the enclosing tool removes the whole host");
+        work - cuts.left()
+    };
+    // Moving the eight later tools inside the original footprint cannot cost more once the host is gone.
+    let budget = build(2000, 100_000);
+    assert!(budget > 0);
+    build(100, budget);
+}
+
+#[test]
 fn nested_cut_host_dry_run_reports_each_switch_without_editing_the_entry() {
     let mut raw = nested_cutter();
     raw["forms"][0].as_object_mut().unwrap().remove("material");
