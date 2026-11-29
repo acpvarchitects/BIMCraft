@@ -54,6 +54,40 @@ fn with(mut form: Value, key: &str, list: &[u32]) -> Value {
 const WHOLE: f64 = 1e8;
 const HOLED: f64 = 1e8 - 200.0 * 200.0 * 100.0;
 
+fn nested_cutter() -> Value {
+    json!({"types": {"A": {}}, "forms": [slab(SLAB)],
+        "nested": [{"name": "Cutter", "family": {"types": {"V": {}}, "forms": [hole(HOLE)]}}],
+        "nested_instances": [{"guid": gs(4), "family": "Cutter", "type": "V"}]})
+}
+
+#[test]
+fn nested_cut_host_round_trips_only_when_enabled() {
+    let mut raw = nested_cutter();
+    let legacy: Family = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(volumes(&legacy), [WHOLE]);
+    assert!(serde_json::to_value(&legacy).unwrap()["nested"][0].get("cut_host").is_none());
+    for enabled in [false, true] {
+        raw["nested"][0]["cut_host"] = json!(enabled);
+        let f: Family = serde_json::from_value(raw.clone()).unwrap();
+        let saved = serde_json::to_value(&f).unwrap();
+        assert_eq!(saved["nested"][0].get("cut_host").and_then(Value::as_bool), enabled.then_some(true));
+        assert_eq!(serde_json::from_value::<Family>(saved).unwrap(), f);
+    }
+}
+
+#[test]
+fn nested_cut_host_subtracts_only_visible_host_cutting_voids() {
+    let mut raw = nested_cutter();
+    raw["nested"][0]["cut_host"] = json!(true);
+    for (cuts, visible, expected) in [("both", 1, HOLED), ("host", 1, HOLED), ("forms", 1, WHOLE), ("host", 0, WHOLE)] {
+        raw["nested"][0]["family"]["forms"][0]["cuts"] = json!(cuts);
+        raw["nested_instances"][0]["visible"] = json!(visible);
+        let f: Family = serde_json::from_value(raw.clone()).unwrap();
+        f.check(&|_| true).unwrap();
+        assert_eq!(volumes(&f), [expected], "nested void mode {cuts}, instance visibility {visible}");
+    }
+}
+
 #[test]
 fn a_void_listed_before_a_solid_cuts_it_only_through_cut_by() {
     let mut f = family(vec![slab(SLAB), hole(HOLE)]);
