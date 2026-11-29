@@ -41,6 +41,27 @@ fn on_segment(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> (f64, f64) {
     (f, (p.0 - x).hypot(p.1 - y))
 }
 
+/// The front of a projected form triangle at the pointer, including its visible edge when seen edge-on.
+fn form_depth_at(q: [(f64, f64, f64); 3], at: (f64, f64)) -> Option<f64> {
+    let [a, b, c] = q;
+    let x = a.0.min(b.0).min(c.0)..=a.0.max(b.0).max(c.0);
+    let y = a.1.min(b.1).min(c.1)..=a.1.max(b.1).max(c.1);
+    if !x.contains(&at.0) || !y.contains(&at.1) {
+        return None;
+    }
+    crate::family::views::depth_at(q, at).or_else(|| {
+        // Multiple edges of an edge-on face pass through the same pixel at different depths.
+        [(a, b), (b, c), (c, a)]
+            .into_iter()
+            .filter_map(|(a, b)| {
+                let (t, distance) = on_segment((a.0, a.1), (b.0, b.1), at);
+                let z = a.2 + t * (b.2 - a.2);
+                (distance <= 1e-9 && z.is_finite()).then_some(z)
+            })
+            .max_by(f64::total_cmp)
+    })
+}
+
 impl Evaluation {
     /// The first candidate at pixel `at`. See [`Self::pick_all`] for their order.
     pub fn pick(&self, screen: &dyn Fn(P3) -> Option<(f64, f64, f64)>, at: (f64, f64)) -> Option<Picked> {
@@ -89,19 +110,7 @@ impl Evaluation {
                     let depth = mesh
                         .triangles()
                         .iter()
-                        .filter_map(|t| {
-                            let (a, b, c) = (screen(t[0])?, screen(t[1])?, screen(t[2])?);
-                            // An edge-on triangle has zero side tests everywhere along its line. Only its segment is a hit.
-                            let x = a.0.min(b.0).min(c.0)..=a.0.max(b.0).max(c.0);
-                            let y = a.1.min(b.1).min(c.1)..=a.1.max(b.1).max(c.1);
-                            if !x.contains(&at.0) || !y.contains(&at.1) {
-                                return None;
-                            }
-                            let side = |p: (f64, f64, f64), q: (f64, f64, f64)| (q.0 - p.0) * (at.1 - p.1) - (q.1 - p.1) * (at.0 - p.0);
-                            let (s1, s2, s3) = (side(a, b), side(b, c), side(c, a));
-                            let inside = (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);
-                            inside.then_some((a.2 + b.2 + c.2) / 3.)
-                        })
+                        .filter_map(|t| form_depth_at([screen(t[0])?, screen(t[1])?, screen(t[2])?], at))
                         .max_by(f64::total_cmp);
                     if let Some(depth) = depth {
                         forms.push((depth, Picked::Form(id.clone())));
