@@ -17564,7 +17564,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             let at = part_at(c, &mut f.model_lines, v, "model_line", &name)?;
             let gone = f.model_lines.remove(at);
             // The dimensions measuring to it lose it, as a plane's do (FE-15, part 2).
-            patches.dimensions_dropped += f.forget_reference(gone.guid);
+            patches.dimensions_dropped += f.forget_geometry_reference(gone.guid);
             patches.model_lines_deleted.push(gone.id);
         }
     }
@@ -17605,7 +17605,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             let gone = f.forms.remove(at);
             // The dimensions measuring to it lose it, as Revit's do; a pivot pinned to its sketch goes (F7d).
             if !gone.guid.is_nil() {
-                patches.dimensions_dropped += f.forget_reference(gone.guid);
+                patches.dimensions_dropped += f.forget_geometry_reference(gone.guid);
                 f.forget_pivots(gone.guid);
                 f.forget_cuts(gone.guid);
             }

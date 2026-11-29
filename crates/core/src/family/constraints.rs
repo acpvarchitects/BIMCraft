@@ -2874,9 +2874,18 @@ impl Family {
     /// measuring to it loses it (its locks renumbered, its label and equality kept while it still has segments), and one left
     /// with too few references goes. How many went.
     pub fn forget_reference(&mut self, gone: Guid) -> usize {
+        self.forget_witnesses(|r| r.names(gone))
+    }
+
+    /// Removing a form or line affects witnesses of that geometry. A wall's implicit plane may share its GUID.
+    pub fn forget_geometry_reference(&mut self, gone: Guid) -> usize {
+        self.forget_witnesses(|r| !matches!(r, DimRef::Plane(_)) && r.names(gone))
+    }
+
+    fn forget_witnesses(&mut self, gone: impl Fn(&DimRef) -> bool) -> usize {
         let before = self.dimensions.len();
         for d in &mut self.dimensions {
-            while let Some(at) = d.refs.iter().position(|r| r.names(gone)) {
+            while let Some(at) = d.refs.iter().position(&gone) {
                 d.refs.remove(at);
                 // The segments either side of it become one: a lock on either goes, those after move down.
                 d.locked.retain(|l| l.segment + 1 != at && l.segment != at);
@@ -2900,7 +2909,7 @@ impl Family {
         gone.into_iter()
             .map(|g| {
                 self.forget_pivots(g);
-                self.forget_reference(g)
+                self.forget_geometry_reference(g)
             })
             .sum()
     }
