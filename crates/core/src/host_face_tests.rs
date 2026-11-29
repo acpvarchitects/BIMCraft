@@ -424,3 +424,46 @@ fn deleting_unrelated_geometry_with_a_face_guid_keeps_the_other_linings_lock() {
     assert!(omitted.is_empty());
     assert_eq!(reopened.families["Lined Door"].dimensions, locks);
 }
+
+#[test]
+fn copying_a_lining_with_the_exterior_face_guid_keeps_its_40_mm_thickness_only() {
+    use crate::family::{DimRef, constraints::Copying};
+    let mut definition = lined_door();
+    definition["forms"][0]["guid"] = json!(EXTERIOR);
+    for dimension in definition["dimensions"].as_array_mut().unwrap() {
+        for reference in dimension["refs"].as_array_mut().unwrap() {
+            if reference.get("form") == Some(&json!(OUTER_LINING)) {
+                reference["form"] = json!(EXTERIOR);
+            }
+        }
+    }
+    let mut session = Session::new();
+    session.execute("family", &definition).unwrap();
+    let family = &session.model.families["Lined Door"];
+    let take = Copying { forms: vec![0], ..Default::default() };
+    let copies = family.copies(&take).unwrap();
+    assert_eq!(copies.dimensions_of, [1], "the exterior alignment refers outside the selection");
+    let thickness = &copies.dimensions[0];
+    assert_eq!(thickness.locked[0].length, 40.0);
+    let form = copies.forms[0].guid;
+    assert!(thickness.refs.iter().all(|r| matches!(r, DimRef::Form(g, _) if *g == form)));
+    let clip = family.clip(&take).unwrap();
+    assert_eq!(clip.dropped, 1, "the clipboard reports the external lock");
+    let pasted = family.paste(&clip).unwrap();
+    assert_eq!(pasted.dimensions.len(), 1);
+    assert_eq!(pasted.dimensions[0].locked[0].length, 40.0);
+}
+
+#[test]
+fn copying_an_unrelated_form_with_a_face_guid_counts_no_lining_lock_as_dropped() {
+    use crate::family::constraints::Copying;
+    let mut definition = lined_door();
+    let mut other = definition["forms"][0].clone();
+    other["guid"] = json!(EXTERIOR);
+    definition["forms"].as_array_mut().unwrap().push(other);
+    let mut session = Session::new();
+    session.execute("family", &definition).unwrap();
+    let family = &session.model.families["Lined Door"];
+    let clip = family.clip(&Copying { forms: vec![2], ..Default::default() }).unwrap();
+    assert_eq!(clip.dropped, 0, "the exterior witness belongs to the wall");
+}
