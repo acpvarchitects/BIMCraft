@@ -2587,16 +2587,8 @@ impl Family {
                     self.check_pivot_values(&v)?;
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let mut pieces = match self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())? {
-                        Cow::Borrowed(_) => {
-                            let mut p = self.build(&v, &mut read, &mut cuts)?;
-                            p.extend(self.nested_pieces(&v, &mut meter)?);
-                            p
-                        }
-                        Cow::Owned(f) => {
-                            let mut p = f.build(&v, &mut HashMap::new(), &mut cuts)?;
-                            p.extend(f.nested_pieces(&v, &mut meter)?);
-                            p
-                        }
+                        Cow::Borrowed(_) => self.build_with_nested(&v, &mut read, &mut cuts, &mut meter)?,
+                        Cow::Owned(f) => f.build_with_nested(&v, &mut HashMap::new(), &mut cuts, &mut meter)?,
                     };
                     pieces.shrink_to_fit();
                     Ok(pieces)
@@ -2783,6 +2775,19 @@ impl Family {
         Ok(out)
     }
 
+    /// The flexed host's own solids followed by the visible pieces of its nested instances.
+    pub(crate) fn build_with_nested<'a>(
+        &'a self,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        meter: &mut nested::Meter,
+    ) -> Result<Vec<Piece>, String> {
+        let mut pieces = self.build(values, read, cuts)?;
+        pieces.extend(self.nested_pieces(values, meter)?);
+        Ok(pieces)
+    }
+
     /// Its visible forms' solids, sized by `values`, less what its voids cut.
     pub fn pieces(&self, values: &BTreeMap<String, Val>) -> Result<Vec<Piece>, String> {
         self.pieces_at(values, None)
@@ -2809,8 +2814,7 @@ impl Family {
         meter: &mut nested::Meter,
     ) -> Result<Vec<Piece>, String> {
         let flexed = self.flexed(values).map_err(|e| e.to_string())?;
-        let mut pieces = flexed.build(values, &mut HashMap::new(), &mut csg::Meter::default())?;
-        pieces.extend(flexed.nested_pieces(values, meter)?);
+        let mut pieces = flexed.build_with_nested(values, &mut HashMap::new(), &mut csg::Meter::default(), meter)?;
         if let Some(definition) = &self.adaptive {
             pieces.extend(definition.evaluate(values, placement.unwrap_or(&definition.preview)).pieces());
         }
