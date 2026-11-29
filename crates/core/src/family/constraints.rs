@@ -4,9 +4,8 @@
 //! dimension of one segment locked at 0. Flexing a type solves them ([`Family::solve`]): each plane a constraint touches may
 //! move along its own normal, each extrusion end one touches may move along its host's, and they take the least change from
 //! where they are drawn that holds every constraint. In a hosted family a wall face contributes a fixed position for the
-//! actual thickness. An otherwise solvable family can collapse in a thinner wall. Nothing solved is stored:
-//! [`Family::flexed`] works it out from the values each time the family is built, so a type's geometry depends on
-//! its values alone, never on the type flexed before it.
+//! actual thickness. An otherwise solvable family can collapse in a thinner wall. [`Family::flexed`] computes the
+//! solution from the current values each time the family is built.
 
 use super::sketch::{FormCurve, FormLine};
 use super::*;
@@ -1029,9 +1028,7 @@ impl<'f> Problem<'f> {
                 let z = p.frame().z;
                 Ok((Some(i), z, if p.datum() { 0.0 } else { dot(p.start, z) }))
             }
-            None if matches!(g, HOST_EXTERIOR | HOST_INTERIOR) => {
-                Err("the wall's faces belong to a door or window family".into())
-            }
+            None if matches!(g, HOST_EXTERIOR | HOST_INTERIOR) => Err("the wall's faces belong to a door or window family".into()),
             None => datums()
                 .into_iter()
                 .find(|d| d.guid == g)

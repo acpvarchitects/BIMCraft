@@ -21,12 +21,12 @@ use crate::view3d::{P3, add, cross, mul};
 mod bounds;
 pub mod clipboard;
 pub mod constraints;
-mod host_faces;
 pub mod cutting;
 pub mod faces;
 pub mod fineness;
 pub mod forms;
 pub mod handles;
+mod host_faces;
 pub mod kernel;
 pub mod nested;
 mod options;
@@ -47,8 +47,8 @@ pub use constraints::{
     Pivoted, Spot, Unsat,
 };
 pub use faces::FormFace;
-pub use host_faces::{HOST_EXTERIOR, HOST_INTERIOR, HostFace};
 pub use fineness::Fineness;
+pub use host_faces::{HOST_EXTERIOR, HOST_INTERIOR, HostFace};
 pub use nested::{Keep, NestedFamily, NestedInstance};
 pub use options::{MAX_OMNICLASS, OPTION_KEYS, OmniClass};
 pub use origin::PlacedOrigin;
