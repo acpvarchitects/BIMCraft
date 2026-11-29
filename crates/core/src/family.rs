@@ -3046,12 +3046,15 @@ impl Family {
             let mut nearby = nested.iter().filter(|cut| bounds.is_some_and(|b| !csg::boxes_miss(b, cut.bounds))).peekable();
             let source = &self.forms[form];
             let profile = if nearby.peek().is_some() && source.mesh.is_empty() && source.kind() == forms::FormKind::Extrusion {
-                self.shape(form, values, read, &mut shapes).zip(self.frame(&source.host).ok())
+                let ends = [number(&source.from, values, read)?, number(&source.to, values, read)?];
+                self.shape(form, values, read, &mut shapes)
+                    .zip(self.frame(&source.host).ok())
+                    .map(|(regions, frame)| (regions, frame, ends))
             } else {
                 None
             };
             let reaches = |cut: &nested::HostCutter, cuts: &mut csg::Meter| match &profile {
-                Some((regions, frame)) => cut.reaches_profile(frame, regions, cuts),
+                Some((regions, frame, ends)) => cut.reaches_profile(frame, regions, *ends, cuts),
                 None => Ok(true),
             };
             let mut done: BTreeSet<usize> = BTreeSet::new();

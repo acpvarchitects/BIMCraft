@@ -187,10 +187,45 @@ fn touches_triangle(ring: &[P2], tri: &[P2; 3], tol: f64) -> bool {
         || ring_edges(ring).any(|(a, b)| ring_edges(tri).any(|(p, q)| dist_to_segment(a, p, q) <= tol || dist_to_segment(p, a, b) <= tol))
 }
 
+/// Project the part of one cutter face between the extrusion's end planes. The clipped polygon has at most
+/// five corners, in edge order. Also collect its intersection with the middle plane for solid containment.
+fn face_in_slab(tri: [P3; 3], ends: [f64; 2], middle: f64, polygon: &mut Vec<P2>, section: &mut Vec<(P2, P2)>) {
+    polygon.clear();
+    let [low, high] = ends;
+    let mut start = None;
+    for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+        let p = P2(a[0], a[1]);
+        let q = P2(b[0], b[1]);
+        let (za, zb) = (a[2], b[2]);
+        let at = |z| p + (q - p) * ((z - za) / (zb - za));
+        if (low..=high).contains(&za) {
+            polygon.push(p);
+        }
+        let planes = if za < zb { [low, high] } else { [high, low] };
+        for z in planes {
+            if za.min(zb) < z && z < za.max(zb) {
+                polygon.push(at(z));
+            }
+        }
+        if (za > middle) != (zb > middle) {
+            let point = at(middle);
+            if let Some(first) = start.replace(point) {
+                section.push((first, point));
+            }
+        }
+    }
+}
+
 impl HostCutter {
     /// Whether this cutter's footprint in the extrusion's plane meets any filled profile region.
     /// A cutter wholly inside an existing hole or between islands leaves profile drilling available.
-    pub(super) fn reaches_profile(&self, frame: &Frame, regions: &[crate::geom::Region], budget: &mut csg::Meter) -> Result<bool, String> {
+    pub(super) fn reaches_profile(
+        &self,
+        frame: &Frame,
+        regions: &[crate::geom::Region],
+        ends: [f64; 2],
+        budget: &mut csg::Meter,
+    ) -> Result<bool, String> {
         // Invert the frame of the actual extrusion. A reference line may end just off its host plane,
         // so taking dot products along its axes need not invert Frame::point.
         let (x, y) = (cross(frame.y, frame.z), cross(frame.z, frame.x));
@@ -198,24 +233,51 @@ impl HostCutter {
         if !det.is_finite() || det.abs() < 1e-12 {
             return Ok(true); // Let the kernel decide when the projection is singular or ill-conditioned.
         }
+        let z = cross(frame.x, frame.y);
         let project = |p| {
             let d = sub(p, frame.origin);
-            P2(dot(d, x) / det, dot(d, y) / det)
+            [dot(d, x) / det, dot(d, y) / det, dot(d, z) / det]
         };
-        // An upper bound on how far the kernel's world-space tolerance reaches in these local axes.
+        // Convert the kernel's world-space tolerance into this frame, including along the extrusion axis.
         let tol = csg::EPS * (dot(x, x).max(dot(y, y)) + dot(x, y).abs()).sqrt() / det.abs();
-        budget.spend(3 * self.solid.mesh.tris.len())?;
-        let faces: Vec<_> = self
-            .solid
-            .mesh
-            .tris
-            .iter()
-            .map(|tri| {
-                let tri = tri.map(project);
-                (tri, footprint_bounds(tri.into_iter()))
-            })
-            .collect();
+        let z_tol = csg::EPS * dot(z, z).sqrt() / det.abs();
+        let slab = [ends[0] - z_tol, ends[1] + z_tol];
+        let middle = (ends[0] + ends[1]) * 0.5;
+        budget.spend(12 * self.solid.mesh.tris.len())?;
+        let mut faces = Vec::new();
+        let mut section = Vec::new();
+        let mut polygon = Vec::with_capacity(5);
+        let mut add_face = |tri: [P2; 3]| faces.push((tri, footprint_bounds(tri.into_iter())));
+        for tri in &self.solid.mesh.tris {
+            face_in_slab(tri.map(project), slab, middle, &mut polygon, &mut section);
+            match polygon.as_slice() {
+                [] => {}
+                [p] => add_face([*p; 3]),
+                [p, q] => add_face([*p, *q, *q]),
+                [first, rest @ ..] => {
+                    for pair in rest.windows(2) {
+                        add_face([*first, pair[0], pair[1]]);
+                    }
+                }
+            }
+        }
+        if faces.is_empty() {
+            return Ok(false);
+        }
         let cutter = footprint_bounds(faces.iter().flat_map(|(_, bounds)| *bounds));
+        // A cutter can enclose the whole region with all its boundary faces outside the profile.
+        // If no face touches, the connected extrusion lies entirely inside or outside: one point decides.
+        if !section.is_empty() {
+            budget.spend(regions.len())?;
+            for point in regions.iter().filter_map(|region| region.outer.first().copied()) {
+                if !footprints_apart([point, point], cutter, tol) {
+                    budget.spend(section.len())?;
+                    if crate::geom::contains_edges(section.iter().copied(), point) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
         for region in regions {
             budget.spend(region.outer.len() + region.holes.len())?;
             let bounds = footprint_bounds(region.outer.iter().copied());
