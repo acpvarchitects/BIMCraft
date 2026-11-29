@@ -15,7 +15,7 @@ use crate::properties::group_header;
 use crate::ribbon;
 use crate::{big_button, icon_button, tab_button};
 use bimcraft_core::adaptive::{Definition, Evaluated, Plane, PointType, WorkPlane};
-use bimcraft_core::family::views::{self as fv, Part};
+use bimcraft_core::family::views::Part;
 use bimcraft_core::units::Units;
 use egui::{Align2, FontId, Frame, Margin, UiBuilder};
 
@@ -60,28 +60,10 @@ fn selectable_3d(ed: &FamilyEditor, p: Picked) -> bool {
 }
 
 /// The connectors drawn over {3D}, the hit from the displayed picture, then the other parts along the picking ray.
-fn family_hits_3d(
-    ed: &FamilyEditor,
-    connectors: Vec<usize>,
-    picture: Option<Part>,
-    cam: &bimcraft_core::view3d::Camera,
-    px: (f64, f64),
-) -> Vec<Picked> {
+fn family_hits_3d(ed: &FamilyEditor, connectors: Vec<usize>, picture: Option<Part>, owners: Vec<bimcraft_core::model::Id>) -> Vec<Picked> {
     let mut hits: Vec<_> = connectors.into_iter().map(Picked::Connector).collect();
     if let Some(staged) = &ed.scene3d {
-        let others = ed
-            .family()
-            .map(|family| {
-                let values = ed.values();
-                let shown = if ed.preview_visibility() {
-                    family
-                } else {
-                    let hidden = fv::hidden_in(&family, &values, None, ed.views.detail, 0.0);
-                    ghosted(&family, &values, &hidden).unwrap_or(family)
-                };
-                fv::parts_at_3d(&shown, &values, cam, px)
-            })
-            .unwrap_or_default();
+        let others = owners.into_iter().filter_map(|id| staged.part.get(&id).copied());
         for part in picture.into_iter().chain(others) {
             let hit = picked_3d(part);
             if staged.visible_parts.contains(&part) && !hits.contains(&hit) {
@@ -2948,6 +2930,7 @@ impl BimApp {
             return;
         };
         let fresh = ed.orbit.shows(&model);
+        let look3 = bimcraft_core::graphics::Look::of_3d(&model);
         let cam = ed.orbit.zoom(ui.ctx(), &input, camera.sized(w, h, None), fresh.then_some(&*scene));
         // A face of the ViewCube looks at the family from its side; the house, Revit's default 3D view.
         let cam = match cube
@@ -3057,12 +3040,13 @@ impl BimApp {
                 pane,
                 cam,
                 scene_key,
+                mesh: Arc::as_ptr(&scene) as usize,
                 picture,
                 pins: ed.selecting.pins,
             };
             let hits_at = |ed: &FamilyEditor, p, picture| {
                 let connectors = super::connector_marks::pick_all(&marks, &project, p);
-                family_hits_3d(ed, connectors, picture, &cam, input.px(p))
+                family_hits_3d(ed, connectors, picture, scene.owners_at(&cam, input.px(p), &look3))
             };
             if selecting && still {
                 if let Some(p) = at {
@@ -3161,7 +3145,6 @@ impl BimApp {
             }
         };
         // Selection Box (FE-23a): what the box cuts, filled as the project's 3D view fills it, once the worker has cut it.
-        let look3 = bimcraft_core::graphics::Look::of_3d(&model);
         let boxed = look3.section_box();
         let caps = boxed
             .filter(|_| self.cut_fills_3d && look3.style() != bimcraft_core::graphics::VisualStyle::Wireframe)

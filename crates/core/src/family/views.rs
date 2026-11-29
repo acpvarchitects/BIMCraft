@@ -993,35 +993,10 @@ pub enum Part {
 /// `cam`, the family at the origin as {3D} shows it: the one whose surface there is nearest the eye. A void, never seen, is
 /// not; nor is a form or an instance its `visible` leaves out.
 pub fn part_at_3d(family: &Family, values: &BTreeMap<String, Val>, cam: &view3d::Camera, px: (f64, f64)) -> Option<Part> {
-    let flexed = family.flexed(values).ok()?;
-    let mut read = HashMap::new();
-    let mut best: Option<(f64, Part)> = None;
-    let mut seen = |tris: &[[P3; 3]], part: Part| {
-        for t in tris {
-            if let Some(z) = depth_at(t.map(|p| cam.project(p)), px)
-                && best.is_none_or(|(b, _)| z > b)
-            {
-                best = Some((z, part));
-            }
-        }
-    };
-    for i in 0..flexed.forms.len() {
-        if flexed.forms[i].void {
-            continue;
-        }
-        if let Some(piece) = flexed.solid(i, values, &mut read).ok().flatten() {
-            seen(&piece.tris, Part::Form(i));
-        }
-    }
-    for i in 0..family.nested_instances.len() {
-        for piece in family.instance_pieces(i, values) {
-            seen(&piece.tris, Part::Nested(i));
-        }
-    }
-    best.map(|(_, part)| part)
+    parts_at_3d(family, values, cam, px).into_iter().next()
 }
 
-/// All solid forms and nested instances under the camera pixel, each once, ordered by the depth of its nearest surface.
+/// Solid forms and nested instances intersected by the camera ray after the family’s cuts, each once, nearest surface first.
 pub fn parts_at_3d(family: &Family, values: &BTreeMap<String, Val>, cam: &view3d::Camera, px: (f64, f64)) -> Vec<Part> {
     let Ok(flexed) = family.flexed(values) else { return Vec::new() };
     let mut hits = Vec::new();
@@ -1030,11 +1005,8 @@ pub fn parts_at_3d(family: &Family, values: &BTreeMap<String, Val>, cam: &view3d
             hits.push((part, -z));
         }
     };
-    let mut read = HashMap::new();
-    for (i, form) in flexed.forms.iter().enumerate() {
-        if !form.void
-            && let Ok(Some(piece)) = flexed.solid(i, values, &mut read)
-        {
+    if let Ok(pieces) = flexed.build_of(values, &mut HashMap::new(), &mut crate::csg::Meter::default()) {
+        for (i, piece) in pieces {
             see(Part::Form(i), &piece.tris);
         }
     }

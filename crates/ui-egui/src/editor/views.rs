@@ -174,8 +174,24 @@ pub(crate) struct Views {
 
 #[derive(PartialEq)]
 pub(super) enum StackKey {
-    Drawing { which: Which, at: egui::Pos2, pane: Rect, scene_key: u64, pins: bool, by_face: bool },
-    ThreeD { at: egui::Pos2, pane: Rect, cam: bimcraft_core::view3d::Camera, scene_key: u64, picture: Option<fv::Part>, pins: bool },
+    Drawing {
+        which: Which,
+        at: egui::Pos2,
+        pane: Rect,
+        scene_key: u64,
+        pins: bool,
+        by_face: bool,
+    },
+    ThreeD {
+        at: egui::Pos2,
+        pane: Rect,
+        cam: bimcraft_core::view3d::Camera,
+        scene_key: u64,
+        /// Refining the displayed scene can change a surface under a stationary pointer.
+        mesh: usize,
+        picture: Option<fv::Part>,
+        pins: bool,
+    },
 }
 
 impl Views {
