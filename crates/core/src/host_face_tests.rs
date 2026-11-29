@@ -538,6 +538,16 @@ fn copying_a_lining_with_the_exterior_face_guid_keeps_its_40_mm_thickness_only()
     let pasted = family.paste(&clip).unwrap();
     assert_eq!(pasted.dimensions.len(), 1);
     assert_eq!(pasted.dimensions[0].locked[0].length, 40.0);
+
+    // Copying a real historical plane together with the lining carries its alignment onto that plane's copy.
+    let mut explicit = lined_door();
+    explicit["ref_planes"] = json!([plane(EXTERIOR, 100.0)]);
+    let mut session = Session::new();
+    session.execute("family", &explicit).unwrap();
+    let family = &session.model.families["Lined Door"];
+    let copies = family.copies(&Copying { planes: vec![crate::family::HOST_EXTERIOR], ..take }).unwrap();
+    assert_eq!(copies.dimensions_of, [0, 1]);
+    assert_eq!(copies.dimensions[0].refs[0], DimRef::Plane(copies.planes[0].guid));
 }
 
 #[test]
