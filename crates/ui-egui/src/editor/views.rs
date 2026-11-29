@@ -464,7 +464,7 @@ impl FamilyEditor {
 
     /// Plane `g` of the family's own taken away; refused, saying why, while a form or a line is drawn on it or for a datum.
     pub(crate) fn delete_plane(&mut self, g: Guid) -> Result<(), String> {
-        let f = self.family()?;
+        let mut f = self.family()?;
         if self.planes.iter().any(|p| p.guid == g && p.datum()) {
             return Err(t("a datum stays: it can't be deleted").to_string());
         }
@@ -473,7 +473,8 @@ impl FamilyEditor {
             return Err(tf("the plane can't go while {} is drawn on it", &[&on.join(", ")]));
         }
         self.planes.retain(|p| p.guid != g);
-        self.forget_reference(g);
+        f.forget_reference(g);
+        self.dimensions = f.dimensions;
         self.selection.forget(Picked::Plane(g));
         Ok(())
     }
