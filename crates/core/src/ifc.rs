@@ -120,6 +120,8 @@ const JOINS: u64 = 102;
 const NESTED_PSET: u64 = 103;
 const NESTED_DEFINES: u64 = 104;
 const NESTED_TYPE_PSET: u64 = 105;
+const OPENING_QUANTITIES: u64 = 106;
+const OPENING_QUANTITY_DEFINES: u64 = 107;
 
 /// Site footprint metadata in curve order: Names, Guids and Levels (native GUIDs).
 pub const PROPERTY_LINES: &str = "BIMCraft_PropertyLines";
@@ -1012,9 +1014,14 @@ impl Step {
 
     /// Quantity set `name` of `(name, kind, value)` for `ent`: kind `LENGTH` in mm, `AREA` in m², `VOLUME` in m³.
     fn quantities(&mut self, ent: u64, name: &str, values: &[(&str, &str, f64)], key: u64) {
+        self.quantity_set(ent, name, values, key, (QUANTITIES, QUANTITY_DEFINES));
+    }
+
+    /// A hosted opening and its filling share a model ID; their quantity sets and relations have distinct GlobalIds.
+    fn quantity_set(&mut self, ent: u64, name: &str, values: &[(&str, &str, f64)], key: u64, roles: (u64, u64)) {
         let qs: Vec<u64> = values.iter().map(|(n, kind, v)| self.add(format!("IFCQUANTITY{kind}({},$,$,{},$)", s(n), real(*v)))).collect();
-        let set = self.add(format!("IFCELEMENTQUANTITY({},$,{},$,$,({}))", self.guid(QUANTITIES, key), s(name), refs(&qs)));
-        self.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{ent}),#{set})", self.guid(QUANTITY_DEFINES, key)));
+        let set = self.add(format!("IFCELEMENTQUANTITY({},$,{},$,$,({}))", self.guid(roles.0, key), s(name), refs(&qs)));
+        self.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{ent}),#{set})", self.guid(roles.1, key)));
     }
 
     /// A material by name, written once; one the library has, with its colour, for viewers to
@@ -2893,12 +2900,20 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let family = o.family.as_ref().map(|name| (name.clone(), None));
         w.build((class.into(), String::new(), after, label, None, family), predefined).occurrences.push(ent);
         w.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{ent})", w.guid(FILLS, id)));
+        let nominal_area = t.width * t.height / 1e6;
+        w.quantity_set(
+            opening,
+            "BIMCraft_OpeningQuantities",
+            &[("NominalArea", "AREA", nominal_area)],
+            id,
+            (OPENING_QUANTITIES, OPENING_QUANTITY_DEFINES),
+        );
         let qto = if matches!(e, Element::Door(_)) { "Qto_DoorBaseQuantities" } else { "Qto_WindowBaseQuantities" };
         let values = [
             ("Width", "LENGTH", t.width),
             ("Height", "LENGTH", t.height),
             ("Perimeter", "LENGTH", 2.0 * (t.width + t.height)),
-            ("Area", "AREA", t.width * t.height / 1e6),
+            ("Area", "AREA", nominal_area),
         ];
         w.quantities(ent, qto, &values, id);
         // What a family's door or window is made of: its material, or the set of them.
@@ -4290,7 +4305,7 @@ mod tests {
                 .map(|q| {
                     // `IFCQUANTITYAREA('NetSideArea',$,$,12.5,$)`
                     let q = body(q.trim_start_matches('#'));
-                    let fields: Vec<&str> = q.split_once('(').unwrap().1.split(',').collect();
+                    let fields: Vec<&str> = q.split_once('(').unwrap().1.trim_end_matches(')').split(',').collect();
                     (fields[0].trim_matches('\'').to_string(), fields[3].parse().unwrap())
                 })
                 .collect();

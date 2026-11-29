@@ -46,6 +46,8 @@ the void. A plan uses the voids' heights to determine where the opening can appe
 slices within the wall and interrupts the outline on each face they reach. The exposed edges of the cut are the jambs.
 IFC subtracts the actual intersected volume from a wall's NetVolume, including walls attached to roofs. NetSideArea deducts
 the opening at mid-thickness. The nominal Width and Height give the area of the fitted door or window in IFC and schedules.
+On its IfcOpeningElement, the BIMCraft_OpeningQuantities set records Width × Height in m² as NominalArea.
+The standard opening Area is reserved for the geometric area in elevation and is currently omitted.
 IFC writes the voids as the `IfcOpeningElement`'s body, closed face sets placed at the opening's middle. If the family
 contains only voids, the door or window still fills that opening and IFC omits the filling's optional shape.
 A plan draws a family opening's forms the cut plane passes through as it cuts them (`view3d::level_slice`: a frame
