@@ -58,14 +58,17 @@ fn nested_cut_host_3d_isolated_host_form_shows_its_hole_and_only_its_own_mesh() 
     if let Some(folder) = std::env::var_os("BIMCRAFT_N3_DUMP") {
         let dir = std::path::Path::new(&folder);
         std::fs::create_dir_all(dir).unwrap();
-        for (mode, theme, light_canvas) in
-            [("light", egui::Theme::Light, false), ("dark", egui::Theme::Dark, false), ("mixed", egui::Theme::Dark, true)]
-        {
-            h.ctx.set_theme(theme);
-            h.state_mut().light_canvas = light_canvas;
-            h.run();
-            h.run();
-            h.render().unwrap().save(dir.join(format!("nested-cut-{mode}-3d.png"))).unwrap();
+        for (name, profile) in [("bimcraft", crate::style::Profile::BimCraft), ("rev", crate::style::Profile::Rev)] {
+            h.state_mut().profile = profile;
+            for (mode, theme, light_canvas) in
+                [("light", egui::Theme::Light, false), ("dark", egui::Theme::Dark, false), ("mixed", egui::Theme::Dark, true)]
+            {
+                h.ctx.set_theme(theme);
+                h.state_mut().light_canvas = light_canvas;
+                h.run();
+                h.run();
+                h.render().unwrap().save(dir.join(format!("nested-cut-{name}-{mode}-3d.png"))).unwrap();
+            }
         }
     }
 }
@@ -144,4 +147,26 @@ fn nested_cut_host_survives_temporary_isolation_of_its_host_form() {
     assert!(selected(&h).is_empty());
     click_family(&mut h, [850.0, 500.0, 0.0]);
     assert_eq!(selected(&h), vec![Picked::Form(0)]);
+}
+
+#[test]
+fn nested_cut_host_unpaintable_cut_face_keeps_the_components_whole_paint() {
+    use bimcraft_core::family::FormFace;
+    let mut h = app(&format!("{}\ncomponent {{\"family\":\"Host\",\"type\":\"A\",\"at\":[0,0]}}", host_script(false, false)));
+    let model = &h.state().session.model;
+    let id = model.elements.iter().find_map(|(id, e)| matches!(e, Element::Component(_)).then_some(*id)).unwrap();
+    let f = &model.families["Host"];
+    let face = bimcraft_core::paint::FaceAt {
+        form: f.forms[0].guid,
+        nested: vec![],
+        face: FormFace::Cut {
+            by: f.nested_instances[0].guid,
+            face: Box::new(FormFace::Cut { by: f.nested[0].family.forms[0].guid, face: Box::new(FormFace::Edge(0)) }),
+        },
+    };
+    let material = model.materials.keys().next().unwrap().clone();
+    h.state_mut().session.execute("paint", &json!({"id":id, "face":"all", "material":material})).unwrap();
+    let before = field(&h, id, "params");
+    h.state_mut().paint_component_face(id, face, true);
+    assert_eq!(field(&h, id, "params"), before);
 }
