@@ -64,10 +64,13 @@ fn width_splay_schedules_keep_the_nominal_area_instead_of_the_projected_outline(
     for category in ["door", "window"] {
         let (s, _, unit) = width_splay(category);
         let sc = crate::model::Schedule {
-            of: category.into(),
+            name: "Hosted unit area".into(),
+            of: crate::schedule::MULTI.into(),
+            categories: vec![category.into()],
             fields: vec![crate::schedule::Field { name: "Area".into(), ..Default::default() }],
             ..Default::default()
         };
+        crate::schedule::check(&s.model, &sc).unwrap();
         let table = crate::schedule::table(&s.model, &sc).unwrap();
         assert_eq!(table.rows, [vec![json!(2.205)]], "{category} schedule");
         let voids = s.model.opening_voids_local(&s.model.elements[&unit]);
