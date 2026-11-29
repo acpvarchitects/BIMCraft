@@ -180,6 +180,26 @@ fn tab_in_family_3d_highlights_then_selects_the_box_behind_the_top() {
 }
 
 #[test]
+fn a_double_click_on_the_tab_highlighted_nested_instance_leaves_the_cabinet_sketch_closed() {
+    use crate::editor::select_box::Picked;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app_at(CABINET, 0.05);
+    h.set_size(vec2(1600.0, 1000.0));
+    h.state_mut().edit_family("Cabinet");
+    h.run();
+    nest_box(&mut h, dir.path());
+    let at = editor(&h).drawn_3d().unwrap().screen(h.state().view_rect, TOP);
+    h.hover_at(at);
+    h.run();
+    assert_eq!(editor(&h).views.stack, [Picked::Form(1), Picked::Nested(0)]);
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit(), Some(Picked::Nested(0)));
+    super::family_sketch::double_click_at(&mut h, at);
+    assert!(editor(&h).sketch.is_none(), "double-clicking the highlighted box opened the cabinet top sketch");
+    assert_eq!(editor(&h).selected_nested(), Some(0));
+}
+
+#[test]
 fn family_3d_passes_over_a_pinned_top_when_pinned_elements_cannot_be_selected() {
     use crate::editor::select_box::Picked;
     let dir = tempfile::tempdir().unwrap();

@@ -372,7 +372,7 @@ fn family_sketch_screenshots() {
 }
 
 /// Two clicks at `pos` in one frame: a double click.
-fn double_click_at(h: &mut Harness<BimApp>, pos: Pos2) {
+pub(super) fn double_click_at(h: &mut Harness<BimApp>, pos: Pos2) {
     // Let the last clicks age first: a third click within 600 ms of two others is a triple.
     h.run_steps(15);
     h.hover_at(pos);

@@ -106,6 +106,29 @@ fn a_double_click_edits_the_form_chosen_with_tab() {
 }
 
 #[test]
+fn a_double_click_on_a_tab_highlighted_reference_line_leaves_the_form_sketch_closed() {
+    let family = json!({"name":"Lined slab","category":"generic","types":{"T":{}},
+        "forms":[{"profile":[[100,300],[1300,300],[1300,900],[100,900]],"to":300}],
+        "ref_lines":[{"start":[300,500,0],"end":[1100,500,0]},
+                     {"start":[700,330,0],"end":[700,810,0]}]});
+    let mut h = app_at(&format!("family {family}"), 0.05);
+    h.set_size(vec2(1600.0, 1200.0));
+    h.state_mut().edit_family("Lined slab");
+    h.run();
+    view(&mut h, Some(Which::Plan));
+    hover_family(&mut h, PROBE);
+    let stack = &editor(&h).views.stack;
+    assert!(matches!(stack.as_slice(), [Picked::Line(_), Picked::Line(_), Picked::Form(0)]), "{stack:?}");
+    let second_line = stack[1];
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit(), Some(second_line));
+    let at = editor(&h).views.screen_of(PROBE).unwrap();
+    super::family_sketch::double_click_at(&mut h, at);
+    assert!(editor(&h).sketch.is_none(), "double-clicking the highlighted line opened the slab sketch");
+    assert_eq!(selected(&h), [second_line]);
+}
+
+#[test]
 fn a_symbol_stroke_alone_is_lit_and_selected() {
     let (mut h, _) = open(BOXES, "Boxes");
     view(&mut h, Some(Which::Plan));
