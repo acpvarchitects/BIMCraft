@@ -967,6 +967,8 @@ struct Problem<'f> {
 /// How deep reference lines drawn on reference lines are followed.
 const DEPTH: usize = planes::MAX_LINES + 1;
 
+const FIXED_WALL_FACE: &str = "the wall's faces stay where the wall is: pick the face first, then what aligns to it";
+
 /// What an angular dimension measures between: reference lines, reference planes and straight sketch lines.
 const ANGULAR_REFS: &str =
     "an angular dimension measures between reference lines, reference planes and straight sketch lines, each seen as a line in its view";
@@ -1787,6 +1789,9 @@ impl Family {
     /// extrusion's end on a plane, a straight line of a sketch drawn on a plane (a circle, for a radial or diameter one), a
     /// line's end or a circle's centre, a reference line's face.
     fn reference_ok(&self, r: &DimRef, kind: DimKind) -> Result<(), String> {
+        if kind == DimKind::Angular && matches!(r, DimRef::Plane(g) if self.host_face(*g).is_some()) {
+            return Err("an angular dimension doesn't measure to the wall's faces".into());
+        }
         let line = |g: Guid, l: Guid| -> Result<(usize, usize, &FormLine), String> {
             let (i, form, _, _) = sketched(self, g)?;
             let (k, line) = sketch_line(form, i, l)?;
@@ -2701,6 +2706,9 @@ impl Family {
     /// its parameter changed for the type; the plane and what the constraints move with it go where the solve puts them;
     /// one the constraints hold where it is can't move, and says which hold it.
     pub fn drag_plane(&self, values: &BTreeMap<String, Val>, g: Guid, to: f64) -> Result<Vec<Edit>, Unsat> {
+        if self.host_face(g).is_some() {
+            return Err(FIXED_WALL_FACE.to_owned().into());
+        }
         // From where the type has them, not where they are drawn: what the drag doesn't move stays where it is seen.
         self.flexed(values)?.drag_from(values, g, to)
     }
@@ -2898,8 +2906,9 @@ impl Family {
     }
 
     /// Each dimension's reference given as an id (as a command may) given as the GUID of the plane, form, sketch line or
-    /// reference line of that id; a part given another GUID (`moved`: from, to) followed.
-    pub(crate) fn resolve_dimension_refs(&mut self, moved: &[(Guid, Guid)]) {
+    /// reference line of that id. A plane witness follows a rekeyed plane. A form or line rekeyed from an implicit
+    /// wall face's GUID cannot change that witness.
+    pub(crate) fn resolve_dimension_refs(&mut self, planes: &[(Guid, Guid)], parts: &[(Guid, Guid)]) {
         let ids = |it: &mut dyn Iterator<Item = (Id, Guid)>| -> Vec<(Id, Guid)> { it.collect() };
         let plane_ids = ids(&mut self.planes.iter().map(|p| (p.id, p.guid)));
         let form_ids = ids(&mut self.forms.iter().map(|f| (f.id, f.guid)));
@@ -2914,7 +2923,7 @@ impl Family {
                 *g = *found;
             }
         };
-        let follow = |g: &mut Guid| {
+        let follow = |moved: &[(Guid, Guid)], g: &mut Guid| {
             if let Some((_, to)) = moved.iter().find(|(from, _)| from == g) {
                 *g = *to;
             }
@@ -2926,31 +2935,31 @@ impl Family {
                 PivotPoint::Crossing(a, b) => {
                     for g in [a, b] {
                         pick(&plane_ids, g);
-                        follow(g);
+                        follow(planes, g);
                     }
                 }
                 PivotPoint::LineEnd(g, _) => {
                     pick(&line_ids, g);
-                    follow(g);
+                    follow(parts, g);
                 }
                 PivotPoint::Sketch(g, l, _) => {
                     pick(&form_ids, g);
                     if let Some((_, lines)) = sketch_ids.iter().find(|(f, _)| f == g) {
                         pick(lines, l);
                     }
-                    follow(g);
-                    follow(l);
+                    follow(parts, g);
+                    follow(parts, l);
                 }
                 PivotPoint::Fixed(_) => {}
             }
             match &mut piv.from {
                 PivotFrom::Plane(g) => {
                     pick(&plane_ids, g);
-                    follow(g);
+                    follow(planes, g);
                 }
                 PivotFrom::Line(g) => {
                     pick(&line_ids, g);
-                    follow(g);
+                    follow(parts, g);
                 }
                 PivotFrom::Drawn => {}
             }
@@ -2969,15 +2978,13 @@ impl Family {
                 }
             }
             match r {
-                DimRef::Plane(g)
-                | DimRef::Form(g, _)
-                | DimRef::Line(g, _)
-                | DimRef::LinePoint(g, _)
-                | DimRef::ModelLine(g)
-                | DimRef::ModelLinePoint(g, _) => follow(g),
+                DimRef::Plane(g) => follow(planes, g),
+                DimRef::Form(g, _) | DimRef::Line(g, _) | DimRef::LinePoint(g, _) | DimRef::ModelLine(g) | DimRef::ModelLinePoint(g, _) => {
+                    follow(parts, g)
+                }
                 DimRef::Sketch(g, l) | DimRef::Point(g, l, _) => {
-                    follow(g);
-                    follow(l);
+                    follow(parts, g);
+                    follow(parts, l);
                 }
             }
         }
@@ -3555,6 +3562,9 @@ pub fn align_ref_3d(
 /// hold it); a reference line moves, and what is drawn on it with it. A reference that isn't parallel turns a plane or a line
 /// onto it (`turn.rs`).
 pub fn align(f: &Family, values: &BTreeMap<String, Val>, reference: &DimRef, target: &DimRef) -> Result<Vec<Edit>, Unsat> {
+    if matches!(target, DimRef::Plane(g) if f.host_face(*g).is_some()) {
+        return Err(FIXED_WALL_FACE.to_owned().into());
+    }
     let flexed = f.flexed(values)?;
     let (a, b) = (direction(&flexed, reference, values).map_err(Unsat::from)?, direction(&flexed, target, values).map_err(Unsat::from)?);
     let m = match (a, b) {
