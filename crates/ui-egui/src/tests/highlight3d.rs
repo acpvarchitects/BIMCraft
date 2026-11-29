@@ -41,8 +41,12 @@ fn nest_box(h: &mut Harness<BimApp>, dir: &std::path::Path) {
 }
 
 /// [`nest_box`] in a window that draws.
-pub(super) fn cabinet(dir: &std::path::Path) -> Harness<'static, BimApp> {
-    let mut h = app(CABINET);
+fn cabinet(dir: &std::path::Path) -> Harness<'static, BimApp> {
+    cabinet_in_profile(dir, crate::style::Profile::Rev)
+}
+
+pub(super) fn cabinet_in_profile(dir: &std::path::Path, profile: crate::style::Profile) -> Harness<'static, BimApp> {
+    let mut h = harness(CABINET, 0.25, profile);
     h.set_size(vec2(1600., 1000.));
     h.state_mut().edit_family("Cabinet");
     h.run();

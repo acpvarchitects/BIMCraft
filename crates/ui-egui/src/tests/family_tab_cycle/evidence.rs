@@ -1,5 +1,6 @@
 use super::*;
-use crate::tests::highlight3d::{TOP, cabinet};
+use crate::style::Profile;
+use crate::tests::highlight3d::{TOP, cabinet_in_profile};
 use std::path::Path;
 
 #[test]
@@ -50,7 +51,13 @@ fn save_lit(h: &mut Harness<BimApp>, file: &Path, expected: Picked) {
 fn the_lit_element_and_its_status_name_in_plan_front_and_3d_in_the_three_looks() {
     let Some(folder) = std::env::var_os("BIMCRAFT_FAMILY_TAB_DUMP") else { return };
     let folder = Path::new(&folder);
-    std::fs::create_dir_all(folder).unwrap();
+    for (path, profile) in [(folder.to_owned(), Profile::Rev), (folder.join("bimcraft"), Profile::BimCraft)] {
+        std::fs::create_dir_all(&path).unwrap();
+        save_profile(&path, profile);
+    }
+}
+
+fn save_profile(folder: &Path, profile: Profile) {
     let nested = tempfile::tempdir().unwrap();
     for (look, theme, light_canvas) in [
         ("light", egui::ThemePreference::Light, false),
@@ -63,7 +70,7 @@ fn the_lit_element_and_its_status_name_in_plan_front_and_3d_in_the_three_looks()
             h.set_size(vec2(1600.0, 1000.0));
             h.run();
         };
-        let mut h = app(OVERLAP);
+        let mut h = harness(OVERLAP, 0.25, profile);
         set_look(&mut h);
         h.state_mut().edit_family("Overlap");
         h.run();
@@ -78,7 +85,7 @@ fn the_lit_element_and_its_status_name_in_plan_front_and_3d_in_the_three_looks()
             key(&mut h, Key::Tab);
             save_lit(&mut h, &folder.join(format!("{look}-{name}-next.png")), second);
         }
-        let mut h = cabinet(nested.path());
+        let mut h = cabinet_in_profile(nested.path(), profile);
         set_look(&mut h);
         let at = editor(&h).drawn_3d().unwrap().screen(h.state().view_rect, TOP);
         h.hover_at(at);
