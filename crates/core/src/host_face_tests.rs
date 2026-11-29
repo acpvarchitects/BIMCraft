@@ -375,3 +375,21 @@ fn copying_a_family_rekeys_its_own_geometry_but_keeps_implicit_face_witnesses() 
         assert_eq!(reopened.families["Copied Door"].dimensions, f.dimensions);
     }
 }
+
+#[test]
+fn deleting_unrelated_geometry_with_a_face_guid_keeps_the_other_linings_lock() {
+    let mut s = Session::new();
+    let mut definition = lined_door();
+    let mut unrelated = definition["forms"][0].clone();
+    unrelated["guid"] = json!(EXTERIOR);
+    unrelated["profile"] = json!([[350, 0], [400, 0], [400, 2100], [350, 2100]]);
+    definition["forms"].as_array_mut().unwrap().push(unrelated);
+    s.execute("family", &definition).unwrap();
+    let locks = s.model.families["Lined Door"].dimensions.clone();
+    let reply = s.execute("family", &json!({"name":"Lined Door","delete_form":[EXTERIOR]})).unwrap();
+    assert_eq!(reply["deleted_dimensions"], 0, "the deleted form was unrelated to every witness");
+    assert_eq!(s.model.families["Lined Door"].dimensions, locks);
+    let (reopened, omitted) = Model::read(&s.model.to_json().unwrap()).unwrap();
+    assert!(omitted.is_empty());
+    assert_eq!(reopened.families["Lined Door"].dimensions, locks);
+}
