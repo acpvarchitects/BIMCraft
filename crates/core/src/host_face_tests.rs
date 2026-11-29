@@ -78,6 +78,53 @@ fn plane(guid: &str, y: f64) -> Value {
 }
 
 #[test]
+fn removing_a_historical_face_plane_cannot_retarget_a_saved_dimension() {
+    for (face, y, form, end, number) in [(EXTERIOR, 63.0, 0, "from", 1), (INTERIOR, -63.0, 1, "to", 3)] {
+        let mut s = Session::new();
+        let mut definition = lined_door();
+        definition["ref_planes"] = json!([plane(face, y)]);
+        s.execute("family", &definition).unwrap();
+        let (opened, omitted) = Model::read(&s.model.to_json().unwrap()).unwrap();
+        assert!(omitted.is_empty());
+        s.model = opened;
+        let query = json!({"name":"Lined Door","solve":"A","wall_thickness":300});
+        assert_eq!(s.execute("family", &query).unwrap()["forms"][form][end], json!(-y));
+        let saved = s.model.to_json().unwrap();
+        let mut edit = json!({"name":"Lined Door","ref_planes":[]});
+        let error = s.execute("family", &edit).unwrap_err();
+        assert!(
+            error.contains(crate::family::constraints::INVALID_DIMENSIONS) && error.contains(&format!("dimension {number} ")),
+            "{error}"
+        );
+        assert_eq!(s.model.to_json().unwrap(), saved);
+        edit["invalid_dimensions"] = json!("delete");
+        let response = s.execute("family", &edit).unwrap();
+        assert_eq!(response["deleted_dimensions"], 1);
+        let keep: Vec<_> = definition["dimensions"].as_array().unwrap().iter().enumerate().filter(|(i, _)| i + 1 != number).collect();
+        let dimensions = &s.model.families["Lined Door"].dimensions;
+        assert_eq!(dimensions.len(), keep.len());
+        for (actual, (_, expected)) in dimensions.iter().zip(keep) {
+            assert_eq!(serde_json::to_value(&actual.refs).unwrap(), expected["refs"]);
+        }
+    }
+}
+
+#[test]
+fn updating_a_historical_face_plane_keeps_its_lock_and_a_new_lock_can_target_the_implicit_face() {
+    let mut s = Session::new();
+    let mut definition = lined_door();
+    definition["ref_planes"] = json!([plane(EXTERIOR, 63.0)]);
+    s.execute("family", &definition).unwrap();
+    s.execute("family", &json!({"name":"Lined Door","ref_planes":[plane(EXTERIOR, 72.0)]})).unwrap();
+    let query = json!({"name":"Lined Door","solve":"A","wall_thickness":300});
+    assert_eq!(s.execute("family", &query).unwrap()["forms"][0]["from"], -72.0);
+    let mut replacement = definition["dimensions"].clone();
+    replacement[0]["guid"] = json!("fca76360-a928-4a31-9f85-85ded3487734");
+    s.execute("family", &json!({"name":"Lined Door","ref_planes":[],"dimensions":replacement})).unwrap();
+    assert_eq!(s.execute("family", &query).unwrap()["forms"][0]["from"], -150.0);
+}
+
+#[test]
 fn solve_reports_only_available_faces_at_the_requested_thickness_and_changes_nothing() {
     let mut s = Session::new();
     let mut definition = lined_door();
