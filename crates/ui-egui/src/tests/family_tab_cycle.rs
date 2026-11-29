@@ -151,27 +151,49 @@ fn hidden_and_pinned_forms_are_excluded_by_the_selection_settings() {
 #[test]
 fn free_selection_steps_the_stacked_sill_independently_of_the_tool_and_drags_it() {
     use bimcraft_core::family::REF_LEVEL;
-    let script = r#"family {"name":"Loose Sill","category":"window","parameters":[{"name":"Width","value":900},{"name":"Height","value":1200}],"types":{"T":{}},"ref_planes":[{"guid":"f1000000-0000-4000-8000-000000000004","name":"Sill","start":[-1500,0,0],"end":[1500,0,0],"up":[0,1,0]}],"forms":[{"plane":"xz","profile":[[-450,0],[450,0],[450,1200],[-450,1200]],"from":-40,"to":40}]}"#;
-    let (mut h, _) = open(script, "Loose Sill");
-    view(&mut h, Some(Which::Elevation(Side::Front)));
-    let probe = [-1300.0, 0.0, 0.0];
-    let sill = editor(&h).planes.iter().find(|p| p.name == "Sill").unwrap().guid;
-    hover_family(&mut h, probe);
-    assert_eq!(editor(&h).views.stack, editor(&h).views.under.iter().copied().map(Picked::Plane).collect::<Vec<_>>());
-    assert_eq!(editor(&h).views.stack, [Picked::Plane(REF_LEVEL), Picked::Plane(sill)]);
-    h.state_mut().select_pinned = false;
-    h.run();
-    assert_eq!(editor(&h).views.stack, [Picked::Plane(sill)]);
-    h.state_mut().select_pinned = true;
-    h.run();
-    key(&mut h, Key::Tab);
-    assert_eq!(editor(&h).lit(), Some(Picked::Plane(sill)));
-    assert_eq!(editor(&h).views.cycle, 0);
-    click_family(&mut h, probe);
-    assert_eq!(editor(&h).selected_plane(), Some(sill));
-    drag(&mut h, probe, [0.0, 0.0, 200.0], Modifiers::NONE);
-    let plane = editor(&h).planes.iter().find(|p| p.guid == sill).unwrap();
-    assert!(near(plane.start[2], 200.0) && near(plane.end[2], 200.0));
+    // Coincident traces follow their draw order. A small separation within picking tolerance lets Tab reach the
+    // Sill behind Ref. Level, so dragging also exercises the choice that an ordinary press would miss.
+    for height in [0.0, 10.0] {
+        let family = serde_json::json!({
+            "name": "Loose Sill", "category": "window", "types": {"T": {}},
+            "parameters": [{"name": "Width", "value": 900}, {"name": "Height", "value": 1200}],
+            "ref_planes": [{"guid": "f1000000-0000-4000-8000-000000000004", "name": "Sill",
+                "start": [-1500, 0, height], "end": [1500, 0, height], "up": [0, 1, 0]}],
+            "forms": [{"plane": "xz", "profile": [[-450, 0], [450, 0], [450, 1200], [-450, 1200]], "from": -40, "to": 40}]
+        });
+        let (mut h, _) = open(&format!("family {family}"), "Loose Sill");
+        view(&mut h, Some(Which::Elevation(Side::Front)));
+        let probe = [-1300.0, 0.0, 0.0];
+        let sill = editor(&h).planes.iter().find(|p| p.name == "Sill").unwrap().guid;
+        let level = editor(&h).planes.iter().find(|p| p.guid == REF_LEVEL).unwrap().clone();
+        hover_family(&mut h, probe);
+        let views = &editor(&h).views;
+        assert_eq!(views.stack, views.under.iter().copied().map(Picked::Plane).collect::<Vec<_>>());
+        assert_eq!(views.under.len(), 2);
+        assert!(views.under.contains(&sill) && views.under.contains(&REF_LEVEL));
+        if height > 0.0 {
+            assert_eq!(views.under, [REF_LEVEL, sill], "the pointer is closer to Ref. Level than to Sill");
+        }
+        h.state_mut().select_pinned = false;
+        h.run();
+        assert_eq!(editor(&h).views.stack, [Picked::Plane(sill)]);
+        h.state_mut().select_pinned = true;
+        h.run();
+        let second = editor(&h).views.stack[1];
+        key(&mut h, Key::Tab);
+        assert_eq!(editor(&h).lit(), Some(second));
+        assert_eq!(editor(&h).views.cycle, 0);
+        if second == Picked::Plane(REF_LEVEL) {
+            key(&mut h, Key::Tab);
+        }
+        assert_eq!(editor(&h).lit(), Some(Picked::Plane(sill)));
+        click_family(&mut h, probe);
+        assert_eq!(editor(&h).selected_plane(), Some(sill));
+        drag(&mut h, probe, [0.0, 0.0, 200.0], Modifiers::NONE);
+        let plane = editor(&h).planes.iter().find(|p| p.guid == sill).unwrap();
+        assert!(near(plane.start[2], height + 200.0) && near(plane.end[2], height + 200.0), "Sill endpoints after dragging: {plane:?}");
+        assert_eq!(editor(&h).planes.iter().find(|p| p.guid == REF_LEVEL), Some(&level));
+    }
 }
 
 #[test]
