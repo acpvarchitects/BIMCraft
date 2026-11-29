@@ -3,10 +3,9 @@
 //! its segments labelled with a length parameter, locked (Revit's padlock) or kept equal (EQ); and the lock Align leaves, a
 //! dimension of one segment locked at 0. Flexing a type solves them ([`Family::solve`]): each plane a constraint touches may
 //! move along its own normal, each extrusion end one touches may move along its host's, and they take the least change from
-//! where they are drawn that holds every constraint. The rows are linear with coefficients that never depend on the values,
-//! so a constraint that adds nothing to those before it is refused for every type alike (over-constrained), and a family
-//! that is accepted solves for any values but those that can't stand (a labelled length of 0 or less). Nothing solved is
-//! stored: [`Family::flexed`] works it out from the values each time the family is built, so a type's geometry depends on
+//! where they are drawn that holds every constraint. In a hosted family a wall face contributes a fixed position for the
+//! actual thickness. An otherwise solvable family can collapse in a thinner wall. Nothing solved is stored:
+//! [`Family::flexed`] works it out from the values each time the family is built, so a type's geometry depends on
 //! its values alone, never on the type flexed before it.
 
 use super::sketch::{FormCurve, FormLine};
@@ -959,6 +958,7 @@ struct Seen {
 /// linearised about), and the sketches its references name, read for the type.
 struct Problem<'f> {
     family: &'f Family,
+    wall: f64,
     unknowns: Vec<Unknown>,
     x0: Vec<f64>,
     at: Vec<f64>,
@@ -975,7 +975,7 @@ const ANGULAR_REFS: &str =
 impl<'f> Problem<'f> {
     /// Nothing to move yet, and nothing read: what only reads where things are drawn works from it.
     fn bare(family: &'f Family) -> Problem<'f> {
-        Problem { family, unknowns: Vec::new(), x0: Vec::new(), at: Vec::new(), layouts: BTreeMap::new() }
+        Problem { family, wall: DEFAULT_WALL, unknowns: Vec::new(), x0: Vec::new(), at: Vec::new(), layouts: BTreeMap::new() }
     }
 
     /// Nothing to move yet; the sketches `refs` name read for `values`.
@@ -1000,7 +1000,7 @@ impl<'f> Problem<'f> {
                 layouts.insert(i, layout(form, host.as_ref(), values, read, meter).map_err(|e| format!("form {}: {e}", i + 1))?);
             }
         }
-        Ok(Problem { layouts, ..Problem::bare(family) })
+        Ok(Problem { wall: wall_of(values), layouts, ..Problem::bare(family) })
     }
 
     fn unknown(&self, u: Unknown) -> Option<usize> {
@@ -1019,11 +1019,18 @@ impl<'f> Problem<'f> {
 
     /// Plane `g`'s place in `planes`, and its normal and offset as drawn (a datum's are its own, whether listed or not).
     fn plane(&self, g: Guid) -> Result<(Option<usize>, P3, f64), String> {
+        if let Some(face) = self.family.host_face(g) {
+            let frame = face.frame(self.family.origin()[1], self.wall);
+            return Ok((None, frame.z, dot(frame.origin, frame.z)));
+        }
         match self.family.planes.iter().position(|p| p.guid == g) {
             Some(i) => {
                 let p = &self.family.planes[i];
                 let z = p.frame().z;
                 Ok((Some(i), z, if p.datum() { 0.0 } else { dot(p.start, z) }))
+            }
+            None if matches!(g, HOST_EXTERIOR | HOST_INTERIOR) => {
+                Err("the wall's faces belong to a door or window family".into())
             }
             None => datums()
                 .into_iter()
@@ -1049,6 +1056,10 @@ impl<'f> Problem<'f> {
             PlaneRef::Plane(g) => {
                 if let Some(i) = self.turning_plane(g) {
                     return self.plane_frame_ad(i, depth);
+                }
+                if let Some(face) = self.family.host_face(g) {
+                    let fr = face.frame(self.family.origin()[1], self.wall);
+                    return Ok(AdFrame { origin: v3(fr.origin), x: v3(fr.x), y: v3(fr.y), z: v3(fr.z) });
                 }
                 let fr = self.family.frame(host)?;
                 let (z, lin) = self.plane_pos(g)?;
@@ -2843,7 +2854,7 @@ impl Family {
             .enumerate()
             .filter(|(_, d)| {
                 d.refs.iter().any(|r| match *r {
-                    DimRef::Plane(g) => !self.planes.iter().any(|p| p.guid == g) && !DATUMS.contains(&g),
+                    DimRef::Plane(g) => !self.planes.iter().any(|p| p.guid == g) && !DATUMS.contains(&g) && self.host_face(g).is_none(),
                     DimRef::Form(g, _) => !self.forms.iter().any(|f| f.guid == g),
                     DimRef::Sketch(g, l) | DimRef::Point(g, l, _) => !line(g, l),
                     DimRef::Line(g, _) | DimRef::LinePoint(g, _) => !self.lines.iter().any(|x| x.guid == g),
