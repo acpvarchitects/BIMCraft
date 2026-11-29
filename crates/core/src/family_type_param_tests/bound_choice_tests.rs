@@ -53,13 +53,16 @@ fn forwarding_no_choice_checks_the_childs_own_fallback_with_the_instance_binding
     run(&mut s, "undo", json!({}));
     let guid = s.model.families["Table with short foot"].nested_instances[0].guid;
     let edit = json!({"name":"Table with short foot", "nested_instance":{"guid":guid,"params":{"Choice":"Foot", "Height":0}}});
-    let error = match s.execute("family", &edit) {
-        Err(error) => error,
-        Ok(_) => panic!("the family accepted its forwarded null until placement: {}", err(&mut s, "component", placement)),
-    };
-    for detail in ["Foot", "Short foot", "Short", "sweeps nothing"] {
+    let error = err(&mut s, "family", edit);
+    for detail in ["Foot", "`Short foot`'s type `Short`", "sweeps nothing"] {
         assert!(error.contains(detail), "{error}");
     }
+    run(&mut s, "family", json!({"name":"Table with short foot", "parameter":{"name":"Foot","value":null}}));
+    let table = &s.model.families["Table with short foot"];
+    let values = table.values("H", &Default::default()).unwrap();
+    assert!(values["Foot"].chosen().is_none());
+    let pieces = table.pieces_at(&values, None).unwrap();
+    assert_eq!(pieces.iter().find(|p| p.path.len() == 2).unwrap().top, 2.0);
     run(&mut s, "component", placement);
 }
 

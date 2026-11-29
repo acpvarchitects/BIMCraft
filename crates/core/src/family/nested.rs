@@ -299,24 +299,30 @@ impl Family {
                 let bound = inst.params.values().any(|e| matches!(e, Expr::Formula(name) if *name == p.name));
                 if bound || inst.label.as_ref() == Some(&p.name) {
                     let source = self.choice_source(p, values)?;
-                    sources.insert(&source.name, source.of.unwrap_or_default());
+                    let (_, forwarded) = sources.entry(&source.name).or_insert((source.of.unwrap_or_default(), false));
+                    *forwarded |= bound;
                 }
             }
-            for (source, of) in sources {
-                for nested in self.nested.iter().filter(|n| n.family.category == of) {
-                    for alternative in nested.family.types.keys() {
-                        if values.get(source).and_then(Val::chosen) == Some((nested.name.as_str(), alternative.as_str())) {
-                            continue;
-                        }
-                        let pick = (nested.name.as_str(), alternative.as_str());
-                        *built += self
-                            .bound_choice_triangles(flexed, i, ty, source, pick, meter)
-                            .map_err(|e| choice_error(i, source, pick, e))?;
-                        if *built > MAX_BUILT {
-                            return Err(format!(
-                                "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
-                            ));
-                        }
+            for (source, (of, forwarded)) in sources {
+                let choices = self
+                    .nested
+                    .iter()
+                    .filter(|n| n.family.category == of)
+                    .flat_map(|n| n.family.types.keys().map(move |ty| Some((n.name.as_str(), ty.as_str()))));
+                // A labelled instance's own fallback is in this catalog. Forwarding none can reach a fallback
+                // available only in the child, with the other parameters supplied by this instance.
+                for pick in choices.chain(forwarded.then_some(None)) {
+                    if values.get(source).and_then(Val::chosen) == pick {
+                        continue;
+                    }
+                    *built += self.bound_choice_triangles(flexed, i, ty, source, pick, meter).map_err(|e| match pick {
+                        Some(pick) => choice_error(i, source, pick, e),
+                        None => format!("nested instance {}: parameter `{source}` passes no choice: {e}", i + 1),
+                    })?;
+                    if *built > MAX_BUILT {
+                        return Err(format!(
+                            "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
+                        ));
                     }
                 }
             }
@@ -330,10 +336,10 @@ impl Family {
         i: usize,
         ty: &str,
         source: &str,
-        (family, alternative): (&str, &str),
+        pick: Option<(&str, &str)>,
         meter: &mut Meter,
     ) -> Result<usize, String> {
-        let choice = Val::Choice { family: family.into(), type_name: alternative.into() };
+        let choice = pick.map_or_else(Val::no_choice, |(family, ty)| Val::Choice { family: family.into(), type_name: ty.into() });
         // Reporting dimensions measure from the authored references, just as they do on a placed component.
         let trial = self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))?;
         // Placement draws plan symbols on the authored frame and builds solid geometry on the flexed frame.
