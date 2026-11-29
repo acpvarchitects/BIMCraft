@@ -1,6 +1,8 @@
 //! P1 and T11 in 3D: the project's work plane drawn into the 3D view's picture, hidden by what stands in front of it and seen
 //! on a face it lies on; and in a family's {3D}, what is selected and what is under the pointer drawn in the project's
 //! selection and hover colours.
+mod clipped;
+
 use super::family_views::{editor, view};
 use super::preview_visibility::Pictures;
 use super::*;
