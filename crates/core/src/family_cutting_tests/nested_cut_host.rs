@@ -276,6 +276,30 @@ fn nested_cut_host_preserves_an_invisible_void_and_the_later_adaptive_host_piece
     assert_eq!(volumes(&host), [HOLED, WHOLE - HOLED], "its conventional slab is cut; the adaptive solid inside the opening survives");
 }
 
+fn sloping_cutter_xz() -> Value {
+    json!({"void":true,"host":{"plane":crate::family::CENTER_FRONT_BACK},
+        "profile":[[800,200],[1500,25],[1500,35],[800,210]],"from":-10,"to":10})
+}
+
+#[test]
+fn nested_cut_host_preserves_drilling_when_a_sloping_cutter_descends_only_between_islands() {
+    let mut raw = drilled_circles();
+    raw["nested"][0]["family"]["forms"] = json!([sloping_cutter_xz()]);
+    assert_drilling_unchanged(raw);
+}
+
+#[test]
+fn nested_cut_host_takes_material_where_the_same_sloping_cutter_enters_the_slab() {
+    let mut raw = nested_cutter();
+    raw["nested"][0]["family"]["forms"] = json!([sloping_cutter_xz()]);
+    raw["nested_instances"][0]["at"] = json!([0, 500]);
+    raw["nested_instances"][0]["offset"] = json!(-125);
+    raw["nested"][0]["cut_host"] = json!(true);
+    // Over x=800..1000 the strip is 10 mm high, 20 mm wide, and lies wholly between the slab ends.
+    let host: Family = serde_json::from_value(raw).unwrap();
+    assert_eq!(volumes(&host), [WHOLE - 40_000.0]);
+}
+
 fn drilled_circles() -> Value {
     let mut raw = nested_cutter();
     let circles: Vec<_> = (0..165).map(|i| json!({"centre":[3000*i,0],"radius":1000})).collect();
