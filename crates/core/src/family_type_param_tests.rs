@@ -694,7 +694,7 @@ fn bound_choice_trials_distinguish_signed_zero_in_symbol_text() {
         "nested_instances":[{"family":"Safe","type":"Normal","label":"Pick","params":{"Amount":"Amount"}}]});
     Session::new().execute("family", &host).unwrap();
     host["types"]["B-negative"] = json!({"Amount":-0.0_f64});
-    let error = Session::new().execute("family", &host).err().expect("the alternate lettered choice spells negative zero with a sign");
+    let error = Session::new().execute("family", &host).expect_err("the alternate lettered choice spells negative zero with a sign");
     assert!(error.contains("B-negative") && error.contains("its text is longer than 256 characters"), "{error}");
 }
 

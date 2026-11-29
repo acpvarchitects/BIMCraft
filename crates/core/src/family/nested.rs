@@ -284,9 +284,7 @@ impl Family {
         built: &mut usize,
     ) -> Result<(), String> {
         for (i, inst) in self.nested_instances.iter().enumerate() {
-            // A fixed nested family already checks a single forwarded selector with its other parameters at their own
-            // values. Another binding can change which choices build, as can a binding on a labelled instance.
-            if inst.params.is_empty() || (inst.label.is_none() && inst.params.len() == 1) {
+            if inst.params.is_empty() {
                 continue;
             }
             if let Some(visible) = &inst.visible
@@ -304,9 +302,12 @@ impl Family {
                 }
             }
             for (source, (of, forwarded)) in sources {
-                let choices = self
-                    .nested
-                    .iter()
+                // Geometry in a fixed child with only this selector uses its own parameter defaults for named alternatives.
+                let check_named = inst.label.is_some() || inst.params.len() > 1;
+                let choices = check_named
+                    .then_some(&self.nested)
+                    .into_iter()
+                    .flatten()
                     .filter(|n| n.family.category == of)
                     .flat_map(|n| n.family.types.keys().map(move |ty| Some((n.name.as_str(), ty.as_str()))));
                 // A labelled instance's own fallback is in this catalog. Forwarding none can reach a fallback
