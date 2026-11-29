@@ -54,3 +54,18 @@ fn tab_skips_a_solid_entirely_outside_the_3d_section_box() {
     key(&mut h, Key::Tab);
     assert_eq!(editor(&h).lit(), Some(Picked::Form(0)));
 }
+
+#[test]
+fn the_geometry_pick_lists_cut_forms_at_material_and_omit_them_through_a_void() {
+    use bimcraft_core::family::views::{part_at_3d, parts_at_3d};
+    let h = cabinet_from_above();
+    let ed = editor(&h);
+    let f = ed.draft_family().unwrap();
+    let values = ed.values();
+    let cam = ed.drawn_3d().unwrap().cam;
+    for (x, expected) in [(-200., vec![Part::Form(1), Part::Form(0)]), (200., vec![Part::Form(0)])] {
+        let (px, py, _) = cam.project([x, 0., 750.]);
+        assert_eq!(parts_at_3d(&f, &values, &cam, (px, py)), expected, "stack at x = {x}");
+        assert_eq!(part_at_3d(&f, &values, &cam, (px, py)), expected.first().copied(), "front at x = {x}");
+    }
+}
