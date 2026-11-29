@@ -1290,6 +1290,25 @@ pub enum Val {
     },
 }
 
+/// An authored input to a bound-choice trial, after reading it as its parameter's kind.
+/// A symbol can print the sign of zero, so the number's sign matters to validation.
+#[derive(Eq, Hash, PartialEq)]
+enum ChoiceTrialInput {
+    Number(u64),
+    Text(String),
+    Choice(String, String),
+}
+
+impl From<Val> for ChoiceTrialInput {
+    fn from(value: Val) -> Self {
+        match value {
+            Val::Number(n) => Self::Number(n.to_bits()),
+            Val::Text(text) => Self::Text(text),
+            Val::Choice { family, type_name } => Self::Choice(family, type_name),
+        }
+    }
+}
+
 impl Val {
     /// The family and type a family type parameter's value picks; none where it is no choice, or picks none.
     pub fn chosen(&self) -> Option<(&str, &str)> {
@@ -2596,8 +2615,8 @@ impl Family {
                             .parameters
                             .iter()
                             .filter(|p| !p.instance && p.formula.is_none())
-                            .map(|p| set.get(&p.name).unwrap_or(&p.value))
-                            .collect();
+                            .map(|p| self::read(p, set.get(&p.name).unwrap_or(&p.value)).map(ChoiceTrialInput::from))
+                            .collect::<Result<_, _>>()?;
                         match choice_triangles.entry(inputs) {
                             std::collections::hash_map::Entry::Vacant(entry) => {
                                 let before = built;
