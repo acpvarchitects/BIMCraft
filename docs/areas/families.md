@@ -46,9 +46,9 @@ the void. A plan uses the voids' heights to determine where the opening can appe
 slices within the wall and interrupts the outline on each face they reach. The exposed edges of the cut are the jambs.
 IFC subtracts the actual intersected volume from a wall's NetVolume, including walls attached to roofs. NetSideArea deducts
 the opening at mid-thickness. The nominal Width and Height give the area of the fitted door or window in IFC and schedules.
-IFC writes the voids as the
-`IfcOpeningElement`'s body, closed face sets placed at the opening's middle as its forms are, in place of the extruded
-rectangle. A plan draws a family opening's forms the cut plane passes through as it cuts them (`view3d::level_slice`: a frame
+IFC writes the voids as the `IfcOpeningElement`'s body, closed face sets placed at the opening's middle. If the family
+contains only voids, the door or window still fills that opening and IFC omits the filling's optional shape.
+A plan draws a family opening's forms the cut plane passes through as it cuts them (`view3d::level_slice`: a frame
 extruded across the wall, its jambs), each edge of a void's cut from one face of the wall to the other a jamb. A void's size may read an instance parameter (a depth in its `from` and `to`), so each opening cuts its own.
 Neither is new in a file, so nothing takes a FORMAT step: an older build reads the family and cuts the rectangle. Below the cut
 plane (F10b), a plan sees the family's forms from it, in projection, as walls below the cut are drawn: each form's outline there
