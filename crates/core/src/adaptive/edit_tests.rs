@@ -165,6 +165,42 @@ fn an_instances_adaptive_point_moves_to_where_its_grip_is_dragged_in_one_undo_st
 }
 
 #[test]
+fn overlapping_lofts_change_front_to_back_order_where_their_faces_cross() {
+    let mut d = Definition::default();
+    let mut loft = |rise: f64, height: f64| {
+        let profiles = [-5., 0.].map(|offset| {
+            let points = [[0., 0.], [100., 0.], [100., 100.], [0., 100.]].map(|[x, y]| d.add_point([x, y, rise * x + height + offset]));
+            d.add_chain(&points, true).unwrap()
+        });
+        Picked::Form(d.create_form(&profiles, 0., false).unwrap())
+    };
+    let slope = loft(3., 0.);
+    let level = loft(0., 50.);
+    let r = d.evaluate(&BTreeMap::new(), &d.preview);
+    assert!(!r.failed(), "{:?}", r.diagnostics);
+    assert_eq!(r.pick_all(&plan, (10., -50.)), [level.clone(), slope.clone()], "at x=10 the sloping face is 30 mm high");
+    assert_eq!(r.pick_all(&plan, (30., -50.)), [slope, level], "at x=30 the sloping face is 90 mm high");
+}
+
+#[test]
+fn edge_on_face_orders_by_its_front_edge_at_the_pointer() {
+    let mut r = Evaluation::default();
+    for (id, heights) in [("slope", [0., 300., 200.]), ("level", [50., 50., 40.])] {
+        // In plan these vertical triangles project onto the same finite segment.
+        let mesh = Mesh {
+            vertices: vec![[0., 0., heights[0]], [100., 0., heights[1]], [100., 0., heights[2]]],
+            faces: vec![[0, 1, 2]],
+            closed: false,
+        };
+        r.order.push(id.into());
+        r.values.insert(id.into(), Evaluated::Form { mesh, appearance: Appearance::default() });
+    }
+    assert_eq!(r.pick(&plan, (10., 0.)), Some(Picked::Form("level".into())));
+    assert_eq!(r.pick(&plan, (30., 0.)), Some(Picked::Form("slope".into())));
+    assert!(r.pick_all(&plan, (110., 0.)).is_empty());
+}
+
+#[test]
 fn an_edge_on_form_face_does_not_extend_beyond_its_projected_segment() {
     let (d, _, _, form) = drawn();
     let r = d.evaluate(&BTreeMap::new(), &d.preview);
