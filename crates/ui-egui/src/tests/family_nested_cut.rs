@@ -209,3 +209,59 @@ fn nested_cut_host_an_adaptive_child_stays_on_its_own_3d_part() {
     assert_eq!(host.len(), 1, "the adaptive child's pieces belong only to the child");
     assert_eq!(host[0].tris.len(), 12, "even an adaptive child with a conventional void supplies no cutter");
 }
+
+#[test]
+fn nested_cut_host_remove_paint_follows_the_selected_family_type_to_its_cut_face() {
+    let host: serde_json::Value = serde_json::from_str(host_script(false, false).strip_prefix("family ").unwrap()).unwrap();
+    let plain = json!({"category":"generic","types":{"A":{}}});
+    let assembly = json!({"category":"generic","parameters":[{"name":"Panel","kind":"familytype","of":"generic",
+        "value":{"family":"Plain","type":"A"}}], "types":{"Active":{"Panel":{"family":"Cut panel","type":"A"}}},
+        "nested":[{"name":"Plain","family":plain},{"name":"Cut panel","family":host["definition"]}],
+        "nested_instances":[{"family":"Plain","type":"A","label":"Panel"}]});
+    let mut h = app(&format!(
+        "family {}\ncomponent {}",
+        json!({"name":"Assembly","definition":assembly}),
+        json!({"family":"Assembly","type":"Active","at":[0,0]})
+    ));
+    let model = &h.state().session.model;
+    let id = model.elements.iter().find_map(|(id, e)| matches!(e, Element::Component(_)).then_some(*id)).unwrap();
+    let f = &model.families["Assembly"];
+    let hit = model.component_face(id, [300., 500., 1000.], [1., 0., 0.]).expect("inside face of the opening");
+    assert_eq!(hit.nested, [f.nested_instances[0].guid]);
+    assert!(f.nested_family("Cut panel").unwrap().family.nested_cut_face(&hit.face));
+    let outside = model.component_face(id, [0., 500., 1000.], [1., 0., 0.]).expect("ordinary outside face");
+    let paint = json!({"id":id,"face":"all","material":model.materials.keys().next().unwrap()});
+    h.state_mut().session.execute("paint", &paint).unwrap();
+    let before = field(&h, id, "params");
+    h.state_mut().paint_component_face(id, hit, true);
+    assert_eq!(field(&h, id, "params"), before, "clicking a nested cutter's face preserves whole-component paint");
+    h.state_mut().paint_component_face(id, outside, true);
+    assert_ne!(field(&h, id, "params"), before, "Remove Paint on the ordinary face keeps its previous action");
+}
+
+#[test]
+fn nested_cut_host_keeps_a_childs_locked_model_line_when_the_host_is_drawn_apart() {
+    use bimcraft_core::family::CENTER_FRONT_BACK;
+    let mut host: serde_json::Value = serde_json::from_str(host_script(false, false).strip_prefix("family ").unwrap()).unwrap();
+    let child = &mut host["definition"]["nested"][0]["family"];
+    let line = "6a7b8c9d-0e1f-4a2b-9c3d-4e5f60718293";
+    child["model_lines"] = json!([{"guid":line,"start":[-200,-300,0],"end":[400,-300,0]}]);
+    child["dimensions"] = json!([{"view":"plan","refs":[{"plane":CENTER_FRONT_BACK},{"model_line":line}],
+        "at":[600,-150,0],"locked":[{"segment":0,"length":300}]}]);
+    let (mut h, pictures) = open(&format!("family {host}"), "Host");
+    view(&mut h, None);
+    let scene = editor(&h).scene3d.as_ref().expect("a constrained child must build the host's 3D scene");
+    let id = *scene.part.iter().find(|(_, part)| **part == Part::Form(0)).unwrap().0;
+    let Some(Element::Component(c)) = scene.model.elements.get(id) else { panic!("the host form is staged") };
+    let pieces = scene.model.component_local_pieces(c);
+    assert_eq!(pieces.len(), 1, "the host still has its cut mesh");
+    assert!(pieces[0].keys.iter().any(|k| matches!(k, bimcraft_core::family::FormFace::Cut { .. })));
+    assert!(scene.model.component_model_lines(c, None, false).is_empty(), "the constrained child line is not drawn on the host");
+    view(&mut h, Some(Which::Plan));
+    super::family_views::select_form(&mut h, 1);
+    shortcut(&mut h, "HI");
+    assert!(
+        super::family_views::darkest(&super::family_views::around(&h, &pictures, [300., 500., 0.], 2)) < 700,
+        "the isolated plan shows the west side of the hole"
+    );
+}

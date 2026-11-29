@@ -275,3 +275,40 @@ fn nested_cut_host_preserves_an_invisible_void_and_the_later_adaptive_host_piece
     let host: Family = serde_json::from_value(raw).unwrap();
     assert_eq!(volumes(&host), [HOLED, WHOLE - HOLED], "its conventional slab is cut; the adaptive solid inside the opening survives");
 }
+
+#[test]
+fn nested_cut_host_leaves_profile_drilling_intact_in_the_gap_between_extrusion_regions() {
+    let mut raw = nested_cutter();
+    let circles: Vec<_> = (0..165).map(|i| json!({"centre":[3000*i,0],"radius":1000})).collect();
+    raw["forms"] = json!([{"guid":gs(SLAB),"sketch":circles,"to":100}, hole(20)]);
+    raw["nested_instances"][0]["at"] = json!([1000, -500]);
+    let build = |raw: Value| {
+        let family: Family = serde_json::from_value(raw).unwrap();
+        family.pieces(&family.values("A", &BTreeMap::new()).unwrap()).unwrap()
+    };
+    let original = build(raw.clone());
+    assert!(original[0].tris.len() > crate::csg::MAX_TRIANGLES);
+    raw["nested"][0]["cut_host"] = json!(true);
+    let with_gap_cutter = build(raw);
+    assert_eq!(with_gap_cutter[0].tris, original[0].tris, "a cutter between the first two islands does not disturb the drilled hole");
+    assert_eq!(with_gap_cutter[0].faces, original[0].faces);
+    assert_eq!(with_gap_cutter[0].keys, original[0].keys);
+}
+
+#[test]
+fn nested_cut_host_stops_visiting_cutters_after_a_host_disappears_or_shrinks() {
+    let mut raw = nested_cutter();
+    raw["nested"][0]["cut_host"] = json!(true);
+    let rect = |left, right| {
+        json!({"void":true,"from":-20,"to":120,
+        "profile":[[left,-10],[right,-10],[right,1010],[left,1010]]})
+    };
+    for (right, remaining) in [(1010, 0.0), (650, 35_000_000.0)] {
+        raw["nested"][0]["family"]["forms"] = json!([rect(-10, right), hole(12), hole(13), hole(14)]);
+        let family: Family = serde_json::from_value(raw.clone()).unwrap();
+        let before = crate::family::kernel::CUT_CALLS.get();
+        let built = volumes(&family);
+        assert_eq!(built.iter().sum::<f64>(), remaining);
+        assert_eq!(crate::family::kernel::CUT_CALLS.get() - before, 1, "only the first tool touches the remaining material at x > {right}");
+    }
+}
