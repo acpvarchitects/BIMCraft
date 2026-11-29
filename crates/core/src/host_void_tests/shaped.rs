@@ -60,6 +60,25 @@ pub(crate) fn width_splay_with(category: &str, cutters: &[(&str, i32, &str, i32)
 }
 
 #[test]
+fn a_void_only_family_keeps_its_ifc_opening_and_filling_without_an_empty_body() {
+    use crate::step::V;
+    for (category, class) in [("door", "IFCDOOR"), ("window", "IFCWINDOW")] {
+        let (mut s, _, _) = width_splay(category);
+        let text = ifc(&mut s);
+        assert_eq!(super::opening_items(&text), ["IFCTRIANGULATEDFACESET"]);
+        let file = crate::step::parse(text.as_bytes()).unwrap();
+        let product = |class| file.entities.iter().find(|(_, e)| e.name == class).unwrap();
+        let ((filling, element), (opening, _)) = (product(class), product("IFCOPENINGELEMENT"));
+        let (_, link) = product("IFCRELFILLSELEMENT");
+        assert_eq!(link.args[4..6], [V::Ref(*opening), V::Ref(*filling)]);
+        assert_eq!(element.args[6], V::Null, "{class} has no solid of its own");
+        for rep in file.entities.values().filter(|e| e.name == "IFCSHAPEREPRESENTATION") {
+            assert!(matches!(&rep.args[3], V::List(items) if !items.is_empty()), "{rep:?}");
+        }
+    }
+}
+
+#[test]
 fn width_splay_schedules_keep_the_nominal_area_instead_of_the_projected_outline() {
     for category in ["door", "window"] {
         let (s, _, unit) = width_splay(category);
