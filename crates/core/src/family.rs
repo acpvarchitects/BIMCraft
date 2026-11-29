@@ -3037,49 +3037,59 @@ impl Family {
         let solids: HashMap<usize, kernel::MeshSolid> = solids.into_iter().map(|(i, t)| (i, solid_of(t))).collect();
         for (piece, &form) in out.iter_mut().zip(&of) {
             // A disjoint nested cutter never enters the kernel. Test each pair against the original body's bounds.
-            let mut reaching = Vec::new();
-            if !nested.is_empty() {
+            let bounds = if nested.is_empty() {
+                None
+            } else {
                 cuts.spend(piece.tris.len() * 3 + nested.len())?;
-                let bounds = csg::bounds(&piece.tris);
-                let mut nearby = nested.iter().filter(|cut| !csg::boxes_miss(bounds, cut.bounds)).peekable();
-                let source = &self.forms[form];
-                let profile = if nearby.peek().is_some() && source.mesh.is_empty() && source.kind() == forms::FormKind::Extrusion {
-                    self.shape(form, values, read, &mut shapes).zip(self.frame(&source.host).ok())
-                } else {
-                    None
-                };
-                for cut in nearby {
-                    if let Some((regions, frame)) = &profile
-                        && !cut.reaches_profile(frame, regions, cuts)?
-                    {
-                        continue;
-                    }
-                    reaching.push(cut);
-                }
-            }
+                Some(csg::bounds(&piece.tris))
+            };
+            let mut nearby = nested.iter().filter(|cut| bounds.is_some_and(|b| !csg::boxes_miss(b, cut.bounds))).peekable();
+            let source = &self.forms[form];
+            let profile = if nearby.peek().is_some() && source.mesh.is_empty() && source.kind() == forms::FormKind::Extrusion {
+                self.shape(form, values, read, &mut shapes).zip(self.frame(&source.host).ok())
+            } else {
+                None
+            };
+            let reaches = |cut: &nested::HostCutter, cuts: &mut csg::Meter| match &profile {
+                Some((regions, frame)) => cut.reaches_profile(frame, regions, cuts),
+                None => Ok(true),
+            };
             let mut done: BTreeSet<usize> = BTreeSet::new();
-            if reaching.is_empty()
-                && drilling()
-                && let Some(d) = self.drill(form, &piece.tris, &voids, values, read, &mut shapes, &mut checks)
-            {
-                let (bottom, top) = heights(&d.tris);
-                piece.caps = d.tris.len();
-                (piece.tris, piece.bottom, piece.top, piece.round) = (d.tris, bottom, top, false);
-                (piece.faces, piece.keys) = (d.faces, d.keys);
-                done = d.holes.iter().map(|(by, _)| *by).collect();
+            let mut first = None;
+            if drilling() && !voids.is_empty() {
+                // One reaching child rules out drilling. Later children only need projecting if a body survives to cut.
+                for cut in nearby.by_ref() {
+                    if reaches(cut, cuts)? {
+                        first = Some(cut);
+                        break;
+                    }
+                }
+                if first.is_none()
+                    && let Some(d) = self.drill(form, &piece.tris, &voids, values, read, &mut shapes, &mut checks)
+                {
+                    let (bottom, top) = heights(&d.tris);
+                    piece.caps = d.tris.len();
+                    (piece.tris, piece.bottom, piece.top, piece.round) = (d.tris, bottom, top, false);
+                    (piece.faces, piece.keys) = (d.faces, d.keys);
+                    done = d.holes.iter().map(|(by, _)| *by).collect();
+                }
             }
             let own = self
                 .cutters(form)
                 .into_iter()
                 .filter(|by| !done.contains(by))
                 .filter_map(|by| voids.get(&by).or_else(|| solids.get(&by)).map(|cutter| (cutter, by, None)));
-            let children = reaching.into_iter().map(|cut| (&cut.solid, cut.form, Some((cut.instance, cut.bounds))));
+            let children = first
+                .into_iter()
+                .map(|cut| (cut, true))
+                .chain(nearby.map(|cut| (cut, false)))
+                .map(|(cut, checked)| (&cut.solid, cut.form, Some((cut, checked))));
             let mut candidates = own.chain(children).peekable();
             let mut remaining_bounds = None;
-            while let Some((cutter, by, instance)) = candidates.next() {
+            while let Some((cutter, by, child)) = candidates.next() {
                 if let Some(bounds) = remaining_bounds {
-                    let tool_bounds = if let Some((_, bounds)) = instance {
-                        bounds
+                    let tool_bounds = if let Some((cut, _)) = child {
+                        cut.bounds
                     } else {
                         cuts.spend(cutter.mesh.tris.len() * 3)?;
                         csg::bounds(&cutter.mesh.tris)
@@ -3087,6 +3097,11 @@ impl Family {
                     if csg::boxes_miss(bounds, tool_bounds) {
                         continue;
                     }
+                }
+                if let Some((cut, false)) = child
+                    && !reaches(cut, cuts)?
+                {
+                    continue;
                 }
                 let body = solid_of(kernel::Mesh {
                     tris: std::mem::take(&mut piece.tris),
@@ -3096,8 +3111,8 @@ impl Family {
                 });
                 let cut = k.cut(&body, cutter, cuts).map(|s| s.mesh);
                 (piece.tris, piece.faces, piece.keys) = (body.mesh.tris, body.mesh.faces, body.mesh.keys);
-                let made = cut.map_err(|e| match instance {
-                    Some((i, _)) => format!("nested instance {}: form {}: {}", i + 1, by + 1, e.0),
+                let made = cut.map_err(|e| match child {
+                    Some((cut, _)) => format!("nested instance {}: form {}: {}", cut.instance + 1, by + 1, e.0),
                     None => format!("form {}: {}", by + 1, e.0),
                 })?;
                 if made.tris != piece.tris {

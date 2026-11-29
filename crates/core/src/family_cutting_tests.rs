@@ -83,7 +83,9 @@ fn nested_cut_host_does_not_spend_projection_budget_after_the_first_cut_consumes
     // Moving the eight later tools inside the original footprint cannot cost more once the host is gone.
     let budget = build(2000, 100_000);
     assert!(budget > 0);
-    build(100, budget);
+    let spent = build(100, budget);
+    assert_eq!(spent, budget, "tools after the enclosing cut must cost the same inside and outside the original bounds");
+    println!("one enclosing cut plus eight later tools: {budget} work units with outside tools, {spent} with inside tools");
 }
 
 #[test]
