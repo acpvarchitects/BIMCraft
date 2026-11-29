@@ -2252,12 +2252,21 @@ impl Family {
             let names: Vec<&str> = self.types.keys().map(String::as_str).collect();
             format!("type `{type_name}` doesn't exist (there are: {})", names.join(", "))
         })?;
-        let mut done = BTreeMap::new();
+        let mut inputs = BTreeMap::new();
         if self.category.hosted() {
-            done.insert(WALL.to_string(), Val::Number(wall));
+            inputs.insert(WALL.to_string(), Val::Number(wall));
         }
-        done.extend(seeds.iter().map(|(k, v)| (k.clone(), v.clone())));
-        let seeded = done.clone();
+        inputs.extend(seeds.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.resolved_values(set, instance, inputs)
+    }
+
+    fn resolved_values(
+        &self,
+        set: &BTreeMap<String, Value>,
+        instance: &BTreeMap<String, Value>,
+        inputs: BTreeMap<String, Val>,
+    ) -> Result<BTreeMap<String, Val>, String> {
+        let mut done = inputs.clone();
         for p in &self.parameters {
             self.resolve(&p.name, set, instance, &mut done, &mut Vec::new())?;
         }
@@ -2265,7 +2274,7 @@ impl Family {
         // over it; no label reads one (`check_dimensions`), so the dimensions come out the same.
         let reported = self.reported(&done);
         if !reported.is_empty() {
-            done = seeded;
+            done = inputs;
             done.extend(reported.into_iter().map(|(name, v)| (name, Val::Number(v))));
             for p in &self.parameters {
                 self.resolve(&p.name, set, instance, &mut done, &mut Vec::new())?;

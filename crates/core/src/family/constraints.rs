@@ -958,6 +958,7 @@ struct Seen {
 struct Problem<'f> {
     family: &'f Family,
     wall: f64,
+    drawn_offsets: BTreeMap<(usize, usize), f64>,
     unknowns: Vec<Unknown>,
     x0: Vec<f64>,
     at: Vec<f64>,
@@ -976,7 +977,15 @@ const ANGULAR_REFS: &str =
 impl<'f> Problem<'f> {
     /// Nothing to move yet, and nothing read: what only reads where things are drawn works from it.
     fn bare(family: &'f Family) -> Problem<'f> {
-        Problem { family, wall: DEFAULT_WALL, unknowns: Vec::new(), x0: Vec::new(), at: Vec::new(), layouts: BTreeMap::new() }
+        Problem {
+            family,
+            wall: DEFAULT_WALL,
+            drawn_offsets: BTreeMap::new(),
+            unknowns: Vec::new(),
+            x0: Vec::new(),
+            at: Vec::new(),
+            layouts: BTreeMap::new(),
+        }
     }
 
     /// Nothing to move yet; the sketches `refs` name read for `values`.
@@ -1002,6 +1011,74 @@ impl<'f> Problem<'f> {
             }
         }
         Ok(Problem { wall: wall_of(values), layouts, ..Problem::bare(family) })
+    }
+
+    /// Signs of offsets from an implicit face in the family's standard authoring wall. The drawing or a
+    /// wall-driven formula can put the other witness on either side of that face. Only the sign comes from
+    /// this wall: the constraint itself is solved against the face of the actual wall.
+    fn drawn_offsets(
+        &self,
+        dims: &[(usize, &FamilyDimension)],
+        values: &BTreeMap<String, Val>,
+        meter: &mut Meter,
+    ) -> Result<BTreeMap<(usize, usize), f64>, String> {
+        let mut sides = BTreeMap::new();
+        if self.wall == DEFAULT_WALL || !self.family.category.hosted() {
+            return Ok(sides);
+        }
+        let implicit = |r: &DimRef| matches!(r, DimRef::Plane(g) if self.family.host_face(*g).is_some());
+        let mut offsets = Vec::new();
+        for &(k, d) in dims {
+            for (i, pair) in d.refs.windows(2).enumerate() {
+                if implicit(&pair[0]) != implicit(&pair[1])
+                    && (d.equal || d.label.is_some() || d.locked.iter().any(|l| l.segment == i && l.length > 0.0))
+                {
+                    offsets.push((k, d, i));
+                }
+            }
+        }
+        if offsets.is_empty() {
+            return Ok(sides);
+        }
+        let mut inputs = values.clone();
+        inputs.insert(WALL.to_string(), Val::Number(DEFAULT_WALL));
+        for p in &self.family.parameters {
+            if p.formula.is_some() || p.reporting {
+                inputs.remove(&p.name);
+            }
+        }
+        let drawn = self.family.resolved_values(&BTreeMap::new(), &BTreeMap::new(), inputs)?;
+        let mut read = HashMap::new();
+        let refs = offsets.iter().flat_map(|(_, d, i)| d.refs[*i..*i + 2].iter().copied());
+        let preview = Problem::new(self.family, refs, &drawn, &mut read, meter)?;
+        for (k, d, i) in offsets {
+            let turning = d.refs.iter().find_map(|r| match r {
+                DimRef::Plane(g) => self.turning_plane(*g),
+                _ => None,
+            });
+            let axis = match turning {
+                Some(index) => self.family.planes[index].frame().z,
+                None => self.way(d)?,
+            };
+            let a = preview.position(&d.refs[i], axis, &drawn, &mut read)?.at(&[]);
+            let b = preview.position(&d.refs[i + 1], axis, &drawn, &mut read)?.at(&[]);
+            sides.insert((k, i), if b - a < -1e-9 { -1.0 } else { 1.0 });
+        }
+        Ok(sides)
+    }
+
+    fn aligned_segments(&self, k: usize, stations: &[Lin], memo: &mut Memo) -> Result<Vec<Lin>, String> {
+        let lengths: Vec<_> = stations.windows(2).map(|w| w[1].clone().minus(&w[0])).collect();
+        let signs = memo.take(|| {
+            Ok(lengths
+                .iter()
+                .enumerate()
+                .map(|(i, len)| {
+                    self.drawn_offsets.get(&(k, i)).copied().unwrap_or_else(|| if len.at(&self.at) < -1e-9 { -1.0 } else { 1.0 })
+                })
+                .collect())
+        })?;
+        Ok(lengths.into_iter().zip(signs).map(|(length, sign)| length.scaled(sign)).collect())
     }
 
     fn unknown(&self, u: Unknown) -> Option<usize> {
@@ -2059,6 +2136,7 @@ impl Family {
         }
         (problem.unknowns, problem.x0) = (unknowns, x0);
         problem.at = problem.x0.clone();
+        problem.drawn_offsets = problem.drawn_offsets(&constraining, values, meter)?;
         // Lines and arcs read through sines, and angles between sketch lines through their vertices: non-linear (F7c).
         let turns = problem.unknowns.iter().any(Unknown::turns)
             || constraining.iter().any(|(_, d)| d.kind == DimKind::Angular && d.refs.iter().any(|r| matches!(r, DimRef::Sketch(..))));
@@ -2287,15 +2365,7 @@ impl Family {
             let segments: Vec<Lin> = if let Some(Some(g)) = turning {
                 // An aligned dimension to a plane a pivot turns measures along its normal as it turns (F7d).
                 let stations = problem.turned_stations(d, g, values, read, &mut turned_soft).map_err(at)?;
-                let flips = memo
-                    .take(|| {
-                        Ok(stations
-                            .windows(2)
-                            .map(|w| if w[1].clone().minus(&w[0]).at(&problem.at) < -1e-9 { -1.0 } else { 1.0 })
-                            .collect())
-                    })
-                    .map_err(at)?;
-                stations.windows(2).zip(flips).map(|(w, f)| w[1].clone().minus(&w[0]).scaled(f)).collect()
+                problem.aligned_segments(k, &stations, memo).map_err(at)?
             } else if d.kind.is_aligned() {
                 let m = problem.way(d).map_err(at)?;
                 let mut stations: Vec<Lin> = Vec::new();
@@ -2314,15 +2384,7 @@ impl Family {
                         keep.push(i);
                     }
                 }
-                let flips = memo
-                    .take(|| {
-                        Ok(stations
-                            .windows(2)
-                            .map(|w| if w[1].clone().minus(&w[0]).at(&problem.at) < -1e-9 { -1.0 } else { 1.0 })
-                            .collect())
-                    })
-                    .map_err(at)?;
-                stations.windows(2).zip(flips).map(|(w, f)| w[1].clone().minus(&w[0]).scaled(f)).collect()
+                problem.aligned_segments(k, &stations, memo).map_err(at)?
             } else if angular {
                 let n = d.refs.len();
                 let saved = memo
