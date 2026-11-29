@@ -3041,7 +3041,21 @@ impl Family {
             if !nested.is_empty() {
                 cuts.spend(piece.tris.len() * 3 + nested.len())?;
                 let bounds = csg::bounds(&piece.tris);
-                reaching.extend(nested.iter().filter(|cut| !csg::boxes_miss(bounds, cut.bounds)));
+                let mut nearby = nested.iter().filter(|cut| !csg::boxes_miss(bounds, cut.bounds)).peekable();
+                let source = &self.forms[form];
+                let profile = if nearby.peek().is_some() && source.mesh.is_empty() && source.kind() == forms::FormKind::Extrusion {
+                    self.shape(form, values, read, &mut shapes).zip(self.frame(&source.host).ok())
+                } else {
+                    None
+                };
+                for cut in nearby {
+                    if let Some((regions, frame)) = &profile
+                        && !cut.reaches_profile(frame, regions, cuts)?
+                    {
+                        continue;
+                    }
+                    reaching.push(cut);
+                }
             }
             let mut done: BTreeSet<usize> = BTreeSet::new();
             if reaching.is_empty()
@@ -3059,8 +3073,21 @@ impl Family {
                 .into_iter()
                 .filter(|by| !done.contains(by))
                 .filter_map(|by| voids.get(&by).or_else(|| solids.get(&by)).map(|cutter| (cutter, by, None)));
-            let children = reaching.into_iter().map(|cut| (&cut.solid, cut.form, Some(cut.instance)));
-            for (cutter, by, instance) in own.chain(children) {
+            let children = reaching.into_iter().map(|cut| (&cut.solid, cut.form, Some((cut.instance, cut.bounds))));
+            let mut candidates = own.chain(children).peekable();
+            let mut remaining_bounds = None;
+            while let Some((cutter, by, instance)) = candidates.next() {
+                if let Some(bounds) = remaining_bounds {
+                    let tool_bounds = if let Some((_, bounds)) = instance {
+                        bounds
+                    } else {
+                        cuts.spend(cutter.mesh.tris.len() * 3)?;
+                        csg::bounds(&cutter.mesh.tris)
+                    };
+                    if csg::boxes_miss(bounds, tool_bounds) {
+                        continue;
+                    }
+                }
                 let body = solid_of(kernel::Mesh {
                     tris: std::mem::take(&mut piece.tris),
                     caps: 0,
@@ -3070,11 +3097,21 @@ impl Family {
                 let cut = k.cut(&body, cutter, cuts).map(|s| s.mesh);
                 (piece.tris, piece.faces, piece.keys) = (body.mesh.tris, body.mesh.faces, body.mesh.keys);
                 let made = cut.map_err(|e| match instance {
-                    Some(i) => format!("nested instance {}: form {}: {}", i + 1, by + 1, e.0),
+                    Some((i, _)) => format!("nested instance {}: form {}: {}", i + 1, by + 1, e.0),
                     None => format!("form {}: {}", by + 1, e.0),
                 })?;
                 if made.tris != piece.tris {
                     let kernel::Mesh { tris, faces, keys, .. } = made;
+                    if tris.is_empty() {
+                        piece.tris.clear();
+                        piece.faces.clear();
+                        piece.keys.clear();
+                        break;
+                    }
+                    if !nested.is_empty() && candidates.peek().is_some() {
+                        cuts.spend(tris.len() * 3)?;
+                        remaining_bounds = Some(csg::bounds(&tris));
+                    }
                     let (bottom, top) = heights(&tris);
                     *piece = Piece {
                         caps: tris.len(),

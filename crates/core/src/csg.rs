@@ -8,7 +8,7 @@ use crate::view3d::{P3, add, cross, dot, mul, sub};
 /// Triangles either solid may have.
 pub const MAX_TRIANGLES: usize = 20_000;
 /// How near a plane, mm, a point lies on it.
-const EPS: f64 = 1e-5;
+pub(crate) const EPS: f64 = 1e-5;
 /// A triangle with less area than this, mm², has no plane worth cutting by.
 const SLIVER: f64 = 1e-6;
 

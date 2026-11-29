@@ -168,6 +168,36 @@ pub(super) struct HostCutter {
     pub(super) form: usize,
 }
 
+impl HostCutter {
+    /// Whether this cutter's footprint in the extrusion's plane meets any filled profile region.
+    /// A cutter wholly inside an existing hole or between islands leaves profile drilling available.
+    pub(super) fn reaches_profile(&self, frame: &Frame, regions: &[crate::geom::Region], budget: &mut csg::Meter) -> Result<bool, String> {
+        budget.spend(self.solid.mesh.tris.len() * 3)?;
+        let (mut lo, mut hi) = (P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY));
+        for &p in self.solid.mesh.tris.iter().flatten() {
+            let (p, _) = frame.local(p);
+            lo = P2(lo.0.min(p.0), lo.1.min(p.1));
+            hi = P2(hi.0.max(p.0), hi.1.max(p.1));
+        }
+        // Keep contact within the kernel's cutting tolerance.
+        let margin = P2(csg::EPS, csg::EPS);
+        let (lo, hi) = (lo - margin, hi + margin);
+        let rect = [lo, P2(hi.0, lo.1), hi, P2(lo.0, hi.1)];
+        let in_rect = |p: &P2| (lo.0..=hi.0).contains(&p.0) && (lo.1..=hi.1).contains(&p.1);
+        for region in regions {
+            let mut rings = std::iter::once(&region.outer).chain(&region.holes);
+            let corners = rings.clone().map(Vec::len).sum::<usize>();
+            budget.spend(6 * corners)?;
+            if rings.any(|ring| ring.iter().any(in_rect) || rings_cross(ring, &rect))
+                || (crate::geom::contains(&region.outer, lo) && !region.holes.iter().any(|hole| crate::geom::contains(hole, lo)))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 /// A shared nested instance where its host places it (T6b): what a project makes an element of its own of, for each
 /// component of the host. `path` names it by the GUIDs of the nested instances from the host's down to it (one for an
 /// instance the host places; more for one placed in a shared family the host nests); `family` and `type_name` are its
