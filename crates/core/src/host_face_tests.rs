@@ -72,3 +72,219 @@ fn the_project_reader_keeps_both_host_face_locks_and_both_lining_thicknesses() {
     assert!(omitted.is_empty(), "{omitted:?}");
     assert_eq!(opened.families["Lined Door"].dimensions, session.model.families["Lined Door"].dimensions);
 }
+
+fn plane(guid: &str, y: f64) -> Value {
+    json!({"guid":guid,"start":[-1000,y,0],"end":[1000,y,0],"up":[0,0,1]})
+}
+
+#[test]
+fn solve_reports_only_available_faces_at_the_requested_thickness_and_changes_nothing() {
+    let mut s = Session::new();
+    let mut definition = lined_door();
+    definition["dimensions"] = json!([]);
+    let mut origin = plane("11111111-cccc-4111-8111-111111111111", 25.0);
+    origin["defines_origin"] = json!(true);
+    definition["ref_planes"] = json!([origin, plane(EXTERIOR, 63.0)]);
+    s.execute("family", &definition).unwrap();
+    let before = s.model.to_json().unwrap();
+    for (request, wall) in [(json!({}), 200.0), (json!({"wall_thickness":300}), 300.0)] {
+        let mut query = request;
+        query["name"] = json!("Lined Door");
+        query["solve"] = json!("A");
+        let answer = s.execute("family", &query).unwrap();
+        assert_eq!(answer["wall_thickness"].as_f64(), Some(wall));
+        let faces = answer["host_faces"].as_array().unwrap();
+        assert_eq!(faces.len(), 1, "the original user plane takes precedence");
+        assert_eq!(faces[0]["guid"], INTERIOR);
+        assert_eq!(faces[0]["y"].as_f64(), Some(25.0 - wall / 2.0));
+        assert!(answer["planes"].as_array().unwrap().iter().any(|p| p["guid"] == EXTERIOR && p["start"][1] == 63.0));
+    }
+    assert_eq!(s.model.to_json().unwrap(), before);
+}
+
+#[test]
+fn solve_rejects_invalid_host_thickness_and_its_use_outside_a_hosted_solve() {
+    let mut s = Session::new();
+    let mut definition = lined_door();
+    definition["dimensions"] = json!([]);
+    s.execute("family", &definition).unwrap();
+    let max = crate::model::MAX_COORD;
+    for bad in [json!(0), json!(-1), json!("NaN"), json!(true), json!(max + 1.0)] {
+        let problem = s.execute("family", &json!({"name":"Lined Door","solve":"A","wall_thickness":bad})).unwrap_err();
+        assert!(problem.contains("wall_thickness"), "{problem}");
+    }
+    let measured = s.execute("family", &json!({"name":"Lined Door","solve":"A","wall_thickness":max})).unwrap();
+    assert_eq!(measured["wall_thickness"].as_f64(), Some(max));
+    for query in [
+        json!({"wall_thickness":100}),
+        json!({"name":"Lined Door","wall_thickness":100}),
+        json!({"name":"Lined Door","wall_thickness":100,"delete":true,"solve":"A"}),
+    ] {
+        let problem = s.execute("family", &query).unwrap_err();
+        assert!(problem.contains("wall_thickness"), "{problem}");
+    }
+    definition["name"] = json!("Generic");
+    definition["category"] = json!("generic");
+    s.execute("family", &definition).unwrap();
+    assert!(s.execute("family", &json!({"name":"Generic","solve":"A","wall_thickness":200})).unwrap_err().contains("wall_thickness"));
+}
+
+#[test]
+fn dimensions_measure_the_two_faces_but_angular_dimensions_and_align_targets_do_not_use_them() {
+    use crate::family::{CENTER_FRONT_BACK, CENTER_LEFT_RIGHT, DimRef, constraints};
+    let mut s = Session::new();
+    let mut definition = lined_door();
+    definition["dimensions"] = json!([{"refs":[{"plane":EXTERIOR},{"plane":INTERIOR}],"at":[0,0,0]}]);
+    s.execute("family", &definition).unwrap();
+    let f = &s.model.families["Lined Door"];
+    let g = serde_json::from_value(json!(EXTERIOR)).unwrap();
+    let exterior = DimRef::Plane(g);
+    for wall in [100.0, 300.0] {
+        let v = f.values_in("A", &Default::default(), wall).unwrap();
+        assert_eq!(f.measured(&v).unwrap(), [vec![wall]]);
+        for source in [exterior, DimRef::Plane(CENTER_FRONT_BACK), DimRef::Plane(CENTER_LEFT_RIGHT)] {
+            let problem = constraints::align(f, &v, &source, &exterior).unwrap_err();
+            assert!(problem.message.contains("wall") && !problem.over, "{problem}");
+        }
+        assert!(f.drag_plane(&v, g, 0.).unwrap_err().message.contains("wall"));
+    }
+    definition["dimensions"][0]["kind"] = json!("angular");
+    definition["dimensions"][0]["refs"][1]["plane"] = json!(CENTER_LEFT_RIGHT);
+    let problem = s.execute("family", &definition).unwrap_err();
+    assert!(problem.contains("angular") && problem.contains("wall"), "{problem}");
+    definition["dimensions"] = json!([]);
+    definition["forms"][0]["host"]["plane"] = json!(EXTERIOR);
+    assert!(s.execute("family", &definition).is_err(), "the host face is not a form work plane");
+}
+
+#[test]
+fn only_implicit_face_refs_are_lost_when_a_hosted_family_becomes_generic() {
+    let mut s = Session::new();
+    let mut definition = lined_door();
+    definition["ref_planes"] = json!([plane(EXTERIOR, 100.0)]);
+    s.execute("family", &definition).unwrap();
+    let before = s.model.to_json().unwrap();
+    let problem = s.execute("family", &json!({"name":"Lined Door","category":"generic"})).unwrap_err();
+    assert!(problem.contains("dimension 3") && !problem.contains("1, 3"), "{problem}");
+    assert_eq!(before, s.model.to_json().unwrap());
+    s.execute("family", &json!({"name":"Lined Door","category":"generic","invalid_dimensions":"delete"})).unwrap();
+    let f = &s.model.families["Lined Door"];
+    assert_eq!(f.dimensions.len(), 3);
+    assert_eq!(f.planes.iter().find(|p| p.guid.to_string() == EXTERIOR).unwrap().start[1], 100.0);
+    let mut file: Value = serde_json::from_str(&before).unwrap();
+    file["families"]["Lined Door"]["category"] = json!("generic");
+    let (reopened, omits) = Model::read(&file.to_string()).unwrap();
+    assert_eq!(omits, ["/families/Lined Door/dimensions/2"]);
+    assert_eq!(reopened.families["Lined Door"].dimensions, f.dimensions);
+}
+
+fn wall(s: &mut Session, thickness: u32, y: u32, location: &str) -> u64 {
+    let typ = format!("Host {thickness}");
+    s.execute("type", &json!({"category":"wall","name":typ,"thickness":thickness})).unwrap();
+    s.execute("wall", &json!({"points":[[0,y],[6000,y]],"height":3000,"type":typ,"location":location})).unwrap()["ids"][0].as_u64().unwrap()
+}
+
+#[test]
+fn placed_door_and_window_faces_follow_the_host_location_origin_and_facing_flip() {
+    for category in ["door", "window"] {
+        for (width, location, hand, facing) in [
+            (100, "centre", false, false),
+            (300, "centre", false, false),
+            (300, "exterior-finish", false, false),
+            (300, "exterior-finish", true, false),
+            (300, "exterior-finish", false, true),
+        ] {
+            let mut s = Session::new();
+            let mut definition = lined_door();
+            definition["category"] = json!(category);
+            let mut offset = plane("11111111-cccc-4111-8111-111111111111", 25.0);
+            offset["defines_origin"] = json!(true);
+            definition["ref_planes"] = json!([offset]);
+            s.execute("family", &definition).unwrap();
+            let host = wall(&mut s, width, 0, location);
+            let id = s
+                .execute(category, &json!({"family":"Lined Door","wall":host,"offset":3000,"flip_hand":hand,"flip_facing":facing}))
+                .unwrap()["id"]
+                .as_u64()
+                .unwrap();
+            let (ext, int) = crate::walls::faces(&s.model, s.model.wall(host).unwrap());
+            let pieces = s.model.opening_pieces(&s.model.elements[&id]);
+            for (i, (lo, hi)) in [(ext - 40., ext), (int, int + 40.)].into_iter().enumerate() {
+                let form = s.model.families["Lined Door"].forms[if facing { 1 - i } else { i }].guid;
+                let ys = pieces.iter().filter(|p| p.form == form).flat_map(|p| p.tris.iter().flatten().map(|q| q[1]));
+                let bounds = (ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max));
+                assert!(
+                    (bounds.0 - lo).abs() < 1e-6 && (bounds.1 - hi).abs() < 1e-6,
+                    "{category}, {width}, {location}, {hand}, {facing}: {bounds:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_ifc_points_of_face_locked_linings_match_those_of_a_formula_drawn_door() {
+    let points = |mut definition: Value, width| {
+        let mut s = Session::new();
+        if definition["dimensions"].as_array().unwrap().is_empty() {
+            definition["forms"][0]["from"] = json!("-Wall Thickness / 2");
+            definition["forms"][0]["to"] = json!("40 - Wall Thickness / 2");
+            definition["forms"][1]["from"] = json!("Wall Thickness / 2 - 40");
+            definition["forms"][1]["to"] = json!("Wall Thickness / 2");
+        }
+        s.execute("family", &definition).unwrap();
+        let host = wall(&mut s, width, 0, "centre");
+        s.execute("door", &json!({"family":"Lined Door","wall":host,"offset":3000})).unwrap();
+        crate::ifc::export(&s.model)
+            .lines()
+            .filter_map(|line| {
+                let (_, body) = line.split_once('=')?;
+                body.starts_with("IFCCARTESIANPOINTLIST3D(").then(|| body.to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    for width in [100, 300] {
+        let mut formula = lined_door();
+        formula["dimensions"] = json!([]);
+        let expected = points(formula, width);
+        assert_eq!(expected.len(), 2);
+        assert_eq!(points(lined_door(), width), expected);
+    }
+}
+
+#[test]
+fn mirroring_a_face_locked_lining_is_refused_and_copying_keeps_only_its_own_thickness() {
+    use crate::family::constraints::{Copying, Transform, TransformRefused, Transforming};
+    let mut s = Session::new();
+    s.execute("family", &lined_door()).unwrap();
+    let f = &s.model.families["Lined Door"];
+    let v = f.values("A", &Default::default()).unwrap();
+    let taking = Transforming { forms: vec![0], ..Default::default() };
+    let t = Transform::Mirror { point: [0.; 3], normal: [0., 1., 0.] };
+    assert!(matches!(f.transformed(&v,&taking,&t),Err(TransformRefused::Unsat(e)) if e.dims==[0]));
+    let copies = f.copies(&Copying { forms: vec![0], ..Default::default() }).unwrap();
+    assert_eq!(copies.dimensions.len(), 1);
+    assert!(copies.dimensions[0].refs.iter().all(|r| r.names(copies.forms[0].guid)));
+    assert_eq!(copies.dimensions[0].locked[0].length, 40.);
+}
+
+#[test]
+fn placement_and_a_wall_type_change_roll_back_if_its_face_locks_collapse_the_frame() {
+    let mut s = Session::new();
+    let mut f = lined_door();
+    f["forms"].as_array_mut().unwrap().truncate(1);
+    f["forms"][0]["from"] = json!(-60);
+    f["forms"][0]["to"] = json!(60);
+    f["dimensions"] = json!([{"refs":[{"plane":EXTERIOR},{"form":OUTER_LINING,"end":"start"}],"at":[0,0,0],"locked":[{"segment":0,"length":40}]},
+                            {"refs":[{"plane":INTERIOR},{"form":OUTER_LINING,"end":"end"}],"at":[0,0,0],"locked":[{"segment":0,"length":40}]}]);
+    s.execute("family", &f).unwrap();
+    let thin = wall(&mut s, 80, 0, "centre");
+    let thick = wall(&mut s, 200, 5000, "centre");
+    let before = s.model.to_json().unwrap();
+    assert!(s.execute("door", &json!({"family":"Lined Door","wall":thin,"offset":3000})).is_err());
+    assert_eq!(s.model.to_json().unwrap(), before);
+    s.execute("door", &json!({"family":"Lined Door","wall":thick,"offset":3000})).unwrap();
+    let before = s.model.to_json().unwrap();
+    assert!(s.execute("modify", &json!({"id":thick,"type":"Host 80"})).is_err());
+    assert_eq!(s.model.to_json().unwrap(), before);
+}
