@@ -43,9 +43,11 @@ fn on_segment(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> (f64, f64) {
 
 /// The front of a projected form triangle at the pointer, including its visible edge when seen edge-on.
 fn form_depth_at(q: [(f64, f64, f64); 3], at: (f64, f64)) -> Option<f64> {
+    // The renderer and pointer use f32 screen coordinates, while the projected mesh retains f64 precision.
+    const EDGE_EPS_PX: f64 = 0.001;
     let [a, b, c] = q;
-    let x = a.0.min(b.0).min(c.0)..=a.0.max(b.0).max(c.0);
-    let y = a.1.min(b.1).min(c.1)..=a.1.max(b.1).max(c.1);
+    let x = (a.0.min(b.0).min(c.0) - EDGE_EPS_PX)..=(a.0.max(b.0).max(c.0) + EDGE_EPS_PX);
+    let y = (a.1.min(b.1).min(c.1) - EDGE_EPS_PX)..=(a.1.max(b.1).max(c.1) + EDGE_EPS_PX);
     if !x.contains(&at.0) || !y.contains(&at.1) {
         return None;
     }
@@ -56,7 +58,7 @@ fn form_depth_at(q: [(f64, f64, f64); 3], at: (f64, f64)) -> Option<f64> {
             .filter_map(|(a, b)| {
                 let (t, distance) = on_segment((a.0, a.1), (b.0, b.1), at);
                 let z = a.2 + t * (b.2 - a.2);
-                (distance <= 1e-9 && z.is_finite()).then_some(z)
+                (distance <= EDGE_EPS_PX && z.is_finite()).then_some(z)
             })
             .max_by(f64::total_cmp)
     })

@@ -510,8 +510,8 @@ pub(crate) fn show(
     let seen = hidden.seen(&r);
     let candidates_at =
         |at| seen.pick_all(&|p| screen_of(&cam, p), px(at)).into_iter().filter(|hit| takes(&m.tool, hit)).collect::<Vec<_>>();
-    let element_hover =
-        hover.filter(|at| response.hovered() && !m.picking_plane && !Orbit::on_cube(rect, *at) && m.drag.is_none() && !m.nav.turning());
+    let canvas_hover = hover.filter(|at| response.hovered() && !Orbit::on_cube(rect, *at) && m.drag.is_none() && !m.nav.turning());
+    let element_hover = canvas_hover.filter(|_| !m.picking_plane);
     let here = element_hover.map(candidates_at).unwrap_or_default();
     if !here.iter().map(Picked::id).eq(m.under.iter().map(String::as_str)) {
         m.cycle = cycle_at(&here, &m.under, m.cycle);
@@ -536,7 +536,7 @@ pub(crate) fn show(
         let half = PLANE_REACH / cam.scale.max(1e-9);
         r.pick_plane(planes, &|o, n| cam.on(px(at), o, n), &|p| cam.project(p).2, half, room(&r))
     };
-    let lit = if m.picking_plane { hover.and_then(plane_at) } else { None };
+    let lit = if m.picking_plane { canvas_hover.and_then(plane_at) } else { None };
     // The ViewCube: a face clicked looks at the family from that side; the house, Revit's default 3D view.
     let on_cube = response.clicked().then(|| response.interact_pointer_pos()).flatten().filter(|at| Orbit::on_cube(rect, *at));
     if let Some(at) = on_cube {
