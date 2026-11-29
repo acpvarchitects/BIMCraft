@@ -2578,7 +2578,9 @@ impl Family {
         let (mut read, mut built, mut cuts) = (HashMap::new(), 0, csg::Meter::default());
         let mut solving = constraints::Meter::default();
         let mut meter = nested::Meter::default();
-        for t in self.types.keys() {
+        let has_bindings = self.nested_instances.iter().any(|instance| !instance.params.is_empty());
+        let mut choice_triangles = HashMap::new();
+        for (t, set) in &self.types {
             let pieces = self
                 .values(t, &BTreeMap::new())
                 .and_then(|v| {
@@ -2587,7 +2589,32 @@ impl Family {
                     self.check_pivot_values(&v)?;
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let flexed = self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())?;
-                    self.check_bound_choices(&flexed, t, &v, &mut meter, &mut built)?;
+                    if has_bindings {
+                        // A trial reads the type's authored inputs again with a different choice selected. Formula outputs
+                        // can change with that choice. An omitted input and its explicit default describe the same trial.
+                        let inputs: Vec<_> = self
+                            .parameters
+                            .iter()
+                            .filter(|p| !p.instance && p.formula.is_none())
+                            .map(|p| set.get(&p.name).unwrap_or(&p.value))
+                            .collect();
+                        match choice_triangles.entry(inputs) {
+                            std::collections::hash_map::Entry::Vacant(entry) => {
+                                let before = built;
+                                self.check_bound_choices(&flexed, t, &v, &mut meter, &mut built)?;
+                                entry.insert(built - before);
+                            }
+                            std::collections::hash_map::Entry::Occupied(entry) => {
+                                // The geometry still counts towards the total across all host types.
+                                built += *entry.get();
+                                if built > MAX_BUILT {
+                                    return Err(format!(
+                                        "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     let mut pieces = match flexed {
                         Cow::Borrowed(_) => {
                             let mut p = self.build(&v, &mut read, &mut cuts)?;

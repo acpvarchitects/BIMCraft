@@ -636,7 +636,12 @@ fn identical_host_types_reuse_the_labelled_instances_bound_choice_checks() {
     leaf["types"] = json!({"One": {}, "Two": {}, "Three": {}});
     leaf["parameters"] = json!([{"name": "Depth", "value": 10}]);
     leaf["forms"][0]["to"] = json!("Depth");
-    let types = (0..342).map(|i| (format!("Host {i:03}"), json!({}))).collect::<serde_json::Map<_, _>>();
+    let types = (0..342)
+        .map(|i| {
+            let settings = if i % 2 == 0 { json!({}) } else { json!({"Pick": choice("Pull", "One")}) };
+            (format!("Host {i:03}"), settings)
+        })
+        .collect::<serde_json::Map<_, _>>();
     let mut host = json!({"name": "Cabinet", "types": types,
         "parameters": [{"name": "Pick", "kind": "familytype", "of": "generic", "value": choice("Pull", "One")}],
         "nested": [{"name": "Pull", "family": leaf}],
@@ -649,6 +654,7 @@ fn identical_host_types_reuse_the_labelled_instances_bound_choice_checks() {
     let base = validate(&host);
     host["nested_instances"][0]["params"] = json!({"Depth": 10});
     let bound = validate(&host);
+    println!("342 labelled host types: {base} nested builds without the binding, {bound} with it");
     assert!(bound <= base + 6, "{base} builds without a binding, {bound} for the same three choices across 342 host types");
 }
 
