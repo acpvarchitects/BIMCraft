@@ -4276,7 +4276,7 @@ mod tests {
             line.split_once('=').unwrap().1.trim_end_matches(';').to_string()
         };
         for rel in f.lines().filter(|l| l.contains("=IFCRELDEFINESBYPROPERTIES(")) {
-            let (related, set) = rel.split_once("$,$,$,(").unwrap().1.split_once("),#").unwrap();
+            let (related, set) = rel.split_once(",(").unwrap().1.split_once("),#").unwrap();
             if !related.split(',').any(|r| r == format!("#{ent}")) {
                 continue;
             }
@@ -4383,6 +4383,23 @@ mod tests {
         let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
         assert!((q["GrossSideArea"] - 15.0).abs() < 1e-6);
         assert!((q["NetSideArea"] - 12.69).abs() < 1e-6, "{q:?}");
+    }
+
+    #[test]
+    fn a_hosted_opening_has_its_own_nominal_area_without_an_unmeasured_elevation_area() {
+        for (category, filling_class) in [("door", "IFCDOOR"), ("window", "IFCWINDOW")] {
+            let (s, _, _) = crate::host_void_tests::shaped::width_splay(category);
+            for schema in [Schema::Ifc4, Schema::Ifc4x3, Schema::Ifc2x3] {
+                let f = export_as(&s.model, Origin::Internal, schema);
+                let openings = of_kind(&f, "IFCOPENINGELEMENT");
+                assert_eq!(openings.len(), 1);
+                let nominal = quantities_of(&f, openings[0], "BIMCraft_OpeningQuantities");
+                // Nominal width × height is 1.05 × 2.10 m; the splayed hole measures 2.31 m² at mid-wall.
+                assert_eq!(nominal, BTreeMap::from([("NominalArea".to_owned(), 2.205)]), "{schema:?} {category}");
+                assert!(quantities_of(&f, openings[0], "Qto_OpeningElementBaseQuantities").is_empty());
+                assert!(quantities_of(&f, of_kind(&f, filling_class)[0], "BIMCraft_OpeningQuantities").is_empty());
+            }
+        }
     }
 
     #[test]
