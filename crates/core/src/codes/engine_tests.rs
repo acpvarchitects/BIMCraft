@@ -488,9 +488,7 @@ fn ramps_doors_and_rooms_are_held_to_the_project_s_code() {
     assert!(outside(&mut s, small).is_empty());
 }
 
-#[test]
-fn width_splay_room_daylight_uses_the_smallest_clear_area_through_the_wall() {
-    let (mut s, _, _) = crate::host_void_tests::shaped::width_splay("window");
+fn check_room_daylight(mut s: Session, expected: f64) {
     run(&mut s, "building_code", json!({"set":"ibc"}));
     run(&mut s, "wall", json!({"points":[[5000,0],[5000,6000],[0,6000],[0,0]], "type":"Test 300", "height":3000}));
     let room = run(&mut s, "room", json!({"point":[2500,3000],"name":"Bedroom"}))["id"].as_u64().unwrap();
@@ -501,7 +499,28 @@ fn width_splay_room_daylight_uses_the_smallest_clear_area_through_the_wall() {
     let findings = super::checks::room_findings(&s.model, r);
     let light = findings.iter().find(|f| f.rule == "light_min").expect("less than 8% of the room floor");
     // The production finding reports the fraction to four decimal places.
-    assert!((light.value * floor - 2.10).abs() <= floor * 0.00005 + 1e-9, "{light:?} for {floor} m²");
+    assert!((light.value * floor - expected).abs() <= floor * 0.00005 + 1e-9, "{light:?} for {floor} m², expected {expected} m²");
+}
+
+#[test]
+fn width_splay_room_daylight_uses_the_smallest_clear_area_through_the_wall() {
+    check_room_daylight(crate::host_void_tests::shaped::width_splay("window").0, 2.10);
+}
+
+#[test]
+fn width_splay_room_daylight_follows_an_interior_throat_and_a_blind_recess() {
+    use crate::host_void_tests::shaped::width_splay_with;
+    // The 800 × 2100 throat lies inside the wall, between two 1200 × 2100 mouths.
+    let (throat, ..) = width_splay_with("window", &[("-150", 600, "0", 400), ("0", 400, "150", 600)]);
+    check_room_daylight(throat, 1.68);
+    let (blind, ..) = width_splay_with("window", &[("-150", 600, "100", 500)]);
+    check_room_daylight(blind, 0.0);
+}
+
+#[test]
+fn width_splay_room_daylight_counts_overlapping_cutters_once() {
+    let (s, ..) = crate::host_void_tests::shaped::width_splay_with("window", &[("-150", 600, "150", 500), ("-150", 450, "150", 450)]);
+    check_room_daylight(s, 2.10);
 }
 
 /// A room of a kind with `light_min` has windows of that share of its floor at least: the windows in the walls round it,

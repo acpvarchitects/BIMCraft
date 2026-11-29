@@ -33,14 +33,25 @@ fn rect(half_width: i32, bottom: i32, top: i32) -> Vec<Value> {
 
 /// Cristiano's width-only splay in a 5000 × 3000 × 300 wall. Width and Height describe the fitted unit.
 pub(crate) fn width_splay(category: &str) -> (Session, Id, Id) {
+    width_splay_with(category, &[("-Wall Thickness / 2", 600, "Wall Thickness / 2", 500)])
+}
+
+/// Each cutter's endpoints through the wall, paired with its half width there.
+pub(crate) fn width_splay_with(category: &str, cutters: &[(&str, i32, &str, i32)]) -> (Session, Id, Id) {
+    let forms: Vec<_> = cutters
+        .iter()
+        .map(|&(from, a, to, b)| {
+            json!({"host":{"plane":crate::family::CENTER_FRONT_BACK},"void":true,"cuts":"host",
+               "from":from,"to":to,"sketch":rect(a,0,2100),"top":rect(b,0,2100)})
+        })
+        .collect();
     let mut s = Session::new();
     run(
         &mut s,
         "family",
         json!({"name":"Width Splay","category":category,"types":{"T":{}},
         "parameters":[{"name":"Width","value":1050},{"name":"Height","value":2100},{"name":"Sill Height","value":0}],
-        "forms":[{"host":{"plane":crate::family::CENTER_FRONT_BACK},"void":true,"cuts":"host",
-                  "from":"-Wall Thickness / 2","to":"Wall Thickness / 2","sketch":rect(600,0,2100),"top":rect(500,0,2100)}]}),
+        "forms":forms}),
     );
     run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
     let wall = run(&mut s, "wall", json!({"points":[[0,0],[5000,0]],"type":"Test 300","height":3000}))["ids"][0].as_u64().unwrap();
