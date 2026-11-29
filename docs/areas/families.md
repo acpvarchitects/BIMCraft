@@ -1895,8 +1895,9 @@ file ends in an error.
 
 In the Family Editor's Families browser, right-click a loaded family and choose **Cut Host with Voids**. Each visible instance
 of that entry places its visible `host` and `both` voids into the direct host. Those voids cut the host's solid forms in their
-flexed positions. A family type parameter uses the switch on the entry it actually selects. Sibling instances, the next host
-up, project walls and adaptive forms keep their geometry. A host that also stands in a project wall still uses the usual wall
+flexed positions. A child with an adaptive definition contributes no cutters, including any conventional void forms
+authored alongside that definition. A family type parameter uses the switch on the entry it actually selects.
+Sibling instances, the next host up, project walls and adaptive forms keep their geometry. A host that also stands in a project wall still uses the usual wall
 opening and project Cut Geometry rules. The switch belongs to this host's loaded entry, so two hosts can make different choices
 for the same shared definition, including after a reload.
 
@@ -1912,7 +1913,9 @@ The entry stores `cut_host: true` in fork FORMAT 21. The default is off and is o
 existing 21 projects and family files with this default. A pre-feature 21 project reader lists the unfamiliar field in
 `left_out` and opens the host whole. Its strict standalone family reader rejects a family file containing the field.
 
-The `family` command: `nest {name, cut_host: true | false}` changes one loaded entry. A load can take the choice too.
+The `family` command accepts `nest {name, cut_host: true | false}` to change one loaded entry. With `dry_run`,
+`changes.nested.cut_host` lists each changed entry as `{name, from, to}`. Choosing the current setting produces an empty list.
+A load can take the choice too.
 `nest {path | definition, name?, overwrite?, shared_nested?, cut_host?}` loads a family into the family
 (`nested::nest_into`), refused over one it nests defined otherwise unless `overwrite` says `version` (its values kept where they
 fit, through the reload rules above) or `version_and_values`; `nested` replaces the list, `delete_nested` takes families away
