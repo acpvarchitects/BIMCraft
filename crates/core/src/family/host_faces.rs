@@ -71,11 +71,10 @@ impl Family {
                 }
                 let carried = if !dim.guid.is_nil() {
                     guids.contains(&dim.guid)
-                } else if !crate::ids::unset(&dim.id) {
-                    ids.contains(&dim.id)
                 } else {
-                    // A definition loaded without part IDs matches the old parts by position.
-                    previous.dimensions.get(i).is_some_and(|d| d.refs.contains(&witness))
+                    // Replaced and reloaded lists have already inherited their part IDs via keep_parts.
+                    // A witness with neither ID nor GUID belongs to a newly created dimension.
+                    !crate::ids::unset(&dim.id) && ids.contains(&dim.id)
                 };
                 if carried {
                     invalid.push(i);
