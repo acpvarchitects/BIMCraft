@@ -116,3 +116,39 @@ fn a_sole_forwarded_choice_checks_the_empty_symbol_before_an_instance_switch_can
     assert!(s.model.families["Foot symbol carrier"].nested_instances[0].params.is_empty());
     run(&mut s, "component", placement(false));
 }
+
+#[test]
+fn a_sole_forwarded_choice_checks_the_longest_name_in_visible_symbol_text() {
+    let long = "Extended foot family";
+    let medium = "界".repeat(12);
+    let leaf = part("generic", "Normal", 4.0, 4.0, 3.0, false);
+    let choices = json!([{"name":"Safe","family":leaf}, {"name":medium,"family":leaf}, {"name":long,"family":leaf}]);
+    let carrier = json!({"category":"casework","types":{"C":{}}, "nested":choices,
+        "parameters":[{"name":"Choice","kind":"familytype","of":"generic","value":choice("Safe","Normal")},
+                      {"name":"Alias","kind":"familytype","of":"generic","formula":"Choice"}],
+        "symbols":[{"text":{"at":[0,0],"height":10,"value":format!("{}{{Alias}}{{Alias}}", "x".repeat(210))}}]});
+    let mut host = part("furniture", "H", 40.0, 40.0, 4.0, false);
+    host["name"] = json!("Named symbol host");
+    host["parameters"] = json!([{"name":"Foot","kind":"familytype","of":"generic","instance":true,"value":choice("Safe","Normal")}]);
+    host["nested"] = choices;
+    host["nested"].as_array_mut().unwrap().push(json!({"name":"Carrier","family":carrier}));
+    host["nested_instances"] = json!([{"family":"Carrier","type":"C"}]);
+    let mut s = Session::new();
+    run(&mut s, "family", host);
+    let place = |name: &str| json!({"family":"Named symbol host","type":"H","at":[0,0],"params":{"Foot":choice(name,"Normal")}});
+    let guid = s.model.families["Named symbol host"].nested_instances[0].guid;
+    let edit = json!({"name":"Named symbol host","nested_instance":{"guid":guid,"params":{"Choice":"Foot"}}});
+    let error = match s.execute("family", &edit) {
+        Err(error) => error,
+        Ok(_) => {
+            run(&mut s, "component", place(&medium));
+            let failure = err(&mut s, "component", place(long));
+            panic!("the long Family Type was accepted at authoring but failed at placement: {failure}");
+        }
+    };
+    assert!(
+        error.contains("parameter `Foot`") && error.contains(long) && error.contains("its text is longer than 256 characters"),
+        "{error}"
+    );
+    run(&mut s, "component", place(long));
+}
