@@ -143,31 +143,72 @@ fn solve_rejects_invalid_host_thickness_and_its_use_outside_a_hosted_solve() {
 }
 
 #[test]
-fn dimensions_measure_the_two_faces_but_angular_dimensions_and_align_targets_do_not_use_them() {
-    use crate::family::{CENTER_FRONT_BACK, CENTER_LEFT_RIGHT, DimRef, constraints};
+fn an_aligned_dimension_between_the_faces_measures_the_actual_wall() {
     let mut s = Session::new();
     let mut definition = lined_door();
     definition["dimensions"] = json!([{"refs":[{"plane":EXTERIOR},{"plane":INTERIOR}],"at":[0,0,0]}]);
     s.execute("family", &definition).unwrap();
     let f = &s.model.families["Lined Door"];
-    let g = serde_json::from_value(json!(EXTERIOR)).unwrap();
-    let exterior = DimRef::Plane(g);
     for wall in [100.0, 300.0] {
         let v = f.values_in("A", &Default::default(), wall).unwrap();
         assert_eq!(f.measured(&v).unwrap(), [vec![wall]]);
-        for source in [exterior, DimRef::Plane(CENTER_FRONT_BACK), DimRef::Plane(CENTER_LEFT_RIGHT)] {
-            let problem = constraints::align(f, &v, &source, &exterior).unwrap_err();
-            assert!(problem.message.contains("wall") && !problem.over, "{problem}");
-        }
-        assert!(f.drag_plane(&v, g, 0.).unwrap_err().message.contains("wall"));
     }
-    definition["dimensions"][0]["kind"] = json!("angular");
-    definition["dimensions"][0]["refs"][1]["plane"] = json!(CENTER_LEFT_RIGHT);
-    let problem = s.execute("family", &definition).unwrap_err();
-    assert!(problem.contains("angular") && problem.contains("wall"), "{problem}");
+}
+
+fn unlocked_door() -> Value {
+    let mut definition = lined_door();
     definition["dimensions"] = json!([]);
+    definition
+}
+
+#[test]
+fn align_takes_a_face_first_but_refuses_it_as_a_coincident_parallel_or_sloping_target() {
+    use crate::family::{
+        CENTER_FRONT_BACK, DimRef, Face, HOST_EXTERIOR,
+        constraints::{self, Edit, Extent},
+    };
+    let mut s = Session::new();
+    let mut definition = unlocked_door();
+    definition["ref_lines"] = json!([{"start":[0,0,0],"end":[173.20508075688772,100,0]}]);
+    s.execute("family", &definition).unwrap();
+    let f = &s.model.families["Lined Door"];
+    let v = f.values_in("A", &Default::default(), 300.).unwrap();
+    let exterior = DimRef::Plane(HOST_EXTERIOR);
+    let start = DimRef::Form(f.forms[0].guid, Extent::Start);
+    let edits = constraints::align(f, &v, &exterior, &start).unwrap();
+    assert!(matches!(edits.as_slice(), [Edit::End(0, Extent::Start, x)] if (*x + 150.).abs() < 1e-6));
+    for source in [exterior, DimRef::Plane(CENTER_FRONT_BACK), DimRef::Line(f.lines[0].guid, Face::Vertical)] {
+        let refusal = constraints::align(f, &v, &source, &exterior).unwrap_err();
+        assert!(refusal.message.contains("wall") && !refusal.over, "{refusal}");
+    }
+}
+
+#[test]
+fn dragging_a_host_face_reports_that_the_wall_fixes_its_position() {
+    let mut s = Session::new();
+    s.execute("family", &unlocked_door()).unwrap();
+    let f = &s.model.families["Lined Door"];
+    let v = f.values("A", &Default::default()).unwrap();
+    let refusal = f.drag_plane(&v, crate::family::HOST_EXTERIOR, 0.).unwrap_err();
+    assert!(refusal.message.contains("wall") && !refusal.over, "{refusal}");
+}
+
+#[test]
+fn an_angular_dimension_refuses_an_implicit_wall_face() {
+    let mut s = Session::new();
+    let mut definition = unlocked_door();
+    definition["dimensions"] =
+        json!([{"kind":"angular","refs":[{"plane":EXTERIOR},{"plane":crate::family::CENTER_LEFT_RIGHT}],"at":[0,0,0]}]);
+    let refusal = s.execute("family", &definition).unwrap_err();
+    assert!(refusal.contains("angular") && refusal.contains("wall"), "{refusal}");
+}
+
+#[test]
+fn an_implicit_wall_face_cannot_host_a_form() {
+    let mut s = Session::new();
+    let mut definition = unlocked_door();
     definition["forms"][0]["host"]["plane"] = json!(EXTERIOR);
-    assert!(s.execute("family", &definition).is_err(), "the host face is not a form work plane");
+    assert!(s.execute("family", &definition).is_err());
 }
 
 #[test]
