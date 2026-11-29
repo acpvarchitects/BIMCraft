@@ -70,6 +70,49 @@ fn width_splay_schedules_keep_the_nominal_area_instead_of_the_projected_outline(
     }
 }
 
+#[test]
+fn opening_heights_follow_the_family_type_instance_host_thickness_and_placement() {
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Band","category":"window","types":{"A":{"Type Rise":0},"B":{"Type Rise":500}},
+        "parameters":[{"name":"Width","value":900},{"name":"Height","value":1800},{"name":"Sill Height","value":0},
+                      {"name":"Type Rise","value":0},{"name":"Rise","instance":true,"value":0}],
+        "forms":[{"void":true,"cuts":"host","profile":[[-450,-150],[450,-150],[450,150],[-450,150]],
+                    "from":"Rise + Type Rise + Wall Thickness","to":"Rise + Type Rise + Wall Thickness + 100"},
+                 {"void":true,"cuts":"host","profile":[[-450,-150],[450,-150],[450,150],[-450,150]],"from":1200,"to":1300}]}),
+    );
+    let (_, id) = wall_with(&mut s, 200.0, "Band");
+    run(&mut s, "type", json!({"category":"wall","name":"Thicker","thickness":300}));
+    let thick = run(&mut s, "wall", json!({"points":[[0,2000],[6000,2000]],"type":"Thicker"}))["ids"][0].as_u64().unwrap();
+    let original = s.model.elements[&id].clone();
+    let mut changed = original.clone();
+    let visible = |e: &Element, z| s.model.opening_hole(e, z).is_some();
+    assert!(visible(&original, 275.0) && visible(&original, 1250.0));
+    assert!(!visible(&original, 300.0) && !visible(&original, 850.0), "upper ends and the gap between cutters");
+    if let Element::Window(o) = &mut changed {
+        o.params.insert("Rise".into(), json!(400));
+    }
+    assert!(!visible(&changed, 275.0) && visible(&changed, 675.0));
+    if let Element::Window(o) = &mut changed {
+        o.type_name = "B".into();
+    }
+    assert!(!visible(&changed, 675.0) && visible(&changed, 1175.0));
+    if let Element::Window(o) = &mut changed {
+        o.host = s.model.guid(thick);
+    }
+    assert!(!visible(&changed, 1175.0) && visible(&changed, 1275.0));
+    if let Element::Window(o) = &mut changed {
+        o.sill = 300.0;
+    }
+    assert!(!visible(&changed, 1275.0) && visible(&changed, 1575.0));
+    assert!(visible(&original, 275.0));
+    s.model_mut().families.get_mut("Band").unwrap().forms[0].to = crate::family::Expr::Number(250.0);
+    assert!(s.model.opening_hole(&original, 225.0).is_some());
+    assert!(s.model.opening_hole(&original, 275.0).is_none(), "the changed family replaces the previous height ranges");
+}
+
 impl Shape {
     fn install(self, s: &mut Session) {
         let exterior = "-Wall Thickness / 2";
