@@ -324,3 +324,70 @@ fn a_door_s_form_selected_in_3d_is_tinted_where_it_stands_in_the_wall_and_nothin
     let bluer = changed.iter().filter(|&&i| blue(after.pixels[i]) > blue(before.pixels[i])).count();
     assert!(bluer * 100 >= changed.len() * 98, "all of it toward the selection's colour: {bluer} of {}", changed.len());
 }
+
+/// Both off-face jamb linings must arrive in the editor scene at their flexed positions when each is placed as a Generic part.
+#[test]
+fn both_face_locked_door_linings_in_the_3d_scene_match_the_solved_door() {
+    use super::family_views::{editor, open};
+    use bimcraft_core::family::{CENTER_FRONT_BACK, HOST_EXTERIOR, HOST_INTERIOR};
+
+    let outer = "22222222-2222-4222-8222-000000000001";
+    let inner = "22222222-2222-4222-8222-000000000002";
+    let lining = |guid, start, end| {
+        json!({"guid":guid,"host":{"plane":CENTER_FRONT_BACK},"from":start,"to":end,
+        "profile":[[-450,0],[-400,0],[-400,2100],[-450,2100]]})
+    };
+    let mut dims = Vec::new();
+    for (face, form, end) in [(HOST_EXTERIOR, outer, "start"), (HOST_INTERIOR, inner, "end")] {
+        dims.push(json!({"view":"plan","refs":[{"plane":face},{"form":form,"end":end}],"at":[0,0,0],
+            "alignment":true,"locked":[{"segment":0,"length":0}]}));
+        dims.push(json!({"view":"plan","refs":[{"form":form,"end":"start"},{"form":form,"end":"end"}],"at":[0,0,0],
+            "locked":[{"segment":0,"length":40}]}));
+    }
+    let definition = json!({"name":"Lined Door","category":"door","types":{"A":{}},
+        "parameters":[{"name":"Width","value":900},{"name":"Height","value":2100}],
+        "forms":[lining(outer,-70,-30),lining(inner,40,80)],"dimensions":dims});
+    let (h, _) = open(&format!("family {definition}"), "Lined Door");
+    let ed = editor(&h);
+    let f = ed.draft_family().unwrap();
+    let values = f.values_in("A", &Default::default(), 200.0).unwrap();
+    let reference = f.pieces(&values).unwrap();
+    assert_eq!(reference.len(), 2);
+    let scene = ed.scene3d.as_ref().unwrap_or_else(|| panic!("the hosted solids are staged separately: {:?}", ed.problem));
+    // Compare the meshes after each component's placement in the actual 3D scene, including every off-axis vertex.
+    for (index, y_span) in [(0, [60.0, 100.0]), (1, [-100.0, -60.0])] {
+        let part = bimcraft_core::family::views::Part::Form(index);
+        let (id, _) = scene.part.iter().find(|(_, shown)| **shown == part).expect("the lining belongs to the family scene");
+        let Some(bimcraft_core::model::Element::Component(instance)) = scene.model.elements.get(*id) else {
+            panic!("staged lining component")
+        };
+        let actual = scene.model.component_pieces(instance);
+        assert_eq!(actual.len(), 1);
+        let expected = reference.iter().find(|p| p.form == f.forms[index].guid).unwrap();
+        let faces = |piece: &bimcraft_core::family::Piece| {
+            let mut tris: Vec<_> = piece
+                .tris
+                .iter()
+                .map(|tri| {
+                    let mut points = tri.map(|p| p.map(|v| (v * 1e6).round() as i64));
+                    points.sort_unstable();
+                    points
+                })
+                .collect();
+            tris.sort_unstable();
+            tris
+        };
+        let ys = expected.tris.iter().flatten().map(|p| p[1]);
+        let limits = [ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max)];
+        assert_eq!(limits, y_span, "the evaluated lining reaches its face and retains its 40 mm thickness");
+        assert_eq!(faces(&actual[0]), faces(expected), "part {index} of the 3D scene matches the solved door");
+        let volume = actual[0]
+            .tris
+            .iter()
+            .map(|[a, b, c]| {
+                (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
+            })
+            .sum::<f64>();
+        assert!((volume.abs() - 4_200_000.0).abs() < 1e-6, "50 × 40 × 2100 mm lining: {volume} mm³");
+    }
+}
