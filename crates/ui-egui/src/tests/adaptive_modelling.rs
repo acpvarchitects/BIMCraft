@@ -841,6 +841,118 @@ fn selected<'a>(h: &'a Harness<'_, BimApp>) -> &'a [String] {
     &h.state().active_family().unwrap().modeller.selection
 }
 
+/// An orthographic view with one screen point per millimetre for testing small changes of hit distance.
+fn pick_points<const N: usize>(points: [[f64; 3]; N]) -> (Harness<'static, BimApp>, [String; N]) {
+    let mut h = modelling();
+    let ed = h.state_mut().active_family_mut().unwrap();
+    let cam = ed.modeller.camera.as_mut().unwrap();
+    (cam.azimuth, cam.elevation, cam.scale, cam.target) = (-90.0, 89.0, 1.0, [0.0; 3]);
+    let d = ed.adaptive.as_mut().unwrap();
+    let ids = points.map(|p| d.add_point(p));
+    h.run();
+    (h, ids)
+}
+
+#[test]
+fn adaptive_review_preserves_the_explicitly_cycled_point_when_distances_reorder() {
+    let (mut h, [a, b, c]) = pick_points([[0.0; 3], [10.0, 0.0, 0.0], [5.0, 7.0, 0.0]]);
+    let left = [4.0, 0.0, 0.0];
+    let right = [6.0, 0.0, 0.0];
+    hover_model(&mut h, left);
+    assert_eq!(h.state().active_family().unwrap().modeller.under, [a.clone(), b.clone(), c.clone()]);
+    // One complete cycle explicitly picks A again. At the other pixel B is now nearest, but A is still a candidate.
+    for _ in 0..3 {
+        key(&mut h, Key::Tab);
+    }
+    click_model(&mut h, right, Modifiers::NONE);
+    assert_eq!(selected(&h), [a], "reordering the same three candidates keeps the explicitly cycled point");
+    hover_model(&mut h, [40.0, 0.0, 0.0]);
+    hover_model(&mut h, left);
+    click_model(&mut h, right, Modifiers::NONE);
+    assert_eq!(selected(&h), [b], "without Tab a moving pointer still takes the nearest point");
+}
+
+#[test]
+fn adaptive_review_plane_pick_owns_hover_and_tab_over_an_element() {
+    let (mut h, _) = pick_points([[0.0; 3], [2.0, 0.0, 0.0]]);
+    let at = [1.0, 0.0, 0.0];
+    tab_at(&mut h, at);
+    assert_eq!(h.state().active_family().unwrap().modeller.under.len(), 2);
+    h.state_mut().active_family_mut().unwrap().modeller.picking_plane = true;
+    tab_at(&mut h, at);
+    assert!(h.state().active_family().unwrap().modeller.under.is_empty(), "plane picking owns this pointer and Tab");
+    click_model(&mut h, at, Modifiers::NONE);
+    assert!(!h.state().active_family().unwrap().modeller.picking_plane);
+    assert!(selected(&h).is_empty());
+}
+
+#[test]
+fn adaptive_review_viewcube_owns_hover_and_tab_over_an_element() {
+    let (mut h, _) = pick_points([]);
+    let m = &h.state().active_family().unwrap().modeller;
+    let at = crate::orbit::Orbit::cube_rect(m.rect).center();
+    let pixel = at - m.rect.min;
+    let cam = m.camera.unwrap();
+    let world = cam.unproject((f64::from(pixel.x), f64::from(pixel.y)));
+    let ed = h.state_mut().active_family_mut().unwrap();
+    let d = ed.adaptive.as_mut().unwrap();
+    d.add_point(world);
+    d.add_point([world[0] + 2.0, world[1], world[2]]);
+    h.hover_at(at);
+    h.run();
+    key(&mut h, Key::Tab);
+    assert!(h.state().active_family().unwrap().modeller.under.is_empty(), "the cube covers both model points");
+    assert!(selected(&h).is_empty());
+}
+
+fn shift_snap_at_the_cycled_point(tool: Draw) {
+    let pointer = [100.0, 2.0, 0.0];
+    let target = [98.0, 0.0, 0.0];
+    let (mut h, [anchor, _, snap]) = pick_points([[0.0; 3], pointer, target]);
+    let ed = h.state_mut().active_family_mut().unwrap();
+    ed.modeller.tool = tool;
+    if let Draw::Line(chain) = &mut ed.modeller.tool {
+        chain.push(anchor);
+    } else {
+        ed.modeller.selection = vec![anchor];
+    }
+    h.event(Event::ModifiersChanged(Modifiers::SHIFT));
+    hover_model(&mut h, pointer);
+    // Keep Shift down over all frames, including the repaint that follows the Tab key.
+    for pressed in [true, false] {
+        h.event(Event::Key { key: Key::Tab, physical_key: None, pressed, repeat: false, modifiers: Modifiers::SHIFT });
+    }
+    h.run();
+    let at = h.state().active_family().unwrap().modeller.screen(target);
+    let ink = crate::style::canvas_pal().hover;
+    let lit = h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.center.distance(at) < 0.1 && c.fill == ink));
+    click_model(&mut h, pointer, Modifiers::SHIFT);
+    let ed = h.state().active_family().unwrap();
+    if let Draw::Line(chain) = &ed.modeller.tool {
+        assert_eq!(chain.last(), Some(&snap), "the click reused the on-axis point");
+    } else {
+        let d = definition(&h);
+        let moved = d.evaluate(&Default::default(), &d.preview).origin(&ed.modeller.selection[0]);
+        assert_eq!(moved, Some(target), "the click takes the on-axis position");
+    }
+    assert!(lit, "the on-axis point the click takes must already be drawn in the hover colour");
+}
+
+#[test]
+fn adaptive_review_shift_line_lights_the_cycled_snap_the_click_reuses() {
+    shift_snap_at_the_cycled_point(Draw::Line(Vec::new()));
+}
+
+#[test]
+fn adaptive_review_shift_move_lights_the_cycled_snap_the_click_takes() {
+    shift_snap_at_the_cycled_point(Draw::Move { from: Some([0.0; 3]), copy: false });
+}
+
+#[test]
+fn adaptive_review_shift_copy_lights_the_cycled_snap_the_click_takes() {
+    shift_snap_at_the_cycled_point(Draw::Move { from: Some([0.0; 3]), copy: true });
+}
+
 /// The five-point path of the profile, closed by repeating its first vertex.
 fn profile_lit(h: &Harness<BimApp>) -> bool {
     let m = &h.state().active_family().unwrap().modeller;

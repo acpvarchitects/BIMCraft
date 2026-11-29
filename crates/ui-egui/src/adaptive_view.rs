@@ -1006,4 +1006,12 @@ mod cycle_tests {
         assert_eq!(taken(vec![point.clone()], &ids, 1), Some(point));
         assert_eq!(taken(vec![], &ids, 1), None);
     }
+
+    #[test]
+    fn adaptive_review_a_click_keeps_the_chosen_curve_across_a_reordering() {
+        let under = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        let new_parameter = Picked::Curve("b".into(), 0.8);
+        let at_click = vec![Picked::Curve("c".into(), 0.3), Picked::Curve("a".into(), 0.2), new_parameter.clone()];
+        assert_eq!(taken(at_click, &under, 1), Some(new_parameter));
+    }
 }
