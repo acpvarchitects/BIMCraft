@@ -2587,7 +2587,7 @@ impl Family {
                     self.check_pivot_values(&v)?;
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let flexed = self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())?;
-                    flexed.check_bound_choices(t, &v, &mut meter, &mut built)?;
+                    self.check_bound_choices(&flexed, t, &v, &mut meter, &mut built)?;
                     let mut pieces = match flexed {
                         Cow::Borrowed(_) => {
                             let mut p = self.build(&v, &mut read, &mut cuts)?;

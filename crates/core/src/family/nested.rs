@@ -276,6 +276,7 @@ impl Family {
     /// associations and choice formulas in step, without multiplying independent selectors across the family.
     pub(super) fn check_bound_choices(
         &self,
+        flexed: &Family,
         ty: &str,
         values: &BTreeMap<String, Val>,
         meter: &mut Meter,
@@ -307,7 +308,9 @@ impl Family {
                             continue;
                         }
                         let pick = (nested.name.as_str(), alternative.as_str());
-                        *built += self.bound_choice_triangles(i, ty, source, pick, meter).map_err(|e| choice_error(i, source, pick, e))?;
+                        *built += self
+                            .bound_choice_triangles(flexed, i, ty, source, pick, meter)
+                            .map_err(|e| choice_error(i, source, pick, e))?;
                         if *built > MAX_BUILT {
                             return Err(format!(
                                 "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
@@ -322,6 +325,7 @@ impl Family {
 
     fn bound_choice_triangles(
         &self,
+        flexed: &Family,
         i: usize,
         ty: &str,
         source: &str,
@@ -329,9 +333,10 @@ impl Family {
         meter: &mut Meter,
     ) -> Result<usize, String> {
         let choice = Val::Choice { family: family.into(), type_name: alternative.into() };
+        // Reporting dimensions measure from the authored references, just as they do on a placed component.
         let trial = self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))?;
-        self.instance_marks(i, &trial, None, meter)?;
-        Ok(self.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
+        flexed.instance_marks(i, &trial, None, meter)?;
+        Ok(flexed.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
     }
 
     /// The families nested instance `inst` may show: those of its label's category where it is labelled, else its own.
