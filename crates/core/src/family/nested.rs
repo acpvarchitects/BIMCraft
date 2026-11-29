@@ -284,18 +284,38 @@ impl HostCutter {
             if footprints_apart(bounds, cutter, tol) {
                 continue;
             }
-            let rings = std::iter::once(&region.outer).chain(&region.holes);
-            let corners: usize = rings.clone().map(Vec::len).sum();
+            // A hole disjoint from the complete cutter cannot contain a projected vertex or touch any cutter edge.
+            let mut holes = Vec::new();
+            for hole in &region.holes {
+                budget.spend(hole.len())?;
+                let bounds = footprint_bounds(hole.iter().copied());
+                if !footprints_apart(bounds, cutter, tol) {
+                    holes.push((hole, bounds));
+                }
+            }
             budget.spend(faces.len())?;
             for (tri, face) in &faces {
                 if footprints_apart(bounds, *face, tol) {
                     continue;
                 }
-                // Containment in either direction, or a crossing of the outline or one of its holes.
-                budget.spend(10 * corners)?;
-                if (crate::geom::contains(&region.outer, tri[0]) && !region.holes.iter().any(|hole| crate::geom::contains(hole, tri[0])))
+                budget.spend(10 * region.outer.len())?;
+                let mut filled = crate::geom::contains(&region.outer, tri[0]);
+                for &(hole, bounds) in &holes {
+                    budget.spend(1)?;
+                    if footprints_apart(bounds, *face, tol) {
+                        continue;
+                    }
+                    budget.spend(10 * hole.len())?;
+                    if touches_triangle(hole, tri, tol) {
+                        return Ok(true);
+                    }
+                    if crate::geom::contains(hole, tri[0]) {
+                        filled = false;
+                    }
+                }
+                if filled
                     || region.outer.first().is_some_and(|p| crate::geom::contains(tri, *p))
-                    || rings.clone().any(|ring| touches_triangle(ring, tri, tol))
+                    || touches_triangle(&region.outer, tri, tol)
                 {
                     return Ok(true);
                 }
