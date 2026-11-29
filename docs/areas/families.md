@@ -35,7 +35,9 @@ exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbo
 family a component or an opening is of. A section cuts a family opening's forms where its line passes through them.
 
 Door and window dimensions can reference their host wall's Exterior and Interior faces. In family coordinates the faces
-sit at the insertion origin's y plus and minus half the wall thickness. A lining locked to a face follows its actual wall.
+sit at the insertion origin's y plus and minus half the wall thickness. Host voids cut across that same interval. A lining
+locked to a face follows its actual wall. A window whose `Sill Height` formula measures the span between the faces uses the
+thickness of its chosen wall during preview and placement.
 A facing flip carries it to the opposite physical face. A hand flip leaves it on the same face. The faces are fixed references
 for alignment and linear dimensions. Families continue to use their planes and reference line faces as work planes.
 
@@ -43,8 +45,9 @@ In fork FORMAT 21 an Exterior witness stores `{"plane":"9e3c0a10-1f0b-4d8c-8a5e-
 `0000000000a5`. A user plane with either GUID keeps precedence. A reader predating W1a can omit a dimension that
 references an implicit face and report its path in `left_out`. Saving from that older reader loses that dimension.
 
-A hosted `family` query with `{"name":"Lined Door","solve":"A","wall_thickness":300}` reports the solved form ends
-and each available face's GUID, name and y in `host_faces`. At an insertion origin of y = 0, the two faces are at
+A hosted `family` query with `{"name":"Lined Door","solve":"A","wall_thickness":300}` reports numeric `from` and `to`
+values for the solved form ends, including ends driven by formulas. The family definition keeps its expressions. The
+query also reports each available face's GUID, name and y in `host_faces`. At an insertion origin of y = 0, the two faces are at
 +150 and −150 mm. Omitting `wall_thickness` uses 200 mm.
 
 A hosted family's voids cut its wall as Revit's do (`Family::host_voids`): a void that reaches into the wall (its `Wall
