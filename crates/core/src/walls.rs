@@ -961,6 +961,16 @@ pub struct Hole {
     pub top: f64,
 }
 
+impl Hole {
+    /// The nominal jambs, sill and head when a world-height interval cut by the opening reaches this plan.
+    /// A project type or a family with no host cutters uses the nominal sill and head.
+    pub(crate) fn at_height(self, cut: f64, mut heights: impl Iterator<Item = (f64, f64)>) -> Option<Self> {
+        let contains = |(lo, hi)| lo <= cut && cut < hi;
+        let first = heights.next().unwrap_or((self.bottom, self.top));
+        (contains(first) || heights.any(contains)).then_some(self)
+    }
+}
+
 /// The hole `o` cuts in wall `w`: its type's width either side of its middle and its height above its bottom
 /// (`Model::opening_middle`). Which jamb a leaf is hinged on, and which way it opens, is the opening's, not the hole's.
 pub fn hole(m: &Model, w: &Wall, e: &Element, o: &Opening) -> Option<Hole> {

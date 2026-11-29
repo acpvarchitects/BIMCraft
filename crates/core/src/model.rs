@@ -6536,7 +6536,18 @@ impl Model {
     /// The nominal jambs and sill/head of an opening visible at `cut`. For a family that cuts its wall
     /// with voids, their heights determine visibility. The jambs remain the opening's dimension references.
     pub fn opening_hole(&self, e: &Element, cut: f64) -> Option<crate::walls::Hole> {
-        self.opening_hole_with_voids(e, cut, &self.opening_voids(e))
+        let (Element::Door(o) | Element::Window(o)) = e else { return None };
+        let wall = self.wall(o.host)?;
+        let h = crate::walls::hole(self, wall, e, o)?;
+        let Some(name) = &o.family else { return h.at_height(cut, std::iter::empty()) };
+        let heights = self.derived.opening_heights(self, name, o, self.thickness(wall), || {
+            self.opening_voids_local(e).iter().map(|v| Self::void_height(v)).collect()
+        });
+        h.at_height(cut, heights.iter().map(|(lo, hi)| (lo + h.bottom, hi + h.bottom)))
+    }
+
+    fn void_height(mesh: &[[crate::view3d::P3; 3]]) -> (f64, f64) {
+        mesh.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])))
     }
 
     /// The same height test when the plan already has the voids for its wall cut and displayed forms.
@@ -6548,15 +6559,7 @@ impl Model {
     ) -> Option<crate::walls::Hole> {
         let (Element::Door(o) | Element::Window(o)) = e else { return None };
         let h = crate::walls::hole(self, self.wall(o.host)?, e, o)?;
-        let spans = |(bottom, top)| bottom <= cut && cut < top;
-        let visible = if voids.is_empty() {
-            spans((h.bottom, h.top))
-        } else {
-            voids
-                .iter()
-                .any(|v| spans(v.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])))))
-        };
-        visible.then_some(h)
+        h.at_height(cut, voids.iter().map(|v| Self::void_height(v)))
     }
 
     /// Where a door's or window's family's axes lie: the point in plan of their zero, the datums' crossing, the way the wall

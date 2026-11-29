@@ -98,7 +98,8 @@ The core caches what it works out from the model and keeps the whole computation
 
 - `derived.rs`: what elements point at, both ways, the walls by plan tile and height, components and runs by height band, the
   kinds a project has few of, and each level's room plan and each schedule's table kept for the elements' state (a command's
-  copy makes them again). The lookup is brought up to date by what changed (`Model::lookup`).
+  copy makes them again). It also keeps host void height ranges by family, type, instance parameters and wall thickness
+  for plan snapping. The lookup is brought up to date by what changed (`Model::lookup`).
 - `rooms.rs`: rooms' boundaries, each level's found once for the model, its plan kept with `derived`. `shared.rs`: copy-on-write
   geometry definitions and allocation identities.
 - `ids/revisions.rs`: runtime revision columns. `bounds.rs`: byte-budgeted conservative primitive bounds. `family/bounds.rs`:
