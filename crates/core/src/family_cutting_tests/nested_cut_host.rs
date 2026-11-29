@@ -313,6 +313,62 @@ fn nested_cut_host_leaves_drilling_intact_when_a_diagonal_cutter_clears_every_is
     assert_drilling_unchanged(raw);
 }
 
+/// A rectangular plate with an eight-by-four grid of circular openings, each 300 mm across.
+fn perforated_plate() -> Value {
+    let outer = [[0, 0], [4500, 0], [4500, 2600], [0, 2600]];
+    let mut sketch: Vec<_> = (0..4).map(|i| json!({"start":outer[i], "end":outer[(i+1)%4]})).collect();
+    let mut instances = Vec::new();
+    for i in 0..32_i32 {
+        let (x, y) = (500 + 500 * (i % 8), 500 + 500 * (i / 8));
+        sketch.push(json!({"centre":[x,y], "radius":150}));
+        // Offset alternate cylinders either way, still comfortably clear of each opening's inner wall.
+        instances.push(json!({"guid":gs(100+i as u32), "family":"Cutter", "type":"V", "at":[x+5-10*(i%2),y]}));
+    }
+    let mut raw = nested_cutter();
+    raw["forms"] = json!([{"guid":gs(SLAB), "sketch":sketch, "to":100}]);
+    raw["nested"][0]["family"]["forms"] =
+        json!([{"guid":gs(HOLE), "void":true, "sketch":[{"centre":[0,0], "radius":80}], "from":-10, "to":110}]);
+    raw["nested_instances"] = json!(instances);
+    raw
+}
+
+fn perforated_piece(raw: &Value) -> Piece {
+    let f: Family = serde_json::from_value(raw.clone()).unwrap();
+    let mut cuts = crate::csg::Meter::default();
+    let budget = cuts.left();
+    let values = f.values("A", &BTreeMap::new()).unwrap();
+    let pieces = f.build_with_nested(&values, &mut Default::default(), &mut cuts, &mut Default::default());
+    println!("perforated plate: {} of {budget} work units spent", budget - cuts.left());
+    let mut pieces = pieces.expect("the perforated plate builds at the standard cut budget");
+    assert_eq!(pieces.len(), 1);
+    pieces.pop().unwrap()
+}
+
+#[test]
+fn nested_cut_host_leaves_32_openings_unchanged_with_offset_cylinders_in_them() {
+    let mut raw = perforated_plate();
+    let before = perforated_piece(&raw);
+    raw["nested"][0]["cut_host"] = json!(true);
+    let after = perforated_piece(&raw);
+    assert_eq!(after.tris, before.tris);
+    assert_eq!(after.keys, before.keys);
+    assert_eq!(after.faces, before.faces);
+}
+
+#[test]
+fn nested_cut_host_removes_material_inside_the_bounds_of_a_round_opening() {
+    let mut raw = perforated_plate();
+    raw["nested_instances"].as_array_mut().unwrap().truncate(1);
+    raw["nested_instances"][0]["at"] = json!([500, 500]);
+    // (120, 120) from the centre is outside the 150 mm radius, but inside the opening's bounds.
+    raw["nested"][0]["family"]["forms"] = json!([{"guid":gs(HOLE), "void":true, "from":-10, "to":110,
+        "profile":[[120,120],[125,120],[125,125],[120,125]]}]);
+    let before = crate::ifc_geometry_tests::volume(&perforated_piece(&raw).tris);
+    raw["nested"][0]["cut_host"] = json!(true);
+    let after = crate::ifc_geometry_tests::volume(&perforated_piece(&raw).tris);
+    assert!((before - after - 2500.0).abs() < 0.01, "the 5 × 5 × 100 mm cut removed {} mm³", before - after);
+}
+
 #[test]
 fn nested_cut_host_preserves_a_real_cut_on_a_tolerated_tilted_reference_line() {
     let mut raw = nested_cutter();
