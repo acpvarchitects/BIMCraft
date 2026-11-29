@@ -4,6 +4,8 @@
 //! with a nested family's own picks inside it. The derived element of a shared instance keeps its GUID, and its tags,
 //! through a swap.
 
+mod bound_choice_tests;
+
 use serde_json::{Value, json};
 
 use crate::engine::Session;

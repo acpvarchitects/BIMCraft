@@ -1,0 +1,80 @@
+use super::*;
+
+#[test]
+fn an_alternative_checks_its_plan_symbol_on_the_authored_plane_before_placement() {
+    use crate::family::{CENTER_LEFT_RIGHT, REF_LEVEL};
+    let plane = "32000000-0000-4000-8000-000000000001";
+    let mut marked = part("generic", "Round", 4.0, 4.0, 3.0, false);
+    marked["parameters"] = json!([{"name":"Radius", "value":2}]);
+    marked["symbols"] = json!([{"dot":{"centre":[0, 0], "radius":"Radius"}}]);
+    let mut host = part("furniture", "Tilted", 40.0, 40.0, 4.0, false);
+    host["name"] = json!("Tilting mount");
+    host["ref_planes"] = json!([{"guid":plane, "name":"Support", "start":[0,0,0], "end":[100,0,0], "up":[0,1,0],
+        "pivot":{"to":{"planes":[REF_LEVEL, CENTER_LEFT_RIGHT]}, "angle":45}}]);
+    host["parameters"] = json!([{"name":"Part", "kind":"familytype", "of":"generic", "instance":true, "value":choice("Block","Plain")}]);
+    host["nested"] = json!([{"name":"Block", "family":part("generic", "Plain", 4.0,4.0,3.0,false)},
+        {"name":"Disc", "family":marked}]);
+    host["nested_instances"] = json!([{"family":"Block", "type":"Plain", "host":{"plane":plane}, "label":"Part", "params":{"Radius":2}}]);
+    let mut s = Session::new();
+    run(&mut s, "family", host);
+    let placement = json!({"family":"Tilting mount", "type":"Tilted", "at":[0,0], "params":{"Part":choice("Disc","Round")}});
+    run(&mut s, "component", placement.clone());
+    run(&mut s, "undo", json!({}));
+    let guid = s.model.families["Tilting mount"].nested_instances[0].guid;
+    let edit = json!({"name":"Tilting mount", "nested_instance":{"guid":guid,"params":{"Radius":0}}});
+    let error = match s.execute("family", &edit) {
+        Err(error) => error,
+        Ok(_) => panic!("the family accepted its invisible invalid symbol until placement: {}", err(&mut s, "component", placement)),
+    };
+    assert!(error.contains("`Disc`'s type `Round`") && error.contains("dot has radius 0"), "{error}");
+    run(&mut s, "component", placement);
+}
+
+#[test]
+fn forwarding_no_choice_checks_the_childs_own_fallback_with_the_instance_bindings() {
+    let safe = part("generic", "Normal", 4.0, 4.0, 4.0, false);
+    let mut fallback = part("generic", "Short", 4.0, 4.0, 3.0, false);
+    fallback["parameters"] = json!([{"name":"Rise", "value":2}]);
+    fallback["forms"][0]["to"] = json!("Rise");
+    let mut carrier = part("casework", "C", 20.0, 20.0, 2.0, false);
+    carrier["parameters"] = json!([{"name":"Choice", "kind":"familytype", "of":"generic", "value":choice("Safe","Normal")},
+        {"name":"Height", "value":2}]);
+    carrier["nested"] = json!([{"name":"Safe", "family":safe}, {"name":"Short foot", "family":fallback}]);
+    carrier["nested_instances"] = json!([{"family":"Short foot", "type":"Short", "label":"Choice", "params":{"Rise":"Height"}}]);
+    let mut host = part("furniture", "H", 40.0, 40.0, 4.0, false);
+    host["name"] = json!("Table");
+    host["parameters"] = json!([{"name":"Foot", "kind":"familytype", "of":"generic", "instance":true, "value":choice("Safe","Normal")}]);
+    host["nested"] = json!([{"name":"Safe", "family":safe}, {"name":"Carrier", "family":carrier}]);
+    host["nested_instances"] = json!([{"family":"Carrier", "type":"C", "params":{"Choice":"Foot", "Height":2}}]);
+    let placement = json!({"family":"Table", "type":"H", "at":[0,0], "params":{"Foot":null}});
+    let mut s = Session::new();
+    run(&mut s, "family", host);
+    run(&mut s, "component", placement.clone());
+    run(&mut s, "undo", json!({}));
+    let guid = s.model.families["Table"].nested_instances[0].guid;
+    let edit = json!({"name":"Table", "nested_instance":{"guid":guid,"params":{"Choice":"Foot", "Height":0}}});
+    let error = match s.execute("family", &edit) {
+        Err(error) => error,
+        Ok(_) => panic!("the family accepted its forwarded null until placement: {}", err(&mut s, "component", placement)),
+    };
+    for detail in ["Foot", "Short foot", "Short", "sweeps nothing"] {
+        assert!(error.contains(detail), "{error}");
+    }
+    run(&mut s, "component", placement);
+}
+
+#[test]
+fn a_dependency_first_chain_of_choice_aliases_uses_the_resolved_base_parameter() {
+    let mut s = cabinet_with_recessed_pull();
+    let mut alias = "Handle".to_owned();
+    for i in 1..=17 {
+        let name = format!("Alias{i}");
+        run(&mut s, "family", json!({"name":"Cabinet", "parameter":{"name":name, "kind":"familytype", "of":"generic", "formula":alias}}));
+        alias = name;
+    }
+    let guid = s.model.families["Cabinet"].nested_instances[0].guid;
+    run(&mut s, "family", json!({"name":"Cabinet", "nested_instance":{"guid":guid,"label":alias}}));
+    assert_eq!(top(&mut s, "Small", json!({"Handle": choice("Pull", "Shallow")})), 808.0);
+    let error = err(&mut s, "family", json!({"name":"Cabinet", "nested_instance":{"guid":guid,"params":{"Recess":10}}}));
+    assert!(error.contains("parameter `Handle` picks `Pull`'s type `Shallow`"), "{error}");
+}
