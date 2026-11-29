@@ -316,7 +316,7 @@ fn nested_cut_host_leaves_drilling_intact_when_a_diagonal_cutter_clears_every_is
 #[test]
 fn nested_cut_host_preserves_a_real_cut_on_a_tolerated_tilted_reference_line() {
     let mut raw = nested_cutter();
-    raw["ref_lines"] = json!([{"guid":gs(9),"start":[0,0,0],"end":[0.01,0,0.0009]}]);
+    raw["lines"] = json!([{"guid":gs(9),"start":[0,0,0],"end":[0.01,0,0.0009]}]);
     raw["forms"] = json!([{"guid":gs(SLAB),"host":{"line":gs(9),"face":"horizontal"},"from":10,"to":20,
         "profile":[[0,0],[1,0],[1,100],[0,100]]}]);
     let cutter = json!({"guid":gs(HOLE),"void":true,"from":12,"to":18,"profile":[[0.2,20],[0.8,20],[0.8,80],[0.2,80]]});
