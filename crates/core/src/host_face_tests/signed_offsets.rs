@@ -59,3 +59,19 @@ fn a_lock_on_a_historical_explicit_plane_is_independent_of_wall_thickness() {
         check_offset(face, target_y, 0.0, true, &[(200, target_y), (100, target_y), (300, target_y)]);
     }
 }
+
+#[test]
+fn a_formula_drawn_form_keeps_its_offset_from_exterior() {
+    let mut session = Session::new();
+    let mut family = lined_door();
+    family["parameters"].as_array_mut().unwrap().push(json!({"name":"Half Span","kind":"length","formula":"Wall Thickness / 2"}));
+    family["forms"][0]["from"] = json!("20 - Half Span");
+    family["forms"][0]["to"] = json!("60 - Half Span");
+    family["dimensions"] = json!([{"refs":[{"plane":EXTERIOR},{"form":super::OUTER_LINING,"end":"start"}], "view":"plan",
+        "at":[0,0,0],"locked":[{"segment":0,"length":20}]}]);
+    session.execute("family", &family).unwrap();
+    for (wall, expected) in [(200, -80.0), (300, -130.0), (100, -30.0)] {
+        let solved = session.execute("family", &json!({"name":"Lined Door","solve":"A","wall_thickness":wall})).unwrap();
+        assert_eq!(solved["forms"][0]["from"].as_f64(), Some(expected));
+    }
+}
