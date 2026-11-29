@@ -355,6 +355,27 @@ fn a_window_sill_driven_by_the_reported_face_span_uses_its_actual_host_in_previe
 }
 
 #[test]
+fn solve_evaluates_formula_driven_form_ends_without_rewriting_the_family_definition() {
+    let mut s = Session::new();
+    let mut definition = unlocked_door();
+    definition["forms"][0]["from"] = json!("-Wall Thickness / 2");
+    definition["forms"][0]["to"] = json!("40 - Wall Thickness / 2");
+    s.execute("family", &definition).unwrap();
+    let saved = s.model.to_json().unwrap();
+    let history = s.undo_len();
+    for (thickness, expected) in [(300, [-150., -110.]), (100, [-50., -10.])] {
+        let reply = s.execute("family", &json!({"name":"Lined Door","solve":"A","wall_thickness":thickness})).unwrap();
+        assert_eq!([reply["forms"][0]["from"].as_f64(), reply["forms"][0]["to"].as_f64()], expected.map(Some));
+        assert_eq!(reply["forms"][1]["from"].as_f64(), Some(60.));
+    }
+    let definition = s.execute("family", &json!({"name":"Lined Door"})).unwrap();
+    assert_eq!(definition["family"]["forms"][0]["from"], "-Wall Thickness / 2");
+    assert_eq!(definition["family"]["forms"][0]["to"], "40 - Wall Thickness / 2");
+    assert_eq!(s.model.to_json().unwrap(), saved);
+    assert_eq!(s.undo_len(), history);
+}
+
+#[test]
 fn the_ifc_points_of_face_locked_linings_match_those_of_a_formula_drawn_door() {
     let points = |mut definition: Value, width| {
         let mut s = Session::new();
