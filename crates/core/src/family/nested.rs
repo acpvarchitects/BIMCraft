@@ -264,12 +264,13 @@ impl Family {
 
     /// The settable parameter supplying a choice for these values, following the active arms of choice formulas.
     fn choice_source<'a>(&'a self, mut p: &'a Parameter, values: &BTreeMap<String, Val>) -> Result<&'a Parameter, String> {
-        for _ in 0..=MAX_CHAIN {
+        // Resolution already checked these values, including the depth of unresolved dependencies.
+        for _ in 0..self.parameters.len() {
             let Some(formula) = &p.formula else { return Ok(p) };
             let source = choose(formula, &mut |n| values.get(n).cloned().ok_or_else(|| not_a_parameter(n, &self.parameters)))?;
             p = self.parameters.iter().find(|q| q.name == source).ok_or_else(|| not_a_parameter(&source, &self.parameters))?;
         }
-        Err(format!("a family type takes from more than {MAX_CHAIN} other formulas in a row"))
+        Err(format!("`{}`'s formula comes back to itself", p.name))
     }
 
     /// Try each alternative with the bindings of the instance that would use it. Changing one source at a time keeps
@@ -335,7 +336,8 @@ impl Family {
         let choice = Val::Choice { family: family.into(), type_name: alternative.into() };
         // Reporting dimensions measure from the authored references, just as they do on a placed component.
         let trial = self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))?;
-        flexed.instance_marks(i, &trial, None, meter)?;
+        // Placement draws plan symbols on the authored frame and builds solid geometry on the flexed frame.
+        self.instance_marks(i, &trial, None, meter)?;
         Ok(flexed.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
     }
 
