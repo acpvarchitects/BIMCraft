@@ -87,6 +87,7 @@ fn solve_reports_only_available_faces_at_the_requested_thickness_and_changes_not
     definition["ref_planes"] = json!([origin, plane(EXTERIOR, 63.0)]);
     s.execute("family", &definition).unwrap();
     let before = s.model.to_json().unwrap();
+    let history = s.undo_len();
     for (request, wall) in [(json!({}), 200.0), (json!({"wall_thickness":300}), 300.0)] {
         let mut query = request;
         query["name"] = json!("Lined Door");
@@ -100,6 +101,18 @@ fn solve_reports_only_available_faces_at_the_requested_thickness_and_changes_not
         assert!(answer["planes"].as_array().unwrap().iter().any(|p| p["guid"] == EXTERIOR && p["start"][1] == 63.0));
     }
     assert_eq!(s.model.to_json().unwrap(), before);
+    assert_eq!(s.undo_len(), history);
+
+    let mut s = Session::new();
+    s.execute("family", &lined_door()).unwrap();
+    let result = s.execute("family", &json!({"name":"Lined Door","solve":"A","wall_thickness":300})).unwrap();
+    assert_eq!(
+        result["host_faces"],
+        json!([
+            {"guid":EXTERIOR,"name":"Exterior","y":150.0}, {"guid":INTERIOR,"name":"Interior","y":-150.0}
+        ])
+    );
+    assert_eq!(result["forms"][0]["from"].as_f64(), Some(-150.0));
 }
 
 #[test]
@@ -273,19 +286,21 @@ fn placement_and_a_wall_type_change_roll_back_if_its_face_locks_collapse_the_fra
     let mut s = Session::new();
     let mut f = lined_door();
     f["forms"].as_array_mut().unwrap().truncate(1);
-    f["forms"][0]["from"] = json!(-60);
-    f["forms"][0]["to"] = json!(60);
-    f["dimensions"] = json!([{"refs":[{"plane":EXTERIOR},{"form":OUTER_LINING,"end":"start"}],"at":[0,0,0],"locked":[{"segment":0,"length":40}]},
-                            {"refs":[{"plane":INTERIOR},{"form":OUTER_LINING,"end":"end"}],"at":[0,0,0],"locked":[{"segment":0,"length":40}]}]);
+    // At W = 80 the fixed end meets the start held flush to Exterior. An unsigned offset to each
+    // wall face would admit solutions on both sides and would not guarantee a collapsed extrusion.
+    f["forms"][0]["to"] = json!(-40);
+    f["dimensions"].as_array_mut().unwrap().truncate(1);
     s.execute("family", &f).unwrap();
     let thin = wall(&mut s, 80, 0, "centre");
     let thick = wall(&mut s, 200, 5000, "centre");
     let before = s.model.to_json().unwrap();
-    assert!(s.execute("door", &json!({"family":"Lined Door","wall":thin,"offset":3000})).is_err());
+    let rejected = s.execute("door", &json!({"family":"Lined Door","wall":thin,"offset":3000})).unwrap_err();
+    assert!(rejected.contains("sweeps nothing"), "{rejected}");
     assert_eq!(s.model.to_json().unwrap(), before);
     s.execute("door", &json!({"family":"Lined Door","wall":thick,"offset":3000})).unwrap();
     let before = s.model.to_json().unwrap();
-    assert!(s.execute("modify", &json!({"id":thick,"type":"Host 80"})).is_err());
+    let rejected = s.execute("modify", &json!({"ids":[thick],"type":"Host 80"})).unwrap_err();
+    assert!(rejected.contains("sweeps nothing"), "{rejected}");
     assert_eq!(s.model.to_json().unwrap(), before);
 }
 
