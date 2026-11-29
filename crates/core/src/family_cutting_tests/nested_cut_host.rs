@@ -276,12 +276,14 @@ fn nested_cut_host_preserves_an_invisible_void_and_the_later_adaptive_host_piece
     assert_eq!(volumes(&host), [HOLED, WHOLE - HOLED], "its conventional slab is cut; the adaptive solid inside the opening survives");
 }
 
-#[test]
-fn nested_cut_host_leaves_profile_drilling_intact_in_the_gap_between_extrusion_regions() {
+fn drilled_circles() -> Value {
     let mut raw = nested_cutter();
     let circles: Vec<_> = (0..165).map(|i| json!({"centre":[3000*i,0],"radius":1000})).collect();
     raw["forms"] = json!([{"guid":gs(SLAB),"sketch":circles,"to":100}, hole(20)]);
-    raw["nested_instances"][0]["at"] = json!([1000, -500]);
+    raw
+}
+
+fn assert_drilling_unchanged(mut raw: Value) {
     let build = |raw: Value| {
         let family: Family = serde_json::from_value(raw).unwrap();
         family.pieces(&family.values("A", &BTreeMap::new()).unwrap()).unwrap()
@@ -293,6 +295,45 @@ fn nested_cut_host_leaves_profile_drilling_intact_in_the_gap_between_extrusion_r
     assert_eq!(with_gap_cutter[0].tris, original[0].tris, "a cutter between the first two islands does not disturb the drilled hole");
     assert_eq!(with_gap_cutter[0].faces, original[0].faces);
     assert_eq!(with_gap_cutter[0].keys, original[0].keys);
+}
+
+#[test]
+fn nested_cut_host_leaves_profile_drilling_intact_in_the_gap_between_extrusion_regions() {
+    let mut raw = drilled_circles();
+    raw["nested_instances"][0]["at"] = json!([1000, -500]);
+    assert_drilling_unchanged(raw);
+}
+
+#[test]
+fn nested_cut_host_leaves_drilling_intact_when_a_diagonal_cutter_clears_every_island() {
+    let mut raw = drilled_circles();
+    // The strip is 20 mm wide around x+y=1500. Even its near edge is more than 50 mm outside the first circle.
+    let d = 10.0 / 2.0_f64.sqrt();
+    raw["nested"][0]["family"]["forms"][0]["profile"] = json!([[-d, 1500.0 - d], [1500.0 - d, -d], [1500.0 + d, d], [d, 1500.0 + d]]);
+    assert_drilling_unchanged(raw);
+}
+
+#[test]
+fn nested_cut_host_preserves_a_real_cut_on_a_tolerated_tilted_reference_line() {
+    let mut raw = nested_cutter();
+    raw["ref_lines"] = json!([{"guid":gs(9),"start":[0,0,0],"end":[0.01,0,0.0009]}]);
+    raw["forms"] = json!([{"guid":gs(SLAB),"host":{"line":gs(9),"face":"horizontal"},"from":10,"to":20,
+        "profile":[[0,0],[1,0],[1,100],[0,100]]}]);
+    let cutter = json!({"guid":gs(HOLE),"void":true,"from":12,"to":18,"profile":[[0.2,20],[0.8,20],[0.8,80],[0.2,80]]});
+    raw["nested"][0]["family"]["forms"] = json!([cutter]);
+    let volume = |raw: Value| {
+        let family: Family = serde_json::from_value(raw).unwrap();
+        let pieces = family.pieces(&family.values("A", &BTreeMap::new()).unwrap()).unwrap();
+        crate::ifc_geometry_tests::volume(&pieces[0].tris)
+    };
+    let whole = volume(raw.clone());
+    let mut direct = raw.clone();
+    direct["forms"].as_array_mut().unwrap().push(cutter);
+    let direct_cut = crate::family::without_drilling(|| volume(direct));
+    assert!((whole - direct_cut - 216.0).abs() < 1e-6, "the direct mesh cut removed {} mm³", whole - direct_cut);
+    raw["nested"][0]["cut_host"] = json!(true);
+    let nested = volume(raw);
+    assert!((nested - direct_cut).abs() < 1e-6, "the nested cut removed {} mm³, direct mesh cut removed 216 mm³", whole - nested);
 }
 
 #[test]
