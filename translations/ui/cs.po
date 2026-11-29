@@ -1530,7 +1530,7 @@ msgstr "Plocha"
 msgid "Area {}"
 msgstr ""
 
-#: crates/core/src/family.rs:4070
+#: crates/core/src/family.rs:4073
 msgid "Arm Width"
 msgstr "Šířka područky"
 
@@ -1898,7 +1898,7 @@ msgstr "Pruty"
 msgid "Base"
 msgstr "Základna"
 
-#: crates/core/src/family.rs:4114
+#: crates/core/src/family.rs:4117
 msgid "Base Cabinet"
 msgstr "Spodní skříňka"
 
@@ -1952,7 +1952,7 @@ msgstr ""
 msgid "Bathroom Volumes"
 msgstr ""
 
-#: crates/core/src/family.rs:4168
+#: crates/core/src/family.rs:4171
 msgid "Bathtub"
 msgstr "Vana"
 
@@ -1965,7 +1965,7 @@ msgstr "Průvlak"
 msgid "Beam (BM): click its start and its end; a chain of clicks makes a beam for each step"
 msgstr "Průvlak (BM): klikněte na jeho počátek a konec; řetězec kliknutí vytvoří průvlak pro každý krok"
 
-#: crates/core/src/family.rs:4055
+#: crates/core/src/family.rs:4058
 msgid "Bed"
 msgstr "Postel"
 
@@ -2451,7 +2451,7 @@ msgstr "Karta: {}"
 msgid "Carry the stringers on round the free edges of each landing, so a landing is framed like its flights."
 msgstr ""
 
-#: crates/core/src/family.rs:4357
+#: crates/core/src/family.rs:4360
 msgid "Casement Window"
 msgstr "Křídlové okno"
 
@@ -2636,7 +2636,7 @@ msgstr "Keramická dlažba"
 msgid "Chain"
 msgstr "Řetězec"
 
-#: crates/core/src/family.rs:4040
+#: crates/core/src/family.rs:4043
 msgid "Chair"
 msgstr "Židle"
 
@@ -3906,7 +3906,7 @@ msgid "Conceptual Mass"
 msgstr "Koncepční objem"
 
 #: crates/core/src/codes.rs:294
-#: crates/core/src/family.rs:3979
+#: crates/core/src/family.rs:3982
 msgid "Concrete"
 msgstr "Beton"
 
@@ -5088,7 +5088,7 @@ msgstr "Závislý"
 msgid "Depends on: {}"
 msgstr ""
 
-#: crates/core/src/family.rs:3977
+#: crates/core/src/family.rs:3980
 #: crates/ui-egui/src/editor/extrusion.rs:334
 #: crates/ui-egui/src/editor/sketch.rs:1749
 #: crates/ui-egui/src/properties.rs:612
@@ -5137,7 +5137,7 @@ msgstr "Varianty návrhu"
 msgid "Design Options (DO): sets of options for a part of the design, and the one new elements are made in"
 msgstr "Varianty návrhu (DO): sady variant pro část návrhu a varianta, ve které se vytvářejí nové prvky"
 
-#: crates/core/src/family.rs:4086
+#: crates/core/src/family.rs:4089
 msgid "Desk"
 msgstr "Pracovní stůl"
 
@@ -5565,7 +5565,7 @@ msgstr "Tečka: vyplněný kruh, který kreslí půdorysy rodiny"
 msgid "Dotted"
 msgstr "Tečkovaná"
 
-#: crates/core/src/family.rs:4264
+#: crates/core/src/family.rs:4267
 msgid "Double Door"
 msgstr "Dvoukřídlé dveře"
 
@@ -6551,7 +6551,7 @@ msgstr "Výška oka:"
 msgid "FRONT"
 msgstr ""
 
-#: crates/core/src/family.rs:3979
+#: crates/core/src/family.rs:3982
 msgid "Fabric"
 msgstr "Textilie"
 
@@ -7066,7 +7066,7 @@ msgstr "Pevné"
 msgid "Fixed Grid"
 msgstr ""
 
-#: crates/core/src/family.rs:4332
+#: crates/core/src/family.rs:4335
 msgid "Fixed Window"
 msgstr "Fixní okno"
 
@@ -7381,15 +7381,15 @@ msgstr "Čtyřbodový panel"
 msgid "Four-Point Panel: the family made adaptive, as a panel on four placement points"
 msgstr "Čtyřbodový panel: rodina převedená na adaptivní, jako panel na čtyřech bodech umístění"
 
-#: crates/core/src/family.rs:4204
+#: crates/core/src/family.rs:4207
 msgid "Frame Depth"
 msgstr "Hloubka rámu"
 
-#: crates/core/src/family.rs:4206
+#: crates/core/src/family.rs:4209
 msgid "Frame Material"
 msgstr "Materiál rámu"
 
-#: crates/core/src/family.rs:4204
+#: crates/core/src/family.rs:4207
 msgid "Frame Width"
 msgstr "Šířka rámu"
 
@@ -7507,7 +7507,7 @@ msgstr ""
 msgid "Give the selection this code"
 msgstr ""
 
-#: crates/core/src/family.rs:4206
+#: crates/core/src/family.rs:4209
 msgid "Glass"
 msgstr "Sklo"
 
@@ -7773,7 +7773,7 @@ msgstr ""
 msgid "Have a survey drawing or a linked model already sitting in the right place? Acquire takes its coordinates for this project, so the two agree. Choose one below, or pick it in the view. It happens straight away and can be undone; anything typed in this window and not applied yet is cleared."
 msgstr ""
 
-#: crates/core/src/family.rs:4048
+#: crates/core/src/family.rs:4051
 msgid "Headboard Height"
 msgstr "Výška čela"
 
@@ -8886,11 +8886,11 @@ msgstr ""
 msgid "Leader/Border Offset"
 msgstr "Odsazení odkazu/rámečku"
 
-#: crates/core/src/family.rs:4206
+#: crates/core/src/family.rs:4209
 msgid "Leaf Material"
 msgstr "Materiál křídla"
 
-#: crates/core/src/family.rs:4204
+#: crates/core/src/family.rs:4207
 msgid "Leaf Thickness"
 msgstr "Tloušťka křídla"
 
@@ -8942,7 +8942,7 @@ msgstr "Vynecháno: {}."
 msgid "Left/Right"
 msgstr "Levý/pravý"
 
-#: crates/core/src/family.rs:3978
+#: crates/core/src/family.rs:3981
 msgid "Leg Width"
 msgstr "Šířka nohy"
 
@@ -8962,7 +8962,7 @@ msgstr "Půjčit"
 msgid "Lend your AI key?"
 msgstr "Půjčit váš klíč AI?"
 
-#: crates/core/src/family.rs:3977
+#: crates/core/src/family.rs:3980
 #: crates/ui-egui/src/linestyles/creator.rs:149
 #: crates/ui-egui/src/parameters.rs:31
 #: crates/ui-egui/src/parameters.rs:45
@@ -9927,7 +9927,7 @@ msgstr "Síť podél šířky"
 msgid "Meshes"
 msgstr ""
 
-#: crates/core/src/family.rs:4206
+#: crates/core/src/family.rs:4209
 msgid "Metal"
 msgstr "Kov"
 
@@ -13059,7 +13059,7 @@ msgstr ""
 msgid "Polyline: one line through every point clicked; Enter finishes it, the first point again closes it"
 msgstr "Křivka: souvislá čára procházející každým kliknutým bodem; klávesa Enter ji ukončí, opětovné kliknutí na první bod ji uzavře"
 
-#: crates/core/src/family.rs:3979
+#: crates/core/src/family.rs:3982
 msgid "Porcelain"
 msgstr "Porcelán"
 
@@ -14967,7 +14967,7 @@ msgstr ""
 msgid "Search…"
 msgstr "Hledat…"
 
-#: crates/core/src/family.rs:3978
+#: crates/core/src/family.rs:3981
 msgid "Seat Height"
 msgstr "Výška sedáku"
 
@@ -15704,7 +15704,7 @@ msgstr "Jednoduché čáry"
 msgid "Simulate placement frames"
 msgstr ""
 
-#: crates/core/src/family.rs:4242
+#: crates/core/src/family.rs:4245
 msgid "Single Door"
 msgstr "Jednokřídlé dveře"
 
@@ -15806,11 +15806,11 @@ msgstr ""
 msgid "Sliding"
 msgstr "Posuvné"
 
-#: crates/core/src/family.rs:4291
+#: crates/core/src/family.rs:4294
 msgid "Sliding Door"
 msgstr "Posuvné dveře"
 
-#: crates/core/src/family.rs:4388
+#: crates/core/src/family.rs:4391
 msgid "Sliding Window"
 msgstr "Posuvné okno"
 
@@ -15931,7 +15931,7 @@ msgstr "Přichycení vypnuto (další bod)"
 msgid "Snaps: what a picked point sticks to (ends, middles, crossings, centres, perpendiculars), and the angles it steps by; SE, SM, SI, SC, SP and SN take one alone for the next point, SO none"
 msgstr "Přichycení: k čemu se vybraný bod přichytí (konce, polovice, průsečíky, středy, kolmice) a úhlové přírůstky; SE, SM, SI, SC, SP a SN nastaví jedno přichycení pro další bod, SO žádné"
 
-#: crates/core/src/family.rs:4072
+#: crates/core/src/family.rs:4075
 msgid "Sofa"
 msgstr "Pohovka"
 
@@ -16732,7 +16732,7 @@ msgstr "Karta s {}"
 msgid "Tab: {} risers of {}, treads {}"
 msgstr ""
 
-#: crates/core/src/family.rs:4019
+#: crates/core/src/family.rs:4022
 #: crates/ui-egui/src/classification.rs:368
 #: crates/ui-egui/src/classification.rs:508
 #: crates/ui-egui/src/classification.rs:785
@@ -17843,7 +17843,7 @@ msgstr ""
 msgid "They follow the cursor over the view's work plane; click where they go"
 msgstr ""
 
-#: crates/core/src/family.rs:3978
+#: crates/core/src/family.rs:3981
 #: crates/ui-egui/src/properties.rs:614
 #: crates/ui-egui/src/properties.rs:615
 #: crates/ui-egui/src/properties.rs:632
@@ -18076,7 +18076,7 @@ msgstr ""
 msgid "Tile Windows (WT): show this family's open views together"
 msgstr ""
 
-#: crates/core/src/family.rs:3979
+#: crates/core/src/family.rs:3982
 msgid "Timber"
 msgstr "Dřevo"
 
@@ -19257,7 +19257,7 @@ msgstr "Objem (m³)"
 msgid "W A S D fly, Q rises, E falls, the mouse looks round, the wheel sets the speed, Shift flies faster; Esc leaves fly mode"
 msgstr ""
 
-#: crates/core/src/family.rs:4128
+#: crates/core/src/family.rs:4131
 msgid "WC"
 msgstr "WC"
 
@@ -19349,11 +19349,11 @@ msgstr ""
 msgid "Walls: {}"
 msgstr ""
 
-#: crates/core/src/family.rs:4100
+#: crates/core/src/family.rs:4103
 msgid "Wardrobe"
 msgstr "Šatní skříň"
 
-#: crates/core/src/family.rs:4147
+#: crates/core/src/family.rs:4150
 msgid "Washbasin"
 msgstr "Umyvadlo"
 
@@ -19695,7 +19695,7 @@ msgstr "Pracovní rovina kolmá k ose {}"
 msgid "Working…"
 msgstr ""
 
-#: crates/core/src/family.rs:4112
+#: crates/core/src/family.rs:4115
 msgid "Worktop"
 msgstr "Pracovní deska"
 
