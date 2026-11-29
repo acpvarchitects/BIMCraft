@@ -626,12 +626,7 @@ fn a_hostile_choice_formula_and_association_are_worked_out_or_refused() {
     top(&mut s, "Big", json!({}));
 }
 
-/// The association check compares every choice of the host with the nested family's once: four families of `n` types each,
-/// checked at two sizes, grow as the choices do, not as their square.
-#[test]
-fn identical_host_types_reuse_the_labelled_instances_bound_choice_checks() {
-    use crate::family::nested::take_validation_build_peak;
-
+fn host_with_labelled_pull_choices() -> Value {
     let mut leaf = part("generic", "One", 20.0, 20.0, 10.0, false);
     leaf["types"] = json!({"One": {}, "Two": {}, "Three": {}});
     leaf["parameters"] = json!([{"name": "Depth", "value": 10}]);
@@ -642,10 +637,17 @@ fn identical_host_types_reuse_the_labelled_instances_bound_choice_checks() {
             (format!("Host {i:03}"), settings)
         })
         .collect::<serde_json::Map<_, _>>();
-    let mut host = json!({"name": "Cabinet", "types": types,
+    json!({"name": "Cabinet", "types": types,
         "parameters": [{"name": "Pick", "kind": "familytype", "of": "generic", "value": choice("Pull", "One")}],
         "nested": [{"name": "Pull", "family": leaf}],
-        "nested_instances": [{"family": "Pull", "type": "One", "label": "Pick"}]});
+        "nested_instances": [{"family": "Pull", "type": "One", "label": "Pick"}]})
+}
+
+#[test]
+fn identical_host_types_reuse_the_labelled_instances_bound_choice_checks() {
+    use crate::family::nested::take_validation_build_peak;
+
+    let mut host = host_with_labelled_pull_choices();
     let validate = |host: &Value| {
         take_validation_build_peak();
         Session::new().execute("family", host).unwrap();
@@ -658,6 +660,46 @@ fn identical_host_types_reuse_the_labelled_instances_bound_choice_checks() {
     assert!(bound <= base + 6, "{base} builds without a binding, {bound} for the same three choices across 342 host types");
 }
 
+#[test]
+fn bound_choice_trials_share_equivalent_yesno_inputs() {
+    use crate::family::nested::take_validation_build_peak;
+
+    let mut host = host_with_labelled_pull_choices();
+    host["nested_instances"][0]["params"] = json!({"Depth": 10});
+    for bit in 0..9 {
+        let name = format!("Flag{bit}");
+        host["parameters"].as_array_mut().unwrap().push(json!({"name":name,"kind":"yesno","value":true}));
+        for (mask, settings) in host["types"].as_object_mut().unwrap().values_mut().enumerate() {
+            settings[&name] = if mask & (1 << bit) == 0 { json!(true) } else { json!(1) };
+        }
+    }
+    take_validation_build_peak();
+    Session::new().execute("family", &host).unwrap();
+    let built = take_validation_build_peak();
+    println!("342 host types with mixed Yes/No encodings: {built} nested builds");
+    assert_eq!(built, 688);
+}
+
+#[test]
+fn bound_choice_trials_distinguish_signed_zero_in_symbol_text() {
+    let mut safe = part("generic", "Normal", 4.0, 4.0, 3.0, false);
+    safe["parameters"] = json!([{"name":"Amount","kind":"number","value":0.0}]);
+    let mut lettered = safe.clone();
+    lettered["parameters"].as_array_mut().unwrap().push(json!({"name":"Prefix","kind":"text","value":"a".repeat(255)}));
+    lettered["symbols"] = json!([{"text":{"at":[0,0],"height":10,"value":"{Prefix}{Amount}"}}]);
+    let mut host = json!({"name":"Labelled symbol", "types":{"A-positive":{"Amount":0.0}},
+        "parameters":[{"name":"Pick","kind":"familytype","of":"generic","value":choice("Safe","Normal")},
+                      {"name":"Amount","kind":"number","value":0.0}],
+        "nested":[{"name":"Safe","family":safe},{"name":"Lettered","family":lettered}],
+        "nested_instances":[{"family":"Safe","type":"Normal","label":"Pick","params":{"Amount":"Amount"}}]});
+    Session::new().execute("family", &host).unwrap();
+    host["types"]["B-negative"] = json!({"Amount":-0.0_f64});
+    let error = Session::new().execute("family", &host).err().expect("the alternate lettered choice spells negative zero with a sign");
+    assert!(error.contains("B-negative") && error.contains("its text is longer than 256 characters"), "{error}");
+}
+
+/// The association check compares every choice of the host with the nested family's once: four families of `n` types each,
+/// checked at two sizes, grow as the choices do, not as their square.
 #[test]
 fn the_association_check_grows_with_the_choices_not_their_square() {
     fn with_types(n: usize) -> Session {
