@@ -335,7 +335,7 @@ fn both_face_locked_door_linings_in_the_3d_scene_match_the_solved_door() {
     let inner = "22222222-2222-4222-8222-000000000002";
     let lining = |guid, start, end| {
         json!({"guid":guid,"host":{"plane":CENTER_FRONT_BACK},"from":start,"to":end,
-        "profile":[[-450,0],[-400,0],[-400,2100],[-450,2100]]})
+        "profile":[[-450,0],[-400,0],[-400,"Span * 10 + 100"],[-450,"Span * 10 + 100"]]})
     };
     let mut dims = Vec::new();
     for (face, form, end) in [(HOST_EXTERIOR, outer, "start"), (HOST_INTERIOR, inner, "end")] {
@@ -344,8 +344,9 @@ fn both_face_locked_door_linings_in_the_3d_scene_match_the_solved_door() {
         dims.push(json!({"view":"plan","refs":[{"form":form,"end":"start"},{"form":form,"end":"end"}],"at":[0,0,0],
             "locked":[{"segment":0,"length":40}]}));
     }
+    dims.push(json!({"view":"plan","refs":[{"plane":HOST_EXTERIOR},{"plane":HOST_INTERIOR}],"at":[0,0,0],"label":"Span"}));
     let definition = json!({"name":"Lined Door","category":"door","types":{"A":{}},
-        "parameters":[{"name":"Width","value":900},{"name":"Height","value":2100}],
+        "parameters":[{"name":"Width","value":900},{"name":"Height","value":2100},{"name":"Span","value":75,"reporting":true}],
         "forms":[lining(outer,-70,-30),lining(inner,40,80)],"dimensions":dims});
     let (h, _) = open(&format!("family {definition}"), "Lined Door");
     let ed = editor(&h);
