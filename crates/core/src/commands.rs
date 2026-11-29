@@ -17708,7 +17708,7 @@ fn family(s: &mut Session, p: &Value) -> R {
     }
     // A dimension that measures to what the family hasn't: refused, unless the caller says to delete it (T14's Delete
     // Dimension(s)); a reload can't leave one behind unasked.
-    let dangling = f.dangling_dimensions();
+    let dangling = f.invalid_dimensions_after_edit(was.as_ref());
     if !dangling.is_empty() {
         match string(c, &p, "invalid_dimensions")?.as_deref() {
             Some("delete") => {

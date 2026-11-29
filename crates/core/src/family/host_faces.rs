@@ -1,7 +1,8 @@
 //! Implicit dimension references to the two faces of a door's or window's wall.
 
-use super::{Family, Frame};
+use super::{DimRef, Family, Frame};
 use crate::ids::Guid;
+use std::collections::BTreeSet;
 
 pub const HOST_EXTERIOR: Guid = Guid::from_u128(0x9e3c_0a10_1f0b_4d8c_8a5e_0000_0000_00a4);
 pub const HOST_INTERIOR: Guid = Guid::from_u128(0x9e3c_0a10_1f0b_4d8c_8a5e_0000_0000_00a5);
@@ -48,5 +49,41 @@ impl Family {
             _ => return None,
         };
         (self.category.hosted() && !self.planes.iter().any(|p| p.guid == guid)).then_some(face)
+    }
+
+    /// A saved dimension on a historical explicit plane loses its witness when that plane is
+    /// removed. Its GUID becoming available as an implicit wall face must not retarget the lock.
+    pub(crate) fn invalid_dimensions_after_edit(&self, previous: Option<&Self>) -> Vec<usize> {
+        let mut invalid = self.dangling_dimensions();
+        let Some(previous) = previous else { return invalid };
+        for face in HostFace::BOTH {
+            let guid = face.guid();
+            if !previous.planes.iter().any(|p| p.guid == guid) || self.host_face(guid).is_none() {
+                continue;
+            }
+            let witness = DimRef::Plane(guid);
+            let measured = previous.dimensions.iter().filter(|d| d.refs.contains(&witness));
+            let guids: BTreeSet<_> = measured.clone().map(|d| d.guid).collect();
+            let ids: BTreeSet<_> = measured.map(|d| d.id).collect();
+            for (i, dim) in self.dimensions.iter().enumerate() {
+                if !dim.refs.contains(&witness) {
+                    continue;
+                }
+                let carried = if !dim.guid.is_nil() {
+                    guids.contains(&dim.guid)
+                } else if !crate::ids::unset(&dim.id) {
+                    ids.contains(&dim.id)
+                } else {
+                    // A definition loaded without part IDs matches the old parts by position.
+                    previous.dimensions.get(i).is_some_and(|d| d.refs.contains(&witness))
+                };
+                if carried {
+                    invalid.push(i);
+                }
+            }
+        }
+        invalid.sort_unstable();
+        invalid.dedup();
+        invalid
     }
 }
