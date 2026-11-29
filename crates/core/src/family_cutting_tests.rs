@@ -76,6 +76,30 @@ fn nested_cut_host_round_trips_only_when_enabled() {
 }
 
 #[test]
+fn nested_cut_host_reads_existing_format_21_projects_and_saves_the_wrapper_choice() {
+    let mut raw = nested_cutter();
+    raw["nested"][0]["cut_host"] = json!(true);
+    raw["forms"][0]["material"] = json!("");
+    let name = "Nested Cut Host";
+    let mut s = Session::new();
+    s.model_mut().families.insert(name.into(), serde_json::from_value(raw).unwrap());
+    let saved = s.model.to_json().unwrap();
+    let (opened, left_out) = crate::model::Model::read(&saved).unwrap();
+    assert!(left_out.is_empty());
+    assert_eq!(opened.format, 21);
+    assert!(opened.families[name].nested[0].cut_host);
+
+    let mut old: Value = serde_json::from_str(&saved).unwrap();
+    let host = old["families"].as_object_mut().unwrap().values_mut().find(|f| f["nested"][0]["cut_host"] == true).unwrap();
+    let entry = host["nested"][0].as_object_mut().unwrap();
+    entry.remove("cut_host");
+    let (opened, left_out) = crate::model::Model::read(&old.to_string()).unwrap();
+    assert!(left_out.is_empty());
+    assert!(!opened.families[name].nested[0].cut_host);
+    assert_eq!(volumes(&opened.families[name]), [WHOLE]);
+}
+
+#[test]
 fn nested_cut_host_subtracts_only_visible_host_cutting_voids() {
     let mut raw = nested_cutter();
     raw["nested"][0]["cut_host"] = json!(true);

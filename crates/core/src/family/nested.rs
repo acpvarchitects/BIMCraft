@@ -35,6 +35,9 @@ pub struct NestedFamily {
     #[serde(default, skip_serializing_if = "Guid::is_nil")]
     pub guid: Guid,
     pub name: String,
+    /// The host-cutting voids of its placed instances cut this direct host's own solids.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_host: bool,
     pub family: Family,
 }
 
