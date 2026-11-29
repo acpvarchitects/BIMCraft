@@ -333,6 +333,7 @@ fn nested_cut_host_preserves_a_real_cut_on_a_tolerated_tilted_reference_line() {
     assert!((whole - direct_cut - 216.0).abs() < 1e-6, "the direct mesh cut removed {} mm³", whole - direct_cut);
     raw["nested"][0]["cut_host"] = json!(true);
     let nested = volume(raw);
+    println!("tilted host volume (mm³): switch off {whole:.9}, switch on {nested:.9}, direct mesh cut {direct_cut:.9}");
     assert!((nested - direct_cut).abs() < 1e-6, "the nested cut removed {} mm³, direct mesh cut removed 216 mm³", whole - nested);
 }
 
