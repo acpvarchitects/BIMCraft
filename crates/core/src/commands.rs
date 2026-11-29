@@ -2040,7 +2040,7 @@ other_files(
          {model_line: guid, point: start|end}, …], at: [x, y, z], kind?: aligned|radial|diameter, label?: parameter, \
          locked?: [{segment, length}], equal?, alignment?}], \
          dimension?: {id | guid, …a dimension's fields} (none: one added), delete_dimension?: [id | guid, …], \
-         invalid_dimensions?: delete, solve?: type, \
+         invalid_dimensions?: delete, solve?: type, wall_thickness?: mm, \
          operation?: swing|double-swing|sliding|double-sliding|folding|fixed|sectional|roller (a door's or window's, for IFC and schedules), \
          kind?: which fixture or fitting it is, for IFC's predefined type (plumbing: wc|lav|sink|laundry|shower|bath|bidet|urinal; \
          drain: floor_drain|floor_waste|roof_drain; pipefitting: bend|tee|cross|transition|coupling; \"\" clears it), \
@@ -2114,7 +2114,9 @@ other_files(
          again without it) takes it out of the dimensions measuring to it (a dimension left with one reference goes: \
          `deleted_dimensions`). A dimension measuring to what the family hasn't is refused, unless \
          `invalid_dimensions` is `delete` (a reload's Delete Dimension(s)); a file opened leaves it out. `solve` reads, for a \
-         type, where its planes, forms' ends and sketches' lines go (a sweep's profiles in `profiles`, each in its own plane's axes) and each dimension's lengths, and changes nothing. Every reply carries `warnings`: what's \
+         type, where its planes, forms' ends and sketches' lines go (a sweep's profiles in `profiles`, each in its own plane's axes) and each dimension's lengths, and changes nothing. A door or window family's \
+         `solve` accepts `wall_thickness` in positive mm up to the project coordinate limit (default 200) and lists each available \
+         wall face's GUID, name and y in `host_faces`. Every reply carries `warnings`: what's \
          worth knowing and doesn't stop the change (a void cutting no solid, a form outside the opening or thicker than its \
          wall, a door's or window's plan with no symbols). `definition` is a family as such a file holds it, given in place of `path` and loaded as the file would be (read strictly). On `path` or `definition`, `overwrite` chooses `no` (keep the project family), \
          `version` (replace the definition, retaining compatible values) or `version_and_values` (also use incoming values). \
@@ -2133,7 +2135,9 @@ other_files(
          axes, and swept along its normal from `from` to `to`. Every family has three datums, pinned, with the same GUIDs in \
          every family: Ref. Level (9e3c0a10-1f0b-4d8c-8a5e-0000000000a1, its xy, normal +z), Center (Front/Back) \
          (…00a2, its xz: x along +x, y up, normal -y) and Center (Left/Right) (…00a3, its yz: x along +y, y up, normal +x); \
-         no host is Ref. Level. `plane` is the old shorthand for them, read as it always was: `xy` up, `xz` along +y (stored \
+         no host is Ref. Level. A door or window dimension may also measure to the Exterior (…00a4) and Interior (…00a5) \
+         faces of its wall, using the same GUID prefix as the datums. A user plane with either GUID retains that reference. \
+         `plane` is the old shorthand for them, read as it always was: `xy` up, `xz` along +y (stored \
          on Center (Front/Back) with `from` and `to` negated), `yz` along x. `ref_planes` adds planes of its own: the line \
          `start` to `end` it is drawn as and `up`, its other direction (normal (end - start) × up; its axes x along the line, y \
          up made square to it, its origin the point of it nearest the family's origin); names are unique, each of left \
@@ -17160,6 +17164,21 @@ pub(crate) fn family_reload(mut incoming: crate::family::Family, old: &crate::fa
 /// refuse is never put in it: every error it has comes back at once, its warnings with them.
 fn family(s: &mut Session, p: &Value) -> R {
     let c = "family";
+    let wall = num(c, p, "wall_thickness")?;
+    if let Some(wall) = wall {
+        if wall <= 0.0 {
+            return Err(bad(c, format!("`wall_thickness` must be above zero and up to {MAX_COORD} mm")));
+        }
+        let named = |key: &str| p.get(key).and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty());
+        if !named("name")
+            || !named("solve")
+            || p.as_object().is_some_and(|fields| {
+                fields.iter().any(|(k, v)| !v.is_null() && !matches!(k.as_str(), "name" | "solve" | "dry_run" | "wall_thickness"))
+            })
+        {
+            return Err(bad(c, "`wall_thickness` is only for a named family's read-only `solve` query"));
+        }
+    }
     let overwrite = match p.get("overwrite") {
         None => None,
         Some(Value::String(v)) if matches!(v.as_str(), "no" | "version" | "version_and_values") => Some(v.clone()),
@@ -17376,7 +17395,11 @@ fn family(s: &mut Session, p: &Value) -> R {
     // Its dimensions solved for a type, which changes nothing: where its planes go, and each dimension's lengths.
     if let Some(type_name) = string(c, &p, "solve")? {
         let f = s.model.families.get(&name).ok_or_else(|| bad(c, format!("there's no family `{name}`")))?;
-        let values = f.values(&type_name, &BTreeMap::new()).map_err(|e| bad(c, e))?;
+        if wall.is_some() && !f.category.hosted() {
+            return Err(bad(c, "`wall_thickness` applies to a door or window family"));
+        }
+        let wall = wall.unwrap_or(crate::family::DEFAULT_WALL);
+        let values = f.values_in(&type_name, &BTreeMap::new(), wall).map_err(|e| bad(c, e))?;
         let flexed = f.flexed(&values).map_err(|e| bad(c, e))?;
         let planes: Vec<Value> = flexed
             .planes
@@ -17426,7 +17449,18 @@ fn family(s: &mut Session, p: &Value) -> R {
         let lengths = f.measured(&values).map_err(|e| bad(c, e))?;
         let dims: Vec<Value> =
             f.dimensions.iter().zip(lengths).map(|(d, l)| json!({"guid": d.guid, "id": d.id, "label": d.label, "lengths": l})).collect();
-        return Ok(json!({"name": name, "type": type_name, "planes": planes, "lines": lines, "forms": forms, "dimensions": dims}));
+        let mut reply = json!({"name": name, "type": type_name, "planes": planes, "lines": lines, "forms": forms, "dimensions": dims});
+        if f.category.hosted() {
+            let origin_y = flexed.origin()[1];
+            let faces: Vec<_> = crate::family::HostFace::BOTH
+                .into_iter()
+                .filter(|face| flexed.host_face(face.guid()).is_some())
+                .map(|face| json!({"guid": face.guid(), "name": face.name(), "y": face.frame(origin_y, wall).origin[1]}))
+                .collect();
+            reply["wall_thickness"] = json!(wall);
+            reply["host_faces"] = json!(faces);
+        }
+        return Ok(reply);
     }
     if !keys.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
         let f = s.model.families.get(&name).ok_or_else(|| bad(c, format!("there's no family `{name}`")))?;
