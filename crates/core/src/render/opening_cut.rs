@@ -64,8 +64,11 @@ impl WallCut {
     }
 
     pub fn draw(&self, d: &mut Drawing) {
-        d.fill(&self.rings, PAPER);
-        d.fill(&self.face_strips, PAPER);
+        // A level slice is already split into regions without holes. Separate fills keep the overlap of two cutters
+        // inside the opening for both the rasterizer and the picker's even-odd rule.
+        for region in self.rings.iter().chain(&self.face_strips) {
+            d.fill(std::slice::from_ref(region), PAPER);
+        }
         for &(a, b) in &self.jambs {
             d.line(&[a, b], Pen::HEAVY, INK, false);
         }
