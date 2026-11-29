@@ -31,6 +31,45 @@ fn rect(half_width: i32, bottom: i32, top: i32) -> Vec<Value> {
     ]
 }
 
+/// Cristiano's width-only splay in a 5000 × 3000 × 300 wall. Width and Height describe the fitted unit.
+pub(crate) fn width_splay(category: &str) -> (Session, Id, Id) {
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Width Splay","category":category,"types":{"T":{}},
+        "parameters":[{"name":"Width","value":1050},{"name":"Height","value":2100},{"name":"Sill Height","value":0}],
+        "forms":[{"host":{"plane":crate::family::CENTER_FRONT_BACK},"void":true,"cuts":"host",
+                  "from":"-Wall Thickness / 2","to":"Wall Thickness / 2","sketch":rect(600,0,2100),"top":rect(500,0,2100)}]}),
+    );
+    run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
+    let wall = run(&mut s, "wall", json!({"points":[[0,0],[5000,0]],"type":"Test 300","height":3000}))["ids"][0].as_u64().unwrap();
+    let unit = run(&mut s, category, json!({"at":[2500,0],"family":"Width Splay"}))["id"].as_u64().unwrap();
+    (s, wall, unit)
+}
+
+#[test]
+fn width_splay_schedules_keep_the_nominal_area_instead_of_the_projected_outline() {
+    for category in ["door", "window"] {
+        let (s, _, unit) = width_splay(category);
+        let sc = crate::model::Schedule {
+            of: category.into(),
+            fields: vec![crate::schedule::Field { name: "Area".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let table = crate::schedule::table(&s.model, &sc).unwrap();
+        assert_eq!(table.rows, [vec![json!(2.205)]], "{category} schedule");
+        let voids = s.model.opening_voids_local(&s.model.elements[&unit]);
+        let span = |axis: usize| {
+            let coords = voids.iter().flatten().flatten().map(|p| p[axis]);
+            coords.clone().fold(f64::NEG_INFINITY, f64::max) - coords.fold(f64::INFINITY, f64::min)
+        };
+        let projected = span(0) * span(2) / 1e6;
+        assert!((projected - 2.52).abs() < 1e-6, "{category}: {projected}");
+        assert!([2.205, 2.31, 2.10].into_iter().all(|area| (projected - area).abs() > 0.01));
+    }
+}
+
 impl Shape {
     fn install(self, s: &mut Session) {
         let exterior = "-Wall Thickness / 2";
@@ -191,7 +230,7 @@ fn adjoining_half_depth_voids_have_no_jamb_across_the_middle_of_the_wall() {
 fn a_window_is_picked_through_the_overlap_of_its_two_host_cutters() {
     let (mut s, _, window) = Shape::HalfSplayed.placed();
     // Carry the straight cutter 75 mm into the splayed half of the opening.
-    s.model.families.get_mut("Shaped Window").unwrap().forms[0].to = crate::family::Expr::Number(75.0);
+    s.model_mut().families.get_mut("Shaped Window").unwrap().forms[0].to = crate::family::Expr::Number(75.0);
     let drawing = plan(&mut s, 1200);
     let cutters = s.model.opening_voids(&s.model.elements[&window]);
     for (y, n) in [(75.0, 1), (-50.0, 2), (-110.0, 1)] {

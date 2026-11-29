@@ -4353,6 +4353,26 @@ mod tests {
     }
 
     #[test]
+    fn width_splay_ifc_side_area_deducts_the_clear_section_at_the_wall_middle() {
+        let (s, _, _) = crate::host_void_tests::shaped::width_splay("window");
+        let f = export(&s.model);
+        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
+        assert!((q["GrossSideArea"] - 15.0).abs() < 1e-6);
+        assert!((q["NetSideArea"] - 12.69).abs() < 1e-6, "{q:?}");
+    }
+
+    #[test]
+    fn width_splay_door_and_window_ifc_base_quantities_keep_the_nominal_area() {
+        for (category, entity, qto) in [("door", "IFCDOOR", "Qto_DoorBaseQuantities"), ("window", "IFCWINDOW", "Qto_WindowBaseQuantities")]
+        {
+            let (s, _, _) = crate::host_void_tests::shaped::width_splay(category);
+            let f = export(&s.model);
+            let q = quantities_of(&f, of_kind(&f, entity)[0], qto);
+            assert!((q["Area"] - 2.205).abs() < 1e-6, "{q:?}");
+        }
+    }
+
+    #[test]
     fn an_arch_to_rect_windows_net_wall_volume_follows_its_changing_section() {
         check_shaped_window_volume(crate::host_void_tests::shaped::Shape::ArchToRect);
     }
@@ -4373,6 +4393,8 @@ mod tests {
         let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
         let cut = Shape::Splayed.cut_volume(&s, window) / 1e9;
         assert!((q["GrossVolume"] - q["NetVolume"] - cut).abs() < 1e-6, "{q:?}, expected a reduction of {cut} cubic metres");
+        // Width and height both taper. The middle slice differs from the average area across the wall thickness.
+        assert!((q["GrossSideArea"] - q["NetSideArea"] - 1.54).abs() < 1e-6, "{q:?}");
     }
 
     #[test]

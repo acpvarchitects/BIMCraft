@@ -488,6 +488,22 @@ fn ramps_doors_and_rooms_are_held_to_the_project_s_code() {
     assert!(outside(&mut s, small).is_empty());
 }
 
+#[test]
+fn width_splay_room_daylight_uses_the_smallest_clear_area_through_the_wall() {
+    let (mut s, _, _) = crate::host_void_tests::shaped::width_splay("window");
+    run(&mut s, "building_code", json!({"set":"ibc"}));
+    run(&mut s, "wall", json!({"points":[[5000,0],[5000,6000],[0,6000],[0,0]], "type":"Test 300", "height":3000}));
+    let room = run(&mut s, "room", json!({"point":[2500,3000],"name":"Bedroom"}))["id"].as_u64().unwrap();
+    let Some(crate::model::Element::Room(r)) = s.model.elements.get(room) else { panic!("missing room") };
+    let (ring, closed) = s.model.room_outline(r);
+    assert!(closed);
+    let floor = crate::geom::area(&ring).abs() / 1e6;
+    let findings = super::checks::room_findings(&s.model, r);
+    let light = findings.iter().find(|f| f.rule == "light_min").expect("less than 8% of the room floor");
+    // The production finding reports the fraction to four decimal places.
+    assert!((light.value * floor - 2.10).abs() <= floor * 0.00005 + 1e-9, "{light:?} for {floor} m²");
+}
+
 /// A room of a kind with `light_min` has windows of that share of its floor at least: the windows in the walls round it,
 /// and only those.
 #[test]
