@@ -27,6 +27,10 @@ pub(super) fn keep_cutters(g: &mut Family) -> bool {
     for entry in &mut g.nested {
         let child = &mut entry.family;
         child.shared = false;
+        if let Some(definition) = &mut child.adaptive {
+            // Keep this an adaptive (non-cutting) entry while its separate part draws the adaptive solid.
+            *definition = Default::default();
+        }
         for form in child.forms.iter_mut().filter(|f| !f.void) {
             form.visible = Some(Expr::Number(0.0));
         }

@@ -2987,7 +2987,7 @@ impl Family {
     }
 
     /// [`Family::build`], each piece with its form's place in the list.
-    pub(crate) fn build_of<'a>(
+    fn build_of<'a>(
         &'a self,
         values: &BTreeMap<String, Val>,
         read: &mut HashMap<&'a str, Result<Node, String>>,

@@ -1609,7 +1609,8 @@ out of the file (`lenient.rs`) and opens it, the family then as it was before th
 room its insertion point's, no classification). `family {name, options: {…}}` merges what it is given over what the family
 has, `null` taking one back to its default, and every reply that shows a family carries `options` with all eight, defaults
 too (`Family::options_json`); a dry run lists the ones it would change in `changes.options`. A family file holds them flat,
-as a project does, and `path` reads them back into `options`. The family document edits them (T5b, `editor/options.rs`) in Family Category and
+as a project does, and `path` reads them back into `options`. **Cut Host with Voids** belongs to a host's loaded nested entry
+(see *Nested families*). The family document edits them (T5b, `editor/options.rs`) in Family Category and
 Parameters' Family Parameters table (Parameter | Value, Revit's order, under the category list and its filter) and in
 Properties' Other group when nothing is selected, both in the draft, so the dialog's visit is one step of its history and
 Cancel puts back what it began from; it sends them back whole when it loads or saves. Room Calculation Point turned on
@@ -1628,7 +1629,8 @@ family is on a plane is refused by the project on Load into Project, said in the
   its offset, so changing it moves nothing. An adaptive one (`Model::placed_by_points`, by `component` or `adaptive_place`)
   never takes it: Revit places it by its points alone.
 - `cut_with_voids_when_loaded` (off): its components' voids that cut a host may cut a wall they stand in, once Cut Geometry
-  names them (*Cut Geometry in the project*, below); while it is off, the cuts made sleep.
+  names them (*Cut Geometry in the project*, below); while it is off, the cuts made sleep. A host family's loaded-entry
+  switch controls nested cuts independently.
 - `shared` (off) makes the family a shared nested family when another nests it (*Nested families*, below).
 - `cut_in_views`: none, a section cuts the family's forms as its category says (`Category::cut`); `true` or `false`
   overrides that. `Family::cuts_in_views` is the one place that decides, for a component's solids in the 3D scene
@@ -1773,7 +1775,8 @@ rule, as a door's in its wall; `Family::face_voids`), and reaches into its host 
 there; a `forms` void cuts the family's own forms alone. Before, a `both` void listed after a solid it overlapped cut the
 face no more (T22's order rule, which F10d dropped for walls only); Place on Face came with 18, so no file needs a step.
 There is no option: any face-hosted component's such voids cut, whatever
-`cut_with_voids_when_loaded` says, which is about a component cutting what it doesn't stand on (*Cut Geometry in the project*); and a work plane-based family's
+`cut_with_voids_when_loaded` says, which permits an explicit project Cut Geometry tie to a wall. A nested family's host switch is on its loaded entry
+(*Nested families*, below); and a work plane-based family's
 void that cuts none of its forms is not warned of as cutting nothing. `Model::face_voids` gives a component's voids placed
 where it stands (mirrored, on its face's frame), `Model::hosted_voids` those of everything on a host's faces (found through
 the lookup's referrers, so an edit of the component or the host makes the other again in the 3D scene). A wall's go with its
@@ -1901,7 +1904,8 @@ An authored invisible instance or void makes no cut. Temporary Hide/Isolate and 
 the hole survives them. Sections through the opening and the project's IFC body carry the same cut. Below the plan cut plane
 the existing projected outline convention still applies. In the family document, a face pick in plan or elevation can pass
 through the opening. Raw 3D geometry references can still reach the host form there. Select by ID or an existing plan symbol
-can reach a void-only nested instance. Faces made by a nested cutter carry the instance and inner void GUIDs for identification.
+can reach a void-only nested instance. A generic void-only family checked on its own may still warn that its void cuts
+nothing because the host owns the switch. Faces made by a nested cutter carry the instance and inner void GUIDs for identification.
 These faces cannot store separate face paint.
 
 The entry stores `cut_host: true` in fork FORMAT 21. The default is off and is omitted on save. The current reader opens
