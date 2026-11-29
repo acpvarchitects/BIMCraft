@@ -168,30 +168,75 @@ pub(super) struct HostCutter {
     pub(super) form: usize,
 }
 
+/// The bounds of projected cutter triangles or a profile outline, in the extrusion's axes.
+fn footprint_bounds(points: impl Iterator<Item = P2>) -> [P2; 2] {
+    points.fold([P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY)], |[lo, hi], p| {
+        [P2(lo.0.min(p.0), lo.1.min(p.1)), P2(hi.0.max(p.0), hi.1.max(p.1))]
+    })
+}
+
+fn footprints_apart([a, b]: [P2; 2], [c, d]: [P2; 2], tol: f64) -> bool {
+    a.0 > d.0 + tol || b.0 < c.0 - tol || a.1 > d.1 + tol || b.1 < c.1 - tol
+}
+
+/// Two disjoint segments are closest at an endpoint of at least one of them. Test each ring vertex
+/// against the three triangle edges and each triangle vertex against the ring edges, including edges seen end on.
+fn touches_triangle(ring: &[P2], tri: &[P2; 3], tol: f64) -> bool {
+    use crate::geom::{dist_to_segment, ring_edges};
+    rings_cross(ring, tri)
+        || ring_edges(ring).any(|(a, b)| ring_edges(tri).any(|(p, q)| dist_to_segment(a, p, q) <= tol || dist_to_segment(p, a, b) <= tol))
+}
+
 impl HostCutter {
     /// Whether this cutter's footprint in the extrusion's plane meets any filled profile region.
     /// A cutter wholly inside an existing hole or between islands leaves profile drilling available.
     pub(super) fn reaches_profile(&self, frame: &Frame, regions: &[crate::geom::Region], budget: &mut csg::Meter) -> Result<bool, String> {
-        budget.spend(self.solid.mesh.tris.len() * 3)?;
-        let (mut lo, mut hi) = (P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY));
-        for &p in self.solid.mesh.tris.iter().flatten() {
-            let (p, _) = frame.local(p);
-            lo = P2(lo.0.min(p.0), lo.1.min(p.1));
-            hi = P2(hi.0.max(p.0), hi.1.max(p.1));
+        // Invert the frame of the actual extrusion. A reference line may end just off its host plane,
+        // so taking dot products along its axes need not invert Frame::point.
+        let (x, y) = (cross(frame.y, frame.z), cross(frame.z, frame.x));
+        let det = dot(frame.x, x);
+        if !det.is_finite() || det.abs() < 1e-12 {
+            return Ok(true); // Let the kernel decide when the projection is singular or ill-conditioned.
         }
-        // Keep contact within the kernel's cutting tolerance.
-        let margin = P2(csg::EPS, csg::EPS);
-        let (lo, hi) = (lo - margin, hi + margin);
-        let rect = [lo, P2(hi.0, lo.1), hi, P2(lo.0, hi.1)];
-        let in_rect = |p: &P2| (lo.0..=hi.0).contains(&p.0) && (lo.1..=hi.1).contains(&p.1);
+        let project = |p| {
+            let d = sub(p, frame.origin);
+            P2(dot(d, x) / det, dot(d, y) / det)
+        };
+        // An upper bound on how far the kernel's world-space tolerance reaches in these local axes.
+        let tol = csg::EPS * (dot(x, x).max(dot(y, y)) + dot(x, y).abs()).sqrt() / det.abs();
+        budget.spend(3 * self.solid.mesh.tris.len())?;
+        let faces: Vec<_> = self
+            .solid
+            .mesh
+            .tris
+            .iter()
+            .map(|tri| {
+                let tri = tri.map(project);
+                (tri, footprint_bounds(tri.into_iter()))
+            })
+            .collect();
+        let cutter = footprint_bounds(faces.iter().flat_map(|(_, bounds)| *bounds));
         for region in regions {
-            let mut rings = std::iter::once(&region.outer).chain(&region.holes);
-            let corners = rings.clone().map(Vec::len).sum::<usize>();
-            budget.spend(6 * corners)?;
-            if rings.any(|ring| ring.iter().any(in_rect) || rings_cross(ring, &rect))
-                || (crate::geom::contains(&region.outer, lo) && !region.holes.iter().any(|hole| crate::geom::contains(hole, lo)))
-            {
-                return Ok(true);
+            budget.spend(region.outer.len() + region.holes.len())?;
+            let bounds = footprint_bounds(region.outer.iter().copied());
+            if footprints_apart(bounds, cutter, tol) {
+                continue;
+            }
+            let rings = std::iter::once(&region.outer).chain(&region.holes);
+            let corners: usize = rings.clone().map(Vec::len).sum();
+            budget.spend(faces.len())?;
+            for (tri, face) in &faces {
+                if footprints_apart(bounds, *face, tol) {
+                    continue;
+                }
+                // Containment in either direction, or a crossing of the outline or one of its holes.
+                budget.spend(10 * corners)?;
+                if (crate::geom::contains(&region.outer, tri[0]) && !region.holes.iter().any(|hole| crate::geom::contains(hole, tri[0])))
+                    || region.outer.first().is_some_and(|p| crate::geom::contains(tri, *p))
+                    || rings.clone().any(|ring| touches_triangle(ring, tri, tol))
+                {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
