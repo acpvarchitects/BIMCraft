@@ -96,3 +96,24 @@ fn the_ifc_opening_is_the_face_locked_triangle_placed_at_the_offset_origin() {
         }
     }
 }
+
+#[test]
+fn a_format_17_triangular_door_keeps_its_wall_cut_after_the_family_is_normalized_and_reopened() {
+    use crate::model::Model;
+    let (s, _, id, _) = door(0, false);
+    let mut file: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
+    file["format"] = json!(17);
+    let family = file["families"]["Triangular Door"].as_object_mut().unwrap();
+    family.remove("planes");
+    // FORMAT 17 put extrusions on the old XZ plane, with no cuts field or family origin.
+    family.insert("forms".into(), json!([{"void":true,"plane":"xz","profile":[[-450,0],[450,0],[0,2100]],"from":-100,"to":100}]));
+    let normalized = Model::from_json(&file.to_string()).unwrap();
+    let reopened = Model::from_json(&normalized.to_json().unwrap()).unwrap();
+    for m in [&*s.model, &normalized, &reopened] {
+        let meshes = m.opening_voids(&m.elements[&id]);
+        assert_eq!(meshes.len(), 1);
+        let volume = crate::ifc_geometry_tests::volume(&meshes[0]).abs();
+        assert!((volume - 189_000_000.).abs() < 1e-3, "900 × 2100 / 2 × 200 mm³: {volume}");
+        assert_eq!(opening_items(&crate::ifc::export(m)), ["IFCTRIANGULATEDFACESET"]);
+    }
+}
