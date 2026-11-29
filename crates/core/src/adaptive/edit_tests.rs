@@ -201,6 +201,18 @@ fn edge_on_face_orders_by_its_front_edge_at_the_pointer() {
 }
 
 #[test]
+fn an_edge_on_face_is_hit_at_its_drawn_fractional_pixel() {
+    let mut r = Evaluation::default();
+    let mesh = Mesh { vertices: vec![[500.1, 10., 0.], [500.1, 110., 80.], [500.1, 110., 0.]], faces: vec![[0, 1, 2]], closed: false };
+    r.order.push("face".into());
+    r.values.insert("face".into(), Evaluated::Form { mesh, appearance: Appearance::default() });
+    let x = f64::from(500.1_f32); // The point reported by egui on the projected vertical edge.
+    assert_eq!(r.pick(&plan, (x, -60.)), Some(Picked::Form("face".into())));
+    assert!(r.pick(&plan, (x, -110.25)).is_none(), "past the end of the edge");
+    assert!(r.pick(&plan, (x + 0.25, -60.)).is_none(), "beside the edge");
+}
+
+#[test]
 fn an_edge_on_form_face_does_not_extend_beyond_its_projected_segment() {
     let (d, _, _, form) = drawn();
     let r = d.evaluate(&BTreeMap::new(), &d.preview);

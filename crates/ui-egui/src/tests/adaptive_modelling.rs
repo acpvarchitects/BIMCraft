@@ -914,6 +914,36 @@ fn adaptive_review_viewcube_owns_hover_and_tab_over_an_element() {
     assert!(selected(&h).is_empty());
 }
 
+#[test]
+fn adaptive_review_viewcube_covers_the_placement_plane_highlight() {
+    let (mut h, _) = pick_points([]);
+    let ed = h.state_mut().active_family_mut().unwrap();
+    let m = &mut ed.modeller;
+    m.picking_plane = true;
+    let cube = crate::orbit::Orbit::cube_rect(m.rect).center();
+    let canvas = m.rect.center();
+    let cam = m.camera.unwrap();
+    let d = ed.adaptive.as_mut().unwrap();
+    for pos in [canvas, cube] {
+        let pixel = pos - m.rect.min;
+        let id = d.add_point(cam.unproject((f64::from(pixel.x), f64::from(pixel.y))));
+        d.make_adaptive(&id).unwrap();
+    }
+    let plane_is_lit = |h: &Harness<BimApp>| {
+        let tint = crate::style::canvas_pal().hover.gamma_multiply(0.25);
+        h.output()
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Path(p) if p.points.len() == 4 && p.fill == tint && p.stroke.width == 2.5))
+    };
+    h.hover_at(canvas);
+    h.run();
+    assert!(plane_is_lit(&h), "Pick lights the adaptive point's plane on the canvas");
+    h.hover_at(cube);
+    h.run();
+    assert!(!plane_is_lit(&h), "the cube owns the pointer above the other point's plane");
+}
+
 fn shift_snap_at_the_cycled_point(tool: Draw) {
     let pointer = [100.0, 2.0, 0.0];
     let target = [98.0, 0.0, 0.0];
