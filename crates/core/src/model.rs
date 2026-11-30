@@ -240,13 +240,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// drop it. A file of 20 needs no step: it holds none.
 /// And the site's ground may be a toposolid (`toposolid`, with types in `types.toposolid`, which a file of 20 is given:
 /// `Generic - 300mm`); a build that reads up to 20 would answer one with a serde error, not "saved by a newer BIMCraft".
-/// And what cuts what in the project (T23): A wall names the components Cut Geometry ties to it (`void_cuts`), and a wall, a
-/// floor, a roof or a ceiling the elements Join Geometry cuts it with (`joined_by`); a build that reads up to 20 (0.12) would
-/// leave both out of a file and open the walls and slabs whole, not "saved by a newer BIMCraft". A file of 20 needs no step:
-/// 0.12's hold neither, and one the unreleased Family Editor saved at 18 to 20 with `void_cuts` reads them as written. 21 also
-/// holds a nested family chosen by a family type parameter (T24): a nested instance's `label` and family type values
-/// `{"family", "type"}`, which a build that reads up to 20 would leave out (the label) or refuse every command over (the
-/// values); a file of 20 holds neither, null values and no labels. And a family's dimension may measure to one of its model
+/// Walls list Cut Geometry components in `void_cuts`. Walls, floors, roofs and ceilings list Join Geometry cutters in `joined_by`
+/// (T23). Version 0.12 omits both and opens the geometry whole. Version 21 keeps `void_cuts` from older Family Editor builds.
+/// A nested instance's `label` and family type values `{"family", "type"}` choose its family (T24). Version 0.12 omits the label
+/// and refuses commands using those values. Families without them read as before. A family's dimensions may measure to model
 /// lines (`{"model_line": guid}`, with a `point` for an end; FE-15), a reference a build that reads up to 20 would refuse as a
 /// key its references don't have. And a solid form of a family may name the forms that cut it beyond the list's order
 /// (`cut_by`, `uncut_by` and `joined_by`, lists of form GUIDs; FE-16), which a build that reads up to 20 would refuse as keys a
