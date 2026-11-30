@@ -1926,7 +1926,7 @@ mod tests {
         let before = Arc::clone(&s.model);
         let revision = before.elements.revision(wall).unwrap();
         let second = json!({"guid": gstr(500), "sketch": rect(501, 2000.0, 0.0, 2500.0, 500.0), "from": 0, "to": 300});
-        run(&mut s, "family", json!({"name": "Box", "forms": [boxed(), second]}));
+        run(&mut s, "family", json!({"name": "Box", "forms": [&before.families["Box"].forms[0], second]}));
 
         for (id, part) in before.library.parts() {
             assert_eq!(s.model.library.part_by_guid(part.guid), Some((id, part)), "existing {}", part.name());
