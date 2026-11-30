@@ -10,6 +10,8 @@ use bimcraft_core::family::views::Which;
 /// A drum 2 m across, through the plan's cut.
 const ROUND: &str = r#"family {"name": "Round", "category": "generic", "types": {"T": {}}, "forms": [{"sketch": [{"centre": [0, 0], "radius": 1000}], "from": 0, "to": 2000}]}"#;
 
+pub(super) const JAMB_AND_FLANGE: &str = r#"family {"name":"Jamb and flange","category":"window","parameters":[{"name":"Width","value":1200},{"name":"Height","value":1500}],"types":{"A":{}},"forms":[{"profile":[[440,-30],[560,-30],[560,30],[440,30]],"from":400,"to":1000},{"profile":[[420,240],[860,240],[860,280],[420,280]],"from":400,"to":1000}]}"#;
+
 /// How many points on screen a millimetre of the plan shown is, at `q`.
 fn scale_at(h: &Harness<BimApp>, q: [f64; 3]) -> f32 {
     let views = &editor(h).views;
@@ -90,8 +92,7 @@ fn zoom_to_detail(h: &mut Harness<BimApp>, at: [f64; 3]) {
 
 #[test]
 fn a_wall_in_the_front_elevation_hides_the_flange_until_its_category_is_hidden() {
-    let script = r#"family {"name":"Jamb and flange","category":"window","parameters":[{"name":"Width","value":1200},{"name":"Height","value":1500}],"types":{"A":{}},"forms":[{"profile":[[440,-30],[560,-30],[560,30],[440,30]],"from":400,"to":1000},{"profile":[[420,240],[860,240],[860,280],[420,280]],"from":400,"to":1000}]}"#;
-    let mut h = open_pick_view(script, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
     h.state_mut().select_by_face = true;
     zoom_to_detail(&mut h, [620., 0., 700.]);
     click_family(&mut h, [500., 0., 700.]);

@@ -69,3 +69,46 @@ fn the_geometry_pick_lists_cut_forms_at_material_and_omit_them_through_a_void() 
         assert_eq!(part_at_3d(&f, &values, &cam, (px, py)), expected.first().copied(), "front at x = {x}");
     }
 }
+
+#[test]
+fn the_wall_in_front_of_a_flange_agrees_for_hover_and_an_ordinary_click_in_3d() {
+    let (mut h, _) = super::super::family_views::open(super::super::family_view_picks::JAMB_AND_FLANGE, "Jamb and flange");
+    view(&mut h, None);
+    let camera = ed_mut(&mut h).orbit.camera.as_mut().unwrap();
+    camera.azimuth = -90.;
+    camera.elevation = 0.;
+    camera.lens = None;
+    h.run();
+
+    let sample = [750., 240., 700.];
+    for wall_hidden in [false, true] {
+        if wall_hidden {
+            ed_mut(&mut h).views.kept.hide_category(None, "wall", true);
+            h.run();
+        }
+        let ed = editor(&h);
+        let drawn = ed.drawn_3d().unwrap();
+        let (x, y, _) = drawn.cam.project(sample);
+        let staged = ed.scene3d.as_ref().unwrap();
+        let owners = ed.orbit.scene.as_ref().unwrap().1.owners_at(&drawn.cam, (x, y), &Look::of_3d(&staged.model));
+        let first = *owners.first().expect("a surface on the ray through the flange");
+        assert!(owners.iter().any(|id| staged.part.get(id) == Some(&Part::Form(1))), "the ray crosses the rear flange");
+        if wall_hidden {
+            assert_eq!(staged.part.get(&first), Some(&Part::Form(1)), "the flange is visible");
+        } else {
+            assert!(staged.model.wall(first).is_some(), "the host wall covers the flange");
+        }
+        let at = drawn.screen(h.state().view_rect, sample);
+        h.hover_at(at);
+        h.run();
+        let lit = editor(&h).lit();
+        click_at(&mut h, at);
+        let selected = super::super::family_box_select::selected(&h);
+        assert_eq!(
+            selected,
+            lit.into_iter().collect::<Vec<_>>(),
+            "ordinary click and hover at the same pixel with wall_hidden={wall_hidden}"
+        );
+        assert_eq!(lit, wall_hidden.then_some(Picked::Form(1)), "only the exposed flange is pickable");
+    }
+}
