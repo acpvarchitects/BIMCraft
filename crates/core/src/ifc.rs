@@ -1456,6 +1456,33 @@ fn member_quantities(
     values
 }
 
+/// The tangent frame of an IFC wall opening at its actual middle station. A family's insertion
+/// point can lie on another tangent of an arc when a reference plane defines its origin.
+struct WallOpeningPlacement {
+    middle: P2,
+    along: P2,
+    sill: f64,
+    across: f64,
+}
+
+impl WallOpeningPlacement {
+    fn new(m: &Model, wall: &crate::model::Wall, axis: Axis, opening: &crate::model::Opening) -> Self {
+        let (station, sill) = m.opening_middle(opening);
+        Self {
+            middle: axis.at(station, walls::centre(m, wall)),
+            along: axis.tangent(station),
+            sill,
+            across: -m.opening_origin(opening)[1] + 0.0,
+        }
+    }
+
+    /// Coordinates of a vertex of the exported family body, whose origin is offset across the wall.
+    fn family_point(&self, wall_base: f64, [x, y, z]: P3) -> P3 {
+        let point = self.middle + self.along * x + self.along.perp() * (self.across + y);
+        [point.0, point.1, wall_base + self.sill + z]
+    }
+}
+
 struct WallCutQuantities {
     volume: f64,
     middle_area: Option<f64>,
@@ -1503,7 +1530,8 @@ fn shaped_cut_quantities(m: &Model, id: Id, wl: &crate::model::Wall, voids: &[Ve
 /// A wall’s length, thickness, side areas and volumes for `Qto_WallBaseQuantities`. Rectangular openings use their
 /// clipped dimensions. A family with its own voids takes the volume it cuts and the area it cuts at mid-thickness.
 fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, openings: &[&Element]) -> Vec<(&'static str, &'static str, f64)> {
-    let (length, width) = (Axis::of(wl).length(), m.thickness(wl));
+    let axis = Axis::of(wl);
+    let (length, width) = (axis.length(), m.thickness(wl));
     let height = m.top_z(wl) - m.base_z(wl);
     let (mut all_rectangles, mut plain_rectangles) = (0.0, 0.0);
     let mut voids = Vec::new();
@@ -1512,9 +1540,15 @@ fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, openings: &[&Elem
         let Some(t) = m.opening_type(opening) else { continue };
         let area = t.width.min(length) * t.height.min(height - o.sill).max(0.0);
         all_rectangles += area;
-        let cuts = m.opening_voids(opening);
+        let mut cuts = m.opening_voids_local(opening);
         if cuts.is_empty() {
             plain_rectangles += area;
+            continue;
+        }
+        let placement = WallOpeningPlacement::new(m, wl, axis, o);
+        let base = m.own_base(wl);
+        for triangle in cuts.iter_mut().flatten() {
+            *triangle = triangle.map(|p| placement.family_point(base, p));
         }
         voids.extend(cuts);
     }
@@ -2817,10 +2851,10 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         // Its opening's middle and bottom are its family's datums' (`Model::opening_middle`), its forms drawn about them; across
         // the wall they stand off its middle as its family's origin says.
         let axis = Axis::of(wl);
-        let ((middle, sill), across) = (m.opening_middle(o), -m.opening_origin(o)[1] + 0.0);
-        let (u, way) = (axis.tangent(0.0), axis.tangent(middle));
-        let jamb = axis.at(middle, walls::centre(m, wl)) - way * (t.width / 2.0) - wl.start;
-        let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))));
+        let WallOpeningPlacement { middle, along, sill, across } = WallOpeningPlacement::new(m, wl, axis, o);
+        let u = axis.tangent(0.0);
+        let jamb = middle - along * (t.width / 2.0) - wl.start;
+        let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(along.dot(u), along.dot(u.perp()))));
         // The hole reaches 10 mm past both faces so it cuts cleanly; through a curved wall, past its bow too.
         let bow = axis.radius().map_or(0.0, |r| {
             let inner = r - m.thickness(wl) / 2.0 - walls::centre(m, wl).abs();
