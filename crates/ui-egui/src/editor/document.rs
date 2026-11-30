@@ -20,6 +20,12 @@ use bimcraft_core::model::Id;
 use bimcraft_core::units::Units;
 use egui::{Align2, FontId, Frame, Margin, UiBuilder};
 
+/// Register the canvas with egui while a dialog owns input, keeping its drawing at full opacity.
+pub(super) fn canvas_response(ui: &mut Ui, pane: Rect, id: UiId, accepts_input: bool) -> egui::Response {
+    let disabled = (!accepts_input).then(|| ui.new_child(UiBuilder::new().disabled()));
+    disabled.as_ref().unwrap_or(ui).interact(pane, id, Sense::click_and_drag())
+}
+
 /// Row-major tiles in the clear canvas. Every open view has a stable pane as tabs change.
 pub(crate) fn family_tile_rects(area: Rect, count: usize) -> Vec<Rect> {
     if count == 0 {
@@ -1839,6 +1845,7 @@ impl BimApp {
         let panes = if tiled { family_tile_rects(area, tabs.len()) } else { vec![area] };
         let mut activate = None;
         let mut active_pane = area;
+        let accepts_input = !self.family_dialog_has_input(ui.ctx(), &ed);
         let freeze = ed.modal() || ui.input(|i| i.pointer.any_down()) || ui.ctx().text_edit_focused();
         for (index, tile) in panes.iter().copied().enumerate() {
             let sheet = if tiled { tabs[index] } else { self.sheet };
@@ -1855,7 +1862,7 @@ impl BimApp {
                 let draw_ui = clipped.as_mut().unwrap_or(ui);
                 if let Some(which) = view {
                     let base = Arc::clone(&self.session.model);
-                    if let Some(e) = ed.view_2d(draw_ui, &base, which, tile, self.thin) {
+                    if let Some(e) = ed.view_2d(draw_ui, &base, which, tile, self.thin, accepts_input) {
                         self.status = Status { text: e, error: true };
                     }
                     if let Some(text) = ed.views.said.take() {
@@ -1870,7 +1877,7 @@ impl BimApp {
                         self.status = Status { text: e, error: true };
                     }
                 } else {
-                    self.family_3d(draw_ui, &mut ed, tile);
+                    self.family_3d(draw_ui, &mut ed, tile, accepts_input);
                 }
             } else {
                 if let Some(which) = view {
@@ -2351,6 +2358,12 @@ impl BimApp {
         }
     }
 
+    /// Share the dialog's opening-frame ownership with the canvases and shortcuts. Egui also
+    /// records modal layers, including dialogs with no document-specific state.
+    fn family_dialog_has_input(&self, ctx: &Context, ed: &FamilyEditor) -> bool {
+        ed.modal() || ed.views.kept.dialog_open() || self.keys_taken(ctx) || ctx.memory(|m| m.top_modal_layer().is_some())
+    }
+
     /// The family document's keys: Ctrl+S saves it (Ctrl+Shift+S asks where), Ctrl+K opens Find, Ctrl+Z undoes a step of its
     /// own, Ctrl+Y and Ctrl+Shift+Z redo one, and the two letters of Temporary Hide/Isolate (`temp_hide.rs`), unless a field
     /// being typed in (whose own they are) or a dialog has them; Ctrl+S and Ctrl+K work while a field has the keyboard, as on
@@ -2358,7 +2371,7 @@ impl BimApp {
     pub(crate) fn family_keys(&mut self, ctx: &Context) {
         let Some(ed) = self.active_family() else { return };
         // A dialog of the document's, of its views' (FE-18), or of the window's has the keys.
-        if ed.modal() || ed.views.kept.dialog_open() || self.keys_taken(ctx) {
+        if self.family_dialog_has_input(ctx, ed) {
             return;
         }
         {
@@ -2892,12 +2905,12 @@ impl BimApp {
     /// triad and the ViewCube. A click selects the form or the nested instance under it (the connectors' symbols first, which lie
     /// over it), and on nothing lets the selection go, as in Revit and the project's 3D view; the pointer over one lights it
     /// first (T11). A double click on a form sketches it again, as Edit Extrusion or Edit Revolve does (F5).
-    fn family_3d(&mut self, ui: &mut Ui, ed: &mut FamilyEditor, pane: Rect) {
+    fn family_3d(&mut self, ui: &mut Ui, ed: &mut FamilyEditor, pane: Rect, accepts_input: bool) {
         #[cfg(test)]
         {
             ed.views.drawn = Some(pane);
         }
-        let response = ui.interact(pane, UiId::new("family-preview"), Sense::click_and_drag());
+        let response = canvas_response(ui, pane, UiId::new("family-preview"), accepts_input);
         self.canvas.track(ui, &response);
         // The triad stands left of the ViewCube, which is in the top right corner; both are laid over the view, so a click on
         // either is theirs.
@@ -2987,11 +3000,11 @@ impl BimApp {
         let marks = ed.connector_marks();
         // A Modify tool in hand (FE-24): a click is a point of its, on the work plane, and selects nothing.
         let mut tool_click = None;
-        let selecting = ed.free_selection();
+        let selecting = accepts_input && ed.free_selection();
         if !selecting {
             ed.views.clear_stack();
         }
-        if ed.sketching() {
+        if !accepts_input || ed.sketching() {
             ed.views.hover3d = None;
             ed.connector_hover = None;
         } else if ed.views.painting.is_some() {

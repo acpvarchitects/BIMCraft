@@ -913,6 +913,8 @@ share a Height's change between them); a door's blank has none, as Revit's door 
 edges as the view sees them (`views::outline_edges`: each edge between a face toward the eye and one not, and each crease between
 two faces toward it, where no face of the form lies in front of it: an L's notch, a hole seen from above, a Blend's top, and an
 elevation's real silhouette; it is picked and boxed by them too, FE-20), the selected plane's trace drawn heavier.
+Opening a family, view or application dialog gives it the keyboard immediately. The family canvas clears its hover selection and leaves Tab to the dialog until it closes.
+
 When several elements overlap in a family plan, ceiling plan or elevation, hover over them and press Tab or Shift+Tab to
 step forward through the candidates. The status bar names the highlighted element and shows its position when there are
 several. Click to select it, Ctrl+click to add it, or Shift+click to remove it. A double click edits the highlighted form.

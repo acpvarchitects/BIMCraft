@@ -764,7 +764,15 @@ impl FamilyEditor {
 
     /// The plan or elevation shown, filling `pane`: its picture, what is selected over it, the work plane tinted while Show is
     /// on, the plane being drawn; and the clicks and drags in it.
-    pub(crate) fn view_2d(&mut self, ui: &mut Ui, base: &Model, which: Which, pane: Rect, thin: bool) -> Option<String> {
+    pub(crate) fn view_2d(
+        &mut self,
+        ui: &mut Ui,
+        base: &Model,
+        which: Which,
+        pane: Rect,
+        thin: bool,
+        accepts_input: bool,
+    ) -> Option<String> {
         let size = [pane.width().clamp(64.0, 2400.0) as u32, pane.height().clamp(64.0, 1600.0) as u32];
         // A handle's drag begun in another view, or in this one before something else was shown, is given up (FE-5).
         let pass = ui.ctx().cumulative_pass_nr();
@@ -799,13 +807,13 @@ impl FamilyEditor {
             (m.selection, m.tool) = (self.selection.items().to_vec(), m.tool.fresh());
         }
         self.refresh_view(ui.ctx(), base, which, size, None);
-        let response = ui.interact(pane, UiId::new("family-view-2d"), Sense::click_and_drag());
+        let response = super::document::canvas_response(ui, pane, UiId::new("family-view-2d"), accepts_input);
         self.views.pane = Some(pane);
         #[cfg(test)]
         {
             self.views.drawn = Some(pane);
         }
-        let free_selection = self.free_selection();
+        let free_selection = accepts_input && self.free_selection();
         let primary_down = ui.input(|i| i.pointer.primary_down());
         if !free_selection || self.boxing() || (!primary_down && response.hover_pos().is_none()) {
             self.views.clear_stack();
