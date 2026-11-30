@@ -33,7 +33,7 @@ exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbo
 `Opening` holds a `family`, or none (one of the project's own types): `Model::opening_dims` gives its size either way
 (`opening_type` returns it by value), its flips are mirrors (`opening_local`), and `Element::family()` is the one way to ask what
 family a component or an opening is of. A section cuts a family opening's forms where its line passes through them.
-A hosted family's voids cut its wall (`Family::host_voids`): a void that reaches into the wall (its `Wall
+A hosted family's voids cut its wall as Revit's do (`Family::host_voids`): a void that reaches into the wall (its `Wall
 Thickness` about the opening's middle plane), wherever it is listed, is the opening's shape in the wall in place of the
 rectangle of its `Width` and `Height`, unless its `cuts` says otherwise (F10d, below); a family with no such void cuts the
 rectangle as before. `Model::opening_voids_local` gives them in the family's axes with the opening's flips, `Model::opening_voids` where it
@@ -42,15 +42,10 @@ stands. The wall's prisms leave such an opening out (`walls::prisms_in`; `prisms
 (`cut: true`), so the 3D view and sections show an arch as an arch and a void deeper than the wall goes right through it;
 should cutting fail, every opening cuts its rectangle. `view3d::layered` splits such a piece into the wall type's layers (each
 the piece within its two boundaries in plan, `walls::layer_lines`), and a section's lines between layers follow the cut round
-the void. A plan uses the voids' heights to determine where the opening can appear. At the plan cut, it clears their combined
-slices within the wall and interrupts the outline on each face they reach. The exposed edges of the cut are the jambs.
-IFC subtracts the actual intersected volume from a wall's NetVolume, including walls attached to roofs. NetSideArea deducts
-the opening at mid-thickness. The nominal Width and Height give the area of the fitted door or window in IFC and schedules.
-On its IfcOpeningElement, the BIMCraft_OpeningQuantities set records Width × Height in m² as NominalArea.
-The standard opening Area is reserved for the geometric area in elevation and is currently omitted.
-IFC writes the voids as the `IfcOpeningElement`'s body, closed face sets placed at the opening's middle. If the family
-contains only voids, the door or window still fills that opening and IFC omits the filling's optional shape.
-A plan draws a family opening's forms the cut plane passes through as it cuts them (`view3d::level_slice`: a frame
+the void. A plan clears the void's slice at its cut plane (`render::level_slice`) within the wall's faces, its edges across the
+wall the jambs; whether the opening is drawn at all is still its rectangle's height. IFC writes the voids as the
+`IfcOpeningElement`'s body, closed face sets placed at the opening's middle as its forms are, in place of the extruded
+rectangle. A plan draws a family opening's forms the cut plane passes through as it cuts them (`view3d::level_slice`: a frame
 extruded across the wall, its jambs), each edge of a void's cut from one face of the wall to the other a jamb. A void's size may read an instance parameter (a depth in its `from` and `to`), so each opening cuts its own.
 Neither is new in a file, so nothing takes a FORMAT step: an older build reads the family and cuts the rectangle. Below the cut
 plane (F10b), a plan sees the family's forms from it, in projection, as walls below the cut are drawn: each form's outline there
@@ -918,8 +913,7 @@ After the three solid forms, the browser lists a void extrusion on Center (Front
 opening's reference planes. Its Cuts setting is Host. Its ends run from `-Wall Thickness / 2 - 100` to
 `Wall Thickness / 2 + 100` mm. The 100 mm allowance on each side clears the concave face near the jambs of a 900 mm
 opening on a 2 m radius wall. A wider opening or a tighter curve can need more depth. The solid jambs follow the faces
-at the insertion point. IFC exports the authored cutter as the opening body. The wall deduction counts the part inside the
-wall, and the opening’s nominal area uses the fitted width and height.
+at the insertion point. IFC exports the authored cutter as the opening body.
 
 The selected form is drawn by its own
 edges as the view sees them (`views::outline_edges`: each edge between a face toward the eye and one not, and each crease between

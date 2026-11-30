@@ -590,13 +590,7 @@ pub struct Derived {
     plans: Mutex<Option<KeptPlans>>,
     /// Each schedule's table, with the token and version of the elements it is of.
     tables: Mutex<Option<KeptTables>>,
-    /// A hosted family's local void heights. Snapping asks for the same geometry on every pointer move.
-    opening_heights: Mutex<Option<KeptOpeningHeights>>,
 }
-
-type HeightRanges = Arc<[(f64, f64)]>;
-type OpeningShape = (String, String, BTreeMap<String, serde_json::Value>, u64);
-type KeptOpeningHeights = (crate::shared::Identity<BTreeMap<String, crate::family::Family>>, HashMap<OpeningShape, HeightRanges>);
 
 /// A model's box, with the token and version of its elements and the types, families and materials it was made of.
 type KeptBox = (
@@ -624,40 +618,6 @@ pub struct ShaftReach {
 }
 
 impl Derived {
-    /// Reuse the height intervals a family builds for this type, instance parameters and host thickness.
-    /// Placement and the two horizontal flips leave these family-local heights unchanged.
-    pub(crate) fn opening_heights(
-        &self,
-        m: &crate::model::Model,
-        family: &str,
-        o: &crate::model::Opening,
-        thickness: f64,
-        make: impl FnOnce() -> Vec<(f64, f64)>,
-    ) -> HeightRanges {
-        let key = (family.to_owned(), o.type_name.clone(), o.params.clone(), thickness.to_bits());
-        if let Ok(kept) = self.opening_heights.lock()
-            && let Some((families, entries)) = kept.as_ref()
-            && families.is_of(&m.families)
-            && let Some(spans) = entries.get(&key)
-        {
-            return Arc::clone(spans);
-        }
-        let made: HeightRanges = make().into();
-        if let Ok(mut kept) = self.opening_heights.lock() {
-            if kept.as_ref().is_none_or(|(families, _)| !families.is_of(&m.families)) {
-                *kept = Some((m.families.identity(), HashMap::new()));
-            }
-            if let Some((_, entries)) = kept.as_mut() {
-                // Bound instance-specific variants in documents that preview many parameter combinations.
-                if entries.len() >= 1024 {
-                    entries.clear();
-                }
-                entries.insert(key, Arc::clone(&made));
-            }
-        }
-        made
-    }
-
     fn current(&self) -> Option<(u64, u64, Arc<Lookup>)> {
         self.now.lock().ok().and_then(|now| now.clone())
     }
@@ -779,9 +739,6 @@ impl Derived {
 
     /// Let go of the kept plans and tables: what a model on its way into the undo history need not carry.
     pub(crate) fn forget(&self) {
-        if let Ok(mut spans) = self.opening_heights.lock() {
-            *spans = None;
-        }
         if let Ok(mut plans) = self.plans.lock() {
             *plans = None;
         }
@@ -828,7 +785,6 @@ impl Clone for Derived {
             model_box: Mutex::new(None),
             plans: Mutex::new(None),
             tables: Mutex::new(None),
-            opening_heights: Mutex::new(None),
         }
     }
 }

@@ -309,7 +309,7 @@ fn window_area(m: &Model, r: &Room, ring: &[crate::geom::P2]) -> f64 {
             let n = ring.len();
             let on = (0..n).any(|i| crate::geom::dist_to_segment(at, ring[i], ring[(i + 1) % n]) <= half);
             if on && sill < hi && sill + t.height > lo {
-                total += crate::opening_areas::clear_area(m, e, o).unwrap_or(t.width * t.height);
+                total += t.width * t.height;
             }
         }
     }

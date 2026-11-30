@@ -406,8 +406,9 @@ impl<'a> Scene<'a> {
                         continue;
                     }
                     // The one answer for "the cut plane passes through this opening", which a plan's ink asks too.
-                    let opening = m.opening_hole_near(e, cut, |h| near(&[axis.at(h.s0, 0.0), axis.at(h.s1, 0.0)]));
-                    if opening.is_none() || !m.cut_by(w, view) {
+                    let Some(h) = m.opening_hole(e, cut) else { continue };
+                    // The hole's own place, which costs nothing, before the wall's heights against the view's range.
+                    if !near(&[axis.at(h.s0, 0.0), axis.at(h.s1, 0.0)]) || !m.cut_by(w, view) {
                         continue;
                     }
                     for (r, (a, b)) in m.reference_lines(id) {

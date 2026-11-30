@@ -98,12 +98,9 @@ The core caches what it works out from the model and keeps the whole computation
 
 - `derived.rs`: what elements point at, both ways, the walls by plan tile and height, components and runs by height band, the
   kinds a project has few of, and each level's room plan and each schedule's table kept for the elements' state (a command's
-  copy makes them again). It also keeps host void height ranges by family, type, instance parameters and wall thickness
-  for plan snapping. The lookup is brought up to date by what changed (`Model::lookup`).
+  copy makes them again). The lookup is brought up to date by what changed (`Model::lookup`).
 - `rooms.rs`: rooms' boundaries, each level's found once for the model, its plan kept with `derived`. `shared.rs`: copy-on-write
   geometry definitions and allocation identities.
-- `opening_areas.rs`: the minimum clear cross section of a hosted opening for room daylight checks.
-  `opening_areas/wall_depth.rs` measures depth between the wall faces and `opening_areas/passages.rs` finds connected cutters.
 - `ids/revisions.rs`: runtime revision columns. `bounds.rs`: byte-budgeted conservative primitive bounds. `family/bounds.rs`:
   conservative form envelopes without triangulation.
 - `view3d/update.rs`: a scene brought up to date by what an edit changed. `view3d/fragments.rs`: bounded primitive fragment reuse.
@@ -111,7 +108,6 @@ The core caches what it works out from the model and keeps the whole computation
   ([families](../../docs/areas/families.md#shared-nested-instances-in-a-project)).
 
 Also mapped here, for the root's word budget: `project_geometry.rs`, Cut Geometry's picks; `render/joins.rs`, section joins;
-`render/opening_cut.rs`, a hosted opening's wall cut in plan (OS1);
 `render/family_elevation.rs`, a family's elevation and what it drew, for its picks (GEO-2c-2e);
 `view3d/refine.rs`, a 3D scene refined for its camera ([families](../../docs/areas/families.md), GEO-2c-2b).
 - `oracle_tests.rs`: random edits checked against the full computation: of walls and what is in them (`edit`), of 2D (`edit_2d`) and

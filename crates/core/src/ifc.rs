@@ -120,8 +120,6 @@ const JOINS: u64 = 102;
 const NESTED_PSET: u64 = 103;
 const NESTED_DEFINES: u64 = 104;
 const NESTED_TYPE_PSET: u64 = 105;
-const OPENING_QUANTITIES: u64 = 106;
-const OPENING_QUANTITY_DEFINES: u64 = 107;
 
 /// Site footprint metadata in curve order: Names, Guids and Levels (native GUIDs).
 pub const PROPERTY_LINES: &str = "BIMCraft_PropertyLines";
@@ -1014,14 +1012,9 @@ impl Step {
 
     /// Quantity set `name` of `(name, kind, value)` for `ent`: kind `LENGTH` in mm, `AREA` in m², `VOLUME` in m³.
     fn quantities(&mut self, ent: u64, name: &str, values: &[(&str, &str, f64)], key: u64) {
-        self.quantity_set(ent, name, values, key, (QUANTITIES, QUANTITY_DEFINES));
-    }
-
-    /// A hosted opening and its filling share a model ID; their quantity sets and relations have distinct GlobalIds.
-    fn quantity_set(&mut self, ent: u64, name: &str, values: &[(&str, &str, f64)], key: u64, roles: (u64, u64)) {
         let qs: Vec<u64> = values.iter().map(|(n, kind, v)| self.add(format!("IFCQUANTITY{kind}({},$,$,{},$)", s(n), real(*v)))).collect();
-        let set = self.add(format!("IFCELEMENTQUANTITY({},$,{},$,$,({}))", self.guid(roles.0, key), s(name), refs(&qs)));
-        self.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{ent}),#{set})", self.guid(roles.1, key)));
+        let set = self.add(format!("IFCELEMENTQUANTITY({},$,{},$,$,({}))", self.guid(QUANTITIES, key), s(name), refs(&qs)));
+        self.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{ent}),#{set})", self.guid(QUANTITY_DEFINES, key)));
     }
 
     /// A material by name, written once; one the library has, with its colour, for viewers to
@@ -1456,129 +1449,33 @@ fn member_quantities(
     values
 }
 
-/// The tangent frame of an IFC wall opening at its actual middle station. A family's insertion
-/// point can lie on another tangent of an arc when a reference plane defines its origin.
-struct WallOpeningPlacement {
-    middle: P2,
-    along: P2,
-    sill: f64,
-    across: f64,
-}
-
-impl WallOpeningPlacement {
-    fn new(m: &Model, wall: &crate::model::Wall, axis: Axis, opening: &crate::model::Opening) -> Self {
-        let (station, sill) = m.opening_middle(opening);
-        Self {
-            middle: axis.at(station, walls::centre(m, wall)),
-            along: axis.tangent(station),
-            sill,
-            across: -m.opening_origin(opening)[1] + 0.0,
-        }
-    }
-
-    /// Coordinates of a vertex of the exported family body, whose origin is offset across the wall.
-    fn family_point(&self, wall_base: f64, [x, y, z]: P3) -> P3 {
-        let point = self.middle + self.along * x + self.along.perp() * (self.across + y);
-        [point.0, point.1, wall_base + self.sill + z]
-    }
-}
-
-struct WallCutQuantities {
-    volume: f64,
-    middle_area: Option<f64>,
-}
-
-/// Material removed after rectangular openings have been taken out of the wall. Cutting each remaining prism by
-/// every void handles overlaps, wall ends, and the bases and tops of attached walls. Its middle follows its axis.
-fn shaped_cut_quantities(m: &Model, id: Id, wl: &crate::model::Wall, voids: &[Vec<[P3; 3]>]) -> Option<WallCutQuantities> {
-    let mut cut = WallCutQuantities { volume: 0.0, middle_area: Some(0.0) };
-    if voids.is_empty() {
-        return Some(cut);
-    }
-    use crate::view3d::{cross, dot, sub};
-    let volume = |tris: &[[P3; 3]]| {
-        let Some([origin, _, _]) = tris.first().copied() else { return 0.0 };
-        tris.iter().map(|[a, b, c]| dot(sub(*a, origin), cross(sub(*b, origin), sub(*c, origin)))).sum::<f64>().abs() / 6.0
-    };
-    let axis = Axis::of(wl);
-    let middle = axis.points(0.0, axis.length(), walls::centre(m, wl));
-    let middle_area = |tris: &[[P3; 3]]| {
-        middle.windows(2).try_fold(0.0, |area, span| {
-            let along = span[1] - span[0];
-            let regions = crate::view3d::slice(tris, span[0], along.unit(), along.length())?;
-            Some(area + regions.iter().map(|r| crate::geom::area(r).abs()).sum::<f64>())
-        })
-    };
-    let mut meter = crate::csg::Meter::default();
-    for mut triangles in crate::view3d::own_meshes(m, id, None) {
-        if voids.iter().all(|v| crate::csg::misses(&triangles, v)) {
-            continue;
-        }
-        let before_volume = volume(&triangles);
-        let before_area = middle_area(&triangles);
-        for void in voids {
-            if !triangles.is_empty() && !crate::csg::misses(&triangles, void) {
-                triangles = crate::csg::subtract(&triangles, void, &mut meter).ok()?;
-            }
-        }
-        cut.volume += (before_volume - volume(&triangles)).max(0.0);
-        cut.middle_area = cut.middle_area.zip(before_area).zip(middle_area(&triangles)).map(|((total, a), b)| total + (a - b).max(0.0));
-    }
-    Some(cut)
-}
-
-/// A wall’s length, thickness, side areas and volumes for `Qto_WallBaseQuantities`. Rectangular openings use their
-/// clipped dimensions. A family with its own voids takes the volume it cuts and the area it cuts at mid-thickness.
-fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, openings: &[&Element]) -> Vec<(&'static str, &'static str, f64)> {
-    let axis = Axis::of(wl);
-    let (length, width) = (axis.length(), m.thickness(wl));
-    let height = m.top_z(wl) - m.base_z(wl);
-    let (mut all_rectangles, mut plain_rectangles) = (0.0, 0.0);
-    let mut voids = Vec::new();
-    for opening in openings {
-        let (Element::Door(o) | Element::Window(o)) = opening else { continue };
-        let Some(t) = m.opening_type(opening) else { continue };
-        let area = t.width.min(length) * t.height.min(height - o.sill).max(0.0);
-        all_rectangles += area;
-        let mut cuts = m.opening_voids_local(opening);
-        if cuts.is_empty() {
-            plain_rectangles += area;
-            continue;
-        }
-        let placement = WallOpeningPlacement::new(m, wl, axis, o);
-        let base = m.own_base(wl);
-        for triangle in cuts.iter_mut().flatten() {
-            *triangle = triangle.map(|p| placement.family_point(base, p));
-        }
-        voids.extend(cuts);
-    }
-    let cut = shaped_cut_quantities(m, id, wl, &voids);
-    let middle_area = cut.as_ref().and_then(|c| c.middle_area);
+/// What a wall measures, for its `Qto_WallBaseQuantities`: its length along its axis, its thickness and height, its side
+/// (length by height, m²) and that less the doors and windows in it (`holes`, as (width, height, sill), each cut to the
+/// wall's height), and both through its thickness (m³), its joins aside. An attached wall has no single height; its
+/// volumes follow its clipped prisms, its side areas those volumes over its thickness.
+fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall, holes: &[(f64, f64, f64)]) -> Vec<(&'static str, &'static str, f64)> {
+    let (length, width) = (Axis::of(wl).length(), m.thickness(wl));
     let mut values = vec![("Length", "LENGTH", length), ("Width", "LENGTH", width)];
     if wl.attach_top.is_none() && wl.attach_base.is_none() {
+        let height = m.top_z(wl) - m.base_z(wl);
         let gross = length * height;
-        let rectangles = (gross - all_rectangles).max(0.0);
-        let net = middle_area.map_or(rectangles, |area| (gross - plain_rectangles - area).max(0.0));
-        let volume = cut.map_or(rectangles * width, |cut| ((gross - plain_rectangles) * width - cut.volume).max(0.0));
+        let cut: f64 = holes.iter().map(|&(wd, h, sill)| wd.min(length) * h.min(height - sill).max(0.0)).sum();
+        let net = (gross - cut).max(0.0);
         values.extend([
             ("Height", "LENGTH", height),
             ("GrossSideArea", "AREA", gross / 1e6),
             ("NetSideArea", "AREA", net / 1e6),
             ("GrossVolume", "VOLUME", gross * width / 1e9),
-            ("NetVolume", "VOLUME", volume / 1e9),
+            ("NetVolume", "VOLUME", net * width / 1e9),
         ]);
     } else {
-        let volume = |prisms: Vec<walls::Prism>| prisms.iter().map(|p| prism_volume(&p.ring, &p.bottom, &p.top)).sum::<f64>();
-        let gross = volume(walls::prisms(m, id, false));
-        let net = volume(walls::prisms(m, id, true));
-        // If the CSG budget is exceeded the wall's 3D geometry uses the rectangular openings too.
-        let rectangular_net = || volume(walls::prisms_rect_in(m, id, None));
-        let net_volume = cut.map_or_else(rectangular_net, |cut| (net - cut.volume).max(0.0));
+        let volume = |openings| walls::prisms(m, id, openings).iter().map(|p| prism_volume(&p.ring, &p.bottom, &p.top)).sum::<f64>();
+        let (gross, net) = (volume(false), volume(true));
+        // Of a type the project doesn't have, it is 0 thick: no side is known from its volume.
         if width > 0.0 {
-            let side = middle_area.map_or_else(|| rectangular_net() / width, |area| (net / width - area).max(0.0));
-            values.extend([("GrossSideArea", "AREA", gross / width / 1e6), ("NetSideArea", "AREA", side / 1e6)]);
+            values.extend([("GrossSideArea", "AREA", gross / width / 1e6), ("NetSideArea", "AREA", net / width / 1e6)]);
         }
-        values.extend([("GrossVolume", "VOLUME", gross / 1e9), ("NetVolume", "VOLUME", net_volume / 1e9)]);
+        values.extend([("GrossVolume", "VOLUME", gross / 1e9), ("NetVolume", "VOLUME", net / 1e9)]);
     }
     values
 }
@@ -1924,13 +1821,13 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     let mut systems: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
     // The boards on each distribution system, by its name, for the IfcDistributionSystem they are assigned to.
     let mut distribution: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
-    // The doors and windows in each wall, for its side areas and net volume.
-    let mut holes: BTreeMap<Id, Vec<&Element>> = BTreeMap::new();
+    // The doors and windows in each wall as (width, height, sill), for what its sides measure less them.
+    let mut holes: BTreeMap<Id, Vec<(f64, f64, f64)>> = BTreeMap::new();
     for e in m.elements.values() {
         if let Element::Door(o) | Element::Window(o) = e
-            && let Some(host) = m.elements.id(o.host)
+            && let (Some(t), Some(host)) = (m.opening_type(e), m.elements.id(o.host))
         {
-            holes.entry(host).or_default().push(e);
+            holes.entry(host).or_default().push((t.width, t.height, o.sill));
         }
     }
     // A member's net volume by the rules of `quantities`, which the schedule's Volume follows too.
@@ -2851,15 +2748,10 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         // Its opening's middle and bottom are its family's datums' (`Model::opening_middle`), its forms drawn about them; across
         // the wall they stand off its middle as its family's origin says.
         let axis = Axis::of(wl);
-        let WallOpeningPlacement { middle, along, sill, across } = WallOpeningPlacement::new(m, wl, axis, o);
-        let u = axis.tangent(0.0);
-        let jamb = middle - along * (t.width / 2.0);
-        let family_origin = middle + along.perp() * across;
-        // Both products have their own placement relative to the wall. IFC2x3 requires every placement to have a product.
-        let place_on_wall = |w: &mut Step, point: P2| {
-            let offset = point - wl.start;
-            w.place(Some(wall_at), (offset.dot(u), offset.dot(u.perp()), sill), Some(P2(along.dot(u), along.dot(u.perp()))))
-        };
+        let ((middle, sill), across) = (m.opening_middle(o), -m.opening_origin(o)[1] + 0.0);
+        let (u, way) = (axis.tangent(0.0), axis.tangent(middle));
+        let jamb = axis.at(middle, walls::centre(m, wl)) - way * (t.width / 2.0) - wl.start;
+        let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))));
         // The hole reaches 10 mm past both faces so it cuts cleanly; through a curved wall, past its bow too.
         let bow = axis.radius().map_or(0.0, |r| {
             let inner = r - m.thickness(wl) / 2.0 - walls::centre(m, wl).abs();
@@ -2870,11 +2762,11 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let voids = m.opening_voids_local(e);
         let (opening_at, shape) = if voids.is_empty() {
             let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, m.thickness(wl) + 20.0 + 2.0 * bow));
-            (place_on_wall(&mut w, jamb), w.body(profile, 0.0, t.height, &[]))
+            (at, w.body(profile, 0.0, t.height, &[]))
         } else {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
             let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
-            (place_on_wall(&mut w, family_origin), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+            (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
         };
         let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
         w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
@@ -2897,17 +2789,16 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     }
                     items.push(set);
                 }
-                // A family made only of host cutters has an opening body, and its filling has no shape of its own.
-                let shape = if items.is_empty() { "$".to_string() } else { format!("#{}", w.tessellated(&items)) };
-                (place_on_wall(&mut w, family_origin), shape)
+                let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
+                (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             }
             None => {
                 let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, 50.0));
-                (place_on_wall(&mut w, jamb), format!("#{}", w.body(profile, 0.0, t.height, &[])))
+                (w.place(Some(at), (0.0, 0.0, 0.0), None), w.body(profile, 0.0, t.height, &[]))
             }
         };
         let (h, wd) = (real(t.height), real(t.width));
-        // A family filling is named by family and type. A project type uses its own name.
+        // Named `Family:Type` as Revit names them; a project's own type, by its name.
         let label = o.family.as_ref().map_or_else(|| o.type_name.clone(), |f| format!("{f}:{}", o.type_name));
         let name = s(&label);
         let user_operation = t.operation.and_then(Operation::ifc_door_user).map_or_else(|| "$".into(), s);
@@ -2915,14 +2806,14 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let ent = if matches!(e, Element::Door(_)) {
             let operation = Operation::ifc_door(t.operation, o.flip_hand);
             w.add(format!(
-                "IFCDOOR({},$,{name},$,{name},#{fill_at},{shape},{},{h},{wd},.DOOR.,{operation},{user_operation})",
+                "IFCDOOR({},$,{name},$,{name},#{fill_at},#{shape},{},{h},{wd},.DOOR.,{operation},{user_operation})",
                 w.guid(ELEMENT, id),
                 s(&o.mark)
             ))
         } else {
             let partitioning = Operation::ifc_window_partitioning(t.operation);
             w.add(format!(
-                "IFCWINDOW({},$,{name},$,{name},#{fill_at},{shape},{},{h},{wd},.WINDOW.,{partitioning},$)",
+                "IFCWINDOW({},$,{name},$,{name},#{fill_at},#{shape},{},{h},{wd},.WINDOW.,{partitioning},$)",
                 w.guid(ELEMENT, id),
                 s(&o.mark)
             ))
@@ -2939,20 +2830,12 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let family = o.family.as_ref().map(|name| (name.clone(), None));
         w.build((class.into(), String::new(), after, label, None, family), predefined).occurrences.push(ent);
         w.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{ent})", w.guid(FILLS, id)));
-        let nominal_area = t.width * t.height / 1e6;
-        w.quantity_set(
-            opening,
-            "BIMCraft_OpeningQuantities",
-            &[("NominalArea", "AREA", nominal_area)],
-            id,
-            (OPENING_QUANTITIES, OPENING_QUANTITY_DEFINES),
-        );
         let qto = if matches!(e, Element::Door(_)) { "Qto_DoorBaseQuantities" } else { "Qto_WindowBaseQuantities" };
         let values = [
             ("Width", "LENGTH", t.width),
             ("Height", "LENGTH", t.height),
             ("Perimeter", "LENGTH", 2.0 * (t.width + t.height)),
-            ("Area", "AREA", nominal_area),
+            ("Area", "AREA", t.width * t.height / 1e6),
         ];
         w.quantities(ent, qto, &values, id);
         // What a family's door or window is made of: its material, or the set of them.
@@ -4330,7 +4213,7 @@ mod tests {
             line.split_once('=').unwrap().1.trim_end_matches(';').to_string()
         };
         for rel in f.lines().filter(|l| l.contains("=IFCRELDEFINESBYPROPERTIES(")) {
-            let (related, set) = rel.split_once(",(").unwrap().1.split_once("),#").unwrap();
+            let (related, set) = rel.split_once("$,$,$,(").unwrap().1.split_once("),#").unwrap();
             if !related.split(',').any(|r| r == format!("#{ent}")) {
                 continue;
             }
@@ -4344,7 +4227,7 @@ mod tests {
                 .map(|q| {
                     // `IFCQUANTITYAREA('NetSideArea',$,$,12.5,$)`
                     let q = body(q.trim_start_matches('#'));
-                    let fields: Vec<&str> = q.split_once('(').unwrap().1.trim_end_matches(')').split(',').collect();
+                    let fields: Vec<&str> = q.split_once('(').unwrap().1.split(',').collect();
                     (fields[0].trim_matches('\'').to_string(), fields[3].parse().unwrap())
                 })
                 .collect();
@@ -4395,202 +4278,6 @@ mod tests {
         assert!(near(q["GrossArea"], 48.0) && near(q["NetArea"], 47.0) && near(q["Perimeter"], 28000.0), "{q:?}");
         assert!(near(q["NetVolume"], 47.0 * q["Width"] / 1e3), "{q:?}");
         dangling(&f);
-    }
-
-    fn check_shaped_window_volume(shape: crate::host_void_tests::shaped::Shape) {
-        let (s, _, window) = shape.placed();
-        let expected = 5.4 - shape.cut_volume(&s, window) / 1e9;
-        let f = export(&s.model);
-        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
-        assert!((q["NetVolume"] - expected).abs() < 1e-6, "{shape:?}: {q:?}, expected {expected} cubic metres");
-    }
-
-    #[test]
-    fn curved_wall_quantities_follow_the_exported_opening_with_a_shifted_family_origin() {
-        use crate::graphics::testing::run;
-        use crate::step::{File, V};
-
-        // Compare the opening's actual placement and body independently of the exporter’s STEP numbering.
-        fn definition(file: &File, value: &V) -> V {
-            match value {
-                V::Ref(id) => {
-                    let e = &file.entities[id];
-                    let params = e.args.iter().map(|v| definition(file, v)).collect();
-                    V::Typed(e.name.clone(), Box::new(V::List(params)))
-                }
-                V::List(items) => V::List(items.iter().map(|v| definition(file, v)).collect()),
-                v => v.clone(),
-            }
-        }
-        let export_pocket =
-            |origin_x| {
-                let mut s = Session::new();
-                let planes = if origin_x == 0 {
-                    json!([])
-                } else {
-                    json!([{"name":"Insertion","start":[origin_x,0,0],"end":[origin_x,1000,0],"up":[0,0,1],"defines_origin":true}])
-                };
-                run(
-                    &mut s,
-                    "family",
-                    json!({"name":"Pocket","category":"window","types":{"A":{}},"ref_planes":planes,
-                "parameters":[{"name":"Width","value":100},{"name":"Height","value":1000}],
-                "forms":[{"host":{"plane":crate::family::CENTER_FRONT_BACK},"void":true,"cuts":"host","from":-50,"to":50,
-                       "profile":[[-50,0],[50,0],[50,1000],[-50,1000]]}]}),
-                );
-                run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
-                let wall =
-                    run(&mut s, "wall", json!({"points":[[0,0],[2000,2000]],"arc":90,"location":"centre","height":3000,"type":"Test 300"}))
-                        ["ids"][0]
-                        .as_u64()
-                        .unwrap();
-                run(&mut s, "window", json!({"wall":wall,"offset":1400+origin_x,"sill":900,"family":"Pocket"}));
-                let ifc = export(&s.model);
-                if let Some(dir) = std::env::var_os("BIMCRAFT_OS1_REVIEW_EXPORTS") {
-                    let dir = std::path::PathBuf::from(dir);
-                    std::fs::create_dir_all(&dir).unwrap();
-                    std::fs::write(dir.join(format!("curve-origin-{origin_x}.ifc")), &ifc).unwrap();
-                }
-                let file = crate::step::parse(ifc.as_bytes()).unwrap();
-                let opening = file.entities.values().find(|e| e.name == "IFCOPENINGELEMENT").unwrap();
-                let geometry = [5, 6].map(|i| definition(&file, &opening.args[i]));
-                let q = quantities_of(&ifc, of_kind(&ifc, "IFCWALL")[0], "Qto_WallBaseQuantities");
-                (geometry, q["GrossVolume"] - q["NetVolume"], q["GrossSideArea"] - q["NetSideArea"])
-            };
-        let (opening, volume, area) = export_pocket(0);
-        let (shifted, shifted_volume, shifted_area) = export_pocket(1200);
-        assert_eq!(opening, shifted, "both placements export the same opening geometry at station 1400");
-        println!(
-            "curved wall with pocket at station 1400: origin 0 cut {volume:.9} m³ / {area:.9} m²; origin 1200 cut {shifted_volume:.9} m³ / {shifted_area:.9} m²"
-        );
-        assert!((volume - 0.01).abs() < 1e-6, "the 100 × 100 × 1000 mm pocket clears its full volume");
-        assert!(area > 0.099 && area < 0.101, "the middle section removes about 0.1 m²");
-        assert!((shifted_volume - volume).abs() < 1e-6, "the same IFC opening deducts the same volume");
-        assert!((shifted_area - area).abs() < 1e-6, "the same IFC opening deducts the same middle area");
-    }
-
-    #[test]
-    fn a_splayed_windows_net_wall_volume_follows_the_changing_section() {
-        check_shaped_window_volume(crate::host_void_tests::shaped::Shape::Splayed);
-    }
-
-    #[test]
-    fn a_splayed_windows_net_wall_volume_excludes_the_part_of_the_void_below_the_wall_base() {
-        use crate::graphics::testing::run;
-        use crate::host_void_tests::shaped::Shape;
-        let (mut s, _, window) = Shape::Splayed.placed();
-        run(&mut s, "modify", json!({"id":window, "sill":0}));
-        // The part below the wall tapers from 1300 x 200 at the exterior
-        // to 900 x 0 at the interior. Its midsection is 1100 x 100.
-        let below = (1300.0 * 200.0 + 4.0 * 1100.0 * 100.0) * 300.0 / 6.0;
-        let expected = 5.4 - (466_000_000.0 - below) / 1e9;
-        let f = export(&s.model);
-        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
-        assert!((q["NetVolume"] - expected).abs() < 1e-6, "{q:?}, expected {expected} cubic metres");
-    }
-
-    #[test]
-    fn a_half_splayed_windows_net_wall_volume_accounts_for_both_voids() {
-        check_shaped_window_volume(crate::host_void_tests::shaped::Shape::HalfSplayed);
-    }
-
-    #[test]
-    fn width_splay_ifc_side_area_deducts_the_clear_section_at_the_wall_middle() {
-        let (s, _, _) = crate::host_void_tests::shaped::width_splay("window");
-        let f = export(&s.model);
-        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
-        assert!((q["GrossSideArea"] - 15.0).abs() < 1e-6);
-        assert!((q["NetSideArea"] - 12.69).abs() < 1e-6, "{q:?}");
-    }
-
-    #[test]
-    fn a_hosted_opening_has_its_own_nominal_area_without_an_unmeasured_elevation_area() {
-        for (category, filling_class) in [("door", "IFCDOOR"), ("window", "IFCWINDOW")] {
-            let (s, _, _) = crate::host_void_tests::shaped::width_splay(category);
-            for schema in [Schema::Ifc4, Schema::Ifc4x3, Schema::Ifc2x3] {
-                let f = export_as(&s.model, Origin::Internal, schema);
-                let openings = of_kind(&f, "IFCOPENINGELEMENT");
-                assert_eq!(openings.len(), 1);
-                let nominal = quantities_of(&f, openings[0], "BIMCraft_OpeningQuantities");
-                // Nominal width × height is 1.05 × 2.10 m; the splayed hole measures 2.31 m² at mid-wall.
-                assert_eq!(nominal, BTreeMap::from([("NominalArea".to_owned(), 2.205)]), "{schema:?} {category}");
-                assert!(quantities_of(&f, openings[0], "Qto_OpeningElementBaseQuantities").is_empty());
-                assert!(quantities_of(&f, of_kind(&f, filling_class)[0], "BIMCraft_OpeningQuantities").is_empty());
-            }
-        }
-    }
-
-    fn check_splayed_family_placements_in_ifc2x3(category: &str) {
-        use crate::step::{self, V};
-
-        let (s, _, _) = crate::host_void_tests::shaped::width_splay(category);
-        let text = export_as(&s.model, Origin::Internal, Schema::Ifc2x3);
-        if let Some(folder) = std::env::var_os("BIMCRAFT_OS1_REVIEW_EXPORTS") {
-            let folder = std::path::PathBuf::from(folder);
-            std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join(format!("{category}-2x3.ifc")), &text).unwrap();
-        }
-        let file = step::parse(text.as_bytes()).unwrap();
-        let products: Vec<_> = file
-            .entities
-            .values()
-            .filter(|e| {
-                matches!(
-                    e.name.as_str(),
-                    "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY" | "IFCWALL" | "IFCOPENINGELEMENT" | "IFCDOOR" | "IFCWINDOW"
-                )
-            })
-            .collect();
-        for (&id, _) in file.entities.iter().filter(|(_, e)| e.name == "IFCLOCALPLACEMENT") {
-            let owners = products.iter().filter(|e| e.args[5] == V::Ref(id)).count();
-            assert_eq!(owners, 1, "{category}: IFC2x3 requires exactly one placed product for placement #{id}");
-        }
-    }
-
-    #[test]
-    fn the_splayed_door_in_ifc2x3_uses_one_product_per_placement() {
-        check_splayed_family_placements_in_ifc2x3("door");
-    }
-
-    #[test]
-    fn the_splayed_window_in_ifc2x3_uses_one_product_per_placement() {
-        check_splayed_family_placements_in_ifc2x3("window");
-    }
-
-    #[test]
-    fn width_splay_door_and_window_ifc_base_quantities_keep_the_nominal_area() {
-        for (category, entity, qto) in [("door", "IFCDOOR", "Qto_DoorBaseQuantities"), ("window", "IFCWINDOW", "Qto_WindowBaseQuantities")]
-        {
-            let (s, _, _) = crate::host_void_tests::shaped::width_splay(category);
-            let f = export(&s.model);
-            let q = quantities_of(&f, of_kind(&f, entity)[0], qto);
-            assert!((q["Area"] - 2.205).abs() < 1e-6, "{q:?}");
-        }
-    }
-
-    #[test]
-    fn an_arch_to_rect_windows_net_wall_volume_follows_its_changing_section() {
-        check_shaped_window_volume(crate::host_void_tests::shaped::Shape::ArchToRect);
-    }
-
-    #[test]
-    fn a_roof_attached_walls_net_volume_includes_its_splayed_opening() {
-        use crate::graphics::testing::run;
-        use crate::host_void_tests::shaped::Shape;
-        let (mut s, wall, window) = Shape::Splayed.placed();
-        let roof = run(&mut s, "roof", json!({"boundary": [[0,0],[6000,0],[6000,5000],[0,5000]], "slope":30, "overhang":0}));
-        run(&mut s, "modify", json!({"id":wall, "attach_top":roof["id"]}));
-        let mesh = s.model.opening_voids(&s.model.elements[&window]);
-        let top = mesh.iter().flatten().flatten().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
-        let prisms = walls::prisms(&s.model, wall, false);
-        assert!(!prisms.is_empty());
-        assert!(prisms.iter().all(|prism| prism.ring.iter().all(|p| prism.top.at(*p) > top)), "the entire void is below the clipped top");
-        let f = export(&s.model);
-        let q = quantities_of(&f, of_kind(&f, "IFCWALL")[0], "Qto_WallBaseQuantities");
-        let cut = Shape::Splayed.cut_volume(&s, window) / 1e9;
-        assert!((q["GrossVolume"] - q["NetVolume"] - cut).abs() < 1e-6, "{q:?}, expected a reduction of {cut} cubic metres");
-        // Width and height both taper. The middle slice differs from the average area across the wall thickness.
-        assert!((q["GrossSideArea"] - q["NetSideArea"] - 1.54).abs() < 1e-6, "{q:?}");
     }
 
     #[test]

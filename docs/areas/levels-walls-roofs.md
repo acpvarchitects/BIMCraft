@@ -151,14 +151,11 @@ Volume Computations) room areas are measured at the walls' faces instead (`face_
 takes that outline, and its `Qto_SpaceBaseQuantities` give both whichever is set: `GrossFloorArea` and `GrossPerimeter` at
 the centre lines, `NetFloorArea` and `NetPerimeter` at the faces, `Height` (the room's Unbounded Height) and `GrossVolume` and `NetVolume`. Walls, slabs, doors and windows
 carry theirs too (`ifc::wall_quantities`): a wall its `Length` on its axis, `Width`, `Height` and side and volume, gross and less the
-doors and windows in it. For an opening cut by its family's voids, `NetVolume` deducts their intersection with the wall.
-`NetSideArea` deducts the opening's area on the wall's middle surface, following the length of a curved wall.
-Overlapping voids remove the shared material once. A level wall measures its gross volume along its axis, with joins aside.
-An attached wall omits `Height` because it varies and integrates its clipped prisms, including joins. Side areas are omitted
-for an attached wall of unknown thickness.
-
-A level slab reports `Width` (depth), `Perimeter` and area and volume less its openings. A sloped or shaped slab reports
-`Width` and volumes. A door or window reports `Width`, `Height`, `Perimeter` and `Area`. Ceilings carry `Qto_CoveringBaseQuantities`: their thickness (`Width`),
+doors and windows in it (each cut to its height; joins aside). An attached wall omits `Height`, as it varies; its gross/net
+volumes integrate the same clipped prisms as its geometry (including joins), and its side areas are those volumes over its thickness
+(none for a wall of a type the project lacks, which is 0 thick);
+a level slab its `Width` (depth), `Perimeter` and area and volume less its openings, a sloped or shaped one its `Width` and volumes; a door or window
+its `Width`, `Height`, `Perimeter` and `Area`. Ceilings carry `Qto_CoveringBaseQuantities`: their thickness (`Width`),
 `GrossArea` and `NetArea` less their openings and intersecting shafts. Roofs carry `Qto_RoofBaseQuantities`: `GrossArea`
 and `NetArea` along their planes (including shaped tops), and `ProjectedArea` in plan. Gross and projected areas exclude
 courtyards, net also openings and intersecting shafts; extruded and joined roofs measure their actual faces. A roof whose faces
