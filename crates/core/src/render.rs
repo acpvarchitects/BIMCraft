@@ -3960,7 +3960,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
                 component(&mut d, m, &pieces);
             }
         }
-        // Its model lines (FE-15) the plan sees between its cut plane and its view depth, in projection, as Revit draws them.
+        // Project the model lines (FE-15) that the plan sees between its cut plane and its view depth.
         for ([a, b], sub) in m.component_model_lines(c, Some(d.detail), true) {
             if model_line_in_plan([a, b], &range) {
                 d.sub(sub);

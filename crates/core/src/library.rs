@@ -1408,9 +1408,9 @@ impl Model {
             f.forms.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
             f.forms.iter_mut().flat_map(|x| x.all_lines_mut()).for_each(|l| (l.id, l.guid) = (0, Guid::default()));
             f.symbols.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-            f.model_lines.iter_mut().for_each(|x| x.id = 0);
             f.connectors.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-            // A plane's and a line's GUIDs stay: the forms and lines drawn on them name them by it.
+            // Dimensions name model lines by GUID. Forms and lines also name their host planes and reference lines by GUID.
+            f.model_lines.iter_mut().for_each(|x| x.id = 0);
             f.planes.iter_mut().filter(|x| !x.datum()).for_each(|x| x.id = 0);
             f.lines.iter_mut().for_each(|x| x.id = 0);
             f.dimensions.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
