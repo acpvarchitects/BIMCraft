@@ -202,6 +202,7 @@ impl Family {
             .iter()
             .filter(move |n| n.family.category == of)
             .flat_map(|n| n.family.types.keys().map(move |ty| (n.name.as_str(), ty.as_str())))
+            .filter(|(family, ty)| valid_choice_names(family, ty))
     }
 
     /// Whether `v` is a value family type parameter `p` may hold: none, or a family it nests of `p`'s category and one of that

@@ -1856,20 +1856,20 @@ pub(crate) fn read(p: &Parameter, v: &Value) -> Result<Val, String> {
             }
         }
         // A family the family nests and one of its types, or none: which, `Family::choice_ok` says.
-        Kind::FamilyType => {
-            fn shaped(s: &Value) -> Option<&str> {
-                s.as_str().filter(|t| t.chars().count() <= MAX_TEXT && !t.chars().any(char::is_control))
-            }
-            match v {
-                Value::Null => Ok(Val::no_choice()),
-                Value::Object(o) if o.len() == 2 => match (o.get("family").and_then(shaped), o.get("type").and_then(shaped)) {
-                    (Some(f), Some(t)) if !f.is_empty() => Ok(Val::Choice { family: f.to_string(), type_name: t.to_string() }),
-                    _ => Err(choice_shape(p, v)),
-                },
+        Kind::FamilyType => match v {
+            Value::Null => Ok(Val::no_choice()),
+            Value::Object(o) if o.len() == 2 => match (o.get("family").and_then(Value::as_str), o.get("type").and_then(Value::as_str)) {
+                (Some(f), Some(t)) if valid_choice_names(f, t) => Ok(Val::Choice { family: f.to_string(), type_name: t.to_string() }),
                 _ => Err(choice_shape(p, v)),
-            }
-        }
+            },
+            _ => Err(choice_shape(p, v)),
+        },
     }
+}
+
+/// Whether these two names can be supplied as a Family Type parameter value.
+fn valid_choice_names(family: &str, ty: &str) -> bool {
+    !family.is_empty() && [family, ty].into_iter().all(|name| name.chars().count() <= MAX_TEXT && !name.chars().any(char::is_control))
 }
 
 /// Why `v` isn't a value family type parameter `p` holds.
