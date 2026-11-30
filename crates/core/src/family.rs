@@ -3053,9 +3053,16 @@ impl Family {
             } else {
                 None
             };
-            let reaches = |cut: &nested::HostCutter, cuts: &mut csg::Meter| match &profile {
-                Some((regions, frame, ends)) => cut.reaches_profile(frame, regions, *ends, cuts),
-                None => Ok(true),
+            // Compute each island's bounds once, when a cutter first reaches this form.
+            let profile = profile.as_ref();
+            let mut islands = None;
+            let mut reaches = |cut: &nested::HostCutter, cuts: &mut csg::Meter| {
+                let Some((regions, frame, ends)) = profile else { return Ok(true) };
+                let islands = match &mut islands {
+                    Some(ready) => ready,
+                    slot @ None => slot.insert(nested::profile_islands(regions, cuts)?),
+                };
+                cut.reaches_islands(frame, islands, *ends, cuts)
             };
             let mut done: BTreeSet<usize> = BTreeSet::new();
             let mut first = None;

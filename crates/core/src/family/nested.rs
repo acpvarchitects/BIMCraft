@@ -179,11 +179,32 @@ fn footprints_apart([a, b]: [P2; 2], [c, d]: [P2; 2], tol: f64) -> bool {
     a.0 > d.0 + tol || b.0 < c.0 - tol || a.1 > d.1 + tol || b.1 < c.1 - tol
 }
 
+/// A profile island and its outer bounds, shared by every cutter of this extrusion.
+pub(super) struct ProfileIsland<'a> {
+    region: &'a crate::geom::Region,
+    bounds: [P2; 2],
+}
+
+pub(super) fn profile_islands<'a>(regions: &'a [crate::geom::Region], budget: &mut csg::Meter) -> Result<Vec<ProfileIsland<'a>>, String> {
+    regions
+        .iter()
+        .map(|region| {
+            budget.spend(region.outer.len())?;
+            Ok(ProfileIsland { region, bounds: footprint_bounds(region.outer.iter().copied()) })
+        })
+        .collect()
+}
+
 /// A closed island intersects a rectangle if its boundary crosses or lies in the rectangle, or if
 /// the island encloses the rectangle. Holes are resolved against the actual cutter faces later.
-fn bounds_reach_island([lo, hi]: [P2; 2], regions: &[crate::geom::Region], tol: f64, budget: &mut csg::Meter) -> Result<bool, String> {
+fn bounds_reach_island([lo, hi]: [P2; 2], islands: &[ProfileIsland<'_>], tol: f64, budget: &mut csg::Meter) -> Result<bool, String> {
     let (lo, hi) = (lo - P2(tol, tol), hi + P2(tol, tol));
-    for region in regions {
+    for island in islands {
+        budget.spend(1)?;
+        if footprints_apart(island.bounds, [lo, hi], 0.0) {
+            continue;
+        }
+        let region = island.region;
         budget.spend(region.outer.len())?;
         if crate::geom::contains(&region.outer, lo) {
             return Ok(true);
@@ -241,12 +262,24 @@ fn face_in_slab(tri: [P3; 3], ends: [f64; 2], middle: f64, polygon: &mut Vec<P2>
 }
 
 impl HostCutter {
-    /// Whether this cutter's footprint in the extrusion's plane meets any filled profile region.
-    /// A cutter wholly inside an existing hole or between islands leaves profile drilling available.
-    pub(super) fn reaches_profile(
+    /// A single cutter/profile pair, including the cost of finding the islands' bounds.
+    #[cfg(test)]
+    fn reaches_profile(
         &self,
         frame: &Frame,
         regions: &[crate::geom::Region],
+        ends: [f64; 2],
+        budget: &mut csg::Meter,
+    ) -> Result<bool, String> {
+        self.reaches_islands(frame, &profile_islands(regions, budget)?, ends, budget)
+    }
+
+    /// Whether this cutter's footprint in the extrusion's plane meets any filled profile region.
+    /// A cutter wholly inside an existing hole or between islands leaves profile drilling available.
+    pub(super) fn reaches_islands(
+        &self,
+        frame: &Frame,
+        islands: &[ProfileIsland<'_>],
         ends: [f64; 2],
         budget: &mut csg::Meter,
     ) -> Result<bool, String> {
@@ -273,7 +306,7 @@ impl HostCutter {
             let [x, y, _] = project(world);
             P2(x, y)
         }));
-        if !bounds_reach_island([lo, hi], regions, tol, budget)? {
+        if !bounds_reach_island([lo, hi], islands, tol, budget)? {
             return Ok(false);
         }
         let z_tol = csg::EPS * dot(z, z).sqrt() / det.abs();
@@ -304,8 +337,8 @@ impl HostCutter {
         // A cutter can enclose the whole region with all its boundary faces outside the profile.
         // If no face touches, the connected extrusion lies entirely inside or outside: one point decides.
         if !section.is_empty() {
-            budget.spend(regions.len())?;
-            for point in regions.iter().filter_map(|region| region.outer.first().copied()) {
+            budget.spend(islands.len())?;
+            for point in islands.iter().filter_map(|island| island.region.outer.first().copied()) {
                 if !footprints_apart([point, point], cutter, tol) {
                     budget.spend(section.len())?;
                     if crate::geom::contains_edges(section.iter().copied(), point) {
@@ -314,12 +347,14 @@ impl HostCutter {
                 }
             }
         }
-        for region in regions {
-            budget.spend(region.outer.len() + region.holes.len())?;
-            let bounds = footprint_bounds(region.outer.iter().copied());
+        for island in islands {
+            budget.spend(1)?;
+            let bounds = island.bounds;
             if footprints_apart(bounds, cutter, tol) {
                 continue;
             }
+            let region = island.region;
+            budget.spend(region.holes.len())?;
             // A hole disjoint from the complete cutter cannot contain a projected vertex or touch any cutter edge.
             let mut holes = Vec::new();
             for hole in &region.holes {
