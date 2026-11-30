@@ -179,6 +179,25 @@ fn footprints_apart([a, b]: [P2; 2], [c, d]: [P2; 2], tol: f64) -> bool {
     a.0 > d.0 + tol || b.0 < c.0 - tol || a.1 > d.1 + tol || b.1 < c.1 - tol
 }
 
+/// A closed island intersects a rectangle if its boundary crosses or lies in the rectangle, or if
+/// the island encloses the rectangle. Holes are resolved against the actual cutter faces later.
+fn bounds_reach_island([lo, hi]: [P2; 2], regions: &[crate::geom::Region], tol: f64, budget: &mut csg::Meter) -> Result<bool, String> {
+    let (lo, hi) = (lo - P2(tol, tol), hi + P2(tol, tol));
+    for region in regions {
+        budget.spend(region.outer.len())?;
+        if crate::geom::contains(&region.outer, lo) {
+            return Ok(true);
+        }
+        for (a, b) in crate::geom::ring_edges(&region.outer) {
+            budget.spend(4)?;
+            if crate::render::clip(a, b, lo, hi).is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Two disjoint segments are closest at an endpoint of at least one of them. Test each ring vertex
 /// against the three triangle edges and each triangle vertex against the ring edges, including edges seen end on.
 fn touches_triangle(ring: &[P2], tri: &[P2; 3], tol: f64) -> bool {
@@ -245,6 +264,18 @@ impl HostCutter {
         };
         // Convert the kernel's world-space tolerance into this frame, including along the extrusion axis.
         let tol = csg::EPS * (dot(x, x).max(dot(y, y)) + dot(x, y).abs()).sqrt() / det.abs();
+        // All of the cutter projects into the rectangle spanned by its eight world-space bounds corners.
+        // If an outer ring neither enters nor contains that rectangle, no face can reach that island.
+        budget.spend(8)?;
+        let (lo, hi) = self.bounds;
+        let [lo, hi] = footprint_bounds((0..8).map(|corner| {
+            let world = std::array::from_fn(|axis| if corner & (1 << axis) == 0 { lo[axis] } else { hi[axis] });
+            let [x, y, _] = project(world);
+            P2(x, y)
+        }));
+        if !bounds_reach_island([lo, hi], regions, tol, budget)? {
+            return Ok(false);
+        }
         let z_tol = csg::EPS * dot(z, z).sqrt() / det.abs();
         let slab = [ends[0] - z_tol, ends[1] + z_tol];
         let middle = (ends[0] + ends[1]) * 0.5;

@@ -454,7 +454,12 @@ fn nested_cut_host_removes_the_enclosed_solid_at_either_side_of_a_section_vertex
         assert!(expected.is_empty(), "the direct mesh cut consumes the entire solid");
         raw["nested"][0]["cut_host"] = json!(true);
         let nested = measured(raw);
-        println!("host y={y}: off {off:?}, direct {expected:?}, nested {nested:?} mm³");
+        println!(
+            "host y={y}: off {} mm³, direct {} mm³, nested {} mm³",
+            off.iter().sum::<f64>().abs(),
+            expected.iter().sum::<f64>().abs(),
+            nested.iter().sum::<f64>().abs()
+        );
         assert_eq!(nested, expected);
     }
 }
@@ -474,13 +479,13 @@ fn nested_cut_host_builds_256_triangular_plates_with_32_cylinders_clear_of_their
         let limit = cuts.left();
         let values = f.values("A", &Default::default()).unwrap();
         let result = f.build_with_nested(&values, &mut Default::default(), &mut cuts, &mut Default::default());
-        println!("{} plates × {} cylinders: spent {} of {limit} work units", f.forms.len(), f.nested_instances.len(), limit - cuts.left());
-        result.unwrap()
+        (result.unwrap(), limit - cuts.left())
     };
-    let off = build(&raw);
+    let (off, disabled_work) = build(&raw);
+    assert_eq!(disabled_work, 0);
     assert_eq!(off.len(), 256);
     raw["nested"][0]["cut_host"] = json!(true);
-    let on = build(&raw);
+    let (on, enabled_work) = build(&raw);
     assert_eq!(on.len(), off.len());
     for (on, off) in on.iter().zip(&off) {
         assert_eq!(on.tris, off.tris);
@@ -488,16 +493,32 @@ fn nested_cut_host_builds_256_triangular_plates_with_32_cylinders_clear_of_their
         assert_eq!(on.keys, off.keys);
     }
 
+    // Moving the same cylinders beyond the plates' bounding boxes removes only the profile checks.
+    let mut distant = raw.clone();
+    for instance in distant["nested_instances"].as_array_mut().unwrap() {
+        let x = instance["at"][0].as_u64().unwrap();
+        instance["at"][0] = json!(x + 2000);
+    }
+    let (outside, distant_work) = build(&distant);
+    assert_eq!(outside.len(), off.len());
+    assert!(distant_work < enabled_work);
+    println!(
+        "8192 disjoint cutter/plate pairs: {} work units in profile checks, {enabled_work} in the full build; {} plates with switch off, {} with switch on",
+        enabled_work - distant_work,
+        off.len(),
+        on.len()
+    );
+
     // The cylinder centre is still outside x+y=1000, but its radius now reaches material.
     raw["forms"].as_array_mut().unwrap().truncate(1);
     raw["nested_instances"].as_array_mut().unwrap().truncate(1);
     raw["nested_instances"][0]["at"] = json!([503, 503]);
-    let nested = crate::ifc_geometry_tests::volume(&build(&raw)[0].tris);
+    let nested = crate::ifc_geometry_tests::volume(&build(&raw).0[0].tris);
     raw["nested"][0]["cut_host"] = json!(false);
     let mut direct = raw["nested"][0]["family"]["forms"][0].clone();
     direct["circle"]["centre"] = json!([503, 503]);
     raw["forms"].as_array_mut().unwrap().push(direct);
-    let expected = crate::family::without_drilling(|| crate::ifc_geometry_tests::volume(&build(&raw)[0].tris));
+    let expected = crate::family::without_drilling(|| crate::ifc_geometry_tests::volume(&build(&raw).0[0].tris));
     let whole = crate::ifc_geometry_tests::volume(&off[0].tris);
     println!("cylinder crossing the diagonal: off {whole:.6}, direct {expected:.6}, nested {nested:.6} mm³");
     assert!(expected < whole - 1.0);
