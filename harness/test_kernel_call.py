@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import kernel_call
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +92,34 @@ class KernelCallTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.install(f"import json\nprint(json.dumps({reply!r}))\n")
                 self.assertEqual(self.call(case)["status"], "refused")
+
+    def test_mesh_field_must_be_text_when_present(self):
+        reply = self.archived(SOLID)
+        for mesh in (None, False, [], {}):
+            with self.subTest(mesh=mesh):
+                self.install(f"import json\nprint(json.dumps({dict(reply, mesh=mesh)!r}))\n")
+                result = self.call()
+                self.assertEqual(result["status"], "refused")
+                self.assertIn("mesh", result["reason"])
+
+    def test_finished_worker_group_is_cleaned_before_the_leader_is_reaped(self):
+        self.install(f"import json\nprint(json.dumps({self.archived(SOLID)!r}))\n")
+        signal_group = os.killpg
+        cleaned = []
+
+        def observe(group, sig):
+            event = os.waitid(os.P_PID, group, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            self.assertIsNotNone(event)
+            self.assertEqual(event.si_pid, group)
+            cleaned.append(group)
+            return signal_group(group, sig)
+
+        with mock.patch.object(kernel_call.os, "killpg", side_effect=observe):
+            reply = kernel_call.call(self.worker, SOLID, time_s=2, memory_mib=96)
+        self.assertEqual(reply["status"], "ok")
+        self.assertEqual(len(cleaned), 1)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(cleaned[0], os.WNOHANG)
 
     def test_wrong_case_bad_volume_and_incomplete_reply_are_refused(self):
         reply = self.archived(SOLID)
