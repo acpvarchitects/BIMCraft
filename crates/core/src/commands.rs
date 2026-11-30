@@ -16996,7 +16996,7 @@ fn nested_edits(c: &str, name: &str, f: &mut crate::family::Family, p: &Value, p
     }
     if let Some(v) = p.get("nest").filter(|v| !v.is_null()) {
         if !v.is_object() {
-            return Err(bad(c, "`nest` is {path | definition, name?, overwrite?, shared_nested?}: a family loaded into this one"));
+            return Err(bad(c, "`nest` is {path | definition, name?, overwrite?, shared_nested?, cut_host?} or {name, cut_host}"));
         }
         let cut_host = v
             .get("cut_host")
