@@ -195,9 +195,14 @@ fn face_in_slab(tri: [P3; 3], ends: [f64; 2], middle: f64, polygon: &mut Vec<P2>
     let mut start = None;
     for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
         let p = P2(a[0], a[1]);
-        let q = P2(b[0], b[1]);
         let (za, zb) = (a[2], b[2]);
-        let at = |z| p + (q - p) * ((z - za) / (zb - za));
+        // Adjacent faces traverse their shared edge in opposite directions. Interpolate from the
+        // same endpoint so their section segments meet exactly for the ray-crossing test.
+        let (bottom, top) = if za <= zb { (a, b) } else { (b, a) };
+        let at = |z| {
+            let t = (z - bottom[2]) / (top[2] - bottom[2]);
+            P2(bottom[0] + (top[0] - bottom[0]) * t, bottom[1] + (top[1] - bottom[1]) * t)
+        };
         if (low..=high).contains(&za) {
             polygon.push(p);
         }
