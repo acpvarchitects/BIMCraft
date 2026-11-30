@@ -597,6 +597,7 @@ impl FamilyEditor {
     /// The view shown, drawn again when what it shows or how it's looked at changes.
     fn refresh_view(&mut self, ctx: &Context, base: &Model, which: Which, size: [u32; 2], revision: Option<u64>) {
         let (zoom, pan) = self.views.frames.get(&which).copied().unwrap_or((1.0, (0.0, 0.0)));
+        let graphics = self.views.kept.key(Some(which));
         let key = {
             let mut h = DefaultHasher::new();
             (
@@ -615,7 +616,7 @@ impl FamilyEditor {
                 None => self.family().ok().map(|f| serde_json::to_string(&f).unwrap_or_default()).hash(&mut h),
             }
             // The view's own graphics and range (FE-18).
-            self.views.kept.key(Some(which)).hash(&mut h);
+            graphics.hash(&mut h);
             (base.materials.len(), base.images.len()).hash(&mut h);
             // The form being sketched again, which the view leaves out.
             self.sketch.as_ref().and_then(|s| s.index).hash(&mut h);
@@ -626,15 +627,14 @@ impl FamilyEditor {
             return;
         }
         let kept = self.views.fitted;
-        let graphics = self.views.kept.key(Some(which));
         let drawn = self.staged(base, which).and_then(|mut st| {
-            // What the fit depends on: the view, its size and its graphics, and not the family. A view is fitted to the room
-            // the family takes up when it is first shown and when Zoom to Fit asks (`refit`); an edit keeps the frame it had,
-            // as Revit's views do. A drag that takes a form past the room would otherwise zoom the view out under the hand,
-            // frame after frame (FE-26).
+            // Fit the visible family when the view is first shown, its pane changes size or Zoom to Fit clears the frame.
+            // Zoom and pan are relative to this frame. Changing Visibility/Graphics redraws the visible elements around
+            // the same world point and at the same scale. Dragging or copying a form beyond the frame likewise keeps
+            // the view in place (FE-26).
             let fit_key = {
                 let mut h = DefaultHasher::new();
-                (which, size, &graphics).hash(&mut h);
+                (which, size).hash(&mut h);
                 h.finish()
             };
             let fitted = match kept {

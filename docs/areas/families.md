@@ -1352,9 +1352,9 @@ FE-26 (`family/handles.rs`, `editor/shape_handles.rs`), what a drag lines up wit
   (`apply_edits` through `shift_sketch_point`, as a move does): a face aligned to a plane keeps the formula that places each of its
   corners along it, so the side next to it dragged afterwards takes the corner along the aligned face and the solid keeps its
   square corners.
-- **The view stays where it is.** A family view is fitted to the room the family takes up when it is first shown and when Zoom to
-  Fit asks; an edit, a drag or a copy past the room keeps the frame it had, as Revit's views do (the fit's key is the view, its
-  size and its graphics, `editor/views.rs`), so a drag never zooms the view under the hand.
+- **The view stays where it is.** A family plan or elevation fits the visible geometry when it first opens, when the pane
+  changes size and when Zoom to Fit is used. Changing Visibility/Graphics keeps the same world point at the centre and the
+  same scale. Editing, dragging or copying a form past the visible area also preserves the frame (`editor/views.rs`).
 
 Wherever a handle shows, it drags (FE-25, `editor/handle_params.rs`). A side or an end whose place is a parameter's, through a
 labelled dimension (`Family::edge_held`, `end_held`, which name a label before a lock or EQ on the same side, whichever dimension
