@@ -5,7 +5,7 @@
 
 #[path = "../../../harness/facade.rs"]
 mod facade;
-use facade::{params, Params, Times};
+use facade::{Params, Times, params};
 
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
