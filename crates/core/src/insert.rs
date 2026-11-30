@@ -790,3 +790,6 @@ mod tests {
         assert_eq!(s.model.check(), Ok(()));
     }
 }
+
+#[cfg(test)]
+mod makemut_tests;
