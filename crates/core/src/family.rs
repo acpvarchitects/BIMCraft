@@ -4933,4 +4933,21 @@ mod tests {
             .unwrap_err();
         assert!(e.contains("balanced"), "{e}");
     }
+
+    #[test]
+    fn bound_choice_trial_keys_keep_exact_currency_and_empty_images_distinct() {
+        use std::collections::HashSet;
+
+        let lower = Currency::parse("922337203685477.5806").unwrap();
+        let upper = Currency::parse("922337203685477.5807").unwrap();
+        assert_ne!(lower, upper);
+        assert_eq!(lower.number().to_bits(), upper.number().to_bits());
+        let prices = HashSet::from([lower, upper].map(|price| ChoiceTrialInput::from(Val::Currency(price))));
+        assert_eq!(prices.len(), 2, "exact prices need separate trial keys even when their numeric projections coincide");
+
+        let empty_image = ChoiceTrialInput::from(Val::Empty);
+        let zero = ChoiceTrialInput::from(Val::Number(0.0));
+        let empty_text = ChoiceTrialInput::from(Val::Text(String::new()));
+        assert_eq!(HashSet::from([empty_image, zero, empty_text]).len(), 3);
+    }
 }
