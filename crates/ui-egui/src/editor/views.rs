@@ -1710,6 +1710,7 @@ impl FamilyEditor {
         });
         // A box let go where it began (a slow or a shaky click, which egui calls a drag) is the click there (FE-20).
         let box_click = self.selection.box_click(ui, &response);
+        let selection_click = idle || (free_selection && box_click.is_some());
         // An adaptive family's views only show it: its tools are in {3D}.
         if editable
             && (response.clicked() || box_click.is_some())
@@ -1823,7 +1824,7 @@ impl FamilyEditor {
             } else if on_handle(p) || (stepped && grips.iter().any(|(_, at)| at.distance(p) <= super::pivot::REACH)) {
                 // Leave a shape handle or grip ready to drag its selected element.
             } else if let Some(hit) = dims::clicked(&marks, &self.dimensions, selected_dim, align_lock, &locks, p, &on_screen)
-                .filter(|hit| !matches!(hit, Clicked::Select(_)) || !idle)
+                .filter(|hit| !matches!(hit, Clicked::Select(_)) || !selection_click)
             {
                 let lengths = match &hit {
                     Clicked::Lock(g, _) => marks
@@ -1834,8 +1835,8 @@ impl FamilyEditor {
                     _ => Vec::new(),
                 };
                 on_dims = Some((hit, lengths));
-            } else if idle {
-                // The idle click takes the lit candidate even when filtering leaves only one, or Tab has wrapped.
+            } else if selection_click {
+                // A box released where it began uses the same filtered candidates as a stationary click.
                 select = Some(click_candidate(p));
             } else if let Some(i) = super::connector_marks::pick(&connector_marks, &project, p) {
                 select = Some(Some(Picked::Connector(i)));
