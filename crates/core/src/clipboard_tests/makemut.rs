@@ -9,7 +9,7 @@ use std::sync::Arc;
 fn makemut_paste_keeps_unrelated_chunks_and_the_wall_doors_exact_output() {
     let mut s = Session::new();
     let wall = ids(&run(&mut s, "wall", json!({"points":[[0,0],[6000,0]]})))[0];
-    let door = run(&mut s, "door", json!({"at":[1200,0],"mark":"D01"}))["id"].as_u64().unwrap();
+    let door = run(&mut s, "door", json!({"at":[1200,0],"mark":"1"}))["id"].as_u64().unwrap();
     // Sparse IDs put old elements in two distinct 1,024-ID chunks, and new ones into a third.
     s.model_mut().next_id = 105471;
     let far = ids(&run(&mut s, "wall", json!({"points":[[20000,0],[26000,0]]})))[0];
@@ -36,7 +36,7 @@ fn makemut_paste_keeps_unrelated_chunks_and_the_wall_doors_exact_output() {
     let Some(Element::Door(original)) = before.elements.get(door) else { panic!("expected source door") };
     let mut d = original.clone();
     d.host = w_guid;
-    d.mark = "D02".into();
+    d.mark = "2".into();
     for (id, g, e) in [(new_wall, w_guid, Element::Wall(w)), (new_door, d_guid, Element::Door(d))] {
         assert_eq!(expected.fresh_id(), id);
         expected.elements.insert_as(id, g, e).unwrap();
