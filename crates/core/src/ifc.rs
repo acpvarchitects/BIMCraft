@@ -2853,8 +2853,13 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let axis = Axis::of(wl);
         let WallOpeningPlacement { middle, along, sill, across } = WallOpeningPlacement::new(m, wl, axis, o);
         let u = axis.tangent(0.0);
-        let jamb = middle - along * (t.width / 2.0) - wl.start;
-        let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(along.dot(u), along.dot(u.perp()))));
+        let jamb = middle - along * (t.width / 2.0);
+        let family_origin = middle + along.perp() * across;
+        // Both products have their own placement relative to the wall. IFC2x3 requires every placement to have a product.
+        let place_on_wall = |w: &mut Step, point: P2| {
+            let offset = point - wl.start;
+            w.place(Some(wall_at), (offset.dot(u), offset.dot(u.perp()), sill), Some(P2(along.dot(u), along.dot(u.perp()))))
+        };
         // The hole reaches 10 mm past both faces so it cuts cleanly; through a curved wall, past its bow too.
         let bow = axis.radius().map_or(0.0, |r| {
             let inner = r - m.thickness(wl) / 2.0 - walls::centre(m, wl).abs();
@@ -2865,11 +2870,11 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let voids = m.opening_voids_local(e);
         let (opening_at, shape) = if voids.is_empty() {
             let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, m.thickness(wl) + 20.0 + 2.0 * bow));
-            (at, w.body(profile, 0.0, t.height, &[]))
+            (place_on_wall(&mut w, jamb), w.body(profile, 0.0, t.height, &[]))
         } else {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
             let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
-            (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+            (place_on_wall(&mut w, family_origin), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
         };
         let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
         w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
@@ -2894,11 +2899,11 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 }
                 // A family made only of host cutters has an opening body, and its filling has no shape of its own.
                 let shape = if items.is_empty() { "$".to_string() } else { format!("#{}", w.tessellated(&items)) };
-                (w.place(Some(at), (t.width / 2.0, across, 0.0), None), shape)
+                (place_on_wall(&mut w, family_origin), shape)
             }
             None => {
                 let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, 50.0));
-                (w.place(Some(at), (0.0, 0.0, 0.0), None), format!("#{}", w.body(profile, 0.0, t.height, &[])))
+                (place_on_wall(&mut w, jamb), format!("#{}", w.body(profile, 0.0, t.height, &[])))
             }
         };
         let (h, wd) = (real(t.height), real(t.width));
