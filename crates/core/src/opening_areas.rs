@@ -1,5 +1,8 @@
 //! The smallest clear cross section through a hosted opening, in the family's local XZ planes.
 
+mod curved;
+mod passages;
+
 use crate::model::{Element, Model, Opening};
 use crate::view3d::P3;
 
@@ -13,11 +16,12 @@ pub(crate) fn clear_area(m: &Model, e: &Element, o: &Opening) -> Option<f64> {
     if voids.is_empty() {
         return None;
     }
-    let half = m.thickness(m.wall(o.host)?) / 2.0;
+    let wall = m.wall(o.host)?;
+    let half = m.thickness(wall) / 2.0;
     let middle = m.opening_origin(o)[1];
     let mut disjoint: Vec<Vec<[P3; 3]>> = Vec::new();
     let mut meter = crate::csg::Meter::default();
-    for mut mesh in voids {
+    for mut mesh in voids.into_iter().flat_map(passages::shells) {
         for other in &disjoint {
             if !mesh.is_empty() && !crate::csg::misses(&mesh, other) {
                 mesh = crate::csg::subtract(&mesh, other, &mut meter).ok()?;
@@ -27,7 +31,15 @@ pub(crate) fn clear_area(m: &Model, e: &Element, o: &Opening) -> Option<f64> {
             disjoint.push(mesh);
         }
     }
-    Some(minimum_section(&disjoint, middle - half, middle + half))
+    let axis = crate::walls::Axis::of(wall);
+    let (low, high) = if axis.arc().is_some() {
+        let faces = crate::walls::faces(m, wall);
+        curved::in_wall_depths(&mut disjoint, axis, faces, m.opening_placement(o)?, &mut meter)?;
+        (faces.1, faces.0)
+    } else {
+        (middle - half, middle + half)
+    };
+    passages::clear_section(&disjoint, low, high, &mut meter)
 }
 
 /// A change in the section-area polynomial at a mesh vertex. Between vertices the section's corners move linearly,
@@ -73,13 +85,21 @@ fn triangle_changes([p, q, r]: &[P3; 3], events: &mut Vec<Change>) {
 
 /// Sweep through the vertex depths once, testing both inside limits at discontinuities and any interior minimum.
 /// Including the two wall faces as stations also detects an interval where no cutter passes through.
-fn minimum_section(meshes: &[Vec<[P3; 3]>], low: f64, high: f64) -> f64 {
+fn minimum_section<'a>(meshes: impl IntoIterator<Item = &'a Vec<[P3; 3]>>, low: f64, high: f64) -> f64 {
     if high <= low {
         return 0.0;
     }
     let mut events = vec![Change { at: low, ..Default::default() }, Change { at: high, ..Default::default() }];
-    for triangle in meshes.iter().flatten() {
+    let (mut first, mut last) = (f64::INFINITY, f64::NEG_INFINITY);
+    for triangle in meshes.into_iter().flatten() {
+        for p in triangle {
+            first = first.min(p[1]);
+            last = last.max(p[1]);
+        }
         triangle_changes(triangle, &mut events);
+    }
+    if first > low + SAME_DEPTH || last < high - SAME_DEPTH {
+        return 0.0;
     }
     let face_tolerance = SAME_DEPTH.min((high - low) * 0.25);
     for change in &mut events {
