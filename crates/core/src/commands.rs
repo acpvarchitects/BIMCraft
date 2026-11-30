@@ -17676,7 +17676,7 @@ fn family(s: &mut Session, p: &Value) -> R {
                         let at = part_at(c, f.planes.get_mut(3..).unwrap_or_default(), v, "ref_plane", &name)? + 3;
                         let gone = f.planes.remove(at).guid;
                         // The dimensions measuring to it lose it, as Revit's do.
-                        patches.dimensions_dropped += f.forget_reference(gone);
+                        patches.dimensions_dropped += f.forget_deleted_plane(gone, was.as_ref());
                         gone
                     } else {
                         let at = part_at(c, &mut f.lines, v, "ref_line", &name)?;

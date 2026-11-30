@@ -1,6 +1,6 @@
 //! Implicit dimension references to the two faces of a door's or window's wall.
 
-use super::{DimRef, Family, Frame};
+use super::{DimRef, Family, FamilyDimension, Frame};
 use crate::ids::Guid;
 use std::collections::BTreeSet;
 
@@ -51,6 +51,28 @@ impl Family {
         (self.category.hosted() && !self.planes.iter().any(|p| p.guid == guid)).then_some(face)
     }
 
+    /// Whole-list and reload edits have already inherited the identities of retained dimensions.
+    /// A fresh dimension has either a new GUID/ID or neither identifier yet.
+    fn dimensions_on_plane(&self, witness: &DimRef) -> impl Fn(&FamilyDimension) -> bool + use<> {
+        let measured = self.dimensions.iter().filter(|d| d.refs.contains(witness));
+        let guids: BTreeSet<_> = measured.clone().map(|d| d.guid).collect();
+        let ids: BTreeSet<_> = measured.map(|d| d.id).collect();
+        move |d| {
+            if !d.guid.is_nil() { guids.contains(&d.guid) } else { !crate::ids::unset(&d.id) && ids.contains(&d.id) }
+        }
+    }
+
+    /// After deleting an explicit plane, a new dimension can target the implicit face now exposed.
+    /// Only inherited dimensions that measured the deleted plane lose that witness.
+    pub(crate) fn forget_deleted_plane(&mut self, guid: Guid, previous: Option<&Self>) -> usize {
+        if self.host_face(guid).is_none() {
+            return self.forget_reference(guid);
+        }
+        let Some(old) = previous.filter(|old| old.planes.iter().any(|p| p.guid == guid)) else { return 0 };
+        let witness = DimRef::Plane(guid);
+        self.forget_witnesses(old.dimensions_on_plane(&witness), |r| r == &witness)
+    }
+
     /// A saved dimension on a historical explicit plane loses its witness when that plane is
     /// removed. Its GUID becoming available as an implicit wall face must not retarget the lock.
     pub(crate) fn invalid_dimensions_after_edit(&self, previous: Option<&Self>) -> Vec<usize> {
@@ -62,21 +84,9 @@ impl Family {
                 continue;
             }
             let witness = DimRef::Plane(guid);
-            let measured = previous.dimensions.iter().filter(|d| d.refs.contains(&witness));
-            let guids: BTreeSet<_> = measured.clone().map(|d| d.guid).collect();
-            let ids: BTreeSet<_> = measured.map(|d| d.id).collect();
+            let inherited = previous.dimensions_on_plane(&witness);
             for (i, dim) in self.dimensions.iter().enumerate() {
-                if !dim.refs.contains(&witness) {
-                    continue;
-                }
-                let carried = if !dim.guid.is_nil() {
-                    guids.contains(&dim.guid)
-                } else {
-                    // Replaced and reloaded lists have already inherited their part IDs via keep_parts.
-                    // A witness with neither ID nor GUID belongs to a newly created dimension.
-                    !crate::ids::unset(&dim.id) && ids.contains(&dim.id)
-                };
-                if carried {
+                if dim.refs.contains(&witness) && inherited(dim) {
                     invalid.push(i);
                 }
             }
