@@ -56,3 +56,20 @@ fn a_through_cutter_interrupts_both_curved_wall_outline_strokes_in_plan() {
     }
     assert_eq!(cut(3000.0, -154.0), render::PAPER, "the outer face ink should also break");
 }
+
+#[test]
+fn an_authored_tangent_cutter_preserves_a_curved_walls_material_past_its_end() {
+    let (mut s, straight, old_window) = width_splay_with("window", &[("-150", 450, "150", 450)]);
+    run(&mut s, "delete", json!({"ids":[straight, old_window]}));
+    let wall =
+        run(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"arc":180,"type":"Test 300","height":3000}))["ids"][0].as_u64().unwrap();
+    run(&mut s, "modify", json!({"id":100000,"view_range":{"cut":1200}}));
+    let view = View { scale: 0.5, cx: 2000.0, cy: -2000.0, width: 800, height: 400, angle: 0.0 };
+    let samples = [P2(2380.0, -1830.0), P2(2380.0, -1980.0)];
+    let uncut = render::draw(&s.model, 100000, view);
+    assert_eq!(samples.map(|p| uncut.pick(view.px(p), 0.0)), [Some(wall); 2]);
+    let window = run(&mut s, "window", json!({"at":[2000,-2000],"family":"Width Splay"}))["id"].as_u64().unwrap();
+    let drawing = render::draw(&s.model, 100000, view);
+    // At x=2380 the chord of the inner face lies above -1830, while the flat cutter ends at -1850.
+    assert_eq!(samples.map(|p| drawing.pick(view.px(p), 0.0)), [Some(wall), Some(window)]);
+}
