@@ -915,7 +915,13 @@ app's Tab hook leaves Tab to the family document while it is open. A new door or
 Width sets the distance from Left to Right and EQ keeps them centred about Center (Left/Right). A window also has Sill
 on Ref. Level, Align-locked to it. Height measures from Sill to Head for a window and from Ref. Level to Head for a door.
 After the three solid forms, the browser lists a void extrusion on Center (Front/Back). Its four lines are locked to the
-opening's reference planes. Its ends follow the two faces through Wall Thickness, and its Cuts setting is Host. The selected form is drawn by its own
+opening's reference planes. Its Cuts setting is Host. Its ends run from `-Wall Thickness / 2 - 100` to
+`Wall Thickness / 2 + 100` mm. The 100 mm allowance on each side clears the concave face near the jambs of a 900 mm
+opening on a 2 m radius wall. A wider opening or a tighter curve can need more depth. The solid jambs follow the faces
+at the insertion point. IFC exports the authored cutter as the opening body. The wall deduction counts the part inside the
+wall, and the opening’s nominal area uses the fitted width and height.
+
+The selected form is drawn by its own
 edges as the view sees them (`views::outline_edges`: each edge between a face toward the eye and one not, and each crease between
 two faces toward it, where no face of the form lies in front of it: an L's notch, a hole seen from above, a Blend's top, and an
 elevation's real silhouette; it is picked and boxed by them too, FE-20), the selected plane's trace drawn heavier.

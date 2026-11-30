@@ -31,14 +31,14 @@ pub(super) fn family(category: Category) -> Family {
     }
     let window = category == Category::Window;
     let height = if window { 1200. } else { 2100. };
-    let through = ["-Wall Thickness / 2", "Wall Thickness / 2"];
+    let wall_faces = ["-Wall Thickness / 2", "Wall Thickness / 2"];
     let mut family = Family {
         category,
         parameters: vec![length(WIDTH, 900.), length(HEIGHT, height), length(SILL, if window { 900. } else { 0. })],
         types: [("900".into(), BTreeMap::new())].into(),
         forms: vec![
-            block(["-Width / 2", "-Width / 2 + 50"], through, ["0", "Height"]),
-            block(["Width / 2 - 50", "Width / 2"], through, ["0", "Height"]),
+            block(["-Width / 2", "-Width / 2 + 50"], wall_faces, ["0", "Height"]),
+            block(["Width / 2 - 50", "Width / 2"], wall_faces, ["0", "Height"]),
             block(["-Width / 2 + 50", "Width / 2 - 50"], ["-20", "20"], ["0", "Height - 50"]),
         ],
         ..Family::default()
@@ -81,7 +81,12 @@ pub(super) fn family(category: Category) -> Family {
 
     // On Center (Front/Back) the profile rises from the sill and extrusion depth runs toward the interior wall face.
     let corners = [[-450., 0.], [450., 0.], [450., height], [-450., height]];
-    let mut void = rectangle(corners.map(|p| p.map(Expr::Number)), Expr::Formula(through[0].into()), Expr::Formula(through[1].into()));
+    // The wall curves away from the tangent at insertion. Give the cutter room to reach the face near either jamb.
+    let mut void = rectangle(
+        corners.map(|p| p.map(Expr::Number)),
+        Expr::Formula("-Wall Thickness / 2 - 100".into()),
+        Expr::Formula("Wall Thickness / 2 + 100".into()),
+    );
     void.host = PlaneRef::Plane(CENTER_FRONT_BACK);
     void.void = true;
     void.cuts = Some(Cuts::Host);
