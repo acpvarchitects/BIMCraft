@@ -434,3 +434,72 @@ fn nested_cut_host_stops_visiting_cutters_after_a_host_disappears_or_shrinks() {
         assert_eq!(crate::family::kernel::CUT_CALLS.get() - before, 1, "only the first tool touches the remaining material at x > {right}");
     }
 }
+
+#[test]
+fn nested_cut_host_removes_the_enclosed_solid_at_either_side_of_a_section_vertex() {
+    // At mid-height z=50, the two triangles of one cutter wall share an edge at y=-16.
+    for y in [-15.75, -16.0] {
+        let mut raw = nested_cutter();
+        raw["forms"] = json!([{"guid":gs(SLAB), "from":0, "to":100,
+            "profile":[[0.0,y],[10.0,y],[10.0,y+10.0],[0.0,y+10.0]]}]);
+        let cutter = json!({"guid":gs(HOLE), "void":true, "from":-13, "to":101,
+            "profile":[[-100,-100],[100,-100],[100,52],[-100,52]]});
+        raw["nested"][0]["family"]["forms"] = json!([cutter]);
+        let measured = |raw: Value| volumes(&serde_json::from_value(raw).unwrap());
+        let off = measured(raw.clone());
+        assert_eq!(off, [10_000.0]);
+        let mut direct = raw.clone();
+        direct["forms"].as_array_mut().unwrap().push(cutter);
+        let expected = crate::family::without_drilling(|| measured(direct));
+        assert!(expected.is_empty(), "the direct mesh cut consumes the entire solid");
+        raw["nested"][0]["cut_host"] = json!(true);
+        let nested = measured(raw);
+        println!("host y={y}: off {off:?}, direct {expected:?}, nested {nested:?} mm³");
+        assert_eq!(nested, expected);
+    }
+}
+
+#[test]
+fn nested_cut_host_builds_256_triangular_plates_with_32_cylinders_clear_of_their_diagonal_edges() {
+    let mut raw = nested_cutter();
+    raw["forms"] = (0..256).map(|i| json!({"profile":[[0,0],[1000,0],[0,1000]], "from":2*i, "to":2*i+1})).collect();
+    raw["nested"][0]["family"]["forms"] =
+        json!([{"guid":gs(HOLE), "void":true, "circle":{"centre":[0,0],"radius":10}, "from":-10, "to":520}]);
+    raw["nested_instances"] =
+        (0..32).map(|j| json!({"guid":gs(400+j), "family":"Cutter", "type":"V", "at":[600+40*(j%8),600+40*(j/8)]})).collect();
+
+    let build = |raw: &Value| {
+        let f: Family = serde_json::from_value(raw.clone()).unwrap();
+        let mut cuts = crate::csg::Meter::default();
+        let limit = cuts.left();
+        let values = f.values("A", &Default::default()).unwrap();
+        let result = f.build_with_nested(&values, &mut Default::default(), &mut cuts, &mut Default::default());
+        println!("{} plates × {} cylinders: spent {} of {limit} work units", f.forms.len(), f.nested_instances.len(), limit - cuts.left());
+        result.unwrap()
+    };
+    let off = build(&raw);
+    assert_eq!(off.len(), 256);
+    raw["nested"][0]["cut_host"] = json!(true);
+    let on = build(&raw);
+    assert_eq!(on.len(), off.len());
+    for (on, off) in on.iter().zip(&off) {
+        assert_eq!(on.tris, off.tris);
+        assert_eq!(on.faces, off.faces);
+        assert_eq!(on.keys, off.keys);
+    }
+
+    // The cylinder centre is still outside x+y=1000, but its radius now reaches material.
+    raw["forms"].as_array_mut().unwrap().truncate(1);
+    raw["nested_instances"].as_array_mut().unwrap().truncate(1);
+    raw["nested_instances"][0]["at"] = json!([503, 503]);
+    let nested = crate::ifc_geometry_tests::volume(&build(&raw)[0].tris);
+    raw["nested"][0]["cut_host"] = json!(false);
+    let mut direct = raw["nested"][0]["family"]["forms"][0].clone();
+    direct["circle"]["centre"] = json!([503, 503]);
+    raw["forms"].as_array_mut().unwrap().push(direct);
+    let expected = crate::family::without_drilling(|| crate::ifc_geometry_tests::volume(&build(&raw)[0].tris));
+    let whole = crate::ifc_geometry_tests::volume(&off[0].tris);
+    println!("cylinder crossing the diagonal: off {whole:.6}, direct {expected:.6}, nested {nested:.6} mm³");
+    assert!(expected < whole - 1.0);
+    assert!((nested - expected).abs() < 1e-6);
+}
