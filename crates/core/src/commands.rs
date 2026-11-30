@@ -11917,7 +11917,7 @@ fn flip(s: &mut Session, p: &Value) -> R {
         .collect();
     let lengths: BTreeMap<Guid, f64> = walls.iter().filter_map(|id| Some((m.guid(*id), Axis::of(m.wall(*id)?).length()))).collect();
     let opening_guids: BTreeSet<_> = carried.iter().map(|&id| m.guid(id)).collect();
-    let mut dimensions = BTreeMap::new();
+    let mut dimensions = Vec::new();
     let mut sides = Vec::new();
     if !walls.is_empty() {
         sides = face_hosted(m, &walls).1;
@@ -11938,13 +11938,13 @@ fn flip(s: &mut Session, p: &Value) -> R {
             if let Some(Element::Dimension(d)) = m.elements.get(id)
                 && d.refs.iter().any(|&r| turn_ref(r) != r)
             {
-                dimensions.insert(id, d.refs.iter().copied().map(turn_ref).collect::<Vec<_>>());
+                dimensions.push((id, d.refs.iter().copied().map(turn_ref).collect::<Vec<_>>()));
             }
         }
     }
     let mut states = Map::new();
     let mut turned = Vec::new();
-    for id in openings.iter().chain(&carried).copied().collect::<BTreeSet<_>>() {
+    for &id in openings.iter().chain(carried.iter().filter(|id| !capable.contains_key(id))) {
         let Some(Element::Door(o) | Element::Window(o)) = m.elements.get(id) else { continue };
         let offset = lengths.get(&o.host).map_or(o.offset, |length| length - o.offset);
         // Explicitly selected openings take their own turn even when their host also flips.
