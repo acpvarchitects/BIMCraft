@@ -21,6 +21,32 @@ Each row uses one thread, mimalloc and 10,000 actual panels. The Arris figures a
 | Mesh at `f3901009` | No void | 0.57 | 0.56, 0.57, 1.11 |
 | Mesh at `f3901009` | With void | 2.16 | 1.95, 2.16, 4.41 |
 
+## Matched facade on ADE
+
+Measured on 30 November 2026 on an Intel Xeon w9-3475X using Linux x86-64, Rust 1.100.0 and release drivers from `8ed5c83b`. Both ran the same 10,000 panel dimensions with eight worker threads and the system allocator. Each backend completed every panel with zero errors. Each row represents one build per backend. [Six original harness records](ade-facade-operations.jsonl)
+
+Variant **a** builds a solid slab. **b** cuts a through-cylinder from the slab. **c** extrudes the slab with the hole already in its profile. The two tables show mean elapsed time per completed panel operation and wall time for the whole build. Worker times overlap across threads. The Arris timers cover B-rep construction. The production mesh operations also generate their triangles.
+
+| Variant | Operation | Arris, ms/panel | Mesh, ms/panel |
+|---|---|---:|---:|
+| a | extrude | 0.145279 | 0.004176 |
+| a | revolve | 0.102406 | 0.068553 |
+| a | loft | 2.504554 | 0.062876 |
+| b | extrude | 0.141723 | 0.010920 |
+| b | revolve | 0.113803 | 0.054214 |
+| b | loft | 2.541657 | 0.015877 |
+| b | boolean_void | 39.474479 | 0.301571 |
+| c | profile_hole_extrude | 0.211048 | 0.191488 |
+| c | revolve | 0.107596 | 0.078345 |
+| c | loft | 2.756100 | 0.017698 |
+
+| Variant | Arris facade build, s | Mesh facade build, s |
+|---|---:|---:|
+| a | 3.443 | 0.171 |
+| b | 53.414 | 0.480 |
+| c | 3.868 | 0.374 |
+
+
 ## Reading a new Arris run
 
 The `panels` binary in `arris12-t` reports elapsed nanoseconds summed over successful panels and the compiled allocator. The profile-hole measurement includes making the hole and extruding the slab. The boolean measurement includes making the cylinder and subtracting it from the already built slab. Revolve and loft include constructing their input profiles. Tessellation is timed separately. Run `python3 harness/panel_operations.py <stdout-file>` to obtain mean milliseconds per panel. The reader rejects partial builds and missing operation samples.
