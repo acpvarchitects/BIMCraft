@@ -24,9 +24,9 @@ class KernelCallTests(unittest.TestCase):
         self.worker.write_text(f"#!{sys.executable}\n" + source)
         self.worker.chmod(0o700)
 
-    def call(self, case=SOLID, timeout="2", memory="96"):
+    def call(self, case=SOLID, timeout="2", memory="96", prefix=()):
         process = subprocess.run(
-            [sys.executable, str(ROOT / "harness/run.py"), "--one", "--time-s", timeout,
+            [*prefix, sys.executable, str(ROOT / "harness/run.py"), "--one", "--time-s", timeout,
              "--memory-mib", memory, str(self.worker), case],
             capture_output=True, text=True, timeout=8, cwd=self.scratch.name,
             env=dict(os.environ, BENCH_RESULTS=self.scratch.name, BENCH_LOGS=self.scratch.name),
@@ -60,24 +60,56 @@ class KernelCallTests(unittest.TestCase):
         self.assertEqual(refusal["status"], "refused")
         self.assertEqual(refusal["reason"], str((64 << 20, 64 << 20)))
 
+    def test_existing_lower_memory_limit_is_preserved(self):
+        self.install(
+            "import json, resource, sys\n"
+            "print(json.dumps(dict(case=sys.argv[1], outcome='error', err=str(resource.getrlimit(resource.RLIMIT_AS)))))\n"
+        )
+        result = self.call(memory="128", prefix=("prlimit", f"--as={64 << 20}:{192 << 20}", "--"))
+        self.assertEqual(result["reason"], str((64 << 20, 64 << 20)))
+
     def test_timeout_and_following_call(self):
         self.install(f"import time\nopen({str(self.marker)!r}, 'w').close()\ntime.sleep(5)\n")
-        self.assertEqual(self.call(timeout="0.15")["status"], "timeout")
+        self.assertEqual(self.call(timeout="0.5")["status"], "timeout")
         self.assertTrue(self.marker.exists())
         self.install(f"import json\nprint(json.dumps({self.archived(SOLID)!r}))\n")
         self.assertEqual(self.call()["status"], "ok")
 
+    def test_deadline_still_applies_after_both_pipes_close(self):
+        self.install("import os, time\nos.close(1)\nos.close(2)\ntime.sleep(5)\n")
+        self.assertEqual(self.call(timeout="0.25"), {"status": "timeout"})
+
+    def test_wrong_types_cannot_validate_a_solid(self):
+        record = self.archived(SOLID)
+        for case, reply in (
+            (SOLID, {**record, "valid": "false"}),
+            ("6g unit box at 1e9 from the origin",
+             {**record, "case": "6g unit box at 1e9 from the origin", "volume": True}),
+        ):
+            with self.subTest(case=case):
+                self.install(f"import json\nprint(json.dumps({reply!r}))\n")
+                self.assertEqual(self.call(case)["status"], "refused")
+
     def test_wrong_case_bad_volume_and_incomplete_reply_are_refused(self):
         reply = self.archived(SOLID)
-        for record in ({**reply, "case": REFUSAL}, {**reply, "volume": 1}, {}):
+        for record in ({**reply, "case": REFUSAL}, {**reply, "volume": 1}, {},
+                       {"case": SOLID, "outcome": "error", "err": ["broken"]}):
             with self.subTest(record=record):
                 self.install(f"import json\nprint(json.dumps({record!r}))\n")
-                self.assertEqual(self.call()["status"], "refused")
+                result = self.call()
+                self.assertEqual(result["status"], "refused")
+                self.assertIsInstance(result["reason"], str)
 
     def test_start_failure_and_unsuccessful_exit_are_refused(self):
         self.assertEqual(self.call()["status"], "refused")
         self.install("import sys\nprint('operation unavailable', file=sys.stderr)\nsys.exit(2)\n")
         self.assertEqual(self.call()["status"], "refused")
+
+    def test_oversized_stdout_or_stderr_is_refused(self):
+        for stream in ("stdout", "stderr"):
+            with self.subTest(stream=stream):
+                self.install(f"import sys\nsys.{stream}.buffer.write(b'x' * 70000)\n")
+                self.assertIn("output", self.call()["reason"])
 
     def test_invalid_budget_does_not_start_the_worker(self):
         self.install(f"open({str(self.marker)!r}, 'w').close()\n")
