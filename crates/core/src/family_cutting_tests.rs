@@ -89,6 +89,15 @@ fn nested_cut_host_does_not_spend_projection_budget_after_the_first_cut_consumes
 }
 
 #[test]
+fn nested_cut_host_invalid_nest_names_the_load_and_entry_edit_forms() {
+    let mut s = session(vec![slab(SLAB)]);
+    let error = s.execute("family", &json!({"name": "F", "nest": true})).unwrap_err();
+    let forms = "{path | definition, name?, overwrite?, shared_nested?, cut_host?} or {name, cut_host}";
+    assert!(crate::engine::find("family").unwrap().params.contains(forms));
+    assert!(error.contains(forms), "{error}");
+}
+
+#[test]
 fn nested_cut_host_dry_run_reports_each_switch_without_editing_the_entry() {
     let mut raw = nested_cutter();
     raw["forms"][0].as_object_mut().unwrap().remove("material");
