@@ -189,7 +189,7 @@ pub(super) enum StackKey {
         scene_key: u64,
         /// Refining the displayed scene can change a surface under a stationary pointer.
         mesh: usize,
-        picture: Option<fv::Part>,
+        picture: Option<bimcraft_core::model::Id>,
         pins: bool,
     },
 }

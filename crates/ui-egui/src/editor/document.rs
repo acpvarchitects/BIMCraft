@@ -16,6 +16,7 @@ use crate::ribbon;
 use crate::{big_button, icon_button, tab_button};
 use bimcraft_core::adaptive::{Definition, Evaluated, Plane, PointType, WorkPlane};
 use bimcraft_core::family::views::Part;
+use bimcraft_core::model::Id;
 use bimcraft_core::units::Units;
 use egui::{Align2, FontId, Frame, Margin, UiBuilder};
 
@@ -60,14 +61,18 @@ fn selectable_3d(ed: &FamilyEditor, p: Picked) -> bool {
 }
 
 /// The connectors drawn over {3D}, the hit from the displayed picture, then the other parts along the picking ray.
-fn family_hits_3d(ed: &FamilyEditor, connectors: Vec<usize>, picture: Option<Part>, owners: Vec<bimcraft_core::model::Id>) -> Vec<Picked> {
+fn family_hits_3d(ed: &FamilyEditor, connectors: Vec<usize>, picture: Option<Id>, owners: Vec<Id>) -> Vec<Picked> {
     let mut hits: Vec<_> = connectors.into_iter().map(Picked::Connector).collect();
     if let Some(staged) = &ed.scene3d {
-        let others = owners.into_iter().filter_map(|id| staged.part.get(&id).copied());
-        for part in picture.into_iter().chain(others) {
-            let hit = picked_3d(part);
-            if staged.visible_parts.contains(&part) && !hits.contains(&hit) {
-                hits.push(hit);
+        // Connectors are overlays. Beneath them a foreground host wall covers the family's parts.
+        let front = picture.or_else(|| owners.first().copied());
+        if !front.is_some_and(|id| staged.model.wall(id).is_some()) {
+            let parts = picture.into_iter().chain(owners).filter_map(|id| staged.part.get(&id).copied());
+            for part in parts {
+                let hit = picked_3d(part);
+                if staged.visible_parts.contains(&part) && !hits.contains(&hit) {
+                    hits.push(hit);
+                }
             }
         }
     }
@@ -2976,10 +2981,8 @@ impl BimApp {
         }
         let size = [w, h];
         let project = on_pane(cam, size, pane);
-        let part_at = |ed: &FamilyEditor, at: egui::Pos2| {
-            let id = ed.orbit.hit(&input, &cam, at)?.id;
-            ed.scene3d.as_ref()?.part.get(&id).copied()
-        };
+        let owner_at = |ed: &FamilyEditor, at| ed.orbit.hit(&input, &cam, at).map(|hit| hit.id);
+        let part_of = |ed: &FamilyEditor, owner: Option<Id>| ed.scene3d.as_ref()?.part.get(&owner?).copied();
         // What the pointer is over and what a click picks, in the picture on screen: the connectors' symbols first.
         let marks = ed.connector_marks();
         // A Modify tool in hand (FE-24): a click is a point of its, on the work plane, and selects nothing.
@@ -3017,7 +3020,7 @@ impl BimApp {
             ed.connector_hover = None;
             let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
             if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p) && !cube.hovered()) {
-                let form = match part_at(ed, p) {
+                let form = match part_of(ed, owner_at(ed, p)) {
                     Some(bimcraft_core::family::views::Part::Form(i)) => Some(i),
                     _ => None,
                 };
@@ -3050,7 +3053,7 @@ impl BimApp {
             };
             if selecting && still {
                 if let Some(p) = at {
-                    let picture = part_at(ed, p);
+                    let picture = owner_at(ed, p);
                     let key = key_at(ed, p, picture);
                     if !ed.views.stack_matches(&key) {
                         let hits = hits_at(ed, p, picture);
@@ -3068,11 +3071,11 @@ impl BimApp {
                     ed.views.clear_stack();
                 }
             }
-            let first = |p, picture: Option<Part>| {
-                super::connector_marks::pick(&marks, &project, p).map(Picked::Connector).or_else(|| picture.map(picked_3d))
+            let first = |ed: &FamilyEditor, p, picture| {
+                super::connector_marks::pick(&marks, &project, p).map(Picked::Connector).or_else(|| part_of(ed, picture).map(picked_3d))
             };
             let hover = at.filter(|_| still);
-            let lit = hover.and_then(|p| if selecting { ed.lit() } else { first(p, part_at(ed, p)) });
+            let lit = hover.and_then(|p| if selecting { ed.lit() } else { first(ed, p, owner_at(ed, p)) });
             ed.connector_hover = match lit {
                 Some(Picked::Connector(i)) => Some(i),
                 _ => None,
@@ -3080,21 +3083,21 @@ impl BimApp {
             ed.views.hover3d = hover.filter(|_| ed.connector_hover.is_none()).map(|p| (p, cam, part_3d(lit)));
 
             // A quick press can precede a hover frame, or arrive at a new point. A cycled entry applies only to the same hits.
-            let stepped = |ed: &FamilyEditor, p, picture| {
-                (selecting
-                    && ed.views.stack_at > 0
-                    && (ed.views.stack_matches(&key_at(ed, p, picture)) || ed.views.stack == hits_at(ed, p, picture)))
-                .then(|| ed.lit())
-                .flatten()
+            let candidate = |ed: &FamilyEditor, p, picture| {
+                if !selecting {
+                    return first(ed, p, picture);
+                }
+                if ed.views.stack_matches(&key_at(ed, p, picture)) {
+                    return ed.lit();
+                }
+                let hits = hits_at(ed, p, picture);
+                if hits == ed.views.stack { ed.lit() } else { hits.first().copied() }
             };
             let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
             // A click on a handle, with no drag: the selection stays.
             if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p)) {
-                let picture = part_at(ed, p);
-                let hit = stepped(ed, p, picture).or_else(|| {
-                    let first = first(p, picture)?;
-                    if selecting && !selectable_3d(ed, first) { hits_at(ed, p, picture).first().copied() } else { Some(first) }
-                });
+                let picture = owner_at(ed, p);
+                let hit = candidate(ed, p, picture);
                 if on_handle(p).is_none() {
                     match hit {
                         Some(Picked::Connector(i)) => ed.select_connector(i),
