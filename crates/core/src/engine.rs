@@ -1015,32 +1015,45 @@ impl Session {
     /// option. A name the project no longer has is left out. A copy is made in them whatever it was copied from,
     /// and isn't taken down with its original; anything else holds the phase or the option it was given.
     fn stamp(&mut self, first: Id, copies: bool) {
+        use crate::phasing::{CREATED, DEMOLISHED, OPTION};
+
         if self.phase.is_none() && self.option.is_none() || self.model.next_id <= first {
             return;
         }
-        let m = Arc::make_mut(&mut self.model);
-        let phase = self.phase.clone().filter(|p| m.phases.contains(p));
-        let option = self.option.clone().filter(|o| crate::phasing::option_exists(m, o));
-        let is_first = phase.as_ref() == m.phases.first();
-        for (_, e) in m.elements.range_mut(first..) {
-            let follows = matches!(e, Element::Door(_) | Element::Window(_));
-            let Some(params) = e.params_mut() else { continue };
-            if let Some(p) = &phase
-                && (copies || !params.contains_key(crate::phasing::CREATED))
-            {
-                if is_first && !follows {
-                    params.remove(crate::phasing::CREATED);
-                } else {
-                    params.insert(crate::phasing::CREATED.into(), json!(p));
-                }
-                if copies {
-                    params.remove(crate::phasing::DEMOLISHED);
-                }
+        let phase = self.phase.as_ref().filter(|p| self.model.phases.contains(p));
+        let is_first = phase == self.model.phases.first();
+        let phase = phase.cloned().map(Value::String);
+        let option = self.option.as_ref().filter(|o| crate::phasing::option_exists(&self.model, o)).cloned().map(Value::String);
+        if phase.is_none() && option.is_none() {
+            return;
+        }
+
+        // Granting mutable access advances an element's revision. Record actual field changes first.
+        let mut updates = Vec::new();
+        for (&id, e) in self.model.elements.range(first..) {
+            if matches!(e, Element::Nested(_)) {
+                continue; // Its readable phase and option come from its host.
             }
-            if let Some(o) = &option
-                && (copies || !params.contains_key(crate::phasing::OPTION))
-            {
-                params.insert(crate::phasing::OPTION.into(), json!(o));
+            let Some(params) = e.params() else { continue };
+            let follows = matches!(e, Element::Door(_) | Element::Window(_));
+            let stamp_phase = phase.is_some() && (copies || !params.contains_key(CREATED));
+            let stamp_option = option.is_some() && (copies || !params.contains_key(OPTION));
+            let created = if is_first && !follows { None } else { phase.as_ref() };
+            let fields =
+                [(CREATED, stamp_phase, created), (DEMOLISHED, stamp_phase && copies, None), (OPTION, stamp_option, option.as_ref())];
+            let changes = fields.map(|(key, applies, value)| (applies && params.get(key) != value).then_some((key, value)));
+            if changes.iter().any(Option::is_some) {
+                updates.push((id, changes));
+            }
+        }
+        for (id, changes) in updates {
+            let Some(params) = self.model_mut().elements.get_mut(id).and_then(Element::params_mut) else { continue };
+            for (key, value) in changes.into_iter().flatten() {
+                if let Some(value) = value {
+                    params.insert(key.into(), value.clone());
+                } else {
+                    params.remove(key);
+                }
             }
         }
     }
