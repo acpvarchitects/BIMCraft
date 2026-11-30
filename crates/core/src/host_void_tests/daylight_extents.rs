@@ -32,7 +32,7 @@ fn clear(s: &Session, window: Id) -> f64 {
 fn daylight_curved_wall_uses_the_face_chord_split_by_another_windows_jamb() {
     // On this quarter-circle, the middle station is halfway along one of the wall's 25 chords.
     let station = 1000.0 * std::f64::consts::FRAC_PI_2;
-    let build = |reach| wall_and_cutter(json!({"points":[[0,0],[2000,2000]],"arc":90}), [-1.0, 1.0], [-reach, 170.0], station);
+    let build = |reach: f64| wall_and_cutter(json!({"points":[[0,0],[2000,2000]],"arc":90}), [-1.0, 1.0], [-reach, 170.0], station);
     let add_lower_window = |s: &mut Session, wall| {
         run(s, "type", json!({"category":"window","name":"Lower window","width":200,"height":300,"sill":100}));
         run(s, "window", json!({"wall":wall,"offset":station+100.0,"sill":100,"type":"Lower window"}));
