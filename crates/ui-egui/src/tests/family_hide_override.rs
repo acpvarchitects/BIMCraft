@@ -298,7 +298,7 @@ fn set_override(h: &mut Harness<BimApp>, which: Option<Which>, i: usize, o: bimc
 }
 
 #[test]
-fn reviewer_plan_override_draws_a_lining_locked_to_the_host_face() {
+fn plan_override_draws_a_lining_locked_to_the_host_face() {
     use bimcraft_core::family::{CENTER_FRONT_BACK, HOST_EXTERIOR};
 
     let lining = "22222222-2222-4222-8222-000000000001";
@@ -326,6 +326,22 @@ fn reviewer_plan_override_draws_a_lining_locked_to_the_host_face() {
     assert!(ed.problem().is_none(), "the overridden plan should stage: {:?}", ed.problem());
     let after = ed.view_pixels().expect("the overridden plan should have a drawing");
     assert!(after.pixels.iter().copied().filter(red_pixel).count() > before_count, "the overridden lining should add red pixels");
+    let plan = ed.view_model().unwrap();
+    let lining_instance = plan
+        .elements
+        .values()
+        .find_map(|e| match e {
+            bimcraft_core::model::Element::Component(c) if c.family == "Lined Door (form 1)" => Some(c),
+            _ => None,
+        })
+        .expect("the overridden form is drawn in its own component");
+    let pieces = plan.component_pieces(lining_instance);
+    assert_eq!(pieces.len(), 1);
+    let ys = pieces[0].tris.iter().flatten().map(|vertex| vertex[1]);
+    let bounds = (ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max));
+    assert_eq!(bounds, (60.0, 100.0), "the red lining is 40 mm wide and flush with Exterior");
+    assert_eq!(ed.dimensions.len(), 2);
+    assert_eq!(ed.draft_family().unwrap().forms[0].from, bimcraft_core::family::Expr::Number(-70.0));
 }
 
 /// A click at `p` with Ctrl held: what is there added to the selection.

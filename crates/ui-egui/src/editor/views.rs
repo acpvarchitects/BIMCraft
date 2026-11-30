@@ -247,6 +247,10 @@ pub(super) struct Tile3d {
 
 #[cfg(test)]
 impl FamilyEditor {
+    pub(crate) fn view_model(&self) -> Option<&Model> {
+        Some(&self.views.cache.as_ref()?.staged.model)
+    }
+
     /// The view shown's pixels, as its drawing paints over its picture: what a test reads where the painted vectors are.
     pub(crate) fn view_pixels(&self) -> Option<ColorImage> {
         let c = self.views.cache.as_ref()?;
