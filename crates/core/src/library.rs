@@ -1916,6 +1916,45 @@ mod tests {
         s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"))
     }
 
+    #[test]
+    fn parts_sync_for_an_added_family_form_preserves_wall_revision_and_type_storage() {
+        use crate::component_paint_tests::{boxed, gstr, guid, rect};
+
+        let mut s = Session::new();
+        let wall = run(&mut s, "wall", json!({"points": [[0, 0], [5000, 0]]}))["ids"][0].as_u64().unwrap();
+        run(&mut s, "family", json!({"name": "Box", "category": "generic", "types": {"A": {}}, "forms": [boxed()]}));
+        let before = Arc::clone(&s.model);
+        let revision = before.elements.revision(wall).unwrap();
+        let second = json!({"guid": gstr(500), "sketch": rect(501, 2000.0, 0.0, 2500.0, 500.0), "from": 0, "to": 300});
+        run(&mut s, "family", json!({"name": "Box", "forms": [boxed(), second]}));
+
+        for (id, part) in before.library.parts() {
+            assert_eq!(s.model.library.part_by_guid(part.guid), Some((id, part)), "existing {}", part.name());
+        }
+        let form = &s.model.families["Box"].forms[1];
+        assert_eq!(form.guid, guid(500));
+        let registered = s.model.library.part(form.id).unwrap();
+        assert_eq!((registered.what, registered.owner.as_str(), registered.index, registered.guid), ("form", "Box", 1, form.guid));
+        let lines: Vec<_> = form.all_lines().map(|line| (line.id, line.guid)).collect();
+        assert_eq!(lines.len(), 4);
+        for (i, (id, line_guid)) in lines.into_iter().enumerate() {
+            assert_eq!(line_guid, guid(501 + i as u32));
+            let registered = s.model.library.part(id).unwrap();
+            assert_eq!(
+                (registered.what, registered.owner.as_str(), registered.index, registered.guid),
+                ("sketch line", "Box", 4 + i, line_guid)
+            );
+        }
+        assert!(s.model.library_in_step());
+        let locality = (s.model.types.same_allocation(&before.types), s.model.elements.revision(wall), s.model.elements.touched());
+        let after = s.model.to_json().unwrap();
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.model.to_json().unwrap(), before.to_json().unwrap());
+        run(&mut s, "redo", json!({}));
+        assert_eq!(s.model.to_json().unwrap(), after);
+        assert_eq!(locality, (true, Some(revision), Some(Default::default())), "a family-only edit leaves every project element alone");
+    }
+
     fn temp(name: &str) -> String {
         std::env::temp_dir().join(format!("bimcraft-library-{name}-{}.bimcraft", std::process::id())).to_string_lossy().into_owned()
     }

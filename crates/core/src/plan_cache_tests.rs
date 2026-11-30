@@ -91,6 +91,47 @@ fn a_plan_drawn_again_builds_nothing() {
 }
 
 #[test]
+fn parts_sync_for_an_added_wall_layer_preserves_cached_family_geometry() {
+    cg::without_fineness(|| {
+        let (mut s, _) = row(3);
+        let view = at(SPACING);
+        let before = std::sync::Arc::clone(&s.model);
+        let name = "Exterior - 300mm";
+        let old_layers = &before.types.wall[name].layers;
+        let mut layers: Vec<Value> = old_layers.iter().map(|layer| serde_json::to_value(layer).unwrap()).collect();
+        let new_guid = crate::component_paint_tests::guid(550);
+        layers.push(json!({"guid": new_guid, "function": "finish", "material": "Concrete", "thickness": 5}));
+        assert_eq!(built(&s, view), 3);
+        let drawing = render::draw(&s.model, LEVEL, view);
+        assert_eq!(built(&s, view), 0);
+
+        s.execute("type", &json!({"category": "wall", "name": name, "layers": layers})).unwrap();
+        let changed = &s.model.types.wall[name].layers;
+        assert_eq!(changed.len(), old_layers.len() + 1);
+        for (old, new) in old_layers.iter().zip(changed) {
+            assert_eq!((old.id, old.guid), (new.id, new.guid));
+        }
+        let added = changed.last().unwrap();
+        assert_eq!(added.guid, new_guid);
+        let registered = s.model.library.part(added.id).unwrap();
+        assert_eq!(
+            (registered.what, registered.owner.as_str(), registered.index, registered.guid),
+            ("layer", name, old_layers.len(), added.guid)
+        );
+        assert!(s.model.library_in_step());
+        let rebuilt = built(&s, view);
+        assert!(same(&drawing, &render::draw(&s.model, LEVEL, view)));
+        let families_shared = s.model.families.same_allocation(&before.families);
+        let after = s.model.to_json().unwrap();
+        s.execute("undo", &json!({})).unwrap();
+        assert_eq!(s.model.to_json().unwrap(), before.to_json().unwrap());
+        s.execute("redo", &json!({})).unwrap();
+        assert_eq!(s.model.to_json().unwrap(), after);
+        assert_eq!((families_shared, rebuilt), (true, 0), "unrelated wall layers preserve the three cached boxes");
+    });
+}
+
+#[test]
 fn a_pan_of_half_a_screen_builds_only_what_came_into_the_window() {
     cg::without_fineness(|| {
         let (s, _) = row(60);
