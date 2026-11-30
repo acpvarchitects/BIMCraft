@@ -240,10 +240,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// drop it. A file of 20 needs no step: it holds none.
 /// And the site's ground may be a toposolid (`toposolid`, with types in `types.toposolid`, which a file of 20 is given:
 /// `Generic - 300mm`); a build that reads up to 20 would answer one with a serde error, not "saved by a newer BIMCraft".
-/// And what cuts what in the project (T23): A wall names the components Cut Geometry ties to it (`void_cuts`), and a wall, a
-/// floor, a roof or a ceiling the elements Join Geometry cuts it with (`joined_by`); a build that reads up to 20 (0.12) would
-/// leave both out of a file and open the walls and slabs whole, not "saved by a newer BIMCraft". A file of 20 needs no step:
-/// 0.12's hold neither, and one the unreleased Family Editor saved at 18 to 20 with `void_cuts` reads them as written. 21 also
+/// And what cuts what in the project (T23): A wall, floor, roof, ceiling or component names the cutting components
+/// tied to it by Cut Geometry (`void_cuts`). A wall, floor, roof or ceiling names its Join Geometry cutters (`joined_by`).
+/// A build that reads up to 20 (0.12) would leave both fields out and open the affected elements whole. A file of 20 needs
+/// no step: 0.12's hold neither, and a Family Editor file saved at 18 to 20 with wall `void_cuts` keeps them. 21 also
 /// holds a nested family chosen by a family type parameter (T24): a nested instance's `label` and family type values
 /// `{"family", "type"}`, which a build that reads up to 20 would leave out (the label) or refuse every command over (the
 /// values); a file of 20 holds neither, null values and no labels. And a family's dimension may measure to one of its model
@@ -5768,8 +5768,8 @@ impl Model {
         // 20 to 21: a family's `placed_origin`, the origin its instances stand against. A file of 20 holds none, which is the datums,
         // so `settle_origins` on read makes it the family's origin and moves nothing: its instances stay where they were drawn.
         // 20 to 21: dimensions in sections and elevations. A file of 20 holds none, so nothing to do.
-        // 20 to 21: Cut Geometry's `void_cuts` and Join Geometry's `joined_by`. 0.12's files of 20 hold neither, and a file of
-        // 20 with `void_cuts` (the Family Editor's, before this step) reads them as written, so nothing to do.
+        // 20 to 21: Cut Geometry's `void_cuts` and Join Geometry's `joined_by`. 0.12's files of 20 hold neither. A Family
+        // Editor file of 20 with wall `void_cuts` reads them as written. The fields default to empty where the file omits them.
         // 20 to 21: the building codes. `codes_from_386` above takes a file's `building_code`, `stair_rules` and `building_codes` into
         // `codes`; a file of 20 holds none of them, so nothing to do.
         self.format = FORMAT;
