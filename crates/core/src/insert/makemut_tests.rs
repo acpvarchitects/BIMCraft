@@ -65,3 +65,40 @@ fn makemut_graphics_cleanup_retains_existing_guids_and_only_touches_views_with_d
     assert_eq!(actual.elements.revision(clean), before.elements.revision(clean));
     assert_eq!(chunks, 2);
 }
+
+#[test]
+fn makemut_insert_from_file_cleans_the_selected_view_and_preserves_destination_wall_revisions() {
+    use serde_json::json;
+    let mut to = crate::engine::Session::new();
+    let wall = to.execute("wall", &json!({"points":[[0,0],[4500,0]]})).unwrap()["ids"][0].as_u64().unwrap();
+    to.model_mut().next_id = 103423;
+    let far = to.execute("wall", &json!({"points":[[0,10000],[4500,10000]]})).unwrap()["ids"][0].as_u64().unwrap();
+    let known = to.model.guid(wall);
+    let level = 100000;
+    let mut from = to.clone();
+    let other = from.execute("wall", &json!({"points":[[0,5000],[4500,5000]]})).unwrap()["ids"][0].as_u64().unwrap();
+    let foreign = from.model.guid(other);
+    let line = |element| Linework { element, from: P2(0., 0.), to: P2(4500., 0.), style: None };
+    let keep = Override { hidden: true, ..Default::default() };
+    let g = ink(from.model_mut(), level);
+    for key in [known, foreign] {
+        g.elements.insert(key, keep.clone());
+        g.linework.push(line(key));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("view.bimcraft");
+    from.execute("save", &json!({"path":path})).unwrap();
+
+    let before = std::sync::Arc::clone(&to.model);
+    let r = to.execute("insert", &json!({"path":path,"ids":[level]})).unwrap();
+    let view = r["ids"][level.to_string()].as_u64().unwrap();
+    assert_ne!(view, level);
+    assert!(to.model.elements.id(foreign).is_none(), "an override alone does not import its foreign wall");
+    let g = graphics::graphics_of(&to.model, view).unwrap();
+    assert_eq!(g.elements.iter().collect::<Vec<_>>(), [(&known, &keep)]);
+    assert_eq!(g.linework, [line(known)]);
+    assert!(graphics::graphics_of(&to.model, level).unwrap().elements.is_empty());
+    assert_eq!(to.model.elements.revision(far), before.elements.revision(far));
+    assert_eq!(to.model.elements.touched(), Some(BTreeSet::from([view])));
+    assert_eq!(to.model.elements.detached_chunks_from(&before.elements), 0);
+}
