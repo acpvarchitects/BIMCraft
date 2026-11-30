@@ -49,35 +49,58 @@ pub(super) struct WallCut {
 
 impl WallCut {
     pub fn new(axis: &Axis, (ext, int): (f64, f64), past: f64, voids: &[Vec<[view3d::P3; 3]>], cut: f64) -> Self {
-        let off = |q: P2| axis.project(q).1;
-        let rings: Vec<_> = voids
-            .iter()
-            .flat_map(|v| view3d::level_slice(v, cut))
-            .map(|r| geom::clip(&geom::clip(&r, |q| ext - off(q)), |q| off(q) - int))
-            .filter(|r| r.len() >= 3 && geom::area(r).abs() > 1e-6)
-            .collect();
+        let slices: Vec<_> = voids.iter().flat_map(|mesh| view3d::level_slice(mesh, cut)).collect();
+        let mut rings = Vec::new();
         let mut face_strips = Vec::new();
         let mut jambs = Vec::new();
-        for (i, r) in rings.iter().enumerate() {
-            let others: Vec<_> = rings.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, ring)| ring.as_slice()).collect();
-            let outward = if geom::area(r) > 0.0 { -1.0 } else { 1.0 };
-            for (a, b) in geom::ring_edges(r).filter(|(a, b)| a.dist(*b) > 1e-6) {
-                if let Some(face) = [ext, int].into_iter().find(|face| (off(a) - face).abs() < 1e-6 && (off(b) - face).abs() < 1e-6) {
-                    let (s, t) = (axis.project(a).0, axis.project(b).0);
-                    let stations = axis.stations(s, t);
-                    // The mask extends out of the wall and just inside the face for the polyline clip.
-                    let (lo, hi) = if face == ext { (face - 1e-6, face + past) } else { (face - past, face + 1e-6) };
-                    for span in stations.windows(2) {
-                        let (p, q) = (span[0], span[1]);
-                        face_strips.push(vec![axis.at(p, lo), axis.at(q, lo), axis.at(q, hi), axis.at(p, hi)]);
+        if slices.is_empty() {
+            return Self { rings, face_strips, jambs };
+        }
+
+        // These are the same chords the plan draws on a curved wall. Every span encloses a convex
+        // quadrilateral, so the cut and the face strokes use the same straight clipping boundaries.
+        let length = axis.length();
+        let outer = axis.points(0.0, length, ext);
+        let inner = axis.points(0.0, length, int);
+        let boundary: Vec<_> = inner.iter().chain(outer.iter().rev()).copied().collect();
+        let regions: Vec<_> = slices.iter().map(Vec::as_slice).collect();
+        for (i, o) in inner.windows(2).zip(outer.windows(2)) {
+            let span = [i[0], i[1], o[1], o[0]];
+            for slice in &slices {
+                let mut inside = slice.clone();
+                for (a, b) in geom::ring_edges(&span) {
+                    inside = geom::clip(&inside, |p| (b - a).cross(p - a));
+                    if inside.is_empty() {
+                        break;
                     }
-                } else if others.is_empty() {
-                    jambs.push((a, b));
-                } else {
-                    let probe = (b - a).unit().perp() * (outward * 1e-4);
-                    jambs.extend(
-                        edge_pieces(a, b, &others, probe).into_iter().filter_map(|(p, q, inside)| inside.is_none().then_some((p, q))),
-                    );
+                }
+                if inside.len() >= 3 && geom::area(&inside).abs() > 1e-6 {
+                    rings.push(inside);
+                }
+            }
+            for (a, b) in [(i[0], i[1]), (o[1], o[0])] {
+                let inward = (b - a).unit().perp();
+                let probe = inward * 1e-6;
+                for (p, q, inside) in edge_pieces(a, b, &regions, probe) {
+                    if inside.is_some() {
+                        face_strips.push(vec![p + probe, q + probe, q - inward * past, p - inward * past]);
+                    }
+                }
+            }
+        }
+        // Only the cutter's own boundary can make a jamb. The chords dividing the wall into
+        // spans and boundaries between overlapping cutter regions never get a line.
+        for (index, slice) in slices.iter().enumerate() {
+            let others: Vec<_> = regions.iter().enumerate().filter_map(|(k, r)| (k != index).then_some(*r)).collect();
+            let outward = if geom::area(slice) > 0.0 { -1.0 } else { 1.0 };
+            for (a, b) in geom::ring_edges(slice).filter(|(a, b)| a.dist(*b) > 1e-6) {
+                let probe = (b - a).unit().perp() * (outward * 1e-4);
+                for (p, q, inside_wall) in edge_pieces(a, b, &[&boundary], probe) {
+                    if inside_wall.is_some() {
+                        jambs.extend(
+                            edge_pieces(p, q, &others, probe).into_iter().filter_map(|(u, v, inside)| inside.is_none().then_some((u, v))),
+                        );
+                    }
                 }
             }
         }
