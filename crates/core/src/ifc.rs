@@ -4367,6 +4367,70 @@ mod tests {
     }
 
     #[test]
+    fn curved_wall_quantities_follow_the_exported_opening_with_a_shifted_family_origin() {
+        use crate::graphics::testing::run;
+        use crate::step::{File, V};
+
+        // Compare the opening's actual placement and body independently of the exporter’s STEP numbering.
+        fn definition(file: &File, value: &V) -> V {
+            match value {
+                V::Ref(id) => {
+                    let e = &file.entities[id];
+                    let params = e.args.iter().map(|v| definition(file, v)).collect();
+                    V::Typed(e.name.clone(), Box::new(V::List(params)))
+                }
+                V::List(items) => V::List(items.iter().map(|v| definition(file, v)).collect()),
+                v => v.clone(),
+            }
+        }
+        let export_pocket =
+            |origin_x| {
+                let mut s = Session::new();
+                let planes = if origin_x == 0 {
+                    json!([])
+                } else {
+                    json!([{"name":"Insertion","start":[origin_x,0,0],"end":[origin_x,1000,0],"up":[0,0,1],"defines_origin":true}])
+                };
+                run(
+                    &mut s,
+                    "family",
+                    json!({"name":"Pocket","category":"window","types":{"A":{}},"ref_planes":planes,
+                "parameters":[{"name":"Width","value":100},{"name":"Height","value":1000}],
+                "forms":[{"host":{"plane":crate::family::CENTER_FRONT_BACK},"void":true,"cuts":"host","from":-50,"to":50,
+                       "profile":[[-50,0],[50,0],[50,1000],[-50,1000]]}]}),
+                );
+                run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
+                let wall =
+                    run(&mut s, "wall", json!({"points":[[0,0],[2000,2000]],"arc":90,"location":"centre","height":3000,"type":"Test 300"}))
+                        ["ids"][0]
+                        .as_u64()
+                        .unwrap();
+                run(&mut s, "window", json!({"wall":wall,"offset":1400+origin_x,"sill":900,"family":"Pocket"}));
+                let ifc = export(&s.model);
+                if let Some(dir) = std::env::var_os("BIMCRAFT_OS1_REVIEW_EXPORTS") {
+                    let dir = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&dir).unwrap();
+                    std::fs::write(dir.join(format!("curve-origin-{origin_x}.ifc")), &ifc).unwrap();
+                }
+                let file = crate::step::parse(ifc.as_bytes()).unwrap();
+                let opening = file.entities.values().find(|e| e.name == "IFCOPENINGELEMENT").unwrap();
+                let geometry = [5, 6].map(|i| definition(&file, &opening.args[i]));
+                let q = quantities_of(&ifc, of_kind(&ifc, "IFCWALL")[0], "Qto_WallBaseQuantities");
+                (geometry, q["GrossVolume"] - q["NetVolume"], q["GrossSideArea"] - q["NetSideArea"])
+            };
+        let (opening, volume, area) = export_pocket(0);
+        let (shifted, shifted_volume, shifted_area) = export_pocket(1200);
+        assert_eq!(opening, shifted, "both placements export the same opening geometry at station 1400");
+        println!(
+            "curved wall with pocket at station 1400: origin 0 cut {volume:.9} m³ / {area:.9} m²; origin 1200 cut {shifted_volume:.9} m³ / {shifted_area:.9} m²"
+        );
+        assert!((volume - 0.01).abs() < 1e-6, "the 100 × 100 × 1000 mm pocket clears its full volume");
+        assert!(area > 0.099 && area < 0.101, "the middle section removes about 0.1 m²");
+        assert!((shifted_volume - volume).abs() < 1e-6, "the same IFC opening deducts the same volume");
+        assert!((shifted_area - area).abs() < 1e-6, "the same IFC opening deducts the same middle area");
+    }
+
+    #[test]
     fn a_splayed_windows_net_wall_volume_follows_the_changing_section() {
         check_shaped_window_volume(crate::host_void_tests::shaped::Shape::Splayed);
     }
