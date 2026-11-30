@@ -75,3 +75,74 @@ fn a_formula_drawn_form_keeps_its_offset_from_exterior() {
         assert_eq!(solved["forms"][0]["from"].as_f64(), Some(expected));
     }
 }
+
+fn equal_lining_chain(outside: &str, inside: &str, reversed: bool) -> Value {
+    let mut door = lined_door();
+    door["forms"][0]["from"] = json!("Wall Thickness - 230");
+    door["forms"][0]["to"] = json!("Wall Thickness - 210");
+    door["forms"][1]["from"] = json!("210 - Wall Thickness");
+    door["forms"][1]["to"] = json!("230 - Wall Thickness");
+    let mut refs = [
+        json!({"plane":outside}),
+        json!({"form":super::OUTER_LINING,"end":"start"}),
+        json!({"form":super::INNER_LINING,"end":"end"}),
+        json!({"plane":inside}),
+    ];
+    if reversed {
+        refs.reverse();
+    }
+    let mut lining_widths = [door["dimensions"][1].clone(), door["dimensions"][3].clone()];
+    for width in &mut lining_widths {
+        width["locked"][0]["length"] = json!(20);
+    }
+    door["dimensions"] = json!([{"refs":refs,"view":"plan","at":[0,0,0],"equal":true}, lining_widths[0], lining_widths[1]]);
+    door
+}
+
+#[test]
+fn equal_spacing_between_wall_faces_keeps_all_witnesses_in_drawn_order() {
+    for reversed in [false, true] {
+        let mut session = Session::new();
+        session.execute("family", &equal_lining_chain(EXTERIOR, INTERIOR, reversed)).unwrap();
+        let stored = session.model.to_json().unwrap();
+        for wall in [200, 300, 100] {
+            let solved = session.execute("family", &json!({"name":"Lined Door","solve":"A","wall_thickness":wall})).unwrap();
+            let third = f64::from(wall) / 3.0;
+            let outer = &solved["forms"][0];
+            let inner = &solved["forms"][1];
+            // The Center (Front/Back) work plane's positive extrusion direction points toward Interior.
+            for (end, expected) in [(&outer["from"], -third / 2.0), (&inner["to"], third / 2.0)] {
+                assert!(
+                    (end.as_f64().unwrap() - expected).abs() <= 1e-6,
+                    "wall {wall}, reversed {reversed}: got {end}, expected {expected}"
+                );
+            }
+            let lengths = solved["dimensions"][0]["lengths"].as_array().unwrap();
+            assert_eq!(lengths.len(), 3);
+            for length in lengths {
+                assert!((length.as_f64().unwrap() - third).abs() <= 1e-6, "wall {wall}, segment lengths {lengths:?}");
+            }
+            for form in [outer, inner] {
+                assert!((form["to"].as_f64().unwrap() - form["from"].as_f64().unwrap() - 20.0).abs() <= 1e-6);
+            }
+        }
+        assert_eq!(session.model.to_json().unwrap(), stored);
+    }
+}
+
+#[test]
+fn equal_spacing_with_historical_face_guids_behaves_like_other_explicit_planes() {
+    let solve = |a, b| {
+        let mut session = Session::new();
+        let mut door = equal_lining_chain(a, b, false);
+        door["ref_planes"] = json!([plane(a, 100.0), plane(b, -100.0)]);
+        session.execute("family", &door).unwrap();
+        [200, 300].map(|wall| {
+            let result = session.execute("family", &json!({"name":"Lined Door","solve":"A","wall_thickness":wall})).unwrap();
+            [result["forms"][0]["from"].clone(), result["forms"][1]["to"].clone(), result["dimensions"][0]["lengths"].clone()]
+        })
+    };
+    let ordinary = solve("33333333-3333-4333-8333-000000000001", "33333333-3333-4333-8333-000000000002");
+    assert_ne!(ordinary[0], ordinary[1], "the formula witnesses move with wall thickness");
+    assert_eq!(solve(EXTERIOR, INTERIOR), ordinary);
+}
