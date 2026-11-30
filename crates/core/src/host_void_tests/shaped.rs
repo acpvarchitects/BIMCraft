@@ -9,6 +9,8 @@ use crate::render::{self, Drawing, POCHE, Prim, View};
 use crate::view3d::{P3, Solid};
 use serde_json::{Value, json};
 
+mod graphics;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Shape {
     Splayed,
