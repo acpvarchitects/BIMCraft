@@ -31,6 +31,12 @@ fn makemut_graphics_cleanup_retains_existing_guids_and_only_touches_views_with_d
     }
     ink(m, bad_element).elements.insert(absent, Override::default());
     ink(m, bad_line).linework.insert(0, line(absent));
+    // A numeric placeholder can find the wall through Elements::get, but is not its stored GUID.
+    // The original cleanup removes it wherever a full GUID is required.
+    let pending = Guid::of_id(wall);
+    assert!(m.elements.contains_key(pending));
+    ink(m, bad_element).elements.insert(pending, Override::default());
+    ink(m, bad_line).linework.push(line(pending));
     let before = std::sync::Arc::clone(&s.model);
     let mut expected = (*before).clone();
     // Reference implementation as on the old fork: identical input, including every GUID in
