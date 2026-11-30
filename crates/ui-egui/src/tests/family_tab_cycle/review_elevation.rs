@@ -20,6 +20,49 @@ fn a_stationary_click_selects_the_only_unpinned_candidate_behind_the_front_face(
     assert_eq!(selected(&h), [Picked::Form(0)], "the plain click selects the same unpinned form the hover named");
 }
 
+#[test]
+fn a_selection_box_released_at_its_start_clicks_the_unpinned_form_behind_the_front_face() {
+    let script = OVERLAP.replace(r#""to": 300"#, r#""to": 300, "pinned": true"#);
+    let mut h = app_at(&script, 0.25);
+    h.set_size(vec2(1600.0, 1200.0));
+    h.state_mut().edit_family("Overlap");
+    h.run();
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    let probe = [700.0, 0.0, 150.0];
+    hover_family(&mut h, probe);
+    assert_eq!(editor(&h).views.stack, [Picked::Form(1), Picked::Form(0)]);
+    h.state_mut().select_pinned = false;
+    h.run();
+    assert_eq!(editor(&h).lit(), Some(Picked::Form(0)));
+    let pos = editor(&h).views.screen_of(probe).unwrap();
+
+    let drag_back = |h: &mut Harness<BimApp>, require_box: bool| {
+        h.hover_at(pos);
+        h.run();
+        h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.run();
+        h.hover_at(pos + vec2(24.0, 12.0));
+        h.run();
+        if require_box {
+            assert!(editor(h).boxing(), "the pinned front begins a box when the pointer moves");
+        }
+        h.hover_at(pos);
+        h.run();
+        h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.run();
+        assert!(!editor(h).boxing(), "the pointer was released where it went down");
+    };
+
+    drag_back(&mut h, true);
+    let behind_pinned = selected(&h);
+    key(&mut h, Key::Escape);
+    h.state_mut().select_pinned = true;
+    h.run();
+    drag_back(&mut h, false);
+    assert_eq!(selected(&h), [Picked::Form(1)], "the same gesture selects the front form when it is selectable");
+    assert_eq!(behind_pinned, [Picked::Form(0)], "the release selects the lit form behind the pinned front");
+}
+
 const COVERED: &str = concat!(
     r#"family {"name": "Covered in Front", "category": "generic", "types": {"T": {}}, "forms": ["#,
     r#"{"profile": [[100,100],[1300,100],[1300,300],[100,300]], "to": 700},"#,
