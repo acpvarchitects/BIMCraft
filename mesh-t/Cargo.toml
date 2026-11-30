@@ -1,0 +1,13 @@
+[package]
+name = "mesh-facade"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bimcraft-core = { git = "https://github.com/acpvarchitects/BIMCraft.git", rev = "f3901009362ccf533391f2493d435b26721c0596" }
+rayon = "1.12.0"
+mimalloc = { version = "0.1", optional = true }
+
+[features]
+mimalloc = ["dep:mimalloc"]
