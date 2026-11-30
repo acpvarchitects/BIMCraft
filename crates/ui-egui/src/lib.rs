@@ -7201,7 +7201,8 @@ impl BimApp {
             Tool::Vertex { delete: false } => msg!("Click a polyline or a spline where a vertex goes."),
             Tool::Vertex { delete: true } => msg!("Click a polyline's corner or a spline's point to take it out."),
             Tool::Split => msg!("Click a wall or a line where to split it."),
-            Tool::CutGeometry { wall: None, .. } => msg!("Target"),
+            Tool::CutGeometry { uncut: false, wall: None } => msg!("Pick the element to cut: a wall, floor, roof, ceiling or component."),
+            Tool::CutGeometry { uncut: true, wall: None } => msg!("Pick the element to uncut."),
             Tool::CutGeometry { wall: Some(id), .. } if self.session.model.wall(*id).is_none() => msg!("Component"),
             Tool::CutGeometry { uncut: false, wall: Some(_) } => {
                 msg!("Pick the component whose voids cut the wall. Esc picks another wall.")
