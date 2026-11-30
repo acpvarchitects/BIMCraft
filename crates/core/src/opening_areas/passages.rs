@@ -76,7 +76,13 @@ fn shared_face(a: &[P3; 3], b: &[P3; 3], low: f64, high: f64) -> bool {
     {
         return false;
     }
-    let k = (0..3).max_by(|&i, &j| n[i].abs().total_cmp(&n[j].abs())).unwrap();
+    let k = if n[0].abs() >= n[1].abs().max(n[2].abs()) {
+        0
+    } else if n[1].abs() >= n[2].abs() {
+        1
+    } else {
+        2
+    };
     let project = |p: P3| P2(p[(k + 1) % 3], p[(k + 2) % 3]);
     let [a0, a1, a2] = a.map(project);
     let target = b.map(project);
@@ -100,9 +106,11 @@ pub(super) fn clear_section(meshes: &[Mesh], low: f64, high: f64, meter: &mut cr
         return Some(minimum_section(meshes.iter(), low, high));
     }
     let mut adjacent = vec![Vec::new(); meshes.len()];
+    let bounds: Vec<_> = meshes.iter().map(|mesh| crate::csg::bounds(mesh)).collect();
     for (i, a) in meshes.iter().enumerate() {
+        meter.spend(i + a.len()).ok()?;
         for (j, b) in meshes[..i].iter().enumerate() {
-            if crate::csg::misses(a, b) {
+            if crate::csg::boxes_miss(bounds[i], bounds[j]) {
                 continue;
             }
             let mut joined = false;

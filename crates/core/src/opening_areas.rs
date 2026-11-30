@@ -1,7 +1,7 @@
-//! The smallest clear cross section through a hosted opening, in the family's local XZ planes.
+//! The smallest clear cross section of the passages that cross a hosted opening's wall.
 
-mod curved;
 mod passages;
+mod wall_depth;
 
 use crate::model::{Element, Model, Opening};
 use crate::view3d::P3;
@@ -16,29 +16,28 @@ pub(crate) fn clear_area(m: &Model, e: &Element, o: &Opening) -> Option<f64> {
     if voids.is_empty() {
         return None;
     }
-    let wall = m.wall(o.host)?;
-    let half = m.thickness(wall) / 2.0;
-    let middle = m.opening_origin(o)[1];
     let mut disjoint: Vec<Vec<[P3; 3]>> = Vec::new();
+    let mut bounds = Vec::new();
     let mut meter = crate::csg::Meter::default();
     for mut mesh in voids.into_iter().flat_map(passages::shells) {
-        for other in &disjoint {
-            if !mesh.is_empty() && !crate::csg::misses(&mesh, other) {
+        meter.spend(mesh.len() + disjoint.len()).ok()?;
+        let mut extent = crate::csg::bounds(&mesh);
+        for (other, &other_bounds) in disjoint.iter().zip(&bounds) {
+            if !crate::csg::boxes_miss(extent, other_bounds) {
                 mesh = crate::csg::subtract(&mesh, other, &mut meter).ok()?;
+                if mesh.is_empty() {
+                    break;
+                }
+                meter.spend(mesh.len()).ok()?;
+                extent = crate::csg::bounds(&mesh);
             }
         }
         if !mesh.is_empty() {
+            bounds.push(extent);
             disjoint.push(mesh);
         }
     }
-    let axis = crate::walls::Axis::of(wall);
-    let (low, high) = if axis.arc().is_some() {
-        let faces = crate::walls::faces(m, wall);
-        curved::in_wall_depths(&mut disjoint, axis, faces, m.opening_placement(o)?, &mut meter)?;
-        (faces.1, faces.0)
-    } else {
-        (middle - half, middle + half)
-    };
+    let (low, high) = wall_depth::prepare(&mut disjoint, m, o, &mut meter)?;
     passages::clear_section(&disjoint, low, high, &mut meter)
 }
 

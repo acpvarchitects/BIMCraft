@@ -1110,11 +1110,10 @@ pub(crate) fn host_voids_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Vec
     out
 }
 
-fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&Index>) -> Vec<Prism> {
-    let Some(w) = m.wall(id) else { return Vec::new() };
+/// The same jambs and facet stations used to make the solid wall and measure clear passages through it.
+pub(crate) fn prism_stations(m: &Model, id: Id, w: &Wall, openings: bool, voided: bool, index: Option<&Index>) -> (Vec<Hole>, Vec<f64>) {
     let guid = m.guid(id);
     let axis = Axis::of(w);
-    let (ext, int) = faces(m, w);
     let len = axis.length();
     // The openings: along the wall, and up it; one whose voids cut the wall leaves its rectangle to them.
     let candidates: Box<dyn Iterator<Item = &Element> + '_> =
@@ -1134,6 +1133,15 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
     cuts.extend(holes.iter().flat_map(|h| [h.s0, h.s1]).filter(|s| *s > 0.0 && *s < len));
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    (holes, cuts)
+}
+
+fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&Index>) -> Vec<Prism> {
+    let Some(w) = m.wall(id) else { return Vec::new() };
+    let axis = Axis::of(w);
+    let (ext, int) = faces(m, w);
+    let len = axis.length();
+    let (holes, cuts) = prism_stations(m, id, w, openings, voided, index);
     let (start, end) = (cap_in(m, id, false, index), cap_in(m, id, true, index));
     let (base, top) = bounds(m, w);
     let curve = axis.centre().map(|c| (c, axis.at(0.0, (ext + int) / 2.0).dist(c)));

@@ -102,7 +102,8 @@ The core caches what it works out from the model and keeps the whole computation
   for plan snapping. The lookup is brought up to date by what changed (`Model::lookup`).
 - `rooms.rs`: rooms' boundaries, each level's found once for the model, its plan kept with `derived`. `shared.rs`: copy-on-write
   geometry definitions and allocation identities.
-- `opening_areas.rs`: the minimum clear cross section of a hosted opening through the wall, for room daylight checks.
+- `opening_areas.rs`: the minimum clear cross section of a hosted opening for room daylight checks.
+  `opening_areas/wall_depth.rs` measures depth between the wall faces and `opening_areas/passages.rs` finds connected cutters.
 - `ids/revisions.rs`: runtime revision columns. `bounds.rs`: byte-budgeted conservative primitive bounds. `family/bounds.rs`:
   conservative form envelopes without triangulation.
 - `view3d/update.rs`: a scene brought up to date by what an edit changed. `view3d/fragments.rs`: bounded primitive fragment reuse.
