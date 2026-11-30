@@ -1969,6 +1969,20 @@ mod tests {
     }
 
     #[test]
+    fn parts_registry_omits_a_plane_that_recovers_its_datum_guid() {
+        let mut s = Session::new();
+        let m = s.model_mut();
+        let family = m.families.values_mut().find(|f| f.planes.iter().any(|p| p.guid == crate::family::REF_LEVEL)).unwrap();
+        family.planes.iter_mut().find(|p| p.guid == crate::family::REF_LEVEL).unwrap().guid = Guid::default();
+        m.sync_library_with(&mut |_, kind, _| {
+            assert!(kind.is_none());
+            crate::family::REF_LEVEL
+        });
+        assert!(m.library.part_by_guid(crate::family::REF_LEVEL).is_none());
+        assert!(m.library_in_step());
+    }
+
+    #[test]
     fn parts_sync_for_an_added_family_form_preserves_wall_revision_and_type_storage() {
         use crate::component_paint_tests::{boxed, gstr, guid, rect};
 
