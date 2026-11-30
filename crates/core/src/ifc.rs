@@ -2751,7 +2751,6 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let ((middle, sill), across) = (m.opening_middle(o), -m.opening_origin(o)[1] + 0.0);
         let (u, way) = (axis.tangent(0.0), axis.tangent(middle));
         let jamb = axis.at(middle, walls::centre(m, wl)) - way * (t.width / 2.0) - wl.start;
-        let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))));
         // The hole reaches 10 mm past both faces so it cuts cleanly; through a curved wall, past its bow too.
         let bow = axis.radius().map_or(0.0, |r| {
             let inner = r - m.thickness(wl) / 2.0 - walls::centre(m, wl).abs();
@@ -2760,20 +2759,24 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         // Of a family whose voids cut the wall, those voids, closed face sets standing at the middle of the opening as its
         // forms do; else the rectangle of its width and height.
         let voids = m.opening_voids_local(e);
-        let (opening_at, shape) = if voids.is_empty() {
+        let family_origin = P2(t.width / 2.0, across);
+        let (opening_origin, shape) = if voids.is_empty() {
             let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, m.thickness(wl) + 20.0 + 2.0 * bow));
-            (at, w.body(profile, 0.0, t.height, &[]))
+            (P2(0.0, 0.0), w.body(profile, 0.0, t.height, &[]))
         } else {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
             let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
-            (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+            (family_origin, w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
         };
+        // The hole is placed on its wall. Its local axes are the wall tangent and its perpendicular at the opening.
+        let origin = jamb + way * opening_origin.0 + way.perp() * opening_origin.1;
+        let opening_at = w.place(Some(wall_at), (origin.dot(u), origin.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))));
         let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
         w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
         // The door or window itself: a 50 mm panel centred in the wall; of a family, its forms as a component's are,
         // closed face sets in their materials' colours, standing at the middle of the opening.
         let mut made_of: Vec<u64> = Vec::new();
-        let (fill_at, shape) = match m.opening_local(e) {
+        let (filling_origin, shape) = match m.opening_local(e) {
             Some((pieces, _)) => {
                 let mut items = Vec::new();
                 for piece in &pieces {
@@ -2790,13 +2793,16 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     items.push(set);
                 }
                 let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
-                (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+                (family_origin, w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             }
             None => {
                 let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, 50.0));
-                (w.place(Some(at), (0.0, 0.0, 0.0), None), w.body(profile, 0.0, t.height, &[]))
+                (P2(0.0, 0.0), w.body(profile, 0.0, t.height, &[]))
             }
         };
+        // A filling moves with the opening it fills, including a family fitted to a rectangular project opening.
+        let offset = filling_origin - opening_origin;
+        let fill_at = w.place(Some(opening_at), (offset.0, offset.1, 0.0), None);
         let (h, wd) = (real(t.height), real(t.width));
         // Named `Family:Type` as Revit names them; a project's own type, by its name.
         let label = o.family.as_ref().map_or_else(|| o.type_name.clone(), |f| format!("{f}:{}", o.type_name));
