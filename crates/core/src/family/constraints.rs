@@ -1029,10 +1029,13 @@ impl<'f> Problem<'f> {
         let implicit = |r: &DimRef| matches!(r, DimRef::Plane(g) if self.family.host_face(*g).is_some());
         let mut offsets = Vec::new();
         for &(k, d) in dims {
+            // EQ couples all consecutive segments. Mixing the drawn order at the wall with the
+            // order of formula-driven intermediate witnesses at another thickness can fold the chain.
+            let wall_eq = d.equal && d.kind.is_aligned() && d.refs.iter().any(implicit);
             for (i, pair) in d.refs.windows(2).enumerate() {
-                if implicit(&pair[0]) != implicit(&pair[1])
-                    && (d.equal || d.label.is_some() || d.locked.iter().any(|l| l.segment == i && l.length > 0.0))
-                {
+                let wall_offset = implicit(&pair[0]) != implicit(&pair[1])
+                    && (d.label.is_some() || d.locked.iter().any(|l| l.segment == i && l.length > 0.0));
+                if wall_eq || wall_offset {
                     offsets.push((k, d, i));
                 }
             }

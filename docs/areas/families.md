@@ -38,7 +38,9 @@ Door and window dimensions can reference their host wall's Exterior and Interior
 sit at the insertion origin's y plus and minus half the wall thickness. Host voids cut across that same interval. A lining
 locked to a face follows its actual wall. An offset keeps the side on which the witness was drawn in the standard
 200 mm wall. For example, a plane drawn at y = 80 mm sits 20 mm inside Exterior. It moves to y = 30 mm in a 100 mm
-wall and y = 130 mm in a 300 mm wall. A window whose `Sill Height` formula measures the span between the faces uses the
+wall and y = 130 mm in a 300 mm wall. An EQ chain referencing a host face keeps the drawn order of all its witnesses
+as the wall thickness changes. For a chain of three equal intervals between Exterior and Interior, each interval is
+one third of the wall thickness. A window whose `Sill Height` formula measures the span between the faces uses the
 thickness of its chosen wall during preview and placement.
 A facing flip carries it to the opposite physical face. A hand flip leaves it on the same face. The faces are fixed references
 for alignment and linear dimensions. Families continue to use their planes and reference line faces as work planes.
