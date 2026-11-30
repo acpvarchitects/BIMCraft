@@ -240,3 +240,56 @@ component {"family":"Rear","type":"Standard","at":[5000,0]}"#,
     click_at(&mut h, at);
     assert_eq!(h.state().selection, [rear]);
 }
+
+fn with_child_visibility(visibility: &str) -> String {
+    // The first extrusion of height 300 in this fixture is the Sloped Child's only form.
+    NESTED_CLIP.replacen(r#""to":300"#, &format!(r#""to":300,"visibility":{visibility}"#), 1)
+}
+
+fn assert_child_or_rear(h: &mut Harness<BimApp>, at: Pos2, visible: bool) {
+    let front = find(h, |e| matches!(e, Element::Component(c) if c.family == "Front Box"));
+    let rear = find(h, |e| matches!(e, Element::Component(c) if c.family == "Rear Box"));
+    let child = find(h, |e| matches!(e, Element::Nested(n) if n.family == "Sloped Child"));
+    click_at(h, at);
+    assert_eq!(h.state().selection, [front]);
+    h.hover_at(at);
+    h.run();
+    key(h, Key::Tab);
+    let expected = if visible { child } else { rear };
+    assert_eq!(h.state().nested_tab.current(), Some(expected), "visibility control: visible={visible}");
+    click_at(h, at);
+    assert_eq!(h.state().selection, [expected]);
+}
+
+#[test]
+fn tab_respects_shared_child_form_visibility_in_front_section() {
+    for (visibility, visible) in [("{}", true), (r#"{"front_back":false}"#, false)] {
+        let mut h = app(&with_child_visibility(visibility));
+        let section = find(&h, |e| matches!(e, Element::Section(_)));
+        h.state_mut().open_sheet(Sheet::Section(section));
+        h.run();
+        h.run();
+        let at = h.state().screen(P2(1300., 450.));
+        assert_child_or_rear(&mut h, at, visible);
+    }
+}
+
+#[test]
+fn tab_respects_shared_child_form_visibility_in_uncut_3d() {
+    for (visibility, visible) in [("{}", true), (r#"{"only_when_cut":true}"#, false)] {
+        let mut h = app(&with_child_visibility(visibility));
+        press(&mut h, "Default 3D View");
+        let camera = h.state().orbit.camera.unwrap();
+        h.state_mut().orbit.camera = Some(bimcraft_core::view3d::Camera {
+            azimuth: -90.,
+            elevation: 0.,
+            target: [5900., 0., 450.],
+            scale: 0.3,
+            lens: None,
+            ..camera
+        });
+        h.run();
+        let at = h.state().screen3([5300., 0., 450.]);
+        assert_child_or_rear(&mut h, at, visible);
+    }
+}
