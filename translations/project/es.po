@@ -172,7 +172,7 @@ msgstr ""
 msgid "Demand Factor"
 msgstr ""
 
-#: crates/core/src/commands.rs:15478
+#: crates/core/src/commands.rs:15475
 msgid "Dependent"
 msgstr "Dependiente"
 
@@ -262,9 +262,9 @@ msgstr "Iluminación eléctrica"
 msgid "Electrical Power"
 msgstr "Fuerza eléctrica"
 
-#: crates/core/src/commands.rs:15223
-#: crates/core/src/commands.rs:15239
-#: crates/core/src/commands.rs:20369
+#: crates/core/src/commands.rs:15220
+#: crates/core/src/commands.rs:15236
+#: crates/core/src/commands.rs:20378
 msgid "Elevation"
 msgstr "Elevación"
 
@@ -492,7 +492,7 @@ msgstr "Marca"
 msgid "Masking"
 msgstr "Máscara"
 
-#: crates/core/src/commands.rs:12260
+#: crates/core/src/commands.rs:12257
 msgid "Mass"
 msgstr "Masa"
 
@@ -513,7 +513,7 @@ msgid "Membrane"
 msgstr "Lámina impermeable"
 
 #: crates/core/src/commands.rs:4531
-#: crates/core/src/commands.rs:18904
+#: crates/core/src/commands.rs:18901
 #: crates/core/src/curtain.rs:130
 #: crates/core/src/family.rs:4131
 #: crates/core/src/model.rs:6616
@@ -682,7 +682,7 @@ msgstr ""
 msgid "Roof tiles"
 msgstr "Tejas"
 
-#: crates/core/src/commands.rs:12790
+#: crates/core/src/commands.rs:12787
 msgid "Room"
 msgstr "Habitación"
 
@@ -724,8 +724,8 @@ msgstr "Recrecido"
 msgid "Seat Height"
 msgstr "Altura del asiento"
 
-#: crates/core/src/commands.rs:15157
-#: crates/core/src/commands.rs:20368
+#: crates/core/src/commands.rs:15154
+#: crates/core/src/commands.rs:20377
 msgid "Section"
 msgstr "Sección"
 
@@ -934,7 +934,7 @@ msgstr "Altura no delimitada"
 msgid "Unclassified"
 msgstr ""
 
-#: crates/core/src/commands.rs:15816
+#: crates/core/src/commands.rs:15813
 msgid "Unnamed"
 msgstr "Sin nombre"
 

@@ -172,7 +172,7 @@ msgstr ""
 msgid "Demand Factor"
 msgstr ""
 
-#: crates/core/src/commands.rs:15478
+#: crates/core/src/commands.rs:15475
 msgid "Dependent"
 msgstr "Beroende"
 
@@ -262,9 +262,9 @@ msgstr "Elbelysning"
 msgid "Electrical Power"
 msgstr "Elkraft"
 
-#: crates/core/src/commands.rs:15223
-#: crates/core/src/commands.rs:15239
-#: crates/core/src/commands.rs:20369
+#: crates/core/src/commands.rs:15220
+#: crates/core/src/commands.rs:15236
+#: crates/core/src/commands.rs:20378
 msgid "Elevation"
 msgstr "Fasad"
 
@@ -492,7 +492,7 @@ msgstr "Beteckning"
 msgid "Masking"
 msgstr "Maskering"
 
-#: crates/core/src/commands.rs:12260
+#: crates/core/src/commands.rs:12257
 msgid "Mass"
 msgstr "Volymmodell"
 
@@ -513,7 +513,7 @@ msgid "Membrane"
 msgstr "Membran"
 
 #: crates/core/src/commands.rs:4531
-#: crates/core/src/commands.rs:18904
+#: crates/core/src/commands.rs:18901
 #: crates/core/src/curtain.rs:130
 #: crates/core/src/family.rs:4131
 #: crates/core/src/model.rs:6616
@@ -682,7 +682,7 @@ msgstr ""
 msgid "Roof tiles"
 msgstr "Takpannor"
 
-#: crates/core/src/commands.rs:12790
+#: crates/core/src/commands.rs:12787
 msgid "Room"
 msgstr "Rum"
 
@@ -724,8 +724,8 @@ msgstr "Avjämningsmassa"
 msgid "Seat Height"
 msgstr "Sitthöjd"
 
-#: crates/core/src/commands.rs:15157
-#: crates/core/src/commands.rs:20368
+#: crates/core/src/commands.rs:15154
+#: crates/core/src/commands.rs:20377
 msgid "Section"
 msgstr "Sektion"
 
@@ -934,7 +934,7 @@ msgstr "Obegränsad höjd"
 msgid "Unclassified"
 msgstr ""
 
-#: crates/core/src/commands.rs:15816
+#: crates/core/src/commands.rs:15813
 msgid "Unnamed"
 msgstr "Namnlös"
 

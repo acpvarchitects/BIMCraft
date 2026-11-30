@@ -5076,7 +5076,7 @@ msgstr "Zbourané"
 msgid "Demolition"
 msgstr "Demolice"
 
-#: crates/core/src/commands.rs:15478
+#: crates/core/src/commands.rs:15475
 msgid "Dependent"
 msgstr "Závislý"
 
@@ -18751,7 +18751,7 @@ msgstr ""
 msgid "Unlock alignment"
 msgstr "Odemknout zarovnání"
 
-#: crates/core/src/commands.rs:15816
+#: crates/core/src/commands.rs:15813
 msgid "Unnamed"
 msgstr "Nepojmenovaný"
 
