@@ -64,3 +64,49 @@ fn the_starter_void_can_be_edited_and_still_cuts_a_project_wall() {
     assert_eq!(items.len(), 1);
     assert_eq!(entity(&items[0]).name, "IFCTRIANGULATEDFACESET");
 }
+
+/// Load an untouched 900 mm starter through the File menu. Its cutter must reach the concave side at the jamb on first placement.
+fn place_a_new_starter_on_a_curved_wall(category: &str, command: &str, height: u16, sill: u16) {
+    let mut h = wide("");
+    new_family_of(&mut h, category);
+    type_into(&mut h, "Family name", "Starter on Curve");
+    key(&mut h, Key::Enter);
+    press(&mut h, "Load into Project and Close");
+    assert!(h.state().active_family().is_none());
+    let session = &mut h.state_mut().session;
+    session.execute("type", &json!({"category":"wall","name":"Wall 300","thickness":300})).unwrap();
+    session.execute("type", &json!({"category":command,"name":"Nominal 900","width":900,"height":height,"sill":sill})).unwrap();
+    let placed = session.execute("wall", &json!({"points":[[0,0],[4000,0]],"arc":180,"type":"Wall 300","height":3000})).unwrap();
+    let wall = placed["ids"][0].as_u64().unwrap();
+    session.execute("modify", &json!({"id":100000,"view_range":{"cut":1200}})).unwrap();
+    let view = View { scale: 0.5, cx: 2000., cy: -2000., width: 800, height: 400, angle: 0. };
+    let picks = |s: &Session| {
+        let drawing = render::draw(&s.model, 100000, view);
+        // First near the inner jamb, then central wall material, then beyond the jamb.
+        [P2(2380., -1830.), P2(2380., -1980.), P2(2600., -1900.)].map(|p| drawing.pick(view.px(p), 0.0))
+    };
+    assert_eq!(picks(session), [Some(wall); 3]);
+    let nominal =
+        session.execute(command, &json!({"wall":wall,"at":[2000,-2000],"type":"Nominal 900","sill":sill})).unwrap()["id"].as_u64().unwrap();
+    assert_eq!(picks(session), [Some(nominal), Some(nominal), Some(wall)], "nominal project {command}");
+    session.execute("delete", &json!({"ids":[nominal]})).unwrap();
+    let new = session.execute(command, &json!({"wall":wall,"at":[2000,-2000],"family":"Starter on Curve","type":"900"})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    if let Some(path) = std::env::var_os("BIMCRAFT_OS1_STARTER_EXPORTS") {
+        let dir = std::path::Path::new(&path);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(format!("actual-{command}-curve.ifc")), bimcraft_core::ifc::export(&session.model)).unwrap();
+    }
+    assert_eq!(picks(session), [Some(new), Some(new), Some(wall)], "new 900 mm {command} on a 2 m radius host");
+}
+
+#[test]
+fn the_new_window_starter_opens_the_curved_host_near_its_jamb() {
+    place_a_new_starter_on_a_curved_wall("Window", "window", 1200, 900);
+}
+
+#[test]
+fn the_new_door_starter_opens_the_curved_host_near_its_jamb() {
+    place_a_new_starter_on_a_curved_wall("Door", "door", 2100, 0);
+}

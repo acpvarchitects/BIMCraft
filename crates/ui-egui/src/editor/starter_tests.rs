@@ -36,7 +36,10 @@ fn check_types(editor: &FamilyEditor, mut family: Family, default_height: f64) {
             let cuts = family.host_voids(&values).unwrap();
             assert_eq!(cuts.len(), 1);
             let extent = |fold: fn(f64, f64) -> f64, initial| cuts[0].iter().flatten().map(|p| p[1]).fold(initial, fold);
-            assert_eq!([extent(f64::min, f64::INFINITY), extent(f64::max, f64::NEG_INFINITY)], [-depth / 2., depth / 2.], "{name}");
+            let face = depth / 2.;
+            assert_eq!([extent(f64::min, f64::INFINITY), extent(f64::max, f64::NEG_INFINITY)], [-face - 100., face + 100.], "{name}");
+            let solids: Vec<_> = family.shapes(&values).into_iter().filter(|s| !s.void).map(|s| [s.min[1], s.max[1]]).collect();
+            assert_eq!(solids, [[-face, face], [-face, face], [-20., 20.]], "two jambs and the centre panel of {name}");
         }
     }
 }
@@ -57,6 +60,7 @@ fn the_window_starter_is_the_exit_tests_window_without_its_frame() {
     let frame = exit.forms.iter().find(|f| !f.void).unwrap();
     let original = exit.forms.iter().find(|f| f.void).unwrap();
     let void = starter.forms.iter().find(|f| f.void).unwrap();
+    assert_eq!((&original.from, &original.to), (&Expr::Number(-300.), &Expr::Number(300.)), "the F10 cutter has its own fixed depth");
     assert_eq!(void.corners().unwrap(), original.corners().unwrap());
     assert_eq!(void.sketch.len(), 4);
     for (got, expected) in void.sketch.iter().zip(&original.sketch) {
