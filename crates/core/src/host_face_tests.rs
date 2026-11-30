@@ -145,6 +145,37 @@ fn replacing_a_historical_face_plane_and_its_lock_can_assign_a_fresh_dimension_i
 }
 
 #[test]
+fn direct_plane_deletion_preserves_only_the_new_wall_face_lock() {
+    for (face, y, index, form, end) in [(EXTERIOR, 63.0, 0, 0, "from"), (INTERIOR, -63.0, 2, 1, "to")] {
+        for delete_old_lock in [true, false] {
+            let mut s = Session::new();
+            let mut definition = lined_door();
+            let alignment = definition["dimensions"][index].clone();
+            definition["ref_planes"] = json!([plane(face, y)]);
+            definition["dimensions"] = json!([alignment]);
+            s.execute("family", &definition).unwrap();
+            let old = s.model.families["Lined Door"].dimensions[0].id;
+            let query = json!({"name":"Lined Door","solve":"A","wall_thickness":300});
+            assert_eq!(s.execute("family", &query).unwrap()["forms"][form][end], -y);
+            let mut edit = json!({"name":"Lined Door","delete_ref_plane":[face],"dimension":alignment});
+            if delete_old_lock {
+                edit["delete_dimension"] = json!([old]);
+            }
+            let reply = s.execute("family", &edit).unwrap();
+            assert_eq!(s.execute("family", &query).unwrap()["forms"][form][end], -y.signum() * 150.0);
+            assert_eq!(reply["deleted_dimensions"], usize::from(!delete_old_lock));
+            let dimensions = &s.model.families["Lined Door"].dimensions;
+            assert_eq!(dimensions.len(), 1);
+            assert_ne!(dimensions[0].id, old);
+            assert_eq!(serde_json::to_value(&dimensions[0].refs).unwrap(), alignment["refs"]);
+            let (reopened, omitted) = Model::read(&s.model.to_json().unwrap()).unwrap();
+            assert!(omitted.is_empty());
+            assert_eq!(&reopened.families["Lined Door"].dimensions, dimensions);
+        }
+    }
+}
+
+#[test]
 fn solve_reports_only_available_faces_at_the_requested_thickness_and_changes_nothing() {
     let mut s = Session::new();
     let mut definition = lined_door();
