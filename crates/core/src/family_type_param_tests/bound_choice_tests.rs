@@ -117,12 +117,7 @@ fn a_sole_forwarded_choice_checks_the_empty_symbol_before_an_instance_switch_can
     run(&mut s, "component", placement(false));
 }
 
-#[test]
-fn a_sole_forwarded_choice_checks_the_longest_name_in_visible_symbol_text() {
-    let long = "Extended foot family";
-    let medium = "界".repeat(12);
-    let leaf = part("generic", "Normal", 4.0, 4.0, 3.0, false);
-    let choices = json!([{"name":"Safe","family":leaf}, {"name":medium,"family":leaf}, {"name":long,"family":leaf}]);
+fn host_with_choice_text(choices: Value) -> Value {
     let carrier = json!({"category":"casework","types":{"C":{}}, "nested":choices,
         "parameters":[{"name":"Choice","kind":"familytype","of":"generic","value":choice("Safe","Normal")},
                       {"name":"Alias","kind":"familytype","of":"generic","formula":"Choice"}],
@@ -133,6 +128,19 @@ fn a_sole_forwarded_choice_checks_the_longest_name_in_visible_symbol_text() {
     host["nested"] = choices;
     host["nested"].as_array_mut().unwrap().push(json!({"name":"Carrier","family":carrier}));
     host["nested_instances"] = json!([{"family":"Carrier","type":"C"}]);
+    host
+}
+
+#[test]
+fn a_sole_forwarded_choice_checks_the_longest_name_in_visible_symbol_text() {
+    let long = "Extended foot family";
+    let medium = "界".repeat(12);
+    let leaf = part("generic", "Normal", 4.0, 4.0, 3.0, false);
+    let mut safe = leaf.clone();
+    let unavailable = format!("Unselectable\n{}", "x".repeat(40));
+    safe["types"][&unavailable] = json!({});
+    let choices = json!([{"name":"Safe","family":safe}, {"name":medium,"family":leaf}, {"name":long,"family":leaf}]);
+    let mut host = host_with_choice_text(choices);
     let mut s = Session::new();
     run(&mut s, "family", host.clone());
     let place = |name: &str| json!({"family":"Named symbol host","type":"H","at":[0,0],"params":{"Foot":choice(name,"Normal")}});
@@ -164,4 +172,23 @@ fn a_sole_forwarded_choice_checks_the_longest_name_in_visible_symbol_text() {
     run(&mut short, "family", edit);
     run(&mut short, "component", place("Safe"));
     run(&mut short, "component", place(&medium));
+}
+
+#[test]
+fn a_sole_forwarded_choice_can_bind_and_place_with_an_unselectable_type_in_the_catalog() {
+    let mut leaf = part("generic", "Normal", 4.0, 4.0, 3.0, false);
+    let multiline = format!("Long\n{}", "x".repeat(40));
+    leaf["types"][&multiline] = json!({});
+    let mut s = Session::new();
+    run(&mut s, "family", host_with_choice_text(json!([{"name":"Safe", "family":leaf}])));
+    let place = |ty: &str| json!({"family":"Named symbol host","type":"H","at":[0,0],"params":{"Foot":choice("Safe", ty)}});
+    run(&mut s, "component", place("Normal"));
+    let error = err(&mut s, "component", place(&multiline));
+    assert!(error.contains("names of up to 256 characters on one line"), "{error}");
+
+    let guid = s.model.families["Named symbol host"].nested_instances[0].guid;
+    run(&mut s, "family", json!({"name":"Named symbol host","nested_instance":{"guid":guid,"params":{"Choice":"Foot"}}}));
+    run(&mut s, "component", place("Normal"));
+    let error = err(&mut s, "component", place(&multiline));
+    assert!(error.contains("names of up to 256 characters on one line"), "{error}");
 }
