@@ -122,6 +122,7 @@ fn parts_sync_for_an_added_wall_layer_preserves_cached_family_geometry() {
         let rebuilt = built(&s, view);
         assert!(same(&drawing, &render::draw(&s.model, LEVEL, view)));
         let families_shared = s.model.families.same_allocation(&before.families);
+        eprintln!("wall layer edit: families shared {families_shared}, {rebuilt} of 3 components rebuilt");
         let after = s.model.to_json().unwrap();
         s.execute("undo", &json!({})).unwrap();
         assert_eq!(s.model.to_json().unwrap(), before.to_json().unwrap());
