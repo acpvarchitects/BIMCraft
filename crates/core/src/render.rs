@@ -1590,11 +1590,11 @@ pub fn sketch(m: &Model, view: View, id: Id, e: &Element) -> Drawing {
                 marks(&mut d, &m.component_marks(c));
             }
         }
-        // Drawn at its sill, where the cut plane would pass through it whatever the plan's cut is.
+        // The tool shows a section through the pending opening even when it lies outside the plan's current cut.
         Element::Door(o) | Element::Window(o) => {
             if let Some(w) = m.wall(o.host) {
-                let cut = m.own_base(w) + o.sill;
-                if let Some(aperture) = OpeningCut::at(m, e, w, cut, 3.0 / view.scale) {
+                let sill = m.own_base(w) + o.sill;
+                if let Some((cut, aperture)) = OpeningCut::preview(m, e, w, sill, 3.0 / view.scale) {
                     opening(&mut d, m, e, o, w, &aperture, cut, true, &|_| false, None);
                 }
             }

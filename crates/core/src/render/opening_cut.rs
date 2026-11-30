@@ -11,8 +11,29 @@ pub(super) struct OpeningCut {
 impl OpeningCut {
     pub fn at(m: &Model, e: &Element, w: &Wall, cut: f64, past: f64) -> Option<Self> {
         let voids = m.opening_voids(e);
-        let hole = m.opening_hole_with_voids(e, cut, &voids)?;
-        let shaped = (!voids.is_empty()).then(|| WallCut::new(&Axis::of(w), walls::faces(m, w), past, &voids, cut));
+        Self::at_with_voids(m, e, w, cut, past, &voids)
+    }
+
+    /// The placement tool shows the unit at its sill when the cutter reaches it. Otherwise choose a
+    /// section through a real cutter triangle so even disjoint height bands have a visible preview.
+    pub fn preview(m: &Model, e: &Element, w: &Wall, sill: f64, past: f64) -> Option<(f64, Self)> {
+        let voids = m.opening_voids(e);
+        let cut = voids
+            .iter()
+            .flatten()
+            .filter_map(|tri| {
+                let [a, b, c] = tri.map(|p| p[2]);
+                let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+                (hi > lo).then(|| if lo <= sill && sill < hi { sill } else { (lo + hi) * 0.5 })
+            })
+            .min_by(|a, b| (a - sill).abs().total_cmp(&(b - sill).abs()))
+            .unwrap_or(sill);
+        Some((cut, Self::at_with_voids(m, e, w, cut, past, &voids)?))
+    }
+
+    fn at_with_voids(m: &Model, e: &Element, w: &Wall, cut: f64, past: f64, voids: &[Vec<[view3d::P3; 3]>]) -> Option<Self> {
+        let hole = m.opening_hole_with_voids(e, cut, voids)?;
+        let shaped = (!voids.is_empty()).then(|| WallCut::new(&Axis::of(w), walls::faces(m, w), past, voids, cut));
         Some(Self { hole, shaped })
     }
 }
