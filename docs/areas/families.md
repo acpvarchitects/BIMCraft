@@ -1354,7 +1354,8 @@ FE-26 (`family/handles.rs`, `editor/shape_handles.rs`), what a drag lines up wit
   square corners.
 - **The view stays where it is.** A family plan or elevation fits the visible geometry when it first opens, when the pane
   changes size and when Zoom to Fit is used. Changing Visibility/Graphics keeps the same world point at the centre and the
-  same scale. Editing, dragging or copying a form past the visible area also preserves the frame (`editor/views.rs`).
+  same scale. Previous Pan/Zoom restores the reference frame that was visible before the zoom command.
+  Editing, dragging or copying a form past the visible area also preserves the frame (`editor/views.rs`).
 
 Wherever a handle shows, it drags (FE-25, `editor/handle_params.rs`). A side or an end whose place is a parameter's, through a
 labelled dimension (`Family::edge_held`, `end_held`, which name a label before a lock or EQ on the same side, whichever dimension

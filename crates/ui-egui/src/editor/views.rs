@@ -111,7 +111,7 @@ pub(crate) struct Views {
     pub(super) cache: Option<Cached>,
     /// The view shown fitted (UI-1: what it draws, inside its picture), and what it was fitted for: kept while only the zoom
     /// and the pan change, as the fit draws the view again a few times.
-    fitted: Option<(u64, View)>,
+    fitted: Option<(Which, View)>,
     /// Aligned Dimension (DI): on, with the references picked so far; Radial or Diameter Dimension too (`dim_kind`), its
     /// circle picked once it is.
     pub(crate) dimensioning: Option<Vec<DimRef>>,
@@ -170,6 +170,22 @@ pub(crate) struct Views {
 }
 
 impl Views {
+    /// The frame relative to which this view's zoom and pan were recorded.
+    pub(super) fn fit_for(&self, which: Which) -> Option<View> {
+        self.fitted.filter(|(view, _)| *view == which).map(|(_, fitted)| fitted)
+    }
+
+    /// Keep the recorded world frame. Pixel dimensions still belong to the pane that is showing it now.
+    pub(super) fn restore_fit(&mut self, which: Which, mut saved: View) {
+        if let Some(current) = self.fit_for(which) {
+            (saved.width, saved.height) = (current.width, current.height);
+        }
+        if self.fitted != Some((which, saved)) {
+            self.fitted = Some((which, saved));
+            self.cache = None;
+        }
+    }
+
     /// Keep pictures only for views whose tabs are still open in this document.
     pub(crate) fn retain_tiles(&mut self, open: &[Option<Which>]) {
         self.tiles_2d.retain(|which, _| open.contains(&Some(*which)));
@@ -237,7 +253,7 @@ pub(super) struct Cached {
 #[derive(Default)]
 struct Tile2d {
     cache: Option<Cached>,
-    fitted: Option<(u64, View)>,
+    fitted: Option<(Which, View)>,
 }
 
 pub(super) struct Tile3d {
@@ -626,23 +642,15 @@ impl FamilyEditor {
         if self.views.cache.as_ref().is_some_and(|c| c.key == key) {
             return;
         }
-        let kept = self.views.fitted;
+        let kept = self.views.fit_for(which);
         let drawn = self.staged(base, which).and_then(|mut st| {
             // Fit the visible family when the view is first shown, its pane changes size or Zoom to Fit clears the frame.
             // Zoom and pan are relative to this frame. Changing Visibility/Graphics redraws the visible elements around
             // the same world point and at the same scale. Dragging or copying a form beyond the frame likewise keeps
             // the view in place (FE-26).
-            let fit_key = {
-                let mut h = DefaultHasher::new();
-                (which, size).hash(&mut h);
-                h.finish()
-            };
-            let fitted = match kept {
-                Some((k, v)) if k == fit_key => v,
-                _ => st.fitted(which, size[0], size[1]),
-            };
+            let fitted = kept.filter(|v| [v.width, v.height] == size).unwrap_or_else(|| st.fitted(which, size[0], size[1]));
             let shown = st.draw_lines_at(which, fitted, zoom, P2(pan.0, pan.1))?;
-            Ok((st, shown, (fit_key, fitted)))
+            Ok((st, shown, (which, fitted)))
         });
         match drawn {
             Ok((staged, mut shown, fitted)) => {
