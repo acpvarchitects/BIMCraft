@@ -325,7 +325,8 @@ fn plan_override_draws_a_lining_locked_to_the_host_face() {
     let ed = editor(&h);
     assert!(ed.problem().is_none(), "the overridden plan should stage: {:?}", ed.problem());
     let after = ed.view_pixels().expect("the overridden plan should have a drawing");
-    assert!(after.pixels.iter().copied().filter(red_pixel).count() > before_count, "the overridden lining should add red pixels");
+    let after_count = after.pixels.iter().copied().filter(red_pixel).count();
+    assert!(after_count > before_count, "the overridden lining should add red pixels");
     let plan = ed.view_model().unwrap();
     let lining_instance = plan
         .elements
@@ -339,6 +340,10 @@ fn plan_override_draws_a_lining_locked_to_the_host_face() {
     assert_eq!(pieces.len(), 1);
     let ys = pieces[0].tris.iter().flatten().map(|vertex| vertex[1]);
     let bounds = (ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max));
+    eprintln!(
+        "Exterior lining in plan: red pixels {before_count} before override, {after_count} after; Y = {:.1} to {:.1} mm",
+        bounds.0, bounds.1
+    );
     assert_eq!(bounds, (60.0, 100.0), "the red lining is 40 mm wide and flush with Exterior");
     assert_eq!(ed.dimensions.len(), 2);
     assert_eq!(ed.draft_family().unwrap().forms[0].from, bimcraft_core::family::Expr::Number(-70.0));
