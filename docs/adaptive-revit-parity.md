@@ -314,7 +314,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Axis arrows and plane handles | axis arrows | differs |
 | Colours: blue Z, orange local; Spacebar for global/local | red/green/blue for X/Y/Z, global only | differs |
 | A hosted point slides on its host | yes | same |
-| Tab cycles candidates | no | missing |
+| Tab cycles candidates | Tab highlights the next point, line or form under the pointer. A click takes the highlighted candidate. | partial (whole forms only) |
 
 ### 2.5 In the project
 
@@ -367,7 +367,7 @@ The data comes first: every interface step stands on it.
    - The form worked out from the selection: surface, extrusion, loft, sweep, revolve.
    - The extrusion's height dragged.
    - Then Modify | Form, starting with Edit Profile and Dissolve.
-4. **The 3D control.** Plane handles, Revit's colours, Spacebar for global and local, Tab to cycle.
+4. **The 3D control.** Plane handles, Revit's colours, Spacebar for global and local, and Tab to cycle through individual faces, edges and vertices. Tab already cycles through points, lines and whole forms.
 5. **Placing in the project as Revit does.**
    - Esc places with the points clicked.
    - A preview under the cursor.
