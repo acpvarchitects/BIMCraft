@@ -1332,3 +1332,36 @@ pub fn on_plane(f: &Family, host: &PlaneRef, p: P3) -> Option<(P2, f64)> {
     let d = sub(p, frame.origin);
     Some((P2(dot(d, frame.x), dot(d, frame.y)), dot(d, frame.z)))
 }
+
+#[test]
+fn nested_cut_host_island_gap_meter_keeps_contact_with_an_island_edge() {
+    let family: Family = serde_json::from_value(serde_json::json!({"types":{"A":{}},
+        "forms":[{"profile":[[1495,-5],[1505,-5],[1505,5],[1495,5]], "from":-10, "to":80}]}))
+    .unwrap();
+    let values = family.values("A", &Default::default()).unwrap();
+    let piece = family.solid(0, &values, &mut Default::default()).unwrap().unwrap();
+    let bounds = csg::bounds(&piece.tris);
+    let mesh = kernel::Mesh { tris: piece.tris, faces: piece.faces, keys: piece.keys, caps: piece.caps };
+    let cutter = HostCutter { solid: kernel::MeshSolid { mesh, plan: None }, bounds, instance: 0, form: 0 };
+    assert_eq!(cutter.solid.mesh.tris.len(), 12);
+    let regions: Vec<_> = (0..40)
+        .map(|i| crate::geom::Region {
+            outer: (0..32)
+                .map(|j| {
+                    let angle = std::f64::consts::TAU * f64::from(j) / 32.0;
+                    P2(3000.0 * f64::from(i) + 1000.0 * angle.cos(), 1000.0 * angle.sin())
+                })
+                .collect(),
+            holes: Vec::new(),
+        })
+        .collect();
+    // With the first circle's extreme right vertex on the cutter, the narrow phase must still see the contact.
+    let touching = Frame { origin: [495.0, 0.0, 0.0], ..Frame::LEVEL };
+    assert!(cutter.reaches_profile(&touching, &regions, [0.0, 1.0], &mut csg::Meter::default()).unwrap());
+    let mut budget = csg::Meter::default();
+    let limit = budget.left();
+    assert!(!cutter.reaches_profile(&Frame::LEVEL, &regions, [0.0, 1.0], &mut budget).unwrap());
+    let work = limit - budget.left();
+    println!("single 12-triangle cutter in the 40-island gap: {work} work units");
+    assert!(32 * 256 * work < limit, "the disjoint pairs alone would exhaust the shared cut budget");
+}

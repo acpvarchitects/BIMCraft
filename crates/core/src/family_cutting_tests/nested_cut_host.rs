@@ -524,3 +524,51 @@ fn nested_cut_host_builds_256_triangular_plates_with_32_cylinders_clear_of_their
     assert!(expected < whole - 1.0);
     assert!((nested - expected).abs() < 1e-6);
 }
+
+#[test]
+fn nested_cut_host_island_gap_keeps_all_pieces_and_allows_enabling_the_switch() {
+    let mut raw = nested_cutter();
+    let islands: Vec<_> = (0..40).map(|i| json!({"centre": [3000*i, 0], "radius": 1000})).collect();
+    raw["forms"] = (0..32).map(|i| json!({"guid": gs(20+i), "sketch": islands, "from": 2*i, "to": 2*i+1})).collect();
+    raw["nested"][0]["family"]["forms"] =
+        json!([{"guid": gs(HOLE), "void": true, "profile": [[-5,-5],[5,-5],[5,5],[-5,5]], "from": -10, "to": 80}]);
+    // The tools are all in the gap between the first two islands, inside the combined bounds of each plate.
+    raw["nested_instances"] = (0..256)
+        .map(|i| {
+            json!({"guid": gs(400+i), "family": "Cutter", "type": "V",
+        "at": [1420+10*(i%16), 10*(i/16)]})
+        })
+        .collect();
+    raw["nested"][0]["cut_host"] = json!(false);
+    let mut session = Session::new();
+    session.execute("family", &json!({"name": "Island Array", "definition": raw})).unwrap();
+
+    let build = |raw: &Value| {
+        let host: Family = serde_json::from_value(raw.clone()).unwrap();
+        let values = host.values("A", &BTreeMap::new()).unwrap();
+        let mut cuts = crate::csg::Meter::default();
+        let limit = cuts.left();
+        let result = host.build_with_nested(&values, &mut Default::default(), &mut cuts, &mut Default::default());
+        let counts = result.as_ref().map(|pieces| (pieces.len(), pieces.iter().map(|piece| piece.tris.len()).sum::<usize>()));
+        println!(
+            "40-island plates with cut_host={}: {counts:?}, {} of {limit} work units",
+            raw["nested"][0]["cut_host"],
+            limit - cuts.left()
+        );
+        result
+    };
+    let off = build(&raw).unwrap();
+    assert_eq!(off.len(), 32);
+    assert_eq!(off.iter().map(|piece| piece.tris.len()).sum::<usize>(), 158_720);
+    raw["nested"][0]["cut_host"] = json!(true);
+    let on = build(&raw);
+    session.execute("family", &json!({"name": "Island Array", "nest": {"name": "Cutter", "cut_host": true}})).unwrap();
+    assert!(session.model.families["Island Array"].nested[0].cut_host);
+    let on = on.unwrap();
+    assert_eq!(on.len(), off.len());
+    for (on, off) in on.iter().zip(&off) {
+        assert_eq!(on.tris, off.tris);
+        assert_eq!(on.faces, off.faces);
+        assert_eq!(on.keys, off.keys);
+    }
+}
