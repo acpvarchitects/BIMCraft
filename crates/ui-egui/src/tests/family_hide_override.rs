@@ -297,6 +297,37 @@ fn set_override(h: &mut Harness<BimApp>, which: Option<Which>, i: usize, o: bimc
     h.run();
 }
 
+#[test]
+fn reviewer_plan_override_draws_a_lining_locked_to_the_host_face() {
+    use bimcraft_core::family::{CENTER_FRONT_BACK, HOST_EXTERIOR};
+
+    let lining = "22222222-2222-4222-8222-000000000001";
+    let definition = json!({
+        "name":"Lined Door", "category":"door", "types":{"A":{}},
+        "parameters":[{"name":"Width","value":900},{"name":"Height","value":2100}],
+        "forms":[{"guid":lining,"host":{"plane":CENTER_FRONT_BACK},"from":-70,"to":-30,
+            "profile":[[-450,0],[-400,0],[-400,2100],[-450,2100]]}],
+        "dimensions":[
+            {"view":"plan","refs":[{"plane":HOST_EXTERIOR},{"form":lining,"end":"start"}],"at":[0,0,0],
+                "alignment":true,"locked":[{"segment":0,"length":0}]},
+            {"view":"plan","refs":[{"form":lining,"end":"start"},{"form":lining,"end":"end"}],"at":[0,0,0],
+                "locked":[{"segment":0,"length":40}]}
+        ]
+    });
+    let (mut h, _) = open(&format!("family {definition}"), "Lined Door");
+    view(&mut h, Some(Which::Plan));
+    let red_pixel = |c: &Color32| i16::from(c.r()) > i16::from(c.g().max(c.b())) + 40;
+    let before = editor(&h).view_pixels().expect("the hosted lining has a floor plan before the override");
+    let before_count = before.pixels.iter().copied().filter(red_pixel).count();
+    assert!(editor(&h).problem().is_none(), "the normal plan draws");
+
+    set_override(&mut h, Some(Which::Plan), 0, red());
+    let ed = editor(&h);
+    assert!(ed.problem().is_none(), "the overridden plan should stage: {:?}", ed.problem());
+    let after = ed.view_pixels().expect("the overridden plan should have a drawing");
+    assert!(after.pixels.iter().copied().filter(red_pixel).count() > before_count, "the overridden lining should add red pixels");
+}
+
 /// A click at `p` with Ctrl held: what is there added to the selection.
 fn ctrl_click_family(h: &mut Harness<BimApp>, p: [f64; 3]) {
     h.event(Event::ModifiersChanged(Modifiers::COMMAND));
