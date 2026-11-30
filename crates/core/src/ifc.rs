@@ -4515,6 +4515,43 @@ mod tests {
         }
     }
 
+    fn check_splayed_family_placements_in_ifc2x3(category: &str) {
+        use crate::step::{self, V};
+
+        let (s, _, _) = crate::host_void_tests::shaped::width_splay(category);
+        let text = export_as(&s.model, Origin::Internal, Schema::Ifc2x3);
+        if let Some(folder) = std::env::var_os("BIMCRAFT_OS1_REVIEW_EXPORTS") {
+            let folder = std::path::PathBuf::from(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("{category}-2x3.ifc")), &text).unwrap();
+        }
+        let file = step::parse(text.as_bytes()).unwrap();
+        let products: Vec<_> = file
+            .entities
+            .values()
+            .filter(|e| {
+                matches!(
+                    e.name.as_str(),
+                    "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY" | "IFCWALL" | "IFCOPENINGELEMENT" | "IFCDOOR" | "IFCWINDOW"
+                )
+            })
+            .collect();
+        for (&id, _) in file.entities.iter().filter(|(_, e)| e.name == "IFCLOCALPLACEMENT") {
+            let owners = products.iter().filter(|e| e.args[5] == V::Ref(id)).count();
+            assert_eq!(owners, 1, "{category}: IFC2x3 requires exactly one placed product for placement #{id}");
+        }
+    }
+
+    #[test]
+    fn the_splayed_door_in_ifc2x3_uses_one_product_per_placement() {
+        check_splayed_family_placements_in_ifc2x3("door");
+    }
+
+    #[test]
+    fn the_splayed_window_in_ifc2x3_uses_one_product_per_placement() {
+        check_splayed_family_placements_in_ifc2x3("window");
+    }
+
     #[test]
     fn width_splay_door_and_window_ifc_base_quantities_keep_the_nominal_area() {
         for (category, entity, qto) in [("door", "IFCDOOR", "Qto_DoorBaseQuantities"), ("window", "IFCWINDOW", "Qto_WindowBaseQuantities")]
