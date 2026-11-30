@@ -1,6 +1,7 @@
 //! S2: picking through overlapping elements in a family view.
 mod evidence;
 mod review_elevation;
+mod review_modal;
 
 use super::family_box_select::{BOXES, click_with_mods, selected};
 use super::family_drag_move::{drag, near, points, shift};
