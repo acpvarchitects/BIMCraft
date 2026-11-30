@@ -60,15 +60,19 @@ impl Cell {
         for j in 2..mapped.len() {
             out.push([mapped[0], mapped[j - 1], mapped[j]]);
         }
-        // The signed section integral needs a closed surface. Oriented boundary edges make
-        // a signed fan even for disconnected or concave cuts; their internal edges cancel.
-        for (j, side) in distances.iter().enumerate().filter(|(j, _)| self.boundary[*j]) {
-            let origin = self.developed[j];
-            let anchor = [origin.0, origin.1, cap_z];
+        // A wall face can cross several cells. Close each oriented edge down to the
+        // same height at its own endpoints, so adjacent cells agree along their seam.
+        for (side, boundary) in distances.iter().zip(self.boundary) {
+            if !boundary {
+                continue;
+            }
             for (k, &p) in poly.iter().enumerate() {
                 let next = (k + 1) % poly.len();
                 if interpolate(*side, p).abs() < 1e-8 && interpolate(*side, poly[next]).abs() < 1e-8 {
-                    out.push([mapped[next], mapped[k], anchor]);
+                    let (a, b) = (mapped[next], mapped[k]);
+                    let base_a = [a[0], a[1], cap_z];
+                    let base_b = [b[0], b[1], cap_z];
+                    out.extend([[a, b, base_b], [a, base_b, base_a]]);
                 }
             }
         }

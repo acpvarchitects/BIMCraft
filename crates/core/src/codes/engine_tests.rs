@@ -1246,6 +1246,9 @@ fn daylight_recesses_must_reach_the_actual_faces_of_the_curved_wall() {
         crate::opening_areas::clear_area(&s.model, e, o).unwrap()
     };
     // From X=300 to X=700 the concave face of this 2 m radius wall is deeper than the tangent plane at Y=150.
-    assert!(area(350) > 399_999.0, "a 400 × 1000 opening reaching both faces transmits light");
-    assert_eq!(area(150), 0.0, "the concave face is still solid over the whole recess");
+    let through = area(350);
+    let recess = area(150);
+    println!("400 × 1000 curved-wall opening: through {through:.6}, blind {recess:.6} mm²");
+    assert!(through > 399_999.0, "a 400 × 1000 opening reaching both faces transmits light: {through} mm²");
+    assert_eq!(recess, 0.0, "the concave face is still solid over the whole recess");
 }
