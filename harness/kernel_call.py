@@ -30,6 +30,8 @@ def geometry_result(raw, case):
             return refused("unknown worker outcome")
         if "err" in result and not isinstance(result["err"], str):
             return refused("invalid worker diagnostic")
+        if "mesh" in result and not isinstance(result["mesh"], str):
+            return refused("invalid worker mesh diagnostic")
         if result.get("valid") is not None and not isinstance(result["valid"], bool):
             return refused("invalid solid validity flag")
         for field in ("volume", "ref"):
@@ -64,9 +66,9 @@ def call(binary, case, *, time_s, memory_mib):
 
     with process, selectors.DefaultSelector() as streams:
         out, err = bytearray(), bytearray()
-        streams.register(process.stdout, selectors.EVENT_READ, out)
-        streams.register(process.stderr, selectors.EVENT_READ, err)
         try:
+            streams.register(process.stdout, selectors.EVENT_READ, out)
+            streams.register(process.stderr, selectors.EVENT_READ, err)
             while streams.get_map():
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -79,17 +81,19 @@ def call(binary, case, *, time_s, memory_mib):
                         return refused("worker output exceeded 64 KiB on one stream")
                     else:
                         key.data.extend(chunk)
-            rc = process.wait(timeout=max(0.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            return {"status": "timeout"}
+            # A worker may close both streams before it finishes. Observe its exit
+            # without reaping it, so its PID still identifies our process group.
+            while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {"status": "timeout"}
+                time.sleep(min(remaining, 0.001))
         finally:
-            # Also clean up on cancellation and on early return from the stream reader.
-            if process.returncode is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            rc = process.wait()
     if rc:
         detail = err[-300:].decode(errors="replace").strip()
         return refused(f"worker exit {rc}" + (f": {detail}" if detail else ""))
