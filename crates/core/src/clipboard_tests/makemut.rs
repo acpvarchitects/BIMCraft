@@ -11,9 +11,9 @@ fn makemut_paste_keeps_unrelated_chunks_and_the_wall_doors_exact_output() {
     let wall = ids(&run(&mut s, "wall", json!({"points":[[0,0],[6000,0]]})))[0];
     let door = run(&mut s, "door", json!({"at":[1200,0],"mark":"D01"}))["id"].as_u64().unwrap();
     // Sparse IDs put old elements in two distinct 1,024-ID chunks, and new ones into a third.
-    s.model_mut().next_id = 103424;
+    s.model_mut().next_id = 105471;
     let far = ids(&run(&mut s, "wall", json!({"points":[[20000,0],[26000,0]]})))[0];
-    s.model_mut().next_id = 105472;
+    assert_eq!(s.model.next_id, 105472);
     run(&mut s, "copy_to_clipboard", json!({"ids":[wall,door],"view":100000}));
     let before = Arc::clone(&s.model);
     let old_revisions = before.elements.revision_snapshot();
