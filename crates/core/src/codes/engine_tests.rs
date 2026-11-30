@@ -1210,14 +1210,14 @@ fn daylight_recesses(curved: bool, cutters: &[(i32, i32, i32)]) -> (Session, cra
         json!({"name":"Wall recesses","category":"window","types":{"T":{}},"forms":forms,
         "parameters":[{"name":"Width","value":1000},{"name":"Height","value":1000},{"name":"Sill Height","value":900}]}),
     );
-    run(&mut s, "type", json!({"category":"wall","name":"Wall 300","thickness":300}));
+    run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
     let (wall, at) = if curved {
         (json!({"points":[[1000,2000],[5000,2000]],"arc":180}), [3000, 0])
     } else {
         (json!({"points":[[0,0],[5000,0]]}), [2500, 0])
     };
     let mut wall = wall;
-    wall["type"] = json!("Wall 300");
+    wall["type"] = json!("Test 300");
     wall["height"] = json!(3000);
     run(&mut s, "wall", wall);
     let window = run(&mut s, "window", json!({"at":at,"family":"Wall recesses"}))["id"].as_u64().unwrap();
