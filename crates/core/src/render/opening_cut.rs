@@ -24,7 +24,7 @@ impl OpeningCut {
             .filter_map(|tri| {
                 let [a, b, c] = tri.map(|p| p[2]);
                 let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
-                (hi > lo).then(|| if lo <= sill && sill < hi { sill } else { (lo + hi) * 0.5 })
+                (hi > lo).then_some(if lo <= sill && sill < hi { sill } else { (lo + hi) * 0.5 })
             })
             .min_by(|a, b| (a - sill).abs().total_cmp(&(b - sill).abs()))
             .unwrap_or(sill);
