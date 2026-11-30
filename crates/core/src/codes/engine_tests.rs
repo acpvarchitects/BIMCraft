@@ -1192,3 +1192,60 @@ fn an_older_files_method_change_goes_to_the_utility_it_names_or_else_to_the_one_
     }
     assert!(checked >= 4, "pairs asked ({checked})");
 }
+
+/// A 300 mm wall and a window with one or more rectangular cutters specified as (centre X, from Y, to Y).
+fn daylight_recesses(curved: bool, cutters: &[(i32, i32, i32)]) -> (Session, crate::model::Id) {
+    let mut s = Session::new();
+    let forms: Vec<_> = cutters
+        .iter()
+        .map(|&(x, from, to)| {
+            let ring = [[x - 200, 0], [x + 200, 0], [x + 200, 1000], [x - 200, 1000]];
+            let sketch: Vec<_> = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| json!({"start":a,"end":b})).collect();
+            json!({"host":{"plane":crate::family::CENTER_FRONT_BACK},"void":true,"cuts":"host","sketch":sketch,"from":from,"to":to})
+        })
+        .collect();
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Wall recesses","category":"window","types":{"T":{}},"forms":forms,
+        "parameters":[{"name":"Width","value":1000},{"name":"Height","value":1000},{"name":"Sill Height","value":900}]}),
+    );
+    run(&mut s, "type", json!({"category":"wall","name":"Wall 300","thickness":300}));
+    let (wall, at) = if curved {
+        (json!({"points":[[1000,2000],[5000,2000]],"arc":180}), [3000, 0])
+    } else {
+        (json!({"points":[[0,0],[5000,0]]}), [2500, 0])
+    };
+    let mut wall = wall;
+    wall["type"] = json!("Wall 300");
+    wall["height"] = json!(3000);
+    run(&mut s, "wall", wall);
+    let window = run(&mut s, "window", json!({"at":at,"family":"Wall recesses"}))["id"].as_u64().unwrap();
+    (s, window)
+}
+
+#[test]
+fn daylight_recesses_must_communicate_across_the_straight_wall() {
+    for (back_x, expected) in [(-300, 0.4), (300, 0.0), (100, 0.0)] {
+        // At X=100 the two recesses share only a side wall over a 50 mm depth: their interiors
+        // meet across that face, so use a depth gap for this control.
+        let back_start = if back_x == 100 { 26 } else { -25 };
+        let (s, _) = daylight_recesses(false, &[(-300, -150, 25), (back_x, back_start, 150)]);
+        check_room_daylight(s, expected);
+    }
+    // A separate through opening keeps its 0.40 m² beside the two unrelated blind recesses.
+    let (s, _) = daylight_recesses(false, &[(-650, -150, 25), (650, -25, 150), (0, -150, 150)]);
+    check_room_daylight(s, 0.4);
+}
+
+#[test]
+fn daylight_recesses_must_reach_the_actual_faces_of_the_curved_wall() {
+    let area = |to| {
+        let (s, id) = daylight_recesses(true, &[(500, -200, to)]);
+        let e @ crate::model::Element::Window(o) = &s.model.elements[&id] else { panic!("expected a window") };
+        crate::opening_areas::clear_area(&s.model, e, o).unwrap()
+    };
+    // From X=300 to X=700 the concave face of this 2 m radius wall is deeper than the tangent plane at Y=150.
+    assert!(area(350) > 399_999.0, "a 400 × 1000 opening reaching both faces transmits light");
+    assert_eq!(area(150), 0.0, "the concave face is still solid over the whole recess");
+}
