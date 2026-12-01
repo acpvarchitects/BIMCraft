@@ -558,17 +558,24 @@ impl Family {
         let mut tested_cuts = BTreeSet::new();
         // Non-cutting alternatives can leave exactly the same other instances cutting the host.
         let mut tested_removals = BTreeSet::new();
+        // A Family Type choice cannot change a numeric visibility expression. Resolve it once for
+        // this host type and keep the same visible placements for instance and host-cut trials.
+        let mut visible_instances = Vec::new();
+        let mut read = HashMap::new();
         for (i, inst) in self.nested_instances.iter().enumerate() {
+            if let Some(visible) = &inst.visible
+                && number(visible, values, &mut read).map_err(|e| self.instance_error(i, values, e))? == 0.0
+            {
+                continue;
+            }
+            visible_instances.push((i, inst));
+        }
+        for &(i, inst) in &visible_instances {
             let cuts_host = host_solids && !cutting.is_empty() && {
                 let of = self.label_of(inst).and_then(|p| p.of);
                 cutting.iter().any(|n| n.name == inst.family || of == Some(n.family.category))
             };
             if inst.params.is_empty() && (!cuts_host || inst.label.is_none()) {
-                continue;
-            }
-            if let Some(visible) = &inst.visible
-                && number(visible, values, &mut HashMap::new())? == 0.0
-            {
                 continue;
             }
             let mut sources = BTreeMap::new();
@@ -606,7 +613,7 @@ impl Family {
                     }
                     if cuts_host
                         && tested_cuts.insert((source, pick))
-                        && self.needs_host_cut_trial(values, &trial, &cutting, &mut tested_removals)
+                        && self.needs_host_cut_trial(values, &trial, &visible_instances, &cutting, &mut tested_removals)
                     {
                         *built += flexed.trial_host_cut_triangles(&trial, meter).map_err(|error| {
                             // A kernel refusal already names the instance that supplied its tool. Keep that context
@@ -859,28 +866,29 @@ impl Family {
         Ok(out)
     }
 
-    /// One Family Type input changes at a time. It can select a different cutter or supply a different
-    /// choice to a cutter through one of its bindings. It cannot change a numeric placement or form expression.
-    /// When the trial only removes cutters, the remaining instances have exactly their authored inputs.
+    /// Only the selected child's own placed voids cut this host. Forwarding a Family Type value
+    /// into a fixed child can change its nested instances or plan labels; its conventional void
+    /// geometry reads numeric inputs. A visible placement's label can select a different void.
     fn needs_host_cut_trial(
         &self,
         authored: &BTreeMap<String, Val>,
         trial: &BTreeMap<String, Val>,
+        visible_instances: &[(usize, &NestedInstance)],
         cutting: &[&NestedFamily],
         tested_removals: &mut BTreeSet<Vec<usize>>,
     ) -> bool {
         let can_cut = |name: &str| cutting.iter().any(|entry| entry.name == name);
         let mut removed = Vec::new();
-        for (i, instance) in self.nested_instances.iter().enumerate() {
+        for &(i, instance) in visible_instances {
             let before = self.chosen(instance, authored);
             let after = self.chosen(instance, trial);
+            if before == after {
+                continue;
+            }
             if can_cut(after.0) {
-                if before != after
-                    || instance.params.values().any(|expr| matches!(expr, Expr::Formula(name) if authored.get(name) != trial.get(name)))
-                {
-                    return true;
-                }
-            } else if can_cut(before.0) {
+                return true;
+            }
+            if can_cut(before.0) {
                 removed.push(i);
             }
         }
