@@ -2792,17 +2792,18 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     }
                     items.push(set);
                 }
-                let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
-                (family_origin, w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+                // A family made only of host cutters gives the opening a body and leaves the filling without one.
+                (family_origin, (!items.is_empty()).then(|| w.tessellated(&items)))
             }
             None => {
                 let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, 50.0));
-                (P2(0.0, 0.0), w.body(profile, 0.0, t.height, &[]))
+                (P2(0.0, 0.0), Some(w.body(profile, 0.0, t.height, &[])))
             }
         };
         // A filling moves with the opening it fills, including a family fitted to a rectangular project opening.
         let offset = filling_origin - opening_origin;
         let fill_at = w.place(Some(opening_at), (offset.0, offset.1, 0.0), None);
+        let shape = shape.map_or_else(|| "$".to_string(), |id| format!("#{id}"));
         let (h, wd) = (real(t.height), real(t.width));
         // Named `Family:Type` as Revit names them; a project's own type, by its name.
         let label = o.family.as_ref().map_or_else(|| o.type_name.clone(), |f| format!("{f}:{}", o.type_name));
@@ -2812,14 +2813,14 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let ent = if matches!(e, Element::Door(_)) {
             let operation = Operation::ifc_door(t.operation, o.flip_hand);
             w.add(format!(
-                "IFCDOOR({},$,{name},$,{name},#{fill_at},#{shape},{},{h},{wd},.DOOR.,{operation},{user_operation})",
+                "IFCDOOR({},$,{name},$,{name},#{fill_at},{shape},{},{h},{wd},.DOOR.,{operation},{user_operation})",
                 w.guid(ELEMENT, id),
                 s(&o.mark)
             ))
         } else {
             let partitioning = Operation::ifc_window_partitioning(t.operation);
             w.add(format!(
-                "IFCWINDOW({},$,{name},$,{name},#{fill_at},#{shape},{},{h},{wd},.WINDOW.,{partitioning},$)",
+                "IFCWINDOW({},$,{name},$,{name},#{fill_at},{shape},{},{h},{wd},.WINDOW.,{partitioning},$)",
                 w.guid(ELEMENT, id),
                 s(&o.mark)
             ))
