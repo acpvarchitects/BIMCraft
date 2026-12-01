@@ -156,3 +156,59 @@ fn a_label_only_checks_possible_cuts_when_the_catalog_gains_uncutting_types() {
     println!("Actual host cuts with a label alone: {one} builds with 1 uncutting type, {many} with 128");
     assert_eq!(one, many, "adding prevalidated alternatives that cannot cut adds no nested builds");
 }
+
+fn host_with_spare_types(spares: usize, default: Value, fixed_cut: bool, tool_x: i32) -> Value {
+    let mut definition = host_with_cutting_choice(tool_x, 41);
+    definition["nested_instances"][0].as_object_mut().unwrap().remove("params");
+    let mut spare = definition["nested"][0]["family"].clone();
+    spare["types"] = Value::Object((0..spares).map(|i| (format!("S{i:02}"), json!({}))).collect());
+    definition["nested"].as_array_mut().unwrap().push(json!({"name":"Spare","cut_host":false,"family":spare}));
+    definition["parameters"][0]["value"] = default;
+    if fixed_cut {
+        definition["nested_instances"].as_array_mut().unwrap().push(json!({"family":"Punch","type":"Cutting","at":[1800,410]}));
+    }
+    definition
+}
+
+#[test]
+fn the_default_choice_does_not_change_the_cost_of_every_uncutting_alternative() {
+    for (spares, fixed) in [(1, true), (24, false), (24, true)] {
+        for selected in [choice("Spare", "S00"), choice("Punch", "Plain")] {
+            let mut s = Session::new();
+            let definition = host_with_spare_types(spares, selected.clone(), fixed, 1200);
+            crate::family::nested::take_validation_build_peak();
+            let result = s.execute("family", &json!({"name":"Box","definition":definition}));
+            let builds = crate::family::nested::take_validation_build_peak();
+            println!(
+                "Default {selected}, {spares} uncutting types, fixed cutter {fixed}: {:?}, {builds} builds",
+                result.as_ref().map(|_| ())
+            );
+            result.expect("either default is valid with the cutters outside the host");
+            let id = run(&mut s, "component", json!({"family":"Box","type":"Standard","at":[0,0]}))["id"].as_u64().unwrap();
+            let mesh = |m: &Model| {
+                let Some(Element::Component(c)) = m.elements.get(id) else { panic!("expected component") };
+                m.component_pieces(c).into_iter().flat_map(|p| p.tris).collect::<Vec<_>>()
+            };
+            let original = mesh(&s.model);
+            assert_eq!(original.len(), 20172);
+            assert!((crate::ifc_geometry_tests::volume(&original) - 55_136_800.).abs() < 0.1);
+            for pick in [choice("Punch", "Plain"), choice("Punch", "Cutting"), choice("Spare", "S00")] {
+                run(&mut s, "modify", json!({"id":id,"params":{"ToolType":pick}}));
+                assert!(mesh(&s.model) == original, "the component retains the exact disjoint host mesh");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fixed_disjoint_cutter_does_not_hide_the_failure_of_an_overlapping_alternative() {
+    let mut s = Session::new();
+    let definition = host_with_spare_types(24, choice("Spare", "S00"), true, 410);
+    let Err(error) = s.execute("family", &json!({"name":"Box","definition":definition})) else {
+        panic!("the overlapping Punch:Cutting option must still be refused");
+    };
+    println!("Overlapping alternative with a fixed disjoint cutter: {error}");
+    for name in ["ToolType", "Punch", "Cutting", "20172", "20000"] {
+        assert!(error.contains(name), "{error}");
+    }
+}
