@@ -3,6 +3,7 @@
 use super::P3;
 use crate::geom::{self, P2};
 use crate::model::{Model, Opening};
+use crate::view3d::{cross, sub};
 use crate::walls;
 
 /// A plan triangle of a wall span, and the same three corners in the developed wall.
@@ -11,10 +12,6 @@ use crate::walls;
 struct Cell {
     plan: [P2; 3],
     developed: [P2; 3],
-    /// Faces on the actual perimeter of the wall must close a clipped cutter.
-    boundary: [bool; 3],
-    /// A vertical cutter triangle exactly on an interior seam is counted in only one cell.
-    skip_coplanar: [bool; 3],
 }
 
 const BARY: [P2; 3] = [P2(0., 0.), P2(1., 0.), P2(0., 1.)];
@@ -24,7 +21,7 @@ fn interpolate(values: [f64; 3], p: P2) -> f64 {
 }
 
 impl Cell {
-    fn clip(&self, tri: &[P3; 3], cap_z: f64, out: &mut Vec<[P3; 3]>) {
+    fn develop(&self, tri: &[P3; 3], out: &mut Vec<[P3; 3]>) {
         let [a, b, c] = self.plan;
         let determinant = (b - a).cross(c - a);
         if determinant <= 1e-9 {
@@ -32,18 +29,26 @@ impl Cell {
         }
         let xy = tri.map(|p| P2(p[0], p[1]));
         let mut poly = BARY.to_vec();
-        let mut distances = [[0.0; 3]; 3];
-        for (j, (p, q)) in geom::ring_edges(&self.plan).enumerate() {
+        let normal = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+        for (p, q) in geom::ring_edges(&self.plan) {
             let dir = (q - p).unit();
-            let side = xy.map(|v| dir.cross(v - p));
-            if side.iter().all(|d| *d < 0.0) || self.skip_coplanar[j] && side.iter().all(|d| d.abs() < 1e-8) {
+            let side = xy.map(|v| {
+                let d = dir.cross(v - p);
+                if d.abs() < 1e-8 { 0.0 } else { d }
+            });
+            if side.iter().all(|d| *d < 0.0) {
+                return;
+            }
+            // Each already-clipped prism has its own cap on a shared station. Keep
+            // that cap in the cell on its occupied side instead of discarding it or
+            // mapping it twice. The sign follows from the outward winding.
+            if side.iter().all(|d| *d == 0.0) && dir.cross(P2(normal[0], normal[1])) >= 0.0 {
                 return;
             }
             poly = geom::clip(&poly, |t| interpolate(side, t));
             if poly.len() < 3 {
                 return;
             }
-            distances[j] = side;
         }
         if geom::area(&poly).abs() < 1e-16 {
             return;
@@ -60,22 +65,6 @@ impl Cell {
         for j in 2..mapped.len() {
             out.push([mapped[0], mapped[j - 1], mapped[j]]);
         }
-        // A wall face can cross several cells. Close each oriented edge down to the
-        // same height at its own endpoints, so adjacent cells agree along their seam.
-        for (side, boundary) in distances.iter().zip(self.boundary) {
-            if !boundary {
-                continue;
-            }
-            for (k, &p) in poly.iter().enumerate() {
-                let next = (k + 1) % poly.len();
-                if interpolate(*side, p).abs() < 1e-8 && interpolate(*side, poly[next]).abs() < 1e-8 {
-                    let (a, b) = (mapped[next], mapped[k]);
-                    let base_a = [a[0], a[1], cap_z];
-                    let base_b = [b[0], b[1], cap_z];
-                    out.extend([[a, b, base_b], [a, base_b, base_a]]);
-                }
-            }
-        }
     }
 }
 
@@ -86,7 +75,7 @@ pub(super) fn clip_to_wall(
     opening: &Opening,
     meter: &mut crate::csg::Meter,
 ) -> Option<Vec<Vec<[P3; 3]>>> {
-    use crate::view3d::{dot, sub};
+    use crate::view3d::dot;
 
     let id = m.elements.id(opening.host)?;
     let w = m.wall(id)?;
@@ -102,14 +91,16 @@ pub(super) fn clip_to_wall(
     let first = walls::cap(m, id, false).into_iter().map(to_local).collect::<Vec<_>>();
     let last = walls::cap(m, id, true).into_iter().map(to_local).collect::<Vec<_>>();
     let (bottom, top) = (m.own_base(w) - placement.origin[2], m.own_top(w) - placement.origin[2]);
-    // Bound the wall at its ends and height. The depth sweep already clips its outside
-    // faces in the common case of one recess or passage well within the host's limits.
+    let (outer, inner) = walls::faces(m, w);
+    let half = (outer - inner) / 2.0;
+    let middle = m.opening_origin(opening)[1];
     let within_end = |p: P2, end: &[P2]| end.windows(2).all(|s| (s[1] - s[0]).cross(p - s[0]) <= 1e-8);
-    let interior = w.attach_base.is_none()
+    let interior = walls::Axis::of(w).arc().is_none()
+        && w.attach_base.is_none()
         && w.attach_top.is_none()
         && cutters.iter().flatten().flatten().all(|p| {
             let plan = P2(p[0], p[1]);
-            p[2] >= bottom && p[2] <= top && within_end(plan, &first) && within_end(plan, &last)
+            p[2] >= bottom && p[2] <= top && (p[1] - middle).abs() <= half && within_end(plan, &first) && within_end(plan, &last)
         });
     if interior {
         return Some(cutters);
@@ -148,13 +139,9 @@ pub(super) fn prepare(meshes: &mut [Vec<[P3; 3]>], m: &Model, opening: &Opening,
     let first = walls::cap(m, id, false);
     let last = walls::cap(m, id, true);
     if axis.arc().is_none() {
-        let start = first.iter().map(|p| local(*p).0).fold(f64::NEG_INFINITY, f64::max);
-        let end = last.iter().map(|p| local(*p).0).fold(f64::INFINITY, f64::min);
-        if meshes.iter().flatten().flatten().all(|p| p[0] >= start && p[0] <= end) {
-            let middle = m.opening_origin(opening)[1];
-            let half = (outer - inner) / 2.0;
-            return Some((middle - half, middle + half));
-        }
+        let middle = m.opening_origin(opening)[1];
+        let half = (outer - inner) / 2.0;
+        return Some((middle - half, middle + half));
     }
     let (_, stations) = walls::prism_stations(m, id, w, true, true, None);
     let sides: Vec<_> = stations
@@ -173,7 +160,7 @@ pub(super) fn prepare(meshes: &mut [Vec<[P3; 3]>], m: &Model, opening: &Opening,
         .collect::<Option<_>>()?;
     let mut cells = Vec::new();
     let (mut inner_length, mut outer_length) = (0., 0.);
-    for (i, ends) in sides.windows(2).enumerate() {
+    for ends in sides.windows(2) {
         let [a, c] = ends[0];
         let [b, d] = ends[1];
         let da = P2(inner_length, inner);
@@ -182,21 +169,15 @@ pub(super) fn prepare(meshes: &mut [Vec<[P3; 3]>], m: &Model, opening: &Opening,
         outer_length += c.dist(d);
         let db = P2(inner_length, inner);
         let dd = P2(outer_length, outer);
-        let start = i == 0;
-        let end = i + 2 == sides.len();
-        cells.push(Cell { plan: [a, b, d], developed: [da, db, dd], boundary: [true, end, false], skip_coplanar: [false, false, false] });
-        cells.push(Cell { plan: [a, d, c], developed: [da, dd, dc], boundary: [false, true, start], skip_coplanar: [true, false, !start] });
+        cells.push(Cell { plan: [a, b, d], developed: [da, db, dd] });
+        cells.push(Cell { plan: [a, d, c], developed: [da, dd, dc] });
     }
     for mesh in meshes {
         let source = std::mem::take(mesh);
-        let Some(tri) = source.first() else {
-            continue;
-        };
-        let cap_z = tri[0][2];
         for cell in &cells {
             meter.spend(source.len()).ok()?;
             for tri in &source {
-                cell.clip(tri, cap_z, mesh);
+                cell.develop(tri, mesh);
             }
         }
     }

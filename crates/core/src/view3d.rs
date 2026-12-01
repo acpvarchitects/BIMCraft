@@ -1461,7 +1461,7 @@ pub(crate) fn takes_from_wall(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> bool
 
 /// The physical wall before any opening is cut. Each prism has a closed skin.
 pub(crate) fn wall_envelope(m: &Model, id: Id) -> Vec<Vec<[P3; 3]>> {
-    walls::prisms(m, id, false)
+    walls::envelope_prisms(m, id)
         .into_iter()
         .map(|p| {
             Solid::Prism { owner: id, color: WALL, tex: 0, ring: p.ring, bottom: p.bottom, top: p.top, curve: p.curve, part: 0 }.triangles()

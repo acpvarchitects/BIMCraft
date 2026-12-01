@@ -1074,12 +1074,17 @@ pub fn prisms(m: &Model, id: Id, openings: bool) -> Vec<Prism> {
 }
 
 pub(crate) fn prisms_in(m: &Model, id: Id, openings: bool, index: Option<&Index>) -> Vec<Prism> {
-    prisms_holed(m, id, openings, true, index)
+    prisms_holed(m, id, openings, true, true, index)
 }
 
 /// [`prisms_in`], every opening its rectangle, voids or none: what stands where cutting by the voids fails.
 pub(crate) fn prisms_rect_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Prism> {
-    prisms_holed(m, id, true, false, index)
+    prisms_holed(m, id, true, false, true, index)
+}
+
+/// The uncut wall, using the same facets as the built wall, including the stations at opening jambs.
+pub(crate) fn envelope_prisms(m: &Model, id: Id) -> Vec<Prism> {
+    prisms_holed(m, id, true, true, false, None)
 }
 
 /// The doors and windows in wall `id`, or the openings `index` lists in it.
@@ -1126,12 +1131,15 @@ pub(crate) fn prism_stations(m: &Model, id: Id, w: &Wall, openings: bool, voided
     (holes, cuts)
 }
 
-fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&Index>) -> Vec<Prism> {
+fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, cut_openings: bool, index: Option<&Index>) -> Vec<Prism> {
     let Some(w) = m.wall(id) else { return Vec::new() };
     let axis = Axis::of(w);
     let (ext, int) = faces(m, w);
     let len = axis.length();
-    let (holes, cuts) = prism_stations(m, id, w, openings, voided, index);
+    let (mut holes, cuts) = prism_stations(m, id, w, openings, voided, index);
+    if !cut_openings {
+        holes.clear();
+    }
     let (start, end) = (cap_in(m, id, false, index), cap_in(m, id, true, index));
     let (base, top) = bounds(m, w);
     let curve = axis.centre().map(|c| (c, axis.at(0.0, (ext + int) / 2.0).dist(c)));
