@@ -172,6 +172,7 @@ fn host_with_spare_types(spares: usize, default: Value, fixed_cut: bool, tool_x:
 
 #[test]
 fn the_default_choice_does_not_change_the_cost_of_every_uncutting_alternative() {
+    let mut one_spare = std::collections::BTreeMap::new();
     for (spares, fixed) in [(1, true), (24, false), (24, true)] {
         for selected in [choice("Spare", "S00"), choice("Punch", "Plain")] {
             let mut s = Session::new();
@@ -184,6 +185,11 @@ fn the_default_choice_does_not_change_the_cost_of_every_uncutting_alternative() 
                 result.as_ref().map(|_| ())
             );
             result.expect("either default is valid with the cutters outside the host");
+            if fixed && spares == 1 {
+                one_spare.insert(selected.to_string(), builds);
+            } else if fixed {
+                assert_eq!(one_spare.get(&selected.to_string()), Some(&builds), "an unrelated fixed cutter is not rebuilt per Spare type");
+            }
             let id = run(&mut s, "component", json!({"family":"Box","type":"Standard","at":[0,0]}))["id"].as_u64().unwrap();
             let mesh = |m: &Model| {
                 let Some(Element::Component(c)) = m.elements.get(id) else { panic!("expected component") };
