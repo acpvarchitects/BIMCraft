@@ -165,8 +165,8 @@ mod tests {
     }
 
     #[test]
-    fn whole_words_can_follow_variation_selectors_on_punctuation() {
-        for sign in ["⚠", "⚠\u{fe0e}", "⚠\u{fe0f}"] {
+    fn whole_words_can_follow_marks_on_separators() {
+        for sign in ["≠", "=\u{338}", "⚠", "⚠\u{fe0e}", "⚠\u{fe0f}"] {
             let input = format!("{sign}Door Door{sign} {sign}Doorway");
             assert_eq!(replaced(&input, "Door", "Gate", true, true), (format!("{sign}Gate Gate{sign} {sign}Doorway"), 2));
             assert_eq!(replaced(&input, "Door", "Gate", true, false), (format!("{sign}Gate Gate{sign} {sign}Gateway"), 3));
