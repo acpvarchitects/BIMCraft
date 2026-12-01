@@ -11,6 +11,8 @@ component {"family": "Cutter", "at": [3000, 0]}"#;
 
 /// On the void's east side, clear of the wall.
 const EDGE: P2 = P2(3200.0, -300.0);
+const CUT_TARGET_PROMPT: &str = "Pick the element to cut: a wall, floor, roof, ceiling or component.";
+const UNCUT_TARGET_PROMPT: &str = "Pick the element to uncut.";
 
 fn cuts(h: &Harness<BimApp>) -> usize {
     let m = &h.state().session.model;
@@ -23,12 +25,12 @@ fn cut_geometry_takes_the_wall_then_the_cutter_and_uncut_takes_it_back() {
     topmost(&mut h, "Modify");
     press(&mut h, "Cut");
     press(&mut h, "Cut Geometry");
-    assert!(h.state().prompt() == "Target", "{}", h.state().prompt());
+    assert_eq!(h.state().prompt(), CUT_TARGET_PROMPT);
     // A click on empty canvas selects no target.
     click(&mut h, P2(3000.0, -1000.0));
     assert!(matches!(h.state().tool, Tool::CutGeometry { wall: None, .. }));
     click(&mut h, P2(1000.0, 0.0));
-    assert!(h.state().prompt().contains("component"), "{}", h.state().prompt());
+    assert_eq!(h.state().prompt(), "Pick the component whose voids cut the wall. Esc picks another wall.");
     // The marker the plan draws is not what the second pick takes; the void's edge is.
     click(&mut h, P2(3000.0, -600.0));
     assert_eq!(cuts(&h), 0);
@@ -38,7 +40,10 @@ fn cut_geometry_takes_the_wall_then_the_cutter_and_uncut_takes_it_back() {
     assert!(matches!(h.state().tool, Tool::CutGeometry { uncut: false, wall: None }));
     press(&mut h, "Cut");
     press(&mut h, "Uncut Geometry");
+    assert_eq!(h.state().prompt(), UNCUT_TARGET_PROMPT);
     click(&mut h, P2(1000.0, 0.0));
+    assert_eq!(h.state().prompt(), "Pick the component that no longer cuts the wall. Esc picks another wall.");
+    assert_eq!(cuts(&h), 1);
     click(&mut h, EDGE);
     assert_eq!(cuts(&h), 0, "{:?}", h.state().status);
 }
@@ -195,7 +200,7 @@ component {{"family":"Cutter","at":[3000,0]}}"#,
         let panel_edge = P2(1500., -1000.);
         h.hover_at(h.state().screen(panel_edge));
         h.run();
-        assert_eq!(h.state().prompt(), "Target");
+        assert_eq!(h.state().prompt(), CUT_TARGET_PROMPT);
         save(&mut h, "01-target");
         click(&mut h, panel_edge);
         let Tool::CutGeometry { wall: Some(panel), .. } = h.state().tool else { panic!("expected a selected panel") };
@@ -214,7 +219,11 @@ component {{"family":"Cutter","at":[3000,0]}}"#,
         topmost(&mut h, "Modify");
         press(&mut h, "Cut");
         press(&mut h, "Uncut Geometry");
+        assert_eq!(h.state().prompt(), UNCUT_TARGET_PROMPT);
         click(&mut h, panel_edge);
+        assert_eq!(h.state().tool, Tool::CutGeometry { uncut: true, wall: Some(panel) });
+        assert_eq!(h.state().prompt(), "Component");
+        assert_eq!(linked(&h), 1);
         click(&mut h, EDGE);
         assert_eq!(linked(&h), 0, "{:?}", h.state().status);
         key(&mut h, Key::Escape);
