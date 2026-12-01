@@ -34,15 +34,14 @@ pub(crate) fn replaced(text: &str, find: &str, with: &str, case: bool, whole: bo
     let chars: Vec<char> = text.chars().collect();
     let wanted: Vec<char> = find.chars().collect();
     let same = |a: char, b: char| if case { a == b } else { a.to_lowercase().eq(b.to_lowercase()) };
-    let word = |c: Option<&char>| {
-        c.is_some_and(|&c| {
-            c.is_alphanumeric()
-                || c == '_'
-                || matches!(
-                    get_general_category(c),
-                    GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark
-                )
-        })
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mark = |c: char| {
+        matches!(get_general_category(c), GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark)
+    };
+    let whole_word = |start: usize, end: usize| {
+        // Marks before the match inherit their base's boundary. A mark just after it still belongs to the matched text.
+        let previous = chars[..start].iter().rev().copied().find(|&c| !mark(c));
+        !previous.is_some_and(word) && !chars.get(end).is_some_and(|&c| word(c) || mark(c))
     };
     let (mut out, mut count, mut i, mut depth) = (String::new(), 0, 0, 0usize);
     while i < chars.len() {
@@ -51,7 +50,7 @@ pub(crate) fn replaced(text: &str, find: &str, with: &str, case: bool, whole: bo
             && i + wanted.len() <= chars.len()
             && wanted.iter().zip(&chars[i..]).all(|(w, c)| same(*w, *c))
             && !chars[i..i + wanted.len()].contains(&'{')
-            && (!whole || (!word(i.checked_sub(1).and_then(|k| chars.get(k))) && !word(chars.get(i + wanted.len()))))
+            && (!whole || whole_word(i, i + wanted.len()))
         {
             out.push_str(with);
             count += 1;
