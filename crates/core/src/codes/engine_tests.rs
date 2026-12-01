@@ -519,7 +519,8 @@ fn width_splay_room_daylight_follows_an_interior_throat_and_a_blind_recess() {
 
 #[test]
 fn width_splay_room_daylight_counts_overlapping_cutters_once() {
-    let (s, ..) = crate::host_void_tests::daylight_fixtures::width_splay_with("window", &[("-150", 600, "150", 500), ("-150", 450, "150", 450)]);
+    let (s, ..) =
+        crate::host_void_tests::daylight_fixtures::width_splay_with("window", &[("-150", 600, "150", 500), ("-150", 450, "150", 450)]);
     check_room_daylight(s, 2.10);
 }
 
