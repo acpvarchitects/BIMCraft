@@ -2597,7 +2597,10 @@ impl Family {
         let (mut read, mut built, mut cuts) = (HashMap::new(), 0, csg::Meter::default());
         let mut solving = constraints::Meter::default();
         let mut meter = nested::Meter::default();
-        let has_bindings = self.nested_instances.iter().any(|instance| !instance.params.is_empty());
+        let has_choice_trials = self.nested_instances.iter().any(|instance| !instance.params.is_empty())
+            || (self.nested.iter().any(NestedFamily::can_cut_host)
+                && self.forms.iter().any(|form| !form.void)
+                && self.nested_instances.iter().any(|instance| instance.label.is_some()));
         let mut choice_triangles = HashMap::new();
         for (t, set) in &self.types {
             let pieces = self
@@ -2608,7 +2611,7 @@ impl Family {
                     self.check_pivot_values(&v)?;
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let flexed = self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())?;
-                    if has_bindings {
+                    if has_choice_trials {
                         // A trial reads the type's authored inputs again with a different choice selected. Formula outputs
                         // can change with that choice. An omitted input and its explicit default describe the same trial.
                         let inputs: Vec<_> = self
@@ -3172,7 +3175,7 @@ impl Family {
                 let cut = k.cut(&body, cutter, cuts).map(|s| s.mesh);
                 (piece.tris, piece.faces, piece.keys) = (body.mesh.tris, body.mesh.faces, body.mesh.keys);
                 let made = cut.map_err(|e| match child {
-                    Some((cut, _)) => format!("nested instance {}: form {}: {}", cut.instance + 1, by + 1, e.0),
+                    Some((cut, _)) => self.instance_error(cut.instance, values, format!("form {}: {}", by + 1, e.0)),
                     None => format!("form {}: {}", by + 1, e.0),
                 })?;
                 if made.tris != piece.tris {

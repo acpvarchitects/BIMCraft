@@ -41,6 +41,12 @@ pub struct NestedFamily {
     pub family: Family,
 }
 
+impl NestedFamily {
+    pub(super) fn can_cut_host(&self) -> bool {
+        self.cut_host && self.family.adaptive.is_none() && self.family.forms.iter().any(|f| f.void && f.cuts().host())
+    }
+}
+
 /// An instance of a nested family placed in its host: a type of `family`, on the host's plane `host` (Ref. Level when none) at
 /// `at` in that plane's axes, `offset` along its normal and turned `angle` degrees about it; `visible` whether it is there.
 /// `params` sets the nested family's parameters: a number, or a formula over the host's parameters (`Width / 2`); a material,
@@ -515,7 +521,7 @@ impl Family {
         inst.label.as_ref().and_then(|l| values.get(l)).and_then(Val::chosen).unwrap_or((&inst.family, &inst.type_name))
     }
 
-    fn instance_error(&self, i: usize, values: &BTreeMap<String, Val>, error: String) -> String {
+    pub(super) fn instance_error(&self, i: usize, values: &BTreeMap<String, Val>, error: String) -> String {
         let inst = &self.nested_instances[i];
         if let Some(label) = &inst.label {
             choice_error(i, label, self.chosen(inst, values), error)
@@ -545,8 +551,17 @@ impl Family {
         meter: &mut Meter,
         built: &mut usize,
     ) -> Result<(), String> {
+        // Only host-cutting choices need to test the host itself. Instances driven by the same source
+        // change together, so one trial of that combination is sufficient.
+        let cutting: Vec<_> = self.nested.iter().filter(|n| n.can_cut_host()).collect();
+        let host_solids = self.forms.iter().any(|form| !form.void);
+        let mut tested_cuts = BTreeSet::new();
         for (i, inst) in self.nested_instances.iter().enumerate() {
-            if inst.params.is_empty() {
+            let cuts_host = host_solids && !cutting.is_empty() && {
+                let of = self.label_of(inst).and_then(|p| p.of);
+                cutting.iter().any(|n| n.name == inst.family || of == Some(n.family.category))
+            };
+            if inst.params.is_empty() && (!cuts_host || inst.label.is_none()) {
                 continue;
             }
             if let Some(visible) = &inst.visible
@@ -566,7 +581,7 @@ impl Family {
             for (source, (of, forwarded)) in sources {
                 // For a fixed child whose only binding is this selector, the child's own validation already covered
                 // the named geometries at its defaults. Its plan text can still change when it spells the forwarded choice.
-                let check_geometry = inst.label.is_some() || inst.params.len() > 1;
+                let check_geometry = cuts_host || inst.label.is_some() || inst.params.len() > 1;
                 if !check_geometry && let Some(binding) = inst.params.keys().next() {
                     self.check_bound_choice_text(i, ty, source, of, binding, values)?;
                 }
@@ -577,10 +592,22 @@ impl Family {
                     if values.get(source).and_then(Val::chosen) == pick {
                         continue;
                     }
-                    *built += self.bound_choice_triangles(flexed, i, ty, source, pick, meter).map_err(|e| match pick {
+                    let who = |e| match pick {
                         Some(pick) => choice_error(i, source, pick, e),
                         None => format!("nested instance {}: parameter `{source}` passes no choice: {e}", i + 1),
-                    })?;
+                    };
+                    let trial = self.bound_choice_values(ty, source, pick).map_err(who)?;
+                    // Plan symbols use their authored frame. Geometry uses the solved host.
+                    self.instance_marks(i, &trial, None, meter).map_err(who)?;
+                    *built += flexed.instance_built(i, &trial, meter).map_err(who)?.iter().map(|p| p.tris.len()).sum::<usize>();
+                    if cuts_host && tested_cuts.insert((source, pick)) {
+                        *built += flexed.trial_host_cut_triangles(&trial, meter).map_err(|error| {
+                            // A kernel refusal already names the instance that supplied its tool. Keep that context
+                            // once and add the trial's source when the refusal came from another instance or the budget.
+                            let context = who(String::new());
+                            if error.starts_with(&context) { error } else { format!("{context}{error}") }
+                        })?;
+                    }
                     if *built > MAX_BUILT {
                         return Err(format!(
                             "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
@@ -650,21 +677,6 @@ impl Family {
         let choice = pick.map_or_else(Val::no_choice, |(family, ty)| Val::Choice { family: family.into(), type_name: ty.into() });
         // Reporting dimensions measure from the authored references, just as they do on a placed component.
         self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))
-    }
-
-    fn bound_choice_triangles(
-        &self,
-        flexed: &Family,
-        i: usize,
-        ty: &str,
-        source: &str,
-        pick: Option<(&str, &str)>,
-        meter: &mut Meter,
-    ) -> Result<usize, String> {
-        let trial = self.bound_choice_values(ty, source, pick)?;
-        // Placement draws plan symbols on the authored frame and builds solid geometry on the flexed frame.
-        self.instance_marks(i, &trial, None, meter)?;
-        Ok(flexed.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
     }
 
     /// The families nested instance `inst` may show: those of its label's category where it is labelled, else its own.
@@ -828,22 +840,61 @@ impl Family {
         let mut placed = Vec::new();
         let mut tools = Vec::new();
         for i in 0..self.nested_instances.len() {
-            let who = |e| self.instance_error(i, values, e);
-            if let Some(instance) = self.placed_instance(i, values).map_err(who)? {
-                self.host_cutters(i, &instance, &mut tools, meter, cuts).map_err(who)?;
+            if let Some(instance) = self.placed_with_cutters(i, values, &mut tools, meter, cuts)? {
                 placed.push((i, instance));
             }
         }
-        let mut out = if tools.is_empty() {
-            self.build(values, read, cuts)?
-        } else {
-            let host = cuts.together(&mut meter.cuts, |budget| self.build_of(values, read, budget, &tools))?;
-            host.into_iter().map(|(_, p)| p).collect()
-        };
+        let mut out =
+            if tools.is_empty() { self.build(values, read, cuts)? } else { self.cut_host_pieces(values, read, cuts, meter, &tools)? };
         for (i, instance) in placed {
             out.extend(self.instance_built_at(i, instance, meter).map_err(|e| self.instance_error(i, values, e))?);
         }
         Ok(out)
+    }
+
+    /// Try the host with all cutters selected by this alternative, in the same order used for a component.
+    /// The instance trials already build their nested pieces, so only the host's changed geometry is needed here.
+    fn trial_host_cut_triangles(&self, values: &BTreeMap<String, Val>, meter: &mut Meter) -> Result<usize, String> {
+        let mut cuts = csg::Meter::default();
+        let mut tools = Vec::new();
+        for (i, inst) in self.nested_instances.iter().enumerate() {
+            if self.nested_family(self.chosen(inst, values).0).is_some_and(NestedFamily::can_cut_host) {
+                self.placed_with_cutters(i, values, &mut tools, meter, &mut cuts)?;
+            }
+        }
+        if tools.is_empty() {
+            return Ok(0);
+        }
+        let host = self.cut_host_pieces(values, &mut HashMap::new(), &mut cuts, meter, &tools)?;
+        Ok(host.iter().map(|p| p.tris.len()).sum())
+    }
+
+    fn cut_host_pieces<'a>(
+        &'a self,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        meter: &mut Meter,
+        tools: &[HostCutter],
+    ) -> Result<Vec<Piece>, String> {
+        let host = cuts.together(&mut meter.cuts, |budget| self.build_of(values, read, budget, tools))?;
+        Ok(host.into_iter().map(|(_, p)| p).collect())
+    }
+
+    fn placed_with_cutters(
+        &self,
+        i: usize,
+        values: &BTreeMap<String, Val>,
+        tools: &mut Vec<HostCutter>,
+        meter: &mut Meter,
+        cuts: &mut csg::Meter,
+    ) -> Result<Option<Instanced<'_>>, String> {
+        let who = |e| self.instance_error(i, values, e);
+        let instance = self.placed_instance(i, values).map_err(who)?;
+        if let Some(placed) = &instance {
+            self.host_cutters(i, placed, tools, meter, cuts).map_err(who)?;
+        }
+        Ok(instance)
     }
 
     fn host_cutters(
@@ -855,7 +906,7 @@ impl Family {
         cuts: &mut csg::Meter,
     ) -> Result<(), String> {
         let child = &entry.family;
-        if !entry.cut_host || child.adaptive.is_some() || !child.forms.iter().any(|f| f.void && f.cuts().host()) {
+        if !entry.can_cut_host() {
             return Ok(());
         }
         let flexed = child.flexed(values).map_err(|e| e.to_string())?;
