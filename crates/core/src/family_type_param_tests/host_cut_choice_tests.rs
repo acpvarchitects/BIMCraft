@@ -119,3 +119,21 @@ fn a_label_alone_can_select_a_void_that_cuts_its_host() {
         assert!(error.contains(detail), "{error}");
     }
 }
+
+#[test]
+fn equivalent_host_types_share_the_actual_cut_trial() {
+    fn builds(types: usize, cut_host: bool) -> usize {
+        let mut definition = host_with_cutting_choice(410, 1);
+        definition["types"] = Value::Object((0..types).map(|i| (format!("Box {i}"), json!({}))).collect());
+        definition["nested"][0]["cut_host"] = json!(cut_host);
+        let mut s = Session::new();
+        crate::family::nested::take_validation_build_peak();
+        run(&mut s, "family", json!({"name":"Box","definition":definition}));
+        crate::family::nested::take_validation_build_peak()
+    }
+    let one = [builds(1, false), builds(1, true)];
+    let many = [builds(128, false), builds(128, true)];
+    println!("Actual host cut trials: 1 type {one:?} builds, 128 equivalent types {many:?} builds (off/on)");
+    assert!(one[1] > one[0], "validation tried the active cutter on the host");
+    assert_eq!(many[1] - many[0], one[1] - one[0], "equivalent host inputs run their cut trial once");
+}
