@@ -828,7 +828,7 @@ impl Family {
         let mut placed = Vec::new();
         let mut tools = Vec::new();
         for i in 0..self.nested_instances.len() {
-            let who = |e: String| format!("nested instance {}: {e}", i + 1);
+            let who = |e| self.instance_error(i, values, e);
             if let Some(instance) = self.placed_instance(i, values).map_err(who)? {
                 self.host_cutters(i, &instance, &mut tools, meter, cuts).map_err(who)?;
                 placed.push((i, instance));
@@ -841,7 +841,7 @@ impl Family {
             host.into_iter().map(|(_, p)| p).collect()
         };
         for (i, instance) in placed {
-            out.extend(self.instance_built_at(i, instance, meter).map_err(|e| format!("nested instance {}: {e}", i + 1))?);
+            out.extend(self.instance_built_at(i, instance, meter).map_err(|e| self.instance_error(i, values, e))?);
         }
         Ok(out)
     }
