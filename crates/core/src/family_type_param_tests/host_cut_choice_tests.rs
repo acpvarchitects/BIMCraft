@@ -301,7 +301,7 @@ fn a_watcher_can_be_shown_on_a_component_and_still_refuses_a_real_overlap_on_a_d
             let e = result.unwrap_err();
             println!("Watcher switched on over 20172 triangles: {e}");
             assert!(e.contains("20172") && e.contains("20000"), "{e}");
-            assert_eq!(s.model.to_json().unwrap(), saved);
+            assert!(s.model.to_json().unwrap() == saved, "refusing an overlapping cutter must preserve the project");
         }
         assert!((volume(&s) - before).abs() < 0.1);
     }
@@ -313,6 +313,9 @@ fn a_hidden_label_does_not_trial_cuts_until_one_host_type_shows_its_instance() {
     // starts choice validation; a second placement actually selects a type using that same source.
     let mut definition = with_watcher(24, Some((json!(1), true)), 2400);
     definition["nested"][1]["cut_host"] = json!(true);
+    for values in definition["nested"][1]["family"]["types"].as_object_mut().unwrap().values_mut() {
+        values["Enabled"] = json!(true);
+    }
     definition["parameters"].as_array_mut().unwrap().push(json!({"name":"ShowTool","kind":"yesno","value":false}));
     definition["nested_instances"][0]["visible"] = json!("ShowTool");
     definition["nested_instances"][0]["at"] = json!([410, 410]);
