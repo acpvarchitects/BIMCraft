@@ -112,7 +112,9 @@ fn a_label_alone_can_select_a_void_that_cuts_its_host() {
     let mut s = Session::new();
     let mut definition = host_with_cutting_choice(410, 41);
     definition["nested_instances"][0].as_object_mut().unwrap().remove("params");
-    let error = err(&mut s, "family", json!({"name":"Box","definition":definition}));
+    let Err(error) = s.execute("family", &json!({"name":"Box","definition":definition})) else {
+        panic!("the Cutting choice must also be checked when the instance only has a label");
+    };
     for detail in ["ToolType", "Punch", "Cutting", "20172", "20000"] {
         assert!(error.contains(detail), "{error}");
     }
