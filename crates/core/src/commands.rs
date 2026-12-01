@@ -2972,7 +2972,9 @@ other_files(
          material, kind, heritage values and parameters). The division is kept in the host's own coordinates, so the \
          pieces follow the host as it moves, turns or stretches; a cut that no longer meets the part after that puts \
          the pieces it made in conflict (`parts` shows `division_conflicts`) until it is divided again. Given again, a \
-         part keeps the pieces the new cuts still make, ids and values, and loses the others; `cuts: []` makes it whole \
+         part keeps the pieces the new cuts still make, ids and values, and loses the others: a cut the same as one before is \
+         that cut wherever it now is. Replacing a cut with a different contour creates fresh pieces with new ids and \
+         no recorded decay. Pieces uniquely identified by surviving cuts keep their surveys; `cuts: []` makes it whole \
          again. A divided part is the sum of its pieces: it is counted and scheduled in them. Refused, with \
          nothing changed, when a cut misses the part or the cuts can't be made. Returns `pieces` (each `id`, `of`, `key` \
          and `volume_m3`) and `deleted`",
@@ -19270,23 +19272,56 @@ fn divide_parts(s: &mut Session, p: &Value) -> R {
     for (id, division, pieces) in plans {
         let m = &s.model;
         let Some(Element::Part(part)) = m.elements.get(id) else { continue };
-        let template = BuildingPart { parent: Some(m.guid(id)), division: None, excluded: false, ..part.clone() };
-        let had: Vec<(Id, Option<PieceKey>)> = m
-            .part_divisions(id)
-            .into_iter()
-            .filter_map(|d| match m.elements.get(d) {
-                Some(Element::Part(x)) => Some((d, x.piece.clone())),
-                _ => None,
-            })
-            .collect();
-        gone.extend(had.iter().filter(|(_, k)| !pieces.iter().any(|(key, _)| Some(key) == k.as_ref())).map(|(d, _)| *d));
+        let mut template = BuildingPart { parent: Some(m.guid(id)), division: None, excluded: false, ..part.clone() };
+        let mut kept = vec![None; pieces.len()];
+        let previous = m.part_divisions(id);
+        if let (Some(was), Some(now)) = (&part.division, &division) {
+            let old_places = was.places_in(now);
+            let mut new_places = vec![None; now.cuts.len()];
+            for &place in old_places.iter().flatten() {
+                new_places[place as usize] = Some(place);
+            }
+            if old_places.contains(&None) && new_places.contains(&None) {
+                template.heritage.decay_pathology = None;
+                template.heritage.decay_severity = None;
+            }
+            // When dropping a changed ancestor collapses several paths onto the same key, there is no
+            // unique piece to inherit the survey. Only a one-to-one match can keep an old id.
+            let mut old_ids: BTreeMap<PieceKey, Option<Id>> = BTreeMap::new();
+            for &child in &previous {
+                if let Some(Element::Part(p)) = m.elements.get(child)
+                    && let Some(key) = p.piece.as_ref().and_then(|k| k.survey_key(&old_places))
+                {
+                    old_ids.entry(key).and_modify(|value| *value = None).or_insert(Some(child));
+                }
+            }
+            let keys: Vec<_> = pieces.iter().map(|(key, _)| key.survey_key(&new_places)).collect();
+            let mut counts = BTreeMap::new();
+            for key in keys.iter().flatten() {
+                *counts.entry(key).or_insert(0usize) += 1;
+            }
+            for (slot, key) in kept.iter_mut().zip(&keys) {
+                if let Some(key) = key
+                    && counts.get(key) == Some(&1)
+                {
+                    *slot = old_ids.get(key).copied().flatten();
+                }
+            }
+        }
+        let retained: BTreeSet<_> = kept.iter().flatten().copied().collect();
+        gone.extend(previous.into_iter().filter(|d| !retained.contains(d)));
         let m = s.model_mut();
         if let Some(Element::Part(part)) = m.elements.get_mut(id) {
             part.division = division;
         }
-        for (key, volume) in pieces {
-            let piece = match had.iter().find(|(_, k)| k.as_ref() == Some(&key)) {
-                Some((d, _)) => *d,
+        for ((key, volume), kept) in pieces.into_iter().zip(kept) {
+            let piece = match kept {
+                Some(d) => {
+                    if let Some(Element::Part(x)) = m.elements.get_mut(d) {
+                        x.piece = Some(key.clone());
+                    }
+                    d
+                }
                 None => m.insert(Element::Part(BuildingPart { piece: Some(key.clone()), ..template.clone() })),
             };
             made.push(json!({"id": piece, "of": id, "key": key.to_string(), "volume_m3": (volume / 1e3).round() / 1e6}));

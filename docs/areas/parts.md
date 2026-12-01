@@ -81,7 +81,13 @@ parameters. Its solid is worked out when asked for (`Model::part_division`, then
 model), so the pieces follow the host as the part does; a cut that no longer meets the solid is left out
 (`divide::regenerate`), listed on the divided part as `division_conflicts`, and a piece it no longer makes is in conflict.
 Divided again, a part keeps the pieces whose keys the new recipe still makes (ids and values) and the others are deleted,
-with what was divided from them; `cuts: []` makes it whole. A part divided by hand (`parent` without `piece`) is refused,
+with what was divided from them. The old keys are first read in the new recipe's numbering (`Recipe::places_in`,
+`PieceKey::renumbered`): a cut the same as one before (the same plane, or the same points in the same frame, whatever its
+gap or depth) is identified wherever it occurs in the recipe. Pieces uniquely matched through surviving cuts keep their
+ids, GUIDs and survey values. Replacing a contour elsewhere creates fresh pieces with new ids and no recorded decay.
+For example, crust recorded on a patch of plaster stays with the surveyed area. Removing that contour and drawing
+another retires the old survey. A separate unchanged contour keeps its survey. `cuts: []` makes the part whole.
+A part divided by hand (`parent` without `piece`) is refused,
 since its pieces would be counted with the division's. The divided part is the sum of its pieces, as HP-1 already counted
 it: listings and schedules count the pieces.
 
@@ -189,8 +195,10 @@ screenshots of them in both profiles, light and dark):
     branch are refused before that. Cancel leaves the parts as they were, the selection back.
   - Edit Division, while a divided part or pieces of one part are selected, takes up the division's sketch on the face its
     first line was drawn on (`parts::drawn::sketched`), with its Gap and Depth. A line left as it was keeps its cut's place
-    in the division, so its pieces keep their keys, ids and values; new lines go last; cuts drawn elsewhere, planes and
-    profiles, and offsets stay as they are.
+    in the division, so its pieces keep their ids and values, even when a line before it was taken out; new lines go
+    last. Replacing a contour elsewhere starts a new piece with a fresh id and no recorded decay.
+    Cuts drawn elsewhere, planes and profiles, and offsets stay as they are, the pieces they name and the faces they
+    move in numbered again as the division now is (a face moved in on a piece of a cut taken out goes with it).
 
 ## Next
 
