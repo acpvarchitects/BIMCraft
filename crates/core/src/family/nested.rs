@@ -556,6 +556,8 @@ impl Family {
         let cutting: Vec<_> = self.nested.iter().filter(|n| n.can_cut_host()).collect();
         let host_solids = self.forms.iter().any(|form| !form.void);
         let mut tested_cuts = BTreeSet::new();
+        // Non-cutting alternatives can leave exactly the same other instances cutting the host.
+        let mut tested_removals = BTreeSet::new();
         for (i, inst) in self.nested_instances.iter().enumerate() {
             let cuts_host = host_solids && !cutting.is_empty() && {
                 let of = self.label_of(inst).and_then(|p| p.of);
@@ -602,14 +604,10 @@ impl Family {
                         self.instance_marks(i, &trial, None, meter).map_err(who)?;
                         *built += flexed.instance_built(i, &trial, meter).map_err(who)?.iter().map(|p| p.tris.len()).sum::<usize>();
                     }
-                    // Changing between two entries that cannot cut this host needs no host trial for this instance.
-                    // Another instance driven by this source can still request the trial if its cutter changes.
-                    let changes_cutter = cuts_host
-                        && [values, &trial].iter().any(|v| {
-                            let name = self.chosen(inst, v).0;
-                            cutting.iter().any(|entry| entry.name == name)
-                        });
-                    if changes_cutter && tested_cuts.insert((source, pick)) {
+                    if cuts_host
+                        && tested_cuts.insert((source, pick))
+                        && self.needs_host_cut_trial(values, &trial, &cutting, &mut tested_removals)
+                    {
                         *built += flexed.trial_host_cut_triangles(&trial, meter).map_err(|error| {
                             // A kernel refusal already names the instance that supplied its tool. Keep that context
                             // once and add the trial's source when the refusal came from another instance or the budget.
@@ -859,6 +857,36 @@ impl Family {
             out.extend(self.instance_built_at(i, instance, meter).map_err(|e| self.instance_error(i, values, e))?);
         }
         Ok(out)
+    }
+
+    /// One Family Type input changes at a time. It can select a different cutter or supply a different
+    /// choice to a cutter through one of its bindings. It cannot change a numeric placement or form expression.
+    /// When the trial only removes cutters, the remaining instances have exactly their authored inputs.
+    fn needs_host_cut_trial(
+        &self,
+        authored: &BTreeMap<String, Val>,
+        trial: &BTreeMap<String, Val>,
+        cutting: &[&NestedFamily],
+        tested_removals: &mut BTreeSet<Vec<usize>>,
+    ) -> bool {
+        let can_cut = |name: &str| cutting.iter().any(|entry| entry.name == name);
+        let mut removed = Vec::new();
+        for (i, instance) in self.nested_instances.iter().enumerate() {
+            let before = self.chosen(instance, authored);
+            let after = self.chosen(instance, trial);
+            if can_cut(after.0) {
+                if before != after
+                    || instance.params.values().any(|expr| matches!(expr, Expr::Formula(name) if authored.get(name) != trial.get(name)))
+                {
+                    return true;
+                }
+            } else if can_cut(before.0) {
+                removed.push(i);
+            }
+        }
+        // The regular build checks the unmodified host. Every distinct set of removed cutters must
+        // still run once: removing an earlier cutter can expose material to a later one.
+        !removed.is_empty() && tested_removals.insert(removed)
     }
 
     /// Try the host with all cutters selected by this alternative, in the same order used for a component.
