@@ -137,3 +137,22 @@ fn equivalent_host_types_share_the_actual_cut_trial() {
     assert!(one[1] > one[0], "validation tried the active cutter on the host");
     assert_eq!(many[1] - many[0], one[1] - one[0], "equivalent host inputs run their cut trial once");
 }
+
+#[test]
+fn a_label_only_checks_possible_cuts_when_the_catalog_gains_uncutting_types() {
+    fn builds(types: usize) -> usize {
+        let mut definition = host_with_cutting_choice(410, 1);
+        definition["nested_instances"][0].as_object_mut().unwrap().remove("params");
+        let mut spare = part("generic", "Spare", 5., 5., 5., false);
+        spare["types"] = Value::Object((0..types).map(|i| (format!("Spare {i}"), json!({}))).collect());
+        definition["nested"].as_array_mut().unwrap().push(json!({"name":"Spare","family":spare}));
+        let mut s = Session::new();
+        crate::family::nested::take_validation_build_peak();
+        run(&mut s, "family", json!({"name":"Box","definition":definition}));
+        crate::family::nested::take_validation_build_peak()
+    }
+    let one = builds(1);
+    let many = builds(128);
+    println!("Actual host cuts with a label alone: {one} builds with 1 uncutting type, {many} with 128");
+    assert_eq!(one, many, "adding prevalidated alternatives that cannot cut adds no nested builds");
+}
