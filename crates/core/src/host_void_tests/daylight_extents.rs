@@ -91,7 +91,7 @@ fn room_light(s: &mut Session, point: [i32; 2]) -> Option<f64> {
 
 #[test]
 fn daylight_review_curved_wall_end_joins_preserve_the_clear_section_at_its_middle() {
-    let build = |height, join| {
+    let build = |height: i32, join: bool| {
         let mut s = Session::new();
         run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
         let wall = run(&mut s, "wall", json!({"points":[[1000,2000],[5000,2000]],"arc":180,"type":"Test 300","height":3000}))["ids"][0]
