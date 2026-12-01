@@ -2063,9 +2063,10 @@ nothing edited changes nothing; `properties::choice_combo`). Tests: `tests/famil
 saves the Options Bar's Label, Family Types' drop-down, the labelled instance's Properties and the project's Properties
 before and after the swap, in the three looks and both profiles.
 
-Open: the family's check builds each of its types, not every choice a component may hold, so a choice that doesn't build
-with the instance's `params` (a value the family picked can't take) leaves the instance out of that component's geometry
-rather than being refused.
+The family check tries each Family Type choice with the parameter bindings of the visible nested instances it controls.
+The check follows the active branch of choice formulas and tests one selector at a time, sharing the family's build budgets.
+A project component checks the choice it actually uses with its own overrides. A failed build names the nested instance,
+its label, the chosen family and type, and the part that failed. The command keeps the preceding family or component.
 
 ## Reloading a family
 
