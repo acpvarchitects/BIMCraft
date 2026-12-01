@@ -982,7 +982,7 @@ msgstr "Terminale powietrzne"
 #: crates/core/src/commands.rs:2286
 #: crates/ui-egui/src/editor/document.rs:994
 #: crates/ui-egui/src/editor/sketch.rs:2046
-#: crates/ui-egui/src/editor.rs:1228
+#: crates/ui-egui/src/editor.rs:1235
 #: crates/ui-egui/src/lib.rs:491
 #: crates/ui-egui/src/sketch.rs:1215
 msgid "Align"
@@ -1761,9 +1761,9 @@ msgstr ""
 msgid "BIMCraft couldn't start"
 msgstr "Nie udało się uruchomić BIMCraft"
 
-#: crates/ui-egui/src/editor.rs:1439
-#: crates/ui-egui/src/editor.rs:1647
-#: crates/ui-egui/src/editor.rs:1671
+#: crates/ui-egui/src/editor.rs:1446
+#: crates/ui-egui/src/editor.rs:1654
+#: crates/ui-egui/src/editor.rs:1678
 #: crates/ui-egui/src/sketch.rs:1310
 msgid "BIMCraft family"
 msgstr "Rodzina BIMCraft"
@@ -2344,7 +2344,7 @@ msgstr "Kamera: kliknij miejsce, w którym stoi jej oko, a następnie to, na co 
 #: crates/ui-egui/src/editor/visibility.rs:108
 #: crates/ui-egui/src/editor/work_plane.rs:253
 #: crates/ui-egui/src/editor/work_plane.rs:313
-#: crates/ui-egui/src/editor.rs:1489
+#: crates/ui-egui/src/editor.rs:1496
 #: crates/ui-egui/src/export/mod.rs:375
 #: crates/ui-egui/src/filter.rs:112
 #: crates/ui-egui/src/finishes.rs:155
@@ -2507,7 +2507,7 @@ msgid "Category name search:"
 msgstr "Wyszukiwanie kategorii po nazwie:"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:636
-#: crates/ui-egui/src/editor.rs:1475
+#: crates/ui-egui/src/editor.rs:1482
 #: crates/ui-egui/src/properties.rs:4464
 msgid "Category:"
 msgstr "Kategoria:"
@@ -2593,7 +2593,7 @@ msgstr "Centymetry"
 #: crates/core/src/lines.rs:182
 #: crates/ui-egui/src/curtain.rs:355
 #: crates/ui-egui/src/editor.rs:1197
-#: crates/ui-egui/src/editor.rs:1231
+#: crates/ui-egui/src/editor.rs:1238
 #: crates/ui-egui/src/export/mod.rs:985
 msgid "Centre"
 msgstr "Środek"
@@ -5185,7 +5185,7 @@ msgid "Detail Level: the forms and symbols each view of the family draws, as the
 msgstr ""
 
 #: crates/ui-egui/src/editor/visibility.rs:96
-#: crates/ui-egui/src/editor.rs:1265
+#: crates/ui-egui/src/editor.rs:1272
 msgid "Detail Levels"
 msgstr ""
 
@@ -5542,7 +5542,7 @@ msgstr ""
 #: crates/core/src/lines.rs:179
 #: crates/ui-egui/src/dimtypes.rs:121
 #: crates/ui-egui/src/editor/document.rs:859
-#: crates/ui-egui/src/editor.rs:1321
+#: crates/ui-egui/src/editor.rs:1328
 msgid "Dot"
 msgstr ""
 
@@ -6109,7 +6109,7 @@ msgid "Editor"
 msgstr ""
 
 #: crates/ui-egui/src/editor/extrusion.rs:230
-#: crates/ui-egui/src/editor.rs:1266
+#: crates/ui-egui/src/editor.rs:1273
 #: crates/ui-egui/src/graphics.rs:675
 #: crates/ui-egui/src/graphics.rs:737
 #: crates/ui-egui/src/properties.rs:3450
@@ -7559,7 +7559,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/document.rs:886
 #: crates/ui-egui/src/editor/extrusion.rs:225
 #: crates/ui-egui/src/editor/nested.rs:442
-#: crates/ui-egui/src/editor.rs:1239
+#: crates/ui-egui/src/editor.rs:1246
 #: crates/ui-egui/src/graphics.rs:579
 #: crates/ui-egui/src/properties.rs:1248
 #: crates/ui-egui/src/stairtype.rs:366
@@ -8904,7 +8904,7 @@ msgstr ""
 msgid "Leave blank to omit this entry."
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1231
+#: crates/ui-egui/src/editor.rs:1238
 #: crates/ui-egui/src/export/mod.rs:984
 #: crates/ui-egui/src/titleblocks.rs:244
 #: crates/ui-egui/src/titleblocks.rs:249
@@ -10656,7 +10656,7 @@ msgid "New Distribution System"
 msgstr ""
 
 #: crates/ui-egui/src/editor.rs:859
-#: crates/ui-egui/src/editor.rs:1472
+#: crates/ui-egui/src/editor.rs:1479
 #: crates/ui-egui/src/start.rs:340
 msgid "New Family"
 msgstr ""
@@ -10971,8 +10971,8 @@ msgstr ""
 #: crates/ui-egui/src/curtain.rs:585
 #: crates/ui-egui/src/dimtypes.rs:122
 #: crates/ui-egui/src/editor/pivot.rs:321
-#: crates/ui-egui/src/editor.rs:1254
-#: crates/ui-egui/src/editor.rs:1256
+#: crates/ui-egui/src/editor.rs:1261
+#: crates/ui-egui/src/editor.rs:1263
 #: crates/ui-egui/src/export/mod.rs:173
 #: crates/ui-egui/src/plugins.rs:387
 #: crates/ui-egui/src/properties.rs:1192
@@ -11251,7 +11251,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/view_graphics.rs:515
 #: crates/ui-egui/src/editor/visibility.rs:109
 #: crates/ui-egui/src/editor/work_plane.rs:254
-#: crates/ui-egui/src/editor.rs:1490
+#: crates/ui-egui/src/editor.rs:1497
 #: crates/ui-egui/src/export/mod.rs:384
 #: crates/ui-egui/src/filter.rs:113
 #: crates/ui-egui/src/graphics.rs:424
@@ -14326,7 +14326,7 @@ msgstr ""
 msgid "Ribbon panel"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1231
+#: crates/ui-egui/src/editor.rs:1238
 #: crates/ui-egui/src/export/mod.rs:986
 #: crates/ui-egui/src/spots.rs:355
 #: crates/ui-egui/src/titleblocks.rs:246
@@ -14795,7 +14795,7 @@ msgstr ""
 msgid "Saved the template {}; New lists it."
 msgstr "Zapisano szablon {}; Nowy go pokazuje."
 
-#: crates/ui-egui/src/editor.rs:1686
+#: crates/ui-egui/src/editor.rs:1693
 #: crates/ui-egui/src/properties.rs:3871
 msgid "Saved {} to your Favorites"
 msgstr ""
@@ -15677,7 +15677,7 @@ msgid "Silhouettes"
 msgstr ""
 
 #: crates/core/src/schedule.rs:304
-#: crates/ui-egui/src/editor.rs:1738
+#: crates/ui-egui/src/editor.rs:1745
 msgid "Sill"
 msgstr ""
 
@@ -16421,7 +16421,7 @@ msgid "Styles"
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:1389
-#: crates/ui-egui/src/editor.rs:1253
+#: crates/ui-egui/src/editor.rs:1260
 msgid "Subcategory"
 msgstr ""
 
@@ -16616,7 +16616,7 @@ msgstr ""
 msgid "Symbol Size"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1261
+#: crates/ui-egui/src/editor.rs:1268
 msgid "Symbol Subcategory"
 msgstr ""
 
@@ -16628,20 +16628,20 @@ msgstr ""
 msgid "Symbol To"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1267
+#: crates/ui-egui/src/editor.rs:1274
 msgid "Symbol Visibility Settings"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1240
+#: crates/ui-egui/src/editor.rs:1247
 msgid "Symbol Visible"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1319
+#: crates/ui-egui/src/editor.rs:1326
 msgid "Symbolic Arc"
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:837
-#: crates/ui-egui/src/editor.rs:1322
+#: crates/ui-egui/src/editor.rs:1329
 msgid "Symbolic Line"
 msgstr ""
 
@@ -16891,7 +16891,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/document.rs:847
 #: crates/ui-egui/src/editor.rs:304
 #: crates/ui-egui/src/editor.rs:1225
-#: crates/ui-egui/src/editor.rs:1320
+#: crates/ui-egui/src/editor.rs:1327
 #: crates/ui-egui/src/notes.rs:530
 #: crates/ui-egui/src/parameters.rs:28
 #: crates/ui-egui/src/parameters.rs:44
@@ -19098,7 +19098,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/extrusion.rs:298
 #: crates/ui-egui/src/editor/nested.rs:443
 #: crates/ui-egui/src/editor.rs:1125
-#: crates/ui-egui/src/editor.rs:1246
+#: crates/ui-egui/src/editor.rs:1253
 msgid "Visible"
 msgstr "Widoczne"
 
