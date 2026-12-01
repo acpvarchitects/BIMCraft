@@ -524,6 +524,72 @@ fn width_splay_room_daylight_counts_overlapping_cutters_once() {
     check_room_daylight(s, 2.10);
 }
 
+fn daylight_area_of_wall_opening(forms: Vec<serde_json::Value>, offset: i32) -> f64 {
+    let mut s = Session::new();
+    run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
+    let wall = run(&mut s, "wall", json!({"points":[[0,0],[5000,0]],"type":"Test 300","location":"centre","height":3000}))["ids"][0]
+        .as_u64()
+        .unwrap();
+    // Build the real end junction used by the room, including the wall's miter.
+    run(&mut s, "wall", json!({"points":[[5000,0],[5000,6000]],"type":"Test 300","location":"centre","height":3000}));
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Clear Section","category":"window","types":{"A":{}},
+        "parameters":[{"name":"Width","value":1000},{"name":"Height","value":1000}],"forms":forms}),
+    );
+    let id = run(&mut s, "window", json!({"family":"Clear Section","wall":wall,"offset":offset,"sill":1000}))["id"].as_u64().unwrap();
+    let element = s.model.elements.get(id).expect("window");
+    let crate::model::Element::Window(opening) = element else { panic!("expected opening") };
+    crate::opening_areas::clear_area(&s.model, element, opening).expect("measured cutter")
+}
+
+fn daylight_cutter(profile: &[[i32; 2]], from: i32, to: i32) -> serde_json::Value {
+    json!({"void":true,"cuts":"host","profile":profile,"from":from,"to":to})
+}
+
+#[test]
+fn room_daylight_uses_the_shared_width_between_opposite_recesses() {
+    let front = [[-500, -200], [500, -200], [500, 0], [-500, 0]];
+    for (width, expected) in [(100, 100_000.0), (1, 1_000.0), (0, 0.0), (1000, 1_000_000.0)] {
+        let start = 500 - width;
+        let back = [[start, 0], [start + 1000, 0], [start + 1000, 200], [start, 200]];
+        let area = daylight_area_of_wall_opening(vec![daylight_cutter(&front, 0, 1000), daylight_cutter(&back, 0, 1000)], 2500);
+        assert!((area - expected).abs() < 0.01, "junction {width} mm: {area} mm², expected {expected}");
+    }
+}
+
+#[test]
+fn room_daylight_measures_a_cutter_only_within_the_wall_height() {
+    let profile = [[-250, -200], [250, -200], [250, 200], [-250, 200]];
+    for (bottom, expected) in [(500, 500_000.0), (1500, 250_000.0), (2200, 0.0)] {
+        let area = daylight_area_of_wall_opening(vec![daylight_cutter(&profile, bottom, bottom + 1000)], 2500);
+        assert!((area - expected).abs() < 0.01, "cutter bottom {bottom} mm above sill: {area} mm², expected {expected}");
+    }
+}
+
+#[test]
+fn room_daylight_does_not_use_a_bridge_past_the_host_wall_end() {
+    let profile = [
+        [-200, -180],
+        [900, -180],
+        [900, 180],
+        [100, 180],
+        [100, -40],
+        [300, -40],
+        [300, 100],
+        [800, 100],
+        [800, -100],
+        [0, -100],
+        [0, 40],
+        [-200, 40],
+    ];
+    for (offset, expected) in [(4500, 0.0), (3400, 300_000.0)] {
+        let area = daylight_area_of_wall_opening(vec![daylight_cutter(&profile, 0, 1000)], offset);
+        assert!((area - expected).abs() < 0.01, "offset {offset} mm: {area} mm², expected {expected}");
+    }
+}
+
 /// A room of a kind with `light_min` has windows of that share of its floor at least: the windows in the walls round it,
 /// and only those.
 #[test]
