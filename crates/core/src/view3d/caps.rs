@@ -6,7 +6,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::{
-    Camera, EDGE, Image, P3, Solid, VisualStyle, add, cross, dot, layered_with, mix, mul, outline, solids_cancellable, sub, unit, weighed,
+    Camera, EDGE, Image, P3, Solid, VisualStyle, add, bounds, cross, dot, layered_with, mesh_cuts, mix, mul, outline, solids_cancellable,
+    sub, unit, weighed,
 };
 use crate::geom::{self, P2};
 use crate::graphics::{Detail, Look};
@@ -94,38 +95,81 @@ fn level(s: &Solid, z: f64) -> Vec<Vec<P2>> {
             geom::clip(&geom::clip(&plan, |q| z - s.z_at(q).0), |q| s.z_at(q).1 - z)
         }
         Solid::Prism { ring, bottom, top, .. } => geom::clip(&geom::clip(ring, |q| z - bottom.at(q)), |q| top.at(q) - z),
-        Solid::Mesh { tris, cut: true, .. } => {
-            let mut pts = Vec::new();
-            for [a, b, c] in tris {
-                for (x, y) in [(a, b), (b, c), (c, a)] {
-                    let (dx, dy) = (x[2] - z, y[2] - z);
-                    if dx.abs() < 1e-9 {
-                        pts.push(P2(x[0], x[1]));
-                    } else if dx * dy < 0.0 {
-                        let t = dx / (dx - dy);
-                        pts.push(P2(x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t));
-                    }
-                }
-            }
-            geom::hull(pts)
-        }
+        Solid::Mesh { tris, cut: true, .. } => mesh_level(tris, z),
         Solid::Mesh { .. } => return Vec::new(),
     };
     if ring.len() >= 3 && geom::area(&ring).abs() > 1e-6 { vec![ring] } else { Vec::new() }
+}
+
+fn mesh_level(tris: &[[P3; 3]], z: f64) -> Vec<P2> {
+    let mut pts = Vec::new();
+    for [a, b, c] in tris {
+        for (x, y) in [(a, b), (b, c), (c, a)] {
+            let (dx, dy) = (x[2] - z, y[2] - z);
+            if dx.abs() < 1e-9 {
+                pts.push(P2(x[0], x[1]));
+            } else if dx * dy < 0.0 {
+                let t = dx / (dx - dy);
+                pts.push(P2(x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t));
+            }
+        }
+    }
+    geom::hull(pts)
+}
+
+/// Slice along a vertical face from before the piece to past it, in the box face's coordinates.
+fn upright_cut(lo: P3, hi: P3, axis: usize, at: f64, slice: impl FnOnce(P2, P2, f64) -> Vec<Vec<P2>>) -> Vec<Vec<P2>> {
+    let k = if axis == 0 { 1 } else { 0 };
+    let (from, len) = (lo[k] - 1.0, hi[k] - lo[k] + 2.0);
+    let (start, u) = if axis == 0 { (P2(at, from), P2(0.0, 1.0)) } else { (P2(from, at), P2(1.0, 0.0)) };
+    slice(start, u, len).into_iter().map(|r| r.into_iter().map(|q| P2(q.0 + from, q.1)).collect()).collect()
 }
 
 /// The rings the face square to `axis` at `at` cuts piece `p` into, in the face's plane.
 fn cut(p: &Piece, axis: usize, at: f64) -> Vec<Vec<P2>> {
     match axis {
         2 => level(&p.solid, at),
-        // Upright: a section's line along the face, from before the piece to past it.
-        _ => {
-            let k = if axis == 0 { 1 } else { 0 };
-            let (from, len) = (p.lo[k] - 1.0, p.hi[k] - p.lo[k] + 2.0);
-            let (start, u) = if axis == 0 { (P2(at, from), P2(0.0, 1.0)) } else { (P2(from, at), P2(1.0, 0.0)) };
-            p.solid.cuts(start, u, len).into_iter().map(|r| r.into_iter().map(|q| P2(q.0 + from, q.1)).collect()).collect()
+        _ => upright_cut(p.lo, p.hi, axis, at, |p0, u, len| p.solid.cuts(p0, u, len)),
+    }
+}
+
+/// Keep the part of the cut inside the face, wound counter-clockwise for triangulation.
+fn inside_face(mut ring: Vec<P2>, axis: usize, (lo, hi): (P3, P3)) -> Option<Vec<P2>> {
+    let (a, b) = plane_of(axis);
+    for (dir, k) in [(P2(1.0, 0.0), lo[a]), (P2(-1.0, 0.0), -hi[a]), (P2(0.0, 1.0), lo[b]), (P2(0.0, -1.0), -hi[b])] {
+        ring = geom::clip(&ring, |q| q.dot(dir) - k);
+    }
+    let area = geom::area(&ring);
+    if ring.len() < 3 || area.abs() < 1.0 {
+        return None;
+    }
+    if area < 0.0 {
+        ring.reverse();
+    }
+    Some(ring)
+}
+
+/// Filled section-box faces cut from a single component piece. Keeping the source mesh here lets
+/// shared nested instances use their own caps even though the rendered picture picks the host.
+pub(super) fn mesh_box_caps(tris: &[[P3; 3]], (lo, hi): (P3, P3)) -> Vec<[P3; 3]> {
+    let Some([min, max]) = bounds(tris.iter().flatten().copied()) else { return Vec::new() };
+    if (0..3).any(|axis| min[axis] > hi[axis] || max[axis] < lo[axis]) {
+        return Vec::new();
+    }
+    let mut caps = Vec::new();
+    for axis in 0..3 {
+        for at in [lo[axis], hi[axis]].into_iter().filter(|at| (min[axis]..=max[axis]).contains(at)) {
+            let rings = if axis == 2 {
+                vec![mesh_level(tris, at)]
+            } else {
+                upright_cut(min, max, axis, at, |p, u, len| mesh_cuts(tris, p, u, len))
+            };
+            for ring in rings.into_iter().filter_map(|r| inside_face(r, axis, (lo, hi))) {
+                caps.extend(geom::triangulate(&ring).into_iter().map(|tri| tri.map(|corner| lift(axis, at, ring[corner]))));
+            }
         }
     }
+    caps
 }
 
 impl CapSource {
@@ -211,7 +255,6 @@ impl CapSource {
         }
         let plain = look.is_plain();
         for axis in 0..3 {
-            let (a, b) = plane_of(axis);
             for (at, out_of_box) in [(lo[axis], -1.0), (hi[axis], 1.0)] {
                 let mut normal = [0.0; 3];
                 normal[axis] = out_of_box;
@@ -222,13 +265,7 @@ impl CapSource {
                     if !plain && !look.shows(owner) || !look.forms_show(p.solid.vis(), true) {
                         continue;
                     }
-                    let ring = [(P2(1.0, 0.0), lo[a]), (P2(-1.0, 0.0), -hi[a]), (P2(0.0, 1.0), lo[b]), (P2(0.0, -1.0), -hi[b])]
-                        .into_iter()
-                        .fold(ring.clone(), |r, (dir, k)| geom::clip(&r, |q| q.dot(dir) - k));
-                    if ring.len() < 3 || geom::area(&ring).abs() < 1.0 {
-                        continue;
-                    }
-                    let ring: Vec<P2> = if geom::area(&ring) < 0.0 { ring.into_iter().rev().collect() } else { ring };
+                    let Some(ring) = inside_face(ring.clone(), axis, (lo, hi)) else { continue };
                     let layer: Option<&Layer> = p.layer.and_then(|k| layers_of(m, owner).get(k));
                     let u = if axis == 2 { p.along } else { P2(1.0, 0.0) };
                     let (base, strokes) = crate::render::cap_fill(m, look, (owner, layer), &ring, u, (n, detail));

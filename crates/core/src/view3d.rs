@@ -20,6 +20,8 @@ use crate::texture::Sampler;
 use crate::walls::{self, Axis, Plane};
 
 pub mod gpu;
+mod picking;
+pub use picking::{NestedProjection, PickCandidate};
 
 /// Shared CPU rendering workers, bounded so background work leaves input and I/O capacity.
 fn render_pool() -> Option<&'static rayon::ThreadPool> {
@@ -598,28 +600,8 @@ impl Solid {
     /// line, level or along a sloped face; a convex mesh that `cut` allows is cut by the plane through the line, where its
     /// edges cross it (a tube across is its ring, an ellipse if it is oblique).
     pub(crate) fn cuts(&self, p: P2, u: P2, len: f64) -> Vec<Vec<P2>> {
-        // A closed mesh, cut where it is: a form that isn't convex (a frame, a chair) as it is, a hole in it a hole.
-        if let Solid::Mesh { tris, cut: true, .. } = self
-            && let Some(rings) = slice(tris, p, u, len)
-        {
-            return rings;
-        }
         if let Solid::Mesh { tris, cut: true, .. } = self {
-            let side = |q: P3| (P2(q[0], q[1]) - p).dot(u.perp());
-            let at = |q: P3| P2((P2(q[0], q[1]) - p).dot(u), q[2]);
-            let mut pts = Vec::new();
-            for [a, b, c] in tris {
-                for (x, y) in [(a, b), (b, c), (c, a)] {
-                    let (dx, dy) = (side(*x), side(*y));
-                    if dx.abs() < 1e-9 {
-                        pts.push(at(*x));
-                    } else if dx * dy < 0.0 {
-                        pts.push(at(*x) + (at(*y) - at(*x)) * (dx / (dx - dy)));
-                    }
-                }
-            }
-            let ring = geom::clip(&geom::clip(&geom::hull(pts), |q| q.0), |q| len - q.0);
-            return if ring.len() >= 3 && geom::area(&ring) > 1e-6 { vec![ring] } else { Vec::new() };
+            return mesh_cuts(tris, p, u, len);
         }
         self.across(p, u)
             .into_iter()
@@ -718,6 +700,28 @@ impl Solid {
             }
         }
     }
+}
+
+/// What the section line cuts from a mesh. An open mesh falls back to the hull of its intersections.
+fn mesh_cuts(tris: &[[P3; 3]], p: P2, u: P2, len: f64) -> Vec<Vec<P2>> {
+    if let Some(rings) = slice(tris, p, u, len) {
+        return rings;
+    }
+    let side = |q: P3| (P2(q[0], q[1]) - p).dot(u.perp());
+    let at = |q: P3| P2((P2(q[0], q[1]) - p).dot(u), q[2]);
+    let mut pts = Vec::new();
+    for [a, b, c] in tris {
+        for (x, y) in [(a, b), (b, c), (c, a)] {
+            let (dx, dy) = (side(*x), side(*y));
+            if dx.abs() < 1e-9 {
+                pts.push(at(*x));
+            } else if dx * dy < 0.0 {
+                pts.push(at(*x) + (at(*y) - at(*x)) * (dx / (dx - dy)));
+            }
+        }
+    }
+    let ring = geom::clip(&geom::clip(&geom::hull(pts), |q| q.0), |q| len - q.0);
+    if ring.len() >= 3 && geom::area(&ring) > 1e-6 { vec![ring] } else { Vec::new() }
 }
 
 /// Where the upright plane through the line from `p` along unit `u` cuts closed mesh `tris`, `len` along it, as rings of
@@ -2675,6 +2679,39 @@ struct Span {
     bounds: [P3; 2],
 }
 
+/// Build the same section geometry for the picture and the ray. When drawing a family elevation, capture the identities of
+/// the component and opening pieces the picture shows.
+fn section_object(
+    m: &Model,
+    id: Id,
+    range: std::ops::Range<usize>,
+    solids: &PreparedSolids,
+    (look, capture): (&Look, Option<&crate::render::ElevationCapture>),
+    components: &mut crate::component_geometry::Components,
+    tris: &mut Vec<Tri>,
+) {
+    let made = match m.elements.get(id) {
+        Some(Element::Component(c)) => {
+            let pieces = components.solids_of(id, c);
+            if let Some(capture) = capture {
+                let x = m.component_placement(c).axes[0];
+                capture.component(&pieces, P2(x[0], x[1]), look);
+            }
+            component_solids(m, id, c, pieces)
+        }
+        Some(e) if range.is_empty() && e.run().is_some() => lazy_solids(m, id, e, components),
+        other => {
+            if let (Some(capture), Some(Element::Door(_) | Element::Window(_))) = (capture, other) {
+                capture.opening(id, solids.in_range(range.clone()), look);
+            }
+            solids.painted(range).filter(|s| s.owner() == id && s.seen_in(look)).collect()
+        }
+    };
+    for solid in made.into_iter().flat_map(|s| layered(m, s)) {
+        solid.tris(tris);
+    }
+}
+
 /// What a shape of a scene is the shape of: a family's type, mirrored or not, with the values its family evaluates, at the
 /// fineness it is built at (GEO-2c-2b: copies in one band share it, copies in two are two shapes); or the tube the round runs
 /// of a material are.
@@ -3147,29 +3184,7 @@ impl Scene {
                 if cancelled() {
                     return None;
                 }
-                let made: Vec<Solid> = match m.elements.get(*id) {
-                    Some(Element::Component(c)) => {
-                        // Its pieces as they are drawn, placed once for both the picture and what picks (ec's review).
-                        let pieces = components.solids_of(*id, c);
-                        if let Some(capture) = capture {
-                            let x = m.component_placement(c).axes[0];
-                            capture.component(&pieces, P2(x[0], x[1]), look);
-                        }
-                        component_solids(m, *id, c, pieces)
-                    }
-                    // No solids in the list: a round run left until now, or one that has none, which makes none here.
-                    Some(e) if at.is_empty() && e.run().is_some() => lazy_solids(m, *id, e, &mut components),
-                    other => {
-                        // A door's or a window's mesh as the scene holds it, paired with what each piece is of.
-                        if let (Some(capture), Some(Element::Door(_) | Element::Window(_))) = (capture, other) {
-                            capture.opening(*id, solids.in_range(at.clone()), look);
-                        }
-                        own(*id, at).collect()
-                    }
-                };
-                for solid in made.into_iter().flat_map(|s| layered(m, s)) {
-                    solid.tris(&mut tris);
-                }
+                section_object(m, *id, at.clone(), solids, (look, capture), &mut components, &mut tris);
             }
             Some(tris)
         });
@@ -4523,6 +4538,15 @@ fn outline(
     depth: &[f32],
     mut paint: impl FnMut(usize),
 ) {
+    outline_samples(a, b, (w, h), wide, |k, z| {
+        if depth.get(k).is_some_and(|d| f64::from(*d) <= z + slack(z)) {
+            paint(k);
+        }
+    });
+}
+
+/// Each pixel of a projected model line, at its depth before another owner's geometry obscures it.
+fn outline_samples(a: Px, b: Px, (w, h): (usize, usize), wide: u8, mut sample: impl FnMut(usize, f64)) {
     let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil();
     if !steps.is_finite() || steps > 4.0 * MAX_SIDE as f64 {
         return;
@@ -4538,9 +4562,7 @@ fn outline(
                 continue;
             }
             let k = py as usize * w + px as usize;
-            if depth.get(k).is_some_and(|d| f64::from(*d) <= z + slack(z)) {
-                paint(k);
-            }
+            sample(k, z);
         }
     }
 }
