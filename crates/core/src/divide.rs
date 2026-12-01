@@ -169,6 +169,8 @@ impl Axes {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Cut {
+    /// A horizontal plane at the current elevation of this project level, with its front above it.
+    Level(crate::model::Guid),
     /// A plane through `point`, square to `normal`, at any angle: what lies the way the normal points is
     /// [`Side::Front`], the rest [`Side::Back`]. A tilted one models a wall out of plumb or tapering.
     Plane { point: P3, normal: P3 },
@@ -203,7 +205,7 @@ impl Cut {
     /// The two sides it divides a piece into, in the order their pieces come.
     pub fn sides(&self) -> [Side; 2] {
         match self {
-            Cut::Plane { .. } => [Side::Front, Side::Back],
+            Cut::Level(_) | Cut::Plane { .. } => [Side::Front, Side::Back],
             Cut::Sketch { closed: false, .. } => [Side::Left, Side::Right],
             Cut::Sketch { .. } | Cut::Profile { .. } => [Side::Inside, Side::Outside],
         }
@@ -356,6 +358,7 @@ impl Recipe {
     pub fn moved(&self, point: &dyn Fn(P3) -> P3, direction: &dyn Fn(P3) -> P3) -> Recipe {
         let frame = |f: &Frame| Frame { origin: point(f.origin), x: direction(f.x), normal: direction(f.normal) };
         let cut = |c: &Cut| match c {
+            Cut::Level(level) => Cut::Level(*level),
             Cut::Plane { point: at, normal } => Cut::Plane { point: point(*at), normal: direction(*normal) },
             Cut::Sketch { frame: f, points, closed, depth } => {
                 Cut::Sketch { frame: frame(f), points: points.clone(), closed: *closed, depth: *depth }
@@ -404,6 +407,7 @@ fn same_cut(a: &Cut, b: &Cut) -> bool {
     let points =
         |p: &[P2], q: &[P2]| p.len() == q.len() && p.iter().zip(q).all(|(a, b)| (a.0 - b.0).abs() <= NEAR && (a.1 - b.1).abs() <= NEAR);
     match (a, b) {
+        (Cut::Level(old), Cut::Level(new)) => old == new,
         (Cut::Plane { point: p, normal: n }, Cut::Plane { point: q, normal: m }) => {
             facing(*n, *m) && dot(sub(*q, *p), unit(*n)).abs() <= NEAR
         }

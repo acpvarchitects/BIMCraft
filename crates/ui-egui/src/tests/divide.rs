@@ -76,6 +76,28 @@ fn pick_south(h: &mut Harness<BimApp>) {
 }
 
 #[test]
+fn divide_parts_chooses_a_level_before_picking_a_face() {
+    let mut h = surveyed();
+    let (plaster, _) = layers(&h);
+    let level = h.state_mut().session.execute("level", &json!({"name": "Survey cut", "elevation": 1200})).unwrap()["id"].as_u64().unwrap();
+    select(&mut h, &[plaster]);
+    from_list(&mut h, "Part", "Divide Parts");
+    press(&mut h, "Level");
+    pick(&mut h, Role::CheckBox, "Survey cut");
+    let guid = h.state().session.model.guid(level);
+    assert_eq!(h.state().dividing.as_ref().unwrap().levels.as_slice(), &[guid]);
+    assert!(pieces(&h, plaster).is_empty(), "choosing the level has not modified the model");
+    press_near(&mut h, "Finish Edit Mode", "Level");
+    assert!(h.state().dividing.is_none() && h.state().sketch.is_none(), "{}", h.state().status.text);
+    assert_eq!(pieces(&h, plaster).len(), 2);
+    let stored = part_of(&h, plaster).division.unwrap();
+    assert_eq!(json!(stored)["cuts"][0]["cut"]["level"], json!(h.state().session.model.guid(level)));
+    assert_eq!(h.state().selection.len(), 2);
+    press(&mut h, "Undo");
+    assert!(part_of(&h, plaster).division.is_none());
+}
+
+#[test]
 fn divide_parts_sketches_an_outline_on_the_face_picked_in_3d_and_finish_divides_the_part_in_one_step() {
     let mut h = surveyed();
     let (plaster, _) = layers(&h);

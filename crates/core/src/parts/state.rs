@@ -320,6 +320,23 @@ impl Model {
             .then(|| HostFrame { origin: [at.0, at.1, self.elevation(level)], x: P2(x.0 / length, x.1 / length) })
     }
 
+    /// Resolve project levels just before cutting. Ordinary planes already use the coordinates of the input mesh.
+    pub(crate) fn resolve_cut_levels<'r>(
+        &self,
+        recipe: &'r crate::divide::Recipe,
+        origin_z: f64,
+    ) -> Result<std::borrow::Cow<'r, crate::divide::Recipe>, String> {
+        use crate::divide::Cut;
+        let mut resolved = std::borrow::Cow::Borrowed(recipe);
+        for (i, division) in recipe.cuts.iter().enumerate() {
+            if let Cut::Level(guid) = division.cut {
+                let level = self.level(guid).ok_or_else(|| format!("cut {i}: {} is not a project level", self.shown(guid)))?;
+                resolved.to_mut().cuts[i].cut = Cut::Plane { point: [0.0, 0.0, level.elevation - origin_z], normal: [0.0, 0.0, 1.0] };
+            }
+        }
+        Ok(resolved)
+    }
+
     /// What part `p`'s division makes of `solid`, its solid in the model: the pieces in its host's own coordinates, with
     /// the cuts and offsets that no longer meet it left out and listed. An error for a part that isn't divided, or whose
     /// division can't be made at all.
@@ -327,7 +344,8 @@ impl Model {
         let recipe = p.division.as_ref().ok_or("it isn't divided")?;
         let frame = self.element_frame(p.host).ok_or("its host has no place to keep its division in")?;
         let local: Vec<[P3; 3]> = solid.iter().map(|t| t.map(|q| frame.local(q))).collect();
-        crate::divide::regenerate(&local, recipe).map_err(|e| e.to_string())
+        let resolved = self.resolve_cut_levels(recipe, frame.origin[2])?;
+        crate::divide::regenerate(&local, &resolved).map_err(|e| e.to_string())
     }
 
     /// Part `p`, the piece `key` of its parent's division: its solid, brought back to the model, and the way its parent's

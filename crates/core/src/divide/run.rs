@@ -31,6 +31,7 @@ impl Shape {
     pub fn of(cut: &Cut) -> Result<Shape, String> {
         let length = |d: Option<f64>| d.is_none_or(|d| d.is_finite() && d.abs() <= MAX_COORD);
         match cut {
+            Cut::Level(_) => Err("resolve the cut's project level before dividing".into()),
             Cut::Plane { point, normal } => {
                 if !place(*point) || !place(*normal) {
                     return Err("its point or its normal has a number that isn't finite, or is beyond 1000 km".into());

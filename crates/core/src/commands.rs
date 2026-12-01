@@ -2961,6 +2961,7 @@ other_files(
          pieces that are parts of their own, as Revit's Divide Parts: a zone of damp or detached plaster outlined on a \
          face, a stratigraphic unit, a wall out of plumb, a lacuna. Each `cut`, in model millimetres, is one of \
          `{plane: {point: [x, y, z], normal: [x, y, z]}}` (what the normal points to is `front`, the rest `back`); \
+         `{level: id_or_guid}`, a horizontal cut that follows that level, with `front` above it; \
          `{sketch: {frame: {origin, x, normal}, points: [[x, y], …], closed?, depth?}}`, a line drawn on a face in the \
          frame's coordinates (x along `x`, y along normal × x; the normal pointing out of the part): closed, an outline \
          (`inside` and `outside`), through the part or `depth` mm in from the face; open, a line across the face from \
@@ -19240,8 +19241,14 @@ fn divide_parts(s: &mut Session, p: &Value) -> R {
             }
         }
     }
-    let recipe: Recipe = serde_json::from_value(given).map_err(|e| bad(c, format!("`cuts` or `offsets`: {e}")))?;
+    let mut recipe: Recipe = serde_json::from_value(given).map_err(|e| bad(c, format!("`cuts` or `offsets`: {e}")))?;
+    for division in &mut recipe.cuts {
+        if let crate::divide::Cut::Level(g) = &mut division.cut {
+            *g = m.elements.guid(*g).ok_or_else(|| bad(c, format!("no project level {g}")))?;
+        }
+    }
     let whole = recipe.cuts.is_empty() && recipe.offsets.is_empty();
+    let world = m.resolve_cut_levels(&recipe, 0.0).map_err(|e| bad(c, e))?;
     // Each part's division in its host's coordinates, and the pieces it makes: all worked out before anything changes.
     type Plan = (Id, Option<Recipe>, Vec<(PieceKey, f64)>);
     let mut plans: Vec<Plan> = Vec::new();
@@ -19263,7 +19270,7 @@ fn divide_parts(s: &mut Session, p: &Value) -> R {
             continue;
         }
         let solid = m.part_solid(part).map_err(|e| bad(c, format!("part {id} is in conflict: {e}")))?;
-        let outcome = crate::divide::divide(&solid, &recipe).map_err(|e| bad(c, format!("part {id}: {e}")))?;
+        let outcome = crate::divide::divide(&solid, &world).map_err(|e| bad(c, format!("part {id}: {e}")))?;
         let frame = m.element_frame(part.host).ok_or_else(|| bad(c, format!("part {id}: its host has no place to keep a division in")))?;
         let pieces = outcome.pieces.into_iter().map(|piece| (piece.key, piece.volume)).collect();
         plans.push((id, Some(frame.local_recipe(&recipe)), pieces));

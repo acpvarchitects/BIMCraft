@@ -69,6 +69,63 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 #[test]
+fn level_cut_follows_elevation_after_modify_undo_redo_and_reopen() {
+    let (mut s, wall, [bound, fixed, ..]) = historic();
+    let base = run(&mut s, "level", json!({"name": "Plinth", "elevation": 200}))["id"].as_u64().unwrap();
+    run(&mut s, "modify", json!({"id": wall, "level": base, "top_level": null, "height": 3000}));
+    let level = run(&mut s, "level", json!({"name": "Survey cut", "elevation": 1200}))["id"].as_u64().unwrap();
+    let upper_lower = |result: Value| {
+        let p = pieces(&result);
+        assert_eq!(p.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["0.front.0", "0.back.0"]);
+        [p[0].1, p[1].1]
+    };
+    fails(&mut s, "divide_parts", json!({"id": bound, "cuts": [{"cut": {"level": wall}}]}));
+    let moving = upper_lower(run(&mut s, "divide_parts", json!({"id": bound, "cuts": [{"cut": {"level": level}}]})));
+    run(&mut s, "part", json!({"id": moving[0], "SU_Code": "US 101", "Decay_Pathology": "Crust"}));
+    run(&mut s, "part", json!({"id": moving[1], "SU_Code": "US 102", "Intervention_Type": "consolidation"}));
+    let identity = moving.map(|id| (s.model.guid(id), part(&s.model, id).heritage.clone()));
+    let same = run(&mut s, "divide_parts", json!({"id": bound, "cuts": [{"cut": {"level": level}}]}));
+    assert_eq!(upper_lower(same), moving);
+    let plane = json!({"cut": {"plane": {"point": [0, 0, 1200], "normal": [0, 0, 1]}}});
+    let stationary = upper_lower(run(&mut s, "divide_parts", json!({"id": fixed, "cuts": [plane]})));
+    let check = |m: &Model, elevation: f64| {
+        for (id, (guid, heritage)) in moving.iter().zip(&identity) {
+            assert_eq!(m.guid(*id), *guid);
+            assert_eq!(&part(m, *id).heritage, heritage);
+        }
+        assert!(m.referring(level).contains(&bound));
+        let recipe = part(m, bound).division.as_ref().unwrap();
+        assert_eq!(json!(recipe)["cuts"][0]["cut"]["level"], json!(m.guid(level)));
+        for ([upper, lower], z) in [(moving, elevation), (stationary, 1200.0)] {
+            for (id, expected_min, expected_max) in [(upper, z, 3200.0), (lower, 200.0, z)] {
+                let mesh = m.part_solid(part(m, id)).unwrap();
+                let (min, max) = mesh.iter().flatten().map(|v| v[2]).fold(
+                    (f64::INFINITY, f64::NEG_INFINITY),
+                    |(min, max), z| (min.min(z), max.max(z)),
+                );
+                assert!(near(min, expected_min) && near(max, expected_max), "part {id}: {min}..{max}, expected {expected_min}..{expected_max}");
+            }
+        }
+    };
+    check(&s.model, 1200.0);
+    run(&mut s, "modify", json!({"id": level, "elevation": 1400}));
+    check(&s.model, 1400.0);
+    run(&mut s, "undo", json!({}));
+    check(&s.model, 1200.0);
+    run(&mut s, "redo", json!({}));
+    check(&s.model, 1400.0);
+
+    let path = std::env::temp_dir().join(format!("bimcraft-level-part-cut-{}.bimcraft", std::process::id()));
+    run(&mut s, "save", json!({"path": path}));
+    let mut reopened = Session::new();
+    run(&mut reopened, "open", json!({"path": path}));
+    std::fs::remove_file(path).unwrap();
+    check(&reopened.model, 1400.0);
+    run(&mut reopened, "modify", json!({"id": level, "elevation": 1600}));
+    check(&reopened.model, 1600.0);
+}
+
+#[test]
 fn a_plane_divides_a_part_into_pieces_that_are_parts_and_whose_sum_it_is() {
     let (mut s, wall, [plaster, ..]) = historic();
     run(&mut s, "part", json!({"id": plaster, "Decay_Pathology": "crust", "SU_Code": "USR 101"}));
