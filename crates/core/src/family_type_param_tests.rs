@@ -5,6 +5,7 @@
 //! through a swap.
 
 mod bound_choice_tests;
+mod host_cut_choice_tests;
 
 use serde_json::{Value, json};
 
