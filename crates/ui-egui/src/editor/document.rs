@@ -3047,8 +3047,7 @@ impl BimApp {
         let caps = boxed
             .filter(|_| self.cut_fills_3d && look3.style() != bimcraft_core::graphics::VisualStyle::Wireframe)
             .and_then(|cut| ed.orbit.caps_for(ui.ctx(), &model, cut));
-        let shot =
-            crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, dragged: None, cut: boxed, caps };
+        let shot = crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, cut: boxed, caps };
         if let Some(status) = ed.orbit.paint(ui.ctx(), &p, &mut self.card, mesh.as_ref(), shot) {
             self.status = status;
         }
