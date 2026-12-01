@@ -147,6 +147,15 @@ mod tests {
     use super::replaced;
 
     #[test]
+    fn whole_word_replacement_keeps_combining_marks_with_their_letters() {
+        let labels = "cafe\u{301} café cafe, cafeteria cafe\u{301}bar {cafe}";
+        assert_eq!(replaced(labels, "cafe", "lift", false, true), ("cafe\u{301} café lift, cafeteria cafe\u{301}bar {cafe}".into(), 1));
+        assert_eq!(replaced(labels, "bar", "lift", false, true), (labels.into(), 0));
+        assert_eq!(replaced("cafe\u{301}", "cafe\u{301}", "lift", true, true), ("lift".into(), 1));
+        assert_eq!(replaced("cafeteria", "cafe", "lift", true, false), ("liftteria".into(), 1));
+    }
+
+    #[test]
     fn replaced_finds_as_asked_and_never_in_braces() {
         assert_eq!(replaced("Door A", "door", "Gate", false, true), ("Gate A".into(), 1));
         assert_eq!(replaced("Door A", "door", "Gate", true, true), ("Door A".into(), 0));
