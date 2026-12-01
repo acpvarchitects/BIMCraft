@@ -581,11 +581,11 @@ impl Family {
             for (source, (of, forwarded)) in sources {
                 // For a fixed child whose only binding is this selector, the child's own validation already covered
                 // the named geometries at its defaults. Its plan text can still change when it spells the forwarded choice.
-                let check_geometry = cuts_host || inst.label.is_some() || inst.params.len() > 1;
+                let check_geometry = !inst.params.is_empty() && (inst.label.is_some() || inst.params.len() > 1);
                 if !check_geometry && let Some(binding) = inst.params.keys().next() {
                     self.check_bound_choice_text(i, ty, source, of, binding, values)?;
                 }
-                let choices = check_geometry.then(|| self.choice_names(of)).into_iter().flatten().map(Some);
+                let choices = (check_geometry || cuts_host).then(|| self.choice_names(of)).into_iter().flatten().map(Some);
                 // A labelled instance's own fallback is in this catalog. Forwarding none can reach a fallback
                 // available only in the child, with the other parameters supplied by this instance.
                 for pick in choices.chain(forwarded.then_some(None)) {
@@ -597,10 +597,19 @@ impl Family {
                         None => format!("nested instance {}: parameter `{source}` passes no choice: {e}", i + 1),
                     };
                     let trial = self.bound_choice_values(ty, source, pick).map_err(who)?;
-                    // Plan symbols use their authored frame. Geometry uses the solved host.
-                    self.instance_marks(i, &trial, None, meter).map_err(who)?;
-                    *built += flexed.instance_built(i, &trial, meter).map_err(who)?.iter().map(|p| p.tris.len()).sum::<usize>();
-                    if cuts_host && tested_cuts.insert((source, pick)) {
+                    if check_geometry || pick.is_none() {
+                        // Plan symbols use their authored frame. Geometry uses the solved host.
+                        self.instance_marks(i, &trial, None, meter).map_err(who)?;
+                        *built += flexed.instance_built(i, &trial, meter).map_err(who)?.iter().map(|p| p.tris.len()).sum::<usize>();
+                    }
+                    // Changing between two entries that cannot cut this host needs no host trial for this instance.
+                    // Another instance driven by this source can still request the trial if its cutter changes.
+                    let changes_cutter = cuts_host
+                        && [values, &trial].iter().any(|v| {
+                            let name = self.chosen(inst, v).0;
+                            cutting.iter().any(|entry| entry.name == name)
+                        });
+                    if changes_cutter && tested_cuts.insert((source, pick)) {
                         *built += flexed.trial_host_cut_triangles(&trial, meter).map_err(|error| {
                             // A kernel refusal already names the instance that supplied its tool. Keep that context
                             // once and add the trial's source when the refusal came from another instance or the budget.
