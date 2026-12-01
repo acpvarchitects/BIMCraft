@@ -166,6 +166,17 @@ mod tests {
     }
 
     #[test]
+    fn whole_words_can_follow_variation_selectors_on_punctuation() {
+        for sign in ["⚠", "⚠\u{fe0e}", "⚠\u{fe0f}"] {
+            let input = format!("{sign}Door Door{sign} {sign}Doorway");
+            assert_eq!(replaced(&input, "Door", "Gate", true, true), (format!("{sign}Gate Gate{sign} {sign}Doorway"), 2));
+            assert_eq!(replaced(&input, "Door", "Gate", true, false), (format!("{sign}Gate Gate{sign} {sign}Gateway"), 3));
+        }
+        let input = "a\u{301}\u{fe0f}Door";
+        assert_eq!(replaced(input, "Door", "Gate", true, true), (input.into(), 0));
+    }
+
+    #[test]
     fn replaced_finds_as_asked_and_never_in_braces() {
         assert_eq!(replaced("Door A", "door", "Gate", false, true), ("Gate A".into(), 1));
         assert_eq!(replaced("Door A", "door", "Gate", true, true), ("Door A".into(), 0));
