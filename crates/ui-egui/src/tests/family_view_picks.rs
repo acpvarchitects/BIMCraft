@@ -160,6 +160,36 @@ fn reviewer_previous_zoom_restores_the_zoomed_front_elevation_after_hiding_walls
 }
 
 #[test]
+fn reviewer_previous_zoom_restores_the_initial_front_elevation_after_hiding_walls() {
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    let measure = |h: &Harness<BimApp>| {
+        let view = &editor(h).views;
+        let flange = view.screen_of([750., 0., 700.]).unwrap();
+        let across = view.screen_of([850., 0., 700.]).unwrap();
+        (flange, flange.distance(across) / 100.)
+    };
+    shortcut(&mut h, "VG");
+    pick(&mut h, Role::CheckBox, "Walls");
+    press(&mut h, "OK");
+    let (before, before_scale) = measure(&h);
+    shortcut(&mut h, "ZF");
+    h.run();
+    let (fitted, fitted_scale) = measure(&h);
+    shortcut(&mut h, "ZP");
+    h.run();
+    let (previous, previous_scale) = measure(&h);
+    println!(
+        "Initially fitted flange after hiding Walls: {before:?} at {before_scale:.6} points/mm before ZF, \
+         {fitted:?} at {fitted_scale:.6} after ZF, {previous:?} at {previous_scale:.6} after ZP"
+    );
+    assert!(fitted.distance(before) > 1., "Zoom to Fit should change the view");
+    assert!(
+        previous.distance(before) * h.ctx.pixels_per_point() <= 1. && (previous_scale - before_scale).abs() < 1e-5,
+        "Previous Pan/Zoom should restore the screen position and scale from before Zoom to Fit"
+    );
+}
+
+#[test]
 fn a_wall_in_the_front_elevation_hides_the_flange_until_its_category_is_hidden() {
     let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
     h.state_mut().select_by_face = true;
