@@ -3660,7 +3660,7 @@ msgstr ""
 
 #: crates/ui-egui/src/codes.rs:1561
 #: crates/ui-egui/src/cowork.rs:691
-#: crates/ui-egui/src/editor/find_replace.rs:92
+#: crates/ui-egui/src/editor/find_replace.rs:102
 #: crates/ui-egui/src/editor/selection.rs:376
 #: crates/ui-egui/src/favorites.rs:179
 #: crates/ui-egui/src/graphics.rs:554
@@ -6856,7 +6856,7 @@ msgstr ""
 msgid "Find Again"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:94
+#: crates/ui-egui/src/editor/find_replace.rs:104
 msgid "Find All"
 msgstr ""
 
@@ -6881,11 +6881,11 @@ msgid "Find guides from every wall and corner in the model, not only the drawing
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:854
-#: crates/ui-egui/src/editor/find_replace.rs:77
+#: crates/ui-egui/src/editor/find_replace.rs:87
 msgid "Find/Replace"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:131
+#: crates/ui-egui/src/editor/find_replace.rs:141
 msgid "Find/Replace: \"{}\" is in none of the family's text"
 msgstr ""
 
@@ -6893,19 +6893,19 @@ msgstr ""
 msgid "Find/Replace: find text in the family's labels, and replace it"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:135
+#: crates/ui-egui/src/editor/find_replace.rs:145
 msgid "Find/Replace: found in {} texts, selected"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:102
+#: crates/ui-egui/src/editor/find_replace.rs:112
 msgid "Find/Replace: what replaces it can't hold { or }, which name a parameter."
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:133
+#: crates/ui-egui/src/editor/find_replace.rs:143
 msgid "Find/Replace: {} replaced"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:80
+#: crates/ui-egui/src/editor/find_replace.rs:90
 #: crates/ui-egui/src/parameters.rs:820
 #: crates/ui-egui/src/parameters.rs:1477
 msgid "Find:"
@@ -8274,7 +8274,7 @@ msgstr "Dentro: {} e {}"
 msgid "In the File"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:88
+#: crates/ui-egui/src/editor/find_replace.rs:98
 msgid "In the family's text; what is in braces, a parameter, is left as it is."
 msgstr ""
 
@@ -9749,11 +9749,11 @@ msgstr "Copia proprietà"
 msgid "Match Properties: source type '{}' selected. Select target elements and press MA again."
 msgstr "Copia proprietà: tipo di origine '{}' selezionato. Seleziona gli elementi di destinazione e premi di nuovo MA."
 
-#: crates/ui-egui/src/editor/find_replace.rs:86
+#: crates/ui-egui/src/editor/find_replace.rs:96
 msgid "Match case"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:87
+#: crates/ui-egui/src/editor/find_replace.rs:97
 msgid "Match whole word only"
 msgstr ""
 
@@ -14057,7 +14057,7 @@ msgstr "Dettaglio ripetuto: clicca inizio e fine; il gruppo indicato nella barra
 msgid "Replace"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:93
+#: crates/ui-egui/src/editor/find_replace.rs:103
 msgid "Replace All"
 msgstr ""
 
@@ -14081,7 +14081,7 @@ msgstr ""
 msgid "Replace with Wall"
 msgstr ""
 
-#: crates/ui-egui/src/editor/find_replace.rs:80
+#: crates/ui-egui/src/editor/find_replace.rs:90
 msgid "Replace with:"
 msgstr ""
 
