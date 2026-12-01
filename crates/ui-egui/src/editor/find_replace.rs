@@ -4,6 +4,7 @@
 //! braces (`{Width}`, a parameter) is never found nor changed. Keyless: the project's FR is Filled Region.
 
 use egui::{Align, Context, Id as UiId, Layout, TextEdit};
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 use super::select_box::Picked;
 use super::{FamilyEditor, Part};
@@ -33,7 +34,16 @@ pub(crate) fn replaced(text: &str, find: &str, with: &str, case: bool, whole: bo
     let chars: Vec<char> = text.chars().collect();
     let wanted: Vec<char> = find.chars().collect();
     let same = |a: char, b: char| if case { a == b } else { a.to_lowercase().eq(b.to_lowercase()) };
-    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let word = |c: Option<&char>| {
+        c.is_some_and(|&c| {
+            c.is_alphanumeric()
+                || c == '_'
+                || matches!(
+                    get_general_category(c),
+                    GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark
+                )
+        })
+    };
     let (mut out, mut count, mut i, mut depth) = (String::new(), 0, 0, 0usize);
     while i < chars.len() {
         let c = chars[i];
