@@ -4773,8 +4773,8 @@ msgstr "Coupe"
 msgid "Cylinder"
 msgstr "Cylindre"
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "DN"
 msgstr "DN"
 
@@ -18548,8 +18548,8 @@ msgstr ""
 msgid "Type:"
 msgstr "Type:"
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "UP"
 msgstr "HAUT"
 
@@ -20075,7 +20075,7 @@ msgid "circle"
 msgstr "cercle"
 
 #: crates/ui-egui/src/clipboard.rs:496
-#: crates/ui-egui/src/section.rs:647
+#: crates/ui-egui/src/section.rs:646
 msgid "click a level line"
 msgstr ""
 
@@ -20705,7 +20705,7 @@ msgstr "cette machine"
 
 #: crates/ui-egui/src/orbit.rs:3060
 #: crates/ui-egui/src/paper.rs:176
-#: crates/ui-egui/src/section.rs:654
+#: crates/ui-egui/src/section.rs:653
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "cet outil fonctionne dans les vues en plan: en ouvrir une depuis le navigateur de projet"
 

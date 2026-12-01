@@ -189,31 +189,31 @@ impl Model {
     /// Each shared instance's outline in the point projection, for solids whose corners all project.
     pub fn nested_seen(&self, host: Id, project: &dyn Fn(P3) -> Option<(f32, f32)>) -> Vec<NestedPick> {
         self.nested_seen_by(host, |piece| {
-            piece
+            let points = piece
                 .tris
                 .iter()
                 .flatten()
                 .map(|q| project(*q).map(|(x, y)| P2(f64::from(x), f64::from(y))))
                 .collect::<Option<Vec<_>>>()
-                .unwrap_or_default()
+                .unwrap_or_default();
+            let hull = crate::geom::hull(points);
+            if hull.len() > 2 { vec![hull] } else { Vec::new() }
         })
     }
 
     /// Each shared instance's retained outline in a section, elevation or orbit view, for picking and highlighting.
     pub fn nested_seen_in(&self, host: Id, view: &NestedProjection<'_>) -> Vec<NestedPick> {
-        let cap = view.cap_look(host).and_then(|look| {
-            let Some(Element::Component(c)) = self.elements.get(host) else { return None };
-            self.families.get(&c.family).filter(|family| family.cuts_in_views())?;
-            let [x, y, _] = self.component_placement(c).axes[0];
-            Some((look, P2(x, y)))
-        });
+        let Some(Element::Component(c)) = self.elements.get(host) else { return Vec::new() };
+        let cuttable = self.families.get(&c.family).is_some_and(crate::family::Family::cuts_in_views);
+        let box_filled = cuttable && view.has_cap_for(host);
+        let [x, y, _] = self.component_placement(c).axes[0];
         self.nested_seen_by(host, |piece| {
-            let fills = cap.is_some_and(|(look, axis)| look.forms_show(crate::family::visibility::packed(piece.vis, axis), true));
-            view.piece(&piece.tris, fills)
+            let vis = crate::family::visibility::packed(piece.vis, P2(x, y));
+            view.piece(&piece.tris, vis, cuttable, box_filled)
         })
     }
 
-    fn nested_seen_by(&self, host: Id, project: impl Fn(&Piece) -> Vec<P2>) -> Vec<NestedPick> {
+    fn nested_seen_by(&self, host: Id, project: impl Fn(&Piece) -> Vec<Vec<P2>>) -> Vec<NestedPick> {
         let Some(guid) = self.elements.guid(host) else { return Vec::new() };
         let Some(Element::Component(c)) = self.elements.get(host) else { return Vec::new() };
         if !self.families.get(&c.family).is_some_and(|f| f.nested.iter().any(|n| n.family.shared)) {
@@ -230,10 +230,8 @@ impl Model {
                 let rings: Vec<Vec<(f32, f32)>> = pieces
                     .iter()
                     .filter(|p| p.nested == path)
-                    .filter_map(|p| {
-                        let hull = crate::geom::hull(project(p));
-                        (hull.len() > 2).then(|| hull.iter().map(|q| (q.0 as f32, q.1 as f32)).collect())
-                    })
+                    .flat_map(&project)
+                    .map(|ring| ring.into_iter().map(|q| (q.0 as f32, q.1 as f32)).collect())
                     .collect();
                 (!rings.is_empty()).then_some(NestedPick { id, host, depth: path.len(), rings, lines: Vec::new() })
             })

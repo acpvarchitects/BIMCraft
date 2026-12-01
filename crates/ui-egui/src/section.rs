@@ -330,8 +330,7 @@ impl BimApp {
         }
         let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab;
         // Tab can take the front curtain wall's parts on this plane, then the whole wall, before the owners behind it.
-        let projection =
-            render::section_camera(&model, id, source).map(|(cam, clip)| bimcraft_core::view3d::NestedProjection::section(&cam, clip));
+        let projection = render::section_nested_projection(&model, id, source);
         let children = |host| projection.as_ref().map_or_else(Vec::new, |view| model.nested_seen_in(host, view));
         let nested = crate::nested_tab::seen(&model, hovered, &self.selection, &children);
         let modify = self.tool == Tool::Modify;

@@ -144,8 +144,8 @@ msgstr "Tratteggio incrociato"
 msgid "Cut to Clipboard"
 msgstr ""
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "DN"
 msgstr "GIÙ"
 
@@ -921,8 +921,8 @@ msgstr ""
 msgid "Type"
 msgstr "Tipo"
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "UP"
 msgstr "SU"
 

@@ -2473,7 +2473,7 @@ impl BimApp {
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
         let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab;
         // The nested instances, seen through the camera, in the view's points from its corner.
-        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, section_box, ppp, shown_caps.map(|caps| (&look3, caps)));
+        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, &look3, ppp, shown_caps);
         let children = |host| model.nested_seen_in(host, &projection);
         let nested = crate::nested_tab::seen(&model, hovered, &selection, &children);
         let mut curtain = || {

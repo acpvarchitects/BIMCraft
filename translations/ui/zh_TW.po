@@ -4773,8 +4773,8 @@ msgstr "剪切"
 msgid "Cylinder"
 msgstr "圓柱體"
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "DN"
 msgstr "下"
 
@@ -18548,8 +18548,8 @@ msgstr ""
 msgid "Type:"
 msgstr "類型："
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "UP"
 msgstr "上"
 
@@ -20075,7 +20075,7 @@ msgid "circle"
 msgstr "圓"
 
 #: crates/ui-egui/src/clipboard.rs:496
-#: crates/ui-egui/src/section.rs:647
+#: crates/ui-egui/src/section.rs:646
 msgid "click a level line"
 msgstr ""
 
@@ -20705,7 +20705,7 @@ msgstr "本機"
 
 #: crates/ui-egui/src/orbit.rs:3060
 #: crates/ui-egui/src/paper.rs:176
-#: crates/ui-egui/src/section.rs:654
+#: crates/ui-egui/src/section.rs:653
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "此工具適用於平面視圖：請從項目瀏覽器中開啟一個"
 

@@ -4526,6 +4526,15 @@ pub fn section_px(m: &Model, id: Id, view: View, p: [f64; 3]) -> Option<(f32, f3
     Some(view.px(P2((P2(p[0], p[1]) - v.start).dot(u), p[2])))
 }
 
+/// Projection of the shared parts a section or elevation can draw of its components.
+pub fn section_nested_projection(m: &Model, id: Id, view: View) -> Option<view3d::NestedProjection<'static>> {
+    use crate::family::visibility::{FormView, Seen};
+    let section = m.section(id)?;
+    let (camera, clip) = section_camera(m, id, view)?;
+    let forms = FormView { seen: Seen::Along(section.looking()), detail: detail_of(m, id) };
+    Some(view3d::NestedProjection::section(&camera, clip, [section.start, section.end], forms))
+}
+
 /// Of `seen`, the shared nested instances within `tol` px of `at`, the shallower first, then the nearest: what Tab reaches
 /// after their host.
 pub fn nested_at(seen: &[NestedPick], at: (f32, f32), tol: f32) -> Vec<Id> {

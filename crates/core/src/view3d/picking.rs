@@ -12,29 +12,86 @@ pub struct PickCandidate {
 /// Projection for the outlines used to pick and highlight a component's shared nested instances.
 pub struct NestedProjection<'a> {
     project: Projector,
-    section: Option<Clip>,
+    section: Option<(Clip, [P2; 2])>,
     section_box: Option<(P3, P3)>,
-    filled_caps: Option<(&'a Look, &'a Caps)>,
+    forms: crate::family::visibility::FormView,
+    filled_caps: Option<&'a Caps>,
     pixels_per_point: f64,
 }
 
 impl<'a> NestedProjection<'a> {
     /// What the parallel camera and clip of a section or elevation keep, in the camera's own pixels.
-    pub fn section(camera: &Camera, clip: Clip) -> Self {
-        Self { project: camera.projector(), section: Some(clip), section_box: None, filled_caps: None, pixels_per_point: 1.0 }
+    pub(crate) fn section(camera: &Camera, clip: Clip, line: [P2; 2], forms: crate::family::visibility::FormView) -> Self {
+        Self {
+            project: camera.projector(),
+            section: Some((clip, line)),
+            section_box: None,
+            forms,
+            filled_caps: None,
+            pixels_per_point: 1.0,
+        }
     }
 
     /// What an orbit camera and its section box keep, in points from the corner of the view.
-    pub fn orbit(camera: &Camera, section_box: Option<(P3, P3)>, pixels_per_point: f32, filled_caps: Option<(&'a Look, &'a Caps)>) -> Self {
-        Self { project: camera.projector(), section: None, section_box, filled_caps, pixels_per_point: f64::from(pixels_per_point) }
+    pub fn orbit(camera: &Camera, look: &Look, pixels_per_point: f32, filled_caps: Option<&'a Caps>) -> Self {
+        Self {
+            project: camera.projector(),
+            section: None,
+            section_box: look.section_box(),
+            forms: look.forms(),
+            filled_caps,
+            pixels_per_point: f64::from(pixels_per_point),
+        }
     }
 
-    pub(crate) fn cap_look(&self, host: Id) -> Option<&'a Look> {
-        self.filled_caps.filter(|(_, caps)| caps.tris.iter().any(|tri| tri.owner == host)).map(|(look, _)| look)
+    pub(crate) fn has_cap_for(&self, host: Id) -> bool {
+        self.filled_caps.is_some_and(|caps| caps.tris.iter().any(|tri| tri.owner == host))
+    }
+
+    /// What a component's piece can be picked by: its visible projection or, for a cut-only piece, the section's poché.
+    pub(crate) fn piece(&self, triangles: &[[P3; 3]], vis: u32, cuttable: bool, box_filled: bool) -> Vec<Vec<P2>> {
+        if !self.forms.shows(vis, false) {
+            return self
+                .section
+                .filter(|_| cuttable && self.forms.shows(vis, true))
+                .map_or_else(Vec::new, |(clip, line)| self.section_cut(triangles, clip, line));
+        }
+        let hull = geom::hull(self.project_piece(triangles, box_filled && self.forms.shows(vis, true)));
+        if hull.len() > 2 { vec![hull] } else { Vec::new() }
+    }
+
+    fn section_cut(&self, triangles: &[[P3; 3]], clip: Clip, [start, end]: [P2; 2]) -> Vec<Vec<P2>> {
+        let along = (end - start).unit();
+        let (first, last) = if clip.x.0.is_finite() {
+            (0., start.dist(end))
+        } else {
+            triangles
+                .iter()
+                .flatten()
+                .map(|p| (P2(p[0], p[1]) - start).dot(along))
+                .fold((0.0_f64, 0.0_f64), |(lo, hi), at| (lo.min(at), hi.max(at)))
+        };
+        let origin = start + along * first;
+        // Use the same sliced regions as the drawing. Keep separate regions so a gap in the cut stays unpickable.
+        mesh_cuts(triangles, origin, along, last - first)
+            .into_iter()
+            .filter_map(|ring| {
+                let pixels: Vec<_> = ring
+                    .into_iter()
+                    .map(|P2(s, z)| {
+                        let at = origin + along * s;
+                        let (x, y, _) = self.project.at([at.0, at.1, z]);
+                        P2(x, y)
+                    })
+                    .collect();
+                let kept = geom::clip(&geom::clip(&pixels, |q| q.1 - clip.y.0), |q| clip.y.1 - q.1);
+                (kept.len() > 2 && geom::area(&kept).abs() > 1e-6).then_some(kept)
+            })
+            .collect()
     }
 
     /// Project the retained parts of a solid's triangles, including intersections with the clip planes.
-    pub(crate) fn piece(&self, triangles: &[[P3; 3]], fill_caps: bool) -> Vec<P2> {
+    fn project_piece(&self, triangles: &[[P3; 3]], fill_caps: bool) -> Vec<P2> {
         const CORNERS: [P2; 3] = [P2(0.0, 0.0), P2(1.0, 0.0), P2(0.0, 1.0)];
         let caps = self.section_box.filter(|_| fill_caps).map_or_else(Vec::new, |cut| caps::mesh_box_caps(triangles, cut));
         let mut points = Vec::new();
@@ -47,7 +104,7 @@ impl<'a> NestedProjection<'a> {
                     ring = Some(geom::clip(ring.as_deref().unwrap_or(&CORNERS), |P2(u, v)| a + (b - a) * u + (c - a) * v));
                 }
             };
-            if let Some(clip) = self.section {
+            if let Some((clip, _)) = self.section {
                 let px = tri.map(|p| self.project.at(p));
                 keep(px.map(|(_, _, z)| clip.near - z));
                 if let Some(far) = clip.far {

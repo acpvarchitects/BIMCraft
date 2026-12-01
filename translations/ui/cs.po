@@ -4772,8 +4772,8 @@ msgstr "Řeže"
 msgid "Cylinder"
 msgstr "Válec"
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "DN"
 msgstr "DOLŮ"
 
@@ -18547,8 +18547,8 @@ msgstr ""
 msgid "Type:"
 msgstr "Typ:"
 
-#: crates/core/src/render.rs:5594
-#: crates/core/src/render.rs:5939
+#: crates/core/src/render.rs:5603
+#: crates/core/src/render.rs:5948
 msgid "UP"
 msgstr "NAHORU"
 
@@ -20074,7 +20074,7 @@ msgid "circle"
 msgstr "kružnice"
 
 #: crates/ui-egui/src/clipboard.rs:496
-#: crates/ui-egui/src/section.rs:647
+#: crates/ui-egui/src/section.rs:646
 msgid "click a level line"
 msgstr ""
 
@@ -20704,7 +20704,7 @@ msgstr "tento počítač"
 
 #: crates/ui-egui/src/orbit.rs:3060
 #: crates/ui-egui/src/paper.rs:176
-#: crates/ui-egui/src/section.rs:654
+#: crates/ui-egui/src/section.rs:653
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "tento nástroj funguje v půdorysných pohledech: otevřete některý z Prohlížeče projektu"
 

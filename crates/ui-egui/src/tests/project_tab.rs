@@ -293,3 +293,31 @@ fn tab_respects_shared_child_form_visibility_in_uncut_3d() {
         assert_child_or_rear(&mut h, at, visible);
     }
 }
+
+#[test]
+fn tab_picks_a_cut_only_shared_child_at_the_section_plane() {
+    let script = with_child_visibility(r#"{"only_when_cut":true}"#)
+        .replacen(r#""category":"generic""#, r#""category":"generic","options":{"cut_in_views":true}"#, 1)
+        .replacen("[[0,0],[1800,0],[1800,200],[0,200]]", "[[700,0],[1800,0],[1800,700],[700,700]]", 1)
+        .replace("-2000", "550");
+    let mut h = app(&script);
+    let section = find(&h, |e| matches!(e, Element::Section(_)));
+    let host = find(&h, |e| matches!(e, Element::Component(c) if c.family == "Front Box"));
+    let child = find(&h, |e| matches!(e, Element::Nested(n) if n.family == "Sloped Child"));
+    h.state_mut().open_sheet(Sheet::Section(section));
+    h.run();
+    h.run();
+    // At x=5300 only the child's cut supplies visible host geometry. At x=5900 the host is
+    // also cut, but over a stretch where the child lies strictly beyond the section plane.
+    for (x, expected) in [(5300., child), (5900., host)] {
+        let at = h.state().screen(P2(x - 4000., 450.));
+        click_at(&mut h, at);
+        assert_eq!(h.state().selection, [host], "the section draws the host at x={x}");
+        h.hover_at(at);
+        h.run();
+        key(&mut h, Key::Tab);
+        assert_eq!(h.state().nested_tab.current(), Some(expected), "cut-only child at x={x}");
+        click_at(&mut h, at);
+        assert_eq!(h.state().selection, [expected]);
+    }
+}
