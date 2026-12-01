@@ -20,10 +20,14 @@ use bimcraft_core::model::Id;
 use bimcraft_core::units::Units;
 use egui::{Align2, FontId, Frame, Margin, UiBuilder};
 
-/// Register the canvas with egui while a dialog owns input, keeping its drawing at full opacity.
+/// Keep the canvas input widget in the same position in egui's ID sequence while a dialog or
+/// a view-control menu opens. Only this widget is disabled, so the picture keeps its normal opacity.
 pub(super) fn canvas_response(ui: &mut Ui, pane: Rect, id: UiId, accepts_input: bool) -> egui::Response {
-    let disabled = (!accepts_input).then(|| ui.new_child(UiBuilder::new().disabled()));
-    disabled.as_ref().unwrap_or(ui).interact(pane, id, Sense::click_and_drag())
+    let mut input = ui.new_child(UiBuilder::new().id_salt(id).max_rect(pane));
+    if !accepts_input {
+        input.disable();
+    }
+    input.interact(pane, id, Sense::click_and_drag())
 }
 
 /// Row-major tiles in the clear canvas. Every open view has a stable pane as tabs change.
