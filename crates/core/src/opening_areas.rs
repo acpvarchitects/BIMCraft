@@ -19,7 +19,11 @@ pub(crate) fn clear_area(m: &Model, e: &Element, o: &Opening) -> Option<f64> {
     let mut disjoint: Vec<Vec<[P3; 3]>> = Vec::new();
     let mut bounds = Vec::new();
     let mut meter = crate::csg::Meter::default();
-    for mut mesh in voids.into_iter().flat_map(passages::shells) {
+    let mut cutters = Vec::new();
+    for void in voids {
+        cutters.extend(passages::shells(void, None)?);
+    }
+    for mut mesh in cutters {
         meter.spend(mesh.len() + disjoint.len()).ok()?;
         let mut extent = crate::csg::bounds(&mesh);
         for (other, &other_bounds) in disjoint.iter().zip(&bounds) {
@@ -37,6 +41,7 @@ pub(crate) fn clear_area(m: &Model, e: &Element, o: &Opening) -> Option<f64> {
             disjoint.push(mesh);
         }
     }
+    let mut disjoint = wall_depth::clip_to_wall(disjoint, m, o, &mut meter)?;
     let (low, high) = wall_depth::prepare(&mut disjoint, m, o, &mut meter)?;
     passages::clear_section(&disjoint, low, high, &mut meter)
 }
@@ -49,6 +54,7 @@ struct Change {
     area: f64,
     slope: f64,
     quadratic: f64,
+    shared: f64,
 }
 
 /// The cross section of a closed, outward-wound mesh equals the signed XZ area of its skin up to the section plane.
@@ -84,11 +90,17 @@ fn triangle_changes([p, q, r]: &[P3; 3], events: &mut Vec<Change>) {
 
 /// Sweep through the vertex depths once, testing both inside limits at discontinuities and any interior minimum.
 /// Including the two wall faces as stations also detects an interval where no cutter passes through.
-fn minimum_section<'a>(meshes: impl IntoIterator<Item = &'a Vec<[P3; 3]>>, low: f64, high: f64) -> f64 {
+fn minimum_section<'a>(
+    meshes: impl IntoIterator<Item = &'a Vec<[P3; 3]>>,
+    junctions: impl IntoIterator<Item = (f64, f64)>,
+    low: f64,
+    high: f64,
+) -> f64 {
     if high <= low {
         return 0.0;
     }
     let mut events = vec![Change { at: low, ..Default::default() }, Change { at: high, ..Default::default() }];
+    events.extend(junctions.into_iter().map(|(at, shared)| Change { at, shared, ..Default::default() }));
     let (mut first, mut last) = (f64::INFINITY, f64::NEG_INFINITY);
     for triangle in meshes.into_iter().flatten() {
         for p in triangle {
@@ -112,8 +124,17 @@ fn minimum_section<'a>(meshes: impl IntoIterator<Item = &'a Vec<[P3; 3]>>, low: 
     let mut at = events[0].at;
     let (mut area, mut slope, mut quadratic) = (0.0, 0.0, 0.0);
     let mut minimum = f64::INFINITY;
-    for change in events {
+    let mut events = events.into_iter().peekable();
+    while let Some(mut change) = events.next() {
         let span = change.at - at;
+        let mut closed = (-change.area).max(0.0);
+        while let Some(next) = events.next_if(|next| (next.at - change.at).abs() < SAME_DEPTH) {
+            closed += (-next.area).max(0.0);
+            change.area += next.area;
+            change.slope += next.slope;
+            change.quadratic += next.quadratic;
+            change.shared += next.shared;
+        }
         let end = area + span * (slope + span * quadratic);
         if span > 0.0 && at >= low && change.at <= high {
             minimum = minimum.min(area).min(end);
@@ -123,6 +144,11 @@ fn minimum_section<'a>(meshes: impl IntoIterator<Item = &'a Vec<[P3; 3]>>, low: 
                     minimum = minimum.min(area + turning * (slope + turning * quadratic));
                 }
             }
+        }
+        if change.at > low + face_tolerance && change.at < high - face_tolerance && closed > 0.0 {
+            // At a flat joint only the area continuing from the preceding section plus the
+            // common area of the two end faces can carry light across the joint.
+            minimum = minimum.min(end - closed + change.shared);
         }
         area = end + change.area;
         slope += 2.0 * quadratic * span + change.slope;
@@ -152,6 +178,6 @@ mod tests {
         };
         let geometry = [taper(0.0, 100.0, 300.0), taper(1000.0, 300.0, 100.0)];
         // At either face: 100² + 300². Halfway through, each square has 200 mm sides.
-        assert!((minimum_section(&geometry, -150.0, 150.0) - 80_000.0).abs() < 1e-6);
+        assert!((minimum_section(&geometry, [], -150.0, 150.0) - 80_000.0).abs() < 1e-6);
     }
 }

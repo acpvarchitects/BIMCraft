@@ -79,6 +79,60 @@ impl Cell {
     }
 }
 
+/// Restrict the cutters to the physical host before finding connected parts.
+pub(super) fn clip_to_wall(
+    cutters: Vec<Vec<[P3; 3]>>,
+    m: &Model,
+    opening: &Opening,
+    meter: &mut crate::csg::Meter,
+) -> Option<Vec<Vec<[P3; 3]>>> {
+    use crate::view3d::{dot, sub};
+
+    let id = m.elements.id(opening.host)?;
+    let w = m.wall(id)?;
+    let placement = m.opening_placement(opening)?;
+    let unplace = |p: P3| {
+        let v = sub(p, placement.origin);
+        placement.axes.map(|axis| dot(v, axis))
+    };
+    let to_local = |p: P2| {
+        let v = unplace([p.0, p.1, placement.origin[2]]);
+        P2(v[0], v[1])
+    };
+    let first = walls::cap(m, id, false).into_iter().map(to_local).collect::<Vec<_>>();
+    let last = walls::cap(m, id, true).into_iter().map(to_local).collect::<Vec<_>>();
+    let (bottom, top) = (m.own_base(w) - placement.origin[2], m.own_top(w) - placement.origin[2]);
+    // Bound the wall at its ends and height. The depth sweep already clips its outside
+    // faces in the common case of one recess or passage well within the host's limits.
+    let within_end = |p: P2, end: &[P2]| end.windows(2).all(|s| (s[1] - s[0]).cross(p - s[0]) <= 1e-8);
+    let interior = w.attach_base.is_none()
+        && w.attach_top.is_none()
+        && cutters.iter().flatten().flatten().all(|p| {
+            let plan = P2(p[0], p[1]);
+            p[2] >= bottom && p[2] <= top && within_end(plan, &first) && within_end(plan, &last)
+        });
+    if interior {
+        return Some(cutters);
+    }
+
+    let prisms = crate::view3d::wall_envelope(m, id);
+    let cutter_bounds: Vec<_> = cutters.iter().map(|mesh| crate::csg::bounds(mesh)).collect();
+    let mut result = Vec::new();
+    for prism in prisms {
+        meter.spend(prism.len() + cutters.len()).ok()?;
+        let prism: Vec<_> = prism.into_iter().map(|tri| tri.map(unplace)).collect();
+        let host_bounds = crate::csg::bounds(&prism);
+        for (cutter, &bounds) in cutters.iter().zip(&cutter_bounds) {
+            if crate::csg::boxes_miss(host_bounds, bounds) {
+                continue;
+            }
+            let clipped = crate::csg::intersect(cutter, &prism, meter).ok()?;
+            result.extend(super::passages::shells(clipped, Some(meter))?);
+        }
+    }
+    Some(result)
+}
+
 /// Returns the limits used for the depth sweep. The common straight-wall case retains the
 /// original, exact family coordinates as long as every cutter lies between the physical ends.
 pub(super) fn prepare(meshes: &mut [Vec<[P3; 3]>], m: &Model, opening: &Opening, meter: &mut crate::csg::Meter) -> Option<(f64, f64)> {

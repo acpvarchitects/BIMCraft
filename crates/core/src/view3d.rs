@@ -457,7 +457,6 @@ impl Solid {
     }
 
     /// Its triangles, as the scene would take them.
-    #[cfg(test)]
     pub(crate) fn triangles(&self) -> Vec<[P3; 3]> {
         let mut made = Vec::new();
         self.tris(&mut made);
@@ -1454,6 +1453,16 @@ pub(crate) fn takes_from_wall(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> bool
                 && crate::csg::subtract(&tris, v, &mut meter).is_ok_and(|left| whole - volume(&left) > 1000.0)
         })
     })
+}
+
+/// The physical wall before any opening is cut. Each prism has a closed skin.
+pub(crate) fn wall_envelope(m: &Model, id: Id) -> Vec<Vec<[P3; 3]>> {
+    walls::prisms(m, id, false)
+        .into_iter()
+        .map(|p| {
+            Solid::Prism { owner: id, color: WALL, tex: 0, ring: p.ring, bottom: p.bottom, top: p.top, curve: p.curve, part: 0 }.triangles()
+        })
+        .collect()
 }
 
 /// Element `id`'s own solids, each as the triangles of one closed mesh, before anything cuts it: a wall's prisms round its
