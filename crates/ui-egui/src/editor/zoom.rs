@@ -119,9 +119,14 @@ impl FamilyEditor {
     /// Previous unless the view is fitted already (or its fit is still to come).
     pub(crate) fn zoom_to_fit(&mut self) {
         let now = self.look();
-        let fitted = match self.zoom.fitted {
-            Some((view, look)) if view == self.views.shown => look.is_none_or(|l| l == now),
-            _ => matches!(now, Look::Flat { zoom, pan, .. } if (zoom, pan) == FITTED),
+        let fitted = match self.views.shown {
+            // Compare the projection on screen with the fit of those same visible elements at the current pane size.
+            // A visibility change can move that fit even at 1x; a resize can already have applied it.
+            Some(which) => match self.views.cache.as_mut().filter(|c| c.which == which) {
+                Some(c) => c.view == c.staged.fitted(which, c.view.width, c.view.height),
+                None => self.views.frames.get(&which).is_none_or(|frame| *frame == FITTED),
+            },
+            None => matches!(self.zoom.fitted, Some((None, last)) if last.is_none_or(|look| look == now)),
         };
         if !fitted {
             self.step();

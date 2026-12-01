@@ -2235,7 +2235,9 @@ with the primary button, which then draws no rectangle) still zoom, pan and turn
 the region's widget, about what the picture shows), and Escape, another view shown, another tool picked or the tab left gives
 it up (and a drag of the middle button with it). Previous Pan/Zoom (ZP, ZC) steps back through a short history each view
 keeps, a step left by each of those commands that changes the view (Zoom to Fit on a view fitted already leaves none) and none
-by the wheel or the middle button. Previous in {3D} gives up a fit still being worked out (`Orbit::cancel_fit`), so the fit
+by the wheel or the middle button. In a plan or elevation, hiding elements can change what an explicit fit will show
+even at the initial zoom. A fit that leaves the resized pane as it looks keeps the previous step available.
+Previous in {3D} gives up a fit still being worked out (`Orbit::cancel_fit`), so the fit
 never comes back over the camera it restored. The view control bar has the three beside Zoom to Fit. Their names are in
 `shortcuts::ACTIONS` and `FAMILY_ONLY` (the project has no such commands yet). Tests: `tests/family_zoom.rs`.
 
