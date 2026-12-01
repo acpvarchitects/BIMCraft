@@ -99,11 +99,12 @@ fn level_cut_follows_elevation_after_modify_undo_redo_and_reopen() {
         for ([upper, lower], z) in [(moving, elevation), (stationary, 1200.0)] {
             for (id, expected_min, expected_max) in [(upper, z, 3200.0), (lower, 200.0, z)] {
                 let mesh = m.part_solid(part(m, id)).unwrap();
-                let (min, max) = mesh.iter().flatten().map(|v| v[2]).fold(
-                    (f64::INFINITY, f64::NEG_INFINITY),
-                    |(min, max), z| (min.min(z), max.max(z)),
+                let (min, max) =
+                    mesh.iter().flatten().map(|v| v[2]).fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), z| (min.min(z), max.max(z)));
+                assert!(
+                    near(min, expected_min) && near(max, expected_max),
+                    "part {id}: {min}..{max}, expected {expected_min}..{expected_max}"
                 );
-                assert!(near(min, expected_min) && near(max, expected_max), "part {id}: {min}..{max}, expected {expected_min}..{expected_max}");
             }
         }
     };
