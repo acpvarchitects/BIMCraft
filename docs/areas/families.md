@@ -1897,6 +1897,9 @@ In the Family Editor's Families browser, right-click a loaded family and choose 
 of that entry places its visible `host` and `both` voids into the direct host. Those voids cut the host's solid forms in their
 flexed positions. A child with an adaptive definition contributes no cutters, including any conventional void forms
 authored alongside that definition. A family type parameter uses the switch on the entry it actually selects.
+Enabling the switch checks the available Family Type choices at the authored placement, with the instance's parameter bindings.
+Changing a placed component checks the selected tool against that component's host geometry. If the cut fails, the error
+identifies the choice and the project retains the previous component.
 Sibling instances, the next host up, project walls and adaptive forms keep their geometry. A host that also stands in a project wall still uses the usual wall
 opening and project Cut Geometry rules. The switch belongs to this host's loaded entry, so two hosts can make different choices
 for the same shared definition, including after a reload.
