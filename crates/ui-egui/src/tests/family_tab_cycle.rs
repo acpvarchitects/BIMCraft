@@ -29,6 +29,11 @@ fn tab_over_two_overlapping_forms_in_plan_selects_the_second_then_wraps() {
     key(&mut h, Key::Tab);
     assert_eq!(editor(&h).views.stack_at, 1);
     assert_eq!(editor(&h).lit_name().as_deref(), Some("2. Extrusion"));
+    h.run();
+    let bar = h.get_by_label("Filter Selection").rect().center().y;
+    for label in ["2. Extrusion", "2 of 2 under the pointer; Tab for the next"] {
+        assert!(h.get_all_by_label(label).any(|n| (n.rect().center().y - bar).abs() < 10.0), "the family status bar shows {label}");
+    }
     click_family(&mut h, PROBE);
     assert_eq!(selected(&h), vec![Picked::Form(1)], "Tab then click selects the lower form");
     shift_key(&mut h, Key::Tab);
