@@ -1237,3 +1237,26 @@ fn daylight_recesses_must_communicate_across_the_straight_wall() {
     let (s, _) = daylight_recesses(false, &[(-650, -150, 25), (650, -25, 150), (0, -150, 150)]);
     check_room_daylight(s, 0.4);
 }
+
+#[test]
+fn daylight_recesses_must_reach_the_actual_faces_of_the_curved_wall() {
+    let area = |from, to| {
+        let (s, id) = daylight_recesses(true, &[(500, from, to)]);
+        let e @ crate::model::Element::Window(o) = &s.model.elements[&id] else { panic!("expected a window") };
+        let cutters = s.model.opening_voids_local(e);
+        assert_eq!(cutters.len(), 1);
+        let (lo, hi) = crate::csg::bounds(&cutters[0]);
+        assert_eq!((lo[1], hi[1]), (f64::from(from), f64::from(to)));
+        crate::opening_areas::clear_area(&s.model, e, o).unwrap()
+    };
+    // From X=300 to X=700 the concave face of this 2 m radius wall is deeper than the tangent plane at Y=150.
+    let through = area(-200, 350);
+    let recess = area(-200, 150);
+    // The original positive fixture physically reached +200 mm. At that depth only
+    // the near part of the 400 mm wide opening reaches the concave wall face.
+    let partial = area(-350, 200);
+    println!("400 × 1000 curved-wall opening: through {through:.6}, blind {recess:.6}, partial {partial:.6} mm²");
+    assert!(through > 399_999.0, "a 400 × 1000 opening reaching both faces transmits light: {through} mm²");
+    assert_eq!(recess, 0.0, "the concave face is still solid over the whole recess");
+    assert!((120_000.0..130_000.0).contains(&partial), "only part of the opening transmits light: {partial} mm²");
+}

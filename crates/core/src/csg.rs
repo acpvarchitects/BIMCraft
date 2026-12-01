@@ -280,7 +280,7 @@ impl Bsp {
 }
 
 /// The corners of the box round `tris`.
-fn bounds(tris: &[[P3; 3]]) -> (P3, P3) {
+pub(crate) fn bounds(tris: &[[P3; 3]]) -> (P3, P3) {
     tris.iter().flatten().fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(lo, hi), p| {
         (std::array::from_fn(|k| lo[k].min(p[k])), std::array::from_fn(|k| hi[k].max(p[k])))
     })
@@ -288,7 +288,11 @@ fn bounds(tris: &[[P3; 3]]) -> (P3, P3) {
 
 /// Whether `void`'s box is clear of `solid`'s: then cutting one by the other leaves it as it is.
 pub(crate) fn misses(solid: &[[P3; 3]], void: &[[P3; 3]]) -> bool {
-    let ((lo_s, hi_s), (lo_v, hi_v)) = (bounds(solid), bounds(void));
+    boxes_miss(bounds(solid), bounds(void))
+}
+
+/// The same separation check for bounds already measured, including the cutting tolerance.
+pub(crate) fn boxes_miss((lo_s, hi_s): (P3, P3), (lo_v, hi_v): (P3, P3)) -> bool {
     (0..3).any(|k| lo_v[k] > hi_s[k] + EPS || hi_v[k] < lo_s[k] - EPS)
 }
 
