@@ -248,62 +248,62 @@ fn hiding_a_bound_watcher_keeps_the_same_host_trials_and_mesh_as_an_absent_or_un
         let builds = crate::family::nested::take_validation_build_peak();
         println!("Hidden Watcher with {count} Spare types and {placement:?}: {:?}, {builds} builds", result.as_ref().map(|_| ()));
         result.expect("binding a hidden cutter cannot exhaust the host's triangle budget");
-        let id = run(&mut s,"component",json!({"family":"Box","type":"Standard","at":[0,0]}))["id"].as_u64().unwrap();
+        let id = run(&mut s, "component", json!({"family":"Box","type":"Standard","at":[0,0]}))["id"].as_u64().unwrap();
         let Some(Element::Component(c)) = s.model.elements.get(id) else { panic!("expected component") };
         let mesh = s.model.component_pieces(c).into_iter().flat_map(|p| p.tris).collect::<Vec<_>>();
         assert_eq!(mesh.len(), 20172);
         assert!((crate::ifc_geometry_tests::volume(&mesh) - 55_136_800.).abs() < 0.1);
         let (expected_builds, expected_mesh) = reference.get_or_insert_with(|| (builds, mesh.clone()));
-        assert_eq!(builds,*expected_builds);
-        assert!(mesh==*expected_mesh);
+        assert_eq!(builds, *expected_builds);
+        assert!(mesh == *expected_mesh);
     }
 }
 
 #[test]
 fn a_visible_watcher_keeps_its_own_host_void_when_the_forwarded_family_choice_changes() {
     let mut reference = None;
-    for count in [1,24] {
+    for count in [1, 24] {
         let mut s = Session::new();
-        let definition = with_watcher(count,Some((json!(1),true)),2400);
+        let definition = with_watcher(count, Some((json!(1), true)), 2400);
         crate::family::nested::take_validation_build_peak();
-        let result = s.execute("family",&json!({"name":"Box","definition":definition}));
+        let result = s.execute("family", &json!({"name":"Box","definition":definition}));
         let builds = crate::family::nested::take_validation_build_peak();
-        println!("Visible Watcher with {count} Spare types: {:?}, {builds} builds",result.as_ref().map(|_| ()));
+        println!("Visible Watcher with {count} Spare types: {:?}, {builds} builds", result.as_ref().map(|_| ()));
         result.expect("the visible watcher's disjoint void is unchanged");
-        assert_eq!(builds,*reference.get_or_insert(builds));
+        assert_eq!(builds, *reference.get_or_insert(builds));
     }
 }
 
 #[test]
 fn a_watcher_can_be_shown_on_a_component_and_still_refuses_a_real_overlap_on_a_dense_form() {
-    for cells in [1,41] {
-        let mut s=Session::new();
-        let mut definition=with_watcher(1,Some((json!("ShowWatcher"),true)),410);
+    for cells in [1, 41] {
+        let mut s = Session::new();
+        let mut definition = with_watcher(1, Some((json!("ShowWatcher"), true)), 410);
         definition["parameters"].as_array_mut().unwrap().push(json!({"name":"ShowWatcher","kind":"yesno","instance":true,"value":false}));
-        definition["forms"]=host_with_cutting_choice(1200,cells)["forms"].clone();
-        run(&mut s,"family",json!({"name":"Box","definition":definition}));
-        let id=run(&mut s,"component",json!({"family":"Box","type":"Standard","at":[0,0]}))["id"].as_u64().unwrap();
-        let volume=|s:&Session| {
-            let Some(Element::Component(c))=s.model.elements.get(id) else {panic!("expected component")};
-            s.model.component_pieces(c).iter().map(|p|crate::ifc_geometry_tests::volume(&p.tris)).sum::<f64>()
+        definition["forms"] = host_with_cutting_choice(1200, cells)["forms"].clone();
+        run(&mut s, "family", json!({"name":"Box","definition":definition}));
+        let id = run(&mut s, "component", json!({"family":"Box","type":"Standard","at":[0,0]}))["id"].as_u64().unwrap();
+        let volume = |s: &Session| {
+            let Some(Element::Component(c)) = s.model.elements.get(id) else { panic!("expected component") };
+            s.model.component_pieces(c).iter().map(|p| crate::ifc_geometry_tests::volume(&p.tris)).sum::<f64>()
         };
-        let before=volume(&s);
-        assert!((before-55_136_800.).abs()<0.1);
-        let saved=s.model.to_json().unwrap();
-        let result=s.execute("modify",&json!({"id":id,"params":{"ShowWatcher":true}}));
-        if cells==1 {
+        let before = volume(&s);
+        assert!((before - 55_136_800.).abs() < 0.1);
+        let saved = s.model.to_json().unwrap();
+        let result = s.execute("modify", &json!({"id":id,"params":{"ShowWatcher":true}}));
+        if cells == 1 {
             result.expect("showing the cutter opens the box");
-            let cut=volume(&s);
+            let cut = volume(&s);
             println!("Watcher switched on over 12 triangles: {before:.2} -> {cut:.2} mm3");
-            assert!((before-cut-131_200.).abs()<0.1);
-            run(&mut s,"modify",json!({"id":id,"params":{"ShowWatcher":false}}));
+            assert!((before - cut - 131_200.).abs() < 0.1);
+            run(&mut s, "modify", json!({"id":id,"params":{"ShowWatcher":false}}));
         } else {
-            let e=result.unwrap_err();
+            let e = result.unwrap_err();
             println!("Watcher switched on over 20172 triangles: {e}");
-            assert!(e.contains("20172")&&e.contains("20000"),"{e}");
+            assert!(e.contains("20172") && e.contains("20000"), "{e}");
             assert_eq!(s.model.to_json().unwrap(), saved);
         }
-        assert!((volume(&s)-before).abs()<0.1);
+        assert!((volume(&s) - before).abs() < 0.1);
     }
 }
 
@@ -314,16 +314,18 @@ fn a_hidden_label_does_not_trial_cuts_until_one_host_type_shows_its_instance() {
     let mut definition = with_watcher(24, Some((json!(1), true)), 2400);
     definition["nested"][1]["cut_host"] = json!(true);
     definition["parameters"].as_array_mut().unwrap().push(json!({"name":"ShowTool","kind":"yesno","value":false}));
-    definition["nested_instances"][0]["visible"]=json!("ShowTool");
-    definition["nested_instances"][0]["at"]=json!([410,410]);
-    let mut s=Session::new();
-    let hidden=s.execute("family",&json!({"name":"Box","definition":definition}));
-    println!("Hidden labelled cutter, 24 eligible alternatives: {:?}",hidden.as_ref().map(|_| ()));
+    definition["nested_instances"][0]["visible"] = json!("ShowTool");
+    definition["nested_instances"][0]["at"] = json!([410, 410]);
+    let mut s = Session::new();
+    let hidden = s.execute("family", &json!({"name":"Box","definition":definition}));
+    println!("Hidden labelled cutter, 24 eligible alternatives: {:?}", hidden.as_ref().map(|_| ()));
     hidden.expect("the visible watcher's geometry stays disjoint with the other placement hidden");
-    let before=s.model.to_json().unwrap();
-    definition["types"]["Shown"]=json!({"ShowTool":true});
-    let error=err(&mut s,"family",json!({"name":"Box","definition":definition}));
+    let before = s.model.to_json().unwrap();
+    definition["types"]["Shown"] = json!({"ShowTool":true});
+    let error = err(&mut s, "family", json!({"name":"Box","definition":definition}));
     println!("Shown labelled cutter on a dense host: {error}");
-    for token in ["Shown","ToolType","Punch","Cutting","20172","20000"] { assert!(error.contains(token),"{error}"); }
-    assert!(s.model.to_json().unwrap()==before);
+    for token in ["Shown", "ToolType", "Punch", "Cutting", "20172", "20000"] {
+        assert!(error.contains(token), "{error}");
+    }
+    assert!(s.model.to_json().unwrap() == before);
 }
