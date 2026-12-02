@@ -26,8 +26,8 @@ msgstr "（預設）"
 #: crates/ui-egui/src/editor/sketch.rs:2171
 #: crates/ui-egui/src/editor/sketch.rs:2174
 #: crates/ui-egui/src/editor/types_dialog.rs:660
-#: crates/ui-egui/src/editor.rs:1107
-#: crates/ui-egui/src/editor.rs:1110
+#: crates/ui-egui/src/editor.rs:1092
+#: crates/ui-egui/src/editor.rs:1095
 #: crates/ui-egui/src/filter.rs:58
 #: crates/ui-egui/src/properties.rs:3971
 msgid "(none)"
@@ -977,14 +977,14 @@ msgstr "接閃器"
 msgid "Air Terminal (AT): a captor, where you click on the roof; Space turns it"
 msgstr "接閃器 (AT)：在屋頂上單擊處放置接閃器；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1082
+#: crates/ui-egui/src/editor.rs:1067
 msgid "Air Terminals"
 msgstr "接閃器"
 
 #: crates/core/src/commands.rs:2290
 #: crates/ui-egui/src/editor/document.rs:997
 #: crates/ui-egui/src/editor/sketch.rs:2046
-#: crates/ui-egui/src/editor.rs:1249
+#: crates/ui-egui/src/editor.rs:1234
 #: crates/ui-egui/src/lib.rs:491
 #: crates/ui-egui/src/sketch.rs:1215
 msgid "Align"
@@ -1524,7 +1524,7 @@ msgstr ""
 
 #: crates/core/src/schedule.rs:205
 #: crates/core/src/schedule.rs:259
-#: crates/ui-egui/src/editor.rs:310
+#: crates/ui-egui/src/editor.rs:311
 #: crates/ui-egui/src/parameters.rs:32
 msgid "Area"
 msgstr "面積"
@@ -1763,9 +1763,9 @@ msgstr ""
 msgid "BIMCraft couldn't start"
 msgstr "BIMCraft 無法啟動"
 
-#: crates/ui-egui/src/editor.rs:1460
-#: crates/ui-egui/src/editor.rs:1668
-#: crates/ui-egui/src/editor.rs:1692
+#: crates/ui-egui/src/editor.rs:1445
+#: crates/ui-egui/src/editor.rs:1653
+#: crates/ui-egui/src/editor.rs:1677
 #: crates/ui-egui/src/sketch.rs:1310
 msgid "BIMCraft family"
 msgstr "BIMCraft 族"
@@ -2010,7 +2010,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/document.rs:738
 #: crates/ui-egui/src/editor/sketch.rs:1889
 #: crates/ui-egui/src/editor/sketch.rs:2144
-#: crates/ui-egui/src/editor.rs:230
+#: crates/ui-egui/src/editor.rs:231
 msgid "Blend"
 msgstr ""
 
@@ -2347,7 +2347,7 @@ msgstr "相機：單擊視點所在位置，再單擊其注視的目標：由該
 #: crates/ui-egui/src/editor/visibility.rs:108
 #: crates/ui-egui/src/editor/work_plane.rs:253
 #: crates/ui-egui/src/editor/work_plane.rs:313
-#: crates/ui-egui/src/editor.rs:1510
+#: crates/ui-egui/src/editor.rs:1495
 #: crates/ui-egui/src/export/mod.rs:375
 #: crates/ui-egui/src/filter.rs:112
 #: crates/ui-egui/src/finishes.rs:155
@@ -2459,7 +2459,7 @@ msgstr ""
 msgid "Casement Window"
 msgstr "平開窗"
 
-#: crates/ui-egui/src/editor.rs:1074
+#: crates/ui-egui/src/editor.rs:1059
 msgid "Casework"
 msgstr "櫥櫃"
 
@@ -2510,7 +2510,7 @@ msgid "Category name search:"
 msgstr "類別名稱搜索："
 
 #: crates/ui-egui/src/editor/types_dialog.rs:659
-#: crates/ui-egui/src/editor.rs:1496
+#: crates/ui-egui/src/editor.rs:1481
 #: crates/ui-egui/src/properties.rs:4567
 msgid "Category:"
 msgstr "類別："
@@ -2595,8 +2595,8 @@ msgstr "厘米"
 
 #: crates/core/src/lines.rs:182
 #: crates/ui-egui/src/curtain.rs:355
-#: crates/ui-egui/src/editor.rs:1218
-#: crates/ui-egui/src/editor.rs:1252
+#: crates/ui-egui/src/editor.rs:1203
+#: crates/ui-egui/src/editor.rs:1237
 #: crates/ui-egui/src/export/mod.rs:985
 msgid "Centre"
 msgstr "中心"
@@ -4057,7 +4057,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/pivot.rs:319
 #: crates/ui-egui/src/editor/pivot.rs:339
 #: crates/ui-egui/src/editor/sketch.rs:2156
-#: crates/ui-egui/src/editor.rs:1210
+#: crates/ui-egui/src/editor.rs:1195
 #: crates/ui-egui/src/properties.rs:143
 msgid "Constraints"
 msgstr "約束"
@@ -4070,7 +4070,7 @@ msgstr "不滿足約束"
 msgid "Constraints are not satisfied: a lock or a dimension holds the profile where it is."
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:166
+#: crates/ui-egui/src/editor/handle_params.rs:167
 msgid "Constraints are not satisfied: {} can't put it where the drag takes it."
 msgstr ""
 
@@ -4593,7 +4593,7 @@ msgstr "交叉線"
 msgid "Ctrl+C, Ctrl+X and Ctrl+V stay copy, cut and paste: rebind a shortcut that has C, X or V."
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:307
+#: crates/ui-egui/src/editor.rs:308
 #: crates/ui-egui/src/parameters.rs:47
 msgid "Currency"
 msgstr "貨幣"
@@ -4782,7 +4782,7 @@ msgstr ""
 msgid "Cuts"
 msgstr "剪切"
 
-#: crates/ui-egui/src/editor.rs:234
+#: crates/ui-egui/src/editor.rs:235
 msgid "Cylinder"
 msgstr "圓柱體"
 
@@ -4845,7 +4845,7 @@ msgstr "數據插座"
 msgid "Data Outlet (DT): a data point, where you click on the wall; Space turns it"
 msgstr "數據插座 (DT)：在牆上單擊處放置數據點；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1085
+#: crates/ui-egui/src/editor.rs:1070
 msgid "Data Outlets"
 msgstr "數據插座"
 
@@ -5198,7 +5198,7 @@ msgid "Detail Level: the forms and symbols each view of the family draws, as the
 msgstr "詳細程度：族的每個視圖按可見性設置繪製的形狀和符號"
 
 #: crates/ui-egui/src/editor/visibility.rs:96
-#: crates/ui-egui/src/editor.rs:1286
+#: crates/ui-egui/src/editor.rs:1271
 msgid "Detail Levels"
 msgstr "詳細程度"
 
@@ -5555,7 +5555,7 @@ msgstr "老虎窗：在屋頂坡面上單擊其前牆的位置；屋頂在其下
 #: crates/core/src/lines.rs:179
 #: crates/ui-egui/src/dimtypes.rs:121
 #: crates/ui-egui/src/editor/document.rs:862
-#: crates/ui-egui/src/editor.rs:1342
+#: crates/ui-egui/src/editor.rs:1327
 msgid "Dot"
 msgstr "點"
 
@@ -5857,7 +5857,7 @@ msgstr "接地極"
 msgid "Earthing Electrode (EG): a rod driven down from the level, where you click; Space turns it"
 msgstr "接地極 (EG)：在單擊處自標高向下打入接地棒；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1083
+#: crates/ui-egui/src/editor.rs:1068
 msgid "Earthing Electrodes"
 msgstr "接地極"
 
@@ -6122,7 +6122,7 @@ msgid "Editor"
 msgstr ""
 
 #: crates/ui-egui/src/editor/extrusion.rs:230
-#: crates/ui-egui/src/editor.rs:1287
+#: crates/ui-egui/src/editor.rs:1272
 #: crates/ui-egui/src/graphics.rs:675
 #: crates/ui-egui/src/graphics.rs:737
 #: crates/ui-egui/src/properties.rs:3493
@@ -6151,7 +6151,7 @@ msgstr "電氣"
 msgid "Electrical Ceiling"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1079
+#: crates/ui-egui/src/editor.rs:1064
 msgid "Electrical Equipment"
 msgstr "電氣設備"
 
@@ -6519,7 +6519,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:734
 #: crates/ui-egui/src/editor/sketch.rs:2142
-#: crates/ui-egui/src/editor.rs:236
+#: crates/ui-egui/src/editor.rs:237
 msgid "Extrusion"
 msgstr "拉伸"
 
@@ -6635,7 +6635,7 @@ msgstr ""
 msgid "Family Parameters"
 msgstr "族參數"
 
-#: crates/ui-egui/src/editor.rs:313
+#: crates/ui-egui/src/editor.rs:314
 msgid "Family Type"
 msgstr ""
 
@@ -7413,7 +7413,7 @@ msgstr "頻率（每段週期數）"
 msgid "From"
 msgstr "從"
 
-#: crates/ui-egui/src/editor.rs:1237
+#: crates/ui-egui/src/editor.rs:1222
 msgid "From (degrees)"
 msgstr "起始角（度）"
 
@@ -7450,7 +7450,7 @@ msgstr "完整"
 msgid "Function"
 msgstr "功能"
 
-#: crates/ui-egui/src/editor.rs:1073
+#: crates/ui-egui/src/editor.rs:1058
 msgid "Furniture"
 msgstr "傢俱"
 
@@ -7491,7 +7491,7 @@ msgstr "圖元間隙"
 msgid "Gate Valve"
 msgstr "閘閥"
 
-#: crates/ui-egui/src/editor.rs:1090
+#: crates/ui-egui/src/editor.rs:1075
 msgid "Generic"
 msgstr "常規"
 
@@ -7572,7 +7572,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/document.rs:889
 #: crates/ui-egui/src/editor/extrusion.rs:225
 #: crates/ui-egui/src/editor/nested.rs:470
-#: crates/ui-egui/src/editor.rs:1260
+#: crates/ui-egui/src/editor.rs:1245
 #: crates/ui-egui/src/graphics.rs:579
 #: crates/ui-egui/src/properties.rs:1248
 #: crates/ui-egui/src/stairtype.rs:366
@@ -7783,6 +7783,10 @@ msgstr ""
 msgid "Have a survey drawing or a linked model already sitting in the right place? Acquire takes its coordinates for this project, so the two agree. Choose one below, or pick it in the view. It happens straight away and can be undone; anything typed in this window and not applied yet is cleared."
 msgstr ""
 
+#: crates/ui-egui/src/editor/starter.rs:67
+msgid "Head"
+msgstr ""
+
 #: crates/core/src/family.rs:4176
 msgid "Headboard Height"
 msgstr "床頭板高度"
@@ -7800,7 +7804,7 @@ msgid "Heating design temperature"
 msgstr ""
 
 #: crates/core/src/family.rs:278
-#: crates/ui-egui/src/editor.rs:1224
+#: crates/ui-egui/src/editor.rs:1209
 #: crates/ui-egui/src/properties.rs:610
 #: crates/ui-egui/src/properties.rs:611
 #: crates/ui-egui/src/properties.rs:616
@@ -8173,7 +8177,7 @@ msgid "If you don't, the changes since it was last saved are lost."
 msgstr "如果不儲存，自上次儲存以來的更改將會丟失。"
 
 #: crates/ui-egui/src/editor/document.rs:884
-#: crates/ui-egui/src/editor.rs:308
+#: crates/ui-egui/src/editor.rs:309
 #: crates/ui-egui/src/parameters.rs:46
 msgid "Image"
 msgstr "影像"
@@ -8373,7 +8377,7 @@ msgstr "檢查井"
 msgid "Inspection Box (IB): over an electrode, flush with the level, where you click; Space turns it"
 msgstr "檢查井 (IB)：在單擊處、接地極上方，與標高齊平；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1084
+#: crates/ui-egui/src/editor.rs:1069
 msgid "Inspection Boxes"
 msgstr "檢查井"
 
@@ -8441,7 +8445,7 @@ msgstr "絕緣："
 msgid "Insulation: batt insulation drawn along each line, its width on the Options Bar"
 msgstr "隔熱層：沿每條線繪製的氈狀隔熱層，寬度在選項欄中設置"
 
-#: crates/ui-egui/src/editor.rs:309
+#: crates/ui-egui/src/editor.rs:310
 #: crates/ui-egui/src/parameters.rs:30
 msgid "Integer"
 msgstr ""
@@ -8919,7 +8923,8 @@ msgstr ""
 msgid "Leave blank to omit this entry."
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1252
+#: crates/ui-egui/src/editor/starter.rs:65
+#: crates/ui-egui/src/editor.rs:1237
 #: crates/ui-egui/src/export/mod.rs:984
 #: crates/ui-egui/src/titleblocks.rs:244
 #: crates/ui-egui/src/titleblocks.rs:249
@@ -9059,7 +9064,7 @@ msgstr ""
 msgid "Light"
 msgstr "淺色"
 
-#: crates/ui-egui/src/editor.rs:1089
+#: crates/ui-egui/src/editor.rs:1074
 msgid "Lighting"
 msgstr "照明"
 
@@ -9923,7 +9928,7 @@ msgid "Merge File..."
 msgstr ""
 
 #: crates/ui-egui/src/editor/extrusion.rs:188
-#: crates/ui-egui/src/editor.rs:229
+#: crates/ui-egui/src/editor.rs:230
 msgid "Mesh"
 msgstr "網格"
 
@@ -9955,7 +9960,7 @@ msgstr ""
 msgid "Middle Stringer Width"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1218
+#: crates/ui-egui/src/editor.rs:1203
 msgid "Middle of the text"
 msgstr "文字中心"
 
@@ -10476,7 +10481,7 @@ msgstr ""
 msgid "Moving the selection: let go to put it there; Esc gives the move up."
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:295
+#: crates/ui-egui/src/editor/handle_params.rs:299
 msgid "Moving {} leaves this where it is: nothing the family sets places it."
 msgstr ""
 
@@ -10497,7 +10502,7 @@ msgstr "多選"
 msgid "Multi-Select ({})"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:306
+#: crates/ui-egui/src/editor.rs:307
 #: crates/ui-egui/src/parameters.rs:45
 msgid "Multiline Text"
 msgstr "多行文字"
@@ -10675,8 +10680,8 @@ msgstr ""
 msgid "New Distribution System"
 msgstr "新配電系統"
 
-#: crates/ui-egui/src/editor.rs:875
-#: crates/ui-egui/src/editor.rs:1493
+#: crates/ui-egui/src/editor.rs:860
+#: crates/ui-egui/src/editor.rs:1478
 #: crates/ui-egui/src/start.rs:340
 msgid "New Family"
 msgstr "新建族"
@@ -10991,8 +10996,8 @@ msgstr ""
 #: crates/ui-egui/src/curtain.rs:585
 #: crates/ui-egui/src/dimtypes.rs:122
 #: crates/ui-egui/src/editor/pivot.rs:321
-#: crates/ui-egui/src/editor.rs:1275
-#: crates/ui-egui/src/editor.rs:1277
+#: crates/ui-egui/src/editor.rs:1260
+#: crates/ui-egui/src/editor.rs:1262
 #: crates/ui-egui/src/export/mod.rs:173
 #: crates/ui-egui/src/plugins.rs:387
 #: crates/ui-egui/src/properties.rs:1192
@@ -11271,7 +11276,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/view_graphics.rs:515
 #: crates/ui-egui/src/editor/visibility.rs:109
 #: crates/ui-egui/src/editor/work_plane.rs:254
-#: crates/ui-egui/src/editor.rs:1511
+#: crates/ui-egui/src/editor.rs:1496
 #: crates/ui-egui/src/export/mod.rs:384
 #: crates/ui-egui/src/filter.rs:113
 #: crates/ui-egui/src/graphics.rs:424
@@ -11709,7 +11714,7 @@ msgstr ""
 msgid "Outlet"
 msgstr "插座"
 
-#: crates/ui-egui/src/editor.rs:1080
+#: crates/ui-egui/src/editor.rs:1065
 msgid "Outlets"
 msgstr "插座"
 
@@ -12040,7 +12045,7 @@ msgstr "配線架"
 msgid "Patch Panel (PB): a panel on the wall, where you click; Space turns it"
 msgstr "配線架 (PB)：在單擊處放置牆上的配線架；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1087
+#: crates/ui-egui/src/editor.rs:1072
 msgid "Patch Panels"
 msgstr "配線架"
 
@@ -13005,7 +13010,7 @@ msgstr "衛浴裝置"
 msgid "Plumbing Fixture (PX): a basin, a WC, a sink, a shower or a drain, where you click; Space turns it"
 msgstr "衛浴裝置 (PX)：在單擊處放置洗手盆、坐便器、水槽、淋浴或地漏；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1075
+#: crates/ui-egui/src/editor.rs:1060
 msgid "Plumbing Fixtures"
 msgstr "衛浴裝置"
 
@@ -13056,7 +13061,7 @@ msgid "Point {}"
 msgstr ""
 
 #: crates/ui-egui/src/coordinates.rs:33
-#: crates/ui-egui/src/editor.rs:1212
+#: crates/ui-egui/src/editor.rs:1197
 msgid "Points"
 msgstr "點"
 
@@ -13523,7 +13528,7 @@ msgstr "機架"
 msgid "Rack (RK): a floor rack, where you click; Space turns it"
 msgstr "機架 (RK)：在單擊處放置落地機架；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1088
+#: crates/ui-egui/src/editor.rs:1073
 msgid "Racks"
 msgstr "機架"
 
@@ -13542,7 +13547,7 @@ msgstr "徑向尺寸標註：拾取圓柱、弧形牆、圓或圓弧，然後單
 
 #: crates/ui-egui/src/draw.rs:368
 #: crates/ui-egui/src/editor/sketch.rs:1783
-#: crates/ui-egui/src/editor.rs:1224
+#: crates/ui-egui/src/editor.rs:1209
 msgid "Radius"
 msgstr "半徑"
 
@@ -14323,7 +14328,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:742
 #: crates/ui-egui/src/editor/sketch.rs:2143
-#: crates/ui-egui/src/editor.rs:235
+#: crates/ui-egui/src/editor.rs:236
 msgid "Revolve"
 msgstr "旋轉"
 
@@ -14331,7 +14336,7 @@ msgstr "旋轉"
 msgid "Revolve: sketch a profile and an axis line on the work plane, turned about the axis"
 msgstr "旋轉：在工作平面上繪製輪廓和軸線，繞軸旋轉"
 
-#: crates/ui-egui/src/editor.rs:233
+#: crates/ui-egui/src/editor.rs:234
 msgid "Revolved Circle"
 msgstr "旋轉圓"
 
@@ -14347,7 +14352,8 @@ msgstr "功能區"
 msgid "Ribbon panel"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1252
+#: crates/ui-egui/src/editor/starter.rs:66
+#: crates/ui-egui/src/editor.rs:1237
 #: crates/ui-egui/src/export/mod.rs:986
 #: crates/ui-egui/src/spots.rs:355
 #: crates/ui-egui/src/titleblocks.rs:246
@@ -14816,7 +14822,7 @@ msgstr ""
 msgid "Saved the template {}; New lists it."
 msgstr "已儲存樣板 {}；「新建」會列出它。"
 
-#: crates/ui-egui/src/editor.rs:1707
+#: crates/ui-egui/src/editor.rs:1692
 #: crates/ui-egui/src/properties.rs:3914
 msgid "Saved {} to your Favorites"
 msgstr "已將 {} 儲存到您的收藏夾"
@@ -15698,7 +15704,7 @@ msgid "Silhouettes"
 msgstr "輪廓線"
 
 #: crates/core/src/schedule.rs:304
-#: crates/ui-egui/src/editor.rs:1759
+#: crates/ui-egui/src/editor/starter.rs:70
 msgid "Sill"
 msgstr "窗台"
 
@@ -16442,7 +16448,7 @@ msgid "Styles"
 msgstr "樣式"
 
 #: crates/ui-egui/src/editor/document.rs:1392
-#: crates/ui-egui/src/editor.rs:1274
+#: crates/ui-egui/src/editor.rs:1259
 msgid "Subcategory"
 msgstr ""
 
@@ -16539,7 +16545,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/document.rs:746
 #: crates/ui-egui/src/editor/sketch.rs:1902
 #: crates/ui-egui/src/editor/sketch.rs:2145
-#: crates/ui-egui/src/editor.rs:231
+#: crates/ui-egui/src/editor.rs:232
 msgid "Sweep"
 msgstr ""
 
@@ -16554,7 +16560,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/document.rs:750
 #: crates/ui-egui/src/editor/sketch.rs:1902
 #: crates/ui-egui/src/editor/sketch.rs:2146
-#: crates/ui-egui/src/editor.rs:232
+#: crates/ui-egui/src/editor.rs:233
 msgid "Swept Blend"
 msgstr ""
 
@@ -16605,7 +16611,7 @@ msgstr ""
 msgid "Switched: {} now cuts {}."
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1081
+#: crates/ui-egui/src/editor.rs:1066
 msgid "Switches"
 msgstr "開關"
 
@@ -16613,23 +16619,23 @@ msgstr "開關"
 msgid "Symbol"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1219
+#: crates/ui-egui/src/editor.rs:1204
 msgid "Symbol Centre X"
 msgstr "符號圓心 X"
 
-#: crates/ui-egui/src/editor.rs:1219
+#: crates/ui-egui/src/editor.rs:1204
 msgid "Symbol Centre Y"
 msgstr "符號圓心 Y"
 
-#: crates/ui-egui/src/editor.rs:1237
+#: crates/ui-egui/src/editor.rs:1222
 msgid "Symbol From"
 msgstr "符號起始角"
 
-#: crates/ui-egui/src/editor.rs:1214
+#: crates/ui-egui/src/editor.rs:1199
 msgid "Symbol Points"
 msgstr "符號點"
 
-#: crates/ui-egui/src/editor.rs:1228
+#: crates/ui-egui/src/editor.rs:1213
 msgid "Symbol Radius"
 msgstr "符號半徑"
 
@@ -16637,32 +16643,32 @@ msgstr "符號半徑"
 msgid "Symbol Size"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1282
+#: crates/ui-egui/src/editor.rs:1267
 msgid "Symbol Subcategory"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:1247
+#: crates/ui-egui/src/editor.rs:1232
 msgid "Symbol Text"
 msgstr "符號文字"
 
-#: crates/ui-egui/src/editor.rs:1237
+#: crates/ui-egui/src/editor.rs:1222
 msgid "Symbol To"
 msgstr "符號終止角"
 
-#: crates/ui-egui/src/editor.rs:1288
+#: crates/ui-egui/src/editor.rs:1273
 msgid "Symbol Visibility Settings"
 msgstr "符號可見性設置"
 
-#: crates/ui-egui/src/editor.rs:1261
+#: crates/ui-egui/src/editor.rs:1246
 msgid "Symbol Visible"
 msgstr "符號可見"
 
-#: crates/ui-egui/src/editor.rs:1340
+#: crates/ui-egui/src/editor.rs:1325
 msgid "Symbolic Arc"
 msgstr "符號弧"
 
 #: crates/ui-egui/src/editor/document.rs:840
-#: crates/ui-egui/src/editor.rs:1343
+#: crates/ui-egui/src/editor.rs:1328
 msgid "Symbolic Line"
 msgstr "符號線"
 
@@ -16910,9 +16916,9 @@ msgstr ""
 #: crates/core/src/commands.rs:1336
 #: crates/core/src/family.rs:384
 #: crates/ui-egui/src/editor/document.rs:850
-#: crates/ui-egui/src/editor.rs:305
-#: crates/ui-egui/src/editor.rs:1246
-#: crates/ui-egui/src/editor.rs:1341
+#: crates/ui-egui/src/editor.rs:306
+#: crates/ui-egui/src/editor.rs:1231
+#: crates/ui-egui/src/editor.rs:1326
 #: crates/ui-egui/src/notes.rs:530
 #: crates/ui-egui/src/parameters.rs:28
 #: crates/ui-egui/src/parameters.rs:44
@@ -17276,8 +17282,8 @@ msgstr "該族已有名為 {} 的類型。"
 msgid "The family has changes that are not loaded. If you close it without loading, they are lost."
 msgstr "族中有尚未載入的更改。如果不載入就關閉，這些更改將會遺失。"
 
-#: crates/ui-egui/src/editor/handle_params.rs:275
-#: crates/ui-egui/src/editor/handle_params.rs:354
+#: crates/ui-egui/src/editor/handle_params.rs:279
+#: crates/ui-egui/src/editor/handle_params.rs:358
 msgid "The family has no type for a drag to set a parameter of: make one in Family Types."
 msgstr ""
 
@@ -17454,7 +17460,7 @@ msgstr ""
 msgid "The profile"
 msgstr "輪廓"
 
-#: crates/ui-egui/src/editor/handle_params.rs:170
+#: crates/ui-egui/src/editor/handle_params.rs:171
 #: crates/ui-egui/src/editor/shape_handles.rs:104
 msgid "The profile can't take this: its lines would cross, overlap or no longer close."
 msgstr ""
@@ -17894,15 +17900,15 @@ msgstr ""
 msgid "This building code does not allow winders. The stair is still built, and marked outside the rules."
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:655
+#: crates/ui-egui/src/editor.rs:656
 msgid "This changes the project's materials now, not on Load into Project; the project's Undo takes it back."
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:653
+#: crates/ui-egui/src/editor.rs:654
 msgid "This changes the project's object styles now, not on Load into Project; the project's Undo takes it back."
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:657
+#: crates/ui-egui/src/editor.rs:658
 msgid "This changes the project's units now, not on Load into Project; the project's Undo takes it back."
 msgstr ""
 
@@ -18136,7 +18142,7 @@ msgstr "標題欄"
 msgid "To"
 msgstr "到"
 
-#: crates/ui-egui/src/editor.rs:1237
+#: crates/ui-egui/src/editor.rs:1222
 msgid "To (degrees)"
 msgstr "終止角（度）"
 
@@ -18574,7 +18580,7 @@ msgstr "類型："
 msgid "UP"
 msgstr "上"
 
-#: crates/ui-egui/src/editor.rs:312
+#: crates/ui-egui/src/editor.rs:313
 msgid "URL"
 msgstr ""
 
@@ -19120,8 +19126,8 @@ msgstr "{} 的可見性/圖形替換"
 #: crates/ui-egui/src/editor/extrusion.rs:226
 #: crates/ui-egui/src/editor/extrusion.rs:298
 #: crates/ui-egui/src/editor/nested.rs:471
-#: crates/ui-egui/src/editor.rs:1146
-#: crates/ui-egui/src/editor.rs:1267
+#: crates/ui-egui/src/editor.rs:1131
+#: crates/ui-egui/src/editor.rs:1252
 msgid "Visible"
 msgstr "可見"
 
@@ -19159,7 +19165,7 @@ msgstr "語音插座"
 msgid "Voice Outlet (VO): a telephone point, where you click on the wall; Space turns it"
 msgstr "語音插座 (VO)：在牆上單擊處放置電話點；按空格鍵旋轉"
 
-#: crates/ui-egui/src/editor.rs:1086
+#: crates/ui-egui/src/editor.rs:1071
 msgid "Voice Outlets"
 msgstr "語音插座"
 
@@ -19259,7 +19265,7 @@ msgid "Voltages"
 msgstr "電壓"
 
 #: crates/core/src/schedule.rs:231
-#: crates/ui-egui/src/editor.rs:311
+#: crates/ui-egui/src/editor.rs:312
 #: crates/ui-egui/src/parameters.rs:33
 msgid "Volume"
 msgstr "體積"
@@ -19774,7 +19780,7 @@ msgstr ""
 msgid "Yes"
 msgstr "是"
 
-#: crates/ui-egui/src/editor.rs:303
+#: crates/ui-egui/src/editor.rs:304
 #: crates/ui-egui/src/parameters.rs:35
 #: crates/ui-egui/src/parameters.rs:51
 msgid "Yes/No"
@@ -19971,11 +19977,11 @@ msgstr "`{}` 不是角度"
 msgid "a datum stays: it can't be deleted"
 msgstr "基準保留：無法刪除"
 
-#: crates/ui-egui/src/editor.rs:931
+#: crates/ui-egui/src/editor.rs:916
 msgid "a family needs a name"
 msgstr "族需要一個名稱"
 
-#: crates/ui-egui/src/editor.rs:974
+#: crates/ui-egui/src/editor.rs:959
 msgid "a family needs a type"
 msgstr "族需要一個類型"
 
@@ -20158,7 +20164,7 @@ msgstr "包含"
 msgid "copper"
 msgstr "銅"
 
-#: crates/ui-egui/src/editor.rs:121
+#: crates/ui-egui/src/editor.rs:122
 msgid "corner {}: each corner is `x, y`"
 msgstr "角點 {}：每個角點格式為 `x, y`"
 
@@ -20326,7 +20332,7 @@ msgstr "小於或等於"
 msgid "its active one"
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:294
+#: crates/ui-egui/src/editor/handle_params.rs:298
 msgid "its formulas"
 msgstr ""
 
@@ -20737,7 +20743,7 @@ msgstr "此工具適用於平面視圖：請從項目瀏覽器中開啟一個"
 msgid "to"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:888
+#: crates/ui-egui/src/editor.rs:873
 msgid "two types are named `{}`"
 msgstr "有兩個類型都名為 `{}`"
 
@@ -20761,7 +20767,7 @@ msgstr "視覺樣式適用於3D視圖：請從項目瀏覽器中開啟它"
 msgid "visual styles are for {3D}: open it from the Project Browser"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:238
+#: crates/ui-egui/src/editor.rs:239
 msgid "void"
 msgstr "空心"
 
@@ -20871,8 +20877,8 @@ msgstr "{} / {}"
 msgid "{} : {} plane"
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:546
-#: crates/ui-egui/src/editor/handle_params.rs:561
+#: crates/ui-egui/src/editor/handle_params.rs:550
+#: crates/ui-egui/src/editor/handle_params.rs:565
 #: crates/ui-egui/src/editor/handles3d.rs:259
 #: crates/ui-egui/src/editor/handles3d.rs:260
 msgid "{} = {}"
@@ -21088,7 +21094,7 @@ msgstr ""
 msgid "{} is a file's triangles: it has no sketch to move."
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:188
+#: crates/ui-egui/src/editor/handle_params.rs:189
 msgid "{} is a reporting parameter: it reads a dimension and never drives one."
 msgstr ""
 
@@ -21118,11 +21124,11 @@ msgstr ""
 msgid "{} is pinned: unpin it (UP) to change where it is."
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:194
+#: crates/ui-egui/src/editor/handle_params.rs:195
 msgid "{} is set by the family's types, and it has none: make one in Family Types."
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:191
+#: crates/ui-egui/src/editor/handle_params.rs:192
 msgid "{} is set by the instance previewed: change it there."
 msgstr ""
 
@@ -21134,7 +21140,7 @@ msgstr "{} 仍在被詢問是否借出金鑰：請再問一次"
 msgid "{} is still being opened."
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:185
+#: crates/ui-egui/src/editor/handle_params.rs:186
 msgid "{} is worked out by a formula: change the formula in Family Types."
 msgstr ""
 
@@ -21142,7 +21148,7 @@ msgstr ""
 msgid "{} isn't a format"
 msgstr ""
 
-#: crates/ui-egui/src/editor/handle_params.rs:182
+#: crates/ui-egui/src/editor/handle_params.rs:183
 msgid "{} isn't a parameter of the family: no drag sets it."
 msgstr ""
 
@@ -21559,11 +21565,11 @@ msgstr ""
 msgid "{}: `{}` is not a whole number"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:373
+#: crates/ui-egui/src/editor.rs:374
 msgid "{}: `{}` isn't a family type"
 msgstr ""
 
-#: crates/ui-egui/src/editor.rs:377
+#: crates/ui-egui/src/editor.rs:378
 msgid "{}: `{}` isn't a number"
 msgstr "{}：`{}` 不是數字"
 
@@ -22580,10 +22586,10 @@ msgstr "上"
 #: crates/ui-egui/src/codes.rs:529
 #~ msgid "Open the project's building code and its rules"
 #~ msgstr ""
-#: crates/ui-egui/src/lib.rs:7208
+#: crates/ui-egui/src/lib.rs:7204
 #~ msgid "Pick the wall to cut."
 #~ msgstr ""
-#: crates/ui-egui/src/lib.rs:7212
+#: crates/ui-egui/src/lib.rs:7208
 #~ msgid "Pick the wall to uncut."
 #~ msgstr ""
 #: crates/ui-egui/src/codes.rs:631
