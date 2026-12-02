@@ -90,8 +90,6 @@ fn zoom_to_detail(h: &mut Harness<BimApp>, at: [f64; 3]) {
     h.run();
 }
 
-const JAMB_AND_FLANGE: &str = r#"family {"name":"Jamb and flange","category":"window","parameters":[{"name":"Width","value":1200},{"name":"Height","value":1500}],"types":{"A":{}},"forms":[{"profile":[[440,-30],[560,-30],[560,30],[440,30]],"from":400,"to":1000},{"profile":[[420,240],[860,240],[860,280],[420,280]],"from":400,"to":1000}]}"#;
-
 #[test]
 fn hiding_walls_keeps_the_zoomed_front_elevation_on_the_same_detail() {
     let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
@@ -189,6 +187,40 @@ fn reviewer_previous_zoom_restores_the_initial_front_elevation_after_hiding_wall
         previous.distance(before) * h.ctx.pixels_per_point() <= 1. && (previous_scale - before_scale).abs() < 1e-5,
         "Previous Pan/Zoom should restore the screen position and scale from before Zoom to Fit"
     );
+}
+
+#[test]
+fn previous_zoom_refreshes_tab_candidates_under_a_stationary_pointer() {
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    h.state_mut().select_by_face = true;
+    shortcut(&mut h, "VG");
+    pick(&mut h, Role::CheckBox, "Walls");
+    press(&mut h, "OK");
+
+    // The jamb and the flange overlap here in the original frame, which still fits the hidden wall.
+    let at = editor(&h).views.screen_of([500., 0., 700.]).unwrap();
+    h.hover_at(at);
+    h.run();
+    let before = editor(&h).views.stack.clone();
+    let [Picked::Form(_), Picked::Form(next)] = before.as_slice() else {
+        panic!("expected both forms under the pointer: {before:?}");
+    };
+
+    shortcut(&mut h, "ZF");
+    // Refresh the fitted view's candidates, then leave the pointer still while Previous restores the old frame.
+    h.hover_at(at + vec2(10., 0.));
+    h.run();
+    h.hover_at(at);
+    h.run();
+    assert_ne!(editor(&h).views.stack, before, "the refitted view must offer different candidates at the same pixel");
+
+    shortcut(&mut h, "ZP");
+    h.run();
+    assert_eq!(editor(&h).views.stack, before, "the restored projection must refresh the stack without pointer motion");
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit_name(), Some(format!("{}. Extrusion", next + 1)));
+    click_at(&mut h, at);
+    assert_eq!(selected(&h), [Picked::Form(*next)]);
 }
 
 #[test]

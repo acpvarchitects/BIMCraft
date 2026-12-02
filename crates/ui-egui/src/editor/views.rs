@@ -179,6 +179,8 @@ pub(super) enum StackKey {
         at: egui::Pos2,
         pane: Rect,
         scene_key: u64,
+        // Fit and Previous Pan/Zoom can change the projection without changing the drawing key.
+        projection: View,
         pins: bool,
         by_face: bool,
     },
@@ -1255,7 +1257,7 @@ impl FamilyEditor {
         let pins = self.selecting.pins;
         let is_pinned = |p: Picked| family.as_ref().is_some_and(|f| bimcraft_core::family::select::pinned(f, p));
         let by_face = self.selecting.by_face;
-        let key_at = |at| StackKey::Drawing { which, at, pane, scene_key: c.key, pins, by_face };
+        let key_at = |at| StackKey::Drawing { which, at, pane, scene_key: c.key, projection: view, pins, by_face };
         let idle = free_selection && !self.boxing();
         if idle
             && !primary_down

@@ -102,7 +102,7 @@ msgstr "3D pohled"
 msgid "3D View: {3D}"
 msgstr "3D pohled: {3D}"
 
-#: crates/ui-egui/src/editor/views.rs:336
+#: crates/ui-egui/src/editor/views.rs:338
 msgid "3D View: {}"
 msgstr ""
 
@@ -233,7 +233,7 @@ msgid "A copy is drawn on a reference plane or a reference line the family no lo
 msgstr ""
 
 #: crates/ui-egui/src/editor/modify.rs:815
-#: crates/ui-egui/src/editor/views.rs:1362
+#: crates/ui-egui/src/editor/views.rs:1364
 msgid "A datum stays where it is: offset a reference plane of the family's own."
 msgstr ""
 
@@ -297,7 +297,7 @@ msgstr ""
 msgid "A folder. One that isn't absolute is beside the project's file."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:1837
+#: crates/ui-egui/src/editor/views.rs:1839
 msgid "A form made of a mesh has no faces Align can take: pick a reference plane, an extrusion's end or a line of a form."
 msgstr ""
 
@@ -1014,7 +1014,7 @@ msgstr ""
 msgid "Align lines up with what a plan shows: in the 3D view, drag a line's end or draw it again."
 msgstr "Zarovnání čar probíhá podle toho, co ukazuje půdorys: ve 3D pohledu přetáhněte konec čáry nebo ji nakreslete znovu."
 
-#: crates/ui-egui/src/editor/views.rs:1839
+#: crates/ui-egui/src/editor/views.rs:1841
 msgid "Align takes a form's straight edge, a side the view sees edge on, or its end: click on its outline."
 msgstr ""
 
@@ -1118,7 +1118,7 @@ msgstr ""
 msgid "Aligned."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:2103
+#: crates/ui-egui/src/editor/views.rs:2105
 msgid "Aligned: let go, then click the padlock to lock it there."
 msgstr ""
 
@@ -2538,7 +2538,7 @@ msgstr "Půdorys podhledu"
 msgid "Ceiling Plan:"
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:338
+#: crates/ui-egui/src/editor/views.rs:340
 msgid "Ceiling Plan: {}"
 msgstr "Půdorys podhledu: {}"
 
@@ -6228,7 +6228,7 @@ msgstr "Výška:"
 msgid "Elevation: click a wall, a line or a slab's edge to look at, the project's or a link's"
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:339
+#: crates/ui-egui/src/editor/views.rs:341
 #: crates/ui-egui/src/lib.rs:4466
 msgid "Elevation: {}"
 msgstr "Nárys: {}"
@@ -7185,7 +7185,7 @@ msgstr ""
 msgid "Floor Plan:"
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:337
+#: crates/ui-egui/src/editor/views.rs:339
 #: crates/ui-egui/src/lib.rs:4461
 #: crates/ui-egui/src/lib.rs:4462
 msgid "Floor Plan: {}"
@@ -11392,7 +11392,7 @@ msgstr "Odsazení od hostitele"
 msgid "Offset from Surface:"
 msgstr "Odsazení od povrchu:"
 
-#: crates/ui-egui/src/editor/views.rs:1367
+#: crates/ui-egui/src/editor/views.rs:1369
 msgid "Offset takes reference planes and reference lines: edit a form's sketch to offset its lines."
 msgstr ""
 
@@ -12381,7 +12381,7 @@ msgstr "Vyberte referenční rovinu, referenční čáru nebo čáru a potom č�
 msgid "Pick a reference plane, a reference line, a model line or a form's edge."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:1840
+#: crates/ui-egui/src/editor/views.rs:1842
 msgid "Pick a reference plane, an extrusion's end or a line of a form."
 msgstr "Vyberte referenční rovinu, konec vysunutí nebo čáru tvaru."
 
@@ -12606,7 +12606,7 @@ msgid "Pick three points: after OK, click three points on the model, each snappi
 msgstr "Vybrat tři body: po OK klikněte na tři body modelu, každý se přichytí k rohu poblíž ukazatele"
 
 #: crates/ui-egui/src/editor/dimensions.rs:1595
-#: crates/ui-egui/src/editor/views.rs:1819
+#: crates/ui-egui/src/editor/views.rs:1821
 msgid "Pick two references or more, then click where the dimension goes."
 msgstr "Vyberte dvě nebo více referencí a potom klikněte na místo kóty."
 
@@ -13735,8 +13735,8 @@ msgstr "Ref. rovina"
 #: crates/ui-egui/src/editor/view_graphics.rs:373
 #: crates/ui-egui/src/editor/view_graphics.rs:581
 #: crates/ui-egui/src/editor/view_graphics.rs:582
-#: crates/ui-egui/src/editor/views.rs:337
-#: crates/ui-egui/src/editor/views.rs:338
+#: crates/ui-egui/src/editor/views.rs:339
+#: crates/ui-egui/src/editor/views.rs:340
 msgid "Ref. Level"
 msgstr ""
 
@@ -17032,7 +17032,7 @@ msgid "That is the first form: pick another one."
 msgstr ""
 
 #: crates/ui-egui/src/editor/modify.rs:1015
-#: crates/ui-egui/src/editor/views.rs:1830
+#: crates/ui-egui/src/editor/views.rs:1832
 msgid "That is the reference: pick what moves onto it."
 msgstr ""
 
@@ -17708,7 +17708,7 @@ msgstr ""
 msgid "The treads stand out too far over the risers. Give the stair type a shorter nosing."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:1776
+#: crates/ui-egui/src/editor/views.rs:1778
 msgid "The two points are the same: pick the second elsewhere."
 msgstr ""
 
@@ -17728,7 +17728,7 @@ msgstr "Pohled směřuje podél kóty: otočte jej, abyste mohli umístit její 
 msgid "The view sees it end-on: offset it in a view that sees its trace."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:1783
+#: crates/ui-egui/src/editor/views.rs:1785
 msgid "The view sees its work plane edge on: set a work plane it sees flat (Work Plane > Set)."
 msgstr ""
 
@@ -19972,7 +19972,7 @@ msgstr ""
 msgid "`{}` isn't an angle"
 msgstr "`{}` není úhel"
 
-#: crates/ui-egui/src/editor/views.rs:543
+#: crates/ui-egui/src/editor/views.rs:545
 msgid "a datum stays: it can't be deleted"
 msgstr "základní prvek zůstává: nelze jej odstranit"
 
@@ -20684,7 +20684,7 @@ msgstr "další volný název"
 msgid "the opening has to stay on its wall"
 msgstr "otvor musí zůstat na své stěně"
 
-#: crates/ui-egui/src/editor/views.rs:547
+#: crates/ui-egui/src/editor/views.rs:549
 msgid "the plane can't go while {} is drawn on it"
 msgstr "rovinu nelze odstranit, dokud je na ní nakresleno {}"
 
