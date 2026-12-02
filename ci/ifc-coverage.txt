@@ -97,3 +97,7 @@ stair {"start": [70000, 0], "width": 1000, "type": "Stringers - Closed Risers", 
 family {"name": "Sign", "category": "generic", "types": {"A": {}}, "options": {"work_plane_based": true, "always_vertical": false}, "forms": [{"profile": [[0, 0], [1000, 0], [1000, 1000], [0, 1000]], "to": 100}]}
 reference_plane {"name": "Ramp", "start": [80000, 0, 0], "end": [84000, 0, 0], "up": [0, 0.8660254037844386, 0.5]}
 component {"family": "Sign", "at": [81000, 1000], "host": {"plane": "Ramp"}}
+# A hosted family with only a void. The opening has geometry and the window filling has only a placement.
+family {"name":"Void opening","category":"window","types":{"A":{}},"parameters":[{"name":"Width","value":1000},{"name":"Height","value":1200}],"forms":[{"void":true,"cuts":"host","plane":"xz","profile":[[-500,0],[500,0],[500,1200],[-500,1200]],"from":-300,"to":300}]}
+wall {"points":[[90000,0],[94500,0]],"height":3000}
+window {"at":[92000,0],"sill":900,"family":"Void opening"}

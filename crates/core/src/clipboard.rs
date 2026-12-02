@@ -797,6 +797,11 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
             leave(id, &e, why.into());
             continue;
         }
+        if !matches!(e, Element::Wall(_))
+            && let Some(cuts) = e.void_cuts_mut()
+        {
+            cuts.retain(&copied);
+        }
         // Whatever else it points at must be copied with it or be this project's.
         if let Some(g) = e.refs().into_iter().find(|g| !copied(g) && !to.elements.contains_key(*g)) {
             leave(
