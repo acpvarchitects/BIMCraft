@@ -306,11 +306,11 @@ other_files(
         "cut_geometry",
         ui_msg!("Cut Geometry"),
         &["GU"],
-        "{target: wall, cutter: component} (each an id or GUID) Cut Geometry: the component's voids that cut a host (its family's \
-         void forms whose `cuts` is `both` or `host`) cut the wall from now on, wherever the component stands: in plan, in section, \
+        "{target: wall|floor|ceiling|roof|component, cutter: component} (each an id or GUID) Cut Geometry: the component's voids that cut a host (its family's \
+         void forms whose `cuts` is `both` or `host`) cut the target from now on, wherever the component stands: in plan, in section, \
          in 3D and as an IFC opening. The family must be set to Cut with Voids When Loaded (`family` options \
-         `cut_with_voids_when_loaded`) and the voids must pass into the wall when cut. The wall keeps the cut while both stand \
-         (it lists the component in `void_cuts`); it does nothing while the flag is off or the voids miss the wall, and goes \
+         `cut_with_voids_when_loaded`) and the voids must pass into the target when cut. The target keeps the cut while both stand \
+         (it lists the component in `void_cuts`); it does nothing while the flag is off or the voids miss the target, and goes \
          with either's deletion. Uncut with `uncut_geometry`",
         cut_geometry::cut_geometry,
     ),
@@ -318,7 +318,7 @@ other_files(
         "uncut_geometry",
         ui_msg!("Uncut Geometry"),
         &[],
-        "{target: wall, cutter: component} (each an id or GUID) Uncut Geometry: the component no longer cuts the wall, as \
+        "{target: wall|floor|ceiling|roof|component, cutter: component} (each an id or GUID) Uncut Geometry: the component no longer cuts the target, as \
          `cut_geometry` made it",
         cut_geometry::uncut_geometry,
     ),
@@ -1752,7 +1752,7 @@ other_files(
         "Shared Parameters",
         &[],
         "{path, action?: list|create|add_group|add|load|export, group?, name?, guid?, kind?: length|number|integer|angle|area|\
-         volume|yesno|material|text|url|familytype, of?: category, description?, visible?, modifiable?, family?, instance?, \
+         volume|yesno|material|text|multilinetext|image|currency|url|familytype, of?: category, description?, visible?, modifiable?, family?, instance?, \
          under?: constraints|construction|dimensions|graphics|identity-data|materials-and-finishes|text|visibility|electrical|\
          mechanical|plumbing|structural|data|other, replace?} a shared parameters file, as Revit's Manage > Shared Parameters \
          keeps one: a plain-text file of the user's own at `path` (given on every call; it is never part of the project), in \
@@ -1912,7 +1912,7 @@ other_files(
         "family_parameter_add",
         "Add Family Parameters",
         &[],
-        "{families: [..], parameters: [{name, kind?: length|number|angle|yesno|material|text, instance?: true, value?, formula?, group?, \
+        "{families: [..], parameters: [{name, kind?: length|number|angle|yesno|material|text|multilinetext|image|currency, instance?: true, value?, formula?, group?, \
          definition?: GUID}]} new parameters added to each family, all or none. A type parameter's `value` is every type's until a type \
          sets its own. `definition` ties it to a dictionary's or a project parameter's GUID, so a family's and the project's are one \
          parameter. A name a family has already is skipped and listed",
@@ -2010,7 +2010,7 @@ other_files(
         "Load Family",
         &[],
         "{name?, category?: furniture|casework|plumbing|lighting|generic|door|window, parameters?: [{name, kind?: length|number|\
-         integer|angle|area|volume|yesno|material|text|url|familytype, instance?, value?, formula?, group?: constraints|\
+         integer|angle|area|volume|yesno|material|text|multilinetext|image|currency|url|familytype, instance?, value?, formula?, group?: constraints|\
          construction|dimensions|graphics|identity-data|materials-and-finishes|text|visibility|electrical|mechanical|plumbing|\
          structural|data|other, shared?: guid, reporting?, of?: category}], parameter?: {name, rename?, …a parameter's \
          fields}, delete_parameter?: [name, …], types?: {type: {parameter: value}}, forms?: [{host?: {plane: guid} | {line: guid, face: \
@@ -2040,7 +2040,7 @@ other_files(
          {model_line: guid, point: start|end}, …], at: [x, y, z], kind?: aligned|radial|diameter, label?: parameter, \
          locked?: [{segment, length}], equal?, alignment?}], \
          dimension?: {id | guid, …a dimension's fields} (none: one added), delete_dimension?: [id | guid, …], \
-         invalid_dimensions?: delete, solve?: type, \
+         invalid_dimensions?: delete, solve?: type, wall_thickness?: mm, \
          operation?: swing|double-swing|sliding|double-sliding|folding|fixed|sectional|roller (a door's or window's, for IFC and schedules), \
          kind?: which fixture or fitting it is, for IFC's predefined type (plumbing: wc|lav|sink|laundry|shower|bath|bidet|urinal; \
          drain: floor_drain|floor_waste|roof_drain; pipefitting: bend|tee|cross|transition|coupling; \"\" clears it), \
@@ -2055,7 +2055,7 @@ other_files(
          component is in (else its insertion point's: `elements` says `room`, IFC references it in that space beside its storey); `cut_in_views` \
          overrides whether sections cut its forms, which by default its category says; `omniclass` is a number of digits and \
          dots (`23.30.20.17`) and a title, which IFC writes as a classification reference on its type; work_plane_based (off), \
-         always_vertical (on); cut_with_voids_when_loaded (off) lets `cut_geometry` cut a wall with its components' voids; shared (off) makes it a \
+         always_vertical (on); cut_with_voids_when_loaded (off) lets `cut_geometry` use its components' voids on a selected target; shared (off) makes it a \
          shared nested family (below); \
          a reply's `options` has them all), rename?, delete?: true, dry_run?, path?, definition?, save?, overwrite?: no|version|version_and_values, \
          shared_nested?: {name: project|family}, nest?: {path | definition, name?, overwrite?, shared_nested?, cut_host?} or {name, cut_host}, nested?: [{name, family, cut_host?}], \
@@ -2114,7 +2114,9 @@ other_files(
          again without it) takes it out of the dimensions measuring to it (a dimension left with one reference goes: \
          `deleted_dimensions`). A dimension measuring to what the family hasn't is refused, unless \
          `invalid_dimensions` is `delete` (a reload's Delete Dimension(s)); a file opened leaves it out. `solve` reads, for a \
-         type, where its planes, forms' ends and sketches' lines go (a sweep's profiles in `profiles`, each in its own plane's axes) and each dimension's lengths, and changes nothing. Every reply carries `warnings`: what's \
+         type, where its planes, forms' ends and sketches' lines go (a sweep's profiles in `profiles`, each in its own plane's axes) and each dimension's lengths, and changes nothing. A door or window family's \
+         `solve` accepts `wall_thickness` in positive mm up to the project coordinate limit (default 200) and lists each available \
+         wall face's GUID, name and y in `host_faces`. Every reply carries `warnings`: what's \
          worth knowing and doesn't stop the change (a void cutting no solid, a form outside the opening or thicker than its \
          wall, a door's or window's plan with no symbols). `definition` is a family as such a file holds it, given in place of `path` and loaded as the file would be (read strictly). On `path` or `definition`, `overwrite` chooses `no` (keep the project family), \
          `version` (replace the definition, retaining compatible values) or `version_and_values` (also use incoming values). \
@@ -2133,7 +2135,9 @@ other_files(
          axes, and swept along its normal from `from` to `to`. Every family has three datums, pinned, with the same GUIDs in \
          every family: Ref. Level (9e3c0a10-1f0b-4d8c-8a5e-0000000000a1, its xy, normal +z), Center (Front/Back) \
          (…00a2, its xz: x along +x, y up, normal -y) and Center (Left/Right) (…00a3, its yz: x along +y, y up, normal +x); \
-         no host is Ref. Level. `plane` is the old shorthand for them, read as it always was: `xy` up, `xz` along +y (stored \
+         no host is Ref. Level. A door or window dimension may also measure to the Exterior (…00a4) and Interior (…00a5) \
+         faces of its wall, using the same GUID prefix as the datums. A user plane with either GUID retains that reference. \
+         `plane` is the old shorthand for them, read as it always was: `xy` up, `xz` along +y (stored \
          on Center (Front/Back) with `from` and `to` negated), `yz` along x. `ref_planes` adds planes of its own: the line \
          `start` to `end` it is drawn as and `up`, its other direction (normal (end - start) × up; its axes x along the line, y \
          up made square to it, its origin the point of it nearest the family's origin); names are unique, each of left \
@@ -4793,7 +4797,7 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
 
 /// Project and family files this large or larger (a project's JSON, inflated) are refused when nothing measures memory
 /// (`memory.rs`): about 8 GB to read. The annotated 100-storey reference tower is about 340 MB of JSON.
-const MAX_FILE: u64 = 1 << 30;
+pub(crate) const MAX_FILE: u64 = 1 << 30;
 
 /// IFC files this large or larger are refused when nothing measures memory. Reading one peaks at about 12 to 14 times its size
 /// ([`memory::IFC`]), so one just under 512 MiB stays under about 8 GB.
@@ -9865,6 +9869,7 @@ fn import_mesh(s: &mut Session, p: &Value) -> R {
             host: None,
             panel: None,
             face_paint: Vec::new(),
+            void_cuts: Vec::new(),
         }));
         families.push(name);
         components.push(id);
@@ -12022,7 +12027,7 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
     let types = if is_door { &m.types.door } else { &m.types.window };
     // Of a family's type, or one of the project's own.
     let family = string(c, p, "family")?;
-    let (type_name, family_sill) = match &family {
+    let (type_name, definition) = match &family {
         Some(name) => {
             let kind = if is_door { crate::family::Category::Door } else { crate::family::Category::Window };
             let f = m.families.get(name).filter(|f| f.category == kind).ok_or_else(|| {
@@ -12033,12 +12038,7 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
                 Some(t) => t,
                 None => f.types.keys().next().cloned().ok_or_else(|| bad(c, format!("family `{name}` has no type")))?,
             };
-            let values = f.values(&type_name, &BTreeMap::new()).map_err(|e| bad(c, e))?;
-            let sill = match values.get(crate::family::SILL) {
-                Some(crate::family::Val::Number(x)) => Some(*x),
-                _ => None,
-            };
-            (type_name, sill)
+            (type_name, Some(f))
         }
         None => (type_param(c, p, m, c)?, None),
     };
@@ -12059,16 +12059,24 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
         }
     };
     let offset = num(c, p, "offset")?.unwrap_or(along_at);
-    let default_sill = family_sill.unwrap_or_else(|| match &family {
-        Some(_) if is_door => 0.0,
-        Some(_) => 900.0,
+    let host_wall = m.wall(host);
+    let default_sill = match definition {
+        Some(f) => {
+            let thickness = host_wall.map_or(crate::family::DEFAULT_WALL, |w| m.thickness(w));
+            let values = f.values_in(&type_name, &BTreeMap::new(), thickness).map_err(|e| bad(c, e))?;
+            match values.get(crate::family::SILL) {
+                Some(crate::family::Val::Number(x)) => *x,
+                _ if is_door => 0.0,
+                _ => 900.0,
+            }
+        }
         None => types.get(&type_name).map_or(0.0, |t| t.sill),
-    });
+    };
     let sill = if is_door { 0.0 } else { num(c, p, "sill")?.unwrap_or(default_sill) };
     // Files and all geometry keep the sill relative to the host's own base. Only an explicitly requested different
     // level changes the placement datum; same-level raised walls keep their host-relative placement.
     let sill = if let Some(level) = requested_level
-        && let Some(w) = m.wall(host)
+        && let Some(w) = host_wall
         && level != w.level
     {
         m.elevation(level) + sill - m.own_base(w)
@@ -12162,6 +12170,7 @@ fn floor(s: &mut Session, p: &Value) -> R {
         pattern_origin: P2(0.0, 0.0),
         pattern_angle: 0.0,
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     }));
     let mut reply = json!({"id": id, "area_m2": area});
     if let Some(face) = outline {
@@ -12207,6 +12216,7 @@ fn ceiling(s: &mut Session, p: &Value) -> R {
         offset,
         sketch,
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     }));
     Ok(json!({"id": id, "area_m2": area}))
 }
@@ -14414,6 +14424,7 @@ fn roof(s: &mut Session, p: &Value) -> R {
         sketch,
         shape: Default::default(),
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     };
     // Its sketch lines' slopes are its edges', unless it is given `slopes`.
     if absent(p.get("slopes")) {
@@ -14531,6 +14542,7 @@ fn dormer(s: &mut Session, p: &Value) -> R {
         sketch: Vec::new(),
         shape: Default::default(),
         joined_by: Vec::new(),
+        void_cuts: Vec::new(),
     }));
     let roof_guid = model.guid(roof);
     let wall = |start: P2, end: P2| {
@@ -16216,11 +16228,19 @@ fn material(s: &mut Session, p: &Value) -> R {
     Ok(json!({"name": name, "material": mat}))
 }
 
-/// The pictures no material's texture is made of, taken out of the project.
+/// Keep pictures used by materials and family values, including stored group members that can be placed again.
 fn prune_images(m: &mut Model) {
-    let used: BTreeSet<String> =
-        m.materials.values().filter_map(|x| x.texture.as_ref()).filter(|t| t.kind == Kind::Image).map(|t| t.image.clone()).collect();
-    m.images.retain(|id, _| used.contains(id));
+    let mut used: BTreeSet<&str> =
+        m.materials.values().filter_map(|x| x.texture.as_ref()).filter(|t| t.kind == Kind::Image).map(|t| t.image.as_str()).collect();
+    for family in m.families.values() {
+        family.image_ids(&mut used);
+    }
+    let mut instances = BTreeSet::new();
+    m.instance_image_ids(|id| {
+        instances.insert(id.to_owned());
+    });
+    used.extend(instances.iter().map(String::as_str));
+    m.images.retain(|id, _| used.contains(id.as_str()));
 }
 
 /// Two numbers, `[a, b]`, or one for both.
@@ -16864,6 +16884,8 @@ fn patch_parameter(
                     .iter()
                     .map(|v| match v {
                         crate::family::Val::Number(x) => x.to_string(),
+                        crate::family::Val::Currency(x) => x.to_string(),
+                        crate::family::Val::Empty => String::new(),
                         crate::family::Val::Text(t) => format!("`{t}`"),
                         v @ crate::family::Val::Choice { .. } => format!("`{}`", crate::family::said_choice(v)),
                     })
@@ -16954,11 +16976,7 @@ fn family_source(c: &str, v: &Value) -> Result<(crate::family::Family, Option<St
         (Some(_), Some(_)) => return Err(bad(c, "`path` or `definition`, not both: the family loaded comes from one")),
         (Some(path), None) => {
             let path = PathBuf::from(path.as_str().ok_or_else(|| bad(c, "`path` is a file's path"))?);
-            let size = std::fs::metadata(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?.len();
-            if size >= MAX_FILE {
-                return Err(bad(c, format!("{} is too large ({size} bytes)", path.display())));
-            }
-            let text = std::fs::read_to_string(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?;
+            let text = crate::files::read_family_text(&path).map_err(|e| bad(c, e))?;
             let loaded: Value = serde_json::from_str(&text).map_err(|e| bad(c, format!("{} is not a family: {e}", path.display())))?;
             let Value::Object(fields) = loaded else {
                 return Err(bad(c, format!("{} is not a family: it isn't an object", path.display())));
@@ -17180,6 +17198,21 @@ pub(crate) fn family_reload(mut incoming: crate::family::Family, old: &crate::fa
 /// refuse is never put in it: every error it has comes back at once, its warnings with them.
 fn family(s: &mut Session, p: &Value) -> R {
     let c = "family";
+    let wall = num(c, p, "wall_thickness")?;
+    if let Some(wall) = wall {
+        if wall <= 0.0 {
+            return Err(bad(c, format!("`wall_thickness` must be above zero and up to {MAX_COORD} mm")));
+        }
+        let named = |key: &str| p.get(key).and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty());
+        if !named("name")
+            || !named("solve")
+            || p.as_object().is_some_and(|fields| {
+                fields.iter().any(|(k, v)| !v.is_null() && !matches!(k.as_str(), "name" | "solve" | "dry_run" | "wall_thickness"))
+            })
+        {
+            return Err(bad(c, "`wall_thickness` is only for a named family's read-only `solve` query"));
+        }
+    }
     let overwrite = match p.get("overwrite") {
         None => None,
         Some(Value::String(v)) if matches!(v.as_str(), "no" | "version" | "version_and_values") => Some(v.clone()),
@@ -17201,11 +17234,7 @@ fn family(s: &mut Session, p: &Value) -> R {
     let loaded = match (path, definition) {
         (Some(path), _) => {
             let path = PathBuf::from(path);
-            let size = std::fs::metadata(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?.len();
-            if size >= MAX_FILE {
-                return Err(bad(c, format!("{} is too large ({size} bytes)", path.display())));
-            }
-            let text = std::fs::read_to_string(&path).map_err(|e| bad(c, format!("{}: {e}", path.display())))?;
+            let text = crate::files::read_family_text(&path).map_err(|e| bad(c, e))?;
             let loaded: Value = serde_json::from_str(&text).map_err(|e| bad(c, format!("{} is not a family: {e}", path.display())))?;
             let Value::Object(fields) = loaded else {
                 return Err(bad(c, format!("{} is not a family: it isn't an object", path.display())));
@@ -17240,6 +17269,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             "kind",
             "ifc",
             "parameters",
+            "images",
             "types",
             "forms",
             "symbols",
@@ -17312,7 +17342,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         if flag(c, &p, "dry_run")? {
             return Ok(json!({"name": name, "dry_run": true, "ok": true, "path": file, "saved": false}));
         }
-        let mut v = serde_json::to_value(f).map_err(|e| bad(c, e))?;
+        let mut v = serde_json::to_value(f.portable(&s.model.images)).map_err(|e| bad(c, e))?;
         v["name"] = json!(name);
         let text = serde_json::to_string_pretty(&v).map_err(|e| bad(c, e))?;
         std::fs::write(&file, text).map_err(|e| bad(c, format!("{file}: {e}")))?;
@@ -17360,6 +17390,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         "kind",
         "ifc",
         "parameters",
+        "images",
         "forms",
         "symbols",
         "operation",
@@ -17396,7 +17427,11 @@ fn family(s: &mut Session, p: &Value) -> R {
     // Its dimensions solved for a type, which changes nothing: where its planes go, and each dimension's lengths.
     if let Some(type_name) = string(c, &p, "solve")? {
         let f = s.model.families.get(&name).ok_or_else(|| bad(c, format!("there's no family `{name}`")))?;
-        let values = f.values(&type_name, &BTreeMap::new()).map_err(|e| bad(c, e))?;
+        if wall.is_some() && !f.category.hosted() {
+            return Err(bad(c, "`wall_thickness` applies to a door or window family"));
+        }
+        let wall = wall.unwrap_or(crate::family::DEFAULT_WALL);
+        let values = f.values_in(&type_name, &BTreeMap::new(), wall).map_err(|e| bad(c, e))?;
         let flexed = f.flexed(&values).map_err(|e| bad(c, e))?;
         let planes: Vec<Value> = flexed
             .planes
@@ -17430,7 +17465,9 @@ fn family(s: &mut Session, p: &Value) -> R {
                 // Its sketch and a Blend's top in the host's axes; a sweep's profiles apart, each in its own plane's axes.
                 let mut sketch = listed(&x.sketch);
                 sketch.extend(listed(&x.top));
-                let mut out = json!({"guid": x.guid, "id": x.id, "from": x.from, "to": x.to, "sketch": sketch});
+                let from = crate::family::worth(&x.from, &values)?;
+                let to = crate::family::worth(&x.to, &values)?;
+                let mut out = json!({"guid": x.guid, "id": x.id, "from": from, "to": to, "sketch": sketch});
                 if let Some(sw) = &x.sweep {
                     let mut profiles = vec![listed(&sw.profile)];
                     if !sw.end.is_empty() {
@@ -17438,15 +17475,27 @@ fn family(s: &mut Session, p: &Value) -> R {
                     }
                     out["profiles"] = json!(profiles);
                 }
-                out
+                Ok(out)
             })
-            .collect();
+            .collect::<Result<_, String>>()
+            .map_err(|e| bad(c, e))?;
         // Each reference line where the type has it: turned and moved by its constraints (F7c).
         let lines: Vec<Value> = flexed.lines.iter().map(|l| json!({"guid": l.guid, "id": l.id, "start": l.start, "end": l.end})).collect();
         let lengths = f.measured(&values).map_err(|e| bad(c, e))?;
         let dims: Vec<Value> =
             f.dimensions.iter().zip(lengths).map(|(d, l)| json!({"guid": d.guid, "id": d.id, "label": d.label, "lengths": l})).collect();
-        return Ok(json!({"name": name, "type": type_name, "planes": planes, "lines": lines, "forms": forms, "dimensions": dims}));
+        let mut reply = json!({"name": name, "type": type_name, "planes": planes, "lines": lines, "forms": forms, "dimensions": dims});
+        if f.category.hosted() {
+            let origin_y = flexed.origin()[1];
+            let faces: Vec<_> = crate::family::HostFace::BOTH
+                .into_iter()
+                .filter(|face| flexed.host_face(face.guid()).is_some())
+                .map(|face| json!({"guid": face.guid(), "name": face.name(), "y": face.frame(origin_y, wall).origin[1]}))
+                .collect();
+            reply["wall_thickness"] = json!(wall);
+            reply["host_faces"] = json!(faces);
+        }
+        return Ok(reply);
     }
     if !keys.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
         let f = s.model.families.get(&name).ok_or_else(|| bad(c, format!("there's no family `{name}`")))?;
@@ -17468,6 +17517,9 @@ fn family(s: &mut Session, p: &Value) -> R {
     let mut f = if overwrite.is_some() { Default::default() } else { was.clone().unwrap_or_default() };
     let field = |key: &str, e: serde_json::Error| bad(c, format!("`{key}`: {e}"));
     let mut patches = Patches::default();
+    if let Some(v) = p.get("images") {
+        f.images = texture::deserialize_images(v).map_err(|e| field("images", e))?;
+    }
     if let Some(v) = p.get("category").filter(|v| !v.is_null()) {
         f.category = serde_json::from_value(v.clone()).map_err(|e| field("category", e))?;
     }
@@ -17550,7 +17602,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             let at = part_at(c, &mut f.model_lines, v, "model_line", &name)?;
             let gone = f.model_lines.remove(at);
             // The dimensions measuring to it lose it, as a plane's do (FE-15, part 2).
-            patches.dimensions_dropped += f.forget_reference(gone.guid);
+            patches.dimensions_dropped += f.forget_geometry_reference(gone.guid);
             patches.model_lines_deleted.push(gone.id);
         }
     }
@@ -17591,7 +17643,7 @@ fn family(s: &mut Session, p: &Value) -> R {
             let gone = f.forms.remove(at);
             // The dimensions measuring to it lose it, as Revit's do; a pivot pinned to its sketch goes (F7d).
             if !gone.guid.is_nil() {
-                patches.dimensions_dropped += f.forget_reference(gone.guid);
+                patches.dimensions_dropped += f.forget_geometry_reference(gone.guid);
                 f.forget_pivots(gone.guid);
                 f.forget_cuts(gone.guid);
             }
@@ -17656,7 +17708,7 @@ fn family(s: &mut Session, p: &Value) -> R {
                         let at = part_at(c, f.planes.get_mut(3..).unwrap_or_default(), v, "ref_plane", &name)? + 3;
                         let gone = f.planes.remove(at).guid;
                         // The dimensions measuring to it lose it, as Revit's do.
-                        patches.dimensions_dropped += f.forget_reference(gone);
+                        patches.dimensions_dropped += f.forget_deleted_plane(gone, was.as_ref());
                         gone
                     } else {
                         let at = part_at(c, &mut f.lines, v, "ref_line", &name)?;
@@ -17688,7 +17740,7 @@ fn family(s: &mut Session, p: &Value) -> R {
     }
     // A dimension that measures to what the family hasn't: refused, unless the caller says to delete it (T14's Delete
     // Dimension(s)); a reload can't leave one behind unasked.
-    let dangling = f.dangling_dimensions();
+    let dangling = f.invalid_dimensions_after_edit(was.as_ref());
     if !dangling.is_empty() {
         match string(c, &p, "invalid_dimensions")?.as_deref() {
             Some("delete") => {
@@ -17741,6 +17793,16 @@ fn family(s: &mut Session, p: &Value) -> R {
         let mut types = serde_json::to_value(&f.types).map_err(|e| bad(c, e))?;
         merge(&mut types, v);
         f.types = serde_json::from_value(types).map_err(|e| field("types", e))?;
+        // Clearing an image is an explicit empty picture, even if the family supplies a default.
+        for (ty, patch) in v.as_object().into_iter().flatten() {
+            if let Some(set) = f.types.get_mut(ty) {
+                for p in f.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
+                    if patch.get(&p.name).is_some_and(Value::is_null) {
+                        set.insert(p.name.clone(), Value::Null);
+                    }
+                }
+            }
+        }
     }
     // Renaming, checked before the model is touched: onto a name another family has, refused.
     let rename = match string(c, &p, "rename")? {
@@ -17764,6 +17826,9 @@ fn family(s: &mut Session, p: &Value) -> R {
     f.fill_labels(was.as_ref());
     // The instances inside what it nests, each by a GUID of its own, which the elements of shared ones are named by (T6b).
     f.give_inner_guids();
+    f.normalize_parameters().map_err(|e| bad(c, e))?;
+    let mut imported = BTreeMap::new();
+    f.take_pictures(&mut imported).map_err(|e| bad(c, e))?;
     // Every error of what it comes to, each addressed to what has it, and every warning of it.
     let (errors, warnings) = f.problems(&|m| s.model.materials.contains_key(m));
     if !errors.is_empty() {
@@ -17785,12 +17850,20 @@ fn family(s: &mut Session, p: &Value) -> R {
         shared_takes = takes;
         patches.shared_asked.extend(asked);
     }
+    f.check_images(|id| s.model.images.contains_key(id) || imported.contains_key(id)).map_err(|e| bad(c, e))?;
+    let mut referenced = BTreeSet::new();
+    f.image_ids(&mut referenced);
+    imported.retain(|id, _| referenced.contains(id.as_str()) && !s.model.images.contains_key(id));
+    if s.model.images.len() + imported.len() > crate::texture::MAX_IMAGES {
+        return Err(bad(c, format!("the project holds up to {} pictures", crate::texture::MAX_IMAGES)));
+    }
     if f.shared {
         shared_takes.push((to.clone(), f.clone()));
     }
     if dry {
         if overwrite.is_some() {
             let mut preview = (*s.model).clone();
+            preview.images.extend(imported.clone());
             preview.families.insert(to.clone(), f.clone());
             preview.sync_library();
             preview.check().map_err(|e| bad(c, e))?;
@@ -17803,6 +17876,7 @@ fn family(s: &mut Session, p: &Value) -> R {
         return Ok(reply);
     }
     let m = s.model_mut();
+    m.images.extend(imported);
     for (from, to) in &patches.params_renamed {
         m.library.renamed(&LibKind::FamilyParameter, &format!("{name}: {from}"), &format!("{name}: {to}"));
     }
@@ -17860,6 +17934,8 @@ fn family_reply(name: &str, f: &crate::family::Family, warnings: &[String]) -> V
 fn val(v: &crate::family::Val) -> Value {
     match v {
         crate::family::Val::Number(x) => json!(x),
+        crate::family::Val::Currency(x) => json!(x),
+        crate::family::Val::Empty => Value::Null,
         crate::family::Val::Text(t) => json!(t),
         v @ crate::family::Val::Choice { .. } => v.chosen().map_or(Value::Null, |(f, t)| json!({"family": f, "type": t})),
     }
@@ -18468,7 +18544,9 @@ fn favorite(s: &mut Session, p: &Value) -> R {
                         material.bring_into(m, n).map_err(|e| bad(c, e))?;
                     }
                 }
-                m.families.insert(as_name.clone(), entry.family.clone());
+                let mut family = entry.family.clone();
+                family.intern_pictures(&mut m.images).map_err(|e| bad(c, e))?;
+                m.families.insert(as_name.clone(), family);
                 m.adopt_materials();
             }
             Ok(json!({"loaded": as_name, "kind": kind}))
@@ -19198,6 +19276,7 @@ fn modify(s: &mut Session, p: &Value) -> R {
     let m = &s.model;
     let ids = ids_param(c, m, p)?;
     let mut edited = Vec::new();
+    let mut pictures = BTreeMap::new();
     let mut rescaled = Vec::new();
     // Footings the command changes itself, and the ones that follow their wall's base as it goes up or down.
     let moving_footings: Vec<Id> =
@@ -19268,6 +19347,27 @@ fn modify(s: &mut Session, p: &Value) -> R {
             }
         }
         let mut e2 = serde_json::from_value::<Element>(v).map_err(|e| bad(c, format!("element {id}: {e}")))?;
+        if let Some((family, _)) = e2.family()
+            && let Some(family) = m.families.get(family)
+            && let Some(params) = e2.params_mut()
+        {
+            for p in family.parameters.iter().filter(|p| p.kind == crate::family::Kind::Image) {
+                if fields.get("params").and_then(|v| v.get(&p.name)).is_some_and(Value::is_null) {
+                    // A cleared instance picture stays empty even if the family supplies a default.
+                    params.insert(p.name.clone(), Value::Null);
+                }
+                if let Some(v) = params.get_mut(&p.name)
+                    && v.is_object()
+                {
+                    let picture: crate::texture::Picture = serde_json::from_value(v.take()).map_err(|err| bad(c, err))?;
+                    let key = picture.id();
+                    *v = json!(key);
+                    if !m.images.contains_key(&key) {
+                        pictures.entry(key).or_insert(picture);
+                    }
+                }
+            }
+        }
         // A note's new text keeps its runs on what didn't change, unless it is given runs of its own.
         if let (Element::Text(old), Element::Text(n)) = (e, &mut e2)
             && old.text != n.text
@@ -19340,6 +19440,7 @@ fn modify(s: &mut Session, p: &Value) -> R {
         }
     }
     let m = s.model_mut();
+    m.images.extend(pictures);
     for (id, e) in edited {
         m.elements.insert(id, e);
     }
@@ -20443,10 +20544,15 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
     // Copied walls attached to roofs or floors copied with them attach to the copies, and are cut by the copies of the
     // components that cut them (Cut Geometry, T23).
     for id in &made {
-        if let Some(Element::Wall(w)) = m.elements.get_mut(id) {
-            for g in &mut w.void_cuts {
-                *g = hosts.get(g).copied().unwrap_or(*g);
-            }
+        let wall = m.wall(*id).is_some();
+        if let Some(cuts) = m.elements.get_mut(id).and_then(Element::void_cuts_mut) {
+            cuts.retain_mut(|g| match hosts.get(g) {
+                Some(copy) => {
+                    *g = *copy;
+                    true
+                }
+                None => wall, // Preserve the established copy behavior for wall ties.
+            });
         }
         // Copied with what cuts it, a copy is cut by that one's copy; copied alone, by nothing.
         if let Some(list) = m.elements.get_mut(id).and_then(Element::joined_by_mut) {
@@ -21996,10 +22102,10 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
         .iter()
         .flat_map(|g| lookup.referrers(g))
         .filter(|id| match m.elements.get(*id) {
+            Some(e) if e.void_cuts().is_some_and(|cuts| cuts.iter().any(|g| gone.contains(g))) => true,
             Some(Element::Wall(w)) => {
                 w.attach_top.is_some_and(|g| gone.contains(&g))
                     || w.attach_base.is_some_and(|g| gone.contains(&g))
-                    || w.void_cuts.iter().any(|g| gone.contains(g))
                     || w.joined_by.iter().any(|g| gone.contains(g))
             }
             Some(Element::Floor(Floor { joined_by, .. }) | Element::Ceiling(Ceiling { joined_by, .. })) => {
@@ -22053,6 +22159,9 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
         m.elements.insert(id, Element::Dimension(d));
     }
     for id in ties {
+        if let Some(cuts) = m.elements.get_mut(id).and_then(Element::void_cuts_mut) {
+            cuts.retain(|g| !gone.contains(g));
+        }
         match m.elements.get_mut(id) {
             Some(Element::Wall(w)) => {
                 if w.attach_top.is_some_and(|g| gone.contains(&g)) {
@@ -22061,7 +22170,6 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 if w.attach_base.is_some_and(|g| gone.contains(&g)) {
                     w.attach_base = None;
                 }
-                w.void_cuts.retain(|g| !gone.contains(g));
                 w.joined_by.retain(|g| !gone.contains(g));
             }
             Some(Element::Floor(Floor { joined_by, .. }) | Element::Ceiling(Ceiling { joined_by, .. })) => {
@@ -22231,8 +22339,8 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
     // Walls attached to a roof or a floor that goes come loose, and roofs running into one end nowhere; a wall forgets the
     // voids that cut it and go.
     for e in m.elements.values_mut() {
-        if let Element::Wall(w) = e {
-            w.void_cuts.retain(|g| !gone.contains(g));
+        if let Some(cuts) = e.void_cuts_mut() {
+            cuts.retain(|g| !gone.contains(g));
         }
         if let Some(list) = e.joined_by_mut() {
             list.retain(|g| !gone.contains(g));

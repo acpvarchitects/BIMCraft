@@ -26,11 +26,14 @@ pub mod faces;
 pub mod fineness;
 pub mod forms;
 pub mod handles;
+mod host_faces;
 pub mod kernel;
 pub mod nested;
 mod options;
 mod origin;
 mod paint;
+mod parameter_values;
+pub use parameter_values::{Currency, multiline};
 mod planes;
 pub mod purge;
 pub mod select;
@@ -47,6 +50,7 @@ pub use constraints::{
 };
 pub use faces::FormFace;
 pub use fineness::Fineness;
+pub use host_faces::{HOST_EXTERIOR, HOST_INTERIOR, HostFace};
 pub use nested::{Keep, NestedFamily, NestedInstance};
 pub use options::{MAX_OMNICLASS, OPTION_KEYS, OmniClass};
 pub use origin::PlacedOrigin;
@@ -286,6 +290,9 @@ pub enum Kind {
     Material,
     /// Words, up to [`MAX_TEXT`] characters: no formula reads them, and none works them out.
     Text,
+    MultilineText,
+    Image,
+    Currency,
     /// A whole number; a formula's result is rounded half away from zero.
     Integer,
     /// Square millimetres, as a formula over lengths in mm works it out; schedules and labels show m².
@@ -302,7 +309,7 @@ pub enum Kind {
 impl Kind {
     /// Whether its values are words (a material's name, text, a URL, a family type), which no formula reads or works out.
     pub fn text(self) -> bool {
-        matches!(self, Kind::Material | Kind::Text | Kind::Url | Kind::FamilyType)
+        matches!(self, Kind::Material | Kind::Text | Kind::MultilineText | Kind::Image | Kind::Url | Kind::FamilyType)
     }
 
     /// What it holds, as messages say: `a length`, `text`.
@@ -314,6 +321,9 @@ impl Kind {
             Kind::YesNo => "yes or no",
             Kind::Material => "a material",
             Kind::Text => "text",
+            Kind::MultilineText => "multiline text",
+            Kind::Image => "an image",
+            Kind::Currency => "a currency amount",
             Kind::Integer => "a whole number",
             Kind::Area => "an area",
             Kind::Volume => "a volume",
@@ -1127,6 +1137,9 @@ pub struct Family {
     pub ifc: Option<IfcClass>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
+    /// Pictures embedded in a standalone family. In a project, these are interned in its picture table.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "crate::texture::deserialize_images")]
+    pub images: BTreeMap<String, crate::texture::Picture>,
     #[serde(default)]
     pub types: BTreeMap<String, BTreeMap<String, Value>>,
     /// Its reference planes: its three datums first ([`datums`], pinned), then its own. A family read without the datums
@@ -1201,6 +1214,7 @@ impl Default for Family {
             kind: None,
             ifc: None,
             parameters: Vec::new(),
+            images: BTreeMap::new(),
             types: BTreeMap::new(),
             planes: datums(),
             lines: Vec::new(),
@@ -1283,6 +1297,8 @@ impl IfcClass {
 pub enum Val {
     Number(f64),
     Text(String),
+    Currency(Currency),
+    Empty,
     Choice {
         family: String,
         #[serde(rename = "type")]
@@ -1296,6 +1312,8 @@ pub enum Val {
 enum ChoiceTrialInput {
     Number(u64),
     Text(String),
+    Currency(Currency),
+    Empty,
     Choice(String, String),
 }
 
@@ -1304,6 +1322,8 @@ impl From<Val> for ChoiceTrialInput {
         match value {
             Val::Number(n) => Self::Number(n.to_bits()),
             Val::Text(text) => Self::Text(text),
+            Val::Currency(amount) => Self::Currency(amount),
+            Val::Empty => Self::Empty,
             Val::Choice { family, type_name } => Self::Choice(family, type_name),
         }
     }
@@ -1396,6 +1416,11 @@ impl Shape {
     /// touching another's is no overlap, so a void grazing a form cuts nothing.
     pub fn over(&self, other: &Shape) -> bool {
         (0..3).all(|k| self.min[k] < other.max[k] && other.min[k] < self.max[k])
+    }
+
+    /// Whether this form crosses into a host wall centred at the family's insertion point in local y.
+    fn reaches_wall(&self, origin_y: f64, thickness: f64) -> bool {
+        self.max[1] > origin_y - thickness / 2.0 && self.min[1] < origin_y + thickness / 2.0
     }
 
     /// Whether it lies wholly outside `x` wide each way and `z` tall from `low` up: the box a door's
@@ -1821,10 +1846,25 @@ pub(crate) fn not_a_parameter(name: &str, parameters: &[Parameter]) -> String {
     format!("the following is not a valid parameter: {name}. Note that parameter names are case sensitive{near}.")
 }
 
+fn computed_value(kind: Kind, number: f64) -> Result<Val, String> {
+    Ok(match kind {
+        Kind::Currency => Val::Currency(Currency::rounded(number)?),
+        Kind::Integer => Val::Number(number.round()),
+        _ => Val::Number(number),
+    })
+}
+
 /// A stored value read as parameter `p` holds it.
 pub(crate) fn read(p: &Parameter, v: &Value) -> Result<Val, String> {
     let bad = |what: &str| format!("parameter `{}` holds {what}, not {v}", p.name);
     match p.kind {
+        Kind::MultilineText => match v {
+            Value::Null => Ok(Val::Text(String::new())),
+            Value::String(s) => multiline(s).map(Val::Text),
+            _ => Err(bad("multiline text")),
+        },
+        Kind::Image => parameter_values::image_value(v).map(|s| s.map_or(Val::Empty, |k| Val::Text(k.to_string()))),
+        Kind::Currency => Currency::from_value(v).map(Val::Currency).map_err(|e| format!("parameter `{}`: {e}", p.name)),
         Kind::Material => match v {
             Value::String(s) => Ok(Val::Text(s.clone())),
             Value::Null => Ok(Val::Text(String::new())),
@@ -1894,6 +1934,7 @@ fn choice_node<'a>(n: &'a Node, get: &mut dyn FnMut(&str) -> Result<Val, String>
             [c, a, b] => {
                 let x = value(c, &mut |n: &str| match get(n)? {
                     Val::Number(x) => Ok(x),
+                    Val::Currency(n) => Ok(n.number()),
                     _ => Err(format!("`{n}` isn't a number")),
                 })?;
                 choice_node(if x != 0.0 { a } else { b }, get)
@@ -2264,12 +2305,21 @@ impl Family {
             let names: Vec<&str> = self.types.keys().map(String::as_str).collect();
             format!("type `{type_name}` doesn't exist (there are: {})", names.join(", "))
         })?;
-        let mut done = BTreeMap::new();
+        let mut inputs = BTreeMap::new();
         if self.category.hosted() {
-            done.insert(WALL.to_string(), Val::Number(wall));
+            inputs.insert(WALL.to_string(), Val::Number(wall));
         }
-        done.extend(seeds.iter().map(|(k, v)| (k.clone(), v.clone())));
-        let seeded = done.clone();
+        inputs.extend(seeds.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.resolved_values(set, instance, inputs)
+    }
+
+    fn resolved_values(
+        &self,
+        set: &BTreeMap<String, Value>,
+        instance: &BTreeMap<String, Value>,
+        inputs: BTreeMap<String, Val>,
+    ) -> Result<BTreeMap<String, Val>, String> {
+        let mut done = inputs.clone();
         for p in &self.parameters {
             self.resolve(&p.name, set, instance, &mut done, &mut Vec::new())?;
         }
@@ -2277,7 +2327,7 @@ impl Family {
         // over it; no label reads one (`check_dimensions`), so the dimensions come out the same.
         let reported = self.reported(&done);
         if !reported.is_empty() {
-            done = seeded;
+            done = inputs;
             done.extend(reported.into_iter().map(|(name, v)| (name, Val::Number(v))));
             for p in &self.parameters {
                 self.resolve(&p.name, set, instance, &mut done, &mut Vec::new())?;
@@ -2318,11 +2368,23 @@ impl Family {
                 path.pop();
                 v.map_err(|e| format!("parameter `{name}`: {e}"))?
             }
+            // A currency reference carries its stored decimal intact. Arithmetic still uses the numeric formula evaluator.
+            Some(f)
+                if p.kind == Kind::Currency
+                    && nameable(f.trim())
+                    && self.parameters.iter().any(|q| q.kind == Kind::Currency && q.name == f.trim()) =>
+            {
+                path.push(name.to_string());
+                let result = self.resolve(f.trim(), set, instance, done, path);
+                path.pop();
+                result.map_err(|e| format!("parameter `{name}`: {e}"))?
+            }
             Some(f) => {
                 path.push(name.to_string());
                 let x = eval(f, &mut |n: &str| match self.resolve(n, set, instance, done, path)? {
                     Val::Number(x) => Ok(x),
-                    Val::Text(_) | Val::Choice { .. } => {
+                    Val::Currency(n) => Ok(n.number()),
+                    Val::Text(_) | Val::Empty | Val::Choice { .. } => {
                         let kind = self.parameters.iter().find(|q| q.name == n).map_or(Kind::Material, |q| q.kind);
                         Err(format!("`{n}` is {}, not a number", kind.said()))
                     }
@@ -2330,7 +2392,7 @@ impl Family {
                 path.pop();
                 let x = x.map_err(|e| format!("parameter `{name}`: {e}"))?;
                 // A whole number's formula rounds half away from zero, as Revit's does.
-                Val::Number(if p.kind == Kind::Integer { x.round() } else { x })
+                computed_value(p.kind, x)?
             }
             None => read(p, if p.instance { instance.get(name) } else { set.get(name) }.unwrap_or(&p.value))?,
         };
@@ -3528,7 +3590,7 @@ impl Family {
     }
 
     /// The voids a door's or a window's family cuts its wall with, sized by `values`, in its own axes: each void that reaches
-    /// across into the wall (its `Wall Thickness` about y = 0) and cuts the host ([`Cuts::host`]: unless it says `forms`),
+    /// across into the wall (its `Wall Thickness` about the family’s insertion point in y) and cuts the host ([`Cuts::host`]: unless it says `forms`),
     /// whatever its place in the list, as Revit's do (F10d; before, only a void that cut none of the forms listed before it
     /// did). They are the opening's shape in the wall, in place of the rectangle of its `Width` and `Height`; none, of another
     /// category, or of a family with none, and the rectangle stands. A void that cuts the forms alone (a sash's light) cuts
@@ -3538,7 +3600,7 @@ impl Family {
             return Ok(Vec::new());
         }
         // Across the wall it stands in: one that doesn't reach the wall cuts nothing, and leaves the rectangle.
-        let wall = wall_of(values);
+        let (origin_y, wall) = (self.origin()[1], wall_of(values));
         let f = self.flexed(values).map_err(|e| e.to_string())?;
         let mut read = HashMap::new();
         let mut out = Vec::new();
@@ -3546,7 +3608,7 @@ impl Family {
             let Some(piece) = f.solid(i, values, &mut read).map_err(|e| format!("form {}: {e}", i + 1))? else {
                 continue;
             };
-            if Shape::of(i, true, &piece.tris).is_some_and(|s| s.max[1] > -wall / 2.0 && s.min[1] < wall / 2.0) {
+            if Shape::of(i, true, &piece.tris).is_some_and(|s| s.reaches_wall(origin_y, wall)) {
                 out.push(piece.tris);
             }
         }
@@ -3557,7 +3619,7 @@ impl Family {
     /// reaches into the wall and cuts none of the solid forms listed before it, by their boxes. The forms' places in its
     /// list, for [`Family::pin_cuts`].
     fn voids_before_cuts(&self, values: &BTreeMap<String, Val>) -> Result<Vec<usize>, String> {
-        let wall = wall_of(values);
+        let (origin_y, wall) = (self.origin()[1], wall_of(values));
         let f = self.flexed(values).map_err(|e| e.to_string())?;
         let mut read = HashMap::new();
         let (mut solids, mut out): (Vec<Shape>, Vec<usize>) = (Vec::new(), Vec::new());
@@ -3568,7 +3630,7 @@ impl Family {
             let Some(shape) = Shape::of(i, f.forms[i].void, &piece.tris) else { continue };
             if !shape.void {
                 solids.push(shape);
-            } else if !solids.iter().any(|solid| shape.over(solid)) && shape.max[1] > -wall / 2.0 && shape.min[1] < wall / 2.0 {
+            } else if !solids.iter().any(|solid| shape.over(solid)) && shape.reaches_wall(origin_y, wall) {
                 out.push(i);
             }
         }
@@ -3590,7 +3652,7 @@ impl Family {
         }
         let sets: Vec<BTreeMap<String, Val>> = self.types.keys().filter_map(|t| self.values(t, &BTreeMap::new()).ok()).collect();
         let wall_of_type = |values: &BTreeMap<String, Val>| {
-            let wall = wall_of(values);
+            let (origin_y, wall) = (self.origin()[1], wall_of(values));
             let f = self.flexed(values).ok()?;
             let mut read = HashMap::new();
             let reach: Vec<usize> = (0..f.forms.len())
@@ -3600,7 +3662,7 @@ impl Family {
                         .ok()
                         .flatten()
                         .and_then(|p| Shape::of(*i, true, &p.tris))
-                        .is_some_and(|s| s.max[1] > -wall / 2.0 && s.min[1] < wall / 2.0)
+                        .is_some_and(|s| s.reaches_wall(origin_y, wall))
                 })
                 .collect();
             Some((reach, self.voids_before_cuts(values).ok()?))
@@ -3691,6 +3753,8 @@ fn said_text(value: &str, values: &BTreeMap<String, Val>, parameters: &[Paramete
                 out.push_str(plain.trim_end_matches('0').trim_end_matches('.'));
             }
             Some(Val::Text(t)) => out.push_str(t),
+            Some(Val::Currency(n)) => out.push_str(&n.to_string()),
+            Some(Val::Empty) => {}
             Some(v @ Val::Choice { .. }) => out.push_str(&said_choice(v)),
             None => return Err(format!("its text reads `{{{name}}}`, which isn't one of the family's parameters")),
         }
@@ -3736,7 +3800,8 @@ fn number<'a>(e: &'a Expr, values: &BTreeMap<String, Val>, read: &mut HashMap<&'
         Expr::Formula(f) => match read.entry(f.as_str()).or_insert_with(|| parse(f)) {
             Ok(node) => worked(f, node, &mut |n: &str| match values.get(n) {
                 Some(Val::Number(x)) => Ok(*x),
-                Some(Val::Text(_)) => Err(format!("`{n}` is words (a material, text, a URL), not a number")),
+                Some(Val::Currency(n)) => Ok(n.number()),
+                Some(Val::Empty | Val::Text(_)) => Err(format!("`{n}` is words (a material, text, a URL), not a number")),
                 Some(Val::Choice { .. }) => Err(format!("`{n}` is a family type, not a number")),
                 None => Err(format!("`{n}` isn't one of its parameters")),
             })?,
@@ -4971,5 +5036,22 @@ mod tests {
             .check(&|_| true)
             .unwrap_err();
         assert!(e.contains("balanced"), "{e}");
+    }
+
+    #[test]
+    fn bound_choice_trial_keys_keep_exact_currency_and_empty_images_distinct() {
+        use std::collections::HashSet;
+
+        let lower = Currency::parse("922337203685477.5806").unwrap();
+        let upper = Currency::parse("922337203685477.5807").unwrap();
+        assert_ne!(lower, upper);
+        assert_eq!(lower.number().to_bits(), upper.number().to_bits());
+        let prices = HashSet::from([lower, upper].map(|price| ChoiceTrialInput::from(Val::Currency(price))));
+        assert_eq!(prices.len(), 2, "exact prices need separate trial keys even when their numeric projections coincide");
+
+        let empty_image = ChoiceTrialInput::from(Val::Empty);
+        let zero = ChoiceTrialInput::from(Val::Number(0.0));
+        let empty_text = ChoiceTrialInput::from(Val::Text(String::new()));
+        assert_eq!(HashSet::from([empty_image, zero, empty_text]).len(), 3);
     }
 }

@@ -33,6 +33,27 @@ exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbo
 `Opening` holds a `family`, or none (one of the project's own types): `Model::opening_dims` gives its size either way
 (`opening_type` returns it by value), its flips are mirrors (`opening_local`), and `Element::family()` is the one way to ask what
 family a component or an opening is of. A section cuts a family opening's forms where its line passes through them.
+
+Door and window dimensions can reference their host wall's Exterior and Interior faces. In family coordinates the faces
+sit at the insertion origin's y plus and minus half the wall thickness. Host voids cut across that same interval. A lining
+locked to a face follows its actual wall. An offset keeps the side on which the witness was drawn in the standard
+200 mm wall. For example, a plane drawn at y = 80 mm sits 20 mm inside Exterior. It moves to y = 30 mm in a 100 mm
+wall and y = 130 mm in a 300 mm wall. An EQ chain referencing a host face keeps the drawn order of all its witnesses
+as the wall thickness changes. For a chain of three equal intervals between Exterior and Interior, each interval is
+one third of the wall thickness. A window whose `Sill Height` formula measures the span between the faces uses the
+thickness of its chosen wall during preview and placement.
+A facing flip carries it to the opposite physical face. A hand flip leaves it on the same face. The faces are fixed references
+for alignment and linear dimensions. Families continue to use their planes and reference line faces as work planes.
+
+In fork FORMAT 21 an Exterior witness stores `{"plane":"9e3c0a10-1f0b-4d8c-8a5e-0000000000a4"}`. Interior ends in
+`0000000000a5`. A user plane with either GUID keeps precedence. A reader predating W1a can omit a dimension that
+references an implicit face and report its path in `left_out`. Saving from that older reader loses that dimension.
+
+A hosted `family` query with `{"name":"Lined Door","solve":"A","wall_thickness":300}` reports numeric `from` and `to`
+values for the solved form ends, including ends driven by formulas. The family definition keeps its expressions. The
+query also reports each available face's GUID, name and y in `host_faces`. At an insertion origin of y = 0, the two faces are at
++150 and −150 mm. Omitting `wall_thickness` uses 200 mm.
+
 A hosted family's voids cut its wall as Revit's do (`Family::host_voids`): a void that reaches into the wall (its `Wall
 Thickness` about the opening's middle plane), wherever it is listed, is the opening's shape in the wall in place of the
 rectangle of its `Width` and `Height`, unless its `cuts` says otherwise (F10d, below); a family with no such void cuts the
@@ -2001,6 +2022,9 @@ and `Model::nested_pieces` reads the host's pieces that are its own.
   A child without authored parameters carries its family and type names in `BIMCraft_NestedFamily`. Where the IFC schema
   provides a type class, `IfcRelDefinesByType` links occurrences to the shared type object. Its `HasPropertySets` carries
   the family's declared type values. A host binding can give two instances of that type different values.
+  Multiline Text carries its line breaks and whitespace in `IfcText`. Currency travels as an exact signed four-place
+  decimal in `IfcText`. Embedded Image values are portable in native families. Generic IFC reimport stores scalar
+  family properties as project parameters, whose text fields hold up to 256 characters.
 - **Edits.** It goes with its host: a move, a rotation or a mirror of the host takes it along, and deleting the host deletes
   it and its tags. Moved, turned, mirrored or deleted apart from its host, it is refused, saying it is part of it.
 
@@ -2123,6 +2147,18 @@ Load matches family and type names exactly, including case. The caller's `name` 
 creates a separate library definition; imported part identities are reconciled by the normal library sync and do not rename
 or replace an existing family by GUID. A renamed type is added while the old type and its placed instances remain. Switching
 instances to the new family or type is a separate explicit edit.
+
+## Multiline Text, Image and Currency
+
+Family Types and instance Properties support three additional parameter kinds in format 21.
+
+| Kind in a command | Value | Editing and portability |
+| --- | --- | --- |
+| `multilinetext` | A string up to 4,000 characters | Enter inserts a line break. CRLF and CR become LF. Blank lines and leading and trailing spaces are retained. Other control characters are rejected. |
+| `image` | An embedded picture identifier such as `img-…`, or null | Choose an existing picture, browse for a PNG/JPEG, or select **(none)**. Family files carry one copy of each referenced picture, including images used by nested families. A project stores one canonical picture and shares it among parameters and materials. |
+| `currency` | A signed decimal string such as `"132.4950"` | The amount is stored in ten-thousandths, from `-922337203685477.5808` to `922337203685477.5807`. Whole JSON integers also work. Formulas use the family's numeric evaluator and round the result at assignment, with halfway values rounded away from zero. The numeric field uses a decimal point and displays four places. |
+
+For example, a type may set `"Unit Price": "89.9500"`, while an instance supplies its own installation instructions or photograph. The family's shared-parameter dictionary can declare these kinds as `MULTILINETEXT`, `IMAGE` and `CURRENCY`. Existing Text fields retain their single-line rules.
 
 ## Exit test (F10)
 
@@ -2469,6 +2505,7 @@ planes, components hosted on them or on faces (Place on Face), and where a compo
 `family/`:
 
 - `family/planes.rs`: reference planes and lines, forms' hosts.
+- `family/host_faces.rs` resolves the implicit wall faces for dimensions of doors and windows.
 - `family/origin.rs`: its origin, the insertion point it stands by, and its instances kept where they stand when it moves (O1).
 - `family/options.rs`: Family Category and Parameters' options.
 - `family/views.rs`: a family's plans and elevations.

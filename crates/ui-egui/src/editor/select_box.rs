@@ -323,7 +323,7 @@ impl FamilyEditor {
             let gone = guids(|p| if let Picked::ModelLine(g) = p { Some(g) } else { None });
             self.model_lines.retain(|l| !gone.contains(&l.guid));
             for g in &gone {
-                self.forget_reference(*g);
+                self.forget_geometry_reference(*g);
             }
             for g in guids(|p| if let Picked::Line(g) = p { Some(g) } else { None }) {
                 self.delete_line(g)?;

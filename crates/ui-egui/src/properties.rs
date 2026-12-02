@@ -2926,6 +2926,21 @@ impl BimApp {
         None
     }
 
+    /// Retain the note only while this selection's field is being edited. A different row can gain focus before this one draws.
+    fn family_note(&mut self, ui: &mut Ui, owner: UiId, name: &str, current: &str, label: UiId) -> Option<String> {
+        let wid = ui.make_persistent_id((owner, name));
+        let mut typed = self.property_notes.remove(&wid).map_or_else(|| current.to_owned(), |(_, value)| value);
+        let r = ui.add(TextEdit::multiline(&mut typed).id(wid).desired_rows(2).desired_width(f32::INFINITY)).labelled_by(label);
+        if typed != current {
+            if r.has_focus() {
+                self.property_notes.insert(wid, (ui.ctx().cumulative_frame_nr(), typed));
+            } else if r.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                return Some(typed);
+            }
+        }
+        None
+    }
+
     /// The selected components' instance parameters, while they're of one family: as its
     /// parameters name them, lengths and numbers under Dimensions, materials under Materials and
     /// Finishes, yes or no under Other; what a formula works out, shown. An edit changes them all.
@@ -2956,12 +2971,10 @@ impl BimApp {
             if !open {
                 continue;
             }
-            Frame::new().inner_margin(Margin { left: 8, right: 0, top: 2, bottom: 6 }).show(ui, |ui| {
-                Grid::new(("component", id, group)).num_columns(2).min_col_width(124.0).show(ui, |ui| {
-                    if let Some(c) = self.component_rows(ui, id, f, &values, &params, units, &materials) {
-                        change = Some(c);
-                    }
-                });
+            grid(ui, ("component", id, group), |ui| {
+                if let Some(c) = self.component_rows(ui, id, f, &values, &params, units, &materials) {
+                    change = Some(c);
+                }
             });
         }
         self.apply_component_change(ids, change);
@@ -2989,6 +3002,7 @@ impl BimApp {
         units: Units,
         materials: &[String],
     ) -> Option<(String, Result<Value, String>)> {
+        let owner = self.selection.iter().fold(UiId::new("component parameters"), |key, id| key.with(self.session.model.guid(*id)));
         let shared = |k: &str| {
             let v = values.first().map_or(&Value::Null, |v| &v[k]);
             if values.iter().all(|x| &x[k] == v) { v.clone() } else { Value::Null }
@@ -3001,7 +3015,14 @@ impl BimApp {
             match p.kind {
                 // What a formula works out, or a reporting parameter reads: shown, not typed.
                 _ if p.formula.is_some() || p.reporting => {
-                    ui.label(RichText::new(shown(kind, &val, units)).color(pal().muted));
+                    ui.label(
+                        RichText::new(if p.kind == Holds::Currency {
+                            val.as_str().unwrap_or_default().to_string()
+                        } else {
+                            shown(kind, &val, units)
+                        })
+                        .color(pal().muted),
+                    );
                 }
                 // A family it nests of the parameter's category and one of its types (T24), picked.
                 Holds::FamilyType => {
@@ -3010,7 +3031,29 @@ impl BimApp {
                         change = Some((p.name.clone(), Ok(v)));
                     }
                 }
-                Holds::Text | Holds::Url => {
+                Holds::Image => {
+                    let pictures = &self.session.model.images;
+                    if let Some(result) = crate::editor::parameter_image::pick(
+                        ui,
+                        &mut self.property_picture,
+                        owner,
+                        &p.name,
+                        val.as_str().unwrap_or_default(),
+                        pictures,
+                        &BTreeMap::new(),
+                    ) {
+                        change = Some((
+                            p.name.clone(),
+                            result.map(|selection| selection.picture.as_ref().map_or_else(|| selection.value(), |pic| json!(pic))),
+                        ));
+                    }
+                }
+                Holds::MultilineText => {
+                    if let Some(typed) = self.family_note(ui, owner, &p.name, val.as_str().unwrap_or_default(), name.id) {
+                        change = Some((p.name.clone(), Ok(json!(typed))));
+                    }
+                }
+                Holds::Text | Holds::Url | Holds::Currency => {
                     if let Some(typed) = self.field(ui, id, &p.name, val.as_str().unwrap_or_default().to_string(), name.id, "") {
                         change = Some((p.name.clone(), Ok(json!(typed))));
                     }
@@ -3983,6 +4026,7 @@ fn layer_editor(ui: &mut Ui, layers: &mut Vec<LayerRow>, units: Units, materials
 /// units, a material's name, yes or no), what its formulas work out shown; Duplicate, OK, Cancel
 /// and Apply, each a `family` command.
 pub(crate) struct FamilyDialog {
+    pictures: crate::editor::parameter_image::Picker,
     family: String,
     name: String,
     /// The components that were on the type when the dialog opened; OK puts them on the type shown.
@@ -3995,7 +4039,9 @@ pub(crate) struct FamilyDialog {
     error: Option<String>,
     /// The type's values of the project's type parameters, as typed.
     project: Vec<TypeValue>,
-    /// Each family type parameter's value as the dialog opened (T24): one OK leaves as it was isn't sent.
+    /// Pictures browsed for in this dialog, installed when the type is applied.
+    images: BTreeMap<String, bimcraft_core::texture::Picture>,
+    /// The initial text of fields which keep an inherited family value until explicitly edited.
     opened: BTreeMap<String, String>,
 }
 
@@ -4011,6 +4057,8 @@ impl FamilyDialog {
                     Some(Val::Number(x)) if p.kind == Holds::YesNo => (if *x != 0.0 { "1" } else { "0" }).to_string(),
                     Some(Val::Number(x)) => format!("{}", (x * 1e6).round() / 1e6),
                     Some(Val::Text(t)) => t.clone(),
+                    Some(Val::Currency(n)) => n.to_string(),
+                    Some(Val::Empty) => String::new(),
                     // A family type as `{"family", "type"}` written out (T24); blank for none.
                     Some(v @ Val::Choice { .. }) => {
                         v.chosen().map(|(a, b)| json!({"family": a, "type": b}).to_string()).unwrap_or_default()
@@ -4029,8 +4077,23 @@ impl FamilyDialog {
         let guid = m.library.guid(&LibKind::FamilyType, &format!("{family}: {name}"));
         let own = |n: &str| m.families.get(&family).is_some_and(|f| f.parameters.iter().any(|q| q.name == n));
         let project = type_values(m, category, guid).into_iter().filter(|v| !own(&v.name)).collect();
-        let opened = fields.iter().filter(|f| f.1 == Holds::FamilyType).map(|f| (f.0.clone(), f.2.clone())).collect();
-        FamilyDialog { family, name, elements, fields, naming: Naming::None, error: None, project, opened }
+        let opened = fields
+            .iter()
+            .filter(|f| matches!(f.1, Holds::FamilyType | Holds::MultilineText | Holds::Image | Holds::Currency))
+            .map(|f| (f.0.clone(), f.2.clone()))
+            .collect();
+        FamilyDialog {
+            pictures: Default::default(),
+            family,
+            name,
+            elements,
+            fields,
+            naming: Naming::None,
+            error: None,
+            project,
+            opened,
+            images: BTreeMap::new(),
+        }
     }
 
     /// The dialog showing type `name` as the model has it now.
@@ -4049,17 +4112,27 @@ impl FamilyDialog {
             }
         }
         for (key, kind, typed, ..) in self.fields.iter().filter(|f| !f.3 && f.1 != Holds::FamilyType) {
+            if name == self.name && self.opened.get(key) == Some(typed) {
+                continue;
+            }
             let v = match kind {
                 Holds::Length => json!(units.parse(typed).ok_or_else(|| tf("{}: `{}` is not a length", &[key, typed]))?),
                 Holds::Number | Holds::Angle | Holds::Integer | Holds::Area | Holds::Volume => {
                     json!(number(typed).ok_or_else(|| tf("{}: `{}` is not a number", &[key, typed]))?)
                 }
                 Holds::YesNo => json!(typed == "1"),
-                Holds::Material | Holds::Text | Holds::Url | Holds::FamilyType => json!(typed),
+                Holds::Material | Holds::Text | Holds::Url | Holds::FamilyType | Holds::MultilineText => json!(typed),
+                Holds::Currency => json!(bimcraft_core::family::Currency::parse(typed)?),
+                Holds::Image if typed.is_empty() => Value::Null,
+                Holds::Image => json!(typed),
             };
             set.insert(key.clone(), v);
         }
-        Ok(json!({"name": self.family, "types": {name: set}}))
+        let mut p = json!({"name": self.family, "types": {name: set}});
+        if !self.images.is_empty() {
+            p["images"] = json!(self.images);
+        }
+        Ok(p)
     }
 }
 
@@ -4067,6 +4140,7 @@ impl BimApp {
     /// Type Properties for a family's type, while it's open.
     pub(crate) fn family_type_properties(&mut self, ctx: &Context) {
         let Some(mut d) = self.family_dialog.take() else { return };
+        d.pictures.advance(ctx.cumulative_frame_nr());
         let model = Arc::clone(&self.session.model);
         let names: Vec<String> = model.families.get(&d.family).map(|f| f.types.keys().cloned().collect()).unwrap_or_default();
         let materials: Vec<String> = model.materials.keys().cloned().collect();
@@ -4076,9 +4150,8 @@ impl BimApp {
                 asked = typeprops::head(ui, "family-type", &d.family, &names, &d.name, &mut d.naming, true);
                 let below = typeprops::foot_height(ui, d.error.is_some());
                 // Each parameter under its group: its own, else the one its kind goes under.
-                let groups = Under::listed(d.fields.iter().map(|f| f.4.clone()));
                 typeprops::table(ui, "family-type", below, |tb| {
-                    for g in groups {
+                    for g in Under::listed(d.fields.iter().map(|field| field.4.clone())) {
                         tb.group(g.label());
                         for (key, kind, typed, computed, _) in d.fields.iter_mut().filter(|f| f.4 == g) {
                             match kind {
@@ -4088,6 +4161,36 @@ impl BimApp {
                                     let mut on = typed == "1";
                                     tb.check(key, &mut on);
                                     *typed = (if on { "1" } else { "0" }).to_string();
+                                }
+                                Holds::MultilineText => {
+                                    tb.row(key, |ui, label| {
+                                        ui.add(TextEdit::multiline(typed).desired_rows(2).desired_width(f32::INFINITY)).labelled_by(label)
+                                    });
+                                }
+                                Holds::Image => {
+                                    let selected = tb
+                                        .row(key, |ui, _| {
+                                            crate::editor::parameter_image::pick(
+                                                ui,
+                                                &mut d.pictures,
+                                                (&d.family, &d.name),
+                                                key,
+                                                typed,
+                                                &model.images,
+                                                &d.images,
+                                            )
+                                        })
+                                        .flatten();
+                                    match selected {
+                                        Some(Ok(choice)) => {
+                                            *typed = choice.key;
+                                            if let Some(pic) = choice.picture {
+                                                d.images.insert(typed.clone(), pic);
+                                            }
+                                        }
+                                        Some(Err(e)) => d.error = Some(e),
+                                        None => {}
+                                    }
                                 }
                                 Holds::Material => tb.pick(key, typed, &materials),
                                 Holds::Length => tb.text(key, typed, model.units.name()),
@@ -4104,7 +4207,7 @@ impl BimApp {
                                         .unwrap_or_default();
                                     tb.choice(key, typed, &choices);
                                 }
-                                Holds::Number | Holds::Integer | Holds::Text | Holds::Url => tb.text(key, typed, ""),
+                                Holds::Number | Holds::Integer | Holds::Text | Holds::Url | Holds::Currency => tb.text(key, typed, ""),
                             }
                         }
                     }

@@ -27,6 +27,7 @@ const LOCK_NONE: &str = msg!("Only a parameter that labels a dimension, and that
 /// Name and Parameter Properties dialogs it opens over itself.
 #[derive(Default)]
 pub(crate) struct TypesDialog {
+    pictures: super::parameter_image::Picker,
     search: String,
     collapsed: BTreeSet<Under>,
     /// The parameter selected, by name: what Edit, Delete, Move Up and Move Down act on.
@@ -164,6 +165,7 @@ impl FamilyEditor {
     /// Family Types closed: what it opened over itself goes with it.
     pub(super) fn types_closed(&mut self) {
         let d = &mut self.types_dialog;
+        d.pictures = Default::default();
         (d.naming, d.editing, d.said, d.refused) = (None, None, None, None);
     }
 
@@ -196,6 +198,7 @@ impl FamilyEditor {
 
 /// Family Types' body: the Type name row, the search, the table and the buttons under it, and what was refused.
 pub(super) fn body(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>, materials: &[String]) {
+    ed.types_dialog.pictures.advance(ui.ctx().cumulative_frame_nr());
     ed.picked = ed.picked.min(ed.types.len().saturating_sub(1));
     type_row(ed, ui);
     ui.add_space(4.0);
@@ -209,7 +212,7 @@ pub(super) fn body(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>, materi
         ui.label(RichText::new(note).color(pal().muted));
     }
     ui.separator();
-    table(ed, ui, materials);
+    table(ed, ui, materials, base);
     ui.add_space(6.0);
     buttons(ed, ui, base);
     // Said in the dialog: the view's would be under it. One line, the most pressing.
@@ -254,7 +257,7 @@ fn type_row(ed: &mut FamilyEditor, ui: &mut Ui) {
 }
 
 /// The table: a heading per group with rows, in the palette's order, each heading folding its rows.
-fn table(ed: &mut FamilyEditor, ui: &mut Ui, materials: &[String]) {
+fn table(ed: &mut FamilyEditor, ui: &mut Ui, materials: &[String], base: &Model) {
     let values = ed.values();
     let h = ui.spacing().interact_size.y;
     Grid::new("family-types-head").num_columns(4).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
@@ -282,7 +285,7 @@ fn table(ed: &mut FamilyEditor, ui: &mut Ui, materials: &[String]) {
         }
         Grid::new(("family-types-group", g.label())).num_columns(4).striped(true).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
             for i in rows {
-                if row(ed, ui, i, &values, materials) {
+                if row(ed, ui, i, &values, materials, base) {
                     select = Some(ed.params[i].name.trim().to_string());
                 }
                 ui.end_row();
@@ -298,9 +301,10 @@ fn table(ed: &mut FamilyEditor, ui: &mut Ui, materials: &[String]) {
 }
 
 /// Row `i` of the table: its name (selecting it), its value, its formula and its lock. Whether its name was clicked.
-fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, Val>, materials: &[String]) -> bool {
+fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, Val>, materials: &[String], base: &Model) -> bool {
     let h = ui.spacing().interact_size.y;
-    let FamilyEditor { params, types, picked, types_dialog, dimensions, nested, .. } = ed;
+    let owner = egui::Id::new((&ed.name, ed.types.get(ed.picked).map(|(name, _)| name)));
+    let FamilyEditor { params, types, picked, types_dialog, dimensions, nested, images, .. } = ed;
     let p = &mut params[i];
     let name = p.name.trim().to_string();
     // Revit marks an instance parameter's: what is typed is the value a new instance starts with.
@@ -351,6 +355,25 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
                     options.extend(materials.iter().cloned());
                     if let Some(m) = cell(ui, VALUE_W, |ui| pick(ui, value_label, &text, &options)) {
                         text = m;
+                    }
+                }
+                Holds::MultilineText => {
+                    let r = ui.add(TextEdit::multiline(&mut text).desired_rows(2).desired_width(VALUE_W));
+                    r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &value_label));
+                }
+                Holds::Image => {
+                    if let Some(result) = cell(ui, VALUE_W, |ui| {
+                        super::parameter_image::pick(ui, &mut types_dialog.pictures, owner, &value_label, &text, &base.images, images)
+                    }) {
+                        match result {
+                            Ok(selection) => {
+                                text = selection.key;
+                                if let Some(picture) = selection.picture {
+                                    images.insert(text.clone(), picture);
+                                }
+                            }
+                            Err(e) => types_dialog.said = Some(e),
+                        }
                     }
                 }
                 _ => field(ui, value_label, &mut text, VALUE_W),
