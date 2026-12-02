@@ -455,6 +455,7 @@ fn made(r: &Room, part: Part, ty: &str, offset: f64, boundary: Vec<P2>, openings
             shape: Default::default(),
             params,
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         }),
         Part::Ceiling => Element::Ceiling(Ceiling {
             type_name: ty.into(),
@@ -465,6 +466,7 @@ fn made(r: &Room, part: Part, ty: &str, offset: f64, boundary: Vec<P2>, openings
             sketch: Vec::new(),
             params,
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         }),
     }
 }

@@ -101,7 +101,23 @@ pub struct Meter {
     builds: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    static VALIDATION_BUILD_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The largest number of nested builds in one completed family validation since the last reading on this test thread.
+#[cfg(test)]
+pub(crate) fn take_validation_build_peak() -> usize {
+    VALIDATION_BUILD_PEAK.replace(0)
+}
+
 impl Meter {
+    #[cfg(test)]
+    pub(super) fn record_validation(&self) {
+        VALIDATION_BUILD_PEAK.set(VALIDATION_BUILD_PEAK.get().max(self.builds));
+    }
+
     fn spend(&mut self) -> Result<(), String> {
         self.builds += 1;
         if self.builds > MAX_NESTED_BUILDS {
@@ -165,6 +181,10 @@ pub fn find<'a>(list: &'a [NestedFamily], name: &str) -> Option<&'a NestedFamily
     list.iter().find(|n| n.name == name)
 }
 
+fn choice_error(i: usize, source: &str, (family, ty): (&str, &str), error: String) -> String {
+    format!("nested instance {}: parameter `{source}` picks `{family}`'s type `{ty}`: {error}", i + 1)
+}
+
 impl Family {
     /// The family it nests under `name`.
     pub fn nested_family(&self, name: &str) -> Option<&NestedFamily> {
@@ -174,11 +194,15 @@ impl Family {
     /// The families it nests of category `of`, each with each of its types, in the order it nests them: what a family type
     /// parameter of that category may pick (T24).
     pub fn choices(&self, of: Category) -> Vec<(String, String)> {
+        self.choice_names(of).map(|(family, ty)| (family.to_owned(), ty.to_owned())).collect()
+    }
+
+    fn choice_names(&self, of: Category) -> impl Iterator<Item = (&str, &str)> {
         self.nested
             .iter()
-            .filter(|n| n.family.category == of)
-            .flat_map(|n| n.family.types.keys().map(|t| (n.name.clone(), t.clone())))
-            .collect()
+            .filter(move |n| n.family.category == of)
+            .flat_map(|n| n.family.types.keys().map(move |ty| (n.name.as_str(), ty.as_str())))
+            .filter(|(family, ty)| valid_choice_names(family, ty))
     }
 
     /// Whether `v` is a value family type parameter `p` may hold: none, or a family it nests of `p`'s category and one of that
@@ -231,6 +255,157 @@ impl Family {
     /// (T24), else its own.
     pub fn chosen<'a>(&self, inst: &'a NestedInstance, values: &'a BTreeMap<String, Val>) -> (&'a str, &'a str) {
         inst.label.as_ref().and_then(|l| values.get(l)).and_then(Val::chosen).unwrap_or((&inst.family, &inst.type_name))
+    }
+
+    fn instance_error(&self, i: usize, values: &BTreeMap<String, Val>, error: String) -> String {
+        let inst = &self.nested_instances[i];
+        if let Some(label) = &inst.label {
+            choice_error(i, label, self.chosen(inst, values), error)
+        } else {
+            format!("nested instance {}: {error}", i + 1)
+        }
+    }
+
+    /// The settable parameter supplying a choice for these values, following the active arms of choice formulas.
+    fn choice_source<'a>(&'a self, mut p: &'a Parameter, values: &BTreeMap<String, Val>) -> Result<&'a Parameter, String> {
+        // Resolution already checked these values, including the depth of unresolved dependencies.
+        for _ in 0..self.parameters.len() {
+            let Some(formula) = &p.formula else { return Ok(p) };
+            let source = choose(formula, &mut |n| values.get(n).cloned().ok_or_else(|| not_a_parameter(n, &self.parameters)))?;
+            p = self.parameters.iter().find(|q| q.name == source).ok_or_else(|| not_a_parameter(&source, &self.parameters))?;
+        }
+        Err(format!("`{}`'s formula comes back to itself", p.name))
+    }
+
+    /// Try each alternative with the bindings of the instance that would use it. Changing one source at a time keeps
+    /// associations and choice formulas in step, without multiplying independent selectors across the family.
+    pub(super) fn check_bound_choices(
+        &self,
+        flexed: &Family,
+        ty: &str,
+        values: &BTreeMap<String, Val>,
+        meter: &mut Meter,
+        built: &mut usize,
+    ) -> Result<(), String> {
+        for (i, inst) in self.nested_instances.iter().enumerate() {
+            if inst.params.is_empty() {
+                continue;
+            }
+            if let Some(visible) = &inst.visible
+                && number(visible, values, &mut HashMap::new())? == 0.0
+            {
+                continue;
+            }
+            let mut sources = BTreeMap::new();
+            for p in self.parameters.iter().filter(|p| p.kind == Kind::FamilyType) {
+                let bound = inst.params.values().any(|e| matches!(e, Expr::Formula(name) if *name == p.name));
+                if bound || inst.label.as_ref() == Some(&p.name) {
+                    let source = self.choice_source(p, values)?;
+                    let (_, forwarded) = sources.entry(&source.name).or_insert((source.of.unwrap_or_default(), false));
+                    *forwarded |= bound;
+                }
+            }
+            for (source, (of, forwarded)) in sources {
+                // For a fixed child whose only binding is this selector, the child's own validation already covered
+                // the named geometries at its defaults. Its plan text can still change when it spells the forwarded choice.
+                let check_geometry = inst.label.is_some() || inst.params.len() > 1;
+                if !check_geometry && let Some(binding) = inst.params.keys().next() {
+                    self.check_bound_choice_text(i, ty, source, of, binding, values)?;
+                }
+                let choices = check_geometry.then(|| self.choice_names(of)).into_iter().flatten().map(Some);
+                // A labelled instance's own fallback is in this catalog. Forwarding none can reach a fallback
+                // available only in the child, with the other parameters supplied by this instance.
+                for pick in choices.chain(forwarded.then_some(None)) {
+                    if values.get(source).and_then(Val::chosen) == pick {
+                        continue;
+                    }
+                    *built += self.bound_choice_triangles(flexed, i, ty, source, pick, meter).map_err(|e| match pick {
+                        Some(pick) => choice_error(i, source, pick, e),
+                        None => format!("nested instance {}: parameter `{source}` passes no choice: {e}", i + 1),
+                    })?;
+                    if *built > MAX_BUILT {
+                        return Err(format!(
+                            "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// With a single Family Type association, only fields that read it can lengthen a label. All such fields take
+    /// the same name, including through choice formulas. Trying the longest name therefore checks every named value.
+    fn check_bound_choice_text(
+        &self,
+        i: usize,
+        ty: &str,
+        source: &str,
+        of: Category,
+        binding: &str,
+        values: &BTreeMap<String, Val>,
+    ) -> Result<(), String> {
+        let Some((child, own, placed)) = self.placed_instance(i, values)? else { return Ok(()) };
+        if !placed.level() {
+            return Ok(());
+        }
+        let mut labels = Vec::new();
+        let mut read = HashMap::new();
+        for (index, symbol) in child.symbols.iter().enumerate() {
+            let Some(text) = &symbol.text else { continue };
+            if let Some(visible) = &symbol.visible
+                && number(visible, &own, &mut read)? == 0.0
+            {
+                continue;
+            }
+            for field in fields(&text.value)? {
+                if let Some(p) = child.parameters.iter().find(|p| p.name == field && p.kind == Kind::FamilyType)
+                    && child.choice_source(p, &own)?.name == binding
+                {
+                    labels.push(index);
+                    break;
+                }
+            }
+        }
+        if labels.is_empty() {
+            return Ok(());
+        }
+        let Some(pick) = self.choice_names(of).max_by_key(|(family, ty)| family.chars().count() + ty.chars().count()) else {
+            return Ok(());
+        };
+        if values.get(source).and_then(Val::chosen) == Some(pick) {
+            return Ok(());
+        }
+        let check = || {
+            let trial = self.bound_choice_values(ty, source, Some(pick))?;
+            let (child, own) = self.chosen_values(&self.nested_instances[i], &trial)?;
+            for index in labels {
+                child.symbol_mark(index, &own, None)?;
+            }
+            Ok(())
+        };
+        check().map_err(|e| choice_error(i, source, pick, e))
+    }
+
+    fn bound_choice_values(&self, ty: &str, source: &str, pick: Option<(&str, &str)>) -> Result<BTreeMap<String, Val>, String> {
+        let choice = pick.map_or_else(Val::no_choice, |(family, ty)| Val::Choice { family: family.into(), type_name: ty.into() });
+        // Reporting dimensions measure from the authored references, just as they do on a placed component.
+        self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))
+    }
+
+    fn bound_choice_triangles(
+        &self,
+        flexed: &Family,
+        i: usize,
+        ty: &str,
+        source: &str,
+        pick: Option<(&str, &str)>,
+        meter: &mut Meter,
+    ) -> Result<usize, String> {
+        let trial = self.bound_choice_values(ty, source, pick)?;
+        // Placement draws plan symbols on the authored frame and builds solid geometry on the flexed frame.
+        self.instance_marks(i, &trial, None, meter)?;
+        Ok(flexed.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
     }
 
     /// The families nested instance `inst` may show: those of its label's category where it is labelled, else its own.
@@ -308,17 +483,23 @@ impl Family {
                     },
                     Expr::Number(_) => Val::no_choice(),
                 }
+            } else if p.kind == Kind::Currency
+                && let Expr::Formula(s) = e
+                && let Some(v @ Val::Currency(_)) = values.get(s.as_str())
+            {
+                v.clone()
             } else if p.kind.text() {
                 match e {
                     Expr::Formula(s) => match values.get(s.as_str()) {
-                        Some(Val::Text(t)) if self.parameters.iter().any(|q| q.name == *s) => Val::Text(t.clone()),
+                        Some(v) if self.parameters.iter().any(|q| q.name == *s && q.kind == p.kind) => v.clone(),
+                        _ if p.kind == Kind::MultilineText => Val::Text(super::multiline(s)?),
                         _ => Val::Text(s.clone()),
                     },
                     Expr::Number(x) => Val::Text(x.to_string()),
                 }
             } else {
                 let x = number(e, values, &mut read).map_err(|e| format!("`{name}`: {e}"))?;
-                Val::Number(if p.kind == Kind::Integer { x.round() } else { x })
+                super::computed_value(p.kind, x)?
             };
             out.insert(name.clone(), v);
         }
@@ -373,7 +554,7 @@ impl Family {
     pub(super) fn nested_pieces(&self, values: &BTreeMap<String, Val>, meter: &mut Meter) -> Result<Vec<Piece>, String> {
         let mut out = Vec::new();
         for i in 0..self.nested_instances.len() {
-            out.extend(self.instance_built(i, values, meter).map_err(|e| format!("nested instance {}: {e}", i + 1))?);
+            out.extend(self.instance_built(i, values, meter).map_err(|e| self.instance_error(i, values, e))?);
         }
         Ok(out)
     }
@@ -487,7 +668,7 @@ impl Family {
     ) -> Result<Vec<Tagged>, String> {
         let mut out = Vec::new();
         for i in 0..self.nested_instances.len() {
-            out.extend(self.instance_marks(i, values, detail, meter)?);
+            out.extend(self.instance_marks(i, values, detail, meter).map_err(|e| self.instance_error(i, values, e))?);
         }
         Ok(out)
     }
@@ -506,8 +687,7 @@ impl Family {
         {
             return Ok(Vec::new());
         }
-        let who = |e: String| format!("nested instance {}: {e}", i + 1);
-        let Some((nested, own, placed)) = self.placed_instance(i, values).map_err(who)? else { return Ok(Vec::new()) };
+        let Some((nested, own, placed)) = self.placed_instance(i, values)? else { return Ok(Vec::new()) };
         if !placed.level() {
             return Ok(Vec::new());
         }
@@ -516,7 +696,7 @@ impl Family {
             let q = placed.point([p.0, p.1, 0.0]);
             P2(q[0], q[1])
         };
-        Ok(nested.marks_metered(&own, detail, meter).map_err(who)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
+        Ok(nested.marks_metered(&own, detail, meter)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
     }
 
     /// Whether a plan at `detail` draws plan marks of nested instance `i`, sized by `values` (the host's), where it stands
@@ -782,7 +962,9 @@ impl Family {
             let Expr::Formula(s) = e else {
                 return Err(format!("{who}: `{name}` is {}: it takes words or a parameter's name, not a number", p.kind.said()));
             };
-            if s.chars().count() > MAX_TEXT || s.chars().any(char::is_control) {
+            if p.kind == Kind::MultilineText {
+                super::multiline(s)?;
+            } else if s.chars().count() > MAX_TEXT || s.chars().any(char::is_control) {
                 return Err(format!("{who}: `{name}`: words of up to {MAX_TEXT} characters on one line"));
             }
             match self.parameters.iter().find(|q| q.name == *s) {
@@ -794,6 +976,9 @@ impl Family {
                     ));
                 }
                 Some(_) => {}
+                None if p.kind == Kind::Image => {
+                    super::parameter_values::image_value(&serde_json::json!(s))?;
+                }
                 None if p.kind == Kind::Material && !has_material(s) => {
                     return Err(format!("{who}: `{name}`: there's no material or material parameter `{s}`"));
                 }
