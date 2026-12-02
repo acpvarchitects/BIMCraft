@@ -1178,7 +1178,7 @@ pub struct Family {
     /// placed at when it is given none.
     #[serde(default, skip_serializing_if = "options::is_zero")]
     pub default_elevation: f64,
-    /// Revit's Cut with Voids When Loaded: kept for a project's voids cutting it (not read yet).
+    /// A project component of this family may cut a wall that names it in its Cut Geometry ties.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_with_voids_when_loaded: bool,
     /// Revit's Shared, for nested families: kept (not read yet).
@@ -2659,7 +2659,10 @@ impl Family {
         let (mut read, mut built, mut cuts) = (HashMap::new(), 0, csg::Meter::default());
         let mut solving = constraints::Meter::default();
         let mut meter = nested::Meter::default();
-        let has_bindings = self.nested_instances.iter().any(|instance| !instance.params.is_empty());
+        let has_choice_trials = self.nested_instances.iter().any(|instance| !instance.params.is_empty())
+            || (self.nested.iter().any(NestedFamily::can_cut_host)
+                && self.forms.iter().any(|form| !form.void)
+                && self.nested_instances.iter().any(|instance| instance.label.is_some()));
         let mut choice_triangles = HashMap::new();
         for (t, set) in &self.types {
             let pieces = self
@@ -2670,7 +2673,7 @@ impl Family {
                     self.check_pivot_values(&v)?;
                     // Its dimensions solved for the type: what they hold built where they put it.
                     let flexed = self.flexed_with(&v, &mut solving).map_err(|e| e.to_string())?;
-                    if has_bindings {
+                    if has_choice_trials {
                         // A trial reads the type's authored inputs again with a different choice selected. Formula outputs
                         // can change with that choice. An omitted input and its explicit default describe the same trial.
                         let inputs: Vec<_> = self
@@ -2697,16 +2700,8 @@ impl Family {
                         }
                     }
                     let mut pieces = match flexed {
-                        Cow::Borrowed(_) => {
-                            let mut p = self.build(&v, &mut read, &mut cuts)?;
-                            p.extend(self.nested_pieces(&v, &mut meter)?);
-                            p
-                        }
-                        Cow::Owned(f) => {
-                            let mut p = f.build(&v, &mut HashMap::new(), &mut cuts)?;
-                            p.extend(f.nested_pieces(&v, &mut meter)?);
-                            p
-                        }
+                        Cow::Borrowed(_) => self.build_with_nested(&v, &mut read, &mut cuts, &mut meter)?,
+                        Cow::Owned(f) => f.build_with_nested(&v, &mut HashMap::new(), &mut cuts, &mut meter)?,
                     };
                     pieces.shrink_to_fit();
                     Ok(pieces)
@@ -2895,6 +2890,22 @@ impl Family {
         Ok(out)
     }
 
+    /// The flexed host's own solids followed by the visible pieces of its nested instances.
+    pub(crate) fn build_with_nested<'a>(
+        &'a self,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        meter: &mut nested::Meter,
+    ) -> Result<Vec<Piece>, String> {
+        if self.nested.iter().any(|entry| entry.cut_host) && self.forms.iter().any(|form| !form.void) {
+            return self.build_cut_by_nested(values, read, cuts, meter);
+        }
+        let mut pieces = self.build(values, read, cuts)?;
+        pieces.extend(self.nested_pieces(values, meter)?);
+        Ok(pieces)
+    }
+
     /// Its visible forms' solids, sized by `values`, less what its voids cut.
     pub fn pieces(&self, values: &BTreeMap<String, Val>) -> Result<Vec<Piece>, String> {
         self.pieces_at(values, None)
@@ -2921,8 +2932,7 @@ impl Family {
         meter: &mut nested::Meter,
     ) -> Result<Vec<Piece>, String> {
         let flexed = self.flexed(values).map_err(|e| e.to_string())?;
-        let mut pieces = flexed.build(values, &mut HashMap::new(), &mut csg::Meter::default())?;
-        pieces.extend(flexed.nested_pieces(values, meter)?);
+        let mut pieces = flexed.build_with_nested(values, &mut HashMap::new(), &mut csg::Meter::default(), meter)?;
         if let Some(definition) = &self.adaptive {
             pieces.extend(definition.evaluate(values, placement.unwrap_or(&definition.preview)).pieces());
         }
@@ -3088,15 +3098,16 @@ impl Family {
         read: &mut HashMap<&'a str, Result<Node, String>>,
         cuts: &mut csg::Meter,
     ) -> Result<Vec<Piece>, String> {
-        Ok(self.build_of(values, read, cuts)?.into_iter().map(|(_, p)| p).collect())
+        Ok(self.build_of(values, read, cuts, &[])?.into_iter().map(|(_, p)| p).collect())
     }
 
     /// [`Family::build`], each piece with its form's place in the list.
-    pub(crate) fn build_of<'a>(
+    fn build_of<'a>(
         &'a self,
         values: &BTreeMap<String, Val>,
         read: &mut HashMap<&'a str, Result<Node, String>>,
         cuts: &mut csg::Meter,
+        nested: &[nested::HostCutter],
     ) -> Result<Vec<(usize, Piece)>, String> {
         let (mut out, mut voids): (Vec<Piece>, HashMap<usize, kernel::Mesh>) = (Vec::new(), HashMap::new());
         // The form each piece is of, as its place in the list: invisible forms have no piece, so the two differ (FE-16).
@@ -3140,19 +3151,83 @@ impl Family {
         let voids: HashMap<usize, kernel::MeshSolid> = voids.into_iter().map(|(i, t)| (i, solid_of(t))).collect();
         let solids: HashMap<usize, kernel::MeshSolid> = solids.into_iter().map(|(i, t)| (i, solid_of(t))).collect();
         for (piece, &form) in out.iter_mut().zip(&of) {
+            // A disjoint nested cutter never enters the kernel. Test each pair against the original body's bounds.
+            let bounds = if nested.is_empty() {
+                None
+            } else {
+                cuts.spend(piece.tris.len() * 3 + nested.len())?;
+                Some(csg::bounds(&piece.tris))
+            };
+            let mut nearby = nested.iter().filter(|cut| bounds.is_some_and(|b| !csg::boxes_miss(b, cut.bounds))).peekable();
+            let source = &self.forms[form];
+            let profile = if nearby.peek().is_some() && source.mesh.is_empty() && source.kind() == forms::FormKind::Extrusion {
+                let ends = [number(&source.from, values, read)?, number(&source.to, values, read)?];
+                self.shape(form, values, read, &mut shapes)
+                    .zip(self.frame(&source.host).ok())
+                    .map(|(regions, frame)| (regions, frame, ends))
+            } else {
+                None
+            };
+            // Compute each island's bounds once, when a cutter first reaches this form.
+            let profile = profile.as_ref();
+            let mut islands = None;
+            let mut reaches = |cut: &nested::HostCutter, cuts: &mut csg::Meter| {
+                let Some((regions, frame, ends)) = profile else { return Ok(true) };
+                let islands = match &mut islands {
+                    Some(ready) => ready,
+                    slot @ None => slot.insert(nested::profile_islands(regions, cuts)?),
+                };
+                cut.reaches_islands(frame, islands, *ends, cuts)
+            };
             let mut done: BTreeSet<usize> = BTreeSet::new();
-            if let Some(d) = drilling().then(|| self.drill(form, &piece.tris, &voids, values, read, &mut shapes, &mut checks)).flatten() {
-                let (bottom, top) = heights(&d.tris);
-                piece.caps = d.tris.len();
-                (piece.tris, piece.bottom, piece.top, piece.round) = (d.tris, bottom, top, false);
-                (piece.faces, piece.keys) = (d.faces, d.keys);
-                done = d.holes.iter().map(|(by, _)| *by).collect();
+            let mut first = None;
+            if drilling() && !voids.is_empty() {
+                // One reaching child rules out drilling. Later children only need projecting if a body survives to cut.
+                for cut in nearby.by_ref() {
+                    if reaches(cut, cuts)? {
+                        first = Some(cut);
+                        break;
+                    }
+                }
+                if first.is_none()
+                    && let Some(d) = self.drill(form, &piece.tris, &voids, values, read, &mut shapes, &mut checks)
+                {
+                    let (bottom, top) = heights(&d.tris);
+                    piece.caps = d.tris.len();
+                    (piece.tris, piece.bottom, piece.top, piece.round) = (d.tris, bottom, top, false);
+                    (piece.faces, piece.keys) = (d.faces, d.keys);
+                    done = d.holes.iter().map(|(by, _)| *by).collect();
+                }
             }
-            for by in self.cutters(form) {
-                if done.contains(&by) {
+            let own = self
+                .cutters(form)
+                .into_iter()
+                .filter(|by| !done.contains(by))
+                .filter_map(|by| voids.get(&by).or_else(|| solids.get(&by)).map(|cutter| (cutter, by, None)));
+            let children = first
+                .into_iter()
+                .map(|cut| (cut, true))
+                .chain(nearby.map(|cut| (cut, false)))
+                .map(|(cut, checked)| (&cut.solid, cut.form, Some((cut, checked))));
+            let mut candidates = own.chain(children).peekable();
+            let mut remaining_bounds = None;
+            while let Some((cutter, by, child)) = candidates.next() {
+                if let Some(bounds) = remaining_bounds {
+                    let tool_bounds = if let Some((cut, _)) = child {
+                        cut.bounds
+                    } else {
+                        cuts.spend(cutter.mesh.tris.len() * 3)?;
+                        csg::bounds(&cutter.mesh.tris)
+                    };
+                    if csg::boxes_miss(bounds, tool_bounds) {
+                        continue;
+                    }
+                }
+                if let Some((cut, false)) = child
+                    && !reaches(cut, cuts)?
+                {
                     continue;
                 }
-                let Some(cutter) = voids.get(&by).or_else(|| solids.get(&by)) else { continue };
                 let body = solid_of(kernel::Mesh {
                     tris: std::mem::take(&mut piece.tris),
                     caps: 0,
@@ -3161,9 +3236,22 @@ impl Family {
                 });
                 let cut = k.cut(&body, cutter, cuts).map(|s| s.mesh);
                 (piece.tris, piece.faces, piece.keys) = (body.mesh.tris, body.mesh.faces, body.mesh.keys);
-                let made = cut.map_err(|e| format!("form {}: {}", by + 1, e.0))?;
+                let made = cut.map_err(|e| match child {
+                    Some((cut, _)) => self.instance_error(cut.instance, values, format!("form {}: {}", by + 1, e.0)),
+                    None => format!("form {}: {}", by + 1, e.0),
+                })?;
                 if made.tris != piece.tris {
                     let kernel::Mesh { tris, faces, keys, .. } = made;
+                    if tris.is_empty() {
+                        piece.tris.clear();
+                        piece.faces.clear();
+                        piece.keys.clear();
+                        break;
+                    }
+                    if !nested.is_empty() && candidates.peek().is_some() {
+                        cuts.spend(tris.len() * 3)?;
+                        remaining_bounds = Some(csg::bounds(&tris));
+                    }
                     let (bottom, top) = heights(&tris);
                     *piece = Piece {
                         caps: tris.len(),
@@ -3596,7 +3684,7 @@ impl Family {
     /// each void that cuts the host ([`Cuts::host`]: `both` or `host`), whatever its place in the list, as a door's cuts its
     /// wall ([`Family::host_voids`], F10d); never one that cuts the forms alone. Whether one reaches its host is for where it
     /// stands to say: one that doesn't cuts nothing. Revit's face-based families always cut their host with such voids,
-    /// whatever `cut_with_voids_when_loaded` says (that is the project's voids cutting it). Before, a `both` void listed after
+    /// whatever `cut_with_voids_when_loaded` says (that permission applies to explicit project wall cuts). Before, a `both` void listed after
     /// a solid it overlapped, by their boxes, cut the face no more: a face-hosted component came only with 19, so no file
     /// holds one placed by that rule, and none needs a step.
     pub fn face_voids(&self, values: &BTreeMap<String, Val>) -> Result<Vec<Vec<[P3; 3]>>, String> {

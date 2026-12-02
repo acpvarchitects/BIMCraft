@@ -260,6 +260,8 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// Family parameters also support `multilinetext`, `image` and `currency` (P1). A standalone family's `images` map carries
 /// the pictures its image parameters reference, including those in nested families. A project stores those pictures in
 /// its own image table. Readers that predate these kinds do not recognize their definitions. Older families need no migration.
+/// A loaded nested family can also cut its direct host (`nested[].cut_host`). Absent in existing files, it defaults off.
+/// A pre-feature 21 reader reports this field in a project's `left_out`, and its strict standalone family reader rejects it.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -5773,6 +5775,7 @@ impl Model {
             crate::curtain::starter_types(self);
             crate::curtain::corner_types(self);
         }
+        // 20 to 21: a loaded nested family's cut_host switch defaults off when absent.
         // 20 to 21: classification tables and their bindings. A file of 20 holds none, so nothing to do.
         // 20 to 21: a PDF publishing entry's Creator and Producer. A file of 20 sets neither, so nothing to do.
         // 20 to 21: a component's `tilt`. A file of 20 needs nothing: its components all stand upright or on their plane.

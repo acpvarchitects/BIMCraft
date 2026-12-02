@@ -35,7 +35,16 @@ pub struct NestedFamily {
     #[serde(default, skip_serializing_if = "Guid::is_nil")]
     pub guid: Guid,
     pub name: String,
+    /// The host-cutting voids of its placed instances cut this direct host's own solids.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_host: bool,
     pub family: Family,
+}
+
+impl NestedFamily {
+    pub(super) fn can_cut_host(&self) -> bool {
+        self.cut_host && self.family.adaptive.is_none() && self.family.forms.iter().any(|f| f.void && f.cuts().host())
+    }
 }
 
 /// An instance of a nested family placed in its host: a type of `family`, on the host's plane `host` (Ref. Level when none) at
@@ -99,6 +108,8 @@ pub enum Keep {
 #[derive(Debug, Default)]
 pub struct Meter {
     builds: usize,
+    cutter_triangles: usize,
+    cuts: csg::Meter,
 }
 
 #[cfg(test)]
@@ -147,6 +158,17 @@ impl Placed {
         std::array::from_fn(|k| self.x[k] * v[0] + self.y[k] * v[1] + self.z[k] * v[2])
     }
 
+    /// Place a mesh in host axes, keeping its faces oriented outwards.
+    fn triangles(&self, tris: &mut [[P3; 3]]) {
+        let mirrored = !self.right_handed();
+        for tri in tris {
+            *tri = tri.map(|p| self.point(p));
+            if mirrored {
+                tri.swap(1, 2);
+            }
+        }
+    }
+
     fn right_handed(&self) -> bool {
         dot(cross(self.x, self.y), self.z) > 0.0
     }
@@ -158,7 +180,243 @@ impl Placed {
 }
 
 /// A nested instance worked out: its family, that family's values, and where it stands.
-type Instanced<'a> = (&'a Family, BTreeMap<String, Val>, Placed);
+type Instanced<'a> = (&'a NestedFamily, BTreeMap<String, Val>, Placed);
+
+/// A direct child's tagged void in host axes, with the bounds used for each candidate solid.
+pub(super) struct HostCutter {
+    pub(super) solid: kernel::MeshSolid,
+    pub(super) bounds: (P3, P3),
+    pub(super) instance: usize,
+    pub(super) form: usize,
+}
+
+/// The bounds of projected cutter triangles or a profile outline, in the extrusion's axes.
+fn footprint_bounds(points: impl Iterator<Item = P2>) -> [P2; 2] {
+    points.fold([P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY)], |[lo, hi], p| {
+        [P2(lo.0.min(p.0), lo.1.min(p.1)), P2(hi.0.max(p.0), hi.1.max(p.1))]
+    })
+}
+
+fn footprints_apart([a, b]: [P2; 2], [c, d]: [P2; 2], tol: f64) -> bool {
+    a.0 > d.0 + tol || b.0 < c.0 - tol || a.1 > d.1 + tol || b.1 < c.1 - tol
+}
+
+/// A profile island and its outer bounds, shared by every cutter of this extrusion.
+pub(super) struct ProfileIsland<'a> {
+    region: &'a crate::geom::Region,
+    bounds: [P2; 2],
+}
+
+pub(super) fn profile_islands<'a>(regions: &'a [crate::geom::Region], budget: &mut csg::Meter) -> Result<Vec<ProfileIsland<'a>>, String> {
+    regions
+        .iter()
+        .map(|region| {
+            budget.spend(region.outer.len())?;
+            Ok(ProfileIsland { region, bounds: footprint_bounds(region.outer.iter().copied()) })
+        })
+        .collect()
+}
+
+/// A closed island intersects a rectangle if its boundary crosses or lies in the rectangle, or if
+/// the island encloses the rectangle. Holes are resolved against the actual cutter faces later.
+fn bounds_reach_island([lo, hi]: [P2; 2], islands: &[ProfileIsland<'_>], tol: f64, budget: &mut csg::Meter) -> Result<bool, String> {
+    let (lo, hi) = (lo - P2(tol, tol), hi + P2(tol, tol));
+    for island in islands {
+        budget.spend(1)?;
+        if footprints_apart(island.bounds, [lo, hi], 0.0) {
+            continue;
+        }
+        let region = island.region;
+        budget.spend(region.outer.len())?;
+        if crate::geom::contains(&region.outer, lo) {
+            return Ok(true);
+        }
+        for (a, b) in crate::geom::ring_edges(&region.outer) {
+            budget.spend(4)?;
+            if crate::render::clip(a, b, lo, hi).is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Two disjoint segments are closest at an endpoint of at least one of them. Test each ring vertex
+/// against the three triangle edges and each triangle vertex against the ring edges, including edges seen end on.
+fn touches_triangle(ring: &[P2], tri: &[P2; 3], tol: f64) -> bool {
+    use crate::geom::{dist_to_segment, ring_edges};
+    rings_cross(ring, tri)
+        || ring_edges(ring).any(|(a, b)| ring_edges(tri).any(|(p, q)| dist_to_segment(a, p, q) <= tol || dist_to_segment(p, a, b) <= tol))
+}
+
+/// Project the part of one cutter face between the extrusion's end planes. The clipped polygon has at most
+/// five corners, in edge order. Also collect its intersection with the middle plane for solid containment.
+fn face_in_slab(tri: [P3; 3], ends: [f64; 2], middle: f64, polygon: &mut Vec<P2>, section: &mut Vec<(P2, P2)>) {
+    polygon.clear();
+    let [low, high] = ends;
+    let mut start = None;
+    for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+        let p = P2(a[0], a[1]);
+        let (za, zb) = (a[2], b[2]);
+        // Adjacent faces traverse their shared edge in opposite directions. Interpolate from the
+        // same endpoint so their section segments meet exactly for the ray-crossing test.
+        let (bottom, top) = if za <= zb { (a, b) } else { (b, a) };
+        let at = |z| {
+            let t = (z - bottom[2]) / (top[2] - bottom[2]);
+            P2(bottom[0] + (top[0] - bottom[0]) * t, bottom[1] + (top[1] - bottom[1]) * t)
+        };
+        if (low..=high).contains(&za) {
+            polygon.push(p);
+        }
+        let planes = if za < zb { [low, high] } else { [high, low] };
+        for z in planes {
+            if za.min(zb) < z && z < za.max(zb) {
+                polygon.push(at(z));
+            }
+        }
+        if (za > middle) != (zb > middle) {
+            let point = at(middle);
+            if let Some(first) = start.replace(point) {
+                section.push((first, point));
+            }
+        }
+    }
+}
+
+impl HostCutter {
+    /// A single cutter/profile pair, including the cost of finding the islands' bounds.
+    #[cfg(test)]
+    fn reaches_profile(
+        &self,
+        frame: &Frame,
+        regions: &[crate::geom::Region],
+        ends: [f64; 2],
+        budget: &mut csg::Meter,
+    ) -> Result<bool, String> {
+        self.reaches_islands(frame, &profile_islands(regions, budget)?, ends, budget)
+    }
+
+    /// Whether this cutter's footprint in the extrusion's plane meets any filled profile region.
+    /// A cutter wholly inside an existing hole or between islands leaves profile drilling available.
+    pub(super) fn reaches_islands(
+        &self,
+        frame: &Frame,
+        islands: &[ProfileIsland<'_>],
+        ends: [f64; 2],
+        budget: &mut csg::Meter,
+    ) -> Result<bool, String> {
+        // Invert the frame of the actual extrusion. A reference line may end just off its host plane,
+        // so taking dot products along its axes need not invert Frame::point.
+        let (x, y) = (cross(frame.y, frame.z), cross(frame.z, frame.x));
+        let det = dot(frame.x, x);
+        if !det.is_finite() || det.abs() < 1e-12 {
+            return Ok(true); // Let the kernel decide when the projection is singular or ill-conditioned.
+        }
+        let z = cross(frame.x, frame.y);
+        let project = |p| {
+            let d = sub(p, frame.origin);
+            [dot(d, x) / det, dot(d, y) / det, dot(d, z) / det]
+        };
+        // Convert the kernel's world-space tolerance into this frame, including along the extrusion axis.
+        let tol = csg::EPS * (dot(x, x).max(dot(y, y)) + dot(x, y).abs()).sqrt() / det.abs();
+        // All of the cutter projects into the rectangle spanned by its eight world-space bounds corners.
+        // If an outer ring neither enters nor contains that rectangle, no face can reach that island.
+        budget.spend(8)?;
+        let (lo, hi) = self.bounds;
+        let [lo, hi] = footprint_bounds((0..8).map(|corner| {
+            let world = std::array::from_fn(|axis| if corner & (1 << axis) == 0 { lo[axis] } else { hi[axis] });
+            let [x, y, _] = project(world);
+            P2(x, y)
+        }));
+        if !bounds_reach_island([lo, hi], islands, tol, budget)? {
+            return Ok(false);
+        }
+        let z_tol = csg::EPS * dot(z, z).sqrt() / det.abs();
+        let slab = [ends[0] - z_tol, ends[1] + z_tol];
+        let middle = (ends[0] + ends[1]) * 0.5;
+        budget.spend(12 * self.solid.mesh.tris.len())?;
+        let mut faces = Vec::new();
+        let mut section = Vec::new();
+        let mut polygon = Vec::with_capacity(5);
+        let mut add_face = |tri: [P2; 3]| faces.push((tri, footprint_bounds(tri.into_iter())));
+        for tri in &self.solid.mesh.tris {
+            face_in_slab(tri.map(project), slab, middle, &mut polygon, &mut section);
+            match polygon.as_slice() {
+                [] => {}
+                [p] => add_face([*p; 3]),
+                [p, q] => add_face([*p, *q, *q]),
+                [first, rest @ ..] => {
+                    for pair in rest.windows(2) {
+                        add_face([*first, pair[0], pair[1]]);
+                    }
+                }
+            }
+        }
+        if faces.is_empty() {
+            return Ok(false);
+        }
+        let cutter = footprint_bounds(faces.iter().flat_map(|(_, bounds)| *bounds));
+        // A cutter can enclose the whole region with all its boundary faces outside the profile.
+        // If no face touches, the connected extrusion lies entirely inside or outside: one point decides.
+        if !section.is_empty() {
+            budget.spend(islands.len())?;
+            for point in islands.iter().filter_map(|island| island.region.outer.first().copied()) {
+                if !footprints_apart([point, point], cutter, tol) {
+                    budget.spend(section.len())?;
+                    if crate::geom::contains_edges(section.iter().copied(), point) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        for island in islands {
+            budget.spend(1)?;
+            let bounds = island.bounds;
+            if footprints_apart(bounds, cutter, tol) {
+                continue;
+            }
+            let region = island.region;
+            budget.spend(region.holes.len())?;
+            // A hole disjoint from the complete cutter cannot contain a projected vertex or touch any cutter edge.
+            let mut holes = Vec::new();
+            for hole in &region.holes {
+                budget.spend(hole.len())?;
+                let bounds = footprint_bounds(hole.iter().copied());
+                if !footprints_apart(bounds, cutter, tol) {
+                    holes.push((hole, bounds));
+                }
+            }
+            budget.spend(faces.len())?;
+            for (tri, face) in &faces {
+                if footprints_apart(bounds, *face, tol) {
+                    continue;
+                }
+                budget.spend(10 * region.outer.len())?;
+                let mut filled = crate::geom::contains(&region.outer, tri[0]);
+                for &(hole, bounds) in &holes {
+                    budget.spend(1)?;
+                    if footprints_apart(bounds, *face, tol) {
+                        continue;
+                    }
+                    budget.spend(10 * hole.len())?;
+                    if touches_triangle(hole, tri, tol) {
+                        return Ok(true);
+                    }
+                    if crate::geom::contains(hole, tri[0]) {
+                        filled = false;
+                    }
+                }
+                if filled
+                    || region.outer.first().is_some_and(|p| crate::geom::contains(tri, *p))
+                    || touches_triangle(&region.outer, tri, tol)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
 
 /// A shared nested instance where its host places it (T6b): what a project makes an element of its own of, for each
 /// component of the host. `path` names it by the GUIDs of the nested instances from the host's down to it (one for an
@@ -186,6 +444,12 @@ fn choice_error(i: usize, source: &str, (family, ty): (&str, &str), error: Strin
 }
 
 impl Family {
+    /// An opening whose face is identified by a placed nested instance. Saved face paint only names the
+    /// host's own cutting forms, so neither Paint nor Remove Paint acts on such a face.
+    pub fn nested_cut_face(&self, key: &FormFace) -> bool {
+        matches!(key, FormFace::Cut { by, .. } if self.nested_instances.iter().any(|inst| inst.guid == *by && !by.is_nil()))
+    }
+
     /// The family it nests under `name`.
     pub fn nested_family(&self, name: &str) -> Option<&NestedFamily> {
         find(&self.nested, name)
@@ -257,7 +521,7 @@ impl Family {
         inst.label.as_ref().and_then(|l| values.get(l)).and_then(Val::chosen).unwrap_or((&inst.family, &inst.type_name))
     }
 
-    fn instance_error(&self, i: usize, values: &BTreeMap<String, Val>, error: String) -> String {
+    pub(super) fn instance_error(&self, i: usize, values: &BTreeMap<String, Val>, error: String) -> String {
         let inst = &self.nested_instances[i];
         if let Some(label) = &inst.label {
             choice_error(i, label, self.chosen(inst, values), error)
@@ -287,13 +551,31 @@ impl Family {
         meter: &mut Meter,
         built: &mut usize,
     ) -> Result<(), String> {
+        // Only host-cutting choices need to test the host itself. Instances driven by the same source
+        // change together, so one trial of that combination is sufficient.
+        let cutting: Vec<_> = self.nested.iter().filter(|n| n.can_cut_host()).collect();
+        let host_solids = self.forms.iter().any(|form| !form.void);
+        let mut tested_cuts = BTreeSet::new();
+        // Non-cutting alternatives can leave exactly the same other instances cutting the host.
+        let mut tested_removals = BTreeSet::new();
+        // A Family Type choice cannot change a numeric visibility expression. Resolve it once for
+        // this host type and keep the same visible placements for instance and host-cut trials.
+        let mut visible_instances = Vec::new();
+        let mut read = HashMap::new();
         for (i, inst) in self.nested_instances.iter().enumerate() {
-            if inst.params.is_empty() {
+            if let Some(visible) = &inst.visible
+                && number(visible, values, &mut read).map_err(|e| self.instance_error(i, values, e))? == 0.0
+            {
                 continue;
             }
-            if let Some(visible) = &inst.visible
-                && number(visible, values, &mut HashMap::new())? == 0.0
-            {
+            visible_instances.push((i, inst));
+        }
+        for &(i, inst) in &visible_instances {
+            let cuts_host = host_solids && !cutting.is_empty() && {
+                let of = self.label_of(inst).and_then(|p| p.of);
+                cutting.iter().any(|n| n.name == inst.family || of == Some(n.family.category))
+            };
+            if inst.params.is_empty() && (!cuts_host || inst.label.is_none()) {
                 continue;
             }
             let mut sources = BTreeMap::new();
@@ -308,21 +590,38 @@ impl Family {
             for (source, (of, forwarded)) in sources {
                 // For a fixed child whose only binding is this selector, the child's own validation already covered
                 // the named geometries at its defaults. Its plan text can still change when it spells the forwarded choice.
-                let check_geometry = inst.label.is_some() || inst.params.len() > 1;
+                let check_geometry = !inst.params.is_empty() && (inst.label.is_some() || inst.params.len() > 1);
                 if !check_geometry && let Some(binding) = inst.params.keys().next() {
                     self.check_bound_choice_text(i, ty, source, of, binding, values)?;
                 }
-                let choices = check_geometry.then(|| self.choice_names(of)).into_iter().flatten().map(Some);
+                let choices = (check_geometry || cuts_host).then(|| self.choice_names(of)).into_iter().flatten().map(Some);
                 // A labelled instance's own fallback is in this catalog. Forwarding none can reach a fallback
                 // available only in the child, with the other parameters supplied by this instance.
                 for pick in choices.chain(forwarded.then_some(None)) {
                     if values.get(source).and_then(Val::chosen) == pick {
                         continue;
                     }
-                    *built += self.bound_choice_triangles(flexed, i, ty, source, pick, meter).map_err(|e| match pick {
+                    let who = |e| match pick {
                         Some(pick) => choice_error(i, source, pick, e),
                         None => format!("nested instance {}: parameter `{source}` passes no choice: {e}", i + 1),
-                    })?;
+                    };
+                    let trial = self.bound_choice_values(ty, source, pick).map_err(who)?;
+                    if check_geometry || pick.is_none() {
+                        // Plan symbols use their authored frame. Geometry uses the solved host.
+                        self.instance_marks(i, &trial, None, meter).map_err(who)?;
+                        *built += flexed.instance_built(i, &trial, meter).map_err(who)?.iter().map(|p| p.tris.len()).sum::<usize>();
+                    }
+                    if cuts_host
+                        && tested_cuts.insert((source, pick))
+                        && self.needs_host_cut_trial(values, &trial, &visible_instances, &cutting, &mut tested_removals)
+                    {
+                        *built += flexed.trial_host_cut_triangles(&trial, meter).map_err(|error| {
+                            // A kernel refusal already names the instance that supplied its tool. Keep that context
+                            // once and add the trial's source when the refusal came from another instance or the budget.
+                            let context = who(String::new());
+                            if error.starts_with(&context) { error } else { format!("{context}{error}") }
+                        })?;
+                    }
                     if *built > MAX_BUILT {
                         return Err(format!(
                             "its types and their bound family type choices build more than {MAX_BUILT} triangles together"
@@ -345,7 +644,8 @@ impl Family {
         binding: &str,
         values: &BTreeMap<String, Val>,
     ) -> Result<(), String> {
-        let Some((child, own, placed)) = self.placed_instance(i, values)? else { return Ok(()) };
+        let Some((entry, own, placed)) = self.placed_instance(i, values)? else { return Ok(()) };
+        let child = &entry.family;
         if !placed.level() {
             return Ok(());
         }
@@ -380,7 +680,7 @@ impl Family {
             let trial = self.bound_choice_values(ty, source, Some(pick))?;
             let (child, own) = self.chosen_values(&self.nested_instances[i], &trial)?;
             for index in labels {
-                child.symbol_mark(index, &own, None)?;
+                child.family.symbol_mark(index, &own, None)?;
             }
             Ok(())
         };
@@ -391,21 +691,6 @@ impl Family {
         let choice = pick.map_or_else(Val::no_choice, |(family, ty)| Val::Choice { family: family.into(), type_name: ty.into() });
         // Reporting dimensions measure from the authored references, just as they do on a placed component.
         self.values_seeded(ty, &BTreeMap::new(), DEFAULT_WALL, &BTreeMap::from([(source.into(), choice)]))
-    }
-
-    fn bound_choice_triangles(
-        &self,
-        flexed: &Family,
-        i: usize,
-        ty: &str,
-        source: &str,
-        pick: Option<(&str, &str)>,
-        meter: &mut Meter,
-    ) -> Result<usize, String> {
-        let trial = self.bound_choice_values(ty, source, pick)?;
-        // Placement draws plan symbols on the authored frame and builds solid geometry on the flexed frame.
-        self.instance_marks(i, &trial, None, meter)?;
-        Ok(flexed.instance_built(i, &trial, meter)?.iter().map(|p| p.tris.len()).sum())
     }
 
     /// The families nested instance `inst` may show: those of its label's category where it is labelled, else its own.
@@ -524,13 +809,18 @@ impl Family {
         let (s, c) = angle.to_radians().sin_cos();
         let (x, y, z) = (add(mul(frame.x, c), mul(frame.y, s)), add(mul(frame.x, -s), mul(frame.y, c)), frame.z);
         // Its family stands by its origin at the point it is placed at (O1), as a component does.
-        let origin = crate::hosting::Placement::by_origin(frame.point(P2(x_at, y_at), offset), [x, y, z], false, nested.origin()).origin;
+        let origin =
+            crate::hosting::Placement::by_origin(frame.point(P2(x_at, y_at), offset), [x, y, z], false, nested.family.origin()).origin;
         let placed = Placed { origin, x, y, z };
         Ok(Some((nested, own, placed)))
     }
 
     /// The selected child and its evaluated parameter values, including its host's bindings.
-    fn chosen_values(&self, inst: &NestedInstance, values: &BTreeMap<String, Val>) -> Result<(&Family, BTreeMap<String, Val>), String> {
+    fn chosen_values(
+        &self,
+        inst: &NestedInstance,
+        values: &BTreeMap<String, Val>,
+    ) -> Result<(&NestedFamily, BTreeMap<String, Val>), String> {
         let (family, type_name) = self.chosen(inst, values);
         let nested = self.nested_family(family).ok_or_else(|| format!("it places `{family}`, which it doesn't nest"))?;
         let seeds = self.instance_seeds(inst, &nested.family, values)?;
@@ -539,7 +829,7 @@ impl Family {
             _ => DEFAULT_WALL,
         };
         let own = nested.family.values_seeded(type_name, &BTreeMap::new(), wall, &seeds).map_err(|e| format!("`{family}`: {e}"))?;
-        Ok((&nested.family, own))
+        Ok((nested, own))
     }
 
     /// The definition and effective values at a shared project occurrence's authored path.
@@ -547,7 +837,7 @@ impl Family {
         let (first, rest) = path.split_first()?;
         let inst = self.nested_instances.iter().find(|i| i.guid == *first)?;
         let (child, own) = self.chosen_values(inst, values).ok()?;
-        if rest.is_empty() { Some((child, own)) } else { child.nested_values(rest, &own) }
+        if rest.is_empty() { Some((&child.family, own)) } else { child.family.nested_values(rest, &own) }
     }
 
     /// Its nested instances' pieces, sized by `values` (the host's), where each stands in it.
@@ -559,6 +849,153 @@ impl Family {
         Ok(out)
     }
 
+    /// Resolve each instance once for both its cutters and the nested pieces emitted after the host's own solids.
+    pub(super) fn build_cut_by_nested<'a>(
+        &'a self,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        meter: &mut Meter,
+    ) -> Result<Vec<Piece>, String> {
+        let mut placed = Vec::new();
+        let mut tools = Vec::new();
+        for i in 0..self.nested_instances.len() {
+            if let Some(instance) = self.placed_with_cutters(i, values, &mut tools, meter, cuts)? {
+                placed.push((i, instance));
+            }
+        }
+        let mut out =
+            if tools.is_empty() { self.build(values, read, cuts)? } else { self.cut_host_pieces(values, read, cuts, meter, &tools)? };
+        for (i, instance) in placed {
+            out.extend(self.instance_built_at(i, instance, meter).map_err(|e| self.instance_error(i, values, e))?);
+        }
+        Ok(out)
+    }
+
+    /// Only the selected child's own placed voids cut this host. Forwarding a Family Type value
+    /// into a fixed child can change its nested instances or plan labels; its conventional void
+    /// geometry reads numeric inputs. A visible placement's label can select a different void.
+    fn needs_host_cut_trial(
+        &self,
+        authored: &BTreeMap<String, Val>,
+        trial: &BTreeMap<String, Val>,
+        visible_instances: &[(usize, &NestedInstance)],
+        cutting: &[&NestedFamily],
+        tested_removals: &mut BTreeSet<Vec<usize>>,
+    ) -> bool {
+        let can_cut = |name: &str| cutting.iter().any(|entry| entry.name == name);
+        let mut removed = Vec::new();
+        for &(i, instance) in visible_instances {
+            let before = self.chosen(instance, authored);
+            let after = self.chosen(instance, trial);
+            if before == after {
+                continue;
+            }
+            if can_cut(after.0) {
+                return true;
+            }
+            if can_cut(before.0) {
+                removed.push(i);
+            }
+        }
+        // The regular build checks the unmodified host. Every distinct set of removed cutters must
+        // still run once: removing an earlier cutter can expose material to a later one.
+        !removed.is_empty() && tested_removals.insert(removed)
+    }
+
+    /// Try the host with all cutters selected by this alternative, in the same order used for a component.
+    /// The instance trials already build their nested pieces, so only the host's changed geometry is needed here.
+    fn trial_host_cut_triangles(&self, values: &BTreeMap<String, Val>, meter: &mut Meter) -> Result<usize, String> {
+        let mut cuts = csg::Meter::default();
+        let mut tools = Vec::new();
+        for (i, inst) in self.nested_instances.iter().enumerate() {
+            if self.nested_family(self.chosen(inst, values).0).is_some_and(NestedFamily::can_cut_host) {
+                self.placed_with_cutters(i, values, &mut tools, meter, &mut cuts)?;
+            }
+        }
+        if tools.is_empty() {
+            return Ok(0);
+        }
+        let host = self.cut_host_pieces(values, &mut HashMap::new(), &mut cuts, meter, &tools)?;
+        Ok(host.iter().map(|p| p.tris.len()).sum())
+    }
+
+    fn cut_host_pieces<'a>(
+        &'a self,
+        values: &BTreeMap<String, Val>,
+        read: &mut HashMap<&'a str, Result<Node, String>>,
+        cuts: &mut csg::Meter,
+        meter: &mut Meter,
+        tools: &[HostCutter],
+    ) -> Result<Vec<Piece>, String> {
+        let host = cuts.together(&mut meter.cuts, |budget| self.build_of(values, read, budget, tools))?;
+        Ok(host.into_iter().map(|(_, p)| p).collect())
+    }
+
+    fn placed_with_cutters(
+        &self,
+        i: usize,
+        values: &BTreeMap<String, Val>,
+        tools: &mut Vec<HostCutter>,
+        meter: &mut Meter,
+        cuts: &mut csg::Meter,
+    ) -> Result<Option<Instanced<'_>>, String> {
+        let who = |e| self.instance_error(i, values, e);
+        let instance = self.placed_instance(i, values).map_err(who)?;
+        if let Some(placed) = &instance {
+            self.host_cutters(i, placed, tools, meter, cuts).map_err(who)?;
+        }
+        Ok(instance)
+    }
+
+    fn host_cutters(
+        &self,
+        i: usize,
+        (entry, values, placed): &Instanced<'_>,
+        out: &mut Vec<HostCutter>,
+        meter: &mut Meter,
+        cuts: &mut csg::Meter,
+    ) -> Result<(), String> {
+        let child = &entry.family;
+        if !entry.can_cut_host() {
+            return Ok(());
+        }
+        let flexed = child.flexed(values).map_err(|e| e.to_string())?;
+        let mut read = HashMap::new();
+        let start = out.len();
+        for (form, void) in flexed.forms.iter().enumerate().filter(|(_, f)| f.void && f.cuts().host()) {
+            let Some(piece) = flexed.solid(form, values, &mut read).map_err(|e| format!("form {}: {e}", form + 1))? else { continue };
+            let count = piece.tris.len();
+            if count == 0 {
+                continue;
+            }
+            if count > csg::MAX_TRIANGLES {
+                return Err(format!("the void has {count} triangles; it can't have more than {} to cut", csg::MAX_TRIANGLES));
+            }
+            let work = count * 3;
+            cuts.spend(work)?;
+            meter.cuts.spend(work)?;
+            let mut tris = piece.tris;
+            placed.triangles(&mut tris);
+            if !tris.iter().flatten().flatten().all(|x| x.is_finite()) {
+                continue;
+            }
+            if out.len() == start {
+                meter.spend()?;
+            }
+            meter.cutter_triangles += count;
+            if meter.cutter_triangles > MAX_BUILT {
+                return Err(format!("its nested voids build more than {MAX_BUILT} triangles together"));
+            }
+            let bounds = csg::bounds(&tris);
+            let by = self.nested_instances[i].guid;
+            let keys = piece.keys.iter().map(|key| cut_key(by, &cut_key(void.guid, key))).collect();
+            let mesh = kernel::Mesh { tris, caps: 0, faces: piece.faces, keys };
+            out.push(HostCutter { solid: kernel::MeshSolid { mesh, plan: None }, bounds, instance: i, form });
+        }
+        Ok(())
+    }
+
     /// Nested instance `i`'s pieces, sized by `values` (the host's), where it stands in the host flexed for them: what a view
     /// picks it by. Empty where it isn't there or doesn't build.
     pub fn instance_pieces(&self, i: usize, values: &BTreeMap<String, Val>) -> Vec<Piece> {
@@ -568,19 +1005,20 @@ impl Family {
 
     /// Nested instance `i`'s pieces, sized by `values`, in the host's axes.
     fn instance_built(&self, i: usize, values: &BTreeMap<String, Val>, meter: &mut Meter) -> Result<Vec<Piece>, String> {
-        let mut out = Vec::new();
         if i >= self.nested_instances.len() {
-            return Ok(out);
+            return Ok(Vec::new());
         }
-        let Some((nested, own, placed)) = self.placed_instance(i, values)? else { return Ok(out) };
+        let Some(instance) = self.placed_instance(i, values)? else { return Ok(Vec::new()) };
+        self.instance_built_at(i, instance, meter)
+    }
+
+    fn instance_built_at(&self, i: usize, (entry, own, placed): Instanced<'_>, meter: &mut Meter) -> Result<Vec<Piece>, String> {
         meter.spend()?;
-        let pieces = nested.pieces_metered(&own, None, meter)?;
-        let mirrored = !placed.right_handed();
-        for piece in pieces {
-            let mut tris: Vec<[P3; 3]> = piece.tris.iter().map(|t| t.map(|p| placed.point(p))).collect();
-            if mirrored {
-                tris.iter_mut().for_each(|t| t.swap(1, 2));
-            }
+        let nested = &entry.family;
+        let mut out = Vec::new();
+        for piece in nested.pieces_metered(&own, None, meter)? {
+            let mut tris = piece.tris;
+            placed.triangles(&mut tris);
             let (bottom, top) = heights(&tris);
             let at = |ring: &[P2]| -> Vec<P2> { ring.iter().map(|p| placed.point([p.0, p.1, 0.0])).map(|q| P2(q[0], q[1])).collect() };
             let (outline, holes) = if placed.level() {
@@ -630,6 +1068,7 @@ impl Family {
         let Ok(flexed) = self.flexed(values) else { return };
         for (i, inst) in flexed.nested_instances.iter().enumerate() {
             let Ok(Some((nested, own, placed))) = flexed.placed_instance(i, values) else { continue };
+            let nested = &nested.family;
             if !nested.shared || meter.spend().is_err() {
                 continue;
             }
@@ -696,7 +1135,7 @@ impl Family {
             let q = placed.point([p.0, p.1, 0.0]);
             P2(q[0], q[1])
         };
-        Ok(nested.marks_metered(&own, detail, meter)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
+        Ok(nested.family.marks_metered(&own, detail, meter)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
     }
 
     /// Whether a plan at `detail` draws plan marks of nested instance `i`, sized by `values` (the host's), where it stands
@@ -1209,4 +1648,37 @@ pub fn on_plane(f: &Family, host: &PlaneRef, p: P3) -> Option<(P2, f64)> {
     let frame = f.frame(host).ok()?;
     let d = sub(p, frame.origin);
     Some((P2(dot(d, frame.x), dot(d, frame.y)), dot(d, frame.z)))
+}
+
+#[test]
+fn nested_cut_host_island_gap_meter_keeps_contact_with_an_island_edge() {
+    let family: Family = serde_json::from_value(serde_json::json!({"types":{"A":{}},
+        "forms":[{"profile":[[1495,-5],[1505,-5],[1505,5],[1495,5]], "from":-10, "to":80}]}))
+    .unwrap();
+    let values = family.values("A", &Default::default()).unwrap();
+    let piece = family.solid(0, &values, &mut Default::default()).unwrap().unwrap();
+    let bounds = csg::bounds(&piece.tris);
+    let mesh = kernel::Mesh { tris: piece.tris, faces: piece.faces, keys: piece.keys, caps: piece.caps };
+    let cutter = HostCutter { solid: kernel::MeshSolid { mesh, plan: None }, bounds, instance: 0, form: 0 };
+    assert_eq!(cutter.solid.mesh.tris.len(), 12);
+    let regions: Vec<_> = (0..40)
+        .map(|i| crate::geom::Region {
+            outer: (0..32)
+                .map(|j| {
+                    let angle = std::f64::consts::TAU * f64::from(j) / 32.0;
+                    P2(3000.0 * f64::from(i) + 1000.0 * angle.cos(), 1000.0 * angle.sin())
+                })
+                .collect(),
+            holes: Vec::new(),
+        })
+        .collect();
+    // With the first circle's extreme right vertex on the cutter, the narrow phase must still see the contact.
+    let touching = Frame { origin: [495.0, 0.0, 0.0], ..Frame::LEVEL };
+    assert!(cutter.reaches_profile(&touching, &regions, [0.0, 1.0], &mut csg::Meter::default()).unwrap());
+    let mut budget = csg::Meter::default();
+    let limit = budget.left();
+    assert!(!cutter.reaches_profile(&Frame::LEVEL, &regions, [0.0, 1.0], &mut budget).unwrap());
+    let work = limit - budget.left();
+    println!("single 12-triangle cutter in the 40-island gap: {work} work units");
+    assert!(32 * 256 * work < limit, "the disjoint pairs alone would exhaust the shared cut budget");
 }
