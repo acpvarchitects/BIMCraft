@@ -1922,7 +1922,7 @@ fn assign_family_parts(f: &mut crate::family::Family, give: &mut dyn FnMut(&mut 
     let mut parts = moved(&forms_were, f.forms.iter().map(|x| x.guid).collect());
     parts.extend(moved(&lines_were, f.forms.iter().flat_map(|x| x.all_lines().map(|l| l.guid)).collect()));
     if !parts.is_empty() {
-        f.resolve_dimension_refs(&parts);
+        f.resolve_dimension_refs(&[], &parts);
     }
 }
 

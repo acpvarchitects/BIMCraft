@@ -254,6 +254,9 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// And a grid has a type (`type`), and a project holds grid types (`grid_types`, library entries of kind `grid-type`); a grid of
 /// 20 has none, and reading it as 21 gives it the type the standards name; a build that reads up to 20 would leave both out as
 /// fields it doesn't know and draw every grid in the one line it had, not say "saved by a newer BIMCraft".
+/// In the fork's FORMAT 21 a door or window dimension's existing plane reference can name either implicit host wall face
+/// (W1a). Older readers can omit such a dimension. Previously saved families need no migration, and an explicit user
+/// plane with either identifier continues to identify that plane.
 /// Family parameters also support `multilinetext`, `image` and `currency` (P1). A standalone family's `images` map carries
 /// the pictures its image parameters reference, including those in nested families. A project stores those pictures in
 /// its own image table. Readers that predate these kinds do not recognize their definitions. Older families need no migration.
