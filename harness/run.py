@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Run every bench call in a child process with a time budget and an address-space cap.
 usage: run.py <kernel> <bin-dir> <suite.json> [only-group]
+       run.py --one [--time-s SECONDS] [--memory-mib MIB] <hardcases-binary> <case>
 suite.json: list of {"group","name","bin","args":[...],"threads":N|null}
 Writes logs/<kernel>/<group>__<name>.{out,err,time} and results/<kernel>.jsonl (append);
 BENCH_LOGS and BENCH_RESULTS move those two directories."""
 import json, os, re, resource, subprocess, sys, time
+if sys.argv[1:2] == ["--one"]:
+    from kernel_call import main
+    main(sys.argv[2:])
+    sys.exit(0)
+
 kernel, bindir, suite = sys.argv[1], sys.argv[2], sys.argv[3]
 only = sys.argv[4] if len(sys.argv) > 4 else None
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
