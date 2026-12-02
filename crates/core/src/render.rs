@@ -2472,6 +2472,21 @@ pub fn section_picture_of_cancellable(
     (!cancelled()).then_some(image)
 }
 
+/// The distinct owners at a frame's pixel, including elements concealed by other section geometry.
+pub fn section_pick_all(m: &Model, work: &SectionWork, id: Id, view: View, pixels: View, at: (f64, f64)) -> Vec<view3d::PickCandidate> {
+    if !work.is_of(m) {
+        return section_pick_all(m, &SectionWork::new_deferred(m), id, view, pixels, at);
+    }
+    let Some((camera, clip)) = section_camera(m, id, pixels) else { return Vec::new() };
+    Scene::section_pick_all(
+        m,
+        (&work.solids, &work.ranges, &work.placed, &work.boxes),
+        (&camera, &clip, section_fine_of(m, id, view)),
+        &Look::of(m, id),
+        at,
+    )
+}
+
 /// [`section_picture`], of `w`'s solids and points.
 pub(crate) fn section_picture_in(m: &Model, w: &SectionWork, id: impl Key, view: View, tints: &[(Id, Rgb)]) -> Option<Image> {
     section_picture_of_in(m, w, id, view, view, tints)
@@ -4565,6 +4580,15 @@ pub fn section_px(m: &Model, id: Id, view: View, p: [f64; 3]) -> Option<(f32, f3
     let v = m.section(id)?;
     let u = (v.end - v.start).unit();
     Some(view.px(P2((P2(p[0], p[1]) - v.start).dot(u), p[2])))
+}
+
+/// Projection of the shared parts a section or elevation can draw of its components.
+pub fn section_nested_projection(m: &Model, id: Id, view: View) -> Option<view3d::NestedProjection<'static>> {
+    use crate::family::visibility::{FormView, Seen};
+    let section = m.section(id)?;
+    let (camera, clip) = section_camera(m, id, view)?;
+    let forms = FormView { seen: Seen::Along(section.looking()), detail: detail_of(m, id) };
+    Some(view3d::NestedProjection::section(&camera, clip, [section.start, section.end], forms))
 }
 
 /// Of `seen`, the shared nested instances within `tol` px of `at`, the shallower first, then the nearest: what Tab reaches
