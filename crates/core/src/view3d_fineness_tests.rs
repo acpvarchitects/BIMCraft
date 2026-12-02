@@ -462,6 +462,32 @@ fn with_too_little_memory_free_refining_refines_nothing() {
     assert!(scene.refined_with(&m, &cam, &look, free(None), &|| false).is_some(), "no meter");
 }
 
+/// The target drum is refined on screen. Its separate round tool retains its project's physical
+/// chords; the little arc of cap between the default and refined tool chords is still selectable.
+#[test]
+fn a_refined_occurrence_keeps_the_authored_tool_chords_when_picking_its_cap() {
+    let mut s = Session::new();
+    family(&mut s, "Cut drum", vec![json!({"sketch":[{"centre":[0,0],"radius":2500}],"from":0,"to":300})]);
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Round tool","types":{"A":{}},"options":{"cut_with_voids_when_loaded":true},
+        "forms":[{"void":true,"cuts":"host","sketch":[{"centre":[0,0],"radius":1000}],"from":-100,"to":450}]}),
+    );
+    let target = place(&mut s, "Cut drum", [0.0, 0.0], 0.0);
+    let tool = run(&mut s, "component", json!({"family":"Round tool","at":[0,0]}))["id"].as_u64().unwrap();
+    run(&mut s, "cut_geometry", json!({"target":target,"cutter":tool}));
+    let scene = Scene::new(&s.model);
+    let cam = north(2.0, [0.0, 0.0, 200.0], (2000, 100));
+    let scene = scene.refined(&s.model, &cam, &Look::of_3d(&s.model)).expect("refined curved target");
+    assert_ne!(scene.fineness_of(target), Fineness::DEFAULT);
+    let (sin, cos) = (std::f64::consts::PI / 32.0).sin_cos();
+    for (r, material) in [(998.0, true), (990.0, false)] {
+        let q = [r * cos, r * sin, 300.0];
+        assert_eq!(scene.component_face(&s.model, target, q, [0., 0., 1.]).is_some(), material, "radius {r}");
+    }
+}
+
 /// Paint on a refined curve (GEO-2c-2c): the face a click on a component finds is looked for in the build the scene draws it
 /// with. Zoomed in on a drum's side, its refined chords lie up to 3.85 mm outside the default's, past the millimetre a face is
 /// looked for within: at the default, a click there finds nothing. Every pixel on the drum finds its side, all round.

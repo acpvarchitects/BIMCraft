@@ -33,6 +33,27 @@ exterior, z up from the sill) and its formulas read `Wall Thickness`; its `symbo
 `Opening` holds a `family`, or none (one of the project's own types): `Model::opening_dims` gives its size either way
 (`opening_type` returns it by value), its flips are mirrors (`opening_local`), and `Element::family()` is the one way to ask what
 family a component or an opening is of. A section cuts a family opening's forms where its line passes through them.
+
+Door and window dimensions can reference their host wall's Exterior and Interior faces. In family coordinates the faces
+sit at the insertion origin's y plus and minus half the wall thickness. Host voids cut across that same interval. A lining
+locked to a face follows its actual wall. An offset keeps the side on which the witness was drawn in the standard
+200 mm wall. For example, a plane drawn at y = 80 mm sits 20 mm inside Exterior. It moves to y = 30 mm in a 100 mm
+wall and y = 130 mm in a 300 mm wall. An EQ chain referencing a host face keeps the drawn order of all its witnesses
+as the wall thickness changes. For a chain of three equal intervals between Exterior and Interior, each interval is
+one third of the wall thickness. A window whose `Sill Height` formula measures the span between the faces uses the
+thickness of its chosen wall during preview and placement.
+A facing flip carries it to the opposite physical face. A hand flip leaves it on the same face. The faces are fixed references
+for alignment and linear dimensions. Families continue to use their planes and reference line faces as work planes.
+
+In fork FORMAT 21 an Exterior witness stores `{"plane":"9e3c0a10-1f0b-4d8c-8a5e-0000000000a4"}`. Interior ends in
+`0000000000a5`. A user plane with either GUID keeps precedence. A reader predating W1a can omit a dimension that
+references an implicit face and report its path in `left_out`. Saving from that older reader loses that dimension.
+
+A hosted `family` query with `{"name":"Lined Door","solve":"A","wall_thickness":300}` reports numeric `from` and `to`
+values for the solved form ends, including ends driven by formulas. The family definition keeps its expressions. The
+query also reports each available face's GUID, name and y in `host_faces`. At an insertion origin of y = 0, the two faces are at
++150 and −150 mm. Omitting `wall_thickness` uses 200 mm.
+
 A hosted family's voids cut its wall as Revit's do (`Family::host_voids`): a void that reaches into the wall (its `Wall
 Thickness` about the opening's middle plane), wherever it is listed, is the opening's shape in the wall in place of the
 rectangle of its `Width` and `Height`, unless its `cuts` says otherwise (F10d, below); a family with no such void cuts the
@@ -903,16 +924,30 @@ the interface's thread, being one family, and kept until what they show changes 
 In a family that isn't adaptive, a click selects a form (`views::form_at`: the one nearest the eye there, highest in plan; its
 Properties and contextual tab as T11's) or a plane (Properties: its name, read-only for a datum; "Modify | Reference Planes",
 whose Delete takes away a plane of the family's own unless something is drawn on it). Planes may lie on one another (F10c: a
-window's Sill on Ref. Level, as Revit's window template has it): each is drawn, and where the pointer is over several
+window's Sill on Ref. Level): each is drawn, and where the pointer is over several
 (`Views::under`, each once, nearest first) the one a click takes is lit and Tab steps to the next, as Revit's Tab does, for
 selecting, Aligned Dimension, Align, Pick Lines and the Work Plane dialog's Pick alike; Ref. Level is picked by its level. The
-app's Tab hook leaves Tab to the family document while it is open. The blank window (File > New > Family… > Window) has Sill: a
-plane on Ref. Level seen edge on in the elevations, Align-locked to it, so a Height dimensioned from it moves its head alone (a
-window's axes rise from its sill, so the sill's plane and Ref. Level are one; without the lock the least-change solve would
-share a Height's change between them); a door's blank has none, as Revit's door template. The selected form is drawn by its own
+app's Tab hook leaves Tab to the family document while it is open. A new door or window has Left, Right and Head reference planes.
+Width sets the distance from Left to Right and EQ keeps them centred about Center (Left/Right). A window also has Sill
+on Ref. Level, Align-locked to it. Height measures from Sill to Head for a window and from Ref. Level to Head for a door.
+After the three solid forms, the browser lists a void extrusion on Center (Front/Back). Its four lines are locked to the
+opening's reference planes. Its Cuts setting is Host. Its ends run from `-Wall Thickness / 2 - 100` to
+`Wall Thickness / 2 + 100` mm. The 100 mm allowance on each side clears the concave face near the jambs of a 900 mm
+opening on a 2 m radius wall. A wider opening or a tighter curve can need more depth. The solid jambs follow the faces
+at the insertion point. IFC exports the authored cutter as the opening body.
+
+The selected form is drawn by its own
 edges as the view sees them (`views::outline_edges`: each edge between a face toward the eye and one not, and each crease between
 two faces toward it, where no face of the form lies in front of it: an L's notch, a hole seen from above, a Blend's top, and an
 elevation's real silhouette; it is picked and boxed by them too, FE-20), the selected plane's trace drawn heavier.
+Opening a family, view or application dialog gives it the keyboard immediately. The family canvas clears its hover selection and leaves Tab to the dialog until it closes.
+
+When several elements overlap in a family plan, ceiling plan or elevation, hover over them and press Tab or Shift+Tab to
+step forward through the candidates. The status bar names the highlighted element and shows its position when there are
+several. Click to select it, Ctrl+click to add it, or Shift+click to remove it. A double click edits the highlighted form.
+A single symbol stroke in a plan can also be selected by clicking it. In {3D}, Tab steps through connectors and then the
+visible scene’s parts along the viewing ray. While a drawing or dimension tool is active, Tab cycles its reference planes.
+
 A plane of the family's own, selected, moves square to itself by a drag; a datum doesn't.
 Reference Plane (RP, the Create tab's Datum) draws one by two clicks: in plan upright (`up` the vertical), in an elevation
 `up` the way it looks, so its normal lies in the elevation's plane (`views::new_plane`); it has no name, is Weak, and is a step
@@ -952,6 +987,7 @@ pans, and a drag with a tool in hand is the tool's. A drag from an element's edg
 plane's trace, a reference line, a connector) is the element's and draws no box; the face of a form or a nested instance that
 isn't selected is the box's to begin in, as Revit's, so a box can be drawn inside one (changed with FE-20: until then a drag from
 a face drew none), unless Drag Elements on Selection is on (below), when a face that selects is its element's as an edge is.
+After stepping to another candidate with Tab, a drag from its highlighted face selects and moves it even with that toggle off.
 What a face does is Select Elements by Face's to say (below): on, a click on it selects and a crossing box
 drawn inside it takes what it is of; off, a crossing box wholly inside a face, meeting none of its edges, doesn't take the
 form, as Revit's doesn't, and a click selects by an edge alone: a form is boxed and clicked by the edges the view draws it with.
@@ -1377,8 +1413,9 @@ instance previewed sets, a type parameter of a family with no type (these handle
 the profile inside out, leaves it nothing or the form no depth (whatever the parameter's kind: the profile is checked, not the
 kind), one the search can't reach, and one a type that built as the drag began can't build with (which types built is read once,
 at the press). Greyed handles are the only ones never lit; the handle under the pointer that a drag takes is drawn larger in the
-hover colour (`handles3d::paint_arrow`, in every view). A lock, an Align lock or EQ holding a side or an end with no label on it
-isn't a parameter, and its handle isn't drawn, nor any on a pinned form.
+hover colour (`handles3d::paint_arrow`, in every view). An unlabelled lock or EQ ordinarily hides the handle of the side or end
+it holds. In a hosted opening's void, the held sides of its profile show grey handles. Trying to drag one says which constraint
+holds it. Pinning a form hides all its handles.
 
 ## Blends, sweeps and swept blends
 
@@ -1466,8 +1503,8 @@ found for). Where the agreed shapes have no key, a face is `"all"`: a blend's or
 is no top edge by place), and the faces a cutter without a GUID makes (two such voids couldn't be told apart). A swept
 blend's `{"top_side": T}` carries no `along`: its path is one line. A piece lists only the keys its triangles use
 (`faces::prune`, at the end of `Family::build`): a full revolve has no `"start"` or `"end"`, a flush void's face that made
-none of the slab's is not listed. A host's voids cut the host's own forms only, never a nested instance's pieces, which keep
-their own keys. Nothing is stored: the tags are worked out with the triangles, never change them (`family_kernel_tests` still
+none of the slab's is not listed. A host's own voids cut its own forms. Nested pieces keep their own keys. When a loaded entry cuts the host,
+the face of the opening is keyed by the placed nested instance, then by the void inside it (see *Nested families*). Nothing is stored: the tags are worked out with the triangles, never change them (`family_kernel_tests` still
 hashes them bit for bit), and no `FORMAT` changed.
 
 Where they come from: `Form::loops_tagged` (and `forms::profile_loops`, `one_loop`) key each ring edge by the line it lies
@@ -1609,7 +1646,8 @@ out of the file (`lenient.rs`) and opens it, the family then as it was before th
 room its insertion point's, no classification). `family {name, options: {…}}` merges what it is given over what the family
 has, `null` taking one back to its default, and every reply that shows a family carries `options` with all eight, defaults
 too (`Family::options_json`); a dry run lists the ones it would change in `changes.options`. A family file holds them flat,
-as a project does, and `path` reads them back into `options`. The family document edits them (T5b, `editor/options.rs`) in Family Category and
+as a project does, and `path` reads them back into `options`. **Cut Host with Voids** belongs to a host's loaded nested entry
+(see *Nested families*). The family document edits them (T5b, `editor/options.rs`) in Family Category and
 Parameters' Family Parameters table (Parameter | Value, Revit's order, under the category list and its filter) and in
 Properties' Other group when nothing is selected, both in the draft, so the dialog's visit is one step of its history and
 Cancel puts back what it began from; it sends them back whole when it loads or saves. Room Calculation Point turned on
@@ -1628,7 +1666,8 @@ family is on a plane is refused by the project on Load into Project, said in the
   its offset, so changing it moves nothing. An adaptive one (`Model::placed_by_points`, by `component` or `adaptive_place`)
   never takes it: Revit places it by its points alone.
 - `cut_with_voids_when_loaded` (off): its components' voids that cut a host may cut a wall they stand in, once Cut Geometry
-  names them (*Cut Geometry in the project*, below); while it is off, the cuts made sleep.
+  names them (*Cut Geometry in the project*, below); while it is off, the cuts made sleep. A host family's loaded-entry
+  switch controls nested cuts independently.
 - `shared` (off) makes the family a shared nested family when another nests it (*Nested families*, below).
 - `cut_in_views`: none, a section cuts the family's forms as its category says (`Category::cut`); `true` or `false`
   overrides that. `Family::cuts_in_views` is the one place that decides, for a component's solids in the 3D scene
@@ -1773,7 +1812,8 @@ rule, as a door's in its wall; `Family::face_voids`), and reaches into its host 
 there; a `forms` void cuts the family's own forms alone. Before, a `both` void listed after a solid it overlapped cut the
 face no more (T22's order rule, which F10d dropped for walls only); Place on Face came with 18, so no file needs a step.
 There is no option: any face-hosted component's such voids cut, whatever
-`cut_with_voids_when_loaded` says, which is about a component cutting what it doesn't stand on (*Cut Geometry in the project*); and a work plane-based family's
+`cut_with_voids_when_loaded` says, which permits an explicit project Cut Geometry tie to a wall. A nested family's host switch is on its loaded entry
+(*Nested families*, below); and a work plane-based family's
 void that cuts none of its forms is not warned of as cutting nothing. `Model::face_voids` gives a component's voids placed
 where it stands (mirrored, on its face's frame), `Model::hosted_voids` those of everything on a host's faces (found through
 the lookup's referrers, so an edit of the component or the host makes the other again in the 3D scene). A wall's go with its
@@ -1884,14 +1924,39 @@ instance's `params` worked out over the host's values and seeded over the type's
 instances too), then placed on its host plane's frame, flexed with the host's type, so an instance follows a plane a label moves.
 Plans, sections, the 3D view, the family's own views, `render` and IFC all read `pieces_at`, so the nested geometry is in the
 host's triangles and in its IFC body with nothing else to do; an instance standing upright on a level plane adds its plan
-symbols to the host's marks. A host's voids don't cut nested instances and a nested void cuts its own family only (Revit's
-default; a void cutting the host is T23's). `Family::check` builds every type with them and checks each definition in turn: no
+symbols to the host's marks. By default a nested family's voids cut only its own forms. `Family::check` builds every type with them and checks each definition in turn: no
 family nested in itself or in one it is nested in (`Model::check` knows the project family's name), names unique, at most
 `MAX_NESTING` (5) levels, `MAX_NESTED` (32) families and `MAX_NESTED_INSTANCES` (256) instances to a family, `MAX_NESTED_TOTAL`
 (128) definitions in a tree, and a build meter of `MAX_NESTED_BUILDS` (2048) instance builds shared by the tree, so a hostile
 file ends in an error.
 
-The `family` command: `nest {path | definition, name?, overwrite?, shared_nested?}` loads a family into the family
+In the Family Editor's Families browser, right-click a loaded family and choose **Cut Host with Voids**. Each visible instance
+of that entry places its visible `host` and `both` voids into the direct host. Those voids cut the host's solid forms in their
+flexed positions. A child with an adaptive definition contributes no cutters, including any conventional void forms
+authored alongside that definition. A family type parameter uses the switch on the entry it actually selects.
+Enabling the switch checks the available Family Type choices at the authored placement, with the instance's parameter bindings.
+Changing a placed component checks the selected tool against that component's host geometry. If the cut fails, the error
+identifies the choice and the project retains the previous component.
+Sibling instances, the next host up, project walls and adaptive forms keep their geometry. A host that also stands in a project wall still uses the usual wall
+opening and project Cut Geometry rules. The switch belongs to this host's loaded entry, so two hosts can make different choices
+for the same shared definition, including after a reload.
+
+An authored invisible instance or void makes no cut. Temporary Hide/Isolate and view graphics affect the display only, so
+the hole survives them. Sections through the opening and the project's IFC body carry the same cut. Below the plan cut plane
+the existing projected outline convention still applies. In the family document, a face pick in plan or elevation can pass
+through the opening. Raw 3D geometry references can still reach the host form there. Select by ID or an existing plan symbol
+can reach a void-only nested instance. A generic void-only family checked on its own may still warn that its void cuts
+nothing because the host owns the switch. Faces made by a nested cutter carry the instance and inner void GUIDs for identification.
+These faces cannot store separate face paint.
+
+The entry stores `cut_host: true` in fork FORMAT 21. The default is off and is omitted on save. The current reader opens
+existing 21 projects and family files with this default. A pre-feature 21 project reader lists the unfamiliar field in
+`left_out` and opens the host whole. Its strict standalone family reader rejects a family file containing the field.
+
+The `family` command accepts `nest {name, cut_host: true | false}` to change one loaded entry. With `dry_run`,
+`changes.nested.cut_host` lists each changed entry as `{name, from, to}`. Choosing the current setting produces an empty list.
+A load can take the choice too.
+`nest {path | definition, name?, overwrite?, shared_nested?, cut_host?}` loads a family into the family
 (`nested::nest_into`), refused over one it nests defined otherwise unless `overwrite` says `version` (its values kept where they
 fit, through the reload rules above) or `version_and_values`; `nested` replaces the list, `delete_nested` takes families away
 (refused while an instance places one); `nested_instance` patches one by id or GUID (none adds one; a `host` may be the Work
@@ -1973,6 +2038,9 @@ and `Model::nested_pieces` reads the host's pieces that are its own.
   A child without authored parameters carries its family and type names in `BIMCraft_NestedFamily`. Where the IFC schema
   provides a type class, `IfcRelDefinesByType` links occurrences to the shared type object. Its `HasPropertySets` carries
   the family's declared type values. A host binding can give two instances of that type different values.
+  Multiline Text carries its line breaks and whitespace in `IfcText`. Currency travels as an exact signed four-place
+  decimal in `IfcText`. Embedded Image values are portable in native families. Generic IFC reimport stores scalar
+  family properties as project parameters, whose text fields hold up to 256 characters.
 - **Edits.** It goes with its host: a move, a rotation or a mirror of the host takes it along, and deleting the host deletes
   it and its tags. Moved, turned, mirrored or deleted apart from its host, it is refused, saying it is part of it.
 
@@ -2038,9 +2106,10 @@ nothing edited changes nothing; `properties::choice_combo`). Tests: `tests/famil
 saves the Options Bar's Label, Family Types' drop-down, the labelled instance's Properties and the project's Properties
 before and after the swap, in the three looks and both profiles.
 
-Open: the family's check builds each of its types, not every choice a component may hold, so a choice that doesn't build
-with the instance's `params` (a value the family picked can't take) leaves the instance out of that component's geometry
-rather than being refused.
+The family check tries each Family Type choice with the parameter bindings of the visible nested instances it controls.
+The check follows the active branch of choice formulas and tests one selector at a time, sharing the family's build budgets.
+A project component checks the choice it actually uses with its own overrides. A failed build names the nested instance,
+its label, the chosen family and type, and the part that failed. The command keeps the preceding family or component.
 
 ## Reloading a family
 
@@ -2095,9 +2164,22 @@ creates a separate library definition; imported part identities are reconciled b
 or replace an existing family by GUID. A renamed type is added while the old type and its placed instances remain. Switching
 instances to the new family or type is a separate explicit edit.
 
+## Multiline Text, Image and Currency
+
+Family Types and instance Properties support three additional parameter kinds in format 21.
+
+| Kind in a command | Value | Editing and portability |
+| --- | --- | --- |
+| `multilinetext` | A string up to 4,000 characters | Enter inserts a line break. CRLF and CR become LF. Blank lines and leading and trailing spaces are retained. Other control characters are rejected. |
+| `image` | An embedded picture identifier such as `img-…`, or null | Choose an existing picture, browse for a PNG/JPEG, or select **(none)**. Family files carry one copy of each referenced picture, including images used by nested families. A project stores one canonical picture and shares it among parameters and materials. |
+| `currency` | A signed decimal string such as `"132.4950"` | The amount is stored in ten-thousandths, from `-922337203685477.5808` to `922337203685477.5807`. Whole JSON integers also work. Formulas use the family's numeric evaluator and round the result at assignment, with halfway values rounded away from zero. The numeric field uses a decimal point and displays four places. |
+
+For example, a type may set `"Unit Price": "89.9500"`, while an instance supplies its own installation instructions or photograph. The family's shared-parameter dictionary can declare these kinds as `MULTILINETEXT`, `IMAGE` and `CURRENCY`. Existing Text fields retain their single-line rules.
+
 ## Exit test (F10)
 
-0.8's exit criterion: a parametric window drawn from blank and taken all the way through, as a user does it. Two twins build the
+0.8's exit criterion: a parametric window drawn from blank and taken all the way through, as a user does it. The desktop test removes
+the starter’s three solids, void, Left, Right and Head, keeping the Sill lock before drawing its own window. Two twins build the
 same window: reference planes Left and Right (the opening's sides) and Head, and the blank's Sill, on Ref. Level and locked to it,
 since a window's axes rise from its sill; an Aligned Dimension Left to Right labelled Width with EQ about Center (Left/Right), and
 Sill to Head labelled Height (a door or window family always has Width and Height, so the labels take them); a frame extruded on
@@ -2440,6 +2522,7 @@ planes, components hosted on them or on faces (Place on Face), and where a compo
 `family/`:
 
 - `family/planes.rs`: reference planes and lines, forms' hosts.
+- `family/host_faces.rs` resolves the implicit wall faces for dimensions of doors and windows.
 - `family/origin.rs`: its origin, the insertion point it stands by, and its instances kept where they stand when it moves (O1).
 - `family/options.rs`: Family Category and Parameters' options.
 - `family/views.rs`: a family's plans and elevations.
@@ -2477,6 +2560,7 @@ In `crates/ui-egui`, the Family Editor:
 - `editor/keys.rs`: the document's two-letter keys (`FAMILY_SHORTCUTS`) and what each does (`BimApp::family_action`).
 - `editor/zoom.rs`: the zoom commands in the document's views and their Previous Pan/Zoom history, over the window's `zoom.rs`.
 - `editor/sketch.rs`: sketch mode. `editor/sketch_dims.rs`: the dimensions while a form is sketched (FE-12). `editor/shape_handles.rs`: a selected form's profile handles; `editor/handles3d.rs`: the same and its ends in {3D} (FE-25); `editor/handle_params.rs`: a handle's drag through the parameter its place is. `editor/dimensions.rs`: their dimensions and Align.
+- `editor/starter.rs`: the forms, planes and dimensions of a new family.
 - `editor/work_plane.rs`: its Work Plane dialog and Go To View.
 - `editor/options.rs`: the family's options (Family Category and Parameters, Properties' Other).
 - `editor/nested.rs`: its nested families (Load Family, Component, Edit Family). `editor/pivot.rs`: its pivots and grips.

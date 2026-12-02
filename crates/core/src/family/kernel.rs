@@ -190,6 +190,12 @@ impl AsRef<[[P3; 3]]> for MeshSolid {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MeshKernel;
 
+#[cfg(test)]
+thread_local! {
+    /// Calls entering triangle cutting on this test thread, including tag remapping before the BSP.
+    pub(crate) static CUT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl FormKernel for MeshKernel {
     type Solid = MeshSolid;
     /// Its solids are the chorded regions' and paths', so the exact curves go unread.
@@ -223,6 +229,8 @@ impl FormKernel for MeshKernel {
     }
 
     fn cut(&self, body: &MeshSolid, tool: &MeshSolid, budget: &mut Budget) -> Result<MeshSolid, KernelError> {
+        #[cfg(test)]
+        CUT_CALLS.set(CUT_CALLS.get() + 1);
         let (a, b) = (&body.mesh, &tool.mesh);
         // Tagged where the body is (GEO-2b): the tool's keys joined to the body's, its triangles' tags moved to theirs; an
         // untagged tool's, and a tag that names none of its keys, all (never the key numbered 0).

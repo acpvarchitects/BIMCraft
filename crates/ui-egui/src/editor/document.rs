@@ -5,6 +5,7 @@
 //! Bar over it. What the ribbon asks for (Load into Project, closing it) is done after the frame is drawn (`family_asked`);
 //! Family Types and Family Category and Parameters are dialogs, as Revit's. The document has its own Undo and Redo, through
 //! the draft's history (`Draft`): the project's is never touched until the family is loaded into it.
+use super::select_box::Picked;
 use super::*;
 use crate::Sheet;
 use crate::adaptive_view::{self, Draw};
@@ -14,8 +15,20 @@ use crate::properties::group_header;
 use crate::ribbon;
 use crate::{big_button, icon_button, tab_button};
 use bimcraft_core::adaptive::{Definition, Evaluated, Plane, PointType, WorkPlane};
+use bimcraft_core::family::views::Part;
+use bimcraft_core::model::Id;
 use bimcraft_core::units::Units;
 use egui::{Align2, FontId, Frame, Margin, UiBuilder};
+
+/// Keep the canvas input widget in the same position in egui's ID sequence while a dialog or
+/// a view-control menu opens. Only this widget is disabled, so the picture keeps its normal opacity.
+pub(super) fn canvas_response(ui: &mut Ui, pane: Rect, id: UiId, accepts_input: bool) -> egui::Response {
+    let mut input = ui.new_child(UiBuilder::new().id_salt(id).max_rect(pane));
+    if !accepts_input {
+        input.disable();
+    }
+    input.interact(pane, id, Sense::click_and_drag())
+}
 
 /// Row-major tiles in the clear canvas. Every open view has a stable pane as tabs change.
 pub(crate) fn family_tile_rects(area: Rect, count: usize) -> Vec<Rect> {
@@ -36,6 +49,45 @@ pub(crate) fn family_tile_rects(area: Rect, count: usize) -> Vec<Rect> {
             Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
         })
         .collect()
+}
+
+fn picked_3d(part: Part) -> Picked {
+    match part {
+        Part::Form(i) => Picked::Form(i),
+        Part::Nested(i) => Picked::Nested(i),
+    }
+}
+
+fn part_3d(picked: Option<Picked>) -> Option<Part> {
+    match picked {
+        Some(Picked::Form(i)) => Some(Part::Form(i)),
+        Some(Picked::Nested(i)) => Some(Part::Nested(i)),
+        _ => None,
+    }
+}
+
+fn selectable_3d(ed: &FamilyEditor, p: Picked) -> bool {
+    ed.holds(p) && !matches!(p, Picked::Form(i) if ed.forms[i].void) && (ed.selecting.pins || !ed.is_pinned(p))
+}
+
+/// The connectors drawn over {3D}, the hit from the displayed picture, then the other parts along the picking ray.
+fn family_hits_3d(ed: &FamilyEditor, connectors: Vec<usize>, picture: Option<Id>, owners: Vec<Id>) -> Vec<Picked> {
+    let mut hits: Vec<_> = connectors.into_iter().map(Picked::Connector).collect();
+    if let Some(staged) = &ed.scene3d {
+        // Connectors are overlays. Beneath them a foreground host wall covers the family's parts.
+        let front = picture.or_else(|| owners.first().copied());
+        if !front.is_some_and(|id| staged.model.wall(id).is_some()) {
+            let parts = picture.into_iter().chain(owners).filter_map(|id| staged.part.get(&id).copied());
+            for part in parts {
+                let hit = picked_3d(part);
+                if staged.visible_parts.contains(&part) && !hits.contains(&hit) {
+                    hits.push(hit);
+                }
+            }
+        }
+    }
+    hits.retain(|p| selectable_3d(ed, *p));
+    hits
 }
 
 /// What the family document keeps of its own: its history.
@@ -97,6 +149,7 @@ pub(super) struct Draft {
     options: super::options::OptionsText,
     /// Its nested families and their instances (T6a).
     nested: Vec<bimcraft_core::family::NestedFamily>,
+    images: BTreeMap<String, bimcraft_core::texture::Picture>,
     nested_instances: Vec<bimcraft_core::family::NestedInstance>,
 }
 
@@ -119,6 +172,7 @@ impl Draft {
             dimensions: ed.dimensions.clone(),
             options: ed.options.clone(),
             nested: ed.nested.clone(),
+            images: ed.images.clone(),
             nested_instances: ed.nested_instances.clone(),
         }
     }
@@ -146,6 +200,7 @@ impl Draft {
         ed.dimensions = self.dimensions;
         ed.options = self.options;
         ed.nested = self.nested;
+        ed.images = self.images;
         ed.nested_instances = self.nested_instances;
         // What is selected and no longer there goes from the selection.
         let nodes = ed.adaptive.as_ref().map(|d| d.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
@@ -1797,6 +1852,7 @@ impl BimApp {
         let panes = if tiled { family_tile_rects(area, tabs.len()) } else { vec![area] };
         let mut activate = None;
         let mut active_pane = area;
+        let accepts_input = !self.family_dialog_has_input(ui.ctx(), &ed);
         let freeze = ed.modal() || ui.input(|i| i.pointer.any_down()) || ui.ctx().text_edit_focused();
         for (index, tile) in panes.iter().copied().enumerate() {
             let sheet = if tiled { tabs[index] } else { self.sheet };
@@ -1813,7 +1869,7 @@ impl BimApp {
                 let draw_ui = clipped.as_mut().unwrap_or(ui);
                 if let Some(which) = view {
                     let base = Arc::clone(&self.session.model);
-                    if let Some(e) = ed.view_2d(draw_ui, &base, which, tile, self.thin) {
+                    if let Some(e) = ed.view_2d(draw_ui, &base, which, tile, self.thin, accepts_input) {
                         self.status = Status { text: e, error: true };
                     }
                     if let Some(text) = ed.views.said.take() {
@@ -1828,7 +1884,7 @@ impl BimApp {
                         self.status = Status { text: e, error: true };
                     }
                 } else {
-                    self.family_3d(draw_ui, &mut ed, tile);
+                    self.family_3d(draw_ui, &mut ed, tile, accepts_input);
                 }
             } else {
                 if let Some(which) = view {
@@ -2309,6 +2365,12 @@ impl BimApp {
         }
     }
 
+    /// Share the dialog's opening-frame ownership with the canvases and shortcuts. Egui also
+    /// records modal layers, including dialogs with no document-specific state.
+    fn family_dialog_has_input(&self, ctx: &Context, ed: &FamilyEditor) -> bool {
+        ed.modal() || ed.views.kept.dialog_open() || self.keys_taken(ctx) || ctx.memory(|m| m.top_modal_layer().is_some())
+    }
+
     /// The family document's keys: Ctrl+S saves it (Ctrl+Shift+S asks where), Ctrl+K opens Find, Ctrl+Z undoes a step of its
     /// own, Ctrl+Y and Ctrl+Shift+Z redo one, and the two letters of Temporary Hide/Isolate (`temp_hide.rs`), unless a field
     /// being typed in (whose own they are) or a dialog has them; Ctrl+S and Ctrl+K work while a field has the keyboard, as on
@@ -2316,7 +2378,7 @@ impl BimApp {
     pub(crate) fn family_keys(&mut self, ctx: &Context) {
         let Some(ed) = self.active_family() else { return };
         // A dialog of the document's, of its views' (FE-18), or of the window's has the keys.
-        if ed.modal() || ed.views.kept.dialog_open() || self.keys_taken(ctx) {
+        if self.family_dialog_has_input(ctx, ed) {
             return;
         }
         {
@@ -2850,12 +2912,12 @@ impl BimApp {
     /// triad and the ViewCube. A click selects the form or the nested instance under it (the connectors' symbols first, which lie
     /// over it), and on nothing lets the selection go, as in Revit and the project's 3D view; the pointer over one lights it
     /// first (T11). A double click on a form sketches it again, as Edit Extrusion or Edit Revolve does (F5).
-    fn family_3d(&mut self, ui: &mut Ui, ed: &mut FamilyEditor, pane: Rect) {
+    fn family_3d(&mut self, ui: &mut Ui, ed: &mut FamilyEditor, pane: Rect, accepts_input: bool) {
         #[cfg(test)]
         {
             ed.views.drawn = Some(pane);
         }
-        let response = ui.interact(pane, UiId::new("family-preview"), Sense::click_and_drag());
+        let response = canvas_response(ui, pane, UiId::new("family-preview"), accepts_input);
         self.canvas.track(ui, &response);
         // The triad stands left of the ViewCube, which is in the top right corner; both are laid over the view, so a click on
         // either is theirs.
@@ -2866,7 +2928,8 @@ impl BimApp {
         let base = Arc::clone(&self.session.model);
         ed.stage_3d(&base);
         let p = ui.painter_at(pane);
-        let Some(model) = ed.scene3d.as_ref().map(|s| Arc::clone(&s.model)) else {
+        let Some((model, scene_key)) = ed.scene3d.as_ref().map(|s| (Arc::clone(&s.model), s.key)) else {
+            ed.views.clear_stack();
             p.rect_filled(pane, 0.0, crate::canvas::color(bimcraft_core::render::PAPER));
             return;
         };
@@ -2879,6 +2942,7 @@ impl BimApp {
             (ed.orbit.camera, ed.orbit.fitted) = (None, None);
         }
         if !ed.orbit.prepare(ui.ctx(), &model, (w, h), None, card_ready) {
+            ed.views.clear_stack();
             let error = ed.orbit.loading_error.clone();
             ed.orbit.wait(ui.ctx(), &p, &self.card, pane, error.as_deref().unwrap_or(t("Building 3D view…")), error.is_some());
             return;
@@ -2886,8 +2950,12 @@ impl BimApp {
         if let Some(error) = ed.orbit.prepare_fit(ui.ctx(), &model) {
             self.status = Status { text: crate::lang::tf("Could not fit the 3D view: {}", &[&error]), error: true };
         }
-        let (Some((_, scene)), Some(camera)) = (ed.orbit.scene.clone(), ed.orbit.camera) else { return };
+        let (Some((_, scene)), Some(camera)) = (ed.orbit.scene.clone(), ed.orbit.camera) else {
+            ed.views.clear_stack();
+            return;
+        };
         let fresh = ed.orbit.shows(&model);
+        let look3 = bimcraft_core::graphics::Look::of_3d(&model);
         let cam = ed.orbit.zoom(ui.ctx(), &input, camera.sized(w, h, None), fresh.then_some(&*scene));
         // A face of the ViewCube looks at the family from its side; the house, Revit's default 3D view.
         let cam = match cube
@@ -2933,15 +3001,17 @@ impl BimApp {
         }
         let size = [w, h];
         let project = on_pane(cam, size, pane);
-        let part_at = |ed: &FamilyEditor, at: egui::Pos2| {
-            let id = ed.orbit.hit(&input, &cam, at)?.id;
-            ed.scene3d.as_ref()?.part.get(&id).copied()
-        };
+        let owner_at = |ed: &FamilyEditor, at| ed.orbit.hit(&input, &cam, at).map(|hit| hit.id);
+        let part_of = |ed: &FamilyEditor, owner: Option<Id>| ed.scene3d.as_ref()?.part.get(&owner?).copied();
         // What the pointer is over and what a click picks, in the picture on screen: the connectors' symbols first.
         let marks = ed.connector_marks();
         // A Modify tool in hand (FE-24): a click is a point of its, on the work plane, and selects nothing.
         let mut tool_click = None;
-        if ed.sketching() {
+        let selecting = accepts_input && ed.free_selection();
+        if !selecting {
+            ed.views.clear_stack();
+        }
+        if !accepts_input || ed.sketching() {
             ed.views.hover3d = None;
             ed.connector_hover = None;
         } else if ed.views.painting.is_some() {
@@ -2970,7 +3040,7 @@ impl BimApp {
             ed.connector_hover = None;
             let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
             if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p) && !cube.hovered()) {
-                let form = match part_at(ed, p) {
+                let form = match part_of(ed, owner_at(ed, p)) {
                     Some(bimcraft_core::family::views::Part::Form(i)) => Some(i),
                     _ => None,
                 };
@@ -2987,24 +3057,80 @@ impl BimApp {
             tool_click = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p) && !cube.hovered());
         } else {
             let still = !response.dragged() && ui.input(|i| !i.pointer.any_down());
-            let at = input.hover.filter(|_| still && !cube.hovered());
-            ed.connector_hover = at.and_then(|p| super::connector_marks::pick(&marks, &project, p));
-            ed.views.hover3d = at.filter(|_| ed.connector_hover.is_none()).map(|p| (p, cam, part_at(ed, p)));
-            let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
-            // A click on a handle, with no drag: the selection stays.
-            if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p) && on_handle(*p).is_none()) {
-                match super::connector_marks::pick(&marks, &project, p) {
-                    Some(i) => ed.select_connector(i),
-                    None => ed.click_3d(part_at(ed, p)),
+            let at = input.hover.filter(|p| !cube.hovered() && !crate::orbit::Orbit::on_cube(pane, *p));
+            let key_at = |ed: &FamilyEditor, p, picture| super::views::StackKey::ThreeD {
+                at: p,
+                pane,
+                cam,
+                scene_key,
+                mesh: Arc::as_ptr(&scene) as usize,
+                picture,
+                pins: ed.selecting.pins,
+            };
+            let hits_at = |ed: &FamilyEditor, p, picture| {
+                let connectors = super::connector_marks::pick_all(&marks, &project, p);
+                family_hits_3d(ed, connectors, picture, scene.owners_at(&cam, input.px(p), &look3))
+            };
+            if selecting && still {
+                if let Some(p) = at {
+                    let picture = owner_at(ed, p);
+                    let key = key_at(ed, p, picture);
+                    if !ed.views.stack_matches(&key) {
+                        let hits = hits_at(ed, p, picture);
+                        ed.views.set_stack(key, hits);
+                    }
+                    if response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+                        ui.ctx().memory_mut(|m| {
+                            if let Some(f) = m.focused() {
+                                m.surrender_focus(f);
+                            }
+                        });
+                        ed.views.step_stack();
+                    }
+                } else {
+                    ed.views.clear_stack();
                 }
             }
-            if response.double_clicked()
-                && let Some(p) = response.interact_pointer_pos()
-                && let Some(bimcraft_core::family::views::Part::Form(i)) = part_at(ed, p)
-            {
-                ed.select_form_at(i);
-                if let Err(e) = ed.edit_form_sketch(i) {
-                    self.status = Status { text: e, error: true };
+            let first = |ed: &FamilyEditor, p, picture| {
+                super::connector_marks::pick(&marks, &project, p).map(Picked::Connector).or_else(|| part_of(ed, picture).map(picked_3d))
+            };
+            let hover = at.filter(|_| still);
+            let lit = hover.and_then(|p| if selecting { ed.lit() } else { first(ed, p, owner_at(ed, p)) });
+            ed.connector_hover = match lit {
+                Some(Picked::Connector(i)) => Some(i),
+                _ => None,
+            };
+            ed.views.hover3d = hover.filter(|_| ed.connector_hover.is_none()).map(|p| (p, cam, part_3d(lit)));
+
+            // A quick press can precede a hover frame, or arrive at a new point. A cycled entry applies only to the same hits.
+            let candidate = |ed: &FamilyEditor, p, picture| {
+                if !selecting {
+                    return first(ed, p, picture);
+                }
+                if ed.views.stack_matches(&key_at(ed, p, picture)) {
+                    return ed.lit();
+                }
+                let hits = hits_at(ed, p, picture);
+                if hits == ed.views.stack { ed.lit() } else { hits.first().copied() }
+            };
+            let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
+            // A click on a handle, with no drag: the selection stays.
+            if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p)) {
+                let picture = owner_at(ed, p);
+                let hit = candidate(ed, p, picture);
+                if on_handle(p).is_none() {
+                    match hit {
+                        Some(Picked::Connector(i)) => ed.select_connector(i),
+                        _ => ed.click_3d(part_3d(hit)),
+                    }
+                }
+                if response.double_clicked()
+                    && let Some(Picked::Form(i)) = hit
+                {
+                    ed.select_form_at(i);
+                    if let Err(e) = ed.edit_form_sketch(i) {
+                        self.status = Status { text: e, error: true };
+                    }
                 }
             }
         }
@@ -3042,13 +3168,11 @@ impl BimApp {
             }
         };
         // Selection Box (FE-23a): what the box cuts, filled as the project's 3D view fills it, once the worker has cut it.
-        let look3 = bimcraft_core::graphics::Look::of_3d(&model);
         let boxed = look3.section_box();
         let caps = boxed
             .filter(|_| self.cut_fills_3d && look3.style() != bimcraft_core::graphics::VisualStyle::Wireframe)
             .and_then(|cut| ed.orbit.caps_for(ui.ctx(), &model, cut));
-        let shot =
-            crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, dragged: None, cut: boxed, caps };
+        let shot = crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, cut: boxed, caps };
         if let Some(status) = ed.orbit.paint(ui.ctx(), &p, &mut self.card, mesh.as_ref(), shot) {
             self.status = status;
         }
