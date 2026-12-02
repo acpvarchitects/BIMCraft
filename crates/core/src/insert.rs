@@ -109,6 +109,11 @@ pub(crate) fn insert_as(to: &mut Model, from: &Model, ids: &[Id], linked: bool, 
     for &id in &take {
         let (Some(e), Some(g)) = (from.elements.get(id), from.elements.guid(id)) else { continue };
         let mut e = e.clone();
+        if !matches!(e, Element::Wall(_))
+            && let Some(cuts) = e.void_cuts_mut()
+        {
+            cuts.retain(|g| coming.contains(g));
+        }
         if let Some(list) = e.joined_by_mut() {
             list.retain(|g| coming.contains(g));
         }
@@ -173,11 +178,15 @@ pub(crate) fn insert_as(to: &mut Model, from: &Model, ids: &[Id], linked: bool, 
 /// it with (T23), which are left behind.
 fn needs(e: &Element) -> Vec<Guid> {
     let overridden: BTreeSet<Guid> = graphics::graphics_of_element(e).map(|g| g.elements.keys().copied().collect()).unwrap_or_default();
-    if e.joined_by().is_empty() {
+    let has_cuts = !matches!(e, Element::Wall(_)) && e.void_cuts().is_some_and(|cuts| !cuts.is_empty());
+    if e.joined_by().is_empty() && !has_cuts {
         return e.refs().into_iter().filter(|g| !overridden.contains(g)).collect();
     }
     // What it is joined to it still needs where it points at that element otherwise too (a wall attached to a floor).
     let mut bare = e.clone();
+    if has_cuts && let Some(cuts) = bare.void_cuts_mut() {
+        cuts.clear();
+    }
     if let Some(list) = bare.joined_by_mut() {
         list.clear();
     }
@@ -248,6 +257,7 @@ fn bring_library(to: &mut Model, from: &Model, take: &BTreeSet<Id>, out: &mut In
             Kind::Family => {
                 if let Some(f) = to.families.get_mut(&name) {
                     f.material_refs_mut(&mut |m| here(&Kind::Material, m));
+                    f.image_refs_mut(&mut |id| here(&Kind::Picture, id));
                 }
             }
             Kind::Material => {
@@ -627,10 +637,29 @@ impl Names {
 
 /// Each view's overrides of elements the project hasn't, dropped: what an inserted view overrode that wasn't brought in.
 fn tidy_graphics(m: &mut Model) {
-    let known: BTreeSet<Guid> = m.elements.with_guids().map(|(_, g, _)| g).collect();
-    for g in m.elements.values_mut().filter_map(graphics::graphics_mut) {
-        g.elements.retain(|k, _| known.contains(k));
-        g.linework.retain(|l| known.contains(&l.element));
+    let repairs: Vec<_> = m
+        .elements
+        .iter()
+        .filter_map(|(&view, e)| {
+            let g = graphics::graphics_of_element(e)?;
+            // A numeric placeholder may resolve by ID. Only the element's stored GUID counts here.
+            let missing: BTreeSet<Guid> = g
+                .elements
+                .keys()
+                .copied()
+                .chain(g.linework.iter().map(|line| line.element))
+                .filter(|guid| m.elements.guid(*guid) != Some(*guid))
+                .collect();
+            (!missing.is_empty()).then_some((view, missing))
+        })
+        .collect();
+    for (view, missing) in repairs {
+        if let Some(g) = m.elements.get_mut(view).and_then(graphics::graphics_mut) {
+            for guid in &missing {
+                g.elements.remove(guid);
+            }
+            g.linework.retain(|line| !missing.contains(&line.element));
+        }
     }
 }
 
@@ -790,3 +819,6 @@ mod tests {
         assert_eq!(s.model.check(), Ok(()));
     }
 }
+
+#[cfg(test)]
+mod makemut_tests;
