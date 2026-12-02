@@ -431,7 +431,7 @@ impl Staged {
     /// paper while the frame shrinks. A view that shows them all keeps the room's frame. An elevation makes room for its levels'
     /// names by itself (`frame`), and its planes run from edge to edge of the picture, their names along its top, whatever the
     /// frame.
-    pub fn fitted(&mut self, which: Which, width: u32, height: u32) -> View {
+    pub fn fitted(&self, which: Which, width: u32, height: u32) -> View {
         const MARGIN: f32 = 8.0;
         // Shrunk no further than this much of the room's frame, whatever a pass asks.
         const LEAST: f64 = 0.05;
@@ -2427,7 +2427,7 @@ mod tests {
     /// UI-3b review: a pane too small to hold a mark keeps the room's frame, of a finite scale, never one of none.
     #[test]
     fn a_tiny_plan_keeps_a_finite_frame() {
-        let mut st = staged(&boxed(0.0, 900.0));
+        let st = staged(&boxed(0.0, 900.0));
         for (w, h) in [(1, 1), (16, 16), (10, 300), (300, 10), (40, 40)] {
             let v = st.fitted(Which::Plan, w, h);
             assert!(v.scale.is_finite() && v.cx.is_finite() && v.cy.is_finite(), "{w}x{h}: {v:?}");

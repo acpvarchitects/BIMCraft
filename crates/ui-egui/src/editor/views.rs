@@ -111,7 +111,7 @@ pub(crate) struct Views {
     pub(super) cache: Option<Arc<Cached>>,
     /// The view shown fitted (UI-1: what it draws, inside its picture), and what it was fitted for: kept while only the zoom
     /// and the pan change, as the fit draws the view again a few times.
-    fitted: Option<(u64, View)>,
+    fitted: Option<(Which, View)>,
     /// Aligned Dimension (DI): on, with the references picked so far; Radial or Diameter Dimension too (`dim_kind`), its
     /// circle picked once it is.
     pub(crate) dimensioning: Option<Vec<DimRef>>,
@@ -179,6 +179,8 @@ pub(super) enum StackKey {
         at: egui::Pos2,
         pane: Rect,
         scene_key: u64,
+        // Fit and Previous Pan/Zoom can change the projection without changing the drawing key.
+        projection: View,
         pins: bool,
         by_face: bool,
     },
@@ -195,6 +197,22 @@ pub(super) enum StackKey {
 }
 
 impl Views {
+    /// The frame relative to which this view's zoom and pan were recorded.
+    pub(super) fn fit_for(&self, which: Which) -> Option<View> {
+        self.fitted.filter(|(view, _)| *view == which).map(|(_, fitted)| fitted)
+    }
+
+    /// Keep the recorded world frame. Pixel dimensions still belong to the pane that is showing it now.
+    pub(super) fn restore_fit(&mut self, which: Which, mut saved: View) {
+        if let Some(current) = self.fit_for(which) {
+            (saved.width, saved.height) = (current.width, current.height);
+        }
+        if self.fitted != Some((which, saved)) {
+            self.fitted = Some((which, saved));
+            self.cache = None;
+        }
+    }
+
     pub(super) fn stack_matches(&self, key: &StackKey) -> bool {
         self.stack_key.as_ref() == Some(key)
     }
@@ -291,7 +309,7 @@ pub(super) struct Cached {
 #[derive(Default)]
 struct Tile2d {
     cache: Option<Arc<Cached>>,
-    fitted: Option<(u64, View)>,
+    fitted: Option<(Which, View)>,
 }
 
 pub(super) struct Tile3d {
@@ -656,6 +674,7 @@ impl FamilyEditor {
     /// The view shown, drawn again when what it shows or how it's looked at changes.
     fn refresh_view(&mut self, ctx: &Context, base: &Model, which: Which, size: [u32; 2], revision: Option<u64>) {
         let (zoom, pan) = self.views.frames.get(&which).copied().unwrap_or((1.0, (0.0, 0.0)));
+        let graphics = self.views.kept.key(Some(which));
         let key = {
             let mut h = DefaultHasher::new();
             (
@@ -674,7 +693,7 @@ impl FamilyEditor {
                 None => self.family().ok().map(|f| serde_json::to_string(&f).unwrap_or_default()).hash(&mut h),
             }
             // The view's own graphics and range (FE-18).
-            self.views.kept.key(Some(which)).hash(&mut h);
+            graphics.hash(&mut h);
             (base.materials.len(), base.images.len()).hash(&mut h);
             // The form being sketched again, which the view leaves out.
             self.sketch.as_ref().and_then(|s| s.index).hash(&mut h);
@@ -684,24 +703,15 @@ impl FamilyEditor {
         if self.views.cache.as_ref().is_some_and(|c| c.key == key) {
             return;
         }
-        let kept = self.views.fitted;
-        let graphics = self.views.kept.key(Some(which));
+        let kept = self.views.fit_for(which);
         let drawn = self.staged(base, which).and_then(|mut st| {
-            // What the fit depends on: the view, its size and its graphics, and not the family. A view is fitted to the room
-            // the family takes up when it is first shown and when Zoom to Fit asks (`refit`); an edit keeps the frame it had,
-            // as Revit's views do. A drag that takes a form past the room would otherwise zoom the view out under the hand,
-            // frame after frame (FE-26).
-            let fit_key = {
-                let mut h = DefaultHasher::new();
-                (which, size, &graphics).hash(&mut h);
-                h.finish()
-            };
-            let fitted = match kept {
-                Some((k, v)) if k == fit_key => v,
-                _ => st.fitted(which, size[0], size[1]),
-            };
+            // Fit the visible family when the view is first shown, its pane changes size or Zoom to Fit clears the frame.
+            // Zoom and pan are relative to this frame. Changing Visibility/Graphics redraws the visible elements around
+            // the same world point and at the same scale. Dragging or copying a form beyond the frame likewise keeps
+            // the view in place (FE-26).
+            let fitted = kept.filter(|v| [v.width, v.height] == size).unwrap_or_else(|| st.fitted(which, size[0], size[1]));
             let shown = st.draw_lines_at(which, fitted, zoom, P2(pan.0, pan.1))?;
-            Ok((st, shown, (fit_key, fitted)))
+            Ok((st, shown, (which, fitted)))
         });
         match drawn {
             Ok((staged, mut shown, fitted)) => {
@@ -1247,7 +1257,7 @@ impl FamilyEditor {
         let pins = self.selecting.pins;
         let is_pinned = |p: Picked| family.as_ref().is_some_and(|f| bimcraft_core::family::select::pinned(f, p));
         let by_face = self.selecting.by_face;
-        let key_at = |at| StackKey::Drawing { which, at, pane, scene_key: c.key, pins, by_face };
+        let key_at = |at| StackKey::Drawing { which, at, pane, scene_key: c.key, projection: view, pins, by_face };
         let idle = free_selection && !self.boxing();
         if idle
             && !primary_down
