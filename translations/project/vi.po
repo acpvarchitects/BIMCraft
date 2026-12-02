@@ -172,7 +172,7 @@ msgstr ""
 msgid "Demand Factor"
 msgstr ""
 
-#: crates/core/src/commands.rs:15490
+#: crates/core/src/commands.rs:15487
 msgid "Dependent"
 msgstr "Phụ thuộc"
 
@@ -262,9 +262,9 @@ msgstr "Điện chiếu sáng"
 msgid "Electrical Power"
 msgstr "Điện động lực"
 
-#: crates/core/src/commands.rs:15235
-#: crates/core/src/commands.rs:15251
-#: crates/core/src/commands.rs:20499
+#: crates/core/src/commands.rs:15232
+#: crates/core/src/commands.rs:15248
+#: crates/core/src/commands.rs:20508
 msgid "Elevation"
 msgstr "Mặt đứng"
 
@@ -492,7 +492,7 @@ msgstr "Ký hiệu"
 msgid "Masking"
 msgstr "Che"
 
-#: crates/core/src/commands.rs:12270
+#: crates/core/src/commands.rs:12267
 msgid "Mass"
 msgstr "Khối"
 
@@ -513,7 +513,7 @@ msgid "Membrane"
 msgstr "Màng"
 
 #: crates/core/src/commands.rs:4535
-#: crates/core/src/commands.rs:19011
+#: crates/core/src/commands.rs:19008
 #: crates/core/src/curtain.rs:130
 #: crates/core/src/family.rs:4334
 #: crates/core/src/model.rs:6687
@@ -682,7 +682,7 @@ msgstr ""
 msgid "Roof tiles"
 msgstr "Ngói"
 
-#: crates/core/src/commands.rs:12800
+#: crates/core/src/commands.rs:12797
 msgid "Room"
 msgstr "Phòng"
 
@@ -724,8 +724,8 @@ msgstr "Lớp vữa láng"
 msgid "Seat Height"
 msgstr "Chiều cao mặt ghế"
 
-#: crates/core/src/commands.rs:15169
-#: crates/core/src/commands.rs:20498
+#: crates/core/src/commands.rs:15166
+#: crates/core/src/commands.rs:20507
 msgid "Section"
 msgstr "Mặt cắt"
 
@@ -934,7 +934,7 @@ msgstr "Chiều cao không giới hạn"
 msgid "Unclassified"
 msgstr ""
 
-#: crates/core/src/commands.rs:15828
+#: crates/core/src/commands.rs:15825
 msgid "Unnamed"
 msgstr "Chưa đặt tên"
 

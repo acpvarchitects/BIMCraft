@@ -172,7 +172,7 @@ msgstr ""
 msgid "Demand Factor"
 msgstr ""
 
-#: crates/core/src/commands.rs:15490
+#: crates/core/src/commands.rs:15487
 msgid "Dependent"
 msgstr "Afhankelijk"
 
@@ -262,9 +262,9 @@ msgstr "Elektrische verlichting"
 msgid "Electrical Power"
 msgstr "Elektrische voeding"
 
-#: crates/core/src/commands.rs:15235
-#: crates/core/src/commands.rs:15251
-#: crates/core/src/commands.rs:20499
+#: crates/core/src/commands.rs:15232
+#: crates/core/src/commands.rs:15248
+#: crates/core/src/commands.rs:20508
 msgid "Elevation"
 msgstr "Gevel"
 
@@ -492,7 +492,7 @@ msgstr "Merkteken"
 msgid "Masking"
 msgstr "Maskering"
 
-#: crates/core/src/commands.rs:12270
+#: crates/core/src/commands.rs:12267
 msgid "Mass"
 msgstr "Massa"
 
@@ -513,7 +513,7 @@ msgid "Membrane"
 msgstr "Membraan"
 
 #: crates/core/src/commands.rs:4535
-#: crates/core/src/commands.rs:19011
+#: crates/core/src/commands.rs:19008
 #: crates/core/src/curtain.rs:130
 #: crates/core/src/family.rs:4334
 #: crates/core/src/model.rs:6687
@@ -682,7 +682,7 @@ msgstr ""
 msgid "Roof tiles"
 msgstr "Dakpannen"
 
-#: crates/core/src/commands.rs:12800
+#: crates/core/src/commands.rs:12797
 msgid "Room"
 msgstr "Ruimte"
 
@@ -724,8 +724,8 @@ msgstr "Chape"
 msgid "Seat Height"
 msgstr "Zithoogte"
 
-#: crates/core/src/commands.rs:15169
-#: crates/core/src/commands.rs:20498
+#: crates/core/src/commands.rs:15166
+#: crates/core/src/commands.rs:20507
 msgid "Section"
 msgstr "Doorsnede"
 
@@ -934,7 +934,7 @@ msgstr "Onbegrensde hoogte"
 msgid "Unclassified"
 msgstr ""
 
-#: crates/core/src/commands.rs:15828
+#: crates/core/src/commands.rs:15825
 msgid "Unnamed"
 msgstr "Naamloos"
 

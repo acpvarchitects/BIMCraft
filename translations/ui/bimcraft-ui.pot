@@ -5090,7 +5090,7 @@ msgstr ""
 msgid "Demolition"
 msgstr ""
 
-#: crates/core/src/commands.rs:15490
+#: crates/core/src/commands.rs:15487
 msgid "Dependent"
 msgstr ""
 
@@ -18779,7 +18779,7 @@ msgstr ""
 msgid "Unlock alignment"
 msgstr ""
 
-#: crates/core/src/commands.rs:15828
+#: crates/core/src/commands.rs:15825
 msgid "Unnamed"
 msgstr ""
 
