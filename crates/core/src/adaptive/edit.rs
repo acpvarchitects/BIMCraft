@@ -51,7 +51,7 @@ fn form_depth_at(q: [(f64, f64, f64); 3], at: (f64, f64)) -> Option<f64> {
     if !x.contains(&at.0) || !y.contains(&at.1) {
         return None;
     }
-    crate::family::views::depth_at(q, at).or_else(|| {
+    crate::geom::depth_at(q, at).or_else(|| {
         // Multiple edges of an edge-on face pass through the same pixel at different depths.
         [(a, b), (b, c), (c, a)]
             .into_iter()

@@ -751,7 +751,13 @@ pub fn fields(m: &Model, cat: &str) -> Vec<(String, Kind)> {
                     family::Kind::Number | family::Kind::Angle | family::Kind::Integer | family::Kind::Volume => Kind::Number,
                     family::Kind::Area => Kind::Area,
                     family::Kind::YesNo => Kind::YesNo,
-                    family::Kind::Material | family::Kind::Text | family::Kind::Url | family::Kind::FamilyType => Kind::Text,
+                    family::Kind::Material
+                    | family::Kind::Text
+                    | family::Kind::MultilineText
+                    | family::Kind::Currency
+                    | family::Kind::Image
+                    | family::Kind::Url
+                    | family::Kind::FamilyType => Kind::Text,
                 },
             );
         }

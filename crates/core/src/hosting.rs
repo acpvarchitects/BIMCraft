@@ -252,6 +252,12 @@ impl Placement {
         std::array::from_fn(|i| self.origin[i] + p[0] * a[i] + p[1] * b[i] + p[2] * c[i])
     }
 
+    /// A model point expressed in these orthonormal occurrence axes.
+    pub(crate) fn local(&self, p: P3) -> P3 {
+        let d = sub(p, self.origin);
+        self.axes.map(|axis| dot(d, axis))
+    }
+
     /// [`Placement::piece`] as the 3D view draws it: its triangles placed, its bottom and top theirs, and no outline in plan
     /// (none, and no holes), which a tilted piece would find as the hull of every triangle, for nothing.
     pub fn solid(&self, pc: &Piece) -> Piece {
@@ -577,13 +583,28 @@ impl Model {
         self.placed_host_voids(c)
     }
 
-    /// The voids component `c` cuts a wall with when Cut Geometry names it in the wall's `void_cuts` (T23): its family's
+    /// The voids component `c` supplies when a project occurrence names it in `void_cuts`: its family's
     /// voids that cut a host ([`Model::placed_host_voids`]), while the family is set to Cut with Voids When Loaded; none when it isn't.
     pub fn cut_voids(&self, c: &Component) -> Vec<Vec<P3Tri>> {
         if !self.families.get(&c.family).is_some_and(|f| f.cut_with_voids_when_loaded) {
             return Vec::new();
         }
-        self.placed_host_voids(c)
+        crate::family::Fineness::DEFAULT.scoped(|| self.placed_host_voids(c))
+    }
+
+    /// New project targets use bounded, outward-facing tools. Keep old wall and implicit face cuts as authored.
+    pub(crate) fn target_voids(&self, c: &Component, require_closed: bool) -> Vec<Vec<P3Tri>> {
+        let mut voids = self.cut_voids(c);
+        if require_closed {
+            voids.retain_mut(|tris| {
+                let Some(volume) = crate::project_geometry::occupied(tris) else { return false };
+                if volume < 0.0 {
+                    tris.iter_mut().for_each(|t| t.swap(1, 2));
+                }
+                true
+            });
+        }
+        voids
     }
 
     /// Component `c`'s family's voids that cut a host (`cuts` `both` or `host`: [`crate::family::Family::face_voids`]), in the
@@ -615,8 +636,9 @@ impl Model {
     /// ([`Model::face_voids`]); none for another kind of element, or one nothing with voids is placed on.
     pub fn hosted_voids(&self, host: Id) -> Vec<(Id, Vec<Vec<P3Tri>>)> {
         let (Some(e), Some(g)) = (self.elements.get(host), self.elements.guid(host)) else { return Vec::new() };
-        if !matches!(e.category(), "wall" | "floor" | "ceiling" | "roof") {
-            return Vec::new();
+        let Some(cuts) = e.void_cuts() else { return Vec::new() };
+        if matches!(e, Element::Component(_)) {
+            return self.explicit_voids(cuts, true).collect();
         }
         let lookup = self.lookup();
         let mut ids: Vec<Id> = lookup.referrers(&g).collect();
@@ -633,22 +655,23 @@ impl Model {
                 _ => None,
             })
             .collect();
-        // And the components Cut Geometry named on a wall (T23), which cut it from wherever they stand.
-        if let Element::Wall(w) = e {
-            for cutter in &w.void_cuts {
-                let Some(id) = self.elements.id(*cutter) else { continue };
-                if out.iter().any(|(by, _)| *by == id) {
-                    continue;
-                }
-                if let Some(Element::Component(c)) = self.elements.get(id) {
-                    let voids = self.cut_voids(c);
-                    if !voids.is_empty() {
-                        out.push((id, voids));
-                    }
-                }
+        for (id, voids) in self.explicit_voids(cuts, !matches!(e, Element::Wall(_))) {
+            if !out.iter().any(|(by, _)| *by == id) {
+                out.push((id, voids));
             }
         }
         out
+    }
+
+    /// Read the cutting family's own authored voids. Its instance may itself be cut by other
+    /// occurrences; those relationships never change its tools or recurse through the project.
+    pub(crate) fn explicit_voids<'a>(&'a self, cuts: &'a [Guid], require_closed: bool) -> impl Iterator<Item = (Id, Vec<Vec<P3Tri>>)> + 'a {
+        cuts.iter().filter_map(move |g| {
+            let id = self.elements.id(*g)?;
+            let Element::Component(c) = self.elements.get(id)? else { return None };
+            let voids = self.target_voids(c, require_closed);
+            (!voids.is_empty()).then_some((id, voids))
+        })
     }
 
     /// The hosted components' `at` and `offset` worked out again from their hosts, and their place on the host from their

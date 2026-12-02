@@ -226,6 +226,7 @@ fn geometry(f: &Family, out: &mut Vec<String>) {
         };
         let shapes = f.shapes(&values);
         let wall = number(&values, WALL).unwrap_or(DEFAULT_WALL);
+        let origin_y = f.origin()[1];
         for void in shapes.iter().filter(|s| s.void) {
             let cuts = f.forms.get(void.index).map(super::Form::cuts).unwrap_or_default();
             let cut =
@@ -233,7 +234,7 @@ fn geometry(f: &Family, out: &mut Vec<String>) {
             // A door's or a window's cuts its wall ([`Family::host_voids`]), where it reaches it, unless it cuts the forms alone.
             let host = f.category.hosted() && cuts.host();
             // A work plane-based family's cuts the face it is placed on ([`Family::face_voids`]), where it reaches it.
-            if !cut && !(f.work_plane_based && cuts.host()) && (!host || void.max[1] <= -wall / 2.0 || void.min[1] >= wall / 2.0) {
+            if !cut && !(f.work_plane_based && cuts.host()) && (!host || !void.reaches_wall(origin_y, wall)) {
                 let what = if host { "no solid form listed before it, nor its wall" } else { "no solid form listed before it" };
                 faults
                     .entry(format!("form {}: its void passes through {what}; it cuts nothing", void.index + 1))

@@ -39,7 +39,7 @@ use bimcraft_core::model::{Dimension3D, Id, Model, Ref3, TOL, ViewCamera};
 use bimcraft_core::render::{self, Rgb};
 use bimcraft_core::snap::{self, Found, Kind, Reach, Snaps};
 use bimcraft_core::view3d;
-use bimcraft_core::view3d::gpu::{Hit, Mesh};
+use bimcraft_core::view3d::gpu::{CapPicker, Hit, Mesh};
 use bimcraft_core::view3d::{
     AZIMUTH, Camera, CapSource, Caps, ELEVATION, Image, MAX_SIDE, P3, PlaneMark, Scene, Surface, box_grips, move_box_face, on_floor_top,
     shape_handles, shape_pick_3d, shape_snap_3d,
@@ -61,7 +61,7 @@ use crate::workplane::Picking;
 use crate::{BimApp, Status, Tool, icon_button};
 
 /// What a picture is of: the model, the camera, the elements tinted, the ground it is drawn on (which says whether it is dark
-/// too), whether the card drew it, the section box it is cut to while one is dragged, and the caps it shows.
+/// too), whether the card drew it, the section box it is cut to, and the caps it shows.
 type Shot = (Arc<Model>, Camera, Vec<(Id, Rgb)>, Color32, bool, Option<(P3, P3)>, Option<Arc<Caps>>);
 
 /// A model's mesh for the card, or why the card can't draw it.
@@ -205,7 +205,7 @@ pub(crate) fn refine_scene(job: RefineJob, cancel: &crate::view_worker::Cancel) 
 }
 
 /// Caps made: of which model, for which box.
-type Capped = (Arc<Model>, (P3, P3), Arc<Caps>);
+type Capped = (Arc<Model>, (P3, P3), Arc<CapPicker>);
 
 /// The caps of a section box: of which model, cut from the solids found before where they are still the model's, and the box.
 struct CapJob {
@@ -221,7 +221,7 @@ struct CapDone {
     view: Option<Id>,
     source: Arc<CapSource>,
     cut: (P3, P3),
-    caps: Arc<Caps>,
+    caps: Arc<CapPicker>,
 }
 
 /// The caps of a job's box, as its 3D view fills them: its solids found, unless the job has them, and each face cut.
@@ -235,6 +235,7 @@ fn build_caps(job: CapJob, cancel: &crate::view_worker::Cancel) -> Option<CapDon
     }
     let look = Look::of_3d_view(&job.model, job.view).with_section_box(Some(job.cut));
     let caps = Arc::new(source.caps_in(&job.model, job.view.or_else(|| job.model.default_3d()), &look));
+    let caps = Arc::new(CapPicker::new(caps, &|| cancel.cancelled())?);
     (!cancel.cancelled()).then_some(CapDone { model: job.model, view: job.view, source, cut: job.cut, caps })
 }
 
@@ -265,10 +266,10 @@ fn fit_scene(job: FitJob, cancel: &crate::view_worker::Cancel) -> Option<FitDone
 }
 
 /// What picks in the picture on screen: the processor's own picture, or the mesh the card drew it from (with its tints and the
-/// section box it was cut to).
+/// section box it was cut to, and its filled caps).
 enum Picker {
     Image(Image),
-    Mesh(Arc<Mesh>, Vec<(Id, Rgb)>, Option<(P3, P3)>),
+    Mesh(Arc<Mesh>, Vec<(Id, Rgb)>, Option<(P3, P3)>, Option<Arc<CapPicker>>),
 }
 
 impl Picker {
@@ -276,7 +277,7 @@ impl Picker {
     fn at(&self, cam: &Camera, x: f64, y: f64) -> Option<Hit> {
         match self {
             Picker::Image(i) => Some(Hit { id: i.pick(x, y)?, face: i.face(x, y).unwrap_or("") }),
-            Picker::Mesh(m, tints, cut) => m.pick_cut(cam, tints, *cut, x, y),
+            Picker::Mesh(m, tints, cut, caps) => m.pick_capped(cam, tints, *cut, caps.as_deref(), (x, y)),
         }
     }
 
@@ -285,7 +286,7 @@ impl Picker {
     fn surface(&self, scene: Option<&Scene>, cam: &Camera, at: (f64, f64)) -> Option<Surface> {
         match self {
             Picker::Image(i) => scene?.surface_in(i, cam, at),
-            Picker::Mesh(m, tints, cut) => m.surface_cut(cam, tints, *cut, at.0, at.1),
+            Picker::Mesh(m, tints, cut, caps) => m.surface_capped(cam, tints, *cut, caps.as_deref(), at),
         }
     }
 }
@@ -393,17 +394,15 @@ pub(crate) enum OnCard {
 }
 
 /// What a picture shows: the model and its scene, the camera, the tints, the work plane's marks, the section box it is cut
-/// to (`dragged` while one of its grips is, a picture tells by that too, else `cut`, the model's) and the `caps` that fill what
-/// the box cuts, once made.
+/// to (the preview while dragging), and the `caps` that fill what the box cuts, once made.
 pub(crate) struct Shown<'a> {
     pub(crate) model: &'a Arc<Model>,
     pub(crate) scene: &'a Scene,
     pub(crate) cam: Camera,
     pub(crate) tints: &'a [(Id, Rgb)],
     pub(crate) marks: &'a [PlaneMark],
-    pub(crate) dragged: Option<(P3, P3)>,
     pub(crate) cut: Option<(P3, P3)>,
-    pub(crate) caps: Option<Arc<Caps>>,
+    pub(crate) caps: Option<Arc<CapPicker>>,
 }
 
 /// The card's failure to draw the 3D view, as the status bar says it. A device lost says to restart BIMCraft: the window draws
@@ -426,6 +425,8 @@ pub struct Orbit {
     pub(crate) ppp: f32,
     /// The scene of the model shown last, in the 3D view or a section's.
     pub(crate) scene: Option<(Arc<Model>, Arc<Scene>)>,
+    /// Changes when a streamed or refined scene replaces the geometry under the same camera.
+    scene_generation: u64,
     /// What part of its model the scene shown holds, where the model is too big to hold whole (`view3d::stream`); and the height
     /// a job was last asked to stream round.
     pub(crate) streamed: Option<view3d::Streamed>,
@@ -549,6 +550,7 @@ impl Default for Orbit {
             rect: Rect::ZERO,
             ppp: 1.0,
             scene: None,
+            scene_generation: 0,
             streamed: None,
             restream: None,
             extent: None,
@@ -1240,6 +1242,7 @@ impl Orbit {
             return;
         }
         let scene = Arc::clone(scene);
+        self.scene_generation = self.scene_generation.wrapping_add(1);
         self.scene = Some((Arc::clone(model), scene));
         if let Some((held, _)) = &mut self.mesh {
             *held = Arc::clone(model);
@@ -1249,7 +1252,7 @@ impl Orbit {
 
     /// The caps of section box `cut` on `model`: those made already, else asked of the worker (with the solids found for a model
     /// they are still the solids of, so a box moved only cuts its faces again); none until they come back.
-    pub(crate) fn caps_for(&mut self, ctx: &egui::Context, model: &Arc<Model>, cut: (P3, P3)) -> Option<Arc<Caps>> {
+    pub(crate) fn caps_for(&mut self, ctx: &egui::Context, model: &Arc<Model>, cut: (P3, P3)) -> Option<Arc<CapPicker>> {
         if let Some(done) = self.cap_worker.as_ref().and_then(crate::view_worker::Latest::take)
             && done.view == self.view
         {
@@ -1408,6 +1411,7 @@ impl Orbit {
         }
         self.streamed = done.streamed;
         self.extent = done.scene.bounds();
+        self.scene_generation = self.scene_generation.wrapping_add(1);
         self.scene = Some((done.model, done.scene));
         self.last = None;
         self.fitting = false;
@@ -1644,6 +1648,7 @@ impl Orbit {
             self.requested = None;
         }
         self.refine_asked = Some((Arc::clone(model), Arc::clone(&scene), cam));
+        self.scene_generation = self.scene_generation.wrapping_add(1);
         self.scene = Some((Arc::clone(model), scene));
         self.shown = None;
         self.picker = None;
@@ -1728,27 +1733,26 @@ impl Orbit {
         mesh: Option<&Arc<Mesh>>,
         shot: Shown<'_>,
     ) -> Option<Status> {
-        let Shown { model, scene, cam, tints, marks: plane_marks, dragged: reboxed, cut: boxed, caps } = shot;
+        let Shown { model, scene, cam, tints, marks: plane_marks, cut, caps: cap_picker } = shot;
+        let caps = cap_picker.as_deref().map(CapPicker::caps);
         let mut failed = None;
         // The ground, which a canvas colour of the user's changes without making the drawing dark or light.
         let dark = color(render::PAPER);
-        let same_caps = |held: &Option<Arc<Caps>>| match (held, &caps) {
+        let same_caps = |held: &Option<Arc<Caps>>| match (held.as_ref(), caps) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        if !matches!(&self.shown, Some((m, c, t, k, g, b, h)) if Arc::ptr_eq(m, model) && *c == cam && t.as_slice() == tints && *k == dark && *g == mesh.is_some() && *b == reboxed && same_caps(h))
+        if !matches!(&self.shown, Some((m, c, t, k, g, b, h)) if Arc::ptr_eq(m, model) && *c == cam && t.as_slice() == tints && *k == dark && *g == mesh.is_some() && *b == cut && same_caps(h))
         {
             // The card's picture, if it makes one; the processor's if not, and if the card fails it for good.
             let (mut drawn, mut exact) = (false, true);
             if let (Some(mesh), Some(gpu)) = (mesh, card.gpu.as_mut()) {
                 gpu.swapped_ink = crate::style::canvas_dark();
                 plane_marks.clone_into(&mut gpu.marks);
-                // The model's box, whichever the mesh was made under.
-                let cut = reboxed.or(boxed);
-                match gpu.draw_capped(mesh, &cam, tints, rgb(color(render::PAPER)), cut, caps.as_ref()) {
+                match gpu.draw_capped(mesh, &cam, tints, rgb(color(render::PAPER)), cut, caps) {
                     Ok(whole) => {
-                        self.picker = Some(Picker::Mesh(Arc::clone(mesh), tints.to_vec(), cut));
+                        self.picker = Some(Picker::Mesh(Arc::clone(mesh), tints.to_vec(), cut, cap_picker.clone()));
                         self.marked = Some(plane_marks.to_vec());
                         (drawn, exact) = (true, whole);
                     }
@@ -1761,10 +1765,9 @@ impl Orbit {
             self.on_card = drawn;
             if !drawn {
                 // As the view shown says: what it hides, and the colours it draws in.
-                let look = self.look(model);
-                let look = if reboxed.is_some() { look.with_section_box(reboxed) } else { look };
+                let look = self.look(model).with_section_box(cut);
                 let mut image = scene.render_in(&cam, tints, &look);
-                if let Some(caps) = &caps {
+                if let Some(caps) = caps {
                     image.capped(&cam, caps, tints, &look);
                 }
                 // The model shaded as ever, on the theme's ground: only the background is paper white.
@@ -1788,7 +1791,7 @@ impl Orbit {
                 self.picker = Some(Picker::Image(image));
             }
             // A picture that stands in, or whose exact surfaces are on their way, is drawn again next frame until it is exact.
-            self.shown = exact.then(|| (Arc::clone(model), cam, tints.to_vec(), dark, drawn, reboxed, caps.clone()));
+            self.shown = exact.then(|| (Arc::clone(model), cam, tints.to_vec(), dark, drawn, cut, caps.cloned()));
             if !exact {
                 ctx.request_repaint();
             }
@@ -1799,7 +1802,7 @@ impl Orbit {
             if self.on_card {
                 if let (Some(mesh), Some(gpu)) = (mesh, card.gpu.as_mut()) {
                     plane_marks.clone_into(&mut gpu.marks);
-                    if let Err(e) = gpu.draw_capped(mesh, &cam, tints, rgb(color(render::PAPER)), reboxed.or(boxed), caps.as_ref()) {
+                    if let Err(e) = gpu.draw_capped(mesh, &cam, tints, rgb(color(render::PAPER)), cut, caps) {
                         failed = Some(card_failed(&e));
                         card.give_up(e);
                         self.shown = None;
@@ -1873,6 +1876,9 @@ impl BimApp {
     /// none of its own, the whole component's, as Remove Paint took off before.
     pub(crate) fn paint_component_face(&mut self, id: bimcraft_core::model::Id, at: bimcraft_core::paint::FaceAt, remove: bool) {
         let model = Arc::clone(&self.session.model);
+        if model.component_nested_cut_face(id, &at) {
+            return;
+        }
         let Some((target, rest)) = model.face_owner(id, &at.nested) else { return };
         let own = matches!(model.elements.get(id), Some(bimcraft_core::model::Element::Component(c))
             if c.face_paint.iter().any(|p| p.form == at.form && p.nested == at.nested && p.face == at.face));
@@ -2433,10 +2439,24 @@ impl BimApp {
         };
         // The view's dimensions, as the core draws them through this camera: over the picture, whichever painter drew it, and
         // picked where they are drawn.
-        let look3 = o.look(&model);
+        let section_box = reboxed.or(boxed);
+        let look3 = o.look(&model).with_section_box(section_box);
+        let shown = o.shown.as_ref().filter(|s| fresh && s.1 == cam && s.5 == section_box);
+        let shown_caps = shown.and_then(|s| s.6.as_deref());
+        // The front picker belongs to the last paint. Wait through a box change until that paint catches up.
+        let box_current = o.shown.as_ref().and_then(|s| s.5) == section_box;
+        if !box_current {
+            ui.ctx().request_repaint();
+        }
         let marks = active.map(|v| dims3d::marks(&model, v, &cam, &look3, dims3d::SCREEN * f64::from(ppp))).unwrap_or_default();
         let dim_at = |at: Pos2| dims3d::pick(&marks, px(at), f64::from(PICK) * f64::from(ppp));
-        let lit_dim = hover.filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking).and_then(dim_at);
+        // Site's points the view shows, as marks over the picture; a click on one picks it before what's under it.
+        let points: Vec<(bimcraft_core::coordinates::Point, Pos2)> =
+            shown_points.into_iter().map(|(pt, q)| (pt, on_screen(&cam, rect, ppp, q))).collect();
+        let point_at = |at: Pos2| points.iter().filter(move |(_, c)| c.distance(at) <= 10.0).filter_map(|(pt, _)| pt.id(&model));
+        let overlay = hover
+            .filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking)
+            .and_then(|at| point_at(at).next().or_else(|| dim_at(at)));
         let hovered = hover
             .filter(|_| {
                 (modify || demolish || paint || unpaint || attaching || trimming)
@@ -2446,22 +2466,26 @@ impl BimApp {
                     && sketch_z.is_none()
                     && !picking
             })
-            .filter(|_| lit_dim.is_none())
+            .filter(|_| overlay.is_none() && box_current)
             .and_then(|at| pick(&o.picker, at))
             .map(|h| h.id)
             .filter(|id| !attaching || attach_target(&model, *id))
-            .filter(|id| !trimming || model.wall(*id).is_some());
-        // On the selected curtain wall under the cursor, Tab goes through its parts there; elsewhere, Tab over a component
-        // reaches its shared nested instances after it (T6b), as in a plan.
+            .filter(|id| !trimming || model.wall(*id).is_some())
+            .or(overlay);
+        // Tab can take the front curtain wall's parts, then the whole wall, before the owners behind it.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
         let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) || tab;
-        let mut curtain_tabbed = false;
-        if tabbed
-            && let (Some(at), Some(id)) = (hover, hovered)
-            && crate::curtain::tab_wall(&model, &selection, &[id], Some(id), self.tool == Tool::Modify) == Some(id)
-            && let Some(w) = model.wall(id)
-            && let Some((along, up)) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))
-        {
+        // The nested instances, seen through the camera, in the view's points from its corner.
+        let projection = bimcraft_core::view3d::NestedProjection::orbit(&cam, &look3, ppp, shown_caps);
+        let children = |host| model.nested_seen_in(host, &projection);
+        let nested = crate::nested_tab::seen(&model, hovered, &selection, &children);
+        let mut curtain = || {
+            use crate::nested_tab::CurtainStop;
+            let at = hover?;
+            let front = hovered?;
+            let id = crate::curtain::tab_wall(&model, &selection, &[front], hovered, modify)?;
+            let w = model.wall(id)?;
+            let (along, up) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))?;
             let reach = crate::curtain::REACH.max(f64::from(crate::canvas::PICK) * wall_mm_per_pixel(&cam, &model, w, along, up));
             let list = self.curtain_laid.of(&model, id).at(along, up, reach);
             // As the 3D view on screen draws them, a camera view's own graphics included.
@@ -2473,19 +2497,33 @@ impl BimApp {
             self.curtain_more.clear();
             if self.curtain_part.is_some() {
                 self.selection = vec![id];
+                Some(CurtainStop::Part)
+            } else {
+                (!list.is_empty()).then_some(CurtainStop::Wall)
             }
-            curtain_tabbed = true;
-        }
-        // The nested instances, seen through the camera, in the view's points from its corner.
-        let project = |p: [f64; 3]| {
-            let (x, y, _) = cam.project(p);
-            (x.is_finite() && y.is_finite()).then_some((x as f32 / ppp, y as f32 / ppp))
         };
-        let nested = crate::nested_tab::seen(&model, hovered, &selection, &project);
         let hovered = if modify {
             let at = hover.map(|h| (h.x - rect.min.x, h.y - rect.min.y));
-            self.nested_tab.step(hovered, &nested, at, tabbed && !curtain_tabbed && hover.is_some())
+            let target = crate::nested_tab::Target {
+                model: &model,
+                frame: crate::nested_tab::Frame::Orbit(active, cam, o.scene_generation, shown_caps.is_some(), section_box),
+                hovered,
+                at,
+                seen: &nested,
+                children: &children,
+            };
+            self.nested_tab.step(target, tabbed && shown.is_some(), curtain, |at| {
+                let pixel = (f64::from(at.0 * ppp), f64::from(at.1 * ppp));
+                let overlays =
+                    point_at(rect.min + vec2(at.0, at.1)).chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp))).collect();
+                let tints = shown.map_or(&[][..], |shot| shot.2.as_slice());
+                (overlays, scene.pick_all(&cam, pixel, &look3, shown_caps, tints))
+            })
         } else {
+            self.nested_tab.clear();
+            if tabbed {
+                let _ = curtain();
+            }
             hovered
         };
         // The floor or roof being shaped is drawn as it is, not in the selection's colour: edit mode's marks are what's lit.
@@ -2512,11 +2550,11 @@ impl BimApp {
         let plane_marks =
             crate::workplane::marks(m, &cam, ppp, planed, new_sketch.map(Frame::from), patch.is_some(), patch_lit, o.extent());
         // What the section box cuts, filled (Settings > Performance), once the worker has cut it: hollow meanwhile.
-        let cut_now = reboxed.or(boxed).filter(|_| self.cut_fills_3d && look3.style() != VisualStyle::Wireframe);
+        let cut_now = section_box.filter(|_| self.cut_fills_3d && look3.style() != VisualStyle::Wireframe);
         let caps = cut_now.and_then(|cut| o.caps_for(ui.ctx(), &model, cut));
         // The picture, on the card or the processor, and what picks in it.
         let p = ui.painter_at(rect);
-        let shot = Shown { model: &model, scene, cam, tints: &tints, marks: &plane_marks, dragged: reboxed, cut: boxed, caps };
+        let shot = Shown { model: &model, scene, cam, tints: &tints, marks: &plane_marks, cut: section_box, caps };
         if let Some(status) = o.paint(ui.ctx(), &p, &mut self.card, mesh.as_ref(), shot) {
             self.status = status;
         }
@@ -2531,11 +2569,13 @@ impl BimApp {
                 ));
             }
         };
+        self.nested_tab.draw(&p, |q| rect.min + vec2(q.0 as f32 / ppp, q.1 as f32 / ppp));
         crate::nested_tab::outline(&p, &nested, hovered, &selection, &|(x, y)| rect.min + vec2(x, y));
+        crate::nested_tab::outline(&p, self.nested_tab.nested(), hovered, &selection, &|(x, y)| rect.min + vec2(x, y));
         draw_marks(&marks, &|owner, c| {
             if selection.contains(&owner) {
                 canvas_pal().accent
-            } else if lit_dim == Some(owner) {
+            } else if hovered == Some(owner) {
                 canvas_pal().hover
             } else {
                 color(c)
@@ -2678,19 +2718,22 @@ impl BimApp {
                 crate::curtain::mark_wall(&p, ring);
             }
         }
-        let under_cursor = crate::curtain::wall_to_tab(&model, &self.selection, &self.tool).zip(hover).and_then(|(id, at)| {
-            let w = model.wall(id)?;
-            let (along, up) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))?;
-            let reach = crate::curtain::REACH.max(f64::from(crate::canvas::PICK) * wall_mm_per_pixel(&cam, &model, w, along, up));
-            let list = self.curtain_laid.of(&model, id).at(along, up, reach);
-            Some((
-                id,
-                match active {
-                    Some(view) => crate::curtain::shown_parts(&model, view, list),
-                    None => list,
-                },
-            ))
-        });
+        let under_cursor = crate::curtain::wall_to_tab(&model, &self.selection, &self.tool)
+            .filter(|_| self.nested_tab.can_cycle_curtain())
+            .zip(hover)
+            .and_then(|(id, at)| {
+                let w = model.wall(id)?;
+                let (along, up) = bimcraft_core::curtain::on_plane(&model, w, cam.point_at(px(at), 0.0), cam.point_at(px(at), 1000.0))?;
+                let reach = crate::curtain::REACH.max(f64::from(crate::canvas::PICK) * wall_mm_per_pixel(&cam, &model, w, along, up));
+                let list = self.curtain_laid.of(&model, id).at(along, up, reach);
+                Some((
+                    id,
+                    match active {
+                        Some(view) => crate::curtain::shown_parts(&model, view, list),
+                        None => list,
+                    },
+                ))
+            });
         self.curtain_aim = under_cursor.and_then(|(id, list)| crate::curtain::next_part(self.curtain_part, id, &list));
         if let Some((id, part)) = self.curtain_aim {
             let l = self.curtain_laid.of(&model, id);
@@ -2734,7 +2777,7 @@ impl BimApp {
                 p.line_segment([screen(a), screen(b)], egui::Stroke::new(3.0, pal().accent));
             }
         }
-        if let Some(b) = reboxed.or(boxed) {
+        if let Some(b) = section_box {
             crate::section_box::draw(&p, &cam, b, modify, (o.boxing.map(|(k, _)| k), o.hot_grip), screen);
         }
         // The others in a Co-Work session: what they selected, and where they look from.
@@ -2943,22 +2986,19 @@ impl BimApp {
         // While sketching here a click is the sketch's, with what's under it for Pick Walls and Pick Lines.
         let under = click.filter(|_| sketch_z.is_some()).and_then(|at| pick(&o.picker, at)).map(|h| h.id);
         // A dimension's lines are picked before what the picture shows under them.
-        // Site's points the view shows, as marks over the picture; a click on one picks it before what's under it.
-        let points: Vec<(bimcraft_core::coordinates::Point, Pos2)> =
-            shown_points.into_iter().map(|(pt, q)| (pt, on_screen(&cam, rect, ppp, q))).collect();
         for (pt, c) in &points {
-            let lit = pt.id(&model).is_some_and(|id| lit_ids.contains(&id));
+            let lit = pt.id(&model).is_some_and(|id| lit_ids.contains(&id) || hovered == Some(id));
             crate::coordinates::paint_point(&p, *c, *pt, lit);
         }
         let point_hit = click
             .filter(|_| modify && sketch_z.is_none() && !picking)
-            .and_then(|at| points.iter().find(|(_, c)| c.distance(at) <= 10.0))
-            .and_then(|(pt, _)| pt.id(&model));
+            .and_then(|at| point_at(at).find(|id| Some(at) != hover || hovered.is_none_or(|h| h == *id)));
         let clicked = click.filter(|_| sketch_z.is_none() && !picking && point_hit.is_none()).map(|at| {
-            dim_at(at).filter(|_| modify).or_else(|| {
-                // Where the cursor is, what Tab has reached there.
-                if modify && Some(at) == hover && hovered.is_some() { hovered } else { pick(&o.picker, at).map(|h| h.id) }
-            })
+            if modify && Some(at) == hover && hovered.is_some() {
+                hovered
+            } else {
+                dim_at(at).filter(|_| modify).or_else(|| pick(&o.picker, at).map(|h| h.id))
+            }
         });
 
         let dim_click = click.filter(|_| dimming).map(|at| (px(at), dim_pick(at)));

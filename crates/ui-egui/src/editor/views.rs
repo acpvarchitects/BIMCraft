@@ -247,6 +247,10 @@ pub(super) struct Tile3d {
 
 #[cfg(test)]
 impl FamilyEditor {
+    pub(crate) fn view_model(&self) -> Option<&Model> {
+        Some(&self.views.cache.as_ref()?.staged.model)
+    }
+
     /// The view shown's pixels, as its drawing paints over its picture: what a test reads where the painted vectors are.
     pub(crate) fn view_pixels(&self) -> Option<ColorImage> {
         let c = self.views.cache.as_ref()?;
@@ -464,7 +468,7 @@ impl FamilyEditor {
 
     /// Plane `g` of the family's own taken away; refused, saying why, while a form or a line is drawn on it or for a datum.
     pub(crate) fn delete_plane(&mut self, g: Guid) -> Result<(), String> {
-        let f = self.family()?;
+        let mut f = self.family()?;
         if self.planes.iter().any(|p| p.guid == g && p.datum()) {
             return Err(t("a datum stays: it can't be deleted").to_string());
         }
@@ -473,7 +477,8 @@ impl FamilyEditor {
             return Err(tf("the plane can't go while {} is drawn on it", &[&on.join(", ")]));
         }
         self.planes.retain(|p| p.guid != g);
-        self.forget_reference(g);
+        f.forget_reference(g);
+        self.dimensions = f.dimensions;
         self.selection.forget(Picked::Plane(g));
         Ok(())
     }
@@ -508,12 +513,12 @@ impl FamilyEditor {
         let mut model = self.scratch(base, &shown)?;
         let mut extra: Vec<(String, Family, Override)> = Vec::new();
         if !self.document.preview_visibility
-            && let Some(g) = ghosts(&f, &values, hidden, &by_view)
+            && let Some(g) = ghosts(&f, &values, hidden, &by_view)?
         {
             extra.push((format!("{} {GHOST}", self.name.trim()), g, Override { halftone: true, ..Default::default() }));
         }
         for (i, o) in &apart {
-            if let Some(g) = apart_family(&f, &values, |k, _| k == *i) {
+            if let Some(g) = apart_family(&f, &values, |k, _| k == *i)? {
                 extra.push((format!("{} (form {})", self.name.trim(), i + 1), g, o.clone()));
             }
         }
@@ -2208,7 +2213,7 @@ fn ghosts(
     values: &BTreeMap<String, bimcraft_core::family::Val>,
     hidden: impl Fn(usize) -> bool,
     by_view: &[bool],
-) -> Option<Family> {
+) -> Result<Option<Family>, String> {
     apart_family(f, values, |i, form| {
         let in_type = form.visible.as_ref().is_some_and(|v| crate::adaptive_editor::worth(v, values) == Some(0.0));
         !hidden(i) && (in_type || by_view.get(i).copied().unwrap_or(false))
@@ -2223,36 +2228,28 @@ pub(super) fn apart_family(
     f: &Family,
     values: &BTreeMap<String, bimcraft_core::family::Val>,
     on: impl Fn(usize, &bimcraft_core::family::Form) -> bool,
-) -> Option<Family> {
+) -> Result<Option<Family>, String> {
+    let shown: Vec<_> = f.forms.iter().enumerate().map(|(i, form)| !form.void && on(i, form)).collect();
+    if !shown.contains(&true) {
+        return Ok(None);
+    }
     let mut g = f.clone();
-    let mut any = false;
-    for (i, form) in g.forms.iter_mut().enumerate() {
-        // Voids stay as the family has them, cutting what is drawn apart as they cut it in the family.
-        if form.void {
-            continue;
+    if f.category.hosted() {
+        super::lit3d::generic(&mut g, values)?;
+    }
+    for (form, show) in g.forms.iter_mut().zip(shown) {
+        // Voids keep cutting the solids that are drawn apart.
+        if !form.void {
+            form.visible = if show { None } else { Some(Expr::Number(0.0)) };
+            form.visibility = None;
         }
-        let off = on(i, form);
-        form.visible = if off { None } else { Some(Expr::Number(0.0)) };
-        form.visibility = None;
-        any |= off;
     }
-    if !any {
-        return None;
-    }
-    if g.category.hosted() {
-        let wall = match values.get(bimcraft_core::family::WALL) {
-            Some(bimcraft_core::family::Val::Number(t)) => *t,
-            _ => bimcraft_core::family::DEFAULT_WALL,
-        };
-        let p = serde_json::from_value(json!({"name": bimcraft_core::family::WALL, "value": wall})).ok()?;
-        g.parameters.push(p);
-        g.category = Category::Generic;
-        g.operation = None;
-    }
-    // Its symbols and nested instances are the family's, drawn as it draws them.
+    // The family draws the symbols and nested parts. Its direct cutters still shape these host forms.
     g.symbols.clear();
-    g.nested_instances.clear();
-    Some(g)
+    if !super::nested::keep_cutters(&mut g) {
+        g.nested_instances.clear();
+    }
+    Ok(Some(g))
 }
 
 /// What the ghost family is called beside the family in a view's scratch model.

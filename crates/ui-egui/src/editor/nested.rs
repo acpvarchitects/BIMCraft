@@ -17,6 +17,32 @@ use bimcraft_core::units::Units;
 /// The largest number a row takes, mm or degrees.
 const LIMIT: f64 = 1e7;
 
+/// Keep the direct cutters in a scratch copy that draws only its host forms. A labelled instance may choose
+/// any entry of its category, so mask the graphics on every possible child definition. Its authored visibility
+/// and its own voids stay in place. The original family and the child depicted as a part keep their shared identity.
+pub(super) fn keep_cutters(g: &mut Family) -> bool {
+    if !g.nested.iter().any(|entry| entry.cut_host) {
+        return false;
+    }
+    for entry in &mut g.nested {
+        let child = &mut entry.family;
+        child.shared = false;
+        if let Some(definition) = &mut child.adaptive {
+            // Keep this an adaptive (non-cutting) entry while its separate part draws the adaptive solid.
+            *definition = Default::default();
+        }
+        for form in child.forms.iter_mut().filter(|f| !f.void) {
+            form.visible = Some(Expr::Number(0.0));
+        }
+        for nested in &mut child.nested_instances {
+            nested.visible = Some(Expr::Number(0.0));
+        }
+        child.symbols.clear();
+        // The staged component draws only its top-level model lines. The child's own lines still drive its constraints.
+    }
+    true
+}
+
 impl FamilyEditor {
     /// The family type parameters nested instance `i` may be labelled with (T24): those whose category is its family's.
     pub(crate) fn label_choices(&self, i: usize) -> Vec<String> {
@@ -218,6 +244,8 @@ fn worked_out(e: &Expr, kind: Holds, values: &BTreeMap<String, Val>) -> String {
     match (kind.text(), e) {
         (true, Expr::Formula(s)) => match values.get(s.as_str()) {
             Some(Val::Text(t)) => t.clone(),
+            Some(Val::Currency(x)) => x.to_string(),
+            Some(Val::Empty) => String::new(),
             Some(v @ Val::Choice { .. }) => bimcraft_core::family::said_choice(v),
             _ => s.clone(),
         },
@@ -477,6 +505,8 @@ impl BimApp {
                         let mut value = e.take().unwrap_or_else(|| match own.get(&p.name) {
                             Some(Val::Number(x)) => Expr::Number(*x),
                             Some(Val::Text(s)) => Expr::Formula(s.clone()),
+                            Some(Val::Currency(n)) => Expr::Formula(n.to_string()),
+                            Some(Val::Empty) => Expr::Formula(String::new()),
                             Some(v @ Val::Choice { .. }) => Expr::Formula(bimcraft_core::family::said_choice(v)),
                             None => Expr::Number(0.0),
                         });
@@ -520,13 +550,14 @@ impl BimApp {
         if ed.nested.is_empty() {
             return;
         }
-        let listed: Vec<(String, Vec<String>)> =
-            ed.nested.iter().map(|n| (n.name.clone(), n.family.types.keys().cloned().collect())).collect();
+        let listed: Vec<(String, Vec<String>, bool)> =
+            ed.nested.iter().map(|n| (n.name.clone(), n.family.types.keys().cloned().collect(), n.cut_host)).collect();
+        let mut changed_cut = None;
         let mut asked: Option<(String, bool)> = None;
         // Select All Instances, asked of a type (FE-20): the nested family, its type, and whether those the views show alone.
         let mut instances: Option<(String, String, bool)> = None;
         egui::CollapsingHeader::new(t("Families")).id_salt("family-nested").default_open(true).show(ui, |ui| {
-            for (name, types) in &listed {
+            for (name, types, cutting) in &listed {
                 let r = egui::CollapsingHeader::new(name.as_str()).id_salt(("family-nested", name)).default_open(true).show(ui, |ui| {
                     for ty in types {
                         // A type's menu, as the project's browser has it on a type: Select All Instances, the whole of
@@ -539,6 +570,11 @@ impl BimApp {
                     }
                 });
                 r.header_response.context_menu(|ui| {
+                    let mut on = *cutting;
+                    if ui.checkbox(&mut on, t("Cut Host with Voids")).changed() {
+                        changed_cut = Some((name.clone(), on));
+                        ui.close();
+                    }
                     if ui.button(t("Edit Family")).clicked() {
                         asked = Some((name.clone(), true));
                         ui.close();
@@ -551,6 +587,11 @@ impl BimApp {
             }
         });
         let Some(ed) = self.active_family_mut() else { return };
+        if let Some((name, on)) = changed_cut
+            && let Some(entry) = ed.nested.iter_mut().find(|n| n.name == name)
+        {
+            entry.cut_host = on;
+        }
         if let Some((name, type_name, shown)) = instances {
             ed.select_instances_of(&name, &type_name, shown);
         }
