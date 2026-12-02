@@ -2898,8 +2898,8 @@ impl Family {
         cuts: &mut csg::Meter,
         meter: &mut nested::Meter,
     ) -> Result<Vec<Piece>, String> {
-        if self.nested.iter().any(|entry| entry.cut_host) && self.forms.iter().any(|form| !form.void) {
-            return self.build_cut_by_nested(values, read, cuts, meter);
+        if self.may_be_cut_by_nested() {
+            return self.build_cut_by_nested(values, read, cuts, meter).map(|pieces| pieces.into_iter().map(|(_, piece)| piece).collect());
         }
         let mut pieces = self.build(values, read, cuts)?;
         pieces.extend(self.nested_pieces(values, meter)?);

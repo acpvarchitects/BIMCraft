@@ -849,14 +849,20 @@ impl Family {
         Ok(out)
     }
 
-    /// Resolve each instance once for both its cutters and the nested pieces emitted after the host's own solids.
+    pub(super) fn may_be_cut_by_nested(&self) -> bool {
+        self.nested.iter().any(|entry| entry.cut_host) && self.forms.iter().any(|form| !form.void)
+    }
+
+    /// Resolve each instance once for its cutters and pieces, preserving the indices of the host forms and instances.
     pub(super) fn build_cut_by_nested<'a>(
         &'a self,
         values: &BTreeMap<String, Val>,
         read: &mut HashMap<&'a str, Result<Node, String>>,
         cuts: &mut csg::Meter,
         meter: &mut Meter,
-    ) -> Result<Vec<Piece>, String> {
+    ) -> Result<Vec<(super::views::Part, Piece)>, String> {
+        use super::views::Part;
+
         let mut placed = Vec::new();
         let mut tools = Vec::new();
         for i in 0..self.nested_instances.len() {
@@ -864,10 +870,15 @@ impl Family {
                 placed.push((i, instance));
             }
         }
-        let mut out =
-            if tools.is_empty() { self.build(values, read, cuts)? } else { self.cut_host_pieces(values, read, cuts, meter, &tools)? };
+        let host = if tools.is_empty() {
+            self.build_of(values, read, cuts, &tools)?
+        } else {
+            self.cut_host_pieces(values, read, cuts, meter, &tools)?
+        };
+        let mut out: Vec<_> = host.into_iter().map(|(i, piece)| (Part::Form(i), piece)).collect();
         for (i, instance) in placed {
-            out.extend(self.instance_built_at(i, instance, meter).map_err(|e| self.instance_error(i, values, e))?);
+            let pieces = self.instance_built_at(i, instance, meter).map_err(|e| self.instance_error(i, values, e))?;
+            out.extend(pieces.into_iter().map(|piece| (Part::Nested(i), piece)));
         }
         Ok(out)
     }
@@ -917,7 +928,7 @@ impl Family {
             return Ok(0);
         }
         let host = self.cut_host_pieces(values, &mut HashMap::new(), &mut cuts, meter, &tools)?;
-        Ok(host.iter().map(|p| p.tris.len()).sum())
+        Ok(host.iter().map(|(_, p)| p.tris.len()).sum())
     }
 
     fn cut_host_pieces<'a>(
@@ -927,9 +938,8 @@ impl Family {
         cuts: &mut csg::Meter,
         meter: &mut Meter,
         tools: &[HostCutter],
-    ) -> Result<Vec<Piece>, String> {
-        let host = cuts.together(&mut meter.cuts, |budget| self.build_of(values, read, budget, tools))?;
-        Ok(host.into_iter().map(|(_, p)| p).collect())
+    ) -> Result<Vec<(usize, Piece)>, String> {
+        cuts.together(&mut meter.cuts, |budget| self.build_of(values, read, budget, tools))
     }
 
     fn placed_with_cutters(
