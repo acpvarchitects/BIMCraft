@@ -5377,6 +5377,13 @@ fn stair_from(r: &Reader, s: &Entity, faces: &[Vec<P3>]) -> Result<Flight, Strin
 }
 
 #[cfg(test)]
+pub(crate) fn ifc_product_to_world(file: &File, product: &Entity) -> impl Fn(P3) -> P3 {
+    // BIMCraft's IFC fixtures are exported in millimetres, in the model's unshifted coordinates.
+    let frame = Reader::new(file, 1.0, 1.0, P2(0.0, 0.0)).placement(reference(product.args.get(5)), 0);
+    move |point| frame.at(point)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
