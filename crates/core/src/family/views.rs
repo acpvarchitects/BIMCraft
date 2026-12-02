@@ -1005,7 +1005,17 @@ pub fn parts_at_3d(family: &Family, values: &BTreeMap<String, Val>, cam: &view3d
             hits.push((part, -z));
         }
     };
-    if let Ok(pieces) = flexed.build_of(values, &mut HashMap::new(), &mut crate::csg::Meter::default()) {
+    if flexed.may_be_cut_by_nested() {
+        if let Ok(pieces) =
+            flexed.build_cut_by_nested(values, &mut HashMap::new(), &mut crate::csg::Meter::default(), &mut Default::default())
+        {
+            for (part, piece) in pieces {
+                see(part, &piece.tris);
+            }
+        }
+        return nearest_first(hits);
+    }
+    if let Ok(pieces) = flexed.build_of(values, &mut HashMap::new(), &mut crate::csg::Meter::default(), &[]) {
         for (i, piece) in pieces {
             see(Part::Form(i), &piece.tris);
         }
