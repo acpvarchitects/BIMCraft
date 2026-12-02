@@ -240,13 +240,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// drop it. A file of 20 needs no step: it holds none.
 /// And the site's ground may be a toposolid (`toposolid`, with types in `types.toposolid`, which a file of 20 is given:
 /// `Generic - 300mm`); a build that reads up to 20 would answer one with a serde error, not "saved by a newer BIMCraft".
-/// And what cuts what in the project (T23): A wall names the components Cut Geometry ties to it (`void_cuts`), and a wall, a
-/// floor, a roof or a ceiling the elements Join Geometry cuts it with (`joined_by`); a build that reads up to 20 (0.12) would
-/// leave both out of a file and open the walls and slabs whole, not "saved by a newer BIMCraft". A file of 20 needs no step:
-/// 0.12's hold neither, and one the unreleased Family Editor saved at 18 to 20 with `void_cuts` reads them as written. 21 also
-/// holds a nested family chosen by a family type parameter (T24): a nested instance's `label` and family type values
-/// `{"family", "type"}`, which a build that reads up to 20 would leave out (the label) or refuse every command over (the
-/// values); a file of 20 holds neither, null values and no labels. And a family's dimension may measure to one of its model
+/// Walls list Cut Geometry components in `void_cuts`. Walls, floors, roofs and ceilings list Join Geometry cutters in `joined_by`
+/// (T23). Version 0.12 omits both and opens the geometry whole. Version 21 keeps `void_cuts` from older Family Editor builds.
+/// A nested instance's `label` and family type values `{"family", "type"}` choose its family (T24). Version 0.12 omits the label
+/// and refuses commands using those values. Families without them read as before. A family's dimensions may measure to model
 /// lines (`{"model_line": guid}`, with a `point` for an end; FE-15), a reference a build that reads up to 20 would refuse as a
 /// key its references don't have. And a solid form of a family may name the forms that cut it beyond the list's order
 /// (`cut_by`, `uncut_by` and `joined_by`, lists of form GUIDs; FE-16), which a build that reads up to 20 would refuse as keys a
@@ -254,6 +251,9 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// And a grid has a type (`type`), and a project holds grid types (`grid_types`, library entries of kind `grid-type`); a grid of
 /// 20 has none, and reading it as 21 gives it the type the standards name; a build that reads up to 20 would leave both out as
 /// fields it doesn't know and draw every grid in the one line it had, not say "saved by a newer BIMCraft".
+/// Family parameters also support `multilinetext`, `image` and `currency` (P1). A standalone family's `images` map carries
+/// the pictures its image parameters reference, including those in nested families. A project stores those pictures in
+/// its own image table. Readers that predate these kinds do not recognize their definitions. Older families need no migration.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -4312,7 +4312,7 @@ pub struct Model {
     #[serde(default)]
     pub materials: Shared<BTreeMap<String, Material>>,
     /// The pictures its materials' textures are made of, by id.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "crate::texture::deserialize_images")]
     pub images: BTreeMap<String, Picture>,
     /// The scans its point clouds place, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "crate::cloud::deserialize_scans")]
@@ -4872,6 +4872,12 @@ impl Model {
             }
             if p.reporting {
                 return Err(format!("{who}: `{k}` is a reporting parameter: its dimension says what it is, and nothing sets it"));
+            }
+            if p.kind == crate::family::Kind::Image
+                && let Some(id) = v.as_str()
+                && !self.images.contains_key(id)
+            {
+                return Err(format!("{who}: image `{id}` is missing from the picture library"));
             }
             // A family type, a family it nests of its category (T24).
             f.choice_ok(p, v).map_err(|e| format!("{who}: {e}"))?;
@@ -5832,13 +5838,25 @@ impl Model {
     }
 
     fn resolve_in(&mut self, among: Option<BTreeSet<Id>>) {
-        let pending = |e: &Element| e.refs().iter().any(|g| g.pending().is_some());
-        let ids: Vec<Id> = match among {
-            Some(touched) => touched.into_iter().filter(|id| self.elements.get(*id).is_some_and(pending)).collect(),
-            None => self.elements.iter().filter(|(_, e)| pending(e)).map(|(id, _)| *id).collect(),
+        let edits = |id: Id, e: &Element| {
+            let values = e
+                .family()
+                .and_then(|(name, _)| self.families.get(name))
+                .zip(e.params())
+                .map_or_else(Vec::new, |(family, params)| family.normalize_overrides(params));
+            (!values.is_empty() || e.refs().iter().any(|g| g.pending().is_some())).then_some((id, values))
         };
-        for id in ids {
+        let changes: Vec<_> = match among {
+            Some(touched) => touched.into_iter().filter_map(|id| edits(id, self.elements.get(id)?)).collect(),
+            None => self.elements.iter().filter_map(|(id, e)| edits(*id, e)).collect(),
+        };
+        for (id, values) in changes {
             let Some(mut e) = self.elements.get(id).cloned() else { continue };
+            if !values.is_empty()
+                && let Some(params) = e.params_mut()
+            {
+                params.extend(values);
+            }
             e.refs_mut(&mut |g| {
                 if let Some(guid) = g.pending().and_then(|i| self.elements.guid(i)) {
                     *g = guid;
@@ -9185,6 +9203,7 @@ impl Model {
             }
         }
         for (n, f) in &self.families {
+            f.check_images(|id| self.images.contains_key(id)).map_err(|e| format!("family `{n}`: {e}"))?;
             text(&format!("family `{n}`"), "name", n)?;
             if n.trim().is_empty() {
                 return Err("a family needs a name".into());
