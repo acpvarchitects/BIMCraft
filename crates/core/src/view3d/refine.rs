@@ -331,6 +331,10 @@ impl Scene {
         let Some(Element::Component(c)) = m.elements.get(id) else { return None };
         let fineness = self.fineness_of(id);
         crate::family::face_among(at, normal, || {
+            if !c.void_cuts.is_empty() {
+                let chosen = Finer::from([(id, fineness)]);
+                return crate::component_geometry::Components::for_3d(m, Some(&chosen)).solids_of(id, c);
+            }
             let built = fineness.scoped(|| m.component_pieces(c));
             if built.is_empty() && fineness != Fineness::DEFAULT { Fineness::DEFAULT.scoped(|| m.component_pieces(c)) } else { built }
         })

@@ -240,10 +240,13 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// drop it. A file of 20 needs no step: it holds none.
 /// And the site's ground may be a toposolid (`toposolid`, with types in `types.toposolid`, which a file of 20 is given:
 /// `Generic - 300mm`); a build that reads up to 20 would answer one with a serde error, not "saved by a newer BIMCraft".
-/// Walls list Cut Geometry components in `void_cuts`. Walls, floors, roofs and ceilings list Join Geometry cutters in `joined_by`
-/// (T23). Version 0.12 omits both and opens the geometry whole. Version 21 keeps `void_cuts` from older Family Editor builds.
-/// A nested instance's `label` and family type values `{"family", "type"}` choose its family (T24). Version 0.12 omits the label
-/// and refuses commands using those values. Families without them read as before. A family's dimensions may measure to model
+/// And what cuts what in the project (T23): A wall, floor, roof, ceiling or component names the cutting components
+/// tied to it by Cut Geometry (`void_cuts`). A wall, floor, roof or ceiling names its Join Geometry cutters (`joined_by`).
+/// A build that reads up to 20 (0.12) would leave both fields out and open the affected elements whole. A file of 20 needs
+/// no step: 0.12's hold neither, and a Family Editor file saved at 18 to 20 with wall `void_cuts` keeps them. 21 also
+/// holds a nested family chosen by a family type parameter (T24): a nested instance's `label` and family type values
+/// `{"family", "type"}`, which a build that reads up to 20 would leave out (the label) or refuse every command over (the
+/// values); a file of 20 holds neither, null values and no labels. And a family's dimension may measure to one of its model
 /// lines (`{"model_line": guid}`, with a `point` for an end; FE-15), a reference a build that reads up to 20 would refuse as a
 /// key its references don't have. And a solid form of a family may name the forms that cut it beyond the list's order
 /// (`cut_by`, `uncut_by` and `joined_by`, lists of form GUIDs; FE-16), which a build that reads up to 20 would refuse as keys a
@@ -807,6 +810,9 @@ pub struct Floor {
     /// this one's where they meet, and is kept, cutting nothing, after an edit parts them (`Model::warnings` says so).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined_by: Vec<Guid>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 /// A floor's top folded into planes: points raised or lowered on it, and split lines it folds along. Between them it's
@@ -961,6 +967,9 @@ pub struct Ceiling {
     /// this one's where they meet, and is kept, cutting nothing, after an edit parts them (`Model::warnings` says so).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined_by: Vec<Guid>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 /// A shaft opening: a hole along `boundary` through the floors, ceilings and roofs it passes
@@ -2064,6 +2073,9 @@ pub struct Component {
     /// ([`crate::paint::FacePaint`]); over its `params`' `Paint` `all`, its family's paint and its forms' materials.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub face_paint: Vec<crate::paint::FacePaint>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 /// A stair from `level` up to `top_level` (or `height` mm), climbing from the middle of its first
@@ -2383,6 +2395,9 @@ pub struct Roof {
     /// this one's where they meet, and is kept, cutting nothing, after an edit parts them (`Model::warnings` says so).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined_by: Vec<Guid>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 impl Element {
@@ -2698,9 +2713,10 @@ macro_rules! visit_refs {
                 for g in & $($m)? w.joined_by { f(g) }
                 if let Some(p) = & $($m)? w.panel_of { f(& $($m)? p.host) }
             }
-            Element::Floor(Floor { level, joined_by, .. }) | Element::Ceiling(Ceiling { level, joined_by, .. }) => {
+            Element::Floor(Floor { level, joined_by, void_cuts, .. }) | Element::Ceiling(Ceiling { level, joined_by, void_cuts, .. }) => {
                 f(level);
                 for g in joined_by { f(g) }
+                for g in void_cuts { f(g) }
             }
             Element::Room(Room { level, top_level, floor, ceiling, .. }) => {
                 f(level);
@@ -2745,6 +2761,7 @@ macro_rules! visit_refs {
             }
             Element::Component(c) => {
                 f(& $($m)? c.level);
+                for g in & $($m)? c.void_cuts { f(g) }
                 if let Some(Hosted { host: HostRef::Plane(g) | HostRef::Face { element: g, .. }, .. }) = & $($m)? c.host { f(g) }
                 if let Some(p) = & $($m)? c.panel
                     && let Some(g) = & $($m)? p.supply_from
@@ -2760,6 +2777,7 @@ macro_rules! visit_refs {
                 f(& $($m)? r.level);
                 if let Some(g) = & $($m)? r.join { f(g) }
                 for g in & $($m)? r.joined_by { f(g) }
+                for g in & $($m)? r.void_cuts { f(g) }
             }
             Element::Text(n) => f(& $($m)? n.view),
             Element::DetailLine(l) => f(& $($m)? l.view),
@@ -2919,6 +2937,29 @@ impl Element {
             | Element::ProjectInfo(crate::project_info::ProjectInfo { params, .. }) => Some(params),
             // A shared nested instance's are its host's phases and design option, worked out from it: never changed on it.
             Element::Nested(crate::nested_elements::NestedElement { params, .. }) => Some(params),
+            _ => None,
+        }
+    }
+
+    /// The explicit cutters of an occurrence, or None for a category Cut Geometry cannot cut.
+    pub fn void_cuts(&self) -> Option<&[Guid]> {
+        match self {
+            Element::Wall(Wall { void_cuts, .. })
+            | Element::Floor(Floor { void_cuts, .. })
+            | Element::Roof(Roof { void_cuts, .. })
+            | Element::Ceiling(Ceiling { void_cuts, .. })
+            | Element::Component(Component { void_cuts, .. }) => Some(void_cuts),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn void_cuts_mut(&mut self) -> Option<&mut Vec<Guid>> {
+        match self {
+            Element::Wall(Wall { void_cuts, .. })
+            | Element::Floor(Floor { void_cuts, .. })
+            | Element::Roof(Roof { void_cuts, .. })
+            | Element::Ceiling(Ceiling { void_cuts, .. })
+            | Element::Component(Component { void_cuts, .. }) => Some(void_cuts),
             _ => None,
         }
     }
@@ -4971,6 +5012,12 @@ impl Model {
     /// outline seen from above, from its bottom to its top over its base, what it's made of; none
     /// for one that doesn't build.
     pub fn component_local_pieces(&self, c: &Component) -> Vec<Piece> {
+        let own = self.component_family_pieces(c);
+        crate::project_geometry::cut_pieces(self, c, &own).unwrap_or(own)
+    }
+
+    /// The shared family shape, before occurrence-specific project cuts.
+    pub(crate) fn component_family_pieces(&self, c: &Component) -> Vec<Piece> {
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
         let Ok(pieces) = f.values(&c.type_name, &c.params).and_then(|v| f.pieces_at(&v, c.adaptive.as_ref())) else { return Vec::new() };
         if !c.mirrored {
@@ -5730,8 +5777,8 @@ impl Model {
         // 20 to 21: a family's `placed_origin`, the origin its instances stand against. A file of 20 holds none, which is the datums,
         // so `settle_origins` on read makes it the family's origin and moves nothing: its instances stay where they were drawn.
         // 20 to 21: dimensions in sections and elevations. A file of 20 holds none, so nothing to do.
-        // 20 to 21: Cut Geometry's `void_cuts` and Join Geometry's `joined_by`. 0.12's files of 20 hold neither, and a file of
-        // 20 with `void_cuts` (the Family Editor's, before this step) reads them as written, so nothing to do.
+        // 20 to 21: Cut Geometry's `void_cuts` and Join Geometry's `joined_by`. 0.12's files of 20 hold neither. A Family
+        // Editor file of 20 with wall `void_cuts` reads them as written. The fields default to empty where the file omits them.
         // 20 to 21: the building codes. `codes_from_386` above takes a file's `building_code`, `stair_rules` and `building_codes` into
         // `codes`; a file of 20 holds none of them, so nothing to do.
         self.format = FORMAT;
@@ -6945,6 +6992,7 @@ impl Model {
             shape: r.shape.clone(),
             params: BTreeMap::new(),
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         }
     }
 
@@ -6967,6 +7015,7 @@ impl Model {
             shape: t.shape.clone(),
             params: BTreeMap::new(),
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         }
     }
 
@@ -9622,6 +9671,24 @@ impl Model {
         let who = format!("{} {id}", e.category());
         // What Join Geometry cuts it with (T23): walls, floors, roofs and ceilings, never itself, none twice, none it cuts back;
         // no more than `MAX_JOINS`. A pair an edit parted is no error: it cuts nothing, and `warnings` says so.
+        if let Some(cuts) = e.void_cuts().filter(|cuts| !cuts.is_empty()) {
+            // Wall cuts predate the other targets and had no count cap. Use a set for their linearithmic validation.
+            if !matches!(e, Element::Wall(_)) && cuts.len() > MAX_JOINS {
+                return Err(format!("{who}: void_cuts names more than {MAX_JOINS} cutters"));
+            }
+            let mut seen = BTreeSet::new();
+            for &g in cuts {
+                if !matches!(self.elements.get(g), Some(Element::Component(_))) {
+                    return Err(format!("{who}: void_cuts names {}, which isn't a component; Uncut Geometry takes it off", self.shown(g)));
+                }
+                if self.elements.guid(id) == Some(g) {
+                    return Err(format!("{who}: void_cuts names itself"));
+                }
+                if !seen.insert(g) {
+                    return Err(format!("{who}: void_cuts names {} twice", self.shown(g)));
+                }
+            }
+        }
         let joins = e.joined_by();
         if joins.len() > MAX_JOINS {
             return Err(format!("{who}: joined_by names {} elements; no more than {MAX_JOINS} may cut one", joins.len()));
@@ -9857,17 +9924,6 @@ impl Model {
                         && !matches!(self.elements.get(a), Some(Element::Roof(_) | Element::Floor(_)))
                     {
                         return Err(format!("{who}: {what} {} isn't a roof or a floor", self.shown(a)));
-                    }
-                }
-                for (i, g) in w.void_cuts.iter().enumerate() {
-                    if !matches!(self.elements.get(*g), Some(Element::Component(_))) {
-                        return Err(format!(
-                            "{who}: void_cuts names {}, which isn't a component; Uncut Geometry takes it off",
-                            self.shown(*g)
-                        ));
-                    }
-                    if w.void_cuts[..i].contains(g) {
-                        return Err(format!("{who}: void_cuts names {} twice", self.shown(*g)));
                     }
                 }
                 match w.top_level {
