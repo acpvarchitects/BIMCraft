@@ -3682,29 +3682,44 @@ impl Scene {
         seen.into_iter().filter(|(_, (all, any))| if crossing { *any } else { *all }).map(|(id, _)| id).collect()
     }
 
-    /// The triangle of what `look` shows nearest the camera at pixel `at`, and how near (as `project` says): none where
-    /// nothing is, or only what the section box cuts away.
-    fn hit(&self, cam: &Camera, at: (f64, f64), look: &Look) -> Option<(f64, usize)> {
-        let mut best: Option<(f64, usize)> = None;
-        for (i, t) in self.tris.iter().enumerate().filter(|(_, t)| t.seen_in(look) && !crate::link::is_linked(t.owner)) {
-            let [a, b, c] = t.p.map(|p| cam.project(p));
+    /// The triangles under this pixel in the drawn geometry, with the depth each surface has there.
+    fn surface_hits(&self, cam: &Camera, at: (f64, f64), look: &Look) -> impl Iterator<Item = (f64, usize)> {
+        let projection = cam.projector();
+        self.tris.iter().enumerate().filter(move |(_, t)| t.seen_in(look) && !crate::link::is_linked(t.owner)).filter_map(move |(i, t)| {
+            let [a, b, c] = t.p.map(|p| projection.at(p));
             let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-            if area.is_nan() || area.abs() <= 1e-12 {
-                continue;
+            if !area.is_finite() || area.abs() <= 1e-12 {
+                return None;
             }
-            // Its share of each corner at the pixel: all three at least none, it's inside.
             let wa = ((b.0 - at.0) * (c.1 - at.1) - (b.1 - at.1) * (c.0 - at.0)) / area;
             let wb = ((c.0 - at.0) * (a.1 - at.1) - (c.1 - at.1) * (a.0 - at.0)) / area;
             let wc = 1.0 - wa - wb;
-            if wa < -1e-9 || wb < -1e-9 || wc < -1e-9 {
-                continue;
-            }
             let z = wa * a.2 + wb * b.2 + wc * c.2;
-            if z.is_finite() && best.is_none_or(|(d, _)| z > d) && kept(look, cam.at_depth(at, z)) {
+            (wa >= -1e-9 && wb >= -1e-9 && wc >= -1e-9 && z.is_finite()).then_some((z, i))
+        })
+    }
+
+    /// The triangle of what `look` shows nearest the camera at pixel `at`, and how near (as `project` says): none where
+    /// nothing is, or only what the section box cuts away.
+    fn hit(&self, cam: &Camera, at: (f64, f64), look: &Look) -> Option<(f64, usize)> {
+        let mut best = None;
+        for (z, i) in self.surface_hits(cam, at, look) {
+            if best.is_none_or(|(d, _)| z > d) && kept(look, cam.at_depth(at, z)) {
                 best = Some((z, i));
             }
         }
         best
+    }
+
+    /// Elements whose surfaces intersect the ray at `at`, nearest first. Each owner occurs once, including those
+    /// behind another surface. The section box clips each intersection at its own depth.
+    pub fn owners_at(&self, cam: &Camera, at: (f64, f64), look: &Look) -> Vec<Id> {
+        let cut = look.section_box().map(|b| Boxed::new(cam, b));
+        let mut hits: Vec<_> =
+            self.surface_hits(cam, at, look).filter(|(z, _)| cut.as_ref().is_none_or(|b| b.keeps(at.0, at.1, *z))).collect();
+        hits.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut seen = HashSet::new();
+        hits.into_iter().map(|(_, i)| self.tris[i].owner).filter(|id| seen.insert(*id)).collect()
     }
 
     /// The face of the model at pixel `at` through `cam`, of what `look` shows: where on it, which way it faces (toward the

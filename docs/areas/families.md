@@ -940,6 +940,14 @@ The selected form is drawn by its own
 edges as the view sees them (`views::outline_edges`: each edge between a face toward the eye and one not, and each crease between
 two faces toward it, where no face of the form lies in front of it: an L's notch, a hole seen from above, a Blend's top, and an
 elevation's real silhouette; it is picked and boxed by them too, FE-20), the selected plane's trace drawn heavier.
+Opening a family, view or application dialog gives it the keyboard immediately. The family canvas clears its hover selection and leaves Tab to the dialog until it closes.
+
+When several elements overlap in a family plan, ceiling plan or elevation, hover over them and press Tab or Shift+Tab to
+step forward through the candidates. The status bar names the highlighted element and shows its position when there are
+several. Click to select it, Ctrl+click to add it, or Shift+click to remove it. A double click edits the highlighted form.
+A single symbol stroke in a plan can also be selected by clicking it. In {3D}, Tab steps through connectors and then the
+visible scene’s parts along the viewing ray. While a drawing or dimension tool is active, Tab cycles its reference planes.
+
 A plane of the family's own, selected, moves square to itself by a drag; a datum doesn't.
 Reference Plane (RP, the Create tab's Datum) draws one by two clicks: in plan upright (`up` the vertical), in an elevation
 `up` the way it looks, so its normal lies in the elevation's plane (`views::new_plane`); it has no name, is Weak, and is a step
@@ -979,6 +987,7 @@ pans, and a drag with a tool in hand is the tool's. A drag from an element's edg
 plane's trace, a reference line, a connector) is the element's and draws no box; the face of a form or a nested instance that
 isn't selected is the box's to begin in, as Revit's, so a box can be drawn inside one (changed with FE-20: until then a drag from
 a face drew none), unless Drag Elements on Selection is on (below), when a face that selects is its element's as an edge is.
+After stepping to another candidate with Tab, a drag from its highlighted face selects and moves it even with that toggle off.
 What a face does is Select Elements by Face's to say (below): on, a click on it selects and a crossing box
 drawn inside it takes what it is of; off, a crossing box wholly inside a face, meeting none of its edges, doesn't take the
 form, as Revit's doesn't, and a click selects by an edge alone: a form is boxed and clicked by the edges the view draws it with.

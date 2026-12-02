@@ -13,6 +13,7 @@ use bimcraft_core::ids::Guid;
 use bimcraft_core::model::{Element, Id, View3D};
 use bimcraft_core::render::Rgb;
 use bimcraft_core::view3d::{Camera, PlaneMark};
+use std::collections::BTreeSet;
 
 /// What {3D} draws highlighted: a part of the family (`Part`), a reference plane or a reference line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +31,8 @@ const VOID: &str = "(selected void)";
 pub(crate) struct FamilyScene {
     pub(crate) model: Arc<Model>,
     pub(crate) part: BTreeMap<Id, Part>,
+    /// Parts with at least one component visible under this view's graphics.
+    pub(super) visible_parts: BTreeSet<Part>,
     pub(crate) key: u64,
     /// Each element's GUIDs as [`rekey`] made them its own, to the family's: what a face clicked on it is named by in the
     /// family (FE-16c-1).
@@ -223,7 +226,7 @@ impl FamilyEditor {
         }
         super::view_graphics::lay_over(&mut graphics, &own);
         graphics.elements.extend(parted);
-        m.insert(Element::View3D(View3D {
+        let view = m.insert(Element::View3D(View3D {
             name: "{3D}".into(),
             azimuth: AZIMUTH,
             elevation: ELEVATION,
@@ -235,7 +238,9 @@ impl FamilyEditor {
             display: self.views.kept.display,
             work_plane: None,
         }));
-        Ok(FamilyScene { model: Arc::clone(&s.model), part, key, guids })
+        let look = bimcraft_core::graphics::Look::of(m, view);
+        let visible_parts = part.iter().filter_map(|(id, p)| look.shows(*id).then_some(*p)).collect();
+        Ok(FamilyScene { model: Arc::clone(&s.model), part, visible_parts, key, guids })
     }
 
     /// What {3D} lays over its picture through `cam`: Work Plane > Show's plane, and the reference plane or line selected.

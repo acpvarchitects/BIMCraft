@@ -35,6 +35,9 @@
 //! is (`selection.rs`); a drag from an element's edge, a plane, a line or a connector, or from the face of one selected (with
 //! Select Elements by Face on or off), is the element's and draws none: it moves the selection (FE-7, `drag_move.rs`), the
 //! element selected first if it isn't. {3D} has no box: a drag there turns the view.
+//! With no tool in hand, the view lights the first selectable element under the pointer. Tab steps through the stack in
+//! click order. A click takes the lit entry. After stepping to another entry, pressing its face starts a move even when
+//! that element is unselected and Drag Elements on Selection is off. A plan symbol can be selected by clicking its strokes.
 use super::*;
 use bimcraft_core::family::constraints::DimMark;
 use bimcraft_core::family::views::{self as fv, Staged, Which};
@@ -197,15 +200,12 @@ impl Selection {
     }
 }
 
-#[cfg(test)]
 impl FamilyEditor {
-    /// Whether a selection box is being dragged: what a test reads mid-drag.
+    /// Whether a selection box is being dragged in the view.
     pub(crate) fn boxing(&self) -> bool {
         self.selection.boxing.is_some()
     }
-}
 
-impl FamilyEditor {
     /// `p` alone selected, whatever was selected let go: as a click or the Project Browser selects one.
     pub(crate) fn select_only(&mut self, p: Picked) {
         self.selection.apply(&[p], How::Replace);
@@ -603,11 +603,69 @@ impl Scene<'_> {
             || (self.drag_faces && self.by_face && (self.nested_face(q).is_some() || self.form_face(q).is_some()))
     }
 
+    fn on_symbol(&self, p: Pos2, symbol: Picked) -> bool {
+        let point = |s: Pos2| P2(f64::from(s.x), f64::from(s.y));
+        self.pieces(symbol).iter().any(|[a, b]| bimcraft_core::geom::dist_to_segment(point(p), point(*a), point(*b)) <= 6.0)
+    }
+
+    /// Selectable elements under the pointer in the click chain's order, keeping the first occurrence when both a face
+    /// and an edge hit the same element. The selection itself has no bearing on which elements can be cycled.
+    pub(super) fn stack(&self, p: Pos2, pins: bool, is_pinned: &dyn Fn(Picked) -> bool) -> Vec<Picked> {
+        let px = (p.x - self.min.x, p.y - self.min.y);
+        let q = self.view.mm(px);
+        let reach = self.reach();
+        let mut hits = Vec::new();
+        let dims = super::dimensions::selectable_at(self.dims, self.dimensions, p, &|v| self.screen(v));
+        hits.extend(dims.into_iter().map(Picked::Dimension));
+        let connectors = super::connector_marks::pick_all(self.connectors, &|x| Some(self.at(x)), p);
+        hits.extend(connectors.into_iter().map(Picked::Connector));
+        hits.extend(self.nested_face(q).map(Picked::Nested));
+
+        let lines = self.staged.lines_at(self.which, q, reach);
+        hits.extend(lines.into_iter().filter_map(|i| self.family.lines.get(i)).map(|l| Picked::Line(l.guid)));
+        let mut models: Vec<_> = self
+            .family
+            .model_lines
+            .iter()
+            .filter_map(|line| {
+                let a = self.staged.to_view(self.which, line.start);
+                let b = self.staged.to_view(self.which, line.end);
+                let d = bimcraft_core::geom::dist_to_segment(q, a, b);
+                (d <= reach).then_some((d, line.guid))
+            })
+            .collect();
+        models.sort_by(|a, b| a.0.total_cmp(&b.0));
+        hits.extend(models.into_iter().map(|(_, g)| Picked::ModelLine(g)));
+        hits.extend(super::views::planes_under(self.drawing, self.staged, px).into_iter().map(Picked::Plane));
+
+        if self.by_face {
+            let shown = |part| match part {
+                fv::Part::Form(i) => self.shows(i),
+                fv::Part::Nested(_) => true,
+            };
+            let parts = fv::parts_at(self.family, self.values, self.staged, self.which, q, &shown);
+            hits.extend(parts.into_iter().map(|part| match part {
+                fv::Part::Form(i) => Picked::Form(i),
+                fv::Part::Nested(i) => Picked::Nested(i),
+            }));
+        }
+        let nested = fv::nested_edges_at(self.family, self.values, self.staged, self.which, q, reach);
+        hits.extend(nested.into_iter().map(Picked::Nested));
+        let forms = fv::form_edges_at_among(self.family, self.values, self.staged, self.which, q, reach, &|i| self.shows(i));
+        hits.extend(forms.into_iter().map(Picked::Form));
+        if matches!(self.which, Which::Plan | Which::Ceiling) {
+            hits.extend((0..self.family.symbols.len()).map(Picked::Symbol).filter(|s| self.on_symbol(p, *s)));
+        }
+        let mut seen = std::collections::HashSet::new();
+        hits.retain(|s| seen.insert(*s) && (pins || !is_pinned(*s)));
+        hits
+    }
+
     /// What a press at `p` is on, as a click there would select it (FE-7, in FE-20's order): a connector, a nested instance
     /// by its face while a face selects, a reference line, a plane (`plane`, the one Tab has come to), then a form by its
     /// face while a face selects, a nested instance or a form by an edge (`body_hit`); else, a face selecting or not, one of
-    /// `selected` by its face (`held_face`), or a symbol of `selected` by its strokes, which a click doesn't select in a view
-    /// but a drag moves. Whether a drag from there is the element's is [`under`](Self::under)'s to say.
+    /// `selected` by its face (`held_face`), or a symbol of `selected` by its strokes. A click on a lone symbol also takes
+    /// it through the no-tool stack. [`under`](Self::under) decides whether a press starts a drag before Tab is stepped.
     pub(super) fn hit(&self, p: Pos2, plane: Option<Guid>, selected: &[Picked]) -> Option<Picked> {
         let q = self.view.mm((p.x - self.min.x, p.y - self.min.y));
         let project = |x: [f64; 3]| Some(self.at(x));
@@ -633,28 +691,50 @@ impl Scene<'_> {
                 .map(|(_, g)| Picked::ModelLine(g))
         };
         let body = || self.body_hit(q);
-        let symbol = || {
-            selected.iter().copied().filter(|s| matches!(s, Picked::Symbol(_))).find(|s| {
-                self.pieces(*s).iter().any(|[a, b]| {
-                    let (a, b, c) = (P2(a.x.into(), a.y.into()), P2(b.x.into(), b.y.into()), P2(p.x.into(), p.y.into()));
-                    bimcraft_core::geom::dist_to_segment(c, a, b) <= 6.0
-                })
-            })
-        };
+        let symbol = || selected.iter().copied().find(|s| matches!(s, Picked::Symbol(_)) && self.on_symbol(p, *s));
         line.or_else(model).or(plane.map(Picked::Plane)).or_else(body).or_else(|| self.held_face(q, selected)).or_else(symbol)
+    }
+
+    /// A face can be taken through a nearer solid even when none of its edges show. In that case only the
+    /// highlight and drag use its isolated displayed rim; ordinary edge and box picking use the visible strokes.
+    pub(super) fn lit_pieces(&self, p: Picked) -> Vec<[Pos2; 2]> {
+        let visible = self.pieces(p);
+        if !visible.is_empty() {
+            return visible;
+        }
+        let part = match p {
+            Picked::Form(i) => fv::Part::Form(i),
+            Picked::Nested(i) => fv::Part::Nested(i),
+            _ => return visible,
+        };
+        self.staged.isolated_outline(self.which, part).into_iter().map(|(a, b)| [self.screen(a), self.screen(b)]).collect()
+    }
+
+    /// Light the current candidate over the drawing. A connector's own painter lights its entire symbol and arrow.
+    pub(super) fn paint_lit(&self, painter: &Painter, p: Picked) {
+        let width = match p {
+            Picked::Connector(_) => return,
+            Picked::Plane(_) | Picked::Line(_) | Picked::ModelLine(_) => 2.5,
+            _ => 2.0,
+        };
+        let stroke = Stroke::new(width, crate::style::canvas_pal().hover);
+        for segment in self.lit_pieces(p) {
+            painter.line_segment(segment, stroke);
+        }
     }
 
     /// What is selected, over the picture, as one selected alone is drawn: a form's and a nested instance's edges as seen, a
     /// plane's trace, a reference line, a symbol's strokes, in the selection's colour. A dimension and a connector are lit by
     /// their own painters.
-    pub(super) fn paint_selected(&self, painter: &Painter, selected: &[Picked]) {
+    pub(super) fn paint_selected(&self, painter: &Painter, selected: &[Picked], candidate: Option<Picked>) {
         let picked = super::views::PICKED;
         for p in selected {
             match p {
                 // A form or a nested instance by its own edges as the view sees it (its notches, its holes): what it is
                 // picked and boxed by too.
                 Picked::Form(_) | Picked::Nested(_) => {
-                    for s in self.edges(*p) {
+                    let edges = if candidate == Some(*p) { self.lit_pieces(*p) } else { self.edges(*p) };
+                    for s in edges {
                         painter.line_segment(s, Stroke::new(2.0, picked));
                     }
                 }

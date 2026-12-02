@@ -2,6 +2,35 @@
 use super::*;
 
 #[test]
+fn three_d_tab_picks_the_rear_instance_through_a_nested_host_cut() {
+    use crate::family::views::{Part, part_at_3d, parts_at_3d};
+    use crate::view3d::Camera;
+
+    let mut raw = nested_cutter();
+    let mut rear = slab(5);
+    rear["from"] = json!(-100);
+    rear["to"] = json!(-50);
+    raw["nested"].as_array_mut().unwrap().push(json!({"name": "Rear", "family": {"types": {"T": {}}, "forms": [rear]}}));
+    raw["nested_instances"].as_array_mut().unwrap().push(json!({"guid": gs(6), "family": "Rear", "type": "T"}));
+
+    let cam = Camera { azimuth: 0.0, elevation: 89.0, scale: 0.3, target: [500.0, 500.0, 0.0], width: 400, height: 400, lens: None };
+    let (hole_x, hole_y, _) = cam.project([500.0, 500.0, 50.0]);
+    let (solid_x, solid_y, _) = cam.project([300.0, 500.0, 50.0]);
+    let hole = (hole_x, hole_y);
+    let solid = (solid_x, solid_y);
+    let front = Part::Form(0);
+    let rear = Part::Nested(1);
+    for (enabled, expected) in [(false, vec![front, rear]), (true, vec![rear])] {
+        raw["nested"][0]["cut_host"] = json!(enabled);
+        let family: Family = serde_json::from_value(raw.clone()).unwrap();
+        let values = family.values("A", &BTreeMap::new()).unwrap();
+        assert_eq!(parts_at_3d(&family, &values, &cam, hole), expected, "cut host enabled = {enabled}");
+        assert_eq!(part_at_3d(&family, &values, &cam, hole), expected.first().copied());
+        assert_eq!(parts_at_3d(&family, &values, &cam, solid), [front, rear]);
+    }
+}
+
+#[test]
 fn nested_cut_host_respects_rotation_and_the_child_origin() {
     let mut raw = nested_cutter();
     raw["nested"][0]["cut_host"] = json!(true);
