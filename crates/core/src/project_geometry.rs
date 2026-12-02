@@ -1,7 +1,10 @@
 //! What Cut Geometry and Uncut Geometry pick in a plan (T23), whether or not the component draws anything there: a family that
 //! is only a void shows no forms and no symbols, so the tool picks through the voids' own outlines. For Cut, every component with
-//! voids that cut a host ([`Model::placed_host_voids`]); for Uncut, the components a wall's `void_cuts` names, each even while its
+//! voids that cut a host ([`Model::placed_host_voids`]); for Uncut, the components a target's `void_cuts` names, each even while its
 //! tie sleeps (its family's flag off), and one whose voids are gone by its placement point alone.
+
+mod occupied;
+pub(crate) use occupied::occupied;
 
 use std::collections::BTreeMap;
 
@@ -18,16 +21,16 @@ pub struct Candidate {
     pub anchor: P2,
 }
 
-/// What the second pick on wall `wall` can take: with `uncut`, the components that cut it by Cut Geometry; else every
+/// What the second pick on `target` can take: with `uncut`, the components that cut it by Cut Geometry; else every
 /// component with voids that cut a host and doesn't cut it yet. Whether Cut takes one is the command's to say.
-pub fn cutters(m: &Model, wall: Id, uncut: bool) -> Vec<Candidate> {
-    let Some(w) = m.wall(wall) else { return Vec::new() };
+pub fn cutters(m: &Model, target: Id, uncut: bool) -> Vec<Candidate> {
+    let Some(cuts) = m.elements.get(target).and_then(Element::void_cuts) else { return Vec::new() };
     let ids: Vec<Id> = if uncut {
-        w.void_cuts.iter().filter_map(|g| m.elements.id(*g)).collect()
+        cuts.iter().filter_map(|g| m.elements.id(*g)).collect()
     } else {
         m.elements
             .iter()
-            .filter(|(id, e)| matches!(e, Element::Component(_)) && !w.void_cuts.contains(&m.guid(**id)))
+            .filter(|(id, e)| matches!(e, Element::Component(_)) && **id != target && !cuts.contains(&m.guid(**id)))
             .map(|(id, _)| *id)
             .collect()
     };
@@ -82,4 +85,62 @@ fn outline(tris: &[[P3; 3]]) -> Vec<[P2; 2]> {
     }
     let hull = geom::hull(tris.iter().flatten().map(|p| P2(p[0], p[1])).collect());
     geom::ring_edges(&hull).map(|(a, b)| [a, b]).collect()
+}
+
+/// Subtract the live project tools in the target's local axes, preserving the origin, materials,
+/// nested paths and the face tags of every surviving triangle. A shared family build is never edited.
+pub(crate) fn cut_pieces(m: &Model, c: &crate::model::Component, own: &[crate::family::Piece]) -> Option<Vec<crate::family::Piece>> {
+    if c.void_cuts.is_empty() || own.is_empty() {
+        return None;
+    }
+    let place = m.component_placement(c);
+    let voids: Vec<Vec<[P3; 3]>> = m
+        .explicit_voids(&c.void_cuts, true)
+        .flat_map(|(_, v)| v)
+        .map(|v| v.into_iter().map(|t| t.map(|p| place.local(p))).collect())
+        .collect();
+    if voids.is_empty() {
+        return None;
+    }
+    let mut meter = crate::csg::Meter::default();
+    let mut out = Vec::new();
+    let mut changed = false;
+    for piece in own {
+        let mut result = piece.clone();
+        if !voids.iter().any(|v| crate::view3d::boxes_overlap(&piece.tris, v)) {
+            out.push(result);
+            continue;
+        }
+        let Some(volume) = occupied(&piece.tris) else {
+            out.push(result);
+            continue;
+        };
+        if volume < 0.0 {
+            for t in &mut result.tris {
+                t.swap(1, 2);
+            }
+        }
+        for v in &voids {
+            if !crate::view3d::boxes_overlap(&result.tris, v) {
+                continue;
+            }
+            // The walls of a project hole inherit the target material, with no authored family face key.
+            let hole = vec![u32::MAX; v.len()];
+            let (tris, tags) = crate::csg::subtract_tagged(&result.tris, &result.faces, v, &hole, &mut meter).ok()?;
+            if tris == result.tris {
+                continue;
+            }
+            changed = true;
+            result.faces = if piece.faces.is_empty() { Vec::new() } else { tags };
+            result.caps = tris.len();
+            result.round = false;
+            (result.bottom, result.top) =
+                tris.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[2]), b.max(p[2])));
+            result.tris = tris;
+        }
+        if !result.tris.is_empty() {
+            out.push(result);
+        }
+    }
+    changed.then_some(out)
 }

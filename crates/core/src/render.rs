@@ -1201,8 +1201,14 @@ impl<'a> BoxGrid<'a> {
 }
 
 fn cut_edges(outlines: &[(Id, Vec<P2>)], reach: f64) -> Vec<(Id, Vec<Vec<P2>>)> {
-    // How far past an edge, outward, a point is looked for in another outline: mm.
-    const PAST: f64 = 1.0;
+    let mut out = union_edges(outlines, 1.0);
+    turn_corners(&mut out, reach);
+    out
+}
+
+/// The exposed edges of a union of planar polygons. Probe `past` millimetres on the outside
+/// of each edge. The spatial grid limits each edge to overlapping polygons.
+fn union_edges(outlines: &[(Id, Vec<P2>)], past: f64) -> Vec<(Id, Vec<Vec<P2>>)> {
     let boxes: Vec<(P2, P2)> = outlines
         .iter()
         .map(|(_, o)| {
@@ -1213,9 +1219,9 @@ fn cut_edges(outlines: &[(Id, Vec<P2>)], reach: f64) -> Vec<(Id, Vec<Vec<P2>>)> 
         .collect();
     let near = |i: usize, j: usize| {
         let ((a, b), (c, d)) = (boxes[i], boxes[j]);
-        i != j && a.0 <= d.0 + PAST && c.0 <= b.0 + PAST && a.1 <= d.1 + PAST && c.1 <= b.1 + PAST
+        i != j && a.0 <= d.0 + past && c.0 <= b.0 + past && a.1 <= d.1 + past && c.1 <= b.1 + past
     };
-    let grid = BoxGrid::new(&boxes, PAST);
+    let grid = BoxGrid::new(&boxes, past);
     let mut out = Vec::with_capacity(outlines.len());
     for (i, (id, o)) in outlines.iter().enumerate() {
         let found = grid.near(i);
@@ -1236,7 +1242,7 @@ fn cut_edges(outlines: &[(Id, Vec<P2>)], reach: f64) -> Vec<(Id, Vec<Vec<P2>>)> 
             if a.dist(b) <= 0.0 {
                 continue;
             }
-            let out_of = ((b - a).perp() * if ccw { -1.0 } else { 1.0 }).unit() * PAST;
+            let out_of = ((b - a).perp() * if ccw { -1.0 } else { 1.0 }).unit() * past;
             for (p, q, against) in edge_pieces(a, b, &others, out_of) {
                 if against.is_some() {
                     continue;
@@ -1258,7 +1264,6 @@ fn cut_edges(outlines: &[(Id, Vec<P2>)], reach: f64) -> Vec<(Id, Vec<Vec<P2>>)> 
         }
         out.push((*id, runs));
     }
-    turn_corners(&mut out, reach);
     out
 }
 
@@ -2465,6 +2470,21 @@ pub fn section_picture_of_cancellable(
         painted_fronts(m, &scene, &cam, &mut image);
     }
     (!cancelled()).then_some(image)
+}
+
+/// The distinct owners at a frame's pixel, including elements concealed by other section geometry.
+pub fn section_pick_all(m: &Model, work: &SectionWork, id: Id, view: View, pixels: View, at: (f64, f64)) -> Vec<view3d::PickCandidate> {
+    if !work.is_of(m) {
+        return section_pick_all(m, &SectionWork::new_deferred(m), id, view, pixels, at);
+    }
+    let Some((camera, clip)) = section_camera(m, id, pixels) else { return Vec::new() };
+    Scene::section_pick_all(
+        m,
+        (&work.solids, &work.ranges, &work.placed, &work.boxes),
+        (&camera, &clip, section_fine_of(m, id, view)),
+        &Look::of(m, id),
+        at,
+    )
 }
 
 /// [`section_picture`], of `w`'s solids and points.
@@ -4304,29 +4324,80 @@ fn plan_draws(p: &crate::family::Piece, detail: Detail, cut: f64) -> bool {
 }
 
 /// A component seen from above: each of its forms' outlines, but where a higher form covers it (a
-/// table's top over its legs). Each stroke drawn is handed to `edge` too, with the place of the piece it is of (GEO-2c-2e:
-/// what a family's plan picks by).
-fn component(d: &mut Drawing, m: &Model, pieces: &[crate::family::Piece], mut edge: impl FnMut(usize, P2, P2)) {
+/// table's top over its legs). Each stroke drawn is handed to `edge` with its piece's index in
+/// `pieces`, even if a cut split the piece into several projected outlines.
+fn component(d: &mut Drawing, m: &Model, pieces: &[crate::family::Piece], edge: impl FnMut(usize, P2, P2)) {
+    // CSG may cut a hole, open an edge or separate the body into islands. Trace all projected
+    // upward triangles so sloping faces and material below a blind recess also contribute.
+    if d.owner.and_then(|id| m.elements.get(id)).is_some_and(|e| matches!(e, Element::Component(c) if !c.void_cuts.is_empty())) {
+        let projected = pieces
+            .iter()
+            .enumerate()
+            .flat_map(|(piece, p)| {
+                let facets = p
+                    .tris
+                    .iter()
+                    .map(|t| t.map(|q| P2(q[0], q[1])).to_vec())
+                    .filter(|r| geom::area(r) > 1e-9)
+                    .map(|r| (0, r))
+                    .collect::<Vec<_>>();
+                let segs = union_edges(&facets, 1e-5)
+                    .into_iter()
+                    .flat_map(|(_, edges)| edges)
+                    .flat_map(|r| r.windows(2).map(|p| (p[0], p[1])).collect::<Vec<_>>())
+                    .collect::<Vec<_>>();
+                let rings: Vec<_> = geom::faces(&segs, 1e-4).into_iter().filter(|r| geom::area(r) > 0.0).collect();
+                let depth: Vec<_> = rings
+                    .iter()
+                    .map(|r| rings.iter().filter(|h| geom::area(h) > geom::area(r) && geom::contains(h, r[0])).count())
+                    .collect();
+                rings
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| depth[*i].is_multiple_of(2))
+                    .map(|(i, r)| {
+                        let holes = rings
+                            .iter()
+                            .enumerate()
+                            .filter(|(j, h)| depth[*j] == depth[i] + 1 && geom::contains(r, h[0]))
+                            .map(|(_, h)| h.clone())
+                            .collect();
+                        (piece, r.clone(), holes, p.top)
+                    })
+                    .collect::<Vec<(usize, Vec<P2>, Vec<Vec<P2>>, f64)>>()
+            })
+            .collect::<Vec<_>>();
+        component_rings(d, m, projected.iter().map(|(i, r, h, z)| (*i, r.as_slice(), h.as_slice(), *z)), edge);
+    } else {
+        component_rings(d, m, pieces.iter().enumerate().map(|(i, p)| (i, p.outline.as_slice(), p.holes.as_slice(), p.top)), edge);
+    }
+}
+
+fn component_rings<'a>(
+    d: &mut Drawing,
+    m: &Model,
+    outlines: impl Clone + Iterator<Item = (usize, &'a [P2], &'a [Vec<P2>], f64)>,
+    mut edge: impl FnMut(usize, P2, P2),
+) {
     if pattern_style(d, false).is_some() {
-        for p in pieces {
-            let own = p.holes.iter().fold(vec![p.outline.clone()], |rings, h| walls::minus(&rings, h));
-            let visible = pieces.iter().filter(|q| q.top > p.top + 1e-6).fold(own, |rings, q| walls::minus(&rings, &q.outline));
+        for (_, ring, holes, top) in outlines.clone() {
+            let own = holes.iter().fold(vec![ring.to_vec()], |rings, h| walls::minus(&rings, h));
+            let visible = outlines.clone().filter(|&(_, _, _, z)| z > top + 1e-6).fold(own, |rings, (_, r, _, _)| walls::minus(&rings, r));
             override_patterns(d, m, &visible, false, (P2(0.0, 0.0), 0.0));
         }
     }
-    for (i, p) in pieces.iter().enumerate() {
+    for (i, ring, holes, top) in outlines.clone() {
         // Its outline and the holes in it (a sweep round a closed path).
-        for (a, b) in std::iter::once(&p.outline).chain(&p.holes).flat_map(|r| geom::ring_edges(r)) {
+        for (a, b) in std::iter::once(ring).chain(holes.iter().map(Vec::as_slice)).flat_map(geom::ring_edges) {
             let len = a.dist(b);
             if len < 1e-9 {
                 continue;
             }
             let u = (b - a) * (1.0 / len);
-            let mut hidden: Vec<(f64, f64)> = pieces
-                .iter()
-                .enumerate()
-                .filter(|(j, q)| *j != i && q.top > p.top + 1e-6)
-                .flat_map(|(_, q)| view3d::crossings(&q.outline, a, u))
+            let mut hidden: Vec<(f64, f64)> = outlines
+                .clone()
+                .filter(|&(j, _, _, z)| j != i && z > top + 1e-6)
+                .flat_map(|(_, r, _, _)| view3d::crossings(r, a, u))
                 .map(|(s0, s1)| (s0.max(0.0), s1.min(len)))
                 .filter(|(s0, s1)| s1 > s0)
                 .collect();
@@ -4509,6 +4580,15 @@ pub fn section_px(m: &Model, id: Id, view: View, p: [f64; 3]) -> Option<(f32, f3
     let v = m.section(id)?;
     let u = (v.end - v.start).unit();
     Some(view.px(P2((P2(p[0], p[1]) - v.start).dot(u), p[2])))
+}
+
+/// Projection of the shared parts a section or elevation can draw of its components.
+pub fn section_nested_projection(m: &Model, id: Id, view: View) -> Option<view3d::NestedProjection<'static>> {
+    use crate::family::visibility::{FormView, Seen};
+    let section = m.section(id)?;
+    let (camera, clip) = section_camera(m, id, view)?;
+    let forms = FormView { seen: Seen::Along(section.looking()), detail: detail_of(m, id) };
+    Some(view3d::NestedProjection::section(&camera, clip, [section.start, section.end], forms))
 }
 
 /// Of `seen`, the shared nested instances within `tol` px of `at`, the shallower first, then the nearest: what Tab reaches
@@ -7096,6 +7176,36 @@ fn paint(pm: &mut Pixmap, d: &Drawing, t: Transform, clip: Option<&tiny_skia::Ma
 mod tests {
     use super::*;
     use crate::engine::Session;
+
+    #[test]
+    fn component_plan_edge_callback_keeps_the_same_piece_for_both_sides_of_a_project_cut() {
+        let mut s = Session::new();
+        s.script(
+            r#"family {"name":"Two forms","types":{"A":{}},"forms":[{"profile":[[0,0],[1200,0],[1200,300],[0,300]],"from":100,"to":400},{"profile":[[1500,0],[1700,0],[1700,300],[1500,300]],"from":100,"to":400}]}
+family {"name":"Cutter","types":{"A":{}},"options":{"cut_with_voids_when_loaded":true},"forms":[{"void":true,"cuts":"host","profile":[[500,-100],[700,-100],[700,400],[500,400]],"from":0,"to":500}]}
+component {"family":"Two forms","at":[0,0]}
+component {"family":"Cutter","at":[0,0]}"#,
+        )
+        .unwrap();
+        let id = |family| {
+            s.model.elements.iter().find_map(|(&id, e)| matches!(e, Element::Component(c) if c.family == family).then_some(id)).unwrap()
+        };
+        let (target, cutter) = (id("Two forms"), id("Cutter"));
+        s.execute("cut_geometry", &serde_json::json!({"target": target, "cutter": cutter})).unwrap();
+        let Some(Element::Component(c)) = s.model.elements.get(target) else { panic!("expected the cut component") };
+        let pieces = s.model.component_pieces(c);
+        assert_eq!(pieces.len(), 2, "the two authored pieces are still distinct");
+        let mut d = Drawing::new(View { cx: 0.0, cy: 0.0, scale: 1.0, width: 800, height: 600, angle: 0.0 });
+        d.owner = Some(target);
+        let mut strokes = vec![Vec::new(); pieces.len()];
+        component(&mut d, &s.model, &pieces, |i, a, b| strokes[i].push((a, b)));
+        for (p, expected) in
+            [(P2(500.0, 137.0), Some(0)), (P2(700.0, 137.0), Some(0)), (P2(1500.0, 137.0), Some(1)), (P2(600.0, 0.0), None)]
+        {
+            let owner = strokes.iter().position(|edges| edges.iter().any(|&(a, b)| geom::dist_to_segment(p, a, b) < 1e-4));
+            assert_eq!(owner, expected, "projected edge at {p:?}");
+        }
+    }
 
     #[test]
     fn a_plan_is_fitted_where_its_drawing_stands_without_being_drawn() {

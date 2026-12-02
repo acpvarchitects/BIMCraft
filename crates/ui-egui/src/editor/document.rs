@@ -97,6 +97,7 @@ pub(super) struct Draft {
     options: super::options::OptionsText,
     /// Its nested families and their instances (T6a).
     nested: Vec<bimcraft_core::family::NestedFamily>,
+    images: BTreeMap<String, bimcraft_core::texture::Picture>,
     nested_instances: Vec<bimcraft_core::family::NestedInstance>,
 }
 
@@ -119,6 +120,7 @@ impl Draft {
             dimensions: ed.dimensions.clone(),
             options: ed.options.clone(),
             nested: ed.nested.clone(),
+            images: ed.images.clone(),
             nested_instances: ed.nested_instances.clone(),
         }
     }
@@ -146,6 +148,7 @@ impl Draft {
         ed.dimensions = self.dimensions;
         ed.options = self.options;
         ed.nested = self.nested;
+        ed.images = self.images;
         ed.nested_instances = self.nested_instances;
         // What is selected and no longer there goes from the selection.
         let nodes = ed.adaptive.as_ref().map(|d| d.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
@@ -3047,8 +3050,7 @@ impl BimApp {
         let caps = boxed
             .filter(|_| self.cut_fills_3d && look3.style() != bimcraft_core::graphics::VisualStyle::Wireframe)
             .and_then(|cut| ed.orbit.caps_for(ui.ctx(), &model, cut));
-        let shot =
-            crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, dragged: None, cut: boxed, caps };
+        let shot = crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, cut: boxed, caps };
         if let Some(status) = ed.orbit.paint(ui.ctx(), &p, &mut self.card, mesh.as_ref(), shot) {
             self.status = status;
         }

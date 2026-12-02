@@ -109,9 +109,7 @@ impl Family {
     pub fn clip(&self, copying: &Copying) -> Result<Clip, CopyRefused> {
         let copies = self.copies(copying)?;
         let reporting = |l: &str| self.reporting(l);
-        // The originals copied, by GUID: what a dimension measures to.
-        let copied: BTreeSet<Guid> = copies.guids.keys().copied().collect();
-        let names_copied = |r: &DimRef| copied_ref(r, &copied);
+        let names_copied = |r: &DimRef| copies.reference(self, *r).is_some();
         let mut dropped = 0;
         for (k, d) in self.dimensions.iter().enumerate() {
             if copies.dimensions_of.contains(&k) || !d.constrains(&reporting) {
@@ -223,19 +221,6 @@ impl Family {
             return Err(PasteRefused::Gone);
         }
         Ok(pasted)
-    }
-}
-
-/// Whether `r` names one of `copied`.
-fn copied_ref(r: &DimRef, copied: &BTreeSet<Guid>) -> bool {
-    match *r {
-        DimRef::Plane(g)
-        | DimRef::Form(g, _)
-        | DimRef::Line(g, _)
-        | DimRef::LinePoint(g, _)
-        | DimRef::ModelLine(g)
-        | DimRef::ModelLinePoint(g, _) => copied.contains(&g),
-        DimRef::Sketch(_, l) | DimRef::Point(_, l, _) => copied.contains(&l),
     }
 }
 
