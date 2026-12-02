@@ -1,7 +1,11 @@
-//! (bin panels) arris-perf/src/bin/panels.rs, unchanged but for this header, built on arris 0.12.0 (arris-perf pins 0.11.1).
+//! Facade throughput and per-operation timings for arris 0.12.0.
 //! (bin panels) Facade-panel throughput spike for arris: every panel a distinct definition.
 //! usage: panels <a|b|c> <n> <threads> [mesh]   a=no void, b=void by boolean cut, c=void as a profile hole
 //!   a = extrude L + revolve + loft (no boolean); b = a + one void cylinder cut through the L slab
+
+#[path = "../../../harness/facade.rs"]
+mod facade;
+use facade::{Params, Times, params};
 
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
@@ -22,21 +26,6 @@ fn poly(plane: Frame, pts: &[(f64, f64)]) -> Profile {
     Profile { plane, outer: ProfileLoop::Path { start: Point2::new(pts[0].0, pts[0].1), segments: segs }, holes: vec![] }
 }
 fn fr(o: Point3, n: Vec3, x: Vec3) -> Frame { Frame::new(o, n, x).unwrap() }
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Params { w: f64, d: f64, t: f64, h: f64, r_in: f64, r_out: f64, ring_h: f64, loft_a: f64, loft_r: f64, hole_r: f64, void: u8 }
-
-
-fn params(i: usize, drive: f64, void: u8) -> Params {
-    let f = (i % 997) as f64;
-    Params { w: 1200.0 + f * 0.37 + drive, d: 600.0 + (i % 13) as f64 * 3.0, t: 200.0 + (i % 7) as f64, h: 50.0 + (i % 11) as f64,
-        r_in: 40.0 + (i % 5) as f64, r_out: 80.0 + (i % 9) as f64, ring_h: 150.0 + (i % 17) as f64,
-        loft_a: 300.0 + (i % 19) as f64, loft_r: 60.0 + (i % 23) as f64, hole_r: 30.0 + (i % 29) as f64 * 0.5, void }
-}
-
-#[derive(Default, Clone, Copy)]
-struct Times { extrude: Duration, revolve: Duration, loft: Duration, boolean: Duration }
-impl std::ops::AddAssign for Times { fn add_assign(&mut self, o: Self) { self.extrude += o.extrude; self.revolve += o.revolve; self.loft += o.loft; self.boolean += o.boolean; } }
 
 struct Def { m: Model, bodies: Vec<Body> }
 
@@ -90,13 +79,26 @@ fn main() {
     let mesh = a.get(4).is_some();
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
-        let ps: Vec<Params> = (0..n).map(|i| params(i, 0.0, void)).collect();
+        let ps: Vec<Params> = (0..n).map(|i| params(i, void)).collect();
         let s = Instant::now();
         let res: Vec<Result<(Def, Times), String>> = ps.par_iter().map(build).collect();
         let wall = s.elapsed();
         let (mut errs, mut defs) = (0, Vec::with_capacity(n));
-        for r in res { match r { Ok((d, _)) => defs.push(d), Err(x) => { if errs == 0 { eprintln!("err: {x}"); } errs += 1; } } }
+        let mut times = Times::default();
+        for result in res {
+            match result {
+                Ok((definition, measured)) => {
+                    defs.push(definition);
+                    times += measured;
+                }
+                Err(error) => {
+                    if errs == 0 { eprintln!("err: {error}"); }
+                    errs += 1;
+                }
+            }
+        }
         println!("PANELS variant={} n={n} threads={threads} build_ok={} errors={errs} build_wall_ms={:.0}", a[1], defs.len(), ms(wall));
+        times.report(void, defs.len());
         if !mesh { return; }
         use std::io::Write; std::io::stdout().flush().ok();
         for chord in [2.0, 0.5] {
