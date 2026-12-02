@@ -155,7 +155,7 @@ impl MaterialEntry {
 impl FamilyEntry {
     /// Family `name` of `m`, with the materials it's made of that `m`'s library has.
     pub fn of(m: &Model, name: &str) -> Option<FamilyEntry> {
-        let family = m.families.get(name)?.clone();
+        let family = m.families.get(name)?.portable(&m.images);
         let materials = family.materials().into_iter().filter_map(|n| Some((n.to_string(), MaterialEntry::of(m, n)?))).collect();
         Some(FamilyEntry { family, materials })
     }

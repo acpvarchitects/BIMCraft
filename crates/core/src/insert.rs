@@ -257,6 +257,7 @@ fn bring_library(to: &mut Model, from: &Model, take: &BTreeSet<Id>, out: &mut In
             Kind::Family => {
                 if let Some(f) = to.families.get_mut(&name) {
                     f.material_refs_mut(&mut |m| here(&Kind::Material, m));
+                    f.image_refs_mut(&mut |id| here(&Kind::Picture, id));
                 }
             }
             Kind::Material => {
