@@ -4,8 +4,12 @@ use crate::family::{CENTER_FRONT_BACK, HOST_EXTERIOR, HOST_INTERIOR};
 use crate::model::Id;
 use serde_json::{Value, json};
 
-/// A triangular door cutter; the extrusion starts on Exterior and ends on Interior.
 fn door(origin_y: i32, locked: bool) -> (Session, Id, Id, Value) {
+    door_on(origin_y, locked, [[0, 0], [6000, 0]])
+}
+
+/// A triangular door cutter; the extrusion starts on Exterior and ends on Interior.
+fn door_on(origin_y: i32, locked: bool, points: [[i32; 2]; 2]) -> (Session, Id, Id, Value) {
     let mut s = Session::new();
     let cutter = "22222222-2222-4222-8222-000000000011";
     let align = |plane, end| {
@@ -27,7 +31,7 @@ fn door(origin_y: i32, locked: bool) -> (Session, Id, Id, Value) {
         }),
     );
     run(&mut s, "type", json!({"category":"wall","name":"Host 200","thickness":200}));
-    let wall = run(&mut s, "wall", json!({"points":[[0,0],[6000,0]],"height":3000,"type":"Host 200"}))["ids"][0].as_u64().unwrap();
+    let wall = run(&mut s, "wall", json!({"points":points,"height":3000,"type":"Host 200"}))["ids"][0].as_u64().unwrap();
     let door = run(&mut s, "door", json!({"family":"Triangular Door","wall":wall,"offset":3000}))["id"].as_u64().unwrap();
     (s, wall, door, result["warnings"].clone())
 }
@@ -68,11 +72,17 @@ fn a_face_locked_void_reaching_the_offset_wall_is_recognised_by_family_validatio
 #[test]
 fn the_ifc_opening_is_the_face_locked_triangle_placed_at_the_offset_origin() {
     use crate::step::V;
-    let (s, _, _, _) = door(250, true);
+    let (s, _, _, _) = door_on(250, true, [[1100, 700], [1100, 6700]]);
     let text = crate::ifc::export(&s.model);
     assert_eq!(opening_items(&text), ["IFCTRIANGULATEDFACESET"]);
     let file = crate::step::parse(text.as_bytes()).unwrap();
-    let product = file.entities.values().find(|e| e.name == "IFCOPENINGELEMENT").unwrap();
+    let find = |name: &str| {
+        let (&id, entity) = file.entities.iter().find(|(_, e)| e.name == name).unwrap();
+        (V::Ref(id), entity)
+    };
+    let (opening_ref, opening) = find("IFCOPENINGELEMENT");
+    let (wall_ref, wall) = find("IFCWALL");
+    let (door_ref, filling) = find("IFCDOOR");
     let entity = |v: &V| {
         let V::Ref(id) = v else { panic!("expected IFC reference: {v:?}") };
         &file.entities[id]
@@ -82,17 +92,32 @@ fn the_ifc_opening_is_the_face_locked_triangle_placed_at_the_offset_origin() {
         assert_eq!(items.len(), 1);
         entity(&items[0])
     };
-    let coords = |x, y, z| V::List(vec![V::Real(x), V::Real(y), V::Real(z)]);
-    let placement = entity(&product.args[5]);
-    let axis = entity(&placement.args[1]);
-    assert_eq!(entity(&axis.args[0]).args[0], coords(450., -250., 0.));
-    let body = one(&entity(&product.args[6]).args[2]);
+    let (_, voids) = find("IFCRELVOIDSELEMENT");
+    let (_, fills) = find("IFCRELFILLSELEMENT");
+    assert_eq!(voids.args[4..], [wall_ref, opening_ref.clone()]);
+    assert_eq!(fills.args[4..], [opening_ref, door_ref]);
+    assert_eq!(entity(&opening.args[5]).args[0], wall.args[5], "the opening is placed relative to its wall");
+    assert_eq!(entity(&filling.args[5]).args[0], opening.args[5], "the door is placed relative to its opening");
+
+    let to_world = crate::import::ifc_product_to_world(&file, opening);
+    let filling_to_world = crate::import::ifc_product_to_world(&file, filling);
+    assert_eq!(to_world([0.0; 3]), [1350.0, 3700.0, 0.0]);
+    assert_eq!(filling_to_world([0.0; 3]), [1350.0, 3700.0, 0.0]);
+    let body = one(&entity(&opening.args[6]).args[2]);
     let item = one(&body.args[3]);
     let V::List(points) = &entity(&item.args[0]).args[0] else { panic!("expected mesh vertices") };
-    assert_eq!(points.len(), 6);
-    for y in [150., 350.] {
-        for (x, z) in [(-450., 0.), (450., 0.), (0., 2100.)] {
-            assert!(points.contains(&coords(x, y, z)), "missing triangle corner at ({x}, {y}, {z}): {points:?}");
+    let world: Vec<_> = points
+        .iter()
+        .map(|p| {
+            let V::List(coords) = p else { panic!("expected vertex coordinates: {p:?}") };
+            let [V::Real(x), V::Real(y), V::Real(z)] = coords.as_slice() else { panic!("expected 3D vertex: {coords:?}") };
+            to_world([*x, *y, *z])
+        })
+        .collect();
+    assert_eq!(world.len(), 6);
+    for x in [1000., 1200.] {
+        for (y, z) in [(3250., 0.), (4150., 0.), (3700., 2100.)] {
+            assert!(world.contains(&[x, y, z]), "missing world-space triangle corner at ({x}, {y}, {z}): {world:?}");
         }
     }
 }

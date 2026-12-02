@@ -24,6 +24,10 @@ fn id_of(v: Value) -> Id {
 /// 500, `Void Depth` (an instance length, 400 unless given) deep across the wall, listed first so it cuts none of the
 /// window's own forms; then a sill board.
 fn arched(s: &mut Session) {
+    arched_category(s, "window");
+}
+
+fn arched_category(s: &mut Session, category: &str) {
     let mut profile = vec![json!([-500, 0]), json!([500, 0])];
     for k in 0..=16 {
         let a = std::f64::consts::PI * f64::from(k) / 16.0;
@@ -32,7 +36,7 @@ fn arched(s: &mut Session) {
     run(
         s,
         "family",
-        json!({"name": "Arched", "category": "window", "types": {"A": {}},
+        json!({"name": "Arched", "category": category, "types": {"A": {}},
             "parameters": [{"name": "Width", "value": 1000}, {"name": "Height", "value": 1500}, {"name": "Sill Height", "value": 900},
                 {"name": "Void Depth", "instance": true, "value": 400}],
             "forms": [
@@ -222,6 +226,60 @@ fn opening_items(text: &str) -> Vec<String> {
             e.split('=').nth(1).unwrap().split('(').next().unwrap().to_string()
         })
         .collect()
+}
+
+/// The voiding and filling relationships also establish the local placement hierarchy in IFC2x3.
+fn check_ifc2x3_filling(category: &str, shaped: bool) {
+    use crate::ifc::{Origin, Schema, export_as};
+    use crate::step::{self, V};
+
+    let mut s = Session::new();
+    run(&mut s, "wall", json!({"points":[[1000, 1000], [1000, 7000]], "height":3000}));
+    let mut params = json!({"at":[1000, 4200]});
+    if shaped {
+        arched_category(&mut s, category);
+        params["family"] = json!("Arched");
+    }
+    run(&mut s, category, params);
+    let text = export_as(&s.model, Origin::Internal, Schema::Ifc2x3);
+    if let Some(dir) = std::env::var_os("BIMCRAFT_OS1_REVIEW_EXPORTS") {
+        let kind = if shaped { "arched" } else { "rectangular" };
+        std::fs::write(std::path::Path::new(&dir).join(format!("{category}-{kind}-2x3.ifc")), &text).unwrap();
+    }
+    let file = step::parse(text.as_bytes()).unwrap();
+    let get = |value: &V| match value {
+        V::Ref(id) => &file.entities[id],
+        _ => panic!("expected an IFC reference, got {value:?}"),
+    };
+    let relation = |name| file.entities.values().find(|e| e.name == name).unwrap();
+    let voids = relation("IFCRELVOIDSELEMENT");
+    let fills = relation("IFCRELFILLSELEMENT");
+    assert_eq!(voids.args[5], fills.args[4], "the filling must use the void in its wall");
+    let wall_frame = &get(&voids.args[4]).args[5];
+    let opening_frame = &get(&fills.args[4]).args[5];
+    let filling_frame = &get(&fills.args[5]).args[5];
+    assert_eq!(&get(opening_frame).args[0], wall_frame, "{category} shaped={shaped}, parent of opening");
+    assert_eq!(&get(filling_frame).args[0], opening_frame, "{category} shaped={shaped}, parent of filling");
+    for (&id, placement) in &file.entities {
+        if placement.name == "IFCLOCALPLACEMENT" {
+            let owners = file.entities.values().filter(|e| e.args.get(5) == Some(&V::Ref(id))).count();
+            assert_eq!(owners, 1, "{category} shaped={shaped}, owners of placement #{id}");
+        }
+    }
+}
+
+#[test]
+fn ifc2x3_rectangular_filling_uses_the_opening_as_its_parent() {
+    for category in ["door", "window"] {
+        check_ifc2x3_filling(category, false);
+    }
+}
+
+#[test]
+fn ifc2x3_shaped_filling_uses_the_opening_as_its_parent() {
+    for category in ["door", "window"] {
+        check_ifc2x3_filling(category, true);
+    }
 }
 
 #[test]
