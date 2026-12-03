@@ -1082,31 +1082,73 @@ pub(crate) fn prisms_rect_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Pr
     prisms_holed(m, id, true, false, true, index)
 }
 
-/// The uncut daylight envelope, retaining jamb stations wherever the end caps do not overtake them.
+/// The uncut daylight envelope, retaining the built wall's facet chords and jambs.
 pub(crate) fn envelope_prisms(m: &Model, id: Id) -> Vec<Prism> {
     prisms_holed(m, id, true, true, false, None)
 }
 
-/// Facet stations of the uncut curved envelope used for daylight. A mitre can reach
-/// past the first radial stations on one face. A span from that end to one of those
-/// stations would fold over itself and its neighbour when the wall is unfolded.
-pub(crate) fn envelope_stations(m: &Model, id: Id, w: &Wall) -> Vec<f64> {
-    let (_, mut stations) = prism_stations(m, id, w, true, true, None);
-    let axis = Axis::of(w);
-    if let Some((centre, radius, angle, sweep)) = axis.arc() {
-        let offset = |p: P2, at: f64| {
-            let v = p - centre;
-            let turn = sweep.signum() * (v.1.atan2(v.0) - at);
-            ((turn + PI).rem_euclid(TAU) - PI) * radius
-        };
-        let start = cap(m, id, false).iter().map(|&p| offset(p, angle)).fold(0.0, f64::max);
-        let len = axis.length();
-        let end = len + cap(m, id, true).iter().map(|&p| offset(p, angle + sweep)).fold(0.0, f64::min);
-        stations.retain(|&s| s > start + 1e-6 && s < end - 1e-6);
-        stations.insert(0, 0.0);
-        stations.push(len);
+/// The interior and exterior points of each daylight cross-section, shared by
+/// the envelope solids and the developed wall.
+pub(crate) fn envelope_sides(m: &Model, id: Id, w: &Wall) -> Vec<[P2; 2]> {
+    let (_, cuts) = prism_stations(m, id, w, true, true, None);
+    let (mut start, mut end) = (cap(m, id, false), cap(m, id, true));
+    clipped_sides(Axis::of(w), faces(m, w), &cuts, &mut start, &mut end)
+}
+
+fn clipped_sides(axis: Axis, (ext, int): (f64, f64), cuts: &[f64], start: &mut [P2], end: &mut [P2]) -> Vec<[P2; 2]> {
+    let Some((centre, radius, angle, sweep)) = axis.arc() else {
+        return Vec::new();
+    };
+    if cuts.len() < 2 || start.len() < 2 || end.len() < 2 {
+        return Vec::new();
     }
-    stations
+    let len = axis.length();
+    let turn_at = |p: P2, at: f64| {
+        let v = p - centre;
+        let turn = sweep.signum() * (v.1.atan2(v.0) - at);
+        ((turn + PI).rem_euclid(TAU) - PI) * radius
+    };
+    let start_last = start.len() - 1;
+    let end_last = end.len() - 1;
+    let face = |off, start: &mut P2, start_neighbour, end: &mut P2, end_neighbour| {
+        let first = cuts.partition_point(|&s| s <= turn_at(*start, angle) + 1e-6);
+        let last = cuts.partition_point(|&s| s < len + turn_at(*end, angle + sweep) - 1e-6);
+
+        // A cap can overtake a station on just one side. Intersect that cap
+        // with the original chord so the surviving facet stays on its line.
+        let intersect = |corner, neighbour, at: usize| {
+            let a = axis.at(cuts[at - 1], off);
+            let b = axis.at(cuts[at], off);
+            geom::line_intersection(corner, neighbour, a, b).filter(|&p| geom::dist_to_segment(p, a, b) <= 1e-6)
+        };
+        if first > 1 && first < cuts.len() {
+            *start = intersect(*start, start_neighbour, first).unwrap_or(*start);
+        }
+        if last > 0 && last + 1 < cuts.len() {
+            *end = intersect(*end, end_neighbour, last).unwrap_or(*end);
+        }
+        (*start, *end, first, last)
+    };
+
+    let (start_in_neighbour, start_out_neighbour) = (start[1], start[start_last - 1]);
+    let (end_in_neighbour, end_out_neighbour) = (end[end_last - 1], end[1]);
+    let inside = face(int, &mut start[0], start_in_neighbour, &mut end[end_last], end_in_neighbour);
+    let outside = face(ext, &mut start[start_last], start_out_neighbour, &mut end[0], end_out_neighbour);
+    cuts.iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let at = |off, (start, end, first, last)| {
+                if i == 0 || i < first {
+                    start
+                } else if i + 1 == cuts.len() || i >= last {
+                    end
+                } else {
+                    axis.at(s, off)
+                }
+            };
+            [at(int, inside), at(ext, outside)]
+        })
+        .collect()
 }
 
 /// The doors and windows in wall `id`, or the openings `index` lists in it.
@@ -1158,16 +1200,33 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, cut_openings: b
     let axis = Axis::of(w);
     let (ext, int) = faces(m, w);
     let len = axis.length();
-    let (holes, cuts) =
-        if cut_openings { prism_stations(m, id, w, openings, voided, index) } else { (Vec::new(), envelope_stations(m, id, w)) };
-    let (start, end) = (cap_in(m, id, false, index), cap_in(m, id, true, index));
+    let (mut holes, cuts) = prism_stations(m, id, w, openings, voided, index);
+    let (mut start, mut end) = (cap_in(m, id, false, index), cap_in(m, id, true, index));
+    let sides = if cut_openings {
+        Vec::new()
+    } else {
+        holes.clear();
+        clipped_sides(axis, (ext, int), &cuts, &mut start, &mut end)
+    };
     let (base, top) = bounds(m, w);
     let curve = axis.centre().map(|c| (c, axis.at(0.0, (ext + int) / 2.0).dist(c)));
     let mut out = Vec::new();
-    for pair in cuts.windows(2) {
+    for (i, pair) in cuts.windows(2).enumerate() {
         let &[a, b] = pair else { continue };
-        let mut ring = if a <= 0.0 { start.clone() } else { vec![axis.at(a, int), axis.at(a, ext)] };
-        ring.extend(if b >= len { end.clone() } else { vec![axis.at(b, ext), axis.at(b, int)] });
+        let side = |i, s| sides.get(i).copied().unwrap_or_else(|| [axis.at(s, int), axis.at(s, ext)]);
+        let mut ring = if a <= 0.0 { start.clone() } else { side(i, a).to_vec() };
+        ring.extend(if b >= len {
+            end.clone()
+        } else {
+            let [inside, outside] = side(i + 1, b);
+            vec![outside, inside]
+        });
+        if !sides.is_empty() {
+            ring.dedup_by(|a, b| a.dist(*b) < 1e-6);
+            if ring.first().zip(ring.last()).is_some_and(|(a, b)| a.dist(*b) < 1e-6) {
+                ring.pop();
+            }
+        }
         // Up from its base to its top, past the openings over its middle.
         let mid = (a + b) / 2.0;
         let mut gaps: Vec<(f64, f64)> = holes.iter().filter(|h| h.s0 <= mid && mid <= h.s1).map(|h| (h.bottom, h.top)).collect();

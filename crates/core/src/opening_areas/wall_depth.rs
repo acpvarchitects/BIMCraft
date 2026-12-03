@@ -136,28 +136,12 @@ pub(super) fn prepare(meshes: &mut [Vec<[P3; 3]>], m: &Model, opening: &Opening,
     };
     let axis = walls::Axis::of(w);
     let (outer, inner) = walls::faces(m, w);
-    let first = walls::cap(m, id, false);
-    let last = walls::cap(m, id, true);
     if axis.arc().is_none() {
         let middle = m.opening_origin(opening)[1];
         let half = (outer - inner) / 2.0;
         return Some((middle - half, middle + half));
     }
-    let stations = walls::envelope_stations(m, id, w);
-    let sides: Vec<_> = stations
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| {
-            let (inside, outside) = if i == 0 {
-                (*first.first()?, *first.last()?)
-            } else if i + 1 == stations.len() {
-                (*last.last()?, *last.first()?)
-            } else {
-                (axis.at(s, inner), axis.at(s, outer))
-            };
-            Some([local(inside), local(outside)])
-        })
-        .collect::<Option<_>>()?;
+    let sides: Vec<_> = walls::envelope_sides(m, id, w).into_iter().map(|side| side.map(local)).collect();
     let mut cells = Vec::new();
     let (mut inner_length, mut outer_length) = (0., 0.);
     for ends in sides.windows(2) {
