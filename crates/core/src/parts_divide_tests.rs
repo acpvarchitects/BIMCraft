@@ -160,6 +160,59 @@ fn a_division_given_again_keeps_the_pieces_it_still_makes_and_none_takes_them_al
 }
 
 #[test]
+fn a_cut_taken_out_of_a_division_leaves_the_pieces_of_the_cuts_after_it_their_ids_and_gives_none_the_others() {
+    let (mut s, _, [plaster, ..]) = historic();
+    let first = pieces(&run(&mut s, "divide_parts", json!({"id": plaster, "cuts": [across(1500.0), across(3000.0)]})));
+    let keys: Vec<&str> = first.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["0.front.0/1.front.0", "0.front.0/1.back.0", "0.back.0"]);
+    let [(_, east), (_, middle), (_, west)] = [first[0].clone(), first[1].clone(), first[2].clone()];
+    run(&mut s, "part", json!({"id": east, "Intervention_Type": "consolidation"}));
+    run(&mut s, "part", json!({"id": west, "Decay_Pathology": "crust"}));
+    // Taken out, the cut at 3000 becomes the first: the piece east of it is still `east`, the one west of it was the
+    // middle one, and the piece west of the cut taken out goes with it, its crust given to no other.
+    let r = run(&mut s, "divide_parts", json!({"id": plaster, "cuts": [across(3000.0)]}));
+    assert_eq!(pieces(&r), [("0.front.0".to_string(), east), ("0.back.0".to_string(), middle)], "{r}");
+    assert_eq!(r["deleted"], json!([west]), "{r}");
+    assert_eq!(part(&s.model, east).heritage.intervention_type, "consolidation");
+    assert_eq!(part(&s.model, middle).heritage.decay_pathology, None);
+}
+
+#[test]
+fn replacing_a_plaster_outline_creates_an_unmarked_piece_and_keeps_the_other_survey() {
+    let (mut s, _, [plaster, ..]) = historic();
+    let outline = |x: i32| {
+        json!({"cut":{"sketch":{
+            "frame":{"origin":[0,250,0],"x":[1,0,0],"normal":[0,1,0]},
+            "points":[[x,-1000],[x+600,-1000],[x+600,-1600],[x,-1600]],
+            "closed":true,"depth":10
+        }}})
+    };
+    let inside = |pieces: &[(String, Id)], cut: usize| {
+        let suffix = format!("{cut}.inside.0");
+        pieces.iter().find(|(key, _)| key.rsplit('/').next() == Some(suffix.as_str())).unwrap().1
+    };
+    run(&mut s, "part", json!({"id":plaster,"Decay_Pathology":"crust","Decay_Severity":2}));
+    let old = pieces(&run(&mut s, "divide_parts", json!({"id":plaster,"cuts":[outline(200),outline(1400)]})));
+    let (removed, unchanged) = (inside(&old, 0), inside(&old, 1));
+    run(&mut s, "part", json!({"id":removed,"Decay_Pathology":"crust","Decay_Severity":5}));
+    run(&mut s, "part", json!({"id":unchanged,"Decay_Pathology":"detachment","Decay_Severity":3}));
+    let removed_guid = s.model.guid(removed);
+    let unchanged_guid = s.model.guid(unchanged);
+    let survey = part(&s.model, unchanged).heritage.clone();
+    let result = run(&mut s, "divide_parts", json!({"id":plaster,"cuts":[outline(2600),outline(1400)]}));
+    let now = pieces(&result);
+    let replacement = inside(&now, 0);
+    assert!(s.model.elements.get(removed).is_none());
+    assert_ne!(replacement, removed);
+    assert_ne!(s.model.guid(replacement), removed_guid);
+    assert_eq!(part(&s.model, replacement).heritage.decay_pathology, None);
+    assert_eq!(part(&s.model, replacement).heritage.decay_severity, None);
+    assert_eq!(inside(&now, 1), unchanged);
+    assert_eq!(s.model.guid(unchanged), unchanged_guid);
+    assert_eq!(part(&s.model, unchanged).heritage, survey);
+}
+
+#[test]
 fn a_cut_that_no_longer_meets_its_part_leaves_its_pieces_in_conflict_and_says_so() {
     let (mut s, wall, [plaster, ..]) = historic();
     let made = pieces(&run(&mut s, "divide_parts", json!({"id": plaster, "cuts": [across(3000.0)]})));
@@ -170,10 +223,14 @@ fn a_cut_that_no_longer_meets_its_part_leaves_its_pieces_in_conflict_and_says_so
     for (_, id) in &made {
         assert!(s.model.part_state(*id).unwrap().conflict.is_some(), "{}", listed(&mut s, *id));
     }
-    // Put right by dividing it again where the wall is: the same pieces, the same parts, out of conflict.
+    // A replacement cut inside the shortened wall creates fresh pieces that are out of conflict.
     let r = run(&mut s, "divide_parts", json!({"id": plaster, "cuts": [across(1000.0)]}));
-    assert_eq!(pieces(&r), made, "{r}");
-    assert!(made.iter().all(|(_, id)| s.model.part_state(*id).unwrap().conflict.is_none()));
+    let fresh = pieces(&r);
+    assert_eq!(fresh.len(), made.len(), "{r}");
+    for (_, id) in &made {
+        assert!(s.model.elements.get(*id).is_none(), "{r}");
+    }
+    assert!(fresh.iter().all(|(_, id)| s.model.part_state(*id).unwrap().conflict.is_none()));
     assert!(listed(&mut s, plaster).get("division_conflicts").is_none());
 }
 

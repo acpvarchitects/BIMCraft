@@ -377,6 +377,58 @@ impl Recipe {
                 .collect(),
         }
     }
+
+    /// Where each of this recipe's cuts went in `new`: the place of the cut there that is the same, or none for one taken
+    /// out. A cut is the same as one in the same plane and drawn through the same points, however wide its gap or deep its
+    /// cut. Geometry that disappears has no successor.
+    pub fn places_in(&self, new: &Recipe) -> Vec<Option<u32>> {
+        let mut taken = vec![false; new.cuts.len()];
+        self.cuts
+            .iter()
+            .map(|d| {
+                let j = new.cuts.iter().enumerate().position(|(j, n)| !taken[j] && same_cut(&d.cut, &n.cut))?;
+                taken[j] = true;
+                u32::try_from(j).ok()
+            })
+            .collect()
+    }
+}
+
+/// Whether two cuts cut the same: a plane the same plane facing the same way, a line or a profile the same points in
+/// the same frame, each within a thousandth of a millimetre.
+fn same_cut(a: &Cut, b: &Cut) -> bool {
+    const NEAR: f64 = 1e-3;
+    let near3 = |p: P3, q: P3| (0..3).all(|k| (p[k] - q[k]).abs() <= NEAR);
+    let facing = |n: P3, m: P3| dot(unit(n), unit(m)) >= 1.0 - 1e-9;
+    let frames = |f: &Frame, g: &Frame| near3(f.origin, g.origin) && near3(f.x, g.x) && near3(f.normal, g.normal);
+    let points =
+        |p: &[P2], q: &[P2]| p.len() == q.len() && p.iter().zip(q).all(|(a, b)| (a.0 - b.0).abs() <= NEAR && (a.1 - b.1).abs() <= NEAR);
+    match (a, b) {
+        (Cut::Plane { point: p, normal: n }, Cut::Plane { point: q, normal: m }) => {
+            facing(*n, *m) && dot(sub(*q, *p), unit(*n)).abs() <= NEAR
+        }
+        (Cut::Sketch { frame: f, points: p, closed: c, .. }, Cut::Sketch { frame: g, points: q, closed: d, .. }) => {
+            c == d && frames(f, g) && points(p, q)
+        }
+        (Cut::Profile { frame: f, points: p, .. }, Cut::Profile { frame: g, points: q, .. }) => frames(f, g) && points(p, q),
+        _ => false,
+    }
+}
+
+impl PieceKey {
+    /// This key once its recipe's cuts have gone to `places` ([`Recipe::places_in`]): each step at its cut's new place,
+    /// the steps of a cut taken out left out.
+    pub fn renumbered(&self, places: &[Option<u32>]) -> PieceKey {
+        PieceKey(self.0.iter().filter_map(|s| places.get(s.cut as usize).copied().flatten().map(|cut| Step { cut, ..*s })).collect())
+    }
+
+    /// A piece can keep its survey only if the cut that produced it survives. Earlier cuts may have been
+    /// removed or inserted, so compare its path using only the cuts shared by both recipes.
+    pub fn survey_key(&self, places: &[Option<u32>]) -> Option<PieceKey> {
+        let last = self.0.last()?;
+        places.get(last.cut as usize).copied().flatten()?;
+        Some(self.renumbered(places))
+    }
 }
 
 /// One piece of a divided solid.

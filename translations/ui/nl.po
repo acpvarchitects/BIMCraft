@@ -2080,7 +2080,7 @@ msgstr "Controle: fck"
 msgid "Checking for updates…"
 msgstr "Controleren op updates…"
 
-#: crates/core/src/commands.rs:4059
+#: crates/core/src/commands.rs:4061
 msgid "Checking the model"
 msgstr ""
 
@@ -3879,7 +3879,7 @@ msgstr "Sloop"
 msgid "Density"
 msgstr ""
 
-#: crates/core/src/commands.rs:13420
+#: crates/core/src/commands.rs:13422
 msgid "Dependent"
 msgstr "Afhankelijk"
 
@@ -4771,7 +4771,7 @@ msgstr "Elektrische instellingen"
 msgid "Electrical Settings: the voltages, distribution systems and wire types circuits and panels refer to; sections in mm²"
 msgstr "Elektrische instellingen: de spanningen, distributiesystemen en draadtypes waarnaar kringen en verdeelborden verwijzen; doorsneden in mm²"
 
-#: crates/core/src/commands.rs:3031
+#: crates/core/src/commands.rs:3033
 msgid "Elements"
 msgstr "Elementen"
 
@@ -10335,7 +10335,7 @@ msgid "Properties over the Project Browser, on the left, as at first"
 msgstr "Eigenschappen boven de Projectbrowser, links, zoals in het begin"
 
 #: crates/core/src/commands.rs:618
-#: crates/core/src/commands.rs:8971
+#: crates/core/src/commands.rs:8973
 msgid "Property Line"
 msgstr ""
 
@@ -10503,7 +10503,7 @@ msgstr ""
 msgid "Reading elements"
 msgstr ""
 
-#: crates/core/src/commands.rs:4016
+#: crates/core/src/commands.rs:4018
 msgid "Reading the file"
 msgstr ""
 
@@ -14162,11 +14162,11 @@ msgstr ""
 msgid "Unlock alignment"
 msgstr "Uitlijning ontgrendelen"
 
-#: crates/core/src/commands.rs:13591
+#: crates/core/src/commands.rs:13593
 msgid "Unnamed"
 msgstr "Naamloos"
 
-#: crates/core/src/commands.rs:4033
+#: crates/core/src/commands.rs:4035
 msgid "Unpacking the project"
 msgstr ""
 
@@ -15383,7 +15383,7 @@ msgstr "noordwest"
 msgid "not defined"
 msgstr ""
 
-#: crates/core/src/commands.rs:5915
+#: crates/core/src/commands.rs:5917
 #: crates/core/src/render/parts.rs:212
 msgid "not set"
 msgstr ""

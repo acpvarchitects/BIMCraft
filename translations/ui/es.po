@@ -2080,7 +2080,7 @@ msgstr "Verificación: fck"
 msgid "Checking for updates…"
 msgstr "Buscando actualizaciones…"
 
-#: crates/core/src/commands.rs:4059
+#: crates/core/src/commands.rs:4061
 msgid "Checking the model"
 msgstr ""
 
@@ -3879,7 +3879,7 @@ msgstr "Demolición"
 msgid "Density"
 msgstr ""
 
-#: crates/core/src/commands.rs:13420
+#: crates/core/src/commands.rs:13422
 msgid "Dependent"
 msgstr "Dependiente"
 
@@ -4771,7 +4771,7 @@ msgstr "Configuración eléctrica"
 msgid "Electrical Settings: the voltages, distribution systems and wire types circuits and panels refer to; sections in mm²"
 msgstr "Configuración eléctrica: las tensiones, los sistemas de distribución y los tipos de cable a los que se refieren los circuitos y los cuadros; secciones en mm²"
 
-#: crates/core/src/commands.rs:3031
+#: crates/core/src/commands.rs:3033
 msgid "Elements"
 msgstr "Elementos"
 
@@ -10335,7 +10335,7 @@ msgid "Properties over the Project Browser, on the left, as at first"
 msgstr "Propiedades sobre el Navegador de proyectos, a la izquierda, como al principio"
 
 #: crates/core/src/commands.rs:618
-#: crates/core/src/commands.rs:8971
+#: crates/core/src/commands.rs:8973
 msgid "Property Line"
 msgstr ""
 
@@ -10503,7 +10503,7 @@ msgstr ""
 msgid "Reading elements"
 msgstr ""
 
-#: crates/core/src/commands.rs:4016
+#: crates/core/src/commands.rs:4018
 msgid "Reading the file"
 msgstr ""
 
@@ -14162,11 +14162,11 @@ msgstr "Desbloquear"
 msgid "Unlock alignment"
 msgstr "Desbloquear alineación"
 
-#: crates/core/src/commands.rs:13591
+#: crates/core/src/commands.rs:13593
 msgid "Unnamed"
 msgstr "Sin nombre"
 
-#: crates/core/src/commands.rs:4033
+#: crates/core/src/commands.rs:4035
 msgid "Unpacking the project"
 msgstr ""
 
@@ -15383,7 +15383,7 @@ msgstr "noroeste"
 msgid "not defined"
 msgstr ""
 
-#: crates/core/src/commands.rs:5915
+#: crates/core/src/commands.rs:5917
 #: crates/core/src/render/parts.rs:212
 msgid "not set"
 msgstr ""

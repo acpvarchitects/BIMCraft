@@ -5,7 +5,7 @@
 //! order, an unchanged line in its place, so the pieces they make keep their keys, and with them their ids and values.
 
 use crate::curves::Curve;
-use crate::divide::{Axes, Cut, Division, Frame, Recipe};
+use crate::divide::{Axes, Cut, Division, FaceRef, Frame, Offset, Recipe};
 use crate::geom::P2;
 use crate::model::TOL;
 use crate::view3d::dot;
@@ -131,31 +131,57 @@ pub fn redivided(recipe: &Recipe, face: &Frame, lines: &[Curve], gap: f64, depth
     let mut fresh: Vec<Option<(Vec<P2>, bool)>> = chained(lines)?.into_iter().map(Some).collect();
     let depth_of = |closed: bool| if closed { depth } else { None };
     let mut cuts = Vec::new();
-    for d in &recipe.cuts {
-        let Some((points, closed, _)) = on_face(d, &f) else {
-            cuts.push(d.clone());
-            continue;
-        };
-        let kept = fresh.iter_mut().find(|c| c.as_ref().is_some_and(|(q, cl)| *cl == closed && same(q, &points, closed)));
-        if let Some(slot) = kept {
+    let mut places = vec![None; recipe.cuts.len()];
+    for (i, original) in recipe.cuts.iter().enumerate() {
+        let mut d = original.clone();
+        if let Some((points, closed, _)) = on_face(original, &f) {
+            let Some(slot) = fresh.iter_mut().find(|c| c.as_ref().is_some_and(|(q, cl)| *cl == closed && same(q, &points, closed))) else {
+                continue;
+            };
             *slot = None;
-            let mut d = d.clone();
             d.gap = gap;
             if let Cut::Sketch { depth: was, .. } = &mut d.cut {
                 *was = depth_of(closed);
             }
-            cuts.push(d);
         }
+        // A scoped cut belongs to a piece produced earlier in the recipe. If that piece is gone,
+        // its dependent cut goes with it. An empty scope would instead cut the whole part.
+        if let Some(of) = &mut d.of {
+            if let Some(last) = of.0.last()
+                && places.get(last.cut as usize).copied().flatten().is_none()
+            {
+                continue;
+            }
+            *of = of.renumbered(&places);
+        }
+        places[i] = u32::try_from(cuts.len()).ok();
+        cuts.push(d);
     }
     for (points, closed) in fresh.into_iter().flatten() {
         cuts.push(Division { cut: Cut::Sketch { frame: *face, points, closed, depth: depth_of(closed) }, gap, of: None });
     }
-    Ok(Recipe { cuts, offsets: recipe.offsets.clone() })
+    let mut new = Recipe { cuts, offsets: Vec::new() };
+    // The pieces the cuts kept divide, and the faces moved in, named as the new division numbers its cuts; a face
+    // moved in on a piece of a cut taken out goes with it.
+    new.offsets = recipe
+        .offsets
+        .iter()
+        .filter_map(|o| {
+            let piece = o.piece.renumbered(&places);
+            let face = match o.face {
+                FaceRef::Cut(k) => FaceRef::Cut(places.get(k as usize).copied().flatten()?),
+                plane => plane,
+            };
+            (piece.0.len() == o.piece.0.len()).then(|| Offset { piece, face, ..o.clone() })
+        })
+        .collect();
+    Ok(new)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::divide::PieceKey;
 
     /// A wall's south face: x east, y up, the normal pointing south.
     fn south() -> Frame {
@@ -270,5 +296,34 @@ mod tests {
         assert_eq!(edited.cuts[0], plane);
         assert_eq!(edited.cuts[1], drawn.cuts[1], "the unchanged outline is cut 1 still, so its pieces keep their keys");
         assert!(points(&edited.cuts[2]).0.contains(&P2(3500.0, 500.0)));
+    }
+
+    #[test]
+    fn an_outline_taken_out_moves_the_cuts_after_it_up_a_place_with_the_pieces_they_divide_and_their_faces_moved_in() {
+        let [a, b] = [rect(P2(0.0, 0.0), P2(1000.0, 500.0)), rect(P2(2000.0, 0.0), P2(2500.0, 500.0))];
+        let drawn = redivided(&Recipe::default(), &south(), &[a, b.clone()], 0.0, None).expect("divided");
+        let key = |text: &str| PieceKey::parse(text).expect("a key");
+        // A plane through the second outline's piece only, and a face of each outline's piece moved in.
+        let mut was = drawn.clone();
+        was.cuts.push(Division {
+            cut: Cut::Plane { point: [0.0, 0.0, 250.0], normal: [0.0, 0.0, 1.0] },
+            gap: 0.0,
+            of: Some(key("1.inside.0")),
+        });
+        was.offsets = vec![
+            Offset { piece: key("0.inside.0"), face: FaceRef::Cut(0), distance: 5.0 },
+            Offset { piece: key("1.inside.0"), face: FaceRef::Cut(1), distance: 5.0 },
+        ];
+        let edited = redivided(&was, &south(), &[b], 0.0, None).expect("edited");
+        assert_eq!(edited.cuts.len(), 2, "{edited:?}");
+        assert_eq!(edited.cuts[0], drawn.cuts[1], "the second outline is first now");
+        assert_eq!(edited.cuts[1].of, Some(key("0.inside.0")), "the plane still divides that outline's piece");
+        assert_eq!(edited.offsets, vec![Offset { piece: key("0.inside.0"), face: FaceRef::Cut(0), distance: 5.0 }]);
+
+        let replacement = rect(P2(3000.0, 0.0), P2(3500.0, 500.0));
+        let replaced = redivided(&was, &south(), &[replacement], 0.0, None).expect("replace both outlines");
+        assert_eq!(replaced.cuts.len(), 1, "the plane scoped to the retired contour must not cut the whole part");
+        assert!(replaced.cuts[0].of.is_none());
+        assert!(replaced.offsets.is_empty());
     }
 }
