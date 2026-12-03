@@ -169,6 +169,8 @@ pub mod grids;
 pub mod groups;
 pub mod handles;
 #[cfg(test)]
+mod host_face_tests;
+#[cfg(test)]
 mod host_void_tests;
 pub mod hosting;
 pub mod hydrant;

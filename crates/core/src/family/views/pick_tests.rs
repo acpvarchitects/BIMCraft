@@ -220,22 +220,28 @@ fn an_elevation_picks_the_rim_of_a_hole_and_leaves_the_hole_clear() {
     assert_eq!(form_edge_at(&f, &values, &st, which, centre, 1.0), None, "the middle of the hole");
 }
 
-/// A disc of the family's and a smaller nested one behind it (from the front; before it from the back), overlapping: each
-/// elevation's click, and an edge click on the small one's rim, take the one its picture shows nearest the eye there.
-#[test]
-fn front_and_back_pick_the_nearer_of_a_form_and_a_nested_disc_overlapping() {
+/// A small nested disc behind a larger form as seen from the Front.
+fn overlapping_discs() -> Family {
     let disc = |guid: &str, radius: f64| json!({"guid": guid, "sketch": [{"centre": [0, 0], "radius": radius}], "host": {"plane": crate::family::CENTER_FRONT_BACK}, "from": -50, "to": 50});
-    let f: Family = serde_json::from_value(json!({
+    serde_json::from_value(json!({
         "category": "generic", "types": {"T": {}}, "forms": [disc("00000000-0000-4000-8000-000000000111", 900.0)],
         "nested": [{"name": "Wheel", "family": {"category": "generic", "types": {"T": {}},
             "forms": [disc("00000000-0000-4000-8000-000000000222", 360.0)]}}],
         "nested_instances": [{"guid": "00000000-0000-4000-8000-000000000333", "family": "Wheel", "type": "T", "at": [0, 500]}]
     }))
-    .unwrap();
+    .unwrap()
+}
+
+/// Each elevation's face and edge picks take the disc its picture shows nearest the eye.
+#[test]
+fn front_and_back_pick_the_nearer_of_a_form_and_a_nested_disc_overlapping() {
+    let f = overlapping_discs();
     let (mut st, values, owner) = staged(&f, "T");
     for (side, nested) in [(Side::Front, false), (Side::Back, true)] {
         let which = Which::Elevation(side);
         let q = st.to_view(which, [0.0, 0.0, 80.0]);
+        let (front, rear) = if nested { (Part::Nested(0), Part::Form(0)) } else { (Part::Form(0), Part::Nested(0)) };
+        assert_eq!(parts_at(&f, &values, &st, which, q, &|_| true), [front, rear]);
         let shown = zoom_at(&mut st, which, q, 0.25, (220, 180));
         let (x, y) = shown.view.px(q);
         let picture = shown.picture.as_ref().unwrap();
@@ -243,6 +249,13 @@ fn front_and_back_pick_the_nearer_of_a_form_and_a_nested_disc_overlapping() {
         let (camera, _) = render::section_camera(&st.model, st.elevation(side).unwrap(), shown.view).unwrap();
         let surface = picture.point(&camera, f64::from(x), f64::from(y)).unwrap();
         assert_eq!(surface[1] > 250.0, nested, "the disc nearest the eye from the {side:?}");
+        let px = (f64::from(x), f64::from(y));
+        assert_eq!(parts_at_3d(&f, &values, &camera, px), [front, rear]);
+        // Both owners cover this pixel. The frontmost owner changes with the side of the elevation.
+        let displayed = st.displayed(which).unwrap();
+        assert_eq!(parts_at(&f, &values, &st, which, q, &|_| true), [front, rear]);
+        assert_eq!(displayed.face(&st, which, q, |_| true), Some(front));
+        assert_eq!(displayed.face(&st, which, q, |part| part != front), Some(rear));
         assert_eq!(form_at(&f, &values, &st, which, q), (!nested).then_some(0));
         assert_eq!(nested_at(&f, &values, &st, which, q), nested.then_some(0));
         let rim = st.to_view(which, [360.0, 500.0, 0.0]);
@@ -250,6 +263,7 @@ fn front_and_back_pick_the_nearer_of_a_form_and_a_nested_disc_overlapping() {
         let inside = picture.point(&camera, f64::from(x), f64::from(y)).unwrap();
         assert_eq!(inside[1] > 250.0, nested, "the disc drawn just inside the small one's rim from the {side:?}");
         assert_eq!(nested_edge_at(&f, &values, &st, which, rim, 1.0), nested.then_some(0));
+        assert_eq!(nested_edges_at(&f, &values, &st, which, rim, 1.0), nested.then_some(0).into_iter().collect::<Vec<_>>());
     }
 }
 
@@ -282,6 +296,7 @@ fn a_nested_instances_elevation_leaves_its_hidden_rear_rim_out_of_a_click_and_a_
             visible,
             "the small panel seen from the {side:?}"
         );
+        assert_eq!(parts_at(&f, &values, &st, which, inside, &|_| true), [Part::Nested(0)], "both panels have one owner");
         assert_eq!(nested_edge_at(&f, &values, &st, which, rim, 1.0), visible.then_some(0), "an edge click on its rim from the {side:?}");
         let crossing = geom::SelectBox::dragged(rim + P2(2.0, 2.0), rim - P2(2.0, 2.0));
         assert_eq!(
@@ -398,4 +413,83 @@ fn two_flat_pieces_of_one_nested_panel_have_no_selectable_triangulation_seam() {
     assert_eq!(nested_edge_at(&f, &values, &st, which, rim, 0.25), Some(0));
     let crossing = geom::SelectBox::dragged(seam + P2(1., 1.), seam - P2(1., 1.));
     assert!(!crossing.takes(&nested_outline_edges(&f, &values, &st, which, 0)));
+}
+
+fn overlapping_boxes() -> Family {
+    serde_json::from_value(json!({
+        "category": "generic", "types": {"T": {}},
+        "forms": [
+            {"profile": [[100,300],[900,300],[900,900],[100,900]], "to": 600},
+            {"profile": [[500,100],[1300,100],[1300,700],[500,700]], "to": 300}
+        ],
+        "lines": [
+            {"guid": "00000000-0000-4000-8000-000000000991", "start": [200,200,0], "end": [1000,200,0]},
+            {"guid": "00000000-0000-4000-8000-000000000992", "start": [200,300,0], "end": [1000,300,0]}
+        ]
+    }))
+    .unwrap()
+}
+
+#[test]
+fn overlapping_faces_follow_view_depth_and_nearby_edges_and_lines_follow_distance() {
+    let f = overlapping_boxes();
+    let (st, values, _) = staged(&f, "T");
+    let plan = Which::Plan;
+    let front = Which::Elevation(Side::Front);
+    assert_eq!(parts_at(&f, &values, &st, plan, P2(700.0, 500.0), &|_| true), [Part::Form(0), Part::Form(1)]);
+    let q = st.to_view(front, [700.0, 500.0, 150.0]);
+    assert_eq!(parts_at(&f, &values, &st, front, q, &|_| true), [Part::Form(1), Part::Form(0)]);
+    assert_eq!(parts_at(&f, &values, &st, front, q, &|p| p != Part::Form(1)), [Part::Form(0)]);
+    for (y, expected) in [(300.0, [0, 1]), (150.0, [1, 0]), (200.0, [0, 1])] {
+        assert_eq!(form_edges_at_among(&f, &values, &st, plan, P2(700.0, y), 210.0, &|_| true), expected);
+    }
+    assert_eq!(st.lines_at(plan, P2(700.0, 275.0), 100.0), [1, 0]);
+    assert_eq!(st.lines_at(plan, P2(700.0, 250.0), 100.0), [0, 1]);
+}
+
+/// Sweep each family's extents at 50 mm intervals before and after drawing. A draft face hit is independent for each kind.
+/// After drawing a single face pick sees only the top owner. Edges and reference lines keep their nearest first entry.
+#[test]
+fn cycling_starts_at_the_existing_pick_in_draft_drawn_and_3d_views() {
+    for (f, lo, hi) in [(overlapping_boxes(), [100, 100, 0], [1300, 900, 600]), (overlapping_discs(), [-900, -50, -900], [900, 550, 900])] {
+        for which in [Which::Plan, Which::Elevation(Side::Front), Which::Elevation(Side::Back)] {
+            let (mut st, values, _) = staged(&f, "T");
+            let cam = view3d::Scene::new(&st.model).fit(view3d::AZIMUTH, view3d::ELEVATION, 400, 300);
+            let a = st.to_view(which, lo.map(f64::from));
+            let b = st.to_view(which, hi.map(f64::from));
+            let centre = (a + b) * 0.5;
+            for drawn in [false, true] {
+                if drawn {
+                    zoom_at(&mut st, which, centre, 0.12, (300, 300));
+                }
+                for x in (0..=(a.0 - b.0).abs().round() as usize).step_by(50) {
+                    for y in (0..=(a.1 - b.1).abs().round() as usize).step_by(50) {
+                        let q = P2(a.0.min(b.0) + x as f64, a.1.min(b.1) + y as f64);
+                        let faces = parts_at(&f, &values, &st, which, q, &|_| true);
+                        let mut singles = faces.iter().take(if drawn { 1 } else { faces.len() });
+                        let form = singles.clone().find_map(|p| match p {
+                            Part::Form(i) => Some(*i),
+                            _ => None,
+                        });
+                        let nest = singles.find_map(|p| match p {
+                            Part::Nested(i) => Some(*i),
+                            _ => None,
+                        });
+                        assert_eq!(form_at(&f, &values, &st, which, q), form, "{which:?} {q:?}, drawn {drawn}");
+                        assert_eq!(nested_at(&f, &values, &st, which, q), nest, "{which:?} {q:?}, drawn {drawn}");
+                        let edges = form_edges_at_among(&f, &values, &st, which, q, 25.0, &|_| true);
+                        assert_eq!(edges.first().copied(), form_edge_at(&f, &values, &st, which, q, 25.0));
+                        let nested = nested_edges_at(&f, &values, &st, which, q, 25.0);
+                        assert_eq!(nested.first().copied(), nested_edge_at(&f, &values, &st, which, q, 25.0));
+                        assert_eq!(st.lines_at(which, q, 25.0).first().copied(), st.line_at(which, q, 25.0));
+                        if !drawn {
+                            let (u, v, _) = cam.project(st.from_view(which, q));
+                            let stack = parts_at_3d(&f, &values, &cam, (u, v));
+                            assert_eq!(stack.first().copied(), part_at_3d(&f, &values, &cam, (u, v)));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

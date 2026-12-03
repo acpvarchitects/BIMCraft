@@ -1072,6 +1072,8 @@ pub struct BimApp {
     autosave: autosave::State,
     /// The palette field being typed in: element, field, text so far.
     edit: Option<(Id, String, String)>,
+    property_picture: editor::parameter_image::Picker,
+    property_notes: HashMap<egui::Id, (u64, String)>,
     /// The Level tool's elevation and name, as typed in the Options Bar.
     new_level: (String, String),
     /// The letters typed for two-letter shortcuts: the last two plain letters, or those typed with Ctrl held when Shortcuts
@@ -1985,6 +1987,8 @@ impl BimApp {
             minimap: minimap::Minimap::default(),
             paper: paper::Papers::default(),
             edit: None,
+            property_picture: Default::default(),
+            property_notes: HashMap::new(),
             new_level: (String::new(), String::new()),
             typed: String::new(),
             typed_at: 0.0,
@@ -2371,6 +2375,9 @@ impl BimApp {
     /// The whole window.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        let frame = ctx.cumulative_frame_nr();
+        self.property_picture.advance(frame);
+        self.property_notes.retain(|_, (seen, _)| frame.saturating_sub(*seen) <= 1);
         // What `pace` held is for the next frame, which a window with nothing new to say won't run.
         if !self.held.is_empty() {
             ctx.request_repaint();
@@ -7205,11 +7212,12 @@ impl BimApp {
             Tool::Vertex { delete: false } => msg!("Click a polyline or a spline where a vertex goes."),
             Tool::Vertex { delete: true } => msg!("Click a polyline's corner or a spline's point to take it out."),
             Tool::Split => msg!("Click a wall or a line where to split it."),
-            Tool::CutGeometry { uncut: false, wall: None } => msg!("Pick the wall to cut."),
+            Tool::CutGeometry { uncut: false, wall: None } => msg!("Pick the element to cut: a wall, floor, roof, ceiling or component."),
+            Tool::CutGeometry { uncut: true, wall: None } => msg!("Pick the element to uncut."),
+            Tool::CutGeometry { wall: Some(id), .. } if self.session.model.wall(*id).is_none() => msg!("Component"),
             Tool::CutGeometry { uncut: false, wall: Some(_) } => {
                 msg!("Pick the component whose voids cut the wall. Esc picks another wall.")
             }
-            Tool::CutGeometry { uncut: true, wall: None } => msg!("Pick the wall to uncut."),
             Tool::CutGeometry { uncut: true, wall: Some(_) } => {
                 msg!("Pick the component that no longer cuts the wall. Esc picks another wall.")
             }
@@ -7399,6 +7407,18 @@ impl BimApp {
                 }
                 self.option_selector(ui);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some(ed) = self.active_family()
+                        && let Some(name) = ed.lit_name()
+                    {
+                        ui.label(RichText::new(name).color(pal().accent_ink));
+                        let count = ed.views.stack.len();
+                        if count > 1 {
+                            ui.label(tf(
+                                "{} of {} under the pointer; Tab for the next",
+                                &[&(ed.views.stack_at + 1).to_string(), &count.to_string()],
+                            ));
+                        }
+                    }
                     let label = if self.tool == Tool::Modify && matches!(self.sheet, Sheet::View3D | Sheet::Section(_)) {
                         self.nested_tab.label(&self.session.model)
                     } else {
