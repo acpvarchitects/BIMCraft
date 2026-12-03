@@ -168,3 +168,52 @@ fn daylight_review_recesses_joined_beyond_the_wall_faces_are_separate_inside_the
     assert!((joined - separate).abs() < 0.01, "connected outside the faces: {joined} mm², expected {separate}");
     assert_eq!(joined_warning, Some(0.01), "both representations must warn in the 10 m² room");
 }
+
+fn joined_end_room_light(reversed: bool, with_straight_window: bool) -> (f64, Option<f64>) {
+    let mut s = Session::new();
+    let corners = [[-200, 0], [200, 0], [200, 1000], [-200, 1000]];
+    let sketch: Vec<_> = corners.iter().zip(corners.iter().cycle().skip(1)).map(|(start, end)| json!({"start":start,"end":end})).collect();
+    run(
+        &mut s,
+        "family",
+        json!({
+            "name":"Wall recesses","category":"window","types":{"T":{}},
+            "forms":[{"host":{"plane":crate::family::CENTER_FRONT_BACK},"void":true,"cuts":"host","sketch":sketch,"from":-400,"to":400}],
+            "parameters":[{"name":"Width","value":300},{"name":"Height","value":1000},{"name":"Sill Height","value":900}]
+        }),
+    );
+    run(&mut s, "type", json!({"category":"wall","name":"Test 300","thickness":300}));
+    let (points, arc, offset) = if reversed {
+        ([[5000, 2000], [1000, 2000]], -180, 2000.0 * std::f64::consts::PI - 150.0)
+    } else {
+        ([[1000, 2000], [5000, 2000]], 180, 150.0)
+    };
+    let wall = run(&mut s, "wall", json!({"points":points,"arc":arc,"type":"Test 300","height":3000}))["ids"][0].as_u64().unwrap();
+    let window = id_of(run(&mut s, "window", json!({"wall":wall,"offset":offset,"family":"Wall recesses"})));
+    let straight =
+        run(&mut s, "wall", json!({"points":[[5000,2000],[1000,2000]],"type":"Test 300","height":3000}))["ids"][0].as_u64().unwrap();
+    if with_straight_window {
+        run(&mut s, "type", json!({"category":"window","name":"Control 450","width":450,"height":1000,"sill":900}));
+        run(&mut s, "window", json!({"wall":straight,"offset":2000,"type":"Control 450"}));
+    }
+    let area = clear(&s, window);
+    (area, room_light(&mut s, [3000, 1000]))
+}
+
+#[test]
+fn daylight_joined_end_clear_area_is_independent_of_curved_wall_direction() {
+    let (forward, forward_report) = joined_end_room_light(false, false);
+    let (reversed, reversed_report) = joined_end_room_light(true, false);
+    assert!((forward - reversed).abs() < 0.1, "wall reversal changes clear area: {forward} vs {reversed} mm²");
+    // All six radial probes in the exported wall pass through the opening at mid-height.
+    assert!(forward > 180_000.0 && forward < 260_000.0, "through aperture: {forward} mm²");
+    assert_eq!(forward_report, reversed_report);
+}
+
+#[test]
+fn daylight_joined_end_warning_is_independent_of_curved_wall_direction() {
+    let (_, forward_warning) = joined_end_room_light(false, true);
+    let (_, reversed_warning) = joined_end_room_light(true, true);
+    assert_eq!(forward_warning, reversed_warning, "wall reversal changes the daylight warning");
+    assert_eq!(forward_warning, None, "the curved and straight openings together clear the 8% threshold");
+}
