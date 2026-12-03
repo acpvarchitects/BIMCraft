@@ -9,7 +9,7 @@ use bimcraft_i18n::msg;
 
 use bimcraft_core::curves::Curve;
 use bimcraft_core::divide::{Cut, Frame, Recipe};
-use bimcraft_core::model::{Element, Id, Model};
+use bimcraft_core::model::{Element, Guid, Id, Model};
 use bimcraft_core::parts::drawn;
 use bimcraft_core::sketch::SketchLine;
 use bimcraft_core::view3d::{Camera, Face};
@@ -26,6 +26,8 @@ use crate::{BimApp, Sheet, Status, Tool};
 pub(crate) struct Dividing {
     pub parts: Vec<Id>,
     pub face: Option<Frame>,
+    /// Project levels checked in this division, in the order the user chose them.
+    pub levels: Vec<Guid>,
     pub gap: String,
     pub depth: String,
     pub was: Vec<Id>,
@@ -103,7 +105,7 @@ impl BimApp {
     /// Divide Parts on `parts`: the 3D view, waiting for a click on the face to sketch on.
     pub(crate) fn divide_parts(&mut self, parts: Vec<Id>) {
         let was = self.selection.clone();
-        self.dividing = Some(Dividing { parts, face: None, gap: "0".into(), depth: String::new(), was, edit: false });
+        self.dividing = Some(Dividing { parts, face: None, levels: Vec::new(), gap: "0".into(), depth: String::new(), was, edit: false });
         self.tool = Tool::Modify;
         self.open_sheet(Sheet::View3D);
         self.status = Status { text: t(PICK_FACE).into(), error: false };
@@ -119,7 +121,7 @@ impl BimApp {
         let drawn = face.map(|f| drawn::sketched(&recipe, &f)).unwrap_or_default();
         let was = self.selection.clone();
         let depth = drawn.depth.map(mm).unwrap_or_default();
-        self.dividing = Some(Dividing { parts: vec![part], face: None, gap: mm(drawn.gap), depth, was, edit: true });
+        self.dividing = Some(Dividing { parts: vec![part], face: None, levels: Vec::new(), gap: mm(drawn.gap), depth, was, edit: true });
         self.tool = Tool::Modify;
         self.open_sheet(Sheet::View3D);
         match face {
@@ -230,8 +232,11 @@ impl BimApp {
     /// Finish Edit Mode of a division: its lines made into cuts and each part divided by them, in one undo step; the pieces
     /// selected. What can't be divided is said, the sketch left as it was.
     pub(crate) fn finish_divide(&mut self) {
-        let (Some(d), Some(sk)) = (&self.dividing, &self.sketch) else { return };
-        let Some(face) = d.face else { return };
+        let Some(d) = &self.dividing else { return };
+        let sketch = d.face.as_ref().zip(self.sketch.as_ref());
+        if sketch.is_none() && d.levels.is_empty() {
+            return;
+        }
         let m = &self.session.model;
         let units = m.units;
         let gap = match d.gap.trim() {
@@ -247,18 +252,30 @@ impl BimApp {
             self.status = Status { text: text.into(), error: true };
             return;
         };
-        let lines: Vec<Curve> = sk.lines.iter().map(|l| l.curve.clone()).collect();
+        let lines: Vec<Curve> = sketch.into_iter().flat_map(|(_, sk)| sk.lines.iter().map(|l| l.curve.clone())).collect();
         let mut commands: Vec<(&str, Value)> = Vec::new();
         for &id in &d.parts {
             let Some(Element::Part(p)) = m.elements.get(id) else { continue };
             let had = division(m, p).unwrap_or_default();
-            match drawn::redivided(&had, &face, &lines, gap, depth) {
-                Ok(r) => commands.push(("divide_parts", json!({"id": id, "cuts": r.cuts, "offsets": r.offsets}))),
-                Err(e) => {
-                    self.status = Status { text: e, error: true };
-                    return;
+            let mut recipe = if let Some((face, _)) = sketch {
+                match drawn::redivided(&had, face, &lines, gap, depth) {
+                    Ok(recipe) => recipe,
+                    Err(e) => {
+                        self.status = Status { text: e, error: true };
+                        return;
+                    }
+                }
+            } else {
+                had
+            };
+            for &level in &d.levels {
+                if !recipe.cuts.iter().any(|d| matches!(d.cut, Cut::Level(g) if g == level)) {
+                    let mut division = bimcraft_core::divide::Division::from(Cut::Level(level));
+                    division.gap = gap;
+                    recipe.cuts.push(division);
                 }
             }
+            commands.push(("divide_parts", json!({"id": id, "cuts": recipe.cuts, "offsets": recipe.offsets})));
         }
         if !self.graphics_shown().parts_visibility.unwrap_or_default().shows_parts()
             && self.graphics_now().parts_controlled_by(m).is_none()
@@ -278,6 +295,29 @@ impl BimApp {
                 self.status = Status::default();
             }
             Err(e) => self.status = Status { text: e, error: true },
+        }
+    }
+
+    /// Before picking a sketch face, levels can be checked as horizontal cuts and confirmed on their own.
+    pub(crate) fn divide_level_options(&mut self, ui: &mut Ui) {
+        let Some(d) = &mut self.dividing else { return };
+        let m = &self.session.model;
+        ui.menu_button(t("Level"), |ui| {
+            for (id, level) in m.levels() {
+                let guid = m.guid(id);
+                let mut selected = d.levels.contains(&guid);
+                if ui.checkbox(&mut selected, level.name.as_str()).changed() {
+                    if selected {
+                        d.levels.push(guid);
+                    } else {
+                        d.levels.retain(|g| *g != guid);
+                    }
+                    ui.close();
+                }
+            }
+        });
+        if ui.add_enabled(!d.levels.is_empty(), egui::Button::new(t("Finish Edit Mode"))).clicked() {
+            self.finish_divide();
         }
     }
 

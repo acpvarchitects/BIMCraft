@@ -2235,9 +2235,11 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
             w.quantities(ent, PART_QUANTITIES, &values, id);
         }
         // How it was divided, in its own axes, for BIMCraft to divide it again as it was.
-        if let (Some(recipe), Some(host_frame)) = (&p.division, m.element_frame(host)) {
+        if let (Some(recipe), Some(host_frame)) = (&p.division, m.element_frame(host))
+            && let Ok(resolved) = m.resolve_cut_levels(recipe, host_frame.origin[2])
+        {
             let turn = |d: P3| axes.map(|a| d[0] * a[0] + d[1] * a[1] + d[2] * a[2]);
-            let ours = host_frame.model_recipe(recipe).moved(&local, &turn);
+            let ours = host_frame.model_recipe(&resolved).moved(&local, &turn);
             if let Ok(json) = serde_json::to_string(&ours) {
                 let division = w.text_property("Division", Some("JSON: its cuts and offsets, in mm in its own axes"), &json);
                 w.define(ent, PART_DIVISION, &[division], (DIVIDED, DIVIDED_DEFINES), id);

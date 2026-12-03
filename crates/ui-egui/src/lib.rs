@@ -5408,7 +5408,7 @@ impl BimApp {
             self.options_rect = if shown.inner { shown.response.rect } else { Rect::NOTHING };
             return;
         }
-        if self.context().is_none() && matches!(self.tool, Tool::Modify) && self.note_edit.is_none() {
+        if self.context().is_none() && matches!(self.tool, Tool::Modify) && self.note_edit.is_none() && !self.picking_face() {
             self.options_rect = Rect::NOTHING;
             return;
         }
@@ -5449,6 +5449,10 @@ impl BimApp {
             }
             if self.note_edit.is_some() {
                 self.note_options(ui);
+                return;
+            }
+            if self.picking_face() {
+                self.divide_level_options(ui);
                 return;
             }
             if self.sketch.is_some() {

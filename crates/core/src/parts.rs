@@ -301,6 +301,15 @@ pub(crate) fn check(m: &Model, who: &str, id: Id, p: &BuildingPart) -> Result<()
     {
         return Err(format!("{who}: a division has {} cuts and {0} offsets at most", crate::divide::MAX_CUTS));
     }
+    if let Some(recipe) = &p.division {
+        for cut in &recipe.cuts {
+            if let crate::divide::Cut::Level(g) = cut.cut
+                && m.level(g).is_none()
+            {
+                return Err(format!("{who}: the cut references {}, which is not a project level", m.shown(g)));
+            }
+        }
+    }
     if let Some(name) = &p.material {
         text("material", name)?;
         if name.trim().is_empty() {

@@ -2436,6 +2436,11 @@ macro_rules! visit_refs {
             Element::Part(p) => {
                 f(& $($m)? p.host);
                 if let Some(g) = & $($m)? p.parent { f(g) }
+                if let Some(recipe) = & $($m)? p.division {
+                    for division in & $($m)? recipe.cuts {
+                        if let crate::divide::Cut::Level(g) = & $($m)? division.cut { f(g) }
+                    }
+                }
             }
         }
     }};
