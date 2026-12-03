@@ -240,10 +240,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// drop it. A file of 20 needs no step: it holds none.
 /// And the site's ground may be a toposolid (`toposolid`, with types in `types.toposolid`, which a file of 20 is given:
 /// `Generic - 300mm`); a build that reads up to 20 would answer one with a serde error, not "saved by a newer BIMCraft".
-/// And what cuts what in the project (T23): A wall names the components Cut Geometry ties to it (`void_cuts`), and a wall, a
-/// floor, a roof or a ceiling the elements Join Geometry cuts it with (`joined_by`); a build that reads up to 20 (0.12) would
-/// leave both out of a file and open the walls and slabs whole, not "saved by a newer BIMCraft". A file of 20 needs no step:
-/// 0.12's hold neither, and one the unreleased Family Editor saved at 18 to 20 with `void_cuts` reads them as written. 21 also
+/// And what cuts what in the project (T23): A wall, floor, roof, ceiling or component names the cutting components
+/// tied to it by Cut Geometry (`void_cuts`). A wall, floor, roof or ceiling names its Join Geometry cutters (`joined_by`).
+/// A build that reads up to 20 (0.12) would leave both fields out and open the affected elements whole. A file of 20 needs
+/// no step: 0.12's hold neither, and a Family Editor file saved at 18 to 20 with wall `void_cuts` keeps them. 21 also
 /// holds a nested family chosen by a family type parameter (T24): a nested instance's `label` and family type values
 /// `{"family", "type"}`, which a build that reads up to 20 would leave out (the label) or refuse every command over (the
 /// values); a file of 20 holds neither, null values and no labels. And a family's dimension may measure to one of its model
@@ -254,6 +254,14 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// And a grid has a type (`type`), and a project holds grid types (`grid_types`, library entries of kind `grid-type`); a grid of
 /// 20 has none, and reading it as 21 gives it the type the standards name; a build that reads up to 20 would leave both out as
 /// fields it doesn't know and draw every grid in the one line it had, not say "saved by a newer BIMCraft".
+/// In the fork's FORMAT 21 a door or window dimension's existing plane reference can name either implicit host wall face
+/// (W1a). Older readers can omit such a dimension. Previously saved families need no migration, and an explicit user
+/// plane with either identifier continues to identify that plane.
+/// Family parameters also support `multilinetext`, `image` and `currency` (P1). A standalone family's `images` map carries
+/// the pictures its image parameters reference, including those in nested families. A project stores those pictures in
+/// its own image table. Readers that predate these kinds do not recognize their definitions. Older families need no migration.
+/// A loaded nested family can also cut its direct host (`nested[].cut_host`). Absent in existing files, it defaults off.
+/// A pre-feature 21 reader reports this field in a project's `left_out`, and its strict standalone family reader rejects it.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -807,6 +815,9 @@ pub struct Floor {
     /// this one's where they meet, and is kept, cutting nothing, after an edit parts them (`Model::warnings` says so).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined_by: Vec<Guid>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 /// A floor's top folded into planes: points raised or lowered on it, and split lines it folds along. Between them it's
@@ -961,6 +972,9 @@ pub struct Ceiling {
     /// this one's where they meet, and is kept, cutting nothing, after an edit parts them (`Model::warnings` says so).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined_by: Vec<Guid>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 /// A shaft opening: a hole along `boundary` through the floors, ceilings and roofs it passes
@@ -2064,6 +2078,9 @@ pub struct Component {
     /// ([`crate::paint::FacePaint`]); over its `params`' `Paint` `all`, its family's paint and its forms' materials.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub face_paint: Vec<crate::paint::FacePaint>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 /// A stair from `level` up to `top_level` (or `height` mm), climbing from the middle of its first
@@ -2383,6 +2400,9 @@ pub struct Roof {
     /// this one's where they meet, and is kept, cutting nothing, after an edit parts them (`Model::warnings` says so).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined_by: Vec<Guid>,
+    /// Placed components whose authored host voids cut this occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub void_cuts: Vec<Guid>,
 }
 
 impl Element {
@@ -2698,9 +2718,10 @@ macro_rules! visit_refs {
                 for g in & $($m)? w.joined_by { f(g) }
                 if let Some(p) = & $($m)? w.panel_of { f(& $($m)? p.host) }
             }
-            Element::Floor(Floor { level, joined_by, .. }) | Element::Ceiling(Ceiling { level, joined_by, .. }) => {
+            Element::Floor(Floor { level, joined_by, void_cuts, .. }) | Element::Ceiling(Ceiling { level, joined_by, void_cuts, .. }) => {
                 f(level);
                 for g in joined_by { f(g) }
+                for g in void_cuts { f(g) }
             }
             Element::Room(Room { level, top_level, floor, ceiling, .. }) => {
                 f(level);
@@ -2745,6 +2766,7 @@ macro_rules! visit_refs {
             }
             Element::Component(c) => {
                 f(& $($m)? c.level);
+                for g in & $($m)? c.void_cuts { f(g) }
                 if let Some(Hosted { host: HostRef::Plane(g) | HostRef::Face { element: g, .. }, .. }) = & $($m)? c.host { f(g) }
                 if let Some(p) = & $($m)? c.panel
                     && let Some(g) = & $($m)? p.supply_from
@@ -2760,6 +2782,7 @@ macro_rules! visit_refs {
                 f(& $($m)? r.level);
                 if let Some(g) = & $($m)? r.join { f(g) }
                 for g in & $($m)? r.joined_by { f(g) }
+                for g in & $($m)? r.void_cuts { f(g) }
             }
             Element::Text(n) => f(& $($m)? n.view),
             Element::DetailLine(l) => f(& $($m)? l.view),
@@ -2919,6 +2942,29 @@ impl Element {
             | Element::ProjectInfo(crate::project_info::ProjectInfo { params, .. }) => Some(params),
             // A shared nested instance's are its host's phases and design option, worked out from it: never changed on it.
             Element::Nested(crate::nested_elements::NestedElement { params, .. }) => Some(params),
+            _ => None,
+        }
+    }
+
+    /// The explicit cutters of an occurrence, or None for a category Cut Geometry cannot cut.
+    pub fn void_cuts(&self) -> Option<&[Guid]> {
+        match self {
+            Element::Wall(Wall { void_cuts, .. })
+            | Element::Floor(Floor { void_cuts, .. })
+            | Element::Roof(Roof { void_cuts, .. })
+            | Element::Ceiling(Ceiling { void_cuts, .. })
+            | Element::Component(Component { void_cuts, .. }) => Some(void_cuts),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn void_cuts_mut(&mut self) -> Option<&mut Vec<Guid>> {
+        match self {
+            Element::Wall(Wall { void_cuts, .. })
+            | Element::Floor(Floor { void_cuts, .. })
+            | Element::Roof(Roof { void_cuts, .. })
+            | Element::Ceiling(Ceiling { void_cuts, .. })
+            | Element::Component(Component { void_cuts, .. }) => Some(void_cuts),
             _ => None,
         }
     }
@@ -4312,7 +4358,7 @@ pub struct Model {
     #[serde(default)]
     pub materials: Shared<BTreeMap<String, Material>>,
     /// The pictures its materials' textures are made of, by id.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "crate::texture::deserialize_images")]
     pub images: BTreeMap<String, Picture>,
     /// The scans its point clouds place, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "crate::cloud::deserialize_scans")]
@@ -4873,6 +4919,12 @@ impl Model {
             if p.reporting {
                 return Err(format!("{who}: `{k}` is a reporting parameter: its dimension says what it is, and nothing sets it"));
             }
+            if p.kind == crate::family::Kind::Image
+                && let Some(id) = v.as_str()
+                && !self.images.contains_key(id)
+            {
+                return Err(format!("{who}: image `{id}` is missing from the picture library"));
+            }
             // A family type, a family it nests of its category (T24).
             f.choice_ok(p, v).map_err(|e| format!("{who}: {e}"))?;
             // A pivot's swing within its limits (F7d).
@@ -4965,6 +5017,12 @@ impl Model {
     /// outline seen from above, from its bottom to its top over its base, what it's made of; none
     /// for one that doesn't build.
     pub fn component_local_pieces(&self, c: &Component) -> Vec<Piece> {
+        let own = self.component_family_pieces(c);
+        crate::project_geometry::cut_pieces(self, c, &own).unwrap_or(own)
+    }
+
+    /// The shared family shape, before occurrence-specific project cuts.
+    pub(crate) fn component_family_pieces(&self, c: &Component) -> Vec<Piece> {
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
         let Ok(pieces) = f.values(&c.type_name, &c.params).and_then(|v| f.pieces_at(&v, c.adaptive.as_ref())) else { return Vec::new() };
         if !c.mirrored {
@@ -5717,6 +5775,7 @@ impl Model {
             crate::curtain::starter_types(self);
             crate::curtain::corner_types(self);
         }
+        // 20 to 21: a loaded nested family's cut_host switch defaults off when absent.
         // 20 to 21: classification tables and their bindings. A file of 20 holds none, so nothing to do.
         // 20 to 21: a PDF publishing entry's Creator and Producer. A file of 20 sets neither, so nothing to do.
         // 20 to 21: a component's `tilt`. A file of 20 needs nothing: its components all stand upright or on their plane.
@@ -5724,8 +5783,8 @@ impl Model {
         // 20 to 21: a family's `placed_origin`, the origin its instances stand against. A file of 20 holds none, which is the datums,
         // so `settle_origins` on read makes it the family's origin and moves nothing: its instances stay where they were drawn.
         // 20 to 21: dimensions in sections and elevations. A file of 20 holds none, so nothing to do.
-        // 20 to 21: Cut Geometry's `void_cuts` and Join Geometry's `joined_by`. 0.12's files of 20 hold neither, and a file of
-        // 20 with `void_cuts` (the Family Editor's, before this step) reads them as written, so nothing to do.
+        // 20 to 21: Cut Geometry's `void_cuts` and Join Geometry's `joined_by`. 0.12's files of 20 hold neither. A Family
+        // Editor file of 20 with wall `void_cuts` reads them as written. The fields default to empty where the file omits them.
         // 20 to 21: the building codes. `codes_from_386` above takes a file's `building_code`, `stair_rules` and `building_codes` into
         // `codes`; a file of 20 holds none of them, so nothing to do.
         self.format = FORMAT;
@@ -5832,13 +5891,25 @@ impl Model {
     }
 
     fn resolve_in(&mut self, among: Option<BTreeSet<Id>>) {
-        let pending = |e: &Element| e.refs().iter().any(|g| g.pending().is_some());
-        let ids: Vec<Id> = match among {
-            Some(touched) => touched.into_iter().filter(|id| self.elements.get(*id).is_some_and(pending)).collect(),
-            None => self.elements.iter().filter(|(_, e)| pending(e)).map(|(id, _)| *id).collect(),
+        let edits = |id: Id, e: &Element| {
+            let values = e
+                .family()
+                .and_then(|(name, _)| self.families.get(name))
+                .zip(e.params())
+                .map_or_else(Vec::new, |(family, params)| family.normalize_overrides(params));
+            (!values.is_empty() || e.refs().iter().any(|g| g.pending().is_some())).then_some((id, values))
         };
-        for id in ids {
+        let changes: Vec<_> = match among {
+            Some(touched) => touched.into_iter().filter_map(|id| edits(id, self.elements.get(id)?)).collect(),
+            None => self.elements.iter().filter_map(|(id, e)| edits(*id, e)).collect(),
+        };
+        for (id, values) in changes {
             let Some(mut e) = self.elements.get(id).cloned() else { continue };
+            if !values.is_empty()
+                && let Some(params) = e.params_mut()
+            {
+                params.extend(values);
+            }
             e.refs_mut(&mut |g| {
                 if let Some(guid) = g.pending().and_then(|i| self.elements.guid(i)) {
                     *g = guid;
@@ -6927,6 +6998,7 @@ impl Model {
             shape: r.shape.clone(),
             params: BTreeMap::new(),
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         }
     }
 
@@ -6949,6 +7021,7 @@ impl Model {
             shape: t.shape.clone(),
             params: BTreeMap::new(),
             joined_by: Vec::new(),
+            void_cuts: Vec::new(),
         }
     }
 
@@ -9185,6 +9258,7 @@ impl Model {
             }
         }
         for (n, f) in &self.families {
+            f.check_images(|id| self.images.contains_key(id)).map_err(|e| format!("family `{n}`: {e}"))?;
             text(&format!("family `{n}`"), "name", n)?;
             if n.trim().is_empty() {
                 return Err("a family needs a name".into());
@@ -9603,6 +9677,24 @@ impl Model {
         let who = format!("{} {id}", e.category());
         // What Join Geometry cuts it with (T23): walls, floors, roofs and ceilings, never itself, none twice, none it cuts back;
         // no more than `MAX_JOINS`. A pair an edit parted is no error: it cuts nothing, and `warnings` says so.
+        if let Some(cuts) = e.void_cuts().filter(|cuts| !cuts.is_empty()) {
+            // Wall cuts predate the other targets and had no count cap. Use a set for their linearithmic validation.
+            if !matches!(e, Element::Wall(_)) && cuts.len() > MAX_JOINS {
+                return Err(format!("{who}: void_cuts names more than {MAX_JOINS} cutters"));
+            }
+            let mut seen = BTreeSet::new();
+            for &g in cuts {
+                if !matches!(self.elements.get(g), Some(Element::Component(_))) {
+                    return Err(format!("{who}: void_cuts names {}, which isn't a component; Uncut Geometry takes it off", self.shown(g)));
+                }
+                if self.elements.guid(id) == Some(g) {
+                    return Err(format!("{who}: void_cuts names itself"));
+                }
+                if !seen.insert(g) {
+                    return Err(format!("{who}: void_cuts names {} twice", self.shown(g)));
+                }
+            }
+        }
         let joins = e.joined_by();
         if joins.len() > MAX_JOINS {
             return Err(format!("{who}: joined_by names {} elements; no more than {MAX_JOINS} may cut one", joins.len()));
@@ -9838,17 +9930,6 @@ impl Model {
                         && !matches!(self.elements.get(a), Some(Element::Roof(_) | Element::Floor(_)))
                     {
                         return Err(format!("{who}: {what} {} isn't a roof or a floor", self.shown(a)));
-                    }
-                }
-                for (i, g) in w.void_cuts.iter().enumerate() {
-                    if !matches!(self.elements.get(*g), Some(Element::Component(_))) {
-                        return Err(format!(
-                            "{who}: void_cuts names {}, which isn't a component; Uncut Geometry takes it off",
-                            self.shown(*g)
-                        ));
-                    }
-                    if w.void_cuts[..i].contains(g) {
-                        return Err(format!("{who}: void_cuts names {} twice", self.shown(*g)));
                     }
                 }
                 match w.top_level {

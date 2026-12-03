@@ -27,6 +27,8 @@ struct DisplayedPiece {
     /// Its edges as the view shows them, in the view's millimetres: in plan, the strokes it was drawn with; in an elevation,
     /// its seen edges less where another piece lies nearer the eye, worked out when first asked.
     edges: OnceLock<Vec<(P2, P2)>>,
+    /// The same rim when the pointer selects this part through another solid (S2).
+    isolated_edges: OnceLock<Vec<(P2, P2)>>,
     /// Its box in the view's millimetres and depth (larger nearer the eye), and each run of [`PATCH`] of its triangles' box:
     /// what quickly rules out a piece, or part of one, that can't hide an edge.
     bounds: OnceLock<[P3; 2]>,
@@ -59,6 +61,7 @@ impl DisplayedForms {
             tris,
             grouped: false,
             edges: OnceLock::new(),
+            isolated_edges: OnceLock::new(),
             bounds: OnceLock::new(),
             patch_bounds: OnceLock::new(),
         });
@@ -72,6 +75,7 @@ impl DisplayedForms {
             tris: piece.tris,
             grouped: false,
             edges: OnceLock::from(edges),
+            isolated_edges: OnceLock::new(),
             bounds: OnceLock::new(),
             patch_bounds: OnceLock::new(),
         });
@@ -103,33 +107,71 @@ impl DisplayedForms {
             .iter()
             .filter_map(|piece| {
                 let part = piece.part(st).filter(|part| keep(*part))?;
-                if let Which::Elevation(_) = which {
-                    let [lo, hi] = *piece.bounds(st, which);
-                    if at.0 < lo[0] - reach || at.0 > hi[0] + reach || at.1 < lo[1] - reach || at.1 > hi[1] + reach {
-                        return None;
-                    }
-                }
-                let distance = self
-                    .edges(st, which, piece)
-                    .iter()
-                    .map(|(a, b)| geom::dist_to_segment(at, *a, *b))
-                    .filter(|d| d.is_finite() && *d <= reach)
-                    .min_by(f64::total_cmp)?;
+                let distance = self.edge_distance(st, which, at, reach, piece)?;
                 Some((part, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(part, _)| part)
     }
 
+    /// Every distinct owner under the point with its closest surface first. A wall covering the point still hides the family.
+    pub(super) fn faces_at(&self, st: &Staged, which: Which, at: P2, keep: impl Fn(Part) -> bool) -> Vec<Part> {
+        if self.host.as_ref().is_some_and(|host| host.hides(at)) {
+            return Vec::new();
+        }
+        nearest_first(
+            self.pieces
+                .iter()
+                .filter_map(|piece| {
+                    let part = piece.part(st).filter(|p| keep(*p))?;
+                    piece.depth(st, which, at).map(|z| (part, -z))
+                })
+                .collect(),
+        )
+    }
+
+    /// All owners of visible edges within the reach, ordered by the distance to each owner's closest stroke.
+    pub(super) fn edges_at(&self, st: &Staged, which: Which, at: P2, reach: f64, keep: impl Fn(Part) -> bool) -> Vec<Part> {
+        nearest_first(
+            self.pieces
+                .iter()
+                .filter_map(|piece| {
+                    let part = piece.part(st).filter(|p| keep(*p))?;
+                    self.edge_distance(st, which, at, reach, piece).map(|d| (part, d))
+                })
+                .collect(),
+        )
+    }
+
+    fn edge_distance(&self, st: &Staged, which: Which, at: P2, reach: f64, piece: &DisplayedPiece) -> Option<f64> {
+        if let Which::Elevation(_) = which {
+            let [lo, hi] = *piece.bounds(st, which);
+            if at.0 < lo[0] - reach || at.0 > hi[0] + reach || at.1 < lo[1] - reach || at.1 > hi[1] + reach {
+                return None;
+            }
+        }
+        self.edges(st, which, piece, None)
+            .iter()
+            .map(|(a, b)| geom::dist_to_segment(at, *a, *b))
+            .filter(|d| d.is_finite() && *d <= reach)
+            .min_by(f64::total_cmp)
+    }
+
     /// `piece`'s edges as the view shows them: in plan its strokes; in an elevation its seen edges ([`seen_edges`]), each less
     /// the spans another piece lies nearer the eye over, so a click, a box and the outline drawn selected agree with the
     /// picture on what is seen (ec's 68be32306).
-    fn edges<'a>(&self, st: &Staged, which: Which, piece: &'a DisplayedPiece) -> &'a [(P2, P2)] {
-        piece.edges.get_or_init(|| {
+    fn edges<'a>(&self, st: &Staged, which: Which, piece: &'a DisplayedPiece, isolated: Option<Part>) -> &'a [(P2, P2)] {
+        let cache = if isolated.is_some() { &piece.isolated_edges } else { &piece.edges };
+        cache.get_or_init(|| {
             // A combined nested mesh keeps its common edges for crease classification. Its faces take part in the same
             // exact depth clipping as other pieces, so a narrow visible stretch cannot fall between two self-occlusion samples.
-            let occluders: Vec<_> =
-                self.pieces.iter().filter(|p| (piece.grouped || !std::ptr::eq(*p, piece)) && p.part(st).is_some()).collect();
+            let occluders: Vec<_> = self
+                .pieces
+                .iter()
+                .filter(|p| {
+                    (piece.grouped || !std::ptr::eq(*p, piece)) && p.part(st).is_some_and(|part| isolated.is_none_or(|owner| owner == part))
+                })
+                .collect();
             let mut out = Vec::new();
             seen_edges_with(&piece.tris, st, which, !piece.grouped, |a, b| {
                 let (a, b) = (projected(st, which, a), projected(st, which, b));
@@ -170,8 +212,9 @@ impl DisplayedForms {
     }
 
     /// The edges `part` is shown with ([`DisplayedForms::edges`]): what it is drawn selected with and boxed by.
-    pub(super) fn outline(&self, st: &Staged, which: Which, part: Part) -> Vec<(P2, P2)> {
-        self.pieces.iter().filter(|p| p.part(st) == Some(part)).flat_map(|p| self.edges(st, which, p).iter().copied()).collect()
+    pub(super) fn outline(&self, st: &Staged, which: Which, part: Part, isolate: bool) -> Vec<(P2, P2)> {
+        let isolated = isolate.then_some(part);
+        self.pieces.iter().filter(|p| p.part(st) == Some(part)).flat_map(|p| self.edges(st, which, p, isolated).iter().copied()).collect()
     }
 
     /// Whether `boxed` takes `part` by what the view drew of it, as [`face_in_box`] says.
