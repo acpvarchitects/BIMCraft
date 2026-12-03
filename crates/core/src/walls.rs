@@ -1082,9 +1082,31 @@ pub(crate) fn prisms_rect_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Pr
     prisms_holed(m, id, true, false, true, index)
 }
 
-/// The uncut wall, using the same facets as the built wall, including the stations at opening jambs.
+/// The uncut daylight envelope, retaining jamb stations wherever the end caps do not overtake them.
 pub(crate) fn envelope_prisms(m: &Model, id: Id) -> Vec<Prism> {
     prisms_holed(m, id, true, true, false, None)
+}
+
+/// Facet stations of the uncut curved envelope used for daylight. A mitre can reach
+/// past the first radial stations on one face. A span from that end to one of those
+/// stations would fold over itself and its neighbour when the wall is unfolded.
+pub(crate) fn envelope_stations(m: &Model, id: Id, w: &Wall) -> Vec<f64> {
+    let (_, mut stations) = prism_stations(m, id, w, true, true, None);
+    let axis = Axis::of(w);
+    if let Some((centre, radius, angle, sweep)) = axis.arc() {
+        let offset = |p: P2, at: f64| {
+            let v = p - centre;
+            let turn = sweep.signum() * (v.1.atan2(v.0) - at);
+            ((turn + PI).rem_euclid(TAU) - PI) * radius
+        };
+        let start = cap(m, id, false).iter().map(|&p| offset(p, angle)).fold(0.0, f64::max);
+        let len = axis.length();
+        let end = len + cap(m, id, true).iter().map(|&p| offset(p, angle + sweep)).fold(0.0, f64::min);
+        stations.retain(|&s| s > start + 1e-6 && s < end - 1e-6);
+        stations.insert(0, 0.0);
+        stations.push(len);
+    }
+    stations
 }
 
 /// The doors and windows in wall `id`, or the openings `index` lists in it.
@@ -1136,10 +1158,8 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, cut_openings: b
     let axis = Axis::of(w);
     let (ext, int) = faces(m, w);
     let len = axis.length();
-    let (mut holes, cuts) = prism_stations(m, id, w, openings, voided, index);
-    if !cut_openings {
-        holes.clear();
-    }
+    let (holes, cuts) =
+        if cut_openings { prism_stations(m, id, w, openings, voided, index) } else { (Vec::new(), envelope_stations(m, id, w)) };
     let (start, end) = (cap_in(m, id, false, index), cap_in(m, id, true, index));
     let (base, top) = bounds(m, w);
     let curve = axis.centre().map(|c| (c, axis.at(0.0, (ext + int) / 2.0).dist(c)));

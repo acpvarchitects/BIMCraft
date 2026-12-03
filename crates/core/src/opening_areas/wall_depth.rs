@@ -143,7 +143,7 @@ pub(super) fn prepare(meshes: &mut [Vec<[P3; 3]>], m: &Model, opening: &Opening,
         let half = (outer - inner) / 2.0;
         return Some((middle - half, middle + half));
     }
-    let (_, stations) = walls::prism_stations(m, id, w, true, true, None);
+    let stations = walls::envelope_stations(m, id, w);
     let sides: Vec<_> = stations
         .iter()
         .enumerate()
