@@ -740,3 +740,32 @@ mod gpu {
         );
     }
 }
+
+#[test]
+fn reviewer_repeating_fit_after_resize_leaves_previous_zoom_available() {
+    let mut h = open();
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    zoom(&mut h, "ZO");
+    h.run();
+    let zoomed_out = look(&h);
+    zoom(&mut h, "ZF");
+    h.run();
+    let first_fit = look(&h);
+    h.set_size(vec2(1200., 800.));
+    h.run();
+    let resized = look(&h);
+    zoom(&mut h, "ZF");
+    h.run();
+    let repeated = look(&h);
+    same(resized, repeated, "The second Zoom to Fit leaves both points in place");
+    zoom(&mut h, "ZP");
+    h.run();
+    let previous = look(&h);
+    println!("ZO: {zoomed_out:?}, first fit: {first_fit:?}, resized: {resized:?}, second fit: {repeated:?}, previous: {previous:?}");
+    let baseline_scale = zoomed_out[0].distance(zoomed_out[1]);
+    assert!((first_fit[0].distance(first_fit[1]) / baseline_scale - 2.).abs() < 0.01);
+    assert!(
+        previous[0].distance(previous[1]) + 1.5 < repeated[0].distance(repeated[1]),
+        "One Previous should return to the zoomed-out view after a repeated fit that left both points in place"
+    );
+}

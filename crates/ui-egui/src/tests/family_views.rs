@@ -8,6 +8,7 @@ use super::preview_visibility::{CABINET, Pictures, toggle};
 use super::*;
 use bimcraft_core::family::views::{Side, Which};
 use egui::Color32;
+use egui::accesskit::Role;
 
 /// A box from Ref. Level to 2 m, east and behind the origin, crossing the plan's cut plane, and a plane of its own, Edge.
 const BOX_FAMILY: &str = r#"family {"name": "Box", "category": "generic", "types": {"T": {}}, "forms": [{"profile": [[500, 300], [1000, 300], [1000, 600], [500, 600]], "to": 2000}], "ref_planes": [{"name": "Edge", "start": [-400, -2000, 0], "end": [-400, 2000, 0], "up": [0, 0, 1]}]}"#;
@@ -103,9 +104,10 @@ pub(super) fn click_family(h: &mut Harness<BimApp>, p: [f64; 3]) {
 /// Form `n` (from 1) selected from the Project Browser's Forms list.
 pub(super) fn select_form(h: &mut Harness<BimApp>, n: usize) {
     let label = format!("{n}. Extrusion");
-    h.get_by_label(&label).scroll_to_me();
+    h.get_by_role_and_label(Role::Button, &label).scroll_to_me();
     h.run();
-    press(h, &label);
+    h.get_by_role_and_label(Role::Button, &label).click();
+    h.run();
 }
 
 fn plane<'a>(h: &'a Harness<'_, BimApp>, name: &str) -> &'a bimcraft_core::family::RefPlane {

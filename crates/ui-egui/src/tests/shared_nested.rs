@@ -86,8 +86,16 @@ fn in_3d_tab_reaches_a_shared_nested_instance_after_its_host() {
     h.hover_at(at);
     h.run();
     key(&mut h, Key::Tab);
+    h.run();
+    let name = format!("Component {handle} · Handle / Lever");
+    let shown = h.query_by_label("Filter Selection").is_some_and(|filter| {
+        let bar = filter.rect().center().y;
+        h.query_all_by_label(&name).any(|n| (n.rect().center().y - bar).abs() < 10.0)
+    });
     click_at(&mut h, at);
+    eprintln!("Project status {name:?} visible={shown}, click selected {:?}, expected {handle}", h.state().selection);
     assert_eq!(h.state().selection, [handle], "Tab, then a click, takes the handle");
+    assert!(shown, "the project status bar shows {name} before the click");
     // Its host as people read it.
     assert!(h.query_by_label("Cabinet : Small").is_some(), "its host by family and type");
 }

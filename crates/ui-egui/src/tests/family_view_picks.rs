@@ -10,6 +10,8 @@ use bimcraft_core::family::views::Which;
 /// A drum 2 m across, through the plan's cut.
 const ROUND: &str = r#"family {"name": "Round", "category": "generic", "types": {"T": {}}, "forms": [{"sketch": [{"centre": [0, 0], "radius": 1000}], "from": 0, "to": 2000}]}"#;
 
+pub(super) const JAMB_AND_FLANGE: &str = r#"family {"name":"Jamb and flange","category":"window","parameters":[{"name":"Width","value":1200},{"name":"Height","value":1500}],"types":{"A":{}},"forms":[{"profile":[[440,-30],[560,-30],[560,30],[440,30]],"from":400,"to":1000},{"profile":[[420,240],[860,240],[860,280],[420,280]],"from":400,"to":1000}]}"#;
+
 /// How many points on screen a millimetre of the plan shown is, at `q`.
 fn scale_at(h: &Harness<BimApp>, q: [f64; 3]) -> f32 {
     let views = &editor(h).views;
@@ -89,9 +91,141 @@ fn zoom_to_detail(h: &mut Harness<BimApp>, at: [f64; 3]) {
 }
 
 #[test]
+fn hiding_walls_keeps_the_zoomed_front_elevation_on_the_same_detail() {
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    h.state_mut().select_by_face = true;
+    let flange = [750., 0., 700.];
+    let measure = |h: &Harness<BimApp>| {
+        let v = &editor(h).views;
+        let at = v.screen_of(flange).unwrap();
+        let across = v.screen_of([flange[0] + 100., flange[1], flange[2]]).unwrap();
+        (at, at.distance(across) / 100.)
+    };
+    let (_, wall_fit) = measure(&h);
+    zoom_to_detail(&mut h, [620., 0., 700.]);
+    let (before, scale) = measure(&h);
+    let pane = editor(&h).views.pane.unwrap();
+    assert!(pane.contains(before) && scale > wall_fit, "the flange projects inside the zoomed pane before VG");
+    capture_pick(&mut h, "zoomed-elevation-before-vg");
+    shortcut(&mut h, "VG");
+    pick(&mut h, Role::CheckBox, "Walls");
+    press(&mut h, "OK");
+    let (after, new_scale) = measure(&h);
+    capture_pick(&mut h, "zoomed-elevation-after-vg");
+    println!("front elevation flange: {before:?} at {scale:.6} points/mm before VG, {after:?} at {new_scale:.6} after VG; pane {pane:?}");
+    assert!(pane.contains(after), "the flange remains inside the pane at {after:?}");
+    assert!(after.distance(before) * h.ctx.pixels_per_point() <= 1., "the flange moved from {before:?} to {after:?}");
+    assert!((new_scale - scale).abs() < 1e-5, "scale changed from {scale} to {new_scale}");
+    click_at(&mut h, before);
+    assert_eq!(selected(&h), [Picked::Form(1)], "hiding Walls exposes the flange under the original screen point");
+    shortcut(&mut h, "ZF");
+    h.run();
+    let (_, hidden_fit) = measure(&h);
+    assert!(hidden_fit > wall_fit, "Zoom to Fit fits the visible family again after hiding the larger wall");
+    h.set_size(vec2(1200., 800.));
+    h.run();
+    let (_, resized_fit) = measure(&h);
+    assert!(resized_fit < hidden_fit, "the smaller pane refits the family");
+}
+
+#[test]
+fn reviewer_previous_zoom_restores_the_zoomed_front_elevation_after_hiding_walls() {
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    let measure = |h: &Harness<BimApp>| {
+        let view = &editor(h).views;
+        let flange = view.screen_of([750., 0., 700.]).unwrap();
+        let across = view.screen_of([850., 0., 700.]).unwrap();
+        (flange, flange.distance(across) / 100.)
+    };
+    zoom_to_detail(&mut h, [620., 0., 700.]);
+    shortcut(&mut h, "VG");
+    pick(&mut h, Role::CheckBox, "Walls");
+    press(&mut h, "OK");
+    let (before, before_scale) = measure(&h);
+    shortcut(&mut h, "ZF");
+    h.run();
+    let (fitted, fitted_scale) = measure(&h);
+    shortcut(&mut h, "ZP");
+    h.run();
+    let (previous, previous_scale) = measure(&h);
+    println!(
+        "Flange after hiding Walls: {before:?} at {before_scale:.6} points/mm before ZF, \
+         {fitted:?} at {fitted_scale:.6} after ZF, {previous:?} at {previous_scale:.6} after ZP"
+    );
+    assert!(fitted.distance(before) > 1., "Zoom to Fit should change the view");
+    assert!(
+        previous.distance(before) * h.ctx.pixels_per_point() <= 1. && (previous_scale - before_scale).abs() < 1e-5,
+        "Previous Pan/Zoom should restore the screen position and scale from before Zoom to Fit"
+    );
+}
+
+#[test]
+fn reviewer_previous_zoom_restores_the_initial_front_elevation_after_hiding_walls() {
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    let measure = |h: &Harness<BimApp>| {
+        let view = &editor(h).views;
+        let flange = view.screen_of([750., 0., 700.]).unwrap();
+        let across = view.screen_of([850., 0., 700.]).unwrap();
+        (flange, flange.distance(across) / 100.)
+    };
+    shortcut(&mut h, "VG");
+    pick(&mut h, Role::CheckBox, "Walls");
+    press(&mut h, "OK");
+    let (before, before_scale) = measure(&h);
+    shortcut(&mut h, "ZF");
+    h.run();
+    let (fitted, fitted_scale) = measure(&h);
+    shortcut(&mut h, "ZP");
+    h.run();
+    let (previous, previous_scale) = measure(&h);
+    println!(
+        "Initially fitted flange after hiding Walls: {before:?} at {before_scale:.6} points/mm before ZF, \
+         {fitted:?} at {fitted_scale:.6} after ZF, {previous:?} at {previous_scale:.6} after ZP"
+    );
+    assert!(fitted.distance(before) > 1., "Zoom to Fit should change the view");
+    assert!(
+        previous.distance(before) * h.ctx.pixels_per_point() <= 1. && (previous_scale - before_scale).abs() < 1e-5,
+        "Previous Pan/Zoom should restore the screen position and scale from before Zoom to Fit"
+    );
+}
+
+#[test]
+fn previous_zoom_refreshes_tab_candidates_under_a_stationary_pointer() {
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    h.state_mut().select_by_face = true;
+    shortcut(&mut h, "VG");
+    pick(&mut h, Role::CheckBox, "Walls");
+    press(&mut h, "OK");
+
+    // The jamb and the flange overlap here in the original frame, which still fits the hidden wall.
+    let at = editor(&h).views.screen_of([500., 0., 700.]).unwrap();
+    h.hover_at(at);
+    h.run();
+    let before = editor(&h).views.stack.clone();
+    let [Picked::Form(_), Picked::Form(next)] = before.as_slice() else {
+        panic!("expected both forms under the pointer: {before:?}");
+    };
+
+    shortcut(&mut h, "ZF");
+    // Refresh the fitted view's candidates, then leave the pointer still while Previous restores the old frame.
+    h.hover_at(at + vec2(10., 0.));
+    h.run();
+    h.hover_at(at);
+    h.run();
+    assert_ne!(editor(&h).views.stack, before, "the refitted view must offer different candidates at the same pixel");
+
+    shortcut(&mut h, "ZP");
+    h.run();
+    assert_eq!(editor(&h).views.stack, before, "the restored projection must refresh the stack without pointer motion");
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).lit_name(), Some(format!("{}. Extrusion", next + 1)));
+    click_at(&mut h, at);
+    assert_eq!(selected(&h), [Picked::Form(*next)]);
+}
+
+#[test]
 fn a_wall_in_the_front_elevation_hides_the_flange_until_its_category_is_hidden() {
-    let script = r#"family {"name":"Jamb and flange","category":"window","parameters":[{"name":"Width","value":1200},{"name":"Height","value":1500}],"types":{"A":{}},"forms":[{"profile":[[440,-30],[560,-30],[560,30],[440,30]],"from":400,"to":1000},{"profile":[[420,240],[860,240],[860,280],[420,280]],"from":400,"to":1000}]}"#;
-    let mut h = open_pick_view(script, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
+    let mut h = open_pick_view(JAMB_AND_FLANGE, "Jamb and flange", Which::Elevation(bimcraft_core::family::views::Side::Front));
     h.state_mut().select_by_face = true;
     zoom_to_detail(&mut h, [620., 0., 700.]);
     click_family(&mut h, [500., 0., 700.]);

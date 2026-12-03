@@ -1215,6 +1215,14 @@ impl<'a> Components<'a> {
         (base + built.heights.0, base + built.heights.1)
     }
 
+    /// The cached family shape stays independent of the project placement and its cutter occurrences.
+    fn occurrence(&self, c: &Component, built: Arc<Built>) -> Arc<Built> {
+        match crate::project_geometry::cut_pieces(self.model, c, &built.pieces) {
+            Some(pieces) => Arc::new(Built::new(pieces, built.needs)),
+            None => built,
+        }
+    }
+
     /// The build `c` is drawn with: at the fineness the view asks of it. Found once a drawing, for its outlines and its
     /// pieces alike.
     fn shown(&mut self, c: &'a Component) -> Arc<Built> {
@@ -1224,6 +1232,7 @@ impl<'a> Components<'a> {
         let fineness = self.fineness(c);
         let key = Arc::clone(&self.seen(c).key);
         let built = self.local_at(&key, c, fineness);
+        let built = self.occurrence(c, built);
         self.seen(c).shown = Some(Arc::clone(&built));
         built
     }
@@ -1273,7 +1282,8 @@ impl<'a> Components<'a> {
         let fineness = chosen.get(&id).copied().unwrap_or(Fineness::DEFAULT);
         let key = self.key(c);
         let placed = self.model.component_placement(c);
-        self.local_at(&key, c, fineness).pieces.iter().map(|pc| placed.solid(pc)).collect()
+        let built = self.local_at(&key, c, fineness);
+        self.occurrence(c, built).pieces.iter().map(|pc| placed.solid(pc)).collect()
     }
 
     /// GEO-2c-2b: `c`'s build at `fineness`, `key` its key: kept or built, and where it can't be built that finely, its
@@ -1307,10 +1317,11 @@ impl<'a> Components<'a> {
     fn drawn(&mut self, c: &Component) -> Arc<Built> {
         let key = self.key(c);
         let default = self.local_at(&key, c, Fineness::DEFAULT);
-        match self.fine_for(c, &default) {
+        let built = match self.fine_for(c, &default) {
             fineness if fineness.changes(default.needs) => self.local_at(&key, c, fineness),
             _ => default,
-        }
+        };
+        self.occurrence(c, built)
     }
 
     /// What a plan draws of its pieces where it is placed: upright, each piece's outline, holes, heights and what says how it
@@ -1318,7 +1329,7 @@ impl<'a> Components<'a> {
     /// tilted, its pieces, whose outlines are found from their triangles.
     pub(crate) fn plan_pieces(&mut self, c: &'a Component) -> Vec<Piece> {
         let placed = self.model.component_placement(c);
-        if !placed.upright {
+        if !placed.upright || !c.void_cuts.is_empty() {
             return self.pieces(c);
         }
         let flat = |q: &P2| {
@@ -1384,7 +1395,7 @@ fn build(model: &Model, c: &Component, fineness: Fineness) -> Built {
     if c.params.values().any(|v| v.as_f64() == Some(PANIC_PROBE)) {
         panic!("a probe's build panicked: W {}", c.params.get("W").map_or(String::new(), |w| w.to_string()));
     }
-    let (pieces, needs) = crate::family::fineness::recording(|| fineness.scoped(|| model.component_local_pieces(c)));
+    let (pieces, needs) = crate::family::fineness::recording(|| fineness.scoped(|| model.component_family_pieces(c)));
     Built::new(pieces, needs)
 }
 
