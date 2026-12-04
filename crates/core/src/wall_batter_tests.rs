@@ -523,3 +523,41 @@ fn a_face_is_plumb_below_its_base_and_an_imported_shape_it_cant_take_is_left_off
     let w = i.model.elements.values().find_map(|e| if let Element::Wall(w) = e { Some(w.clone()) } else { None }).unwrap();
     assert!(w.shape.is_empty());
 }
+
+#[test]
+fn a_battered_face_and_a_slant_or_an_edited_profile_are_refused_together_either_way() {
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    let outline = json!([[[0, 0], [4000, 0], [4000, 2000], [2000, 3000], [0, 2000]]]);
+    // Slanted, or with an edited profile, first: a batter is refused and the wall stays as it was.
+    run(&mut s, "modify", json!({"id": id, "slant": 5}));
+    let e = fails(&mut s, "batter", json!({"id": id, "face": "exterior", "angle": 5}));
+    assert!(e.contains("is slanted") && e.contains("can't be battered"), "{e}");
+    assert!(wall_of(&s, id).shape.is_empty());
+    run(&mut s, "modify", json!({"id": id, "slant": 0, "profile": outline}));
+    let e = fails(&mut s, "batter", json!({"id": id, "face": "interior", "top": 50}));
+    assert!(e.contains("has an edited profile") && e.contains("can't be battered"), "{e}");
+    assert!(wall_of(&s, id).shape.is_empty());
+    // Battered first: a slant or an edited profile is refused, the batter kept.
+    run(&mut s, "modify", json!({"id": id, "profile": []}));
+    run(&mut s, "batter", json!({"id": id, "face": "exterior", "angle": 5}));
+    let e = fails(&mut s, "modify", json!({"id": id, "slant": 5}));
+    assert!(e.contains("has a battered face and is slanted"), "{e}");
+    let e = fails(&mut s, "modify", json!({"id": id, "profile": outline}));
+    assert!(e.contains("has a battered face and has an edited profile"), "{e}");
+    let w = wall_of(&s, id);
+    assert!(w.slant == 0.0 && w.profile.is_empty() && w.shape.exterior.is_some());
+}
+
+#[test]
+fn the_model_check_refuses_a_wall_both_battered_and_slanted() {
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    run(&mut s, "batter", json!({"id": id, "face": "exterior", "angle": 5}));
+    assert_eq!(s.model.check(), Ok(()));
+    if let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) {
+        w.slant = 5.0;
+    }
+    let e = s.model.check().unwrap_err();
+    assert!(e.contains("has a battered face and is slanted"), "{e}");
+}

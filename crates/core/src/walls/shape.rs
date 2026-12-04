@@ -542,6 +542,13 @@ pub fn reach(m: &Model, w: &Wall) -> f64 {
 /// Why wall `w`'s shape can't be, if it can't: each face's batter in range, and its variable layer no thinner than nothing
 /// anywhere up its height (its faces never crossing), openings included, which lie within it.
 pub(crate) fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
+    // A shaped face, and a slant or an edited profile, are two ways of shaping a wall that don't combine yet.
+    if !w.shape.is_empty() && (w.slant != 0.0 || !w.profile.is_empty()) {
+        let what = if w.slant != 0.0 { "is slanted" } else { "has an edited profile" };
+        return Err(format!(
+            "{who} has a battered face and {what}, which don't go together yet: take the batter off (`reset_wall_shape`), or make it upright with its plain profile (`modify {{id, slant: 0, profile: []}}`)"
+        ));
+    }
     for face in [Face::Exterior, Face::Interior] {
         if let Some(FaceShape::Batter(b)) = w.shape.face(face) {
             b.check().map_err(|e| format!("{who}: its {} face: {e}", face.name()))?;

@@ -16337,6 +16337,18 @@ fn batter(s: &mut Session, p: &Value) -> R {
     let b: crate::walls::shape::Batter = serde_json::from_value(Value::Object(given))
         .map_err(|e| bad(c, format!("`angle` and `top` are numbers, `profile` [[height, offset], …]: {e}")))?;
     b.check().map_err(|e| bad(c, e))?;
+    // A slanted wall, or one with an edited profile, has its own shape: a batter doesn't go on it yet.
+    if let Some(w) = s.model.wall(id)
+        && (w.slant != 0.0 || !w.profile.is_empty())
+    {
+        let what = if w.slant != 0.0 { "is slanted" } else { "has an edited profile" };
+        return Err(bad(
+            c,
+            format!(
+                "wall {id} {what}: a face can't be battered on it yet; make it upright with its plain profile first (`modify {{id, slant: 0, profile: []}}`)"
+            ),
+        ));
+    }
     if let (Some(face), Some(Element::Wall(w))) = (face, s.model_mut().elements.get_mut(id)) {
         *w.shape.face_mut(face) = Some(crate::walls::shape::FaceShape::Batter(b));
     }
