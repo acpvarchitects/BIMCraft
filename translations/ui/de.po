@@ -2089,6 +2089,10 @@ msgstr ""
 msgid "Bathtub"
 msgstr "Badewanne"
 
+#: crates/core/src/commands.rs:696
+msgid "Batter"
+msgstr ""
+
 #: crates/core/src/commands.rs:1263
 #: crates/ui-egui/src/steel.rs:282
 msgid "Beam"
@@ -7095,6 +7099,10 @@ msgstr ""
 
 #: crates/ui-egui/src/adaptive_editor.rs:238
 msgid "Face = triangle index + barycentric coordinates; edge/vertex = native mesh index."
+msgstr ""
+
+#: crates/core/src/commands.rs:1120
+msgid "Faces"
 msgstr ""
 
 #: crates/ui-egui/src/halftone.rs:32
@@ -15335,6 +15343,10 @@ msgstr "Temporäres Ausblenden/Isolieren zurücksetzen (HR)"
 msgid "Reset Text"
 msgstr "Text zurücksetzen"
 
+#: crates/core/src/commands.rs:711
+msgid "Reset Wall Shape"
+msgstr ""
+
 #: crates/ui-egui/src/adaptive_editor.rs:188
 msgid "Reset test placement to definition frames"
 msgstr ""
@@ -17922,6 +17934,10 @@ msgstr ""
 msgid "Survey"
 msgstr ""
 
+#: crates/core/src/commands.rs:1102
+msgid "Survey Area"
+msgstr ""
+
 #: crates/core/src/graphics.rs:155
 #: crates/ui-egui/src/coordinates.rs:708
 #: crates/ui-egui/src/export/mod.rs:697
@@ -17931,6 +17947,10 @@ msgstr ""
 
 #: crates/ui-egui/src/coordinates.rs:710
 msgid "Survey Point {}"
+msgstr ""
+
+#: crates/core/src/commands.rs:1093
+msgid "Surveys"
 msgstr ""
 
 #: crates/ui-egui/src/coordinates.rs:1184

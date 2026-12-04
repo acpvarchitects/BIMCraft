@@ -693,7 +693,7 @@ other_files(
     ),
     edit(
         "batter",
-        "Batter",
+        ui_msg!("Batter"),
         &[],
         "{id, face: exterior|interior, angle?|top?|profile?} leans one face of a wall (a battered scarp, a tapering buttress, a \
          wall out of plumb), by one of: `angle` degrees from plumb (positive leaning out as it rises, up to 80); `top`, mm the \
@@ -708,7 +708,7 @@ other_files(
     ),
     edit(
         "reset_wall_shape",
-        "Reset Wall Shape",
+        ui_msg!("Reset Wall Shape"),
         &[],
         "{id, face?: exterior|interior} takes the shape (a batter) off one face of a wall, or with no `face` off both: plumb again",
         reset_wall_shape,
@@ -1090,7 +1090,7 @@ other_files(
     ),
     edit(
         "survey",
-        "Surveys",
+        ui_msg!("Surveys"),
         &[],
         "{name?, date?: \"YYYY-MM-DD\", method?: visual|thermography|scan|{custom: text}, rename?, delete?: true} a survey \
          (campaign) of the project, which survey areas name: when and how it was made. Without `name`, lists them. Renamed, its \
@@ -1099,7 +1099,7 @@ other_files(
     ),
     edit(
         "survey_area",
-        "Survey Area",
+        ui_msg!("Survey Area"),
         &[],
         "{id?, host?, face?, outline?: [[u,v],…], holes?: [[[u,v],…],…], item?: category | null, condition?: word | {custom: text} \
          | null, severity?: 1 to 5 | null, description?, intervention?, depth?: mm | null, survey?: name | null, photos?: [path]} a \
@@ -1117,7 +1117,7 @@ other_files(
     ),
     other(
         "faces",
-        "Faces",
+        ui_msg!("Faces"),
         "{id, face?, at?: [[u,v],…]} an element's faces (a wall's exterior, interior, start, end, top and bottom; a floor's, \
          a ceiling's, a roof's or a column's top, bottom and {side: i}), each with its outline and openings in its own (u, v), \
          mm, and its area, mm² on the true surface; with `face` one of them, and with `at` where those (u, v) lie in space and \
