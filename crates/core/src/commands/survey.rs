@@ -5,7 +5,7 @@
 use super::*;
 use crate::decay::Decay;
 use crate::face::FaceId;
-use crate::survey::{MAX_SURVEYS, Method, SEVERITY, SurveyArea, SurveyKind};
+use crate::survey_area::{MAX_SURVEYS, Method, SEVERITY, SurveyArea, SurveyKind};
 
 /// A survey campaign: added, changed, renamed or deleted; without `name`, the list.
 pub(super) fn survey(s: &mut Session, p: &Value) -> R {
@@ -33,7 +33,7 @@ pub(super) fn survey(s: &mut Session, p: &Value) -> R {
     let mut v = was.clone().unwrap_or_default();
     if let Some(d) = string(c, p, "date")? {
         let d = d.trim().to_string();
-        if !d.is_empty() && !crate::survey::is_date(&d) {
+        if !d.is_empty() && !crate::survey_area::is_date(&d) {
             return Err(bad(c, format!("`date` is a day as YYYY-MM-DD, or \"\" for none, not `{d}`")));
         }
         v.date = d;
@@ -220,7 +220,7 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
     match p.get("photos") {
         None => {}
         Some(Value::Null) => a.photos.clear(),
-        Some(Value::Array(list)) if list.len() <= crate::survey::MAX_PHOTOS => {
+        Some(Value::Array(list)) if list.len() <= crate::survey_area::MAX_PHOTOS => {
             a.photos = list
                 .iter()
                 .map(|v| v.as_str().map(str::to_string).ok_or_else(|| bad(c, format!("`photos` are paths of files, not {v}"))))
@@ -229,7 +229,7 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
         Some(v) => {
             return Err(bad(
                 c,
-                format!("`photos` is a list of up to {} paths of files beside the project, not {v}", crate::survey::MAX_PHOTOS),
+                format!("`photos` is a list of up to {} paths of files beside the project, not {v}", crate::survey_area::MAX_PHOTOS),
             ));
         }
     }
@@ -245,7 +245,7 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
     };
     let mut out = json!({"id": id});
     if let (Some(o), Some(Element::SurveyArea(a))) = (out.as_object_mut(), s.model.elements.get(id)) {
-        for (k, v) in crate::survey::quantities_json(&s.model, a, s.model.face_chart(a.host, a.face).as_ref()) {
+        for (k, v) in crate::survey_area::quantities_json(&s.model, a, s.model.face_chart(a.host, a.face).as_ref()) {
             o.insert(k, v);
         }
     }

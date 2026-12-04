@@ -39,6 +39,11 @@ pub enum Place {
     Refused(String),
 }
 
+/// The commands that are no undo step of their own but change what the host's session does next, so a guest's go there: undo
+/// and redo, Edit Group's (the group being edited is the session's, `Session::editing_group`), and `resolve_group`, whose
+/// command makes the step.
+pub const ON_HOST: [&str; 7] = ["undo", "redo", "edit_group", "add_to_group", "remove_from_group", "cancel_group", "resolve_group"];
+
 /// Where a guest runs `command` with `params`: what changes the project goes to the host, what only reads runs on the copy, and
 /// what would replace the project, or bring a file of the guest's into it, isn't done.
 pub fn place(command: &str, params: &Value) -> Place {
@@ -53,7 +58,7 @@ pub fn place(command: &str, params: &Value) -> Place {
             c.id
         ));
     }
-    if (c.undoable || matches!(c.id, "undo" | "redo")) && !files { Place::Host } else { Place::Here }
+    if (c.undoable || ON_HOST.contains(&c.id)) && !files { Place::Host } else { Place::Here }
 }
 
 /// The whole of `m`, for a guest that joins or has lost step.
@@ -138,7 +143,7 @@ pub fn apply(copy: &Model, delta: &Delta) -> Result<Model, String> {
 }
 
 /// Runs a guest's command on the host's session: as `guest`, whose steps say so and whose `undo` takes back only theirs, in the
-/// phase and option the guest makes things in (`made_in`), and only reading when the host lets guests only look (`edit`
+/// phase and option the guest makes things in, and the phase they come down in (`made_in`), and only reading when the host lets guests only look (`edit`
 /// false). A guest never replaces the project, and never reads or writes a file on the host's machine, however the command
 /// asks (`Session::execute` refuses it while the guest's command runs, a plugin's too). The session is the host's again after.
 pub fn run_for_guest(
@@ -146,7 +151,7 @@ pub fn run_for_guest(
     guest: &str,
     command: &str,
     params: &Value,
-    made_in: (Option<String>, Option<String>),
+    made_in: crate::engine::MadeIn,
     edit: bool,
 ) -> Result<Value, String> {
     may(command, edit)?;
@@ -159,7 +164,7 @@ pub fn batch_for_guest(
     guest: &str,
     label: &str,
     commands: &[(String, Value)],
-    made_in: (Option<String>, Option<String>),
+    made_in: crate::engine::MadeIn,
     edit: bool,
 ) -> Result<Vec<Value>, String> {
     commands.iter().try_for_each(|(c, _)| may(c, edit))?;
@@ -198,7 +203,7 @@ pub fn import_for_guest(
     params: &Value,
     name: &str,
     bytes: &str,
-    made_in: (Option<String>, Option<String>),
+    made_in: crate::engine::MadeIn,
     edit: bool,
 ) -> Result<Value, String> {
     let c = find(command)
@@ -232,7 +237,7 @@ pub fn script_for_guest(
     session: &mut Session,
     guest: &str,
     text: &str,
-    made_in: (Option<String>, Option<String>),
+    made_in: crate::engine::MadeIn,
     edit: bool,
 ) -> Result<Vec<Value>, String> {
     as_guest(session, guest, made_in, edit, |s| {
@@ -247,7 +252,7 @@ fn may(command: &str, edit: bool) -> Result<(), String> {
     if let Some(c) = found.filter(|c| REPLACES.contains(&c.id)) {
         return Err(format!("`{}` would replace the project the host has open: a guest leaves the session to open another", c.id));
     }
-    if !edit && found.is_none_or(|c| c.undoable || matches!(c.id, "undo" | "redo")) {
+    if !edit && found.is_none_or(|c| c.undoable || ON_HOST.contains(&c.id)) {
         return Err(format!("`{command}` would change the project, and {LOOK}"));
     }
     Ok(())
@@ -257,15 +262,17 @@ fn may(command: &str, edit: bool) -> Result<(), String> {
 fn as_guest<T>(
     session: &mut Session,
     guest: &str,
-    made_in: (Option<String>, Option<String>),
+    made_in: crate::engine::MadeIn,
     edit: bool,
     f: impl FnOnce(&mut Session) -> Result<T, String>,
 ) -> Result<T, String> {
     let author = session.author.replace(guest.to_string());
-    let (phase, option) = (std::mem::replace(&mut session.phase, made_in.0), std::mem::replace(&mut session.option, made_in.1));
+    let mine = session.made_in();
+    session.make_in(made_in);
     let no_files = std::mem::replace(&mut session.no_files, true);
     let result = if edit { f(session) } else { session.reading(LOOK, f) };
-    (session.author, session.phase, session.option, session.no_files) = (author, phase, option, no_files);
+    (session.author, session.no_files) = (author, no_files);
+    session.make_in(mine);
     result
 }
 

@@ -45,7 +45,7 @@ is joined to it. Site toposolids, when they come, are a top of this kind.
 Not yet: a wall's sides end square at its location line's ends (a mitre or a join doesn't lengthen them), and a column's
 side faces are not carried by a mirror.
 
-## Survey areas (`survey.rs`, `commands/survey.rs`)
+## Survey areas (`survey_area.rs`, `commands/survey.rs`)
 
 A `SurveyArea` (category `surveyarea`) is a survey area or, with `kind: {"item": category}`, a drawn item (a stone, a
 brick, a painting) counted on a face. It holds `host` (GUID), `face`, `outline` and `holes` in the face's `(u, v)`, a

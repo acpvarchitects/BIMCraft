@@ -173,13 +173,31 @@ impl LineStyle {
 /// The line patterns a project starts with, named in `language`: our own lengths, mm on paper.
 pub fn patterns(language: Language) -> BTreeMap<String, LinePattern> {
     use Segment::{Dash as D, Dot, Space as S};
-    [
+    let mut patterns: BTreeMap<String, LinePattern> = [
         (msg!("Dash"), vec![D(3.0), S(1.5)]),
         (msg!("Long Dash"), vec![D(8.0), S(2.0)]),
         (msg!("Dot"), vec![Dot, S(1.0)]),
         (msg!("Dash Dot"), vec![D(5.0), S(1.5), Dot, S(1.5)]),
         (msg!("Hidden"), vec![D(1.5), S(1.0)]),
         (msg!("Centre"), vec![D(10.0), S(1.5), D(2.0), S(1.5)]),
+    ]
+    .into_iter()
+    .map(|(n, s)| (language.word(n).to_string(), LinePattern(s)))
+    .collect();
+    patterns.extend(grid_patterns(language));
+    patterns
+}
+
+/// The line patterns the starter grid types are drawn in, named in `language`: the standards they follow describe one
+/// reading each, mm on paper.
+pub fn grid_patterns(language: Language) -> BTreeMap<String, LinePattern> {
+    use Segment::{Dash as D, Dot, Space as S};
+    [
+        (msg!("Grid - ISO Dash Dot"), vec![D(12.7), S(3.2), Dot, S(3.2)]),
+        (msg!("Grid - DIN Dash Dot"), vec![D(20.0), S(4.0), Dot, S(4.0)]),
+        (msg!("Grid - ASME Chain"), vec![D(20.0), S(3.0), D(5.0), S(3.0)]),
+        (msg!("Grid - Architectural Chain"), vec![D(15.0), S(2.0), D(2.0), S(2.0), D(2.0), S(2.0)]),
+        (msg!("Grid - Compact Dash Dot"), vec![D(6.0), S(1.5), Dot, S(1.5)]),
     ]
     .into_iter()
     .map(|(n, s)| (language.word(n).to_string(), LinePattern(s)))
@@ -192,6 +210,9 @@ pub fn default_patterns() -> BTreeMap<String, LinePattern> {
 
 /// The style a detail line is drawn in unless told another, the first of a project's styles: in English.
 pub const THIN: &str = msg!("Thin Lines");
+/// The styles a stair's plan draws what shows of it and what is hidden in, unless its type names others: in English.
+pub const MEDIUM: &str = msg!("Medium Lines");
+pub const HIDDEN: &str = msg!("Hidden Lines");
 
 /// The line styles a project starts with, named in `language`, black: a hairline, thin, medium and wide lines in the pens
 /// of fine lines, of what's seen and of what's cut, and hidden, centre and overhead lines.
@@ -201,9 +222,9 @@ pub fn styles(language: Language) -> BTreeMap<String, LineStyle> {
     [
         (msg!("Hairline"), style(Pen::HAIRLINE, None)),
         (THIN, style(Pen::FINE, None)),
-        (msg!("Medium Lines"), style(Pen::PROJECTION, None)),
+        (MEDIUM, style(Pen::PROJECTION, None)),
         (msg!("Wide Lines"), style(Pen::CUT, None)),
-        (msg!("Hidden Lines"), style(Pen(2), pattern("Hidden"))),
+        (HIDDEN, style(Pen(2), pattern("Hidden"))),
         (msg!("Centre Lines"), style(Pen(2), pattern("Centre"))),
         (msg!("Overhead Lines"), style(Pen(2), pattern("Dash"))),
     ]
