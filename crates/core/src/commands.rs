@@ -2210,7 +2210,8 @@ other_files(
          subcategories, which its symbols' `subcategory` may name and which merge into the project's by name when it is loaded: \
          one the project has keeps the project's style; `pattern` one of its `line_patterns`, none solid), line_patterns?: \
          {name: [{dash: mm} | {space: mm} | \"dot\", …], …} (its own line patterns, as its template starts it with; set in the \
-         project, each the project hasn't got by name is added to the project's, one it has keeps the project's), form?: {id | guid, …a \
+         project, each its subcategories use that the project hasn't got by name is added to the project's, one it has keeps \
+         the project's, one nothing uses stays out), form?: {id | guid, …a \
          form's fields}, symbol?: {id | guid, …a symbol's fields}, delete_form?: [id | guid, …], delete_symbol?: [id | guid, …], \
          ref_planes?: [{guid?, name?, start: [x, y, z], end: [x, y, z], up: [x, y, z], reference?: not_a_reference|strong|weak|\
          left|center_left_right|right|front|center_front_back|back|bottom|center_elevation|top, defines_origin?, subcategory?}], \
@@ -19095,8 +19096,8 @@ fn family(s: &mut Session, p: &Value) -> R {
             family.replace_shared(shared, definition);
         }
     }
-    // Its line patterns (its nested families' too) the project hasn't got by name come with it; one it has keeps the
-    // project's definition, as its subcategories keep the project's style.
+    // The line patterns it uses (its nested families' too) that the project hasn't got by name come with it; one it has
+    // keeps the project's definition, as its subcategories keep the project's style; one it only carries stays out.
     m.merge_line_patterns(&f);
     Ok(json!({"name": to, "family": f, "options": f.options_json(), "warnings": warnings, "deleted_dimensions": patches.dimensions_dropped,
         "shared_conflicts": patches.shared_asked, "shared_loaded": shared_takes.iter().map(|(n, _)| n).collect::<Vec<_>>()}))
