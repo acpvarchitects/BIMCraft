@@ -1,15 +1,17 @@
-//! Shaped walls (HBIM, option A: batter): each face of a wall may lean or curve up its height while the wall keeps its location
-//! line, type, height, joins, openings and room bounding. A face's shape is an offset along its outward normal at each
-//! height above the wall's base; only the variable layer (the core) takes up the change, its finish layers keeping their
-//! thickness. The solid is the unshaped one (its prisms, caps and openings) deformed: a point on a face or a layer's
-//! boundary moves square to the wall by that offset at its height, and a point on a cap slides along the cap, so a join
-//! with a straight neighbour keeps sharing its mitre with no gap.
+//! A wall's two side faces can have independent batter profiles or a surveyed surface of flat facets.
+//! Displacement is measured out from the nominal face at a station along the axis and a height above base.
+//! The designated variable layer absorbs the change while the other layers retain their thickness. The wall's
+//! prisms, caps and openings deform together, and attached ends slide along their joins.
 
 use serde::{Deserialize, Serialize};
 
 use super::{Axis, Plane};
 use crate::geom::{self, P2};
-use crate::model::{Function, Id, Layer, MAX_COORD, Model, Wall};
+use crate::model::{Function, Id, Layer, MAX_COORD, Model, Shape, Wall};
+
+use super::shape_points::PointField;
+pub use super::shape_points::{face_offset_at, face_outline, face_point, face_point_with_offset, face_triangles, face_uv, points_error};
+pub(crate) use super::shape_points::{face_offsets, facet_breaks, facet_plane};
 
 /// The most points a face's profile may list.
 pub const MAX_PROFILE: usize = 64;
@@ -29,6 +31,10 @@ pub struct WallShape {
 impl WallShape {
     pub fn is_empty(&self) -> bool {
         self.exterior.is_none() && self.interior.is_none()
+    }
+
+    pub fn has_points(&self) -> bool {
+        [&self.exterior, &self.interior].into_iter().any(|f| matches!(f, Some(FaceShape::Points(_))))
     }
 
     pub fn face(&self, face: Face) -> &Option<FaceShape> {
@@ -63,19 +69,22 @@ impl Face {
     }
 }
 
-/// How a face departs from plumb. One kind for now; points and split lines on a face (flat triangles) come as another.
+/// How a face departs from plumb.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum FaceShape {
     Batter(Batter),
+    /// Points and split lines in (station, height above base), with each point's `z` measured outward.
+    Points(Shape),
 }
 
 impl FaceShape {
-    /// How far the face stands out (negative: in) along its outward normal `h` mm above the wall's base, of a wall
-    /// `height` mm tall by its own constraints.
+    /// How far the batter stands out along its normal, `h` mm above the wall's base. For a face shaped by points,
+    /// use [`face_offset_at`] to evaluate the displacement at a station and height.
     pub fn offset(&self, h: f64, height: f64) -> f64 {
         match self {
             FaceShape::Batter(b) => b.offset(h, height),
+            FaceShape::Points(_) => 0.0,
         }
     }
 
@@ -83,6 +92,7 @@ impl FaceShape {
     pub fn knots(&self) -> Vec<f64> {
         match self {
             FaceShape::Batter(b) => b.profile.iter().map(|p| p[0]).collect(),
+            FaceShape::Points(_) => Vec::new(),
         }
     }
 }
@@ -159,8 +169,8 @@ impl Batter {
     }
 }
 
-/// Which band of a wall's boundaries takes up a shaped face's change: the thickest structure layer, else the thickest
-/// layer, else (no layers) the whole wall.
+/// Which band takes up a shaped face's change: the marked layer, otherwise the thickest structure layer, then the
+/// thickest layer. An unlayered wall varies across its full thickness.
 pub fn variable_layer(layers: &[Layer]) -> usize {
     let thickest = |pick: &dyn Fn(&Layer) -> bool| {
         layers
@@ -170,7 +180,12 @@ pub fn variable_layer(layers: &[Layer]) -> usize {
             .max_by(|(i, a), (j, b)| a.thickness.total_cmp(&b.thickness).then(j.cmp(i)))
             .map(|(k, _)| k)
     };
-    thickest(&|l| l.function == Function::Structure).or_else(|| thickest(&|_| true)).unwrap_or(0)
+    layers
+        .iter()
+        .position(|l| l.variable)
+        .or_else(|| thickest(&|l| l.function == Function::Structure))
+        .or_else(|| thickest(&|_| true))
+        .unwrap_or(0)
 }
 
 /// A shaped wall's deformation: where a point of its unshaped solid goes at a height. Of a plumb wall ending on a shaped
@@ -179,8 +194,9 @@ pub(crate) struct Shaper {
     axis: Axis,
     base: f64,
     height: f64,
-    exterior: Option<FaceShape>,
-    interior: Option<FaceShape>,
+    exterior: Option<Batter>,
+    interior: Option<Batter>,
+    fields: [Option<PointField>; 2],
     /// Its faces' and layers' boundaries, mm to the left of its location line, exterior first.
     bounds: Vec<f64>,
     /// The band of `bounds` that stretches.
@@ -218,14 +234,27 @@ impl Shaper {
     }
 
     fn own(m: &Model, w: &Wall) -> Shaper {
+        let fields = [Face::Exterior, Face::Interior].map(|face| match w.shape.face(face) {
+            Some(FaceShape::Points(s)) => PointField::new(face_outline(m, w), s).ok(),
+            _ => None,
+        });
+        Self::with_fields(m, w, fields)
+    }
+
+    fn with_fields(m: &Model, w: &Wall, fields: [Option<PointField>; 2]) -> Shaper {
         let layers = m.type_layers("wall", &w.type_name);
         let base = m.own_base(w);
+        let batter = |face| match w.shape.face(face) {
+            Some(FaceShape::Batter(b)) => Some(b.clone()),
+            _ => None,
+        };
         Shaper {
             axis: Axis::of(w),
             base,
             height: m.own_top(w) - base,
-            exterior: w.shape.exterior.clone(),
-            interior: w.shape.interior.clone(),
+            exterior: batter(Face::Exterior),
+            interior: batter(Face::Interior),
+            fields,
             bounds: super::boundaries(m, w),
             var: if layers.is_empty() { 0 } else { variable_layer(layers) },
             caps: Default::default(),
@@ -255,15 +284,22 @@ impl Shaper {
 
     /// How far the exterior and the interior face stand out at height `z`, each along its own outward normal.
     pub(crate) fn shifts(&self, z: f64) -> (f64, f64) {
+        self.shifts_at(self.axis.length() / 2.0, z)
+    }
+
+    fn shifts_at(&self, station: f64, z: f64) -> (f64, f64) {
         let h = z - self.base;
-        let at = |f: &Option<FaceShape>| f.as_ref().map_or(0.0, |f| f.offset(h, self.height));
-        (at(&self.exterior), at(&self.interior))
+        let at = |n: usize, f: &Option<Batter>| {
+            let uv = P2(station, h);
+            self.fields[n].as_ref().map_or_else(|| f.as_ref().map_or(0.0, |f| f.offset(h, self.height)), |f| f.plane(uv).at(uv))
+        };
+        (at(0, &self.exterior), at(1, &self.interior))
     }
 
     /// The heights where its faces' offsets bend, or those of the face it ends on, absolute.
     pub(crate) fn knots(&self) -> Vec<f64> {
         let mut out: Vec<f64> =
-            [&self.exterior, &self.interior].into_iter().flatten().flat_map(FaceShape::knots).map(|h| self.base + h).collect();
+            [&self.exterior, &self.interior].into_iter().flatten().flat_map(|b| &b.profile).map(|p| self.base + p[0]).collect();
         for c in &self.caps {
             if let Some((host, _)) = &c.host {
                 out.extend(host.knots());
@@ -276,7 +312,11 @@ impl Shaper {
 
     /// Where the line `off` mm to the left of the location line lies at height `z`.
     pub(crate) fn offset(&self, off: f64, z: f64) -> f64 {
-        let (de, di) = self.shifts(z);
+        self.offset_at(off, self.axis.length() / 2.0, z)
+    }
+
+    pub(crate) fn offset_at(&self, off: f64, station: f64, z: f64) -> f64 {
+        let (de, di) = self.shifts_at(station, z);
         let (Some(&a), Some(&b)) = (self.bounds.get(self.var), self.bounds.get(self.var + 1)) else { return off + de };
         if off >= a - 1e-9 {
             off + de
@@ -288,16 +328,111 @@ impl Shaper {
         }
     }
 
-    /// How a face at `z` stands, the exterior's (or the interior's) offset to the left of the location line and how it
-    /// leans: mm it moves out along its outward normal for each mm up.
-    pub(crate) fn face(&self, exterior: bool, z: f64) -> (f64, f64) {
-        let (Some(&ext), Some(&int)) = (self.bounds.first(), self.bounds.last()) else { return (0.0, 0.0) };
+    /// Face offset to the left of the axis and its outward displacement gradient along and up the wall.
+    pub(crate) fn face(&self, exterior: bool, station: f64, z: f64) -> (f64, P2) {
+        let (Some(&ext), Some(&int)) = (self.bounds.first(), self.bounds.last()) else { return (0.0, P2::default()) };
         let off = if exterior { ext } else { int };
+        let at = P2(station, z - self.base);
+        if let Some(field) = &self.fields[usize::from(!exterior)] {
+            let plane = field.plane(at);
+            let sign = if exterior { 1.0 } else { -1.0 };
+            return (off + sign * plane.at(at), plane.g);
+        }
         let lean = |z: f64| {
-            let (de, di) = self.shifts(z);
+            let (de, di) = self.shifts_at(station, z);
             if exterior { de } else { di }
         };
-        (self.offset(off, z), (lean(z + 0.5) - lean(z - 0.5)).clamp(-1e6, 1e6))
+        (self.offset_at(off, station, z), P2(0.0, (lean(z + 0.5) - lean(z - 0.5)).clamp(-1e6, 1e6)))
+    }
+
+    /// Identify side triangles by their position on a surveyed facet, even when it turns steeply.
+    pub(crate) fn side_at(&self, p: [f64; 3], normal: [f64; 3]) -> Option<Face> {
+        let (s, off) = self.axis.project(P2(p[0], p[1]));
+        let along = self.axis.tangent(s);
+        let across = P2(normal[0], normal[1]).dot(along.perp());
+        if across.abs() < 1e-10 {
+            return None;
+        }
+        let exterior = across > 0.0;
+        let side = if exterior { Face::Exterior } else { Face::Interior };
+        let (expected, _) = self.face(exterior, s, p[2]);
+        ((expected - off).abs() <= 1e-3).then_some(side)
+    }
+
+    fn uv(&self, p: [f64; 3]) -> P2 {
+        let q = P2(p[0], p[1]);
+        let along = if self.axis.arc().is_none() { (q - self.axis.start).dot(self.axis.tangent(0.0)) } else { self.axis.project(q).0 };
+        P2(along, p[2] - self.base)
+    }
+
+    fn fields(&self) -> impl Iterator<Item = (&Shaper, &PointField)> {
+        self.fields.iter().flatten().map(move |f| (self, f)).chain(
+            self.caps.iter().filter_map(|c| c.host.as_ref()).flat_map(|(s, _)| s.fields.iter().flatten().map(move |f| (s.as_ref(), f))),
+        )
+    }
+
+    fn spatial(&self) -> bool {
+        self.fields().next().is_some()
+    }
+
+    fn facets(&self, n: usize) -> Vec<super::shape_points::Facet> {
+        if let Some(field) = &self.fields[n] {
+            return field.facets.clone();
+        }
+        let face = if n == 0 { &self.exterior } else { &self.interior };
+        let mut heights = vec![0.0];
+        heights.extend(face.iter().flat_map(|b| b.profile.iter().map(|p| p[0])).filter(|h| *h > 0.0 && *h < self.height));
+        heights.push(self.height);
+        let length = self.axis.length();
+        let shift = |h| face.as_ref().map_or(0.0, |f| f.offset(h, self.height));
+        heights
+            .windows(2)
+            .flat_map(|h| {
+                let (lo, hi) = (h[0], h[1]);
+                let g = (shift(hi) - shift(lo)) / (hi - lo);
+                let plane = Plane { z: shift(lo) - g * lo, g: P2(0.0, g) };
+                let (a, b, c, d) = (P2(0.0, lo), P2(length, lo), P2(length, hi), P2(0.0, hi));
+                [([a, b, c], plane), ([a, c, d], plane)]
+            })
+            .collect()
+    }
+
+    fn thickness(&self, nominal: f64) -> (f64, f64, f64) {
+        super::shape_points::thickness(&self.facets(0), &self.facets(1), nominal, self.axis.length() * self.height)
+    }
+
+    fn intersect_face(&self, face: f64, z: f64, original: P2, a: P2, way: P2) -> Option<P2> {
+        let exterior = self.bounds.first().is_some_and(|off| *off == face);
+        let sign = if exterior { 1.0 } else { -1.0 };
+        let intersect = |s| {
+            let (moved, gradient) = self.face(exterior, s, z);
+            let tangent = self.axis.tangent(s);
+            let q = self.axis.at(s, moved);
+            let face_way = tangent + tangent.perp() * (sign * gradient.0);
+            geom::line_intersection(a, a + way, q, q + face_way)
+        };
+        let first = intersect(self.axis.project(original).0);
+        let Some(field) = &self.fields[usize::from(!exterior)] else { return first };
+        let on_face = |q: P2| {
+            let (s, off) = self.axis.project(q);
+            (off - self.offset_at(face, s, z)).abs() <= 1e-6
+        };
+        if first.is_some_and(on_face) {
+            return first;
+        }
+        // The intersection on the original facet can reach past a crease. Test each segment of the face at this height.
+        let length = self.axis.length();
+        let h = z - self.base;
+        let mut stations = vec![0.0];
+        stations.extend(field.breaks(P2(0.0, h), P2(length, h)).into_iter().map(|t| t * length));
+        stations.push(length);
+        stations
+            .windows(2)
+            .map(|w| (w[0] + w[1]) * 0.5)
+            .chain([-1.0, length + 1.0])
+            .filter_map(intersect)
+            .filter(|&q| on_face(q))
+            .min_by(|p, q| p.dist(original).total_cmp(&q.dist(original)))
     }
 
     /// `ring` (closed, or a line), each corner of a cap where a neighbour's face line runs on given twice: the face's end and
@@ -337,7 +472,7 @@ impl Shaper {
     /// onto the face it ends on.
     fn place(&self, p: P2, role: Role, z: f64) -> P2 {
         let (s, off) = self.axis.project(p);
-        let to = self.offset(off, z);
+        let to = self.offset_at(off, s, z);
         let (a, t) = (self.axis.at(s, to), self.axis.tangent(s));
         for cap in &self.caps {
             let n = cap.ring.len();
@@ -346,10 +481,7 @@ impl Shaper {
             }
             // On the face of a shaped wall it ends on: where that face is at this height.
             if let Some((host, face)) = &cap.host {
-                let (hs, _) = host.axis.project(p);
-                let moved = host.offset(*face, z);
-                let (q, way) = (host.axis.at(hs, moved), host.axis.tangent(hs));
-                return geom::line_intersection(a, a + t, q, q + way).unwrap_or(a);
+                return host.intersect_face(*face, z, p, a, t).unwrap_or(a);
             }
             if (to - off).abs() < 1e-9 {
                 return p;
@@ -403,6 +535,25 @@ impl Shaper {
 
     /// A ring (`closed`) or a line in plan as it lies at height `z`: a corner a face may move past given twice.
     pub(crate) fn ring_at(&self, ring: &[P2], z: f64, closed: bool) -> Vec<P2> {
+        let expanded;
+        let ring = if self.spatial() && ring.len() >= 2 {
+            let mut points = Vec::new();
+            let mut last = ring[0];
+            for (a, b) in geom::ring_edges(ring).take(if closed { ring.len() } else { ring.len() - 1 }) {
+                points.push(a);
+                let mut breaks: Vec<_> = self.fields().flat_map(|(s, f)| f.breaks(s.uv([a.0, a.1, z]), s.uv([b.0, b.1, z]))).collect();
+                breaks.sort_by(f64::total_cmp);
+                points.extend(breaks.into_iter().map(|k| a + (b - a) * k));
+                last = b;
+            }
+            if !closed {
+                points.push(last);
+            }
+            expanded = points;
+            &expanded
+        } else {
+            ring
+        };
         let mut out: Vec<P2> = self.expand(ring, closed).into_iter().map(|(p, role)| self.place(p, role, z)).collect();
         out.dedup_by(|a, b| a.dist(*b) < 1e-9);
         if closed && out.len() > 1 && out.first().zip(out.last()).is_some_and(|(a, b)| a.dist(*b) < 1e-9) {
@@ -425,6 +576,9 @@ impl Shaper {
         }
         if ring.len() < 3 {
             return Vec::new();
+        }
+        if self.spatial() {
+            return self.deform_mesh(&super::slant::closed(bottom.lift(&ring), top.lift(&ring)));
         }
         if geom::area(&ring) < 0.0 {
             ring.reverse();
@@ -492,6 +646,51 @@ impl Shaper {
         }
         out
     }
+
+    /// Subdivide at the displacement facets, then deform the triangles and retain their winding.
+    pub(crate) fn deform_mesh(&self, tris: &[[[f64; 3]; 3]]) -> Vec<[[f64; 3]; 3]> {
+        let place = |p: [f64; 3]| {
+            let q = self.point(P2(p[0], p[1]), p[2]);
+            [q.0, q.1, p[2]]
+        };
+        if !self.spatial() {
+            return tris.iter().map(|t| t.map(place)).collect();
+        }
+        let knots = self.knots();
+        let fields: Vec<_> = self.fields().collect();
+        let mut out = Vec::new();
+        for t in tris {
+            let mut pieces = vec![t.to_vec()];
+            for &z in &knots {
+                pieces = pieces.into_iter().flat_map(|p| super::shape_points::split(p, |q| q[2] - z)).collect();
+            }
+            for &(s, f) in &fields {
+                pieces = pieces.into_iter().flat_map(|p| f.partition(&p, |q| s.uv(q))).collect();
+            }
+            for p in pieces {
+                let mut push = |a, b, c| {
+                    let u = sub(b, a);
+                    let v = sub(c, a);
+                    let cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+                    if cross.iter().map(|x| x * x).sum::<f64>() > 1e-12 {
+                        out.push([a, b, c]);
+                    }
+                };
+                if let [a, b, c] = p.as_slice() {
+                    push(place(*a), place(*b), place(*c));
+                } else if p.len() > 3 {
+                    // Fan from the interior to keep every subdivision of a shared edge.
+                    let middle = std::array::from_fn(|i| p.iter().map(|q| q[i]).sum::<f64>() / p.len() as f64);
+                    let a = place(middle);
+                    let points: Vec<_> = p.into_iter().map(place).collect();
+                    for (&b, &c) in points.iter().zip(points.iter().cycle().skip(1)) {
+                        push(a, b, c);
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -511,6 +710,9 @@ pub fn volume(tris: &[[[f64; 3]; 3]]) -> f64 {
 pub fn thickness_range(m: &Model, w: &Wall) -> (f64, f64, f64) {
     let t = m.thickness(w);
     let Some(s) = Shaper::of(m, w) else { return (t, t, t) };
+    if w.shape.has_points() {
+        return s.thickness(t);
+    }
     let (lo, hi) = (m.base_z(w), m.top_z(w));
     let at = |z: f64| {
         let (de, di) = s.shifts(z);
@@ -532,6 +734,19 @@ pub fn thickness_range(m: &Model, w: &Wall) -> (f64, f64, f64) {
 
 /// How far either face of wall `w` stands out or in at most, mm, up its height: 0 unshaped.
 pub fn reach(m: &Model, w: &Wall) -> f64 {
+    if w.shape.has_points() {
+        let height = m.own_top(w) - m.own_base(w);
+        return [&w.shape.exterior, &w.shape.interior]
+            .into_iter()
+            .flatten()
+            .map(|f| match f {
+                FaceShape::Batter(b) => {
+                    b.profile.iter().filter(|p| p[0] < height).map(|p| p[1].abs()).fold(b.offset(height, height).abs(), f64::max)
+                }
+                FaceShape::Points(s) => s.points.iter().map(|p| p.z.abs()).fold(0.0, f64::max),
+            })
+            .fold(0.0, f64::max);
+    }
     let Some(s) = Shaper::of(m, w) else { return 0.0 };
     let (lo, hi) = (m.base_z(w), m.top_z(w));
     let mut zs = vec![lo, hi];
@@ -544,20 +759,44 @@ pub fn reach(m: &Model, w: &Wall) -> f64 {
 pub(crate) fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
     // A shaped face, and a slant or an edited profile, are two ways of shaping a wall that don't combine yet.
     if !w.shape.is_empty() && (w.slant != 0.0 || !w.profile.is_empty()) {
+        let shape = if w.shape.has_points() { "shaped" } else { "battered" };
         let what = if w.slant != 0.0 { "is slanted" } else { "has an edited profile" };
         return Err(format!(
-            "{who} has a battered face and {what}, which don't go together yet: take the batter off (`reset_wall_shape`), or make it upright with its plain profile (`modify {{id, slant: 0, profile: []}}`)"
+            "{who} has a {shape} face and {what}, which don't go together yet: reset the face shape (`reset_wall_shape`), or make it upright with its plain profile (`modify {{id, slant: 0, profile: []}}`)"
         ));
     }
-    for face in [Face::Exterior, Face::Interior] {
-        if let Some(FaceShape::Batter(b)) = w.shape.face(face) {
-            b.check().map_err(|e| format!("{who}: its {} face: {e}", face.name()))?;
-        }
+    let mut fields = [None, None];
+    for (i, face) in [Face::Exterior, Face::Interior].into_iter().enumerate() {
+        let valid = match w.shape.face(face) {
+            Some(FaceShape::Batter(b)) => b.check(),
+            Some(FaceShape::Points(s)) => {
+                if let Some(why) = points_error(m, w, face) {
+                    Err(why.to_string())
+                } else {
+                    super::shape_points::check_shape(face_outline(m, w), s).map(|f| fields[i] = Some(f))
+                }
+            }
+            None => Ok(()),
+        };
+        valid.map_err(|e| format!("{who}: its {} face: {e}", face.name()))?;
     }
-    let Some(s) = Shaper::of(m, w) else { return Ok(()) };
+    if w.shape.is_empty() {
+        return Ok(());
+    }
+    let s = Shaper::with_fields(m, w, fields);
     let layers = m.type_layers("wall", &w.type_name);
     let (a, b) = (s.bounds.get(s.var).copied().unwrap_or(0.0), s.bounds.get(s.var + 1).copied().unwrap_or(0.0));
     let thick = a - b;
+    if w.shape.has_points() {
+        let (min, _, _) = s.thickness(thick);
+        if min < -1e-6 {
+            return Err(format!(
+                "{who}: its variable layer {} would be {min:.1} mm thick: adjust the face offsets or thicken the layer",
+                s.var + 1
+            ));
+        }
+        return Ok(());
+    }
     let (lo, hi) = (m.base_z(w), m.top_z(w));
     let mut zs = vec![lo, hi];
     zs.extend(s.knots().into_iter().filter(|k| *k > lo && *k < hi));

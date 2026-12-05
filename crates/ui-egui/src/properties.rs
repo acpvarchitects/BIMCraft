@@ -133,8 +133,8 @@ fn relevant(e: &Value, key: &str) -> bool {
         (_, "slope") => e["extrusion"].is_null(),
         // A floor's joists run some way only once it's framed.
         (_, "framing_angle") => !e["framing"].is_null(),
-        // A wall's thickness up its height says something only where a face is shaped (battered).
-        (_, "thickness_min" | "thickness_max" | "thickness_avg") => e["shape"].is_object(),
+        // A wall's variable thickness and the layer that takes it up are relevant when a face is shaped.
+        (_, "thickness_min" | "thickness_max" | "thickness_avg" | "variable_layer") => e["shape"].is_object(),
         _ => true,
     }
 }
@@ -176,6 +176,7 @@ fn rows(category: &str) -> &'static [Row] {
             ("Dimensions", "thickness_min", msg!("Thinnest"), LengthShown),
             ("Dimensions", "thickness_max", msg!("Thickest"), LengthShown),
             ("Dimensions", "thickness_avg", msg!("Average Thickness"), LengthShown),
+            ("Dimensions", "variable_layer", msg!("Variable Layer"), Shown),
             (msg!("Other"), "start", msg!("Start"), Point),
             ("Other", "end", msg!("End"), Point),
             ("Dimensions", "volume_m3", "Volume", VolumeShown),
@@ -2596,6 +2597,9 @@ impl BimApp {
                     if !work_plane_row(label, based) {
                         continue;
                     }
+                    if key == "variable_layer" && ids.len() != 1 {
+                        continue;
+                    }
                     let val = &v[key];
                     // A length one element hasn't got (a straight wall's radius): no row.
                     if ids.len() == 1 && matches!(kind, LengthShown | LengthIf) && val.is_null() {
@@ -2625,6 +2629,21 @@ impl BimApp {
                         _ => name,
                     };
                     match kind {
+                        Shown if key == "variable_layer" => {
+                            let said = model.wall(id).map(|w| {
+                                let layers = model.type_layers("wall", &w.type_name);
+                                let layer = layers.get(bimcraft_core::walls::shape::variable_layer(layers));
+                                let (function, material, thickness) = layer.map_or((Function::Structure, "", model.thickness(w)), |l| {
+                                    (l.function, l.material.as_str(), l.thickness)
+                                });
+                                [t(function_name(function)), material, &units.with_unit(thickness)]
+                                    .into_iter()
+                                    .filter(|s| !s.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
+                            });
+                            ui.label(RichText::new(said.unwrap_or_default()).color(pal().muted));
+                        }
                         // A component's Work Plane, `Level : Level 1`: what it is on in the interface's words, its name as it is.
                         Shown if key == "work_plane" => {
                             let said = text(val);
@@ -3899,7 +3918,11 @@ impl BimApp {
                         }
                         if g == "Construction" && layered {
                             let (out, inward) = if d.category == "wall" { (msg!("Out"), msg!("In")) } else { ("Up", "Down") };
-                            let variable = matches!(d.category, "floor" | "roof");
+                            let variable = match d.category {
+                                "wall" => Some(msg!("Variable Layer")),
+                                "floor" | "roof" => Some(msg!("Takes up a shaped top's falls: one layer at most")),
+                                _ => None,
+                            };
                             tb.full(|ui| layer_editor(ui, &mut d.layers, model.units, &materials, (out, inward), variable));
                         }
                     }
@@ -4013,17 +4036,24 @@ impl BimApp {
 }
 
 /// A type's layers, exterior or top first: what each does, what it's made of (from the library),
-/// how thick; with `variable` (a floor's or a roof's), which one takes up a shaped top's falls; a new one on the outside, or on
+/// how thick; with `variable`, which one takes up changes in the shaped element's thickness; a new one on the outside, or on
 /// top, and each moved, or taken away.
-fn layer_editor(ui: &mut Ui, layers: &mut Vec<LayerRow>, units: Units, materials: &[String], (out, inward): (&str, &str), variable: bool) {
+fn layer_editor(
+    ui: &mut Ui,
+    layers: &mut Vec<LayerRow>,
+    units: Units,
+    materials: &[String],
+    (out, inward): (&str, &str),
+    variable: Option<&str>,
+) {
     ui.label(RichText::new(t("Layers")).strong());
     let mut action: Option<(usize, i8)> = None;
     let mut varied: Option<usize> = None;
-    Grid::new("type-layers").num_columns(if variable { 5 } else { 4 }).striped(true).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
+    Grid::new("type-layers").num_columns(if variable.is_some() { 5 } else { 4 }).striped(true).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
         let function = ui.label(RichText::new(t("Function")).color(pal().muted));
         let material = ui.label(RichText::new(t("Material")).color(pal().muted));
         let thickness = ui.label(RichText::new(t("Thickness")).color(pal().muted));
-        if variable {
+        if variable.is_some() {
             ui.label(RichText::new(t("Variable")).color(pal().muted));
         }
         ui.label("");
@@ -4052,8 +4082,8 @@ fn layer_editor(ui: &mut Ui, layers: &mut Vec<LayerRow>, units: Units, materials
             });
             c.response.labelled_by(material.id);
             ui.add_sized([70.0, 20.0], TextEdit::singleline(typed).hint_text(units.name())).labelled_by(thickness.id);
-            if variable
-                && ui.checkbox(var, t("Variable")).on_hover_text(t("Takes up a shaped top's falls: one layer at most")).changed()
+            if let Some(tip) = variable
+                && ui.checkbox(var, t("Variable")).on_hover_text(t(tip)).changed()
                 && *var
             {
                 varied = Some(k);

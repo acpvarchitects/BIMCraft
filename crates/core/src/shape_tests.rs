@@ -388,17 +388,17 @@ fn a_point_that_would_leave_the_screed_thinner_than_nothing_is_refused() {
 }
 
 #[test]
-fn only_one_layer_of_a_floor_or_roof_type_is_variable() {
+fn wall_floor_and_roof_types_accept_one_variable_layer() {
     let mut s = Session::new();
     let two = json!([{"thickness": 50, "variable": true}, {"thickness": 200, "variable": true}]);
-    let e = fails(&mut s, "type", json!({"category": "floor", "name": "Two", "layers": two}));
-    assert!(e.contains("one variable layer"), "{e}");
     let one = json!([{"thickness": 50, "variable": true}, {"thickness": 200}]);
-    for cat in ["wall", "ceiling"] {
-        let e = fails(&mut s, "type", json!({"category": cat, "name": "Odd", "layers": one}));
-        assert!(e.contains("variable"), "{cat}: {e}");
+    for cat in ["wall", "floor", "roof"] {
+        let e = fails(&mut s, "type", json!({"category": cat, "name": "Two", "layers": two}));
+        assert!(e.contains("one variable layer"), "{cat}: {e}");
+        run(&mut s, "type", json!({"category": cat, "name": "One", "layers": one}));
     }
-    run(&mut s, "type", json!({"category": "roof", "name": "Flat", "layers": one}));
+    let e = fails(&mut s, "type", json!({"category": "ceiling", "name": "Odd", "layers": one}));
+    assert!(e.contains("variable"), "{e}");
 }
 
 #[test]

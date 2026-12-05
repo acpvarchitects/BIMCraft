@@ -364,3 +364,104 @@ fn a_walls_end_hidden_by_a_join_is_not_listed() {
     let faces = s.model.faces_of(s.model.guid(a));
     assert!(faces.contains(&FaceId::Start) && !faces.contains(&FaceId::End), "{faces:?}");
 }
+
+#[test]
+fn a_point_shaped_wall_face_measures_and_lifts_over_its_facets() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})));
+    run(&mut s, "add_wall_face_point", json!({"id": w, "face": "exterior", "at": [3000, 1500], "z": 100}));
+    let ext = chart(&s, w, FaceId::Exterior);
+    let at = P2(3000.0, 600.0);
+    assert!(near3(ext.point(at), [3000.0, 140.0, 600.0], 1e-6));
+    let n = 1.0 / (1.0_f64 + (1.0_f64 / 15.0).powi(2)).sqrt();
+    assert!(near3(ext.normal(at), [0.0, n, -n / 15.0], 1e-8));
+    // Two samples less than a millimetre apart sit on opposite sides of the crease from the lower left corner.
+    let below = ext.frame(P2(1000.0, 499.9));
+    let above = ext.frame(P2(1000.0, 500.1));
+    assert!(near3(below.normal, [0.0, n, -n / 15.0], 1e-8));
+    assert!(near3(below.x, [1.0, 0.0, 0.0], 1e-8));
+    let k = 1.0 / (1.0_f64 + (1.0_f64 / 30.0).powi(2)).sqrt();
+    assert!(near3(above.normal, [-k / 30.0, k, 0.0], 1e-8));
+    assert!(near3(above.x, [k, k / 30.0, 0.0], 1e-8));
+    round_trips(&ext, &[at, P2(3000.0, 1500.0), P2(5900.0, 1700.0)]);
+    let area = 9e6 * ((1.0_f64 + (1.0_f64 / 30.0).powi(2)).sqrt() + 1.0 / n);
+    assert!(near(ext.area(), area, 1e-4));
+    assert!(near(ext.measure(&ext.outline[0], &[]).net(), area, 1e-4));
+    let ring = [P2(600.0, 1500.0), P2(5400.0, 1500.0), P2(3000.0, 2400.0)];
+    assert!(ext.lift(&ring, 0.0).iter().any(|p| near3(*p, [3000.0, 200.0, 1500.0], 1e-6)));
+    assert!(near(chart(&s, w, FaceId::Interior).area(), 18e6, 1e-6));
+}
+
+#[test]
+fn a_point_shaped_wall_round_trips_its_nominal_width_and_variable_layer_through_ifc() {
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "type",
+        json!({"category":"wall","name":"Surveyed masonry","layers":[
+            {"function":"structure","thickness":200},{"function":"finish","thickness":40,"variable":true}
+        ]}),
+    );
+    let w = first(&run(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"type":"Surveyed masonry","height":3000,"location":"centre"})));
+    run(
+        &mut s,
+        "edit_wall_face_shape",
+        json!({"id":w,"face":"exterior","points":[{"at":[0,0],"z":75},{"at":[2000,1500],"z":100}],
+        "lines":[{"a":[0,0],"b":[2000,1500]}]}),
+    );
+    use crate::ifc::{Origin, Schema};
+    for schema in [Schema::Ifc4, Schema::Ifc4x3, Schema::Ifc2x3] {
+        let file = crate::ifc::export_as(&s.model, Origin::Internal, schema);
+        let imported = crate::import::ifc(file.as_bytes(), "shaped wall").unwrap();
+        assert!(imported.skipped.is_empty(), "{:?}", imported.skipped);
+        let (id, wall) = imported
+            .model
+            .elements
+            .iter()
+            .find_map(|(id, e)| match e {
+                crate::model::Element::Wall(w) => Some((*id, w)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(near(imported.model.thickness(wall), 240.0, 1e-6));
+        let layers = imported.model.type_layers("wall", &wall.type_name);
+        assert_eq!(layers.iter().map(|l| l.variable).collect::<Vec<_>>(), [false, true]);
+        let original = chart(&s, w, FaceId::Exterior);
+        let restored = imported.model.face_chart(imported.model.guid(id), FaceId::Exterior).unwrap();
+        for at in [P2(0., 0.), P2(2000., 1500.), P2(3100., 2100.)] {
+            assert!(near3(restored.point(at), original.point(at), 1e-4));
+        }
+        assert!(near(restored.area(), original.area(), 1e-4));
+    }
+}
+
+#[test]
+fn a_shaped_walls_caps_measure_the_changes_along_its_perimeter() {
+    let mut s = Session::new();
+    run(&mut s, "type", json!({"category": "wall", "name": "Caps", "thickness": 200}));
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "type": "Caps", "height": 3000, "location": "centre"})));
+    run(
+        &mut s,
+        "edit_wall_face_shape",
+        json!({"id": w, "face": "exterior", "points": [{"at": [0, 1500], "z": 120}, {"at": [6000, 1500], "z": 60},
+            {"at": [3000, 3000], "z": 80}]}),
+    );
+    run(&mut s, "add_wall_face_point", json!({"id": w, "face": "interior", "at": [3000, 0], "z": -40}));
+    let top = chart(&s, w, FaceId::Top);
+    let bottom = chart(&s, w, FaceId::Bottom);
+    let start = chart(&s, w, FaceId::Start);
+    let end = chart(&s, w, FaceId::End);
+    // Each displaced midpoint adds or removes a triangle from the original rectangle.
+    for (cap, expected) in [
+        (&top, 6000.0 * (200.0 + 80.0 / 2.0)),
+        (&bottom, 6000.0 * (200.0 - 40.0 / 2.0)),
+        (&start, 3000.0 * (200.0 + 120.0 / 2.0)),
+        (&end, 3000.0 * (200.0 + 60.0 / 2.0)),
+    ] {
+        assert!(near(cap.area(), expected, 1e-6), "{:?}: {} against {expected}", cap.face, cap.area());
+    }
+    assert!(near(top.measure(&square(2980.0, 140.0, 20.0), &[]).net(), 400.0, 1e-6));
+    assert!(near(bottom.measure(&square(2980.0, -90.0, 20.0), &[]).outside, 400.0, 1e-6));
+    assert!(near(start.measure(&square(-80.0, 1490.0, 20.0), &[]).net(), 400.0, 1e-6));
+    assert!(near3(start.point(P2(-120.0, 1500.0)), [0.0, 220.0, 1500.0], 1e-6));
+}

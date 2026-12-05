@@ -1710,8 +1710,8 @@ fn highest(pts: &[P3]) -> P3 {
     pts.iter().copied().max_by(|a, b| a[2].total_cmp(&b[2])).unwrap_or_default()
 }
 
-/// The longest wall shape a file's text may hold: a profile of the most points, written out.
-const MAX_SHAPE_TEXT: usize = 16 * 1024;
+/// Allow both faces at their point and split limits, including identifiers and full-precision coordinates.
+const MAX_SHAPE_TEXT: usize = 2 * (crate::model::MAX_SHAPE_POINTS + crate::model::MAX_SPLIT_LINES) * 256;
 
 /// The authored wall fields, bounded even when a property set has many unknown values or targets.
 #[derive(Clone, Default)]
@@ -1719,8 +1719,10 @@ struct WallProps<'a> {
     location: Option<Location>,
     attach_top: Option<&'a str>,
     attach_base: Option<&'a str>,
-    /// Its faces' shapes (a batter), as BIMCraft wrote them: the body is triangles that say no more.
-    shape: Option<crate::walls::shape::WallShape>,
+    nominal_width: Option<f64>,
+    variable_layer: Option<usize>,
+    /// A property set can be shared by many products. Keep one copy until each wall is read.
+    shape: Option<Arc<crate::walls::shape::WallShape>>,
 }
 
 /// A wall as the file has it, before walls that nearly meet are made to meet.
@@ -2244,17 +2246,29 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
         // Fixed-size borrowed fields prevent unknown-property count from multiplying the target fan-out.
         let mut said = WallProps::default();
         for p in refs(set.args.get(4)).into_iter().filter_map(e).filter(|p| p.name == "IFCPROPERTYSINGLEVALUE") {
-            let Some(value) = text(p.args.get(2)) else { continue };
+            let value = p.args.get(2);
             match text(p.args.first()) {
-                Some("Location") => said.location = Location::from_name(value),
-                Some("AttachTop") => said.attach_top = Some(value),
-                Some("AttachBase") => said.attach_base = Some(value),
-                Some("Shape") if value.len() <= MAX_SHAPE_TEXT => {
-                    said.shape = serde_json::from_str::<crate::walls::shape::WallShape>(value).ok().filter(|sh| {
-                        [&sh.exterior, &sh.interior].into_iter().flatten().all(|f| match f {
-                            crate::walls::shape::FaceShape::Batter(b) => b.check().is_ok(),
+                Some("Location") => said.location = text(value).and_then(Location::from_name),
+                Some("AttachTop") => said.attach_top = text(value),
+                Some("AttachBase") => said.attach_base = text(value),
+                Some("NominalWidth") => said.nominal_width = r.len(value).filter(|t| *t > 0.0 && *t <= MAX_COORD),
+                Some("VariableLayerIndex") => {
+                    said.variable_layer =
+                        real(value).filter(|i| i.fract() == 0.0 && (0.0..MAX_LAYERS as f64).contains(i)).map(|i| i as usize);
+                }
+                Some("Shape") => {
+                    let Some(json) = text(value).filter(|v| v.len() <= MAX_SHAPE_TEXT) else { continue };
+                    said.shape = serde_json::from_str::<crate::walls::shape::WallShape>(json)
+                        .ok()
+                        .filter(|sh| {
+                            [&sh.exterior, &sh.interior].into_iter().flatten().all(|f| match f {
+                                crate::walls::shape::FaceShape::Batter(b) => b.check().is_ok(),
+                                crate::walls::shape::FaceShape::Points(s) => {
+                                    s.points.len() <= crate::model::MAX_SHAPE_POINTS && s.lines.len() <= crate::model::MAX_SPLIT_LINES
+                                }
+                            })
                         })
-                    })
+                        .map(Arc::new);
                 }
                 _ => {}
             }
@@ -2447,7 +2461,8 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             continue;
         }
         // Its faces where they lean or curve up it (a battered wall): as thick as its base, each face a profile.
-        let shape = wall_props.get(&id).and_then(|p| p.shape.clone()).unwrap_or_default();
+        let said = wall_props.get(&id);
+        let shape = said.and_then(|p| p.shape.as_deref()).cloned().unwrap_or_default();
         let (c0, c1) = match shape.is_empty() {
             true => (c0, c1),
             false => span(pts.iter().filter(|p| (p[2] - z0).abs() <= 0.5).map(|p| (r.flat(*p) - a).dot(n))).unwrap_or((c0, c1)),
@@ -2458,13 +2473,21 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
             axis.as_deref().is_some_and(|x| matches!(x, [p, .., q] if faced(r.flat(*p), r.flat(*q)) == (r.flat(*p), r.flat(*q))))
         });
         let mid = if location.is_some() { P2(0.0, 0.0) } else { n * ((c0 + c1) / 2.0) };
-        let t = (c1 - c0) * 100.0;
-        let t = t.round() / 100.0;
+        let measured = ((c1 - c0) * 100.0).round() / 100.0;
+        let t = if shape.has_points() { said.and_then(|p| p.nominal_width).unwrap_or(measured) } else { measured };
         let base = label(id).unwrap_or_else(|| format!("Imported - {}mm", num(t)));
-        let Some((t, layers)) = made_of(id, t) else {
+        let Some((t, mut layers)) = made_of(id, t) else {
             seen.remove(&id);
             continue;
         };
+        if shape.has_points()
+            && let Some(index) = said.and_then(|p| p.variable_layer)
+            && layers.get(index).is_some_and(|l| l.thickness > 0.0)
+        {
+            for (i, layer) in layers.iter_mut().enumerate() {
+                layer.variable = i == index;
+            }
+        }
         let type_name = kind(
             &mut m.types.wall,
             &base,
