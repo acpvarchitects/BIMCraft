@@ -27,14 +27,16 @@ pub(crate) fn drawn(m: &Model, view: Id, category: &str) -> BTreeSet<Id> {
         .collect()
 }
 
-/// Where a legend placed with `legend: true` stands in view `view`: a section's or an elevation's top left, at its start
-/// and over the highest it shows; a plan's, its crop's top left or else its extent's; a 3D view's, 10 mm of paper in from
-/// its picture's corner.
-fn default_corner(m: &Model, view: Id) -> P2 {
+/// Where a legend placed with `legend: true` stands in view `view`, `rows` rows tall: a section's or an elevation's over
+/// what it shows, its bottom a little above the highest of it, at its start; a plan's at its crop's top left or else its
+/// extent's; a 3D view's 10 mm of paper in from its picture's corner.
+fn default_corner(m: &Model, view: Id, rows: usize) -> P2 {
+    // How tall it is, mm in the model: its rows and its title, laid out in px of a sheet at the view's scale.
+    let tall = (16.0 + 18.0 * (rows + 1) as f64 + 8.0) / crate::sheet::DENSITY * graphics::scale_of(m, view);
     match m.elements.get(view) {
         Some(Element::Section(_) | Element::Elevation(_) | Element::DetailView(_)) => match crate::render::crop_region(m, view) {
             Some([lo, hi]) => P2(lo.0, hi.1),
-            None => P2(0.0, crate::render::section_heights(m, view)[1]),
+            None => P2(0.0, crate::render::section_heights(m, view)[1] + tall),
         },
         Some(Element::Level(_) | Element::PlanView(_)) => {
             let ring = crate::render::crop_region(m, view).map_or_else(|| crate::render::plan_extent(m, view), |[lo, hi]| vec![lo, hi]);
@@ -110,7 +112,13 @@ pub(super) fn colour_fill(s: &mut Session, p: &Value) -> R {
             None => {}
             v if absent(v) => fill.legend = None,
             Some(Value::Bool(false)) => fill.legend = None,
-            Some(Value::Bool(true)) => fill.legend = Some(view.map_or(P2(10.0, 10.0), |v| default_corner(m, v))),
+            Some(Value::Bool(true)) => {
+                let rows = match view {
+                    Some(v) if !fill.by.is_empty() => colour_fill::legend(m, &cat, &fill, &drawn(m, v, &cat)).len(),
+                    _ => 0,
+                };
+                fill.legend = Some(view.map_or(P2(10.0, 10.0), |v| default_corner(m, v, rows)));
+            }
             Some(v) => {
                 let at = serde_json::from_value::<[f64; 2]>(v.clone())
                     .map_err(|_| bad(c, format!("`legend` is where its top left corner stands, [x, y] mm, or null, not {v}")))?;
