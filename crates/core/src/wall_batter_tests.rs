@@ -50,6 +50,104 @@ fn near(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol
 }
 
+#[test]
+fn wall_face_subelements_keep_ids_through_edit_file_roundtrip_and_undo() {
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    run(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [1200, 1400], "z": 80}));
+    run(&mut s, "add_wall_face_split_line", json!({"id": id, "face": "exterior", "a": [1200, 1400], "b": [4000, 1400]}));
+    let before = run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "exterior"}));
+    assert_eq!(before["corners"].as_array().unwrap().len(), 4);
+    assert_eq!(before["points"].as_array().unwrap().len(), 2);
+    assert_eq!(before["points"][1]["z"].as_f64(), Some(0.0));
+    let line_id = before["lines"][0]["id"].as_u64().unwrap();
+    let point_id = before["points"][0]["id"].as_u64().unwrap();
+    assert!(point_id > id && line_id > id && point_id != line_id, "{before}");
+    let mut points = before["points"].clone();
+    points[0]["z"] = json!(40);
+    run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "exterior", "points": points, "lines": before["lines"]}));
+    let after = run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "exterior"}));
+    assert_eq!(after["points"][0]["id"], point_id);
+    assert_eq!(after["points"][0]["z"].as_f64(), Some(40.0));
+    assert_eq!(after["lines"][0]["id"], line_id);
+    let (back, skipped) = crate::model::Model::read(&s.model.to_json().unwrap()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(back.wall(id).unwrap().shape, wall_of(&s, id).shape);
+    run(&mut s, "reset_wall_shape", json!({"id": id, "face": "exterior"}));
+    assert!(wall_of(&s, id).shape.is_empty());
+    run(&mut s, "undo", json!({}));
+    assert_eq!(run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "exterior"})), after);
+}
+
+#[test]
+fn wall_face_subelements_refuse_crossings_outside_points_and_incompatible_wall_shapes() {
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    fails(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [4200, 1500], "z": 40}));
+    fails(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [2000, 1500], "z": -350}));
+    run(&mut s, "add_wall_face_split_line", json!({"id": id, "face": "exterior", "a": [0, 0], "b": [4000, 3000]}));
+    fails(&mut s, "add_wall_face_split_line", json!({"id": id, "face": "exterior", "a": [4000, 0], "b": [0, 3000]}));
+    fails(&mut s, "batter", json!({"id": id, "face": "exterior", "top": -30}));
+    fails(&mut s, "modify", json!({"id": id, "slant": 10}));
+    run(&mut s, "reset_wall_shape", json!({"id": id}));
+    run(&mut s, "batter", json!({"id": id, "face": "exterior", "top": -30}));
+    fails(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [2000, 1500]}));
+    run(&mut s, "add_wall_face_point", json!({"id": id, "face": "interior", "at": [2000, 1500], "z": 30}));
+}
+
+#[test]
+fn a_wall_face_uses_the_variable_layer_marked_in_its_type() {
+    let mut s = Session::new();
+    let layers = json!([
+        {"function": "finish", "thickness": 80, "variable": true},
+        {"function": "structure", "thickness": 200},
+        {"function": "finish", "thickness": 20},
+    ]);
+    run(&mut s, "type", json!({"category": "wall", "name": "Layered", "layers": layers}));
+    let id = run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "type": "Layered", "height": 3000}))["ids"][0].as_u64().unwrap();
+    assert_eq!(run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "exterior"}))["variable_layer"], 0);
+    run(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [2000, 1500], "z": -75}));
+    fails(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [2000, 1500], "z": -85}));
+    let before = run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "exterior"}));
+    let mut layers = layers;
+    layers[1]["variable"] = json!(true);
+    fails(&mut s, "type", json!({"category": "wall", "name": "Layered", "layers": layers}));
+    layers[1]["variable"] = json!(false);
+    layers[0]["thickness"] = json!(60);
+    run(&mut s, "type", json!({"category": "wall", "name": "Thin Variable Layer", "layers": layers}));
+    fails(&mut s, "modify", json!({"id": id, "type": "Thin Variable Layer"}));
+    layers[0]["variable"] = json!(false);
+    layers[1]["variable"] = json!(true);
+    run(&mut s, "type", json!({"category": "wall", "name": "Variable Core", "layers": layers}));
+    run(&mut s, "modify", json!({"id": id, "type": "Variable Core"}));
+    let retyped = run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "exterior"}));
+    assert_eq!(retyped["variable_layer"], 1);
+    assert_eq!(retyped["points"], before["points"]);
+}
+
+#[test]
+fn a_wall_face_shape_follows_flip_mirror_and_copy() {
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    run(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [1200, 1400], "z": 80}));
+    run(&mut s, "add_wall_face_split_line", json!({"id": id, "face": "exterior", "a": [0, 0], "b": [1200, 1400]}));
+    run(&mut s, "flip", json!({"ids": [id]}));
+    let flipped = run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "interior"}));
+    assert_eq!(flipped["points"][0]["at"], json!([2800.0, 1400.0]));
+    assert_eq!(flipped["lines"][0]["a"], json!([4000.0, 0.0]));
+    run(&mut s, "mirror", json!({"ids": [id], "axis": [[0, 0], [0, 1000]], "copy": false}));
+    let mirrored = run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "interior"}));
+    assert_eq!(mirrored["points"][0]["at"], json!([1200.0, 1400.0]));
+    assert_eq!(mirrored["points"][0]["id"], flipped["points"][0]["id"]);
+    let copy = run(&mut s, "copy", json!({"ids": [id], "by": [0, 5000]}))["ids"][0].as_u64().unwrap();
+    let copied = run(&mut s, "edit_wall_face_shape", json!({"id": copy, "face": "interior"}));
+    assert_eq!(copied["points"][0]["at"], mirrored["points"][0]["at"]);
+    assert_ne!(copied["points"][0]["id"], mirrored["points"][0]["id"]);
+    assert_ne!(copied["lines"][0]["id"], mirrored["lines"][0]["id"]);
+    assert_eq!(run(&mut s, "edit_wall_face_shape", json!({"id": id, "face": "interior"})), mirrored);
+    assert!(fails(&mut s, "split", json!({"id": id, "at": [-2000, 0]})).contains("reset_wall_shape"));
+}
+
 /// Every edge of `tris` is used once each way: the solid is closed, with no gap.
 fn closed(tris: &[[[f64; 3]; 3]]) -> bool {
     let key = |p: [f64; 3]| p.map(|x| (x * 1e3).round() as i64);
@@ -70,6 +168,73 @@ fn closed(tris: &[[[f64; 3]; 3]]) -> bool {
 fn meshes(s: &Session, id: u64, openings: bool) -> Vec<Vec<[[f64; 3]; 3]>> {
     let prisms = crate::walls::prisms(&s.model, id, openings);
     crate::walls::shaped_meshes(&s.model, id, &prisms, None).expect("shaped")
+}
+
+#[test]
+fn a_wall_face_point_makes_a_closed_solid_with_the_expected_volume_and_plan_crease() {
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    run(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [2000, 1500], "z": 100}));
+    let meshes = meshes(&s, id, false);
+    assert!(!meshes.is_empty() && meshes.iter().all(|m| closed(m)));
+    assert!(meshes.iter().flatten().flatten().any(|p| p.iter().zip([2000.0, 250.0, 1500.0]).all(|(a, b)| near(*a, b, 1e-6))));
+    // The deformation adds a pyramid with base area 4000 × 3000 and depth 100.
+    assert!(near(volume(&s, id, false), 4.0e9, 1.0));
+    let w = wall_of(&s, id);
+    let (min, max, mean) = crate::walls::shape::thickness_range(&s.model, w);
+    assert!(near(min, 300.0, 1e-6) && near(max, 400.0, 1e-6) && near(mean, 1000.0 / 3.0, 1e-6));
+    let outline = crate::walls::outline(&s.model, id);
+    let cut = crate::walls::at_height(&s.model, id, outline, 1500.0, None);
+    assert!(cut.iter().any(|p| p.dist(P2(2000.0, 250.0)) < 1e-6));
+    assert!(crate::geom::contains(&cut, P2(2000.0, 240.0)));
+    assert!(!crate::geom::contains(&cut, P2(500.0, 240.0)));
+}
+
+#[test]
+fn a_wall_face_shape_changes_the_width_removed_by_a_door() {
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    let door = run(&mut s, "door", json!({"wall": id, "offset": 2000}))["id"].as_u64().unwrap();
+    let all = run(&mut s, "elements", json!({"category": "doors"}));
+    let opening = all["elements"].as_array().unwrap().iter().find(|e| e["id"] == door).unwrap();
+    let (width, height) = (opening["width"].as_f64().unwrap(), opening["height"].as_f64().unwrap());
+    run(
+        &mut s,
+        "edit_wall_face_shape",
+        json!({
+            "id": id, "face": "exterior",
+            "points": [{"at": [2000, 0], "z": 100}, {"at": [2000, 3000], "z": 100}],
+            "lines": [{"a": [2000, 0], "b": [2000, 3000]}]
+        }),
+    );
+    assert!(meshes(&s, id, true).iter().all(|m| closed(m)));
+    let expected_gross = 4000.0 * 3000.0 * 350.0;
+    let removed = width * height * (400.0 - 0.0125 * width);
+    assert!(near(volume(&s, id, false), expected_gross, 1.0));
+    assert!(near(volume(&s, id, true), expected_gross - removed, 1.0));
+}
+
+#[test]
+fn a_wall_face_with_a_steep_facet_keeps_its_side_for_hosting_and_paint() {
+    use crate::hosting::FaceRole;
+    use crate::view3d::{Camera, Scene};
+
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    run(&mut s, "add_wall_face_point", json!({"id": id, "face": "exterior", "at": [400, 100], "z": 1000}));
+    let at = s.model.face_at(s.model.guid(id), FaceRole::Exterior, [400.0, 50.0]).unwrap();
+    assert!(at.normal[1] > 0.0 && at.normal[1] < 0.5, "{at:?}");
+    assert_eq!(s.model.face_role(id, at.point, at.normal), Some(FaceRole::Exterior));
+    let interior = s.model.face_at(s.model.guid(id), FaceRole::Interior, [400.0, 50.0]).unwrap();
+    assert_eq!(s.model.face_role(id, interior.point, interior.normal), Some(FaceRole::Interior));
+    let reveal = [interior.point[0], interior.point[1] + 30.0, interior.point[2]];
+    assert_eq!(s.model.face_role(id, reveal, interior.normal), None);
+    let [x, y, z] = at.point;
+    let camera = Camera::at([x, y + 800.0, z - 800.0], at.point, 50.0, 200, 200);
+    let image = Scene::new(&s.model).render(&camera, &[]);
+    let (x, y, _) = camera.project(at.point);
+    assert_eq!(image.pick(x, y), Some(id));
+    assert_eq!(image.face(x, y), Some("exterior"));
 }
 
 #[test]
@@ -356,7 +521,7 @@ fn a_battered_wall_exported_to_ifc_and_imported_comes_back_battered() {
     assert_eq!(i.model.thickness(&w), 300.0, "as thick as at its base");
     let profile = |f: &Option<crate::walls::shape::FaceShape>| match f {
         Some(crate::walls::shape::FaceShape::Batter(b)) => b.profile.clone(),
-        None => Vec::new(),
+        _ => Vec::new(),
     };
     assert_eq!(profile(&w.shape.exterior), vec![[1000.0, -60.0], [2000.0, -80.0]]);
     assert!(matches!(&w.shape.interior, Some(crate::walls::shape::FaceShape::Batter(b)) if b.top == Some(30.0)));

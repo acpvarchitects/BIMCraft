@@ -125,6 +125,7 @@ mod typeprops;
 mod underlay;
 mod updates;
 mod view_worker;
+mod wall_face_shape;
 pub mod window;
 mod workplane;
 mod zoom;
@@ -356,6 +357,8 @@ pub enum Tool {
     AddPoint,
     /// Shape Editing's Add Split Line: a crease across the selected floor's top; its first end, once clicked.
     AddSplitLine(Option<P2>),
+    /// Shape Editing for one wall: the command target stays fixed until the tool is left.
+    WallFaceShape(Id, wall_face_shape::Mode),
     /// Sketch mode's Draw panel: the points clicked so far of the shape it draws (Line: since the last loop closed).
     SketchLine(Vec<P2>),
     /// Sketch mode's Pick Walls: a line along each wall clicked.
@@ -918,6 +921,9 @@ pub struct BimApp {
     /// the floor's level.
     pub(crate) shape_along: bool,
     pub(crate) shape_offset: String,
+    /// The offset added to the existing surface under Add Point, and the absolute offset of the point picked for editing.
+    wall_face_offset: String,
+    wall_face_picked_offset: String,
     /// The selected floor's shape point a drag under Modify Sub Elements holds, where it was.
     shape_grip: Option<P2>,
     /// The selected floor as a grip's drag would leave it, plan or 3D, while it's dragged: its creases drawn over it.
@@ -2006,6 +2012,8 @@ impl BimApp {
             shape_base: crate::shape::Base::default(),
             shape_along: true,
             shape_offset: "0".into(),
+            wall_face_offset: "0".into(),
+            wall_face_picked_offset: String::new(),
             shape_grip: None,
             shape_preview: None,
             shape_label_edit: None,
@@ -2372,6 +2380,7 @@ impl BimApp {
             | Tool::ModifySubElements
             | Tool::AddPoint
             | Tool::AddSplitLine(_)
+            | Tool::WallFaceShape(..)
             | Tool::SketchLine(_)
             | Tool::SketchPick
             | Tool::PatternCorner(_)
@@ -3619,6 +3628,15 @@ impl BimApp {
         if matches!(tool, Tool::Paint | Tool::Unpaint) && self.sheet != Sheet::View3D {
             self.open_sheet(Sheet::View3D);
         }
+        if let Tool::WallFaceShape(id, _) = tool {
+            if self.wall_face_shape_target() != Some(id) {
+                return;
+            }
+            if self.sheet != Sheet::View3D {
+                self.open_sheet(Sheet::View3D);
+            }
+            self.wall_face_picked_offset.clear();
+        }
         // Scale asks first whether there's anything here it takes, and then how.
         if let Tool::Scale(_) = tool {
             if let Some(why) = self.scale_refused() {
@@ -3675,7 +3693,10 @@ impl BimApp {
             let top = self.session.model.levels().last().map_or(0.0, |(_, l)| l.elevation);
             self.new_level = (self.session.model.field(top + 3000.0), String::new());
         }
-        let shaping = matches!(tool, Tool::SlopeArrow(_) | Tool::ModifySubElements | Tool::AddPoint | Tool::AddSplitLine(_));
+        let shaping = matches!(
+            tool,
+            Tool::SlopeArrow(_) | Tool::ModifySubElements | Tool::AddPoint | Tool::AddSplitLine(_) | Tool::WallFaceShape(..)
+        );
         let placing_grid = matches!(tool, Tool::CurtainGrid { .. } | Tool::CurtainSegment { .. });
         if tool != Tool::Modify && tool != Tool::Attach && tool != Tool::GableEdge && !shaping && !edits && !placing_grid {
             self.selection.clear();
@@ -4141,6 +4162,7 @@ impl BimApp {
             Tool::Shaft(Some(_)) => Tool::Shaft(None),
             Tool::SlopeArrow(Some(_)) => Tool::SlopeArrow(None),
             Tool::AddSplitLine(Some(_)) => Tool::AddSplitLine(None),
+            Tool::WallFaceShape(id, wall_face_shape::Mode::Split(Some(_))) => Tool::WallFaceShape(id, wall_face_shape::Mode::Split(None)),
             Tool::ExtrusionRoof(pts) if !pts.is_empty() => Tool::ExtrusionRoof(Vec::new()),
             Tool::SketchLine(pts) if !pts.is_empty() => Tool::SketchLine(Vec::new()),
             // Fillet Arc's lines picked so far go first, then the tool.
@@ -4183,7 +4205,7 @@ impl BimApp {
             return;
         }
         // Under Modify Sub Elements, what of the shape is selected.
-        if self.shape_delete() {
+        if self.wall_face_shape_delete() || self.shape_delete() {
             return;
         }
         if self.sketch.is_some() {
@@ -4342,6 +4364,7 @@ impl BimApp {
             | Tool::ModifySubElements
             | Tool::AddPoint
             | Tool::AddSplitLine(_)
+            | Tool::WallFaceShape(..)
             | Tool::GableEdge => self.tool = Tool::Modify,
             _ => {}
         }
@@ -6551,7 +6574,10 @@ impl BimApp {
             };
             if mode { ribbon::yielding(ui, title, body) } else { panel(ui, title, body) }
         }
-        // One straight, upright wall: Revit's Mode panel of Modify | Walls, its shape in elevation sketched again.
+        let wall_shape = self.wall_face_shape_target();
+        let wall_shape_in_mode = self.sheet != Sheet::View3D || (self.editing_group().is_some() && self.tool == Tool::Modify);
+        // One straight, upright wall: its outline in elevation, and the 3D face tools in the Mode
+        // menu while outside 3D or preparing edits in a group.
         if let [id] = self.selected_walls().as_slice()
             && self.tool == Tool::Modify
             && profile::profile_editable(&self.session.model, *id)
@@ -6569,6 +6595,9 @@ impl BimApp {
                 if shaped && big_button(ui, Icon::ResetProfile, msg!("Reset Profile"), false, tip).clicked() {
                     self.run("modify", json!({"id": id, "profile": []}));
                 }
+                if wall_shape_in_mode && wall_shape == Some(id) && ribbon::listing() {
+                    self.wall_face_shape_tools(ui, id);
+                }
             });
         }
         // Work plane-based components selected: Revit's Work Plane panel, Edit Work Plane (T12).
@@ -6582,6 +6611,12 @@ impl BimApp {
                     self.open_component_work_plane(hosted.clone());
                 }
             });
+        }
+        if !wall_shape_in_mode
+            && matches!(self.tool, Tool::Modify | Tool::WallFaceShape(..))
+            && let Some(id) = wall_shape
+        {
+            panel(ui, msg!("Shape Editing"), |ui| self.wall_face_shape_tools(ui, id));
         }
         // A roof selected: which of its edges stand upright; a flat one's shape too.
         let shaping = matches!(self.tool, Tool::ModifySubElements | Tool::AddPoint | Tool::AddSplitLine(_));
@@ -6799,6 +6834,7 @@ impl BimApp {
                         self.elevation_base(ui);
                     }
                 }
+                Tool::WallFaceShape(id, mode) => self.wall_face_shape_options(ui, id, mode),
                 Tool::ModifySubElements => {
                     let l = ui.label(t("Elevation:"));
                     let hint = self.session.model.units.name();
@@ -7293,7 +7329,10 @@ impl BimApp {
                     "Click points along what to measure: each length and the total read beside them. Click the first point again to close it and read its area; Enter ends the chain, Esc clears it."
                 );
             }
-            (Sheet::View3D, Tool::AddPoint | Tool::AddSplitLine(_) | Tool::Attach | Tool::Trim(_) | Tool::TrimTo { .. }) => {}
+            (
+                Sheet::View3D,
+                Tool::AddPoint | Tool::AddSplitLine(_) | Tool::WallFaceShape(..) | Tool::Attach | Tool::Trim(_) | Tool::TrimTo { .. },
+            ) => {}
             (Sheet::View3D, Tool::Paste) => return msg!("Click on the work plane where the pasted elements go. Esc cancels."),
             // A paste follows the cursor in these views as in a plan; a section's level lines are picked.
             (Sheet::Section(_) | Sheet::Paper(_), Tool::Paste) | (Sheet::Section(_), Tool::PickLevel) => {}
@@ -7511,6 +7550,7 @@ impl BimApp {
             }
             Tool::AddSplitLine(None) => msg!("Click where the split line starts: a point, a corner or an edge of the top."),
             Tool::AddSplitLine(Some(_)) => msg!("Click where it ends: the top folds along it. Esc cancels."),
+            Tool::WallFaceShape(_, mode) => mode.prompt(),
             Tool::SketchLine(_) | Tool::SketchPick => msg!("Click where the line starts."),
             Tool::PatternCorner(_) => msg!("Click on Bottom Left Corner"),
         }

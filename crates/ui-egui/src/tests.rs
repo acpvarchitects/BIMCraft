@@ -8185,4 +8185,5 @@ mod preview_visibility;
 mod select_instances;
 mod sheet_fit;
 mod wall_batter;
+mod wall_face_shape;
 mod window_drag;

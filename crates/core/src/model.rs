@@ -244,8 +244,8 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// `framing` (its rafters worked out as a floor's joists are) and a framing type's `ridge`, held with them.
 /// And a ramp may be drawn along a line (`path`), sketched (`sketch`, its run lines styled `ramp run`) or `flipped`; a build that
 /// reads up to 20 would leave those out and lay it as one straight run. A file of 20 needs no step: it holds none.
-/// And a wall's faces may be shaped (`shape`, a batter on either face), and a project may hold condition surveys (`surveys`) and
-/// survey areas drawn on faces (elements of category `surveyarea`); a build that reads up to 20 would leave a wall's `shape`
+/// And a wall's faces may be shaped (`shape`, a batter or points and split lines on either face), and its type can mark a variable
+/// layer. A project may hold condition surveys (`surveys`) and survey areas drawn on faces (elements of category `surveyarea`); a build that reads up to 20 would leave a wall's `shape`
 /// and the project's surveys out as fields it doesn't know, standing its walls plumb and dropping its survey without a word,
 /// and answer a survey area with a serde error, not "saved by a newer BIMCraft". A file of 20 needs no step: it holds none.
 pub const FORMAT: u32 = 21;
@@ -469,7 +469,7 @@ pub struct Wall {
     /// Its values of the project's parameters, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, serde_json::Value>,
-    /// Its faces' shapes (HBIM shaped walls): a batter on either face, none unless given.
+    /// Its faces' shapes (HBIM shaped walls): batter or survey points and split lines on either face.
     #[serde(default, skip_serializing_if = "crate::walls::shape::WallShape::is_empty")]
     pub shape: crate::walls::shape::WallShape,
 }
@@ -613,9 +613,7 @@ pub struct Layer {
     #[serde(default)]
     pub material: String,
     pub thickness: f64,
-    /// A floor's or a roof's layer that takes up a shaped top's falls (IDEAS MOD-16): its `thickness` where the top is
-    /// where it would be without its shape, more or less elsewhere, the layers above it following the top and those below
-    /// it the level underside. One a type at most.
+    /// The layer that takes up the displacement of a shaped floor, roof or wall. One per type at most.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub variable: bool,
 }
@@ -6967,7 +6965,18 @@ impl Model {
     pub fn opening_voids(&self, e: &Element) -> Vec<Vec<[crate::view3d::P3; 3]>> {
         let (Element::Door(o) | Element::Window(o)) = e else { return Vec::new() };
         let Some(placed) = self.opening_placement_as(o, true) else { return Vec::new() };
-        self.opening_voids_local(e).into_iter().map(|v| v.iter().map(|t| t.map(|p| placed.place(p))).collect()).collect()
+        let voids = self.opening_voids_local(e);
+        if voids.is_empty() {
+            return Vec::new();
+        }
+        let shaper = self.wall(o.host).filter(|w| w.shape.has_points()).and_then(|w| walls::shape::Shaper::of(self, w));
+        voids
+            .into_iter()
+            .map(|v| {
+                let world: Vec<_> = v.iter().map(|t| t.map(|p| placed.place(p))).collect();
+                if let Some(shaper) = &shaper { shaper.deform_mesh(&world) } else { world }
+            })
+            .collect()
     }
 
     /// A door's or window's family's solids where it stands, in the model's own axes: each form's triangles, its
@@ -6985,18 +6994,9 @@ impl Model {
                 // Its outline and holes lie at its base.
                 let base = p.bottom - pc.bottom;
                 Piece {
-                    tris: p
-                        .tris
-                        .iter()
-                        .map(|t| {
-                            t.map(|v| {
-                                let q = sh.point(P2(v[0], v[1]), v[2]);
-                                [q.0, q.1, v[2]]
-                            })
-                        })
-                        .collect(),
-                    outline: p.outline.iter().map(|q| sh.point(*q, base)).collect(),
-                    holes: p.holes.iter().map(|h| h.iter().map(|q| sh.point(*q, base)).collect()).collect(),
+                    tris: sh.deform_mesh(&p.tris),
+                    outline: sh.ring(&p.outline, base),
+                    holes: p.holes.iter().map(|h| sh.ring(h, base)).collect(),
                     ..p
                 }
             })
@@ -9822,11 +9822,14 @@ impl Model {
                     Function::Membrane if l.thickness == 0.0 => {}
                     _ => size(&format!("{what} thickness"), l.thickness)?,
                 }
+                if cat == "wall" && l.variable && l.thickness == 0.0 {
+                    return Err(format!("{what}: a wall's variable layer needs a positive nominal thickness"));
+                }
             }
             match layers.iter().filter(|l| l.variable).count() {
                 0 => {}
-                _ if matches!(cat, "wall" | "ceiling" | "toposolid" | "ramp") => {
-                    return Err(format!("{who}: only a floor's or a roof's layer can be variable, to take up a shaped top's falls"));
+                _ if matches!(cat, "ceiling" | "toposolid" | "ramp") => {
+                    return Err(format!("{who}: variable layers can be used in walls, floors and roofs"));
                 }
                 1 => {}
                 n => return Err(format!("{who}: {n} variable layers; a type has one variable layer at most")),

@@ -25,8 +25,8 @@
 //!   what is drawn there with it, as it takes the components on it.
 //! - **A side** (`{"side": i}`): `u` along edge `i` from its first point, `v` up from the lowest point of the face's bottom.
 //!
-//! Every surface here is flat or a plumb cylinder (a round column's side, whose `u` goes round and round), so the map is
-//! exact and an area measured in `(u, v)` is the true one. Site toposolids, when they come, are faces of this kind too: a
+//! Planar facets and plumb cylindrical surfaces have exact maps. Each chart piece stores its area scale, so a survey
+//! outline is measured on its host surface. Site toposolids, when they come, are faces of this kind too: a
 //! top in plan with a slope under each point.
 
 use std::f64::consts::{PI, TAU};
@@ -119,6 +119,8 @@ pub enum Surface {
     /// faces, left of the line (`out` +1) or right of it (-1); `k`, how much longer the side is than the line (1 on a
     /// straight wall, the side's radius over the line's on a curved one).
     Side { axis: Axis, off: f64, z0: f64, out: f64, k: f64 },
+    /// A straight wall side, triangulated in (station, height). Each local plane gives outward displacement.
+    FacetedSide { axis: Axis, off: f64, z0: f64, out: f64, size: P2, facets: Vec<([P2; 3], Plane)> },
     /// A plumb cylinder: its axis in plan, its radius, the angle `u = 0` lies at from the centre, the height of `v = 0`; `u`
     /// is the arc length counter-clockwise, round and round.
     Round { centre: P2, radius: f64, a0: f64, z0: f64 },
@@ -141,6 +143,11 @@ impl Surface {
                 let q = along(axis, uv.0, *off);
                 [q.0, q.1, z0 + uv.1]
             }
+            Surface::FacetedSide { axis, off, z0, out, facets, size } => {
+                let d = walls::shape::facet_plane(facets, *size, uv).at(uv);
+                let q = along(axis, uv.0, off + out * d);
+                [q.0, q.1, z0 + uv.1]
+            }
             Surface::Round { centre, radius, a0, z0 } => {
                 let a = a0 + uv.0 / radius;
                 [centre.0 + radius * a.cos(), centre.1 + radius * a.sin(), z0 + uv.1]
@@ -156,6 +163,12 @@ impl Surface {
             Surface::Side { axis, out, .. } => {
                 let n = tangent(axis, uv.0).perp() * *out;
                 [n.0, n.1, 0.0]
+            }
+            Surface::FacetedSide { axis, out, facets, size, .. } => {
+                let tangent = axis.tangent(0.0);
+                let gradient = walls::shape::facet_plane(facets, *size, uv).g;
+                let n = tangent.perp() * *out - tangent * gradient.0;
+                unit([n.0, n.1, -gradient.1])
             }
             Surface::Round { radius, a0, .. } => {
                 let a = a0 + uv.0 / radius;
@@ -178,7 +191,7 @@ impl Surface {
                 let d = sub(p, *origin);
                 P2(dot(d, *u), dot(d, *v))
             }
-            Surface::Side { axis, z0, .. } => P2(station(axis, P2(p[0], p[1])), p[2] - z0),
+            Surface::Side { axis, z0, .. } | Surface::FacetedSide { axis, z0, .. } => P2(station(axis, P2(p[0], p[1])), p[2] - z0),
             Surface::Round { centre, radius, a0, z0 } => {
                 let a = (p[1] - centre.1).atan2(p[0] - centre.0);
                 P2((a - a0).rem_euclid(TAU) * radius, p[2] - z0)
@@ -296,8 +309,15 @@ impl Chart {
         let p = self.point(uv);
         let n = self.normal(uv);
         let flat = |d: P3| unit(sub(d, n.map(|c| c * dot(d, n))));
-        let x = flat(sub(self.point(P2(uv.0 + 1.0, uv.1)), p));
-        let y = flat(sub(self.point(P2(uv.0, uv.1 + 1.0)), p));
+        let (x, y) = if let Surface::FacetedSide { axis, out, facets, size, .. } = &self.surface {
+            let g = walls::shape::facet_plane(facets, *size, uv).g;
+            let t = axis.tangent(0.0);
+            let across = t.perp() * *out;
+            let u = t + across * g.0;
+            (unit([u.0, u.1, 0.0]), [across.0 * g.1, across.1 * g.1, 1.0])
+        } else {
+            (flat(sub(self.point(P2(uv.0 + 1.0, uv.1)), p)), flat(sub(self.point(P2(uv.0, uv.1 + 1.0)), p)))
+        };
         // `y` square to `x` too, on `v`'s side of it.
         let y = unit(sub(y, x.map(|c| c * dot(y, x))));
         Frame { origin: p, x, y, normal: n }
@@ -361,6 +381,7 @@ impl Chart {
             match &self.surface {
                 Surface::Side { axis, .. } if axis.arc().is_some() => ts.extend(steps(a.dist(b), step)),
                 Surface::Round { .. } => ts.extend(steps(a.dist(b), step)),
+                Surface::FacetedSide { facets, .. } => ts.extend(walls::shape::facet_breaks(facets, a, b)),
                 Surface::Plan { pieces, .. } if pieces.len() > 1 => {
                     for (r, _) in pieces {
                         ts.extend(geom::ring_edges(r).filter_map(|(c, d)| geom::crossing(a, b, c, d)));
@@ -457,21 +478,24 @@ impl Model {
         if outline.iter().flatten().chain(openings.iter().flatten()).any(|q| !q.is_finite()) {
             return None;
         }
-        let mut pieces: Vec<(Vec<P2>, f64)> = Vec::new();
-        let mut add = |ring: &[P2]| {
-            for p in walls::convex_pieces(ring) {
-                let k = surface.stretch(geom::centroid(&p));
-                pieces.push((p, k));
-            }
-        };
-        outline.iter().for_each(|r| add(r));
-        // Its pieces leave its own openings out already (a floor's, a roof's): put them back, so its pieces are all of the
-        // face, and its outline with them.
         let mut outline = outline;
-        if let (true, Element::Floor(Floor { openings: own, .. }) | Element::Roof(Roof { openings: own, .. })) = (openings_left_out, e) {
-            own.iter().for_each(|r| add(r));
-            outline.extend(own.iter().cloned());
+        // Put back a floor or roof’s own openings for the gross area. Chart::measure deducts them separately.
+        if let (true, Element::Floor(Floor { openings, .. }) | Element::Roof(Roof { openings, .. })) = (openings_left_out, e) {
+            outline.extend(openings.iter().cloned());
         }
+        let pieces = match &surface {
+            Surface::FacetedSide { facets, .. } => {
+                facets.iter().map(|(r, plane)| (r.to_vec(), (1.0 + plane.g.dot(plane.g)).sqrt())).collect()
+            }
+            _ => outline
+                .iter()
+                .flat_map(|r| walls::convex_pieces(r))
+                .map(|r| {
+                    let k = surface.stretch(geom::centroid(&r));
+                    (r, k)
+                })
+                .collect(),
+        };
         Some(Chart { element, face, surface, outline, openings, pieces, period })
     }
 
@@ -558,7 +582,14 @@ impl Model {
                     }
                     None => 1.0,
                 };
-                let surface = Surface::Side { axis, off, z0, out: if exterior { 1.0 } else { -1.0 }, k };
+                let out = if exterior { 1.0 } else { -1.0 };
+                let side = if exterior { walls::shape::Face::Exterior } else { walls::shape::Face::Interior };
+                let facets = walls::shape::face_triangles(self, w, side);
+                let surface = if facets.is_empty() {
+                    Surface::Side { axis, off, z0, out, k }
+                } else {
+                    Surface::FacetedSide { axis, off, z0, out, size: P2(len, self.own_top(w) - z0), facets }
+                };
                 let at = stations(0.0, len);
                 let mut ring: Vec<P2> = at.iter().map(|s| P2(*s, walls::base_at_offset(self, w, *s, off) - z0)).collect();
                 ring.extend(at.iter().rev().map(|s| P2(*s, walls::top_at_offset(self, w, *s, off) - z0)));
@@ -576,6 +607,28 @@ impl Model {
                 let n = if at_end { t } else { t * -1.0 };
                 let surface = Surface::Plane { origin: [o.0, o.1, z0], u: [across.0, across.1, 0.0], v: up, normal: [n.0, n.1, 0.0] };
                 let width = ext - int;
+                if w.shape.has_points() {
+                    let height = self.own_top(w) - z0;
+                    let edge = |side: walls::shape::Face, offset: f64, direction: f64| {
+                        let mut heights = vec![0.0, height];
+                        if let Some(shape) = w.shape.face(side) {
+                            heights.extend(shape.knots().into_iter().filter(|h| *h > 0.0 && *h < height));
+                            heights.extend(
+                                walls::shape::face_triangles(self, w, side)
+                                    .into_iter()
+                                    .flat_map(|(triangle, _)| triangle)
+                                    .filter_map(|q| ((q.0 - s).abs() <= 1e-6).then_some(q.1)),
+                            );
+                        }
+                        heights.sort_by(f64::total_cmp);
+                        heights.dedup_by(|a, b| (*a - *b).abs() <= 1e-6);
+                        let displacement = walls::shape::face_offsets(self, w, side);
+                        heights.into_iter().map(move |h| P2(offset + direction * displacement(P2(s, h)), h))
+                    };
+                    let ring =
+                        edge(walls::shape::Face::Exterior, 0.0, -1.0).chain(edge(walls::shape::Face::Interior, width, 1.0).rev()).collect();
+                    return Some(Laid::new(surface, vec![ring], Vec::new()));
+                }
                 let cuts: Vec<f64> = if attached { (0..=8).map(|i| width * f64::from(i) / 8.0).collect() } else { vec![0.0, width] };
                 let mut ring: Vec<P2> = cuts.iter().map(|d| P2(*d, walls::base_at_offset(self, w, s, ext - d) - z0)).collect();
                 ring.extend(cuts.iter().rev().map(|d| P2(*d, walls::top_at_offset(self, w, s, ext - d) - z0)));
@@ -586,6 +639,11 @@ impl Model {
                 let at = stations(0.0, len);
                 let mut band: Vec<P2> = at.iter().map(|s| axis.at(*s, ext)).collect();
                 band.extend(at.iter().rev().map(|s| axis.at(*s, int)));
+                if w.shape.has_points()
+                    && let Some(shape) = walls::shape::Shaper::of(self, w)
+                {
+                    band = shape.ring(&band, if top { self.own_top(w) } else { z0 });
+                }
                 let pieces = walls::wall_cap(self, w, band, top);
                 let outline = pieces.iter().map(|(r, _)| r.clone()).collect();
                 Some(Laid::new(Surface::Plan { pieces, holes: Vec::new(), up: top }, outline, Vec::new()))

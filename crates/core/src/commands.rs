@@ -36,6 +36,7 @@ use crate::rebar;
 use crate::sketch::{self, SketchLine};
 use crate::texture::{self, Kind, Picture, Texture};
 use crate::units::Units;
+use crate::walls::shape::{self as wall_shape, Face as ShapeFace, FaceShape};
 use crate::walls::{self, Axis, Face as WallFace, stacked};
 use crate::workplane::{Surface, WorkPlane};
 use crate::{pdf, render, schedule, sheet, snap, stairs, view3d};
@@ -700,17 +701,45 @@ other_files(
          face stands out along its outward normal at the wall's top (negative: in), in proportion below (the top its \
          constraint gives it: attached under a roof, the face leans on at that rate past it); or `profile`, \
          [[height, offset], …] mm over the wall's base, straight between them from no offset at the base and plumb past the \
-         last (one point a scarp, several a curve). The wall keeps its location line, type, height, joins and openings; its \
-         core (its thickest structure layer, else its thickest) takes up the change, its finishes keep their thickness, and \
-         plans cut it at their cut height. Refused where the core would be thinner than nothing. Replies with its thinnest, \
+         last (one point a scarp, several a curve). The wall keeps its location line, type, height, joins and openings. The \
+         variable layer (or its thickest structure layer or thickest layer by default) takes up the change. Plans cut it at \
+         their cut height. Refused where the chosen layer's thickness would be negative. Replies with its thinnest, \
          thickest and average thickness",
         batter,
+    ),
+    edit(
+        "edit_wall_face_shape",
+        ui_msg!("Modify Wall Face"),
+        &[],
+        "{id, face: exterior|interior, points?: [{at: [u,v], z, id?}, …], lines?: [{a: [u,v], b: [u,v], id?}, …]} gives \
+         one side of a straight upright wall its shape anew. Coordinates are mm along the wall from its start and above its \
+         base. `z` is mm along the outward normal (negative: in). The face is flat between its points and folds along its \
+         split lines. Each end at no point or corner becomes a point. Send existing parts with their `id` to keep them. \
+         Omit `points` and `lines` to read them with their ids, the corners, and `variable_layer` (zero-based layer index, \
+         or null for a homogeneous wall). Give two empty lists to remove its points and split lines",
+        edit_wall_face_shape,
+    ),
+    edit(
+        "add_wall_face_point",
+        ui_msg!("Add Wall Face Point"),
+        &[],
+        "{id, face: exterior|interior, at: [u,v], z?} adds a point at the wall face's current offset, or `z` mm along its \
+         outward normal from its flat face. Within a millimetre of a point it has, sets that one's offset",
+        add_wall_face_point,
+    ),
+    edit(
+        "add_wall_face_split_line",
+        ui_msg!("Add Wall Face Split Line"),
+        &[],
+        "{id, face: exterior|interior, a: [u,v], b: [u,v]} adds a split line on a wall's face. An end at no point or corner \
+         becomes a point at the offset the face has there",
+        add_wall_face_split_line,
     ),
     edit(
         "reset_wall_shape",
         ui_msg!("Reset Wall Shape"),
         &[],
-        "{id, face?: exterior|interior} takes the shape (a batter) off one face of a wall, or with no `face` off both: plumb again",
+        "{id, face?: exterior|interior} removes a batter or points and split lines from one wall face, or with no `face` from both",
         reset_wall_shape,
     ),
     edit(
@@ -1928,8 +1957,10 @@ other_files(
          removes the profile. Beam/structural-column creation auto-adds a catalogue type when its given name is absent. \
          Catalogue beams default to Metal. Schedules expose Profile, Section Area (cm²), Weight per Metre (kg/m), Weight (kg; \
          assumes steel at 7850 kg/m³). A wall type may have `layers` [{function?: structure|\
-         substrate|thermal|membrane|finish, material?, thickness}, …] from its exterior side in: it's as thick as they are, \
-         its core from its first structure layer to its last, and a new `thickness` goes to its structure. A ceiling type may \
+         substrate|thermal|membrane|finish, material?, thickness, variable?}, …] from its exterior side in: it's as thick as they are, \
+         its core from its first structure layer to its last, and a new `thickness` goes to its structure. On a shaped wall, \
+         the layer marked `variable: true` takes up the change in thickness. If none is marked, the thickest structure layer \
+         does, or the thickest layer if there is no structure. A ceiling type may \
          have `grid`: its square tiles' width, mm, which reflected ceiling plans draw (0, none); a railing type, `height` (its \
          rail over what it runs along) and `spacing` (its balusters' centres, 0 for none). Floor, roof, ceiling and toposolid \
          types may have `layers` too, from the top down; a layer's `material` is one of the library's (see `material`). A \
@@ -12994,9 +13025,10 @@ fn flip(s: &mut Session, p: &Value) -> R {
     for (id, e) in m.elements.iter_mut() {
         match e {
             Element::Wall(w) if walls.contains(id) => {
+                reverse_wall_face_points(w);
                 std::mem::swap(&mut w.start, &mut w.end);
                 w.arc = -w.arc + 0.0;
-                // A batter stays on the side it is on: that face is now the other one.
+                // A face shape stays on the side it is on: that face is now the other one.
                 let shape = &mut w.shape;
                 std::mem::swap(&mut shape.exterior, &mut shape.interior);
             }
@@ -16288,13 +16320,7 @@ fn reset_shape(s: &mut Session, p: &Value) -> R {
 }
 
 /// The wall a shaped-wall command names, and which face (`face`), checking its keys.
-fn shaped_wall(
-    c: &str,
-    s: &Session,
-    p: &Value,
-    keys: &[&str],
-    face_needed: bool,
-) -> Result<(Id, Option<crate::walls::shape::Face>), String> {
+fn shaped_wall(c: &str, s: &Session, p: &Value, keys: &[&str], face_needed: bool) -> Result<(Id, Option<ShapeFace>), String> {
     if let Some(key) = p.as_object().and_then(|o| o.keys().find(|k| !keys.contains(&k.as_str()))) {
         return Err(bad(c, format!("unknown parameter `{key}`")));
     }
@@ -16305,10 +16331,9 @@ fn shaped_wall(
     }
     let face = match p.get("face") {
         v if absent(v) => None,
-        Some(v) => Some(
-            serde_json::from_value::<crate::walls::shape::Face>(v.clone())
-                .map_err(|_| bad(c, format!("`face` is exterior or interior, not {v}")))?,
-        ),
+        Some(v) => {
+            Some(serde_json::from_value::<ShapeFace>(v.clone()).map_err(|_| bad(c, format!("`face` is exterior or interior, not {v}")))?)
+        }
         None => None,
     };
     if face_needed && face.is_none() {
@@ -16320,7 +16345,7 @@ fn shaped_wall(
 /// What a shaped-wall command replies: the wall, its faces' shapes and its thickness up its height.
 fn wall_shape_reply(m: &Model, id: Id) -> Value {
     let Some(w) = m.wall(id) else { return json!({"id": id}) };
-    let (min, max, avg) = crate::walls::shape::thickness_range(m, w);
+    let (min, max, avg) = wall_shape::thickness_range(m, w);
     json!({"id": id, "shape": w.shape, "thickness_min": hundredth(min), "thickness_max": hundredth(max), "thickness_avg": hundredth(avg)})
 }
 
@@ -16349,10 +16374,144 @@ fn batter(s: &mut Session, p: &Value) -> R {
             ),
         ));
     }
+    if let (Some(face), Some(w)) = (face, s.model.wall(id))
+        && matches!(w.shape.face(face), Some(FaceShape::Points(_)))
+    {
+        return Err(bad(c, format!("wall {id} has points or split lines on its {} face; reset that face first", face.name())));
+    }
     if let (Some(face), Some(Element::Wall(w))) = (face, s.model_mut().elements.get_mut(id)) {
-        *w.shape.face_mut(face) = Some(crate::walls::shape::FaceShape::Batter(b));
+        *w.shape.face_mut(face) = Some(FaceShape::Batter(b));
     }
     Ok(wall_shape_reply(&s.model, id))
+}
+
+fn editable_wall_face<'a>(c: &str, s: &'a Session, p: &Value, keys: &[&str]) -> Result<(Id, ShapeFace, &'a Wall), String> {
+    let (id, face) = shaped_wall(c, s, p, keys, true)?;
+    let (Some(w), Some(face)) = (s.model.wall(id), face) else { return Err(bad(c, "a wall and its face are required")) };
+    if let Some(why) = wall_shape::points_error(&s.model, w, face) {
+        return Err(bad(c, format!("wall {id}, {} face: {why}", face.name())));
+    }
+    Ok((id, face, w))
+}
+
+fn wall_face_subelements(w: &Wall, face: ShapeFace) -> crate::model::Shape {
+    match w.shape.face(face) {
+        Some(FaceShape::Points(shape)) => shape.clone(),
+        _ => Default::default(),
+    }
+}
+
+fn keep_wall_face_points(c: &str, id: Id, w: &Wall) -> Result<(), String> {
+    if w.shape.has_points() {
+        return Err(bad(c, format!("wall {id} has points or split lines on its faces; use `reset_wall_shape` before {c}")));
+    }
+    Ok(())
+}
+
+/// A wall that runs the other way keeps its face points at the same stations measured from the other end.
+fn reverse_wall_face_points(w: &mut Wall) {
+    let length = Axis::of(w).length();
+    for face in [&mut w.shape.exterior, &mut w.shape.interior].into_iter().flatten() {
+        if let FaceShape::Points(shape) = face {
+            for at in shape.points.iter_mut().map(|x| &mut x.at).chain(shape.lines.iter_mut().flat_map(|l| [&mut l.a, &mut l.b])) {
+                at.0 = length - at.0;
+            }
+        }
+    }
+}
+
+/// Each end on neither a shape point nor a corner becomes a point sampled on the source face.
+fn wall_face_line_ends(
+    m: &Model,
+    source: &Wall,
+    face: ShapeFace,
+    points: &mut Vec<crate::model::ShapePoint>,
+    ends: impl Iterator<Item = P2>,
+) {
+    let corners = wall_shape::face_outline(m, source);
+    let mut offset = None;
+    for at in ends {
+        if corners.iter().all(|q| q.dist(at) > TOL) && points.iter().all(|x| x.at.dist(at) > TOL) {
+            let z = offset.get_or_insert_with(|| wall_shape::face_offsets(m, source, face))(at);
+            points.push(crate::model::ShapePoint { at, z, ..Default::default() });
+        }
+    }
+}
+
+fn put_wall_face_shape(s: &mut Session, id: Id, face: ShapeFace, shape: crate::model::Shape) -> R {
+    if let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) {
+        *w.shape.face_mut(face) = (!shape.is_empty()).then_some(FaceShape::Points(shape));
+    }
+    Ok(json!({"id": id, "face": face}))
+}
+
+fn edit_wall_face_shape(s: &mut Session, p: &Value) -> R {
+    let c = "edit_wall_face_shape";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "points", "lines"])?;
+    let m = &s.model;
+    let old = wall_face_subelements(w, face);
+    if absent(p.get("points")) && absent(p.get("lines")) {
+        let offset = wall_shape::face_offsets(m, w, face);
+        let corners: Vec<Value> =
+            wall_shape::face_outline(m, w).into_iter().map(|at| json!({"at": at, "z": hundredth(offset(at))})).collect();
+        let layers = m.type_layers("wall", &w.type_name);
+        let variable_layer = (!layers.is_empty()).then(|| wall_shape::variable_layer(layers));
+        return Ok(
+            json!({"id": id, "face": face, "points": old.points, "lines": old.lines, "corners": corners, "variable_layer": variable_layer}),
+        );
+    }
+    let given: Vec<PointIn> = shaped(c, p, "points", "a list of {at: [u, v], z, id?}")?.unwrap_or_default();
+    let lines_in: Vec<LineIn> = shaped(c, p, "lines", "a list of {a: [u, v], b: [u, v], id?}")?.unwrap_or_default();
+    if given.len() > crate::model::MAX_SHAPE_POINTS || lines_in.len() > crate::model::MAX_SPLIT_LINES {
+        return Err(bad(c, "too many wall face points or split lines"));
+    }
+    let mut points = Vec::with_capacity(given.len());
+    for x in given {
+        let z = height(c, x.z.ok_or_else(|| bad(c, format!("the point at {:?} needs its offset `z`", x.at)))?)?;
+        let was = x.id.and_then(|i| old.points.iter().find(|o| o.id == i));
+        let (id, guid) = was.map_or((0, Guid::default()), |o| (o.id, o.guid));
+        points.push(crate::model::ShapePoint { id, guid, at: x.at, z });
+    }
+    let lines: Vec<crate::model::SplitLine> = lines_in
+        .into_iter()
+        .map(|l| {
+            let was = l.id.and_then(|i| old.lines.iter().find(|o| o.id == i));
+            let (id, guid) = was.map_or((0, Guid::default()), |o| (o.id, o.guid));
+            crate::model::SplitLine { id, guid, a: l.a, b: l.b }
+        })
+        .collect();
+    if !lines.is_empty() {
+        let mut source = w.clone();
+        *source.shape.face_mut(face) = Some(FaceShape::Points(crate::model::Shape { points: points.clone(), lines: Vec::new() }));
+        wall_face_line_ends(m, &source, face, &mut points, lines.iter().flat_map(|l| [l.a, l.b]));
+    }
+    put_wall_face_shape(s, id, face, crate::model::Shape { points, lines })
+}
+
+fn add_wall_face_point(s: &mut Session, p: &Value) -> R {
+    let c = "add_wall_face_point";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "at", "z"])?;
+    let at = point_req(c, p, "at")?;
+    let mut shape = wall_face_subelements(w, face);
+    let z = num(c, p, "z")?;
+    match shape.points.iter_mut().find(|x| x.at.dist(at) <= TOL) {
+        Some(x) => x.z = z.unwrap_or(x.z),
+        None => {
+            let z = z.unwrap_or_else(|| wall_shape::face_offset_at(&s.model, w, face, at));
+            shape.points.push(crate::model::ShapePoint { at, z, ..Default::default() });
+        }
+    }
+    put_wall_face_shape(s, id, face, shape)
+}
+
+fn add_wall_face_split_line(s: &mut Session, p: &Value) -> R {
+    let c = "add_wall_face_split_line";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "a", "b"])?;
+    let (a, b) = (point_req(c, p, "a")?, point_req(c, p, "b")?);
+    let mut shape = wall_face_subelements(w, face);
+    wall_face_line_ends(&s.model, w, face, &mut shape.points, [a, b].into_iter());
+    shape.lines.push(crate::model::SplitLine { a, b, ..Default::default() });
+    put_wall_face_shape(s, id, face, shape)
 }
 
 /// Reset Wall Shape: one face of a wall, or both, plumb again.
@@ -21128,7 +21287,14 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
             }
         }
         // A mirror image runs back the other way, so its exterior side is the mirror image of the old one.
-        Element::Wall(w) => (w.start, w.end) = if mo.mirror { (f(w.end), f(w.start)) } else { (f(w.start), f(w.end)) },
+        Element::Wall(w) => {
+            if mo.mirror {
+                reverse_wall_face_points(w);
+                (w.start, w.end) = (f(w.end), f(w.start));
+            } else {
+                (w.start, w.end) = (f(w.start), f(w.end));
+            }
+        }
         Element::Grid(g) => (g.start, g.end) = (f(g.start), f(g.end)),
         // Its line goes as a grid's, each end keeping its height; its `up` turns with it (a mirror image's too).
         Element::RefPlane(rp) => {
@@ -22900,6 +23066,7 @@ fn corner(s: &mut Session, p: &Value) -> R {
         };
         let by = hit - if start { w.start } else { w.end };
         if by.length() > 1e-6 {
+            keep_wall_face_points(c, id, &w)?;
             relocate(c, s, &[id], &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, Some(start))?;
         }
     }
@@ -22921,6 +23088,7 @@ fn split(s: &mut Session, p: &Value) -> R {
     }
     let w = m.wall(id).cloned().ok_or_else(|| bad(c, format!("{id} is not a wall")))?;
     let id = m.elements.id(id).unwrap_or_default();
+    keep_wall_face_points(c, id, &w)?;
     let at = point_req(c, p, "at")?;
     if off_centre(m, &w, at) > m.thickness(&w) / 2.0 + 100.0 {
         return Err(bad(c, format!("[{}, {}] isn't on wall {id}", at.0, at.1)));
@@ -23140,6 +23308,8 @@ fn fillet(s: &mut Session, p: &Value) -> R {
     let &[a, b] = ids.as_slice() else { return Err(bad(c, "`ids` is two detail lines")) };
     // Two straight walls: cut back, and an arc wall like the first between them.
     if let (Some(wa), Some(wb)) = (m.wall(a).cloned(), m.wall(b).cloned()) {
+        keep_wall_face_points(c, a, &wa)?;
+        keep_wall_face_points(c, b, &wb)?;
         let radius = num(c, p, "radius")?.ok_or_else(|| bad(c, "`radius`, mm, is required"))?;
         if !(radius.is_finite() && radius > TOL && radius <= MAX_COORD) {
             return Err(bad(c, format!("`radius` is more than {TOL} mm, not {radius}")));

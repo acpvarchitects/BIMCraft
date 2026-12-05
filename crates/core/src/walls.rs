@@ -11,6 +11,7 @@ mod compound;
 mod index;
 pub(crate) mod profile;
 pub mod shape;
+mod shape_points;
 pub(crate) mod slant;
 pub(crate) use index::{Index, reach};
 

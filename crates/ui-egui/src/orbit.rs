@@ -1683,6 +1683,10 @@ impl BimApp {
         let patch =
             (self.tool == Tool::Modify && self.sketch.is_none() && !picking).then(|| self.work_plane_ring(last, rect, ppp)).flatten();
         let (modify, demolish, selection) = (self.tool == Tool::Modify, self.tool == Tool::Demolish, self.selection.clone());
+        let wall_shape = match self.tool {
+            Tool::WallFaceShape(id, mode) if !picking && !self.passive && self.wall_face_shape_target() == Some(id) => Some((id, mode)),
+            _ => None,
+        };
         let (paint, unpaint) = (self.tool == Tool::Paint, self.tool == Tool::Unpaint);
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
@@ -2125,7 +2129,7 @@ impl BimApp {
         let mut tints: Vec<(Id, Rgb)> = tinted
             .iter()
             .chain(trim_first.iter())
-            .filter(|id| Some(**id) != shaped)
+            .filter(|id| Some(**id) != shaped && !wall_shape.is_some_and(|(wall, _)| **id == wall))
             .map(|id| (*id, rgb(canvas_pal().accent)))
             .chain(hover_lit.iter().filter(|id| !lit_ids.contains(id)).map(|id| (*id, rgb(canvas_pal().hover))))
             .collect();
@@ -2564,7 +2568,33 @@ impl BimApp {
         let shape_click = click.filter(|at| shaping.is_some() && !label_rects.iter().any(|r| r.contains(*at)));
         let shape_reach = 8.0 * f64::from(ppp);
         let landed = shape_click.map(|at| (landing(at), px(at)));
-        let click = click.filter(|_| shaping.is_none());
+        // The wall face editor takes the side and position from the current picture, including its
+        // section box and whatever is in front of the wall.
+        let mut wall_shape_click = None;
+        if let Some((id, mode)) = wall_shape
+            && o.shown.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &model) && s.1 == cam)
+            && let Some(view) = crate::wall_face_shape::View::new(&model, id, &screen)
+        {
+            let face_at = |at| {
+                let hit = pick(&o.picker, at)?;
+                (hit.id == id).then_some(crate::wall_face_shape::face_named(hit.face)?)
+            };
+            let aim = |at| {
+                let face = face_at(at)?;
+                let hit = o.picker.as_ref()?.surface(Some(scene), &cam, px(at))?;
+                (hit.id == id).then_some((face, view.land(face, at, hit.at)?))
+            };
+            let sub = |at| {
+                let face = face_at(at)?;
+                Some((face, view.pick(face, at)?))
+            };
+            let editing = matches!(mode, crate::wall_face_shape::Mode::Modify(_));
+            let lit = if editing { hover.and_then(sub) } else { None };
+            let point = if editing { None } else { hover.and_then(aim) };
+            view.draw(&p, mode, lit, point, |face, at| face_at(at) == Some(face));
+            wall_shape_click = click.map(|at| if editing { (None, sub(at)) } else { (aim(at).map(|(face, (q, _))| (face, q)), None) });
+        }
+        let click = click.filter(|_| shaping.is_none() && !matches!(self.tool, Tool::WallFaceShape(..)));
         // While sketching here a click is the sketch's, with what's under it for Pick Walls and Pick Lines.
         let under = click.filter(|_| sketch_z.is_some()).and_then(|at| pick(&o.picker, at)).map(|h| h.id);
         // A dimension's lines are picked before what the picture shows under them.
@@ -2748,6 +2778,9 @@ impl BimApp {
                 (Tool::AddSplitLine(_), Some(q)) => self.shape_split(q),
                 _ => self.status = Status { text: crate::lang::t("click on the floor's top").into(), error: true },
             }
+        }
+        if let Some((landed, picked)) = wall_shape_click {
+            self.wall_face_shape_click(landed, picked);
         }
         if let (Some(drag), Some(cam)) = (&self.orbit.placement_drag, self.orbit.camera) {
             drag.outline(&p, |q| on_screen(&cam, rect, self.orbit.ppp, q));
