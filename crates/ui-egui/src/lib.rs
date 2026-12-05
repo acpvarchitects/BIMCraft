@@ -2311,16 +2311,19 @@ impl BimApp {
     /// guest's commands can go to the host (COWORK-PLAN.md). A test reads the sources for any other.
     pub(crate) fn exec(&mut self, id: &str, params: &Value) -> Result<Value, String> {
         self.made_in();
+        let before_history = matches!(id, "undo" | "redo").then(|| self.session.model.clone());
         let result = match &mut self.cowork {
             Some(cowork::Live::Guest(joined)) => joined.exec(&mut self.session, id, params),
             _ => self.session.execute(id, params),
         };
-        if let (Err(e), true) = (&result, matches!(id, "undo" | "redo")) {
-            self.light_refused(e);
-        }
-        // A mark names what stood when it was made: undo or redo can take that away or move it.
-        if matches!(id, "undo" | "redo") && result.is_ok() {
-            self.canvas.guides_reset();
+        if let Some(before) = before_history {
+            match &result {
+                Ok(_) => {
+                    self.canvas.guides_reset();
+                    self.wall_face_shape_restore_pick(&before);
+                }
+                Err(e) => self.light_refused(e),
+            }
         }
         // A change that would break a group from inside: the window asks what to do (Ungroup, Create New Type, Cancel).
         if let Err(e) = &result {
@@ -3067,6 +3070,11 @@ impl BimApp {
             self.status = Status::default();
             return;
         }
+        if self.orbit.wall_grip_active() && (pressed(Modifiers::SHIFT, Key::Escape) || pressed(Modifiers::NONE, Key::Escape)) {
+            self.orbit.cancel_wall_grip();
+            self.status = Status::default();
+            return;
+        }
         // Contextual keys of a tool: Esc, Enter, Tab, Backspace, Space and the arrows are reserved.
         if pressed(Modifiers::NONE, Key::Escape) {
             self.typed.clear();
@@ -3724,6 +3732,7 @@ impl BimApp {
         self.snap_once = None;
         self.door_flip_hand = false;
         self.window_flip_facing = false;
+        self.orbit.cancel_wall_grip();
         self.tool = tool;
         // Floor sketches its outline at once, as Revit's does (Walls' Outline puts the walls' in the sketch).
         if self.tool == Tool::Floor
@@ -4279,6 +4288,7 @@ impl BimApp {
 
     /// Open a view in a tab, or bring its tab forward.
     fn open_sheet(&mut self, sheet: Sheet) {
+        self.orbit.cancel_wall_grip();
         let changed_vertical_plane = self.sheet != sheet && (matches!(self.sheet, Sheet::Section(_)) || matches!(sheet, Sheet::Section(_)));
         // A family document's view: its tab after the document's others (after the project's and the documents' before it),
         // and the document showing it. The project's tool, selection and views are left as they are.

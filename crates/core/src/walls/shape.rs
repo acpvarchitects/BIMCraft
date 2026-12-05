@@ -754,9 +754,9 @@ pub fn reach(m: &Model, w: &Wall) -> f64 {
     zs.into_iter().map(|z| s.shifts(z)).map(|(de, di)| de.abs().max(di.abs())).fold(0.0, f64::max)
 }
 
-/// Why wall `w`'s shape can't be, if it can't: each face's batter in range, and its variable layer no thinner than nothing
-/// anywhere up its height (its faces never crossing), openings included, which lie within it.
-pub(crate) fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
+/// Validate a wall's face controls and variable layer thickness against its type and levels.
+/// A desktop grip can pass a candidate wall here before committing it to the model.
+pub fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
     // A shaped face, and a slant or an edited profile, are two ways of shaping a wall that don't combine yet.
     if !w.shape.is_empty() && (w.slant != 0.0 || !w.profile.is_empty()) {
         let shape = if w.shape.has_points() { "shaped" } else { "battered" };

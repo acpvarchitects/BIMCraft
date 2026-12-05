@@ -54,12 +54,55 @@ use crate::lang::{t, tf};
 use crate::sketch3d::Plane;
 use crate::style::{canvas_pal, pal};
 use crate::triad::Ask;
+use crate::wall_face_shape::{self, Grip as WallGrip, Mode as WallShapeMode, Preview as WallGripPreview};
 use crate::workplane::Picking;
 use crate::{BimApp, Status, Tool, icon_button};
 
 /// What a picture is of: the model, the camera, the elements tinted, the ground it is drawn on (which says whether it is dark
 /// too), whether the card drew it, the section box it is cut to while one is dragged, and the caps it shows.
 type Shot = (Arc<Model>, Camera, Vec<(Id, Rgb)>, Color32, bool, Option<(P3, P3)>, Option<Arc<Caps>>);
+
+/// A point grip owns the primary gesture from press through release.
+#[derive(Default)]
+enum WallGripInput {
+    #[default]
+    Idle,
+    Held(Box<WallGripDrag>),
+    Cancelled,
+}
+
+struct WallGripDrag {
+    id: Id,
+    grip: WallGrip,
+    model: Arc<Model>,
+    camera: Camera,
+    rect: Rect,
+    ppp: f32,
+    origin: Pos2,
+    dragged: bool,
+    preview_at: Option<Pos2>,
+    preview: Option<WallGripPreview>,
+}
+
+fn wall_shape_face(model: &Model, wall: Id, hit: Hit, decals: bool) -> Option<bimcraft_core::walls::shape::Face> {
+    if hit.id == wall {
+        return wall_face_shape::face_named(hit.face);
+    }
+    // A survey area is drawn on its host's side. Its own pick still belongs to it outside Modify Sub Elements.
+    if decals
+        && let Some(bimcraft_core::model::Element::SurveyArea(area)) = model.elements.get(hit.id)
+        && area.host == model.guid(wall)
+    {
+        use bimcraft_core::face::FaceId;
+        use bimcraft_core::walls::shape::Face;
+        return match area.face {
+            FaceId::Exterior => Some(Face::Exterior),
+            FaceId::Interior => Some(Face::Interior),
+            _ => None,
+        };
+    }
+    None
+}
 
 /// A model's mesh for the card, or why the card can't draw it.
 pub(crate) type Meshed = (Arc<Model>, Result<Arc<Mesh>, String>);
@@ -406,6 +449,7 @@ pub struct Orbit {
     /// A shaped floor's point or corner being dragged up or down: where it is in plan and in the model, and where the drag
     /// began.
     lift: Option<(Vec<P2>, P3, Pos2)>,
+    wall_grip: WallGripInput,
     /// The view and the camera its model held when the picture on screen was built from it or written back as: a difference
     /// means the camera changed elsewhere (dragged on a plan, a command, undo), so the picture stands from the model anew.
     pub(crate) built: Option<(Id, ViewCamera, Option<f64>)>,
@@ -498,6 +542,7 @@ impl Default for Orbit {
             hold_build: false,
             boxing: None,
             lift: None,
+            wall_grip: WallGripInput::Idle,
             built: None,
             view: None,
             rooms: None,
@@ -969,6 +1014,28 @@ impl Orbit {
         self.placement_drag = None;
     }
 
+    pub(crate) fn wall_grip_active(&self) -> bool {
+        matches!(self.wall_grip, WallGripInput::Held(_))
+    }
+
+    fn wall_grip_preview(&self) -> Option<&WallGripPreview> {
+        match &self.wall_grip {
+            WallGripInput::Held(drag) => drag.preview.as_ref(),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wall_grip_preview_shape(&self) -> Option<&bimcraft_core::model::Shape> {
+        self.wall_grip_preview().map(|preview| &preview.shape)
+    }
+
+    pub(crate) fn cancel_wall_grip(&mut self) {
+        if self.wall_grip_active() {
+            self.wall_grip = WallGripInput::Cancelled;
+        }
+    }
+
     /// Show 3D view `view` of `model` (none: the default `{3D}`). Another view looks as its own graphics say, so the mesh, the
     /// caps and the picture made for the one before are made again; its scene, which no view's graphics change, is kept. The
     /// default view named by its id once it is made is the same view.
@@ -998,6 +1065,7 @@ impl Orbit {
 
     pub(crate) fn suspend(&mut self) {
         self.cancel_placement_drag();
+        self.cancel_wall_grip();
         self.worker = None;
         self.requested = None;
         self.fit_worker = None;
@@ -1623,6 +1691,122 @@ impl BimApp {
         }
     }
 
+    fn start_wall_grip(&self, id: Id, mode: WallShapeMode, model: &Arc<Model>, input: &Input, origin: Pos2) -> Option<WallGripDrag> {
+        let orbit = &self.orbit;
+        let camera = orbit.camera?;
+        let shot = orbit.shown.as_ref()?;
+        let picker = orbit.picker.as_ref()?;
+        if orbit.drag.is_some() || !Arc::ptr_eq(&shot.0, model) || shot.1 != camera || (camera.width, camera.height) != input.size {
+            return None;
+        }
+        let screen = |point| on_screen(&camera, input.rect, input.ppp, point);
+        let view = wall_face_shape::View::new(model, id, &screen)?;
+        let host_shown = orbit.look(model).shows(id);
+        let grip = view.grip(mode, origin, |face, at| {
+            let (x, y) = input.px(at);
+            picker.at(&camera, x, y).and_then(|hit| wall_shape_face(model, id, hit, host_shown)) == Some(face)
+        })?;
+        Some(WallGripDrag {
+            id,
+            grip,
+            model: Arc::clone(model),
+            camera,
+            rect: input.rect,
+            ppp: input.ppp,
+            origin,
+            dragged: false,
+            preview_at: None,
+            preview: None,
+        })
+    }
+
+    /// Handle a captured gesture even while the renderer waits on a scene or mesh.
+    fn wall_grip_frame(&mut self, ui: &Ui, response: &egui::Response, input: &Input, model: &mut Arc<Model>) -> bool {
+        if self.passive {
+            return false;
+        }
+        let editing = match self.tool {
+            Tool::WallFaceShape(id, mode @ WallShapeMode::Modify(_))
+                if self.wall_face_shape_target() == Some(id) && self.work_plane_picking().is_none() && self.orbit.fly.is_none() =>
+            {
+                Some((id, mode))
+            }
+            _ => None,
+        };
+        let (pressed, released, down, origin, focused) = ui.input(|i| {
+            let pointer = &i.pointer;
+            (pointer.primary_pressed(), pointer.primary_released(), pointer.primary_down(), pointer.press_origin(), i.focused)
+        });
+        let mut state = std::mem::take(&mut self.orbit.wall_grip);
+        if pressed && down && !released && !matches!(state, WallGripInput::Held(_)) {
+            state = WallGripInput::Idle;
+            if focused
+                && !input.alt
+                && response.is_pointer_button_down_on()
+                && let (Some((id, mode)), Some(origin)) = (editing, origin)
+                && let Some(drag) = self.start_wall_grip(id, mode, model, input, origin)
+            {
+                state = WallGripInput::Held(Box::new(drag));
+            }
+        }
+        let mut drag = match state {
+            WallGripInput::Idle => return false,
+            WallGripInput::Cancelled => {
+                if down && !released {
+                    self.orbit.wall_grip = WallGripInput::Cancelled;
+                }
+                return down || released;
+            }
+            WallGripInput::Held(drag) => drag,
+        };
+        if !focused
+            || editing.is_none_or(|(id, _)| id != drag.id)
+            || !Arc::ptr_eq(&drag.model, model)
+            || self.orbit.camera != Some(drag.camera)
+            || drag.rect != input.rect
+            || drag.ppp != input.ppp
+        {
+            if down && !released {
+                self.orbit.wall_grip = WallGripInput::Cancelled;
+            }
+            return true;
+        }
+        // A later move or pointer exit can follow the release in the same frame.
+        let released_at = if released {
+            ui.input(|i| {
+                i.events.iter().find_map(|event| match event {
+                    egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, .. } => Some(*pos),
+                    _ => None,
+                })
+            })
+        } else {
+            None
+        };
+        let now = released_at.or(input.latest).filter(|&at| input.rect.contains(at));
+        drag.dragged |= response.dragged_by(PointerButton::Primary) || response.drag_stopped_by(PointerButton::Primary);
+        let preview_at = now.filter(|_| drag.dragged);
+        if preview_at != drag.preview_at {
+            drag.preview_at = preview_at;
+            drag.preview = preview_at.and_then(|now| {
+                let screen = |point| on_screen(&drag.camera, drag.rect, drag.ppp, point);
+                wall_face_shape::View::new(model, drag.id, &screen)?.preview(drag.grip, &drag.camera, drag.origin, now, |at| input.px(at))
+            });
+        }
+        if released {
+            if let Some(preview) = drag.preview {
+                self.wall_face_shape_commit(drag.id, preview);
+                *model = self.view_model();
+            } else if now.is_some() && !drag.dragged {
+                let (face, at) = drag.grip.point();
+                self.wall_face_shape_click(None, Some((face, crate::shape::Sub::Point(at))));
+            }
+        } else if down {
+            self.orbit.wall_grip = WallGripInput::Held(drag);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        true
+    }
+
     /// The 3D view, filling `ui`.
     pub(crate) fn view3d(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -1642,6 +1826,8 @@ impl BimApp {
         let Input { ppp, size: (w, h), hover, wheel, pinch, shift, latest, asked, .. } = input;
         let px = |p: Pos2| input.px(p);
         let mut model = self.view_model();
+        let wall_grip_captured = self.wall_grip_frame(ui, &response, &input, &mut model);
+        let primary_drag_started = !wall_grip_captured && response.drag_started_by(PointerButton::Primary);
         // A release can arrive while the renderer is still building the previous pointer position.
         // Handle capture first, then draw the validated trial through the existing scene worker.
         let placement_captured = self.orbit.placement_drag_active();
@@ -1813,7 +1999,7 @@ impl BimApp {
         let fresh = o.shown.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &model));
         let surface = |picker: &Option<Picker>, cam: &Camera, at: Pos2| picker.as_ref()?.surface(fresh.then_some(scene), cam, px(at));
         // The wheel and a pinch zoom toward what's under the cursor; the 3D mouse moves the camera.
-        if !placement_captured {
+        if !placement_captured && !wall_grip_captured {
             cam = o.zoom(ui.ctx(), &input, cam, fresh.then_some(scene));
         }
         if let Some(fly) = o.fly.as_mut().filter(|_| flying) {
@@ -1846,7 +2032,7 @@ impl BimApp {
             _ => None,
         };
         if let Some((id, z, extent)) = level
-            && response.drag_started_by(PointerButton::Primary)
+            && primary_drag_started
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
             && let Some(k) = geom::edge_grips(extent).iter().position(|g| on_screen(&cam, rect, ppp, [g.0, g.1, z]).distance(origin) <= 8.0)
         {
@@ -1877,7 +2063,7 @@ impl BimApp {
             && modify
             && o.grip.is_none()
             && !held
-            && response.drag_started_by(PointerButton::Primary)
+            && primary_drag_started
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
             && let Some(k) = crate::section_box::grip_at(b, origin, |p| on_screen(&cam, rect, ppp, p))
         {
@@ -1936,7 +2122,7 @@ impl BimApp {
             && o.grip.is_none()
             && o.boxing.is_none()
             && !held
-            && response.drag_started_by(PointerButton::Primary)
+            && primary_drag_started
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
             && let Some((h, q)) = handle_at(&cam, origin)
         {
@@ -1979,7 +2165,7 @@ impl BimApp {
         if lifting
             && o.grip.is_none()
             && o.boxing.is_none()
-            && response.drag_started_by(PointerButton::Primary)
+            && primary_drag_started
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
             let off = |p: &P3| on_screen(&cam, rect, ppp, *p).distance(origin);
@@ -2024,7 +2210,7 @@ impl BimApp {
         // The hand's drag turns or pans the view (Shift and the middle button, the middle button), unless a grip or the sketch
         // holds it; the primary button boxes, in Modify (the sketch's lines while sketching). A click on the triad's end turns it too.
         let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some();
-        if response.drag_started_by(PointerButton::Primary)
+        if primary_drag_started
             && !grabbed
             && !placement_captured
             && !picking
@@ -2048,16 +2234,20 @@ impl BimApp {
                 ui.ctx().request_repaint();
             }
         }
-        let Nav { cam, settled, selected_box } = o.navigate(
-            ui,
-            &response,
-            &input,
-            cam,
-            grabbed || placement_captured || o.placement_drag.is_some(),
-            modify,
-            self.canvas.quick(),
-            fresh.then_some(scene),
-        );
+        let Nav { cam, settled, selected_box } = if wall_grip_captured {
+            Nav { cam, settled: false, selected_box: None }
+        } else {
+            o.navigate(
+                ui,
+                &response,
+                &input,
+                cam,
+                grabbed || placement_captured || o.placement_drag.is_some(),
+                modify,
+                self.canvas.quick(),
+                fresh.then_some(scene),
+            )
+        };
         // A box let go: what it picks, as the picture is now.
         let boxed_ids = selected_box
             .filter(|_| sketch_z.is_none())
@@ -2557,7 +2747,7 @@ impl BimApp {
         }
         // A click on a grip picks nothing behind it.
         let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
-        let click = click.filter(|_| !placement_captured);
+        let click = click.filter(|_| !placement_captured && !wall_grip_captured);
         let click = click.filter(|at| !boxed.is_some_and(|b| modify && crate::section_box::grip_at(b, *at, screen).is_some()));
         let click = click.filter(|at| handle_at(&cam, *at).is_none());
         let patched = click.is_some_and(|at| on_patch(&o.picker, &cam, at));
@@ -2573,25 +2763,31 @@ impl BimApp {
         let mut wall_shape_click = None;
         if let Some((id, mode)) = wall_shape
             && o.shown.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &model) && s.1 == cam)
-            && let Some(view) = crate::wall_face_shape::View::new(&model, id, &screen)
+            && let Some(view) = wall_face_shape::View::new(&model, id, &screen)
         {
+            let editing = matches!(mode, WallShapeMode::Modify(_));
+            let decals = editing && look3.shows(id);
             let face_at = |at| {
                 let hit = pick(&o.picker, at)?;
-                (hit.id == id).then_some(crate::wall_face_shape::face_named(hit.face)?)
+                wall_shape_face(&model, id, hit, decals)
             };
+            let visible = |face, at| face_at(at) == Some(face);
             let aim = |at| {
                 let face = face_at(at)?;
                 let hit = o.picker.as_ref()?.surface(Some(scene), &cam, px(at))?;
                 (hit.id == id).then_some((face, view.land(face, at, hit.at)?))
             };
             let sub = |at| {
+                if let Some(grip) = view.grip(mode, at, visible) {
+                    let (face, q) = grip.point();
+                    return Some((face, crate::shape::Sub::Point(q)));
+                }
                 let face = face_at(at)?;
-                Some((face, view.pick(face, at)?))
+                Some((face, view.pick_edge(face, at)?))
             };
-            let editing = matches!(mode, crate::wall_face_shape::Mode::Modify(_));
-            let lit = if editing { hover.and_then(sub) } else { None };
+            let lit = if editing && !wall_grip_captured { hover.and_then(sub) } else { None };
             let point = if editing { None } else { hover.and_then(aim) };
-            view.draw(&p, mode, lit, point, |face, at| face_at(at) == Some(face));
+            view.draw(&p, mode, lit, point, visible, o.wall_grip_preview());
             wall_shape_click = click.map(|at| if editing { (None, sub(at)) } else { (aim(at).map(|(face, (q, _))| (face, q)), None) });
         }
         let click = click.filter(|_| shaping.is_none() && !matches!(self.tool, Tool::WallFaceShape(..)));
@@ -2740,7 +2936,9 @@ impl BimApp {
                 self.work_plane_pick(aimed);
             }
         }
-        self.context_menu(&response);
+        if !wall_grip_captured {
+            self.context_menu(&response);
+        }
         if let Some((id, [lo, hi])) = moved {
             self.run("modify", json!({"id": id, "extent": [[lo.0, lo.1], [hi.0, hi.1]]}));
         }
@@ -2788,7 +2986,7 @@ impl BimApp {
         self.nav_bar3d(ui, &p, rect);
         // The navigation triad, over the picture whichever painter made it; Alt and a click on it sets the work plane.
         self.orbit.triad_draw(&p, rect, self.nav_corner(rect), &cam);
-        match asked {
+        match asked.filter(|_| !wall_grip_captured) {
             Some(Ask::Plane(end)) => self.triad_plane(end, cam.target),
             Some(Ask::Level) => self.triad_level(),
             _ => {}
@@ -2889,6 +3087,32 @@ mod edits {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn a_survey_decal_counts_as_the_wall_side_it_is_drawn_on_when_editing_grips() {
+        use bimcraft_core::walls::shape::Face;
+        let mut s = bimcraft_core::engine::Session::new();
+        s.script(
+            r#"wall {"points": [[0,0],[6000,0]]}
+               wall {"points": [[0,5000],[6000,5000]]}"#,
+        )
+        .unwrap();
+        let walls: Vec<_> = s.model.elements.iter().filter(|(_, e)| e.category() == "wall").map(|(id, _)| *id).collect();
+        let [wall, other] = walls[..] else { panic!("expected two walls") };
+        let hit = |s: &mut bimcraft_core::engine::Session, host, face| {
+            let output = s
+                .execute("survey_area", &json!({"host": host, "face": face, "outline": [[100,100],[500,100],[500,500],[100,500]]}))
+                .unwrap();
+            Hit { id: output["id"].as_u64().unwrap(), face: "" }
+        };
+        let exterior = hit(&mut s, wall, "exterior");
+        let interior = hit(&mut s, wall, "interior");
+        let unrelated = hit(&mut s, other, "exterior");
+        assert_eq!(wall_shape_face(&s.model, wall, exterior, true), Some(Face::Exterior));
+        assert_eq!(wall_shape_face(&s.model, wall, interior, true), Some(Face::Interior));
+        assert_eq!(wall_shape_face(&s.model, wall, unrelated, true), None);
+        assert_eq!(wall_shape_face(&s.model, wall, exterior, false), None);
+    }
 
     #[test]
     fn after_an_edit_the_worker_brings_the_last_scene_up_to_date_and_draws_the_whole_scene_s_picture() {
