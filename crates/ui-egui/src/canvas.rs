@@ -3679,8 +3679,8 @@ impl BimApp {
                     self.run("linework", p);
                 }
             }
-            // Paint works in the 3D view, which it opens; a plan's tool goes back to Modify.
-            Tool::Paint | Tool::Unpaint => {}
+            // Paint and wall face shaping open the 3D view and take no picks in plan.
+            Tool::Paint | Tool::Unpaint | Tool::WallFaceShape(..) => {}
             // An endpoint or a reference under the cursor joins the dimension; a click away from them places it, laid as
             // its mode says.
             Tool::Dimension(mode, refs) => {

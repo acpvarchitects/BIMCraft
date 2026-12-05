@@ -8,7 +8,7 @@ use std::path::Path;
 const WALL: &str = r#"type {"category":"wall","name":"Historic","layers":[{"function":"finish","thickness":30},{"function":"structure","thickness":270}]}
 wall {"points":[[0,0],[6000,0]],"type":"Historic","height":3200}"#;
 
-fn face_shape(h: &Harness<BimApp>, id: Id, face: Face) -> Option<&Shape> {
+fn face_shape<'a>(h: &'a Harness<'_, BimApp>, id: Id, face: Face) -> Option<&'a Shape> {
     match h.state().session.model.wall(id)?.shape.face(face) {
         Some(FaceShape::Points(s)) => Some(s),
         _ => None,
