@@ -2726,12 +2726,18 @@ fn section_base_cancellable(
             return None;
         }
         let layers = m.type_layers("wall", &w.type_name);
-        // A slanted wall's layers lean across the section: it shows in poché, its layers not yet drawn; a shaped wall's cut is
-        // its solid's, its layers not yet drawn across it.
-        if layers.is_empty() || !look.shows(wall) || d.detail == Detail::Coarse || w.slant != 0.0 || !w.shape.is_empty() {
+        if layers.is_empty() || !look.shows(wall) || d.detail == Detail::Coarse || w.slant != 0.0 {
             continue;
         }
         d.owner = Some(wall);
+        if w.shape.has_points() {
+            let Some(rings) = cuts.get(&wall) else { continue };
+            shaped_wall_section_layers(&mut d, m, wall, layers, rings, v.start + u * first, u, [first, last]);
+            continue;
+        }
+        if !w.shape.is_empty() {
+            continue;
+        }
         let geometry = walls::layer_geometry(m, wall, None);
         let intervals = if geometry.joined() {
             // At a butt the core and its neighbouring finish can end at different stations.
@@ -4204,10 +4210,17 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             for (by, voids) in m.hosted_voids(id) {
                 d.owner = Some(by).filter(|c| shown(*c));
                 let past = 3.0 / d.view.scale;
+                let axis = Axis::of(w);
+                if w.shape.has_points()
+                    && let Some(shaper) = walls::shape::Shaper::of(m, w)
+                {
+                    shaped_wall_voids(&mut d, &axis, walls::faces(m, w), &shaper, past, &voids, range.cut);
+                    continue;
+                }
                 // A slanted wall's faces, or a shaped one's, where the plane cuts it.
                 let faces =
                     if w.shape.is_empty() { walls::faces_at(m, w, Some(range.cut)) } else { walls::shaped_faces_at(m, w, range.cut) };
-                wall_voids(&mut d, &Axis::of(w), faces, past, &voids, range.cut);
+                wall_voids(&mut d, &axis, faces, past, &voids, range.cut);
             }
         }
     }
@@ -4751,6 +4764,43 @@ fn lines_outside_columns(line: &[P2], columns: &[&[P2]]) -> Vec<Vec<P2>> {
     columns.iter().fold(vec![line.to_vec()], |lines, hole| {
         lines.into_iter().flat_map(|l| if boxes_meet(&l, hole) { geom::line_outside_convex(&l, hole) } else { vec![l] }).collect()
     })
+}
+
+/// Intersect the actual section cut with the cross section of each deformed material band.
+#[allow(clippy::too_many_arguments)]
+fn shaped_wall_section_layers(
+    d: &mut Drawing,
+    m: &Model,
+    wall: Id,
+    layers: &[Layer],
+    cuts: &[Vec<P2>],
+    start: P2,
+    u: P2,
+    [first, last]: [f64; 2],
+) {
+    let Some(shaper) = walls::shaper(m, wall, None, &|_| true) else { return };
+    let bounds = cuts.iter().flatten().fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], p| [lo.min(p.1), hi.max(p.1)]);
+    if bounds[0] >= bounds[1] {
+        return;
+    }
+    let bottom = walls::Plane::flat(bounds[0] - 1.0);
+    let top = walls::Plane::flat(bounds[1] + 1.0);
+    let geometry = walls::layer_geometry(m, wall, None);
+    let whole: Vec<_> = cuts.iter().flat_map(|ring| walls::convex_pieces(ring)).collect();
+    for (i, layer) in layers.iter().enumerate().filter(|(_, l)| l.thickness > 0.0) {
+        let band = shaper.mesh(&geometry.band(i), bottom, top);
+        let Some(slices) = view3d::slice(&band, start, u, last - first) else { continue };
+        for slice in slices {
+            let slice: Vec<_> = slice.into_iter().map(|p| p + P2(first, 0.0)).collect();
+            for piece in walls::convex_pieces(&slice) {
+                for ring in whole.iter().filter(|r| boxes_meet(r, &piece)) {
+                    if let (Some(part), _) = walls::split(ring.clone(), &piece) {
+                        cut_layer(d, m, layer, &part, P2(1.0, 0.0), layer.thickness * d.view.scale);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A layer where it's cut, along `ring`: where it's `room` px wide or more, its material's cut
@@ -5323,6 +5373,50 @@ fn wall_voids(d: &mut Drawing, axis: &Axis, (ext, int): (f64, f64), past: f64, v
     }
 }
 
+/// Clear the part of each void between the locally deformed sides of a straight wall.
+fn shaped_wall_voids(
+    d: &mut Drawing,
+    axis: &Axis,
+    (ext, int): (f64, f64),
+    shape: &walls::shape::Shaper,
+    past: f64,
+    voids: &[Vec<[view3d::P3; 3]>],
+    cut: f64,
+) {
+    let slice = |off| shape.ring_at(&axis.points(0.0, axis.length(), off), cut, false);
+    let (a, b) = (slice(ext), slice(int));
+    let normal = axis.tangent(0.0).perp();
+    let extended: Vec<_> = a.iter().map(|p| *p + normal * past).chain(b.iter().rev().map(|p| *p - normal * past)).collect();
+    let inside: Vec<_> = a.into_iter().chain(b.into_iter().rev()).collect();
+    let clear = walls::convex_pieces(&extended);
+    for ring in voids.iter().flat_map(|v| view3d::level_slice(v, cut)) {
+        for piece in walls::convex_pieces(&ring) {
+            for clip in clear.iter().filter(|r| boxes_meet(&piece, r)) {
+                if let (Some(part), _) = walls::split(piece.clone(), clip) {
+                    d.fill(&[part], PAPER);
+                }
+            }
+        }
+        for (start, end) in geom::ring_edges(&ring) {
+            let len = start.dist(end);
+            if len < 1e-6 {
+                continue;
+            }
+            let dir = (end - start) * (1.0 / len);
+            for (lo, hi) in view3d::crossings(&inside, start, dir) {
+                let (lo, hi) = (lo.max(0.0), hi.min(len));
+                if hi > lo + 1e-6 {
+                    let middle = start + dir * ((hi + lo) / 2.0);
+                    let on_face = geom::ring_edges(&inside).any(|(a, b)| geom::dist_to_segment(middle, a, b) < 1e-6);
+                    if !on_face {
+                        d.line(&[start + dir * lo, start + dir * hi], Pen::HEAVY, INK, false);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What covers a point besides the cut, for [`below_cut`], and the edges where that cover starts and stops.
 type Cover<'a> = (&'a dyn Fn(P2) -> bool, &'a [(P2, P2)]);
 
@@ -5450,12 +5544,24 @@ fn below_tris(tris: &[[view3d::P3; 3]], cut: f64) -> Vec<[view3d::P3; 3]> {
 fn opening(d: &mut Drawing, m: &Model, e: &Element, o: &Opening, w: &Wall, cut: f64, shown: bool, hides: &dyn Fn(&str) -> bool) {
     let Some(h) = m.opening_hole(e, cut) else { return };
     // A slanted wall's faces, or a shaped one's, where the plane cuts it.
-    let faces = if w.shape.is_empty() { walls::faces_at(m, w, Some(cut)) } else { walls::shaped_faces_at(m, w, cut) };
+    let shaper = walls::shape::Shaper::of(m, w).filter(|_| w.shape.has_points());
+    let faces = if shaper.is_some() || w.shape.is_empty() { walls::faces_at(m, w, Some(cut)) } else { walls::shaped_faces_at(m, w, cut) };
     let (axis, (ext, int)) = (Axis::of(w), faces);
     let (s0, s1) = (h.s0, h.s1);
+    let offset = |s, off| shaper.as_ref().map_or(off, |shape| shape.offset_at(off, s, cut));
+    let at = |s, off| axis.at(s, offset(s, off));
+    let line = |s0, s1, off| {
+        let line = axis.points(s0, s1, off);
+        if let Some(shape) = &shaper { shape.ring_at(&line, cut, false) } else { line }
+    };
     // Clear a little past the faces too, where the outlines' outer halves are; along an arc, an arc.
     let past = 3.0 / d.view.scale;
-    let gap: Vec<P2> = axis.points(s0, s1, int - past).into_iter().chain(axis.points(s1, s0, ext + past)).collect();
+    let gap: Vec<P2> = if shaper.is_some() {
+        let normal = axis.tangent(s0).perp();
+        line(s0, s1, int).into_iter().map(|p| p - normal * past).chain(line(s1, s0, ext).into_iter().map(|p| p + normal * past)).collect()
+    } else {
+        axis.points(s0, s1, int - past).into_iter().chain(axis.points(s1, s0, ext + past)).collect()
+    };
     // The opening is the wall's: a hidden door or window leaves it, outlined, owned by no one.
     let owner = d.owner;
     if !shown {
@@ -5467,8 +5573,10 @@ fn opening(d: &mut Drawing, m: &Model, e: &Element, o: &Opening, w: &Wall, cut: 
     if voids.is_empty() {
         d.fill(&[gap], PAPER);
         for s in [s0, s1] {
-            d.line(&[axis.at(s, int), axis.at(s, ext)], Pen::HEAVY, INK, false);
+            d.line(&[at(s, int), at(s, ext)], Pen::HEAVY, INK, false);
         }
+    } else if let Some(shaper) = &shaper {
+        shaped_wall_voids(d, &axis, (ext, int), shaper, past, &voids, cut);
     } else {
         wall_voids(d, &axis, (ext, int), past, &voids, cut);
     }
@@ -5510,20 +5618,20 @@ fn opening(d: &mut Drawing, m: &Model, e: &Element, o: &Opening, w: &Wall, cut: 
         let below: Vec<&crate::family::Piece> = pieces.iter().filter(|p| p.bottom < cut - 1e-6 && seen(p)).collect();
         // The wall cut round the opening covers what lies under it: within its faces, but where the opening clears it.
         let void_rings: Vec<Vec<P2>> = voids.iter().flat_map(|v| view3d::level_slice(v, cut)).collect();
-        let (lo, hi) = (ext.min(int), ext.max(int));
         let wall_covers = |q: P2| {
             let (s, off) = axis.project(q);
+            let (lo, hi) = (offset(s, int), offset(s, ext));
             let cleared = if voids.is_empty() { s0 < s && s < s1 } else { void_rings.iter().any(|r| r.len() >= 3 && geom::contains(r, q)) };
             lo < off && off < hi && !cleared
         };
         // Where the wall's cover starts and stops: its faces, and the opening's sides or its voids' slices.
         let mut edges: Vec<(P2, P2)> = Vec::new();
         for off in [ext, int] {
-            let face = axis.points(0.0, axis.length(), off);
+            let face = line(0.0, axis.length(), off);
             edges.extend(face.windows(2).map(|w| (w[0], w[1])));
         }
         if voids.is_empty() {
-            edges.extend([s0, s1].map(|s| (axis.at(s, int), axis.at(s, ext))));
+            edges.extend([s0, s1].map(|s| (at(s, int), at(s, ext))));
         } else {
             edges.extend(void_rings.iter().flat_map(|r| geom::ring_edges(r)));
         }
@@ -5580,9 +5688,9 @@ fn opening(d: &mut Drawing, m: &Model, e: &Element, o: &Opening, w: &Wall, cut: 
         // toward its start, or flipped, its end.
         let side = if o.flip_facing { int } else { ext };
         let (hinge, free) = if o.flip_hand { (s1, s0) } else { (s0, s1) };
-        let pivot = axis.at(hinge, side);
+        let pivot = at(hinge, side);
         let out = axis.tangent(hinge).perp() * if o.flip_facing { -1.0 } else { 1.0 };
-        let shut = axis.at(free, side);
+        let shut = at(free, side);
         let open = pivot + out * pivot.dist(shut);
         // The leaf open and what it sweeps: Doors > Opening, as a family door's swing.
         if !hides("dooropening") {
@@ -5596,7 +5704,7 @@ fn opening(d: &mut Drawing, m: &Model, e: &Element, o: &Opening, w: &Wall, cut: 
         }
     } else {
         for across in [int, (ext + int) / 2.0, ext] {
-            d.line(&axis.points(s0, s1, across), Pen::PROJECTION, INK, false);
+            d.line(&line(s0, s1, across), Pen::PROJECTION, INK, false);
         }
     }
 }

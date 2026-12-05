@@ -438,17 +438,20 @@ impl Model {
             let exterior = face == FaceRole::Exterior;
             let z = self.own_base(w) + uv[1];
             // A shaped face where it is at that height, its normal leaning as it does.
-            let (off, lean) = match walls::shape::Shaper::of(self, w) {
-                Some(sh) => sh.face(exterior, z),
-                None => (if exterior { ext } else { int }, 0.0),
+            let (off, gradient) = match walls::shape::Shaper::of(self, w) {
+                Some(sh) => sh.face(exterior, uv[0], z),
+                None => (if exterior { ext } else { int }, P2::default()),
             };
             let q = axis.at(uv[0], off);
-            let left = axis.tangent(uv[0]).perp();
+            let along = axis.tangent(uv[0]);
+            let left = along.perp();
             let n2 = if exterior { left } else { left * -1.0 };
-            let normal = view3d_unit([n2.0, n2.1, -lean]);
+            let nxy = n2 - along * gradient.0;
+            let normal = view3d_unit([nxy.0, nxy.1, -gradient.1]);
             let (lo, hi) = (self.base_z(w), self.top_z(w));
             let on = uv[0] >= -TOL && uv[0] <= axis.length() + TOL && z >= lo - TOL && z <= hi + TOL;
-            return Some(HostAt { point: [q.0, q.1, z], normal, across: Some([-n2.1, n2.0, 0.0]), on });
+            let across = view3d_unit([-nxy.1, nxy.0, 0.0]);
+            return Some(HostAt { point: [q.0, q.1, z], normal, across: Some(across), on });
         }
         let q = P2(uv[0], uv[1]);
         let pieces = self.slab_pieces(e);
@@ -522,6 +525,15 @@ impl Model {
     pub fn face_role(&self, id: Id, at: P3, normal: P3) -> Option<FaceRole> {
         match self.elements.get(id)? {
             Element::Wall(w) => {
+                if w.shape.has_points()
+                    && let Some(shape) = walls::shape::Shaper::of(self, w)
+                {
+                    use walls::shape::Face;
+                    return shape.side_at(at, view3d_unit(normal)).map(|side| match side {
+                        Face::Exterior => FaceRole::Exterior,
+                        Face::Interior => FaceRole::Interior,
+                    });
+                }
                 let axis = Axis::of(w);
                 wall_side(view3d_unit(normal), axis.tangent(axis.project(P2(at[0], at[1])).0).perp())
             }

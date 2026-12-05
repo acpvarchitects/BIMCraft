@@ -1895,6 +1895,16 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     && let Ok(shape) = serde_json::to_string(&wl.shape)
                 {
                     props.push(w.text_property("Shape", None, &shape));
+                    // A point on the base can move the finished face, so its body no longer gives the nominal width.
+                    if wl.shape.has_points() {
+                        props.push(w.typed_property("NominalWidth", "IFCLENGTHMEASURE", &real(m.thickness(wl))));
+                        // IFC2x3 layer entities have no Description in which to record the variable layer.
+                        if schema == Schema::Ifc2x3
+                            && let Some(i) = m.type_layers("wall", &wl.type_name).iter().position(|l| l.variable)
+                        {
+                            props.push(w.typed_property("VariableLayerIndex", "IFCINTEGER", &i.to_string()));
+                        }
+                    }
                 }
                 for (name, to) in [("AttachTop", wl.attach_top), ("AttachBase", wl.attach_base)] {
                     if let Some(to) = to.and_then(|g| m.elements.id(g)) {
@@ -2768,7 +2778,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let axis = Axis::of(wl);
         let ((middle, sill), across) = (m.opening_middle(o), -m.opening_origin(o)[1] + 0.0);
         let (u, way) = (axis.tangent(0.0), axis.tangent(middle));
-        let jamb = axis.at(middle, walls::centre(m, wl)) - way * (t.width / 2.0) - wl.start;
+        let centre = axis.at(middle, walls::centre(m, wl));
+        let jamb = centre - way * (t.width / 2.0) - wl.start;
         let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))));
         // The hole reaches 10 mm past both faces so it cuts cleanly; through a curved wall, past its bow too.
         let bow = axis.radius().map_or(0.0, |r| {
@@ -2779,11 +2790,23 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         // forms do; else the rectangle of its width and height.
         // In a slanted wall they lean with it from its base, where `at` stands, so they cut it whichever way the opening stands.
         let rate = m.host_lean(o);
-        let voids: Vec<Vec<[P3; 3]>> = m
-            .opening_voids_local(e)
-            .into_iter()
-            .map(|v| v.iter().map(|t| t.map(|p| [p[0], p[1] + rate * (sill + p[2]), p[2]])).collect())
-            .collect();
+        let voids: Vec<Vec<[P3; 3]>> = if wl.shape.has_points() {
+            // The wall face bends in both directions. Use the same deformed cutters as the model, expressed in the
+            // IFC opening's placement at its centre and sill.
+            let normal = way.perp();
+            let origin = centre + normal * across;
+            let bottom = m.own_base(wl) + sill;
+            let local = |p: P3| {
+                let d = P2(p[0], p[1]) - origin;
+                [d.dot(way), d.dot(normal), p[2] - bottom]
+            };
+            m.opening_voids(e).into_iter().map(|v| v.into_iter().map(|t| t.map(local)).collect()).collect()
+        } else {
+            m.opening_voids_local(e)
+                .into_iter()
+                .map(|v| v.into_iter().map(|t| t.map(|p| [p[0], p[1] + rate * (sill + p[2]), p[2]])).collect())
+                .collect()
+        };
         // Through a slanted wall, as deep again as it leans over the opening's height, either way, so it cuts all of it.
         let lean = rate.abs() * (2.0 * (o.sill.abs() + t.height));
         let (thick, _) = walls::faces_at(m, wl, Some(m.own_base(wl)));
@@ -2795,7 +2818,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
             (at, w.body(profile, 0.0, t.height, &[]))
         } else {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
-            let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
+            let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
             (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
         };
         let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
@@ -3279,6 +3302,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
 mod tests {
     use super::*;
     use crate::engine::Session;
+    use crate::step::V;
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -3295,6 +3319,74 @@ mod tests {
     #[test]
     fn reals_always_carry_a_decimal_point() {
         assert_eq!([real(1500.0), real(0.00001), real(-0.0), real(-200.5), real(f64::NAN)], ["1500.", "0.00001", "0.", "-200.5", "0."]);
+    }
+
+    #[test]
+    fn a_point_shaped_walls_custom_opening_exports_the_deformed_void_in_its_placement() {
+        let mut session = Session::new();
+        let wall = session
+            .execute("wall", &json!({"points":[[10000,5000],[10000,9000]],"base_offset":250,"height":3000,"location":"centre"}))
+            .unwrap()["ids"][0]
+            .as_u64()
+            .unwrap();
+        session
+            .execute(
+                "family",
+                &json!({"name":"Holed","category":"window","types":{"A":{}},
+                    "parameters":[{"name":"Width","value":1000},{"name":"Height","value":1500},{"name":"Sill Height","value":900}],
+                    "forms":[{"void":true,"plane":"xz","profile":[[-500,0],[500,0],[500,1500],[-400,1500]],"from":-300,"to":300},
+                             {"profile":[[-500,-40],[500,-40],[500,40],[-500,40]],"from":0,"to":40,"material":""}]}),
+            )
+            .unwrap();
+        let window =
+            session.execute("window", &json!({"wall":wall,"offset":2000,"sill":900,"family":"Holed"})).unwrap()["id"].as_u64().unwrap();
+        session.execute("add_wall_face_point", &json!({"id":wall,"face":"exterior","at":[1950,1550],"z":80})).unwrap();
+        let m = &session.model;
+        let window = m.elements.get(window).unwrap();
+        let key = |p: P3| p.map(|x| (x * 1000.0).round() as i64);
+        let expected: BTreeSet<_> = m.opening_voids(window).into_iter().flatten().flatten().map(key).collect();
+        let plain: BTreeSet<_> = m.opening_voids_local(window).into_iter().flatten().flatten().map(key).collect();
+        assert!(expected.len() > plain.len(), "the deformed void was cut at the face's creases");
+
+        fn list(v: &V) -> &[V] {
+            let V::List(values) = v else { panic!("expected a STEP list, got {v:?}") };
+            values
+        }
+        fn point(v: &V) -> P3 {
+            std::array::from_fn(|i| match list(v)[i] {
+                V::Real(x) => x,
+                V::Int(x) => x as f64,
+                ref other => panic!("expected a point coordinate, got {other:?}"),
+            })
+        }
+        let file = crate::step::parse(export(m).as_bytes()).unwrap();
+        let entity = |v: &V| {
+            let V::Ref(id) = v else { panic!("expected a STEP reference, got {v:?}") };
+            &file.entities[id]
+        };
+        let opening = file.entities.values().find(|e| e.name == "IFCOPENINGELEMENT").unwrap();
+        let placement_origin = |placement: &crate::step::Entity| point(&entity(&entity(&placement.args[1]).args[0]).args[0]);
+        let placement = entity(&opening.args[5]);
+        let jamb = entity(&placement.args[0]);
+        let wall = entity(&jamb.args[0]);
+        let wall_at = placement_origin(wall);
+        let from_jamb = placement_origin(placement);
+        let jamb_at = placement_origin(jamb);
+        let shape = entity(&opening.args[6]);
+        let rep = entity(&list(&shape.args[2])[0]);
+        let faces = entity(&list(&rep.args[3])[0]);
+        assert_eq!(faces.name, "IFCTRIANGULATEDFACESET");
+        let vertices = entity(&faces.args[0]);
+        let actual: BTreeSet<_> = list(&vertices.args[0])
+            .iter()
+            .map(point)
+            .map(|p| {
+                let [x, y, z] = std::array::from_fn(|i| p[i] + from_jamb[i] + jamb_at[i]);
+                // This wall's local x runs north and its local y runs west.
+                key([wall_at[0] - y, wall_at[1] + x, wall_at[2] + z])
+            })
+            .collect();
+        assert_eq!(actual, expected);
     }
 
     #[test]

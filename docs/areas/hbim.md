@@ -29,7 +29,11 @@ The coordinates are Place on Face's where it has them (`Model::face_at`, `face_u
 - A round column's side: `u` the arc length counter-clockwise from its angle, round and round (`Chart::period`): an
   outline across where `u` starts again measures as it lies. Its top is laid out with 512 sides.
 
-Every surface is a plane, a wall's side (plumb, straight or curved), a plumb cylinder or a top made of planes, so
+A wall side with survey points follows its flat triangles. Its area is measured on each facet, and a lifted survey outline
+includes the places where it crosses a crease. Point offsets use the same wall coordinates as the survey outline.
+See [Shaped wall faces](levels-walls-roofs.md) for the controls and variable layer.
+
+Every surface is a plane, a wall's side, a plumb cylinder or a top made of planes, so
 `point`, `normal` and `uv` are exact, and `Chart::measure` reads an outline's area on the true surface: developed on a
 curved wall, over the cosine on a slope. `Chart::lift` gives an outline in space, cut where it crosses from one slope to
 another and along a curve. `Chart::frame` gives the face's axes at a point: `origin`, `x` (along `u`), `y` (along `v`) and

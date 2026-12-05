@@ -97,8 +97,8 @@ A copy is new walls with new GUIDs, so a copied corner can run the other core th
 core reads as one. The cap is then five points, a step round the core (`walls::cap`), and plans and sections draw each
 layer to where it ends (`walls::layer_geometry`, `LayerGeometry::band`, `LayerGeometry::interfaces`).
 
-**Shaped walls (HBIM, option A: batter).** A wall's `shape` (`walls/shape.rs`, `WallShape`) gives either face a `FaceShape`;
-the one kind so far is `Batter`: one of an `angle` from plumb, an offset at the `top` (along the face's outward normal, in
+**Shaped wall faces.** A wall's `shape` (`walls/shape.rs`, `WallShape`) stores the exterior and interior independently.
+The `Batter` variant accepts one of an `angle` from plumb, an offset at the `top` (along the face's outward normal, in
 proportion below, the top being its top constraint's: attached under a roof, it leans on at that rate), or a `profile` of `[height, offset]` points over the wall's own base (straight between them from 0 at the
 base, plumb past the last: one point is a scarp, several a curve; piecewise straight keeps every face flat triangles, as
 shaped floors' are). The commands are `batter` and `reset_wall_shape`. The wall keeps its location line, type, height, joins
@@ -106,11 +106,10 @@ and openings: its solid is the unshaped one deformed (`shape::Shaper`), each poi
 square to the wall by its face's offset at its height, a point on a cap slid along the cap; a face moved past a corner a
 neighbour's face made ends on that face's line, the corner kept, so a battered wall shares its mitre with a plumb neighbour,
 neither spur nor notch. A wall ending on a shaped wall's face (a T or an X) is deformed at that end only: its cap follows
-the face at each height (`Cap::host`), so neither gap nor overlap. Below its base a face is plumb. The core takes up the change
-(the thickest structure layer, else the thickest; a wall type can't mark a `variable` layer yet), its finishes keep their
-thickness. 3D and sections get a closed mesh per prism (`walls::shaped_meshes`, `Solid::Mesh` with `cut`), each prism's
+the face at each height (`Cap::host`), so neither gap nor overlap. Below its base a face is plumb. The layer marked `variable` takes up the change. With no layer marked, the thickest structure layer takes it,
+falling back to the thickest layer if the wall has no structure layer. The other layers keep their nominal thickness. 3D and sections get a closed mesh per prism (`walls::shaped_meshes`, `Solid::Mesh` with `cut`), each prism's
 corner edges bent at the profile's heights; its 3D layers are its bands deformed the same way and cut from it; a section's
-layer patterns aren't drawn across a shaped wall yet. Plans cut the outline and layers at the view's cut height
+layer patterns are omitted on a wall shaped solely by batter profiles. Plans cut the outline and layers at the view's cut height
 (`walls::at_height`, `walls::faces_at` for the openings' gaps), rooms at the level's computation height (finish faces; at
 centre lines nothing changes). `walls::volume` measures the shaped solid; `elements` gives every wall `volume_m3` and
 `thickness_min`, `thickness_max`, `thickness_avg` (`shape::thickness_range`). IFC writes a shaped wall as an `IfcWall`
@@ -123,6 +122,23 @@ leaning), a door's or a window's solids bent as the wall is (`Model::opening_pie
 family's voids deeper by `shape::reach`; dimensions measure to the faces where the level's plan cuts them; `flip` keeps a
 batter on its physical side (its exterior and interior shapes swap); the wall index's boxes grow by the lean. Tests:
 `wall_batter_tests.rs`.
+
+**Survey points and split lines.** On a straight, upright wall with a rectangular profile and no top or base attachment, either side can instead hold a MOD-16 `Shape` in the `Points` variant. Each point's
+`at` is a pair in millimetres, measured along the wall axis from its start and vertically from its own base.
+Its `z` is the signed offset from the nominal face, positive out of the wall on either side. An unedited corner
+has zero offset. Split lines connect points or corners and constrain the triangles between them. Each triangle
+remains planar. Either face can be reset independently, and the opposite face can retain a batter. Whole-wall
+slant and elevation profiles remain exclusive with per-face shapes.
+
+Use `edit_wall_face_shape` with `id` and `face` (`exterior` or `interior`) to read the corners, points, split lines
+and variable layer index. Supply the complete `points` and `lines` lists to replace the definition, carrying existing
+subelement IDs through an edit. For incremental work use `add_wall_face_point` or `add_wall_face_split_line`.
+For example, `{"id":100001,"face":"exterior","at":[2000,1200],"z":35}` puts a point 35 mm outside the nominal
+face. `reset_wall_shape` with a face removes its edits. In the desktop, select a wall and use **Shape Editing** in 3D.
+From a plan, section or elevation, the same tools are in the wall's **Mode** menu and open the 3D view.
+The wall type's layer editor lets one layer absorb thickness changes. IFC export records the nominal width alongside
+the shape definition because a point at the wall base can change the width measured from its body. In IFC2x3,
+`VariableLayerIndex` also records the chosen layer. Sections cut through each deformed band to show its actual width.
 
 Room areas are measured at the walls' centre
 lines, run on or back to meet at joins (`walls::centre_line`). A room separator (`roomseparator`, made by `room_separator` a line per segment) bounds rooms as a wall's centre line
@@ -332,7 +348,7 @@ catchments nearest each drain, ridges between them at the top's height, valleys 
 each drain as deep as the fall takes its farthest corner; round an opening the valleys turn at its corners, which lie on
 the drain's cone, and ridges drawn part the top first. A slab or flat roof whose top isn't one plane comes in from IFC
 shaped (`import::shaped_top`), its variable layer marked by its `Description` or, under a level underside, guessed
-(`import::guess_variable`); and a spot slope (`Spot::slope`) reads a floor's or roof's fall in a plan. A layer of a floor or roof type may be `variable` (one a type at most; never a wall's or a ceiling's): under a
+(`import::guess_variable`); and a spot slope (`Spot::slope`) reads a floor's or roof's fall in a plan. A layer of a floor or roof type may be `variable` (one per type, as for a wall): under a
 shaped floor of that type, the underside stays level where the unshaped floor's was (`Model::floor_under`), the layers
 above the variable one follow the top, those below it stay level, and the variable one takes up the difference
 (`Variable::bounds`, which the 3D view's layers and sections share). Its pieces are then prisms from that level underside

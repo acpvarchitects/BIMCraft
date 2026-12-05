@@ -23,7 +23,7 @@ pub(crate) fn label_rect(ui: &Ui, anchor: Pos2, text: &str) -> Rect {
 /// What Modify Sub Elements selects of a shape, as Revit's does: a point (a shape point or a corner of the outline or an
 /// opening), or an edge (a split line, or an edge of the outline or an opening) by its two ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Sub {
+pub enum Sub {
     Point(P2),
     Edge(P2, P2),
 }
