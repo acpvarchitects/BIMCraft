@@ -1,464 +1,308 @@
-//! Survey areas and drawn items, for the recording of historic buildings (HBIM): a closed outline on one face of a wall,
-//! a floor, a ceiling, a roof or a column, with what a condition survey says of it (its decay, how bad, what to do), or a
-//! stone, a brick, a painting or an ornament drawn on a face to be counted. Both are one element, a [`SurveyArea`], with a
-//! [`SurveyKind`].
+//! `ifc_survey`: what an IFC file holds, as counts and the names a format writes, so its owner can run it on a file that must not
+//! leave the machine and paste the reply back. The reply has the schema, the units, whether the text is UTF-8, each storey's
+//! elevation beside its placement and the height of its lowest product, and for each class how many there are, their predefined
+//! types, what their bodies are made of, and how many are contained, aggregated, nested and typed; then the property sets and
+//! quantity sets with the properties each carries, and the relations by class. It has no product's name, no id, no value and no
+//! coordinate but a storey's elevation and heights (in the file's own length unit, which the reply names).
 //!
-//! An area holds its host (by GUID), which face of it ([`FaceId`]) and its outline in that face's own coordinates, `(u, v)`
-//! in millimetres ([`crate::face`]), never a shape in space: [`Model::survey_resolved`] works out where it is, what it
-//! measures (on the true surface, developed on a curved wall), what the openings cutting it take out and the volume of
-//! its depth, each time it is asked, so it follows its host moved, lengthened, retyped or thickened with nothing stored to
-//! go stale. An outline that falls off its face, wholly or in part (the wall shortened under it, a side of a floor gone),
-//! keeps its data and is in conflict ([`Resolved::conflict`]), never dropped. Drawing one changes nothing of its host.
-//!
-//! A survey (a campaign: its name, its date, its method) is a library entry of the project ([`Survey`], `Model::surveys`,
-//! by name), which an area names: one campaign is shared by every area it found, it has an id and a GUID as any entry,
-//! renaming it renames it everywhere, and a file holds an area's campaign by its GUID.
-//!
-//! Photos are links to files beside the project, never held in it.
+//! The reply is capped at [`MAX_BYTES`]: a list keeps the rows that fit, and `left_out` says how many it held back.
+//! `ponytail:` a placement's height is the sum of the heights up its chain of placements and takes no rotation into account;
+//! upgrade if a survey shows a file that turns a storey on its side.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 
-use crate::decay::Decay;
-use crate::face::{Chart, FaceId, Measure};
-use crate::geom::{self, P2};
-use crate::model::{Guid, MAX_COORD, MAX_POINTS, MAX_TEXT, Model};
-use crate::view3d::P3;
+use crate::step::{File, V};
 
-/// The lowest and highest a decay's severity goes: 1, slight, to 5, the worst.
-pub const SEVERITY: std::ops::RangeInclusive<u8> = 1..=5;
+/// The reply stays under this many bytes.
+pub const MAX_BYTES: usize = 256 << 10;
+/// Most rows of any list.
+const MAX_ROWS: usize = 500;
+/// Most properties a property set lists.
+const MAX_PROPS: usize = 200;
+/// Placements nest no deeper than this.
+const DEPTH: usize = 64;
+/// The bytes each list may take: together under [`MAX_BYTES`] with room for the rest.
+const STOREYS: usize = 20 << 10;
+const CLASSES: usize = 90 << 10;
+const PROPERTY_SETS: usize = 70 << 10;
+const QUANTITY_SETS: usize = 30 << 10;
+const RELATIONS: usize = 20 << 10;
 
-/// How long an area's description or intervention may be, characters.
-pub const MAX_NOTE: usize = 4000;
-
-/// How many photos one area may link.
-pub const MAX_PHOTOS: usize = 64;
-
-/// How many surveys a project may hold.
-pub const MAX_SURVEYS: usize = 1000;
-
-/// How much of an outline may lie off its face before it is in conflict, mm² (a hair's breadth along a long edge), or
-/// this share of its area, whichever is more: what a round top laid out as a polygon misses of its circle.
-pub const OFF_FACE: f64 = 1.0;
-pub const OFF_SHARE: f64 = 1e-4;
-
-/// What an area is: a survey area, the default, or an item drawn on the face to be counted, of a category of the
-/// project's words (`stone`, `brick`, `painting`, `ornament`…). In files and commands `"area"` or `{"item": category}`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SurveyKind {
-    #[default]
-    Area,
-    Item(String),
+/// What is counted of one class.
+#[derive(Default)]
+struct Class {
+    count: usize,
+    predefined: BTreeMap<String, usize>,
+    bodies: BTreeMap<String, usize>,
+    /// Products whose body has one item, two, three or more.
+    items: [usize; 3],
+    contained: usize,
+    aggregated: usize,
+    nested: usize,
+    typed: usize,
 }
 
-impl SurveyKind {
-    pub fn is_area(&self) -> bool {
-        *self == SurveyKind::Area
-    }
+/// A property set or a quantity set, by name.
+#[derive(Default)]
+struct Set {
+    count: usize,
+    /// The classes of what it is on.
+    on: BTreeMap<String, usize>,
+    /// Each property or quantity by name, with the types it has and how many.
+    members: BTreeMap<String, BTreeMap<String, usize>>,
+    /// Members left out for the cap.
+    more: usize,
+}
 
-    /// As listings and schedules show it: `Survey Area`, or the item's category.
-    pub fn label(&self) -> &str {
-        match self {
-            SurveyKind::Area => "Survey Area",
-            SurveyKind::Item(c) => c,
+/// The ids a parameter names: one reference, or a list of them.
+fn refs(v: Option<&V>) -> Vec<u64> {
+    match v {
+        Some(V::Ref(r)) => vec![*r],
+        Some(V::List(l)) => l.iter().filter_map(|x| if let V::Ref(r) = x { Some(*r) } else { None }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn real(v: Option<&V>) -> Option<f64> {
+    match v? {
+        V::Real(x) => Some(*x),
+        V::Int(i) => Some(*i as f64),
+        V::Typed(_, inner) => real(Some(inner.as_ref())),
+        _ => None,
+    }
+}
+
+fn text(v: Option<&V>) -> Option<&str> {
+    match v {
+        Some(V::Str(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+/// An enumeration's or a string's word, `""` for anything else.
+fn word(v: Option<&V>) -> String {
+    match v {
+        Some(V::Enum(n) | V::Str(n)) => n.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The kind of value a property holds: the type it is written with (`IFCLABEL`), else what it is.
+fn kind(v: Option<&V>) -> String {
+    match v {
+        Some(V::Typed(t, _)) => t.clone(),
+        Some(V::Str(_)) => "STRING".into(),
+        Some(V::Int(_)) => "INTEGER".into(),
+        Some(V::Real(_)) => "REAL".into(),
+        Some(V::Enum(_)) => "ENUM".into(),
+        Some(V::Ref(_)) => "REF".into(),
+        Some(V::List(_)) => "LIST".into(),
+        _ => "NULL".into(),
+    }
+}
+
+/// The height of a placement above the origin: the heights of its chain of placements added up.
+fn placement_z(f: &File, id: u64) -> Option<f64> {
+    let (mut z, mut at) = (0.0, Some(id));
+    for _ in 0..DEPTH {
+        let Some(p) = at else { return Some(z) };
+        let e = f.entities.get(&p)?;
+        if e.name != "IFCLOCALPLACEMENT" {
+            return None;
         }
-    }
-}
-
-/// How a survey was made.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Method {
-    /// By eye, on site.
-    #[default]
-    Visual,
-    /// By a thermal camera.
-    Thermography,
-    /// From a laser scan or photogrammetry.
-    Scan,
-    /// Another, in the project's own words.
-    Custom(String),
-}
-
-impl Method {
-    pub const NAMED: [Method; 3] = [Method::Visual, Method::Thermography, Method::Scan];
-
-    pub fn label(&self) -> &str {
-        match self {
-            Method::Visual => "visual",
-            Method::Thermography => "thermography",
-            Method::Scan => "scan",
-            Method::Custom(t) => t,
+        let axis = refs(e.args.get(1)).first().and_then(|a| f.entities.get(a))?;
+        let point = refs(axis.args.first()).first().and_then(|l| f.entities.get(l))?;
+        if let Some(V::List(c)) = point.args.first() {
+            z += real(c.get(2)).unwrap_or(0.0);
         }
-    }
-
-    /// One the list names, by its word in any case; else none.
-    pub fn named(text: &str) -> Option<Method> {
-        let t = text.trim().to_ascii_lowercase();
-        Method::NAMED.into_iter().find(|m| m.label() == t)
-    }
-}
-
-/// A survey campaign: when (`date`, `YYYY-MM-DD`, or empty for not said) and how it was made. Its name is its key in
-/// `Model::surveys`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Survey {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub date: String,
-    #[serde(default)]
-    pub method: Method,
-}
-
-impl Survey {
-    /// What's wrong with survey `name`, if anything.
-    pub fn check(&self, name: &str) -> Result<(), String> {
-        if name.trim().is_empty() || name.chars().count() > MAX_TEXT || name.chars().any(char::is_control) {
-            return Err(format!("survey `{name}`: a name is one line of 1 to {MAX_TEXT} characters"));
-        }
-        if !self.date.is_empty() && !is_date(&self.date) {
-            return Err(format!("survey `{name}`: its date `{}` is a day as YYYY-MM-DD", self.date));
-        }
-        if let Method::Custom(t) = &self.method
-            && (t.trim().is_empty() || t.chars().count() > MAX_TEXT || t.chars().any(char::is_control))
-        {
-            return Err(format!("survey `{name}`: a method of its own is one line of 1 to {MAX_TEXT} characters"));
-        }
-        Ok(())
-    }
-}
-
-/// Whether `t` is a day of the calendar as `YYYY-MM-DD`.
-pub fn is_date(t: &str) -> bool {
-    let b = t.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return false;
-    }
-    let num = |r: std::ops::Range<usize>| t.get(r).filter(|s| s.bytes().all(|c| c.is_ascii_digit())).and_then(|s| s.parse::<u32>().ok());
-    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else { return false };
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days = match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&d)
-}
-
-/// A survey area or a drawn item: a closed outline, with holes, on face `face` of element `host`, in that face's `(u, v)`,
-/// and what the survey says of it. Its place and its quantities are its host's, worked out when asked for (the module's
-/// notes).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SurveyArea {
-    /// The element it is drawn on: a wall, a floor, a ceiling, a roof or a column ([`FaceId::HOSTS`]). It goes when its
-    /// host does.
-    pub host: Guid,
-    pub face: FaceId,
-    #[serde(default, skip_serializing_if = "SurveyKind::is_area")]
-    pub kind: SurveyKind,
-    /// Its outline, in the face's `(u, v)`, mm: a closed ring (the last point joins the first).
-    pub outline: Vec<P2>,
-    /// Rings inside it left out of it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub holes: Vec<Vec<P2>>,
-    /// How it has decayed (one of the 26 terms, or the project's own).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub condition: Option<Decay>,
-    /// How badly: 1 (slight) to 5 (the worst) ([`SEVERITY`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub severity: Option<u8>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub description: String,
-    /// What is to be done to it.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub intervention: String,
-    /// How deep it goes into its host, mm, which gives it a volume.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depth: Option<f64>,
-    /// The survey that found it, by name ([`Survey`]; its GUID in a file).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub survey: Option<String>,
-    /// Photos of it: paths of files beside the project, relative to its folder, never held in it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub photos: Vec<String>,
-    /// Its values of the project's parameters, by name.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub params: BTreeMap<String, serde_json::Value>,
-}
-
-/// An area as its host stands now ([`Model::survey_resolved`]).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Resolved {
-    /// Its outline and holes in space, mm, points along a curve close enough to follow it; none where its face is gone.
-    pub outline: Vec<P3>,
-    pub holes: Vec<Vec<P3>>,
-    /// Its area on the face (the true surface, developed on a curved wall), openings and all, mm².
-    pub area: f64,
-    /// What the openings cutting it take out of that, mm².
-    pub cut: f64,
-    /// Its area less what openings take out, mm².
-    pub net: f64,
-    /// The share of its area openings take out, 0 to 1.
-    pub cut_share: f64,
-    /// Its net area by its depth, mm³, when it has one.
-    pub volume: Option<f64>,
-    /// How much of it lies off its face, mm² in `(u, v)`.
-    pub outside: f64,
-    /// What's wrong with where it is, when anything is: off its face, wholly or in part, or a face its host no longer has.
-    /// It keeps its data whatever this says.
-    pub conflict: Option<String>,
-}
-
-/// The longest a chord along a curved face may be, mm, as an outline is followed in space.
-const STEP: f64 = 100.0;
-
-impl Model {
-    /// Area `a` as its host stands now: where it is, what it measures and whether it is in conflict ([`Resolved`]).
-    pub fn survey_resolved(&self, a: &SurveyArea) -> Resolved {
-        self.survey_resolved_on(a, self.face_chart(a.host, a.face).as_ref())
-    }
-
-    /// [`Model::survey_resolved`] on `chart`, its host's face as [`Model::face_chart`] gave it: what a listing or a schedule
-    /// of many areas on a few faces asks, working each face out once ([`crate::rooms::Rooms::chart`]).
-    pub fn survey_resolved_on(&self, a: &SurveyArea, chart: Option<&Chart>) -> Resolved {
-        let own = (geom::area(&a.outline).abs() - a.holes.iter().map(|h| geom::area(h).abs()).sum::<f64>()).max(0.0);
-        let Some(chart) = chart else {
-            return Resolved {
-                outline: Vec::new(),
-                holes: Vec::new(),
-                area: 0.0,
-                cut: 0.0,
-                net: 0.0,
-                cut_share: 0.0,
-                volume: None,
-                outside: own,
-                conflict: Some(format!("its host {} has no {} face now", self.shown(a.host), a.face.name())),
-            };
-        };
-        let m: Measure = chart.measure(&a.outline, &a.holes);
-        let net = m.net();
-        let conflict = if m.outside > OFF_FACE.max(own * OFF_SHARE) {
-            Some(if m.area <= 0.0 {
-                format!("it lies off its host's {} face", a.face.name())
-            } else {
-                format!("{:.0} mm² of it lies off its host's {} face", m.outside, a.face.name())
-            })
-        } else {
-            None
-        };
-        Resolved {
-            outline: chart.lift(&a.outline, STEP),
-            holes: a.holes.iter().map(|h| chart.lift(h, STEP)).collect(),
-            area: m.area,
-            cut: m.cut,
-            net,
-            cut_share: if m.area > 0.0 { m.cut / m.area } else { 0.0 },
-            volume: a.depth.map(|d| net * d),
-            outside: m.outside,
-            conflict,
-        }
-    }
-}
-
-/// What's wrong with a ring of an area's, if anything: 3 to [`MAX_POINTS`] points within [`MAX_COORD`], an area to it,
-/// and no edge crossing another.
-fn check_ring(who: &str, what: &str, ring: &[P2]) -> Result<(), String> {
-    if ring.len() < 3 || ring.len() > MAX_POINTS {
-        return Err(format!("{who}: its {what} is a closed ring of 3 to {MAX_POINTS} points [u, v]"));
-    }
-    if ring.iter().any(|q| !q.is_finite() || q.0.abs() > MAX_COORD || q.1.abs() > MAX_COORD) {
-        return Err(format!("{who}: its {what}'s points are numbers within {MAX_COORD} mm"));
-    }
-    if let Some((_, i, _, j)) = first_crossing(&[ring]) {
-        return Err(format!("{who}: its {what} crosses itself (edges {i} and {j}); draw it as a ring that doesn't"));
-    }
-    if geom::area(ring).abs() < 1.0 {
-        return Err(format!("{who}: its {what} has no area (its points lie on a line or on one another)"));
-    }
-    Ok(())
-}
-
-/// The first two edges of `rings` that cross or touch, other than neighbours in one ring: each as its ring and its edge's
-/// number. A sweep along x: each edge is compared with those whose span in x reaches into its own.
-fn first_crossing(rings: &[&[P2]]) -> Option<(usize, usize, usize, usize)> {
-    struct Edge {
-        ring: usize,
-        k: usize,
-        a: P2,
-        b: P2,
-        x0: f64,
-        x1: f64,
-    }
-    let mut edges: Vec<Edge> = rings
-        .iter()
-        .enumerate()
-        .flat_map(|(ring, r)| {
-            geom::ring_edges(r).enumerate().map(move |(k, (a, b))| Edge { ring, k, a, b, x0: a.0.min(b.0), x1: a.0.max(b.0) })
-        })
-        .collect();
-    edges.sort_by(|p, q| p.x0.total_cmp(&q.x0));
-    for (n, e) in edges.iter().enumerate() {
-        for f in edges.iter().skip(n + 1).take_while(|f| f.x0 <= e.x1) {
-            if e.ring == f.ring {
-                let len = rings.get(e.ring).map_or(0, |r| r.len());
-                let (lo, hi) = (e.k.min(f.k), e.k.max(f.k));
-                if hi - lo == 1 || (lo == 0 && hi + 1 == len) {
-                    continue;
-                }
-            }
-            if e.a.1.max(e.b.1) < f.a.1.min(f.b.1) || f.a.1.max(f.b.1) < e.a.1.min(e.b.1) {
-                continue;
-            }
-            if crosses(e.a, e.b, f.a, f.b) {
-                let ((r1, k1), (r2, k2)) =
-                    if (e.ring, e.k) <= (f.ring, f.k) { ((e.ring, e.k), (f.ring, f.k)) } else { ((f.ring, f.k), (e.ring, e.k)) };
-                return Some((r1, k1, r2, k2));
-            }
-        }
+        at = refs(e.args.first()).first().copied();
     }
     None
 }
 
-/// Whether segments `a`–`b` and `c`–`d` cross or touch.
-fn crosses(a: P2, b: P2, c: P2, d: P2) -> bool {
-    let side = |p: P2, q: P2, r: P2| (q - p).cross(r - p);
-    let (d1, d2, d3, d4) = (side(c, d, a), side(c, d, b), side(a, b, c), side(a, b, d));
-    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) {
-        return true;
+/// The rows that fit in `bytes` and in [`MAX_ROWS`], and how many were left out.
+fn fit(rows: Vec<Value>, bytes: usize) -> (Vec<Value>, usize) {
+    let total = rows.len();
+    let (mut used, mut kept) = (0, Vec::new());
+    for r in rows {
+        used += r.to_string().len();
+        if kept.len() >= MAX_ROWS || used > bytes {
+            break;
+        }
+        kept.push(r);
     }
-    let on = |p: P2, q: P2, r: P2| geom::dist_to_segment(r, p, q) < 1e-9;
-    on(c, d, a) || on(c, d, b) || on(a, b, c) || on(a, b, d)
+    let left = total - kept.len();
+    (kept, left)
 }
 
-fn one_line(t: &str, max: usize) -> bool {
-    t.chars().count() <= max && !t.chars().any(char::is_control)
+fn set_rows(sets: BTreeMap<String, Set>, key: &str, bytes: usize) -> (Vec<Value>, usize) {
+    let rows = sets
+        .into_iter()
+        .map(|(name, s)| {
+            let mut row = json!({"name": name, "count": s.count, "on": s.on, "more": s.more});
+            row[key] = json!(s.members);
+            row
+        })
+        .collect();
+    fit(rows, bytes)
 }
 
-/// What's wrong with survey area `a`, `who` as messages name it, if anything ([`Model::check`]). Its host's being there
-/// is the references' check; that it has a face of this kind is this one's. Where its outline lies on the face is not:
-/// off the face, it is in conflict, never refused.
-pub fn check(m: &Model, who: &str, a: &SurveyArea) -> Result<(), String> {
-    if let Some(host) = m.elements.get(a.host) {
-        let category = host.category();
-        if !FaceId::HOSTS.contains(&category) {
-            return Err(format!("{who}: a {category} has no faces to survey; its host is a wall, a floor, a ceiling, a roof or a column"));
+/// The survey of `file`, read from `bytes`.
+pub fn of(file: &File, bytes: &[u8]) -> Value {
+    let mut ids: Vec<u64> = file.entities.keys().copied().collect();
+    ids.sort_unstable();
+    let get = |id: u64| file.entities.get(&id);
+    let mut classes: BTreeMap<&str, Class> = BTreeMap::new();
+    let mut relations: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut contained: HashSet<u64> = HashSet::new();
+    let mut aggregated: HashSet<u64> = HashSet::new();
+    let mut nested: HashSet<u64> = HashSet::new();
+    let mut typed: HashSet<u64> = HashSet::new();
+    let mut defined: Vec<(Vec<u64>, Vec<u64>)> = Vec::new();
+    let mut by_storey: HashMap<u64, Vec<u64>> = HashMap::new();
+    for id in &ids {
+        let Some(e) = get(*id) else { continue };
+        let class = classes.entry(e.name.as_str()).or_default();
+        class.count += 1;
+        for a in &e.args {
+            if let V::Enum(n) = a
+                && !matches!(n.as_str(), "T" | "F" | "U")
+            {
+                *class.predefined.entry(n.clone()).or_default() += 1;
+            }
         }
-        if !a.face.of(category) {
-            return Err(format!("{who}: a {category} has no {} face", a.face.name()));
+        if e.name.starts_with("IFCREL") {
+            *relations.entry(e.name.as_str()).or_default() += 1;
         }
-    }
-    check_ring(who, "outline", &a.outline)?;
-    if a.holes.len() > MAX_POINTS {
-        return Err(format!("{who}: up to {MAX_POINTS} holes"));
-    }
-    if a.outline.len() + a.holes.iter().map(Vec::len).sum::<usize>() > MAX_POINTS {
-        return Err(format!("{who}: its outline and holes have up to {MAX_POINTS} points in all"));
-    }
-    for (i, h) in a.holes.iter().enumerate() {
-        check_ring(who, &format!("hole {i}"), h)?;
-        if !h.first().is_some_and(|q| geom::contains(&a.outline, *q)) {
-            return Err(format!("{who}: its hole {i} isn't inside its outline"));
-        }
-        if let Some(j) = (0..i).find(|j| {
-            a.holes
-                .get(*j)
-                .is_some_and(|o| h.first().is_some_and(|q| geom::contains(o, *q)) || o.first().is_some_and(|q| geom::contains(h, *q)))
-        }) {
-            return Err(format!("{who}: its holes {j} and {i} overlap; make them one"));
-        }
-    }
-    // No edge of a hole meets the outline's or another hole's.
-    let rings: Vec<&[P2]> = std::iter::once(a.outline.as_slice()).chain(a.holes.iter().map(Vec::as_slice)).collect();
-    if !a.holes.is_empty()
-        && let Some((r1, _, r2, _)) = first_crossing(&rings)
-    {
-        return Err(if r1 == 0 {
-            format!("{who}: its hole {} isn't inside its outline (an edge of it crosses the outline)", r2 - 1)
-        } else {
-            format!("{who}: its holes {} and {} overlap; make them one", r1 - 1, r2 - 1)
-        });
-    }
-    if let SurveyKind::Item(c) = &a.kind
-        && (c.trim().is_empty() || !one_line(c, MAX_TEXT))
-    {
-        return Err(format!("{who}: a drawn item's category is one line of 1 to {MAX_TEXT} characters (stone, brick, painting…)"));
-    }
-    if let Some(Decay::Custom(t)) = &a.condition
-        && (t.trim().is_empty() || !one_line(t, MAX_TEXT))
-    {
-        return Err(format!("{who}: a condition of the project's own is one line of 1 to {MAX_TEXT} characters"));
-    }
-    if let Some(n) = a.severity
-        && !SEVERITY.contains(&n)
-    {
-        return Err(format!("{who}: its severity is 1 (slight) to 5 (the worst), not {n}"));
-    }
-    for (what, t) in [("description", &a.description), ("intervention", &a.intervention)] {
-        if t.chars().count() > MAX_NOTE || t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
-            return Err(format!("{who}: its {what} is text of up to {MAX_NOTE} characters"));
+        match e.name.as_str() {
+            "IFCRELCONTAINEDINSPATIALSTRUCTURE" => {
+                let related = refs(e.args.get(4));
+                if let Some(storey) = refs(e.args.get(5)).first() {
+                    by_storey.entry(*storey).or_default().extend(related.iter().copied());
+                }
+                contained.extend(related);
+            }
+            "IFCRELAGGREGATES" => aggregated.extend(refs(e.args.get(5))),
+            "IFCRELNESTS" => nested.extend(refs(e.args.get(5))),
+            "IFCRELDEFINESBYTYPE" => typed.extend(refs(e.args.get(4))),
+            "IFCRELDEFINESBYPROPERTIES" => defined.push((refs(e.args.get(4)), refs(e.args.get(5)))),
+            _ => {}
         }
     }
-    if let Some(d) = a.depth
-        && !(d.is_finite() && d > 0.0 && d <= MAX_COORD)
-    {
-        return Err(format!("{who}: its depth is a length over 0 mm, or none"));
-    }
-    if let Some(s) = &a.survey
-        && !m.surveys.contains_key(s)
-    {
-        return Err(format!("{who}: it names survey `{s}`, which the project hasn't; add it with `survey`"));
-    }
-    if a.photos.len() > MAX_PHOTOS {
-        return Err(format!("{who}: up to {MAX_PHOTOS} photos"));
-    }
-    for p in &a.photos {
-        if !photo_path(p) {
-            return Err(format!(
-                "{who}: photo `{p}` is the path of a file beside the project, relative to its folder (`photos/north-01.jpg`), with no `..`"
-            ));
+    // What the relations say of each class, and what its products' bodies are made of.
+    for id in &ids {
+        let Some(e) = get(*id) else { continue };
+        let class = classes.entry(e.name.as_str()).or_default();
+        class.contained += usize::from(contained.contains(id));
+        class.aggregated += usize::from(aggregated.contains(id));
+        class.nested += usize::from(nested.contains(id));
+        class.typed += usize::from(typed.contains(id));
+        let shape = refs(e.args.get(6)).first().and_then(|s| get(*s)).filter(|s| s.name == "IFCPRODUCTDEFINITIONSHAPE");
+        for rep in refs(shape.and_then(|s| s.args.get(2))).into_iter().filter_map(get) {
+            if text(rep.args.get(1)) != Some("Body") {
+                continue;
+            }
+            let items = refs(rep.args.get(3));
+            if !items.is_empty() {
+                class.items[items.len().min(3) - 1] += 1;
+            }
+            for item in items.into_iter().filter_map(get) {
+                *class.bodies.entry(item.name.clone()).or_default() += 1;
+            }
         }
     }
-    Ok(())
-}
-
-/// Whether `p` is a path relative to a project's folder that stays inside it: no root, no drive, no `..`.
-pub fn photo_path(p: &str) -> bool {
-    !p.trim().is_empty()
-        && one_line(p, MAX_TEXT)
-        && !p.starts_with(['/', '\\'])
-        && !p.contains(':')
-        && p.split(['/', '\\']).all(|part| part != ".." && !part.is_empty())
-}
-
-/// What an element's listing says of area `a` beside its own fields: what it measures where its host stands now (mm²,
-/// mm³), the share openings take, and its conflict, if any.
-pub fn quantities_json(m: &Model, a: &SurveyArea, chart: Option<&Chart>) -> Vec<(String, serde_json::Value)> {
-    use serde_json::json;
-    let r = m.survey_resolved_on(a, chart);
-    let mut out = vec![
-        ("area".to_string(), json!(r.area)),
-        ("cut".to_string(), json!(r.cut)),
-        ("net_area".to_string(), json!(r.net)),
-        ("cut_share".to_string(), json!(r.cut_share)),
-        ("outside".to_string(), json!(r.outside)),
-        ("conflict".to_string(), json!(r.conflict)),
-        ("level".to_string(), json!(m.elements.get(a.host).and_then(|h| m.level_of(h)))),
-        // As schedules read them: m², m³ and words.
-        ("area_m2".to_string(), json!(r.net / 1e6)),
-        ("gross_m2".to_string(), json!(r.area / 1e6)),
-        ("cut_m2".to_string(), json!(r.cut / 1e6)),
-        ("kind_name".to_string(), json!(a.kind.label())),
-        ("condition_name".to_string(), json!(a.condition.as_ref().map(Decay::label))),
-        ("face_name".to_string(), json!(a.face.name())),
-    ];
-    if let Some(v) = r.volume {
-        out.push(("volume".to_string(), json!(v)));
-        out.push(("volume_m3".to_string(), json!(v / 1e9)));
+    let mut units = Map::new();
+    for assignment in ids.iter().filter_map(|i| get(*i)).filter(|e| e.name == "IFCUNITASSIGNMENT") {
+        for unit in refs(assignment.args.first()).into_iter().filter_map(get) {
+            let (unit_type, name) = match unit.name.as_str() {
+                "IFCSIUNIT" => (word(unit.args.get(1)), format!("{}{}", word(unit.args.get(2)), word(unit.args.get(3)))),
+                "IFCCONVERSIONBASEDUNIT" => (word(unit.args.get(1)), word(unit.args.get(2))),
+                _ => continue,
+            };
+            if !unit_type.is_empty() {
+                units.insert(unit_type, json!(name));
+            }
+        }
     }
-    out
+    let mut storeys: Vec<Value> = Vec::new();
+    for id in &ids {
+        let Some(e) = get(*id).filter(|e| e.name == "IFCBUILDINGSTOREY") else { continue };
+        let placement = refs(e.args.get(5)).first().and_then(|p| placement_z(file, *p));
+        let products = by_storey.get(id).map_or(&[][..], Vec::as_slice);
+        let lowest = products
+            .iter()
+            .filter_map(|p| get(*p))
+            .filter_map(|p| refs(p.args.get(5)).first().and_then(|q| placement_z(file, *q)))
+            .fold(None, |m: Option<f64>, z| Some(m.map_or(z, |m| m.min(z))));
+        storeys.push(
+            json!({"elevation": real(e.args.get(9)), "placement_z": placement, "lowest_product_z": lowest, "products": products.len()}),
+        );
+    }
+    // Property sets and quantity sets: their members, then the classes they are on.
+    let mut psets: BTreeMap<String, Set> = BTreeMap::new();
+    let mut qsets: BTreeMap<String, Set> = BTreeMap::new();
+    for id in &ids {
+        let Some(e) = get(*id) else { continue };
+        let (target, list) = match e.name.as_str() {
+            "IFCPROPERTYSET" => (&mut psets, 4),
+            "IFCELEMENTQUANTITY" => (&mut qsets, 5),
+            _ => continue,
+        };
+        let Some(name) = text(e.args.get(2)) else { continue };
+        let set = target.entry(name.to_string()).or_default();
+        set.count += 1;
+        for member in refs(e.args.get(list)).into_iter().filter_map(get) {
+            let Some(member_name) = text(member.args.first()) else { continue };
+            let type_name = if member.name == "IFCPROPERTYSINGLEVALUE" { kind(member.args.get(2)) } else { member.name.clone() };
+            if set.members.len() >= MAX_PROPS && !set.members.contains_key(member_name) {
+                set.more += 1;
+                continue;
+            }
+            *set.members.entry(member_name.to_string()).or_default().entry(type_name).or_default() += 1;
+        }
+    }
+    for (objects, definitions) in &defined {
+        for definition in definitions.iter().filter_map(|d| get(*d)) {
+            let Some(name) = text(definition.args.get(2)) else { continue };
+            let target = match definition.name.as_str() {
+                "IFCPROPERTYSET" => &mut psets,
+                "IFCELEMENTQUANTITY" => &mut qsets,
+                _ => continue,
+            };
+            let Some(set) = target.get_mut(name) else { continue };
+            for object in objects.iter().filter_map(|o| get(*o)) {
+                *set.on.entry(object.name.clone()).or_default() += 1;
+            }
+        }
+    }
+    let mut list: Vec<(&str, Class)> = classes.into_iter().collect();
+    list.sort_by(|a, b| b.1.count.cmp(&a.1.count).then(a.0.cmp(b.0)));
+    let class_rows = list
+        .into_iter()
+        .map(|(name, c)| {
+            json!({"class": name, "count": c.count, "predefined": c.predefined, "bodies": c.bodies,
+                "items": {"1": c.items[0], "2": c.items[1], "3+": c.items[2]},
+                "contained": c.contained, "aggregated": c.aggregated, "nested": c.nested, "typed": c.typed})
+        })
+        .collect();
+    let relation_rows = relations.into_iter().map(|(name, n)| json!({"class": name, "count": n})).collect();
+    let (storeys, storeys_left) = fit(storeys, STOREYS);
+    let (classes, classes_left) = fit(class_rows, CLASSES);
+    let (property_sets, property_sets_left) = set_rows(psets, "properties", PROPERTY_SETS);
+    let (quantity_sets, quantity_sets_left) = set_rows(qsets, "quantities", QUANTITY_SETS);
+    let (relations, relations_left) = fit(relation_rows, RELATIONS);
+    json!({
+        "schema": file.schema,
+        "encoding": {"valid_utf8": std::str::from_utf8(bytes).is_ok(), "non_ascii_bytes": bytes.iter().filter(|b| **b >= 0x80).count()},
+        "units": units,
+        "storeys": storeys,
+        "classes": classes,
+        "property_sets": property_sets,
+        "quantity_sets": quantity_sets,
+        "relations": relations,
+        "left_out": {"storeys": storeys_left, "classes": classes_left, "property_sets": property_sets_left,
+            "quantity_sets": quantity_sets_left, "relations": relations_left}
+    })
 }

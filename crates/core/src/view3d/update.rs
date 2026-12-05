@@ -13,7 +13,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::{
-    P3, Scene, ShapeKey, Span, Tri, bounds, corner_normals, layered, local_curves, painted, rules_of, skins_for, solids_in, whole_model,
+    P3, Scene, ShapeKey, Span, Tri, bounds, corner_normals, layered, local_surfaces, painted, pattern_frames, rules_of, skins_for,
+    solids_in, whole_model,
 };
 use crate::component_geometry::ComponentInstance;
 use crate::ids::Changed;
@@ -145,7 +146,6 @@ impl Scene {
         };
         let mut keys = self.shape_keys.clone();
         let mut shapes = self.shapes.clone();
-        let copies: HashMap<usize, &ComponentInstance> = self.placements.iter().map(|(at, c)| (*at, c)).collect();
         for (n, (id, e)) in after.elements.iter().enumerate() {
             if n % 4096 == 0 && cancelled() {
                 return None;
@@ -158,10 +158,13 @@ impl Scene {
                 out.faces.extend(faces);
                 out.tris.extend(own);
                 let own = out.tris.get(start..).unwrap_or_default();
-                if let Some(copy) = copy_of(after, *id, e, &mut keys, &mut shapes)
-                    && shapes.get(copy.shape).is_some_and(|local| placed(local, &copy, own))
-                {
-                    out.placements.push((start, copy));
+                for (first, copy) in copies_of(after, *id, e, &mut keys, &mut shapes) {
+                    let len = shapes.get(copy.shape).map_or(0, Vec::len);
+                    if let (Some(local), Some(own)) = (shapes.get(copy.shape), own.get(first..first + len))
+                        && placed(local, &copy, own)
+                    {
+                        out.placements.push((start + first, copy));
+                    }
                 }
             } else if let Some(span) = self.span(*id) {
                 let at = span.at.clone();
@@ -169,8 +172,10 @@ impl Scene {
                 out.planes.extend_from_slice(self.planes.get(at.clone())?);
                 out.smooth.extend_from_slice(self.smooth.get(at.clone())?);
                 out.faces.extend_from_slice(self.faces.get(at.clone())?);
-                if let Some(copy) = copies.get(&at.start) {
-                    out.placements.push((start, **copy));
+                // In the scene's order, so an element's copies are together however many it has.
+                let from = self.placements.partition_point(|(first, _)| *first < at.start);
+                for (first, copy) in self.placements.get(from..).unwrap_or_default().iter().take_while(|(first, _)| *first < at.end) {
+                    out.placements.push((first - at.start + start, *copy));
                 }
                 out.spans.push(Span { id: *id, at: start..out.tris.len(), bounds: span.bounds });
                 continue;
@@ -188,6 +193,7 @@ impl Scene {
             smooth: out.smooth,
             faces: Arc::new(out.faces),
             skins,
+            frames: pattern_frames(after),
             edges: std::sync::OnceLock::new(),
             masses,
             levels,
@@ -299,6 +305,7 @@ fn draws(e: &Element) -> bool {
                 | Element::Footing(_)
                 | Element::Rebar(_)
                 | Element::Mass(_)
+                | Element::Toposolid(_)
                 | Element::Component(_)
                 | Element::Stair(_)
                 | Element::Ramp(_)
@@ -344,13 +351,28 @@ fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::In
         out.entry(t.owner).or_default().push(t);
     }
     for own in out.values_mut() {
-        local_curves(own);
+        local_surfaces(own);
     }
     out
 }
 
-/// The copy element `id` is of a shape, as the whole scene finds it: a component's of its family's, a round run's of its
-/// material's tube; a shape it is the first of is added.
+/// The copies of shapes element `id` is, as the whole scene finds them, each with where it starts among the element's
+/// triangles: a component's of its family's, a round run's of its material's tube, a curtain wall's parts; a shape one is the
+/// first of is added.
+fn copies_of(
+    m: &Model,
+    id: Id,
+    e: &Element,
+    keys: &mut HashMap<ShapeKey, usize>,
+    shapes: &mut Vec<Vec<[P3; 3]>>,
+) -> Vec<(usize, ComponentInstance)> {
+    if let Element::Wall(w) = e {
+        return if crate::curtain::pattern(m, w).is_some() { super::curtain_copies(m, id, w, keys, shapes) } else { Vec::new() };
+    }
+    copy_of(m, id, e, keys, shapes).map(|copy| (0, copy)).into_iter().collect()
+}
+
+/// The one copy a component or a round run is.
 fn copy_of(
     m: &Model,
     id: Id,
@@ -391,7 +413,7 @@ fn copy_of(
 }
 
 /// Whether `own` is `local` placed by `copy`, to the last bit.
-fn placed(local: &[[P3; 3]], copy: &ComponentInstance, own: &[Tri]) -> bool {
+pub(super) fn placed(local: &[[P3; 3]], copy: &ComponentInstance, own: &[Tri]) -> bool {
     !local.is_empty() && local.len() == own.len() && local.iter().zip(own).all(|(l, t)| l.map(|q| copy.place(q)) == t.p)
 }
 
@@ -546,12 +568,181 @@ mod tests {
         assert!(s.model.elements.values().filter(|e| matches!(e, crate::model::Element::Window(_))).count() == 1, "the copy's");
     }
 
+    /// Framed walls' members are their walls' triangles: an edit of a window in one, of a wall it meets, of the roof its top
+    /// is attached to or of the framing type (the library alone) brings them up to date, as the scene made whole has them.
+    #[test]
+    fn a_framed_walls_members_follow_its_window_its_neighbours_its_roof_and_its_framing_type() {
+        let mut s = Session::new();
+        s.script(
+            r#"type {"category": "wall", "name": "2x4", "layers": [{"function": "finish", "material": "Plaster", "thickness": 13}, {"function": "structure", "material": "Timber", "thickness": 89}]}
+               wall {"points": [[0,0],[6000,0],[6000,4000],[0,4000]], "closed": true, "type": "2x4", "height": 2448}
+               window {"wall": 100002, "offset": 2000}
+               door {"wall": 100003, "offset": 2000}
+               roof {"boundary": [[-600, -600], [6600, -600], [6600, 4600], [-600, 4600]], "level": "Level 1", "offset": 2448, "slope": 20}"#,
+        )
+        .unwrap();
+        let walls = of(&s, "wall");
+        s.execute("frame", &json!({"ids": walls})).unwrap();
+        let mut scene = Scene::new(&s.model);
+        let (window, roof) = (of(&s, "window")[0], of(&s, "roof")[0]);
+        let edits = [
+            ("move", json!({"ids": [window], "by": [700, 0]})),
+            ("modify", json!({"id": window, "sill": 400})),
+            ("type", json!({"category": "framing", "name": "2x4 @ 406", "spacing": 609.6})),
+            ("move", json!({"ids": [walls[1]], "by": [400, 0]})),
+            ("modify", json!({"ids": walls, "attach_top": roof})),
+            ("modify", json!({"id": roof, "slope": 30})),
+            ("wall", json!({"points": [[3000, 0], [3000, 4000]], "type": "2x4", "height": 2448})),
+            ("unframe", json!({"id": walls[2]})),
+            ("graphics", json!({"view": "{3D}", "hide": ["framing"]})),
+            ("delete", json!({"ids": [window]})),
+        ];
+        for (cmd, p) in &edits {
+            scene = held(&mut s, scene, cmd, p);
+        }
+    }
+
+    /// A framed floor's members are its triangles: a beam moved under it or away, a wall raised to bear it, a partition put on
+    /// it, an opening cut, the framing type or the floor type edited (the library alone) bring them up to date, as the scene
+    /// made whole has them.
+    #[test]
+    fn a_framed_floors_members_follow_the_beams_and_walls_under_it_the_walls_on_it_its_openings_and_its_types() {
+        let mut s = Session::new();
+        s.script(
+            r#"type {"category": "floor", "name": "2x8", "layers": [{"function": "substrate", "material": "Timber", "thickness": 18}, {"function": "structure", "material": "Timber", "thickness": 184}]}
+               type {"category": "wall", "name": "2x4", "layers": [{"function": "structure", "material": "Timber", "thickness": 89}]}
+               type {"category": "beam", "name": "3-2x10", "width": 114, "depth": 235}
+               beam {"points": [[0, 3000], [7000, 3000]], "type": "3-2x10", "offset": -202}
+               beam {"points": [[0, 9000], [7000, 9000]], "type": "3-2x10", "offset": -202}
+               wall {"points": [[0, -2000], [7000, -2000]], "type": "2x4", "base_offset": -2000, "height": 1500}
+               floor {"boundary": [[0, 0], [7000, 0], [7000, 6000], [0, 6000]], "type": "2x8"}"#,
+        )
+        .unwrap();
+        let floor = of(&s, "floor")[0];
+        s.execute("frame", &json!({"id": floor, "angle": 90})).unwrap();
+        let mut scene = Scene::new(&s.model);
+        let (beams, wall) = (of(&s, "beam"), of(&s, "wall")[0]);
+        let edits = [
+            ("move", json!({"ids": [beams[0]], "by": [0, 900]})),
+            ("move", json!({"ids": [beams[1]], "by": [0, -6000]})),
+            ("modify", json!({"id": beams[0], "offset": -400})),
+            ("move", json!({"ids": [wall], "by": [0, 3500]})),
+            ("modify", json!({"id": wall, "height": 1798})),
+            ("wall", json!({"points": [[3500, 200], [3500, 5800]], "type": "2x4", "height": 2448})),
+            ("modify", json!({"id": floor, "openings": [[[1000, 1000], [2000, 1000], [2000, 2200], [1000, 2200]]]})),
+            ("type", json!({"category": "framing", "name": "2x4 @ 406", "spacing": 609.6, "bridging": 1500})),
+            ("type", json!({"category": "framing", "name": "2x4 @ 406", "lap": 300})),
+            ("frame", json!({"id": floor, "angle": 0})),
+            (
+                "type",
+                json!({"category": "floor", "name": "2x8", "layers": [{"function": "structure", "material": "Timber", "thickness": 235}]}),
+            ),
+            ("graphics", json!({"view": "{3D}", "hide": ["floorframing"]})),
+            ("graphics", json!({"view": "{3D}", "show": ["floorframing"]})),
+            ("delete", json!({"ids": [beams[0]]})),
+            ("unframe", json!({"id": floor})),
+        ];
+        for (cmd, p) in &edits {
+            scene = held(&mut s, scene, cmd, p);
+        }
+    }
+
+    /// A framed roof's members are its triangles: a wall or a beam under it moved, its slope changed, an opening cut, the
+    /// framing type or the roof type edited (the library alone) bring them up to date, as the scene made whole has them.
+    #[test]
+    fn a_framed_roofs_members_follow_the_walls_and_beams_under_it_its_slope_its_openings_and_its_types() {
+        let mut s = Session::new();
+        s.script(
+            r#"type {"category": "roof", "name": "2x10", "layers": [{"function": "substrate", "material": "Timber", "thickness": 11}, {"function": "structure", "material": "Timber", "thickness": 235}]}
+               type {"category": "wall", "name": "2x4", "layers": [{"function": "structure", "material": "Timber", "thickness": 89}]}
+               type {"category": "beam", "name": "LVL", "width": 89, "depth": 302}
+               beam {"points": [[0, 1500], [8000, 1500]], "type": "LVL", "offset": 3266.03}
+               wall {"points": [[0, 500], [8000, 500]], "type": "2x4", "height": 1000}
+               roof {"boundary": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], "gables": [1, 3], "slope": 30, "type": "2x10", "level": "Level 1", "offset": 2400, "overhang": 0}"#,
+        )
+        .unwrap();
+        let roof = of(&s, "roof")[0];
+        let (beam, wall) = (of(&s, "beam")[0], of(&s, "wall")[0]);
+        s.execute("modify", &json!({"id": wall, "attach_top": roof})).unwrap();
+        s.execute("frame", &json!({"ids": [roof, wall]})).unwrap();
+        let mut scene = Scene::new(&s.model);
+        let edits = [
+            ("move", json!({"ids": [beam], "by": [0, 900]})),
+            ("modify", json!({"id": beam, "offset": 2000})),
+            ("move", json!({"ids": [wall], "by": [0, 300]})),
+            ("modify", json!({"id": roof, "slope": 35})),
+            ("modify", json!({"id": roof, "openings": [[[1000, 1000], [2000, 1000], [2000, 2200], [1000, 2200]]]})),
+            ("type", json!({"category": "framing", "name": "2x4 @ 406", "spacing": 609.6, "bridging": 1500, "rim": true})),
+            ("type", json!({"category": "framing", "name": "2x4 @ 406", "lap": 300, "stock": [2440, 3050], "ridge": false})),
+            (
+                "type",
+                json!({"category": "roof", "name": "2x10", "layers": [{"function": "structure", "material": "Timber", "thickness": 184}]}),
+            ),
+            ("graphics", json!({"view": "{3D}", "hide": ["roofframing"]})),
+            ("graphics", json!({"view": "{3D}", "show": ["roofframing"]})),
+            ("delete", json!({"ids": [beam]})),
+            ("unframe", json!({"id": roof})),
+        ];
+        for (cmd, p) in &edits {
+            scene = held(&mut s, scene, cmd, p);
+        }
+    }
+
+    #[test]
+    fn a_level_moved_brings_anchored_curtain_rows_up_to_date_as_made_whole() {
+        let mut s = Session::new();
+        s.script(
+            r#"level {"elevation": 3500}
+               type {"category": "wall", "name": "Facade", "curtain": {"columns": {"segments": [1500]}, "rows": {"segments": [1000]}, "anchor_rows": true}}
+               wall {"points": [[0,0],[9000,0]], "type": "Facade", "height": 8000}"#,
+        )
+        .unwrap();
+        let mut scene = Scene::new(&s.model);
+        let level = s.model.levels()[1].0;
+        scene = held(&mut s, scene, "modify", &json!({"id": level, "elevation": 4200}));
+        held(&mut s, scene, "level", &json!({"elevation": 6500}));
+    }
+
+    #[test]
+    fn a_curtain_wall_s_copies_are_brought_up_to_date_as_made_whole() {
+        let mut s = Session::new();
+        s.script(
+            r#"type {"category": "wall", "name": "Facade", "curtain": {"columns": {"segments": [1500]}, "rows": {"segments": [1000]}}}
+               wall {"points": [[0,0],[9000,0]], "type": "Facade"}
+               wall {"points": [[0,5000],[6000,9000]], "type": "Facade"}
+               component {"family": "Table", "type": "1600 x 900", "at": [2000, 3000]}"#,
+        )
+        .unwrap();
+        let mut scene = Scene::new(&s.model);
+        assert!(scene.placements.len() > 50, "{} copies", scene.placements.len());
+        let walls = of(&s, "wall");
+        let edits = [
+            ("move", json!({"ids": [walls[0]], "by": [500, 700]})),
+            ("modify", json!({"id": walls[1], "height": 4000})),
+            ("move", json!({"ids": [of(&s, "component")[0]], "by": [100, 0]})),
+            ("copy", json!({"ids": [walls[1]], "by": [0, 6000]})),
+            ("wall", json!({"points": [[0,-3000],[4500,-3000]], "type": "Facade"})),
+            ("delete", json!({"ids": [walls[0]]})),
+        ];
+        for (cmd, p) in &edits {
+            scene = held(&mut s, scene, cmd, p);
+        }
+        for step in ["undo", "redo", "undo"] {
+            let before = Arc::clone(&s.model);
+            s.execute(step, &json!({})).unwrap();
+            let up = scene.update(&before, &s.model);
+            same(&up, &Scene::new(&s.model), step);
+            scene = up;
+        }
+    }
+
     #[test]
     fn random_edits_of_a_tower_bring_its_scene_up_to_date_as_made_whole() {
         let model = crate::sample::tower::tower_on(crate::sample::tower::Plate::SMALL, 1).unwrap();
         for seed in [1u64, 2] {
             let mut s = Session::new();
             s.reset(model.clone(), None);
+            crate::oracle_tests::frame_some(&mut s);
             let mut scene = Scene::new(&s.model);
             let mut dice = Dice(0x9e37_79b9_7f4a_7c15 ^ seed);
             for _ in 0..25 {
