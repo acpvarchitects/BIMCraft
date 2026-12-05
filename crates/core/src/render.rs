@@ -532,12 +532,28 @@ impl Drawing {
     }
     /// Each line marked [`BY_CATEGORY`] in the pen its owner's object style gives, cut or in projection as its part is: before
     /// a view's overrides set theirs.
+    /// Its colour too, where the line is in ink (a line with a colour of its own keeps it), and its line pattern, where the
+    /// line is solid and isn't lettering.
     pub(crate) fn by_category(&mut self, style: impl Fn(Option<Id>, Option<&'static str>) -> ObjectStyle) {
-        let subs = &self.subs;
-        for (i, ((pen, owner), part)) in self.pens.iter_mut().zip(&self.owners).zip(&self.parts).enumerate() {
+        let (subs, paper) = (&self.subs, self.paper());
+        let lines = self.prims.iter_mut().zip(self.pens.iter_mut()).zip(&self.owners).zip(&self.parts).enumerate();
+        for (i, (((prim, pen), owner), part)) in lines {
             if *pen == Some(BY_CATEGORY) {
                 let st = style(*owner, subs.get(i).copied().flatten());
                 *pen = Some(if *part == Part::Cut { st.cut } else { st.projection });
+                if let Prim::Line { color, dash, .. } = prim {
+                    if let Some([r, g, b]) = st.color
+                        && *color == INK
+                    {
+                        *color = Rgb(r, g, b);
+                    }
+                    if let Some(k) = st.pattern
+                        && dash.is_none()
+                        && *part != Part::Text
+                    {
+                        *dash = k.pattern(paper);
+                    }
+                }
             }
         }
     }
@@ -1551,7 +1567,7 @@ fn plan_shows_among(m: &Model, key: Guid, among: bool) -> Vec<P2> {
             Element::Mass(ms) if m.mass_cut_by(ms, r.cut) => extent.extend(m.mass_outline(ms, r.cut)),
             Element::Component(c) if c.level == level => {
                 extent.extend(components.outlines(c));
-                for (mark, _) in m.component_marks(c) {
+                for (mark, ..) in m.component_marks(c) {
                     extent.extend(mark.points());
                 }
             }
@@ -1628,7 +1644,7 @@ pub fn sketch(m: &Model, view: View, id: Id, e: &Element) -> Drawing {
         Element::Component(c) => {
             component(&mut d, m, &m.component_pieces(c));
             if d.detail != Detail::Coarse {
-                marks(&mut d, m, &m.component_marks(c));
+                tagged_marks(&mut d, m, m.component_marks(c), &|_| false);
             }
         }
         // Drawn at its sill, where the cut plane would pass through it whatever the plan's cut is.
@@ -3917,7 +3933,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
         // the detail levels their Visibility Settings say (Medium and Fine, unless they say).
         if c.level == level {
             let shown = m.component_marks_in(c, d.detail);
-            marks(&mut d, m, &shown);
+            tagged_marks(&mut d, m, shown, &|sub| resolved.hides(sub));
         }
     }
     // Walls and columns below the cut plane, as seen from it; past the bottom, faint.
@@ -4533,6 +4549,18 @@ fn marks(d: &mut Drawing, m: &Model, marks: &[(crate::family::Mark, Option<[u8; 
             }
         }
     }
+}
+
+/// Family marks each in its subcategory, which the view may hide (`hides`: Doors > Opening, a family's own) or draw its own
+/// way; their filled regions first, under every line of them.
+fn tagged_marks(d: &mut Drawing, m: &Model, tagged: Vec<crate::family::Tagged>, hides: &dyn Fn(&str) -> bool) {
+    let shown = tagged.into_iter().filter(|(_, sub, _)| !sub.is_some_and(hides));
+    let (regions, rest): (Vec<_>, Vec<_>) = shown.partition(|(k, ..)| matches!(k, crate::family::Mark::Region { .. }));
+    for (mark, sub, color) in regions.into_iter().chain(rest) {
+        d.sub(sub);
+        marks(d, m, &[(mark, color)]);
+    }
+    d.sub(None);
 }
 
 /// A family's region symbol: its loops nested as a drafting filled region's sketch is (`family::region_profile`), each
@@ -5507,13 +5535,7 @@ fn opening(d: &mut Drawing, m: &Model, e: &Element, o: &Opening, w: &Wall, cut: 
         }
         // Each in its subcategory, which the view may hide (Doors > Opening: the swing) or draw its own way.
         // Their filled regions first, under every line of them.
-        let shown: Vec<_> = m.opening_marks_in(e, detail).into_iter().filter(|(_, sub, _)| !sub.is_some_and(hides)).collect();
-        let (regions, rest): (Vec<_>, Vec<_>) = shown.into_iter().partition(|(k, ..)| matches!(k, crate::family::Mark::Region { .. }));
-        for (mark, sub, color) in regions.into_iter().chain(rest) {
-            d.sub(sub);
-            marks(d, m, &[(mark, color)]);
-        }
-        d.sub(None);
+        tagged_marks(d, m, m.opening_marks_in(e, detail), hides);
         d.part(Part::Cut);
         return;
     }
