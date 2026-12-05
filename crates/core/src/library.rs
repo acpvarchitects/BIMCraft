@@ -20,7 +20,7 @@ use crate::ids::{Guid, Id};
 
 /// Where the library's ids start, counting down.
 pub const LAST_ID: Id = 999_999;
-use crate::model::{Element, Model, Wall};
+use crate::model::{Element, Model};
 use serde_json::Value;
 
 /// What a library entry is.
@@ -1416,19 +1416,7 @@ impl Model {
             g.members.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
         }
         for e in self.elements.values_mut() {
-            if let crate::model::Element::Wall(w) = e
-                && let Some(c) = &mut w.curtain
-            {
-                c.parts.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-                c.grids.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-            }
-            if let Some(lines) = e.sketch_mut() {
-                lines.iter_mut().for_each(|l| (l.id, l.guid) = (0, Guid::default()));
-            }
-            if let Some(sh) = e.shape_mut() {
-                sh.points.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-                sh.lines.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-            }
+            element_parts_mut(e, &mut |id, guid| (*id, *guid) = (0, Guid::default()));
         }
         self.library.parts = Parts::default();
     }
@@ -1875,9 +1863,20 @@ fn element_parts(e: &Element) -> Vec<(&'static str, usize, Id, Guid)> {
         out.extend(sh.points.iter().enumerate().map(|(k, x)| ("shape point", k, x.id, x.guid)));
         out.extend(sh.lines.iter().enumerate().map(|(k, x)| ("split line", k, x.id, x.guid)));
     }
-    if let Element::Wall(Wall { curtain: Some(c), .. }) = e {
-        out.extend(c.parts.iter().enumerate().map(|(k, x)| ("curtain part", k, x.id, x.guid)));
-        out.extend(c.grids.iter().enumerate().map(|(k, x)| ("curtain grid", k, x.id, x.guid)));
+    if let Element::Wall(w) = e {
+        let mut points = 0;
+        let mut lines = 0;
+        for shape in [&w.shape.exterior, &w.shape.interior].into_iter().flatten() {
+            let crate::walls::shape::FaceShape::Points(s) = shape else { continue };
+            out.extend(s.points.iter().enumerate().map(|(k, x)| ("shape point", points + k, x.id, x.guid)));
+            out.extend(s.lines.iter().enumerate().map(|(k, x)| ("split line", lines + k, x.id, x.guid)));
+            points += s.points.len();
+            lines += s.lines.len();
+        }
+        if let Some(c) = &w.curtain {
+            out.extend(c.parts.iter().enumerate().map(|(k, x)| ("curtain part", k, x.id, x.guid)));
+            out.extend(c.grids.iter().enumerate().map(|(k, x)| ("curtain grid", k, x.id, x.guid)));
+        }
     }
     out
 }
@@ -1891,9 +1890,16 @@ fn element_parts_mut(e: &mut Element, f: &mut dyn FnMut(&mut Id, &mut Guid)) {
         sh.points.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
         sh.lines.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
     }
-    if let Element::Wall(Wall { curtain: Some(c), .. }) = e {
-        c.parts.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
-        c.grids.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+    if let Element::Wall(w) = e {
+        for shape in [&mut w.shape.exterior, &mut w.shape.interior].into_iter().flatten() {
+            let crate::walls::shape::FaceShape::Points(s) = shape else { continue };
+            s.points.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+            s.lines.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+        }
+        if let Some(c) = &mut w.curtain {
+            c.parts.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+            c.grids.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+        }
     }
 }
 

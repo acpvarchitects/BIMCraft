@@ -1152,8 +1152,10 @@ fn wall_solids(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Solid> {
     // Lofted pieces, cut as a section cuts any mesh.
     let leaning = |voided: bool| -> Vec<Solid> {
         let pieces = if voided { walls::slant::pieces(m, id, true, index) } else { walls::slant::pieces_rect(m, id, index) };
+        let shaper = m.wall(id).filter(|w| w.shape.has_points()).and_then(|w| walls::shape::Shaper::of(m, w));
         pieces
             .into_iter()
+            .map(|tris| if let Some(shaper) = &shaper { shaper.deform_mesh(&tris) } else { tris })
             .map(|tris| Solid::Mesh { owner: id, color: WALL, tex: 0, caps: 0, round: false, shared: false, cut: true, tris, vis: 0 })
             .collect()
     };
@@ -2757,6 +2759,8 @@ pub(crate) fn every(total: usize) -> usize {
 enum Rule {
     /// A wall's: its exterior is to the left of its start to its end.
     Wall(Axis),
+    /// A surveyed wall's sides are displacement facets.
+    SurveyedWall(Box<walls::shape::Shaper>),
     /// A floor's, a roof's or a ceiling's: facing up or down.
     Slab,
     /// Any other: all of it is one face.
@@ -2771,6 +2775,10 @@ impl Rule {
             Rule::Wall(axis) => {
                 let c = P2((p[0][0] + p[1][0] + p[2][0]) / 3.0, (p[0][1] + p[1][1] + p[2][1]) / 3.0);
                 crate::hosting::wall_side(n, axis.tangent(axis.project(c).0).perp()).map_or("", |f| f.name())
+            }
+            Rule::SurveyedWall(shape) => {
+                let c = std::array::from_fn(|i| (p[0][i] + p[1][i] + p[2][i]) / 3.0);
+                shape.side_at(c, n).map_or("", |f| f.name())
             }
             Rule::Slab => crate::hosting::slab_side(n).map_or("", |f| f.name()),
             Rule::Whole => "all",
@@ -3375,7 +3383,15 @@ fn rules_of(m: &Model, owners: impl Iterator<Item = Id>) -> HashMap<Id, Rule> {
             continue;
         }
         let rule = match m.elements.get(id) {
-            Some(Element::Wall(w)) => Some(Rule::Wall(Axis::of(w))),
+            Some(Element::Wall(w)) => Some(
+                if w.shape.has_points()
+                    && let Some(shape) = walls::shape::Shaper::of(m, w)
+                {
+                    Rule::SurveyedWall(Box::new(shape))
+                } else {
+                    Rule::Wall(Axis::of(w))
+                },
+            ),
             Some(e) if matches!(e.category(), "floor" | "roof" | "ceiling") => Some(Rule::Slab),
             Some(e) if paint::faces(e.category()).contains(&"all") => Some(Rule::Whole),
             _ => None,

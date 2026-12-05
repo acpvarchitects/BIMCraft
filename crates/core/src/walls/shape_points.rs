@@ -1,0 +1,365 @@
+//! A wall face as a terrain in its (station, height above base) chart.
+
+use super::shape::{Face, FaceShape};
+use super::{Axis, Plane};
+use crate::geom::{self, P2};
+use crate::model::{MAX_COORD, MAX_SHAPE_POINTS, MAX_SPLIT_LINES, Model, Shape, TOL, Wall};
+
+const EPS: f64 = 1e-7;
+type P3 = [f64; 3];
+pub(super) type Facet = ([P2; 3], Plane);
+
+/// The rectangle in which a straight, upright wall's face can be shaped.
+pub fn face_outline(m: &Model, w: &Wall) -> [P2; 4] {
+    let (length, height) = (Axis::of(w).length(), m.own_top(w) - m.own_base(w));
+    [P2(0.0, 0.0), P2(length, 0.0), P2(length, height), P2(0.0, height)]
+}
+
+/// The wall face's local coordinates at a point in space.
+pub fn face_uv(m: &Model, w: &Wall, p: P3) -> P2 {
+    P2(Axis::of(w).project(P2(p[0], p[1])).0, p[2] - m.own_base(w))
+}
+
+/// Why the selected face does not accept points and split lines.
+pub fn points_error(m: &Model, w: &Wall, face: Face) -> Option<&'static str> {
+    if w.arc != 0.0 || w.slant != 0.0 || !w.profile.is_empty() || w.attach_top.is_some() || w.attach_base.is_some() {
+        Some("points and split lines need a straight, upright wall with a plain profile and no top or base attachment")
+    } else if w.panel_of.is_some() || crate::curtain::pattern(m, w).is_some() {
+        Some("a curtain wall or a panel of one does not take points and split lines")
+    } else if matches!(w.shape.face(face), Some(FaceShape::Batter(_))) {
+        Some("reset the batter on this face before adding points or split lines")
+    } else {
+        None
+    }
+}
+
+/// The face's constrained triangles and their outward displacement planes in local coordinates.
+pub fn face_triangles(m: &Model, w: &Wall, face: Face) -> Vec<([P2; 3], Plane)> {
+    let Some(FaceShape::Points(shape)) = w.shape.face(face) else { return Vec::new() };
+    PointField::new(face_outline(m, w), shape).map_or_else(|_| Vec::new(), |field| field.facets)
+}
+
+/// The displacement plane at a chart point, with the first facet supplying the plane on a shared edge.
+pub(crate) fn facet_plane(facets: &[Facet], size: P2, at: P2) -> Plane {
+    let q = P2(at.0.clamp(0.0, size.0), at.1.clamp(0.0, size.1));
+    let plane = facets
+        .iter()
+        .find(|(ring, _)| geom::ring_edges(ring).all(|(a, b)| (b - a).unit().cross(q - a) >= -EPS))
+        .map_or_else(|| Plane::flat(0.0), |(_, p)| *p);
+    // Beyond a wall side's perimeter, continue its boundary displacement at the join.
+    let g = P2(if q.0 == at.0 { plane.g.0 } else { 0.0 }, if q.1 == at.1 { plane.g.1 } else { 0.0 });
+    Plane { z: plane.at(q) - g.dot(at), g }
+}
+
+/// Where a chart segment meets the displacement facets, as fractions strictly between its ends.
+pub(crate) fn facet_breaks(facets: &[Facet], a: P2, b: P2) -> Vec<f64> {
+    let mut breaks = Vec::new();
+    segment_breaks(facets.iter().flat_map(|(ring, _)| geom::ring_edges(ring)), a, b, &mut breaks);
+    breaks.sort_by(f64::total_cmp);
+    breaks.dedup_by(|a, b| (*a - *b).abs() <= EPS);
+    breaks
+}
+
+fn segment_breaks(edges: impl Iterator<Item = (P2, P2)>, a: P2, b: P2, out: &mut Vec<f64>) {
+    let edge = b - a;
+    let length = edge.length();
+    if length <= EPS {
+        return;
+    }
+    let along = edge * (1.0 / length);
+    let mut add = |r: P2| {
+        let t = (r - a).dot(along) / length;
+        if t > EPS && t < 1.0 - EPS {
+            out.push(t);
+        }
+    };
+    for (c, e) in edges {
+        let (side_c, side_e) = (along.cross(c - a), along.cross(e - a));
+        if side_c.abs() <= EPS {
+            add(c);
+        }
+        if side_e.abs() <= EPS {
+            add(e);
+        }
+        if side_c.signum() != side_e.signum() && side_c.abs() > EPS && side_e.abs() > EPS {
+            add(c + (e - c) * (side_c / (side_c - side_e)));
+        }
+    }
+}
+
+/// How far the face stands out at a local point.
+pub fn face_offset_at(m: &Model, w: &Wall, face: Face, at: P2) -> f64 {
+    face_offsets(m, w, face)(at)
+}
+
+/// Evaluate several chart points against one triangulation.
+pub(crate) fn face_offsets(m: &Model, w: &Wall, face: Face) -> impl Fn(P2) -> f64 + use<> {
+    let outline = face_outline(m, w);
+    let shape = w.shape.face(face);
+    let field = match shape {
+        Some(FaceShape::Points(shape)) => PointField::new(outline, shape).ok(),
+        _ => None,
+    };
+    let batter = match shape {
+        Some(FaceShape::Batter(b)) => Some(b.clone()),
+        _ => None,
+    };
+    move |at| field.as_ref().map_or_else(|| batter.as_ref().map_or(0.0, |b| b.offset(at.1, outline[2].1)), |f| f.plane(at).at(at))
+}
+
+/// A point on the shaped face in project coordinates.
+pub fn face_point(m: &Model, w: &Wall, face: Face, at: P2) -> P3 {
+    face_point_with_offset(m, w, face, at, face_offset_at(m, w, face, at))
+}
+
+/// A point with a known outward displacement, without evaluating the face shape.
+pub fn face_point_with_offset(m: &Model, w: &Wall, face: Face, at: P2, delta: f64) -> P3 {
+    let (exterior, interior) = super::faces(m, w);
+    let off = if face == Face::Exterior { exterior + delta } else { interior - delta };
+    let p = Axis::of(w).at(at.0, off);
+    [p.0, p.1, m.own_base(w) + at.1]
+}
+
+pub(super) fn check_shape(outline: [P2; 4], shape: &Shape) -> Result<PointField, String> {
+    if shape.points.len() > MAX_SHAPE_POINTS || shape.lines.len() > MAX_SPLIT_LINES {
+        return Err(format!("a face shape has at most {MAX_SHAPE_POINTS} points and {MAX_SPLIT_LINES} split lines"));
+    }
+    let [_, _, P2(length, height), _] = outline;
+    for (i, p) in shape.points.iter().enumerate() {
+        if !(p.at.is_finite() && p.z.is_finite() && p.z.abs() <= MAX_COORD) {
+            return Err("a shape point must have finite face coordinates and an outward offset in mm".into());
+        }
+        if p.at.0 < -TOL || p.at.0 > length + TOL || p.at.1 < -TOL || p.at.1 > height + TOL {
+            return Err(format!("the shape point at ({}, {}) is outside the face", p.at.0, p.at.1));
+        }
+        let at = on_outline(p.at, length, height);
+        if shape.points[..i].iter().any(|q| at.dist(on_outline(q.at, length, height)) <= TOL) {
+            return Err(format!("the shape point at ({}, {}) is within a millimetre of another point", p.at.0, p.at.1));
+        }
+    }
+    for l in &shape.lines {
+        for at in [l.a, l.b] {
+            if !at.is_finite() || !shape.points.iter().any(|p| p.at.dist(at) <= TOL) && !outline.iter().any(|p| p.dist(at) <= TOL) {
+                return Err(format!("the split line ends at ({}, {}), which is no shape point or corner", at.0, at.1));
+            }
+        }
+    }
+    PointField::new(outline, shape)
+}
+
+fn on_outline(at: P2, length: f64, height: f64) -> P2 {
+    let snap = |value: f64, end: f64| {
+        if value.abs() <= TOL {
+            0.0
+        } else if (value - end).abs() <= TOL {
+            end
+        } else {
+            value
+        }
+    };
+    P2(snap(at.0, length), snap(at.1, height))
+}
+
+pub(super) struct PointField {
+    pub(super) facets: Vec<Facet>,
+    edges: Vec<(P2, P2)>,
+    length: f64,
+    height: f64,
+}
+
+impl PointField {
+    pub(super) fn new(outline: [P2; 4], shape: &Shape) -> Result<Self, String> {
+        let [_, _, P2(length, height), _] = outline;
+        if !(length.is_finite() && height.is_finite() && length > 0.0 && height > 0.0) {
+            return Err("the wall face needs positive length and height".into());
+        }
+        let points: Vec<_> = shape.points.iter().map(|p| on_outline(p.at, length, height)).collect();
+        let end = |at: P2| {
+            shape.points.iter().zip(&points).find(|(p, _)| p.at.dist(at) <= TOL).map_or(on_outline(at, length, height), |(_, &p)| p)
+        };
+        let lines: Vec<_> = shape.lines.iter().map(|l| (end(l.a), end(l.b))).collect();
+        let mesh =
+            crate::triangulation::constrained(&outline, &[], &points, &lines).map_err(|why| why.replace("the line", "the split line"))?;
+        let heights: Vec<_> = mesh
+            .points
+            .iter()
+            .map(|&at| points.iter().zip(&shape.points).find(|(q, _)| q.dist(at) <= TOL).map_or(0.0, |(_, p)| p.z))
+            .collect();
+        let facets = mesh
+            .triangles
+            .iter()
+            .filter_map(|ids| {
+                let ring = ids.map(|i| mesh.points[i]);
+                let lifted = ids.map(|i| [mesh.points[i].0, mesh.points[i].1, heights[i]]);
+                Some((ring, Plane::of(&lifted)?))
+            })
+            .collect();
+        let mut edges = std::collections::BTreeSet::new();
+        for &[a, b, c] in &mesh.triangles {
+            edges.extend([(a.min(b), a.max(b)), (b.min(c), b.max(c)), (c.min(a), c.max(a))]);
+        }
+        let edges = edges.into_iter().map(|(a, b)| (mesh.points[a], mesh.points[b])).collect();
+        Ok(Self { facets, edges, length, height })
+    }
+
+    fn clamp(&self, at: P2) -> P2 {
+        P2(at.0.clamp(0.0, self.length), at.1.clamp(0.0, self.height))
+    }
+
+    pub(super) fn plane(&self, at: P2) -> Plane {
+        facet_plane(&self.facets, P2(self.length, self.height), at)
+    }
+
+    /// Partition a projected segment at creases, including endpoints of collinear creases.
+    pub(super) fn breaks(&self, a: P2, b: P2) -> Vec<f64> {
+        let d = b - a;
+        let len = d.length();
+        if len <= EPS {
+            return Vec::new();
+        }
+        let mut bounds = vec![0.0, 1.0];
+        for (start, delta, end) in [(a.0, d.0, self.length), (a.1, d.1, self.height)] {
+            if delta.abs() > EPS {
+                bounds.extend([(-start) / delta, (end - start) / delta].into_iter().filter(|t| *t > EPS && *t < 1.0 - EPS));
+            }
+        }
+        bounds.sort_by(f64::total_cmp);
+        let mut out: Vec<_> = bounds.iter().copied().filter(|t| *t > EPS && *t < 1.0 - EPS).collect();
+        for interval in bounds.windows(2) {
+            let (ta, tb) = (interval[0], interval[1]);
+            let first = out.len();
+            segment_breaks(self.edges.iter().copied(), self.clamp(a + d * ta), self.clamp(a + d * tb), &mut out);
+            for t in &mut out[first..] {
+                *t = ta + (tb - ta) * *t;
+            }
+        }
+        out.sort_by(f64::total_cmp);
+        out.dedup_by(|a, b| (*a - *b).abs() * len <= EPS);
+        out
+    }
+
+    /// Cut a polygon's projection into pieces, so each piece lies on a single displacement plane.
+    pub(super) fn partition(&self, poly: &[P3], project: impl Fn(P3) -> P2 + Copy) -> Vec<Vec<P3>> {
+        let mut pieces = vec![poly.to_vec()];
+        for (coordinate, boundary) in [(0, 0.0), (0, self.length), (1, 0.0), (1, self.height)] {
+            pieces = pieces
+                .into_iter()
+                .flat_map(|piece| {
+                    let side = |p| {
+                        let q = project(p);
+                        if coordinate == 0 { q.0 - boundary } else { q.1 - boundary }
+                    };
+                    split(piece, side)
+                })
+                .collect();
+        }
+        pieces
+            .into_iter()
+            .flat_map(|piece| {
+                let uv = |p| self.clamp(project(p));
+                let (a, b) = widest(&piece, uv);
+                if a.dist(b) <= EPS {
+                    return vec![piece];
+                }
+                let way = (b - a).unit();
+                if piece.iter().all(|&p| way.cross(uv(p) - a).abs() <= EPS) {
+                    // A horizontal face or an end parallel to the normal projects to a line.
+                    let mut remainder = piece;
+                    let mut parts = Vec::new();
+                    for t in self.breaks(a, b) {
+                        let q = a + (b - a) * t;
+                        let side = |p| (q - uv(p)).dot(way);
+                        let left = clip(&remainder, side);
+                        if left.len() >= 3 {
+                            parts.push(left);
+                        }
+                        remainder = clip(&remainder, |p| -side(p));
+                    }
+                    if remainder.len() >= 3 {
+                        parts.push(remainder);
+                    }
+                    return parts;
+                }
+                let bounds = range(piece.iter().map(|&p| uv(p)));
+                self.facets
+                    .iter()
+                    .filter(|(ring, _)| overlaps(bounds, range(ring.iter().copied())))
+                    .filter_map(|(ring, _)| {
+                        let p = geom::ring_edges(ring).fold(piece.clone(), |p, (a, b)| {
+                            let u = (b - a).unit();
+                            clip(&p, |q| u.cross(uv(q) - a))
+                        });
+                        (p.len() >= 3).then_some(p)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+fn widest(poly: &[P3], project: impl Fn(P3) -> P2) -> (P2, P2) {
+    let points: Vec<_> = poly.iter().copied().map(project).collect();
+    points
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &a)| points[i + 1..].iter().map(move |&b| (a, b)))
+        .max_by(|(a, b), (c, d)| a.dist(*b).total_cmp(&c.dist(*d)))
+        .unwrap_or_default()
+}
+
+fn range(points: impl Iterator<Item = P2>) -> [f64; 4] {
+    points.fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |[s0, h0, s1, h1], p| {
+        [s0.min(p.0), h0.min(p.1), s1.max(p.0), h1.max(p.1)]
+    })
+}
+
+fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] <= b[2] + EPS && b[0] <= a[2] + EPS && a[1] <= b[3] + EPS && b[1] <= a[3] + EPS
+}
+
+fn clip(poly: &[P3], side: impl Fn(P3) -> f64) -> Vec<P3> {
+    let mut out = Vec::new();
+    for (&a, &b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+        let snap = |v: f64| if v.abs() <= EPS { 0.0 } else { v };
+        let (da, db) = (snap(side(a)), snap(side(b)));
+        if da >= 0.0 {
+            out.push(a);
+        }
+        if da * db < 0.0 {
+            let t = da / (da - db);
+            out.push(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t));
+        }
+    }
+    out
+}
+
+pub(super) fn split(poly: Vec<P3>, side: impl Fn(P3) -> f64) -> Vec<Vec<P3>> {
+    if poly.iter().any(|&p| side(p) > EPS) && poly.iter().any(|&p| side(p) < -EPS) {
+        vec![clip(&poly, &side), clip(&poly, |p| -side(p))]
+    } else {
+        vec![poly]
+    }
+}
+
+/// Extremes and integral of the combined displacement over the two faces' superimposed triangles.
+pub(super) fn thickness(exterior: &[Facet], interior: &[Facet], nominal: f64, area: f64) -> (f64, f64, f64) {
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut integral = 0.0;
+    for (a, pa) in exterior {
+        let bounds = range(a.iter().copied());
+        for (b, pb) in interior.iter().filter(|(r, _)| overlaps(bounds, range(r.iter().copied()))) {
+            let ring = geom::ring_edges(b).fold(a.to_vec(), |p, (a, b)| geom::clip(&p, |q| (b - a).cross(q - a)));
+            let width = |q| nominal + pa.at(q) + pb.at(q);
+            for &q in &ring {
+                min = min.min(width(q));
+                max = max.max(width(q));
+            }
+            let covered = geom::area(&ring).abs();
+            if covered > 0.0 {
+                integral += width(geom::centroid(&ring)) * covered;
+            }
+        }
+    }
+    if !min.is_finite() || area <= EPS { (nominal, nominal, nominal) } else { (min, max, integral / area) }
+}
