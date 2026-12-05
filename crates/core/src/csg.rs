@@ -318,6 +318,25 @@ pub fn subtract(solid: &[[P3; 3]], void: &[[P3; 3]], meter: &mut Meter) -> Resul
     subtract_tagged(solid, &[], void, &[], meter).map(|(tris, _)| tris)
 }
 
+/// The closed volume common to both outward-wound solids.
+pub(crate) fn intersect(a: &[[P3; 3]], b: &[[P3; 3]], meter: &mut Meter) -> Result<Vec<[P3; 3]>, String> {
+    if a.len().max(b.len()) > MAX_TRIANGLES {
+        return Err(TOO_MUCH.into());
+    }
+    if a.is_empty() || b.is_empty() || misses(a, b) {
+        return Ok(Vec::new());
+    }
+    let (mut a, mut b) = (Bsp::of(a, &[], meter)?, Bsp::of(b, &[], meter)?);
+    a.invert();
+    b.clip_to(&a, meter)?;
+    b.invert();
+    a.clip_to(&b, meter)?;
+    b.clip_to(&a, meter)?;
+    a.build(b.polygons(), meter)?;
+    a.invert();
+    Ok(a.polygons().iter().flat_map(Poly::triangles).collect())
+}
+
 /// [`subtract`], each triangle tagged (GEO-2b: the face of its form it is): `solid`'s and `void`'s each by its tag in
 /// `solid_tags` and `void_tags` (one it lacks, 0), and what is left by the tag of the triangle it was cut from, one per
 /// triangle. The triangles are [`subtract`]'s, bit for bit.

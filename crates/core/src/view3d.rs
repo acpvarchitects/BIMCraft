@@ -459,7 +459,6 @@ impl Solid {
     }
 
     /// Its triangles, as the scene would take them.
-    #[cfg(test)]
     pub(crate) fn triangles(&self) -> Vec<[P3; 3]> {
         let mut made = Vec::new();
         self.tris(&mut made);
@@ -1488,10 +1487,20 @@ pub(crate) fn takes_from_target(m: &Model, id: Id, voids: &[Vec<[P3; 3]>]) -> Re
     Ok(removed > 1000.0)
 }
 
+/// The physical wall before any opening is cut. Each prism has a closed skin.
+pub(crate) fn wall_envelope(m: &Model, id: Id) -> Vec<Vec<[P3; 3]>> {
+    walls::envelope_prisms(m, id)
+        .into_iter()
+        .map(|p| {
+            Solid::Prism { owner: id, color: WALL, tex: 0, ring: p.ring, bottom: p.bottom, top: p.top, curve: p.curve, part: 0 }.triangles()
+        })
+        .collect()
+}
+
 /// Element `id`'s own solids, each as the triangles of one closed mesh, before anything cuts it: a wall's prisms round its
 /// doors' and windows' rectangles, a floor's, a ceiling's or a roof's slabs ([`slab_solids`]); none for another kind. A
 /// wall's neighbours are found through `index` where there is one.
-fn own_meshes(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Vec<[P3; 3]>> {
+pub(crate) fn own_meshes(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Vec<[P3; 3]>> {
     if let Some(Element::Component(c)) = m.elements.get(id) {
         let place = m.component_placement(c);
         return m

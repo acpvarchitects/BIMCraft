@@ -120,7 +120,10 @@ An element a section checks has `code_check` (in short) and `code_findings` in i
 and rooms (`codes/stairs.rs`, `codes/checks.rs`). A room is of the first kind (`rooms.kinds`) one of whose names its name
 holds, and is held to the kind's least area, width and height and its natural light (`light_min`: the area of its windows
 over its floor's, the IBC's 8 % for a habitable room). Its windows are those in the walls the lookup finds round it whose
-middle lies on its boundary and whose height is the room's.
+middle lies on its boundary and whose height is the room's. A family window with shaped host cutters contributes its
+smallest clear cross section through the wall, in m². A passage must reach both wall faces. The check follows the face chords of a curved wall and counts
+overlapping cutters once. Blind recesses on opposite sides contribute zero when they are disconnected.
+Other windows contribute their nominal Width × Height.
 
 ## Manage > Building Codes
 
