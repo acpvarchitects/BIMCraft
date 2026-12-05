@@ -52,11 +52,22 @@ way as 0.12.0. Case 5d reached 90.423 s elapsed with 162 MiB peak RSS. The
 loft and volume checkpoint took 1.6185 s. The harness terminated the process
 at its deadline without receiving a geometry reply.
 
+The [0.13.0 ADE run](arris-0.13.0.jsonl) also classified all 43 cases the same
+way as 0.12.0 and 0.12.1. Outcomes, refusal messages, volumes, face counts and
+validity match 0.12.1 case by case. Case 5d reached 90.548 s elapsed with 162 MiB
+peak RSS. The loft and volume checkpoint took 0.6993 s. The harness again
+terminated the process at its deadline without receiving a geometry reply.
+Two labels in that record are stale. Each line has `kernel` set to `arris`, and its
+`stdout` says `arris 0.12.0`, because the run kept the runner name and the
+hard-coded label in `src/bin/hardcases.rs`. The resolved lockfile pins all eight
+Arris crates at 0.13.0, and the record is committed as it was produced.
+
 | Release and host | Accepted | Refused | Timed out | Wrong geometry or crash |
 | --- | ---: | ---: | ---: | ---: |
 | 0.12.0, ADE Linux | 26 | 16 | 1 | 0 |
 | 0.12.0, Windows | 26 | 16 | 1 | 0 |
 | 0.12.1, ADE Linux | 26 | 16 | 1 | 0 |
+| 0.13.0, ADE Linux | 26 | 16 | 1 | 0 |
 
 ### Reproducing the release comparison
 
@@ -84,3 +95,9 @@ The [suite](../../harness/suites/arris-hard.json) has SHA-256
 `c4a0e0be03fb573a24ebd2265b9d4caf65c55f702bb763323c5aa5e5c617ab85`.
 The resolved lockfile has SHA-256
 `903267f0b4ec86e84b7eac92578563c328e1a3a248f1e888cccd3af68e5c5bcd`.
+
+For 0.13.0, use `=0.13.0` and `cargo update -p arris --precise 0.13.0` in the same
+steps. Against the bench's 0.12.0 lockfile, only the eight Arris crates changed. The
+suite, its order, the classifier and the case source were identical. The resolved
+lockfile has SHA-256
+`3bc525ce52791e87069d89362ef15508bab3496510c345feb6b3d02854f5df0e`.
