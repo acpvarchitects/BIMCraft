@@ -19,6 +19,8 @@ use crate::pen::{MAX_PEN, Pen};
 use crate::render::{Drawing, Part, Prim, Rgb};
 use crate::schedule;
 
+pub mod colour_fill;
+
 #[cfg(test)]
 mod category_tests;
 #[cfg(test)]
@@ -27,7 +29,7 @@ mod fill_tests;
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 48] = [
+pub const MODEL: [&str; 49] = [
     "wall",
     "floor",
     "ceiling",
@@ -76,6 +78,7 @@ pub const MODEL: [&str; 48] = [
     "railing",
     "roof",
     "site",
+    "surveyarea",
 ];
 /// What every family component is, named as a whole: an override, a view filter, a view template or a schedule that names
 /// `component` means every one of [`COMPONENTS`], as it did when they were one row. It is no row of Visibility/Graphics or
@@ -621,6 +624,10 @@ pub struct Graphics {
     /// Which north is up in a plan: project north, or true north (turned by the active location's angle to it).
     #[serde(skip_serializing_if = "Orientation::is_project")]
     pub orientation: Orientation,
+    /// What it colours by value, by category: each element of the category filled in the colour of what it holds of one
+    /// field, with a legend ([`colour_fill::ColourFill`]). The view's own: a view template leaves it to each view.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colour_fills: BTreeMap<String, colour_fill::ColourFill>,
 }
 
 /// Which north a plan has up, as Revit's view Orientation: Project North (the model's y), or True North (the active
@@ -709,6 +716,7 @@ impl Graphics {
             && self.filters.is_empty()
             && self.elements.is_empty()
             && self.options.is_empty()
+            && self.colour_fills.is_empty()
     }
 
     /// Whether a 3D view with these graphics draws category `c`: as [`Graphics::hides`] says, and one of [`OFF_IN_3D`] only
@@ -799,6 +807,12 @@ impl Graphics {
         }
         for o in self.categories.values().chain(self.elements.values()).chain(self.filters.iter().map(|a| &a.over)) {
             o.check_patterns(m)?;
+        }
+        for (c, fill) in &self.colour_fills {
+            if !colour_fill::category(c) {
+                return Err(format!("`{c}` is no category a view colours by value; it colours {}", colour_fill::categories().join(", ")));
+            }
+            fill.check("the view", c)?;
         }
         if self.layers.len() > crate::cad::MAX_CADS || self.layers.values().any(|l| l.len() > crate::model::MAX_HIDDEN) {
             return Err(format!(
@@ -1347,6 +1361,12 @@ impl Look {
         // Each applied filter, and the elements it picks out.
         let applied: Vec<(&Applied, BTreeSet<Id>)> =
             g.filters.iter().filter_map(|a| Some((a, m.view_filters.get(&a.filter)?.matching(m)))).collect();
+        // The colour of each element a colour fill colours, by what it holds.
+        let filled: BTreeMap<Id, [u8; 3]> = g
+            .colour_fills
+            .iter()
+            .flat_map(|(c, fill)| colour_fill::coloured(m, c, fill).into_iter().map(|(id, (_, colour))| (id, colour)))
+            .collect();
         for (&id, e) in &m.elements {
             let cat = category_of(m, e);
             if !drawn(cat) {
@@ -1400,7 +1420,11 @@ impl Look {
                 }
                 over
             };
-            let category = g.categories.get(cat).map_or(all.clone(), |c| c.over(&all));
+            let mut category = g.categories.get(cat).map_or(all.clone(), |c| c.over(&all));
+            // Its colour fill's colour, over its category's, under the filters and its own override.
+            if let Some(c) = filled.get(&id) {
+                (category.projection.fill, category.cut.fill) = (Some(*c), Some(*c));
+            }
             // A subcategory's row, over its category's: what its lines are drawn with where it says something.
             for s in subcategories(cat) {
                 if let Some(row) = g.categories.get(s.key) {
@@ -1416,6 +1440,14 @@ impl Look {
                 look.hidden.insert(id);
             } else if !over.is_empty() {
                 look.paint.insert(id, over);
+            }
+        }
+        // What is drawn on a face goes with its host: a survey area is hidden where the view hides its host.
+        for (&id, e) in &m.elements {
+            if let Element::SurveyArea(a) = e
+                && m.elements.id(a.host).is_none_or(|h| look.hidden.contains(&h))
+            {
+                look.hidden.insert(id);
             }
         }
         look

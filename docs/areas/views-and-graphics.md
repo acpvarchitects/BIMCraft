@@ -40,6 +40,11 @@ The view control bar's High Contrast Point Clouds (`footer.rs`, wherever the pro
 and the 3D view) fills the view's `pointcloud` category with one colour, the user's, in one `graphics` command; how it behaves is in
 [point clouds](point-clouds.md).
 
+Colour fill (`graphics/colour_fill.rs`, the `colour_fill` command): a view colours a category by one of its schedule's fields,
+each element filled in the colour of what it holds, with a legend placed in the view (`Graphics::colour_fills`, by category;
+FORMAT 21). `Look::with` gives each its colour as the fill of its surfaces and its cut, over the category's row and under
+the filters and the element's own override, so it reaches whatever draws that fill. Survey areas use it first ([HBIM](hbim.md)).
+
 Paper space and model space. A view's geometry is model millimetres; its annotation and its line weights are millimetres of the paper the
 view stands for, 1 : n of the model. A sheet is that paper ([`sheet::DENSITY`] px to the mm). On screen, or in an image of a view, `k`
 says how big the paper is at the zoom: a paper mm is `DENSITY * k` px. A line's weight is a pen (`pen.rs`): 1 to 16, each a width on

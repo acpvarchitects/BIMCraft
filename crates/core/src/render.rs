@@ -41,6 +41,7 @@ mod dimensions;
 use dimensions::dimension;
 mod regions;
 mod spots;
+mod survey;
 pub use spots::leader_end;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3275,6 +3276,8 @@ fn section_finish_cancellable(m: &Model, id: Id, mut d: Drawing, cancelled: &(dy
     }
     let Some(v) = m.section_geometry(id) else { return Some(d) };
     let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
+    // The survey areas on the faces it sees, over the model, under its regions and annotation; in its own coordinates.
+    let surveyed = survey::areas(&mut d, m, &v, &look);
     // A detail of a section keeps its annotation in its parent's coordinates: its own view starts where its region does,
     // so what is drawn in it moves back by that much.
     let shift = match m.elements.get(id) {
@@ -3331,9 +3334,34 @@ fn section_finish_cancellable(m: &Model, id: Id, mut d: Drawing, cancelled: &(dy
     d.by_category(|o, sub| style_of(m, o, sub));
     look.dress(&mut d);
     d.weigh(|o| annotates(m, o));
+    // The legends of its colour fills: of the survey areas it drew, and of any other category what it shows.
+    let shown = |c: &str| -> std::collections::BTreeSet<Id> {
+        if c == "surveyarea" {
+            return surveyed.clone();
+        }
+        m.elements.iter().filter(|(id, e)| crate::graphics::category_of(m, e) == c && look.shows(**id)).map(|(id, _)| *id).collect()
+    };
+    survey::legends(&mut d, m, id, &|d, p| d.view.px(p), &shown);
     let at = (24.0 + font::width(&v.name, 16.0) / 2.0, view.height as f32 - 26.0);
     d.text_turned(&v.name, at, 16.0, 0.0, INK);
     (!cancelled()).then_some(d)
+}
+
+/// The legends of 3D view `view`'s colour fills that stand somewhere, to go over its picture of `width` by `height` px: each
+/// its legend's mm of paper from the picture's top left corner, at paper size. None where it draws none.
+pub fn legends_3d(m: &Model, view: Id, width: u32, height: u32) -> Option<Drawing> {
+    let g = crate::graphics::graphics_of(m, view)?;
+    if g.colour_fills.values().all(|f| f.legend.is_none()) {
+        return None;
+    }
+    let look = Look::of(m, view);
+    let mut d = Drawing::new(View { scale: 1.0, cx: 0.0, cy: 0.0, width, height, angle: 0.0 });
+    let shown = |c: &str| -> std::collections::BTreeSet<Id> {
+        m.elements.iter().filter(|(id, e)| crate::graphics::category_of(m, e) == c && look.shows(**id)).map(|(id, _)| *id).collect()
+    };
+    let k = sheet::DENSITY as f32;
+    survey::legends(&mut d, m, view, &|_, p| (p.0 as f32 * k, p.1 as f32 * k), &shown);
+    Some(d)
 }
 
 /// Section or elevation `id` through `view`, as a PNG: its picture, and its drawing over it.

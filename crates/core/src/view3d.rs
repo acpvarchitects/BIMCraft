@@ -1740,6 +1740,16 @@ fn solids_in_with(
             Element::Roof(_) => out.extend(framed_roof(m, id, host_slab_solids(m, id, e))),
             Element::Ceiling(_) => out.extend(host_slab_solids(m, id, e)),
             Element::Toposolid(_) => out.extend(host_slab_solids(m, id, e)),
+            // A survey area: laid on its host's face, a hair off it, in the grey of no value until a view colours it. A
+            // section shows it and doesn't cut it.
+            Element::SurveyArea(a) => {
+                let tris = m.survey_decal(a);
+                if !tris.is_empty() {
+                    let [r, g, b] = crate::graphics::colour_fill::NOT_SET;
+                    let color = Rgb(r, g, b);
+                    out.push(Solid::Mesh { owner: id, color, tex: 0, tris, caps: 0, round: false, shared: false, cut: false, vis: 0 });
+                }
+            }
             Element::Column(_) | Element::StructuralColumn(_) | Element::Footing(_) => {
                 let color = if matches!(e, Element::Column(_)) { WALL } else { STRUCTURE };
                 // Attached, its top follows what's over it, however that slopes: prisms, as a wall's.
