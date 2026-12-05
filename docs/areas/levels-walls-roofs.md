@@ -134,7 +134,8 @@ Use `edit_wall_face_shape` with `id` and `face` (`exterior` or `interior`) to re
 and variable layer index. Supply the complete `points` and `lines` lists to replace the definition, carrying existing
 subelement IDs through an edit. For incremental work use `add_wall_face_point` or `add_wall_face_split_line`.
 For example, `{"id":100001,"face":"exterior","at":[2000,1200],"z":35}` puts a point 35 mm outside the nominal
-face. `reset_wall_shape` with a face removes its edits. In the desktop, select a wall and use **Shape Editing**.
+face. `reset_wall_shape` with a face removes its edits. In the desktop, select a wall and use **Shape Editing** in 3D.
+From a plan, section or elevation, the same tools are in the wall's **Mode** menu and open the 3D view.
 The wall type's layer editor lets one layer absorb thickness changes. IFC export records the nominal width alongside
 the shape definition because a point at the wall base can change the width measured from its body. In IFC2x3,
 `VariableLayerIndex` also records the chosen layer. Sections cut through each deformed band to show its actual width.

@@ -6574,7 +6574,10 @@ impl BimApp {
             };
             if mode { ribbon::yielding(ui, title, body) } else { panel(ui, title, body) }
         }
-        // One straight, upright wall: Revit's Mode panel of Modify | Walls, its shape in elevation sketched again.
+        let wall_shape = self.wall_face_shape_target();
+        let wall_shape_in_mode = self.sheet != Sheet::View3D || (self.editing_group().is_some() && self.tool == Tool::Modify);
+        // One straight, upright wall: its outline in elevation, and the 3D face tools in the Mode
+        // menu while outside 3D or preparing edits in a group.
         if let [id] = self.selected_walls().as_slice()
             && self.tool == Tool::Modify
             && profile::profile_editable(&self.session.model, *id)
@@ -6592,6 +6595,9 @@ impl BimApp {
                 if shaped && big_button(ui, Icon::ResetProfile, msg!("Reset Profile"), false, tip).clicked() {
                     self.run("modify", json!({"id": id, "profile": []}));
                 }
+                if wall_shape_in_mode && wall_shape == Some(id) && ribbon::listing() {
+                    self.wall_face_shape_tools(ui, id);
+                }
             });
         }
         // Work plane-based components selected: Revit's Work Plane panel, Edit Work Plane (T12).
@@ -6606,8 +6612,9 @@ impl BimApp {
                 }
             });
         }
-        if matches!(self.tool, Tool::Modify | Tool::WallFaceShape(..))
-            && let Some(id) = self.wall_face_shape_target()
+        if !wall_shape_in_mode
+            && matches!(self.tool, Tool::Modify | Tool::WallFaceShape(..))
+            && let Some(id) = wall_shape
         {
             panel(ui, msg!("Shape Editing"), |ui| self.wall_face_shape_tools(ui, id));
         }

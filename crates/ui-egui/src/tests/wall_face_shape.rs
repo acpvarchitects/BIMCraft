@@ -36,6 +36,7 @@ fn wall_face_shape_editing_launches_from_plan_and_edits_the_side_clicked_in_3d()
     let face = Face::Exterior;
     click(&mut h, P2(3000.0, 0.0));
     assert_eq!(h.state().selection, [id]);
+    press(&mut h, "Mode ▾");
     press(&mut h, "Add Point");
     assert_eq!(h.state().sheet, Sheet::View3D);
     look_at_wall(&mut h, 90.0);

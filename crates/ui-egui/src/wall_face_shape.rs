@@ -240,42 +240,48 @@ impl BimApp {
         };
         let resets: Vec<Face> =
             self.session.model.wall(id).into_iter().flat_map(|w| FACES.into_iter().filter(|&face| shape(w, face).is_some())).collect();
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.horizontal(|ui| {
-                for (mode, icon, label) in [
-                    (Mode::Modify(None), Icon::ModifySubElements, msg!("Modify Sub Elements")),
-                    (Mode::Point, Icon::AddPoint, msg!("Add Point")),
-                ] {
-                    if small_button(ui, icon, label, on(mode, &self.tool), mode.prompt()).clicked() {
-                        self.set_tool(Tool::WallFaceShape(id, mode));
-                    }
+        let points = |app: &mut Self, ui: &mut Ui| {
+            for (mode, icon, label) in [
+                (Mode::Modify(None), Icon::ModifySubElements, msg!("Modify Sub Elements")),
+                (Mode::Point, Icon::AddPoint, msg!("Add Point")),
+            ] {
+                if small_button(ui, icon, label, on(mode, &app.tool), mode.prompt()).clicked() {
+                    app.set_tool(Tool::WallFaceShape(id, mode));
                 }
-            });
-            ui.horizontal(|ui| {
-                let mode = Mode::Split(None);
-                if small_button(ui, Icon::AddSplitLine, msg!("Add Split Line"), on(mode, &self.tool), mode.prompt()).clicked() {
-                    self.set_tool(Tool::WallFaceShape(id, mode));
-                }
-                let tip = msg!("Reset Shape: remove the points and split lines from the wall face");
-                let r =
-                    ui.add_enabled_ui(!resets.is_empty(), |ui| small_button(ui, Icon::ResetShape, msg!("Reset Shape"), false, tip)).inner;
-                match resets.as_slice() {
-                    [face] if r.clicked() => self.reset_wall_face_shape(id, *face),
-                    [_, _] => {
-                        ribbon::choices(ui, &r, false, |ui| {
-                            for face in resets {
-                                if ui.button(t(face_label(face))).clicked() {
-                                    self.reset_wall_face_shape(id, face);
-                                    ui.close();
-                                }
+            }
+        };
+        let lines_and_reset = |app: &mut Self, ui: &mut Ui| {
+            let mode = Mode::Split(None);
+            if small_button(ui, Icon::AddSplitLine, msg!("Add Split Line"), on(mode, &app.tool), mode.prompt()).clicked() {
+                app.set_tool(Tool::WallFaceShape(id, mode));
+            }
+            let tip = msg!("Reset Shape: remove the points and split lines from the wall face");
+            let r = ui.add_enabled_ui(!resets.is_empty(), |ui| small_button(ui, Icon::ResetShape, msg!("Reset Shape"), false, tip)).inner;
+            match resets.as_slice() {
+                [face] if r.clicked() => app.reset_wall_face_shape(id, *face),
+                [_, _] => {
+                    ribbon::choices(ui, &r, false, |ui| {
+                        for face in resets {
+                            if ui.button(t(face_label(face))).clicked() {
+                                app.reset_wall_face_shape(id, face);
+                                ui.close();
                             }
-                        });
-                    }
-                    _ => {}
+                        }
+                    });
                 }
+                _ => {}
+            }
+        };
+        if ribbon::listing() {
+            points(self, ui);
+            lines_and_reset(self, ui);
+        } else {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| points(self, ui));
+                ui.horizontal(|ui| lines_and_reset(self, ui));
             });
-        });
+        }
     }
 
     pub(crate) fn wall_face_shape_options(&mut self, ui: &mut Ui, id: Id, mode: Mode) {
