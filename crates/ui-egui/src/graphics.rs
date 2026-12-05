@@ -1170,7 +1170,11 @@ fn categories(ui: &mut Ui, d: &mut VgDialog, model: &Model, shown: &Graphics, na
     tops.sort_by_cached_key(|(_, name)| name.to_lowercase());
     let mut rows: Vec<Row> = Vec::new();
     for (cat, name) in tops {
-        let subs: Vec<(&str, String)> = bimcraft_core::graphics::subcategories(cat).map(|s| (s.key, t(s.name).to_string())).collect();
+        // Its built-in subcategories, then those the project's families brought (Lighting Fixtures > Lens).
+        let subs: Vec<(&str, String)> = bimcraft_core::graphics::subcategories(cat)
+            .map(|s| (s.key, t(s.name).to_string()))
+            .chain(model.subcategories_of(cat).map(|(k, s)| (k, s.name.clone())))
+            .collect();
         let found: Vec<&(&str, String)> = subs.iter().filter(|(_, n)| n.to_lowercase().contains(&needle)).collect();
         let matched = name.to_lowercase().contains(&needle);
         if !matched && (needle.is_empty() || found.is_empty()) {
@@ -1561,7 +1565,7 @@ fn pattern_preview(ui: &Ui, rect: Rect, s: &Style, model: &Model) {
     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color), StrokeKind::Inside);
 }
 
-fn dash_name(d: Dash) -> &'static str {
+pub(crate) fn dash_name(d: Dash) -> &'static str {
     match d {
         Dash::Solid => msg!("Solid"),
         Dash::Dashed => msg!("Dashed"),
