@@ -1,5 +1,5 @@
 //! #472, part 2: a family's own subcategories in the Family Editor. The family document's Object Styles (Manage) lists them
-//! in bold under its category, New adds one by the name typed, its pens, colour and pattern are picked, a rename follows into
+//! under its category, with Delete, New adds one by the name typed, its pens, colour and pattern are picked, a rename follows into
 //! the symbols drawn in it and Delete sends them back to the category; a selected symbol's Subcategory row offers them. Load
 //! into Project merges them into the project's, whose Object Styles then has a row for each.
 use super::family_drag_move::pick;
@@ -26,7 +26,7 @@ fn with_lens() -> Harness<'static, BimApp> {
     let (mut h, _) = open(LAMP, "Lamp");
     manage(&mut h);
     press(&mut h, "Object Styles");
-    assert!(h.query_by_label_contains("this family's own subcategories").is_some(), "the dialog says what the bold rows are");
+    assert!(h.query_by_label_contains("this family's own subcategories").is_some(), "the dialog says which rows are the family's");
     type_into(&mut h, "Name", "Lens");
     press(&mut h, "New");
     h

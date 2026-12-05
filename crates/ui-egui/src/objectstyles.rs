@@ -26,7 +26,7 @@ use crate::lang::{category, t};
 
 /// What the family's own rows say they are (FE-19 and #472).
 pub(crate) const FAMILY_NOTE: &str =
-    msg!("Rows in bold are this family's own subcategories: they change the family, and are added to the project's when it is loaded.");
+    msg!("Rows with Delete are this family's own subcategories: they change the family, and are added to the project's when it is loaded.");
 
 /// A subcategory of the family document's own, as edited: the name it had when the dialog opened (none: new), and it now.
 pub(crate) struct OwnRow {
