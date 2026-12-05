@@ -85,10 +85,60 @@ fn palette(slot: usize) -> [u8; 3] {
     [r, g, b].map(|v| ((v + l - c / 2.0) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// How many colours a value too close to one taken may step to: 36 hues, 10 degrees apart, in four bands of lightness.
+const STEPS: usize = 144;
+
+/// Step colour `k`, of [`STEPS`]: a hue seven steps of 10 degrees on from the last, strong, at a lightness of its band's.
+fn step(k: usize) -> [u8; 3] {
+    let hue = (k * 7 % 36) as f64 * 10.0;
+    let (s, l) = (0.85, [0.45, 0.70, 0.28, 0.85][k / 36 % 4]);
+    let c = (1.0 - (2.0 * l - 1.0f64).abs()) * s;
+    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+    let (r, g, b) = match (hue / 60.0) as usize {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [r, g, b].map(|v| ((v + l - c / 2.0) * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
 /// A number of a text that is the same on every machine and in every run (FNV-1a): where in the palette a value starts.
 fn hashed(text: &str) -> usize {
     let h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
     (h % SLOTS as u64) as usize
+}
+
+/// Colour `c` in CIELAB (D65): lightness, then the two axes of hue.
+fn lab([r, g, b]: [u8; 3]) -> [f64; 3] {
+    let lin = |v: u8| {
+        let c = f64::from(v) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (lin(r), lin(g), lin(b));
+    let (x, y, z) = (
+        (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047,
+        0.2126 * r + 0.7152 * g + 0.0722 * b,
+        (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883,
+    );
+    let f = |t: f64| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+    let (fx, fy, fz) = (f(x), f(y), f(z));
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+/// Whether two colours are too alike to tell apart in a legend at a glance: near in CIELAB, or of one hue (within 22
+/// degrees) and about as light, both strong enough to have a hue; a pure blue and a dark one read alike, though their
+/// distance in CIELAB is large.
+pub fn close(a: [u8; 3], b: [u8; 3]) -> bool {
+    let (p, q) = (lab(a), lab(b));
+    let distance = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+    let chroma = |c: &[f64; 3]| c[1].hypot(c[2]);
+    let hue = |c: &[f64; 3]| c[2].atan2(c[1]).to_degrees();
+    let turn = (hue(&p) - hue(&q)).rem_euclid(360.0);
+    let apart = turn.min(360.0 - turn);
+    distance < 20.0 || (chroma(&p) > 25.0 && chroma(&q) > 25.0 && apart < 22.0 && (p[0] - q[0]).abs() < 15.0)
 }
 
 /// The decay term `v` is the label of, exactly.
@@ -150,27 +200,34 @@ impl ColourFill {
         crate::schedule::field_text_with(m, id, &self.by, rooms).and_then(|t| text(&t))
     }
 
-    /// The colour of each of `values` (the project's), as the module's notes say: the view's own where it chose one.
+    /// The colour of each of `values` (the project's), as the module's notes say, the view's own where it chose one; and
+    /// told apart: taken in the legend's order, a value whose own colour is close to one taken before it ([`close`]) steps
+    /// on to the first of [`STEPS`] colours, from its text's place among them, that isn't. Every view of the project has the same values, so the
+    /// same colours. A severity keeps its ramp, which reads in order.
     pub fn colours(&self, values: &BTreeSet<String>) -> BTreeMap<String, [u8; 3]> {
         let mut out = BTreeMap::new();
-        let mut taken = [false; SLOTS];
+        // What is taken already: the grey of no value, and the colours the view chose.
+        let mut taken: Vec<[u8; 3]> = vec![self.colors.get("").copied().unwrap_or(NOT_SET)];
+        taken.extend(self.colors.iter().filter(|(v, _)| !v.is_empty() && values.contains(*v)).map(|(_, c)| *c));
         let severity = is_severity(&self.by);
-        for v in values {
-            if let Some(c) = decay_of(v).and_then(Decay::colour) {
-                out.insert(v.clone(), c);
-                continue;
-            }
+        let mut ordered: Vec<&String> = values.iter().filter(|v| !self.colors.contains_key(*v)).collect();
+        ordered.sort_by(|a, b| {
+            let (p, q) = (ColourFill::place(&Some((*a).clone())), ColourFill::place(&Some((*b).clone())));
+            p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then_with(|| crate::schedule::natural_text(&p.2, &q.2)).then_with(|| a.cmp(b))
+        });
+        for v in ordered {
             if severity && let Some(c) = v.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|k| RAMP.get(k)) {
+                taken.push(*c);
                 out.insert(v.clone(), *c);
                 continue;
             }
-            // Its own text's colour, or the next one free; with none free, its own text's after all.
-            let first = hashed(v);
-            let slot = (0..SLOTS).map(|k| (first + k) % SLOTS).find(|k| taken.get(*k) == Some(&false)).unwrap_or(first);
-            if let Some(t) = taken.get_mut(slot) {
-                *t = true;
-            }
-            out.insert(v.clone(), palette(slot));
+            // Its own colour first (a decay term's, else its text's slot of the palette), then the steps on from its text's.
+            let own = decay_of(v).and_then(Decay::colour).unwrap_or_else(|| palette(hashed(v)));
+            let from = hashed(v) * 2;
+            let candidates = std::iter::once(own).chain((0..STEPS).map(|i| step((from + i) % STEPS)));
+            let c = candidates.into_iter().find(|c| taken.iter().all(|t| !close(*c, *t))).unwrap_or(own);
+            taken.push(c);
+            out.insert(v.clone(), c);
         }
         for (v, c) in &self.colors {
             if !v.is_empty() {
@@ -268,5 +325,26 @@ mod tests {
         };
         let c = chosen.colours(&values);
         assert_eq!((c["Crust"], chosen.colour(&c, None)), ([1, 2, 3], [9, 9, 9]));
+    }
+
+    #[test]
+    fn the_colours_of_one_colour_fill_are_told_apart() {
+        let fill = ColourFill { by: "Condition".into(), ..ColourFill::default() };
+        let mut values: BTreeSet<String> = Decay::NAMED.iter().map(|d| d.label().to_string()).collect();
+        values.extend(["Our own", "Another of ours", "Plaster loss"].map(String::from));
+        let c = fill.colours(&values);
+        let all: Vec<(&String, [u8; 3])> = c.iter().map(|(v, c)| (v, *c)).collect();
+        for (i, (v, a)) in all.iter().enumerate() {
+            assert!(!close(*a, NOT_SET), "{v} {a:?} reads as no value");
+            for (w, b) in &all[i + 1..] {
+                assert!(!close(*a, *b), "{v} {a:?} and {w} {b:?} read alike");
+            }
+        }
+        // Biological colonization and Crust, which a survey often has together, apart; and the same every time.
+        assert!(!close(c["Biological colonization"], c["Crust"]));
+        assert_eq!(c, fill.colours(&values));
+        // A smaller survey keeps a term's own colour where nothing near it is taken.
+        let few = fill.colours(&["Crust", "Graffiti"].map(String::from).into());
+        assert_eq!(few["Crust"], Decay::Crust.colour().unwrap());
     }
 }

@@ -57,17 +57,58 @@ pub(super) fn legends(d: &mut Drawing, m: &Model, view: Id, at: &dyn Fn(&Drawing
     }
 }
 
+/// A legend's title and the name of each of its rows, as it letters them.
+fn lettered(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow]) -> (String, Vec<String>) {
+    let none = m.language.word(msg!("None")).to_string();
+    let names = rows.iter().map(|r| r.value.as_deref().map_or_else(|| none.clone(), |v| m.language.word(v).to_string())).collect();
+    (m.language.word(&fill.by).to_string(), names)
+}
+
+/// How wide and tall a legend of `rows` is, px, laid out at `k` (annotation's size, held to 1 to 2).
+fn size(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f32) -> (f32, f32) {
+    let k = k.clamp(1.0, 2.0);
+    let (pad, text, pitch, swatch) = (8.0 * k, 10.0 * k, 18.0 * k, 22.0 * k);
+    let (title, names) = lettered(m, fill, rows);
+    let widest = names.iter().map(|t| font::width(t, text)).fold(0.0, f32::max);
+    ((swatch + pad + widest).max(font::width(&title, text)) + 2.0 * pad, 2.0 * pad + pitch * (rows.len() + 1) as f32)
+}
+
+/// The box section or elevation `view`'s legends take, in its own mm, at `scale` px per mm with annotation laid out at `k`:
+/// what fitting the view takes in with what it shows. None where it places none.
+pub(super) fn legends_box(m: &Model, view: Id, scale: f64, k: f32) -> Option<[P2; 2]> {
+    let g = crate::graphics::graphics_of(m, view)?;
+    let boxes = g.colour_fills.iter().filter_map(|(category, fill)| {
+        let corner = fill.legend?;
+        let rows = colour_fill::legend(m, category, fill, &crate::commands::colour_fill::drawn(m, view, category));
+        let (w, h) = size(m, fill, &rows, k);
+        Some([P2(corner.0, corner.1 - f64::from(h) / scale), P2(corner.0 + f64::from(w) / scale, corner.1)])
+    });
+    boxes.reduce(|[a, b], [c, e]| [P2(a.0.min(c.0), a.1.min(c.1)), P2(b.0.max(e.0), b.1.max(e.1))])
+}
+
+/// How far right and down from the picture's top left corner 3D view `view`'s legends reach, px of a picture at paper size:
+/// the room fitting the view leaves them. Each as tall as a row for every value its category holds in the project, so the
+/// room is the same whatever the view shows.
+pub fn legends_reach_3d(m: &Model, view: Id) -> (f64, f64) {
+    let Some(g) = crate::graphics::graphics_of(m, view) else { return (0.0, 0.0) };
+    let k = crate::sheet::DENSITY;
+    g.colour_fills
+        .iter()
+        .filter_map(|(category, fill)| {
+            let corner = fill.legend?;
+            let all: BTreeSet<Id> = colour_fill::coloured(m, category, fill).into_keys().collect();
+            let (w, h) = size(m, fill, &colour_fill::legend(m, category, fill, &all), 1.0);
+            Some((corner.0 * k + f64::from(w), corner.1 * k + f64::from(h)))
+        })
+        .fold((0.0, 0.0), |(a, b), (w, h)| (f64::max(a, w), f64::max(b, h)))
+}
+
 /// One legend, its top left corner at `(x, y)` px.
 fn key(d: &mut Drawing, m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], (x, y): (f32, f32)) {
     let k = d.k.clamp(1.0, 2.0);
     let (pad, text, pitch, swatch) = (8.0 * k, 10.0 * k, 18.0 * k, (22.0 * k, 12.0 * k));
-    let none = m.language.word(msg!("None")).to_string();
-    let title = m.language.word(&fill.by).to_string();
-    let names: Vec<String> =
-        rows.iter().map(|r| r.value.as_deref().map_or_else(|| none.clone(), |v| m.language.word(v).to_string())).collect();
-    let widest = names.iter().map(|t| font::width(t, text)).fold(0.0, f32::max);
-    let width = (swatch.0 + pad + widest).max(font::width(&title, text)) + 2.0 * pad;
-    let height = 2.0 * pad + pitch * (rows.len() + 1) as f32;
+    let (title, names) = lettered(m, fill, rows);
+    let (width, height) = size(m, fill, rows, d.k);
     let frame = vec![(x, y), (x + width, y), (x + width, y + height), (x, y + height)];
     // The view's own, no element's: nothing a click picks.
     d.own(None);

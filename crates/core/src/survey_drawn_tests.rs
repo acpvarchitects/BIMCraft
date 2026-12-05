@@ -208,3 +208,31 @@ fn a_colour_fill_colours_another_categorys_surfaces_too() {
     let base = Rgb(1, 1, 1);
     assert_ne!(look.surface(w, base), base, "the wall takes its type's colour");
 }
+
+#[test]
+fn fitting_a_view_takes_in_its_legend() {
+    let (mut s, _, _, _, e) = surveyed();
+    run(&mut s, "colour_fill", json!({"view": e, "by": "Condition", "legend": true}));
+    // The elevation's legend frame, the paper fill no element owns, wholly in the picture fitted to it.
+    let (w, h) = (1200, 800);
+    let d = render::section(&s.model, e, render::section_fit(&s.model, e, w, h));
+    let frame = d.prims.iter().zip(&d.owners).find_map(|(p, o)| match p {
+        Prim::Fill { rings, color } if o.is_none() && *color == render::PAPER => Some(rings[0].clone()),
+        _ => None,
+    });
+    let frame = frame.expect("the legend is drawn");
+    assert!(frame.iter().all(|&(x, y)| x >= 0.0 && y >= 0.0 && x <= w as f32 && y <= h as f32), "{frame:?}");
+    // A 3D view fits the model clear of its legend in the picture's corner.
+    run(&mut s, "colour_fill", json!({"view": "{3D}", "by": "Condition", "legend": [5, 5]}));
+    let look = Look::of_3d(&s.model);
+    let (iw, ih) = look.legend_room();
+    assert!(iw > 0.0 && ih > 0.0);
+    let scene = crate::view3d::Scene::new(&s.model);
+    let cam = scene.fit_in(crate::view3d::AZIMUTH, crate::view3d::ELEVATION, 800, 600, &look);
+    for f in scene.facets(&look) {
+        for p in f.corners {
+            let (x, y, _) = cam.project(p);
+            assert!(x >= iw || y >= ih, "{p:?} at ({x}, {y}) is under the legend ({iw}, {ih})");
+        }
+    }
+}

@@ -43,6 +43,7 @@ mod regions;
 mod spots;
 mod survey;
 pub use spots::leader_end;
+pub use survey::legends_reach_3d;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -2303,7 +2304,15 @@ pub fn section_fit_cancellable(
     }
     let [lo, hi] = section_bare(m, work, id, cancelled)?;
     let (n, names) = (scale_of(m, id), level_names(m));
-    Some(fit_by(|scale| [lo, P2(hi.0 + f64::from(annotation_of(n, scale) * names) / scale, hi.1)], width, height, n))
+    let id = m.elements.id(id)?;
+    Some(fit_by(
+        |scale| {
+            with_legends(m, id, [lo, P2(hi.0 + f64::from(annotation_of(n, scale) * names) / scale, hi.1)], scale, annotation_of(n, scale))
+        },
+        width,
+        height,
+        n,
+    ))
 }
 
 /// What section or elevation `id` shows, along its line and up, at `scale` px per mm, its annotation `k` times the size it is
@@ -2311,7 +2320,17 @@ pub fn section_fit_cancellable(
 /// level name.
 pub(crate) fn section_extent(m: &Model, w: &SectionWork, id: impl Key, scale: f64, k: f32) -> Option<[P2; 2]> {
     let [lo, hi] = section_bare(m, w, id, &|| false)?;
-    Some([lo, P2(hi.0 + f64::from(k * level_names(m)) / scale, hi.1)])
+    let id = m.elements.id(id)?;
+    Some(with_legends(m, id, [lo, P2(hi.0 + f64::from(k * level_names(m)) / scale, hi.1)], scale, k))
+}
+
+/// Box `[lo, hi]` of section or elevation `id`, grown to take in the legends it places, at `scale` px per mm with annotation
+/// laid out at `k`.
+fn with_legends(m: &Model, id: Id, [lo, hi]: [P2; 2], scale: f64, k: f32) -> [P2; 2] {
+    match survey::legends_box(m, id, scale, k) {
+        Some([a, b]) => [P2(lo.0.min(a.0), lo.1.min(a.1)), P2(hi.0.max(b.0), hi.1.max(b.1))],
+        None => [lo, hi],
+    }
 }
 
 /// Section or elevation `id` along its line, past its lowest and highest heights: all it shows but the names of its levels.

@@ -3474,19 +3474,36 @@ impl Scene {
     fn fit_parallel(&self, cam: Camera, look: &Look) -> Camera {
         let (width, height) = (cam.width, cam.height);
         let mut cam = Camera { elevation: cam.elevation.clamp(-89.0, 89.0), scale: 1.0, target: [0.0; 3], ..cam };
-        let room = |px: u32| (f64::from(px) - 2.0 * MARGIN).max(1.0);
+        let room = |px: f64| (px - 2.0 * MARGIN).max(1.0);
         let mut pts: Vec<P3> = self.fitting_points(look).collect();
         let Some((target, w, h)) = extent(&cam, &pts) else {
-            cam.scale = room(width).min(room(height)) / 10_000.0;
+            cam.scale = room(f64::from(width)).min(room(f64::from(height))) / 10_000.0;
             return cam;
         };
-        cam.target = target;
-        cam.scale = (room(width) / w.max(1000.0)).min(room(height) / h.max(1000.0)).clamp(1e-6, 50.0);
+        // Clear of the legends in the picture's top left corner: beside them or under them, whichever leaves it bigger,
+        // the model centred in what is left.
+        let (iw, ih) = look.legend_room();
+        let (width, height) = (f64::from(width), f64::from(height));
+        let place = |cam: &mut Camera, target: P3, w: f64, h: f64| {
+            let fits = |rw: f64, rh: f64| (room(rw) / w.max(1000.0)).min(room(rh) / h.max(1000.0)).clamp(1e-6, 50.0);
+            let (beside, under) = (fits(width - iw, height), fits(width, height - ih));
+            let (scale, shift) = if iw <= 0.0 || ih <= 0.0 {
+                (fits(width, height), (0.0, 0.0))
+            } else if beside >= under {
+                (beside, (iw / 2.0, 0.0))
+            } else {
+                (under, (0.0, ih / 2.0))
+            };
+            cam.scale = scale;
+            let (_, right, up) = cam.axes();
+            cam.target = add(target, add(mul(right, -shift.0 / scale), mul(up, shift.1 / scale)));
+        };
+        place(&mut cam, target, w, h);
         // The levels' names take room at the scale that gives: fitted again with their heads.
         pts.extend(self.level_heads(&cam).into_iter().filter(|h| look.shows(h.level)).flat_map(|h| h.corners));
-        if let Some((target, w, h)) = extent(&cam, &pts) {
-            cam.target = target;
-            cam.scale = (room(width) / w.max(1000.0)).min(room(height) / h.max(1000.0)).clamp(1e-6, 50.0);
+        let unshifted = Camera { target, ..cam };
+        if let Some((target, w, h)) = extent(&unshifted, &pts) {
+            place(&mut cam, target, w, h);
         }
         cam
     }

@@ -1180,6 +1180,8 @@ pub struct Look {
     unframed_floors: bool,
     /// Roofs > Framing hidden: a framed roof's structure layer is drawn in place of its members.
     unframed_roofs: bool,
+    /// How far right and down from a 3D view's picture's top left corner its legends reach, px: what fitting it leaves free.
+    legend_room: (f64, f64),
 }
 
 /// The bits of the stair parts graphics `g` hides; with none, those off unless shown.
@@ -1263,7 +1265,11 @@ impl Look {
             _ => Seen::ThreeD,
         };
         let forms = crate::family::visibility::FormView { seen, ..look.forms };
-        Look { section: m.section_box(view), display, forms, fade: Fade::of(m), ..look }
+        let legend_room = match m.elements.get(view) {
+            Some(Element::View3D(_)) => m.elements.id(view).map_or((0.0, 0.0), |v| crate::render::legends_reach_3d(m, v)),
+            _ => (0.0, 0.0),
+        };
+        Look { section: m.section_box(view), display, forms, fade: Fade::of(m), legend_room, ..look }
     }
 
     /// How it looks at a family's forms, and at what detail (F8).
@@ -1300,6 +1306,11 @@ impl Look {
     /// Whether it draws a framed roof's structure layer in place of its members: Roofs > Framing hidden.
     pub fn unframed_roofs(&self) -> bool {
         self.unframed_roofs
+    }
+
+    /// How far right and down from a 3D view's picture's top left corner its colour fills' legends reach, px.
+    pub fn legend_room(&self) -> (f64, f64) {
+        self.legend_room
     }
 
     /// How a 3D view draws its edges and shadows: its Graphic Display Options.

@@ -83,9 +83,9 @@ holds, under the view's filters and the element's own override. One scheme for e
 as the fill of its surfaces and its cut, so a wall coloured by its type takes it in plans, sections and 3D as any override
 would. The colours are the same in every view and run: a decay term has its own (`Decay::colour`, the table Heritage
 Parts' theme picked), a severity runs pale yellow to dark red, any other value takes the colour its text hashes to (the
-next free where two collide); a view may choose others, and `""` for what holds none (else a neutral grey). Its legend
+next free where two collide); taken in the legend's order, a value whose colour reads like one before it (`colour_fill::close`: near in CIELAB, or of one hue and about as light) steps to the first of 144 others that doesn't, so a fill's colours are told apart and still the same in every view; a view may choose others, and `""` for what holds none (else a neutral grey). Its legend
 stands where the view puts it (`legend`, the top left corner in the view's mm; a 3D view's, mm of paper from the
-picture's corner): the field, then each value among what the view draws with its swatch, what holds none last. Heritage
+picture's corner), and fitting the view takes it in (a 3D view fits the model beside or under it): the field, then each value among what the view draws with its swatch, what holds none last. Heritage
 Parts' theme and rooms' colour on plans could become colour fills of `part` and `room`: the shape is the theme's, by
 category.
 
