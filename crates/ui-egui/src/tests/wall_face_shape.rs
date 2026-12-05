@@ -43,7 +43,7 @@ fn wall_face_shape_editing_launches_from_plan_and_edits_the_side_clicked_in_3d()
     type_into(&mut h, "Offset from Surface:", "60");
     let first = P2(1700.0, 1400.0);
     click_face(&mut h, id, face, first);
-    let points = &face_shape(&h, id, face).expect(&h.state().status.text).points;
+    let points = &face_shape(&h, id, face).unwrap_or_else(|| panic!("{}", h.state().status.text)).points;
     assert_eq!(points.len(), 1);
     assert!(points[0].at.dist(first) < 10.0);
     assert_eq!(points[0].z, 60.0);
