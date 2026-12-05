@@ -992,7 +992,7 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
                         name: row.name.clone(),
                         cell: *k,
                         over: row.over.clone(),
-                        start: row.start,
+                        start: row.start.clone(),
                     });
                 }
                 if !picked {
@@ -1171,11 +1171,11 @@ fn categories(ui: &mut Ui, d: &mut VgDialog, model: &Model, shown: &Graphics, na
     let mut rows: Vec<Row> = Vec::new();
     for (cat, name) in tops {
         // Its built-in subcategories, then those the project's families brought (Lighting Fixtures > Lens).
-        let subs: Vec<(&str, String)> = bimcraft_core::graphics::subcategories(cat)
-            .map(|s| (s.key, t(s.name).to_string()))
+        let subs: Vec<(String, String)> = bimcraft_core::graphics::subcategories(cat)
+            .map(|s| (s.key.to_string(), t(s.name).to_string()))
             .chain(model.subcategories_of(cat).map(|(k, s)| (k, s.name.clone())))
             .collect();
-        let found: Vec<&(&str, String)> = subs.iter().filter(|(_, n)| n.to_lowercase().contains(&needle)).collect();
+        let found: Vec<&(String, String)> = subs.iter().filter(|(_, n)| n.to_lowercase().contains(&needle)).collect();
         let matched = name.to_lowercase().contains(&needle);
         if !matched && (needle.is_empty() || found.is_empty()) {
             continue;
@@ -1183,7 +1183,7 @@ fn categories(ui: &mut Ui, d: &mut VgDialog, model: &Model, shown: &Graphics, na
         let open = d.unfolded.contains(cat) || (!needle.is_empty() && !found.is_empty());
         rows.push(row(cat, name, false, (!subs.is_empty()).then_some(open)));
         if open {
-            let shown_subs: Vec<&(&str, String)> = if matched { subs.iter().collect() } else { found };
+            let shown_subs: Vec<&(String, String)> = if matched { subs.iter().collect() } else { found };
             rows.extend(shown_subs.into_iter().map(|(key, n)| row(key, n.clone(), true, None)));
         }
     }
@@ -1220,7 +1220,14 @@ fn filters(ui: &mut Ui, d: &mut VgDialog, model: &Model, shown: &Graphics, enabl
     // A template's filters are only shown: editing them would go to the draft, which doesn't hold them.
     let start = bimcraft_core::styles::default_of("");
     let rows: Vec<Row> = (shown.filters.iter().enumerate())
-        .map(|(i, a)| Row { pick: Pick::Filter(i), name: a.filter.clone(), over: a.over.clone(), start, sub: false, fold: None })
+        .map(|(i, a)| Row {
+            pick: Pick::Filter(i),
+            name: a.filter.clone(),
+            over: a.over.clone(),
+            start: start.clone(),
+            sub: false,
+            fold: None,
+        })
         .collect();
     for (pick, o) in table(ui, d, model, &rows, &Columns { cells: &Cell::ALL, detail: false }, enabled) {
         put(d, model, &pick, o);
@@ -1565,7 +1572,7 @@ fn pattern_preview(ui: &Ui, rect: Rect, s: &Style, model: &Model) {
     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color), StrokeKind::Inside);
 }
 
-pub(crate) fn dash_name(d: Dash) -> &'static str {
+fn dash_name(d: Dash) -> &'static str {
     match d {
         Dash::Solid => msg!("Solid"),
         Dash::Dashed => msg!("Dashed"),

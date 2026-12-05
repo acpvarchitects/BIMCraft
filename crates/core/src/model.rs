@@ -247,9 +247,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// And a family's symbol may be a filled `region` and draw in a `color` of its own; a build that reads up to 20 would leave
 /// both out as fields it doesn't know, drawing the symbol in the element's colour and refusing one that was only a region
 /// (it would have no part). A file of 20 needs no step: it holds none.
-/// And a family may define subcategories of its own (`subcategories`), merged into the project's (`subcategories`), and an
-/// object style may hold a `color` and a `pattern`; a build that reads up to 20 would refuse them (unknown fields, read
-/// strictly), not drop them without a word. A file of 20 needs no step: it holds none.
+/// And a family may define subcategories of its own (`subcategories`), merged into the project's (`subcategories`), and
+/// carry line patterns of its own (`line_patterns`), which its subcategories name; an object style may hold a `color` and
+/// a `pattern`, one of the project's line patterns by name. A build that reads up to 20 would refuse them (unknown fields,
+/// read strictly), not drop them without a word. A file of 20 needs no step: it holds none.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -9434,6 +9435,14 @@ impl Model {
                 t.line_pattern = None;
             }
         }
+        for (n, st) in &mut self.object_styles {
+            if let Some(p) = &st.pattern
+                && !self.line_patterns.contains_key(p)
+            {
+                warnings.push(format!("object style `{n}`: line pattern `{p}` was replaced with {}", lines::SOLID));
+                st.pattern = None;
+            }
+        }
         warnings
     }
 
@@ -9472,7 +9481,7 @@ impl Model {
         self.check_subcategories()?;
         for (c, style) in &self.object_styles {
             crate::styles::known_in(self, c)?;
-            style.check(c)?;
+            style.check(c, &self.line_patterns)?;
         }
         for (n, p) in &self.line_patterns {
             if n.eq_ignore_ascii_case(lines::SOLID) {
