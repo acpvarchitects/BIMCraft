@@ -44,6 +44,7 @@ use crate::{pdf, render, schedule, sheet, snap, stairs, view3d};
 mod bars;
 mod carrier;
 mod catalogue;
+pub(crate) mod colour_fill;
 mod quantities;
 mod rebar_detail;
 mod survey;
@@ -1143,6 +1144,29 @@ other_files(
          `volume` (net area by `depth`), `outside` (mm² off the face) and `conflict`: an outline off its face is kept and said \
          so, never dropped. Deleted with `delete`, and with its host",
         survey::survey_area,
+    ),
+    edit(
+        "colour_fill",
+        ui_msg!("Colour Fill"),
+        &["color_fill"],
+        "{view?: a level's, section's or elevation's name or id, or {3D} (the lowest level's plan unless given), category?: \
+         surveyarea (the default) or another category schedules list, by?: a field of the category (Condition, Severity, \
+         Survey, Kind, a project parameter…), colors?: {value: colour | null, …} | null, legend?: [x, y] | true | false | null, off?: true} a \
+         view's colour fill: each element of the category filled in the colour of what it holds of field `by`, which makes a \
+         thematic drawing of the view (a decay map of survey areas by Condition), with a legend. Survey areas are drawn on \
+         their hosts' faces in sections, elevations and the 3D view; another category's surfaces and cuts take the colour \
+         wherever the view draws them, under its filters and each element's own override. The colours are the same in every \
+         view and run: each decay term has its own; a Severity runs from pale yellow (1) to dark red (5); any other value \
+         takes the colour its text comes to, so it keeps it as the survey grows; what holds no value is a neutral grey. \
+         `colors` chooses others, by value ([r, g, b] or \"#rrggbb\"; \"\" is what holds no value; null gives a value its \
+         own colour back, `colors: null` all of them); a new `by` forgets them. `legend` places the legend, its top left \
+         corner at [x, y] mm in the view (a plan's x and y; a section's or an elevation's along its line from its start, and \
+         up; a 3D view's, mm of paper from its picture's top left corner), `true` at the view's top left, null or false takes it away. `off: true` takes the colour \
+         fill away. With `view` alone it reads. Replies with `colour_fill` (null for none), `available` (the fields it can go \
+         by) and the legend's `rows`: for each value among what the view draws of the category (a section's or an \
+         elevation's survey areas, those on faces it sees), its `value` (null: none), `label`, `color`, `count` and \
+         `area_m2` (survey areas' net area); and `count` and `area_m2`, their totals",
+        colour_fill::colour_fill,
     ),
     other(
         "faces",
@@ -6419,7 +6443,12 @@ fn render_view(s: &mut Session, p: &Value) -> R {
         if let Some(v) = three {
             crate::dims3d::paint(&mut image, &crate::dims3d::marks(m, v, &cam, &look, crate::dims3d::SCREEN));
         }
-        let png = image.png().map_err(|e| bad(c, e))?;
+        // The legends of its colour fills, over it.
+        let legends = three.and_then(|v| render::legends_3d(m, v, image.width, image.height));
+        let png = match legends {
+            Some(d) => render::rgba_png(image.width, image.height, &render::rgba(&d, Some(&image))?)?,
+            None => image.png().map_err(|e| bad(c, e))?,
+        };
         return png_reply(
             c,
             p,

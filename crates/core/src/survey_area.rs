@@ -265,6 +265,162 @@ impl Model {
     }
 }
 
+/// How far off its face a survey area is drawn in the 3D view, mm: enough that the face never shows through it at any
+/// zoom, too little to be seen standing off it.
+pub const LIFT: f64 = 2.0;
+
+/// `a` cross `b`.
+fn cross3(a: P3, b: P3) -> P3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// The convex pieces of area `a`'s outline less its holes and what the openings of its face cut out of it, in `(u, v)`,
+/// each lying on one plane of its face: on a top of many slopes cut where they meet, on a curved face in strips [`STEP`] mm
+/// wide, so a piece's corners lifted onto the face give a triangle that follows it. None where its outline won't
+/// triangulate (it never comes to that: [`check`] holds it to a ring that doesn't cross itself).
+fn pieces_on(a: &SurveyArea, chart: &Chart) -> Vec<Vec<P2>> {
+    let Ok(t) = crate::triangulation::constrained(&a.outline, &a.holes, &[], &[]) else { return Vec::new() };
+    let mut pieces: Vec<Vec<P2>> =
+        t.triangles.iter().map(|tri| tri.iter().filter_map(|i| t.points.get(*i).copied()).collect::<Vec<P2>>()).collect();
+    for o in chart.openings.iter().flat_map(|o| crate::walls::convex_pieces(o)) {
+        pieces = pieces.iter().flat_map(|p| geom::subtract_convex(p, &o)).collect();
+    }
+    // Inside convex ring `c`: clipped by each of its edges.
+    let within = |p: &[P2], c: &[P2]| {
+        let ccw = geom::area(c) >= 0.0;
+        geom::ring_edges(c).filter(|(e, f)| e.dist(*f) > 1e-9).fold(p.to_vec(), |kept, (e, f)| {
+            if kept.len() < 3 {
+                return kept;
+            }
+            geom::clip(&kept, |q| if ccw { (f - e).cross(q - e) } else { (e - f).cross(q - f) })
+        })
+    };
+    match &chart.surface {
+        crate::face::Surface::Plan { pieces: planes, .. } if planes.len() > 1 => {
+            let convex: Vec<Vec<P2>> = planes.iter().flat_map(|(r, _)| crate::walls::convex_pieces(r)).collect();
+            pieces = pieces.iter().flat_map(|p| convex.iter().map(|c| within(p, c)).collect::<Vec<_>>()).collect();
+        }
+        crate::face::Surface::Side { axis, .. } if axis.arc().is_none() => {}
+        crate::face::Surface::Side { .. } | crate::face::Surface::Round { .. } => {
+            pieces = pieces
+                .iter()
+                .flat_map(|p| {
+                    let (lo, hi) = p.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.0), hi.max(q.0)));
+                    let first = (lo / STEP).floor();
+                    let n = ((hi / STEP).ceil() - first).clamp(1.0, 4096.0) as usize;
+                    (0..n)
+                        .map(|k| {
+                            let (u0, u1) = ((first + k as f64) * STEP, (first + k as f64 + 1.0) * STEP);
+                            geom::clip(&geom::clip(p, |q| q.0 - u0), |q| u1 - q.0)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+        }
+        _ => {}
+    }
+    pieces.retain(|p| p.len() >= 3 && geom::area(p).abs() > 1e-6);
+    pieces
+}
+
+impl Model {
+    /// Survey area `a` as the 3D view draws it: triangles on its host's face, [`LIFT`] mm off it, following a curved or a
+    /// sloping face, its holes and what the face's openings cut out left out. None where its face is gone.
+    pub fn survey_decal(&self, a: &SurveyArea) -> Vec<[P3; 3]> {
+        let Some(chart) = self.face_chart(a.host, a.face) else { return Vec::new() };
+        let lifted = |q: P2| {
+            let (p, n) = (chart.point(q), chart.normal(q));
+            std::array::from_fn(|i| p[i] + n[i] * LIFT)
+        };
+        let mut out = Vec::new();
+        for piece in pieces_on(a, &chart) {
+            let corners: Vec<P3> = piece.iter().map(|q| lifted(*q)).collect();
+            if corners.iter().flatten().any(|c| !c.is_finite()) {
+                continue;
+            }
+            // Wound to face out of the face, as a solid's outside is.
+            let n = chart.normal(geom::centroid(&piece));
+            for k in 1..corners.len().saturating_sub(1) {
+                let (p, q, r) = (corners[0], corners[k], corners[k + 1]);
+                let w = cross3(std::array::from_fn(|i| q[i] - p[i]), std::array::from_fn(|i| r[i] - p[i]));
+                out.push(if w.iter().zip(n).map(|(x, y)| x * y).sum::<f64>() >= 0.0 { [p, q, r] } else { [p, r, q] });
+            }
+        }
+        out
+    }
+
+    /// Survey area `a` as section or elevation `v` sees it, in the view's own millimetres (along its line from its start, and
+    /// up): rings to fill by the non-zero rule, its outline counter-clockwise on screen and its holes and what openings cut out
+    /// of it the other way. None where its face is turned away from the view (or square to it), or lies wholly before its
+    /// line or past its far clip; cut at the line and the far clip where it crosses them, and to the crop where it is cropped.
+    pub fn survey_in_section(&self, a: &SurveyArea, v: &crate::model::Section) -> Vec<Vec<P2>> {
+        let Some(chart) = self.face_chart(a.host, a.face) else { return Vec::new() };
+        let looking = v.looking();
+        let n = chart.normal(geom::centroid(&a.outline));
+        if -(n[0] * looking.0 + n[1] * looking.1) < 0.05 {
+            return Vec::new();
+        }
+        let u = (v.end - v.start).unit();
+        let len = v.start.dist(v.end);
+        // How far past the line a point lies, and where it is in the view.
+        let past = |p: P3| (P2(p[0], p[1]) - v.start).dot(looking);
+        let seen = |p: P3| P2((P2(p[0], p[1]) - v.start).dot(u), p[2]);
+        // A ring in space cut to what lies between the line and the far clip (linear in space, so exact), then seen.
+        let keep = |ring: Vec<P3>| -> Vec<P2> {
+            let mut kept = ring;
+            let mut cut = |f: &dyn Fn(P3) -> f64| {
+                let mut out = Vec::with_capacity(kept.len() + 2);
+                for k in 0..kept.len() {
+                    let (p, q) = (kept[k], kept[(k + 1) % kept.len()]);
+                    let (fp, fq) = (f(p), f(q));
+                    if fp >= 0.0 {
+                        out.push(p);
+                    }
+                    if (fp >= 0.0) != (fq >= 0.0) {
+                        let t = fp / (fp - fq);
+                        out.push(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * t));
+                    }
+                }
+                kept = out;
+            };
+            cut(&past);
+            if let Some(far) = v.depth {
+                cut(&|p| far - past(p));
+            }
+            let mut ring: Vec<P2> = kept.into_iter().map(seen).collect();
+            if let Some([bottom, top]) = v.crop {
+                for f in [&|q: P2| q.0, &|q: P2| len - q.0, &|q: P2| q.1 - bottom, &|q: P2| top - q.1] as [&dyn Fn(P2) -> f64; 4] {
+                    ring = geom::clip(&ring, f);
+                }
+            }
+            ring
+        };
+        // On screen y runs down, so a ring counter-clockwise on screen is clockwise in the view's mm.
+        let wound = |ring: Vec<P2>, outer: bool| -> Option<Vec<P2>> {
+            let area = geom::area(&ring);
+            (ring.len() >= 3 && area.abs() > 1.0).then(|| if (area < 0.0) == outer { ring } else { ring.into_iter().rev().collect() })
+        };
+        let mut rings = Vec::new();
+        let Some(outer) = wound(keep(chart.lift(&a.outline, STEP)), true) else { return Vec::new() };
+        rings.push(outer);
+        rings.extend(a.holes.iter().filter_map(|h| wound(keep(chart.lift(h, STEP)), false)));
+        // What the openings cut out of it: each convex piece of an opening clipped to its outline.
+        for o in chart.openings.iter().flat_map(|o| crate::walls::convex_pieces(o)) {
+            let ccw = geom::area(&o) >= 0.0;
+            let inside = geom::ring_edges(&o).filter(|(e, f)| e.dist(*f) > 1e-9).fold(a.outline.clone(), |kept, (e, f)| {
+                if kept.len() < 3 {
+                    return kept;
+                }
+                geom::clip(&kept, |q| if ccw { (f - e).cross(q - e) } else { (e - f).cross(q - f) })
+            });
+            if inside.len() >= 3 && geom::area(&inside).abs() > 1.0 {
+                rings.extend(wound(keep(chart.lift(&inside, STEP)), false));
+            }
+        }
+        rings
+    }
+}
+
 /// What's wrong with a ring of an area's, if anything: 3 to [`MAX_POINTS`] points within [`MAX_COORD`], an area to it,
 /// and no edge crossing another.
 fn check_ring(who: &str, what: &str, ring: &[P2]) -> Result<(), String> {

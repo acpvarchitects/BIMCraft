@@ -312,6 +312,7 @@ fn draws(e: &Element) -> bool {
                 | Element::Railing(_)
                 | Element::Door(_)
                 | Element::Window(_)
+                | Element::SurveyArea(_)
         )
 }
 

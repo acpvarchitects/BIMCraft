@@ -41,7 +41,9 @@ mod dimensions;
 use dimensions::dimension;
 mod regions;
 mod spots;
+mod survey;
 pub use spots::leader_end;
+pub use survey::legends_reach_3d;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -2302,7 +2304,15 @@ pub fn section_fit_cancellable(
     }
     let [lo, hi] = section_bare(m, work, id, cancelled)?;
     let (n, names) = (scale_of(m, id), level_names(m));
-    Some(fit_by(|scale| [lo, P2(hi.0 + f64::from(annotation_of(n, scale) * names) / scale, hi.1)], width, height, n))
+    let id = m.elements.id(id)?;
+    Some(fit_by(
+        |scale| {
+            with_legends(m, id, [lo, P2(hi.0 + f64::from(annotation_of(n, scale) * names) / scale, hi.1)], scale, annotation_of(n, scale))
+        },
+        width,
+        height,
+        n,
+    ))
 }
 
 /// What section or elevation `id` shows, along its line and up, at `scale` px per mm, its annotation `k` times the size it is
@@ -2310,7 +2320,17 @@ pub fn section_fit_cancellable(
 /// level name.
 pub(crate) fn section_extent(m: &Model, w: &SectionWork, id: impl Key, scale: f64, k: f32) -> Option<[P2; 2]> {
     let [lo, hi] = section_bare(m, w, id, &|| false)?;
-    Some([lo, P2(hi.0 + f64::from(k * level_names(m)) / scale, hi.1)])
+    let id = m.elements.id(id)?;
+    Some(with_legends(m, id, [lo, P2(hi.0 + f64::from(k * level_names(m)) / scale, hi.1)], scale, k))
+}
+
+/// Box `[lo, hi]` of section or elevation `id`, grown to take in the legends it places, at `scale` px per mm with annotation
+/// laid out at `k`.
+fn with_legends(m: &Model, id: Id, [lo, hi]: [P2; 2], scale: f64, k: f32) -> [P2; 2] {
+    match survey::legends_box(m, id, scale, k) {
+        Some([a, b]) => [P2(lo.0.min(a.0), lo.1.min(a.1)), P2(hi.0.max(b.0), hi.1.max(b.1))],
+        None => [lo, hi],
+    }
 }
 
 /// Section or elevation `id` along its line, past its lowest and highest heights: all it shows but the names of its levels.
@@ -3281,6 +3301,8 @@ fn section_finish_cancellable(m: &Model, id: Id, mut d: Drawing, cancelled: &(dy
     }
     let Some(v) = m.section_geometry(id) else { return Some(d) };
     let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
+    // The survey areas on the faces it sees, over the model, under its regions and annotation; in its own coordinates.
+    let surveyed = survey::areas(&mut d, m, &v, &look);
     // A detail of a section keeps its annotation in its parent's coordinates: its own view starts where its region does,
     // so what is drawn in it moves back by that much.
     let shift = match m.elements.get(id) {
@@ -3337,9 +3359,34 @@ fn section_finish_cancellable(m: &Model, id: Id, mut d: Drawing, cancelled: &(dy
     d.by_category(|o, sub| style_of(m, o, sub));
     look.dress(&mut d);
     d.weigh(|o| annotates(m, o));
+    // The legends of its colour fills: of the survey areas it drew, and of any other category what it shows.
+    let shown = |c: &str| -> std::collections::BTreeSet<Id> {
+        if c == "surveyarea" {
+            return surveyed.clone();
+        }
+        m.elements.iter().filter(|(id, e)| crate::graphics::category_of(m, e) == c && look.shows(**id)).map(|(id, _)| *id).collect()
+    };
+    survey::legends(&mut d, m, id, &|d, p| d.view.px(p), &shown);
     let at = (24.0 + font::width(&v.name, 16.0) / 2.0, view.height as f32 - 26.0);
     d.text_turned(&v.name, at, 16.0, 0.0, INK);
     (!cancelled()).then_some(d)
+}
+
+/// The legends of 3D view `view`'s colour fills that stand somewhere, to go over its picture of `width` by `height` px: each
+/// its legend's mm of paper from the picture's top left corner, at paper size. None where it draws none.
+pub fn legends_3d(m: &Model, view: Id, width: u32, height: u32) -> Option<Drawing> {
+    let g = crate::graphics::graphics_of(m, view)?;
+    if g.colour_fills.values().all(|f| f.legend.is_none()) {
+        return None;
+    }
+    let look = Look::of(m, view);
+    let mut d = Drawing::new(View { scale: 1.0, cx: 0.0, cy: 0.0, width, height, angle: 0.0 });
+    let shown = |c: &str| -> std::collections::BTreeSet<Id> {
+        m.elements.iter().filter(|(id, e)| crate::graphics::category_of(m, e) == c && look.shows(**id)).map(|(id, _)| *id).collect()
+    };
+    let k = sheet::DENSITY as f32;
+    survey::legends(&mut d, m, view, &|_, p| (p.0 as f32 * k, p.1 as f32 * k), &shown);
+    Some(d)
 }
 
 /// Section or elevation `id` through `view`, as a PNG: its picture, and its drawing over it.

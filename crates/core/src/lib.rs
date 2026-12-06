@@ -313,6 +313,8 @@ pub mod styles;
 pub mod survey_area;
 #[cfg(test)]
 mod survey_area_tests;
+#[cfg(test)]
+mod survey_drawn_tests;
 pub mod symbol_set;
 pub mod text;
 pub mod texture;

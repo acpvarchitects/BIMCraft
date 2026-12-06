@@ -248,6 +248,8 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// layer. A project may hold condition surveys (`surveys`) and survey areas drawn on faces (elements of category `surveyarea`); a build that reads up to 20 would leave a wall's `shape`
 /// and the project's surveys out as fields it doesn't know, standing its walls plumb and dropping its survey without a word,
 /// and answer a survey area with a serde error, not "saved by a newer BIMCraft". A file of 20 needs no step: it holds none.
+/// And a view may colour a category by value (`colour_fills` in its graphics, with where its legend stands); a build that
+/// reads up to 20 would leave them out as a field it doesn't know, drawing the view plain. A file of 20 holds none.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
