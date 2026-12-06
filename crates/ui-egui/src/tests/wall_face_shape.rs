@@ -60,6 +60,17 @@ fn capture_grip(h: &mut Harness<BimApp>, name: &str) {
     }
 }
 
+fn fit_apply_disabled(h: &Harness<BimApp>) -> bool {
+    use egui_kittest::kittest::NodeT;
+
+    let from = h.get_by_role_and_label(Role::TextInput, "Search Distance").rect().center();
+    h.get_all_by_role_and_label(Role::Button, "Apply")
+        .min_by(|a, b| a.rect().center().distance(from).total_cmp(&b.rect().center().distance(from)))
+        .unwrap()
+        .accesskit_node()
+        .is_disabled()
+}
+
 fn projected(h: &Harness<BimApp>, id: Id, q: P2, offset: f64) -> Pos2 {
     let model = &h.state().session.model;
     h.state().screen3(face_point_with_offset(model, model.wall(id).unwrap(), Face::Exterior, q, offset))
@@ -414,4 +425,116 @@ fn wall_face_shape_type_properties_can_choose_which_layer_absorbs_its_change() {
     h.get_by_label("Variable Layer").scroll_to_me();
     h.run();
     assert!(painted(&h).iter().any(|t| t.starts_with("Finish ·")));
+}
+
+#[test]
+fn a_wall_face_can_be_fitted_to_a_placed_cloud_from_shape_editing() {
+    let dir = std::env::temp_dir().join(format!("bimcraft-ui-wall-fit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("survey.xyz");
+    let points: String = (1..=59)
+        .flat_map(|u| {
+            let x = f64::from(u) * 100.0;
+            (1..=31).map(move |v| {
+                let z = f64::from(v) * 100.0;
+                let bulge = 140.0 * (x * std::f64::consts::PI / 6000.0).sin() * (z * std::f64::consts::PI / 3200.0).sin();
+                format!("{x} {} {z}\n", 150.0 + bulge)
+            })
+        })
+        .collect();
+    std::fs::write(&path, points).unwrap();
+    let mut h = app(&format!(
+        "{WALL}\npoint_cloud {}\npoint_cloud {}",
+        json!({"path": path, "name": "Masonry Survey", "origin": "file", "units": "mm"}),
+        json!({"cloud": "Masonry Survey", "at": [3000, -1800]})
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+    let wall = ids(&h, "wall")[0];
+    let clouds = ids(&h, "pointcloud");
+    assert_eq!(clouds.len(), 2);
+    click(&mut h, P2(3000.0, 0.0));
+    assert_eq!(h.state().selection, [wall]);
+    let before_camera = if std::env::var_os("BIMCRAFT_HBIM_DUMP").is_some() {
+        let plan = h.state().sheet;
+        h.set_size(vec2(1600.0, 1000.0));
+        h.state_mut().set_tool(Tool::WallFaceShape(wall, Mode::Modify(Some(Pick { face: Face::Exterior, sub: None }))));
+        h.hover_at(Pos2::ZERO);
+        h.run();
+        look_at_wall(&mut h, 65.0);
+        capture_grip(&mut h, "iw4-wall-face-before-fit.png");
+        let camera = h.state().orbit.camera.unwrap();
+        h.state_mut().open_sheet(plan);
+        h.state_mut().set_tool(Tool::Modify);
+        h.set_size(vec2(1280.0, 800.0));
+        h.run();
+        Some(camera)
+    } else {
+        None
+    };
+    press(&mut h, "Mode ▾");
+    press(&mut h, "Fit Face to Point Cloud");
+    let history = h.state().session.history().len();
+    assert!(fit_apply_disabled(&h));
+    choose(&mut h, "Face", "Interior Face");
+    assert_eq!(combo_value(&h, "Face"), "Interior Face");
+    choose(&mut h, "Face", "Exterior Face");
+
+    let placed = format!("Masonry Survey · {}", clouds[0]);
+    let duplicate = format!("Masonry Survey · {}", clouds[1]);
+    choose(&mut h, "Point Cloud", &duplicate);
+    press_near(&mut h, "Preview", "Search Distance");
+    assert!(fit_apply_disabled(&h));
+    choose(&mut h, "Point Cloud", &placed);
+    press_near(&mut h, "Preview", "Search Distance");
+    let text = painted(&h);
+    assert!(text.iter().any(|s| s.starts_with("Coverage: ")), "{text:?}");
+    assert!(text.iter().any(|s| s.starts_with("Matched points: ")));
+    assert!(text.iter().any(|s| s.starts_with("Deviation: RMS ")));
+    assert!(!fit_apply_disabled(&h));
+    assert!(wall_face(&h, wall, Face::Exterior).is_none());
+    assert_eq!(h.state().session.history().len(), history);
+    capture_grip(&mut h, "iw4-wall-face-fit-preview.png");
+
+    type_into(&mut h, "Search Distance", "225");
+    assert!(fit_apply_disabled(&h));
+    press_near(&mut h, "Preview", "Search Distance");
+    press_near(&mut h, "Apply", "Search Distance");
+    assert_eq!(h.state().sheet, Sheet::View3D);
+    assert_eq!(h.state().selection, [wall]);
+    assert!(wall_face(&h, wall, Face::Interior).is_none());
+    let fitted = wall_face(&h, wall, Face::Exterior).expect("the fitted wall face").clone();
+    assert_eq!(h.state().session.history().len(), history + 1);
+    if let Some(camera) = before_camera {
+        h.set_size(vec2(1600.0, 1000.0));
+        h.state_mut().orbit.camera = Some(camera);
+        h.hover_at(Pos2::ZERO);
+        h.run();
+        capture_grip(&mut h, "iw4-wall-face-fitted.png");
+    }
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(wall_face(&h, wall, Face::Exterior).is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    h.run();
+    assert_eq!(wall_face(&h, wall, Face::Exterior), Some(&fitted));
+
+    press(&mut h, "Fit Face to Point Cloud");
+    assert_eq!(combo_value(&h, "Face"), "Exterior Face");
+    type_into(&mut h, "Spacing", "400");
+    press_near(&mut h, "Preview", "Search Distance");
+    press_near(&mut h, "Apply", "Search Distance");
+    assert!(face_shape(&h, wall, Face::Exterior).unwrap().points.len() > fitted.points().unwrap().points.len());
+    assert_eq!(h.state().session.history().len(), history + 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(wall_face(&h, wall, Face::Exterior), Some(&fitted));
+
+    press(&mut h, "Interior Face");
+    press(&mut h, "Fit Face to Point Cloud");
+    assert_eq!(combo_value(&h, "Face"), "Interior Face");
+    key(&mut h, Key::Escape);
+    assert!(h.query_by_role_and_label(Role::TextInput, "Search Distance").is_none());
+    assert_eq!(h.state().tool, Tool::WallFaceShape(wall, Mode::Modify(Some(Pick { face: Face::Interior, sub: None }))));
+    assert_eq!(h.state().session.history().len(), history + 1);
 }

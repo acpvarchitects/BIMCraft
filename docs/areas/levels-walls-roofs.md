@@ -152,6 +152,57 @@ the face mode and measured controls so reopening or importing the wall keeps it 
 For a smooth wall with a rectangular door or window, IFC writes the gross body in closed pieces split at
 the opening limits. The IFC opening still cuts the wall and keeps its relationship to the door or window.
 
+<a id="fit-a-wall-face-to-a-point-cloud"></a>
+
+**Fit a wall face to a point cloud.** Place a registered scan in the project and select a straight, upright wall
+that supports face points. In plan, open
+**Mode ▾ → Fit Face to Point Cloud**. In 3D, open **Shape Editing → Modify Sub Elements** and choose **Fit Face to
+Point Cloud** in the options bar. Choose the exterior or interior face and the scan placement, and set the grid spacing and search
+distance. **Preview** reports how much of the grid has observations, how many scan points matched, and the RMS and
+maximum deviation. **Apply** writes the measured offsets as editable wall-face points in one undo step.
+
+The command is `fit_wall_face_to_cloud`. For example,
+`{"id":100001,"face":"exterior","cloud":100002,"spacing":500,"reach":250,"preview":true}` previews a 500 mm grid
+with a 250 mm search distance. Use the placed cloud element's ID for `cloud`. The placement's rotation and elevation
+are included. Deviations are measured in millimetres along the wall's nominal face normal between each matched scan
+point and the resulting surface at the same station and height.
+
+The grid spans the full length and height of the wall. Each supported control takes the median depth of all accepted
+scan returns in its cell. The fit accepts returns on the selected side of the nominal wall mid-plane within the
+search distance. A recess that crosses this plane needs a manual control. Returns inside a hosted door or window's
+rectangular opening are excluded. Coverage uses the entire grid as its denominator, including holes and unobserved areas.
+
+Where a scan crosses a floor, soffit, adjoining wall or splayed window reveal, the fit examines how nearby returns
+are distributed in three dimensions. It examines them at a physical scale independent of the requested control
+spacing. Nearby wall observations help it retain points where the surfaces meet. The same selection supplies the
+controls and the deviation report. A surface at about 33° or less to the nominal wall face can resemble leaning
+masonry. The fit may retain that surface. Inspect the fit at those junctions, especially with a long search distance.
+A shorter search distance or a manually placed face point can keep the fitted surface on the masonry.
+
+**Bows and steps.** The fit follows a continuous, rounded bow in the masonry up to the selected search distance,
+including its flanks and crest. On a stepped wall, the plane covering the larger observed area of the face is
+the reference. A broad raised plinth can therefore be the main face, even when the lower plane has more scan
+points. Controls come from measured returns. Where the accepted face is hidden, the fit leaves the area
+without a measured control. Check a steep bow on a finer grid to see how closely its controls follow the flanks.
+If depth noise obscures the curvature of a narrow crest, the fit can omit it. Inspect the result against the scan.
+When two planes meet at a rounded step and cover nearly equal areas, uncertainty at the join can change which
+plane the fit selects. Check the preview controls on both sides against the scan.
+
+For a projection with flat angled or square sides, the fit measures the depth from that reference face.
+Relief up to 100 mm can be part of the fitted wall. Model deeper features such as a flat-fronted buttress,
+pier or corbel separately. Extending the search distance can capture a deeper smooth bow. The 100 mm limit
+for a stepped projection stays the same. Near that limit, preview at a control spacing fine enough to resolve
+the crest and both sides. Scan noise and widely spaced controls can affect the fitted profile.
+
+**Sparse photogrammetry.** When both the wall and adjoining surfaces are sampled about 20–50 mm apart, the fit
+cannot reliably filter out angled surfaces. Returns from adjoining walls, floors or reveals can set a control as
+far from the nominal face as the selected search distance. Before fitting, clean the scan to isolate the target
+masonry. Check the preview’s coverage and deviation, especially around openings and wall ends, before applying.
+
+Run the fit again with a newer scan and the same spacing to update corresponding controls in place. A matched
+control keeps its identity. Controls without a new observation, split lines, the face's smoothing mode and the
+opposite face keep their existing definitions. Changing the spacing can add controls at new locations.
+
 The wall type's layer editor lets one layer absorb thickness changes. IFC export records the nominal width alongside
 the shape definition because a point at the wall base can change the width measured from its body. In IFC2x3,
 `VariableLayerIndex` also records the chosen layer. Sections cut through each deformed band to show its actual width.

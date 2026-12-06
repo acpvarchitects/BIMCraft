@@ -3064,7 +3064,7 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"id": 100002, "face": 5}),
     ];
     let mut base = Session::new();
-    house(&mut base);
+    let house_walls = house(&mut base);
     let _ = base.execute("mass", &json!({"boundary": block(), "height": 9000}));
     // Another, lofted, which is 8.
     let _ = base.execute("mass", &json!({"boundary": block(), "height": 9000, "lean": [1500, 500]}));
@@ -3441,6 +3441,16 @@ fn hostile_params_never_panic_or_break_the_model() {
         ("modify", json!({"id": ground, "boundary": [[0, 0], [1, 0]]})),
         ("modify", json!({"id": ground, "type": "Nope"})),
         ("reset_shape", json!({"id": ground})),
+    ]);
+    let scans = tempfile::tempdir().unwrap();
+    let scan = scans.path().join("wall-fit.xyz");
+    std::fs::write(&scan, "0 100 0\n500 100 500\n1000 100 1000\n1500 100 1500\n").unwrap();
+    let cloud = run(&mut base, "point_cloud", json!({"path": scan, "units": "mm", "origin": "file"}))["id"].clone();
+    targeted.extend([
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "exterior", "cloud": cloud, "spacing": 1e-100, "preview": true})),
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "interior", "cloud": cloud, "reach": 1e300})),
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "exterior", "cloud": []})),
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "exterior", "cloud": cloud, "preview": "yes"})),
     ]);
     for (cmd, p) in &targeted {
         let mut s = base.clone();

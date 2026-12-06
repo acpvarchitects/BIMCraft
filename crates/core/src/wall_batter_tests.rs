@@ -9,6 +9,7 @@ use crate::engine::Session;
 use crate::geom::P2;
 use crate::model::{Element, Wall};
 
+mod fit_cloud;
 mod smooth;
 
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
