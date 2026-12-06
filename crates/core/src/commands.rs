@@ -17071,8 +17071,6 @@ fn hosted_openings(m: &Model, hosts: &BTreeSet<Guid>) -> Vec<Id> {
         .collect()
 }
 
-/// An error naming the pinned elements among `ids`, which command `c` would `verb`; a command that changes where an
-/// element is calls this before it touches the model.
 /// Refused for a level that a part's cut divides by while the part stays: its pieces would have no height to be cut at.
 fn refuse_cut_levels(c: &str, m: &Model, gone: &BTreeSet<Guid>) -> Result<(), String> {
     for (_, guid, e) in m.elements.with_guids() {
@@ -17101,6 +17099,8 @@ fn refuse_cut_levels(c: &str, m: &Model, gone: &BTreeSet<Guid>) -> Result<(), St
     Ok(())
 }
 
+/// An error naming the pinned elements among `ids`, which command `c` would `verb`; a command that changes where an
+/// element is calls this before it touches the model.
 fn refuse_pinned(c: &str, m: &Model, ids: &[Id], verb: &str) -> Result<(), String> {
     let mut pinned: Vec<Id> = ids.iter().copied().filter(|id| m.is_pinned(*id)).collect();
     pinned.sort_unstable();
