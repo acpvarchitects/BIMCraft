@@ -1044,6 +1044,8 @@ pub struct BimApp {
     cloud_dialog: bool,
     /// Bringing scan files in: the box, while it's open.
     cloud_box: Option<clouds::CloudBox>,
+    /// Fit Face to Point Cloud's options and preview, while its dialog is open.
+    wall_face_fit: Option<wall_face_shape::FitDialog>,
     /// Insert > Import CAD (false) or Link CAD (true) was pressed: its file dialog opens this frame.
     cad_dialog: Option<bool>,
     /// Bringing a CAD drawing in: the box, while it's open.
@@ -2092,6 +2094,7 @@ impl BimApp {
             link_dialog: false,
             cloud_dialog: false,
             cloud_box: None,
+            wall_face_fit: None,
             cad_dialog: None,
             cad_box: None,
             link_box: None,
@@ -2930,6 +2933,7 @@ impl BimApp {
             || self.purge_dialog.is_some()
             || self.manage_links.is_some()
             || self.asset_manager.is_some()
+            || self.wall_face_fit.is_some()
             || self.pdf_page_box.is_some()
             || self.select_by_id.is_some()
             || self.run_script.is_some()
@@ -7935,6 +7939,7 @@ impl BimApp {
             self.point_cloud_dialog(ctx);
         }
         self.point_cloud_window(ctx);
+        self.wall_face_fit_window(ctx);
         if let Some(link) = self.cad_dialog.take() {
             self.import_cad_dialog(ctx, link);
         }

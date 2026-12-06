@@ -36,6 +36,7 @@ use crate::rebar;
 use crate::sketch::{self, SketchLine};
 use crate::texture::{self, Kind, Picture, Texture};
 use crate::units::Units;
+use crate::walls::fit_cloud;
 use crate::walls::shape::{self as wall_shape, Face as ShapeFace, FaceShape};
 use crate::walls::{self, Axis, Face as WallFace, stacked};
 use crate::workplane::{Surface, WorkPlane};
@@ -737,6 +738,19 @@ other_files(
         "{id, face: exterior|interior, a: [u,v], b: [u,v]} adds a split line on a wall's face. An end at no point or corner \
          becomes a point at the offset the face has there",
         add_wall_face_split_line,
+    ),
+    edit(
+        "fit_wall_face_to_cloud",
+        ui_msg!("Fit Face to Point Cloud"),
+        &[],
+        "{id, face: exterior|interior, cloud: id|GUID, spacing?: 500, reach?: 250, preview?: false} fits one face of a straight \
+         upright wall to points from a placed scan. `spacing` is the maximum grid step in mm. `reach` is the search distance \
+         in mm from the nominal face, limited to points on its side of the nominal mid-plane and outside door and window \
+         openings. A control within a millimetre of a supported grid node keeps its id and gets the fitted offset. Other \
+         controls and split lines stay in place. Reports matched_points, covered_cells, total_cells, coverage (0 to 1), \
+         rms_mm and max_mm of the fitted face's normal deviations on matched points, and whether the fit would change the \
+         face (changed). Set `preview: true` to calculate the fit without changing the model or undo history",
+        fit_wall_face_to_cloud,
     ),
     edit(
         "reset_wall_shape",
@@ -16556,6 +16570,34 @@ fn add_wall_face_split_line(s: &mut Session, p: &Value) -> R {
     wall_face_line_ends(&s.model, w, face, &mut shape.points, [a, b].into_iter());
     shape.lines.push(crate::model::SplitLine { a, b, ..Default::default() });
     put_wall_face_shape(s, id, face, shape, None)
+}
+
+fn fit_wall_face_to_cloud(s: &mut Session, p: &Value) -> R {
+    let c = "fit_wall_face_to_cloud";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "cloud", "spacing", "reach", "preview"])?;
+    let m = &s.model;
+    let cloud = id_opt(c, p, "cloud")?.ok_or_else(|| bad(c, "`cloud`, the placed point cloud, is required"))?;
+    let cloud_id = m.elements.id(cloud).ok_or_else(|| bad(c, format!("no element {cloud}")))?;
+    let Some(Element::PointCloud(cloud)) = m.elements.get(cloud_id) else {
+        return Err(bad(c, format!("{cloud_id} is not a placed point cloud")));
+    };
+    let spacing = num(c, p, "spacing")?.unwrap_or(fit_cloud::DEFAULT_SPACING);
+    let reach = num(c, p, "reach")?.unwrap_or(fit_cloud::DEFAULT_REACH);
+    let preview = flag(c, p, "preview")?;
+    let current = w.shape.face(face).as_ref();
+    let smooth = current.is_some_and(FaceShape::is_smooth);
+    let options = fit_cloud::Options { spacing, reach, smooth };
+    let fitted = fit_cloud::fit(m, &format!("wall {id}"), id, face, cloud, options).map_err(|e| bad(c, e))?;
+    let changed = current.and_then(FaceShape::points) != Some(&fitted.shape);
+    let points = fitted.shape.points.len();
+    if changed && !preview {
+        put_wall_face_shape(s, id, face, fitted.shape, None)?;
+    }
+    Ok(json!({
+        "id": id, "face": face, "cloud": cloud_id, "spacing": spacing, "reach": reach, "preview": preview, "changed": changed,
+        "points": points, "matched_points": fitted.matched_points, "covered_cells": fitted.covered_cells, "total_cells": fitted.total_cells,
+        "coverage": fitted.covered_cells as f64 / fitted.total_cells as f64, "rms_mm": fitted.rms_mm, "max_mm": fitted.max_mm,
+    }))
 }
 
 /// Reset Wall Shape: one face of a wall, or both, plumb again.

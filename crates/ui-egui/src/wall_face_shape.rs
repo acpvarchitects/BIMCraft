@@ -1,18 +1,23 @@
 //! The wall's face editor: picks from the displayed 3D view, local coordinates in the model, and one command per edit.
 
+use std::sync::{Arc, Weak};
+
 use bimcraft_core::geom::{self, P2};
-use bimcraft_core::model::{Id, Model, Shape, ShapePoint, TOL, Wall};
+use bimcraft_core::model::{Element, Id, Model, Shape, ShapePoint, TOL, Wall};
 use bimcraft_core::view3d::{Camera, P3, ShapeSnap};
+use bimcraft_core::walls::fit_cloud::{DEFAULT_REACH, DEFAULT_SPACING};
 use bimcraft_core::walls::shape::{
     self as wall_shape, Face, FaceShape, face_offset_at, face_outline, face_point, face_point_with_offset, face_triangles, face_uv,
     points_error,
 };
 use bimcraft_i18n::msg;
-use egui::{Key, Painter, Pos2, Stroke, TextEdit, Ui, Vec2, vec2};
+use egui::{Align, Button, ComboBox, Context, Grid, Key, Layout, Painter, Pos2, RichText, Stroke, TextEdit, Ui, Vec2, vec2};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::icons::Icon;
 use crate::lang::{t, tf};
+use crate::popup::{self, Modal};
 use crate::shape::Sub;
 use crate::style::pal;
 use crate::{BimApp, Status, Tool, ribbon, small_button};
@@ -20,6 +25,7 @@ use crate::{BimApp, Status, Tool, ribbon, small_button};
 const FACES: [Face; 2] = [Face::Exterior, Face::Interior];
 const REACH: f32 = 8.0;
 const HANDLE_LENGTH: f32 = 24.0;
+const FIT_FACE: &str = msg!("Fit Face to Point Cloud");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -58,6 +64,43 @@ fn face_label(face: Face) -> &'static str {
 
 fn shape(wall: &Wall, face: Face) -> Option<&Shape> {
     wall.shape.face(face).as_ref()?.points()
+}
+
+/// One selected wall and one placed scan, with the last result tied to the model that produced it.
+pub(crate) struct FitDialog {
+    wall: Id,
+    face: Face,
+    cloud: Id,
+    spacing: String,
+    reach: String,
+    report: Option<(Weak<Model>, FitReport)>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FitReport {
+    matched_points: u64,
+    covered_cells: u64,
+    total_cells: u64,
+    coverage: f64,
+    rms_mm: f64,
+    max_mm: f64,
+}
+
+impl FitReport {
+    fn show(&self, ui: &mut Ui, model: &Model) {
+        ui.separator();
+        ui.label(tf(
+            "Coverage: {}% ({} of {} cells)",
+            &[&format!("{:.1}", self.coverage * 100.0), &self.covered_cells.to_string(), &self.total_cells.to_string()],
+        ));
+        ui.label(tf("Matched points: {}", &[&self.matched_points.to_string()]));
+        ui.label(tf("Deviation: RMS {} · Max {}", &[&model.with_unit(self.rms_mm), &model.with_unit(self.max_mm)]));
+    }
+}
+
+fn first_placed_cloud(model: &Model) -> Option<Id> {
+    model.lookup().rare("pointcloud").next()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -496,6 +539,13 @@ impl BimApp {
         if ribbon::listing() {
             points(self, ui);
             lines_and_reset(self, ui);
+            if self.tool == Tool::Modify
+                && first_placed_cloud(&self.session.model).is_some()
+                && small_button(ui, Icon::PointCloud, FIT_FACE, false, FIT_FACE).clicked()
+            {
+                self.open_wall_face_fit(id, None);
+                ui.close();
+            }
         } else {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -543,9 +593,155 @@ impl BimApp {
                 {
                     self.run("edit_wall_face_shape", json!({"id": id, "face": face, "smooth": smooth}));
                 }
+                if first_placed_cloud(&self.session.model).is_some() && ui.button(t(FIT_FACE)).clicked() {
+                    self.open_wall_face_fit(id, pick.map(|p| p.face));
+                }
             }
             _ => {}
         }
+    }
+
+    fn open_wall_face_fit(&mut self, wall: Id, picked: Option<Face>) {
+        let model = &self.session.model;
+        if let Some(cloud) = first_placed_cloud(model) {
+            self.wall_face_fit = Some(FitDialog {
+                wall,
+                face: picked.unwrap_or(Face::Exterior),
+                cloud,
+                spacing: model.field(DEFAULT_SPACING),
+                reach: model.field(DEFAULT_REACH),
+                report: None,
+                error: None,
+            });
+        }
+    }
+
+    pub(crate) fn wall_face_fit_window(&mut self, ctx: &Context) {
+        let Some(mut fit) = self.wall_face_fit.take() else { return };
+        let model = &self.session.model;
+        let Some(wall) = model.wall(fit.wall).filter(|_| self.wall_face_shape_target() == Some(fit.wall)) else { return };
+        let faces: Vec<_> = FACES.into_iter().filter(|&face| points_error(model, wall, face).is_none()).collect();
+        let lookup = model.lookup();
+        let clouds: Vec<_> = lookup
+            .rare("pointcloud")
+            .filter_map(|id| match model.elements.get(id) {
+                Some(Element::PointCloud(cloud)) => Some((id, cloud.cloud.as_str())),
+                _ => None,
+            })
+            .collect();
+        let [first_face, ..] = faces.as_slice() else { return };
+        let [(first_cloud, _), ..] = clouds.as_slice() else { return };
+        if !faces.contains(&fit.face) {
+            fit.face = *first_face;
+            fit.report = None;
+            fit.error = None;
+        }
+        if !clouds.iter().any(|&(id, _)| id == fit.cloud) {
+            fit.cloud = *first_cloud;
+            fit.report = None;
+            fit.error = None;
+        }
+        if fit.report.as_ref().is_some_and(|(source, _)| !Weak::ptr_eq(source, &Arc::downgrade(model))) {
+            fit.report = None;
+        }
+
+        let (mut preview, mut apply, mut cancel) = (false, false, false);
+        let r = Modal::new(egui::Id::new("wall-face-fit"), t(FIT_FACE)).width(420.0).show(ctx, |ui| {
+            popup::body(ui, |ui| {
+                let before = (fit.face, fit.cloud);
+                let mut edited = false;
+                Grid::new("wall-face-fit-options").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    let label = ui.label(t("Face"));
+                    ComboBox::from_id_salt("fit-face")
+                        .selected_text(t(face_label(fit.face)))
+                        .show_ui(ui, |ui| {
+                            for face in faces {
+                                ui.selectable_value(&mut fit.face, face, t(face_label(face)));
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                    ui.end_row();
+                    let label = ui.label(t("Point Cloud"));
+                    let selected = clouds.iter().find(|&&(id, _)| id == fit.cloud).map_or("", |&(_, name)| name);
+                    ComboBox::from_id_salt("fit-cloud")
+                        .width(220.0)
+                        .truncate()
+                        .selected_text(format!("{selected} · {}", fit.cloud))
+                        .show_ui(ui, |ui| {
+                            for (id, name) in clouds {
+                                ui.selectable_value(&mut fit.cloud, id, format!("{name} · {id}"));
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                    ui.end_row();
+                    for (label, text) in [("Spacing", &mut fit.spacing), (msg!("Search Distance"), &mut fit.reach)] {
+                        let label = ui.label(t(label));
+                        ui.horizontal(|ui| {
+                            edited |= ui.add(TextEdit::singleline(text).desired_width(140.0)).labelled_by(label.id).changed();
+                            ui.label(model.units.name());
+                        });
+                        ui.end_row();
+                    }
+                });
+                if edited || (fit.face, fit.cloud) != before {
+                    fit.report = None;
+                    fit.error = None;
+                }
+                if let Some((_, report)) = &fit.report {
+                    report.show(ui, model);
+                }
+                if let Some(error) = &fit.error {
+                    ui.label(RichText::new(error).color(pal().error));
+                }
+            });
+            popup::footer(ui, |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    cancel = ui.button(t("Cancel")).clicked();
+                    apply = ui.add_enabled(fit.report.is_some(), Button::new(t("Apply"))).clicked();
+                    preview = ui.button(t("Preview")).clicked();
+                });
+            });
+        });
+        if cancel || r.should_close() {
+            return;
+        }
+        if preview || apply {
+            ctx.request_repaint();
+            let result = self.run_wall_face_fit(&fit, preview).and_then(|result| {
+                if preview { serde_json::from_value(result).map(Some).map_err(|error| error.to_string()) } else { Ok(None) }
+            });
+            match result {
+                Ok(Some(report)) => {
+                    fit.report = Some((Arc::downgrade(&self.session.model), report));
+                    fit.error = None;
+                }
+                Ok(None) => {
+                    self.set_tool(Tool::WallFaceShape(fit.wall, Mode::Modify(Some(Pick { face: fit.face, sub: None }))));
+                    return;
+                }
+                Err(error) => {
+                    fit.report = None;
+                    fit.error = Some(error);
+                }
+            }
+        }
+        self.wall_face_fit = Some(fit);
+    }
+
+    fn run_wall_face_fit(&mut self, fit: &FitDialog, preview: bool) -> Result<Value, String> {
+        let units = self.session.model.units;
+        let parse = |text: &str| units.parse(text).ok_or_else(|| tf("`{}` is not a number", &[text.trim()]));
+        let params = json!({
+            "id": fit.wall,
+            "face": fit.face,
+            "cloud": fit.cloud,
+            "spacing": parse(&fit.spacing)?,
+            "reach": parse(&fit.reach)?,
+            "preview": preview
+        });
+        self.exec("fit_wall_face_to_cloud", &params)
     }
 
     fn reset_wall_face_shape(&mut self, id: Id, face: Face) {
