@@ -251,14 +251,150 @@ fn a_fit_rejects_perpendicular_scan_clutter_and_keeps_the_face_at_boundaries() {
         (P2(1000.0, 1500.0), 120.0),
     ] {
         let actual = offsets(at);
-        assert!(near(actual, expected, 10.0), "at {at:?}, got {actual} mm, expected {expected} mm");
+        assert!(near(actual, expected, 1.0), "at {at:?}, got {actual} mm, expected {expected} mm");
     }
     let reference_points = reference["matched_points"].as_f64().unwrap();
     assert!(near(fitted["matched_points"].as_f64().unwrap(), reference_points, reference_points * 0.1), "{fitted}");
-    for (metric, tolerance) in [("rms_mm", 2.0), ("max_mm", 10.0)] {
-        let limit = reference[metric].as_f64().unwrap() + tolerance;
+    for metric in ["rms_mm", "max_mm"] {
+        let limit = reference[metric].as_f64().unwrap() + 1.0;
         assert!(fitted[metric].as_f64().unwrap() < limit, "{metric} in {fitted} should be below {limit} mm");
     }
+}
+
+fn flat_wall_scan(visible: impl Fn(f64, f64) -> bool) -> Vec<[f64; 3]> {
+    let mut points = Vec::new();
+    for u in (0..=4000).step_by(50).map(f64::from) {
+        for v in (0..=3000).step_by(50).map(f64::from) {
+            if visible(u, v) {
+                points.push([u, 210.0, v]);
+            }
+        }
+    }
+    points
+}
+
+fn check_flat_fit_with_clutter(s: &mut Session, id: u64, clean: Vec<[f64; 3]>, clutter: Vec<[f64; 3]>, sites: &[P2], case: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let reference = placed_scan(s, &dir.path().join("reference.xyz"), clean.iter().copied());
+    let contaminated = placed_scan(s, &dir.path().join("clutter.xyz"), clean.into_iter().chain(clutter));
+    for spacing in [500, 1000, 2000] {
+        let parameters = |cloud| json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": spacing});
+        let expected = run(s, FIT, parameters(reference));
+        let offsets = shape::face_offsets(&s.model, wall_of(s, id), Face::Exterior);
+        assert!(sites.iter().all(|&at| near(offsets(at), 60.0, 0.01)), "{case} at grid spacing {spacing} mm");
+        run(s, "undo", json!({}));
+
+        let actual = run(s, FIT, parameters(contaminated));
+        let w = wall_of(s, id);
+        let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+        for control in controls {
+            assert!(
+                near(control.z, 60.0, 1.0),
+                "{case} control at {:?} with a {spacing} mm grid: {} mm, expected 60 mm",
+                control.at,
+                control.z
+            );
+        }
+        let offsets = shape::face_offsets(&s.model, w, Face::Exterior);
+        for &at in sites {
+            let measured = offsets(at);
+            assert!(near(measured, 60.0, 1.0), "{case} at {at:?} with a {spacing} mm grid: {measured} mm, expected 60 mm");
+        }
+        let max = actual["max_mm"].as_f64().unwrap();
+        let clean_max = expected["max_mm"].as_f64().unwrap();
+        assert!(max <= clean_max + 10.0, "{case} at grid spacing {spacing} mm: {max} mm max, clean fit {clean_max} mm");
+        run(s, "undo", json!({}));
+    }
+}
+
+#[test]
+fn a_fit_rejects_splayed_window_reveals_at_each_control_spacing() {
+    for degrees in [45.0_f64, 60.0] {
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        run(&mut s, "type", json!({"category": "window", "name": "Opening", "width": 1000, "height": 1500}));
+        run(&mut s, "window", json!({"wall": id, "type": "Opening", "offset": 2000, "sill": 750}));
+        let slope = degrees.to_radians().tan();
+        let widen = 180.0 / slope;
+        // The modeled opening is rectangular. The surveyed opening widens toward the exterior along both jambs.
+        let clean = flat_wall_scan(|u, v| !(u > 1500.0 - widen && u < 2500.0 + widen && v > 750.0 && v < 2250.0));
+        let mut reveals = Vec::new();
+        for d in (-115..60).step_by(5).map(f64::from) {
+            let spread = (d + 120.0) / slope;
+            for v in (775..2250).step_by(25).map(f64::from) {
+                reveals.extend([[1500.0 - spread, 150.0 + d, v], [2500.0 + spread, 150.0 + d, v]]);
+            }
+        }
+        let sites = [P2(1000.0, 1500.0), P2(1500.0, 1500.0), P2(2500.0, 1500.0), P2(3000.0, 1500.0)];
+        check_flat_fit_with_clutter(&mut s, id, clean, reveals, &sites, &format!("{degrees}° splayed reveal"));
+    }
+}
+
+#[test]
+fn a_fit_rejects_an_oblique_junction_where_it_occludes_the_wall_end_at_each_control_spacing() {
+    for degrees in [45.0_f64, 60.0] {
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        let slope = degrees.to_radians().tan();
+        // The portion of the wall behind the junction has no measurements.
+        let clean = flat_wall_scan(|u, _| u < 3900.0);
+        let mut junction = Vec::new();
+        for d in (65..=250).step_by(5).map(f64::from) {
+            let u = 3900.0 + (d - 60.0) / slope;
+            if u <= 4000.0 {
+                junction.extend((0..=3000).step_by(25).map(|v| [u, 150.0 + d, f64::from(v)]));
+            }
+        }
+        let sites = [P2(3500.0, 1500.0), P2(3850.0, 1500.0), P2(4000.0, 1500.0)];
+        check_flat_fit_with_clutter(&mut s, id, clean, junction, &sites, &format!("{degrees}° occluded junction"));
+    }
+}
+
+#[test]
+fn a_fit_leaves_sparse_floor_scan_rows_out_of_the_residual_at_each_control_spacing() {
+    for step in [40, 80] {
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        let clean = flat_wall_scan(|_, _| true);
+        let mut floor = Vec::new();
+        for u in (0..=4000).step_by(step / 2) {
+            floor.extend((75..=250).step_by(step).map(|d| [f64::from(u), 150.0 + f64::from(d), 0.0]));
+        }
+        let sites = [P2(0.0, 0.0), P2(2000.0, 0.0), P2(4000.0, 0.0)];
+        check_flat_fit_with_clutter(&mut s, id, clean, floor, &sites, &format!("floor sampled every {step} mm normal to the wall"));
+    }
+}
+
+#[test]
+fn a_fit_preserves_a_leaning_wall_measured_with_noisy_coarse_scan_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    let mut seed = 0x1470_u64;
+    let mut uniform = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let mut samples = Vec::new();
+    for u in (0..=4000).step_by(10) {
+        for v in (0..=3000).step_by(100).map(f64::from) {
+            let gaussian = (-2.0 * uniform().max(f64::MIN_POSITIVE).ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
+            let noise = (15.0 * gaussian).clamp(-40.0, 40.0);
+            samples.push([f64::from(u), 60.0 + v / 10.0 + noise, v]);
+        }
+    }
+    let count = samples.len();
+    let cloud = placed_scan(&mut s, &dir.path().join("lean.xyz"), samples);
+    let fitted = fit(&mut s, id, Face::Exterior, cloud, false);
+    let matched = fitted["matched_points"].as_u64().unwrap() as usize;
+    let rms = fitted["rms_mm"].as_f64().unwrap();
+    assert!(matched >= count * 9 / 10, "{fitted}");
+    assert!((11.0..25.0).contains(&rms), "{fitted}");
+    let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
+    let rise = offsets(P2(2000.0, 2500.0)) - offsets(P2(2000.0, 500.0));
+    assert!(near(rise, 200.0, 25.0), "the true lean rises 200 mm in 2 m, fitted {rise} mm");
 }
 
 #[test]

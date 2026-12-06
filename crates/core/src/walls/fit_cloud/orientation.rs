@@ -2,8 +2,12 @@
 
 use crate::geom::P2;
 
-/// Each interval of the control grid has this many observation bins in each chart direction.
-const SUBDIVISIONS: usize = 8;
+/// Survey evidence uses a physical chart scale, independent of the authored control grid.
+const EVIDENCE_PITCH: f64 = 62.5;
+/// Coarsen the pitch on very large walls before allocating the evidence grid.
+const MAX_EVIDENCE_BINS: usize = 128_000;
+/// A resolvable local plane with a steeper gradient is evidence of a crossing surface.
+const WALL_SLOPE: f64 = 0.65;
 /// A wider search lets a thick intersection use wall returns beyond its neighboring bins.
 const SUPPORT_RADII: [usize; 3] = [1, 2, 4];
 /// Tenth-millimetre evidence coordinates leave the fitted measurements themselves unchanged.
@@ -15,6 +19,7 @@ struct Accumulator {
     sums: [i64; 3],
     products: [i128; 6],
     depth_bands: u64,
+    depth_bounds: [i64; 2],
 }
 
 impl Accumulator {
@@ -30,6 +35,11 @@ impl Accumulator {
         for (sum, product) in self.products.iter_mut().zip([u * u, v * v, n * n, u * v, u * n, v * n]) {
             *sum += product;
         }
+        if self.count == 0 {
+            self.depth_bounds = [coords[2]; 2];
+        }
+        self.depth_bounds[0] = self.depth_bounds[0].min(coords[2]);
+        self.depth_bounds[1] = self.depth_bounds[1].max(coords[2]);
         self.count += 1;
 
         // Hash physical distance bands into a fixed sketch. Collisions only reduce
@@ -52,6 +62,7 @@ impl Accumulator {
             squares: [uu, vv, nn],
             cross: [uv, un, vn],
             depth_bands: self.depth_bands,
+            depth_span: (self.depth_bounds[1] - self.depth_bounds[0]) as f64 / EVIDENCE_SCALE,
         }
     }
 }
@@ -62,6 +73,7 @@ struct Evidence {
     squares: [f64; 3],
     cross: [f64; 3],
     depth_bands: u64,
+    depth_span: f64,
 }
 
 impl Evidence {
@@ -72,10 +84,11 @@ impl Evidence {
         [0.5 * (trace - separation).max(0.0), 0.5 * (trace + separation)]
     }
 
-    fn spans_depth(&self) -> bool {
-        if self.count < 8 || self.depth_bands.count_ones() < 4 {
+    fn suggests_crossing(&self) -> bool {
+        if self.count < 5 || self.depth_bands.count_ones() < 3 {
             return false;
         }
+        let count = f64::from(self.count);
         let [narrow, broad] = self.scatters();
         // A perpendicular sheet has more spread along the nominal normal than
         // across its narrow chart axis. Discount spread that follows the broad
@@ -84,11 +97,36 @@ impl Evidence {
         let [uv, un, vn] = self.cross;
         let along = if u >= v { P2(broad - v, uv) } else { P2(uv, broad - u) }.unit();
         let explained = P2(un, vn).dot(along).powi(2) / broad.max(f64::MIN_POSITIVE);
-        normal - explained > 4.0 * narrow + 64.0 * f64::from(self.count)
+        // A broad depth range is evidence of a crossing even in a mixed bin.
+        // A thin noisy profile line alone does not establish a sheet.
+        if self.depth_span >= 100.0 && normal - explained > narrow + 64.0 * count {
+            return true;
+        }
+
+        // A splayed reveal can have a full chart footprint. The gradient of a
+        // well-resolved plane separates it from ordinary wall slopes and noise.
+        let det = u * v - uv * uv;
+        if narrow < count || det <= 0.0 {
+            return false;
+        }
+        let slope = P2((un * v - vn * uv) / det, (vn * u - un * uv) / det);
+        let explained = slope.dot(P2(un, vn));
+        slope.length() > WALL_SLOPE && normal - explained < 0.12 * explained
     }
 
-    fn points_across_wall(&self) -> bool {
-        self.spans_depth() && self.scatters()[1] > 4.0 * f64::from(self.count)
+    fn lateral_support(&self) -> bool {
+        self.scatters()[1] > 4.0 * f64::from(self.count)
+    }
+
+    fn wall_roughness(&self) -> f64 {
+        let [u, v, _] = self.squares;
+        let [uv, un, vn] = self.cross;
+        let ridge = 0.001 * (u + v).max(1.0);
+        let (u, v) = (u + ridge, v + ridge);
+        let det = u * v - uv * uv;
+        let slope = P2((un * v - vn * uv) / det, (vn * u - un * uv) / det);
+        let wall_slope = slope * (WALL_SLOPE / slope.length().max(WALL_SLOPE));
+        self.residual_variance(wall_slope).sqrt()
     }
 
     fn chart(&self) -> P2 {
@@ -180,14 +218,33 @@ pub(super) struct Orientation {
     filters: Vec<Filter>,
 }
 
+fn grid_size(size: P2) -> (usize, usize) {
+    let mut pitch = EVIDENCE_PITCH;
+    loop {
+        let count = |length: f64| (length / pitch).ceil().max(1.0) as usize;
+        let (columns, rows) = (count(size.0), count(size.1));
+        if columns.saturating_mul(rows) <= MAX_EVIDENCE_BINS {
+            return (columns, rows);
+        }
+        // The extra minimum step also makes progress when only one axis needs bins.
+        pitch *= ((columns as f64 * rows as f64 / MAX_EVIDENCE_BINS as f64).sqrt()).max(1.1);
+    }
+}
+
+fn nearby_bins(index: usize, radius: usize, columns: usize, rows: usize) -> impl Iterator<Item = usize> {
+    let (u, v) = (index % columns, index / columns);
+    (v.saturating_sub(radius)..=(v + radius).min(rows - 1))
+        .flat_map(move |row| (u.saturating_sub(radius)..=(u + radius).min(columns - 1)).map(move |col| row * columns + col))
+}
+
 impl Orientation {
     fn cell(&self, P2(u, v): P2) -> (usize, usize) {
         let (u, v) = ((u / self.pitch.0) as usize, (v / self.pitch.1) as usize);
         (u.min(self.columns - 1), v.min(self.rows - 1))
     }
 
-    pub(super) fn measure(size: P2, intervals: [usize; 2], points: impl Iterator<Item = (P2, f64)>) -> Self {
-        let [columns, rows] = intervals.map(|n| n.max(1) * SUBDIVISIONS);
+    pub(super) fn measure(size: P2, points: impl Iterator<Item = (P2, f64)>) -> Self {
+        let (columns, rows) = grid_size(size);
         let pitch = P2(size.0 / columns as f64, size.1 / rows as f64);
         let mut orientation = Self { columns, rows, pitch, filters: Vec::new() };
         let mut accumulators: Vec<_> = (0..columns * rows).map(|_| Accumulator::default()).collect();
@@ -198,32 +255,53 @@ impl Orientation {
         }
 
         let evidence: Vec<_> = accumulators.into_iter().map(Accumulator::finish).collect();
-        let anchors: Vec<_> = evidence.iter().map(|e| e.count > 0 && !e.spans_depth()).collect();
+        let depth: Vec<_> = evidence.iter().map(Evidence::suggests_crossing).collect();
+        let crossing: Vec<_> = evidence.iter().zip(&depth).map(|(e, &crosses)| crosses && e.lateral_support()).collect();
+        let roughness: Vec<_> =
+            evidence.iter().zip(&depth).map(|(e, &crosses)| (e.count > 0 && !crosses).then(|| e.wall_roughness())).collect();
+        // A cell touching a crossing can contain both surfaces, hiding the
+        // crossing in its average orientation. Check those neighbors against
+        // local wall support when their returns are unusually rough as well.
+        let mut affected = vec![false; evidence.len()];
+        for (index, _) in crossing.iter().enumerate().filter(|(_, crosses)| **crosses) {
+            for neighbor in nearby_bins(index, 1, columns, rows) {
+                affected[neighbor] = true;
+            }
+        }
         let mut neighbors = Vec::new();
+        let mut local_scores = Vec::new();
         orientation.filters = evidence
             .iter()
             .enumerate()
             .map(|(index, e)| {
-                if !e.points_across_wall() {
+                if e.count == 0 || !affected[index] {
                     return Filter::Keep;
                 }
                 let (u, v) = (index % columns, index / columns);
                 let centre = P2((u as f64 + 0.5) * pitch.0, (v as f64 + 0.5) * pitch.1);
+                // Compare prospective anchors with the smoother part of this
+                // neighborhood, so a mixed bin cannot pull the reference plane
+                // onto the crossing and inflate its acceptance tolerance.
+                local_scores.clear();
+                local_scores.extend(nearby_bins(index, SUPPORT_RADII[SUPPORT_RADII.len() - 1], columns, rows).filter_map(|i| roughness[i]));
+                local_scores.sort_unstable_by(f64::total_cmp);
+                let noise = local_scores.get(local_scores.len() / 4).copied().unwrap_or(f64::INFINITY);
+                let max_roughness = 2.0 * noise + 3.0;
+                if !crossing[index] && roughness[index].is_some_and(|score| score <= max_roughness) {
+                    return Filter::Keep;
+                }
                 for radius in SUPPORT_RADII {
                     neighbors.clear();
-                    for row in v.saturating_sub(radius)..=(v + radius).min(rows - 1) {
-                        for col in u.saturating_sub(radius)..=(u + radius).min(columns - 1) {
-                            let index = row * columns + col;
-                            if anchors[index] {
-                                neighbors.push(&evidence[index]);
-                            }
-                        }
-                    }
+                    neighbors.extend(
+                        nearby_bins(index, radius, columns, rows)
+                            .filter(|&i| roughness[i].is_some_and(|score| score <= max_roughness))
+                            .map(|i| &evidence[i]),
+                    );
                     if neighbors.len() >= 3 {
                         break;
                     }
                 }
-                Filter::supported(centre, pitch, &neighbors)
+                if neighbors.is_empty() && !crossing[index] { Filter::Keep } else { Filter::supported(centre, pitch, &neighbors) }
             })
             .collect();
         orientation

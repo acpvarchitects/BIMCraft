@@ -172,9 +172,10 @@ offsets from its cell. The fit accepts returns on the selected side of the nomin
 search distance. A recess that crosses this plane needs a manual control. Returns inside a hosted door or window's
 rectangular opening are excluded. Coverage uses the entire grid as its denominator, including holes and unobserved areas.
 
-Where a dense scan crosses a floor, soffit, adjoining wall or jamb, the fit uses the local distribution of the
-returns to distinguish the intersecting surface. Nearby wall observations help it retain points where the surfaces
-meet. The same selection supplies the controls and the deviation report. A few isolated returns give too little
+Where a scan crosses a floor, soffit, adjoining wall or splayed window reveal, the fit examines how nearby returns
+are distributed in three dimensions. It examines them at a physical scale independent of the requested control
+spacing. Nearby wall observations help it retain points where the surfaces meet. The same selection supplies the
+controls and the deviation report. A few isolated returns give too little
 information to identify a surface's direction, so the fit keeps those observations if they pass the distance and
 face-side checks. Review the coverage and deviations before applying a sparse survey.
 

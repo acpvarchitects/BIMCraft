@@ -20,9 +20,9 @@ fn orientation_preserves_an_inclined_scan_line_and_is_invariant_to_scan_order() 
     let upright: Vec<_> = (13..=27).flat_map(|u| (0..=10).map(move |v| (P2(f64::from(u) * 25.0, f64::from(v) * 25.0), 42.0))).collect();
     let floor: Vec<_> = (13..=27).flat_map(|u| (15..=40).map(move |n| (P2(f64::from(u) * 25.0, 0.0), f64::from(n) * 5.0))).collect();
     let points: Vec<_> = inclined.iter().chain(&upright).chain(&floor).copied().collect();
-    let initial = orientation::Orientation::measure(size, [2, 2], points.iter().copied());
+    let initial = orientation::Orientation::measure(size, points.iter().copied());
     let permuted = points.iter().step_by(2).chain(points.iter().skip(1).step_by(2).rev()).copied();
-    let reordered = orientation::Orientation::measure(size, [2, 2], permuted);
+    let reordered = orientation::Orientation::measure(size, permuted);
     assert!(inclined.iter().chain(&upright).all(|&(uv, offset)| initial.accepts(uv, offset)));
     assert!(floor.iter().all(|&(uv, offset)| !initial.accepts(uv, offset)));
     assert!(points.iter().all(|&(uv, offset)| initial.accepts(uv, offset) == reordered.accepts(uv, offset)));
@@ -35,7 +35,7 @@ fn orientation_uses_wall_return_spread_within_a_row_of_anchor_bins() {
     });
     let soffit = (510..=550).step_by(10).flat_map(|u| (-60..=200).step_by(4).map(move |n| (P2(f64::from(u), 985.0), f64::from(n))));
     let chart = P2(520.0, 985.0);
-    let orientation = orientation::Orientation::measure(P2(1000.0, 1000.0), [2, 2], wall.chain(soffit));
+    let orientation = orientation::Orientation::measure(P2(1000.0, 1000.0), wall.chain(soffit));
     assert!(orientation.accepts(chart, -27.0));
     assert!(!orientation.accepts(chart, -4.0));
 }

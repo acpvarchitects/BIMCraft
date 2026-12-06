@@ -179,8 +179,7 @@ pub(crate) fn fit(m: &Model, who: &str, wall_id: Id, face: Face, cloud: &PointCl
         }
         Some((P2(station.clamp(0.0, size.0), height.clamp(0.0, size.1)), offset))
     };
-    let orientation =
-        orientation::Orientation::measure(size, [u.intervals, v.intervals], scan.points().iter().copied().filter_map(project));
+    let orientation = orientation::Orientation::measure(size, scan.points().iter().copied().filter_map(project));
     let eligible = |raw| project(raw).filter(|&(at, offset)| orientation.accepts(at, offset));
 
     let mut cells: Vec<_> = (0..total_cells)
