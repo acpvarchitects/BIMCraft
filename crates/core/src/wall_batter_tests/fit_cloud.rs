@@ -193,6 +193,92 @@ fn a_fit_uses_the_clouds_instance_transform_and_wall_local_coordinates() {
 }
 
 #[test]
+fn a_fit_rejects_perpendicular_scan_clutter_and_keeps_the_face_at_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    run(&mut s, "type", json!({"category": "window", "name": "Opening", "width": 1000, "height": 1500}));
+    run(&mut s, "window", json!({"wall": id, "type": "Opening", "offset": 2000, "sill": 750}));
+
+    // Both sides of the actual wall, on a 50 mm measurement grid, with a 60 mm
+    // exterior displacement rising to a local 120 mm bulge.
+    let mut samples = Vec::new();
+    for u in (0_i32..=4000).step_by(50) {
+        for v in (0_i32..=3000).step_by(50) {
+            if u > 1500 && u < 2500 && v > 750 && v < 2250 {
+                continue;
+            }
+            let radius = f64::from((u - 1000).abs().max((v - 1500).abs()));
+            let bulge = 60.0 * ((450.0 - radius) / 200.0).clamp(0.0, 1.0);
+            samples.push([f64::from(u), 210.0 + bulge, f64::from(v)]);
+            samples.push([f64::from(u), -180.0, f64::from(v)]);
+        }
+    }
+    let clean = placed_scan(&mut s, &dir.path().join("clean.xyz"), samples.iter().copied());
+    let reference = fit(&mut s, id, Face::Exterior, clean, true);
+
+    // The floor and soffit lie against the face. The nearby wall returns at
+    // u=3900, and a scan catches both vertical reveals behind the window jambs.
+    for u in (0..=4000).step_by(25) {
+        for y in (220..=390).step_by(5) {
+            samples.push([f64::from(u), f64::from(y), 0.0]);
+            samples.push([f64::from(u), f64::from(y), 3000.0]);
+        }
+    }
+    for v in (25..3000).step_by(25) {
+        for y in (220..=390).step_by(5) {
+            samples.push([3900.0, f64::from(y), f64::from(v)]);
+        }
+    }
+    for u in [1500.0, 2500.0] {
+        for v in (775..2250).step_by(25) {
+            for y in (-175..=205).step_by(5) {
+                samples.push([u, f64::from(y), f64::from(v)]);
+            }
+        }
+    }
+    let clutter = placed_scan(&mut s, &dir.path().join("clutter.xyz"), samples);
+    let fitted = fit(&mut s, id, Face::Exterior, clutter, false);
+    let wall = wall_of(&s, id);
+    let offsets = shape::face_offsets(&s.model, wall, Face::Exterior);
+    for (at, expected) in [
+        (P2(2000.0, 0.0), 60.0),
+        (P2(2000.0, 3000.0), 60.0),
+        (P2(4000.0, 1000.0), 60.0),
+        (P2(0.0, 1000.0), 60.0),
+        (P2(2500.0, 1500.0), 60.0),
+        (P2(2650.0, 1500.0), 60.0),
+        (P2(1000.0, 1500.0), 120.0),
+    ] {
+        let actual = offsets(at);
+        assert!(near(actual, expected, 10.0), "at {at:?}, got {actual} mm, expected {expected} mm");
+    }
+    let reference_points = reference["matched_points"].as_f64().unwrap();
+    assert!(near(fitted["matched_points"].as_f64().unwrap(), reference_points, reference_points * 0.1), "{fitted}");
+    for (metric, tolerance) in [("rms_mm", 2.0), ("max_mm", 10.0)] {
+        let limit = reference[metric].as_f64().unwrap() + tolerance;
+        assert!(fitted[metric].as_f64().unwrap() < limit, "{metric} in {fitted} should be below {limit} mm");
+    }
+}
+
+#[test]
+fn a_fit_keeps_isolated_scan_observations_on_the_selected_face() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    let points = [[0.0, 180.0, 0.0], [1000.0, 240.0, 1500.0], [4000.0, 195.0, 3000.0], [1000.0, -180.0, 1500.0]];
+    let cloud = placed_scan(&mut s, &dir.path().join("sparse.xyz"), points);
+    let fitted = fit(&mut s, id, Face::Exterior, cloud, false);
+    assert_eq!(fitted["matched_points"], 3);
+    assert_eq!(fitted["covered_cells"], 3);
+    assert!(fitted["max_mm"].as_f64().unwrap() < 0.1, "{fitted}");
+    let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
+    for (at, expected) in [(P2(0.0, 0.0), 30.0), (P2(1000.0, 1500.0), 90.0), (P2(4000.0, 3000.0), 45.0)] {
+        assert!(near(offsets(at), expected, 0.1), "at {at:?}");
+    }
+}
+
+#[test]
 fn a_fit_with_invalid_inputs_no_matches_or_negative_layer_thickness_refuses_the_edit() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Session::new();

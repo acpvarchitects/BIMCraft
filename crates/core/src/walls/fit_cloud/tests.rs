@@ -13,6 +13,21 @@ fn grid_interval_count_is_stable_across_micron_endpoint_rounding() {
     assert_eq!(GridAxis::new(4000.01, 500.0).count(), 10);
 }
 
+#[test]
+fn orientation_preserves_an_inclined_scan_line_and_is_invariant_to_scan_order() {
+    let size = P2(1000.0, 1000.0);
+    let inclined: Vec<_> = (0..60).map(|i| (P2(f64::from(i), 500.0), -42.0 + f64::from(i) * 2.0)).collect();
+    let upright: Vec<_> = (13..=27).flat_map(|u| (0..=10).map(move |v| (P2(f64::from(u) * 25.0, f64::from(v) * 25.0), 42.0))).collect();
+    let floor: Vec<_> = (13..=27).flat_map(|u| (15..=40).map(move |n| (P2(f64::from(u) * 25.0, 0.0), f64::from(n) * 5.0))).collect();
+    let points: Vec<_> = inclined.iter().chain(&upright).chain(&floor).copied().collect();
+    let initial = orientation::Orientation::measure(size, [2, 2], points.iter().copied());
+    let permuted = points.iter().step_by(2).chain(points.iter().skip(1).step_by(2).rev()).copied();
+    let reordered = orientation::Orientation::measure(size, [2, 2], permuted);
+    assert!(inclined.iter().chain(&upright).all(|&(uv, offset)| initial.accepts(uv, offset)));
+    assert!(floor.iter().all(|&(uv, offset)| !initial.accepts(uv, offset)));
+    assert!(points.iter().all(|&(uv, offset)| initial.accepts(uv, offset) == reordered.accepts(uv, offset)));
+}
+
 fn wall() -> (Session, Id, PointCloud) {
     let mut s = Session::new();
     let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();

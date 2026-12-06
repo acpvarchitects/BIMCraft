@@ -8,6 +8,8 @@ use super::{Axis, Hole};
 use crate::geom::P2;
 use crate::model::{Element, Id, MAX_COORD, MAX_SHAPE_POINTS, Model, PointCloud, Shape, ShapePoint, TOL, Wall};
 
+mod orientation;
+
 /// Default spacing between wall face controls, in millimetres.
 pub const DEFAULT_SPACING: f64 = 500.0;
 /// Default normal distance from the nominal face within which to consider scan points, in millimetres.
@@ -177,6 +179,9 @@ pub(crate) fn fit(m: &Model, who: &str, wall_id: Id, face: Face, cloud: &PointCl
         }
         Some((P2(station.clamp(0.0, size.0), height.clamp(0.0, size.1)), offset))
     };
+    let orientation =
+        orientation::Orientation::measure(size, [u.intervals, v.intervals], scan.points().iter().copied().filter_map(project));
+    let eligible = |raw| project(raw).filter(|&(at, offset)| orientation.accepts(at, offset));
 
     let mut cells: Vec<_> = (0..total_cells)
         .map(|index| {
@@ -186,7 +191,7 @@ pub(crate) fn fit(m: &Model, who: &str, wall_id: Id, face: Face, cloud: &PointCl
         })
         .collect();
     for &point in scan.points() {
-        if let Some((P2(s, h), offset)) = project(point) {
+        if let Some((P2(s, h), offset)) = eligible(point) {
             let index = v.nearest(h) * u.count() + u.nearest(s);
             if let Some(cell) = &mut cells[index].1 {
                 cell.add(point, offset);
@@ -210,7 +215,7 @@ pub(crate) fn fit(m: &Model, who: &str, wall_id: Id, face: Face, cloud: &PointCl
         }
     }
     if covered_cells == 0 {
-        return Err(format!("{who}: no scan points support controls on the {} face within {reach} mm", face.name()));
+        return Err(format!("{who}: no scan points support controls on the {} face within {}", face.name(), m.with_unit(reach)));
     }
 
     let mut candidate = wall.clone();
@@ -226,7 +231,7 @@ pub(crate) fn fit(m: &Model, who: &str, wall_id: Id, face: Face, cloud: &PointCl
     let faceted_index = field.facet_index().is_none().then(|| FacetIndex::new(&field.facets));
     let mut matched_points = 0;
     let (mut sum_squared, mut max_mm) = (0.0, 0.0_f64);
-    for (at, measured) in scan.points().iter().copied().filter_map(project) {
+    for (at, measured) in scan.points().iter().copied().filter_map(eligible) {
         let plane = faceted_index.as_ref().map_or_else(|| field.plane(at), |index| index.plane(&field.facets, size, at));
         let deviation = (measured - plane.at(at)).abs();
         sum_squared += deviation * deviation;
