@@ -179,12 +179,17 @@ controls and the deviation report. A surface at about 33° or less to the nomina
 masonry. The fit may retain that surface. Inspect the fit at those junctions, especially with a long search distance.
 A shorter search distance or a manually placed face point can keep the fitted surface on the masonry.
 
-**Projecting masonry.** Where the survey shows a projection with angled sides, the fit measures its depth from
-the surrounding wall face. Relief up to 100 mm deep can be part of the fitted face. The fit follows the main
-wall past deeper projections, even if they flatten at the front or return to the wall on the other side. Model
-deeper relief, such as a buttress or projecting pier, separately. Increasing the search distance does not raise
-the 100 mm limit. For relief near that depth, inspect the preview at a control spacing fine enough to show the
-crest and both sides. Scan noise and widely spaced controls can affect the fitted profile.
+**Bows and steps.** The fit follows a continuous, rounded bow in the masonry up to the selected search distance,
+including its flanks and crest. On a stepped wall, the plane covering the larger observed area of the face is
+the reference. A broad raised plinth can therefore be the main face, even when the lower plane has more scan
+points. Controls come from measured returns. Where the accepted face is hidden, the fit leaves the area
+without a measured control.
+
+For a projection with flat angled or square sides, the fit measures the depth from that reference face.
+Relief up to 100 mm can be part of the fitted wall. Model deeper features such as a flat-fronted buttress,
+pier or corbel separately. Extending the search distance can capture a deeper smooth bow. The 100 mm limit
+for a stepped projection stays the same. Near that limit, preview at a control spacing fine enough to resolve
+the crest and both sides. Scan noise and widely spaced controls can affect the fitted profile.
 
 **Sparse photogrammetry.** When both the wall and adjoining surfaces are sampled about 20–50 mm apart, the fit
 cannot reliably filter out angled surfaces. Returns from adjoining walls, floors or reveals can set a control as

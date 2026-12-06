@@ -147,6 +147,59 @@ fn a_shallow_ridge_keeps_its_crest_when_rotated_or_noisy() {
     }
 }
 
+#[test]
+fn orientation_keeps_returns_on_both_sides_of_a_shallow_square_top_corbel() {
+    let size = P2(1000.0, 3000.0);
+    let sample = |u: i32, v: i32| {
+        // Jitter the scan grid and vary the depth independently of the profile.
+        let u_at = (f64::from(u) + f64::from((123 * u + 177 * v) % 29) / 60.0).min(size.0);
+        let v_at = (f64::from(v) + f64::from((187 * u + 149 * v) % 31) / 64.0).min(size.1);
+        let rise = if v_at <= 2350.0 { (v_at - 2000.0).clamp(0.0, 50.0) } else { 0.0 };
+        let noise = f64::from((17 * u + 37 * v).rem_euclid(11) - 5);
+        (P2(u_at, v_at), 60.0 + rise + noise)
+    };
+    let points: Vec<_> = (0..=1000).step_by(5).flat_map(|u| (0..=3000).step_by(5).map(move |v| sample(u, v))).collect();
+    let fit = orientation::Orientation::measure(size, points.iter().copied());
+    for (lo, hi) in [(2050.0, 2300.0), (2350.0, 2375.0), (2375.0, 2437.5)] {
+        let returns = points.iter().filter(|&&(at, _)| lo < at.1 && at.1 < hi);
+        let retained = returns.clone().filter(|&&(at, depth)| fit.accepts(at, depth)).count();
+        let total = returns.count();
+        assert!(retained * 100 >= 99 * total, "heights {lo}–{hi} mm: kept {retained} of {total} returns");
+    }
+}
+
+#[test]
+fn a_square_step_can_fall_exactly_between_evidence_cells() {
+    let size = P2(1000.0, 500.0);
+    for (width, height) in [(625.0, 110.0), (250.0, 110.0), (625.0, 80.0)] {
+        let points = (0..200).flat_map(|u| {
+            (0..100).map(move |v| {
+                let at = P2(2.0 + f64::from(u) * 5.0, 2.0 + f64::from(v) * 5.0);
+                let raised = (125.0..125.0 + width).contains(&at.0);
+                (at, if raised { 60.0 + height } else { 60.0 })
+            })
+        });
+        let fit = orientation::Orientation::measure(size, points.clone());
+        for (at, depth) in points {
+            let on_majority = (depth > 60.0) == (width > size.0 * 0.5);
+            assert_eq!(fit.accepts(at, depth), height <= 100.0 || on_majority);
+        }
+    }
+}
+
+#[test]
+fn an_unrelated_crossing_does_not_hide_a_square_step() {
+    let size = P2(4000.0, 500.0);
+    let mut wall = (0..4000)
+        .step_by(5)
+        .flat_map(|u| (0..500).step_by(5).map(move |v| (P2(f64::from(u) + 2.5, f64::from(v) + 2.5), if u < 1500 { 60.0 } else { 200.0 })));
+    let mut crossing =
+        (60..260).step_by(2).flat_map(|d| (100..350).step_by(2).map(move |v| (P2(650.0 + f64::from(d - 60), f64::from(v)), f64::from(d))));
+    let fit = orientation::Orientation::measure(size, wall.clone().chain(crossing.clone()));
+    assert!(wall.all(|(at, depth)| fit.accepts(at, depth) == (at.0 >= 1500.0)));
+    assert!(crossing.all(|(at, depth)| !fit.accepts(at, depth)));
+}
+
 fn wall() -> (Session, Id, PointCloud) {
     let mut s = Session::new();
     let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();

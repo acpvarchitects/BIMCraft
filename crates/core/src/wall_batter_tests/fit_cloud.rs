@@ -351,7 +351,10 @@ fn a_fit_rejects_an_oblique_junction_where_it_occludes_the_wall_end_at_each_cont
 }
 
 fn scan_uniform() -> impl FnMut() -> f64 {
-    let mut seed = 0x1234567_u64;
+    scan_uniform_from(0x1234567)
+}
+
+fn scan_uniform_from(mut seed: u64) -> impl FnMut() -> f64 {
     move || {
         seed ^= seed << 13;
         seed ^= seed >> 7;
@@ -530,6 +533,150 @@ fn a_fit_compares_angled_relief_to_the_measured_wall_depth() {
     // while their crests are still less than 100 mm from nominal.
     check_projecting_profile("120 mm reconverging pier", -120.0, |u| (120.0 - (u - 2000.0).abs()).max(0.0), false);
     check_projecting_profile("130 mm trapezoid buttress", -35.0, |u| (380.0 - (u - 2000.0).abs()).clamp(0.0, 130.0), false);
+}
+
+#[test]
+fn a_noisy_square_top_corbel_keeps_the_crest_and_wall_above_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    let mut uniform = scan_uniform_from(0x0f1f_2f3f);
+    let mut samples = noisy_wall_scan(3000, 5, &mut uniform, |_, _| true);
+    // The soffit rises at 45° to a 300 mm flat front and the top drops
+    // directly back to the main wall. Scan depth has 3 mm Gaussian noise.
+    for [_, y, v] in &mut samples {
+        if *v <= 2350.0 {
+            *y += (*v - 2000.0).clamp(0.0, 50.0);
+        }
+    }
+    let count = samples.len() as u64;
+    let cloud = placed_scan(&mut s, &dir.path().join("corbel.xyz"), samples);
+    let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
+    let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
+    for (height, expected) in [(1900.0, 60.0), (2125.0, 110.0), (2250.0, 110.0), (2375.0, 60.0), (2500.0, 60.0)] {
+        let measured = offsets(P2(2000.0, height));
+        assert!(near(measured, expected, 5.0), "at height {height}: {measured} mm, expected {expected} mm");
+    }
+    // A fitted control can look right even when the fit discards a full
+    // strip of the scan just above the square edge.
+    let matched = fitted["matched_points"].as_u64().unwrap();
+    assert!(matched * 100 >= count * 99, "{matched} of {count} wall returns: {fitted}");
+}
+
+#[test]
+fn a_noisy_pilaster_respects_the_projection_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    for (rise, flank_run) in [(90, 90), (100, 0), (110, 0)] {
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        let mut uniform = scan_uniform();
+        let mut samples = noisy_wall_scan(3000, 5, &mut uniform, |u, _| !(2000.0..=2300.0).contains(&u));
+        let wall_count = samples.len() as u64;
+        let slope = if flank_run == 0 { f64::INFINITY } else { 1.0 };
+        for (station, flank) in [(2000.0, slope), (2300.0, -slope)] {
+            add_oblique_scan(&mut samples, &mut uniform, station, flank, 60..=60 + rise, 0..=3000);
+        }
+        let first = f64::from(2000 + flank_run + 5);
+        let last = f64::from(2300 - flank_run - 5);
+        let top = noisy_wall_scan(3000, 5, &mut uniform, |u, _| (first..=last).contains(&u));
+        samples.extend(top.into_iter().map(|[u, y, v]| [u, y + f64::from(rise), v]));
+        let count = samples.len() as u64;
+        let cloud = placed_scan(&mut s, &dir.path().join(format!("pilaster-{rise}.xyz")), samples);
+        let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
+        let w = wall_of(&s, id);
+        let offsets = shape::face_offsets(&s.model, w, Face::Exterior);
+        for at in [P2(1875.0, 1500.0), P2(2500.0, 1500.0)] {
+            let measured = offsets(at);
+            assert!(near(measured, 60.0, 3.0), "{rise} mm rise at {at:?}: main wall is {measured} mm");
+        }
+        let crest = offsets(P2(2125.0, 1500.0));
+        let matched = fitted["matched_points"].as_u64().unwrap();
+        if rise <= 100 {
+            assert!(near(crest, 60.0 + f64::from(rise), 5.0), "{rise} mm rise: fitted crest is {crest} mm");
+            assert!(matched * 100 >= count * 97, "{rise} mm rise: {matched} of {count} returns retained");
+        } else {
+            assert!(near(crest, 60.0, 5.0), "{rise} mm rise: rejected face reaches {crest} mm");
+            assert!(
+                (wall_count * 99 / 100..=wall_count * 103 / 100).contains(&matched),
+                "{rise} mm rise: {matched} matches, wall {wall_count}"
+            );
+            let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+            assert!(controls.iter().all(|p| p.at.0 != 2125.0), "{rise} mm rise created a control on the projecting face");
+        }
+    }
+}
+
+#[test]
+fn a_fit_keeps_the_crest_and_both_flanks_of_smooth_wall_bowing() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, dome) in [("arc", false), ("dome", true)] {
+        let rise = |u: f64, v: f64| {
+            let along = (u - 2000.0).abs();
+            let radius = if dome { along.hypot(v - 1500.0) } else { along };
+            if radius < 300.0 { (375.0_f64.powi(2) - radius.powi(2)).sqrt() - 225.0 } else { 0.0 }
+        };
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        let mut uniform = scan_uniform();
+        let mut samples = noisy_wall_scan(3000, 5, &mut uniform, |_, _| true);
+        for [u, y, v] in &mut samples {
+            *y += rise(*u, *v);
+        }
+        let count = samples.len() as u64;
+        let cloud = placed_scan(&mut s, &dir.path().join(format!("{name}.xyz")), samples);
+        let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
+        let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
+        for at in [
+            P2(1500.0, 1500.0),
+            P2(1750.0, 1500.0),
+            P2(1875.0, 1500.0),
+            P2(2000.0, 1250.0),
+            P2(2000.0, 1500.0),
+            P2(2000.0, 1750.0),
+            P2(2125.0, 1500.0),
+            P2(2250.0, 1500.0),
+            P2(2500.0, 1500.0),
+        ] {
+            let expected = 60.0 + rise(at.0, at.1);
+            let measured = offsets(at);
+            assert!(near(measured, expected, 10.0), "{name} at {at:?}: {measured} mm, expected {expected} mm");
+        }
+        let matched = fitted["matched_points"].as_u64().unwrap();
+        assert!(matched * 100 >= count * 99, "{name} retained {matched} of {count} wall returns: {fitted}");
+    }
+}
+
+#[test]
+fn a_fit_uses_the_larger_surface_when_the_lower_surface_has_more_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    let mut uniform = scan_uniform();
+    // The raised surface covers 2500 of the 4000 mm wall. Scan the lower
+    // surface more densely so that it has more returns despite its smaller area.
+    let mut samples = noisy_wall_scan(3000, 5, &mut uniform, |u, _| !(1150.0..=3650.0).contains(&u));
+    let lower_count = samples.iter().filter(|[u, _, _]| *u < 1000.0 || *u > 3800.0).count();
+    for [u, y, _] in &mut samples {
+        *y += 110.0 * ((*u - 1000.0).min(3800.0 - *u) / 150.0).clamp(0.0, 1.0);
+    }
+    let raised = noisy_wall_scan(3000, 10, &mut uniform, |u, _| (1150.0..=3650.0).contains(&u));
+    assert!(lower_count > raised.len());
+    samples.extend(raised.into_iter().map(|[u, y, v]| [u, y + 110.0, v]));
+    let cloud = placed_scan(&mut s, &dir.path().join("raised-main-wall.xyz"), samples);
+    run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
+    let w = wall_of(&s, id);
+    let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+    for u in (1250..=3500).step_by(250).map(f64::from) {
+        for v in [250.0, 1500.0, 2750.0] {
+            let at = P2(u, v);
+            let control = controls.iter().find(|p| p.at == at).unwrap_or_else(|| panic!("missing raised wall control at {at:?}"));
+            assert!(near(control.z, 170.0, 4.0), "raised wall control at {at:?} is {} mm", control.z);
+        }
+    }
+    assert!(
+        controls.iter().all(|p| p.at.0 > 875.0 && p.at.0 < 3875.0),
+        "authored controls in the sampled lower surface away from the transitions"
+    );
 }
 
 #[test]
