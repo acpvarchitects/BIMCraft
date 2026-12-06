@@ -54,7 +54,7 @@ use crate::lang::{t, tf};
 use crate::sketch3d::Plane;
 use crate::style::{canvas_pal, pal};
 use crate::triad::Ask;
-use crate::wall_face_shape::{self, Grip as WallGrip, Mode as WallShapeMode, Preview as WallGripPreview};
+use crate::wall_face_shape::{self, Grip as WallGrip, Mode as WallShapeMode, Pick as WallShapePick, Preview as WallGripPreview};
 use crate::workplane::Picking;
 use crate::{BimApp, Status, Tool, icon_button};
 
@@ -1798,7 +1798,7 @@ impl BimApp {
                 *model = self.view_model();
             } else if now.is_some() && !drag.dragged {
                 let (face, at) = drag.grip.point();
-                self.wall_face_shape_click(None, Some((face, crate::shape::Sub::Point(at))));
+                self.wall_face_shape_click(None, Some(WallShapePick { face, sub: Some(crate::shape::Sub::Point(at)) }));
             }
         } else if down {
             self.orbit.wall_grip = WallGripInput::Held(drag);
@@ -2792,7 +2792,17 @@ impl BimApp {
             let lit = if editing && !wall_grip_captured { hover.and_then(sub) } else { None };
             let point = if editing { None } else { hover.and_then(aim) };
             view.draw(&p, mode, lit, point, visible, o.wall_grip_preview());
-            wall_shape_click = click.map(|at| if editing { (None, sub(at)) } else { (aim(at).map(|(face, (q, _))| (face, q)), None) });
+            wall_shape_click = click.map(|at| {
+                if editing {
+                    let pick = match sub(at) {
+                        Some((face, sub)) => Some(WallShapePick { face, sub: Some(sub) }),
+                        None => face_at(at).filter(|&face| view.can_edit(face)).map(|face| WallShapePick { face, sub: None }),
+                    };
+                    (None, pick)
+                } else {
+                    (aim(at).map(|(face, (q, _))| (face, q)), None)
+                }
+            });
         }
         let click = click.filter(|_| shaping.is_none() && !matches!(self.tool, Tool::WallFaceShape(..)));
         // While sketching here a click is the sketch's, with what's under it for Pick Walls and Pick Lines.

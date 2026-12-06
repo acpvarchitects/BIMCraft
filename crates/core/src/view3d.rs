@@ -374,7 +374,6 @@ impl Solid {
     }
 
     /// Its triangles, as the scene would take them.
-    #[cfg(test)]
     pub(crate) fn triangles(&self) -> Vec<[P3; 3]> {
         let mut made = Vec::new();
         self.tris(&mut made);
@@ -1149,6 +1148,23 @@ pub(crate) fn lazy_points(m: &Model, id: Id, e: &Element, components: &mut crate
 /// cuts its rectangle.
 fn wall_solids(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Solid> {
     let voids = walls::host_voids_in(m, id, index);
+    let lofted = walls::slant::lofted(m, id, index);
+    let body = wall_body(m, id, index, lofted, &voids);
+    if lofted { body.into_iter().map(|s| shared_faces(m, s)).collect() } else { framed(m, id, body) }
+}
+
+/// Signed volume of the nominal wall body clipped by its custom cutters, before framing.
+pub(crate) fn net_wall_body_volume(m: &Model, id: Id, index: Option<&walls::Index>, voids: &[Vec<[P3; 3]>]) -> f64 {
+    wall_body(m, id, index, walls::slant::lofted(m, id, index), voids)
+        .iter()
+        .map(|solid| match solid {
+            Solid::Mesh { tris, .. } => walls::shape::volume(tris),
+            _ => walls::shape::volume(&solid.triangles()),
+        })
+        .sum()
+}
+
+fn wall_body(m: &Model, id: Id, index: Option<&walls::Index>, lofted: bool, voids: &[Vec<[P3; 3]>]) -> Vec<Solid> {
     // Lofted pieces, cut as a section cuts any mesh.
     let leaning = |voided: bool| -> Vec<Solid> {
         let pieces = if voided { walls::slant::pieces(m, id, true, index) } else { walls::slant::pieces_rect(m, id, index) };
@@ -1160,18 +1176,16 @@ fn wall_solids(m: &Model, id: Id, index: Option<&walls::Index>) -> Vec<Solid> {
             .collect()
     };
     // Slanted, or joined to a slanted wall at an end: its ends move as it rises.
-    if walls::slant::lofted(m, id, index) {
+    if lofted {
         let solids = leaning(true);
-        let solids = if voids.is_empty() { solids } else { cut_by_voids(id, WALL, solids, &voids).unwrap_or_else(|| leaning(false)) };
-        return solids.into_iter().map(|s| shared_faces(m, s)).collect();
+        return if voids.is_empty() { solids } else { cut_by_voids(id, WALL, solids, voids).unwrap_or_else(|| leaning(false)) };
     }
     let prisms = wall_prism_solids(m, id, walls::prisms_in(m, id, true, index), index);
-    let body = if voids.is_empty() {
+    if voids.is_empty() {
         prisms
     } else {
-        cut_by_voids(id, WALL, prisms, &voids).unwrap_or_else(|| wall_prism_solids(m, id, walls::prisms_rect_in(m, id, index), index))
-    };
-    framed(m, id, body)
+        cut_by_voids(id, WALL, prisms, voids).unwrap_or_else(|| wall_prism_solids(m, id, walls::prisms_rect_in(m, id, index), index))
+    }
 }
 
 /// Wall `id`'s `prisms` as solids: prisms, or of a shaped wall, each a mesh its faces' shapes bend, which sections cut.

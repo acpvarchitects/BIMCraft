@@ -37,6 +37,7 @@ use crate::geom::{self, P2};
 use crate::hosting::{FaceRole, piece_at};
 use crate::model::{Element, Floor, Guid, Id, Model, Roof};
 use crate::view3d::{P3, dot, sub, unit};
+use crate::walls::shape::FacetIndex;
 use crate::walls::{self, Axis, Plane};
 
 /// Which face of its element: see the module's notes. In commands and files a word (`"exterior"`) or, for a side,
@@ -137,6 +138,10 @@ impl Surface {
 
     /// The point at `uv`.
     pub fn point(&self, uv: P2) -> P3 {
+        self.point_with(uv, walls::shape::facet_plane)
+    }
+
+    fn point_with(&self, uv: P2, plane: impl FnOnce(&[([P2; 3], Plane)], P2, P2) -> Plane) -> P3 {
         match self {
             Surface::Plane { origin, u, v, .. } => std::array::from_fn(|i| origin[i] + u[i] * uv.0 + v[i] * uv.1),
             Surface::Side { axis, off, z0, .. } => {
@@ -144,7 +149,7 @@ impl Surface {
                 [q.0, q.1, z0 + uv.1]
             }
             Surface::FacetedSide { axis, off, z0, out, facets, size } => {
-                let d = walls::shape::facet_plane(facets, *size, uv).at(uv);
+                let d = plane(facets, *size, uv).at(uv);
                 let q = along(axis, uv.0, off + out * d);
                 [q.0, q.1, z0 + uv.1]
             }
@@ -158,6 +163,10 @@ impl Surface {
 
     /// The way the face looks at `uv`: a unit vector, out of the element.
     pub fn normal(&self, uv: P2) -> P3 {
+        self.normal_with(uv, walls::shape::facet_plane)
+    }
+
+    fn normal_with(&self, uv: P2, plane: impl FnOnce(&[([P2; 3], Plane)], P2, P2) -> Plane) -> P3 {
         match self {
             Surface::Plane { normal, .. } => *normal,
             Surface::Side { axis, out, .. } => {
@@ -166,7 +175,7 @@ impl Surface {
             }
             Surface::FacetedSide { axis, out, facets, size, .. } => {
                 let tangent = axis.tangent(0.0);
-                let gradient = walls::shape::facet_plane(facets, *size, uv).g;
+                let gradient = plane(facets, *size, uv).g;
                 let n = tangent.perp() * *out - tangent * gradient.0;
                 unit([n.0, n.1, -gradient.1])
             }
@@ -256,6 +265,8 @@ pub struct Chart {
     /// The face, openings and all, as convex pieces, each with how much its area in `(u, v)` is on the face: what
     /// [`Chart::measure`] reads.
     pieces: Vec<(Vec<P2>, f64)>,
+    /// Accelerates repeated picks, boundary intersections and survey decal clipping on a surveyed wall.
+    pub(crate) facet_index: Option<FacetIndex>,
     /// How far `u` goes before it comes round again, on a face that goes all the way round (a round column's side).
     period: Option<f64>,
 }
@@ -292,11 +303,15 @@ pub struct Frame {
 
 impl Chart {
     pub fn point(&self, uv: P2) -> P3 {
-        self.surface.point(uv)
+        self.surface.point_with(uv, |facets, size, q| self.plane_at(facets, size, q))
     }
 
     pub fn normal(&self, uv: P2) -> P3 {
-        self.surface.normal(uv)
+        self.surface.normal_with(uv, |facets, size, q| self.plane_at(facets, size, q))
+    }
+
+    fn plane_at(&self, facets: &[([P2; 3], Plane)], size: P2, q: P2) -> Plane {
+        self.facet_index.as_ref().map_or_else(|| walls::shape::facet_plane(facets, size, q), |index| index.plane(facets, size, q))
     }
 
     pub fn uv(&self, p: P3) -> P2 {
@@ -310,7 +325,7 @@ impl Chart {
         let n = self.normal(uv);
         let flat = |d: P3| unit(sub(d, n.map(|c| c * dot(d, n))));
         let (x, y) = if let Surface::FacetedSide { axis, out, facets, size, .. } = &self.surface {
-            let g = walls::shape::facet_plane(facets, *size, uv).g;
+            let g = self.plane_at(facets, *size, uv).g;
             let t = axis.tangent(0.0);
             let across = t.perp() * *out;
             let u = t + across * g.0;
@@ -333,6 +348,13 @@ impl Chart {
         self.period
     }
 
+    fn pieces_overlapping(&self, ring: &[P2]) -> Box<dyn Iterator<Item = &(Vec<P2>, f64)> + '_> {
+        match &self.facet_index {
+            Some(index) => Box::new(index.overlapping_ring(ring).into_iter().map(|i| &self.pieces[i])),
+            None => Box::new(self.pieces.iter()),
+        }
+    }
+
     /// What the outline `outline`, with `holes` in it, drawn in `(u, v)`, measures on the face ([`Measure`]). On a face
     /// that goes round, an outline across where `u` starts again measures as it lies.
     pub fn measure(&self, outline: &[P2], holes: &[Vec<P2>]) -> Measure {
@@ -351,21 +373,20 @@ impl Chart {
             None => vec![0.0],
         };
         let moved = |ring: &[P2], d: f64| -> Vec<P2> { ring.iter().map(|q| P2(q.0 + d, q.1)).collect() };
+        let rings: Vec<_> =
+            shifts.into_iter().map(|d| (moved(outline, d), holes.iter().map(|h| moved(h, d)).collect::<Vec<_>>())).collect();
         let within = |convex: &[&[P2]]| {
-            shifts
-                .iter()
-                .map(|d| overlap(&moved(outline, *d), convex) - holes.iter().map(|h| overlap(&moved(h, *d), convex)).sum::<f64>())
-                .sum::<f64>()
+            rings.iter().map(|(outer, holes)| overlap(outer, convex) - holes.iter().map(|h| overlap(h, convex)).sum::<f64>()).sum::<f64>()
         };
         let (mut area, mut flat) = (0.0, 0.0);
-        for (p, k) in &self.pieces {
+        for (p, k) in self.pieces_overlapping(outline) {
             let a = within(&[p]).max(0.0);
             flat += a;
             area += a * k;
         }
         let mut cut = 0.0;
         for o in self.openings.iter().flat_map(|o| walls::convex_pieces(o)) {
-            for (p, k) in &self.pieces {
+            for (p, k) in self.pieces_overlapping(&o) {
                 cut += within(&[&o, p]).max(0.0) * k;
             }
         }
@@ -381,7 +402,9 @@ impl Chart {
             match &self.surface {
                 Surface::Side { axis, .. } if axis.arc().is_some() => ts.extend(steps(a.dist(b), step)),
                 Surface::Round { .. } => ts.extend(steps(a.dist(b), step)),
-                Surface::FacetedSide { facets, .. } => ts.extend(walls::shape::facet_breaks(facets, a, b)),
+                Surface::FacetedSide { facets, .. } => ts.extend(
+                    self.facet_index.as_ref().map_or_else(|| walls::shape::facet_breaks(facets, a, b), |index| index.breaks(facets, a, b)),
+                ),
                 Surface::Plan { pieces, .. } if pieces.len() > 1 => {
                     for (r, _) in pieces {
                         ts.extend(geom::ring_edges(r).filter_map(|(c, d)| geom::crossing(a, b, c, d)));
@@ -496,7 +519,11 @@ impl Model {
                 })
                 .collect(),
         };
-        Some(Chart { element, face, surface, outline, openings, pieces, period })
+        let facet_index = match &surface {
+            Surface::FacetedSide { facets, .. } => Some(FacetIndex::new(facets)),
+            _ => None,
+        };
+        Some(Chart { element, face, surface, outline, openings, pieces, period, facet_index })
     }
 
     /// The faces element `element` has, as [`Model::face_chart`] resolves them: a wall's ends only where no other wall is

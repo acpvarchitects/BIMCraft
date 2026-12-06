@@ -1832,8 +1832,15 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 let axis_rep = w.add(format!("IFCSHAPEREPRESENTATION(#{axis},'Axis','Curve2D',(#{line}))"));
                 // Its outline swept up, mitred where it joins others as the plan's is; attached to a roof or a floor, with an
                 // edited profile, or taller than what it joins, a closed shell for each of its prisms.
-                // Shaped (a face battered), its solid as closed triangles, one face set a piece.
-                let shaped = if wl.shape.is_empty() { None } else { walls::shaped_meshes(m, id, &walls::prisms(m, id, false), None) };
+                // Shaped walls are closed triangle shells. Split a smooth wall at the opening boundaries so an IFC reader
+                // can subtract the opening without intersecting the entire tessellated wall face.
+                let shaped = if wl.shape.is_empty() {
+                    None
+                } else {
+                    let smooth = [&wl.shape.exterior, &wl.shape.interior].into_iter().flatten().any(walls::shape::FaceShape::is_smooth);
+                    let prisms = if smooth { walls::prisms_partitioned_at_openings(m, id) } else { walls::prisms(m, id, false) };
+                    walls::shaped_meshes(m, id, &prisms, None)
+                };
                 let shaped = shaped.map(|meshes| meshes.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>());
                 // Slanted, or joined to a slanted wall: the pieces it is lofted from, each a closed face set in its frame.
                 let pieces = shaped.or_else(|| walls::slant::lofted(m, id, None).then(|| walls::slant::pieces(m, id, false, None)));
@@ -2780,7 +2787,6 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let (u, way) = (axis.tangent(0.0), axis.tangent(middle));
         let centre = axis.at(middle, walls::centre(m, wl));
         let jamb = centre - way * (t.width / 2.0) - wl.start;
-        let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))));
         // The hole reaches 10 mm past both faces so it cuts cleanly; through a curved wall, past its bow too.
         let bow = axis.radius().map_or(0.0, |r| {
             let inner = r - m.thickness(wl) / 2.0 - walls::centre(m, wl).abs();
@@ -2811,15 +2817,26 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let lean = rate.abs() * (2.0 * (o.sill.abs() + t.height));
         let (thick, _) = walls::faces_at(m, wl, Some(m.own_base(wl)));
         let thick = (thick - walls::faces_at(m, wl, Some(m.own_base(wl))).1).max(m.thickness(wl));
+        // IFC2x3 requires a product on each placement. A custom void and its fill both get their own
+        // placement directly in the wall's frame, with no placement just to store the jamb transform.
+        let direct = |w: &mut Step, x, y| {
+            let p = jamb + way * x + way.perp() * y;
+            w.place(Some(wall_at), (p.dot(u), p.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))))
+        };
+        let at = (schema != Schema::Ifc2x3 || voids.is_empty()).then(|| direct(&mut w, 0.0, 0.0));
+        let placed = |w: &mut Step, x, y| {
+            if let Some(at) = at { w.place(Some(at), (x, y, 0.0), None) } else { direct(w, x, y) }
+        };
         let (opening_at, shape) = if voids.is_empty() {
             // Past a shaped wall's faces where they stand out farthest.
             let lean = lean + walls::shape::reach(m, wl);
             let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, thick + 20.0 + 2.0 * bow + 2.0 * lean));
-            (at, w.body(profile, 0.0, t.height, &[]))
+            (at.unwrap_or_else(|| direct(&mut w, 0.0, 0.0)), w.body(profile, 0.0, t.height, &[]))
         } else {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
             let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
-            (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+            let opening_at = placed(&mut w, t.width / 2.0, across);
+            (opening_at, w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
         };
         let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
         w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
@@ -2870,8 +2887,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     items.push(set);
                 }
                 let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
-                // Its own placement, at the opening's: one placement places one product.
-                (w.place(Some(at), (0.0, 0.0, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+                let fill_at = placed(&mut w, 0.0, 0.0);
+                (fill_at, w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             }
             (None, Some((pieces, _))) => {
                 let mut items = Vec::new();
@@ -2889,18 +2906,18 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     items.push(set);
                 }
                 let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
-                (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+                (placed(&mut w, t.width / 2.0, across), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             }
             (None, None) if rate != 0.0 => {
                 let ring =
                     |z: f64| [[0.0, -25.0], [t.width, -25.0], [t.width, 25.0], [0.0, 25.0]].map(|[x, y]| leaning([x, y, z])).to_vec();
                 let set = w.faceset(&walls::slant::closed(ring(0.0), ring(t.height)));
                 let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',(#{set}))", w.body));
-                (w.place(Some(at), (0.0, 0.0, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+                (placed(&mut w, 0.0, 0.0), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             }
             (None, None) => {
                 let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, 50.0));
-                (w.place(Some(at), (0.0, 0.0, 0.0), None), w.body(profile, 0.0, t.height, &[]))
+                (placed(&mut w, 0.0, 0.0), w.body(profile, 0.0, t.height, &[]))
             }
         };
         let (h, wd) = (real(t.height), real(t.width));

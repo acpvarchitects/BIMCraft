@@ -149,6 +149,49 @@ fn a_survey_area_lies_on_its_face_in_3d_in_its_colour() {
 }
 
 #[test]
+fn smooth_wall_survey_decal_follows_the_bulge_and_keeps_its_hole() {
+    use crate::view3d::{cross, dot, sub};
+
+    let mut s = Session::new();
+    let wall = first(&run(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"height":3000})));
+    run(&mut s, "add_wall_face_point", json!({"id":wall,"face":"exterior","at":[2000,1500],"z":300}));
+    run(&mut s, "type", json!({"category":"window","name":"Survey window","width":900,"height":1200,"sill":900}));
+    run(&mut s, "window", json!({"wall":wall,"offset":2800,"type":"Survey window"}));
+    let survey = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host":wall,"face":"exterior","outline":[[0,0],[4000,0],[4000,3000],[0,3000]],
+               "holes":[[[500,500],[500,1000],[1000,1000],[1000,500]]]}),
+    ));
+    for smooth in [false, true] {
+        if smooth {
+            run(&mut s, "edit_wall_face_shape", json!({"id":wall,"face":"exterior","smooth":true}));
+        }
+        let a = area(&s, survey);
+        let chart = s.model.face_chart(a.host, a.face).unwrap();
+        let mut projected_area = 0.0;
+        let mut drawn_area = 0.0;
+        for tri in s.model.survey_decal(a) {
+            let mid = std::array::from_fn(|i| (tri[0][i] + tri[1][i] + tri[2][i]) / 3.0);
+            let uv = chart.uv(mid);
+            let on = chart.point(uv);
+            let n = chart.normal(uv);
+            let gap = (0..3).map(|i| (mid[i] - on[i]) * n[i]).sum::<f64>();
+            assert!(gap > 0.0 && gap <= crate::survey_area::LIFT + 1e-6, "smooth={smooth} at {uv:?}: {gap}");
+            assert!(!(uv.0 > 500.0 && uv.0 < 1000.0 && uv.1 > 500.0 && uv.1 < 1000.0));
+            let normal = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+            assert!(dot(normal, n) > 0.0);
+            drawn_area += dot(normal, normal).sqrt() * 0.5;
+            projected_area += crate::geom::area(&tri.map(|p| chart.uv(p))).abs();
+        }
+        let expected = 4000.0 * 3000.0 - 500.0 * 500.0 - 900.0 * 1200.0;
+        assert!((projected_area - expected).abs() < 0.01, "{projected_area}");
+        let measured = chart.measure(&a.outline, &a.holes);
+        assert!((drawn_area - (measured.area - measured.cut)).abs() < 0.01, "{drawn_area} vs {measured:?}");
+    }
+}
+
+#[test]
 fn a_curved_walls_area_follows_its_face_in_3d() {
     let mut s = Session::new();
     let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "arc": 120, "height": 3000})));

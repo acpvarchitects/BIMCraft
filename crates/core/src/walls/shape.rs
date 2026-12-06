@@ -1,7 +1,11 @@
-//! A wall's two side faces can have independent batter profiles or a surveyed surface of flat facets.
+//! A wall's two side faces can have independent batter profiles or surfaces interpolated from surveyed points.
 //! Displacement is measured out from the nominal face at a station along the axis and a height above base.
 //! The designated variable layer absorbs the change while the other layers retain their thickness. The wall's
 //! prisms, caps and openings deform together, and attached ends slide along their joins.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -9,9 +13,11 @@ use super::{Axis, Plane};
 use crate::geom::{self, P2};
 use crate::model::{Function, Id, Layer, MAX_COORD, Model, Shape, Wall};
 
-use super::shape_points::PointField;
-pub use super::shape_points::{face_offset_at, face_outline, face_point, face_point_with_offset, face_triangles, face_uv, points_error};
-pub(crate) use super::shape_points::{face_offsets, facet_breaks, facet_plane};
+use super::shape_points::{EPS, PointField};
+pub(crate) use super::shape_points::{FacetIndex, facet_breaks, facet_plane};
+pub use super::shape_points::{
+    face_offset_at, face_offsets, face_outline, face_point, face_point_with_offset, face_triangles, face_uv, points_error,
+};
 
 /// The most points a face's profile may list.
 pub const MAX_PROFILE: usize = 64;
@@ -34,7 +40,7 @@ impl WallShape {
     }
 
     pub fn has_points(&self) -> bool {
-        [&self.exterior, &self.interior].into_iter().any(|f| matches!(f, Some(FaceShape::Points(_))))
+        [&self.exterior, &self.interior].into_iter().flatten().any(|f| f.points().is_some())
     }
 
     pub fn face(&self, face: Face) -> &Option<FaceShape> {
@@ -76,15 +82,39 @@ pub enum FaceShape {
     Batter(Batter),
     /// Points and split lines in (station, height above base), with each point's `z` measured outward.
     Points(Shape),
+    /// Smooth interpolation of the same controls, with split lines kept as creases.
+    Smooth(Shape),
 }
 
 impl FaceShape {
+    pub fn from_points(shape: Shape, smooth: bool) -> Self {
+        if smooth { Self::Smooth(shape) } else { Self::Points(shape) }
+    }
+
+    pub fn points(&self) -> Option<&Shape> {
+        match self {
+            Self::Points(shape) | Self::Smooth(shape) => Some(shape),
+            Self::Batter(_) => None,
+        }
+    }
+
+    pub fn points_mut(&mut self) -> Option<&mut Shape> {
+        match self {
+            Self::Points(shape) | Self::Smooth(shape) => Some(shape),
+            Self::Batter(_) => None,
+        }
+    }
+
+    pub fn is_smooth(&self) -> bool {
+        matches!(self, Self::Smooth(_))
+    }
+
     /// How far the batter stands out along its normal, `h` mm above the wall's base. For a face shaped by points,
     /// use [`face_offset_at`] to evaluate the displacement at a station and height.
     pub fn offset(&self, h: f64, height: f64) -> f64 {
         match self {
             FaceShape::Batter(b) => b.offset(h, height),
-            FaceShape::Points(_) => 0.0,
+            FaceShape::Points(_) | FaceShape::Smooth(_) => 0.0,
         }
     }
 
@@ -92,7 +122,7 @@ impl FaceShape {
     pub fn knots(&self) -> Vec<f64> {
         match self {
             FaceShape::Batter(b) => b.profile.iter().map(|p| p[0]).collect(),
-            FaceShape::Points(_) => Vec::new(),
+            FaceShape::Points(_) | FaceShape::Smooth(_) => Vec::new(),
         }
     }
 }
@@ -213,6 +243,55 @@ struct Cap {
     lines: [Option<(P2, P2)>; 2],
     /// The shaped wall it ends on, through its face: that wall's deformation, and its face's offset.
     host: Option<(Box<Shaper>, f64)>,
+    projection: OnceLock<Option<CapProjection>>,
+}
+
+/// A shaped host face projected back along a straight branch to its nominal join plane.
+struct CapProjection {
+    field: PointField,
+    shear: f64,
+    nominal: f64,
+    start: f64,
+    covered: [f64; 2],
+}
+
+impl CapProjection {
+    fn new(host: &Shaper, nominal: f64, way: P2) -> Option<Self> {
+        let exterior = host.bounds.first().is_some_and(|off| *off == nominal);
+        let field = host.fields[usize::from(!exterior)].as_ref().filter(|f| f.is_smooth())?;
+        let along = host.axis.tangent(0.0);
+        let across = along.cross(way);
+        if across.abs() < 1e-8 || along.dot(way).abs() < 1e-8 {
+            return None;
+        }
+        let shear = along.dot(way) / across;
+        let (field, start, covered) = field.project_cap(if exterior { -shear } else { shear })?;
+        Some(Self { field, shear, nominal, start, covered: covered.map(|s| s - start) })
+    }
+
+    fn uv(&self, host: &Shaper, p: [f64; 3]) -> P2 {
+        let u = host.axis.tangent(0.0);
+        let delta = P2(p[0], p[1]) - host.axis.start;
+        let (at, off) = (delta.dot(u), delta.dot(u.perp()));
+        P2(at - self.shear * (off - self.nominal) - self.start, p[2] - host.base)
+    }
+
+    fn covers(&self, host: &Shaper, p: [f64; 3]) -> bool {
+        let P2(s, h) = self.uv(host, p);
+        s >= self.covered[0] - 1e-7 && s <= self.covered[1] + 1e-7 && h >= -1e-7 && h <= host.height + 1e-7
+    }
+}
+
+struct ProjectedField<'a> {
+    wall: &'a Shaper,
+    field: &'a PointField,
+    cap: Option<&'a CapProjection>,
+}
+
+impl ProjectedField<'_> {
+    fn uv(&self, p: [f64; 3]) -> P2 {
+        self.cap.map_or_else(|| self.wall.uv(p), |cap| cap.uv(self.wall, p))
+    }
 }
 
 /// What a point of a ring is to the deformation: any point; or at a cap's corner where a neighbour's face line runs on,
@@ -234,10 +313,8 @@ impl Shaper {
     }
 
     fn own(m: &Model, w: &Wall) -> Shaper {
-        let fields = [Face::Exterior, Face::Interior].map(|face| match w.shape.face(face) {
-            Some(FaceShape::Points(s)) => PointField::new(face_outline(m, w), s).ok(),
-            _ => None,
-        });
+        let fields = [Face::Exterior, Face::Interior]
+            .map(|face| w.shape.face(face).as_ref().and_then(|shape| PointField::for_face(face_outline(m, w), shape)));
         Self::with_fields(m, w, fields)
     }
 
@@ -272,7 +349,7 @@ impl Shaper {
                 let (ext, int) = super::faces(m, o);
                 Some((Box::new(s), if left { ext } else { int }))
             });
-            Cap { ring, lines, host }
+            Cap { ring, lines, host, ..Cap::default() }
         });
         if w.shape.is_empty() && caps.iter().all(|c| c.host.is_none()) {
             return None;
@@ -371,13 +448,32 @@ impl Shaper {
         )
     }
 
+    fn projected_fields(&self, points: impl Iterator<Item = [f64; 3]> + Clone) -> Vec<ProjectedField<'_>> {
+        let mut fields: Vec<_> = self.fields.iter().flatten().map(|field| ProjectedField { wall: self, field, cap: None }).collect();
+        let straight_and_plain =
+            self.axis.arc().is_none() && self.fields.iter().all(Option::is_none) && self.exterior.is_none() && self.interior.is_none();
+        for cap in &self.caps {
+            let Some((host, nominal)) = &cap.host else { continue };
+            let projected = straight_and_plain
+                .then(|| cap.projection.get_or_init(|| CapProjection::new(host, *nominal, self.axis.tangent(0.0))).as_ref())
+                .flatten()
+                .filter(|projection| points.clone().all(|p| projection.covers(host, p)));
+            if let Some(projection) = projected {
+                fields.push(ProjectedField { wall: host, field: &projection.field, cap: Some(projection) });
+            } else {
+                fields.extend(host.fields.iter().flatten().map(|field| ProjectedField { wall: host, field, cap: None }));
+            }
+        }
+        fields
+    }
+
     fn spatial(&self) -> bool {
         self.fields().next().is_some()
     }
 
-    fn facets(&self, n: usize) -> Vec<super::shape_points::Facet> {
+    fn facets(&self, n: usize) -> Cow<'_, [super::shape_points::Facet]> {
         if let Some(field) = &self.fields[n] {
-            return field.facets.clone();
+            return Cow::Borrowed(&field.facets);
         }
         let face = if n == 0 { &self.exterior } else { &self.interior };
         let mut heights = vec![0.0];
@@ -385,20 +481,25 @@ impl Shaper {
         heights.push(self.height);
         let length = self.axis.length();
         let shift = |h| face.as_ref().map_or(0.0, |f| f.offset(h, self.height));
-        heights
-            .windows(2)
-            .flat_map(|h| {
-                let (lo, hi) = (h[0], h[1]);
-                let g = (shift(hi) - shift(lo)) / (hi - lo);
-                let plane = Plane { z: shift(lo) - g * lo, g: P2(0.0, g) };
-                let (a, b, c, d) = (P2(0.0, lo), P2(length, lo), P2(length, hi), P2(0.0, hi));
-                [([a, b, c], plane), ([a, c, d], plane)]
-            })
-            .collect()
+        Cow::Owned(
+            heights
+                .windows(2)
+                .flat_map(|h| {
+                    let (lo, hi) = (h[0], h[1]);
+                    let g = (shift(hi) - shift(lo)) / (hi - lo);
+                    let plane = Plane { z: shift(lo) - g * lo, g: P2(0.0, g) };
+                    let (a, b, c, d) = (P2(0.0, lo), P2(length, lo), P2(length, hi), P2(0.0, hi));
+                    [([a, b, c], plane), ([a, c, d], plane)]
+                })
+                .collect(),
+        )
     }
 
     fn thickness(&self, nominal: f64) -> (f64, f64, f64) {
-        super::shape_points::thickness(&self.facets(0), &self.facets(1), nominal, self.axis.length() * self.height)
+        let (exterior, interior) = (self.facets(0), self.facets(1));
+        let index = self.fields[1].as_ref().and_then(PointField::facet_index);
+        let fallback = (index.is_none() && self.fields[0].as_ref().is_some_and(PointField::is_smooth)).then(|| FacetIndex::new(&interior));
+        super::shape_points::thickness(&exterior, &interior, index.or(fallback.as_ref()), nominal, self.axis.length() * self.height)
     }
 
     fn intersect_face(&self, face: f64, z: f64, original: P2, a: P2, way: P2) -> Option<P2> {
@@ -538,10 +639,12 @@ impl Shaper {
         let expanded;
         let ring = if self.spatial() && ring.len() >= 2 {
             let mut points = Vec::new();
+            let field_projections = self.projected_fields(ring.iter().map(|p| [p.0, p.1, z]));
             let mut last = ring[0];
             for (a, b) in geom::ring_edges(ring).take(if closed { ring.len() } else { ring.len() - 1 }) {
                 points.push(a);
-                let mut breaks: Vec<_> = self.fields().flat_map(|(s, f)| f.breaks(s.uv([a.0, a.1, z]), s.uv([b.0, b.1, z]))).collect();
+                let mut breaks: Vec<_> =
+                    field_projections.iter().flat_map(|f| f.field.breaks(f.uv([a.0, a.1, z]), f.uv([b.0, b.1, z]))).collect();
                 breaks.sort_by(f64::total_cmp);
                 points.extend(breaks.into_iter().map(|k| a + (b - a) * k));
                 last = b;
@@ -657,18 +760,20 @@ impl Shaper {
             return tris.iter().map(|t| t.map(place)).collect();
         }
         let knots = self.knots();
-        let fields: Vec<_> = self.fields().collect();
+        let fields = self.projected_fields(tris.iter().flatten().copied());
+        let mut vertices = fields.iter().any(|f| f.field.is_smooth()).then(MeshVertices::default);
         let mut out = Vec::new();
         for t in tris {
             let mut pieces = vec![t.to_vec()];
             for &z in &knots {
                 pieces = pieces.into_iter().flat_map(|p| super::shape_points::split(p, |q| q[2] - z)).collect();
             }
-            for &(s, f) in &fields {
-                pieces = pieces.into_iter().flat_map(|p| f.partition(&p, |q| s.uv(q))).collect();
+            for f in &fields {
+                pieces = pieces.into_iter().flat_map(|p| f.field.partition(&p, |q| f.uv(q))).collect();
             }
             for p in pieces {
                 let mut push = |a, b, c| {
+                    let [a, b, c] = vertices.as_mut().map_or([a, b, c], |v| [a, b, c].map(|p| v.canonical(p)));
                     let u = sub(b, a);
                     let v = sub(c, a);
                     let cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
@@ -690,6 +795,40 @@ impl Shaper {
             }
         }
         out
+    }
+}
+
+/// Adjacent clipped polygons may compute a shared vertex a few ulps apart. Retain one original coordinate so the edge is
+/// identical in the mesh and in exports, even when it falls on a rounding boundary.
+#[derive(Default)]
+struct MeshVertices {
+    cells: HashMap<[i64; 3], Vec<[f64; 3]>>,
+}
+
+impl MeshVertices {
+    fn canonical(&mut self, p: [f64; 3]) -> [f64; 3] {
+        const CELL: f64 = 1e-4;
+        let cell = |v: f64| (v / CELL).round() as i64;
+        let tolerance = p.map(|x| EPS.max(4.0 * f64::EPSILON * x.abs()));
+        let lo: [i64; 3] = std::array::from_fn(|i| cell(p[i] - tolerance[i]));
+        let hi: [i64; 3] = std::array::from_fn(|i| cell(p[i] + tolerance[i]));
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    if let Some(&existing) = self
+                        .cells
+                        .get(&[x, y, z])
+                        .into_iter()
+                        .flatten()
+                        .find(|q| p.iter().zip(*q).zip(tolerance).all(|((a, b), eps)| (a - b).abs() <= eps))
+                    {
+                        return existing;
+                    }
+                }
+            }
+        }
+        self.cells.entry(p.map(cell)).or_default().push(p);
+        p
     }
 }
 
@@ -743,7 +882,7 @@ pub fn reach(m: &Model, w: &Wall) -> f64 {
                 FaceShape::Batter(b) => {
                     b.profile.iter().filter(|p| p[0] < height).map(|p| p[1].abs()).fold(b.offset(height, height).abs(), f64::max)
                 }
-                FaceShape::Points(s) => s.points.iter().map(|p| p.z.abs()).fold(0.0, f64::max),
+                FaceShape::Points(s) | FaceShape::Smooth(s) => s.points.iter().map(|p| p.z.abs()).fold(0.0, f64::max),
             })
             .fold(0.0, f64::max);
     }
@@ -769,11 +908,11 @@ pub fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
     for (i, face) in [Face::Exterior, Face::Interior].into_iter().enumerate() {
         let valid = match w.shape.face(face) {
             Some(FaceShape::Batter(b)) => b.check(),
-            Some(FaceShape::Points(s)) => {
+            Some(f @ (FaceShape::Points(s) | FaceShape::Smooth(s))) => {
                 if let Some(why) = points_error(m, w, face) {
                     Err(why.to_string())
                 } else {
-                    super::shape_points::check_shape(face_outline(m, w), s).map(|f| fields[i] = Some(f))
+                    super::shape_points::check_shape(face_outline(m, w), s, f.is_smooth()).map(|f| fields[i] = Some(f))
                 }
             }
             None => Ok(()),

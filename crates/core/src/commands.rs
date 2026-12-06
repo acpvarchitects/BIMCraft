@@ -712,12 +712,14 @@ other_files(
         "edit_wall_face_shape",
         ui_msg!("Modify Wall Face"),
         &[],
-        "{id, face: exterior|interior, points?: [{at: [u,v], z, id?}, …], lines?: [{a: [u,v], b: [u,v], id?}, …]} gives \
-         one side of a straight upright wall its shape anew. Coordinates are mm along the wall from its start and above its \
-         base. `z` is mm along the outward normal (negative: in). The face is flat between its points and folds along its \
-         split lines. Each end at no point or corner becomes a point. Send existing parts with their `id` to keep them. \
-         Omit `points` and `lines` to read them with their ids, the corners, and `variable_layer` (zero-based layer index, \
-         or null for a homogeneous wall). Give two empty lists to remove its points and split lines",
+        "{id, face: exterior|interior, points?: [{at: [u,v], z, id?}, …], lines?: [{a: [u,v], b: [u,v], id?}, …], smooth?: bool} \
+         edits one side of a straight upright wall. Coordinates are mm along the wall from its start and above its base. `z` \
+         is mm along the outward normal (negative: in). The face is faceted by default. `smooth: true` blends between its \
+         points and keeps its split lines as creases. Smoothing requires at least one point or split line. Set `smooth` alone \
+         to switch modes in place, or omit it during edits to keep the current mode. Each line end at no point or corner \
+         becomes a point. Send existing parts with their `id` to keep them. Omit `points`, `lines` and `smooth` to read the \
+         points and lines with their ids, the corners, `smooth`, and `variable_layer` (zero-based layer index, or null for a \
+         homogeneous wall). Give two empty lists to clear the face",
         edit_wall_face_shape,
     ),
     edit(
@@ -16404,7 +16406,7 @@ fn batter(s: &mut Session, p: &Value) -> R {
         ));
     }
     if let (Some(face), Some(w)) = (face, s.model.wall(id))
-        && matches!(w.shape.face(face), Some(FaceShape::Points(_)))
+        && w.shape.face(face).as_ref().and_then(FaceShape::points).is_some()
     {
         return Err(bad(c, format!("wall {id} has points or split lines on its {} face; reset that face first", face.name())));
     }
@@ -16424,10 +16426,7 @@ fn editable_wall_face<'a>(c: &str, s: &'a Session, p: &Value, keys: &[&str]) -> 
 }
 
 fn wall_face_subelements(w: &Wall, face: ShapeFace) -> crate::model::Shape {
-    match w.shape.face(face) {
-        Some(FaceShape::Points(shape)) => shape.clone(),
-        _ => Default::default(),
-    }
+    w.shape.face(face).as_ref().and_then(FaceShape::points).cloned().unwrap_or_default()
 }
 
 fn keep_wall_face_points(c: &str, id: Id, w: &Wall) -> Result<(), String> {
@@ -16441,7 +16440,7 @@ fn keep_wall_face_points(c: &str, id: Id, w: &Wall) -> Result<(), String> {
 fn reverse_wall_face_points(w: &mut Wall) {
     let length = Axis::of(w).length();
     for face in [&mut w.shape.exterior, &mut w.shape.interior].into_iter().flatten() {
-        if let FaceShape::Points(shape) = face {
+        if let Some(shape) = face.points_mut() {
             for at in shape.points.iter_mut().map(|x| &mut x.at).chain(shape.lines.iter_mut().flat_map(|l| [&mut l.a, &mut l.b])) {
                 at.0 = length - at.0;
             }
@@ -16467,27 +16466,39 @@ fn wall_face_line_ends(
     }
 }
 
-fn put_wall_face_shape(s: &mut Session, id: Id, face: ShapeFace, shape: crate::model::Shape) -> R {
+fn put_wall_face_shape(s: &mut Session, id: Id, face: ShapeFace, shape: crate::model::Shape, smooth: Option<bool>) -> R {
     if let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) {
-        *w.shape.face_mut(face) = (!shape.is_empty()).then_some(FaceShape::Points(shape));
+        let current = w.shape.face_mut(face);
+        let smooth = smooth.unwrap_or_else(|| current.as_ref().is_some_and(FaceShape::is_smooth));
+        *current = (!shape.is_empty()).then(|| FaceShape::from_points(shape, smooth));
     }
     Ok(json!({"id": id, "face": face}))
 }
 
 fn edit_wall_face_shape(s: &mut Session, p: &Value) -> R {
     let c = "edit_wall_face_shape";
-    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "points", "lines"])?;
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "points", "lines", "smooth"])?;
     let m = &s.model;
     let old = wall_face_subelements(w, face);
+    let smooth = optional_flag(c, p, "smooth")?;
+    let current_smooth = w.shape.face(face).as_ref().is_some_and(FaceShape::is_smooth);
     if absent(p.get("points")) && absent(p.get("lines")) {
+        if let Some(smooth) = smooth {
+            if smooth && old.is_empty() {
+                return Err(bad(c, "add a point or split line before enabling smoothing"));
+            }
+            if smooth == current_smooth {
+                return Ok(json!({"id": id, "face": face}));
+            }
+            return put_wall_face_shape(s, id, face, old, Some(smooth));
+        }
         let offset = wall_shape::face_offsets(m, w, face);
         let corners: Vec<Value> =
             wall_shape::face_outline(m, w).into_iter().map(|at| json!({"at": at, "z": hundredth(offset(at))})).collect();
         let layers = m.type_layers("wall", &w.type_name);
         let variable_layer = (!layers.is_empty()).then(|| wall_shape::variable_layer(layers));
-        return Ok(
-            json!({"id": id, "face": face, "points": old.points, "lines": old.lines, "corners": corners, "variable_layer": variable_layer}),
-        );
+        return Ok(json!({"id": id, "face": face, "points": old.points, "lines": old.lines,
+            "corners": corners, "variable_layer": variable_layer, "smooth": current_smooth}));
     }
     let given: Vec<PointIn> = shaped(c, p, "points", "a list of {at: [u, v], z, id?}")?.unwrap_or_default();
     let lines_in: Vec<LineIn> = shaped(c, p, "lines", "a list of {a: [u, v], b: [u, v], id?}")?.unwrap_or_default();
@@ -16509,12 +16520,16 @@ fn edit_wall_face_shape(s: &mut Session, p: &Value) -> R {
             crate::model::SplitLine { id, guid, a: l.a, b: l.b }
         })
         .collect();
+    if smooth == Some(true) && points.is_empty() && lines.is_empty() {
+        return Err(bad(c, "add a point or split line before enabling smoothing"));
+    }
     if !lines.is_empty() {
         let mut source = w.clone();
-        *source.shape.face_mut(face) = Some(FaceShape::Points(crate::model::Shape { points: points.clone(), lines: Vec::new() }));
+        let shape = crate::model::Shape { points: points.clone(), lines: Vec::new() };
+        *source.shape.face_mut(face) = Some(FaceShape::from_points(shape, smooth.unwrap_or(current_smooth)));
         wall_face_line_ends(m, &source, face, &mut points, lines.iter().flat_map(|l| [l.a, l.b]));
     }
-    put_wall_face_shape(s, id, face, crate::model::Shape { points, lines })
+    put_wall_face_shape(s, id, face, crate::model::Shape { points, lines }, smooth)
 }
 
 fn add_wall_face_point(s: &mut Session, p: &Value) -> R {
@@ -16530,7 +16545,7 @@ fn add_wall_face_point(s: &mut Session, p: &Value) -> R {
             shape.points.push(crate::model::ShapePoint { at, z, ..Default::default() });
         }
     }
-    put_wall_face_shape(s, id, face, shape)
+    put_wall_face_shape(s, id, face, shape, None)
 }
 
 fn add_wall_face_split_line(s: &mut Session, p: &Value) -> R {
@@ -16540,7 +16555,7 @@ fn add_wall_face_split_line(s: &mut Session, p: &Value) -> R {
     let mut shape = wall_face_subelements(w, face);
     wall_face_line_ends(&s.model, w, face, &mut shape.points, [a, b].into_iter());
     shape.lines.push(crate::model::SplitLine { a, b, ..Default::default() });
-    put_wall_face_shape(s, id, face, shape)
+    put_wall_face_shape(s, id, face, shape, None)
 }
 
 /// Reset Wall Shape: one face of a wall, or both, plumb again.

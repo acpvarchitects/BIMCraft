@@ -123,12 +123,13 @@ family's voids deeper by `shape::reach`; dimensions measure to the faces where t
 batter on its physical side (its exterior and interior shapes swap); the wall index's boxes grow by the lean. Tests:
 `wall_batter_tests.rs`.
 
-**Survey points and split lines.** On a straight, upright wall with a rectangular profile and no top or base attachment, either side can instead hold a MOD-16 `Shape` in the `Points` variant. Each point's
+**Survey points and split lines.** On a straight, upright wall with a rectangular profile and no top or base attachment, either side can hold survey points and split lines. Each point's
 `at` is a pair in millimetres, measured along the wall axis from its start and vertically from its own base.
 Its `z` is the signed offset from the nominal face, positive out of the wall on either side. An unedited corner
-has zero offset. Split lines connect points or corners and constrain the triangles between them. Each triangle
-remains planar. Either face can be reset independently, and the opposite face can retain a batter. Whole-wall
-slant and elevation profiles remain exclusive with per-face shapes.
+has zero offset. By default the surface is planar between the measured points. Split lines connect points or corners
+and constrain the triangulation. Either face can be reset independently. Reset a batter on the selected face before
+adding survey points. The opposite face can retain its batter. The tools apply to basic walls and exclude curtain walls
+and their panels. Whole-wall slant and elevation profiles remain exclusive with per-face shapes.
 
 Use `edit_wall_face_shape` with `id` and `face` (`exterior` or `interior`) to read the corners, points, split lines
 and variable layer index. Supply the complete `points` and `lines` lists to replace the definition, carrying existing
@@ -141,6 +142,16 @@ its offset, and any split lines ending there follow it. To change only the offse
 diamond handle inward or outward, or enter an exact value in **Offset**. When looking straight at the wall, drag the
 handle up for outward or down for inward. The preview shows the affected facets and the offset in project units. Release
 to apply the move as one undo step, or press Escape to cancel.
+
+For bulging masonry, select the exterior or interior face in **Modify Sub Elements** and enable **Smooth Surface**.
+The surface interpolates the same measured points with local cubic patches. An authored split line stays straight and
+can form a crease. Switch smoothing off to return to the original facets with all points and lines still editable.
+The command equivalent is `edit_wall_face_shape` with `"smooth":true` or `false` on a face that has controls.
+The refined triangles determine the visible shape, sections, volumes and exported IFC body. BIMCraft also stores
+the face mode and measured controls so reopening or importing the wall keeps it editable.
+For a smooth wall with a rectangular door or window, IFC writes the gross body in closed pieces split at
+the opening limits. The IFC opening still cuts the wall and keeps its relationship to the door or window.
+
 The wall type's layer editor lets one layer absorb thickness changes. IFC export records the nominal width alongside
 the shape definition because a point at the wall base can change the width measured from its body. In IFC2x3,
 `VariableLayerIndex` also records the chosen layer. Sections cut through each deformed band to show its actual width.

@@ -296,6 +296,12 @@ pub fn volume(m: &Model, id: Id, openings: bool) -> f64 {
 
 /// [`volume`], the walls' joins and openings found through `index` when there is one.
 pub(crate) fn volume_in(m: &Model, id: Id, openings: bool, index: Option<&Index>) -> f64 {
+    if openings && m.wall(id).is_some_and(|w| w.shape.has_points()) {
+        let voids = host_voids_in(m, id, index);
+        if !voids.is_empty() {
+            return crate::view3d::net_wall_body_volume(m, id, index, &voids);
+        }
+    }
     let ps = prisms_in(m, id, openings, index);
     match shaped_meshes(m, id, &ps, index) {
         Some(meshes) => meshes.iter().map(|t| shape::volume(t)).sum(),
@@ -1444,12 +1450,18 @@ pub fn prisms(m: &Model, id: Id, openings: bool) -> Vec<Prism> {
 }
 
 pub(crate) fn prisms_in(m: &Model, id: Id, openings: bool, index: Option<&Index>) -> Vec<Prism> {
-    prisms_holed(m, id, openings, true, index)
+    prisms_holed(m, id, if openings { OpeningPrisms::Cut } else { OpeningPrisms::Gross }, index)
 }
 
 /// [`prisms_in`], every opening its rectangle, voids or none: what stands where cutting by the voids fails.
 pub(crate) fn prisms_rect_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Prism> {
-    prisms_holed(m, id, true, false, index)
+    prisms_holed(m, id, OpeningPrisms::CutRect, index)
+}
+
+/// The entire wall in closed pieces split at its openings. A consumer subtracting an opening can remove a whole
+/// piece rather than intersect a large tessellation.
+pub(crate) fn prisms_partitioned_at_openings(m: &Model, id: Id) -> Vec<Prism> {
+    prisms_holed(m, id, OpeningPrisms::Partition, None)
 }
 
 /// The doors and windows in wall `id`, or the openings `index` lists in it.
@@ -1470,7 +1482,15 @@ pub(crate) fn host_voids_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Vec
     out
 }
 
-fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&Index>) -> Vec<Prism> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpeningPrisms {
+    Gross,
+    Cut,
+    CutRect,
+    Partition,
+}
+
+fn prisms_holed(m: &Model, id: Id, openings: OpeningPrisms, index: Option<&Index>) -> Vec<Prism> {
     let Some(w) = m.wall(id) else { return Vec::new() };
     let guid = m.guid(id);
     let axis = Axis::of(w);
@@ -1478,11 +1498,11 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
     let len = axis.length();
     // The openings: along the wall, and up it; one whose voids cut the wall leaves its rectangle to them.
     let candidates: Box<dyn Iterator<Item = &Element> + '_> =
-        if !openings { Box::new(std::iter::empty()) } else { openings_of(m, id, index) };
+        if openings == OpeningPrisms::Gross { Box::new(std::iter::empty()) } else { openings_of(m, id, index) };
     let holes: Vec<Hole> = candidates
         .filter_map(|e| match e {
             Element::Door(o) | Element::Window(o) if o.host == guid => {
-                if voided && !m.opening_voids_local(e).is_empty() {
+                if openings == OpeningPrisms::Cut && !m.opening_voids_local(e).is_empty() {
                     return None;
                 }
                 hole(m, w, e, o)
@@ -1518,6 +1538,9 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
         // Up from its base to its top, past the openings over its middle.
         let mid = (a + b) / 2.0;
         let mut gaps: Vec<(f64, f64)> = holes.iter().filter(|h| h.s0 <= mid && mid <= h.s1).map(|h| (h.bottom, h.top)).collect();
+        if openings == OpeningPrisms::Partition {
+            gaps = gaps.into_iter().flat_map(|(lo, hi)| [(lo, lo), (hi, hi)]).collect();
+        }
         if ends {
             // A band's edge is a gap of no height, but for one within an opening, which is no wall at all.
             let open = |z: f64| gaps.iter().any(|(g0, g1)| *g0 <= z && z <= *g1);
@@ -1525,6 +1548,9 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
             gaps.extend(edges.into_iter().map(|z| (z, z)));
         }
         gaps.sort_by(|x, y| x.0.total_cmp(&y.0));
+        if openings == OpeningPrisms::Partition {
+            gaps.dedup();
+        }
         if !w.profile.is_empty() {
             // Each stretch the profile covers here, from its edge below to its edge above, less the openings. At its ends, each
             // band of height between where the walls it joins stop has its own caps: the band's limits are gaps too.
@@ -1591,7 +1617,10 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
                     for (part, bottom, top) in pieces {
                         // Only where it has some height.
                         let part = geom::clip(&part, |q| top.at(q) - bottom.at(q));
-                        if part.len() >= 3 && geom::area(&part).abs() > 1.0 {
+                        if part.len() >= 3
+                            && geom::area(&part).abs() > 1.0
+                            && (openings != OpeningPrisms::Partition || part.iter().any(|q| top.at(*q) - bottom.at(*q) > 1e-6))
+                        {
                             out.push(Prism { ring: part, bottom, top, curve });
                         }
                     }

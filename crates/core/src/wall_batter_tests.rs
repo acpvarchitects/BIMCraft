@@ -9,6 +9,8 @@ use crate::engine::Session;
 use crate::geom::P2;
 use crate::model::{Element, Wall};
 
+mod smooth;
+
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
     s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"))
 }
@@ -569,6 +571,39 @@ fn walls_ending_on_a_battered_face_follow_it_in_a_t_and_an_x_with_no_gap_or_over
             assert!(near(y_range(&s, south, z).1, lo, 1e-6), "{sign} {z}: south {:?}", y_range(&s, south, z));
         }
     }
+}
+
+#[test]
+fn an_oblique_t_ends_on_the_smooth_host_between_cap_vertices() {
+    use crate::walls::shape::{Face, face_offsets};
+
+    let mut s = session();
+    let host = wall(&mut s, [0.0, 0.0], [6000.0, 0.0]);
+    let branch = wall(&mut s, [3000.0, 0.0], [5500.0, 3500.0]);
+    run(
+        &mut s,
+        "edit_wall_face_shape",
+        json!({"id": host, "face": "exterior", "smooth": true, "points": [
+            {"at": [3150, 1500], "z": 200.0}, {"at": [4100, 900], "z": 70.0}
+        ]}),
+    );
+    let meshes = meshes(&s, branch, false);
+    assert!(meshes.iter().all(|m| closed(m)));
+    let offset = face_offsets(&s.model, wall_of(&s, host), Face::Exterior);
+    let gap = |[x, y, z]: [f64; 3]| (y - (150.0 + offset(P2(x, z)))).abs();
+    let mut cap_faces = 0;
+    let mut widest_gap: f64 = 0.0;
+    for tri in meshes.iter().flatten().filter(|tri| tri.iter().all(|&p| gap(p) < 1e-6)) {
+        cap_faces += 1;
+        let centre = std::array::from_fn(|i| (tri[0][i] + tri[1][i] + tri[2][i]) / 3.0);
+        widest_gap = widest_gap.max(gap(centre));
+        for i in 0..3 {
+            let midpoint = std::array::from_fn(|j| (tri[i][j] + tri[(i + 1) % 3][j]) / 2.0);
+            widest_gap = widest_gap.max(gap(midpoint));
+        }
+    }
+    assert!(cap_faces > 5, "found {cap_faces} cap triangles");
+    assert!(widest_gap < 1e-6, "the branch cap strays {widest_gap} mm from its host");
 }
 
 #[test]
