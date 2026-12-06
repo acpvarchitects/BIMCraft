@@ -809,7 +809,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:673
 #: crates/ui-egui/src/lib.rs:3819
-#: crates/ui-egui/src/wall_face_shape.rs:460
+#: crates/ui-egui/src/wall_face_shape.rs:467
 msgid "Add Point"
 msgstr "Přidat bod"
 
@@ -855,7 +855,7 @@ msgstr "Přidat řazení"
 
 #: crates/core/src/commands.rs:683
 #: crates/ui-egui/src/lib.rs:3832
-#: crates/ui-egui/src/wall_face_shape.rs:469
+#: crates/ui-egui/src/wall_face_shape.rs:476
 msgid "Add Split Line"
 msgstr "Přidat dělicí čáru"
 
@@ -3451,7 +3451,7 @@ msgstr ""
 msgid "Click on the model: a point of its surface."
 msgstr "Klikněte na model: bod na jeho povrchu."
 
-#: crates/ui-egui/src/wall_face_shape.rs:669
+#: crates/ui-egui/src/wall_face_shape.rs:676
 msgid "Click on the selected wall face."
 msgstr ""
 
@@ -11086,7 +11086,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:659
 #: crates/ui-egui/src/lib.rs:3815
-#: crates/ui-egui/src/wall_face_shape.rs:459
+#: crates/ui-egui/src/wall_face_shape.rs:466
 msgid "Modify Sub Elements"
 msgstr "Upravit dílčí prvky"
 
@@ -12356,7 +12356,7 @@ msgid "Offset from Host"
 msgstr "Odsazení od hostitele"
 
 #: crates/ui-egui/src/lib.rs:6839
-#: crates/ui-egui/src/wall_face_shape.rs:505
+#: crates/ui-egui/src/wall_face_shape.rs:512
 msgid "Offset from Surface:"
 msgstr "Odsazení od povrchu:"
 
@@ -12371,7 +12371,7 @@ msgstr ""
 #: crates/ui-egui/src/properties.rs:2339
 #: crates/ui-egui/src/sketch.rs:1657
 #: crates/ui-egui/src/structure.rs:250
-#: crates/ui-egui/src/wall_face_shape.rs:510
+#: crates/ui-egui/src/wall_face_shape.rs:517
 msgid "Offset:"
 msgstr "Odsazení:"
 
@@ -12383,7 +12383,7 @@ msgstr ""
 #: crates/ui-egui/src/properties.rs:2354
 #: crates/ui-egui/src/sketch.rs:1148
 #: crates/ui-egui/src/sketch.rs:1673
-#: crates/ui-egui/src/wall_face_shape.rs:554
+#: crates/ui-egui/src/wall_face_shape.rs:561
 msgid "Offset: a number in {}"
 msgstr ""
 
@@ -15376,11 +15376,11 @@ msgstr ""
 
 #: crates/core/src/commands.rs:691
 #: crates/ui-egui/src/lib.rs:3836
-#: crates/ui-egui/src/wall_face_shape.rs:473
+#: crates/ui-egui/src/wall_face_shape.rs:480
 msgid "Reset Shape"
 msgstr "Obnovit tvar"
 
-#: crates/ui-egui/src/wall_face_shape.rs:472
+#: crates/ui-egui/src/wall_face_shape.rs:479
 msgid "Reset Shape: remove the points and split lines from the wall face"
 msgstr ""
 
@@ -17215,7 +17215,7 @@ msgstr ""
 msgid "Smallest Panel"
 msgstr ""
 
-#: crates/ui-egui/src/wall_face_shape.rs:532
+#: crates/ui-egui/src/wall_face_shape.rs:539
 msgid "Smooth Surface"
 msgstr ""
 

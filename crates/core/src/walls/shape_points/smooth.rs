@@ -8,6 +8,8 @@ use crate::triangulation::Triangulation;
 
 const FACET_BUDGET: f64 = 36_000.0;
 const MAX_DIVISIONS: usize = 10;
+/// Boundary tangents within about nine degrees of the same line give a weak estimate of the cross-slope.
+const MIN_TANGENT_SPREAD: f64 = 0.15;
 
 fn edge(a: usize, b: usize) -> (usize, usize) {
     (a.min(b), a.max(b))
@@ -56,11 +58,26 @@ impl Sector {
         let mean = self.mean * (1.0 / self.weight.max(f64::MIN_POSITIVE));
         match self.tangents.as_slice() {
             [] => mean,
-            &[(a, za), (b, zb), ..] if a.cross(b).abs() > 1e-8 => {
-                // The two boundary directions of a sector fix its gradient.
-                (a.perp() * zb - b.perp() * za) * (1.0 / a.cross(b))
+            &[(a, za), (b, zb), ..] => {
+                let (b, zb) = if a.dot(b) < 0.0 { (b * -1.0, -zb) } else { (b, zb) };
+                let bisector = a + b;
+                let along = bisector.unit();
+                let normal = along.perp();
+                let spread = (a - b).dot(normal);
+                let ratio = spread.abs() / MIN_TANGENT_SPREAD;
+                // Fit the averaged tangential slope in the bisector direction. Near collinearity, use the
+                // surrounding facets for the cross-slope, blending into the exact fit as the angle opens.
+                // The split edge heights themselves are set independently and stay linear.
+                let cross_slope = if ratio >= 1.0 {
+                    (za - zb) / spread
+                } else {
+                    let prior = mean.dot(normal);
+                    let scale = spread * (3.0 - 2.0 * ratio) / MIN_TANGENT_SPREAD.powi(2);
+                    prior + scale * (za - zb - spread * prior)
+                };
+                along * ((za + zb) / bisector.length()) + normal * cross_slope
             }
-            &[(a, slope), ..] => mean + a * (slope - mean.dot(a)),
+            &[(a, slope)] => mean + a * (slope - mean.dot(a)),
         }
     }
 }
@@ -260,6 +277,25 @@ pub(super) fn refine(mesh: &mut Triangulation, heights: &mut Vec<f64>, lines: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sector_fit_uses_both_tangents_regardless_of_order() {
+        let fit = |a, b| Sector { mean: P2(0.01, 0.04), weight: 1.0, tangents: vec![a, b] }.gradient();
+        let near_straight = [(P2(1.0, 0.0), -0.032), (P2(-1.0, 0.0004).unit(), -0.032)];
+        let [a, b] = near_straight;
+        let gradient = fit(a, b);
+        assert!(gradient.dist(fit(b, a)) < 1e-12);
+        assert!((gradient.1 - 0.04).abs() < 0.004);
+
+        let expected = P2(0.12, -0.07);
+        for angle in [50.0_f64, 90.0, 115.0, 165.0] {
+            let (y, x) = angle.to_radians().sin_cos();
+            let (a, b) = (P2(1.0, 0.0), P2(x, y));
+            let (a, b) = ((a, expected.dot(a)), (b, expected.dot(b)));
+            assert!(fit(a, b).dist(expected) < 1e-12);
+            assert!(fit(b, a).dist(expected) < 1e-12);
+        }
+    }
 
     #[test]
     fn cubic_patches_agree_in_value_and_derivative_across_a_shared_edge() {

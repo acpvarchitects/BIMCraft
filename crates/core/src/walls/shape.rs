@@ -16,7 +16,8 @@ use crate::model::{Function, Id, Layer, MAX_COORD, Model, Shape, Wall};
 use super::shape_points::{EPS, PointField};
 pub(crate) use super::shape_points::{FacetIndex, facet_breaks, facet_plane};
 pub use super::shape_points::{
-    face_offset_at, face_offsets, face_outline, face_point, face_point_with_offset, face_triangles, face_uv, points_error,
+    checked_face_offsets, face_offset_at, face_offsets, face_outline, face_point, face_point_with_offset, face_triangles, face_uv,
+    points_error,
 };
 
 /// The most points a face's profile may list.
@@ -896,8 +897,15 @@ pub fn reach(m: &Model, w: &Wall) -> f64 {
 /// Validate a wall's face controls and variable layer thickness against its type and levels.
 /// A desktop grip can pass a candidate wall here before committing it to the model.
 pub fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
+    check_fields(m, who, w).map(|_| ())
+}
+
+pub(super) fn check_fields(m: &Model, who: &str, w: &Wall) -> Result<[Option<PointField>; 2], String> {
+    if w.shape.is_empty() {
+        return Ok([None, None]);
+    }
     // A shaped face, and a slant or an edited profile, are two ways of shaping a wall that don't combine yet.
-    if !w.shape.is_empty() && (w.slant != 0.0 || !w.profile.is_empty()) {
+    if w.slant != 0.0 || !w.profile.is_empty() {
         let shape = if w.shape.has_points() { "shaped" } else { "battered" };
         let what = if w.slant != 0.0 { "is slanted" } else { "has an edited profile" };
         return Err(format!(
@@ -919,9 +927,6 @@ pub fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
         };
         valid.map_err(|e| format!("{who}: its {} face: {e}", face.name()))?;
     }
-    if w.shape.is_empty() {
-        return Ok(());
-    }
     let s = Shaper::with_fields(m, w, fields);
     let layers = m.type_layers("wall", &w.type_name);
     let (a, b) = (s.bounds.get(s.var).copied().unwrap_or(0.0), s.bounds.get(s.var + 1).copied().unwrap_or(0.0));
@@ -934,7 +939,7 @@ pub fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
                 s.var + 1
             ));
         }
-        return Ok(());
+        return Ok(s.fields);
     }
     let (lo, hi) = (m.base_z(w), m.top_z(w));
     let mut zs = vec![lo, hi];
@@ -954,5 +959,5 @@ pub fn check(m: &Model, who: &str, w: &Wall) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    Ok(s.fields)
 }

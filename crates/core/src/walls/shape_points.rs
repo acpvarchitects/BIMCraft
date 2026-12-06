@@ -107,13 +107,27 @@ pub fn face_offset_at(m: &Model, w: &Wall, face: Face, at: P2) -> f64 {
 /// Evaluate several chart points against one triangulation.
 pub fn face_offsets(m: &Model, w: &Wall, face: Face) -> impl Fn(P2) -> f64 + use<> {
     let outline = face_outline(m, w);
-    let shape = w.shape.face(face);
-    let field = shape.as_ref().and_then(|shape| PointField::for_face(outline, shape));
+    let shape = w.shape.face(face).as_ref();
+    let field = shape.and_then(|shape| PointField::for_face(outline, shape));
+    face_evaluator(shape, outline[2].1, field)
+}
+
+/// Validate a candidate wall and evaluate the selected face from the same triangulation.
+pub fn checked_face_offsets(m: &Model, who: &str, w: &Wall, face: Face) -> Result<impl Fn(P2) -> f64 + use<>, String> {
+    let [exterior, interior] = super::shape::check_fields(m, who, w)?;
+    let field = match face {
+        Face::Exterior => exterior,
+        Face::Interior => interior,
+    };
+    Ok(face_evaluator(w.shape.face(face).as_ref(), face_outline(m, w)[2].1, field))
+}
+
+fn face_evaluator(shape: Option<&FaceShape>, height: f64, field: Option<PointField>) -> impl Fn(P2) -> f64 + use<> {
     let batter = match shape {
         Some(FaceShape::Batter(b)) => Some(b.clone()),
         _ => None,
     };
-    move |at| field.as_ref().map_or_else(|| batter.as_ref().map_or(0.0, |b| b.offset(at.1, outline[2].1)), |f| f.plane(at).at(at))
+    move |at| field.as_ref().map_or_else(|| batter.as_ref().map_or(0.0, |b| b.offset(at.1, height)), |f| f.plane(at).at(at))
 }
 
 /// A point on the shaped face in project coordinates.
@@ -537,6 +551,35 @@ mod tests {
         for i in 0..=20 {
             let t = f64::from(i) / 20.0;
             assert!((offset(&split, OUTLINE[2] * t) - (1.0 - (2.0 * t - 1.0).abs()) * 100.0).abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn a_nearly_straight_split_does_not_make_a_trench_or_plateau() {
+        let outline = [P2(0.0, 0.0), P2(4000.0, 0.0), P2(4000.0, 3000.0), P2(0.0, 3000.0)];
+        let (a, b) = (outline[0], outline[2]);
+        let field = |middle, reversed| {
+            let (a, b) = if reversed { (b, a) } else { (a, b) };
+            let shape = Shape { points: vec![point(middle, 80.0)], lines: vec![SplitLine { a, b, ..SplitLine::default() }] };
+            check_shape(outline, &shape, true).unwrap()
+        };
+        let straight = field(P2(2000.0, 1500.0), false);
+        for delta in [-0.6, -0.1, 0.1, 0.6] {
+            let middle = P2(2000.0, 1500.0 + delta);
+            let bent = field(middle, false);
+            assert_eq!(bent.facets, field(middle, true).facets);
+            assert!(bent.facets.iter().all(|(_, p)| p.g.length() < 0.1));
+            for x in [800.0, 1400.0, 2000.0, 2600.0, 3200.0] {
+                for dy in [-500.0, -100.0, -25.0, 25.0, 100.0, 500.0] {
+                    let p = P2(x, 0.75 * x + dy);
+                    assert!((offset(&bent, p) - offset(&straight, p)).abs() < 1.0, "at {p:?}, crease bend {delta} mm");
+                }
+            }
+            for end in [a, b] {
+                for t in [0.0, 0.2, 0.5, 0.8, 1.0] {
+                    assert!((offset(&bent, end + (middle - end) * t) - 80.0 * t).abs() < 1e-8);
+                }
+            }
         }
     }
 

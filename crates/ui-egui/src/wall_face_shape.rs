@@ -4,8 +4,8 @@ use bimcraft_core::geom::{self, P2};
 use bimcraft_core::model::{Id, Model, Shape, ShapePoint, TOL, Wall};
 use bimcraft_core::view3d::{Camera, P3, ShapeSnap};
 use bimcraft_core::walls::shape::{
-    self as wall_shape, Face, FaceShape, face_offset_at, face_offsets, face_outline, face_point, face_point_with_offset, face_triangles,
-    face_uv, points_error,
+    self as wall_shape, Face, FaceShape, face_offset_at, face_outline, face_point, face_point_with_offset, face_triangles, face_uv,
+    points_error,
 };
 use bimcraft_i18n::msg;
 use egui::{Key, Painter, Pos2, Stroke, TextEdit, Ui, Vec2, vec2};
@@ -213,35 +213,42 @@ impl<'a> View<'a> {
             let mut wall = self.wall.clone();
             let smooth = wall.shape.face(face).as_ref().is_some_and(FaceShape::is_smooth);
             *wall.shape.face_mut(face) = Some(FaceShape::from_points(shape.clone(), smooth));
-            error = wall_shape::check(self.model, &format!("wall {}", self.id), &wall).err();
-            if error.is_none() {
-                let offset = smooth.then(|| face_offsets(self.model, &wall, face));
-                // Follow the surface from the moved control to the neighboring controls of its
-                // constrained triangulation. A smooth edit samples each full guide between them.
-                if smooth {
-                    *wall.shape.face_mut(face) = Some(FaceShape::from_points(shape.clone(), false));
-                }
-                let mut ends = Vec::new();
-                for (triangle, plane) in face_triangles(self.model, &wall, face) {
-                    if triangle.iter().any(|q| q.dist(at) <= TOL) {
-                        for q in triangle.into_iter().filter(|q| q.dist(at) > TOL) {
-                            if !ends.iter().any(|(end, _)| *end == q) {
-                                ends.push((q, plane));
+            let who = format!("wall {}", self.id);
+            let validation = if smooth {
+                wall_shape::checked_face_offsets(self.model, &who, &wall, face).map(Some)
+            } else {
+                wall_shape::check(self.model, &who, &wall).map(|()| None)
+            };
+            match validation {
+                Err(reason) => error = Some(reason),
+                Ok(offset) => {
+                    // Follow the surface from the moved control to the neighboring controls of its
+                    // constrained triangulation. A smooth edit samples each full guide between them.
+                    if smooth {
+                        *wall.shape.face_mut(face) = Some(FaceShape::from_points(shape.clone(), false));
+                    }
+                    let mut ends = Vec::new();
+                    for (triangle, plane) in face_triangles(self.model, &wall, face) {
+                        if triangle.iter().any(|q| q.dist(at) <= TOL) {
+                            for q in triangle.into_iter().filter(|q| q.dist(at) > TOL) {
+                                if !ends.iter().any(|(end, _)| *end == q) {
+                                    ends.push((q, plane));
+                                }
                             }
                         }
                     }
-                }
-                let steps = if smooth { 16 } else { 1 };
-                for (end, plane) in ends {
-                    guides.push(
-                        (0..=steps)
-                            .map(|step| {
-                                let q = at + (end - at) * (f64::from(step) / f64::from(steps));
-                                let z = offset.as_ref().map_or_else(|| plane.at(q), |offset| offset(q));
-                                face_point_with_offset(self.model, &wall, face, q, z)
-                            })
-                            .collect(),
-                    );
+                    let steps = if smooth { 16 } else { 1 };
+                    for (end, plane) in ends {
+                        guides.push(
+                            (0..=steps)
+                                .map(|step| {
+                                    let q = at + (end - at) * (f64::from(step) / f64::from(steps));
+                                    let z = offset.as_ref().map_or_else(|| plane.at(q), |offset| offset(q));
+                                    face_point_with_offset(self.model, &wall, face, q, z)
+                                })
+                                .collect(),
+                        );
+                    }
                 }
             }
         }
