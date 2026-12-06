@@ -474,6 +474,20 @@ impl WallAttachments {
     }
 }
 
+#[derive(Clone, Copy)]
+struct WallObservations<'a> {
+    wall: &'a [Option<Surface>],
+    evidence: &'a [Evidence],
+    outside: &'a [bool],
+    footprints: &'a [bool],
+}
+
+#[derive(Default)]
+struct StepFitScratch<'a> {
+    ordered: Vec<(f64, usize)>,
+    group: Vec<&'a Evidence>,
+}
+
 struct DenseCrossings {
     buffer: Vec<bool>,
     wall_surface: Vec<Option<Surface>>,
@@ -601,12 +615,10 @@ impl Orientation {
         reference: Surface,
         direction: P2,
         front: &[usize],
-        evidence: &[Evidence],
         surfaces: &[Option<Surface>],
-        wall: &[Option<Surface>],
-        outside: &[bool],
-        footprints: &[bool],
+        observations: WallObservations<'_>,
     ) -> (Vec<usize>, Vec<usize>) {
+        let WallObservations { wall, evidence, outside, footprints } = observations;
         let mut shoulders = Vec::new();
         let mut opposite_wall = Vec::new();
         let tolerance = (3.0 * reference.variance.sqrt()).max(4.0);
@@ -758,12 +770,10 @@ impl Orientation {
         &self,
         component: &[usize],
         attachments: &mut Vec<usize>,
-        wall: &[Option<Surface>],
-        evidence: &[Evidence],
-        outside: &[bool],
-        footprints: &[bool],
+        observations: WallObservations<'_>,
         seed: Option<Surface>,
     ) -> Option<WallReference> {
+        let WallObservations { wall, evidence, outside, footprints } = observations;
         attachments.sort_unstable();
         attachments.dedup();
         let centre = component.iter().fold(P2(0.0, 0.0), |sum, &i| sum + evidence[i].chart()) * (1.0 / component.len() as f64);
@@ -929,47 +939,6 @@ impl Orientation {
                     {
                         continue;
                     }
-                    // Blending a planar shoulder into a flat front can change
-                    // the measured slope once. A sampled bow must keep turning.
-                    let keeps_turning = |outer: i32, inner: Surface, component: f64, variance: f64, sign: f64| {
-                        let Some(i) = index_at(outer).filter(|&j| eligible(j)) else { return false };
-                        let e = &evidence[i];
-                        let Some(surface) = Self::sampled_surface(e) else { return false };
-                        let delta = sign * (surface.slope.dot(direction) - component);
-                        let variation = surface.variance / e.scatters()[0].max(f64::from(e.count));
-                        delta > 3.0 * (variation + variance).sqrt()
-                            && (surface.slope - inner.slope).length() * 0.8 <= delta
-                            && surface.continues(&inner, (surface.centre + inner.centre) * 0.5)
-                    };
-                    let has_curved_toe = |index, outer: Surface, outward: P2| {
-                        let gradient = -(outer.slope - reference.slope).dot(outward);
-                        if gradient <= 0.0 {
-                            return false;
-                        }
-                        let clearance = 0.35 * self.pitch.0.min(self.pitch.1) * gradient;
-                        self.nearby(index, 4).filter(|&j| eligible(j)).any(|j| {
-                            let e = &evidence[j];
-                            let Some(next) = Self::sampled_surface(e) else { return false };
-                            let delta = next.centre - outer.centre;
-                            let across = delta.dot(outward);
-                            if across < 0.8 * delta.length()
-                                || across <= 0.0
-                                || outer.depth_at(next.centre) > reference.depth_at(next.centre) - clearance
-                            {
-                                return false;
-                            }
-                            let n = f64::from(e.count);
-                            let slope_noise = (next.variance / e.scatters()[0].max(n)).sqrt();
-                            let height_noise = (next.variance / n + reference.variance / n).sqrt();
-                            rise(next) > -(3.0 * height_noise).max(4.0) && (next.slope - reference.slope).dot(outward) < -3.0 * slope_noise
-                        })
-                    };
-                    if !keeps_turning(-2, s_a, m_a, v_a, 1.0)
-                        && !keeps_turning(crest_width + 2, s_d, m_d, v_d, -1.0)
-                        && !(has_curved_toe(a, s_a, direction * -1.0) && has_curved_toe(d, s_d, direction))
-                    {
-                        continue;
-                    }
                     if m_a < 0.8 * s_a.slope.length() || -m_d < 0.8 * s_d.slope.length() {
                         continue;
                     }
@@ -998,7 +967,71 @@ impl Orientation {
                         previous = next;
                         agrees
                     });
-                    if smooth {
+                    if !smooth {
+                        continue;
+                    }
+                    // Blending a planar shoulder into a flat front can change
+                    // the measured slope once. A sampled bow must keep turning.
+                    let keeps_turning = |outer: i32, inner: Surface, component: f64, variance: f64, sign: f64| {
+                        let Some(i) = index_at(outer).filter(|&j| eligible(j)) else { return false };
+                        let e = &evidence[i];
+                        let Some(surface) = Self::sampled_surface(e) else { return false };
+                        let delta = sign * (surface.slope.dot(direction) - component);
+                        let variation = surface.variance / e.scatters()[0].max(f64::from(e.count));
+                        delta > 3.0 * (variation + variance).sqrt()
+                            && (surface.slope - inner.slope).length() * 0.8 <= delta
+                            && surface.continues(&inner, (surface.centre + inner.centre) * 0.5)
+                    };
+                    // A rounded toe flattens over two measured cells while both
+                    // cells still descend. A planar shoulder has at most one
+                    // mixed cell at the transition to the surrounding wall.
+                    let has_curved_toe = |index, outer: Surface, outward: P2| {
+                        let measured_outward = (reference.slope - outer.slope).unit();
+                        let slope_variance = |index: usize, s: Surface| {
+                            let e = &evidence[index];
+                            s.variance / e.scatters()[0].max(f64::from(e.count))
+                        };
+                        // A diagonal transect can advance through staggered
+                        // horizontal and vertical neighbors at half its pitch.
+                        let run_in = |ahead: P2| ahead.dot(outward) > 0.65 * ahead.length();
+                        let gradient = -(outer.slope - reference.slope).dot(outward);
+                        let pitch = self.pitch.0.min(self.pitch.1);
+                        let footprint_width = outward.0.abs() * self.pitch.0 + outward.1.abs() * self.pitch.1;
+                        let outer_variance = slope_variance(index, outer);
+                        self.nearby(index, 1).filter(|&j| eligible(j)).any(|j| {
+                            let Some(next) = Self::sampled_surface(&evidence[j]) else { return false };
+                            let delta = next.centre - outer.centre;
+                            let next_gradient = -(next.slope - reference.slope).dot(outward);
+                            let next_variance = slope_variance(j, next);
+                            if !run_in(delta) || delta.dot(outward) > 1.6 * pitch || next_gradient > gradient + next_variance.sqrt() {
+                                return false;
+                            }
+                            self.nearby(j, 1).filter(|&k| eligible(k)).any(|k| {
+                                let Some(last) = Self::sampled_surface(&evidence[k]) else { return false };
+                                let last_gradient = -(last.slope - reference.slope).dot(outward);
+                                let last_variance = slope_variance(k, last);
+                                let beyond = last.centre - next.centre;
+                                let total = last.centre - outer.centre;
+                                // Follow the measured flank across a full projected bin.
+                                // Smaller advances can sample a single mixed toe twice.
+                                run_in(beyond)
+                                    && beyond.dot(outward) <= 1.6 * pitch
+                                    && total.dot(measured_outward) > 0.97 * total.length()
+                                    && total.dot(outward) >= 0.95 * footprint_width
+                                    && last_gradient > 3.0 * last_variance.sqrt()
+                                    && next_gradient - last_gradient > 3.0 * (next_variance + last_variance).sqrt()
+                                    && (gradient - last_gradient) > 3.0 * (outer_variance + last_variance).sqrt()
+                                    && rise(last) > -4.0
+                                    && outer.continues(&next, (outer.centre + next.centre) * 0.5)
+                                    && next.continues(&last, (next.centre + last.centre) * 0.5)
+                            })
+                        })
+                    };
+                    if keeps_turning(-2, s_a, m_a, v_a, 1.0)
+                        || keeps_turning(crest_width + 2, s_d, m_d, v_d, -1.0)
+                        || has_curved_toe(a, s_a, direction * -1.0)
+                        || has_curved_toe(d, s_d, direction)
+                    {
                         return Some(i);
                     }
                 }
@@ -1303,6 +1336,7 @@ impl Orientation {
         let internal_wall = |i: usize| near_steep[i] && wall_footprints[i] && (!wall_supported[i] || !shallow(i));
         let patch = |i: usize| steep[i].or_else(|| if internal_wall(i) { wall[i] } else { None });
         let outside: Vec<_> = near_steep.iter().zip(&buffer).map(|(&near, &buffered)| !near && !buffered).collect();
+        let observations = WallObservations { wall: &wall, evidence, outside: &outside, footprints: &wall_footprints };
         let surfaces: Vec<_> = steep.iter().zip(&wall).map(|(&s, &w)| s.or(w)).collect();
         let mut visited = vec![false; evidence.len()];
         let mut projecting = vec![false; evidence.len()];
@@ -1418,11 +1452,8 @@ impl Orientation {
                     }
                 }
             }
-            let mut reference = if already_projecting {
-                None
-            } else {
-                self.attached_wall_reference(&component, &mut main_wall, &wall, evidence, &outside, &wall_footprints, None)
-            };
+            let mut reference =
+                if already_projecting { None } else { self.attached_wall_reference(&component, &mut main_wall, observations, None) };
             let mut deep = reference
                 .is_some_and(|reference| self.projection_patch(&component, reference, evidence, &surfaces, &mut front, continues_wall));
             // The local contact is a starting point for the independent wall fit.
@@ -1430,15 +1461,7 @@ impl Orientation {
             if !deep
                 && continues_wall
                 && let Some(initial) = reference
-                && let Some(refined) = self.attached_wall_reference(
-                    &component,
-                    &mut main_wall,
-                    &wall,
-                    evidence,
-                    &outside,
-                    &wall_footprints,
-                    Some(initial.plane),
-                )
+                && let Some(refined) = self.attached_wall_reference(&component, &mut main_wall, observations, Some(initial.plane))
             {
                 reference = Some(refined);
                 deep = self.projection_patch(&component, refined, evidence, &surfaces, &mut front, continues_wall);
@@ -1449,50 +1472,33 @@ impl Orientation {
                     .iter()
                     .filter_map(|&i| wall[i].filter(|_| wall_footprints[i]))
                     .max_by(|a, b| (a.offset - reference.depth_at(a.centre)).total_cmp(&(b.offset - reference.depth_at(b.centre))));
-                if let Some(plate) = plate {
-                    if let Some(anchor) = main_wall
+                if let Some(plate) = plate
+                    && let Some(anchor) = main_wall
                         .iter()
                         .filter_map(|&i| wall[i])
                         .min_by(|a, b| (a.centre - plate.centre).length().total_cmp(&(b.centre - plate.centre).length()))
-                    {
-                        let direction = (anchor.centre - plate.centre).unit();
-                        let (other_side, opposite_wall) = self.observed_descent_to_wall(
-                            reference.plane,
-                            direction,
-                            &front.cells,
-                            evidence,
-                            &surfaces,
-                            &wall,
-                            &outside,
-                            &wall_footprints,
-                        );
-                        if !other_side.is_empty() {
-                            // Measure the front against both observed wall shoulders
-                            // before classifying a noisy projection close to the limit.
-                            main_wall.extend(opposite_wall);
-                            let reference = self
-                                .attached_wall_reference(
-                                    &component,
-                                    &mut main_wall,
-                                    &wall,
-                                    evidence,
-                                    &outside,
-                                    &wall_footprints,
-                                    Some(reference.plane),
-                                )
-                                .unwrap_or(reference);
-                            deep = front
-                                .cells
-                                .iter()
-                                .chain(&other_side)
-                                .any(|&i| surfaces[i].is_some_and(|s| self.observed_projection(i, evidence, &surfaces, s, reference)));
-                            for &i in front.cells.iter().chain(&other_side) {
-                                if deep {
-                                    projecting[i] = true;
-                                    buffer[i] = true;
-                                } else {
-                                    shallow_supported[i] = true;
-                                }
+                {
+                    let direction = (anchor.centre - plate.centre).unit();
+                    let (other_side, opposite_wall) =
+                        self.observed_descent_to_wall(reference.plane, direction, &front.cells, &surfaces, observations);
+                    if !other_side.is_empty() {
+                        // Measure the front against both observed wall shoulders
+                        // before classifying a noisy projection close to the limit.
+                        main_wall.extend(opposite_wall);
+                        let reference = self
+                            .attached_wall_reference(&component, &mut main_wall, observations, Some(reference.plane))
+                            .unwrap_or(reference);
+                        deep = front
+                            .cells
+                            .iter()
+                            .chain(&other_side)
+                            .any(|&i| surfaces[i].is_some_and(|s| self.observed_projection(i, evidence, &surfaces, s, reference)));
+                        for &i in front.cells.iter().chain(&other_side) {
+                            if deep {
+                                projecting[i] = true;
+                                buffer[i] = true;
+                            } else {
+                                shallow_supported[i] = true;
                             }
                         }
                     }
@@ -1540,8 +1546,7 @@ impl Orientation {
             }
             main_wall.clear();
             main_wall.push(low);
-            let Some(reference) = self.attached_wall_reference(&[high], &mut main_wall, &wall, evidence, &outside, &wall_footprints, None)
-            else {
+            let Some(reference) = self.attached_wall_reference(&[high], &mut main_wall, observations, None) else {
                 continue;
             };
             let apparent_deep = self.projection_patch(&[high], reference, evidence, &surfaces, &mut front, false);
@@ -1634,8 +1639,7 @@ impl Orientation {
         index: usize,
         evidence: &[Evidence],
         anchors: &[&'a Evidence],
-        ordered: &mut Vec<(f64, usize)>,
-        group: &mut Vec<&'a Evidence>,
+        scratch: &mut StepFitScratch<'a>,
         max_roughness: f64,
         band_width: f64,
     ) -> Option<[Surface; 2]> {
@@ -1643,6 +1647,7 @@ impl Orientation {
         // Separate their measured planes before fitting across the mixed cell.
         let e = &evidence[index];
         let at = e.chart();
+        let StepFitScratch { ordered, group } = scratch;
         ordered.clear();
         ordered.extend(
             anchors
@@ -1739,8 +1744,7 @@ impl Orientation {
         }
         let mut neighbors = Vec::new();
         let mut local_scores = Vec::new();
-        let mut ordered = Vec::new();
-        let mut group = Vec::new();
+        let mut step_scratch = StepFitScratch::default();
         let mut step_neighbors = Vec::new();
         let mut matching = Vec::new();
         let mut steps = Vec::new();
@@ -1827,7 +1831,7 @@ impl Orientation {
                         }),
                     );
                     if let Some(step) =
-                        orientation.fit_wall_step(index, &evidence, &step_neighbors, &mut ordered, &mut group, max_roughness, band_width)
+                        orientation.fit_wall_step(index, &evidence, &step_neighbors, &mut step_scratch, max_roughness, band_width)
                     {
                         let result = Filter::Step(steps.len());
                         steps.push(step);

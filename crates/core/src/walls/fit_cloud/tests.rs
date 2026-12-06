@@ -169,6 +169,29 @@ fn orientation_keeps_returns_on_both_sides_of_a_shallow_square_top_corbel() {
 }
 
 #[test]
+fn narrow_rounded_crests_survive_changes_in_heading_and_grid_position() {
+    let size = P2(1600.0, 1200.0);
+    for (heading, shift) in [(0.0_f64, 0.0), (0.0, 9.0), (45.0, 27.0)] {
+        let (sin, cos) = heading.to_radians().sin_cos();
+        let centre = P2(800.0 + shift, 600.0);
+        let samples = (0..=1600).step_by(5).flat_map(|u: i32| {
+            (0..=1200).step_by(5).map(move |v| {
+                let at = P2(f64::from(u), f64::from(v));
+                let across = (at - centre).dot(P2(cos, sin));
+                let rise = 150.0 * (-across.powi(2) / 20_000.0).exp();
+                let noise = f64::from((17 * u + 37 * v).rem_euclid(11) - 5);
+                (at, 60.0 + rise + noise, rise)
+            })
+        });
+        let fit = orientation::Orientation::measure(size, samples.clone().map(|(at, depth, _)| (at, depth)));
+        let crest = samples.filter(|&(_, _, rise)| rise > 125.0);
+        let accepted = crest.clone().filter(|&(at, depth, _)| fit.accepts(at, depth)).count();
+        let total = crest.count();
+        assert!(accepted * 100 >= 99 * total, "{heading} degrees, shift {shift} mm: kept {accepted} of {total} crest returns");
+    }
+}
+
+#[test]
 fn a_square_step_can_fall_exactly_between_evidence_cells() {
     let size = P2(1000.0, 500.0);
     for (width, height) in [(625.0, 110.0), (250.0, 110.0), (625.0, 80.0)] {
