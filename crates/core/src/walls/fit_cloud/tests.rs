@@ -192,6 +192,39 @@ fn narrow_rounded_crests_survive_changes_in_heading_and_grid_position() {
 }
 
 #[test]
+fn a_step_keeps_the_raised_face_when_it_covers_more_than_the_lower_face() {
+    let size = P2(4000.0, 1000.0);
+    for (profile, start, run, rise) in [("rounded", 1250.0, 300.0, 150.0), ("linear", 1900.0, 150.0, 110.0)] {
+        // The rounded step has a long upper face. The linear step's upper
+        // face occupies less than half the chart but exceeds the lower face.
+        let sin = 60.0_f64.to_radians().sin();
+        let end = start + if profile == "rounded" { run * sin } else { run };
+        let points = (0..=4000).step_by(5).flat_map(|u: i32| {
+            (0..=1000).step_by(10).map(move |v| {
+                let at = P2(f64::from(u), f64::from(v));
+                let height = if at.0 <= start {
+                    0.0
+                } else if profile == "rounded" {
+                    let sin = (sin - (at.0 - start) / run).max(0.0);
+                    run * ((1.0 - sin * sin).sqrt() - 0.5)
+                } else {
+                    rise * ((at.0 - start) / run).min(1.0)
+                };
+                let noise = 0.6 * f64::from((17 * u + 37 * v).rem_euclid(11) - 5);
+                (at, -60.0 + height + noise)
+            })
+        });
+        let fit = orientation::Orientation::measure(size, points.clone());
+        let lower = points.clone().filter(|&(at, _)| at.0 < start - 125.0);
+        assert!(lower.filter(|&(at, depth)| fit.accepts(at, depth)).count() == 0, "kept returns on the lower face of the {profile} step");
+        let upper = points.filter(|&(at, _)| at.0 > end);
+        let retained = upper.clone().filter(|&(at, depth)| fit.accepts(at, depth)).count();
+        let total = upper.count();
+        assert!(retained * 100 >= 95 * total, "{profile} step kept {retained} of {total} upper-face returns");
+    }
+}
+
+#[test]
 fn a_square_step_can_fall_exactly_between_evidence_cells() {
     let size = P2(1000.0, 500.0);
     for (width, height) in [(625.0, 110.0), (250.0, 110.0), (625.0, 80.0)] {

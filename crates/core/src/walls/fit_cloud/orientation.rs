@@ -1264,7 +1264,70 @@ impl Orientation {
         Some(Surface { centre, offset, slope, variance: (tolerance / 3.0).powi(2) })
     }
 
-    fn raised_step_reference(&self, evidence: &[Evidence], footprints: &[bool], projecting: &[bool]) -> Option<[Surface; 2]> {
+    fn matches_riser(&self, evidence: &[Evidence], at: P2, side: Surface, lower: Surface, raised: Surface) -> bool {
+        let bounds = P2(self.columns as f64 * self.pitch.0, self.rows as f64 * self.pitch.1);
+        if !(0.0..=bounds.0).contains(&at.0) || !(0.0..=bounds.1).contains(&at.1) {
+            return false;
+        }
+        let (u, v) = self.cell(at);
+        let sample = &evidence[v * self.columns + u];
+        if !self.covered_cell(sample) {
+            return false;
+        }
+        // Estimate the observed depth over the cell footprint. At a join,
+        // evaluating only its centre would turn a sampled corner into a bend.
+        let subcells = (0..16).filter(|i| sample.chart_occupancy & (1 << i) != 0).map(|i| {
+            P2((u as f64 + (i % 4) as f64 * 0.25 + 0.125) * self.pitch.0, (v as f64 + (i / 4) as f64 * 0.25 + 0.125) * self.pitch.1)
+        });
+        let count = f64::from(sample.chart_occupancy.count_ones());
+        let mean = subcells.clone().fold(P2(0.0, 0.0), |sum, p| sum + p) * (1.0 / count);
+        let shift = sample.chart() - mean;
+        let across_subcell = |gradient: P2| 0.125 * (gradient.0.abs() * self.pitch.0 + gradient.1.abs() * self.pitch.1);
+        let lower_extent = across_subcell(side.slope - lower.slope);
+        let raised_extent = across_subcell(side.slope - raised.slope);
+        let mut total_depth = 0.0;
+        let mut join_uncertainty = 0.0;
+        for at in subcells.map(|p| p + shift) {
+            let (riser, bottom, top) = (side.depth_at(at), lower.depth_at(at), raised.depth_at(at));
+            total_depth += riser.max(bottom).min(top);
+            if (riser - bottom).abs() <= lower_extent {
+                join_uncertainty += lower_extent;
+            }
+            if (riser - top).abs() <= raised_extent {
+                join_uncertainty += raised_extent;
+            }
+        }
+        let noise = side.variance.max(lower.variance).max(raised.variance) / f64::from(sample.count);
+        (sample.depth() - total_depth / count).abs() <= (3.0 * noise.sqrt()).max(4.0) + join_uncertainty / count
+    }
+
+    fn has_planar_riser(&self, evidence: &[Evidence], steep: &[Option<Surface>], raised: Surface, lower: Surface) -> bool {
+        steep.iter().flatten().any(|side| {
+            let origin = side.centre;
+            let gradient = side.slope - lower.slope;
+            let axis = gradient.unit();
+            let below = (side.offset - lower.depth_at(origin)) / gradient.length();
+            let above = (raised.depth_at(origin) - side.offset) / (side.slope - raised.slope).dot(axis);
+            if !(below >= 0.0 && above >= 0.0 && below.is_finite() && above.is_finite()) {
+                return false;
+            }
+            let pitch = self.pitch.0.min(self.pitch.1);
+            let begin = origin - axis * below;
+            let length = below + above;
+            [-0.5 * pitch, 0.0, 0.25 * length, 0.5 * length, 0.75 * length, length, length + 0.5 * pitch]
+                .iter()
+                .all(|&d| self.matches_riser(evidence, begin + axis * d, *side, lower, raised))
+        })
+    }
+
+    fn raised_step_reference(
+        &self,
+        evidence: &[Evidence],
+        footprints: &[bool],
+        projecting: &[bool],
+        steep: &[Option<Surface>],
+        square_contacts: &[(usize, usize, usize, P2)],
+    ) -> Option<[Surface; 2]> {
         let covered = footprints.iter().filter(|&&b| b).count();
         let raised_cells: Vec<_> = (0..footprints.len()).filter(|&i| footprints[i] && projecting[i]).collect();
         if raised_cells.len() * 2 <= covered {
@@ -1276,13 +1339,34 @@ impl Orientation {
         };
         let raised_area = raised_cells.iter().filter(|&&i| Self::on_step_plane(raised, &evidence[i])).count();
         let lower_area = lower_cells.iter().filter(|&&i| Self::on_step_plane(lower, &evidence[i])).count();
-        if raised_area * 2 <= covered || lower_area < 3 {
+        let deep_step = |at| raised.depth_at(at) - lower.depth_at(at) > MAX_WALL_RELIEF;
+        if raised_area * 2 <= covered || lower_area < 3 || !deep_step(raised.centre) || !deep_step(lower.centre) {
             return None;
         }
-        // Only switch the reference for a confirmed deep step. A shallow relief
-        // or a continuous curved face can keep its own surface observations.
-        let deep_step = |at| raised.depth_at(at) - lower.depth_at(at) > MAX_WALL_RELIEF;
-        (deep_step(raised.centre) && deep_step(lower.centre)).then_some([raised, lower])
+
+        // Curved shoulders can approach the raised depth while still turning.
+        // Count only measured planar coverage toward a majority of the entire
+        // observed chart, which includes the transition between the two faces.
+        let measured_area: u32 = evidence.iter().map(|e| e.chart_occupancy.count_ones()).sum();
+        let planar_area: u32 = raised_cells
+            .iter()
+            .map(|&i| &evidence[i])
+            .filter(|e| {
+                let slope = e.measured_slope();
+                let scatter = e.scatters()[0].max(f64::from(e.count));
+                let variance = raised.variance + e.residual_variance(slope);
+                let height_error = (variance / f64::from(e.count)).sqrt();
+                let slope_error = (variance / scatter).sqrt();
+                (e.depth() - raised.depth_at(e.chart())).abs() <= 3.0 * height_error && (slope - raised.slope).length() <= 3.0 * slope_error
+            })
+            .map(|e| e.chart_occupancy.count_ones())
+            .sum();
+        let square = || {
+            square_contacts
+                .iter()
+                .any(|&(_, high, low, _)| Self::on_step_plane(raised, &evidence[high]) && Self::on_step_plane(lower, &evidence[low]))
+        };
+        (planar_area * 2 > measured_area || square() || self.has_planar_riser(evidence, steep, raised, lower)).then_some([raised, lower])
     }
 
     fn dense_crossing_buffers(
@@ -1630,7 +1714,7 @@ impl Orientation {
             }
         }
         self.retain_ridge_crests(evidence, &steep, &wall, &buffer, &mut wall_surface);
-        let raised_step = self.raised_step_reference(evidence, &wall_footprints, &projecting);
+        let raised_step = self.raised_step_reference(evidence, &wall_footprints, &projecting, &steep, &contacts);
         DenseCrossings { buffer, wall_surface, projecting, raised_step }
     }
 
