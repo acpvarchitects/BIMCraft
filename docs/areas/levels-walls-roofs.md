@@ -167,8 +167,8 @@ with a 250 mm search distance. Use the placed cloud element's ID for `cloud`. Th
 are included. Deviations are measured in millimetres along the wall's nominal face normal between each matched scan
 point and the resulting surface at the same station and height.
 
-The grid spans the full length and height of the wall. Each supported control takes the median of up to 63 sampled
-offsets from its cell. The fit accepts returns on the selected side of the nominal wall mid-plane within the
+The grid spans the full length and height of the wall. Each supported control takes the median depth of all accepted
+scan returns in its cell. The fit accepts returns on the selected side of the nominal wall mid-plane within the
 search distance. A recess that crosses this plane needs a manual control. Returns inside a hosted door or window's
 rectangular opening are excluded. Coverage uses the entire grid as its denominator, including holes and unobserved areas.
 

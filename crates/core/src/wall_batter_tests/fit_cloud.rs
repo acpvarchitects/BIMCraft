@@ -624,7 +624,7 @@ fn a_fit_keeps_the_crest_and_both_flanks_of_smooth_wall_bowing() {
         }
         let count = samples.len() as u64;
         let cloud = placed_scan(&mut s, &dir.path().join(format!("{name}.xyz")), samples);
-        let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 80, "reach": 250}));
+        let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
         let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
         for at in [
             P2(1500.0, 1500.0),
@@ -643,6 +643,38 @@ fn a_fit_keeps_the_crest_and_both_flanks_of_smooth_wall_bowing() {
         }
         let matched = fitted["matched_points"].as_u64().unwrap();
         assert!(matched * 100 >= count * 99, "{name} retained {matched} of {count} wall returns: {fitted}");
+    }
+}
+
+#[test]
+fn a_fit_takes_the_median_of_every_match_in_the_cell_regardless_of_scan_encoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let original: Vec<_> = (1954..=2046)
+        .step_by(4)
+        .flat_map(|u| {
+            (1450..=1550).step_by(4).map(move |v| {
+                let offset = 60.0 + f64::from(u - 2000) * 0.25 + f64::from(v - 1500) * 0.125;
+                [f64::from(u), 150.0 + offset, f64::from(v)]
+            })
+        })
+        .collect();
+    let count = original.len();
+    let reversed: Vec<_> = original.iter().rev().copied().collect();
+    let mut reencoded = reversed.clone();
+    // This return shifts the imported scan's origin but lies outside the wall.
+    reencoded.push([5100.0, 210.0, 1500.0]);
+    for (name, samples) in [("original", original), ("reversed", reversed), ("reencoded", reencoded)] {
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        let cloud = placed_scan(&mut s, &dir.path().join(format!("{name}.xyz")), samples);
+        let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
+        assert_eq!(fitted["matched_points"], count, "{name}");
+        let w = wall_of(&s, id);
+        let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+        assert_eq!(controls.len(), 1, "{name}");
+        assert_eq!(controls[0].at, P2(2000.0, 1500.0), "{name}");
+        // The middle offsets are exactly 59.75 and 60.25 mm in each scan.
+        assert_eq!(controls[0].z, 60.0, "{name}");
     }
 }
 

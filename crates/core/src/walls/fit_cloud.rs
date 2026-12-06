@@ -1,7 +1,5 @@
 //! Sample a placed scan onto one wall face and measure the resulting surface against the scan.
 
-use std::collections::BinaryHeap;
-
 use super::shape::{self, Face, FaceShape, FacetIndex};
 use super::shape_points::on_outline;
 use super::{Axis, Hole};
@@ -14,9 +12,6 @@ mod orientation;
 pub const DEFAULT_SPACING: f64 = 500.0;
 /// Default normal distance from the nominal face within which to consider scan points, in millimetres.
 pub const DEFAULT_REACH: f64 = 250.0;
-
-/// The number of scan measurements retained per cell for its median, independent of scan density.
-const SAMPLE_LIMIT: usize = 63;
 
 pub(crate) struct Options {
     pub spacing: f64,
@@ -63,34 +58,17 @@ impl GridAxis {
     }
 }
 
-#[derive(Default)]
-struct Cell(BinaryHeap<(u64, u64)>);
-
-impl Cell {
-    fn add(&mut self, raw: [f32; 3], offset: f64) {
-        // Hash coordinates to sample without favouring the start of a scan or one scanner's sweep order.
-        let [x, y, z] = raw.map(|v| u64::from(v.to_bits()));
-        let mut rank = (x << 32 | y) ^ z.wrapping_mul(0x9E3779B97F4A7C15);
-        rank = (rank ^ (rank >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-        rank = (rank ^ (rank >> 27)).wrapping_mul(0x94D049BB133111EB);
-        let sample = (rank ^ (rank >> 31), offset.to_bits());
-        if self.0.len() < SAMPLE_LIMIT {
-            self.0.push(sample);
-        } else if let Some(mut worst) = self.0.peek_mut()
-            && sample < *worst
-        {
-            *worst = sample;
-        }
+fn median(offsets: &mut [f64]) -> Option<f64> {
+    let count = offsets.len();
+    if count == 0 {
+        return None;
     }
-
-    fn median(self) -> Option<f64> {
-        if self.0.is_empty() {
-            return None;
-        }
-        let mut offsets: Vec<_> = self.0.into_iter().map(|(_, bits)| f64::from_bits(bits)).collect();
-        offsets.sort_unstable_by(f64::total_cmp);
-        let n = offsets.len();
-        Some((offsets[(n - 1) / 2] + offsets[n / 2]) * 0.5)
+    let (lower, upper_middle, _) = offsets.select_nth_unstable_by(count / 2, f64::total_cmp);
+    if count.is_multiple_of(2) {
+        let lower_middle = lower.iter().copied().max_by(f64::total_cmp)?;
+        Some((lower_middle + *upper_middle) * 0.5)
+    } else {
+        Some(*upper_middle)
     }
 }
 
@@ -182,26 +160,46 @@ pub(crate) fn fit(m: &Model, who: &str, wall_id: Id, face: Face, cloud: &PointCl
     let orientation = orientation::Orientation::measure(size, scan.points().iter().copied().filter_map(project));
     let eligible = |raw| project(raw).filter(|&(at, offset)| orientation.accepts(at, offset));
 
-    let mut cells: Vec<_> = (0..total_cells)
+    let cells: Vec<_> = (0..total_cells)
         .map(|index| {
             let at = P2(u.point(index % u.count()), v.point(index / u.count()));
-            let cell = (!openings.contains(at.0, base + at.1)).then(Cell::default);
-            (at, cell)
+            (at, !openings.contains(at.0, base + at.1))
         })
         .collect();
-    for &point in scan.points() {
-        if let Some((P2(s, h), offset)) = eligible(point) {
+    let cell_offsets = || {
+        scan.points().iter().copied().filter_map(|raw| {
+            let (P2(s, h), offset) = eligible(raw)?;
             let index = v.nearest(h) * u.count() + u.nearest(s);
-            if let Some(cell) = &mut cells[index].1 {
-                cell.add(point, offset);
-            }
-        }
+            cells[index].1.then_some((index, offset))
+        })
+    };
+
+    // Count first to pack each cell's offsets into one buffer. The counts become
+    // write positions and then the ends of the filled cell slices.
+    let mut cell_ends = vec![0; total_cells];
+    for (index, _) in cell_offsets() {
+        cell_ends[index] += 1;
+    }
+    let mut count = 0;
+    for end in &mut cell_ends {
+        let cell_count = *end;
+        *end = count;
+        count += cell_count;
+    }
+    let mut offsets = vec![0.0; count];
+    for (index, offset) in cell_offsets() {
+        let end = &mut cell_ends[index];
+        offsets[*end] = offset;
+        *end += 1;
     }
 
     let mut shape = wall.shape.face(face).as_ref().and_then(FaceShape::points).cloned().unwrap_or_default();
     let mut covered_cells = 0;
-    for (at, cell) in cells {
-        let Some(z) = cell.and_then(Cell::median) else { continue };
+    let mut start = 0;
+    for ((at, _), end) in cells.into_iter().zip(cell_ends) {
+        let cell = &mut offsets[start..end];
+        start = end;
+        let Some(z) = median(cell) else { continue };
         covered_cells += 1;
         if let Some(point) = shape.points.iter_mut().find(|p| on_outline(p.at, size.0, size.1).dist(at) <= TOL) {
             // A project save and reopen can round the stored offset by a few floating-point bits.
@@ -213,6 +211,7 @@ pub(crate) fn fit(m: &Model, who: &str, wall_id: Id, face: Face, cloud: &PointCl
             shape.points.push(ShapePoint { at, z, ..ShapePoint::default() });
         }
     }
+    drop(offsets);
     if covered_cells == 0 {
         return Err(format!("{who}: no scan points support controls on the {} face within {}", face.name(), m.with_unit(reach)));
     }
