@@ -350,35 +350,64 @@ fn a_fit_rejects_an_oblique_junction_where_it_occludes_the_wall_end_at_each_cont
     }
 }
 
-fn dense_junction_scan(junction: f64, far_side: Option<f64>, height: i32, wall_pitch: usize, reach: i32) -> (Vec<[f64; 3]>, usize) {
+fn scan_uniform() -> impl FnMut() -> f64 {
     let mut seed = 0x1234567_u64;
-    let mut uniform = || {
+    move || {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
         (seed >> 11) as f64 / (1_u64 << 53) as f64
-    };
-    let noise = |a: f64, b: f64| 3.0 * (-2.0 * a.max(1e-12).ln()).sqrt() * (std::f64::consts::TAU * b).cos();
+    }
+}
 
-    // The true wall face is 60 mm out from nominal. A fin leaves the wall visible again beyond its far side.
+fn scan_noise(uniform: &mut impl FnMut() -> f64) -> f64 {
+    let (a, b) = (uniform(), uniform());
+    3.0 * (-2.0 * a.max(1e-12).ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+}
+
+fn noisy_wall_scan(height: i32, pitch: usize, uniform: &mut impl FnMut() -> f64, visible: impl Fn(f64, f64) -> bool) -> Vec<[f64; 3]> {
     let mut samples = Vec::new();
-    for u in (0..=4000).step_by(wall_pitch).map(f64::from) {
-        if u >= junction && far_side.is_none_or(|far| u < far) {
-            continue;
-        }
-        for v in (0..=height).step_by(wall_pitch).map(f64::from) {
-            let (u, v) = (u + 0.5 * uniform(), v + 0.5 * uniform());
-            samples.push([u, 210.0 + noise(uniform(), uniform()), v]);
+    for u in (0..=4000).step_by(pitch).map(f64::from) {
+        for v in (0..=height).step_by(pitch).map(f64::from) {
+            if visible(u, v) {
+                let (u, v) = (u + 0.5 * uniform(), v + 0.5 * uniform());
+                samples.push([u, 210.0 + scan_noise(uniform), v]);
+            }
         }
     }
+    samples
+}
+
+fn add_oblique_scan(
+    samples: &mut Vec<[f64; 3]>,
+    uniform: &mut impl FnMut() -> f64,
+    station: f64,
+    slope: f64,
+    depths: std::ops::RangeInclusive<i32>,
+    heights: std::ops::RangeInclusive<i32>,
+) {
+    for d in depths.step_by(2).map(f64::from) {
+        let u = station + (d - 60.0) / slope;
+        samples.extend(heights.clone().step_by(5).map(|v| [u, 150.0 + d + scan_noise(uniform), f64::from(v)]));
+    }
+}
+
+fn dense_junction_scan(
+    junction: f64,
+    far_side: Option<f64>,
+    slope: f64,
+    height: i32,
+    wall_pitch: usize,
+    reach: i32,
+) -> (Vec<[f64; 3]>, usize) {
+    let mut uniform = scan_uniform();
+    // A fin leaves the wall visible again beyond its far side.
+    let mut samples = noisy_wall_scan(height, wall_pitch, &mut uniform, |u, _| u < junction || far_side.is_some_and(|far| u >= far));
     let wall_count = samples.len();
-    // A dense 45° junction runs from the true face to the search reach. Its far
+    // A dense oblique junction runs from the true face to the search reach. Its far
     // edge leaves a narrow strip at nearly constant depth after projection clips it.
     for station in std::iter::once(junction).chain(far_side) {
-        for d in (62..=reach).step_by(2).map(f64::from) {
-            let u = station + (d - 60.0);
-            samples.extend((0..=height).step_by(5).map(|v| [u, 150.0 + d + noise(uniform(), uniform()), f64::from(v)]));
-        }
+        add_oblique_scan(&mut samples, &mut uniform, station, slope, 62..=reach, 0..=height);
     }
     (samples, wall_count)
 }
@@ -389,7 +418,7 @@ fn a_fit_rejects_the_reach_clipped_edge_of_dense_oblique_masonry() {
     for (junction, spacings) in [(2000, &[500, 1000, 2000][..]), (2025, &[500][..]), (3750, &[500][..])] {
         let mut s = session();
         let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
-        let (samples, wall_count) = dense_junction_scan(f64::from(junction), None, 3000, 5, 250);
+        let (samples, wall_count) = dense_junction_scan(f64::from(junction), None, 1.0, 3000, 5, 250);
         // At station 3750 the nearest control beyond the occlusion is at the wall end.
         // A clean fit measures the residual of interpolating to the unsampled end corners.
         let clean =
@@ -426,37 +455,218 @@ fn a_fit_rejects_the_reach_clipped_edge_of_dense_oblique_masonry() {
     }
 }
 
+fn short_wall(s: &mut Session) -> u64 {
+    run(s, "wall", json!({"points": [[0, 0], [4000, 0]], "type": "Thick", "height": 1000, "location": "centre"}))["ids"][0]
+        .as_u64()
+        .unwrap()
+}
+
 fn fit_dense_junction_on_short_wall(samples: Vec<[f64; 3]>, reach: i32) -> (Session, u64, Value) {
     let dir = tempfile::tempdir().unwrap();
     let mut s = session();
-    let id = run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "type": "Thick", "height": 1000, "location": "centre"}))["ids"][0]
-        .as_u64()
-        .unwrap();
+    let id = short_wall(&mut s);
     let cloud = placed_scan(&mut s, &dir.path().join("junction.xyz"), samples);
     let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 500, "reach": reach}));
     (s, id, fitted)
 }
 
+fn check_projecting_profile(case: &str, wall_offset: f64, rise_at: impl Fn(f64) -> f64, keep_relief: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let id = short_wall(&mut s);
+    let mut samples = Vec::new();
+    let mut clean = Vec::new();
+    for u in (0_i32..=4000).step_by(5) {
+        let rise = rise_at(f64::from(u));
+        for v in (0_i32..=1000).step_by(10) {
+            let noise = if keep_relief { 0.0 } else { 0.6 * f64::from((17 * u + 37 * v).rem_euclid(11) - 5) };
+            let point = [f64::from(u), 150.0 + wall_offset + rise + noise, f64::from(v)];
+            samples.push(point);
+            if !keep_relief && rise == 0.0 {
+                clean.push(point);
+            }
+        }
+    }
+    let sample_count = samples.len() as u64;
+    let cloud = placed_scan(&mut s, &dir.path().join("profile.xyz"), samples);
+    let params = |cloud| json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 250, "reach": 250});
+    let reference = (!keep_relief).then(|| {
+        let clean_cloud = placed_scan(&mut s, &dir.path().join("clean.xyz"), clean);
+        let reference = run(&mut s, FIT, params(clean_cloud));
+        run(&mut s, "undo", json!({}));
+        reference
+    });
+    let actual = run(&mut s, FIT, params(cloud));
+    let matched = actual["matched_points"].as_u64().unwrap();
+    let w = wall_of(&s, id);
+    if let Some(reference) = reference {
+        let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+        for control in controls {
+            assert!(near(control.z, wall_offset, 6.0), "{case} at {:?}: projected control is {} mm", control.at, control.z);
+        }
+        let clean_count = reference["matched_points"].as_u64().unwrap();
+        assert!((clean_count * 99 / 100..=clean_count * 103 / 100).contains(&matched), "{case}: {matched} returns, clean {clean_count}");
+        let clean_max = reference["max_mm"].as_f64().unwrap();
+        assert!(actual["max_mm"].as_f64().unwrap() < clean_max + 10.0, "{case}: {actual}, clean {reference}");
+    } else {
+        let offsets = shape::face_offsets(&s.model, w, Face::Exterior);
+        let main = offsets(P2(1000.0, 500.0));
+        assert!(near(main, wall_offset, 2.0), "{case}: surrounding wall is {main} mm, expected {wall_offset} mm");
+        let crest = offsets(P2(2000.0, 500.0));
+        assert!(near(crest, wall_offset + rise_at(2000.0), 5.0), "{case}: fitted crest is {crest} mm");
+        assert!(matched >= sample_count * 97 / 100, "{case}: only {matched} of {sample_count} returns matched");
+    }
+}
+
+#[test]
+fn a_fit_compares_angled_relief_to_the_measured_wall_depth() {
+    // At the pilaster crest the offset from nominal exceeds 100 mm even though
+    // the relief rises only 80 mm from the surrounding wall.
+    check_projecting_profile("80 mm pilaster", 60.0, |u| (380.0 - (u - 2000.0).abs()).clamp(0.0, 80.0), true);
+    check_projecting_profile("50 mm corbel", 60.0, |u| (u - 1800.0).clamp(0.0, 50.0), true);
+    check_projecting_profile("100 mm pilaster", 60.0, |u| (380.0 - (u - 2000.0).abs()).clamp(0.0, 100.0), true);
+
+    // These profiles rise above the surrounding wall by more than 100 mm
+    // while their crests are still less than 100 mm from nominal.
+    check_projecting_profile("120 mm reconverging pier", -120.0, |u| (120.0 - (u - 2000.0).abs()).max(0.0), false);
+    check_projecting_profile("130 mm trapezoid buttress", -35.0, |u| (380.0 - (u - 2000.0).abs()).clamp(0.0, 130.0), false);
+}
+
+#[test]
+fn a_fit_rejects_deep_curved_masonry_that_turns_parallel_to_the_wall() {
+    // The survey follows a 300 mm radius curve from 60° to parallel with
+    // the wall, then continues on the projecting face for the rest of the scan.
+    let rise = |u: f64| {
+        if u <= 1800.0 {
+            return 0.0;
+        }
+        let sin = (60.0_f64.to_radians().sin() - (u - 1800.0) / 300.0).max(0.0);
+        300.0 * ((1.0 - sin * sin).sqrt() - 0.5)
+    };
+    check_projecting_profile("150 mm curved projection", -60.0, rise, false);
+}
+
 #[test]
 fn a_fit_rejects_both_faces_of_a_thick_oblique_fin() {
-    let far_side = 2000.0 + 200.0 * std::f64::consts::SQRT_2;
-    let (samples, wall_count) = dense_junction_scan(2000.0, Some(far_side), 1000, 5, 250);
-    let (s, id, fitted) = fit_dense_junction_on_short_wall(samples, 250);
-    let w = wall_of(&s, id);
-    let offsets = shape::face_offsets(&s.model, w, Face::Exterior);
-    for at in [P2(1900.0, 500.0), P2(2400.0, 500.0), P2(2600.0, 500.0)] {
-        let measured = offsets(at);
-        assert!(near(measured, 60.0, 3.0), "at {at:?}: {measured} mm, expected 60 mm");
+    for (degrees, thickness) in [(45.0_f64, 175.0), (45.0, 200.0), (45.0, 250.0), (60.0, 175.0), (60.0, 250.0)] {
+        let angle = degrees.to_radians();
+        let far_side = 2000.0 + thickness / angle.sin();
+        let (samples, wall_count) = dense_junction_scan(2000.0, Some(far_side), angle.tan(), 1000, 5, 250);
+        let (s, id, fitted) = fit_dense_junction_on_short_wall(samples, 250);
+        let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
+        for at in [P2(1900.0, 500.0), P2(2400.0, 500.0), P2(2600.0, 500.0)] {
+            let measured = offsets(at);
+            assert!(near(measured, 60.0, 3.0), "{degrees}° {thickness} mm fin at {at:?}: {measured} mm, expected 60 mm");
+        }
+        let matched = fitted["matched_points"].as_u64().unwrap() as usize;
+        assert!((wall_count * 99 / 100..=wall_count * 102 / 100).contains(&matched), "{degrees}° {thickness} mm fin: {fitted}");
+        assert!(fitted["max_mm"].as_f64().unwrap() < 18.0, "{degrees}° {thickness} mm fin: {fitted}");
     }
-    let matched = fitted["matched_points"].as_u64().unwrap() as usize;
-    assert!((wall_count * 99 / 100..=wall_count * 102 / 100).contains(&matched), "{fitted}");
-    assert!(fitted["max_mm"].as_f64().unwrap() < 18.0, "{fitted}");
+}
+
+fn fit_with_clean_reference(s: &mut Session, id: u64, clean: &[[f64; 3]], clutter: Vec<[f64; 3]>, case: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let reference = placed_scan(s, &dir.path().join("clean.xyz"), clean.iter().copied());
+    let cloud = placed_scan(s, &dir.path().join("combined.xyz"), clean.iter().copied().chain(clutter));
+    let expected = fit(s, id, Face::Exterior, reference, false);
+    run(s, "undo", json!({}));
+    let actual = fit(s, id, Face::Exterior, cloud, false);
+    check_fit_against_clean(&expected, &actual, case);
+}
+
+fn check_fit_against_clean(expected: &Value, actual: &Value, case: &str) {
+    check_matched_against_clean(expected, actual, case);
+    let clean_max = expected["max_mm"].as_f64().unwrap();
+    let max = actual["max_mm"].as_f64().unwrap();
+    assert!(max < clean_max + 4.0, "{case}: {max} mm max residual, clean {clean_max} mm");
+}
+
+fn check_matched_against_clean(expected: &Value, actual: &Value, case: &str) {
+    let clean_count = expected["matched_points"].as_u64().unwrap();
+    let matched = actual["matched_points"].as_u64().unwrap();
+    assert!(
+        (clean_count * 99 / 100..=clean_count * 105 / 100).contains(&matched),
+        "{case}: matched {matched} returns, clean {clean_count}"
+    );
+}
+
+#[test]
+fn a_fit_keeps_the_wall_at_a_splayed_jamb_with_an_abutting_junction() {
+    // Shifting the opening vertically moves the splay against different evidence-bin edges.
+    for (angle, sill_shift, reaches) in [(45.0_f64, 0, &[140, 150, 250][..]), (60.0, 0, &[140, 150, 250][..]), (45.0, 25, &[140][..])] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        run(&mut s, "type", json!({"category": "window", "name": "Opening", "width": 1000, "height": 1400}));
+        run(&mut s, "window", json!({"wall": id, "type": "Opening", "offset": 1340, "sill": 800 + sill_shift}));
+        let mut uniform = scan_uniform();
+        // The modeled opening ends at u=1840. The surveyed jamb splays out to
+        // u=2000, where a junction runs the full height of the wall.
+        let clean = noisy_wall_scan(3000, 5, &mut uniform, |u, v| u < 2000.0 && !(u > 840.0 && v > 800.0 && v < 2200.0));
+        let mut clutter = Vec::new();
+        add_oblique_scan(&mut clutter, &mut uniform, 2000.0, 1.0, -95..=59, 805..=2195);
+        add_oblique_scan(&mut clutter, &mut uniform, 2000.0, angle.to_radians().tan(), 62..=250, 0..=3000);
+        let shift = |[u, n, v]: [f64; 3]| [u, n, v + f64::from(sill_shift)];
+        let reference = placed_scan(&mut s, &dir.path().join("clean.xyz"), clean.iter().copied().map(shift));
+        let cloud = placed_scan(&mut s, &dir.path().join("combined.xyz"), clean.into_iter().chain(clutter).map(shift));
+        // The short reach clips the junction within 100 mm of the measured wall.
+        // The jamb still needs to be separated from the wall at that reach.
+        for &reach in reaches {
+            let case = format!("{angle}° junction at a splayed jamb with sill at {} mm and reach {reach} mm", 800 + sill_shift);
+            let params = |cloud| json!({"id": id, "face": "exterior", "cloud": cloud, "reach": reach});
+            let expected = run(&mut s, FIT, params(reference));
+            run(&mut s, "undo", json!({}));
+            let actual = run(&mut s, FIT, params(cloud));
+            if sill_shift == 0 {
+                check_fit_against_clean(&expected, &actual, &case);
+                let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
+                for at in [P2(1900.0, 500.0), P2(2000.0, 500.0), P2(1900.0, 2500.0), P2(2000.0, 2500.0)] {
+                    let measured = offsets(at);
+                    assert!(near(measured, 60.0, 3.0), "{case} at {at:?}: {measured} mm, expected 60 mm");
+                }
+            } else {
+                check_matched_against_clean(&expected, &actual, &case);
+            }
+            run(&mut s, "undo", json!({}));
+        }
+    }
+}
+
+#[test]
+fn a_fit_preserves_the_wall_strip_between_two_oblique_fins() {
+    let mut s = session();
+    let id = short_wall(&mut s);
+    let first = 1500.0;
+    let far_side = first + 150.0 * std::f64::consts::SQRT_2;
+    let second = far_side + 400.0;
+    let mut uniform = scan_uniform();
+    // Both sides of the first fin and the near side of the second are scanned.
+    let clean = noisy_wall_scan(1000, 5, &mut uniform, |u, _| u < first || (far_side..second).contains(&u));
+    let mut clutter = Vec::new();
+    for station in [first, far_side, second] {
+        add_oblique_scan(&mut clutter, &mut uniform, station, 1.0, 62..=250, 0..=1000);
+    }
+    fit_with_clean_reference(&mut s, id, &clean, clutter, "400 mm visible strip between oblique fins");
+    let w = wall_of(&s, id);
+    let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+    for v in [0.0, 500.0, 1000.0] {
+        let at = P2(2000.0, v);
+        let control =
+            controls.iter().find(|p| p.at == at).unwrap_or_else(|| panic!("the visible strip should support a control at {at:?}"));
+        assert!(near(control.z, 60.0, 3.0), "visible strip at {at:?}: {} mm, expected 60 mm", control.z);
+    }
+    assert!(controls.iter().all(|p| p.at.0 < 2500.0), "clutter created controls on the occluded wall: {controls:?}");
+    let offsets = shape::face_offsets(&s.model, w, Face::Exterior);
+    for at in [P2(1800.0, 250.0), P2(1950.0, 750.0)] {
+        let measured = offsets(at);
+        assert!(near(measured, 60.0, 3.0), "visible strip at {at:?}: {measured} mm, expected 60 mm");
+    }
 }
 
 #[test]
 fn a_fit_does_not_create_controls_from_a_junction_clipped_at_long_reach() {
     for reach in [500, 1000] {
-        let (samples, _) = dense_junction_scan(2000.0, None, 1000, 5, reach);
+        let (samples, _) = dense_junction_scan(2000.0, None, 1.0, 1000, 5, reach);
         let (s, id, fitted) = fit_dense_junction_on_short_wall(samples, reach);
         let w = wall_of(&s, id);
         let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
@@ -471,7 +681,7 @@ fn a_fit_does_not_create_controls_from_a_junction_clipped_at_long_reach() {
 
 #[test]
 fn a_fit_preserves_a_more_sparsely_sampled_wall_where_it_meets_dense_oblique_masonry() {
-    let (samples, wall_count) = dense_junction_scan(2000.0, None, 1000, 25, 250);
+    let (samples, wall_count) = dense_junction_scan(2000.0, None, 1.0, 1000, 25, 250);
     let (s, id, fitted) = fit_dense_junction_on_short_wall(samples, 250);
     let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
     for at in [P2(1500.0, 500.0), P2(2000.0, 0.0), P2(2000.0, 500.0), P2(2000.0, 1000.0)] {

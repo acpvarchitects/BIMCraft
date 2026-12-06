@@ -175,14 +175,21 @@ rectangular opening are excluded. Coverage uses the entire grid as its denominat
 Where a scan crosses a floor, soffit, adjoining wall or splayed window reveal, the fit examines how nearby returns
 are distributed in three dimensions. It examines them at a physical scale independent of the requested control
 spacing. Nearby wall observations help it retain points where the surfaces meet. The same selection supplies the
-controls and the deviation report. A shallow adjoining surface can resemble a leaning wall in the scan. Inspect the
-fit at those junctions, especially with a long search distance. A shorter search distance or a manually placed
-face point can keep the fitted surface on the masonry.
+controls and the deviation report. A surface at about 33° or less to the nominal wall face can resemble leaning
+masonry. The fit may retain that surface. Inspect the fit at those junctions, especially with a long search distance.
+A shorter search distance or a manually placed face point can keep the fitted surface on the masonry.
+
+**Projecting masonry.** Where the survey shows a projection with angled sides, the fit measures its depth from
+the surrounding wall face. Relief up to 100 mm deep can be part of the fitted face. The fit follows the main
+wall past deeper projections, even if they flatten at the front or return to the wall on the other side. Model
+deeper relief, such as a buttress or projecting pier, separately. Increasing the search distance does not raise
+the 100 mm limit. For relief near that depth, inspect the preview at a control spacing fine enough to show the
+crest and both sides. Scan noise and widely spaced controls can affect the fitted profile.
 
 **Sparse photogrammetry.** When both the wall and adjoining surfaces are sampled about 20–50 mm apart, the fit
-cannot reliably filter out angled surfaces. Before fitting, clean the scan to isolate the target masonry and remove
-returns from adjoining walls and window reveals. Isolated returns that pass the distance and face-side checks can
-still set a control. Check the preview’s coverage and deviation, especially around openings and wall ends, before applying.
+cannot reliably filter out angled surfaces. Returns from adjoining walls, floors or reveals can set a control as
+far from the nominal face as the selected search distance. Before fitting, clean the scan to isolate the target
+masonry. Check the preview’s coverage and deviation, especially around openings and wall ends, before applying.
 
 Run the fit again with a newer scan and the same spacing to update corresponding controls in place. A matched
 control keeps its identity. Controls without a new observation, split lines, the face's smoothing mode and the

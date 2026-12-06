@@ -40,64 +40,110 @@ fn orientation_uses_wall_return_spread_within_a_row_of_anchor_bins() {
     assert!(!orientation.accepts(chart, -4.0));
 }
 
-#[test]
-fn a_dense_diagonal_junction_cannot_supply_a_second_wall_face() {
+fn check_dense_diagonal_junction(angle: f64, noise_scale: f64, max_distance: f64) {
     let size = P2(1000.0, 1000.0);
     let centre = size * 0.5;
-    for angle in [30_f64, 75.0] {
-        let (sin, cos) = angle.to_radians().sin_cos();
-        let across = P2(cos, sin);
-        let tangent = P2(-sin, cos);
-        let mut wall = Vec::new();
-        let mut junction = Vec::new();
-        let noise = |i: i32, j: i32| f64::from((17 * i + 37 * j).rem_euclid(11) - 5);
-        for u in (0..=1000).step_by(5) {
-            for v in (0..=1000).step_by(5) {
-                let at = P2(f64::from(u), f64::from(v));
-                if (at - centre).dot(across) < 0.0 {
-                    wall.push((at, 60.0 + noise(u, v)));
-                }
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let across = P2(cos, sin);
+    let tangent = P2(-sin, cos);
+    let mut wall = Vec::new();
+    let mut junction = Vec::new();
+    let noise = |i: i32, j: i32| noise_scale * f64::from((17 * i + 37 * j).rem_euclid(11) - 5);
+    for u in (0..=1000).step_by(5) {
+        for v in (0..=1000).step_by(5) {
+            let at = P2(f64::from(u), f64::from(v));
+            if (at - centre).dot(across) < 0.0 {
+                wall.push((at, 60.0 + noise(u, v)));
             }
         }
-        // A 45° plane hides the wall beyond the diagonal junction. Only the
-        // returns within the search distance enter the orientation analysis.
-        for depth in (62..=250).step_by(2) {
-            for along in (-750..=750).step_by(5) {
-                let at = centre + across * f64::from(depth - 60) + tangent * f64::from(along);
-                let offset = f64::from(depth) + noise(depth, along);
-                if (0.0..=size.0).contains(&at.0) && (0.0..=size.1).contains(&at.1) && offset <= 250.0 {
-                    junction.push((at, offset));
-                }
+    }
+    // A 45° plane hides the wall beyond the diagonal junction. Only the
+    // returns within the search distance enter the orientation analysis.
+    for depth in (62..=250).step_by(2) {
+        for along in (-750..=750).step_by(5) {
+            let at = centre + across * f64::from(depth - 60) + tangent * f64::from(along);
+            let offset = f64::from(depth) + noise(depth, along);
+            if (0.0..=size.0).contains(&at.0) && (0.0..=size.1).contains(&at.1) && offset <= 250.0 {
+                junction.push((at, offset));
             }
         }
-        let fit = orientation::Orientation::measure(size, wall.iter().chain(&junction).copied());
-        let retained = wall.iter().filter(|&&(at, n)| fit.accepts(at, n)).count();
-        assert!(retained * 100 >= 99 * wall.len(), "{angle}° kept {retained} of {} wall returns", wall.len());
-        let max_leak = junction.iter().filter(|&&(at, n)| fit.accepts(at, n)).map(|&(_, n)| (n - 60.0).abs()).fold(0.0, f64::max);
-        assert!(max_leak < 18.0, "{angle}° junction retained a return {max_leak} mm from the wall");
+    }
+    let fit = orientation::Orientation::measure(size, wall.iter().chain(&junction).copied());
+    let retained = wall.iter().filter(|&&(at, n)| fit.accepts(at, n)).count();
+    assert!(retained * 100 >= 99 * wall.len(), "{angle}° kept {retained} of {} wall returns", wall.len());
+    let max_leak = junction.iter().filter(|&&(at, n)| fit.accepts(at, n)).map(|&(_, n)| (n - 60.0).abs()).fold(0.0, f64::max);
+    assert!(max_leak < max_distance, "{angle}° junction retained a return {max_leak} mm from the wall");
+}
+
+#[test]
+fn a_dense_diagonal_junction_cannot_supply_a_second_wall_face() {
+    for angle in [30.0, 75.0] {
+        check_dense_diagonal_junction(angle, 1.0, 18.0);
     }
 }
 
 #[test]
-fn orientation_preserves_both_steep_flanks_of_a_continuous_wall_ridge() {
+fn a_dense_noisy_diagonal_junction_keeps_the_wall_returns() {
+    // The eleven depth errors have about 9.5 mm standard deviation.
+    for angle in [30.0, 45.0] {
+        check_dense_diagonal_junction(angle, 3.0, 36.0);
+    }
+}
+
+#[test]
+fn orientation_preserves_both_steep_flanks_of_a_shallow_wall_ridge() {
     let size = P2(1000.0, 500.0);
     let mut wall = Vec::new();
     for u in (0_i32..=1000).step_by(5) {
         for v in (0_i32..=500).step_by(5) {
             let noise = f64::from((17 * u + 37 * v).rem_euclid(11) - 5);
-            // Both 45° flanks rise 200 mm from the flat wall to the crest.
-            let offset = 60.0 + f64::from((200 - (u - 500).abs()).max(0)) + noise;
-            if offset <= 250.0 {
-                wall.push((P2(f64::from(u), f64::from(v)), offset));
-            }
+            // Both 45° flanks rise 80 mm from the wall's +60 mm surface.
+            let offset = 60.0 + f64::from((80 - (u - 500).abs()).max(0)) + noise;
+            wall.push((P2(f64::from(u), f64::from(v)), offset));
         }
     }
     let fit = orientation::Orientation::measure(size, wall.iter().copied());
-    for (lo, hi) in [(0.0, 1000.0), (300.0, 500.0), (500.0, 700.0)] {
+    for (lo, hi) in [(0.0, 1000.0), (420.0, 500.0), (500.0, 580.0)] {
         let returns = wall.iter().filter(|&&(at, _)| (lo..=hi).contains(&at.0));
         let retained = returns.clone().filter(|&&(at, n)| fit.accepts(at, n)).count();
         let total = returns.count();
         assert!(retained * 100 >= 99 * total, "stations {lo}–{hi} mm kept {retained} of {total} wall returns");
+    }
+}
+
+fn shallow_ridge_returns(across: P2, half_width: f64, noise_scale: f64) -> Vec<(P2, f64)> {
+    let sample = |u: i32, v: i32| {
+        let at = P2(f64::from(u), f64::from(v));
+        let distance = (at - P2(500.0, 500.0)).dot(across).abs();
+        let depth = 60.0 + 80.0 * (1.0 - distance / half_width).max(0.0);
+        let noise = f64::from((17 * u + 37 * v).rem_euclid(11) - 5) * noise_scale;
+        (at, depth + noise)
+    };
+    (0..=1000).step_by(5).flat_map(|u| (0..=1000).step_by(5).map(move |v| sample(u, v))).collect()
+}
+
+#[test]
+fn a_shallow_ridge_preserves_wall_returns_and_rejects_distant_depths() {
+    let size = P2(1000.0, 1000.0);
+    let points = shallow_ridge_returns(P2(1.0, 0.0), 100.0, 0.6);
+    let fit = orientation::Orientation::measure(size, points.iter().copied());
+    let retained = points.iter().filter(|&&(at, depth)| fit.accepts(at, depth)).count();
+    assert!(retained * 200 >= points.len() * 199, "kept {retained} of {} ridge returns", points.len());
+    assert!(fit.accepts(P2(470.0, 500.0), 116.0));
+    assert!(!fit.accepts(P2(470.0, 500.0), 200.0));
+}
+
+#[test]
+fn a_shallow_ridge_keeps_its_crest_when_rotated_or_noisy() {
+    let size = P2(1000.0, 1000.0);
+    let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+    for (across, noise_scale) in [(P2(diagonal, diagonal), 0.6), (P2(1.0, 0.0), 3.0)] {
+        let points = shallow_ridge_returns(across, 80.0, noise_scale);
+        let fit = orientation::Orientation::measure(size, points.iter().copied());
+        let crest = points.iter().filter(|&&(at, _)| (at - size * 0.5).dot(across).abs() <= 40.0);
+        let retained = crest.clone().filter(|&&(at, depth)| fit.accepts(at, depth)).count();
+        let total = crest.count();
+        assert!(retained * 100 >= 99 * total, "{across:?} with noise scale {noise_scale}: kept {retained} of {total} crest returns");
     }
 }
 
