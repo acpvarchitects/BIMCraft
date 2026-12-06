@@ -1039,8 +1039,7 @@ impl Model {
         for (n, g) in &self.model_groups {
             add("member", "model group", n, g.members.iter().map(|x| (x.id, x.guid)).collect());
         }
-        // An element's sketch lines, then a floor's or a roof's shape's points and split lines, the element named by its GUID,
-        // which never changes.
+        // An element's sketch lines, shape points and split lines, and edited curtain parts. Its GUID names their owner.
         for (id, e) in self.elements.iter() {
             let parts = element_parts(e);
             if parts.is_empty() {
@@ -1851,9 +1850,8 @@ impl Model {
 /// The kinds of part an element holds, as [`element_parts`] names them.
 const ELEMENT_PARTS: [&str; 5] = ["sketch line", "shape point", "split line", "curtain part", "curtain grid"];
 
-/// An element's own parts, in the order [`Model::parts_now`] walks them: its sketch lines, then a floor's or a roof's shape's
-/// points and its split lines, then a curtain wall's edited parts, each with what it is, its place in its list, its id and its
-/// GUID.
+/// An element's own parts, in the order [`Model::parts_now`] walks them: its sketch lines, then shape points and split lines,
+/// then a curtain wall's edited parts, each with what it is, its place in its list, its id and its GUID.
 fn element_parts(e: &Element) -> Vec<(&'static str, usize, Id, Guid)> {
     let mut out: Vec<(&'static str, usize, Id, Guid)> = Vec::new();
     if let Some(lines) = e.sketch() {
@@ -1867,7 +1865,7 @@ fn element_parts(e: &Element) -> Vec<(&'static str, usize, Id, Guid)> {
         let mut points = 0;
         let mut lines = 0;
         for shape in [&w.shape.exterior, &w.shape.interior].into_iter().flatten() {
-            let crate::walls::shape::FaceShape::Points(s) = shape else { continue };
+            let Some(s) = shape.points() else { continue };
             out.extend(s.points.iter().enumerate().map(|(k, x)| ("shape point", points + k, x.id, x.guid)));
             out.extend(s.lines.iter().enumerate().map(|(k, x)| ("split line", lines + k, x.id, x.guid)));
             points += s.points.len();
@@ -1892,7 +1890,7 @@ fn element_parts_mut(e: &mut Element, f: &mut dyn FnMut(&mut Id, &mut Guid)) {
     }
     if let Element::Wall(w) = e {
         for shape in [&mut w.shape.exterior, &mut w.shape.interior].into_iter().flatten() {
-            let crate::walls::shape::FaceShape::Points(s) = shape else { continue };
+            let Some(s) = shape.points_mut() else { continue };
             s.points.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
             s.lines.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
         }

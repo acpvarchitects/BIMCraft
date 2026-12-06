@@ -2,19 +2,21 @@
 
 use super::*;
 use crate::shape::Sub;
-use crate::wall_face_shape::Mode;
+use crate::wall_face_shape::{Mode, Pick};
 use bimcraft_core::model::{Shape, TOL};
-use bimcraft_core::walls::shape::{Face, FaceShape, face_point, face_point_with_offset, variable_layer};
+use bimcraft_core::view3d::{Camera, Scene};
+use bimcraft_core::walls::shape::{Face, FaceShape, face_offsets, face_point, face_point_with_offset, variable_layer};
 use std::path::Path;
 
 const WALL: &str = r#"type {"category":"wall","name":"Historic","layers":[{"function":"finish","thickness":30},{"function":"structure","thickness":270}]}
 wall {"points":[[0,0],[6000,0]],"type":"Historic","height":3200}"#;
 
+fn wall_face<'a>(h: &'a Harness<'_, BimApp>, id: Id, face: Face) -> Option<&'a FaceShape> {
+    h.state().session.model.wall(id)?.shape.face(face).as_ref()
+}
+
 fn face_shape<'a>(h: &'a Harness<'_, BimApp>, id: Id, face: Face) -> Option<&'a Shape> {
-    match h.state().session.model.wall(id)?.shape.face(face) {
-        Some(FaceShape::Points(s)) => Some(s),
-        _ => None,
-    }
+    wall_face(h, id, face)?.points()
 }
 
 fn look_at_wall(h: &mut Harness<BimApp>, azimuth: f64) {
@@ -79,6 +81,125 @@ fn release_drag(h: &mut Harness<BimApp>, at: Pos2) {
     h.run();
 }
 
+fn unselected_wall_picture(h: &mut Harness<BimApp>) -> (image::RgbaImage, Camera, egui::Rect) {
+    let app = h.state_mut();
+    let selection = std::mem::take(&mut app.selection);
+    let tool = std::mem::replace(&mut app.tool, Tool::Modify);
+    h.hover_at(Pos2::ZERO);
+    h.run();
+    let camera = h.state().orbit.camera.unwrap();
+    let view = h.state().orbit.rect;
+    let picture = h.render().unwrap();
+    let app = h.state_mut();
+    (app.selection, app.tool) = (selection, tool);
+    h.run();
+    (picture, camera, view)
+}
+
+fn wall_surface_in_picture(scene: &Scene, id: Id, q: P2) -> f64 {
+    let camera = Camera { azimuth: 90.0, elevation: 0.0, scale: 0.06, target: [3000.0, 0.0, 1600.0], width: 420, height: 240, lens: None };
+    let (x, y, _) = camera.project([q.0, 0.0, q.1]);
+    let picture = scene.render(&camera, &[]);
+    let hit = scene.surface_in(&picture, &camera, (x, y)).expect("the wall face drawn here");
+    assert_eq!(hit.id, id);
+    hit.at[1]
+}
+
+#[test]
+fn a_wall_face_can_be_smoothed_from_shape_editing_and_still_edited_with_its_grips() {
+    use egui_kittest::kittest::NodeT;
+    use image::GenericImage;
+
+    let (mut h, id) = shaped_wall();
+    h.set_size(vec2(1280.0, 800.0));
+    h.run();
+    let face = Face::Exterior;
+    let toggle = "Smooth Surface";
+    assert!(h.get_by_label(toggle).accesskit_node().is_disabled());
+    press(&mut h, "Interior Face");
+    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some(Pick { face: Face::Interior, sub: None }))));
+    assert!(!h.get_by_label(toggle).accesskit_node().is_disabled());
+
+    let point = projected(&h, id, P2(1700.0, 1400.0), 60.0);
+    click_at(&mut h, point);
+    type_into(&mut h, "Offset:", "550");
+    key(&mut h, Key::Enter);
+    let plain = Arc::clone(&h.state().session.model);
+    let controls = face_shape(&h, id, face).unwrap().clone();
+    assert_eq!(controls.points[0].z, 550.0);
+    let history = h.state().session.history().len();
+    let plain_scene = Arc::clone(&h.state().orbit.scene.as_ref().unwrap().1);
+    let dump = std::env::var_os("BIMCRAFT_HBIM_DUMP");
+    let faceted_picture = dump.as_ref().map(|_| unselected_wall_picture(&mut h));
+
+    click_face(&mut h, id, face, P2(1000.0, 2400.0));
+    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some(Pick { face, sub: None }))));
+    let checkbox = h.get_by_label(toggle);
+    assert!(!checkbox.accesskit_node().is_disabled());
+    assert!(h.state().options_rect.contains_rect(checkbox.rect()));
+    assert!(h.state().view_rect.contains_rect(h.state().options_rect));
+    press(&mut h, toggle);
+
+    let smoothed = Arc::clone(&h.state().session.model);
+    let smooth_wall = smoothed.wall(id).unwrap();
+    let plain_wall = plain.wall(id).unwrap();
+    assert_eq!(smooth_wall.shape.face(face), &Some(FaceShape::Smooth(controls.clone())));
+    assert_eq!(smooth_wall.shape.interior, plain_wall.shape.interior);
+    assert_eq!(h.state().session.history().len(), history + 1);
+    let smooth_offset = face_offsets(&smoothed, smooth_wall, face);
+    let faceted_offset = face_offsets(&plain, plain_wall, face);
+    let sample = [P2(1100.0, 1100.0), P2(1400.0, 800.0), P2(1800.0, 1800.0), P2(3000.0, 1200.0), P2(3700.0, 1500.0)]
+        .into_iter()
+        .max_by(|&a, &b| (smooth_offset(a) - faceted_offset(a)).abs().total_cmp(&(smooth_offset(b) - faceted_offset(b)).abs()))
+        .unwrap();
+    let displayed_faceted = wall_surface_in_picture(&plain_scene, id, sample);
+    let smooth_scene = &h.state().orbit.scene.as_ref().unwrap().1;
+    let displayed_smooth = wall_surface_in_picture(smooth_scene, id, sample);
+    assert!((displayed_smooth - displayed_faceted - (smooth_offset(sample) - faceted_offset(sample))).abs() < 1.0);
+    assert!((displayed_smooth - displayed_faceted).abs() > 5.0);
+
+    if let (Some(folder), Some((faceted, camera, view))) = (dump, faceted_picture) {
+        let (smooth, smooth_camera, smooth_view) = unselected_wall_picture(&mut h);
+        assert_eq!((camera, view), (smooth_camera, smooth_view));
+        let mut comparison = image::RgbaImage::new(faceted.width() + smooth.width(), faceted.height());
+        comparison.copy_from(&faceted, 0, 0).unwrap();
+        comparison.copy_from(&smooth, faceted.width(), 0).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        comparison.save(Path::new(&folder).join("iw3-smooth-wall.png")).unwrap();
+    }
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(wall_face(&h, id, face), Some(&FaceShape::Points(controls.clone())));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    h.run();
+    assert_eq!(wall_face(&h, id, face), Some(&FaceShape::Smooth(controls.clone())));
+
+    let point = &controls.points[0];
+    let from = projected(&h, id, point.at, point.z);
+    let to = projected(&h, id, P2(2300.0, 1900.0), point.z);
+    hold_drag(&mut h, from, to);
+    let preview = h.state().orbit.wall_grip_preview_shape().expect("a smooth surface drag preview").clone();
+    assert_eq!(face_shape(&h, id, face), Some(&controls));
+    release_drag(&mut h, to);
+    assert_eq!(wall_face(&h, id, face), Some(&FaceShape::Smooth(preview.clone())));
+    assert_eq!(preview.points[0].id, point.id);
+    assert_eq!(preview.lines[0].a, preview.points[0].at);
+    assert_eq!(preview.lines[0].id, controls.lines[0].id);
+    assert_eq!(h.state().session.history().len(), history + 2);
+
+    type_into(&mut h, "Offset:", "650");
+    key(&mut h, Key::Enter);
+    assert_eq!(wall_face(&h, id, face), Some(&FaceShape::Smooth(preview.raised(preview.points[0].at, 650.0))));
+
+    let line = &preview.lines[0];
+    click_face(&mut h, id, face, (line.a + line.b) * 0.5);
+    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some(Pick { face, sub: Some(Sub::Edge(line.a, line.b)) }))));
+    key(&mut h, Key::Delete);
+    let current = wall_face(&h, id, face).unwrap();
+    assert!(current.is_smooth() && current.points().unwrap().lines.is_empty());
+}
+
 #[test]
 fn dragging_a_wall_face_point_moves_its_split_endpoint_in_one_undo_step() {
     let (mut h, id) = shaped_wall();
@@ -129,13 +250,13 @@ fn dragging_a_wall_face_point_moves_its_split_endpoint_in_one_undo_step() {
     h.run();
     assert_eq!(face_shape(&h, id, face), Some(&before));
     assert_eq!(h.state().session.history().len(), history);
-    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some((face, Sub::Point(point.at))))));
+    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some(Pick { face, sub: Some(Sub::Point(point.at)) }))));
 
     h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
     h.run();
     assert_eq!(face_shape(&h, id, face), Some(&after));
     assert_eq!(h.state().session.history().len(), history + 1);
-    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some((face, Sub::Point(preview_at))))));
+    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some(Pick { face, sub: Some(Sub::Point(preview_at)) }))));
 
     type_into(&mut h, "Offset:", "85");
     key(&mut h, Key::Enter);

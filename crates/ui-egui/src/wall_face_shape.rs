@@ -25,7 +25,13 @@ const HANDLE_LENGTH: f32 = 24.0;
 pub enum Mode {
     Point,
     Split(Option<(Face, P2)>),
-    Modify(Option<(Face, Sub)>),
+    Modify(Option<Pick>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pick {
+    pub(crate) face: Face,
+    pub(crate) sub: Option<Sub>,
 }
 
 impl Mode {
@@ -51,10 +57,7 @@ fn face_label(face: Face) -> &'static str {
 }
 
 fn shape(wall: &Wall, face: Face) -> Option<&Shape> {
-    match wall.shape.face(face) {
-        Some(FaceShape::Points(shape)) => Some(shape),
-        _ => None,
-    }
+    wall.shape.face(face).as_ref()?.points()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,7 +78,7 @@ pub(crate) struct Preview {
     at: P2,
     snapped: bool,
     error: Option<String>,
-    neighbors: Vec<P3>,
+    guides: Vec<Vec<P3>>,
     pub(crate) shape: Shape,
 }
 
@@ -106,6 +109,10 @@ impl<'a> View<'a> {
         (self.screen)(face_point(self.model, self.wall, face, q))
     }
 
+    pub(crate) fn can_edit(&self, face: Face) -> bool {
+        self.faces.contains(&face)
+    }
+
     fn at_offset(&self, face: Face, q: P2, z: f64) -> Pos2 {
         (self.screen)(face_point_with_offset(self.model, self.wall, face, q, z))
     }
@@ -132,7 +139,7 @@ impl<'a> View<'a> {
 
     pub(crate) fn grip(&self, mode: Mode, at: Pos2, visible: impl Fn(Face, Pos2) -> bool) -> Option<Grip> {
         let Mode::Modify(picked) = mode else { return None };
-        if let Some((face, Sub::Point(q))) = picked
+        if let Some(Pick { face, sub: Some(Sub::Point(q)) }) = picked
             && let Some((a, b)) = self.normal_handle(face, q)
             && at.distance(b) <= REACH
             && visible(face, a)
@@ -200,27 +207,52 @@ impl<'a> View<'a> {
             let q = corner.unwrap_or(q);
             (q, corner.is_some(), original.moved(grip.at, q))
         };
-        let mut neighbors = Vec::new();
+        let mut guides = Vec::new();
         let mut error = None;
         if &shape != original {
             let mut wall = self.wall.clone();
-            *wall.shape.face_mut(face) = Some(FaceShape::Points(shape.clone()));
-            error = wall_shape::check(self.model, &format!("wall {}", self.id), &wall).err();
-            if error.is_none() {
-                let mut seen = Vec::new();
-                for (triangle, plane) in face_triangles(self.model, &wall, face) {
-                    if triangle.iter().any(|q| q.dist(at) <= TOL) {
-                        for q in triangle.into_iter().filter(|q| q.dist(at) > TOL) {
-                            if !seen.contains(&q) {
-                                seen.push(q);
-                                neighbors.push(face_point_with_offset(self.model, &wall, face, q, plane.at(q)));
+            let smooth = wall.shape.face(face).as_ref().is_some_and(FaceShape::is_smooth);
+            *wall.shape.face_mut(face) = Some(FaceShape::from_points(shape.clone(), smooth));
+            let who = format!("wall {}", self.id);
+            let validation = if smooth {
+                wall_shape::checked_face_offsets(self.model, &who, &wall, face).map(Some)
+            } else {
+                wall_shape::check(self.model, &who, &wall).map(|()| None)
+            };
+            match validation {
+                Err(reason) => error = Some(reason),
+                Ok(offset) => {
+                    // Follow the surface from the moved control to the neighboring controls of its
+                    // constrained triangulation. A smooth edit samples each full guide between them.
+                    if smooth {
+                        *wall.shape.face_mut(face) = Some(FaceShape::from_points(shape.clone(), false));
+                    }
+                    let mut ends = Vec::new();
+                    for (triangle, plane) in face_triangles(self.model, &wall, face) {
+                        if triangle.iter().any(|q| q.dist(at) <= TOL) {
+                            for q in triangle.into_iter().filter(|q| q.dist(at) > TOL) {
+                                if !ends.iter().any(|(end, _)| *end == q) {
+                                    ends.push((q, plane));
+                                }
                             }
                         }
+                    }
+                    let steps = if smooth { 16 } else { 1 };
+                    for (end, plane) in ends {
+                        guides.push(
+                            (0..=steps)
+                                .map(|step| {
+                                    let q = at + (end - at) * (f64::from(step) / f64::from(steps));
+                                    let z = offset.as_ref().map_or_else(|| plane.at(q), |offset| offset(q));
+                                    face_point_with_offset(self.model, &wall, face, q, z)
+                                })
+                                .collect(),
+                        );
                     }
                 }
             }
         }
-        Some(Preview { grip, at, snapped, error, neighbors, shape })
+        Some(Preview { grip, at, snapped, error, guides, shape })
     }
 
     fn at_vertex(&self, face: Face, shape: &Shape, q: P2) -> Pos2 {
@@ -246,7 +278,7 @@ impl<'a> View<'a> {
 
     /// A split line under the pointer. The face came from the view's nearest visible surface at that pixel.
     pub(crate) fn pick_edge(&self, face: Face, at: Pos2) -> Option<Sub> {
-        if !self.faces.contains(&face) {
+        if !self.can_edit(face) {
             return None;
         }
         let shape = shape(self.wall, face)?;
@@ -264,7 +296,7 @@ impl<'a> View<'a> {
 
     /// Snap to a control point or a corner within reach before taking the surface intersection.
     pub(crate) fn land(&self, face: Face, at: Pos2, hit: P3) -> Option<(P2, bool)> {
-        if !self.faces.contains(&face) {
+        if !self.can_edit(face) {
             return None;
         }
         let q = face_uv(self.model, self.wall, hit);
@@ -304,7 +336,7 @@ impl<'a> View<'a> {
         preview: Option<&Preview>,
     ) {
         let picked = preview.map(|p| (p.grip.face, Sub::Point(p.at))).or(match mode {
-            Mode::Modify(picked) => picked,
+            Mode::Modify(Some(Pick { face, sub: Some(sub) })) => Some((face, sub)),
             _ => None,
         });
         for &face in &self.faces {
@@ -320,10 +352,10 @@ impl<'a> View<'a> {
                 let to = self.at_offset(face, point.at, point.z);
                 if to.is_finite() {
                     let stroke = Stroke::new(1.0, edit_colour.gamma_multiply(0.5));
-                    for &world in &edit.neighbors {
-                        let at = (self.screen)(world);
-                        if at.is_finite() {
-                            paint.line_segment([to, at], stroke);
+                    for guide in &edit.guides {
+                        let points: Vec<_> = guide.iter().map(|world| (self.screen)(*world)).collect();
+                        if points.iter().all(|at| at.is_finite()) {
+                            paint.add(egui::Shape::line(points, stroke));
                         }
                     }
                     let from = self.at_offset(face, old.at, old.z);
@@ -480,12 +512,36 @@ impl BimApp {
                 let l = ui.label(t("Offset from Surface:"));
                 ui.add(TextEdit::singleline(&mut self.wall_face_offset).desired_width(64.0).hint_text(hint)).labelled_by(l.id);
             }
-            Mode::Modify(Some((face, Sub::Point(q)))) => {
-                let l = ui.label(t("Offset:"));
-                let field =
-                    ui.add(TextEdit::singleline(&mut self.wall_face_picked_offset).desired_width(64.0).hint_text(hint)).labelled_by(l.id);
-                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    self.set_wall_face_offset(id, face, q);
+            Mode::Modify(mut pick) => {
+                if let Some(Pick { face, sub: Some(Sub::Point(q)) }) = pick {
+                    let l = ui.label(t("Offset:"));
+                    let field = ui
+                        .add(TextEdit::singleline(&mut self.wall_face_picked_offset).desired_width(64.0).hint_text(hint))
+                        .labelled_by(l.id);
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        self.set_wall_face_offset(id, face, q);
+                    }
+                    ui.separator();
+                }
+                for face in FACES {
+                    let eligible = self.session.model.wall(id).is_some_and(|w| points_error(&self.session.model, w, face).is_none());
+                    if eligible {
+                        let selected = pick.is_some_and(|p| p.face == face);
+                        if ui.selectable_label(selected, t(face_label(face))).clicked() && !selected {
+                            pick = Some(Pick { face, sub: None });
+                            self.select_wall_face(id, pick);
+                        }
+                    }
+                }
+                let shaped = pick.and_then(|pick| self.session.model.wall(id)?.shape.face(pick.face).as_ref());
+                let mut smooth = shaped.is_some_and(FaceShape::is_smooth);
+                let can_smooth = shaped.and_then(FaceShape::points).is_some_and(|s| !s.is_empty());
+                let toggle = ui.add_enabled(can_smooth, egui::Checkbox::new(&mut smooth, t(msg!("Smooth Surface"))));
+                if can_smooth
+                    && toggle.changed()
+                    && let Some(Pick { face, .. }) = pick
+                {
+                    self.run("edit_wall_face_shape", json!({"id": id, "face": face, "smooth": smooth}));
                 }
             }
             _ => {}
@@ -523,7 +579,7 @@ impl BimApp {
         let face = preview.grip.face;
         let Some(old) = self.session.model.wall(id).and_then(|w| shape(w, face)) else { return };
         if old == &preview.shape || self.edit_wall_face_shape(id, face, &preview.shape).is_some() {
-            self.wall_face_shape_click(None, Some((face, Sub::Point(preview.at))));
+            self.wall_face_shape_click(None, Some(Pick { face, sub: Some(Sub::Point(preview.at)) }));
         }
     }
 
@@ -541,19 +597,19 @@ impl BimApp {
         }
     }
 
-    fn select_wall_face_sub(&mut self, id: Id, picked: Option<(Face, Sub)>) {
+    fn select_wall_face(&mut self, id: Id, picked: Option<Pick>) {
         self.tool = Tool::WallFaceShape(id, Mode::Modify(picked));
         let model = &self.session.model;
         self.wall_face_picked_offset = picked
-            .and_then(|(face, sub)| match sub {
-                Sub::Point(q) => shape(model.wall(id)?, face)?.points.iter().find(|p| p.at == q).map(|p| model.length(p.z)),
-                Sub::Edge(_, _) => None,
+            .and_then(|pick| match pick.sub {
+                Some(Sub::Point(q)) => shape(model.wall(id)?, pick.face)?.points.iter().find(|p| p.at == q).map(|p| model.length(p.z)),
+                _ => None,
             })
             .unwrap_or_default();
     }
 
     pub(crate) fn wall_face_shape_restore_pick(&mut self, before: &Model) {
-        let Tool::WallFaceShape(id, Mode::Modify(Some((face, picked)))) = self.tool else { return };
+        let Tool::WallFaceShape(id, Mode::Modify(Some(Pick { face, sub: Some(picked) }))) = self.tool else { return };
         let reconciled = before.wall(id).and_then(|wall| shape(wall, face)).and_then(|old| {
             let current = shape(self.session.model.wall(id)?, face)?;
             match picked {
@@ -567,7 +623,7 @@ impl BimApp {
                 }
             }
         });
-        self.select_wall_face_sub(id, reconciled.map(|sub| (face, sub)));
+        self.select_wall_face(id, Some(Pick { face, sub: reconciled }));
     }
 
     pub(crate) fn wall_face_shape_delete(&mut self) -> bool {
@@ -575,15 +631,16 @@ impl BimApp {
         if self.wall_face_shape_target() != Some(id) {
             return true;
         }
-        let Mode::Modify(Some((face, picked))) = mode else { return true };
+        let Mode::Modify(Some(Pick { face, sub: Some(picked) })) = mode else { return true };
+        let face_only = Some(Pick { face, sub: None });
         let Some(mut shape) = self.session.model.wall(id).and_then(|w| shape(w, face)).cloned() else {
-            self.select_wall_face_sub(id, None);
+            self.select_wall_face(id, face_only);
             return true;
         };
         match picked {
             Sub::Point(q) => {
                 if !shape.points.iter().any(|p| p.at == q) {
-                    self.select_wall_face_sub(id, None);
+                    self.select_wall_face(id, face_only);
                     return true;
                 }
                 shape.points.retain(|p| p.at != q);
@@ -593,25 +650,25 @@ impl BimApp {
                 let count = shape.lines.len();
                 shape.lines.retain(|l| l.a != a || l.b != b);
                 if shape.lines.len() == count {
-                    self.select_wall_face_sub(id, None);
+                    self.select_wall_face(id, face_only);
                     return true;
                 }
             }
         }
         if self.edit_wall_face_shape(id, face, &shape).is_some() {
-            self.select_wall_face_sub(id, None);
+            self.select_wall_face(id, face_only);
         }
         true
     }
 
-    pub(crate) fn wall_face_shape_click(&mut self, landed: Option<(Face, P2)>, picked: Option<(Face, Sub)>) {
+    pub(crate) fn wall_face_shape_click(&mut self, landed: Option<(Face, P2)>, picked: Option<Pick>) {
         let Tool::WallFaceShape(id, mode) = self.tool else { return };
         if self.wall_face_shape_target() != Some(id) {
             self.set_tool(Tool::Modify);
             return;
         }
         if let Mode::Modify(_) = mode {
-            self.select_wall_face_sub(id, picked);
+            self.select_wall_face(id, picked);
             self.status = Status::default();
             return;
         }

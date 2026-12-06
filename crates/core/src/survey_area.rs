@@ -274,6 +274,17 @@ fn cross3(a: P3, b: P3) -> P3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+/// Clip a survey ring to a convex patch in face coordinates.
+fn within(p: &[P2], patch: &[P2]) -> Vec<P2> {
+    let ccw = geom::area(patch) >= 0.0;
+    geom::ring_edges(patch).filter(|(e, f)| e.dist(*f) > 1e-9).fold(p.to_vec(), |kept, (e, f)| {
+        if kept.len() < 3 {
+            return kept;
+        }
+        geom::clip(&kept, |q| if ccw { (f - e).cross(q - e) } else { (e - f).cross(q - f) })
+    })
+}
+
 /// The convex pieces of area `a`'s outline less its holes and what the openings of its face cut out of it, in `(u, v)`,
 /// each lying on one plane of its face: on a top of many slopes cut where they meet, on a curved face in strips [`STEP`] mm
 /// wide, so a piece's corners lifted onto the face give a triangle that follows it. None where its outline won't
@@ -285,16 +296,6 @@ fn pieces_on(a: &SurveyArea, chart: &Chart) -> Vec<Vec<P2>> {
     for o in chart.openings.iter().flat_map(|o| crate::walls::convex_pieces(o)) {
         pieces = pieces.iter().flat_map(|p| geom::subtract_convex(p, &o)).collect();
     }
-    // Inside convex ring `c`: clipped by each of its edges.
-    let within = |p: &[P2], c: &[P2]| {
-        let ccw = geom::area(c) >= 0.0;
-        geom::ring_edges(c).filter(|(e, f)| e.dist(*f) > 1e-9).fold(p.to_vec(), |kept, (e, f)| {
-            if kept.len() < 3 {
-                return kept;
-            }
-            geom::clip(&kept, |q| if ccw { (f - e).cross(q - e) } else { (e - f).cross(q - f) })
-        })
-    };
     match &chart.surface {
         crate::face::Surface::Plan { pieces: planes, .. } if planes.len() > 1 => {
             let convex: Vec<Vec<P2>> = planes.iter().flat_map(|(r, _)| crate::walls::convex_pieces(r)).collect();
@@ -328,12 +329,39 @@ impl Model {
     /// sloping face, its holes and what the face's openings cut out left out. None where its face is gone.
     pub fn survey_decal(&self, a: &SurveyArea) -> Vec<[P3; 3]> {
         let Some(chart) = self.face_chart(a.host, a.face) else { return Vec::new() };
+        let pieces = pieces_on(a, &chart);
+        if let crate::face::Surface::FacetedSide { axis, off, out, z0, facets, .. } = &chart.surface
+            && let Some(index) = &chart.facet_index
+        {
+            let mut triangles = Vec::new();
+            for piece in pieces {
+                for i in index.overlapping_ring(&piece) {
+                    let (facet, plane) = &facets[i];
+                    let ring = within(&piece, facet);
+                    // Offset along the chart's outward axis. Two adjacent facets then meet at exactly the same lifted edge.
+                    let project = |q: P2| {
+                        let xy = axis.at(q.0, off + out * (plane.at(q) + LIFT));
+                        [xy.0, xy.1, z0 + q.1]
+                    };
+                    let Some((&origin, rest)) = ring.split_first() else { continue };
+                    let start = project(origin);
+                    for pair in rest.windows(2) {
+                        let area = (pair[0] - origin).cross(pair[1] - origin);
+                        if area.abs() > 1e-6 {
+                            let (b, c) = (project(pair[0]), project(pair[1]));
+                            triangles.push(if area * out < 0.0 { [start, b, c] } else { [start, c, b] });
+                        }
+                    }
+                }
+            }
+            return triangles;
+        }
         let lifted = |q: P2| {
             let (p, n) = (chart.point(q), chart.normal(q));
             std::array::from_fn(|i| p[i] + n[i] * LIFT)
         };
         let mut out = Vec::new();
-        for piece in pieces_on(a, &chart) {
+        for piece in pieces {
             let corners: Vec<P3> = piece.iter().map(|q| lifted(*q)).collect();
             if corners.iter().flatten().any(|c| !c.is_finite()) {
                 continue;
@@ -406,13 +434,7 @@ impl Model {
         rings.extend(a.holes.iter().filter_map(|h| wound(keep(chart.lift(h, STEP)), false)));
         // What the openings cut out of it: each convex piece of an opening clipped to its outline.
         for o in chart.openings.iter().flat_map(|o| crate::walls::convex_pieces(o)) {
-            let ccw = geom::area(&o) >= 0.0;
-            let inside = geom::ring_edges(&o).filter(|(e, f)| e.dist(*f) > 1e-9).fold(a.outline.clone(), |kept, (e, f)| {
-                if kept.len() < 3 {
-                    return kept;
-                }
-                geom::clip(&kept, |q| if ccw { (f - e).cross(q - e) } else { (e - f).cross(q - f) })
-            });
+            let inside = within(&a.outline, &o);
             if inside.len() >= 3 && geom::area(&inside).abs() > 1.0 {
                 rings.extend(wound(keep(chart.lift(&inside, STEP)), false));
             }

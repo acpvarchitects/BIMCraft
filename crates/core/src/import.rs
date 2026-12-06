@@ -2263,7 +2263,7 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
                         .filter(|sh| {
                             [&sh.exterior, &sh.interior].into_iter().flatten().all(|f| match f {
                                 crate::walls::shape::FaceShape::Batter(b) => b.check().is_ok(),
-                                crate::walls::shape::FaceShape::Points(s) => {
+                                crate::walls::shape::FaceShape::Points(s) | crate::walls::shape::FaceShape::Smooth(s) => {
                                     s.points.len() <= crate::model::MAX_SHAPE_POINTS && s.lines.len() <= crate::model::MAX_SPLIT_LINES
                                 }
                             })
