@@ -177,9 +177,12 @@ are distributed in three dimensions. It examines them at a physical scale indepe
 spacing. Nearby wall observations help it retain points where the surfaces meet. The same selection supplies the
 controls and the deviation report. A shallow adjoining surface can resemble a leaning wall in the scan. Inspect the
 fit at those junctions, especially with a long search distance. A shorter search distance or a manually placed
-face point can keep the fitted surface on the masonry. A few isolated returns give too little
-information to identify a surface's direction, so the fit keeps those observations if they pass the distance and
-face-side checks. Review the coverage and deviations before applying a sparse survey.
+face point can keep the fitted surface on the masonry.
+
+**Sparse photogrammetry.** When both the wall and adjoining surfaces are sampled about 20–50 mm apart, the fit
+cannot reliably filter out angled surfaces. Before fitting, clean the scan to isolate the target masonry and remove
+returns from adjoining walls and window reveals. Isolated returns that pass the distance and face-side checks can
+still set a control. Check the preview’s coverage and deviation, especially around openings and wall ends, before applying.
 
 Run the fit again with a newer scan and the same spacing to update corresponding controls in place. A matched
 control keeps its identity. Controls without a new observation, split lines, the face's smoothing mode and the
