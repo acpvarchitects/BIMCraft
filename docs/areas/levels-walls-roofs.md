@@ -136,6 +136,11 @@ subelement IDs through an edit. For incremental work use `add_wall_face_point` o
 For example, `{"id":100001,"face":"exterior","at":[2000,1200],"z":35}` puts a point 35 mm outside the nominal
 face. `reset_wall_shape` with a face removes its edits. In the desktop, select a wall and use **Shape Editing** in 3D.
 From a plan, section or elevation, the same tools are in the wall's **Mode** menu and open the 3D view.
+In **Modify Sub Elements**, drag a survey point along the wall face to change its station and height. The point keeps
+its offset, and any split lines ending there follow it. To change only the offset, select the point and drag its
+diamond handle inward or outward, or enter an exact value in **Offset**. When looking straight at the wall, drag the
+handle up for outward or down for inward. The preview shows the affected facets and the offset in project units. Release
+to apply the move as one undo step, or press Escape to cancel.
 The wall type's layer editor lets one layer absorb thickness changes. IFC export records the nominal width alongside
 the shape definition because a point at the wall base can change the width measured from its body. In IFC2x3,
 `VariableLayerIndex` also records the chosen layer. Sections cut through each deformed band to show its actual width.

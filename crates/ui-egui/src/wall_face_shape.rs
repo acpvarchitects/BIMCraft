@@ -1,13 +1,14 @@
 //! The wall's face editor: picks from the displayed 3D view, local coordinates in the model, and one command per edit.
 
 use bimcraft_core::geom::{self, P2};
-use bimcraft_core::model::{Id, Model, Shape, TOL, Wall};
-use bimcraft_core::view3d::{P3, ShapeSnap};
+use bimcraft_core::model::{Id, Model, Shape, ShapePoint, TOL, Wall};
+use bimcraft_core::view3d::{Camera, P3, ShapeSnap};
 use bimcraft_core::walls::shape::{
-    Face, FaceShape, face_offset_at, face_outline, face_point, face_point_with_offset, face_uv, points_error,
+    self as wall_shape, Face, FaceShape, face_offset_at, face_outline, face_point, face_point_with_offset, face_triangles, face_uv,
+    points_error,
 };
 use bimcraft_i18n::msg;
-use egui::{Key, Painter, Pos2, Stroke, TextEdit, Ui};
+use egui::{Key, Painter, Pos2, Stroke, TextEdit, Ui, Vec2, vec2};
 use serde_json::{Value, json};
 
 use crate::icons::Icon;
@@ -18,6 +19,7 @@ use crate::{BimApp, Status, Tool, ribbon, small_button};
 
 const FACES: [Face; 2] = [Face::Exterior, Face::Interior];
 const REACH: f32 = 8.0;
+const HANDLE_LENGTH: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -55,9 +57,39 @@ fn shape(wall: &Wall, face: Face) -> Option<&Shape> {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Grip {
+    face: Face,
+    at: P2,
+    offset: bool,
+}
+
+impl Grip {
+    pub(crate) fn point(self) -> (Face, P2) {
+        (self.face, self.at)
+    }
+}
+
+pub(crate) struct Preview {
+    grip: Grip,
+    at: P2,
+    snapped: bool,
+    error: Option<String>,
+    neighbors: Vec<P3>,
+    pub(crate) shape: Shape,
+}
+
+fn head_on_offset(cam: &Camera, world: P3, from: (f64, f64), to: (f64, f64)) -> f64 {
+    let (_, _, depth) = cam.project(world);
+    let (a, b) = (cam.point_at(from, depth), cam.point_at(to, depth));
+    let length = a.into_iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt();
+    (from.1 - to.1).signum() * length
+}
+
 /// The point and split line marks of the selected wall, projected through the camera that drew it.
 pub(crate) struct View<'a> {
     model: &'a Model,
+    id: Id,
     wall: &'a Wall,
     faces: Vec<Face>,
     screen: &'a dyn Fn(P3) -> Pos2,
@@ -67,7 +99,7 @@ impl<'a> View<'a> {
     pub(crate) fn new(model: &'a Model, id: Id, screen: &'a dyn Fn(P3) -> Pos2) -> Option<Self> {
         let wall = model.wall(id)?;
         let faces = FACES.into_iter().filter(|&face| points_error(model, wall, face).is_none()).collect();
-        Some(Self { model, wall, faces, screen })
+        Some(Self { model, id, wall, faces, screen })
     }
 
     fn at(&self, face: Face, q: P2) -> Pos2 {
@@ -76,6 +108,119 @@ impl<'a> View<'a> {
 
     fn at_offset(&self, face: Face, q: P2, z: f64) -> Pos2 {
         (self.screen)(face_point_with_offset(self.model, self.wall, face, q, z))
+    }
+
+    /// Screen direction of the outward normal, or an upward handle when the normal is foreshortened.
+    fn normal_direction(&self, face: Face, point: &ShapePoint) -> Option<(Pos2, Vec2, bool)> {
+        let at = self.at_offset(face, point.at, point.z);
+        let outward = self.at_offset(face, point.at, point.z + 10.0) - at;
+        let up = self.at_offset(face, point.at + P2(0.0, 10.0), point.z) - at;
+        let foreshortened = outward.length() < (0.18 * up.length()).max(0.001);
+        let direction = if foreshortened { vec2(0.0, -1.0) } else { outward.normalized() };
+        (at.is_finite() && direction.is_finite()).then_some((at, direction, foreshortened))
+    }
+
+    fn normal_handle_for(&self, face: Face, point: &ShapePoint) -> Option<(Pos2, Pos2)> {
+        let (at, direction, _) = self.normal_direction(face, point)?;
+        Some((at, at + direction * HANDLE_LENGTH))
+    }
+
+    pub(crate) fn normal_handle(&self, face: Face, at: P2) -> Option<(Pos2, Pos2)> {
+        let p = shape(self.wall, face)?.points.iter().find(|p| p.at == at)?;
+        self.normal_handle_for(face, p)
+    }
+
+    pub(crate) fn grip(&self, mode: Mode, at: Pos2, visible: impl Fn(Face, Pos2) -> bool) -> Option<Grip> {
+        let Mode::Modify(picked) = mode else { return None };
+        if let Some((face, Sub::Point(q))) = picked
+            && let Some((a, b)) = self.normal_handle(face, q)
+            && at.distance(b) <= REACH
+            && visible(face, a)
+        {
+            return Some(Grip { face, at: q, offset: true });
+        }
+        self.faces
+            .iter()
+            .copied()
+            .filter_map(|face| Some((face, shape(self.wall, face)?)))
+            .flat_map(|(face, s)| s.points.iter().map(move |p| (face, p)))
+            .filter_map(|(face, p)| {
+                let center = self.at_offset(face, p.at, p.z);
+                let d = center.distance(at);
+                (d <= REACH && visible(face, center)).then_some((d, Grip { face, at: p.at, offset: false }))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, grip)| grip)
+    }
+
+    /// Build the shape under the pointer without changing the model or the undo history.
+    pub(crate) fn preview(
+        &self,
+        grip: Grip,
+        cam: &Camera,
+        origin: Pos2,
+        pointer: Pos2,
+        px: impl Fn(Pos2) -> (f64, f64),
+    ) -> Option<Preview> {
+        let face = grip.face;
+        let original = shape(self.wall, face)?;
+        let point = original.points.iter().find(|p| p.at == grip.at)?;
+        let z = point.z;
+        let world = face_point_with_offset(self.model, self.wall, face, grip.at, z);
+        let normal = (self.wall.end - self.wall.start).unit().perp() * if face == Face::Exterior { 1.0 } else { -1.0 };
+        let normal = [normal.0, normal.1, 0.0];
+        let dot = |a: P3, b: P3| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+        let delta = pointer - origin;
+        let (at, snapped, shape) = if delta == Vec2::ZERO {
+            (grip.at, false, original.clone())
+        } else if grip.offset {
+            let (anchor, direction, foreshortened) = self.normal_direction(face, point)?;
+            let along = direction * delta.dot(direction);
+            let by = if foreshortened {
+                head_on_offset(cam, world, px(anchor), px(anchor + along))
+            } else {
+                // Intersect a plane containing the outward normal, turned toward the camera as far as it can be.
+                let view = cam.toward(world);
+                let axial = dot(view, normal);
+                let plane = std::array::from_fn(|i| view[i] - normal[i] * axial);
+                let start = cam.on(px(anchor), world, plane)?;
+                let hit = cam.on(px(anchor + along), world, plane)?;
+                dot(std::array::from_fn(|i| hit[i] - start[i]), normal)
+            };
+            let z = (z + by).is_finite().then_some(z + by)?;
+            (grip.at, false, original.raised(grip.at, z))
+        } else {
+            // The plane follows the point's offset, so it remains under the same part of the cursor throughout the drag.
+            let aim = self.at_offset(face, grip.at, z) + delta;
+            let q = face_uv(self.model, self.wall, cam.on(px(aim), world, normal)?);
+            if !q.is_finite() {
+                return None;
+            }
+            let corner = nearest(face_outline(self.model, self.wall).into_iter().map(|q| (q, self.at_offset(face, q, z))), aim);
+            let q = corner.unwrap_or(q);
+            (q, corner.is_some(), original.moved(grip.at, q))
+        };
+        let mut neighbors = Vec::new();
+        let mut error = None;
+        if &shape != original {
+            let mut wall = self.wall.clone();
+            *wall.shape.face_mut(face) = Some(FaceShape::Points(shape.clone()));
+            error = wall_shape::check(self.model, &format!("wall {}", self.id), &wall).err();
+            if error.is_none() {
+                let mut seen = Vec::new();
+                for (triangle, plane) in face_triangles(self.model, &wall, face) {
+                    if triangle.iter().any(|q| q.dist(at) <= TOL) {
+                        for q in triangle.into_iter().filter(|q| q.dist(at) > TOL) {
+                            if !seen.contains(&q) {
+                                seen.push(q);
+                                neighbors.push(face_point_with_offset(self.model, &wall, face, q, plane.at(q)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(Preview { grip, at, snapped, error, neighbors, shape })
     }
 
     fn at_vertex(&self, face: Face, shape: &Shape, q: P2) -> Pos2 {
@@ -99,15 +244,12 @@ impl<'a> View<'a> {
         points.windows(2).map(|p| [p[0], p[1]]).filter(|[a, b]| a.is_finite() && b.is_finite()).collect()
     }
 
-    /// A mark under the pointer. The face came from the view's nearest visible surface at that pixel.
-    pub(crate) fn pick(&self, face: Face, at: Pos2) -> Option<Sub> {
+    /// A split line under the pointer. The face came from the view's nearest visible surface at that pixel.
+    pub(crate) fn pick_edge(&self, face: Face, at: Pos2) -> Option<Sub> {
         if !self.faces.contains(&face) {
             return None;
         }
         let shape = shape(self.wall, face)?;
-        if let Some(q) = nearest(shape.points.iter().map(|p| (p.at, self.at_offset(face, p.at, p.z))), at) {
-            return Some(Sub::Point(q));
-        }
         shape
             .lines
             .iter()
@@ -159,16 +301,45 @@ impl<'a> View<'a> {
         lit: Option<(Face, Sub)>,
         landing: Option<(Face, (P2, bool))>,
         visible: impl Fn(Face, Pos2) -> bool,
+        preview: Option<&Preview>,
     ) {
-        let picked = match mode {
+        let picked = preview.map(|p| (p.grip.face, Sub::Point(p.at))).or(match mode {
             Mode::Modify(picked) => picked,
             _ => None,
-        };
+        });
         for &face in &self.faces {
-            let Some(shape) = shape(self.wall, face) else { continue };
-            for l in &shape.lines {
+            let Some(original) = shape(self.wall, face) else { continue };
+            let moving = preview.filter(|p| p.grip.face == face);
+            let shape = moving.map_or(original, |p| &p.shape);
+            let edit_colour = moving.filter(|p| p.error.is_some()).map_or(pal().accent, |_| pal().error);
+            if let Some(edit) = moving
+                && let Some(i) = original.points.iter().position(|p| p.at == edit.grip.at)
+            {
+                let old = &original.points[i];
+                let point = &shape.points[i];
+                let to = self.at_offset(face, point.at, point.z);
+                if to.is_finite() {
+                    let stroke = Stroke::new(1.0, edit_colour.gamma_multiply(0.5));
+                    for &world in &edit.neighbors {
+                        let at = (self.screen)(world);
+                        if at.is_finite() {
+                            paint.line_segment([to, at], stroke);
+                        }
+                    }
+                    let from = self.at_offset(face, old.at, old.z);
+                    if from.is_finite() && from.distance(to) > 5.0 {
+                        paint.line_segment([from, to], stroke);
+                        paint.circle_stroke(from, 3.0, stroke);
+                    }
+                }
+            }
+            for (l, old) in shape.lines.iter().zip(&original.lines) {
                 let key = Some((face, Sub::Edge(l.a, l.b)));
-                let stroke = if key == picked {
+                let affected = moving
+                    .is_some_and(|p| geom::dist_to_segment(p.grip.at, old.a, old.b) <= TOL || geom::dist_to_segment(p.at, l.a, l.b) <= TOL);
+                let stroke = if affected {
+                    Stroke::new(2.5, edit_colour)
+                } else if key == picked {
                     Stroke::new(3.0, pal().accent)
                 } else if key == lit {
                     Stroke::new(3.0, pal().hover)
@@ -176,25 +347,43 @@ impl<'a> View<'a> {
                     Stroke::new(1.5, pal().accent)
                 };
                 for [a, b] in self.segments(face, shape, l.a, l.b) {
-                    if visible(face, a.lerp(b, 0.5)) {
+                    if affected || visible(face, a.lerp(b, 0.5)) {
                         paint.line_segment([a, b], stroke);
                     }
                 }
             }
-            for p in &shape.points {
+            for (p, old) in shape.points.iter().zip(&original.points) {
                 let at = self.at_offset(face, p.at, p.z);
-                if at.is_finite() && visible(face, at) {
+                let affected = moving.is_some_and(|edit| old.at == edit.grip.at);
+                if at.is_finite() && (affected || visible(face, at)) {
                     let key = Some((face, Sub::Point(p.at)));
-                    let (size, colour) = if key == picked {
-                        (5.5, pal().accent)
+                    let selected = key == picked && (moving.is_none() || affected);
+                    let (size, colour) = if selected {
+                        (5.5, edit_colour)
                     } else if key == lit {
                         (5.0, pal().hover)
                     } else {
                         (3.0, pal().accent)
                     };
                     paint.circle_filled(at, size, colour);
-                    if key == picked {
+                    if selected {
                         paint.circle_stroke(at, size, Stroke::new(1.5, pal().surface));
+                        if let Some((a, b)) = self.normal_handle_for(face, p) {
+                            let direction = (b - a).normalized();
+                            let side = vec2(-direction.y, direction.x) * 4.0;
+                            paint.line_segment([a + direction * size, b], Stroke::new(1.5, colour));
+                            paint.add(egui::Shape::convex_polygon(
+                                vec![b + direction * 5.0, b + side, b - direction * 5.0, b - side],
+                                colour,
+                                Stroke::new(1.0, pal().surface),
+                            ));
+                            if moving.is_some_and(|edit| edit.grip.offset) {
+                                crate::canvas::tag(paint, b + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, self.model.length(p.z));
+                            }
+                        }
+                        if moving.is_some_and(|edit| edit.snapped && edit.error.is_none()) {
+                            crate::shape::snap_marker(paint, at, ShapeSnap::Endpoint);
+                        }
                     }
                 }
             }
@@ -323,6 +512,21 @@ impl BimApp {
         self.run("edit_wall_face_shape", json!({"id": id, "face": face, "points": shape.points, "lines": shape.lines}))
     }
 
+    pub(crate) fn wall_face_shape_commit(&mut self, id: Id, preview: Preview) {
+        if !matches!(self.tool, Tool::WallFaceShape(active, Mode::Modify(_)) if active == id) || self.wall_face_shape_target() != Some(id) {
+            return;
+        }
+        if let Some(error) = preview.error {
+            self.status = Status { text: error, error: true };
+            return;
+        }
+        let face = preview.grip.face;
+        let Some(old) = self.session.model.wall(id).and_then(|w| shape(w, face)) else { return };
+        if old == &preview.shape || self.edit_wall_face_shape(id, face, &preview.shape).is_some() {
+            self.wall_face_shape_click(None, Some((face, Sub::Point(preview.at))));
+        }
+    }
+
     fn set_wall_face_offset(&mut self, id: Id, face: Face, q: P2) {
         let typed = self.wall_face_picked_offset.clone();
         let Some(z) = self.wall_face_offset_value(&typed) else { return };
@@ -337,23 +541,65 @@ impl BimApp {
         }
     }
 
+    fn select_wall_face_sub(&mut self, id: Id, picked: Option<(Face, Sub)>) {
+        self.tool = Tool::WallFaceShape(id, Mode::Modify(picked));
+        let model = &self.session.model;
+        self.wall_face_picked_offset = picked
+            .and_then(|(face, sub)| match sub {
+                Sub::Point(q) => shape(model.wall(id)?, face)?.points.iter().find(|p| p.at == q).map(|p| model.length(p.z)),
+                Sub::Edge(_, _) => None,
+            })
+            .unwrap_or_default();
+    }
+
+    pub(crate) fn wall_face_shape_restore_pick(&mut self, before: &Model) {
+        let Tool::WallFaceShape(id, Mode::Modify(Some((face, picked)))) = self.tool else { return };
+        let reconciled = before.wall(id).and_then(|wall| shape(wall, face)).and_then(|old| {
+            let current = shape(self.session.model.wall(id)?, face)?;
+            match picked {
+                Sub::Point(q) => {
+                    let part = old.points.iter().find(|p| p.at == q && p.id != 0)?.id;
+                    current.points.iter().find(|p| p.id == part).map(|p| Sub::Point(p.at))
+                }
+                Sub::Edge(a, b) => {
+                    let part = old.lines.iter().find(|l| l.a == a && l.b == b && l.id != 0)?.id;
+                    current.lines.iter().find(|l| l.id == part).map(|l| Sub::Edge(l.a, l.b))
+                }
+            }
+        });
+        self.select_wall_face_sub(id, reconciled.map(|sub| (face, sub)));
+    }
+
     pub(crate) fn wall_face_shape_delete(&mut self) -> bool {
         let Tool::WallFaceShape(id, mode) = self.tool else { return false };
         if self.wall_face_shape_target() != Some(id) {
             return true;
         }
         let Mode::Modify(Some((face, picked))) = mode else { return true };
-        let Some(mut shape) = self.session.model.wall(id).and_then(|w| shape(w, face)).cloned() else { return true };
+        let Some(mut shape) = self.session.model.wall(id).and_then(|w| shape(w, face)).cloned() else {
+            self.select_wall_face_sub(id, None);
+            return true;
+        };
         match picked {
             Sub::Point(q) => {
+                if !shape.points.iter().any(|p| p.at == q) {
+                    self.select_wall_face_sub(id, None);
+                    return true;
+                }
                 shape.points.retain(|p| p.at != q);
                 shape.lines.retain(|l| l.a.dist(q) > TOL && l.b.dist(q) > TOL);
             }
-            Sub::Edge(a, b) => shape.lines.retain(|l| l.a != a || l.b != b),
+            Sub::Edge(a, b) => {
+                let count = shape.lines.len();
+                shape.lines.retain(|l| l.a != a || l.b != b);
+                if shape.lines.len() == count {
+                    self.select_wall_face_sub(id, None);
+                    return true;
+                }
+            }
         }
         if self.edit_wall_face_shape(id, face, &shape).is_some() {
-            self.tool = Tool::WallFaceShape(id, Mode::Modify(None));
-            self.wall_face_picked_offset.clear();
+            self.select_wall_face_sub(id, None);
         }
         true
     }
@@ -365,14 +611,7 @@ impl BimApp {
             return;
         }
         if let Mode::Modify(_) = mode {
-            self.tool = Tool::WallFaceShape(id, Mode::Modify(picked));
-            let model = &self.session.model;
-            self.wall_face_picked_offset = picked
-                .and_then(|(face, sub)| match sub {
-                    Sub::Point(q) => shape(model.wall(id)?, face)?.points.iter().find(|p| p.at == q).map(|p| model.length(p.z)),
-                    Sub::Edge(_, _) => None,
-                })
-                .unwrap_or_default();
+            self.select_wall_face_sub(id, picked);
             self.status = Status::default();
             return;
         }
@@ -404,5 +643,22 @@ impl BimApp {
             }
             Mode::Modify(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn head_on_offset_uses_the_point_depth_in_perspective() {
+        let cam = Camera { azimuth: 90.0, elevation: 0.0, scale: 1.0, target: [0.0; 3], width: 800, height: 600, lens: Some(50.0) };
+        let anchor = (360.0, 320.0);
+        // At this nearness the point is half as far from the eye as the camera target.
+        let point = cam.point_at(anchor, cam.eye_distance().unwrap());
+        let outward = head_on_offset(&cam, point, anchor, (360.0, 300.0));
+        let inward = head_on_offset(&cam, point, anchor, (360.0, 340.0));
+        assert!((outward - 10.0).abs() < 1e-8, "{outward}");
+        assert!((inward + 10.0).abs() < 1e-8, "{inward}");
     }
 }

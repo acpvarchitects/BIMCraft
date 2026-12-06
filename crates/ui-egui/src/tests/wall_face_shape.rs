@@ -1,8 +1,10 @@
 //! Wall face shaping through the contextual tools in the project desktop.
 
 use super::*;
-use bimcraft_core::model::Shape;
-use bimcraft_core::walls::shape::{Face, FaceShape, face_point, variable_layer};
+use crate::shape::Sub;
+use crate::wall_face_shape::Mode;
+use bimcraft_core::model::{Shape, TOL};
+use bimcraft_core::walls::shape::{Face, FaceShape, face_point, face_point_with_offset, variable_layer};
 use std::path::Path;
 
 const WALL: &str = r#"type {"category":"wall","name":"Historic","layers":[{"function":"finish","thickness":30},{"function":"structure","thickness":270}]}
@@ -27,6 +29,185 @@ fn click_face(h: &mut Harness<BimApp>, id: Id, face: Face, q: P2) {
     let m = &app.session.model;
     let at = app.screen3(face_point(m, m.wall(id).unwrap(), face, q));
     click_at(h, at);
+}
+
+fn shaped_wall() -> (Harness<'static, BimApp>, Id) {
+    let mut h = wide(WALL);
+    let id = ids(&h, "wall")[0];
+    let app = h.state_mut();
+    assert!(app.run("add_wall_face_point", json!({"id": id, "face": "exterior", "at": [1700, 1400], "z": 60})).is_some());
+    assert!(app.run("add_wall_face_split_line", json!({"id": id, "face": "exterior", "a": [1700, 1400], "b": [3900, 2100]})).is_some());
+    assert!(app.run("add_wall_face_point", json!({"id": id, "face": "interior", "at": [3100, 1600], "z": 25})).is_some());
+    h.run();
+    click(&mut h, P2(3000.0, 0.0));
+    assert_eq!(h.state().selection, [id]);
+    press(&mut h, "Mode ▾");
+    press(&mut h, "Modify Sub Elements");
+    assert_eq!(h.state().sheet, Sheet::View3D);
+    if std::env::var_os("BIMCRAFT_HBIM_DUMP").is_some() {
+        h.set_size(vec2(1600.0, 1000.0));
+    }
+    look_at_wall(&mut h, 65.0);
+    (h, id)
+}
+
+fn capture_grip(h: &mut Harness<BimApp>, name: &str) {
+    if let Some(folder) = std::env::var_os("BIMCRAFT_HBIM_DUMP") {
+        std::fs::create_dir_all(&folder).unwrap();
+        h.render().unwrap().save(Path::new(&folder).join(name)).unwrap();
+    }
+}
+
+fn projected(h: &Harness<BimApp>, id: Id, q: P2, offset: f64) -> Pos2 {
+    let model = &h.state().session.model;
+    h.state().screen3(face_point_with_offset(model, model.wall(id).unwrap(), Face::Exterior, q, offset))
+}
+
+fn hold_drag(h: &mut Harness<BimApp>, from: Pos2, to: Pos2) {
+    h.hover_at(from);
+    h.run();
+    h.event(button(from, true));
+    h.run();
+    for t in [0.5, 1.0] {
+        h.hover_at(from.lerp(to, t));
+        h.run();
+    }
+}
+
+fn release_drag(h: &mut Harness<BimApp>, at: Pos2) {
+    h.event(button(at, false));
+    h.run();
+}
+
+#[test]
+fn dragging_a_wall_face_point_moves_its_split_endpoint_in_one_undo_step() {
+    let (mut h, id) = shaped_wall();
+    let face = Face::Exterior;
+    let before = face_shape(&h, id, face).unwrap().clone();
+    let interior = face_shape(&h, id, Face::Interior).unwrap().clone();
+    let history = h.state().session.history().len();
+    let camera = h.state().orbit.camera;
+    let point = &before.points[0];
+    let original = &before.lines[0];
+    assert_eq!(point.at, P2(1700.0, 1400.0));
+    assert!(point.id != 0 && !point.guid.is_nil() && original.id != 0 && !original.guid.is_nil());
+    let target = P2(2700.0, 1850.0);
+    let from = projected(&h, id, point.at, point.z);
+    let to = projected(&h, id, target, point.z);
+
+    hold_drag(&mut h, from, to);
+    assert!(h.state().orbit.wall_grip_active());
+    let preview = h.state().orbit.wall_grip_preview_shape().expect("a valid shape while the grip is held");
+    let preview_at = preview.points[0].at;
+    assert!(preview_at.dist(target) < 10.0, "{preview:?}");
+    assert_eq!(preview, &before.moved(point.at, preview_at));
+    assert_eq!(face_shape(&h, id, face), Some(&before));
+    assert_eq!(h.state().session.history().len(), history);
+    assert_eq!(h.state().orbit.camera, camera);
+    capture_grip(&mut h, "iw5-wall-face-drag.png");
+
+    // Feed the release and the next move into the same egui frame.
+    let after_release = projected(&h, id, P2(3400.0, 1300.0), point.z);
+    h.input_mut().events.extend([button(to, false), Event::PointerMoved(after_release)]);
+    h.run();
+    assert!(!h.state().orbit.wall_grip_active());
+    assert!(h.state().orbit.wall_grip_preview_shape().is_none());
+    let shape = face_shape(&h, id, face).unwrap();
+    let moved = &shape.points[0];
+    assert_eq!(moved.at, preview_at, "{}", h.state().status.text);
+    assert_eq!((moved.id, moved.guid, moved.z), (point.id, point.guid, point.z));
+    assert_eq!(shape.points[1..], before.points[1..]);
+    let line = &shape.lines[0];
+    assert_eq!((line.id, line.guid, line.a, line.b), (original.id, original.guid, moved.at, original.b));
+    assert_eq!(face_shape(&h, id, Face::Interior), Some(&interior));
+    assert_eq!(h.state().selection, [id]);
+    assert_eq!(h.state().orbit.camera, camera);
+    assert_eq!(h.state().session.history().len(), history + 1);
+    let after = shape.clone();
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(face_shape(&h, id, face), Some(&before));
+    assert_eq!(h.state().session.history().len(), history);
+    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some((face, Sub::Point(point.at))))));
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    h.run();
+    assert_eq!(face_shape(&h, id, face), Some(&after));
+    assert_eq!(h.state().session.history().len(), history + 1);
+    assert_eq!(h.state().tool, Tool::WallFaceShape(id, Mode::Modify(Some((face, Sub::Point(preview_at))))));
+
+    type_into(&mut h, "Offset:", "85");
+    key(&mut h, Key::Enter);
+    assert_eq!(face_shape(&h, id, face), Some(&after.raised(preview_at, 85.0)));
+}
+
+#[test]
+fn the_wall_face_normal_grip_changes_only_offset_and_numeric_offset_still_works() {
+    let (mut h, id) = shaped_wall();
+    let face = Face::Exterior;
+    let before = face_shape(&h, id, face).unwrap().clone();
+    let point = &before.points[0];
+    let at = projected(&h, id, point.at, point.z);
+    click_at(&mut h, at);
+    let grip = {
+        let app = h.state();
+        let screen = |p| app.screen3(p);
+        let view = crate::wall_face_shape::View::new(&app.session.model, id, &screen).unwrap();
+        view.normal_handle(face, point.at).expect("a normal grip on the picked point").1
+    };
+    let offset = point.z + 300.0;
+    let to = grip + (projected(&h, id, point.at, offset) - at);
+    let history = h.state().session.history().len();
+    hold_drag(&mut h, grip, to);
+    let preview = h.state().orbit.wall_grip_preview_shape().expect("an offset preview");
+    let readout = h.state().session.model.length(preview.points[0].z);
+    assert!(painted(&h).contains(&readout), "{readout}");
+    capture_grip(&mut h, "iw5-wall-face-offset.png");
+    release_drag(&mut h, to);
+    let changed = face_shape(&h, id, face).unwrap();
+    assert!((changed.points[0].z - offset).abs() < 5.0, "{changed:?}, {}", h.state().status.text);
+    assert_eq!(changed, &before.raised(point.at, changed.points[0].z));
+    assert_eq!(h.state().session.history().len(), history + 1);
+
+    type_into(&mut h, "Offset:", "-30");
+    key(&mut h, Key::Enter);
+    assert_eq!(face_shape(&h, id, face).unwrap(), &before.raised(point.at, -30.0));
+    assert_eq!(h.state().session.history().len(), history + 2);
+}
+
+#[test]
+fn an_invalid_or_cancelled_wall_face_drag_does_not_change_the_shape() {
+    let (mut h, id) = shaped_wall();
+    let face = Face::Exterior;
+    let before = face_shape(&h, id, face).unwrap().clone();
+    let point = &before.points[0];
+    let history = h.state().session.history().len();
+    let from = projected(&h, id, point.at, point.z);
+    // Both endpoints would occupy the same face coordinates.
+    let duplicate = projected(&h, id, before.lines[0].b, point.z);
+    hold_drag(&mut h, from, duplicate);
+    assert!(h.state().orbit.wall_grip_active());
+    let preview = h.state().orbit.wall_grip_preview_shape().expect("a candidate shown at the invalid position");
+    assert!(preview.lines[0].a.dist(preview.lines[0].b) <= TOL, "{preview:?}");
+    assert_eq!(face_shape(&h, id, face), Some(&before));
+    assert_eq!(h.state().session.history().len(), history);
+    release_drag(&mut h, duplicate);
+    assert!(h.state().orbit.wall_grip_preview_shape().is_none());
+    assert!(h.state().status.error, "{}", h.state().status.text);
+    assert_eq!(face_shape(&h, id, face), Some(&before));
+    assert_eq!(h.state().session.history().len(), history);
+
+    let inside = projected(&h, id, P2(2700.0, 1850.0), point.z);
+    hold_drag(&mut h, from, inside);
+    assert!(h.state().orbit.wall_grip_active());
+    assert!(h.state().orbit.wall_grip_preview_shape().is_some());
+    key(&mut h, Key::Escape);
+    assert!(!h.state().orbit.wall_grip_active());
+    assert!(h.state().orbit.wall_grip_preview_shape().is_none());
+    release_drag(&mut h, inside);
+    assert_eq!(face_shape(&h, id, face), Some(&before));
+    assert_eq!(h.state().session.history().len(), history);
 }
 
 #[test]
