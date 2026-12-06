@@ -1314,9 +1314,17 @@ impl Orientation {
             let pitch = self.pitch.0.min(self.pitch.1);
             let begin = origin - axis * below;
             let length = below + above;
-            [-0.5 * pitch, 0.0, 0.25 * length, 0.5 * length, 0.75 * length, length, length + 0.5 * pitch]
-                .iter()
-                .all(|&d| self.matches_riser(evidence, begin + axis * d, *side, lower, raised))
+            let samples = [-0.5 * pitch, 0.0, 0.25 * length, 0.5 * length, 0.75 * length, length, length + 0.5 * pitch];
+            let tangent = P2(-axis.1, axis.0);
+            let half_across = 0.5 * (tangent.0.abs() * self.pitch.0 + tangent.1.abs() * self.pitch.1);
+            let matches =
+                |shift| samples.iter().all(|&d| self.matches_riser(evidence, begin + axis * d + tangent * shift, *side, lower, raised));
+            // A rounded shoulder can match the averaged depths in one chart
+            // transect. Corroborate the same plane along the seam, where the
+            // second transect must measure at least one other sloping cell.
+            let primary = samples.map(|d| self.cell(begin + axis * d));
+            let new_riser_cell = |shift| samples[2..5].iter().any(|&d| !primary.contains(&self.cell(begin + axis * d + tangent * shift)));
+            matches(0.0) && [-half_across, half_across].into_iter().any(|shift| new_riser_cell(shift) && matches(shift))
         })
     }
 

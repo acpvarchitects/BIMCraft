@@ -225,6 +225,50 @@ fn a_step_keeps_the_raised_face_when_it_covers_more_than_the_lower_face() {
 }
 
 #[test]
+fn a_rotated_planar_step_and_curved_junction_select_different_wall_faces() {
+    let size = P2(1600.0, 1200.0);
+    let centre = size * 0.5;
+    let angle = 45.0_f64.to_radians();
+    let axis = P2(angle.cos(), angle.sin());
+    for (profile, height, run) in [("planar step", 110.0, 150.0), ("curved junction", 200.0, 200.0)] {
+        let curved = profile == "curved junction";
+        let samples = (0..=1600).step_by(5).flat_map(|u: i32| {
+            (0..=1200).step_by(5).map(move |v| {
+                let at = P2(f64::from(u), f64::from(v));
+                let distance = axis.dot(at - centre) - 30.0;
+                let rise = if curved {
+                    run * (1.0 - (distance / run).clamp(-1.0, 0.0).powi(2)).sqrt()
+                } else {
+                    height * ((distance + run) / run).clamp(0.0, 1.0)
+                };
+                let noise = 0.6 * f64::from((17 * u + 37 * v).rem_euclid(11) - 5);
+                let base = -60.0 + 0.03 * (at.0 - centre.0) - 0.02 * (at.1 - centre.1);
+                (at, base + rise + noise, rise)
+            })
+        });
+        let fit = orientation::Orientation::measure(size, samples.clone().map(|(at, depth, _)| (at, depth)));
+        let mut lower = (0, 0);
+        let mut raised = (0, 0);
+        for (at, depth, rise) in samples {
+            let face = if rise < 0.01 {
+                &mut lower
+            } else if rise >= height - 0.01 {
+                &mut raised
+            } else {
+                continue;
+            };
+            face.0 += usize::from(fit.accepts(at, depth));
+            face.1 += 1;
+        }
+        // The raised flat face covers more chart area in both surveys.
+        assert!(raised.1 > lower.1);
+        let (expected, rejected) = if curved { (lower, raised) } else { (raised, lower) };
+        assert!(expected.0 * 100 >= 99 * expected.1, "{profile}: kept {} of {} returns on the expected face", expected.0, expected.1);
+        assert!(rejected.0 * 100 <= rejected.1, "{profile}: kept {} of {} returns on the other face", rejected.0, rejected.1);
+    }
+}
+
+#[test]
 fn a_square_step_can_fall_exactly_between_evidence_cells() {
     let size = P2(1000.0, 500.0);
     for (width, height) in [(625.0, 110.0), (250.0, 110.0), (625.0, 80.0)] {

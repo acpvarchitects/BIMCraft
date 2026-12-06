@@ -185,6 +185,8 @@ the reference. A broad raised plinth can therefore be the main face, even when t
 points. Controls come from measured returns. Where the accepted face is hidden, the fit leaves the area
 without a measured control. Check a steep bow on a finer grid to see how closely its controls follow the flanks.
 If depth noise obscures the curvature of a narrow crest, the fit can omit it. Inspect the result against the scan.
+When two planes meet at a rounded step and cover nearly equal areas, uncertainty at the join can change which
+plane the fit selects. Check the preview controls on both sides against the scan.
 
 For a projection with flat angled or square sides, the fit measures the depth from that reference face.
 Relief up to 100 mm can be part of the fitted wall. Model deeper features such as a flat-fronted buttress,
