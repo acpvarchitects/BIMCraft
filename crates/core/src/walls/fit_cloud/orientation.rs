@@ -8,8 +8,12 @@ const EVIDENCE_PITCH: f64 = 62.5;
 const MAX_EVIDENCE_BINS: usize = 128_000;
 /// A resolvable local plane with a steeper gradient is evidence of a crossing surface.
 const WALL_SLOPE: f64 = 0.65;
+/// Extrapolating the wall beside a crossing requires densely sampled evidence.
+const MIN_DENSE_RETURNS: u32 = 25;
 /// A wider search lets a thick intersection use wall returns beyond its neighboring bins.
 const SUPPORT_RADII: [usize; 3] = [1, 2, 4];
+/// Search beyond the buffer around a dense oblique junction.
+const DENSE_SUPPORT_RADII: [usize; 3] = [2, 4, 8];
 /// Tenth-millimetre evidence coordinates leave the fitted measurements themselves unchanged.
 const EVIDENCE_SCALE: f64 = 10.0;
 
@@ -76,6 +80,12 @@ struct Evidence {
     depth_span: f64,
 }
 
+#[derive(Clone, Copy)]
+enum Crossing {
+    Perpendicular,
+    Oblique(P2),
+}
+
 impl Evidence {
     fn scatters(&self) -> [f64; 2] {
         let [u, v, _] = self.squares;
@@ -84,9 +94,9 @@ impl Evidence {
         [0.5 * (trace - separation).max(0.0), 0.5 * (trace + separation)]
     }
 
-    fn suggests_crossing(&self) -> bool {
+    fn crossing(&self) -> Option<Crossing> {
         if self.count < 5 || self.depth_bands.count_ones() < 3 {
-            return false;
+            return None;
         }
         let count = f64::from(self.count);
         let [narrow, broad] = self.scatters();
@@ -99,19 +109,19 @@ impl Evidence {
         let explained = P2(un, vn).dot(along).powi(2) / broad.max(f64::MIN_POSITIVE);
         // A broad depth range is evidence of a crossing even in a mixed bin.
         // A thin noisy profile line alone does not establish a sheet.
-        if self.depth_span >= 100.0 && normal - explained > narrow + 64.0 * count {
-            return true;
-        }
+        let perpendicular = self.depth_span >= 100.0 && normal - explained > narrow + 64.0 * count;
 
         // A splayed reveal can have a full chart footprint. The gradient of a
         // well-resolved plane separates it from ordinary wall slopes and noise.
         let det = u * v - uv * uv;
-        if narrow < count || det <= 0.0 {
-            return false;
+        if narrow >= count && det > 0.0 {
+            let slope = P2((un * v - vn * uv) / det, (vn * u - un * uv) / det);
+            let explained = slope.dot(P2(un, vn));
+            if slope.length() > WALL_SLOPE && normal - explained < 0.12 * explained {
+                return Some(Crossing::Oblique(slope));
+            }
         }
-        let slope = P2((un * v - vn * uv) / det, (vn * u - un * uv) / det);
-        let explained = slope.dot(P2(un, vn));
-        slope.length() > WALL_SLOPE && normal - explained < 0.12 * explained
+        perpendicular.then_some(Crossing::Perpendicular)
     }
 
     fn lateral_support(&self) -> bool {
@@ -255,10 +265,63 @@ impl Orientation {
         }
 
         let evidence: Vec<_> = accumulators.into_iter().map(Accumulator::finish).collect();
-        let depth: Vec<_> = evidence.iter().map(Evidence::suggests_crossing).collect();
-        let crossing: Vec<_> = evidence.iter().zip(&depth).map(|(e, &crosses)| crosses && e.lateral_support()).collect();
-        let roughness: Vec<_> =
-            evidence.iter().zip(&depth).map(|(e, &crosses)| (e.count > 0 && !crosses).then(|| e.wall_roughness())).collect();
+        let detected: Vec<_> = evidence.iter().map(Evidence::crossing).collect();
+        let crossing: Vec<_> = evidence.iter().zip(&detected).map(|(e, c)| c.is_some() && e.lateral_support()).collect();
+        let dense_seeds: Vec<_> = detected
+            .iter()
+            .enumerate()
+            .filter_map(|(i, detection)| match *detection {
+                Some(Crossing::Oblique(slope)) if crossing[i] && evidence[i].count >= MIN_DENSE_RETURNS => Some((i, slope)),
+                _ => None,
+            })
+            .collect();
+        // An oblique crossing can leave a narrow strip at the reach limit or
+        // mix with wall returns in an adjacent bin. Neither bin should anchor
+        // the wall fit. Reserve the neighborhood before checking wall support.
+        let mut possible_buffer = vec![false; evidence.len()];
+        for &(i, _) in &dense_seeds {
+            for j in nearby_bins(i, 1, columns, rows) {
+                possible_buffer[j] = true;
+            }
+        }
+        let mut dense_buffer = vec![false; evidence.len()];
+        for (i, slope) in dense_seeds {
+            let axis = slope.unit();
+            let centre = evidence[i].chart();
+            let mut wall_sides = [false; 2];
+            let mut wall_bins = 0;
+            for j in nearby_bins(i, 4, columns, rows) {
+                let other = &evidence[j];
+                if possible_buffer[j] || detected[j].is_some() || other.count == 0 {
+                    continue;
+                }
+                wall_bins += 1;
+                if other.count < MIN_DENSE_RETURNS {
+                    continue;
+                }
+                let side = (other.chart() - centre).dot(axis);
+                if side.abs() > pitch.0.min(pitch.1) {
+                    wall_sides[usize::from(side > 0.0)] = true;
+                }
+                if wall_sides[0] && wall_sides[1] {
+                    break;
+                }
+            }
+            // Preserve the usual fit where the wall continues past a steep
+            // patch or the returns from the wall itself are sparse.
+            let [before, after] = wall_sides;
+            if (before && after) || (!before && !after && wall_bins >= 3) {
+                continue;
+            }
+            for j in nearby_bins(i, 1, columns, rows) {
+                dense_buffer[j] = true;
+            }
+        }
+        let roughness: Vec<_> = evidence
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.count > 0 && detected[i].is_none() && !dense_buffer[i]).then(|| e.wall_roughness()))
+            .collect();
         // A cell touching a crossing can contain both surfaces, hiding the
         // crossing in its average orientation. Check those neighbors against
         // local wall support when their returns are unusually rough as well.
@@ -282,18 +345,26 @@ impl Orientation {
                 // Compare prospective anchors with the smoother part of this
                 // neighborhood, so a mixed bin cannot pull the reference plane
                 // onto the crossing and inflate its acceptance tolerance.
+                let dense = dense_buffer[index];
+                let eligible = |i: usize| !dense || evidence[i].count >= MIN_DENSE_RETURNS;
                 local_scores.clear();
-                local_scores.extend(nearby_bins(index, SUPPORT_RADII[SUPPORT_RADII.len() - 1], columns, rows).filter_map(|i| roughness[i]));
+                local_scores.extend(
+                    nearby_bins(index, SUPPORT_RADII[SUPPORT_RADII.len() - 1], columns, rows)
+                        .filter(|&i| eligible(i))
+                        .filter_map(|i| roughness[i]),
+                );
                 local_scores.sort_unstable_by(f64::total_cmp);
                 let noise = local_scores.get(local_scores.len() / 4).copied().unwrap_or(f64::INFINITY);
                 let max_roughness = 2.0 * noise + 3.0;
                 if !crossing[index] && roughness[index].is_some_and(|score| score <= max_roughness) {
                     return Filter::Keep;
                 }
-                for radius in SUPPORT_RADII {
+                let radii = if dense { DENSE_SUPPORT_RADII } else { SUPPORT_RADII };
+                for radius in radii {
                     neighbors.clear();
                     neighbors.extend(
                         nearby_bins(index, radius, columns, rows)
+                            .filter(|&i| eligible(i))
                             .filter(|&i| roughness[i].is_some_and(|score| score <= max_roughness))
                             .map(|i| &evidence[i]),
                     );

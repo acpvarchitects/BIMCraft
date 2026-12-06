@@ -40,6 +40,44 @@ fn orientation_uses_wall_return_spread_within_a_row_of_anchor_bins() {
     assert!(!orientation.accepts(chart, -4.0));
 }
 
+#[test]
+fn a_dense_diagonal_junction_cannot_supply_a_second_wall_face() {
+    let size = P2(1000.0, 1000.0);
+    let centre = size * 0.5;
+    for angle in [30_f64, 75.0] {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let across = P2(cos, sin);
+        let tangent = P2(-sin, cos);
+        let mut wall = Vec::new();
+        let mut junction = Vec::new();
+        let noise = |i: i32, j: i32| f64::from((17 * i + 37 * j).rem_euclid(11) - 5);
+        for u in (0..=1000).step_by(5) {
+            for v in (0..=1000).step_by(5) {
+                let at = P2(f64::from(u), f64::from(v));
+                if (at - centre).dot(across) < 0.0 {
+                    wall.push((at, 60.0 + noise(u, v)));
+                }
+            }
+        }
+        // A 45° plane hides the wall beyond the diagonal junction. Only the
+        // returns within the search distance enter the orientation analysis.
+        for depth in (62..=250).step_by(2) {
+            for along in (-750..=750).step_by(5) {
+                let at = centre + across * f64::from(depth - 60) + tangent * f64::from(along);
+                let offset = f64::from(depth) + noise(depth, along);
+                if (0.0..=size.0).contains(&at.0) && (0.0..=size.1).contains(&at.1) && offset <= 250.0 {
+                    junction.push((at, offset));
+                }
+            }
+        }
+        let fit = orientation::Orientation::measure(size, wall.iter().chain(&junction).copied());
+        let retained = wall.iter().filter(|&&(at, n)| fit.accepts(at, n)).count();
+        assert!(retained * 100 >= 99 * wall.len(), "{angle}° kept {retained} of {} wall returns", wall.len());
+        let max_leak = junction.iter().filter(|&&(at, n)| fit.accepts(at, n)).map(|&(_, n)| (n - 60.0).abs()).fold(0.0, f64::max);
+        assert!(max_leak < 18.0, "{angle}° junction retained a return {max_leak} mm from the wall");
+    }
+}
+
 fn wall() -> (Session, Id, PointCloud) {
     let mut s = Session::new();
     let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();

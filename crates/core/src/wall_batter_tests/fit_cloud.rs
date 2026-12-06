@@ -350,6 +350,77 @@ fn a_fit_rejects_an_oblique_junction_where_it_occludes_the_wall_end_at_each_cont
     }
 }
 
+fn dense_junction_scan(junction: i32) -> (Vec<[f64; 3]>, usize) {
+    let mut seed = 0x1234567_u64;
+    let mut uniform = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let noise = |a: f64, b: f64| 3.0 * (-2.0 * a.max(1e-12).ln()).sqrt() * (std::f64::consts::TAU * b).cos();
+
+    // The true wall face is 60 mm out from nominal and fully occluded beyond the junction.
+    let mut samples = Vec::new();
+    for u in (0..junction).step_by(5).map(f64::from) {
+        for v in (0..=3000).step_by(5).map(f64::from) {
+            let (u, v) = (u + 0.5 * uniform(), v + 0.5 * uniform());
+            samples.push([u, 210.0 + noise(uniform(), uniform()), v]);
+        }
+    }
+    let wall_count = samples.len();
+    // A dense 45° junction runs from the true face to the search reach. Its far
+    // edge leaves a narrow strip at nearly constant depth after projection clips it.
+    for d in (62..=250).step_by(2).map(f64::from) {
+        let u = f64::from(junction) + (d - 60.0);
+        samples.extend((0..=3000).step_by(5).map(|v| [u, 150.0 + d + noise(uniform(), uniform()), f64::from(v)]));
+    }
+    (samples, wall_count)
+}
+
+#[test]
+fn a_fit_rejects_the_reach_clipped_edge_of_dense_oblique_masonry() {
+    let dir = tempfile::tempdir().unwrap();
+    for (junction, spacings) in [(2000, &[500, 1000, 2000][..]), (2025, &[500][..]), (3750, &[500][..])] {
+        let mut s = session();
+        let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+        let (samples, wall_count) = dense_junction_scan(junction);
+        // At station 3750 the nearest control beyond the occlusion is at the wall end.
+        // A clean fit measures the residual of interpolating to the unsampled end corners.
+        let clean =
+            (junction == 3750).then(|| placed_scan(&mut s, &dir.path().join("clean-end.xyz"), samples[..wall_count].iter().copied()));
+        let cloud = placed_scan(&mut s, &dir.path().join(format!("dense-junction-{junction}.xyz")), samples);
+        for &spacing in spacings {
+            let parameters = |cloud| json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": spacing, "reach": 250});
+            let max_limit = clean.map_or(16.0, |clean| {
+                let reference = run(&mut s, FIT, parameters(clean));
+                run(&mut s, "undo", json!({}));
+                reference["max_mm"].as_f64().unwrap() + 4.0
+            });
+            let fitted = run(&mut s, FIT, parameters(cloud));
+            let w = wall_of(&s, id);
+            let case = format!("junction at {junction} mm with {spacing} mm spacing");
+            let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+            for control in controls {
+                // The cell beyond the junction can contain a few genuine intersection
+                // returns. They can support a control only near the true wall depth.
+                let tolerance = if control.at.0 <= f64::from(junction) { 2.0 } else { 12.0 };
+                assert!(near(control.z, 60.0, tolerance), "{case}, at {:?}: {} mm, expected 60 mm", control.at, control.z);
+            }
+            let offsets = shape::face_offsets(&s.model, w, Face::Exterior);
+            let near_junction = f64::from(junction / spacing * spacing - 50);
+            for at in [P2(1000.0, 1500.0), P2(near_junction, 750.0), P2(near_junction, 2250.0)] {
+                let measured = offsets(at);
+                assert!(near(measured, 60.0, 2.0), "{case}, at {at:?}: {measured} mm, expected 60 mm");
+            }
+            let matched = fitted["matched_points"].as_u64().unwrap() as usize;
+            assert!((wall_count * 99 / 100..=wall_count * 102 / 100).contains(&matched), "{case}: {fitted}");
+            assert!(fitted["max_mm"].as_f64().unwrap() < max_limit, "{case}, maximum should be below {max_limit} mm: {fitted}");
+            run(&mut s, "undo", json!({}));
+        }
+    }
+}
+
 #[test]
 fn a_fit_leaves_sparse_floor_scan_rows_out_of_the_residual_at_each_control_spacing() {
     for step in [40, 80] {
