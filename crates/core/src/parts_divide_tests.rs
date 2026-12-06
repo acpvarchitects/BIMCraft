@@ -127,6 +127,24 @@ fn level_cut_follows_elevation_after_modify_undo_redo_and_reopen() {
 }
 
 #[test]
+fn a_level_a_cut_divides_by_is_kept_from_delete_with_a_message_that_names_it_and_says_what_to_do() {
+    let (mut s, wall, [bound, ..]) = historic();
+    let level = run(&mut s, "level", json!({"name": "Survey cut", "elevation": 1200}))["id"].as_u64().unwrap();
+    run(&mut s, "divide_parts", json!({"id": bound, "cuts": [{"cut": {"level": level}}]}));
+    let e = fails(&mut s, "delete", json!({"ids": [level]}));
+    assert!(e.contains(&format!("level {level} `Survey cut`")), "{e}");
+    assert!(e.contains(&format!("divides part {bound}")), "{e}");
+    assert!(e.contains("divide_parts") && e.contains("first"), "{e}");
+    assert!(!e.contains(&s.model.guid(level).to_string()), "no raw GUID: {e}");
+    // With the part it divides, or the element the part is of, the level goes.
+    let mut with_part = s.clone();
+    run(&mut with_part, "delete", json!({"ids": [level, bound]}));
+    assert!(with_part.model.level(level).is_none());
+    run(&mut s, "delete", json!({"ids": [level, wall]}));
+    assert!(s.model.level(level).is_none());
+}
+
+#[test]
 fn a_plane_divides_a_part_into_pieces_that_are_parts_and_whose_sum_it_is() {
     let (mut s, wall, [plaster, ..]) = historic();
     run(&mut s, "part", json!({"id": plaster, "Decay_Pathology": "crust", "SU_Code": "USR 101"}));

@@ -219,7 +219,7 @@ msgstr "Điện động lực"
 
 #: crates/core/src/commands.rs:13170
 #: crates/core/src/commands.rs:13185
-#: crates/core/src/commands.rs:17627
+#: crates/core/src/commands.rs:17655
 msgid "Elevation"
 msgstr "Mặt đứng"
 
@@ -581,7 +581,7 @@ msgid "Seat Height"
 msgstr "Chiều cao mặt ghế"
 
 #: crates/core/src/commands.rs:13105
-#: crates/core/src/commands.rs:17626
+#: crates/core/src/commands.rs:17654
 msgid "Section"
 msgstr "Mặt cắt"
 
