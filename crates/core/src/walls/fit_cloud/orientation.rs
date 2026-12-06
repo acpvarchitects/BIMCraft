@@ -138,11 +138,17 @@ impl Filter {
             let w = weight(e);
             let P2(u, v) = e.chart() - mean;
             let n = e.depth() - offset;
-            uu += u * u * w;
-            vv += v * v * w;
-            uv += u * v * w;
-            un += u * n * w;
-            vn += v * n * w;
+            // Centroids in one row almost lie on a line, even when the returns
+            // cover both chart directions. Include the within-bin spread in the
+            // fit, with the same total weight for each bin as for its centroid.
+            let each = w / f64::from(e.count);
+            let [u2, v2, _] = e.squares;
+            let [u_v, u_n, v_n] = e.cross;
+            uu += u * u * w + each * u2;
+            vv += v * v * w + each * v2;
+            uv += u * v * w + each * u_v;
+            un += u * n * w + each * u_n;
+            vn += v * n * w + each * v_n;
         }
         // Limit the effect of a weakly constrained slope when support is on only
         // one side of the bin, for example along a jamb or beside an unobserved patch.

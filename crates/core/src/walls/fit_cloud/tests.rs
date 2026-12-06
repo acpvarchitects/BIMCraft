@@ -28,6 +28,18 @@ fn orientation_preserves_an_inclined_scan_line_and_is_invariant_to_scan_order() 
     assert!(points.iter().all(|&(uv, offset)| initial.accepts(uv, offset) == reordered.accepts(uv, offset)));
 }
 
+#[test]
+fn orientation_uses_wall_return_spread_within_a_row_of_anchor_bins() {
+    let wall = [(467.0, 898.0, -28.3), (536.0, 902.0, -27.1), (600.0, 900.0, -28.5)].into_iter().flat_map(|(u, v, offset)| {
+        [-10.0, 0.0, 10.0].into_iter().flat_map(move |du| [-20.0, 0.0, 20.0].into_iter().map(move |dv| (P2(u + du, v + dv), offset)))
+    });
+    let soffit = (510..=550).step_by(10).flat_map(|u| (-60..=200).step_by(4).map(move |n| (P2(f64::from(u), 985.0), f64::from(n))));
+    let chart = P2(520.0, 985.0);
+    let orientation = orientation::Orientation::measure(P2(1000.0, 1000.0), [2, 2], wall.chain(soffit));
+    assert!(orientation.accepts(chart, -27.0));
+    assert!(!orientation.accepts(chart, -4.0));
+}
+
 fn wall() -> (Session, Id, PointCloud) {
     let mut s = Session::new();
     let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();
