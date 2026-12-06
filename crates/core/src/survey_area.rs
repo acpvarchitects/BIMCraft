@@ -205,6 +205,9 @@ pub struct Resolved {
     pub net: f64,
     /// The share of its area openings take out, 0 to 1.
     pub cut_share: f64,
+    /// How long its outline and its holes are on the face (the true surface, developed on a curved wall, along the slope),
+    /// mm; openings don't change it. 0 where its face is gone.
+    pub perimeter: f64,
     /// Its net area by its depth, mm³, when it has one.
     pub volume: Option<f64>,
     /// How much of it lies off its face, mm² in `(u, v)`.
@@ -235,6 +238,7 @@ impl Model {
                 cut: 0.0,
                 net: 0.0,
                 cut_share: 0.0,
+                perimeter: 0.0,
                 volume: None,
                 outside: own,
                 conflict: Some(format!("its host {} has no {} face now", self.shown(a.host), a.face.name())),
@@ -258,6 +262,7 @@ impl Model {
             cut: m.cut,
             net,
             cut_share: if m.area > 0.0 { m.cut / m.area } else { 0.0 },
+            perimeter: chart.length(&a.outline) + a.holes.iter().map(|h| chart.length(h)).sum::<f64>(),
             volume: a.depth.map(|d| net * d),
             outside: m.outside,
             conflict,
@@ -614,29 +619,43 @@ pub fn photo_path(p: &str) -> bool {
 }
 
 /// What an element's listing says of area `a` beside its own fields: what it measures where its host stands now (mm²,
-/// mm³), the share openings take, and its conflict, if any.
+/// mm, mm³), the share openings take, and its conflict, if any; and, as schedules read them, the same in m² and m³ to the
+/// mm² and the mm³ (so a schedule's sums and its CSV come out as written), its host's type and its words.
 pub fn quantities_json(m: &Model, a: &SurveyArea, chart: Option<&Chart>) -> Vec<(String, serde_json::Value)> {
     use serde_json::json;
     let r = m.survey_resolved_on(a, chart);
+    let fine = |x: f64| (x * 1e6).round() / 1e6 + 0.0;
+    let host_type = match m.elements.get(a.host) {
+        Some(crate::model::Element::Wall(w)) => Some(w.type_name.as_str()),
+        Some(crate::model::Element::Floor(f)) => Some(f.type_name.as_str()),
+        Some(crate::model::Element::Ceiling(c)) => Some(c.type_name.as_str()),
+        Some(crate::model::Element::Roof(r)) => Some(r.type_name.as_str()),
+        Some(e) => e.column().map(|c| c.type_name.as_str()),
+        None => None,
+    };
     let mut out = vec![
         ("area".to_string(), json!(r.area)),
         ("cut".to_string(), json!(r.cut)),
         ("net_area".to_string(), json!(r.net)),
         ("cut_share".to_string(), json!(r.cut_share)),
+        ("perimeter".to_string(), json!(fine(r.perimeter))),
         ("outside".to_string(), json!(r.outside)),
         ("conflict".to_string(), json!(r.conflict)),
         ("level".to_string(), json!(m.elements.get(a.host).and_then(|h| m.level_of(h)))),
         // As schedules read them: m², m³ and words.
-        ("area_m2".to_string(), json!(r.net / 1e6)),
-        ("gross_m2".to_string(), json!(r.area / 1e6)),
-        ("cut_m2".to_string(), json!(r.cut / 1e6)),
+        ("area_m2".to_string(), json!(fine(r.net / 1e6))),
+        ("gross_m2".to_string(), json!(fine(r.area / 1e6))),
+        ("cut_m2".to_string(), json!(fine(r.cut / 1e6))),
+        ("host_type".to_string(), json!(host_type)),
         ("kind_name".to_string(), json!(a.kind.label())),
         ("condition_name".to_string(), json!(a.condition.as_ref().map(Decay::label))),
         ("face_name".to_string(), json!(a.face.name())),
     ];
     if let Some(v) = r.volume {
         out.push(("volume".to_string(), json!(v)));
-        out.push(("volume_m3".to_string(), json!(v / 1e9)));
+        // The net area as the schedule has it, by the depth: the column's volume is what its area column says, that deep.
+        let m3 = fine(r.net / 1e6) * a.depth.unwrap_or(0.0) / 1e3;
+        out.push(("volume_m3".to_string(), json!((m3 * 1e9).round() / 1e9 + 0.0)));
     }
     out
 }

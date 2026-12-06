@@ -68,8 +68,21 @@ A survey (campaign) is a library entry, `Model::surveys` by name (`library::Kind
 
 Commands: `survey` (add, change, rename, delete, list), `survey_area` (make with `host`, `face` and `outline`; change with
 `id`; `id` alone shows it with its quantities), `faces` (an element's faces with their outlines in `(u, v)`, and where
-given `(u, v)` lie in space). A schedule of category `surveyarea` lists kind, condition, severity, net area, what openings
-take, volume, survey, level, host, face and conflict.
+given `(u, v)` lie in space).
+
+Scheduled (`schedule {category: "surveyarea"}`, the same schedules as every other category, `schedule.rs`): a row for each
+area or drawn item, with Id, Kind, Condition (the decay term), Severity, Area (net, m²), Openings Area (what openings take),
+Volume, Survey (the campaign), Level (its host's), Host (the host's id), Face, Gross Area, Perimeter, Host Type,
+Description, Intervention, Conflict and Count, and any project parameter made for `surveyarea` (`PARAMETER_CATEGORIES`; an instance parameter only, `TYPELESS`): a
+Mark or Comments of the project's own, set with `modify {id, params}`. Nothing of it is stored: each row is `survey_area::quantities_json` over `Model::survey_resolved`, the
+measure the `survey_area` command replies with, so a schedule moves with its host and an area deleted, or deleted with its
+host, leaves it. Area is on the true surface: developed on a curved wall (the side's radius over the line's), over the
+cosine on a slope, facet by facet on a shaped wall face and on the smoothed surface, as the 3D view draws it; a face's
+openings come out of Area and are Openings Area, its own holes are never counted; the m² are to the mm². Perimeter
+(`Chart::length`) is its outline's and holes' length on the face, mm: exact on a straight or a curved side, a column and a
+plane, edge by edge in space on a top and a shaped side; openings don't change it. Sorted by Condition, Survey or Host and
+grouped, with Area, Perimeter and Count totalled, it is the estimate by decay, by campaign or by element, its total under it;
+`path` writes it as CSV or, ending `.xlsx`, as a workbook, numbers as numbers (in metric, as every schedule's file is).
 
 Drawn (`render/survey.rs`, the 3D scene): an area is drawn on its host's face wherever a view sees that face, and hidden
 where the view hides its host, survey areas (`surveyarea`, a row of Visibility/Graphics and Object Styles) or the area

@@ -4355,7 +4355,7 @@ pub struct Classification {
 pub const MAX_PROJECT_PARAMETERS: usize = 4096;
 
 /// The categories project parameters are for.
-pub const PARAMETER_CATEGORIES: [&str; 28] = [
+pub const PARAMETER_CATEGORIES: [&str; 29] = [
     "wall",
     "floor",
     "ceiling",
@@ -4384,6 +4384,8 @@ pub const PARAMETER_CATEGORIES: [&str; 28] = [
     "cable",
     "project",
     "material",
+    // A survey area's Mark, Comments or anything else the project records of it: its `params`, read by its schedules.
+    "surveyarea",
 ];
 
 impl ProjectParameter {

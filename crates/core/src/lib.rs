@@ -315,6 +315,8 @@ pub mod survey_area;
 mod survey_area_tests;
 #[cfg(test)]
 mod survey_drawn_tests;
+#[cfg(test)]
+mod survey_schedule_tests;
 pub mod symbol_set;
 pub mod text;
 pub mod texture;

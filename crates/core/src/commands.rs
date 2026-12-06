@@ -1143,8 +1143,8 @@ other_files(
          (alveolization, crust, efflorescence, graffiti…); `photos` are paths of files beside the project. Without `id` it makes \
          one (`host`, `face` and `outline` required); with `id` it changes what is given; `id` alone shows it. Replies with its \
          `area` on the true surface (developed on a curved wall), `cut` (what openings take out), `net_area`, `cut_share`, \
-         `volume` (net area by `depth`), `outside` (mm² off the face) and `conflict`: an outline off its face is kept and said \
-         so, never dropped. Deleted with `delete`, and with its host",
+         `perimeter` (its outline's and holes' length on the face, mm), `volume` (net area by `depth`), `outside` (mm² \
+         off the face) and `conflict`: an outline off its face is kept and said so, never dropped. Deleted with `delete`, and with its host",
         survey::survey_area,
     ),
     edit(
@@ -2103,7 +2103,7 @@ other_files(
          edition?}|null, rename?, delete?: true, description?, group?, read_only?: bool, scope?: instance|type, dictionary?: null, \
          vary_by_group?: bool} a project parameter, as Revit's Manage > Project Parameters makes one: a value of its kind each element of its \
          categories may have of its own, set with `modify {id, params: {name: value}}`, or, `scope` type, each of their types, \
-         set with `type_parameter`. Rooms, stairs, ramps and masses have no types. Made a type parameter, its elements' values \
+         set with `type_parameter`. Rooms, stairs, ramps, masses and survey areas have no types. Made a type parameter, its elements' values \
          are wiped (answers `wiped`); made an instance parameter, each type's value is copied to its elements (`copied`). \
          (Lengths in mm, areas in m², volumes in m³, angles in degrees, yes or no as true or false.) Off a category, that \
          category's elements lose their values of it; deleted, every element does; renamed, they follow it, as schedules, their \
