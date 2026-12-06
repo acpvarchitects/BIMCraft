@@ -624,7 +624,7 @@ fn a_fit_keeps_the_crest_and_both_flanks_of_smooth_wall_bowing() {
         }
         let count = samples.len() as u64;
         let cloud = placed_scan(&mut s, &dir.path().join(format!("{name}.xyz")), samples);
-        let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
+        let fitted = run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 80, "reach": 250}));
         let offsets = shape::face_offsets(&s.model, wall_of(&s, id), Face::Exterior);
         for at in [
             P2(1500.0, 1500.0),

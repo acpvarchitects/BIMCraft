@@ -183,7 +183,8 @@ A shorter search distance or a manually placed face point can keep the fitted su
 including its flanks and crest. On a stepped wall, the plane covering the larger observed area of the face is
 the reference. A broad raised plinth can therefore be the main face, even when the lower plane has more scan
 points. Controls come from measured returns. Where the accepted face is hidden, the fit leaves the area
-without a measured control.
+without a measured control. Check a steep bow on a finer grid to see how closely its controls follow the flanks.
+If depth noise obscures the curvature of a narrow crest, the fit can omit it. Inspect the result against the scan.
 
 For a projection with flat angled or square sides, the fit measures the depth from that reference face.
 Relief up to 100 mm can be part of the fitted wall. Model deeper features such as a flat-fronted buttress,
