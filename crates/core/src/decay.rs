@@ -68,6 +68,14 @@ impl Decay {
         Decay::Vegetation,
     ];
 
+    /// Its colour on a colour-filled view ([`crate::graphics::colour_fill`]); none for one of the project's own, which takes
+    /// the colour its text comes to. The 26 were picked one by one, each the farthest in CIELAB from those before it and from
+    /// the grey of what holds no value, among the colours neither too dark for ink to read on nor too pale for paper: any two
+    /// a survey uses are told apart at a glance.
+    pub fn colour(&self) -> Option<[u8; 3]> {
+        Decay::NAMED.iter().position(|d| d == self).and_then(|k| COLOURS.get(k)).copied()
+    }
+
     /// As listings, schedules and IFC show it: `Biological colonization`; a custom one, its own text.
     pub fn label(&self) -> &str {
         match self {
@@ -114,3 +122,33 @@ impl Decay {
         Decay::NAMED.into_iter().find(|d| key(d.label()) == wanted)
     }
 }
+
+/// The named decays' colours, in the list's order ([`Decay::NAMED`], [`Decay::colour`]).
+const COLOURS: [[u8; 3]; 26] = [
+    [230, 25, 75],
+    [0, 0, 255],
+    [0, 255, 0],
+    [255, 204, 0],
+    [0, 85, 187],
+    [0, 102, 0],
+    [255, 51, 221],
+    [119, 68, 0],
+    [0, 238, 187],
+    [0, 85, 85],
+    [136, 68, 102],
+    [255, 119, 17],
+    [170, 238, 102],
+    [255, 170, 255],
+    [0, 187, 255],
+    [255, 153, 136],
+    [153, 85, 255],
+    [187, 170, 85],
+    [136, 17, 136],
+    [238, 68, 153],
+    [0, 238, 255],
+    [255, 0, 17],
+    [102, 170, 136],
+    [136, 136, 187],
+    [0, 170, 0],
+    [119, 102, 85],
+];

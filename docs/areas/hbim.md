@@ -70,6 +70,32 @@ Commands: `survey` (add, change, rename, delete, list), `survey_area` (make with
 given `(u, v)` lie in space). A schedule of category `surveyarea` lists kind, condition, severity, net area, what openings
 take, volume, survey, level, host, face and conflict.
 
+Drawn (`render/survey.rs`, the 3D scene): an area is drawn on its host's face wherever a view sees that face, and hidden
+where the view hides its host, survey areas (`surveyarea`, a row of Visibility/Graphics and Object Styles) or the area
+itself. In a section or an elevation it is a filled outline over the model's picture and its cut, under the view's regions
+and annotation, where the face is turned toward the view, past its line and short of its far clip, in its crop
+(`Model::survey_in_section`: cut at the line and the clip, less its holes and what the face's openings cut out of it),
+so SVG, PDF and DXF get it as any fill; its outline is the category's projection pen. In the 3D view it is triangles laid
+on the face `LIFT` (2 mm) off it (`Model::survey_decal`): a curved face in strips 100 mm wide, a top of many slopes cut
+where they meet, its holes and the face's openings left out; a section's picture shows it and never cuts it. Its fill
+is the grey of no value until a view colours it.
+
+Coloured (`graphics/colour_fill.rs`, the `colour_fill` command): a view's colour fill of a category by one of its fields
+(a survey area's Condition, Severity, Survey, Kind, a project parameter) fills each element in the colour of what it
+holds, under the view's filters and the element's own override. One scheme for every category, not one for survey areas:
+`Graphics::colour_fills` holds a `ColourFill {by, colors, legend}` by category, and `Look` gives each element its colour
+as the fill of its surfaces and its cut, so a wall coloured by its type takes it in plans, sections and 3D as any override
+would. The colours are the same in every view and run: a decay term has its own (`Decay::colour`, the table Heritage
+Parts' theme picked), a severity runs pale yellow to dark red, any other value takes the colour its text hashes to (the
+next free where two collide); taken in the legend's order, a value whose colour reads like one before it (`colour_fill::close`: near in CIELAB, or of one hue and about as light) steps to the first of 144 others that doesn't, so a fill's colours are told apart and still the same in every view; a view may choose others, and `""` for what holds none (else a neutral grey). Its legend
+stands where the view puts it (`legend`, the top left corner in the view's mm; a 3D view's, mm of paper from the
+picture's corner), and fitting the view takes it in (a 3D view fits the model beside or under it): the field, then each value among what the view draws with its swatch, what holds none last. Heritage
+Parts' theme and rooms' colour on plans could become colour fills of `part` and `room`: the shape is the theme's, by
+category.
+
+Not yet: in a section or an elevation, what stands in front of a face past the line doesn't hide its areas; a plan
+doesn't draw areas on tops; a view template doesn't hold colour fills.
+
 Files: the `surveyarea` elements and the project's `surveys` are written only when there are any, so a project without
 them saves as it always did. A BIMCraft from before refuses a file with a survey area in it (an element of a category it
 doesn't know), so these need a `FORMAT` step before they go upstream, taken with Heritage Parts'.

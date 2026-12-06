@@ -2170,6 +2170,10 @@ impl BimApp {
                 color(c)
             }
         });
+        // The legends of the view's colour fills, over the picture at their place from its corner.
+        if let Some(d) = active.and_then(|v| bimcraft_core::render::legends_3d(&model, v, rect.width() as u32, rect.height() as u32)) {
+            crate::canvas::paint(&p, crate::canvas::Place::at(rect.min), &d, &[], None, false, &[]);
+        }
         // The Aligned Dimension tool: what a click would pick, and once two are picked, the dimension its line would make.
         let dimming = matches!(self.tool, Tool::Dimension(..)) && sketch_z.is_none() && !picking;
         if !dimming {
