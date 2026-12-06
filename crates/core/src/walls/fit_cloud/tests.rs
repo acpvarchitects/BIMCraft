@@ -78,6 +78,29 @@ fn a_dense_diagonal_junction_cannot_supply_a_second_wall_face() {
     }
 }
 
+#[test]
+fn orientation_preserves_both_steep_flanks_of_a_continuous_wall_ridge() {
+    let size = P2(1000.0, 500.0);
+    let mut wall = Vec::new();
+    for u in (0_i32..=1000).step_by(5) {
+        for v in (0_i32..=500).step_by(5) {
+            let noise = f64::from((17 * u + 37 * v).rem_euclid(11) - 5);
+            // Both 45° flanks rise 200 mm from the flat wall to the crest.
+            let offset = 60.0 + f64::from((200 - (u - 500).abs()).max(0)) + noise;
+            if offset <= 250.0 {
+                wall.push((P2(f64::from(u), f64::from(v)), offset));
+            }
+        }
+    }
+    let fit = orientation::Orientation::measure(size, wall.iter().copied());
+    for (lo, hi) in [(0.0, 1000.0), (300.0, 500.0), (500.0, 700.0)] {
+        let returns = wall.iter().filter(|&&(at, _)| (lo..=hi).contains(&at.0));
+        let retained = returns.clone().filter(|&&(at, n)| fit.accepts(at, n)).count();
+        let total = returns.count();
+        assert!(retained * 100 >= 99 * total, "stations {lo}–{hi} mm kept {retained} of {total} wall returns");
+    }
+}
+
 fn wall() -> (Session, Id, PointCloud) {
     let mut s = Session::new();
     let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();

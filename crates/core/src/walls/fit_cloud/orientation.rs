@@ -10,6 +10,10 @@ const MAX_EVIDENCE_BINS: usize = 128_000;
 const WALL_SLOPE: f64 = 0.65;
 /// Extrapolating the wall beside a crossing requires densely sampled evidence.
 const MIN_DENSE_RETURNS: u32 = 25;
+/// Several returns can support a wall anchor even beside much denser clutter.
+const MIN_WALL_ANCHOR_RETURNS: u32 = 3;
+/// A wall attachment must extend across the slope, beyond a clipped sliver.
+const WALL_ATTACHMENT_SPREAD: f64 = 4.0;
 /// A wider search lets a thick intersection use wall returns beyond its neighboring bins.
 const SUPPORT_RADII: [usize; 3] = [1, 2, 4];
 /// Search beyond the buffer around a dense oblique junction.
@@ -66,6 +70,7 @@ impl Accumulator {
             squares: [uu, vv, nn],
             cross: [uv, un, vn],
             depth_bands: self.depth_bands,
+            min_depth: self.depth_bounds[0] as f64 / EVIDENCE_SCALE,
             depth_span: (self.depth_bounds[1] - self.depth_bounds[0]) as f64 / EVIDENCE_SCALE,
         }
     }
@@ -77,6 +82,7 @@ struct Evidence {
     squares: [f64; 3],
     cross: [f64; 3],
     depth_bands: u64,
+    min_depth: f64,
     depth_span: f64,
 }
 
@@ -124,19 +130,49 @@ impl Evidence {
         perpendicular.then_some(Crossing::Perpendicular)
     }
 
+    fn separated_depths(&self, band_width: f64) -> bool {
+        // A gap between two groups of occupied depth bands can distinguish the
+        // underlying masonry from a second face in the same chart cell. Only
+        // inspect spans that fit in the cyclic 64-band sketch without wrapping.
+        if self.count < MIN_DENSE_RETURNS || self.depth_span > 60.0 * band_width {
+            return false;
+        }
+        let half_tick = 0.5 / EVIDENCE_SCALE;
+        let first_band = ((self.min_depth - half_tick) / band_width).floor() as i64;
+        let bands = self.depth_bands.rotate_right((first_band & 63) as u32);
+        let mut lower = bands;
+        while lower.count_ones() > 2 {
+            lower &= lower - 1;
+            let gap = lower.trailing_zeros();
+            if gap > 0 && (bands >> (gap - 1)) & 1 == 0 && (bands & !lower).count_ones() >= 2 {
+                return true;
+            }
+        }
+        false
+    }
+
     fn lateral_support(&self) -> bool {
         self.scatters()[1] > 4.0 * f64::from(self.count)
     }
 
-    fn wall_roughness(&self) -> f64 {
+    fn wall_slope(&self) -> P2 {
         let [u, v, _] = self.squares;
         let [uv, un, vn] = self.cross;
         let ridge = 0.001 * (u + v).max(1.0);
         let (u, v) = (u + ridge, v + ridge);
         let det = u * v - uv * uv;
         let slope = P2((un * v - vn * uv) / det, (vn * u - un * uv) / det);
-        let wall_slope = slope * (WALL_SLOPE / slope.length().max(WALL_SLOPE));
-        self.residual_variance(wall_slope).sqrt()
+        slope * (WALL_SLOPE / slope.length().max(WALL_SLOPE))
+    }
+
+    fn wall_roughness(&self) -> f64 {
+        self.residual_variance(self.wall_slope()).sqrt()
+    }
+
+    fn spread_along(&self, P2(a, b): P2) -> f64 {
+        let [u, v, _] = self.squares;
+        let uv = self.cross[0];
+        ((a * a * u + 2.0 * a * b * uv + b * b * v) / f64::from(self.count)).max(0.0).sqrt()
     }
 
     fn chart(&self) -> P2 {
@@ -247,7 +283,186 @@ fn nearby_bins(index: usize, radius: usize, columns: usize, rows: usize) -> impl
         .flat_map(move |row| (u.saturating_sub(radius)..=(u + radius).min(columns - 1)).map(move |col| row * columns + col))
 }
 
+struct Surface {
+    centre: P2,
+    offset: f64,
+    slope: P2,
+    variance: f64,
+}
+
+impl Surface {
+    fn new(e: &Evidence, slope: P2) -> Self {
+        Self { centre: e.chart(), offset: e.depth(), slope, variance: e.residual_variance(slope) }
+    }
+
+    fn depth_at(&self, at: P2) -> f64 {
+        self.offset + self.slope.dot(at - self.centre)
+    }
+
+    fn depth_gap(&self, other: &Self, at: P2) -> f64 {
+        (self.depth_at(at) - other.depth_at(at)).abs()
+    }
+
+    fn continues(&self, other: &Self, at: P2) -> bool {
+        self.depth_gap(other, at) <= (3.0 * (self.variance + other.variance).sqrt()).max(4.0)
+    }
+
+    fn joins_wall(&self, wall: &Self, at: P2) -> bool {
+        // A mixed steep bin cannot widen the tolerance of independent wall evidence.
+        self.depth_gap(wall, at) <= (3.0 * wall.variance.sqrt()).max(4.0)
+    }
+}
+
+#[derive(Default)]
+struct WallAttachments {
+    first: Option<P2>,
+    angles: [f64; 2],
+}
+
+impl WallAttachments {
+    fn add(&mut self, direction: P2) -> bool {
+        let first = *self.first.get_or_insert(direction);
+        let angle = (first.0 * direction.1 - first.1 * direction.0).atan2(first.dot(direction));
+        let opposite = 2.0 * std::f64::consts::PI / 3.0;
+        if angle.abs() > opposite {
+            return true;
+        }
+        // Directions within 120° of the first fit in one unwrapped interval.
+        // Its extremes establish an opposing pair without storing contacts.
+        self.angles[0] = self.angles[0].min(angle);
+        self.angles[1] = self.angles[1].max(angle);
+        let span = self.angles[1] - self.angles[0];
+        span > opposite && span < 2.0 * opposite
+    }
+}
+
 impl Orientation {
+    fn nearby(&self, index: usize, radius: usize) -> impl Iterator<Item = usize> {
+        nearby_bins(index, radius, self.columns, self.rows)
+    }
+
+    fn shared_boundary(&self, i: usize, j: usize) -> P2 {
+        let u = (i % self.columns + j % self.columns + 1) as f64 * 0.5 * self.pitch.0;
+        let v = (i / self.columns + j / self.columns + 1) as f64 * 0.5 * self.pitch.1;
+        P2(u, v)
+    }
+
+    fn independently_supported_wall(&self, wall: &[Option<Surface>], near_steep: &[bool], buffer: &[bool]) -> Vec<bool> {
+        // Propagate from wall observations outside the steep neighborhood only
+        // when adjoining surface estimates meet at their shared boundary.
+        let mut supported: Vec<_> = wall.iter().enumerate().map(|(i, surface)| surface.is_some() && !near_steep[i] && !buffer[i]).collect();
+        let mut queue: Vec<_> = (0..wall.len()).filter(|&i| supported[i]).collect();
+        let mut cursor = 0;
+        while let Some(&i) = queue.get(cursor) {
+            cursor += 1;
+            let Some(surface) = &wall[i] else { continue };
+            for j in self.nearby(i, 1) {
+                if !supported[j] && wall[j].as_ref().is_some_and(|neighbor| surface.continues(neighbor, self.shared_boundary(i, j))) {
+                    supported[j] = true;
+                    queue.push(j);
+                }
+            }
+        }
+        supported
+    }
+
+    fn buffer_depth_overlaps(&self, evidence: &[Evidence], near_steep: &[bool], buffer: &mut [bool], band_width: f64) {
+        let overlaps: Vec<_> = evidence.iter().map(|e| e.separated_depths(band_width)).collect();
+        for (i, &overlaps_here) in overlaps.iter().enumerate() {
+            if overlaps_here && self.nearby(i, 1).filter(|&j| overlaps[j]).count() >= 3 && self.nearby(i, 8).any(|j| near_steep[j]) {
+                for j in self.nearby(i, 2) {
+                    buffer[j] = true;
+                }
+            }
+        }
+    }
+
+    fn dense_crossing_buffers(
+        &self,
+        evidence: &[Evidence],
+        detected: &[Option<Crossing>],
+        crossing: &[bool],
+        band_width: f64,
+    ) -> (Vec<bool>, Vec<bool>) {
+        let mut buffer = vec![false; evidence.len()];
+        let mut stays_on_wall = vec![false; evidence.len()];
+        let steep: Vec<_> = detected
+            .iter()
+            .enumerate()
+            .map(|(i, detection)| match *detection {
+                Some(Crossing::Oblique(slope)) if crossing[i] && evidence[i].count >= MIN_DENSE_RETURNS => {
+                    Some(Surface::new(&evidence[i], slope))
+                }
+                _ => None,
+            })
+            .collect();
+        if steep.iter().all(Option::is_none) {
+            return (buffer, stays_on_wall);
+        }
+        let mut near_steep = vec![false; evidence.len()];
+        for (i, _) in steep.iter().enumerate().filter(|(_, s)| s.is_some()) {
+            for j in self.nearby(i, 1) {
+                near_steep[j] = true;
+            }
+        }
+        self.buffer_depth_overlaps(evidence, &near_steep, &mut buffer, band_width);
+        let wall: Vec<_> = evidence
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.count >= MIN_WALL_ANCHOR_RETURNS && detected[i].is_none()).then(|| Surface::new(e, e.wall_slope())))
+            .collect();
+        let wall_supported = self.independently_supported_wall(&wall, &near_steep, &buffer);
+        let mut visited = vec![false; evidence.len()];
+        let mut component = Vec::new();
+        for start in 0..evidence.len() {
+            if visited[start] || steep[start].is_none() {
+                continue;
+            }
+            component.clear();
+            component.push(start);
+            visited[start] = true;
+            let mut cursor = 0;
+            let mut attachments = WallAttachments::default();
+            let mut continues_wall = false;
+            // Steep cells form a patch only if their measured planes meet.
+            // Retain a continuous bend or ramp with wall attachments on
+            // opposing sides. A clipped junction generally has one or none.
+            while let Some(&i) = component.get(cursor) {
+                cursor += 1;
+                let Some(surface) = &steep[i] else { continue };
+                let axis = surface.slope.unit();
+                for j in self.nearby(i, 1) {
+                    let boundary = self.shared_boundary(i, j);
+                    if let Some(other) = &steep[j] {
+                        if !visited[j] && surface.continues(other, boundary) {
+                            visited[j] = true;
+                            component.push(j);
+                        }
+                    } else if wall_supported[j] && !continues_wall {
+                        let Some(anchor) = &wall[j] else { continue };
+                        let side = (anchor.centre - surface.centre).dot(axis);
+                        if side.abs() > 0.25 * self.pitch.0.min(self.pitch.1)
+                            && evidence[j].spread_along(axis) > WALL_ATTACHMENT_SPREAD
+                            && surface.joins_wall(anchor, boundary)
+                        {
+                            continues_wall = attachments.add(axis * side.signum());
+                        }
+                    }
+                }
+            }
+            for &i in &component {
+                if continues_wall {
+                    stays_on_wall[i] = true;
+                } else {
+                    for j in self.nearby(i, 1) {
+                        buffer[j] = true;
+                    }
+                }
+            }
+        }
+        (buffer, stays_on_wall)
+    }
+
     fn cell(&self, P2(u, v): P2) -> (usize, usize) {
         let (u, v) = ((u / self.pitch.0) as usize, (v / self.pitch.1) as usize);
         (u.min(self.columns - 1), v.min(self.rows - 1))
@@ -267,56 +482,7 @@ impl Orientation {
         let evidence: Vec<_> = accumulators.into_iter().map(Accumulator::finish).collect();
         let detected: Vec<_> = evidence.iter().map(Evidence::crossing).collect();
         let crossing: Vec<_> = evidence.iter().zip(&detected).map(|(e, c)| c.is_some() && e.lateral_support()).collect();
-        let dense_seeds: Vec<_> = detected
-            .iter()
-            .enumerate()
-            .filter_map(|(i, detection)| match *detection {
-                Some(Crossing::Oblique(slope)) if crossing[i] && evidence[i].count >= MIN_DENSE_RETURNS => Some((i, slope)),
-                _ => None,
-            })
-            .collect();
-        // An oblique crossing can leave a narrow strip at the reach limit or
-        // mix with wall returns in an adjacent bin. Neither bin should anchor
-        // the wall fit. Reserve the neighborhood before checking wall support.
-        let mut possible_buffer = vec![false; evidence.len()];
-        for &(i, _) in &dense_seeds {
-            for j in nearby_bins(i, 1, columns, rows) {
-                possible_buffer[j] = true;
-            }
-        }
-        let mut dense_buffer = vec![false; evidence.len()];
-        for (i, slope) in dense_seeds {
-            let axis = slope.unit();
-            let centre = evidence[i].chart();
-            let mut wall_sides = [false; 2];
-            let mut wall_bins = 0;
-            for j in nearby_bins(i, 4, columns, rows) {
-                let other = &evidence[j];
-                if possible_buffer[j] || detected[j].is_some() || other.count == 0 {
-                    continue;
-                }
-                wall_bins += 1;
-                if other.count < MIN_DENSE_RETURNS {
-                    continue;
-                }
-                let side = (other.chart() - centre).dot(axis);
-                if side.abs() > pitch.0.min(pitch.1) {
-                    wall_sides[usize::from(side > 0.0)] = true;
-                }
-                if wall_sides[0] && wall_sides[1] {
-                    break;
-                }
-            }
-            // Preserve the usual fit where the wall continues past a steep
-            // patch or the returns from the wall itself are sparse.
-            let [before, after] = wall_sides;
-            if (before && after) || (!before && !after && wall_bins >= 3) {
-                continue;
-            }
-            for j in nearby_bins(i, 1, columns, rows) {
-                dense_buffer[j] = true;
-            }
-        }
+        let (dense_buffer, stays_on_wall) = orientation.dense_crossing_buffers(&evidence, &detected, &crossing, band_width);
         let roughness: Vec<_> = evidence
             .iter()
             .enumerate()
@@ -337,7 +503,7 @@ impl Orientation {
             .iter()
             .enumerate()
             .map(|(index, e)| {
-                if e.count == 0 || !affected[index] {
+                if e.count == 0 || !(affected[index] || dense_buffer[index]) || (stays_on_wall[index] && !dense_buffer[index]) {
                     return Filter::Keep;
                 }
                 let (u, v) = (index % columns, index / columns);
@@ -346,7 +512,7 @@ impl Orientation {
                 // neighborhood, so a mixed bin cannot pull the reference plane
                 // onto the crossing and inflate its acceptance tolerance.
                 let dense = dense_buffer[index];
-                let eligible = |i: usize| !dense || evidence[i].count >= MIN_DENSE_RETURNS;
+                let eligible = |i: usize| !dense || evidence[i].count >= MIN_WALL_ANCHOR_RETURNS;
                 local_scores.clear();
                 local_scores.extend(
                     nearby_bins(index, SUPPORT_RADII[SUPPORT_RADII.len() - 1], columns, rows)
@@ -372,7 +538,7 @@ impl Orientation {
                         break;
                     }
                 }
-                if neighbors.is_empty() && !crossing[index] { Filter::Keep } else { Filter::supported(centre, pitch, &neighbors) }
+                if neighbors.is_empty() && !crossing[index] && !dense { Filter::Keep } else { Filter::supported(centre, pitch, &neighbors) }
             })
             .collect();
         orientation

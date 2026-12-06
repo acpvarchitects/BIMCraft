@@ -175,7 +175,9 @@ rectangular opening are excluded. Coverage uses the entire grid as its denominat
 Where a scan crosses a floor, soffit, adjoining wall or splayed window reveal, the fit examines how nearby returns
 are distributed in three dimensions. It examines them at a physical scale independent of the requested control
 spacing. Nearby wall observations help it retain points where the surfaces meet. The same selection supplies the
-controls and the deviation report. A few isolated returns give too little
+controls and the deviation report. A shallow adjoining surface can resemble a leaning wall in the scan. Inspect the
+fit at those junctions, especially with a long search distance. A shorter search distance or a manually placed
+face point can keep the fitted surface on the masonry. A few isolated returns give too little
 information to identify a surface's direction, so the fit keeps those observations if they pass the distance and
 face-side checks. Review the coverage and deviations before applying a sparse survey.
 
