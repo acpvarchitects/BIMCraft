@@ -1,0 +1,162 @@
+use super::*;
+use crate::cloud::{Cloud, Scan};
+use crate::engine::Session;
+use crate::model::{Guid, SplitLine};
+use crate::walls::shape::{face_offset_at, face_point_with_offset};
+
+const OPTIONS: Options = Options { spacing: 500.0, reach: 400.0, smooth: false };
+
+#[test]
+fn grid_interval_count_is_stable_across_micron_endpoint_rounding() {
+    assert_eq!(GridAxis::new(4000.0, 500.0).count(), 9);
+    assert_eq!(GridAxis::new(4000.001, 500.0).count(), 9);
+    assert_eq!(GridAxis::new(4000.01, 500.0).count(), 10);
+}
+
+fn wall() -> (Session, Id, PointCloud) {
+    let mut s = Session::new();
+    let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();
+    let id = result["ids"][0].as_u64().unwrap();
+    let placement = PointCloud { cloud: "scan".into(), level: s.model.guid(100001), at: P2(1750.0, 1200.0), offset: 211.0, angle: 90.0 };
+    (s, id, placement)
+}
+
+fn scan(s: &mut Session, placement: &PointCloud, world: &[[f64; 3]]) {
+    let place = s.model.cloud_place(placement);
+    let [x, y, z] = place([0.0; 3]);
+    // The test placement is rotated 90 degrees about its origin.
+    let points = world.iter().map(|[a, b, c]| [(b - y) as f32, (x - a) as f32, (c - z) as f32]).collect();
+    let scan = Scan { origin: [0.0; 3], points, colours: None, read: world.len() };
+    let m = s.model_mut();
+    if m.clouds.insert(placement.cloud.clone(), Cloud::new("scan", scan).unwrap()).is_none() {
+        m.insert(Element::PointCloud(placement.clone()));
+    }
+}
+
+#[test]
+fn fits_the_placed_scan_and_measures_all_matched_points_on_both_wall_sides() {
+    let (mut s, id, pc) = wall();
+    let wall = s.model.wall(id).unwrap();
+    let sample = |face, u, v, d| face_point_with_offset(&s.model, wall, face, P2(u, v), d);
+    let mut points = Vec::new();
+    for u in [0.0, 500.0, 1000.0] {
+        for v in [0.0, 500.0, 1000.0] {
+            for d in [31.0, 35.0, 39.0] {
+                points.push(sample(Face::Exterior, u, v, d));
+            }
+            points.push(sample(Face::Interior, u, v, -17.0));
+            points.push(sample(Face::Exterior, u, v, 500.0));
+        }
+    }
+    points.push(sample(Face::Exterior, -10.0, 500.0, 35.0));
+    points.push(sample(Face::Exterior, 500.0, 1100.0, 35.0));
+    scan(&mut s, &pc, &points);
+
+    let fit_side = |s: &Session, f| fit(&s.model, "wall", id, f, &pc, OPTIONS).unwrap();
+    let ext = fit_side(&s, Face::Exterior);
+    let int = fit_side(&s, Face::Interior);
+
+    assert_eq!((ext.matched_points, ext.covered_cells, ext.total_cells), (27, 9, 9));
+    assert!((ext.rms_mm - (32.0_f64 / 3.0).sqrt()).abs() < 1e-8);
+    assert!((ext.max_mm - 4.0).abs() < 1e-8);
+    assert!(ext.shape.points.iter().all(|p| (p.z - 35.0).abs() < 1e-8));
+    assert_eq!(int.matched_points, 9);
+    assert!(int.shape.points.iter().all(|p| (p.z + 17.0).abs() < 1e-8));
+
+    s.execute("flip", &serde_json::json!({"ids": [id]})).unwrap();
+    let flipped = fit_side(&s, Face::Interior);
+    assert_eq!(flipped.matched_points, ext.matched_points);
+    assert!((flipped.rms_mm - ext.rms_mm).abs() < 1e-8);
+    for p in ext.shape.points {
+        assert!(flipped.shape.points.iter().any(|q| q.at.dist(P2(1000.0 - p.at.0, p.at.1)) < 1e-8 && (q.z - p.z).abs() < 1e-8));
+    }
+}
+
+#[test]
+fn samples_only_supported_cells_and_preserves_existing_controls_and_splits() {
+    let (mut s, id, pc) = wall();
+    let wall = s.model.wall(id).unwrap();
+    let sample = |u, v, d| face_point_with_offset(&s.model, wall, Face::Exterior, P2(u, v), d);
+    let unmatched = ShapePoint { at: P2(900.0, 900.0), z: 50.0, id: 100099, guid: Guid::default() };
+    let existing = ShapePoint { at: P2(500.5, 500.0), z: 20.0, id: 100098, guid: Guid::default() };
+    let crease = SplitLine { a: P2(0.0, 0.0), b: existing.at, id: 100097, guid: Guid::default() };
+    let points: Vec<_> = (0..256).map(|n| sample(480.0 + f64::from(n) / 10.0, 500.0, if n % 17 == 0 { 180.0 } else { 42.0 })).collect();
+    let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) else { panic!("no test wall") };
+    w.shape.exterior = Some(FaceShape::Points(Shape { points: vec![existing.clone(), unmatched.clone()], lines: vec![crease.clone()] }));
+    scan(&mut s, &pc, &points);
+    let result = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    assert_eq!((result.matched_points, result.covered_cells, result.total_cells), (256, 1, 9));
+    assert_eq!(result.shape.points, vec![ShapePoint { z: 42.0, ..existing }, unmatched]);
+    assert_eq!(result.shape.lines, vec![crease]);
+    assert!(result.rms_mm > 20.0 && result.max_mm > 130.0);
+
+    let mut reversed = points;
+    reversed.reverse();
+    scan(&mut s, &pc, &reversed);
+    let reversed = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    assert_eq!(reversed.shape, result.shape);
+    assert!((reversed.rms_mm - result.rms_mm).abs() < 1e-8);
+}
+
+#[test]
+fn reports_deviation_against_the_chosen_surface_between_controls() {
+    let (mut s, id, pc) = wall();
+    let w = s.model.wall(id).unwrap();
+    let sample = |u, v, d| face_point_with_offset(&s.model, w, Face::Exterior, P2(u, v), d);
+    let points = [sample(500.0, 500.0, 90.0), sample(400.0, 500.0, 90.0), sample(600.0, 500.0, 90.0)];
+    scan(&mut s, &pc, &points);
+    let faceted = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    let smooth = fit(&s.model, "wall", id, Face::Exterior, &pc, Options { smooth: true, ..OPTIONS }).unwrap();
+    assert_eq!(faceted.shape, smooth.shape);
+    assert!(smooth.max_mm < faceted.max_mm - 0.1);
+
+    let mut candidate = s.model.wall(id).unwrap().clone();
+    candidate.shape.exterior = Some(FaceShape::Smooth(smooth.shape));
+    let residual = |u| 90.0 - face_offset_at(&s.model, &candidate, Face::Exterior, P2(u, 500.0));
+    let [a, b] = [400.0, 600.0].map(residual);
+    assert!((smooth.rms_mm - ((a * a + b * b) / 3.0).sqrt()).abs() < 1e-8);
+}
+
+#[test]
+fn a_corner_control_already_snapped_by_the_surface_keeps_its_identity() {
+    let (mut s, id, pc) = wall();
+    let point = face_point_with_offset(&s.model, s.model.wall(id).unwrap(), Face::Exterior, P2(0.0, 0.0), 30.0);
+    let existing = ShapePoint { at: P2(0.8, 0.8), z: 20.0, id: 100098, guid: Guid::default() };
+    let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) else { panic!("no test wall") };
+    w.shape.exterior = Some(FaceShape::Points(Shape { points: vec![existing.clone()], lines: vec![] }));
+    scan(&mut s, &pc, &[point]);
+
+    let result = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    assert_eq!(result.shape.points, vec![ShapePoint { z: 30.0, ..existing }]);
+}
+
+#[test]
+fn a_refit_keeps_an_existing_offset_within_roundoff() {
+    let (mut s, id, pc) = wall();
+    let at = P2(500.0, 500.0);
+    let point = face_point_with_offset(&s.model, s.model.wall(id).unwrap(), Face::Exterior, at, 42.0);
+    let existing = ShapePoint { at, z: 42.0_f64.next_up(), ..ShapePoint::default() };
+    let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) else { panic!("no test wall") };
+    w.shape.exterior = Some(FaceShape::Points(Shape { points: vec![existing.clone()], lines: vec![] }));
+    scan(&mut s, &pc, &[point]);
+
+    let result = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    assert_eq!(result.shape.points, vec![existing]);
+}
+
+#[test]
+fn rejects_empty_and_oversized_fits_and_excludes_scan_points_inside_window_holes() {
+    let (mut s, id, pc) = wall();
+    let point = |s: &Session| face_point_with_offset(&s.model, s.model.wall(id).unwrap(), Face::Exterior, P2(500.0, 950.0), 0.0);
+    let inside = point(&s);
+    scan(&mut s, &pc, &[inside]);
+    let measured_zero = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    assert_eq!(measured_zero.covered_cells, 1);
+    assert_eq!(measured_zero.shape.points, vec![ShapePoint { at: P2(500.0, 1000.0), z: 0.0, ..ShapePoint::default() }]);
+    let oversized = fit(&s.model, "wall", id, Face::Exterior, &pc, Options { spacing: 10.0, ..OPTIONS }).unwrap_err();
+    assert!(oversized.contains("grid"));
+
+    s.execute("window", &serde_json::json!({"wall": id, "offset": 500.0, "type": "Fixed 600 x 900", "sill": 900.0})).unwrap();
+    let missing = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap_err();
+    assert!(missing.contains("no scan points"), "{missing}");
+}

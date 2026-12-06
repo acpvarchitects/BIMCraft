@@ -95,6 +95,10 @@ own terms and asks `Cloud::nearest`, which looks only in the squares of the scan
 above, made the first time something snaps to it and shared by its clones) that the reach touches, so a snap on millions of points
 costs microseconds.
 
+A placed scan can also supply editable controls for a surveyed wall. Select the wall and open **Fit Face to Point
+Cloud** to preview coverage and deviation against either face, or repeat the fit with a newer scan.
+See [wall-face fitting](levels-walls-roofs.md#fit-a-wall-face-to-a-point-cloud) for the controls and command.
+
 In the desktop (`clouds.rs`), Insert > Point Cloud, in the Insert tab's Link panel beside Link Model as in Revit, asks for one
 file or several (`BimApp::ask_files`: a dialog's answer is a list of paths now) and opens `CloudBox`: its name (the first file's),
 the units of its coordinates, a spacing, and Revit's positioning, Auto - Center to Center or Auto - Origin to Origin. OK runs
