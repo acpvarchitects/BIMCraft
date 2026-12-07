@@ -153,6 +153,11 @@ holes and openings on a planar face, an arc wall, and both faceted and smoothed 
 three IFC area quantities against the same project's survey schedule within 1 mm². Check perimeter and volume
 against the schedule as well.
 
+A viewer can overlay the patch and the host at the same depth. In the planar control viewed in Chrome with
+Model Viewer 4.4.0, using IfcOpenShell 0.8.5 to convert the IFC to glTF, the isolated annotation showed both the
+drawn hole and the window opening. With the host displayed as well, the annotation was visually indistinguishable
+from the wall. Isolate or highlight the annotation to inspect its boundary.
+
 [ifc-survey-annotation]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/schema/ifcproductextension/lexical/ifcannotation.htm
 [ifc-assigned-product]: https://standards.buildingsmart.org/IFC/RELEASE/IFC2x3/TC1/HTML/ifckernel/lexical/ifcrelassignstoproduct.htm
 [ifc-survey-pset]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/schema/ifcproductextension/pset/pset_annotationsurveyarea.htm
