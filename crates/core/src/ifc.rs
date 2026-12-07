@@ -1136,12 +1136,14 @@ impl Step {
         let at = self.place(Some(storey), (0., 0., 0.), None);
         let predefined = if self.schema == Schema::Ifc4x3 { ",.SURVEY." } else { "" };
         let kind = a.kind.label();
-        let ent =
-            self.add(format!("IFCANNOTATION({},$,{},$,'SurveyArea',#{at},{representation}{predefined})", self.guid(ELEMENT, id), s(kind)));
+        let ent = self.add(format!(
+            "IFCANNOTATION({},$,{},$,'SurveyArea',#{at},{representation}{predefined})",
+            self.guid(ELEMENT, id),
+            s("Survey Area")
+        ));
         self.add(format!("IFCRELASSIGNSTOPRODUCT({},$,$,$,(#{ent}),$,#{host})", self.guid(SURVEY_AREA_HOST, id)));
 
-        let mut props =
-            vec![self.typed_property("Face", "IFCLABEL", &s(&a.face.name())), self.typed_property("Kind", "IFCLABEL", &s(kind))];
+        let mut props = vec![self.typed_property("Face", "IFCLABEL", &s(&a.face.name())), self.text_property("Kind", None, kind)];
         for (name, value) in [
             ("Condition", a.condition.as_ref().map(crate::decay::Decay::label)),
             ("Description", Some(a.description.as_str())),
@@ -1159,12 +1161,12 @@ impl Step {
             props.push(self.typed_property("Depth", "IFCLENGTHMEASURE", &real(depth)));
         }
         if let Some(name) = a.survey.as_deref() {
-            props.push(self.typed_property("Campaign", "IFCLABEL", &s(name)));
+            props.push(self.text_property("Campaign", None, name));
             if let Some(campaign) = m.surveys.get(name) {
                 if !campaign.date.is_empty() {
                     props.push(self.typed_property("CampaignDate", "IFCIDENTIFIER", &s(&campaign.date)));
                 }
-                props.push(self.typed_property("CampaignMethod", "IFCLABEL", &s(campaign.method.label())));
+                props.push(self.text_property("CampaignMethod", None, campaign.method.label()));
             }
         }
         self.define(ent, "BIMCraft_SurveyArea", &props, (SURVEY_AREA_PROPERTIES, SURVEY_AREA_DEFINES), id);

@@ -393,6 +393,9 @@ fn patch_triangles(a: &SurveyArea, chart: &Chart, lift: f64, trim: bool) -> Vec<
         for k in 1..corners.len().saturating_sub(1) {
             let (p, q, r) = (corners[0], corners[k], corners[k + 1]);
             let w = cross3(std::array::from_fn(|i| q[i] - p[i]), std::array::from_fn(|i| r[i] - p[i]));
+            if trim && w.iter().map(|x| x * x).sum::<f64>() < 1e-12 {
+                continue;
+            }
             out.push(if w.iter().zip(n).map(|(x, y)| x * y).sum::<f64>() >= 0.0 { [p, q, r] } else { [p, r, q] });
         }
     }

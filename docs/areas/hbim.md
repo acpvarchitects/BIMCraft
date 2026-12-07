@@ -119,8 +119,7 @@ or treatment in IFC4.3. A BIMCraft survey area can also be a drawn item, or reco
 intervention, so the shared annotation mapping preserves those meanings without changing classes across schemas. The annotation follows
 the host's storey placement in model coordinates and is assigned to the host product through
 [`IfcRelAssignsToProduct`][ifc-assigned-product]. Storey containment keeps it discoverable independently of
-the host assignment. The annotation is a record on the face. The host's representation and quantities are
-unchanged.
+the host assignment. The annotation carries its own shape and quantities separately from the host.
 
 The 3D annotation represents the net patch on the current face. The face chart lifts the triangulated outline
 with its holes and deducts openings through the face. Where a patch lies partly off the face, its representation
