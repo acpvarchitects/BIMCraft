@@ -3334,6 +3334,79 @@ mod tests {
     }
 
     #[test]
+    fn survey_area_ifc_exports_a_hosted_annotation_and_schedule_quantities() {
+        let mut session = Session::new();
+        let wall = session.execute("wall", &json!({"points":[[1000,2000],[7000,2000]],"height":3000})).unwrap()["ids"][0].as_u64().unwrap();
+        session.execute("survey", &json!({"name":"Courtyard","date":"2026-04-15","method":"thermography"})).unwrap();
+        session.execute("type", &json!({"category":"window","name":"Survey window","width":900,"height":1200,"sill":900})).unwrap();
+        session.execute("window", &json!({"wall":wall,"offset":3000,"type":"Survey window"})).unwrap();
+        let area = session
+            .execute(
+                "survey_area",
+                &json!({
+                    "host":wall,"face":"exterior","outline":[[1000,500],[4000,500],[4000,2500],[1000,2500]],
+                    "holes":[[[1200,700],[1400,700],[1400,900],[1200,900]]],"condition":"crust","severity":3,
+                    "depth":5,"survey":"Courtyard","photos":["field/private.jpg"]
+                }),
+            )
+            .unwrap()["ids"][0]
+            .as_u64()
+            .unwrap();
+        let schedule = session
+            .execute(
+                "schedule",
+                &json!({
+                    "name":"Survey test","category":"surveyarea",
+                    "fields":["Gross Area","Openings Area","Area","Perimeter","Volume"]
+                }),
+            )
+            .unwrap();
+        let row = schedule["rows"][0].as_array().unwrap();
+        assert!(row[1].as_f64().unwrap() > 0.0, "{row:?}");
+        for schema in [Schema::Ifc2x3, Schema::Ifc4, Schema::Ifc4x3] {
+            let file = export_as(&session.model, Origin::Internal, schema);
+            let annotations = attributes_of(&file, "IFCANNOTATION");
+            assert_eq!(annotations.len(), 1, "{schema:?} must export the survey area");
+            let (id, annotation) = &annotations[0];
+            assert_eq!(annotation[0], s(&compress(session.model.guid(area).as_u128())));
+            assert_eq!(annotation[4], "'SurveyArea'");
+            assert!(annotation[5].starts_with('#') && annotation[6].starts_with('#'), "{annotation:?}");
+            if schema == Schema::Ifc4x3 {
+                assert_eq!(annotation[7], ".SURVEY.");
+            }
+            let guid = s(&compress(session.model.guid(wall).as_u128()));
+            let host = file.lines().find(|line| line.contains(&format!("({guid},"))).unwrap().split_once('=').unwrap().0;
+            let assignments = attributes_of(&file, "IFCRELASSIGNSTOPRODUCT");
+            assert_eq!(assignments.len(), 1);
+            assert_eq!(assignments[0].1[4], format!("(#{id})"));
+            assert_eq!(assignments[0].1[6], host);
+            if schema == Schema::Ifc2x3 {
+                assert!(assignments[0].1[1].starts_with('#'));
+                assert!(file.contains("IFCSHELLBASEDSURFACEMODEL"));
+            } else {
+                assert!(file.contains("IFCTRIANGULATEDFACESET"));
+            }
+            for (field, kind, expected) in [
+                ("GrossArea", "AREA", &row[0]),
+                ("CutArea", "AREA", &row[1]),
+                ("NetArea", "AREA", &row[2]),
+                ("Perimeter", "LENGTH", &row[3]),
+                ("Volume", "VOLUME", &row[4]),
+            ] {
+                let quantity =
+                    attributes_of(&file, &format!("IFCQUANTITY{kind}")).into_iter().find(|(_, args)| args[0] == s(field)).unwrap();
+                let actual = quantity.1[3].parse::<f64>().unwrap();
+                assert!((actual - expected.as_f64().unwrap()).abs() <= 1e-6, "{schema:?} {field}: {actual} vs {expected}");
+            }
+            for prop in ["'exterior'", "'Crust'", "'Courtyard'", "'2026-04-15'", "'thermography'", "IFCINTEGER(3)", "IFCLENGTHMEASURE(5.)"]
+            {
+                assert!(file.contains(prop), "{schema:?}: {prop}");
+            }
+            assert!(!file.contains("private.jpg"));
+        }
+    }
+
+    #[test]
     fn reals_always_carry_a_decimal_point() {
         assert_eq!([real(1500.0), real(0.00001), real(-0.0), real(-200.5), real(f64::NAN)], ["1500.", "0.00001", "0.", "-200.5", "0."]);
     }
