@@ -7,6 +7,8 @@
 //! area clipped to what is left of it ([`Model::survey_seen`]): the same triangles the picture draws, in space, so the
 //! drawing, its SVG, PDF and DXF agree with the picture.
 
+pub(super) mod plan;
+
 use std::collections::BTreeSet;
 
 use bimcraft_i18n::msg;
@@ -18,7 +20,7 @@ use crate::graphics::Look;
 use crate::graphics::colour_fill::{self, ColourFill, NOT_SET};
 use crate::model::{Element, Id, Model, Section};
 use crate::styles::BY_CATEGORY;
-use crate::survey_area::Frame;
+use crate::survey_area::{Frame, Seen};
 use crate::view3d::{P3, Scene};
 
 /// The triangles in space that may hide a view's survey areas, each with its element ([`hiding`]).
@@ -70,7 +72,6 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
 /// drew: each area the view sees, hidden or not, as its legend counts them.
 pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look, hiding: &Hiding) -> BTreeSet<Id> {
     let mut drawn = BTreeSet::new();
-    let [r, g, b] = NOT_SET;
     for (id, e) in &m.elements {
         let Element::SurveyArea(a) = e else { continue };
         if !look.shows(*id) {
@@ -78,23 +79,25 @@ pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look, hiding
         }
         let Some(seen) = m.survey_seen(a, v, hiding) else { continue };
         drawn.insert(*id);
-        if seen.fill.is_empty() && seen.lines.is_empty() {
-            continue;
-        }
-        let px = |ring: &[P2]| -> Vec<(f32, f32)> { ring.iter().map(|q| d.view.px(*q)).collect() };
-        let fill: Vec<Vec<(f32, f32)>> = seen.fill.iter().map(|r| px(r)).collect();
-        let lines: Vec<(Vec<(f32, f32)>, bool)> = seen.lines.iter().map(|(l, closed)| (px(l), *closed)).collect();
-        d.own(Some(*id));
-        d.part(Part::Projection);
-        if !fill.is_empty() {
-            d.push(Prim::Fill { rings: fill, color: Rgb(r, g, b) });
-        }
-        for (line, closed) in lines {
-            d.stroke(line, BY_CATEGORY, INK, None, closed);
-        }
+        paint_area(d, *id, &seen);
     }
     d.own(None);
     drawn
+}
+
+fn paint_area(d: &mut Drawing, id: Id, seen: &Seen) {
+    let [r, g, b] = NOT_SET;
+    let px = |ring: &[P2]| -> Vec<(f32, f32)> { ring.iter().map(|q| d.view.px(*q)).collect() };
+    let fill: Vec<_> = seen.fill.iter().map(|r| px(r)).collect();
+    let lines: Vec<_> = seen.lines.iter().map(|(line, closed)| (px(line), *closed)).collect();
+    d.own(Some(id));
+    d.part(Part::Projection);
+    if !fill.is_empty() {
+        d.push(Prim::Fill { rings: fill, color: Rgb(r, g, b) });
+    }
+    for (line, closed) in lines {
+        d.stroke(line, BY_CATEGORY, INK, None, closed);
+    }
 }
 
 /// The legends of view `view`'s colour fills that stand somewhere, drawn into `d`: each at its corner (`at` turns a legend's

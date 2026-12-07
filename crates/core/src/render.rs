@@ -1459,7 +1459,8 @@ pub fn plan(m: &Model, level: impl Key, width: u32, height: u32) -> Drawing {
 /// What a plan of `level` takes on paper: all it shows, or cropped, its crop region and the grids'
 /// ends at its edges.
 pub(crate) fn plan_extent(m: &Model, level: impl Key) -> Vec<P2> {
-    match m.shown_crop(level) {
+    let key = m.guid(level);
+    let mut points = match m.shown_crop(key) {
         None => plan_shows(m, level),
         Some([lo, hi]) => {
             let lookup = m.lookup();
@@ -1469,7 +1470,13 @@ pub(crate) fn plan_extent(m: &Model, level: impl Key) -> Vec<P2> {
             });
             [lo, hi].into_iter().chain(grids.flat_map(|(a, b)| [a, b])).collect()
         }
+    };
+    if let Some(view) = m.elements.id(key)
+        && let Some(limits) = survey::legends_box(m, view, crate::sheet::DENSITY / scale_of(m, key), 1.0)
+    {
+        points.extend(limits);
     }
+    points
 }
 
 /// Everything a plan of `level` shows, uncropped: its walls, floors, rooms, dimensions, tags,
@@ -4408,12 +4415,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             // the view range's top. Under the cut plane, another level's roof is seen from above, as a roof is on its own
             // level's plan: in projection down to the bottom, past it in the underlay.
             Element::Roof(r) => {
-                let (eave, ridge) = m
-                    .roof_faces(r)
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|(loops, p)| loops.into_iter().flatten().map(move |q| p.at(q)))
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+                let (eave, ridge) = roof_heights(m, r);
                 if matches!(range.zone(eave, ridge), Some(Zone::Projection | Zone::Underlay)) {
                     if range.under(ridge) {
                         underlay.insert(id);
@@ -4460,6 +4462,14 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             property_label(&mut d, m, pl, &room_labels);
         }
     }
+    let surveyed = if up {
+        Default::default()
+    } else {
+        let areas = survey::plan::areas(m, &rooms, &elements, &look, level, (&range, crop), &outlines);
+        let ids = areas.ids();
+        areas.paint(&mut d, &mut underlay);
+        ids
+    };
     // The images drawn in front of the model.
     if !up {
         images(&mut d, m, key, level, &look, true);
@@ -4549,6 +4559,25 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     }
     d.fade_owned(&underlay, look.fade());
     d.weigh(|o| annotates(m, o));
+    if !up && let Some(view) = m.elements.id(key) {
+        let shown = |category: &str| {
+            if category == "surveyarea" {
+                return surveyed.clone();
+            }
+            d.owners
+                .iter()
+                .flatten()
+                .copied()
+                .filter(|&id| m.elements.get(id).is_some_and(|e| crate::graphics::category_of(m, e) == category))
+                .collect()
+        };
+        // Gather the non-survey owners before appending the legend to the drawing.
+        let categories: std::collections::BTreeMap<_, _> = crate::graphics::graphics_of(m, view)
+            .into_iter()
+            .flat_map(|g| g.colour_fills.iter().filter(|(_, f)| f.legend.is_some()).map(|(c, _)| (c.clone(), shown(c))))
+            .collect();
+        survey::legends(&mut d, m, view, &|d, p| d.view.px(p), &|c| categories.get(c).cloned().unwrap_or_default());
+    }
     if titled {
         let mut title = m.view_name(key).map_or_else(String::new, str::to_string);
         if up {
@@ -4558,6 +4587,20 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
         d.text_turned(&title, at, 16.0, 0.0, INK);
     }
     d
+}
+
+/// The top survey patches a floor plan shows, for its colour-fill legend.
+pub(crate) fn plan_survey_ids(m: &Model, view: Id) -> std::collections::BTreeSet<Id> {
+    let Some(level) = m.plan_level(view) else { return Default::default() };
+    let key = m.guid(view);
+    let level = m.guid(level);
+    let range = m.shown_range(key);
+    let look = Look::of(m, key);
+    let mut components = crate::component_geometry::Components::new(m);
+    let elements = plan_elements(m, key, level, &range, false, &mut components);
+    let cuts = cut_outlines(m, &elements, range.cut, &look, None);
+    let rooms = crate::rooms::Rooms::new(m);
+    survey::plan::areas(m, &rooms, &elements, &look, level, (&range, m.shown_crop(key)), &cuts).ids()
 }
 
 /// Whether element `e`, its lowest point at `bottom`, is one a plan of range `r` shows over its cut plane: of a category it
@@ -6405,6 +6448,14 @@ fn arrow(d: &mut Drawing, a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
 /// A roof in the plan of its level: its outline, and where its slopes meet, its ridges, hips and
 /// valleys.
 // ponytail: openings aren't drawn; a dormer's roof covers its own. Draw them for skylights.
+fn roof_heights(m: &Model, r: &Roof) -> (f64, f64) {
+    m.roof_faces(r)
+        .into_iter()
+        .flatten()
+        .flat_map(|(loops, p)| loops.into_iter().flatten().map(move |q| p.at(q)))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)))
+}
+
 fn roof(d: &mut Drawing, m: &Model, id: Id, r: &Roof) {
     let faces = m.roof_faces(r).map_or_else(|_| vec![m.roof_outline(r)], |f| f.into_iter().flat_map(|(loops, _)| loops).collect());
     // A shaped one's creases thin, as a shaped floor's are, its outline and courtyards as any roof's.

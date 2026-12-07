@@ -145,7 +145,7 @@ struct Cover {
 
 /// The part, from 0 to 1, of the segment from `a` to `b` inside the convex ring whose edges are `edges` (each with the
 /// inside to its left), if any.
-fn inside(a: P2, b: P2, edges: &[(P2, P2)]) -> Option<(f64, f64)> {
+pub(crate) fn inside(a: P2, b: P2, edges: &[(P2, P2)]) -> Option<(f64, f64)> {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     let d = b - a;
     for &(e, f) in edges {

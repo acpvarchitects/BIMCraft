@@ -14,6 +14,9 @@ use crate::model::{Element, Id, Model, View3D};
 /// What view `view` draws of `category`, which its legend lists: a section's or an elevation's survey areas, those on the
 /// faces it sees; of anything else, what it shows.
 pub(crate) fn drawn(m: &Model, view: Id, category: &str) -> BTreeSet<Id> {
+    if category == "surveyarea" && matches!(m.elements.get(view), Some(Element::Level(_) | Element::PlanView(_))) {
+        return crate::render::plan_survey_ids(m, view);
+    }
     let look = Look::of(m, view);
     let section = m.section_geometry(view);
     m.elements

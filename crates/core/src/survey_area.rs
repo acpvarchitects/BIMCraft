@@ -27,8 +27,8 @@ use crate::model::{Guid, MAX_COORD, MAX_POINTS, MAX_TEXT, Model};
 use crate::view3d::P3;
 
 mod seen;
-pub(crate) use seen::Frame;
 pub use seen::Seen;
+pub(crate) use seen::{Frame, inside};
 
 /// The lowest and highest a decay's severity goes: 1, slight, to 5, the worst.
 pub const SEVERITY: std::ops::RangeInclusive<u8> = 1..=5;

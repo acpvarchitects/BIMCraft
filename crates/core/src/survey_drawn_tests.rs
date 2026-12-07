@@ -364,5 +364,17 @@ fn plan_survey_draws_a_sloped_roof_and_column_top_with_shared_export_colour() {
     );
     assert!(render::svg(&d).contains("#102030"));
     let pdf = crate::pdf::pdf(&[(&d, P2(300.0, 200.0))]);
-    assert!(pdf.starts_with(b"%PDF"));
+    let screen = image::load_from_memory(&render::png(&d).unwrap()).unwrap().to_rgb8();
+    let (x, y) = d.view.px(P2(3100.0, 800.0));
+    assert_eq!(screen.get_pixel(x as u32, y as u32).0, [16, 32, 48]);
+    let mut printed = None;
+    crate::pdf_in::thumbnails(pdf, 1000, |_, w, h, rgba| {
+        let x = (x * w as f32 / d.view.width as f32) as usize;
+        let y = (y * h as f32 / d.view.height as f32) as usize;
+        let offset = 4 * (y * w as usize + x);
+        printed = Some([rgba[offset], rgba[offset + 1], rgba[offset + 2]]);
+        false
+    })
+    .unwrap();
+    assert_eq!(printed, Some([16, 32, 48]));
 }
