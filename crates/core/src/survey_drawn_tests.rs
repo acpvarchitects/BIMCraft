@@ -363,10 +363,13 @@ fn plan_survey_draws_a_sloped_roof_and_column_top_with_shared_export_colour() {
             .any(|(p, id)| *id == Some(patch) && p.paint().iter().any(|p| matches!(p, Prim::Fill { color: Rgb(16, 32, 48), .. })))
     );
     assert!(render::svg(&d).contains("#102030"));
-    let pdf = crate::pdf::pdf(&[(&d, P2(300.0, 200.0))]);
-    let screen = image::load_from_memory(&render::png(&d).unwrap()).unwrap().to_rgb8();
+    let mut page = crate::pdf::Page::new(&d, P2(300.0, 200.0));
+    page.place = Some(crate::pdf::Place { k: 0.25, at: P2(0.0, 0.0), clip: None });
+    let pdf = crate::pdf::document(&[page], &Default::default()).unwrap();
+    let screen = tiny_skia::Pixmap::decode_png(&render::png(&d).unwrap()).unwrap();
     let (x, y) = d.view.px(P2(3100.0, 800.0));
-    assert_eq!(screen.get_pixel(x as u32, y as u32).0, [16, 32, 48]);
+    let color = screen.pixel(x as u32, y as u32).unwrap();
+    assert_eq!([color.red(), color.green(), color.blue()], [16, 32, 48]);
     let mut printed = None;
     crate::pdf_in::thumbnails(pdf, 1000, |_, w, h, rgba| {
         let x = (x * w as f32 / d.view.width as f32) as usize;

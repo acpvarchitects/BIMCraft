@@ -86,6 +86,9 @@ pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look, hiding
 }
 
 fn paint_area(d: &mut Drawing, id: Id, seen: &Seen) {
+    if seen.fill.is_empty() && seen.lines.is_empty() {
+        return;
+    }
     let [r, g, b] = NOT_SET;
     let px = |ring: &[P2]| -> Vec<(f32, f32)> { ring.iter().map(|q| d.view.px(*q)).collect() };
     let fill: Vec<_> = seen.fill.iter().map(|r| px(r)).collect();
