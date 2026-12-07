@@ -3349,7 +3349,7 @@ mod tests {
                     "depth":5,"survey":"Courtyard","photos":["field/private.jpg"]
                 }),
             )
-            .unwrap()["ids"][0]
+            .unwrap()["id"]
             .as_u64()
             .unwrap();
         let schedule = session
