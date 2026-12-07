@@ -59,7 +59,7 @@ brick, a painting) counted on a face. It holds `host` (GUID), `face`, `outline` 
 the project, never held in it). It holds nothing in 3D: `Model::survey_resolved` works out its outline in space, its area,
 what openings take out of it (`cut`, `cut_share`), its net area and volume, and `conflict` when its outline lies off its
 face, wholly or in part, or the face is gone. An area in conflict keeps all it says. It goes with its host
-(`delete`), moves only with it, and changes nothing of its host's geometry, quantities or IFC. Flipping a wall puts its
+(`delete`), moves only with it, and changes nothing of its host's geometry or quantities. Flipping a wall puts its
 areas on the other side, as far from the other end; mirroring it takes them from its other end; on a top or a bottom they
 are moved, turned and mirrored with their host, and copied with it when they are copied together.
 
@@ -120,6 +120,59 @@ category.
 
 Not yet: a plan doesn't draw areas on tops; a view template doesn't hold colour fills; a point cloud's dots don't hide an
 area in a section.
+
+## Survey areas in IFC (SA-5)
+
+Each survey area or drawn item is a separate [`IfcAnnotation`][ifc-survey-annotation], with the area’s own
+GlobalId and `ObjectType = 'SurveyArea'`. IFC4.3 also sets `PredefinedType = .SURVEY.`. It retains the same
+annotation model as IFC2x3 and IFC4 so readers can identify surveys consistently. `IfcSurfaceFeature` can describe a defect
+or treatment in IFC4.3. A BIMCraft survey area can also be a drawn item, or record both a condition and a proposed
+intervention, so the shared annotation mapping preserves those meanings without changing classes across schemas. The annotation follows
+the host's storey placement in model coordinates and is assigned to the host product through
+[`IfcRelAssignsToProduct`][ifc-assigned-product]. Storey containment keeps it discoverable independently of
+the host assignment. The annotation carries its own shape and quantities separately from the host.
+
+The 3D annotation represents the net patch on the current face. The face chart lifts the triangulated outline
+with its holes and deducts openings through the face. Where a patch lies partly off the face, its representation
+stops at the face boundary and its conflict is recorded. For an area with no remaining surface, export the
+annotation and its data without a shape. Export uses the chart's surface with zero display lift. It follows
+the same faceted or smoothed wall surface as the survey area in BIMCraft and uses chords on cylindrical faces.
+IFC4 and IFC4.3 use an open `IfcTriangulatedFaceSet` (representation identifier `Annotation`, type
+`Tessellation`). IFC2x3 uses an `IfcShellBasedSurfaceModel` of open shells (identifier `Annotation`, type
+`SurfaceModel`). Both representations describe a surface of zero thickness.
+
+| IFC data | Source and unit |
+| --- | --- |
+| `BIMCraft_SurveyArea` property set | `Face` is the model face name (for example `exterior` or `side 2`). `Kind` identifies the survey area or drawn item. |
+| Condition properties | `Condition` is the decay label, including custom labels. `Severity` is an integer. `Description` and `Intervention` are text. |
+| Campaign properties | `Campaign` is the survey name. `CampaignDate` is its ISO calendar-date text and `CampaignMethod` is its recorded label. |
+| Depth and conflict properties | `Depth` is the recorded length in mm. `Conflict` records unavailable faces or outlines lying off the face. Omit unset values and local photo paths. |
+| `BIMCraft_SurveyAreaQuantities` quantity set | `GrossArea`, `CutArea` and `NetArea` are `IfcQuantityArea` in m². Gross excludes drawn holes. Cut is the deduction for host openings. Net is gross minus cut. |
+| Perimeter and volume | `Perimeter` is `IfcQuantityLength` in mm and includes the outline and drawn holes. `Volume` is `IfcQuantityVolume` in m³ when depth is present, computed from net area and depth. |
+
+The standard [`Pset_AnnotationSurveyArea`][ifc-survey-pset] describes acquisition equipment and accuracy. The
+custom set preserves decay and campaign data and permits methods such as visual survey and thermography.
+The custom quantity names use the standard [IFC quantity entities][ifc-quantity] and inherit the file's
+`IfcUnitAssignment`, as host quantities do. The current writer declares millimetres for length, square metres
+for area and cubic metres for volume. Quantity values come from the same face-chart calculation as the schedule.
+Triangulation supplies the shape. The developed area of a cylinder is
+the scheduled measure; its IFC shape approximates the cylinder with chords.
+
+Verify the result in IFC2x3, IFC4 and IFC4.3 with IfcOpenShell schema and EXPRESS validation and a shape build
+for each represented annotation. Check host assignment, face and campaign properties, zero-lift placement,
+holes and openings on a planar face, an arc wall, and both faceted and smoothed shaped walls. Compare all
+three IFC area quantities against the same project's survey schedule within 1 mm². Check perimeter and volume
+against the schedule as well.
+
+A viewer can overlay the patch and the host at the same depth. In the planar control viewed in Chrome with
+Model Viewer 4.4.0, using IfcOpenShell 0.8.5 to convert the IFC to glTF, the isolated annotation showed both the
+drawn hole and the window opening. With the host displayed as well, the annotation was visually indistinguishable
+from the wall. Isolate or highlight the annotation to inspect its boundary.
+
+[ifc-survey-annotation]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/schema/ifcproductextension/lexical/ifcannotation.htm
+[ifc-assigned-product]: https://standards.buildingsmart.org/IFC/RELEASE/IFC2x3/TC1/HTML/ifckernel/lexical/ifcrelassignstoproduct.htm
+[ifc-survey-pset]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/schema/ifcproductextension/pset/pset_annotationsurveyarea.htm
+[ifc-quantity]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/ADD2_TC1/HTML/schema/ifcproductextension/lexical/ifcelementquantity.htm
 
 Files: the `surveyarea` elements and the project's `surveys` are written only when there are any, so a project without
 them saves as it always did. A BIMCraft from before refuses a file with a survey area in it (an element of a category it

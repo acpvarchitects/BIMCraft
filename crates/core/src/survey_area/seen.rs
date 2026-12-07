@@ -170,7 +170,7 @@ fn inside(a: P2, b: P2, edges: &[(P2, P2)]) -> Option<(f64, f64)> {
 /// The convex pieces of area `a`'s outline less its holes and what openings take out, in `(u, v)`, as triangles each on one
 /// plane of its face: a faceted face's cut at its facets.
 fn flat_triangles(a: &SurveyArea, chart: &Chart) -> Vec<[P2; 3]> {
-    let mut pieces = pieces_on(a, chart);
+    let mut pieces = pieces_on(a, chart, false);
     if let (Surface::FacetedSide { facets, .. }, Some(index)) = (&chart.surface, &chart.facet_index) {
         pieces = pieces
             .iter()

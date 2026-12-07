@@ -298,10 +298,26 @@ fn within(p: &[P2], patch: &[P2]) -> Vec<P2> {
 /// each lying on one plane of its face: on a top of many slopes cut where they meet, on a curved face in strips [`STEP`] mm
 /// wide, so a piece's corners lifted onto the face give a triangle that follows it. None where its outline won't
 /// triangulate (it never comes to that: [`check`] holds it to a ring that doesn't cross itself).
-fn pieces_on(a: &SurveyArea, chart: &Chart) -> Vec<Vec<P2>> {
+fn pieces_on(a: &SurveyArea, chart: &Chart, trim: bool) -> Vec<Vec<P2>> {
     let Ok(t) = crate::triangulation::constrained(&a.outline, &a.holes, &[], &[]) else { return Vec::new() };
     let mut pieces: Vec<Vec<P2>> =
         t.triangles.iter().map(|tri| tri.iter().filter_map(|i| t.points.get(*i).copied()).collect::<Vec<P2>>()).collect();
+    if trim
+        && !matches!(&chart.surface, crate::face::Surface::FacetedSide { .. })
+        && !matches!(&chart.surface, crate::face::Surface::Plan { pieces, .. } if pieces.len() > 1)
+    {
+        if let Some(period) = chart.period() {
+            let (lo, hi) = a.outline.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.0), hi.max(q.0)));
+            let (first, last) = ((lo / period).floor(), (hi / period).floor());
+            if last - first <= 64.0 {
+                pieces = (first as i64..=last as i64)
+                    .flat_map(|turn| pieces.iter().map(move |p| p.iter().map(|q| P2(q.0 - turn as f64 * period, q.1)).collect()))
+                    .collect();
+            }
+        }
+        let bounds: Vec<_> = chart.outline.iter().flat_map(|ring| crate::walls::convex_pieces(ring)).collect();
+        pieces = pieces.iter().flat_map(|p| bounds.iter().map(|c| within(p, c))).filter(|ring| ring.len() >= 3).collect();
+    }
     for o in chart.openings.iter().flat_map(|o| crate::walls::convex_pieces(o)) {
         pieces = pieces.iter().flat_map(|p| geom::subtract_convex(p, &o)).collect();
     }
@@ -333,57 +349,68 @@ fn pieces_on(a: &SurveyArea, chart: &Chart) -> Vec<Vec<P2>> {
     pieces
 }
 
+/// The net patch on its current face, including its holes and openings through the host.
+pub(crate) fn ifc_patch(a: &SurveyArea, chart: &Chart) -> Vec<[P3; 3]> {
+    patch_triangles(a, chart, 0.0, true)
+}
+
+fn patch_triangles(a: &SurveyArea, chart: &Chart, lift: f64, trim: bool) -> Vec<[P3; 3]> {
+    let pieces = pieces_on(a, chart, trim);
+    if let crate::face::Surface::FacetedSide { axis, off, out, z0, facets, .. } = &chart.surface
+        && let Some(index) = &chart.facet_index
+    {
+        let mut triangles = Vec::new();
+        for piece in pieces {
+            for i in index.overlapping_ring(&piece) {
+                let (facet, plane) = &facets[i];
+                let ring = within(&piece, facet);
+                // Offset along the chart's outward axis. Two adjacent facets then meet at exactly the same lifted edge.
+                let project = |q: P2| {
+                    let xy = axis.at(q.0, off + out * (plane.at(q) + lift));
+                    [xy.0, xy.1, z0 + q.1]
+                };
+                let Some((&origin, rest)) = ring.split_first() else { continue };
+                let start = project(origin);
+                for pair in rest.windows(2) {
+                    let area = (pair[0] - origin).cross(pair[1] - origin);
+                    if area.abs() > 1e-6 {
+                        let (b, c) = (project(pair[0]), project(pair[1]));
+                        triangles.push(if area * out < 0.0 { [start, b, c] } else { [start, c, b] });
+                    }
+                }
+            }
+        }
+        return triangles;
+    }
+    let lifted = |q: P2| {
+        let (p, n) = (chart.point(q), chart.normal(q));
+        std::array::from_fn(|i| p[i] + n[i] * lift)
+    };
+    let mut out = Vec::new();
+    for piece in pieces {
+        let corners: Vec<P3> = piece.iter().map(|q| lifted(*q)).collect();
+        if corners.iter().flatten().any(|c| !c.is_finite()) {
+            continue;
+        }
+        // Wound to face out of the face, as a solid's outside is.
+        let n = chart.normal(geom::centroid(&piece));
+        for k in 1..corners.len().saturating_sub(1) {
+            let (p, q, r) = (corners[0], corners[k], corners[k + 1]);
+            let w = cross3(std::array::from_fn(|i| q[i] - p[i]), std::array::from_fn(|i| r[i] - p[i]));
+            if trim && w.iter().map(|x| x * x).sum::<f64>() < 1e-12 {
+                continue;
+            }
+            out.push(if w.iter().zip(n).map(|(x, y)| x * y).sum::<f64>() >= 0.0 { [p, q, r] } else { [p, r, q] });
+        }
+    }
+    out
+}
+
 impl Model {
     /// Survey area `a` as the 3D view draws it: triangles on its host's face, [`LIFT`] mm off it, following a curved or a
     /// sloping face, its holes and what the face's openings cut out left out. None where its face is gone.
     pub fn survey_decal(&self, a: &SurveyArea) -> Vec<[P3; 3]> {
-        let Some(chart) = self.face_chart(a.host, a.face) else { return Vec::new() };
-        let pieces = pieces_on(a, &chart);
-        if let crate::face::Surface::FacetedSide { axis, off, out, z0, facets, .. } = &chart.surface
-            && let Some(index) = &chart.facet_index
-        {
-            let mut triangles = Vec::new();
-            for piece in pieces {
-                for i in index.overlapping_ring(&piece) {
-                    let (facet, plane) = &facets[i];
-                    let ring = within(&piece, facet);
-                    // Offset along the chart's outward axis. Two adjacent facets then meet at exactly the same lifted edge.
-                    let project = |q: P2| {
-                        let xy = axis.at(q.0, off + out * (plane.at(q) + LIFT));
-                        [xy.0, xy.1, z0 + q.1]
-                    };
-                    let Some((&origin, rest)) = ring.split_first() else { continue };
-                    let start = project(origin);
-                    for pair in rest.windows(2) {
-                        let area = (pair[0] - origin).cross(pair[1] - origin);
-                        if area.abs() > 1e-6 {
-                            let (b, c) = (project(pair[0]), project(pair[1]));
-                            triangles.push(if area * out < 0.0 { [start, b, c] } else { [start, c, b] });
-                        }
-                    }
-                }
-            }
-            return triangles;
-        }
-        let lifted = |q: P2| {
-            let (p, n) = (chart.point(q), chart.normal(q));
-            std::array::from_fn(|i| p[i] + n[i] * LIFT)
-        };
-        let mut out = Vec::new();
-        for piece in pieces {
-            let corners: Vec<P3> = piece.iter().map(|q| lifted(*q)).collect();
-            if corners.iter().flatten().any(|c| !c.is_finite()) {
-                continue;
-            }
-            // Wound to face out of the face, as a solid's outside is.
-            let n = chart.normal(geom::centroid(&piece));
-            for k in 1..corners.len().saturating_sub(1) {
-                let (p, q, r) = (corners[0], corners[k], corners[k + 1]);
-                let w = cross3(std::array::from_fn(|i| q[i] - p[i]), std::array::from_fn(|i| r[i] - p[i]));
-                out.push(if w.iter().zip(n).map(|(x, y)| x * y).sum::<f64>() >= 0.0 { [p, q, r] } else { [p, r, q] });
-            }
-        }
-        out
+        self.face_chart(a.host, a.face).map_or_else(Vec::new, |chart| patch_triangles(a, &chart, LIFT, false))
     }
 
     /// Survey area `a` as section or elevation `v` sees it, in the view's own millimetres (along its line from its start, and
