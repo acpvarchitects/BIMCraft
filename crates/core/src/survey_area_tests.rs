@@ -344,23 +344,26 @@ fn a_schedule_of_survey_areas_lists_their_condition_and_net_quantities() {
 fn drawing_an_area_changes_nothing_of_its_host_in_ifc() {
     let mut s = Session::new();
     let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})));
-    let entities = |m: &Model| {
+    let host_data = |m: &Model| {
         let text = crate::ifc::export(m);
-        let mut kinds: Vec<String> = text
-            .lines()
-            .filter_map(|l| l.split_once('=').map(|(_, r)| r.split('(').next().unwrap_or_default().trim().to_string()))
-            .collect();
-        kinds.sort();
-        kinds
+        text.lines()
+            .filter(|line| {
+                ["=IFCWALL(", "=IFCEXTRUDEDAREASOLID(", "=IFCQUANTITYAREA('NetSideArea'", "=IFCQUANTITYVOLUME('NetVolume'"]
+                    .iter()
+                    .any(|entity| line.contains(entity))
+            })
+            .map(str::to_string)
+            .collect::<Vec<_>>()
     };
-    let before = entities(&s.model);
+    let before = host_data(&s.model);
+    assert!(before.iter().any(|line| line.contains("=IFCWALL(")));
     run(&mut s, "survey", json!({"name": "First", "method": "visual"}));
     run(
         &mut s,
         "survey_area",
         json!({"host": w, "face": "exterior", "outline": [[0, 0], [500, 0], [500, 500], [0, 500]], "condition": "graffiti", "survey": "First"}),
     );
-    assert_eq!(entities(&s.model), before);
+    assert_eq!(host_data(&s.model), before);
 }
 
 /// A file saved before survey areas (format 20): it opens with nothing left out, and the survey work adds nothing to it when
