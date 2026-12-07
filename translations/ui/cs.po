@@ -1761,11 +1761,11 @@ msgstr "Přidružené podlaží"
 msgid "At least {} characters"
 msgstr ""
 
-#: crates/core/src/model.rs:4467
+#: crates/core/src/model.rs:4469
 msgid "At wall centre line"
 msgstr "V ose stěny"
 
-#: crates/core/src/model.rs:4468
+#: crates/core/src/model.rs:4470
 msgid "At wall finish"
 msgstr "Na povrchové úpravě stěny"
 
@@ -2290,7 +2290,7 @@ msgstr ""
 msgid "Branch Panel"
 msgstr ""
 
-#: crates/core/src/model.rs:4898
+#: crates/core/src/model.rs:4900
 msgid "Brick"
 msgstr "Cihla"
 
@@ -2306,7 +2306,7 @@ msgstr ""
 msgid "Bring in renamed"
 msgstr ""
 
-#: crates/core/src/model.rs:5574
+#: crates/core/src/model.rs:5576
 msgid "Bringing the project up to date"
 msgstr ""
 
@@ -2863,7 +2863,7 @@ msgstr ""
 msgid "Centreline"
 msgstr ""
 
-#: crates/core/src/model.rs:4906
+#: crates/core/src/model.rs:4908
 msgid "Ceramic tile"
 msgstr "Keramická dlažba"
 
@@ -4271,7 +4271,7 @@ msgstr "Koncepční objem"
 msgid "Concrete"
 msgstr "Beton"
 
-#: crates/core/src/model.rs:4900
+#: crates/core/src/model.rs:4902
 msgid "Concrete block"
 msgstr "Betonová tvárnice"
 
@@ -4308,7 +4308,7 @@ msgstr ""
 msgid "Configure national and international technical drawing standards (NBR, ISO, ANSI, EU). Adapting the program applies standard line weights, sheet formats, object styles, and dimensioning conventions."
 msgstr "Nastavení národních a mezinárodních norem technických výkresů (NBR, ISO, ANSI, EU). Přizpůsobením programu se použijí normové tloušťky čar, formáty výkresů, styly objektů a zásady kótování."
 
-#: crates/core/src/schedule.rs:712
+#: crates/core/src/schedule.rs:715
 #: crates/ui-egui/src/parameters.rs:1101
 msgid "Conflict"
 msgstr ""
@@ -4568,7 +4568,7 @@ msgstr "Zkopírováno {} řádků oddělených tabulátory."
 msgid "Copies"
 msgstr ""
 
-#: crates/core/src/model.rs:4914
+#: crates/core/src/model.rs:4916
 msgid "Copper"
 msgstr "Měď"
 
@@ -5565,7 +5565,7 @@ msgstr "Sestupně"
 #: crates/core/src/materials.rs:22
 #: crates/core/src/panel_schedule.rs:267
 #: crates/core/src/panel_schedule.rs:276
-#: crates/core/src/schedule.rs:710
+#: crates/core/src/schedule.rs:713
 #: crates/ui-egui/src/parameters.rs:851
 #: crates/ui-egui/src/parameters.rs:1724
 msgid "Description"
@@ -8019,7 +8019,7 @@ msgstr ""
 msgid "Framing Members"
 msgstr ""
 
-#: crates/core/src/schedule.rs:724
+#: crates/core/src/schedule.rs:727
 msgid "Framing Type"
 msgstr ""
 
@@ -8213,11 +8213,11 @@ msgstr "Grafická karta"
 msgid "Graphics follow parent view {}"
 msgstr "Grafika se řídí nadřazeným pohledem {}"
 
-#: crates/core/src/model.rs:4924
+#: crates/core/src/model.rs:4926
 msgid "Grass"
 msgstr ""
 
-#: crates/core/src/model.rs:4926
+#: crates/core/src/model.rs:4928
 msgid "Gravel"
 msgstr ""
 
@@ -8386,7 +8386,7 @@ msgstr ""
 msgid "Guides from the whole model"
 msgstr ""
 
-#: crates/core/src/model.rs:4905
+#: crates/core/src/model.rs:4907
 msgid "Gypsum board"
 msgstr "Sádrokarton"
 
@@ -8611,7 +8611,7 @@ msgid "Horizontal Mullions"
 msgstr ""
 
 #: crates/core/src/schedule.rs:492
-#: crates/core/src/schedule.rs:722
+#: crates/core/src/schedule.rs:725
 #: crates/ui-egui/src/cowork.rs:490
 #: crates/ui-egui/src/editor/extrusion.rs:279
 #: crates/ui-egui/src/properties.rs:299
@@ -8628,7 +8628,8 @@ msgstr ""
 msgid "Host Mark"
 msgstr ""
 
-#: crates/core/src/schedule.rs:723
+#: crates/core/src/schedule.rs:712
+#: crates/core/src/schedule.rs:726
 msgid "Host Type"
 msgstr ""
 
@@ -9267,7 +9268,7 @@ msgstr "Průsečík"
 msgid "Intersection: {}, {}"
 msgstr ""
 
-#: crates/core/src/schedule.rs:711
+#: crates/core/src/schedule.rs:714
 msgid "Intervention"
 msgstr ""
 
@@ -9491,7 +9492,7 @@ msgstr ""
 msgid "Kerf"
 msgstr ""
 
-#: crates/core/src/schedule.rs:730
+#: crates/core/src/schedule.rs:733
 #: crates/ui-egui/src/titleblocks.rs:155
 msgid "Key"
 msgstr ""
@@ -11717,7 +11718,7 @@ msgstr ""
 msgid "Next Unclassified"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1557
+#: crates/core/src/schedule.rs:1560
 #: crates/ui-egui/src/properties.rs:1020
 msgid "No"
 msgstr "Ne"
@@ -13118,7 +13119,7 @@ msgstr "Vzory se zobrazují v půdorysech, půdorysech podhledů, řezech a vypl
 msgid "Patterns from a PAT file, AutoCAD's and Revit's"
 msgstr "Vzory ze souboru PAT, z AutoCADu a Revitu"
 
-#: crates/core/src/model.rs:4935
+#: crates/core/src/model.rs:4937
 msgid "Paving"
 msgstr ""
 
@@ -13156,6 +13157,7 @@ msgstr "Výkon"
 
 #: crates/core/src/schedule.rs:283
 #: crates/core/src/schedule.rs:292
+#: crates/core/src/schedule.rs:711
 msgid "Perimeter"
 msgstr "Obvod"
 
@@ -14692,7 +14694,7 @@ msgstr "Směr čtení"
 msgid "Read a title block drawn at full size (in mm on paper) in the model space of a DXF or DWG: its lines, solid hatches and texts; each {KEY} its texts name becomes a field"
 msgstr ""
 
-#: crates/core/src/model.rs:5542
+#: crates/core/src/model.rs:5544
 msgid "Reading elements"
 msgstr ""
 
@@ -14700,7 +14702,7 @@ msgstr ""
 msgid "Reading the file"
 msgstr ""
 
-#: crates/core/src/model.rs:5586
+#: crates/core/src/model.rs:5588
 msgid "Reading the project"
 msgstr ""
 
@@ -15633,7 +15635,7 @@ msgstr "Počet stupňů"
 msgid "Risers, treads, widths, landings, winders, nosings, handrails and guards of stairs."
 msgstr ""
 
-#: crates/core/src/schedule.rs:725
+#: crates/core/src/schedule.rs:728
 msgid "Role"
 msgstr ""
 
@@ -15669,7 +15671,7 @@ msgstr "Střecha podle plochy (RB): střecha na horních plochách vybraných ob
 msgid "Roof by Footprint: click inside the walls to roof them, on the level above"
 msgstr "Střecha půdorysem: klikněte uvnitř stěn pro jejich zastřešení v podlaží nad nimi"
 
-#: crates/core/src/model.rs:4907
+#: crates/core/src/model.rs:4909
 msgid "Roof tiles"
 msgstr "Střešní tašky"
 
@@ -16239,7 +16241,7 @@ msgstr "Výkazy/množství (vše)"
 msgid "Scope"
 msgstr ""
 
-#: crates/core/src/model.rs:4903
+#: crates/core/src/model.rs:4905
 msgid "Screed"
 msgstr "Potěr"
 
@@ -16316,7 +16318,7 @@ msgid "Second End"
 msgstr "Druhý konec"
 
 #: crates/core/src/commands.rs:1736
-#: crates/core/src/schedule.rs:726
+#: crates/core/src/schedule.rs:729
 #: crates/ui-egui/src/lib.rs:5753
 #: crates/ui-egui/src/underlay.rs:382
 msgid "Section"
@@ -17766,7 +17768,7 @@ msgstr "Třída třmínků"
 msgid "Stirrups"
 msgstr "Třmínky"
 
-#: crates/core/src/schedule.rs:728
+#: crates/core/src/schedule.rs:731
 msgid "Stock Length"
 msgstr ""
 
@@ -19579,7 +19581,7 @@ msgstr "Dřevo"
 msgid "Timber Wall Framing"
 msgstr ""
 
-#: crates/core/src/schedule.rs:754
+#: crates/core/src/schedule.rs:757
 #: crates/core/src/title_starters.rs:36
 #: crates/core/src/title_starters.rs:76
 #: crates/ui-egui/src/classification.rs:788
@@ -20933,7 +20935,7 @@ msgstr "Umyvadlo"
 msgid "Waste"
 msgstr ""
 
-#: crates/core/src/model.rs:4942
+#: crates/core/src/model.rs:4944
 msgid "Water"
 msgstr ""
 
@@ -21242,7 +21244,7 @@ msgstr "Délka vynášecí čáry"
 msgid "Witness Line Overshoot:"
 msgstr "Přesah vynášecí čáry:"
 
-#: crates/core/src/model.rs:4933
+#: crates/core/src/model.rs:4935
 msgid "Wood"
 msgstr ""
 
@@ -21344,7 +21346,7 @@ msgstr ""
 msgid "Y axis"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1557
+#: crates/core/src/schedule.rs:1560
 #: crates/ui-egui/src/properties.rs:1019
 msgid "Yes"
 msgstr "Ano"
@@ -22470,7 +22472,7 @@ msgstr ""
 msgid "{} (primary)"
 msgstr "{} (hlavní)"
 
-#: crates/core/src/schedule.rs:1542
+#: crates/core/src/schedule.rs:1545
 #: crates/ui-egui/src/steel.rs:338
 msgid "{} ({})"
 msgstr "{} ({})"

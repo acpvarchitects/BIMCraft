@@ -1762,11 +1762,11 @@ msgstr "关联标高"
 msgid "At least {} characters"
 msgstr ""
 
-#: crates/core/src/model.rs:4467
+#: crates/core/src/model.rs:4469
 msgid "At wall centre line"
 msgstr "在墙中心线"
 
-#: crates/core/src/model.rs:4468
+#: crates/core/src/model.rs:4470
 msgid "At wall finish"
 msgstr "在墙面层"
 
@@ -2291,7 +2291,7 @@ msgstr ""
 msgid "Branch Panel"
 msgstr ""
 
-#: crates/core/src/model.rs:4898
+#: crates/core/src/model.rs:4900
 msgid "Brick"
 msgstr "砖"
 
@@ -2307,7 +2307,7 @@ msgstr ""
 msgid "Bring in renamed"
 msgstr ""
 
-#: crates/core/src/model.rs:5574
+#: crates/core/src/model.rs:5576
 msgid "Bringing the project up to date"
 msgstr ""
 
@@ -2864,7 +2864,7 @@ msgstr ""
 msgid "Centreline"
 msgstr ""
 
-#: crates/core/src/model.rs:4906
+#: crates/core/src/model.rs:4908
 msgid "Ceramic tile"
 msgstr "瓷砖"
 
@@ -4272,7 +4272,7 @@ msgstr "概念体量"
 msgid "Concrete"
 msgstr "混凝土"
 
-#: crates/core/src/model.rs:4900
+#: crates/core/src/model.rs:4902
 msgid "Concrete block"
 msgstr "混凝土砌块"
 
@@ -4309,7 +4309,7 @@ msgstr ""
 msgid "Configure national and international technical drawing standards (NBR, ISO, ANSI, EU). Adapting the program applies standard line weights, sheet formats, object styles, and dimensioning conventions."
 msgstr "配置国家与国际技术制图标准 (NBR、ISO、ANSI、EU)。调整程序将应用标准线宽、图纸规格、对象样式及尺寸标注规范。"
 
-#: crates/core/src/schedule.rs:712
+#: crates/core/src/schedule.rs:715
 #: crates/ui-egui/src/parameters.rs:1101
 msgid "Conflict"
 msgstr ""
@@ -4569,7 +4569,7 @@ msgstr "已复制 {} 行，以制表符分隔。"
 msgid "Copies"
 msgstr ""
 
-#: crates/core/src/model.rs:4914
+#: crates/core/src/model.rs:4916
 msgid "Copper"
 msgstr "铜"
 
@@ -5566,7 +5566,7 @@ msgstr "降序"
 #: crates/core/src/materials.rs:22
 #: crates/core/src/panel_schedule.rs:267
 #: crates/core/src/panel_schedule.rs:276
-#: crates/core/src/schedule.rs:710
+#: crates/core/src/schedule.rs:713
 #: crates/ui-egui/src/parameters.rs:851
 #: crates/ui-egui/src/parameters.rs:1724
 msgid "Description"
@@ -8020,7 +8020,7 @@ msgstr ""
 msgid "Framing Members"
 msgstr ""
 
-#: crates/core/src/schedule.rs:724
+#: crates/core/src/schedule.rs:727
 msgid "Framing Type"
 msgstr ""
 
@@ -8214,11 +8214,11 @@ msgstr "显卡"
 msgid "Graphics follow parent view {}"
 msgstr "图形跟随父视图 {}"
 
-#: crates/core/src/model.rs:4924
+#: crates/core/src/model.rs:4926
 msgid "Grass"
 msgstr ""
 
-#: crates/core/src/model.rs:4926
+#: crates/core/src/model.rs:4928
 msgid "Gravel"
 msgstr ""
 
@@ -8387,7 +8387,7 @@ msgstr ""
 msgid "Guides from the whole model"
 msgstr ""
 
-#: crates/core/src/model.rs:4905
+#: crates/core/src/model.rs:4907
 msgid "Gypsum board"
 msgstr "石膏板"
 
@@ -8612,7 +8612,7 @@ msgid "Horizontal Mullions"
 msgstr ""
 
 #: crates/core/src/schedule.rs:492
-#: crates/core/src/schedule.rs:722
+#: crates/core/src/schedule.rs:725
 #: crates/ui-egui/src/cowork.rs:490
 #: crates/ui-egui/src/editor/extrusion.rs:279
 #: crates/ui-egui/src/properties.rs:299
@@ -8629,7 +8629,8 @@ msgstr ""
 msgid "Host Mark"
 msgstr ""
 
-#: crates/core/src/schedule.rs:723
+#: crates/core/src/schedule.rs:712
+#: crates/core/src/schedule.rs:726
 msgid "Host Type"
 msgstr ""
 
@@ -9268,7 +9269,7 @@ msgstr "交点"
 msgid "Intersection: {}, {}"
 msgstr ""
 
-#: crates/core/src/schedule.rs:711
+#: crates/core/src/schedule.rs:714
 msgid "Intervention"
 msgstr ""
 
@@ -9492,7 +9493,7 @@ msgstr ""
 msgid "Kerf"
 msgstr ""
 
-#: crates/core/src/schedule.rs:730
+#: crates/core/src/schedule.rs:733
 #: crates/ui-egui/src/titleblocks.rs:155
 msgid "Key"
 msgstr ""
@@ -11718,7 +11719,7 @@ msgstr ""
 msgid "Next Unclassified"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1557
+#: crates/core/src/schedule.rs:1560
 #: crates/ui-egui/src/properties.rs:1020
 msgid "No"
 msgstr "否"
@@ -13119,7 +13120,7 @@ msgstr "图案显示在平面图、天花板平面图、剖面切割和填充区
 msgid "Patterns from a PAT file, AutoCAD's and Revit's"
 msgstr "来自 PAT 文件的图案（AutoCAD 与 Revit 的）"
 
-#: crates/core/src/model.rs:4935
+#: crates/core/src/model.rs:4937
 msgid "Paving"
 msgstr ""
 
@@ -13157,6 +13158,7 @@ msgstr "性能"
 
 #: crates/core/src/schedule.rs:283
 #: crates/core/src/schedule.rs:292
+#: crates/core/src/schedule.rs:711
 msgid "Perimeter"
 msgstr "周长"
 
@@ -14693,7 +14695,7 @@ msgstr "读取规则"
 msgid "Read a title block drawn at full size (in mm on paper) in the model space of a DXF or DWG: its lines, solid hatches and texts; each {KEY} its texts name becomes a field"
 msgstr ""
 
-#: crates/core/src/model.rs:5542
+#: crates/core/src/model.rs:5544
 msgid "Reading elements"
 msgstr ""
 
@@ -14701,7 +14703,7 @@ msgstr ""
 msgid "Reading the file"
 msgstr ""
 
-#: crates/core/src/model.rs:5586
+#: crates/core/src/model.rs:5588
 msgid "Reading the project"
 msgstr ""
 
@@ -15634,7 +15636,7 @@ msgstr "踢面"
 msgid "Risers, treads, widths, landings, winders, nosings, handrails and guards of stairs."
 msgstr ""
 
-#: crates/core/src/schedule.rs:725
+#: crates/core/src/schedule.rs:728
 msgid "Role"
 msgstr ""
 
@@ -15670,7 +15672,7 @@ msgstr "面屋顶 (RB)：在所选体量的顶面上创建屋顶"
 msgid "Roof by Footprint: click inside the walls to roof them, on the level above"
 msgstr "迹线屋顶：单击墙内部，在上一标高为其创建屋顶"
 
-#: crates/core/src/model.rs:4907
+#: crates/core/src/model.rs:4909
 msgid "Roof tiles"
 msgstr "屋面瓦"
 
@@ -16240,7 +16242,7 @@ msgstr "明细表/数量（全部）"
 msgid "Scope"
 msgstr ""
 
-#: crates/core/src/model.rs:4903
+#: crates/core/src/model.rs:4905
 msgid "Screed"
 msgstr "找平层"
 
@@ -16317,7 +16319,7 @@ msgid "Second End"
 msgstr "第二端点"
 
 #: crates/core/src/commands.rs:1736
-#: crates/core/src/schedule.rs:726
+#: crates/core/src/schedule.rs:729
 #: crates/ui-egui/src/lib.rs:5753
 #: crates/ui-egui/src/underlay.rs:382
 msgid "Section"
@@ -17767,7 +17769,7 @@ msgstr "箍筋钢种"
 msgid "Stirrups"
 msgstr "箍筋"
 
-#: crates/core/src/schedule.rs:728
+#: crates/core/src/schedule.rs:731
 msgid "Stock Length"
 msgstr ""
 
@@ -19580,7 +19582,7 @@ msgstr "木材"
 msgid "Timber Wall Framing"
 msgstr ""
 
-#: crates/core/src/schedule.rs:754
+#: crates/core/src/schedule.rs:757
 #: crates/core/src/title_starters.rs:36
 #: crates/core/src/title_starters.rs:76
 #: crates/ui-egui/src/classification.rs:788
@@ -20934,7 +20936,7 @@ msgstr "洗手盆"
 msgid "Waste"
 msgstr ""
 
-#: crates/core/src/model.rs:4942
+#: crates/core/src/model.rs:4944
 msgid "Water"
 msgstr ""
 
@@ -21243,7 +21245,7 @@ msgstr "尺寸界线长度"
 msgid "Witness Line Overshoot:"
 msgstr "尺寸界线延伸量:"
 
-#: crates/core/src/model.rs:4933
+#: crates/core/src/model.rs:4935
 msgid "Wood"
 msgstr ""
 
@@ -21345,7 +21347,7 @@ msgstr ""
 msgid "Y axis"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1557
+#: crates/core/src/schedule.rs:1560
 #: crates/ui-egui/src/properties.rs:1019
 msgid "Yes"
 msgstr "是"
@@ -22471,7 +22473,7 @@ msgstr ""
 msgid "{} (primary)"
 msgstr "{}（主选项）"
 
-#: crates/core/src/schedule.rs:1542
+#: crates/core/src/schedule.rs:1545
 #: crates/ui-egui/src/steel.rs:338
 msgid "{} ({})"
 msgstr "{}（{}）"

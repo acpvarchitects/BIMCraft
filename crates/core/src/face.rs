@@ -393,6 +393,20 @@ impl Chart {
         Measure { area, cut: cut.min(area), outside: (own - flat).max(0.0) }
     }
 
+    /// How long closed ring `ring`, drawn in `(u, v)`, is on the face, mm on the true surface: on a wall's side its run
+    /// along the face developed by `k` (a straight line of `(u, v)` is a helix on a curved side, exact), round a column as
+    /// it lies, on a top or a shaped side edge by edge in space, cut where it crosses from one plane to another.
+    pub fn length(&self, ring: &[P2]) -> f64 {
+        match &self.surface {
+            Surface::Side { k, .. } => geom::ring_edges(ring).map(|(a, b)| ((b.0 - a.0) * k).hypot(b.1 - a.1)).sum(),
+            Surface::Plane { .. } | Surface::Round { .. } => geom::perimeter(ring),
+            Surface::FacetedSide { .. } | Surface::Plan { .. } => {
+                let p = self.lift(ring, f64::INFINITY);
+                (0..p.len()).map(|i| sub(p[(i + 1) % p.len()], p[i])).map(|d| dot(d, d).sqrt()).sum()
+            }
+        }
+    }
+
     /// Ring `ring` in `(u, v)` in space: each edge cut where it crosses from one plane of the face to another (a roof's
     /// ridge or valley) and, on a curved face, every `step` mm, so the points follow the face.
     pub fn lift(&self, ring: &[P2], step: f64) -> Vec<P3> {

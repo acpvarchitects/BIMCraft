@@ -1762,11 +1762,11 @@ msgstr "Piano associato"
 msgid "At least {} characters"
 msgstr "Almeno {} caratteri"
 
-#: crates/core/src/model.rs:4467
+#: crates/core/src/model.rs:4469
 msgid "At wall centre line"
 msgstr "Sull'asse del muro"
 
-#: crates/core/src/model.rs:4468
+#: crates/core/src/model.rs:4470
 msgid "At wall finish"
 msgstr "Sulla finitura del muro"
 
@@ -2291,7 +2291,7 @@ msgstr ""
 msgid "Branch Panel"
 msgstr "Quadro secondario"
 
-#: crates/core/src/model.rs:4898
+#: crates/core/src/model.rs:4900
 msgid "Brick"
 msgstr "Mattone"
 
@@ -2307,7 +2307,7 @@ msgstr ""
 msgid "Bring in renamed"
 msgstr ""
 
-#: crates/core/src/model.rs:5574
+#: crates/core/src/model.rs:5576
 msgid "Bringing the project up to date"
 msgstr "Aggiornamento del progetto"
 
@@ -2864,7 +2864,7 @@ msgstr "Larghezza del cosciale centrale (facoltativa)"
 msgid "Centreline"
 msgstr "Asse"
 
-#: crates/core/src/model.rs:4906
+#: crates/core/src/model.rs:4908
 msgid "Ceramic tile"
 msgstr "Piastrella ceramica"
 
@@ -4272,7 +4272,7 @@ msgstr "Volume concettuale"
 msgid "Concrete"
 msgstr "Calcestruzzo"
 
-#: crates/core/src/model.rs:4900
+#: crates/core/src/model.rs:4902
 msgid "Concrete block"
 msgstr "Blocco in calcestruzzo"
 
@@ -4309,7 +4309,7 @@ msgstr "Affidabilità"
 msgid "Configure national and international technical drawing standards (NBR, ISO, ANSI, EU). Adapting the program applies standard line weights, sheet formats, object styles, and dimensioning conventions."
 msgstr "Configura le norme nazionali e internazionali del disegno tecnico (NBR, ISO, ANSI, EU). Adattando il programma si applicano spessori linea, formati dei layout, stili oggetto e convenzioni di quotatura secondo la norma."
 
-#: crates/core/src/schedule.rs:712
+#: crates/core/src/schedule.rs:715
 #: crates/ui-egui/src/parameters.rs:1101
 msgid "Conflict"
 msgstr "Conflitto"
@@ -4569,7 +4569,7 @@ msgstr "Copiate {} righe, separate da tabulazione."
 msgid "Copies"
 msgstr "Copie"
 
-#: crates/core/src/model.rs:4914
+#: crates/core/src/model.rs:4916
 msgid "Copper"
 msgstr "Rame"
 
@@ -5566,7 +5566,7 @@ msgstr "Decrescente"
 #: crates/core/src/materials.rs:22
 #: crates/core/src/panel_schedule.rs:267
 #: crates/core/src/panel_schedule.rs:276
-#: crates/core/src/schedule.rs:710
+#: crates/core/src/schedule.rs:713
 #: crates/ui-egui/src/parameters.rs:851
 #: crates/ui-egui/src/parameters.rs:1724
 msgid "Description"
@@ -8020,7 +8020,7 @@ msgstr ""
 msgid "Framing Members"
 msgstr ""
 
-#: crates/core/src/schedule.rs:724
+#: crates/core/src/schedule.rs:727
 msgid "Framing Type"
 msgstr ""
 
@@ -8214,11 +8214,11 @@ msgstr "Scheda grafica"
 msgid "Graphics follow parent view {}"
 msgstr "La grafica segue la vista madre {}"
 
-#: crates/core/src/model.rs:4924
+#: crates/core/src/model.rs:4926
 msgid "Grass"
 msgstr ""
 
-#: crates/core/src/model.rs:4926
+#: crates/core/src/model.rs:4928
 msgid "Gravel"
 msgstr ""
 
@@ -8387,7 +8387,7 @@ msgstr "Guide dalle griglie"
 msgid "Guides from the whole model"
 msgstr "Guide da tutto il modello"
 
-#: crates/core/src/model.rs:4905
+#: crates/core/src/model.rs:4907
 msgid "Gypsum board"
 msgstr "Cartongesso"
 
@@ -8612,7 +8612,7 @@ msgid "Horizontal Mullions"
 msgstr "Traversi"
 
 #: crates/core/src/schedule.rs:492
-#: crates/core/src/schedule.rs:722
+#: crates/core/src/schedule.rs:725
 #: crates/ui-egui/src/cowork.rs:490
 #: crates/ui-egui/src/editor/extrusion.rs:279
 #: crates/ui-egui/src/properties.rs:299
@@ -8629,7 +8629,8 @@ msgstr "Ospite (xyz)"
 msgid "Host Mark"
 msgstr "Sigla dell'elemento ospite"
 
-#: crates/core/src/schedule.rs:723
+#: crates/core/src/schedule.rs:712
+#: crates/core/src/schedule.rs:726
 msgid "Host Type"
 msgstr ""
 
@@ -9268,7 +9269,7 @@ msgstr "Intersezione"
 msgid "Intersection: {}, {}"
 msgstr "Intersezione: {}, {}"
 
-#: crates/core/src/schedule.rs:711
+#: crates/core/src/schedule.rs:714
 msgid "Intervention"
 msgstr ""
 
@@ -9492,7 +9493,7 @@ msgstr "Conservata in settings.json offuscata con una chiave integrata in BIMCra
 msgid "Kerf"
 msgstr "Spessore di taglio"
 
-#: crates/core/src/schedule.rs:730
+#: crates/core/src/schedule.rs:733
 #: crates/ui-egui/src/titleblocks.rs:155
 msgid "Key"
 msgstr "Chiave"
@@ -11718,7 +11719,7 @@ msgstr "Larghezza della rampa successiva"
 msgid "Next Unclassified"
 msgstr "Prossimo non classificato"
 
-#: crates/core/src/schedule.rs:1557
+#: crates/core/src/schedule.rs:1560
 #: crates/ui-egui/src/properties.rs:1020
 msgid "No"
 msgstr "No"
@@ -13119,7 +13120,7 @@ msgstr "I motivi compaiono in piante, piante dei controsoffitti, sezioni e retin
 msgid "Patterns from a PAT file, AutoCAD's and Revit's"
 msgstr "Motivi da un file PAT, di AutoCAD o di Revit"
 
-#: crates/core/src/model.rs:4935
+#: crates/core/src/model.rs:4937
 msgid "Paving"
 msgstr ""
 
@@ -13157,6 +13158,7 @@ msgstr "Prestazioni"
 
 #: crates/core/src/schedule.rs:283
 #: crates/core/src/schedule.rs:292
+#: crates/core/src/schedule.rs:711
 msgid "Perimeter"
 msgstr "Perimetro"
 
@@ -14693,7 +14695,7 @@ msgstr "Verso di lettura"
 msgid "Read a title block drawn at full size (in mm on paper) in the model space of a DXF or DWG: its lines, solid hatches and texts; each {KEY} its texts name becomes a field"
 msgstr "Leggi un cartiglio disegnato al vero (in mm sulla carta) nello spazio modello di un DXF o DWG: le sue linee, i retini pieni e i testi; ogni {KEY} indicato dai testi diventa un campo"
 
-#: crates/core/src/model.rs:5542
+#: crates/core/src/model.rs:5544
 msgid "Reading elements"
 msgstr "Lettura degli elementi"
 
@@ -14701,7 +14703,7 @@ msgstr "Lettura degli elementi"
 msgid "Reading the file"
 msgstr "Lettura del file"
 
-#: crates/core/src/model.rs:5586
+#: crates/core/src/model.rs:5588
 msgid "Reading the project"
 msgstr "Lettura del progetto"
 
@@ -15634,7 +15636,7 @@ msgstr "Alzate"
 msgid "Risers, treads, widths, landings, winders, nosings, handrails and guards of stairs."
 msgstr "Alzate, pedate, larghezze, pianerottoli, gradini a ventaglio, nasi, corrimano e parapetti delle scale."
 
-#: crates/core/src/schedule.rs:725
+#: crates/core/src/schedule.rs:728
 msgid "Role"
 msgstr ""
 
@@ -15670,7 +15672,7 @@ msgstr "Copertura da faccia (RB): una copertura sulle facce superiori dei volumi
 msgid "Roof by Footprint: click inside the walls to roof them, on the level above"
 msgstr "Copertura da impronta: clicca dentro i muri per coprirli, sul piano superiore"
 
-#: crates/core/src/model.rs:4907
+#: crates/core/src/model.rs:4909
 msgid "Roof tiles"
 msgstr "Tegole"
 
@@ -16240,7 +16242,7 @@ msgstr "Abachi/Quantità (tutti)"
 msgid "Scope"
 msgstr "Ambito"
 
-#: crates/core/src/model.rs:4903
+#: crates/core/src/model.rs:4905
 msgid "Screed"
 msgstr "Massetto"
 
@@ -16317,7 +16319,7 @@ msgid "Second End"
 msgstr "Secondo estremo"
 
 #: crates/core/src/commands.rs:1736
-#: crates/core/src/schedule.rs:726
+#: crates/core/src/schedule.rs:729
 #: crates/ui-egui/src/lib.rs:5753
 #: crates/ui-egui/src/underlay.rs:382
 msgid "Section"
@@ -17767,7 +17769,7 @@ msgstr "Classe delle staffe"
 msgid "Stirrups"
 msgstr "Staffe"
 
-#: crates/core/src/schedule.rs:728
+#: crates/core/src/schedule.rs:731
 msgid "Stock Length"
 msgstr ""
 
@@ -19580,7 +19582,7 @@ msgstr "Legno"
 msgid "Timber Wall Framing"
 msgstr "Telaio del muro in legno"
 
-#: crates/core/src/schedule.rs:754
+#: crates/core/src/schedule.rs:757
 #: crates/core/src/title_starters.rs:36
 #: crates/core/src/title_starters.rs:76
 #: crates/ui-egui/src/classification.rs:788
@@ -20934,7 +20936,7 @@ msgstr "Lavabo"
 msgid "Waste"
 msgstr "Sfrido"
 
-#: crates/core/src/model.rs:4942
+#: crates/core/src/model.rs:4944
 msgid "Water"
 msgstr ""
 
@@ -21243,7 +21245,7 @@ msgstr "Lunghezza linea di richiamo"
 msgid "Witness Line Overshoot:"
 msgstr "Sporgenza linea di richiamo:"
 
-#: crates/core/src/model.rs:4933
+#: crates/core/src/model.rs:4935
 msgid "Wood"
 msgstr ""
 
@@ -21345,7 +21347,7 @@ msgstr "Offset Y"
 msgid "Y axis"
 msgstr "Asse Y"
 
-#: crates/core/src/schedule.rs:1557
+#: crates/core/src/schedule.rs:1560
 #: crates/ui-egui/src/properties.rs:1019
 msgid "Yes"
 msgstr "Sì"
@@ -22471,7 +22473,7 @@ msgstr "{} (previsto)"
 msgid "{} (primary)"
 msgstr "{} (principale)"
 
-#: crates/core/src/schedule.rs:1542
+#: crates/core/src/schedule.rs:1545
 #: crates/ui-egui/src/steel.rs:338
 msgid "{} ({})"
 msgstr "{} ({})"
