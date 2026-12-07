@@ -3533,6 +3533,16 @@ mod tests {
             } else {
                 assert!(file.contains("IFCTRIANGULATEDFACESET"));
             }
+            let links = attributes_of(&file, "IFCRELDEFINESBYPROPERTIES");
+            let sets = attributes_of(&file, "IFCELEMENTQUANTITY");
+            let (_, quantities) = sets
+                .iter()
+                .find(|(set_id, attrs)| {
+                    attrs[2] == "'BIMCraft_SurveyAreaQuantities'"
+                        && links.iter().any(|(_, args)| args[4] == format!("(#{id})") && args[5] == format!("#{set_id}"))
+                })
+                .unwrap();
+            let members = quantities[5].trim_matches(['(', ')']).split(',').collect::<BTreeSet<_>>();
             for (field, kind, expected) in [
                 ("GrossArea", "AREA", &row[0]),
                 ("CutArea", "AREA", &row[1]),
@@ -3540,8 +3550,10 @@ mod tests {
                 ("Perimeter", "LENGTH", &row[3]),
                 ("Volume", "VOLUME", &row[4]),
             ] {
-                let quantity =
-                    attributes_of(&file, &format!("IFCQUANTITY{kind}")).into_iter().find(|(_, args)| args[0] == s(field)).unwrap();
+                let quantity = attributes_of(&file, &format!("IFCQUANTITY{kind}"))
+                    .into_iter()
+                    .find(|(quantity_id, args)| members.contains(format!("#{quantity_id}").as_str()) && args[0] == s(field))
+                    .unwrap();
                 let actual = quantity.1[3].parse::<f64>().unwrap();
                 assert!((actual - expected.as_f64().unwrap()).abs() <= 1e-6, "{schema:?} {field}: {actual} vs {expected}");
             }
