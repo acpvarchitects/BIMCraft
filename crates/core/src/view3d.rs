@@ -3708,6 +3708,17 @@ impl Scene {
         self.picture(cam, Some(clip), tints, look)
     }
 
+    /// The triangles a section's or an elevation's picture ([`Scene::cut_in`]) draws opaque through `look`, each with its
+    /// element, before its clip cuts them: what hides, in it, whatever lies behind them. As `picture` takes them in hidden
+    /// line, where nothing is seen through.
+    pub(crate) fn opaque_in_section<'a>(&'a self, look: &'a Look) -> impl Iterator<Item = (Id, [P3; 3])> + 'a {
+        let plain = look.is_plain();
+        self.tris
+            .iter()
+            .filter(move |t| (plain || t.seen_in(look)) && look.forms_show(t.vis, false) && !self.masses.contains(&t.owner))
+            .map(|t| (t.owner, t.p))
+    }
+
     /// The triangles `keep` takes, drawn into `into`'s depths and hits: the nearest at each pixel of a
     /// `size` picture through `cam`; with `front`, only where they are nearer than its depths. Where
     /// `lights` says how lit a triangle's corners are (a curve's), its pixels take the blend of the three.
