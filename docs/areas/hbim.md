@@ -118,8 +118,12 @@ picture's corner), and fitting the view takes it in (a 3D view fits the model be
 Parts' theme and rooms' colour on plans could become colour fills of `part` and `room`: the shape is the theme's, by
 category.
 
-Not yet: a plan doesn't draw areas on tops; a view template doesn't hold colour fills; a point cloud's dots don't hide an
-area in a section.
+In floor plans, survey areas on the upper faces of walls, floors, roofs and columns use the same fill scheme and legend.
+The plan projects each area through its view range and clips its fill and outline at the crop and where a visible
+solid or a cut hides it. A roof on its own level follows the plan's full roof projection. The view depth and halftone
+follow the plan settings. The same geometry is used for picking and vector export.
+
+A view template cannot yet hold colour fills. A point cloud's dots do not hide an area in a section.
 
 ## Survey areas in IFC (SA-5)
 

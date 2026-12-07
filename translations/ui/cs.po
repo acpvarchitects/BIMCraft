@@ -5202,8 +5202,8 @@ msgstr "Řeže"
 msgid "Cylinder"
 msgstr "Válec"
 
-#: crates/core/src/render.rs:5938
-#: crates/core/src/render.rs:6384
+#: crates/core/src/render.rs:5981
+#: crates/core/src/render.rs:6427
 msgid "DN"
 msgstr "DOLŮ"
 
@@ -11461,7 +11461,7 @@ msgstr "NBR 17068: přesah 2 až 3 mm"
 msgid "NBR 6492: Target in plan (±0.00), equilateral triangle in section"
 msgstr "NBR 6492: terč v půdorysu (±0,00), rovnostranný trojúhelník v řezu"
 
-#: crates/core/src/render.rs:4288
+#: crates/core/src/render.rs:4295
 msgid "NOT ENCLOSED"
 msgstr "NEUZAVŘENÝ OBVOD"
 
@@ -11909,8 +11909,8 @@ msgstr "Jmenovitá výška textu:"
 msgid "Non-Normalized Curve Parameter"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:148
-#: crates/core/src/render/survey.rs:115
+#: crates/core/src/commands/colour_fill.rs:151
+#: crates/core/src/render/survey.rs:121
 #: crates/ui-egui/src/adaptive_editor.rs:271
 #: crates/ui-egui/src/curtain.rs:281
 #: crates/ui-egui/src/curtain.rs:364
@@ -14581,7 +14581,7 @@ msgstr ""
 msgid "Query"
 msgstr ""
 
-#: crates/core/src/render.rs:4288
+#: crates/core/src/render.rs:4295
 msgid "REDUNDANT"
 msgstr "NADBYTEČNÁ"
 
@@ -20088,8 +20088,8 @@ msgstr ""
 msgid "Type:"
 msgstr "Typ:"
 
-#: crates/core/src/render.rs:5938
-#: crates/core/src/render.rs:6384
+#: crates/core/src/render.rs:5981
+#: crates/core/src/render.rs:6427
 msgid "UP"
 msgstr "NAHORU"
 
