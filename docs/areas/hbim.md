@@ -128,15 +128,15 @@ annotation and its data without a shape. Export uses the chart's surface with ze
 the same faceted or smoothed wall surface as the survey area in BIMCraft and uses chords on cylindrical faces.
 IFC4 and IFC4.3 use an open `IfcTriangulatedFaceSet` (representation identifier `Annotation`, type
 `Tessellation`). IFC2x3 uses an `IfcShellBasedSurfaceModel` of open shells (identifier `Annotation`, type
-`SurfaceModel`). Neither representation adds material or cuts an opening in the host.
+`SurfaceModel`). Both representations describe a surface of zero thickness.
 
 | IFC data | Source and unit |
 | --- | --- |
-| `BIMCraft_SurveyArea` property set | `Face` is the model face name (for example `exterior` or `side 2`); `Kind` identifies the survey area or drawn item. |
-| Condition properties | `Condition` is the decay label, including custom labels; `Severity` is an integer; `Description` and `Intervention` are text. |
-| Campaign properties | `Campaign` is the survey name; `CampaignDate` is its ISO calendar-date text and `CampaignMethod` is its recorded label. |
+| `BIMCraft_SurveyArea` property set | `Face` is the model face name (for example `exterior` or `side 2`). `Kind` identifies the survey area or drawn item. |
+| Condition properties | `Condition` is the decay label, including custom labels. `Severity` is an integer. `Description` and `Intervention` are text. |
+| Campaign properties | `Campaign` is the survey name. `CampaignDate` is its ISO calendar-date text and `CampaignMethod` is its recorded label. |
 | Depth and conflict properties | `Depth` is the recorded length in mm. `Conflict` records unavailable faces or outlines lying off the face. Omit unset values and local photo paths. |
-| `BIMCraft_SurveyAreaQuantities` quantity set | `GrossArea`, `CutArea` and `NetArea` are `IfcQuantityArea` in m². Gross excludes drawn holes; cut is the deduction for host openings; net is gross minus cut. |
+| `BIMCraft_SurveyAreaQuantities` quantity set | `GrossArea`, `CutArea` and `NetArea` are `IfcQuantityArea` in m². Gross excludes drawn holes. Cut is the deduction for host openings. Net is gross minus cut. |
 | Perimeter and volume | `Perimeter` is `IfcQuantityLength` in mm and includes the outline and drawn holes. `Volume` is `IfcQuantityVolume` in m³ when depth is present, computed from net area and depth. |
 
 The standard [`Pset_AnnotationSurveyArea`][ifc-survey-pset] describes acquisition equipment and accuracy. The
