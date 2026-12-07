@@ -26,6 +26,10 @@ use crate::geom::{self, P2};
 use crate::model::{Guid, MAX_COORD, MAX_POINTS, MAX_TEXT, Model};
 use crate::view3d::P3;
 
+mod seen;
+pub(crate) use seen::Frame;
+pub use seen::Seen;
+
 /// The lowest and highest a decay's severity goes: 1, slight, to 5, the worst.
 pub const SEVERITY: std::ops::RangeInclusive<u8> = 1..=5;
 
@@ -415,64 +419,41 @@ impl Model {
     /// line or past its far clip; cut at the line and the far clip where it crosses them, and to the crop where it is cropped.
     pub fn survey_in_section(&self, a: &SurveyArea, v: &crate::model::Section) -> Vec<Vec<P2>> {
         let Some(chart) = self.face_chart(a.host, a.face) else { return Vec::new() };
-        let looking = v.looking();
-        let n = chart.normal(geom::centroid(&a.outline));
-        if -(n[0] * looking.0 + n[1] * looking.1) < 0.05 {
-            return Vec::new();
-        }
-        let u = (v.end - v.start).unit();
-        let len = v.start.dist(v.end);
-        // How far past the line a point lies, and where it is in the view.
-        let past = |p: P3| (P2(p[0], p[1]) - v.start).dot(looking);
-        let seen = |p: P3| P2((P2(p[0], p[1]) - v.start).dot(u), p[2]);
-        // A ring in space cut to what lies between the line and the far clip (linear in space, so exact), then seen.
-        let keep = |ring: Vec<P3>| -> Vec<P2> {
-            let mut kept = ring;
-            let mut cut = |f: &dyn Fn(P3) -> f64| {
-                let mut out = Vec::with_capacity(kept.len() + 2);
-                for k in 0..kept.len() {
-                    let (p, q) = (kept[k], kept[(k + 1) % kept.len()]);
-                    let (fp, fq) = (f(p), f(q));
-                    if fp >= 0.0 {
-                        out.push(p);
-                    }
-                    if (fp >= 0.0) != (fq >= 0.0) {
-                        let t = fp / (fp - fq);
-                        out.push(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * t));
-                    }
-                }
-                kept = out;
-            };
-            cut(&past);
-            if let Some(far) = v.depth {
-                cut(&|p| far - past(p));
-            }
-            let mut ring: Vec<P2> = kept.into_iter().map(seen).collect();
-            if let Some([bottom, top]) = v.crop {
-                for f in [&|q: P2| q.0, &|q: P2| len - q.0, &|q: P2| q.1 - bottom, &|q: P2| top - q.1] as [&dyn Fn(P2) -> f64; 4] {
-                    ring = geom::clip(&ring, f);
-                }
-            }
-            ring
-        };
-        // On screen y runs down, so a ring counter-clockwise on screen is clockwise in the view's mm.
-        let wound = |ring: Vec<P2>, outer: bool| -> Option<Vec<P2>> {
-            let area = geom::area(&ring);
-            (ring.len() >= 3 && area.abs() > 1.0).then(|| if (area < 0.0) == outer { ring } else { ring.into_iter().rev().collect() })
-        };
-        let mut rings = Vec::new();
-        let Some(outer) = wound(keep(chart.lift(&a.outline, STEP)), true) else { return Vec::new() };
-        rings.push(outer);
-        rings.extend(a.holes.iter().filter_map(|h| wound(keep(chart.lift(h, STEP)), false)));
-        // What the openings cut out of it: each convex piece of an opening clipped to its outline.
-        for o in chart.openings.iter().flat_map(|o| crate::walls::convex_pieces(o)) {
-            let inside = within(&a.outline, &o);
-            if inside.len() >= 3 && geom::area(&inside).abs() > 1.0 {
-                rings.extend(wound(keep(chart.lift(&inside, STEP)), false));
-            }
-        }
-        rings
+        let frame = seen::Frame::of(v);
+        section_rings(a, &chart, v).into_iter().map(|ring| ring.into_iter().map(|p| frame.seen(p)).collect()).collect()
     }
+}
+
+/// Survey area `a` on `chart` as section or elevation `v` sees it, in space: [`Model::survey_in_section`]'s rings before
+/// they are seen, each cut in space at the line, the far clip and the crop, and wound as they will be seen.
+fn section_rings(a: &SurveyArea, chart: &Chart, v: &crate::model::Section) -> Vec<Vec<P3>> {
+    let looking = v.looking();
+    let n = chart.normal(geom::centroid(&a.outline));
+    if -(n[0] * looking.0 + n[1] * looking.1) < 0.05 {
+        return Vec::new();
+    }
+    let frame = seen::Frame::of(v);
+    let len = v.start.dist(v.end);
+    // A ring in space cut to what lies between the line and the far clip, and inside the crop: each linear in space, so
+    // exact.
+    let keep = |ring: Vec<P3>| -> Vec<P3> { frame.kept(ring, v.depth, v.crop.map(|c| (len, c))) };
+    // On screen y runs down, so a ring counter-clockwise on screen is clockwise in the view's mm.
+    let wound = |ring: Vec<P3>, outer: bool| -> Option<Vec<P3>> {
+        let area = geom::area(&ring.iter().map(|p| frame.seen(*p)).collect::<Vec<_>>());
+        (ring.len() >= 3 && area.abs() > 1.0).then(|| if (area < 0.0) == outer { ring } else { ring.into_iter().rev().collect() })
+    };
+    let mut rings = Vec::new();
+    let Some(outer) = wound(keep(chart.lift(&a.outline, STEP)), true) else { return Vec::new() };
+    rings.push(outer);
+    rings.extend(a.holes.iter().filter_map(|h| wound(keep(chart.lift(h, STEP)), false)));
+    // What the openings cut out of it: each convex piece of an opening clipped to its outline.
+    for o in chart.openings.iter().flat_map(|o| crate::walls::convex_pieces(o)) {
+        let inside = within(&a.outline, &o);
+        if inside.len() >= 3 && geom::area(&inside).abs() > 1.0 {
+            rings.extend(wound(keep(chart.lift(&inside, STEP)), false));
+        }
+    }
+    rings
 }
 
 /// What's wrong with a ring of an area's, if anything: 3 to [`MAX_POINTS`] points within [`MAX_COORD`], an area to it,

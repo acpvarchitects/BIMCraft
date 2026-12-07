@@ -94,6 +94,17 @@ on the face `LIFT` (2 mm) off it (`Model::survey_decal`): a curved face in strip
 where they meet, its holes and the face's openings left out; a section's picture shows it and never cuts it. Its fill
 is the grey of no value until a view colours it.
 
+Hidden in a section or an elevation (`Model::survey_seen`, `survey_area/seen.rs`): whatever hides the face hides its
+areas, as it hides the face's own lines. What hides is the triangles the view's hidden-line picture draws opaque
+(`render::survey::hiding`, from the same scene of what can show in the view, made only when the view sees an area), each
+cut at the line as the picture cuts it, so an element the line cuts hides with what lies past the line and what lies
+before it hides nothing. The part of each nearer than the face (by more than 1 mm along the face's normal; 10 mm for the
+host's own, over its curved face's chords) comes out of the fill, piece by piece of the face on one plane (a curved face
+in its 100 mm strips, a shaped face at its facets), and out of the outline, edge by edge, so a partly hidden area is
+clipped to what is seen and its outline stops at what stands in front. What lies behind the face or beside it changes
+nothing: the area is drawn as before. The drawing is in vectors, so the screen, a sheet, SVG, PDF and DXF agree. An area
+wholly hidden keeps its row in the view's colour-fill legend, which lists what the view looks at.
+
 Coloured (`graphics/colour_fill.rs`, the `colour_fill` command): a view's colour fill of a category by one of its fields
 (a survey area's Condition, Severity, Survey, Kind, a project parameter) fills each element in the colour of what it
 holds, under the view's filters and the element's own override. One scheme for every category, not one for survey areas:
@@ -107,8 +118,8 @@ picture's corner), and fitting the view takes it in (a 3D view fits the model be
 Parts' theme and rooms' colour on plans could become colour fills of `part` and `room`: the shape is the theme's, by
 category.
 
-Not yet: in a section or an elevation, what stands in front of a face past the line doesn't hide its areas; a plan
-doesn't draw areas on tops; a view template doesn't hold colour fills.
+Not yet: a plan doesn't draw areas on tops; a view template doesn't hold colour fills; a point cloud's dots don't hide an
+area in a section.
 
 ## Survey areas in IFC (SA-5)
 
