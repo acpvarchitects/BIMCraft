@@ -3,23 +3,72 @@
 //! A survey area is drawn where the view sees its host's face (turned toward it, past its line and short of its far clip,
 //! in its crop) as a filled outline over the model's picture and its cut, under the view's regions and annotation. Its
 //! fill is the grey of no value until the view colours it ([`crate::graphics::colour_fill`]); its outline is its category's
-//! projection pen. Not yet: what stands in front of the face, past the line, doesn't hide the area, which is drawn over it.
+//! projection pen. What stands in front of the face past the line hides the area as it hides the face's own lines, the
+//! area clipped to what is left of it ([`Model::survey_seen`]): the same triangles the picture draws, in space, so the
+//! drawing, its SVG, PDF and DXF agree with the picture.
 
 use std::collections::BTreeSet;
 
 use bimcraft_i18n::msg;
 
-use super::{Drawing, INK, PAPER, Part, Prim, Rgb};
+use super::{Drawing, INK, PAPER, Part, Prim, Rgb, SectionWork, View, section_camera};
 use crate::font;
 use crate::geom::P2;
 use crate::graphics::Look;
 use crate::graphics::colour_fill::{self, ColourFill, NOT_SET};
 use crate::model::{Element, Id, Model, Section};
 use crate::styles::BY_CATEGORY;
+use crate::survey_area::Frame;
+use crate::view3d::{P3, Scene};
+
+/// The triangles in space that may hide a view's survey areas, each with its element ([`hiding`]).
+pub(super) type Hiding = Vec<(Id, [P3; 3])>;
+
+/// What may hide the survey areas section or elevation `id` sees through `view` ([`Model::survey_seen`]): the triangles its
+/// picture draws opaque, from a scene of what can show in it as the picture's is, each with its element; only those past
+/// its line where an area it sees lies on the screen, and no survey area's own. None, and no scene made, where it sees
+/// none. None when cancelled.
+pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Hiding> {
+    let Some(v) = m.section_geometry(id) else { return Some(Vec::new()) };
+    let look = Look::of(m, id);
+    let boxes: Vec<[P2; 2]> = m
+        .elements
+        .iter()
+        .filter(|(id, _)| look.shows(**id))
+        .filter_map(|(_, e)| {
+            let Element::SurveyArea(a) = e else { return None };
+            let rings = m.survey_in_section(a, &v);
+            let mut pts = rings.iter().flatten();
+            let first = *pts.next()?;
+            Some(pts.fold([first, first], |[lo, hi], q| [P2(lo.0.min(q.0), lo.1.min(q.1)), P2(hi.0.max(q.0), hi.1.max(q.1))]))
+        })
+        .collect();
+    if boxes.is_empty() {
+        return Some(Vec::new());
+    }
+    let Some((cam, clip)) = section_camera(m, id, view) else { return Some(Vec::new()) };
+    let scene = Scene::section_cancellable(m, (&w.solids, &w.ranges, &w.placed, &w.boxes), &cam, &clip, &look, cancelled)?;
+    let frame = Frame::of(&v);
+    let hiding = scene
+        .opaque_in_section(&look)
+        .filter(|(owner, _)| !matches!(m.elements.get(*owner), Some(Element::SurveyArea(_))))
+        .filter(|(_, t)| {
+            if t.iter().all(|p| frame.past(*p) < 0.0) {
+                return false;
+            }
+            let seen = t.map(|p| frame.seen(p));
+            let (lo, hi) =
+                seen.iter().fold((seen[0], seen[0]), |(lo, hi), q| (P2(lo.0.min(q.0), lo.1.min(q.1)), P2(hi.0.max(q.0), hi.1.max(q.1))));
+            boxes.iter().any(|[a, b]| lo.0 <= b.0 && a.0 <= hi.0 && lo.1 <= b.1 && a.1 <= hi.1)
+        })
+        .collect();
+    (!cancelled()).then_some(hiding)
+}
 
 /// The survey areas section or elevation `v` sees, as `look` shows them, drawn into `d` (in `v`'s own millimetres): each
-/// filled and outlined. What it drew.
-pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look) -> BTreeSet<Id> {
+/// filled and outlined where what `hiding` puts in front of its face leaves it seen ([`Model::survey_seen`]). What it
+/// drew: each area the view sees, hidden or not, as its legend counts them.
+pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look, hiding: &Hiding) -> BTreeSet<Id> {
     let mut drawn = BTreeSet::new();
     let [r, g, b] = NOT_SET;
     for (id, e) in &m.elements {
@@ -27,18 +76,22 @@ pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look) -> BTr
         if !look.shows(*id) {
             continue;
         }
-        let rings = m.survey_in_section(a, v);
-        if rings.is_empty() {
+        let Some(seen) = m.survey_seen(a, v, hiding) else { continue };
+        drawn.insert(*id);
+        if seen.fill.is_empty() && seen.lines.is_empty() {
             continue;
         }
-        let px: Vec<Vec<(f32, f32)>> = rings.iter().map(|ring| ring.iter().map(|q| d.view.px(*q)).collect()).collect();
+        let px = |ring: &[P2]| -> Vec<(f32, f32)> { ring.iter().map(|q| d.view.px(*q)).collect() };
+        let fill: Vec<Vec<(f32, f32)>> = seen.fill.iter().map(|r| px(r)).collect();
+        let lines: Vec<(Vec<(f32, f32)>, bool)> = seen.lines.iter().map(|(l, closed)| (px(l), *closed)).collect();
         d.own(Some(*id));
         d.part(Part::Projection);
-        d.push(Prim::Fill { rings: px.clone(), color: Rgb(r, g, b) });
-        for ring in px {
-            d.stroke(ring, BY_CATEGORY, INK, None, true);
+        if !fill.is_empty() {
+            d.push(Prim::Fill { rings: fill, color: Rgb(r, g, b) });
         }
-        drawn.insert(*id);
+        for (line, closed) in lines {
+            d.stroke(line, BY_CATEGORY, INK, None, closed);
+        }
     }
     d.own(None);
     drawn

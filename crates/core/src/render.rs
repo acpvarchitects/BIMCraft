@@ -2489,6 +2489,8 @@ pub(crate) fn section_at_over_in(m: &Model, w: &SectionWork, id: impl Key, view:
 pub struct SectionOverlay {
     id: Id,
     base: Drawing,
+    /// What may hide the survey areas it sees ([`survey::hiding`]).
+    hiding: survey::Hiding,
     levels: std::collections::BTreeMap<Id, (f64, f64)>,
 }
 
@@ -2500,6 +2502,7 @@ impl SectionOverlay {
         Self {
             id,
             base: section_base(m, work, id, view, annotation(m, id, view), scale_of(m, id)),
+            hiding: survey::hiding(m, work, id, view, &|| false).unwrap_or_default(),
             levels: section_level_ends(m, work, id, &|| false).unwrap_or_default(),
         }
     }
@@ -2519,7 +2522,8 @@ impl SectionOverlay {
             return None;
         }
         let levels = section_level_ends(m, work, id, cancelled)?;
-        (!cancelled()).then_some(Self { id, base, levels })
+        let hiding = survey::hiding(m, work, id, view, cancelled)?;
+        (!cancelled()).then_some(Self { id, base, hiding, levels })
     }
 
     pub fn draw(&self, m: &Model, picture: Option<&Image>) -> Drawing {
@@ -2554,7 +2558,7 @@ impl SectionOverlay {
         if let Some(image) = picture {
             d.picture(m, self.id, image);
         }
-        section_finish_cancellable(m, self.id, d, cancelled)
+        section_finish_cancellable(m, self.id, d, &self.hiding, cancelled)
     }
 }
 
@@ -2565,7 +2569,8 @@ fn section_in(m: &Model, work: &SectionWork, id: impl Key, view: View, k: f32, n
     if let Some(image) = picture {
         d.picture(m, id, image);
     }
-    section_finish(m, id, d)
+    let hiding = survey::hiding(m, work, id, view, &|| false).unwrap_or_default();
+    section_finish(m, id, d, &hiding)
 }
 
 fn section_base(m: &Model, work: &SectionWork, id: impl Key, view: View, k: f32, n: f64) -> Drawing {
@@ -3290,19 +3295,33 @@ fn cut_traces(d: &mut Drawing, lettered: &Lettered) {
     }
 }
 
-fn section_finish(m: &Model, id: Id, d: Drawing) -> Drawing {
-    let view = d.view;
-    section_finish_cancellable(m, id, d, &|| false).unwrap_or_else(|| Drawing::new(view))
+/// What may hide the survey areas section or elevation `id` sees through `view` ([`survey::hiding`]).
+#[cfg(test)]
+pub(crate) fn survey_hiding(m: &Model, id: Id, view: View) -> Vec<(Id, [view3d::P3; 3])> {
+    survey::hiding(m, &SectionWork::new(m), id, view, &|| false).unwrap_or_default()
 }
 
-fn section_finish_cancellable(m: &Model, id: Id, mut d: Drawing, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Drawing> {
+fn section_finish(m: &Model, id: Id, d: Drawing, hiding: &survey::Hiding) -> Drawing {
+    let view = d.view;
+    section_finish_cancellable(m, id, d, hiding, &|| false).unwrap_or_else(|| Drawing::new(view))
+}
+
+/// The rest of section or elevation `id` over its model and cut `d`: its survey areas, less what `hiding` puts in front of
+/// them ([`survey::hiding`]), its regions and its annotation.
+fn section_finish_cancellable(
+    m: &Model,
+    id: Id,
+    mut d: Drawing,
+    hiding: &survey::Hiding,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Drawing> {
     if cancelled() {
         return None;
     }
     let Some(v) = m.section_geometry(id) else { return Some(d) };
     let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
     // The survey areas on the faces it sees, over the model, under its regions and annotation; in its own coordinates.
-    let surveyed = survey::areas(&mut d, m, &v, &look);
+    let surveyed = survey::areas(&mut d, m, &v, &look, hiding);
     // A detail of a section keeps its annotation in its parent's coordinates: its own view starts where its region does,
     // so what is drawn in it moves back by that much.
     let shift = match m.elements.get(id) {
