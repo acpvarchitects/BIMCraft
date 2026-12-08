@@ -144,14 +144,17 @@ struct Cover {
 }
 
 /// The part, from 0 to 1, of the segment from `a` to `b` inside the convex ring whose edges are `edges` (each with the
-/// inside to its left), if any.
-pub(crate) fn inside(a: P2, b: P2, edges: &[(P2, P2)]) -> Option<(f64, f64)> {
+/// inside to its left), if any. Two ends within `tol` of the same edge are on its boundary.
+pub(crate) fn inside(a: P2, b: P2, edges: &[(P2, P2)], tol: f64) -> Option<(f64, f64)> {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     let d = b - a;
     for &(e, f) in edges {
         let side = f - e;
         let at = side.cross(a - e);
         let rate = side.cross(d);
+        if tol > 0.0 && at.abs().max((at + rate).abs()) <= tol * e.dist(f) {
+            continue;
+        }
         if rate.abs() < 1e-12 {
             if at < 0.0 {
                 return None;
@@ -288,7 +291,7 @@ impl Model {
                 let span = bounds(&[ps, qs]);
                 let mut hidden: Vec<(f64, f64)> = Vec::new();
                 for c in covers.iter().filter(|c| overlap(c.on_screen, span)) {
-                    let Some((mut t0, mut t1)) = inside(ps, qs, &c.edges) else { continue };
+                    let Some((mut t0, mut t1)) = inside(ps, qs, &c.edges, 0.0) else { continue };
                     let tol = along(face, c.tol);
                     // How much nearer the cover is than the edge, less the tolerance: linear along the edge.
                     let g0 = frame.past(p) - frame.depth(c.plane, ps) - tol;

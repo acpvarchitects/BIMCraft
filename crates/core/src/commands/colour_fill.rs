@@ -14,7 +14,7 @@ use crate::model::{Element, Id, Model, View3D};
 /// What view `view` draws of `category`, which its legend lists: a section's or an elevation's survey areas, those on the
 /// faces it sees; of anything else, what it shows.
 pub(crate) fn drawn(m: &Model, view: Id, category: &str) -> BTreeSet<Id> {
-    if category == "surveyarea" && matches!(m.elements.get(view), Some(Element::Level(_) | Element::PlanView(_))) {
+    if category == "surveyarea" && m.plan_level(view).is_some() {
         return crate::render::plan_survey_ids(m, view);
     }
     let look = Look::of(m, view);
@@ -37,15 +37,15 @@ fn default_corner(m: &Model, view: Id, rows: usize) -> P2 {
     // How tall it is, mm in the model: its rows and its title, laid out in px of a sheet at the view's scale.
     let tall = (16.0 + 18.0 * (rows + 1) as f64 + 8.0) / crate::sheet::DENSITY * graphics::scale_of(m, view);
     match m.elements.get(view) {
-        Some(Element::Section(_) | Element::Elevation(_) | Element::DetailView(_)) => match crate::render::crop_region(m, view) {
-            Some([lo, hi]) => P2(lo.0, hi.1),
-            None => P2(0.0, crate::render::section_heights(m, view)[1] + tall),
-        },
-        Some(Element::Level(_) | Element::PlanView(_)) => {
+        _ if m.plan_level(view).is_some() => {
             let ring = crate::render::crop_region(m, view).map_or_else(|| crate::render::plan_extent(m, view), |[lo, hi]| vec![lo, hi]);
             let lo = ring.iter().fold(P2(f64::MAX, f64::MIN), |a, q| P2(a.0.min(q.0), a.1.max(q.1)));
             if lo.is_finite() { lo } else { P2(0.0, 0.0) }
         }
+        Some(Element::Section(_) | Element::Elevation(_) | Element::DetailView(_)) => match crate::render::crop_region(m, view) {
+            Some([lo, hi]) => P2(lo.0, hi.1),
+            None => P2(0.0, crate::render::section_heights(m, view)[1] + tall),
+        },
         _ => P2(10.0, 10.0),
     }
 }

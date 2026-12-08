@@ -44,6 +44,7 @@ mod spots;
 mod survey;
 pub use spots::leader_end;
 pub use survey::legends_reach_3d;
+pub(crate) use survey::plan::Cache as PlanSurveyCache;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -510,9 +511,8 @@ impl Drawing {
         }
     }
 
-    /// The solid fills of a surface pushed since `from` (a floor's pattern or its background, filled), first, in the order they
-    /// were drawn in: under all else pushed since, so a room's colour lies over them and under their lines.
-    fn solid_fills_under(&mut self, from: usize) {
+    /// Surface backgrounds under room colours, then survey patches, then the linework.
+    fn solid_fills_under(&mut self, from: usize, survey_start: usize) {
         fn put<T>(v: &mut Vec<T>, from: usize, order: &[usize]) {
             let mut tail: Vec<Option<T>> = v.drain(from.min(v.len())..).map(Some).collect();
             v.extend(order.iter().filter_map(|&i| tail.get_mut(i.checked_sub(from)?).and_then(Option::take)));
@@ -523,14 +523,26 @@ impl Drawing {
                 && matches!(self.prims.get(*i), Some(Prim::Fill { .. }))
         };
         let mut order: Vec<usize> = (from..self.prims.len()).collect();
-        if !order.iter().any(solid) {
+        let surveyed = survey_start < self.prims.len();
+        if !surveyed && !order.iter().any(solid) {
             return;
         }
-        order.sort_by_key(|i| !solid(i));
+        order.sort_by_key(|i| {
+            if solid(i) {
+                0
+            } else if surveyed && *i >= survey_start {
+                2
+            } else if surveyed && matches!(self.prims[*i], Prim::Fill { .. }) {
+                1
+            } else {
+                3
+            }
+        });
         put(&mut self.prims, from, &order);
         put(&mut self.owners, from, &order);
         put(&mut self.parts, from, &order);
         put(&mut self.pens, from, &order);
+        put(&mut self.subs, from, &order);
     }
     /// Each line marked [`BY_CATEGORY`] in the pen its owner's object style gives, cut or in projection as its part is: before
     /// a view's overrides set theirs.
@@ -1472,7 +1484,7 @@ pub(crate) fn plan_extent(m: &Model, level: impl Key) -> Vec<P2> {
         }
     };
     if let Some(view) = m.elements.id(key)
-        && let Some(limits) = survey::legends_box(m, view, crate::sheet::DENSITY / scale_of(m, key), 1.0)
+        && let Some(limits) = survey::plan_legend_box(m, view, crate::sheet::DENSITY / scale_of(m, key))
     {
         points.extend(limits);
     }
@@ -3436,6 +3448,16 @@ pub fn draw(m: &Model, level: impl Key, view: View) -> Drawing {
     draw_plan(m, level, view, false, annotation(m, level, view), scale_of(m, level), false)
 }
 
+/// The worker's floor plan, giving its survey projection a chance to stop before drawing a superseded frame.
+pub fn draw_cancellable(m: &Model, level: impl Key, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Drawing> {
+    let key = m.guid(level);
+    m.derived.plan_surveys.get(m, key, cancelled)?;
+    if cancelled() {
+        return None;
+    }
+    Some(draw(m, key, view))
+}
+
 /// The reflected ceiling plan of `level` fitted into `width` x `height` px.
 pub fn ceiling_plan(m: &Model, level: impl Key, width: u32, height: u32) -> Drawing {
     let level = m.guid(level);
@@ -3978,8 +4000,17 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             slope_arrow(&mut d, tail, head, f.slope);
         }
     }
-    if coloured {
-        d.solid_fills_under(under);
+    let survey_start = d.prims.len();
+    let surveyed = if up {
+        Default::default()
+    } else {
+        m.derived.plan_surveys.get(m, key, &|| false).map_or_else(Default::default, |areas| {
+            areas.paint(&mut d, &mut underlay);
+            areas.ids()
+        })
+    };
+    if coloured || !surveyed.is_empty() {
+        d.solid_fills_under(under, survey_start);
     }
     // Components it sees, in projection, as Revit draws furniture: whole while any of one is under
     // the cut plane and over the view depth, or over the cut and under the top where a plan shows its category there
@@ -4462,14 +4493,6 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             property_label(&mut d, m, pl, &room_labels);
         }
     }
-    let surveyed = if up {
-        Default::default()
-    } else {
-        let areas = survey::plan::areas(m, &rooms, &elements, &look, level, (&range, crop), &outlines);
-        let ids = areas.ids();
-        areas.paint(&mut d, &mut underlay);
-        ids
-    };
     // The images drawn in front of the model.
     if !up {
         images(&mut d, m, key, level, &look, true);
@@ -4560,23 +4583,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     d.fade_owned(&underlay, look.fade());
     d.weigh(|o| annotates(m, o));
     if !up && let Some(view) = m.elements.id(key) {
-        let shown = |category: &str| {
-            if category == "surveyarea" {
-                return surveyed.clone();
-            }
-            d.owners
-                .iter()
-                .flatten()
-                .copied()
-                .filter(|&id| m.elements.get(id).is_some_and(|e| crate::graphics::category_of(m, e) == category))
-                .collect()
-        };
-        // Gather the non-survey owners before appending the legend to the drawing.
-        let categories: std::collections::BTreeMap<_, _> = crate::graphics::graphics_of(m, view)
-            .into_iter()
-            .flat_map(|g| g.colour_fills.iter().filter(|(_, f)| f.legend.is_some()).map(|(c, _)| (c.clone(), shown(c))))
-            .collect();
-        survey::legends(&mut d, m, view, &|d, p| d.view.px(p), &|c| categories.get(c).cloned().unwrap_or_default());
+        survey::plan_legend(&mut d, m, view, &surveyed);
     }
     if titled {
         let mut title = m.view_name(key).map_or_else(String::new, str::to_string);
@@ -4591,16 +4598,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
 
 /// The top survey patches a floor plan shows, for its colour-fill legend.
 pub(crate) fn plan_survey_ids(m: &Model, view: Id) -> std::collections::BTreeSet<Id> {
-    let Some(level) = m.plan_level(view) else { return Default::default() };
-    let key = m.guid(view);
-    let level = m.guid(level);
-    let range = m.shown_range(key);
-    let look = Look::of(m, key);
-    let mut components = crate::component_geometry::Components::new(m);
-    let elements = plan_elements(m, key, level, &range, false, &mut components);
-    let cuts = cut_outlines(m, &elements, range.cut, &look, None);
-    let rooms = crate::rooms::Rooms::new(m);
-    survey::plan::areas(m, &rooms, &elements, &look, level, (&range, m.shown_crop(key)), &cuts).ids()
+    m.derived.plan_surveys.get(m, m.guid(view), &|| false).map_or_else(Default::default, |areas| areas.ids())
 }
 
 /// Whether element `e`, its lowest point at `bottom`, is one a plan of range `r` shows over its cut plane: of a category it
@@ -6445,9 +6443,6 @@ fn arrow(d: &mut Drawing, a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
     (x, y)
 }
 
-/// A roof in the plan of its level: its outline, and where its slopes meet, its ridges, hips and
-/// valleys.
-// ponytail: openings aren't drawn; a dormer's roof covers its own. Draw them for skylights.
 fn roof_heights(m: &Model, r: &Roof) -> (f64, f64) {
     m.roof_faces(r)
         .into_iter()
@@ -6456,6 +6451,9 @@ fn roof_heights(m: &Model, r: &Roof) -> (f64, f64) {
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)))
 }
 
+/// A roof in the plan of its level: its outline, and where its slopes meet, its ridges, hips and
+/// valleys.
+// ponytail: openings aren't drawn; a dormer's roof covers its own. Draw them for skylights.
 fn roof(d: &mut Drawing, m: &Model, id: Id, r: &Roof) {
     let faces = m.roof_faces(r).map_or_else(|_| vec![m.roof_outline(r)], |f| f.into_iter().flat_map(|(loops, _)| loops).collect());
     // A shaped one's creases thin, as a shaped floor's are, its outline and courtyards as any roof's.

@@ -116,6 +116,26 @@ pub(super) fn legends(d: &mut Drawing, m: &Model, view: Id, at: &dyn Fn(&Drawing
     }
 }
 
+/// A floor plan only adds the legend for survey surfaces.
+pub(super) fn plan_legend(d: &mut Drawing, m: &Model, view: Id, drawn: &BTreeSet<Id>) {
+    if let Some((fill, corner)) = plan_fill(m, view) {
+        let rows = colour_fill::legend(m, "surveyarea", fill, drawn);
+        key(d, m, fill, &rows, d.view.px(corner));
+    }
+}
+
+pub(super) fn plan_legend_box(m: &Model, view: Id, scale: f64) -> Option<[P2; 2]> {
+    let (fill, corner) = plan_fill(m, view)?;
+    let rows = colour_fill::legend(m, "surveyarea", fill, &super::plan_survey_ids(m, view));
+    let (w, h) = size(m, fill, &rows, 1.0);
+    Some([P2(corner.0, corner.1 - f64::from(h) / scale), P2(corner.0 + f64::from(w) / scale, corner.1)])
+}
+
+fn plan_fill(m: &Model, view: Id) -> Option<(&ColourFill, P2)> {
+    let fill = crate::graphics::graphics_of(m, view)?.colour_fills.get("surveyarea")?;
+    Some((fill, fill.legend?))
+}
+
 /// A legend's title and the name of each of its rows, as it letters them.
 fn lettered(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow]) -> (String, Vec<String>) {
     let none = m.language.word(msg!("None")).to_string();

@@ -457,3 +457,74 @@ fn plan_callout_survey_legend_counts_only_its_visible_areas() {
     assert!(!d.owners.contains(&Some(b)));
     assert_eq!(legend["rows"][0]["count"], 1);
 }
+
+#[test]
+fn plan_survey_roof_is_seen_from_above_and_fades_between_bottom_and_depth() {
+    use crate::geom::P2;
+    use crate::graphics::Fade;
+    let mut s = Session::new();
+    let roof = first(&run(&mut s, "roof", json!({"level":100000,"boundary":[[0,0],[7000,0],[7000,5000],[0,5000]],"slope":30})));
+    let patch = plan_survey(&mut s, roof, [[2600, 500], [3800, 500], [3800, 1200], [2600, 1200]]);
+    let probe = P2(3100.0, 800.0);
+    assert!(!plan_survey_fills(&render::plan(&s.model, 100001, 900, 600), patch, probe));
+    run(&mut s, "modify", json!({"id":100001,"view_range":{"depth":0,"depth_from":"below"}}));
+    run(&mut s, "halftone", json!({"fade":80}));
+    run(&mut s, "colour_fill", json!({"view":100001,"by":"Condition","colors":{"Crust":"#102030"}}));
+    let d = render::plan(&s.model, 100001, 900, 600);
+    assert!(plan_survey_fills(&d, patch, probe));
+    let faded = Fade(80).apply(Rgb(16, 32, 48));
+    assert!(
+        d.paint_prims().any(|(i, p)| d.owners[i] == Some(patch) && matches!(p, Prim::Fill { color, .. } if *color == faded)),
+        "only the area below the upper plan's bottom is faded"
+    );
+}
+
+#[test]
+fn plan_survey_dxf_keeps_the_coloured_floor_patch_and_its_hole() {
+    use crate::dxf::{Color, Shape};
+    use crate::geom::{self, P2};
+    let mut s = Session::new();
+    let f = first(&run(
+        &mut s,
+        "floor",
+        json!({
+            "boundary":[[0,0],[6000,0],[6000,5000],[0,5000]],"openings":[[[2000,2000],[3000,2000],[3000,3000],[2000,3000]]]
+        }),
+    ));
+    plan_survey(&mut s, f, [[1000, 1000], [5000, 1000], [5000, 4000], [1000, 4000]]);
+    run(&mut s, "colour_fill", json!({"view":100000,"by":"Condition","colors":{"Crust":"#102030"}}));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("survey.dxf");
+    let export = run(&mut s, "export", json!({"format":"dxf","view":100000,"path":path}));
+    assert_eq!(export["written"].as_array().unwrap().len(), 1);
+    let drawing = crate::dxf::read(&std::fs::read(path).unwrap()).unwrap();
+    let filled = |q| {
+        drawing.entities.iter().filter(|e| e.color == Color::True(16, 32, 48)).any(|e| match &e.shape {
+            Shape::Fill { rings, solid: true } => rings.iter().any(|r| geom::contains(r, q)),
+            _ => false,
+        })
+    };
+    assert!(filled(P2(1500.0, 2500.0)));
+    assert!(!filled(P2(2500.0, 2500.0)));
+}
+
+#[test]
+fn plan_survey_respects_a_visible_component_extending_above_the_cut() {
+    use crate::geom::P2;
+    let mut s = Session::new();
+    let f = first(&run(&mut s, "floor", json!({"boundary":[[0,0],[6000,0],[6000,5000],[0,5000]]})));
+    let patch = plan_survey(&mut s, f, [[1000, 1000], [5000, 1000], [5000, 4000], [1000, 4000]]);
+    run(
+        &mut s,
+        "family",
+        json!({
+            "name":"Cover","category":"generic","types":{"Default":{}},
+            "forms":[{"profile":[[-300,-300],[300,-300],[300,300],[-300,300]],"to":1800}]
+        }),
+    );
+    let cover = first(&run(&mut s, "component", json!({"family":"Cover","type":"Default","at":[2000,2000]})));
+    let at = P2(2000.0, 2000.0);
+    assert!(!plan_survey_fills(&render::plan(&s.model, 100000, 900, 600), patch, at));
+    run(&mut s, "graphics", json!({"view":100000,"hide_elements":[cover]}));
+    assert!(plan_survey_fills(&render::plan(&s.model, 100000, 900, 600), patch, at));
+}
