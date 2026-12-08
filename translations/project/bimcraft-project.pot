@@ -69,7 +69,7 @@ msgstr ""
 msgid "Ceiling Luminaire"
 msgstr ""
 
-#: crates/core/src/render.rs:4555
+#: crates/core/src/render.rs:4591
 msgid "Ceiling Plan"
 msgstr ""
 
@@ -160,8 +160,8 @@ msgstr ""
 msgid "Cut to Clipboard"
 msgstr ""
 
-#: crates/core/src/render.rs:5938
-#: crates/core/src/render.rs:6384
+#: crates/core/src/render.rs:5979
+#: crates/core/src/render.rs:6425
 msgid "DN"
 msgstr ""
 
@@ -368,7 +368,7 @@ msgid "Gate Valve"
 msgstr ""
 
 #: crates/core/src/family.rs:3515
-#: crates/core/src/view3d.rs:2058
+#: crates/core/src/view3d.rs:2088
 msgid "Glass"
 msgstr ""
 
@@ -597,7 +597,7 @@ msgstr ""
 msgid "Mounting Height"
 msgstr ""
 
-#: crates/core/src/render.rs:4288
+#: crates/core/src/render.rs:4326
 msgid "NOT ENCLOSED"
 msgstr ""
 
@@ -613,8 +613,8 @@ msgstr ""
 msgid "No"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:148
-#: crates/core/src/render/survey.rs:115
+#: crates/core/src/commands/colour_fill.rs:151
+#: crates/core/src/render/survey.rs:141
 msgid "None"
 msgstr ""
 
@@ -732,7 +732,7 @@ msgstr ""
 msgid "Property Line"
 msgstr ""
 
-#: crates/core/src/render.rs:4288
+#: crates/core/src/render.rs:4326
 msgid "REDUNDANT"
 msgstr ""
 
@@ -1030,8 +1030,8 @@ msgstr ""
 msgid "Type"
 msgstr ""
 
-#: crates/core/src/render.rs:5938
-#: crates/core/src/render.rs:6384
+#: crates/core/src/render.rs:5979
+#: crates/core/src/render.rs:6425
 msgid "UP"
 msgstr ""
 

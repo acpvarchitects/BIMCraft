@@ -947,6 +947,36 @@ fn solids_among_cancellable(m: &Model, among: Option<&BTreeSet<Id>>, cancelled: 
     Some(solids_in(m, &elements, Some(&index)))
 }
 
+/// Opaque projection triangles for a small set of possible covers, without building a scene, textures or normals.
+pub(crate) fn opaque_triangles(
+    m: &Model,
+    elements: &[(Id, &Element)],
+    index: &walls::Index,
+    look: &Look,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    mut use_triangle: impl FnMut(Id, [P3; 3]),
+) -> Option<()> {
+    let mut components = crate::component_geometry::Components::new(m);
+    let mut triangles = Vec::new();
+    for element in elements {
+        if cancelled() {
+            return None;
+        }
+        for solid in solids_in_with(m, std::slice::from_ref(element), Some(index), &mut components) {
+            if cancelled() {
+                return None;
+            }
+            solid.tris(&mut triangles);
+            for t in triangles.drain(..) {
+                if t.seen_in(look) {
+                    use_triangle(t.owner, t.p);
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 /// What [`solids_and_extremes`] makes: the solids, each element's farthest points and its box.
 pub(crate) type Made = (Vec<Solid>, Vec<(Id, Vec<P3>)>, Vec<Option<[P3; 2]>>);
 
