@@ -1,5 +1,5 @@
 //! FE-1: what is selected in the document of a family that isn't adaptive, kept as one set, and the selection box its plans
-//! and elevations draw, as Revit's family editor has them.
+//! and elevations draw.
 //!
 //! The set (`Selection`) is the only place the selection is kept: forms, reference planes (a datum too, as a click takes
 //! one), reference lines, dimensions, plan symbols, connectors and nested instances, each once, in the order picked. The
@@ -27,13 +27,15 @@
 //! element is boxed by what it is drawn with on screen: a form's or a nested instance's edges as the view draws them (an L's
 //! inner corner, never the hull's chord across it, `views::outline_edges`), a plane's trace, a
 //! reference line, a dimension's line, a symbol's strokes (in the plans, where symbols are drawn), a connector's place.
+//! An annotation family's symbols are paper marks (`family::annotation::marks_indexed`), its fills included, so the scene
+//! boxes and hits those by the same paper geometry the plan draws.
 //! Select Elements by Face (FE-20, `selection.rs`) says what a face does: on, a click on a form's or a nested instance's
 //! face selects it and a crossing box takes one by its faces too, so one drawn wholly inside a face takes what the face
-//! is of; off, a crossing box wholly inside a face, meeting none of its edges, doesn't take it, as Revit's doesn't, and a
+//! is of; off, a crossing box wholly inside a face, meeting none of its edges, doesn't take it, and a
 //! click selects by an edge alone. The box may begin inside the face of a form or a nested instance that isn't selected
 //! (`Scene::under`), unless Drag Elements on Selection is on and a face selects: then that face is its element's as an edge
 //! is (`selection.rs`); a drag from an element's edge, a plane, a line or a connector, or from the face of one selected (with
-//! Select Elements by Face on or off), is the element's and draws none: it moves the selection (FE-7, `drag_move.rs`), the
+//! Select Elements by Face on or off), is the element's and draws none: it moves the selection (`drag_move.rs`), the
 //! element selected first if it isn't. {3D} has no box: a drag there turns the view.
 //! With no tool in hand, the view lights the first selectable element under the pointer. Tab steps through the stack in
 //! click order. A click takes the lit entry. After stepping to another entry, pressing its face starts a move even when
@@ -48,10 +50,10 @@ use bimcraft_core::render::{Drawing, View};
 use egui::{Modifiers, Painter, Pos2, Response};
 
 /// One thing selected in a family document that isn't adaptive: the core's, with what any front end needs of a selection
-/// (`family::select`: Filter's kinds, Select by ID, Select All Instances).
+/// (`family::select`: Filter's kinds, Select by ID).
 pub(crate) use bimcraft_core::family::select::Picked;
 
-/// What a click or a box does with what it takes, by the keys held, as Revit's: Ctrl adds it, Shift takes it away, else it
+/// What a click or a box does with what it takes, by the keys held: Ctrl adds it, Shift takes it away, else it
 /// is the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum How {
@@ -451,6 +453,38 @@ impl Scene<'_> {
                 if !matches!(self.which, Which::Plan | Which::Ceiling) {
                     return Vec::new();
                 }
+                // An annotation family draws paper marks, its fills included; the plan marks serve the other families.
+                if self.family.is_annotation()
+                    && let Ok(marks) = bimcraft_core::family::annotation::marks_indexed(self.family, self.values)
+                    && let Some((_, mark)) = marks.into_iter().find(|(j, _)| *j == i)
+                {
+                    use bimcraft_core::family::annotation::PaperMark;
+                    return match mark {
+                        PaperMark::Line { pts, .. } => open(&pts),
+                        PaperMark::Fill { rings, .. } => rings
+                            .iter()
+                            .flat_map(|ring| {
+                                let mut pts = ring.clone();
+                                if let Some(first) = pts.first().copied() {
+                                    pts.push(first);
+                                }
+                                open(&pts)
+                            })
+                            .collect(),
+                        PaperMark::Dot { centre, radius } => {
+                            let ring: Vec<P2> = (0..=12)
+                                .map(|k| {
+                                    let (s, c) = (std::f64::consts::TAU * f64::from(k) / 12.0).sin_cos();
+                                    P2(centre.0 + radius * c, centre.1 + radius * s)
+                                })
+                                .collect();
+                            open(&ring)
+                        }
+                        PaperMark::Label { at, height, text, align, .. } => {
+                            bimcraft_core::family::lettering(&text, at, height, align).iter().flat_map(|stroke| open(stroke)).collect()
+                        }
+                    };
+                }
                 use bimcraft_core::family::Mark;
                 match self.family.symbol_mark(i, self.values, Some(self.detail)) {
                     Ok(Some(Mark::Line(pts))) => open(&pts),
@@ -586,10 +620,10 @@ impl Scene<'_> {
     }
 
     /// Whether a drag from `p` is an element's and so draws no box: a connector, a reference line, a plane, or a form or a
-    /// nested instance by an edge the view draws it with. The face of a form or a nested instance is the box's to begin in, as
-    /// Revit's (FE-20), but for one of `selected`, with Select Elements by Face on or off: dragging what is selected is its
+    /// nested instance by an edge the view draws it with. The face of a form or a nested instance is the box's to begin in
+    /// (FE-20), but for one of `selected`, with Select Elements by Face on or off: dragging what is selected is its
     /// own. With Drag Elements on Selection on, a face that selects (`by_face`) is its form's or its nested instance's
-    /// selected or not, so a drag from it selects that and moves it; off, or with faces selecting nothing, it is as above.
+    /// selected or not, so a drag from it selects that; off, or with faces selecting nothing, it is as above.
     pub(super) fn under(&self, p: Pos2, selected: &[Picked]) -> bool {
         let q = self.view.mm((p.x - self.min.x, p.y - self.min.y));
         let reach = self.reach();
@@ -755,8 +789,8 @@ impl Scene<'_> {
 }
 
 /// Whether `at` is still where a box began at `from`: within the few pixels each way (`canvas::STILL`) the project's
-/// canvas lets a drag go and still be a click.
-fn still(from: Pos2, at: Pos2) -> bool {
+/// canvas lets a drag go and still be a click. A move of the selection and a plane's drag wait for the hand to leave it too.
+pub(super) fn still(from: Pos2, at: Pos2) -> bool {
     (from.x - at.x).abs().max((from.y - at.y).abs()) < crate::canvas::STILL
 }
 

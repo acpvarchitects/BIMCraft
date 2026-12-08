@@ -238,7 +238,7 @@ fn tag_size(d: &crate::render::Drawing, tag: Id) -> (f32, f32) {
         let pts: Vec<(f32, f32)> = match prim {
             crate::render::Prim::Fill { rings, .. } => rings.iter().flatten().copied().collect(),
             crate::render::Prim::Line { pts, .. } => pts.clone(),
-            crate::render::Prim::Image { .. } => Vec::new(),
+            crate::render::Prim::Image { .. } | crate::render::Prim::Text { .. } => Vec::new(),
         };
         for (x, y) in pts {
             (lo[0], lo[1], hi[0], hi[1]) = (lo[0].min(x), lo[1].min(y), hi[0].max(x), hi[1].max(y));

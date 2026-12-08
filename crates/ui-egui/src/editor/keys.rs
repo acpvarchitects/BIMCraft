@@ -148,106 +148,53 @@ pub(crate) fn in_family(action: &str) -> bool {
 }
 
 impl BimApp {
-    /// The family document's shortcuts (`family_keys` calls it unless a field, a dialog or a menu has the keys): two letters are
-    /// what Keyboard Shortcuts made a key, if the family has that command, else what [`FAMILY_SHORTCUTS`] gives it. Nothing while
-    /// Keyboard Shortcuts is open over the document. As the project's: plain letters by default, the last two typed, and
-    /// Ctrl+1, Ctrl+Z and Ctrl+Y at once ([`BimApp::family_ctrl_key`]); with Shortcuts need Ctrl, typed with Ctrl held
-    /// (`crate::ctrl_letters`), where if the two aren't a key the first does its own job as a Ctrl key and the second waits in
-    /// its place, and a letter left waiting does its job once Ctrl is let go, or after [`crate::CTRL_WAIT`].
+    /// The family document's shortcuts (`family_keys` calls it unless a field, a dialog or a menu has the keys): the letters
+    /// typed, read as the project reads them (`crate::sequence_letters`), two at a time. What Keyboard Shortcuts binds the two
+    /// to, where the family has that command, else what [`FAMILY_SHORTCUTS`] gives them. A pair that starts a three-key
+    /// binding waits for its third; one that is nothing drops its first letter, and a letter left waiting is forgotten after
+    /// [`crate::SEQUENCE_WAIT`]. Nothing while Keyboard Shortcuts is open over the document. The Ctrl chords (Ctrl+S, Ctrl+K,
+    /// Ctrl+Z, Ctrl+Y) are `family_keys`'.
     pub(super) fn family_typed(&mut self, ctx: &Context) {
         if self.show_shortcuts {
             return;
         }
-        if !self.shortcuts_need_ctrl {
-            self.family_plain_letters(ctx);
-            return;
-        }
-        for ch in crate::ctrl_letters(ctx) {
-            self.typed.push(ch);
-            self.typed_at = ctx.input(|i| i.time);
-            if self.typed.len() < 2 {
-                continue;
-            }
-            if self.family_key() {
-                continue;
-            }
-            // Not a shortcut: the first does its own job as a Ctrl key, and the second waits in its place.
-            let first = self.typed.remove(0);
-            self.family_ctrl_key(first);
-        }
-        if self.typed.len() == 1 {
-            let (held, now) = ctx.input(|i| (i.modifiers.command, i.time));
-            let left = crate::CTRL_WAIT - (now - self.typed_at);
-            if held && left > 0.0 {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
-            } else {
-                let letter = self.typed.remove(0);
-                self.family_ctrl_key(letter);
-            }
-        }
-    }
-
-    /// Shortcuts as plain letters (Shortcuts need Ctrl off): Ctrl+1, Ctrl+Z and Ctrl+Y act at once (Ctrl+Shift+Z is
-    /// `family_keys`' redo), and the letters typed are the shortcut, the last two of them. (Ctrl+C, Ctrl+X and Ctrl+V are
-    /// `clipboard::key`'s, Ctrl+S and Ctrl+K `family_keys`'.)
-    fn family_plain_letters(&mut self, ctx: &Context) {
-        let shift = ctx.input(|i| i.modifiers.shift);
-        for (key, letter) in [(egui::Key::Num1, '1'), (egui::Key::Y, 'Y'), (egui::Key::Z, 'Z')] {
-            if !(shift && key == egui::Key::Z) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
-                self.family_ctrl_key(letter);
-            }
-        }
-        let typed: String = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Text(t) => Some(t.as_str()),
-                    _ => None,
-                })
-                .collect()
-        });
-        for ch in typed.chars().filter(char::is_ascii_alphanumeric) {
+        for ch in crate::sequence_letters(ctx) {
             self.typed.push(ch.to_ascii_uppercase());
-            if self.typed.len() > 2 {
+            self.typed_at = ctx.input(|i| i.time);
+            while self.typed.chars().count() >= 2 {
+                if self.family_key() {
+                    break;
+                }
+                if self.typed.chars().count() == 2 && self.shortcuts.text_starts_three(&self.typed) {
+                    break;
+                }
                 self.typed.remove(0);
             }
-            if self.typed.len() == 2 {
-                self.family_key();
+        }
+        if !self.typed.is_empty() {
+            let now = ctx.input(|i| i.time);
+            let left = crate::SEQUENCE_WAIT - (now - self.typed_at);
+            if left > 0.0 {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            } else {
+                self.typed.clear();
             }
         }
     }
 
-    /// Whether the two letters in `typed` are a key of the family's, which is then done and `typed` cleared.
+    /// Whether the letters in `typed` are a key of the family's, which is then done and `typed` cleared: Keyboard Shortcuts'
+    /// binding first, where the family has its command, then [`FAMILY_SHORTCUTS`].
     fn family_key(&mut self) -> bool {
-        let custom = self.custom_shortcuts.get(&self.typed).map(String::as_str).filter(|a| in_family(a));
-        let Some(action) = custom.or_else(|| FAMILY_SHORTCUTS.iter().find(|(k, _)| *k == self.typed).map(|(_, a)| *a)) else {
-            return false;
-        };
+        let bound = self.shortcuts.action_for_text(&self.typed).and_then(|id| {
+            let def = crate::shortcuts::registry().get(&id)?;
+            [def.legacy, Some(def.label)].into_iter().flatten().find(|a| in_family(a))
+        });
+        let fallback = || FAMILY_SHORTCUTS.iter().find(|(k, _)| *k == self.typed).map(|(_, a)| *a);
+        let Some(action) = bound.or_else(fallback) else { return false };
         let action = action.to_string();
         self.typed.clear();
         self.family_action(&action);
         true
-    }
-
-    /// What a letter typed with Ctrl does on its own in a family document: S saves it, K finds a command, Z undoes (a sketch's
-    /// last change while sketching; the document's history waits for Finish), Y redoes, 1 shows Properties. (C, X and V are never
-    /// letters: Ctrl+C, Ctrl+X and Ctrl+V are the clipboard's, `clipboard::key`'s.)
-    fn family_ctrl_key(&mut self, letter: char) {
-        match letter {
-            'S' => self.family_save(false),
-            'K' => self.find = Some(String::new()),
-            '1' => self.toggle_properties(),
-            'Z' | 'Y' => {
-                let Some(ed) = self.active_family_mut() else { return };
-                match (letter, ed.sketch.is_some()) {
-                    ('Z', true) => ed.undo_sketch(),
-                    ('Z', false) => ed.ask.undo = true,
-                    ('Y', false) => ed.ask.redo = true,
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
     }
 
     /// `action` (a name of `shortcuts::ACTIONS`) in the active family document: what its ribbon button does there, where the
@@ -357,13 +304,15 @@ impl BimApp {
             self.family_temp(asked);
             return true;
         }
-        // FE-14: the Clipboard panel's commands, by a key Keyboard Shortcuts gave them.
-        if let Some(c) = super::clipboard::Command::of(action) {
+        // The Clipboard panel's commands, by a key Keyboard Shortcuts gave them: done on the next frame, as Find's are.
+        let paste = (action == "Paste").then_some(crate::clipboard::Command::Paste(crate::clipboard::PasteMode::Manual));
+        if let Some(c) = super::clipboard::found(action).or(paste) {
             if self.active_family().is_some_and(|ed| ed.adaptive.is_none()) {
-                self.family_clipboard(c);
+                self.family_clipboard_asked(c);
             }
             return true;
         }
+
         let units = self.session.model.units;
         let Some(ed) = super::tabs::active_in(&mut self.families, self.sheet) else { return false };
         let sketching = ed.sketching();
@@ -418,7 +367,7 @@ impl BimApp {
             "Find/Replace" if !sketching && ordinary => ed.open_find_replace(),
             "Project Units" if !sketching => {
                 ed.doc_tab = super::DocTab::Manage;
-                self.open_units = true;
+                self.open_project_units();
             }
             // Work Plane's Set: the Work Plane dialog, for the sketch's plane while a form is sketched.
             "Work Plane" if ordinary => {

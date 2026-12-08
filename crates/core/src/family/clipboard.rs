@@ -19,6 +19,9 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
 use super::constraints::{Copies, CopyRefused, Copying, DimRef, DimView, FamilyDimension};
 use super::{DATUMS, Family, PlaneRef};
 use crate::geom::P2;
@@ -26,8 +29,68 @@ use crate::ids::Guid;
 use crate::sketch::SketchLine;
 use crate::view3d::P3;
 
+/// What a family's clipboard text says it is: not a project's ([`crate::clipboard::KIND`]).
+pub const KIND: &str = "bimcraft family clipboard";
+/// The text's own format: one a newer BIMCraft wrote with a larger number is refused.
+pub const VERSION: u32 = 1;
+
+/// Where a family's clipboard text was copied: the family's name, and the copy's own GUID, by which the window that made it
+/// knows it for its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub family: String,
+    pub copy: Guid,
+}
+
+/// What a copy holds, as its text says it: elements, or lines of a sketch.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Copied<'a> {
+    Elements(&'a Clip),
+    Lines(&'a SketchClip),
+}
+
+/// The clipboard's text of `copied`, copied as `source` says.
+pub fn text(source: &Source, copied: Copied) -> Result<String, String> {
+    let failed = |e: serde_json::Error| format!("the clipboard couldn't be written: {e}");
+    let head = serde_json::to_string(source).map_err(failed)?;
+    let body = serde_json::to_string(&copied).map_err(failed)?;
+    Ok(format!("{{\"bimcraft\":\"{KIND}\",\"version\":{VERSION},\"source\":{head},\"copied\":{body}}}"))
+}
+
+/// Whether `text` looks like a family's clipboard, without reading it.
+pub fn is_family_clipboard(text: &str) -> bool {
+    crate::clipboard::marked(text, KIND)
+}
+
+#[derive(Deserialize)]
+struct Raw<'a> {
+    bimcraft: String,
+    version: u32,
+    source: Source,
+    #[serde(borrow, rename = "copied")]
+    _copied: &'a RawValue,
+}
+
+/// Where a family's clipboard text was copied, its copy left unread; or why it can't be read.
+pub fn source(text: &str) -> Result<Source, String> {
+    let max = crate::clipboard::MAX_CLIPBOARD;
+    if text.len() > max {
+        return Err(format!("the clipboard is too large ({} bytes; a paste takes one under {max})", text.len()));
+    }
+    let raw: Raw = serde_json::from_str(text).map_err(|e| format!("the clipboard holds no family's elements ({e})"))?;
+    if raw.bimcraft != KIND {
+        return Err("the clipboard holds no family's elements".into());
+    }
+    if raw.version > VERSION {
+        return Err(format!("the clipboard was written by a newer BIMCraft (clipboard version {}); update to paste it", raw.version));
+    }
+    Ok(raw.source)
+}
+
 /// What a copy put on the clipboard.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Clip {
     /// The copies as a family of their own: its planes, lines, forms, symbols, connectors, nested instances and the
     /// dimensions among them; what they are drawn on and isn't copied named by its GUID in the family copied from.
@@ -226,7 +289,7 @@ impl Family {
 
 /// What Copy put on the clipboard while a form was sketched: lines of one sketch (`form`, the form's GUID, and `part`, which
 /// of its sketches), and the constraints among them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct SketchClip {
     pub form: Guid,
     pub part: usize,

@@ -1,16 +1,22 @@
-//! FE-20: the selection's commands in a family document, as Revit's family editor has them, over the one selection set
-//! (FE-1). Filter (FF) keeps the kinds checked; Select Previous (PR) brings back the selection before it was let go or
-//! replaced, without what was deleted since; Select by ID (ID) selects what a list of ids and GUIDs names and says what
-//! names nothing, and IDs of Selection shows them; Select All Instances takes the nested instances of a selected one's
-//! family and type, those shown (SA) or all (SV); Select Elements by Face (BF) says whether a face selects what it is of.
-//! A key whose command has nothing to work on does nothing, each key can be given another in Keyboard Shortcuts, and
-//! nothing of it reaches the project.
+//! FE-20: the selection's commands in a family document, over the one selection set
+//! (FE-1). Filter keeps the kinds checked; Select Previous brings back the selection before it was let go or replaced,
+//! without what was deleted since; Select by ID selects what a list of ids and GUIDs names and says what names nothing, and
+//! IDs of Selection shows them; Select Elements by Face says whether a face selects what it is of, and Drag Elements on
+//! Selection whether a drag from a face is a box's or the element's. A command with nothing to work on does nothing, and
+//! nothing of it reaches the project. The commands are run as Find runs them (`BimApp::family_find_action`).
 use super::family_box_select::{BOXES, DIM, EDGE, LINE, boxed, click_with_mods, g, plan, selected, set};
 use super::family_views::{click_family, editor, view};
 use super::*;
 use crate::editor::select_box::Picked;
 use bimcraft_core::family::Expr;
 use bimcraft_core::family::views::{Side, Which};
+
+/// The family document's command `name`, as Find runs it (`BimApp::family_find_action`): what its button does, where the
+/// button is enabled; nothing where the family has it not.
+pub(super) fn command(h: &mut Harness<BimApp>, name: &str) {
+    h.state_mut().family_find_action(name);
+    h.run();
+}
 
 fn editor_mut<'a>(h: &'a mut Harness<'_, BimApp>) -> &'a mut crate::editor::FamilyEditor {
     h.state_mut().active_family_mut().expect("a family open")
@@ -86,9 +92,9 @@ fn filter_counts_the_selection_by_kind_and_keeps_the_kinds_checked() {
         set(vec![Picked::Line(g(LINE)), Picked::Dimension(g(DIM)), Picked::Symbol(0)]),
         "OK keeps what is checked selected"
     );
-    // FF opens it too; Check None and Cancel leave the selection as it was.
-    shortcut(&mut h, "FF");
-    assert!(filtering(&h), "FF");
+    // The command opens it too; Check None and Cancel leave the selection as it was.
+    command(&mut h, "Filter Selection");
+    assert!(filtering(&h), "Filter Selection");
     h.get_by_label("Total selected items: 3");
     press(&mut h, "Check None");
     h.get_by_label("Total selected items: 0");
@@ -96,7 +102,7 @@ fn filter_counts_the_selection_by_kind_and_keeps_the_kinds_checked() {
     assert!(!filtering(&h));
     assert_eq!(selected(&h).len(), 3, "Cancel keeps the selection");
     // Check None, Check All, one cleared: OK keeps the others.
-    shortcut(&mut h, "FF");
+    command(&mut h, "Filter Selection");
     press(&mut h, "Check None");
     press(&mut h, "Check All");
     h.get_by_label("Total selected items: 3");
@@ -115,32 +121,31 @@ fn filter_counts_the_selection_by_kind_and_keeps_the_kinds_checked() {
 }
 
 #[test]
-fn ff_does_nothing_with_nothing_selected_and_none_of_the_keys_work_while_a_form_is_sketched() {
+fn filter_does_nothing_with_nothing_selected_and_none_of_the_commands_work_while_a_form_is_sketched() {
     let mut h = plan();
     let before = project(&h);
     assert!(selected(&h).is_empty());
     assert_eq!(h.query_all_by_label("Filter").count(), 0, "no Filter button with nothing selected");
-    shortcut(&mut h, "FF");
-    assert!(!filtering(&h), "FF with nothing selected");
+    command(&mut h, "Filter Selection");
+    assert!(!filtering(&h), "Filter with nothing selected");
     // The funnel, with nothing selected, opens nothing either.
     press(&mut h, "Filter Selection");
     assert!(!filtering(&h));
-    // PR with no selection before this one, SA and SV with no nested instance selected: nothing.
+    // Select Previous with no selection before this one: nothing.
     click_family(&mut h, [700.0, 400.0, 0.0]);
     assert_eq!(selected(&h), vec![Picked::Form(1)]);
-    for keys in ["PR", "SA", "SV"] {
-        shortcut(&mut h, keys);
-        assert_eq!(selected(&h), vec![Picked::Form(1)], "{keys}");
-    }
+    command(&mut h, "Select Previous");
+    assert_eq!(selected(&h), vec![Picked::Form(1)], "Select Previous");
     // While a form is sketched, the selection's commands wait: its contextual tab has none of them.
     key(&mut h, Key::Escape);
     h.get_by_role_and_label(Role::Button, "Extrusion").click();
     h.run();
     assert!(editor(&h).sketching());
-    for keys in ["FF", "ID", "PR", "SA", "SV"] {
-        shortcut(&mut h, keys);
-        assert!(!filtering(&h) && h.query_by_label("Add to the selection").is_none(), "{keys} while sketching");
-        assert!(editor(&h).sketching(), "{keys}");
+    for name in ["Filter Selection", "Select by ID", "Select Previous"] {
+        assert!(!h.state().family_find_actions().contains(&name), "Find doesn't list {name} while sketching");
+        command(&mut h, name);
+        assert!(!filtering(&h) && h.query_by_label("Add to the selection").is_none(), "{name} while sketching");
+        assert!(editor(&h).sketching(), "{name}");
     }
     assert_eq!(project(&h), before, "nothing of it reaches the project");
 }
@@ -156,26 +161,26 @@ fn pr_brings_back_the_selection_before_this_one_without_what_was_deleted_since()
     // Let go, it comes back.
     key(&mut h, Key::Escape);
     assert!(selected(&h).is_empty());
-    shortcut(&mut h, "PR");
-    assert_eq!(selected(&h), three, "PR after Escape");
+    command(&mut h, "Select Previous");
+    assert_eq!(selected(&h), three, "Select Previous after Escape");
     // Replaced by a click, it comes back, and what it replaced is the previous one: the two change places.
     click_family(&mut h, [-150.0, 900.0, 0.0]);
     let one = vec![Picked::Line(g(LINE))];
     assert_eq!(selected(&h), one, "the reference line alone");
-    shortcut(&mut h, "PR");
-    assert_eq!(selected(&h), three, "PR after another was selected");
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
+    assert_eq!(selected(&h), three, "Select Previous after another was selected");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), one, "and back");
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), three);
-    // Ctrl and Shift change the selection without making it another: PR still brings back the one before.
+    // Ctrl and Shift change the selection without making it another: Select Previous still brings back the one before.
     click_with_mods(&mut h, [-700.0, 400.0, 0.0], Modifiers::SHIFT);
     assert_eq!(selected(&h), set(vec![Picked::Form(1), Picked::Plane(g(EDGE))]));
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), one, "the one before, not the three less one");
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), set(vec![Picked::Form(1), Picked::Plane(g(EDGE))]));
-    // Deleted since: A, the first form, goes; PR brings back the others, B now the first form.
+    // Deleted since: A, the first form, goes; Select Previous brings back the others, B now the first form.
     click_with_mods(&mut h, [-700.0, 400.0, 0.0], Modifiers::COMMAND);
     assert_eq!(selected(&h), three);
     key(&mut h, Key::Escape);
@@ -185,20 +190,21 @@ fn pr_brings_back_the_selection_before_this_one_without_what_was_deleted_since()
     let f = editor(&h).draft_family().unwrap();
     assert_eq!(f.forms.len(), 1, "A deleted");
     assert!(selected(&h).is_empty());
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), set(vec![Picked::Form(0), Picked::Plane(g(EDGE))]), "B, now the first form, and Edge: A is skipped");
     assert!((editor(&h).draft_family().unwrap().forms[0].corners().is_some()), "B is the form left");
-    // Let go and both deleted from the browser's side of things: nothing is left to bring back, and PR does nothing.
+    // Let go and both deleted from the browser's side of things: nothing is left to bring back, and Select Previous does
+    // nothing.
     key(&mut h, Key::Escape);
     editor_mut(&mut h).remove_form(0);
     editor_mut(&mut h).delete_plane(g(EDGE)).unwrap();
     h.run();
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert!(selected(&h).is_empty(), "nothing left to bring back");
-    // The reference line selected and let go is the one PR brings back now.
+    // The reference line selected and let go is the one Select Previous brings back now.
     click_family(&mut h, [-150.0, 900.0, 0.0]);
     key(&mut h, Key::Escape);
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), one);
     assert_eq!(project(&h), before, "nothing of it reaches the project");
 }
@@ -219,8 +225,8 @@ fn id_selects_what_a_list_of_ids_and_guids_names_and_says_what_names_nothing() {
     press(&mut h, "OK");
     assert_eq!(selected(&h), set(vec![Picked::Form(0), Picked::Plane(g(EDGE))]));
     assert!(!h.state().status.error && h.state().status.text.contains("123"), "{}", h.state().status.text);
-    // ID opens it too. A list that names nothing says so, and OK waits; Cancel leaves the selection be.
-    shortcut(&mut h, "ID");
+    // The command opens it too. A list that names nothing says so, and OK waits; Cancel leaves the selection be.
+    command(&mut h, "Select by ID");
     type_into(&mut h, label, "nowhere 99");
     assert!(h.query_by_label("Finds 0; nothing has these: nowhere, 99").is_some());
     h.get_by_label("OK").click();
@@ -229,7 +235,7 @@ fn id_selects_what_a_list_of_ids_and_guids_names_and_says_what_names_nothing() {
     press(&mut h, "Cancel");
     assert_eq!(selected(&h).len(), 2);
     // Added to the selection: B by its GUID without its dashes, the dimension by its own.
-    shortcut(&mut h, "ID");
+    command(&mut h, "Select by ID");
     type_into(&mut h, label, &format!("{} {DIM}", b.to_string().replace('-', "")));
     assert!(h.query_by_label("Finds 2.").is_some());
     pick(&mut h, Role::CheckBox, "Add to the selection");
@@ -260,7 +266,7 @@ fn id_selects_what_a_list_of_ids_and_guids_names_and_says_what_names_nothing() {
     assert!(h.query_all_by_label("\u{2014}").count() > 0 && h.query_all_by_label(&drawn.to_string()).count() > 0, "no id yet, its GUID");
     press(&mut h, "Close");
     key(&mut h, Key::Escape);
-    shortcut(&mut h, "ID");
+    command(&mut h, "Select by ID");
     type_into(&mut h, label, &drawn.to_string());
     press(&mut h, "OK");
     assert_eq!(selected(&h), vec![Picked::Plane(drawn)]);
@@ -279,153 +285,13 @@ fn small_file(dir: &std::path::Path) -> std::path::PathBuf {
 
 /// An instance of Small's type `type_name` placed by Component at `at` of the floor plan.
 fn place(h: &mut Harness<BimApp>, type_name: &str, at: [f64; 3]) {
-    place_of(h, "Small", type_name, at);
-}
-
-/// A family of a symbolic line alone, to nest: it builds nothing, and a plan draws its line.
-fn mark_file(dir: &std::path::Path) -> std::path::PathBuf {
-    let path = dir.join("Mark.json");
-    let family = json!({"name": "Mark", "category": "generic", "types": {"M": {}}, "symbols": [{"line": [[0, 0], [200, 0]]}]});
-    std::fs::write(&path, family.to_string()).unwrap();
-    path
-}
-
-/// An instance of nested family `family`'s type `type_name` placed by Component at `at` of the floor plan.
-fn place_of(h: &mut Harness<BimApp>, family: &str, type_name: &str, at: [f64; 3]) {
-    shortcut(h, "CM");
+    editor_mut(h).component_tool();
+    h.run();
     assert!(editor(h).placing.is_some(), "Component");
-    editor_mut(h).placing = Some((family.into(), type_name.into()));
+    editor_mut(h).placing = Some(("Small".into(), type_name.into()));
     let pos = editor(h).views.screen_of(at).expect("the floor plan shows");
     click_at(h, pos);
     h.run();
-}
-
-#[test]
-fn sa_and_sv_select_the_nested_instances_of_the_selected_ones_family_and_type() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut h = plan();
-    let before = project(&h);
-    let doc = h.state().active_doc().expect("a family document");
-    h.state_mut().nest_family_file(doc, &small_file(dir.path()));
-    h.run();
-    assert_eq!(editor(&h).nested.len(), 1, "Small is loaded into the family");
-    // Three of type Short and one of Long in a row in front of the boxes; the second Short switched off.
-    for (type_name, x) in [("Short", 200.0), ("Short", 600.0), ("Short", 1000.0), ("Long", 1400.0)] {
-        place(&mut h, type_name, [x, -400.0, 0.0]);
-    }
-    assert_eq!(editor(&h).nested_instances.len(), 4);
-    editor_mut(&mut h).nested_instances[1].visible = Some(Expr::Number(0.0));
-    h.run();
-    key(&mut h, Key::Escape);
-    // One selected: SA takes those of its type the view shows, SV all of them.
-    click_family(&mut h, [250.0, -350.0, 0.0]);
-    assert_eq!(selected(&h), vec![Picked::Nested(0)]);
-    shortcut(&mut h, "SA");
-    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(2)], "SA: visible in view");
-    shortcut(&mut h, "SV");
-    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)], "SV: in entire project");
-    // Another type is another: Long alone.
-    click_family(&mut h, [1500.0, -350.0, 0.0]);
-    assert_eq!(selected(&h), vec![Picked::Nested(3)]);
-    shortcut(&mut h, "SV");
-    assert_eq!(selected(&h), vec![Picked::Nested(3)]);
-    // With a form among them, the instances of the nested one's type are the selection, as the project's SA.
-    click_with_mods(&mut h, [700.0, 400.0, 0.0], Modifiers::COMMAND);
-    click_with_mods(&mut h, [1050.0, -350.0, 0.0], Modifiers::COMMAND);
-    assert_eq!(selected(&h), set(vec![Picked::Form(1), Picked::Nested(2), Picked::Nested(3)]));
-    shortcut(&mut h, "SA");
-    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(2), Picked::Nested(3)], "of each type selected");
-    // PR brings back what SA replaced.
-    shortcut(&mut h, "PR");
-    assert_eq!(selected(&h), set(vec![Picked::Form(1), Picked::Nested(2), Picked::Nested(3)]));
-    // A form alone has no type: nothing.
-    click_family(&mut h, [700.0, 400.0, 0.0]);
-    shortcut(&mut h, "SA");
-    shortcut(&mut h, "SV");
-    assert_eq!(selected(&h), vec![Picked::Form(1)]);
-    // The Project Browser's menu on a nested family's type asks the same of the type, as the project's does on a type: with
-    // none of its instances selected.
-    for (scope, found) in [
-        ("Visible in View", vec![Picked::Nested(0), Picked::Nested(2)]),
-        ("In Entire Family", vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)]),
-    ] {
-        click_family(&mut h, [700.0, 400.0, 0.0]);
-        h.get_by_label("Short").scroll_to_me();
-        h.run();
-        let at = h.get_by_label("Short").rect().center();
-        right_click_at(&mut h, at);
-        choose_item(&mut h, "Select All Instances");
-        // The whole of it is the family: there is no project here to take them from.
-        assert!(h.query_by_label("In Entire Project").is_none(), "no In Entire Project in a family");
-        choose_item(&mut h, scope);
-        assert_eq!(selected(&h), found, "the browser's {scope}");
-    }
-    let at = h.get_by_label("Long").rect().center();
-    right_click_at(&mut h, at);
-    choose_item(&mut h, "Select All Instances");
-    choose_item(&mut h, "In Entire Family");
-    assert_eq!(selected(&h), vec![Picked::Nested(3)], "the other type's");
-    // In {3D} and an elevation too: the keys are the document's, not a view's.
-    for which in [None, Some(Which::Elevation(Side::Front))] {
-        view(&mut h, which);
-        editor_mut(&mut h).select_nested(Some(3));
-        h.run();
-        shortcut(&mut h, "SA");
-        assert_eq!(selected(&h), vec![Picked::Nested(3)], "{which:?}");
-        editor_mut(&mut h).select_nested(Some(2));
-        h.run();
-        shortcut(&mut h, "SV");
-        assert_eq!(selected(&h).len(), 3, "{which:?}");
-    }
-    assert_eq!(project(&h), before, "nothing of it reaches the project");
-}
-
-#[test]
-fn each_of_the_selections_keys_can_be_given_another_in_keyboard_shortcuts() {
-    use crate::editor::keys::FAMILY_SHORTCUTS;
-    let mut h = plan();
-    let before = project(&h);
-    for (keys, action) in [
-        ("FF", "Filter Selection"),
-        ("PR", "Select Previous"),
-        ("ID", "Select by ID"),
-        ("SA", "Select All Instances"),
-        ("SV", "Select All Instances: In Entire Family"),
-        ("BF", "Select Elements by Face"),
-    ] {
-        assert!(FAMILY_SHORTCUTS.contains(&(keys, action)), "{keys} is {action} in the family's table");
-        assert_eq!(crate::shortcuts::resolve_action(action), Some(action), "{action} is an action a key can be given");
-    }
-    // Made in the dialog over the family's tab: QF filters, QB brings the selection back, QI selects by ID.
-    for (keys, action) in [("QF", "Filter Selection"), ("QB", "Select Previous"), ("QI", "Select by ID")] {
-        super::shortcuts_kept::add_in_the_dialog(&mut h, keys, action);
-        key(&mut h, Key::Escape);
-        assert!(!h.state().show_shortcuts);
-    }
-    boxed(&mut h, [400.0, 700.0, 0.0], [1000.0, 100.0, 0.0], Modifiers::NONE);
-    assert_eq!(selected(&h), vec![Picked::Form(1)]);
-    shortcut(&mut h, "QF");
-    assert!(filtering(&h), "QF: Filter");
-    press(&mut h, "Cancel");
-    key(&mut h, Key::Escape);
-    assert!(selected(&h).is_empty());
-    shortcut(&mut h, "QB");
-    assert_eq!(selected(&h), vec![Picked::Form(1)], "QB: Select Previous");
-    shortcut(&mut h, "QI");
-    assert!(h.query_by_label("Add to the selection").is_some(), "QI: Select by ID");
-    press(&mut h, "Cancel");
-    // On the project's tab the family's commands do nothing, by their own keys or the ones made.
-    press(&mut h, "Level 1");
-    assert!(h.state().active_family().is_none(), "the project's tab");
-    for keys in ["FF", "PR", "ID", "SV", "QF", "QB", "QI"] {
-        h.state_mut().typed.clear();
-        shortcut(&mut h, keys);
-        assert_eq!(project(&h), before, "{keys} on the project's tab");
-        assert_eq!(h.state().tool, Tool::Modify, "{keys}");
-    }
-    for name in ["Filter Selection", "Select Previous", "Select by ID", "Select All Instances: In Entire Family"] {
-        assert!(h.state().find_matches(name).iter().all(|(label, ..)| label != name), "Find lists {name} on the project");
-    }
 }
 
 #[test]
@@ -434,16 +300,16 @@ fn the_selections_commands_are_not_an_adaptive_familys() {
     editor_mut(&mut h).modeller.selection = vec![points[0].clone()];
     h.run();
     assert!(painted_text(&h).contains(&":1".to_string()), "the status bar counts the point selected");
-    for keys in ["FF", "PR", "ID", "SA", "SV"] {
-        shortcut(&mut h, keys);
-        assert!(!filtering(&h) && h.query_by_label("Add to the selection").is_none(), "{keys} in an adaptive family");
-        assert_eq!(editor(&h).modeller.selection.len(), 1, "{keys}");
-        assert_eq!(h.state().tool, Tool::Modify, "{keys}: no project tool");
+    for name in ["Filter Selection", "Select Previous", "Select by ID"] {
+        command(&mut h, name);
+        assert!(!filtering(&h) && h.query_by_label("Add to the selection").is_none(), "{name} in an adaptive family");
+        assert_eq!(editor(&h).modeller.selection.len(), 1, "{name}");
+        assert_eq!(h.state().tool, Tool::Modify, "{name}: no project tool");
     }
     assert_eq!(h.query_all_by_label("Filter").count(), 0);
 }
 
-/// BF, Revit's Select Elements by Face: on, a face selects what it is of, by a click and by a crossing box drawn inside it;
+/// Select Elements by Face: on, a face selects what it is of, by a click and by a crossing box drawn inside it;
 /// off, only an edge of its outline does. A box is drawn from inside the face of what isn't selected, either way.
 #[test]
 fn select_elements_by_face_decides_whether_a_face_selects_by_a_click_and_by_a_crossing_box() {
@@ -466,7 +332,7 @@ fn select_elements_by_face_decides_whether_a_face_selects_by_a_click_and_by_a_cr
     boxed(&mut h, [-650.0, 450.0, 0.0], [-750.0, 350.0, 0.0], Modifiers::NONE);
     boxed(&mut h, [750.0, 450.0, 0.0], [650.0, 350.0, 0.0], Modifiers::COMMAND);
     assert_eq!(selected(&h), vec![Picked::Form(0), Picked::Form(1)], "Ctrl adds");
-    // From the face of one selected no box is drawn: its drag is its own, and moves the selection (FE-7); Undo puts it back.
+    // From the face of one selected no box is drawn: its drag is its own, and moves the selection; Undo puts it back.
     let forms = |h: &Harness<BimApp>| editor(h).draft_family().unwrap().forms;
     let unmoved = forms(&h);
     boxed(&mut h, [750.0, 450.0, 0.0], [650.0, 350.0, 0.0], Modifiers::NONE);
@@ -475,9 +341,9 @@ fn select_elements_by_face_decides_whether_a_face_selects_by_a_click_and_by_a_cr
     h.state_mut().family_undo();
     h.run();
     assert_eq!(forms(&h), unmoved);
-    // BF turns it off: a face selects nothing, by a click or by a crossing box; an edge still does.
-    shortcut(&mut h, "BF");
-    assert!(!h.state().select_by_face, "BF");
+    // The command turns it off: a face selects nothing, by a click or by a crossing box; an edge still does.
+    command(&mut h, "Select Elements by Face");
+    assert!(!h.state().select_by_face, "Select Elements by Face");
     key(&mut h, Key::Escape);
     click_family(&mut h, [700.0, 400.0, 0.0]);
     assert!(selected(&h).is_empty(), "off, a click on a face selects nothing");
@@ -505,7 +371,7 @@ fn select_elements_by_face_decides_whether_a_face_selects_by_a_click_and_by_a_cr
     key(&mut h, Key::Escape);
     boxed(&mut h, [-650.0, 0.0, 350.0], [-750.0, 0.0, 250.0], Modifiers::NONE);
     assert_eq!(selected(&h), vec![Picked::Form(0)], "a crossing inside A's face in the Front elevation");
-    shortcut(&mut h, "BF");
+    command(&mut h, "Select Elements by Face");
     click_family(&mut h, [700.0, 0.0, 300.0]);
     assert!(selected(&h).is_empty(), "off, in an elevation too");
     click_family(&mut h, [700.0, 0.0, 600.0]);
@@ -522,15 +388,16 @@ fn select_elements_by_face_is_greyed_where_it_changes_nothing_and_is_kept_with_t
     h.state_mut().use_settings(settings.clone());
     h.run();
     assert!(h.state().select_by_face, "on, in a settings file that says nothing of it");
-    // {3D} takes a form by its face either way, as the project's 3D view does: there the toggle is greyed and BF does nothing.
+    // {3D} takes a form by its face either way, as the project's 3D view does: there the toggle is greyed and Find hasn't
+    // the command.
     view(&mut h, None);
-    shortcut(&mut h, "BF");
+    assert!(!h.state().family_find_actions().contains(&"Select Elements by Face"));
     h.get_by_label("Select Elements by Face").click();
     h.run();
     assert!(h.state().select_by_face, "greyed in {{3D}}");
     // In a plan it is the window's, kept in the settings file and not in the family or the project.
     view(&mut h, Some(Which::Plan));
-    shortcut(&mut h, "BF");
+    press(&mut h, "Select Elements by Face");
     assert!(!h.state().select_by_face);
     let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(kept["select_by_face"], false, "{kept}");
@@ -541,24 +408,24 @@ fn select_elements_by_face_is_greyed_where_it_changes_nothing_and_is_kept_with_t
     h.get_by_role_and_label(Role::Button, "Extrusion").click();
     h.run();
     assert!(editor(&h).sketching());
-    shortcut(&mut h, "BF");
+    h.get_by_label("Select Elements by Face").click();
+    h.run();
     assert!(!h.state().select_by_face, "greyed while sketching");
-    // An adaptive family selects its own way: no toggle, and BF does nothing.
+    // An adaptive family selects its own way: no toggle, and Find hasn't the command.
     let (mut h, ..) = super::family_temporary_hide::adaptive();
     let was = h.state().select_by_face;
     assert_eq!(h.query_all_by_label("Select Elements by Face").count(), 0, "no toggle in an adaptive family");
-    shortcut(&mut h, "BF");
+    command(&mut h, "Select Elements by Face");
     assert_eq!(h.state().select_by_face, was);
     // On the project's tab neither: its views pick as they always have.
-    let mut h = app(BOX);
+    let h = app(BOX);
     assert_eq!(h.query_all_by_label("Select Elements by Face").count(), 0, "no toggle on a project's tab");
-    shortcut(&mut h, "BF");
     assert!(h.state().select_by_face);
 }
 
-/// Drag Elements on Selection, beside BF: off (at first), a drag from the face of a form not selected draws a box, as since
-/// FE-20; on, it selects the form and moves it, as a drag from its edge does, and a nested instance's face the same. With BF
-/// off a face picks nothing, so it changes nothing: a box from a face, an edge still the element's. A form the view leaves out
+/// Drag Elements on Selection, beside Select Elements by Face: off (at first), a drag from the face of a form not selected draws a box, a face being
+/// the box's to begin in; on, it selects the form and moves it, as a drag from its edge does, and a nested instance's face the same. With
+/// Select Elements by Face off a face picks nothing, so it changes nothing: a box from a face, an edge still the element's. A form the view leaves out
 /// is taken by neither.
 #[test]
 fn drag_elements_on_selection_lets_a_drag_from_a_face_not_selected_select_and_move_it() {
@@ -600,20 +467,21 @@ fn drag_elements_on_selection_lets_a_drag_from_a_face_not_selected_select_and_mo
     boxed(&mut h, [400.0, 700.0, 0.0], [1000.0, 100.0, 0.0], Modifiers::NONE);
     assert_eq!(selected(&h), vec![Picked::Form(1)], "a window from nothing round B");
     assert_eq!(forms(&h), unmoved);
-    // BF off: a face picks nothing, so a drag from it is a box again; an edge still selects its form and moves it.
-    shortcut(&mut h, "BF");
+    // Select Elements by Face off: a face picks nothing, so a drag from it is a box again; an edge still selects its form and
+    // moves it.
+    command(&mut h, "Select Elements by Face");
     assert!(!h.state().select_by_face && h.state().drag_on_selection);
-    assert!(!h.state().prompt().contains("Drag a face"), "BF off, the prompt says nothing of faces: {}", h.state().prompt());
+    assert!(!h.state().prompt().contains("Drag a face"), "by face off, the prompt says nothing of faces: {}", h.state().prompt());
     key(&mut h, Key::Escape);
     boxed(&mut h, [-750.0, 350.0, 0.0], [-650.0, 450.0, 0.0], Modifiers::NONE);
-    assert!(selected(&h).is_empty(), "BF off, a box from A's face");
-    assert_eq!(forms(&h), unmoved, "BF off, nothing moved");
+    assert!(selected(&h).is_empty(), "by face off, a box from A's face");
+    assert_eq!(forms(&h), unmoved, "by face off, nothing moved");
     boxed(&mut h, [-500.0, 400.0, 0.0], [-500.0, 100.0, 0.0], Modifiers::NONE);
-    assert_eq!(selected(&h), vec![Picked::Form(0)], "BF off, A by its edge");
+    assert_eq!(selected(&h), vec![Picked::Form(0)], "by face off, A by its edge");
     assert_ne!(forms(&h)[0], unmoved[0], "and moved");
     h.state_mut().family_undo();
     h.run();
-    shortcut(&mut h, "BF");
+    command(&mut h, "Select Elements by Face");
     assert!(h.state().select_by_face);
     // A form hidden for now (HH) is taken by neither its face nor a drag from it: a box, which moves nothing.
     click_family(&mut h, [-700.0, 400.0, 0.0]);
@@ -644,11 +512,10 @@ fn drag_elements_on_selection_lets_a_drag_from_a_face_not_selected_select_and_mo
     assert_eq!(project(&h), before, "nothing of it reaches the project");
 }
 
-/// Drag Elements on Selection is the window's, as BF is: kept in the settings file, carried to a new project's family tabs,
-/// greyed in {3D} and while a form is sketched, absent from an adaptive family and a project's tab. Revit gives it no key;
-/// Keyboard Shortcuts can.
+/// Drag Elements on Selection is the window's, as Select Elements by Face is: kept in the settings file, carried to a new
+/// project's family tabs, greyed in {3D} and while a form is sketched, absent from an adaptive family and a project's tab.
 #[test]
-fn drag_elements_on_selection_is_kept_with_the_settings_has_no_key_and_is_greyed_as_bf_is() {
+fn drag_elements_on_selection_is_kept_with_the_settings_and_is_greyed_as_select_by_face_is() {
     let dir = tempfile::tempdir().unwrap();
     let settings = dir.path().join("settings.json");
     std::fs::write(&settings, "{}").unwrap();
@@ -656,23 +523,19 @@ fn drag_elements_on_selection_is_kept_with_the_settings_has_no_key_and_is_greyed
     h.state_mut().use_settings(settings.clone());
     h.run();
     assert!(!h.state().drag_on_selection, "off, in a settings file that says nothing of it");
-    assert!(crate::editor::keys::FAMILY_SHORTCUTS.iter().all(|(_, a)| *a != "Drag Elements on Selection"), "no key of Revit's");
-    assert!(crate::shortcuts::ACTIONS.contains(&"Drag Elements on Selection"), "Keyboard Shortcuts offers it");
-    assert!(crate::editor::keys::FAMILY_KEYLESS.contains(&"Drag Elements on Selection"), "a family command with no key");
-    // A key made for it toggles it, on a family's tab.
-    h.state_mut().custom_shortcuts.insert("QD".into(), "Drag Elements on Selection".into());
-    shortcut(&mut h, "QD");
-    assert!(h.state().drag_on_selection, "QD, made in Keyboard Shortcuts");
+    // Find's command toggles it, on a family's tab.
+    command(&mut h, "Drag Elements on Selection");
+    assert!(h.state().drag_on_selection, "Find's command");
     let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(kept["drag_on_selection"], true, "{kept}");
     let mut again = app("");
     again.state_mut().use_settings(settings);
     assert!(again.state().drag_on_selection, "the next session begins as this one ended");
-    // {3D}: greyed, and its key does nothing.
+    // {3D}: greyed, and Find hasn't the command.
     view(&mut h, None);
     h.get_by_label("Drag Elements on Selection").click();
     h.run();
-    shortcut(&mut h, "QD");
+    command(&mut h, "Drag Elements on Selection");
     assert!(h.state().drag_on_selection, "greyed in {{3D}}");
     // While a form is sketched: the same.
     view(&mut h, Some(Which::Plan));
@@ -681,7 +544,7 @@ fn drag_elements_on_selection_is_kept_with_the_settings_has_no_key_and_is_greyed
     assert!(editor(&h).sketching());
     h.get_by_label("Drag Elements on Selection").click();
     h.run();
-    shortcut(&mut h, "QD");
+    command(&mut h, "Drag Elements on Selection");
     assert!(h.state().drag_on_selection, "greyed while sketching");
     // A new project (File > New) keeps it, and so does the next family opened.
     h.state_mut().reopened();
@@ -718,11 +581,11 @@ fn the_selections_dialogs_and_status_bar_in_the_three_looks() {
         };
         all_six(&mut h);
         shot(&mut h, "several");
-        shortcut(&mut h, "FF");
+        command(&mut h, "Filter Selection");
         shot(&mut h, "filter");
         press(&mut h, "Cancel");
-        shortcut(&mut h, "BF");
-        shortcut(&mut h, "ID");
+        command(&mut h, "Select Elements by Face");
+        command(&mut h, "Select by ID");
         type_into(&mut h, "IDs, GUIDs or IFC GlobalIds, as many as you like:", &format!("{EDGE} 123"));
         shot(&mut h, "by-id-and-face-off");
         press(&mut h, "Cancel");
@@ -815,33 +678,33 @@ fn pr_after_an_undo_brings_back_the_form_that_was_selected_not_the_one_now_in_it
         h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
         h.run();
     };
-    // B selected and let go, then A selected and deleted: B is the first form now, and the one PR would bring back.
+    // B selected and let go, then A selected and deleted: B is the first form now, and the one Select Previous would bring back.
     click_family(&mut h, [700.0, 400.0, 0.0]);
     assert_eq!(selected(&h), vec![Picked::Form(1)]);
     key(&mut h, Key::Escape);
     click_family(&mut h, [-700.0, 400.0, 0.0]);
     key(&mut h, Key::Delete);
     assert_eq!(editor(&h).draft_family().unwrap().forms.len(), 1, "A deleted");
-    // Undo puts A back in the first place: PR brings back B, in the second, not A.
+    // Undo puts A back in the first place: Select Previous brings back B, in the second, not A.
     undo(&mut h);
     assert_eq!(editor(&h).draft_family().unwrap().forms.len(), 2, "A back");
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), vec![Picked::Form(1)], "B, where it is now");
-    // Move Up, undone: B let go, moved up to the first place and back by Undo, is still the one PR brings back.
+    // Move Up, undone: B let go, moved up to the first place and back by Undo, is still the one Select Previous brings back.
     key(&mut h, Key::Escape);
     editor_mut(&mut h).move_form(1, -1);
     h.run();
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), vec![Picked::Form(0)], "B, moved up");
     key(&mut h, Key::Escape);
     undo(&mut h);
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), vec![Picked::Form(1)], "B, back in the second place");
-    // Redo moves it up again, and PR follows it.
+    // Redo moves it up again, and Select Previous follows it.
     key(&mut h, Key::Escape);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
     h.run();
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), vec![Picked::Form(0)], "B, moved up again by Redo");
     // A plane is followed by its GUID as it always was, and the symbol by its own, through an undo that left it be.
     boxed(&mut h, [-200.0, -600.0, 0.0], [200.0, -800.0, 0.0], Modifiers::NONE);
@@ -849,73 +712,8 @@ fn pr_after_an_undo_brings_back_the_form_that_was_selected_not_the_one_now_in_it
     assert_eq!(selected(&h), set(vec![Picked::Plane(g(EDGE)), Picked::Symbol(0)]));
     key(&mut h, Key::Escape);
     undo(&mut h);
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), set(vec![Picked::Plane(g(EDGE)), Picked::Symbol(0)]), "the plane and the symbol");
-}
-
-/// SA's Visible in View is what the view in front shows: not an instance its Visibility Settings leave out of that view, and
-/// in a plan an instance of a family of symbols alone, which builds nothing. Where the view shows none, the selection stays.
-#[test]
-fn sa_takes_what_the_view_in_front_shows_and_keeps_the_selection_where_it_shows_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut h = plan();
-    let before = project(&h);
-    let doc = h.state().active_doc().expect("a family document");
-    h.state_mut().nest_family_file(doc, &small_file(dir.path()));
-    h.state_mut().nest_family_file(doc, &mark_file(dir.path()));
-    h.run();
-    assert_eq!(editor(&h).nested.len(), 2, "Small and Mark are loaded into the family");
-    // Three Shorts in front of the boxes, the third left out of Front and Back by its Visibility Settings; two Marks.
-    for x in [200.0, 600.0, 1000.0] {
-        place(&mut h, "Short", [x, -400.0, 0.0]);
-    }
-    for x in [200.0, 600.0] {
-        place_of(&mut h, "Mark", "M", [x, -950.0, 0.0]);
-    }
-    editor_mut(&mut h).nested_instances[2].visibility = Some(bimcraft_core::family::Visibility { front_back: false, ..Default::default() });
-    h.run();
-    let pick = |h: &mut Harness<BimApp>, i: usize| {
-        editor_mut(h).select_nested(Some(i));
-        h.run();
-    };
-    // The plan shows all three Shorts.
-    pick(&mut h, 0);
-    shortcut(&mut h, "SA");
-    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)], "the plan shows all three");
-    // Front doesn't show the third: SA leaves it out there, SV takes it.
-    view(&mut h, Some(Which::Elevation(Side::Front)));
-    pick(&mut h, 0);
-    shortcut(&mut h, "SA");
-    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1)], "Front leaves the third out");
-    shortcut(&mut h, "SV");
-    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)], "SV: all of them");
-    // Left shows it.
-    view(&mut h, Some(Which::Elevation(Side::Left)));
-    pick(&mut h, 0);
-    shortcut(&mut h, "SA");
-    assert_eq!(selected(&h).len(), 3, "Left shows all three");
-    // A family of symbols alone builds nothing: the plan draws its instances' lines, and SA takes them there.
-    view(&mut h, Some(Which::Plan));
-    pick(&mut h, 3);
-    shortcut(&mut h, "SA");
-    assert_eq!(selected(&h), vec![Picked::Nested(3), Picked::Nested(4)], "the plan draws the Marks");
-    // An elevation and {3D} draw none of them: SA finds nothing there, and the selection stays as it was.
-    for which in [Some(Which::Elevation(Side::Front)), None] {
-        view(&mut h, which);
-        pick(&mut h, 3);
-        shortcut(&mut h, "SA");
-        assert_eq!(selected(&h), vec![Picked::Nested(3)], "{which:?} shows no Mark: the selection stays");
-    }
-    // The Project Browser's menu on a type none is placed of keeps the selection too.
-    view(&mut h, Some(Which::Plan));
-    h.get_by_label("Long").scroll_to_me();
-    h.run();
-    let at = h.get_by_label("Long").rect().center();
-    right_click_at(&mut h, at);
-    choose_item(&mut h, "Select All Instances");
-    choose_item(&mut h, "In Entire Family");
-    assert_eq!(selected(&h), vec![Picked::Nested(3)], "no Long is placed: the selection stays");
-    assert_eq!(project(&h), before, "nothing of it reaches the project");
 }
 
 /// An L-shaped extrusion, its inner corner at (600, 600): the two edges that meet there run back into what its hull spans,
@@ -1127,9 +925,9 @@ fn pr_keeps_symbols_and_nested_instances_an_undo_didnt_touch() {
     h.state_mut().family_undo();
     h.run();
     assert_eq!(editor(&h).draft_family().unwrap().forms.len(), 2, "B back");
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), vec![Picked::Symbol(0), Picked::Nested(0)], "the symbol and the instance, as they were");
-    // Undone again past the instance's placing: it is gone, and goes from what PR brings back; the symbol stays.
+    // Undone again past the instance's placing: it is gone, and goes from what Select Previous brings back; the symbol stays.
     key(&mut h, Key::Escape);
     for _ in 0..4 {
         if editor(&h).draft_family().unwrap().nested_instances.is_empty() {
@@ -1139,25 +937,218 @@ fn pr_keeps_symbols_and_nested_instances_an_undo_didnt_touch() {
         h.run();
     }
     assert!(editor(&h).draft_family().unwrap().nested_instances.is_empty(), "the placing undone");
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(selected(&h), vec![Picked::Symbol(0)], "the symbol alone");
 }
 
-/// Undo takes a connector placed since away again, and Redo puts it back, as for every other part of the family: the
-/// document's history holds the connectors, and a step restores them.
+/// A family of a symbolic line alone, to nest: it builds nothing, and a plan draws its line.
+fn mark_file(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("Mark.json");
+    let family = json!({"name": "Mark", "category": "generic", "types": {"M": {}}, "symbols": [{"line": [[0, 0], [200, 0]]}]});
+    std::fs::write(&path, family.to_string()).unwrap();
+    path
+}
+
+/// An instance of nested family `family`'s type `type_name` placed by Component at `at` of the floor plan.
+fn place_of(h: &mut Harness<BimApp>, family: &str, type_name: &str, at: [f64; 3]) {
+    editor_mut(h).component_tool();
+    h.run();
+    assert!(editor(h).placing.is_some(), "Component");
+    editor_mut(h).placing = Some((family.into(), type_name.into()));
+    let pos = editor(h).views.screen_of(at).expect("the floor plan shows");
+    click_at(h, pos);
+    h.run();
+}
+
 #[test]
-fn undo_and_redo_take_a_connector_away_and_put_it_back() {
+fn sa_and_sv_select_the_nested_instances_of_the_selected_ones_family_and_type() {
+    let dir = tempfile::tempdir().unwrap();
     let mut h = plan();
-    let before = editor(&h).draft_family().unwrap().connectors.len();
-    editor_mut(&mut h).add_connector(bimcraft_core::family::ConnectorKind::Pipe);
+    let before = project(&h);
+    let doc = h.state().active_doc().expect("a family document");
+    h.state_mut().nest_family_file(doc, &small_file(dir.path()));
     h.run();
-    assert_eq!(editor(&h).draft_family().unwrap().connectors.len(), before + 1, "placed");
-    assert_eq!(selected(&h), vec![Picked::Connector(before)]);
-    h.state_mut().family_undo();
+    assert_eq!(editor(&h).nested.len(), 1, "Small is loaded into the family");
+    // Three of type Short and one of Long in a row in front of the boxes; the second Short switched off.
+    for (type_name, x) in [("Short", 200.0), ("Short", 600.0), ("Short", 1000.0), ("Long", 1400.0)] {
+        place(&mut h, type_name, [x, -400.0, 0.0]);
+    }
+    assert_eq!(editor(&h).nested_instances.len(), 4);
+    editor_mut(&mut h).nested_instances[1].visible = Some(Expr::Number(0.0));
     h.run();
-    assert_eq!(editor(&h).draft_family().unwrap().connectors.len(), before, "undone: gone");
-    assert!(selected(&h).is_empty(), "and gone from the selection");
-    h.state_mut().family_redo();
+    key(&mut h, Key::Escape);
+    // One selected: SA takes those of its type the view shows, SV all of them.
+    click_family(&mut h, [250.0, -350.0, 0.0]);
+    assert_eq!(selected(&h), vec![Picked::Nested(0)]);
+    shortcut(&mut h, "SA");
+    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(2)], "SA: visible in view");
+    shortcut(&mut h, "SV");
+    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)], "SV: in entire project");
+    // Another type is another: Long alone.
+    click_family(&mut h, [1500.0, -350.0, 0.0]);
+    assert_eq!(selected(&h), vec![Picked::Nested(3)]);
+    shortcut(&mut h, "SV");
+    assert_eq!(selected(&h), vec![Picked::Nested(3)]);
+    // With a form among them, the instances of the nested one's type are the selection, as the project's SA.
+    click_with_mods(&mut h, [700.0, 400.0, 0.0], Modifiers::COMMAND);
+    click_with_mods(&mut h, [1050.0, -350.0, 0.0], Modifiers::COMMAND);
+    assert_eq!(selected(&h), set(vec![Picked::Form(1), Picked::Nested(2), Picked::Nested(3)]));
+    shortcut(&mut h, "SA");
+    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(2), Picked::Nested(3)], "of each type selected");
+    // PR brings back what SA replaced.
+    shortcut(&mut h, "PR");
+    assert_eq!(selected(&h), set(vec![Picked::Form(1), Picked::Nested(2), Picked::Nested(3)]));
+    // A form alone has no type: nothing.
+    click_family(&mut h, [700.0, 400.0, 0.0]);
+    shortcut(&mut h, "SA");
+    shortcut(&mut h, "SV");
+    assert_eq!(selected(&h), vec![Picked::Form(1)]);
+    // The Project Browser's menu on a nested family's type asks the same of the type, as the project's does on a type: with
+    // none of its instances selected.
+    for (scope, found) in [
+        ("Visible in View", vec![Picked::Nested(0), Picked::Nested(2)]),
+        ("In Entire Family", vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)]),
+    ] {
+        click_family(&mut h, [700.0, 400.0, 0.0]);
+        h.get_by_label("Short").scroll_to_me();
+        h.run();
+        let at = h.get_by_label("Short").rect().center();
+        right_click_at(&mut h, at);
+        choose_item(&mut h, "Select All Instances");
+        // The whole of it is the family: there is no project here to take them from.
+        assert!(h.query_by_label("In Entire Project").is_none(), "no In Entire Project in a family");
+        choose_item(&mut h, scope);
+        assert_eq!(selected(&h), found, "the browser's {scope}");
+    }
+    let at = h.get_by_label("Long").rect().center();
+    right_click_at(&mut h, at);
+    choose_item(&mut h, "Select All Instances");
+    choose_item(&mut h, "In Entire Family");
+    assert_eq!(selected(&h), vec![Picked::Nested(3)], "the other type's");
+    // In {3D} and an elevation too: the keys are the document's, not a view's.
+    for which in [None, Some(Which::Elevation(Side::Front))] {
+        view(&mut h, which);
+        editor_mut(&mut h).select_nested(Some(3));
+        h.run();
+        shortcut(&mut h, "SA");
+        assert_eq!(selected(&h), vec![Picked::Nested(3)], "{which:?}");
+        editor_mut(&mut h).select_nested(Some(2));
+        h.run();
+        shortcut(&mut h, "SV");
+        assert_eq!(selected(&h).len(), 3, "{which:?}");
+    }
+    assert_eq!(project(&h), before, "nothing of it reaches the project");
+}
+
+#[test]
+fn each_of_the_selections_keys_can_be_given_another_in_keyboard_shortcuts() {
+    use crate::editor::keys::FAMILY_SHORTCUTS;
+    let mut h = plan();
+    let before = project(&h);
+    for (keys, action) in [
+        ("FF", "Filter Selection"),
+        ("PR", "Select Previous"),
+        ("ID", "Select by ID"),
+        ("SA", "Select All Instances"),
+        ("SV", "Select All Instances: In Entire Family"),
+        ("BF", "Select Elements by Face"),
+    ] {
+        assert!(FAMILY_SHORTCUTS.contains(&(keys, action)), "{keys} is {action} in the family's table");
+        assert!(crate::shortcuts::resolve_action(action).is_some(), "{action} is an action a key can be given");
+    }
+    // Made in the dialog over the family's tab: QF filters, QB brings the selection back, QI selects by ID.
+    for (keys, action) in [("QF", "Filter Selection"), ("QB", "Select Previous"), ("QI", "Select by ID")] {
+        super::shortcuts_kept::add_in_the_dialog(&mut h, keys, action);
+        key(&mut h, Key::Escape);
+        assert!(!h.state().show_shortcuts);
+    }
+    boxed(&mut h, [400.0, 700.0, 0.0], [1000.0, 100.0, 0.0], Modifiers::NONE);
+    assert_eq!(selected(&h), vec![Picked::Form(1)]);
+    shortcut(&mut h, "QF");
+    assert!(filtering(&h), "QF: Filter");
+    press(&mut h, "Cancel");
+    key(&mut h, Key::Escape);
+    assert!(selected(&h).is_empty());
+    shortcut(&mut h, "QB");
+    assert_eq!(selected(&h), vec![Picked::Form(1)], "QB: Select Previous");
+    shortcut(&mut h, "QI");
+    assert!(h.query_by_label("Add to the selection").is_some(), "QI: Select by ID");
+    press(&mut h, "Cancel");
+    // On the project's tab the family's commands do nothing, by their own keys or the ones made.
+    press(&mut h, "Level 1");
+    assert!(h.state().active_family().is_none(), "the project's tab");
+    for keys in ["FF", "PR", "ID", "SV", "QF", "QB", "QI"] {
+        h.state_mut().typed.clear();
+        shortcut(&mut h, keys);
+        assert_eq!(project(&h), before, "{keys} on the project's tab");
+        assert_eq!(h.state().tool, Tool::Modify, "{keys}");
+    }
+    for name in ["Filter Selection", "Select Previous", "Select by ID", "Select All Instances: In Entire Family"] {
+        assert!(h.state().find_matches(name).iter().all(|(label, ..)| label != name), "Find lists {name} on the project");
+    }
+}
+
+/// SA's Visible in View is what the view in front shows: not an instance its Visibility Settings leave out of that view, and
+/// in a plan an instance of a family of symbols alone, which builds nothing. Where the view shows none, the selection stays.
+#[test]
+fn sa_takes_what_the_view_in_front_shows_and_keeps_the_selection_where_it_shows_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = plan();
+    let before = project(&h);
+    let doc = h.state().active_doc().expect("a family document");
+    h.state_mut().nest_family_file(doc, &small_file(dir.path()));
+    h.state_mut().nest_family_file(doc, &mark_file(dir.path()));
     h.run();
-    assert_eq!(editor(&h).draft_family().unwrap().connectors.len(), before + 1, "redone: back");
+    assert_eq!(editor(&h).nested.len(), 2, "Small and Mark are loaded into the family");
+    // Three Shorts in front of the boxes, the third left out of Front and Back by its Visibility Settings; two Marks.
+    for x in [200.0, 600.0, 1000.0] {
+        place(&mut h, "Short", [x, -400.0, 0.0]);
+    }
+    for x in [200.0, 600.0] {
+        place_of(&mut h, "Mark", "M", [x, -950.0, 0.0]);
+    }
+    editor_mut(&mut h).nested_instances[2].visibility = Some(bimcraft_core::family::Visibility { front_back: false, ..Default::default() });
+    h.run();
+    let pick = |h: &mut Harness<BimApp>, i: usize| {
+        editor_mut(h).select_nested(Some(i));
+        h.run();
+    };
+    // The plan shows all three Shorts.
+    pick(&mut h, 0);
+    shortcut(&mut h, "SA");
+    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)], "the plan shows all three");
+    // Front doesn't show the third: SA leaves it out there, SV takes it.
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    pick(&mut h, 0);
+    shortcut(&mut h, "SA");
+    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1)], "Front leaves the third out");
+    shortcut(&mut h, "SV");
+    assert_eq!(selected(&h), vec![Picked::Nested(0), Picked::Nested(1), Picked::Nested(2)], "SV: all of them");
+    // Left shows it.
+    view(&mut h, Some(Which::Elevation(Side::Left)));
+    pick(&mut h, 0);
+    shortcut(&mut h, "SA");
+    assert_eq!(selected(&h).len(), 3, "Left shows all three");
+    // A family of symbols alone builds nothing: the plan draws its instances' lines, and SA takes them there.
+    view(&mut h, Some(Which::Plan));
+    pick(&mut h, 3);
+    shortcut(&mut h, "SA");
+    assert_eq!(selected(&h), vec![Picked::Nested(3), Picked::Nested(4)], "the plan draws the Marks");
+    // An elevation and {3D} draw none of them: SA finds nothing there, and the selection stays as it was.
+    for which in [Some(Which::Elevation(Side::Front)), None] {
+        view(&mut h, which);
+        pick(&mut h, 3);
+        shortcut(&mut h, "SA");
+        assert_eq!(selected(&h), vec![Picked::Nested(3)], "{which:?} shows no Mark: the selection stays");
+    }
+    // The Project Browser's menu on a type none is placed of keeps the selection too.
+    view(&mut h, Some(Which::Plan));
+    h.get_by_label("Long").scroll_to_me();
+    h.run();
+    let at = h.get_by_label("Long").rect().center();
+    right_click_at(&mut h, at);
+    choose_item(&mut h, "Select All Instances");
+    choose_item(&mut h, "In Entire Family");
+    assert_eq!(selected(&h), vec![Picked::Nested(3)], "no Long is placed: the selection stays");
+    assert_eq!(project(&h), before, "nothing of it reaches the project");
 }

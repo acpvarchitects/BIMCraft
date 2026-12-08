@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use bimcraft_core::geom::P2;
-use bimcraft_core::model::{Id, Model};
+use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::{self, Rgb, View};
 use bimcraft_core::view3d::{Image, MAX_SIDE};
 use egui::{Color32, ColorImage, Context, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2};
@@ -18,7 +18,7 @@ use crate::orbit::rgb;
 use crate::section_worker::{Frame, Renderer, Request};
 use crate::style::canvas_pal;
 use crate::view_worker::Latest;
-use crate::{BimApp, Status, Tool};
+use crate::{BimApp, Sheet, Status, Tool};
 
 mod tools;
 
@@ -58,6 +58,8 @@ pub struct Cut {
     overlay: Option<render::SectionOverlay>,
     mode: Mode,
     worker: Option<Latest<Request, Frame>>,
+    /// The drawing over the picture as triangles kept on the card, as a plan's are.
+    pub(crate) retained: crate::retained::Retained,
     requested: Option<Request>,
     fitted: Option<(Arc<Model>, Id, View)>,
     levels: std::collections::BTreeMap<Id, (f64, f64)>,
@@ -72,8 +74,14 @@ impl Default for Mode {
 }
 
 impl Cut {
+    /// Whether its worker is making a picture or a drawing over it, or has one not yet shown.
+    pub(crate) fn busy(&self) -> bool {
+        self.worker.as_ref().is_some_and(Latest::busy)
+    }
+
     pub(crate) fn suspend(&mut self) {
         self.worker = None;
+        self.retained = Default::default();
         self.requested = None;
         self.fitted = None;
     }
@@ -240,6 +248,7 @@ impl BimApp {
                         fit_height: (rect.height() - self.canvas.room).max(1.0) as u32,
                         ppp: f64::from(ui.ctx().pixels_per_point()),
                         tints: self.lit_selection().iter().map(|id| (*id, rgb(canvas_pal().accent))).collect(),
+                        card: self.card.section_device(),
                     };
                     if let Err(error) = self.cut.request(ui.ctx(), request) {
                         self.status = Status { text: error, error: true };
@@ -255,6 +264,7 @@ impl BimApp {
         // Where the pointer is on the section's drawing, for the others in a Co-Work session.
         self.cowork_seen.pointer = local.map(|q| (id, view.mm(q)));
         let crop = self.crop_grips(ui, &response, rect, &view, id);
+        let callout = self.callout_grips(ui, &response, rect, &view, id);
         let level_ends = self
             .cut
             .shown
@@ -309,7 +319,17 @@ impl BimApp {
         // Modify and Demolish pick what is under the cursor, and the section tools take their references from it.
         let picks = matches!(
             self.tool,
-            Tool::Modify | Tool::Demolish | Tool::Dimension(..) | Tool::Move(_) | Tool::DetailLine(_) | Tool::Trim(_) | Tool::TrimTo { .. }
+            Tool::Modify
+                | Tool::Demolish
+                | Tool::Dimension(..)
+                | Tool::Move(_)
+                | Tool::Copy(_)
+                | Tool::Level
+                | Tool::DetailLine(_)
+                | Tool::Trim(_)
+                | Tool::TrimTo { .. }
+                | Tool::Text
+                | Tool::Spot
         );
         // The level line under the cursor, though a wall or a floor lies nearer: what Aligned to Picked Level takes.
         let pick_level =
@@ -421,6 +441,7 @@ impl BimApp {
                 fit_height: (rect.height() - self.canvas.room).max(1.0) as u32,
                 ppp,
                 tints,
+                card: self.card.section_device(),
             };
             if let Err(error) = self.cut.request(ui.ctx(), request) {
                 self.status = Status { text: error, error: true };
@@ -454,7 +475,14 @@ impl BimApp {
             let image_rect = Rect::from_min_size(place.origin, egui::vec2(source.width as f32, source.height as f32) * k);
             p.image(t.id(), image_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
-        paint(&p, place, &d, &lit, lit_hover, self.thin, &[]);
+        // On the card, from triangles kept while the drawing is the same, as a plan is drawn; else egui's shapes.
+        let pipeline = self.card.canvas();
+        let kept = pipeline
+            .as_ref()
+            .is_some_and(|pipeline| self.cut.retained.paint(ui.ctx(), pipeline, &p, place, rect.min, &d, &lit, lit_hover, self.thin));
+        if !kept {
+            paint(&p, place, &d, &lit, lit_hover, self.thin, &[]);
+        }
         self.nested_tab.draw(&p, |q| place.pos(((q.0 / source_ppp[0]) as f32, (q.1 / source_ppp[1]) as f32)));
         crate::nested_tab::outline(&p, &nested, hovered, &self.selection, &|q| place.pos(q));
         crate::nested_tab::outline(&p, self.nested_tab.nested(), hovered, &self.selection, &|q| place.pos(q));
@@ -543,6 +571,7 @@ impl BimApp {
             return;
         }
         p.extend(crop);
+        p.extend(callout);
         // A drag draws a selection box: it takes what the drawing over the picture has in it, and
         // what the picture shows.
         let held = self.cut.image.take();
@@ -556,20 +585,33 @@ impl BimApp {
             found.dedup();
             found
         };
-        let boxed = self.drag_box(ui, &response, rect, inside);
+        // Edit Profile sketched here: its lines on the wall's face, a drag from a picked line's end holding its grip, not a box.
+        let profile = self
+            .sketch_face_in(Sheet::Section(id))
+            .zip(render::section_camera(&model, id, view))
+            .map(|(surface, (cam, _))| crate::sketch3d::Plane { cam, rect, ppp: 1.0, surface });
+        let gripped = self.sketch3d_grab(ui, &response, profile);
+        let boxed = if gripped { Vec::new() } else { self.drag_box(ui, &response, rect, inside) };
         self.cut.image = held;
         p.extend(boxed);
         p.extend(datum);
         let clicked = self.clicked_at(&response).filter(|_| !picking).map(|at| (at.x - rect.min.x, at.y - rect.min.y));
+        if let Some(plane) = profile {
+            self.sketch3d(ui, &response, &p, plane, clicked.map(|q| rect.min + egui::vec2(q.0, q.1)), None);
+            self.context_menu(&response);
+            self.nav_bar(ui, rect, id);
+            return;
+        }
         // Along the line and up, to the nearest 10 mm.
         let grid = self.background_grid();
         let snapping = self.grid_snapping;
         let snaps = self.snaps_now();
         let at = |q: (f32, f32)| {
             let p = view.mm(q);
-            // What the view shows there first: a stair's nosing, a detail line's end.
+            // What the view shows there first: a stair's nosing, a detail line's end, a note's anchor, a level, the corner of
+            // the wall or the window under the cursor.
             let reach = bimcraft_core::snap::Reach { point: crate::canvas::SNAP / view.scale, line: f64::from(PICK) / view.scale };
-            let found = bimcraft_core::snap::snap(&model, id, p, reach, &[], false, &snaps);
+            let found = bimcraft_core::drawing_plane::snap(&model, id, hovered, p, reach, &[], false, &snaps);
             if !matches!(found.kind, bimcraft_core::snap::Kind::Free) {
                 return found.at;
             }
@@ -578,6 +620,13 @@ impl BimApp {
             }
             P2((p.0 / 10.0).round() * 10.0, (p.1 / 10.0).round() * 10.0)
         };
+        // A double click on a detail's callout opens the detail.
+        if response.double_clicked()
+            && let Some(id) = hovered.filter(|id| matches!(model.elements.get(*id), Some(Element::DetailView(_))))
+        {
+            self.open_sheet(if model.plan_level(id).is_some() { Sheet::Plan(id) } else { Sheet::Section(id) });
+            return;
+        }
         // A double click on a note writes in it.
         if response.double_clicked()
             && let Some(note) = hovered.filter(|h| crate::notes::is_note(&model, *h))

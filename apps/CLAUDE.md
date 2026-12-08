@@ -7,6 +7,8 @@ tools run the same commands. Neither adds behaviour of its own: a feature is a c
 
 - Only the desktop reaches the network, and only through `crates/update` (the updater) and `crates/assistant` (the AI chat, on the user's key and
   message); the CLI and the MCP server never do (a test reads every manifest).
+- `bimcraft --cowork-host NAME` hosts Co-Work with no window (`headless.rs`; [Co-Work](../docs/areas/cowork.md)): the one way the
+  desktop binary serves without its window, through `bimcraft-cowork` as the window does.
 - The desktop listens only when asked (`--control PORT`, or File > Settings > Agents), only on 127.0.0.1, and lets in only a connection that
   says the token in the file only the user reads; an agent through it may not replace the project (`bimcraft_core::bridge`), and while the
   user lets agents only read (Settings > Agents) the engine runs its requests read-only. `mcp --connect` is the asking side (`window.rs`).
@@ -17,4 +19,6 @@ tools run the same commands. Neither adds behaviour of its own: a feature is a c
 - Both count what they allocate (`cap`, the global allocator) and read what the machine has free (`sysinfo`), and install that as
   the core's meter first thing in `main`, so a file opened is held to the memory there is (`bimcraft_core::memory`).
 - A release build on Windows has no console: a start that fails says so through `startup::note`, not `eprintln!` alone.
+- `wgpu_log.rs` installs the one `log` logger: wgpu's, egui-wgpu's and eframe's warnings go to `bimcraft.log`, the first 20 of a start
+  and then a count a minute (software rendering, under Startup in [the desktop](../docs/areas/desktop.md)).
 - `cargo test -p bimcraft -p bimcraft-cli` runs in a few seconds.

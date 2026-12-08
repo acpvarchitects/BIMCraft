@@ -1,4 +1,4 @@
-//! FE-26: a shape handle moves its side alone, the view stays as it was while it is dragged, and a side or an end dragged up
+//! A shape handle moves its side alone, the view stays as it was while it is dragged, and a side or an end dragged up
 //! to a reference plane or another form's side lines up with it; let go there in a plan or an elevation, Align's padlock is
 //! offered, and a click on it locks the two.
 use super::family_handle_params::{STARTER, drag, handle, opened_on, press_move, release, screen, status};
@@ -50,9 +50,20 @@ fn beside() -> String {
 fn span(h: &Harness<BimApp>, ty: &str, i: usize, k: usize) -> (f64, f64) {
     let f = editor(h).draft_family().unwrap();
     let values = f.values(ty, &BTreeMap::new()).unwrap();
-    let pts = bimcraft_core::family::views::form_corners(&f, &values, i);
-    assert!(!pts.is_empty(), "form {i} builds");
-    pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])))
+    let shape = f.shapes(&values).into_iter().find(|s| s.index == i).unwrap_or_else(|| panic!("form {i} builds"));
+    (shape.min[k], shape.max[k])
+}
+
+/// The corners of form `i`'s sketch as `values` size it, in its host's axes: where its lines start and end.
+fn sketch_corners(f: &bimcraft_core::family::Family, values: &BTreeMap<String, bimcraft_core::family::Val>, i: usize) -> Vec<[f64; 2]> {
+    let mut num = |e: &Expr| crate::adaptive_editor::worth(e, values).ok_or_else(|| format!("{e:?}"));
+    f.forms[i]
+        .sketch
+        .iter()
+        .filter_map(|l| l.curve(&mut num).ok())
+        .flat_map(|l| [l.curve.start(), l.curve.end()])
+        .map(|p| [p.0, p.1])
+        .collect()
 }
 
 #[test]
@@ -228,7 +239,7 @@ fn a_face_aligned_and_locked_lets_its_corners_slide_along_it() {
         drag(&mut h, [150.0, 300.0, 0.0], [0.0, 100.0, 0.0], false);
         let f = editor(&h).draft_family().unwrap();
         let values = f.values(ty, &BTreeMap::new()).unwrap();
-        let corners = bimcraft_core::family::views::form_corners(&f, &values, 0);
+        let corners = sketch_corners(&f, &values, 0);
         let off = |v: f64, want: &[f64]| want.iter().all(|w| (v - w).abs() > 1.0);
         let bad: Vec<_> = corners.iter().filter(|p| off(p[0], &[-500.0, 800.0]) || off(p[1], &[-300.0, 400.0])).collect();
         assert!(bad.is_empty(), "{name}: square corners at x -500 / 800, y -300 / 400: {bad:?} of {corners:?}, {:?}", status(&h));

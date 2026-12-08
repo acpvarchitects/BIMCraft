@@ -1,5 +1,5 @@
-//! FE-17: Measure (ME, the Measure panel's) and Create Similar (CS) in a family's plans and elevations, as Revit's family
-//! editor has them. Measure lays a ruler by two clicks, snapped as the Modify tools' points are, and reads it in the status
+//! Measure (the Measure panel's) and Create Similar in a family's plans and elevations, as a project's views have them.
+//! Measure lays a ruler by two clicks, snapped as the Modify tools' points are, and reads it in the status
 //! bar and over the view (its length, its angle from the view's across, and its parts across and up), changing nothing; the
 //! ruler stays on show until the next first click, Escape or another tool, as the project's Measure does. Create Similar
 //! starts the tool that makes the one thing selected, as it is: a form's Create (its kind, solid or void), Reference Plane for
@@ -29,7 +29,7 @@ pub(super) fn read(r: &Ruler, units: bimcraft_core::units::Units) -> String {
 }
 
 impl FamilyEditor {
-    /// Measure (ME): the tool, in a plan or an elevation of a family that isn't adaptive, while nothing is sketched; the
+    /// Measure: the tool, in a plan or an elevation of a family that isn't adaptive, while nothing is sketched; the
     /// selection goes, as with any tool.
     pub(crate) fn measure_tool(&mut self) {
         if self.editing_2d() && self.sketch.is_none() {
@@ -79,13 +79,18 @@ impl FamilyEditor {
         true
     }
 
-    /// Create Similar (CS): the tool that makes the one thing selected, as it is; nothing with none or several selected,
+    /// Create Similar: the tool that makes the one thing selected, as it is; nothing with none or several selected,
     /// while a form is sketched or in an adaptive family. Why not, where it can't.
     pub(crate) fn create_similar(&mut self) -> Result<(), String> {
         if self.adaptive.is_some() || self.sketch.is_some() {
             return Ok(());
         }
         let Some(p) = self.only_selected().filter(|p| self.holds(*p)) else { return Ok(()) };
+        // Their tools draw in a plan or an elevation.
+        if matches!(p, Picked::Plane(_) | Picked::Line(_) | Picked::ModelLine(_) | Picked::Dimension(_)) && !self.editing_2d() {
+            let why = msg!("Create Similar makes a reference plane, a reference line or a dimension in a plan or an elevation.");
+            return Err(t(why).to_string());
+        }
         match p {
             Picked::Form(i) => {
                 let f = self.forms.get(i).ok_or_else(|| t("the form is gone").to_string())?.form()?;

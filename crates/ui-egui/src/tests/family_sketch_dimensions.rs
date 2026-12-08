@@ -1,4 +1,4 @@
-//! FE-12: the Dimension tool while a form is sketched. Aligned, Angular and Radial dimensions on the sketch's own lines and
+//! The Dimension tool while a form is sketched. Aligned, Angular and Radial dimensions on the sketch's own lines and
 //! circles and to a reference plane, held with the sketch and written at Finish (one step, undone with the form); a label and
 //! a value typed drive the sketch's lines; a padlock locks; a lock the constraints refuse keeps sketch mode open; Cancel drops
 //! them; a line deleted takes its dimensions with it; the draft's dimensions of the form show and are edited while it is.
@@ -70,7 +70,7 @@ fn made(h: &Harness<BimApp>) -> Vec<FamilyDimension> {
 /// The slab's west and east lines dimensioned with Aligned Dimension (DI), the dimension placed below the slab; the tool
 /// put down.
 fn dimension_west_to_east(h: &mut Harness<BimApp>) -> FamilyDimension {
-    shortcut(h, "DI");
+    press(h, "Aligned Dimension");
     assert!(editor(h).views.dimensioning.is_some(), "Aligned Dimension, while sketching");
     click_family(h, [-300.0, 100.0, 0.0]);
     click_family(h, [300.0, 100.0, 0.0]);
@@ -118,7 +118,7 @@ fn a_new_extrusion_dimensioned_is_undone_with_its_dimension() {
     click_family(&mut h, [-200.0, -1300.0, 0.0]);
     click_family(&mut h, [200.0, -1100.0, 0.0]);
     assert_eq!(editor(&h).sketch.as_ref().unwrap().sketch.lines.len(), 4);
-    shortcut(&mut h, "DD");
+    press(&mut h, "Aligned Dimension");
     click_family(&mut h, [-200.0, -1150.0, 0.0]);
     click_family(&mut h, [200.0, -1150.0, 0.0]);
     click_family(&mut h, [100.0, -1450.0, 0.0]);
@@ -183,7 +183,7 @@ fn a_lock_the_constraints_refuse_keeps_sketch_mode_open_and_cancel_drops_the_dim
     // Align locks the west line to Left and the east one to Right: with the span locked at 600, Width can't be 1400.
     key(&mut h, Key::Escape);
     for (plane, side) in [(-700.0, -300.0), (700.0, 300.0)] {
-        shortcut(&mut h, "AL");
+        press(&mut h, "Align");
         click_family(&mut h, [plane, 900.0, 0.0]);
         click_family(&mut h, [side, 100.0, 0.0]);
         let at = editor(&h)
@@ -293,7 +293,7 @@ fn radial_dimension_on_a_sketch_circle_and_its_label_drives_the_radius() {
 #[test]
 fn angular_dimension_between_two_sketch_lines() {
     let mut h = sketching("", 0);
-    shortcut(&mut h, "AN");
+    press(&mut h, "Angular");
     assert_eq!(editor(&h).views.dim_kind, DimKind::Angular);
     click_family(&mut h, [100.0, -200.0, 0.0]);
     click_family(&mut h, [300.0, 100.0, 0.0]);
@@ -312,7 +312,7 @@ fn angular_dimension_between_two_sketch_lines() {
 #[test]
 fn a_reference_plane_dimensioned_to_a_sketch_line_while_sketching() {
     let mut h = sketching("", 0);
-    shortcut(&mut h, "DI");
+    press(&mut h, "Aligned Dimension");
     // Left, where Large (previewed) has it, then the west line.
     click_family(&mut h, [-700.0, 900.0, 0.0]);
     click_family(&mut h, [-300.0, 100.0, 0.0]);
@@ -348,11 +348,32 @@ fn the_drafts_dimensions_of_the_form_show_and_are_edited_while_it_is_sketched() 
     assert!(editor(&h).dimensions.iter().all(|d| d.guid != g(SPAN)), "{}", status(&h));
 }
 
+/// Find lists Aligned Dimension while a form is sketched and runs it, Escape putting it down; Find's Delete takes the dimension
+/// selected while sketching, as the Delete key does, and leaves the lines.
+#[test]
+fn find_runs_aligned_dimension_and_delete_while_sketching() {
+    let mut h = sketching(&span(), 0);
+    assert!(h.state().family_find_actions().contains(&"Aligned Dimension"));
+    assert!(h.state_mut().family_find_action("Aligned Dimension"));
+    h.run();
+    assert!(editor(&h).views.dimensioning.is_some() && editor(&h).views.dim_kind == DimKind::Aligned);
+    key(&mut h, Key::Escape);
+    assert!(editor(&h).views.dimensioning.is_none());
+    key(&mut h, Key::Escape);
+    click_family(&mut h, [100.0, -450.0, 0.0]);
+    assert_eq!(editor(&h).sketch.as_ref().unwrap().selected_dim, Some(g(SPAN)), "{}", status(&h));
+    assert!(h.state_mut().family_find_action("Delete"));
+    h.run();
+    assert_eq!(editor(&h).sketch.as_ref().unwrap().sketch.lines.len(), 4, "no line deleted");
+    press(&mut h, "Finish Edit Mode");
+    assert!(editor(&h).dimensions.iter().all(|d| d.guid != g(SPAN)), "{}", status(&h));
+}
+
 #[test]
 fn no_dimension_tool_while_sketching_in_3d() {
     let mut h = sketching("", 0);
     view(&mut h, None);
-    shortcut(&mut h, "DI");
+    press(&mut h, "Aligned Dimension");
     assert!(editor(&h).views.dimensioning.is_none(), "not in {{3D}}");
     assert!(editor(&h).sketch_undimensionable().is_some());
 }
@@ -373,7 +394,7 @@ fn sweep_family() -> String {
 fn sweep_profile_dimensioned(h: &mut Harness<BimApp>) -> FamilyDimension {
     ed_mut(h).edit_form_sketch(0).unwrap();
     h.run();
-    // Edit Profile, in the elevation Go To View opens (FE-27).
+    // Edit Profile, in the elevation Go To View opens.
     ed_mut(h).enter_part(crate::editor::sketch::Part::Profile, false).unwrap();
     h.run();
     if editor(h).views.go_to.is_some() {
@@ -383,7 +404,7 @@ fn sweep_profile_dimensioned(h: &mut Harness<BimApp>) -> FamilyDimension {
     h.run();
     assert!(editor(h).views.shown.is_some_and(|w| w != Which::Plan), "an elevation that sees the profile flat");
     assert!(editor(h).sketch_undimensionable().is_none());
-    shortcut(h, "DI");
+    press(h, "Aligned Dimension");
     click_family(h, [20.0, 0.0, 0.0]);
     click_family(h, [20.0, 0.0, 100.0]);
     click_family(h, [300.0, 0.0, 50.0]);
@@ -412,10 +433,10 @@ fn a_sweeps_profile_is_dimensioned_and_labelled_while_sketched() {
 }
 
 /// A sketch in plan with an aligned dimension between two of its lines, labelled and locked, selected; and a disc's sketch
-/// with a radial dimension. Saved where `BIMCRAFT_FE12_DUMP` says (only then).
+/// with a radial dimension. Saved where `BIMCRAFT_SKETCH_DIMENSIONS_DUMP` says (only then).
 #[test]
 fn family_sketch_dimensions_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE12_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_SKETCH_DIMENSIONS_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
     let mut h = app(&family(""));
     h.set_size(vec2(1600.0, 1000.0));
@@ -482,7 +503,7 @@ fn a_label_set_while_sketching_keeps_the_lines_formulas_as_one_set_after_finish(
     view(&mut h, Some(Which::Plan));
     ed_mut(&mut h).edit_form_sketch(0).unwrap();
     h.run();
-    shortcut(&mut h, "DI");
+    press(&mut h, "Aligned Dimension");
     click_family(&mut h, [200.0, 0.0, 0.0]);
     click_family(&mut h, [200.0, 300.0, 0.0]);
     click_family(&mut h, [-200.0, 150.0, 0.0]);
@@ -528,10 +549,11 @@ fn revolve() -> String {
 fn a_revolves_axis_drawn_again_keeps_its_dimensions_and_takes_new_ones() {
     let (mut h, _) = open(&revolve(), "Rv");
     view(&mut h, Some(Which::Plan));
-    // Zoomed in (ZR): the axis at x 50 is 50 from Center (Left/Right), which a default plan, fitting its four elevation marks
-    // (UI-3), draws a few pixels apart.
+    // Zoomed in (Zoom In Region): the axis at x 50 is 50 from Center (Left/Right), which a default plan, fitting its four
+    // elevation marks, draws a few pixels apart.
     let (a, b) = (editor(&h).views.screen_of([-700.0, -1200.0, 0.0]).unwrap(), editor(&h).views.screen_of([700.0, 1200.0, 0.0]).unwrap());
-    shortcut(&mut h, "ZR");
+    ed_mut(&mut h).zoom_region_tool();
+    h.run();
     drag_screen(&mut h, a, b, egui::PointerButton::Primary);
     h.run();
     ed_mut(&mut h).edit_form_sketch(0).unwrap();
@@ -542,7 +564,7 @@ fn a_revolves_axis_drawn_again_keeps_its_dimensions_and_takes_new_ones() {
     click_family(&mut h, [50.0, 700.0, 0.0]);
     key(&mut h, Key::Escape);
     // A dimension from Post to the axis drawn again.
-    shortcut(&mut h, "DI");
+    press(&mut h, "Aligned Dimension");
     click_family(&mut h, [-400.0, 900.0, 0.0]);
     click_family(&mut h, [50.0, 600.0, 0.0]);
     click_family(&mut h, [-200.0, 1000.0, 0.0]);
@@ -566,7 +588,7 @@ fn a_revolves_axis_drawn_again_keeps_its_dimensions_and_takes_new_ones() {
     click_family(&mut h, [50.0, -700.0, 0.0]);
     click_family(&mut h, [50.0, 700.0, 0.0]);
     key(&mut h, Key::Escape);
-    shortcut(&mut h, "DI");
+    press(&mut h, "Aligned Dimension");
     click_family(&mut h, [-400.0, 900.0, 0.0]);
     click_family(&mut h, [50.0, 600.0, 0.0]);
     click_family(&mut h, [-200.0, 1100.0, 0.0]);
@@ -652,7 +674,7 @@ fn a_value_that_would_move_a_plane_rather_than_the_sketch_is_refused() {
     view(&mut h, Some(Which::Plan));
     ed_mut(&mut h).edit_form_sketch(0).unwrap();
     h.run();
-    shortcut(&mut h, "DI");
+    press(&mut h, "Aligned Dimension");
     click_family(&mut h, [-700.0, 900.0, 0.0]);
     click_family(&mut h, [-300.0, 100.0, 0.0]);
     click_family(&mut h, [-500.0, -600.0, 0.0]);

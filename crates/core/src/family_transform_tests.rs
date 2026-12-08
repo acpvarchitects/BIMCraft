@@ -1,4 +1,4 @@
-//! FE-8: a family's planes, reference lines and forms rotated, mirrored and scaled (`family/constraints/transform.rs`).
+//! A family's planes, reference lines and forms rotated, mirrored and scaled (`family/constraints/transform.rs`).
 
 use std::collections::BTreeMap;
 

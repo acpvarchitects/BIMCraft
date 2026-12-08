@@ -1,7 +1,8 @@
-//! FE-18: view graphics in the family document, as Revit's family editor has them. Each of its views ({3D}, the two plans and
-//! the four elevations) keeps its own Visibility/Graphics (VV, VG), visual style (WF, HL, SD), Graphic Display Options (GD) and,
-//! in a plan, View Range (VR), with Thin Lines (TL) the window's, as the project's tab has it. What they set is the view's for
+//! View graphics in the family document. Each of its views ({3D}, the two plans and the four elevations) keeps its own
+//! Visibility/Graphics, visual style, Graphic Display Options and, in a plan, View Range, with Thin Lines the window's, as the
+//! project's tab has it. The commands are run as Find runs them. What they set is the view's for
 //! the session: no part of the draft, so neither saved, nor a step of its history, nor an unsaved change.
+use super::family_selection::command;
 use super::family_views::{around, darkest, editor, open, view};
 use super::preview_visibility::{differ, preview};
 use super::*;
@@ -32,8 +33,8 @@ fn visibility_graphics_hides_the_familys_category_in_the_view_shown_alone_for_th
     let (mut h, pictures) = open(BOX, "Box");
     view(&mut h, Some(Which::Plan));
     assert!(darkest(&around(&h, &pictures, IN_PLAN, 2)) < 200, "the box, cut");
-    shortcut(&mut h, "VV");
-    assert!(vg_open(&h), "VV opens Visibility/Graphics on the plan");
+    command(&mut h, "Visibility/Graphics");
+    assert!(vg_open(&h), "Visibility/Graphics opens on the plan");
     // A family has no filters, links, design options or elements of the project's: the two categories' tabs alone.
     assert!(h.query_by_label("Model Categories").is_some() && h.query_by_label("Annotation Categories").is_some());
     for gone in ["Filters", "Design Options", "Imported Categories", "Elements"] {
@@ -45,8 +46,8 @@ fn visibility_graphics_hides_the_familys_category_in_the_view_shown_alone_for_th
     assert!(!vg_open(&h));
     assert!(darkest(&around(&h, &pictures, IN_PLAN, 2)) < 200, "Cancel changed nothing");
     // OK hides the category in the plan.
-    shortcut(&mut h, "VG");
-    assert!(vg_open(&h), "VG too");
+    command(&mut h, "Visibility/Graphics");
+    assert!(vg_open(&h), "again");
     pick(&mut h, Role::CheckBox, "Generic Components");
     press(&mut h, "OK");
     assert!(!vg_open(&h));
@@ -60,7 +61,7 @@ fn visibility_graphics_hides_the_familys_category_in_the_view_shown_alone_for_th
     // Back in the plan it is still hidden; the dialog opened there has the row unticked.
     view(&mut h, Some(Which::Plan));
     assert!(darkest(&around(&h, &pictures, IN_PLAN, 2)) > 740, "kept for the session");
-    shortcut(&mut h, "VV");
+    command(&mut h, "Visibility/Graphics");
     assert_eq!(
         h.get_by_role_and_label(Role::CheckBox, "Generic Components").accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::False)
@@ -89,7 +90,7 @@ fn the_view_tab_has_visibility_graphics_and_thin_lines() {
     assert!(!h.state().thin);
 }
 
-/// The widths of the lines the last frame painted, points, but the insertion point's (O1): its ring's cross, a mark of the
+/// The widths of the lines the last frame painted, points, but the insertion point's: its ring's cross, a mark of the
 /// window's that Thin Lines leaves as it is, counted apart ([`origin_strokes`]).
 fn painted_widths(h: &Harness<BimApp>) -> Vec<f32> {
     strokes(h).into_iter().filter(|(_, ink)| *ink != crate::editor::origin_mark::INK).map(|(w, _)| w).collect()
@@ -136,8 +137,8 @@ fn thin_lines_draws_the_familys_plans_and_elevations_one_pixel_wide() {
     let wide = painted_widths(&h);
     assert_eq!(origin_strokes(&h), [CROSS, CROSS], "the insertion point's cross");
     assert!(wide.iter().any(|w| *w > 1.5), "the cut box's pen is wider than the marks: {wide:?}");
-    shortcut(&mut h, "TL");
-    assert!(h.state().thin, "TL is the window's Thin Lines");
+    command(&mut h, "Thin Lines");
+    assert!(h.state().thin, "the window's Thin Lines");
     h.run();
     let thin = painted_widths(&h);
     let wider: Vec<f32> = thin.iter().copied().filter(|w| *w > 1.5).collect();
@@ -146,8 +147,8 @@ fn thin_lines_draws_the_familys_plans_and_elevations_one_pixel_wide() {
     let over = |ws: &[f32]| ws.iter().filter(|w| **w > 1.0).count();
     assert!(over(&thin) < over(&wide), "fewer lines wider than a pixel");
     assert!(untouched(&h));
-    // The project's tab shares it, as Revit's Thin Lines is the application's.
-    shortcut(&mut h, "TL");
+    // The project's tab shares it: Thin Lines is the window's.
+    command(&mut h, "Thin Lines");
     assert!(!h.state().thin);
 }
 
@@ -156,13 +157,13 @@ fn visual_styles_are_3ds_own_and_said_to_be_so_in_a_plan() {
     let (mut h, pictures) = open(BOX, "Box");
     view(&mut h, None);
     let shaded = preview(&h, &pictures);
-    shortcut(&mut h, "WF");
+    command(&mut h, "Wireframe");
     assert_eq!(editor(&h).views.kept.graphics_of(None).style, VisualStyle::Wireframe);
     let wire = preview(&h, &pictures);
     assert!(differ(&shaded, &wire).len() > 500, "Wireframe draws {{3D}} otherwise");
-    shortcut(&mut h, "HL");
+    command(&mut h, "Hidden Line");
     assert_eq!(editor(&h).views.kept.graphics_of(None).style, VisualStyle::HiddenLine);
-    shortcut(&mut h, "SD");
+    command(&mut h, "Shaded");
     assert_eq!(editor(&h).views.kept.graphics_of(None).style, VisualStyle::Shaded);
     assert_eq!(differ(&shaded, &preview(&h, &pictures)), Vec::<usize>::new(), "Shaded again, as it was");
     // The view control bar's Visual Style menu, as the project's 3D view has it, names the style and sets it.
@@ -176,7 +177,7 @@ fn visual_styles_are_3ds_own_and_said_to_be_so_in_a_plan() {
     assert!(untouched(&h));
     // A plan has no visual style to set: the status bar says so, and nothing changes.
     view(&mut h, Some(Which::Plan));
-    shortcut(&mut h, "WF");
+    command(&mut h, "Wireframe");
     assert!(h.state().status.error && h.state().status.text.contains("{3D}"), "{}", h.state().status.text);
     assert_eq!(editor(&h).views.kept.graphics_of(Some(Which::Plan)).style, VisualStyle::default());
     assert!(h.query_by_label("Visual Style").is_none(), "a plan's bar has no Visual Style");
@@ -187,8 +188,8 @@ fn graphic_display_options_set_3ds_display() {
     let (mut h, pictures) = open(BOX, "Box");
     view(&mut h, None);
     let before = preview(&h, &pictures);
-    shortcut(&mut h, "GD");
-    assert!(h.query_by_label("Graphic Display Options").is_some(), "GD opens the dialog on {{3D}}");
+    command(&mut h, "Graphic Display Options");
+    assert!(h.query_by_label("Graphic Display Options").is_some(), "the dialog opens on {{3D}}");
     pick(&mut h, Role::CheckBox, "Show Edges");
     press(&mut h, "OK");
     assert!(h.query_by_label("Graphic Display Options").is_none());
@@ -197,7 +198,7 @@ fn graphic_display_options_set_3ds_display() {
     assert!(untouched(&h));
     // A plan has none: the status bar says so.
     view(&mut h, Some(Which::Plan));
-    shortcut(&mut h, "GD");
+    command(&mut h, "Graphic Display Options");
     assert!(h.query_by_label("Graphic Display Options").is_none());
     assert!(h.state().status.error && h.state().status.text.contains("{3D}"), "{}", h.state().status.text);
 }
@@ -220,8 +221,8 @@ fn view_range_sets_a_plans_range_alone() {
     let (mut h, pictures) = open(BOX, "Box");
     view(&mut h, Some(Which::Plan));
     assert!(darkest(&around(&h, &pictures, IN_PLAN, 2)) < 200, "the box, cut");
-    shortcut(&mut h, "VR");
-    assert!(h.query_by_label("View Range").is_some(), "VR opens the plan's View Range");
+    command(&mut h, "View Range");
+    assert!(h.query_by_label("View Range").is_some(), "the plan's View Range opens");
     // The whole range above the box's top: the plan sees nothing of it.
     view_range(&mut h, "3500", "3000", "2500", "2500");
     assert!(h.query_by_label("Cut Plane").is_none(), "OK closes it");
@@ -232,44 +233,27 @@ fn view_range_sets_a_plans_range_alone() {
     // The ceiling plan keeps its own.
     assert_ne!(editor(&h).views.kept.range_of(Which::Ceiling), r);
     // A letter typed for a length is refused, and the dialog stays.
-    shortcut(&mut h, "VR");
+    command(&mut h, "View Range");
     view_range(&mut h, "", "high", "0", "0");
     assert!(h.query_by_label("Cut Plane").is_some(), "refused: still open");
     // Out of order (the cut plane over the top), refused with the project's reason.
     view_range(&mut h, "1000", "2000", "0", "0");
     assert!(h.query_by_label("Cut Plane").is_some(), "refused: still open");
-    assert!(h.query_by_label_contains("top ≥ cut plane ≥ bottom ≥ view depth").is_some(), "says why");
+    assert!(h.query_by_label_contains("the cut plane can't be higher than the top").is_some(), "says why");
     press(&mut h, "Cancel");
     assert_eq!(editor(&h).views.kept.range_of(Which::Plan), r, "Cancel keeps the range");
     // An elevation has no view range: the status bar says so.
     view(&mut h, Some(Which::Elevation(Side::Front)));
-    shortcut(&mut h, "VR");
+    command(&mut h, "View Range");
     assert!(h.query_by_label("Cut Plane").is_none());
     assert!(h.state().status.error && h.state().status.text.contains("plan"), "{}", h.state().status.text);
 }
 
-#[test]
-fn the_keys_work_with_ctrl_held_when_shortcuts_need_it() {
-    let (mut h, _) = open(BOX, "Box");
-    h.state_mut().shortcuts_need_ctrl = true;
-    view(&mut h, Some(Which::Plan));
-    // V with Ctrl held is paste, never a letter: VV and VG can't be typed (Keyboard Shortcuts rebinds them).
-    shortcut(&mut h, "VV");
-    assert!(!vg_open(&h), "Ctrl+V, Ctrl+V");
-    // Rebound to letters without them, it is typed with Ctrl held.
-    h.state_mut().custom_shortcuts.insert("GR".into(), "Visibility/Graphics".into());
-    shortcut(&mut h, "GR");
-    assert!(vg_open(&h), "Ctrl+G, Ctrl+R");
-    press(&mut h, "Cancel");
-    shortcut(&mut h, "TL");
-    assert!(h.state().thin);
-}
-
 /// The family's Visibility/Graphics on its plan, {3D} in Wireframe, the plan's View Range and the plan in Thin Lines, in the
-/// three looks, when `BIMCRAFT_FE18_DUMP` names a folder.
+/// three looks, when `BIMCRAFT_FAMILY_VIEW_GRAPHICS_DUMP` names a folder.
 #[test]
 fn family_view_graphics_in_three_looks() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE18_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_FAMILY_VIEW_GRAPHICS_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
     for (name, dark, light_canvas, own) in [
         ("light", false, false, false),
@@ -287,34 +271,34 @@ fn family_view_graphics_in_three_looks() {
             for _ in 0..4 {
                 h.run();
             }
-            h.render().unwrap().save(std::path::Path::new(&folder).join(format!("fe18-{what}-{name}.png"))).unwrap();
+            h.render().unwrap().save(std::path::Path::new(&folder).join(format!("view-graphics-{what}-{name}.png"))).unwrap();
         };
         view(&mut h, Some(Which::Plan));
         h.state_mut().active_family_mut().unwrap().doc_tab = crate::editor::DocTab::View;
-        shortcut(&mut h, "VV");
+        command(&mut h, "Visibility/Graphics");
         save(&mut h, "vg");
         press(&mut h, "Cancel");
-        shortcut(&mut h, "VR");
+        command(&mut h, "View Range");
         save(&mut h, "view-range");
         press(&mut h, "Cancel");
-        shortcut(&mut h, "TL");
+        command(&mut h, "Thin Lines");
         save(&mut h, "thin-lines");
-        shortcut(&mut h, "TL");
+        command(&mut h, "Thin Lines");
         // The plan with Generic Components hidden, then shown again with a View Range above the box.
-        shortcut(&mut h, "VV");
+        command(&mut h, "Visibility/Graphics");
         pick(&mut h, Role::CheckBox, "Generic Components");
         press(&mut h, "OK");
         save(&mut h, "plan-vv-hidden");
-        shortcut(&mut h, "VV");
+        command(&mut h, "Visibility/Graphics");
         pick(&mut h, Role::CheckBox, "Generic Components");
         press(&mut h, "OK");
-        shortcut(&mut h, "VR");
+        command(&mut h, "View Range");
         view_range(&mut h, "3500", "3000", "2500", "2500");
         save(&mut h, "plan-vr-above");
         view(&mut h, None);
-        shortcut(&mut h, "WF");
+        command(&mut h, "Wireframe");
         save(&mut h, "3d-wireframe");
-        shortcut(&mut h, "GD");
+        command(&mut h, "Graphic Display Options");
         save(&mut h, "gd");
         press(&mut h, "Cancel");
     }
@@ -331,20 +315,21 @@ fn keys_are_the_dialogs_not_the_familys_while_one_is_open() {
     view(&mut h, Some(Which::Plan));
     // Delete under Visibility/Graphics deletes nothing.
     super::family_views::select_form(&mut h, 1);
-    shortcut(&mut h, "VV");
+    command(&mut h, "Visibility/Graphics");
     assert!(vg_open(&h));
     key(&mut h, Key::Delete);
     assert_eq!(forms(&h), 1, "the form stays under the dialog");
     press(&mut h, "Cancel");
-    // TL under View Range, WF under Graphic Display Options: neither reaches the window or the view.
-    shortcut(&mut h, "VR");
-    shortcut(&mut h, "TL");
-    assert!(!h.state().thin, "TL under View Range");
+    // Nor under View Range, nor under Graphic Display Options.
+    super::family_views::select_form(&mut h, 1);
+    command(&mut h, "View Range");
+    key(&mut h, Key::Delete);
+    assert_eq!(forms(&h), 1, "the form stays under View Range");
     press(&mut h, "Cancel");
     view(&mut h, None);
-    shortcut(&mut h, "GD");
-    shortcut(&mut h, "WF");
-    assert_eq!(editor(&h).views.kept.graphics_of(None).style, VisualStyle::Shaded, "WF under Graphic Display Options");
+    command(&mut h, "Graphic Display Options");
+    key(&mut h, Key::Delete);
+    assert_eq!(forms(&h), 1, "the form stays under Graphic Display Options");
     press(&mut h, "Cancel");
     assert!(untouched(&h));
 }
@@ -357,7 +342,7 @@ fn view_range_ok_with_nothing_typed_leaves_the_plan_as_it_was() {
     let (mut h, pictures) = open(FOOTING, "Footing");
     view(&mut h, Some(Which::Plan));
     assert!(darkest(&around(&h, &pictures, IN_PLAN, 2)) < 300, "the footing under Ref. Level, seen");
-    shortcut(&mut h, "VR");
+    command(&mut h, "View Range");
     assert_eq!(h.get_by_label("Top").accesskit_node().value().unwrap_or_default(), "", "Top unlimited");
     press(&mut h, "OK");
     assert_eq!(editor(&h).views.kept.seen(Which::Plan), None, "nothing set");
@@ -368,7 +353,7 @@ fn view_range_ok_with_nothing_typed_leaves_the_plan_as_it_was() {
 fn view_range_is_the_floor_plans() {
     let (mut h, _) = open(BOX, "Box");
     view(&mut h, Some(Which::Ceiling));
-    shortcut(&mut h, "VR");
+    command(&mut h, "View Range");
     assert!(h.query_by_label("Cut Plane").is_none(), "no View Range on the ceiling plan");
     assert!(h.state().status.error && h.state().status.text.contains("floor plan"), "{}", h.state().status.text);
 }
@@ -377,9 +362,9 @@ fn view_range_is_the_floor_plans() {
 fn object_styles_from_the_familys_visibility_graphics_is_the_familys() {
     let (mut h, _) = open(BOX, "Box");
     view(&mut h, Some(Which::Plan));
-    shortcut(&mut h, "VV");
+    command(&mut h, "Visibility/Graphics");
     press(&mut h, "Object Styles…");
-    assert!(h.query_by_label_contains("This changes the project's object styles now").is_some(), "FE-19's note: it changes the project");
+    assert!(h.query_by_label_contains("This changes the project's object styles now").is_some(), "the Manage note: it changes the project");
 }
 
 #[test]
@@ -388,16 +373,16 @@ fn the_family_views_graphics_never_touch_the_project() {
     let model = serde_json::to_string(&*h.state().session.model).unwrap();
     let dirty = h.state().dirty();
     view(&mut h, Some(Which::Plan));
-    shortcut(&mut h, "VV");
+    command(&mut h, "Visibility/Graphics");
     pick(&mut h, Role::CheckBox, "Generic Components");
     press(&mut h, "OK");
-    shortcut(&mut h, "VR");
+    command(&mut h, "View Range");
     view_range(&mut h, "3500", "3000", "2500", "2500");
     view(&mut h, None);
-    shortcut(&mut h, "GD");
+    command(&mut h, "Graphic Display Options");
     pick(&mut h, Role::CheckBox, "Show Ambient Shadows");
     press(&mut h, "OK");
-    shortcut(&mut h, "HL");
+    command(&mut h, "Hidden Line");
     assert_eq!(serde_json::to_string(&*h.state().session.model).unwrap(), model, "the project as it was");
     assert_eq!(h.state().dirty(), dirty);
 }
@@ -407,9 +392,9 @@ fn hidden_line_draws_3d_otherwise_than_shaded_and_wireframe() {
     let (mut h, pictures) = open(BOX, "Box");
     view(&mut h, None);
     let shaded = preview(&h, &pictures);
-    shortcut(&mut h, "WF");
+    command(&mut h, "Wireframe");
     let wire = preview(&h, &pictures);
-    shortcut(&mut h, "HL");
+    command(&mut h, "Hidden Line");
     let hidden = preview(&h, &pictures);
     assert!(differ(&shaded, &hidden).len() > 300, "Hidden Line isn't Shaded");
     assert!(differ(&wire, &hidden).len() > 50, "nor Wireframe: its far edges hidden");
@@ -422,7 +407,7 @@ fn thin_lines_draws_an_elevation_one_pixel_wide_too() {
     h.run();
     let wide = painted_widths(&h);
     assert!(wide.iter().any(|w| *w > 1.5), "the elevation's pens: {wide:?}");
-    shortcut(&mut h, "TL");
+    command(&mut h, "Thin Lines");
     h.run();
     let thin = painted_widths(&h);
     assert!(thin.iter().all(|w| *w <= 1.5), "{thin:?}");

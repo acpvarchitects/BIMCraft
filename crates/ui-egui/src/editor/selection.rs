@@ -1,4 +1,4 @@
-//! FE-20: the selection commands of a family document that isn't adaptive, as Revit's family editor has them, over the one
+//! FE-20: the selection commands of a family document that isn't adaptive, over the one
 //! selection set (FE-1, `select_box.rs`). The core says what each finds (`family::select`); this is their dialogs and
 //! buttons, which look as the project's do.
 //!
@@ -426,13 +426,13 @@ impl FamilyEditor {
     }
 }
 
-/// The Select panel's Filter while several are selected, on Modify | Multi-Select where Revit has it; with one selected
-/// FF and the status bar's funnel open it.
+/// The Select panel's Filter while several are selected, on Modify | Multi-Select; with one selected
+/// the status bar's funnel opens it.
 pub(super) fn filter_button(ui: &mut Ui, ed: &mut FamilyEditor) {
     if !ed.can_filter() || ed.selection.len() < 2 {
         return;
     }
-    let tip = msg!("Filter (FF): keep some of the selection, by what each thing selected is");
+    let tip = msg!("Filter: keep some of the selection, by what each thing selected is");
     if crate::big_button(ui, Icon::Filter, "Filter", ed.selecting.filter.is_some(), tip).clicked() {
         ed.open_filter();
     }
@@ -444,7 +444,7 @@ pub(super) fn inquiry_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
         return;
     }
     ribbon::panel(ui, msg!("Inquiry"), |ui| {
-        let tip = msg!("Select by ID (ID): select what the family holds by its IDs or GUIDs, as many as you paste");
+        let tip = msg!("Select by ID: select what the family holds by its IDs or GUIDs, as many as you paste");
         if crate::big_button(ui, Icon::SelectById, "Select by ID", ed.selecting.by_id.is_some(), tip).clicked() {
             ed.open_select_by_id();
         }
@@ -460,21 +460,21 @@ pub(super) fn inquiry_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
     });
 }
 
-/// The status bar's Select Elements by Face (BF), as Revit's status bar has it left of the funnel: lit while it is `on`,
+/// The status bar's Select Elements by Face, left of the funnel: lit while it is `on`,
 /// crossed out while it is off.
 pub(crate) fn face_toggle(ui: &mut Ui, on: bool) -> egui::Response {
     let tip = msg!(
-        "Select Elements by Face (BF): on, a click on a face selects what it is of and a crossing box inside one takes it; off, only its edges do"
+        "Select Elements by Face: on, a click on a face selects what it is of and a crossing box inside one takes it; off, only its edges do"
     );
     status_toggle(ui, on, Icon::PickFaces, "Select Elements by Face", tip)
         .on_disabled_hover_text(t(msg!("Select Elements by Face is of a family's plans and elevations.")))
 }
 
-/// The status bar's Drag Elements on Selection, between Select Elements by Face and the funnel as Revit's status bar has
-/// it, drawn as that one is.
+/// The status bar's Drag Elements on Selection, between Select Elements by Face and the funnel, drawn as that one is.
 pub(crate) fn drag_toggle(ui: &mut Ui, on: bool) -> egui::Response {
     let tip = msg!(
-        "Drag Elements on Selection: on, a drag from the face of a form or a nested instance that isn't selected selects it and moves it (Ctrl copies it); off, a selection box begins there. With Select Elements by Face off a face picks nothing, so it changes nothing"
+        "Drag Elements on Selection: on, a drag from the face of a form or a nested instance that isn't selected is that element's and selects it; off, a selection box
+ begins there. With Select Elements by Face off a face picks nothing, so it changes nothing"
     );
     status_toggle(ui, on, Icon::DragOnSelection, "Drag Elements on Selection", tip)
         .on_disabled_hover_text(t(msg!("Drag Elements on Selection is of a family's plans and elevations.")))

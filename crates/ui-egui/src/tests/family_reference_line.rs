@@ -1,7 +1,6 @@
 //! FE-11: Create > Datum > Reference Line in a family of any category that isn't adaptive (an adaptive family draws its own in
 //! {3D}): two clicks in a plan or an elevation, a line on the view's work plane, selected once drawn; refused, saying why,
-//! where the view sees the work plane edge on. Create Similar on a reference line turns the tool on. No key yet (#403).
-use super::family_drag_move::status;
+//! where the view sees the work plane edge on. Find lists it where its button is enabled.
 use super::family_views::{click_family, editor, open, view};
 use super::*;
 use crate::editor::select_box::Picked;
@@ -11,6 +10,11 @@ use bimcraft_core::family::{CENTER_FRONT_BACK, PlaneRef, REF_LEVEL};
 const BOX: &str = r#"family {"name": "Box", "category": "generic", "types": {"T": {}}, "forms": [{"profile": [[500, 300], [1000, 300], [1000, 600], [500, 600]], "to": 2000}]}"#;
 
 const WINDOW: &str = r#"family {"name": "Pane", "category": "window", "parameters": [{"name": "Width", "value": 900}, {"name": "Height", "value": 1200}], "types": {"T": {}}, "forms": [{"plane": "xz", "profile": [[-450, 0], [450, 0], [450, 1200], [-450, 1200]], "from": -40, "to": 40}]}"#;
+
+/// What the status bar says.
+fn status(h: &Harness<BimApp>) -> String {
+    h.state().status.text.clone()
+}
 
 fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|k| (a[k] - b[k]).abs() < 20.0)
@@ -80,22 +84,6 @@ fn a_work_plane_the_view_sees_edge_on_takes_no_reference_line_and_says_why() {
 }
 
 #[test]
-fn create_similar_on_a_reference_line_turns_the_tool_on() {
-    let (mut h, _) = open(BOX, "Box");
-    view(&mut h, Some(Which::Plan));
-    reference_line(&mut h);
-    click_family(&mut h, [-1000.0, -800.0, 0.0]);
-    click_family(&mut h, [1000.0, -800.0, 0.0]);
-    key(&mut h, Key::Escape);
-    let g = editor(&h).lines[0].guid;
-    let ed = h.state_mut().active_family_mut().unwrap();
-    ed.select_only(Picked::Line(g));
-    ed.views.drawing = None;
-    assert_eq!(ed.create_similar(), Ok(()));
-    assert!(ed.views.drawing.is_some() && ed.views.drawing_line, "the Reference Line tool on");
-}
-
-#[test]
 fn an_adaptive_family_has_no_reference_line_tool_in_its_plans() {
     let (mut h, ..) = super::family_temporary_hide::adaptive();
     view(&mut h, Some(Which::Plan));
@@ -104,8 +92,15 @@ fn an_adaptive_family_has_no_reference_line_tool_in_its_plans() {
 }
 
 #[test]
-fn reference_line_is_a_family_command_with_no_key_yet() {
-    assert!(crate::editor::keys::FAMILY_KEYLESS.contains(&"Reference Line"));
+fn find_lists_reference_line_in_a_plan_and_turns_the_tool_on() {
+    let (mut h, _) = open(BOX, "Box");
+    view(&mut h, None);
+    assert!(!h.state().family_find_actions().contains(&"Reference Line"), "not in {{3D}}");
+    view(&mut h, Some(Which::Plan));
+    assert!(h.state().family_find_actions().contains(&"Reference Line"));
+    assert!(h.state_mut().family_find_action("Reference Line"));
+    h.run();
+    assert!(editor(&h).views.drawing.is_some() && editor(&h).views.drawing_line, "the Reference Line tool on");
 }
 
 #[test]
@@ -128,10 +123,10 @@ fn undo_takes_a_drawn_reference_line_away_and_redo_puts_it_back() {
 }
 
 /// The Datum panel in a wide window and, folded, in a narrow one with its list open, and a line just drawn in plan,
-/// selected, saved where `BIMCRAFT_FE11_DUMP` says (only then).
+/// selected, saved where `BIMCRAFT_REFERENCE_LINE_DUMP` says (only then).
 #[test]
 fn family_reference_line_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE11_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_REFERENCE_LINE_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
     let save = |h: &mut Harness<BimApp>, name: &str| {
         h.run();
@@ -154,4 +149,25 @@ fn family_reference_line_screenshots() {
         click_family(&mut h, [1000.0, -800.0, 0.0]);
         save(&mut h, &format!("drawn-{name}"));
     }
+}
+
+#[test]
+fn create_similar_on_a_reference_line_turns_the_tool_on() {
+    let (mut h, _) = open(BOX, "Box");
+    view(&mut h, Some(Which::Plan));
+    reference_line(&mut h);
+    click_family(&mut h, [-1000.0, -800.0, 0.0]);
+    click_family(&mut h, [1000.0, -800.0, 0.0]);
+    key(&mut h, Key::Escape);
+    let g = editor(&h).lines[0].guid;
+    let ed = h.state_mut().active_family_mut().unwrap();
+    ed.select_only(Picked::Line(g));
+    ed.views.drawing = None;
+    assert_eq!(ed.create_similar(), Ok(()));
+    assert!(ed.views.drawing.is_some() && ed.views.drawing_line, "the Reference Line tool on");
+}
+
+#[test]
+fn reference_line_is_a_family_command_with_no_key_yet() {
+    assert!(crate::editor::keys::FAMILY_KEYLESS.contains(&"Reference Line"));
 }

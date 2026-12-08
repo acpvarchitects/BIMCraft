@@ -1,17 +1,19 @@
-//! FE-8: the Modify panel's tools in a family that isn't adaptive, as Revit's family editor has them: Move (MV), Copy (CO),
-//! Rotate (RO), Mirror - Pick Axis (MM), Mirror - Draw Axis (DM), Scale (RE) and Offset (OF) on what is selected in a plan or
-//! an elevation, and while a form is sketched the same on the lines picked, with Trim/Extend Single and Multiple Elements and
-//! Split Element (SL) besides Trim/Extend to Corner (TR, `sketch.rs`).
+//! The Modify panel's tools in a family that isn't adaptive: Move, Copy, Rotate, Mirror - Pick Axis, Mirror - Draw Axis,
+//! Scale and Offset on what is selected in a plan or an elevation, and while a form is sketched the same on the lines picked,
+//! with Trim/Extend Single and Multiple Elements and Split Element besides Trim/Extend to Corner (`sketch.rs`).
 //!
-//! Outside sketch mode Move and Copy are the drag's (FE-7, FE-4: `drag_move.rs`) by two clicks, so what a constraint, a
+//! Outside sketch mode Move and Copy are the drag's (`drag_move.rs`) by two clicks, so what a constraint, a
 //! formula, a datum or a pivot holds refuses them alike; Offset moves or copies the plane or reference line clicked by the
 //! Options Bar's distance, square to its trace, toward the side clicked. Rotate, Mirror and Scale are the core's
 //! (`Family::transformed`): what is drawn on what they take goes with it; a constraint they would break asks "Constraints
 //! are not satisfied", whose Remove Constraints does it again without them. Each is one step of the history; a refusal
 //! leaves everything as it was and says why. Only what the view shows is taken (a form Temporary Hide hides stays).
 //!
+//! In {3D}, Move, Copy, Rotate and Mirror - Draw Axis work on the view's work plane ([`FamilyEditor::modify_3d`]).
+//!
 //! Each tool says in the status bar what to click next, and where it can't be used (nothing selected, a form for Scale, a
-//! sketch's tool outside a sketch, {3D}) its button is greyed with the reason in its tooltip and its key says it.
+//! sketch's tool outside a sketch, one that picks from the view in {3D}) its button is greyed with the reason in its
+//! tooltip, and Find says it.
 use super::drag_move::{Kept, Names, Origin};
 use super::select_box::{How, Picked};
 use super::*;
@@ -59,8 +61,27 @@ pub(crate) enum Tool {
     Split,
 }
 
+/// The tools as Find lists them on a family tab, by their names on the ribbon.
+pub(crate) const FIND: [(&str, Tool); 10] = [
+    ("Move", Tool::Move { copy: false, from: None }),
+    ("Copy", Tool::Move { copy: true, from: None }),
+    ("Rotate", Tool::Rotate { centre: None, start: None, placing: false }),
+    (msg!("Mirror - Pick Axis"), Tool::Mirror { draw: false, start: None }),
+    (msg!("Mirror - Draw Axis"), Tool::Mirror { draw: true, start: None }),
+    (msg!("Scale"), Tool::Scale { origin: None, first: None }),
+    ("Offset", Tool::Offset),
+    (msg!("Trim/Extend Single Element"), Tool::TrimTo { boundary: None, many: false }),
+    (msg!("Trim/Extend Multiple Elements"), Tool::TrimTo { boundary: None, many: true }),
+    (msg!("Split Element"), Tool::Split),
+];
+
+/// The tool Find's `name` names.
+pub(crate) fn found(name: &str) -> Option<Tool> {
+    FIND.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
+}
+
 impl Tool {
-    /// The tool an action of `shortcuts::ACTIONS` names.
+    /// The tool an action of the family's keys (`keys::FAMILY_SHORTCUTS`) names.
     pub(crate) fn of(action: &str) -> Option<Tool> {
         Some(match action {
             "Move" => Tool::Move { copy: false, from: None },
@@ -77,7 +98,18 @@ impl Tool {
         })
     }
 
-    /// Its name on the ribbon, as Revit's.
+    /// Whether it is the same tool as `other`, whatever has been clicked: Move as Move, Copy as Copy, one Mirror or one
+    /// Trim/Extend as the same one.
+    fn same_kind(&self, other: &Tool) -> bool {
+        match (self, other) {
+            (Tool::Move { copy: a, .. }, Tool::Move { copy: b, .. }) => a == b,
+            (Tool::Mirror { draw: a, .. }, Tool::Mirror { draw: b, .. }) => a == b,
+            (Tool::TrimTo { many: a, .. }, Tool::TrimTo { many: b, .. }) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+
+    /// Its name on the ribbon.
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Tool::Move { copy: false, .. } => "Move",
@@ -120,8 +152,8 @@ impl Tool {
         matches!(self, Tool::Move { .. } | Tool::Rotate { .. } | Tool::Mirror { .. } | Tool::Scale { .. })
     }
 
-    /// Whether it works in {3D} (FE-24): one whose clicks are points, which land on the view's work plane, and one that picks
-    /// a reference in the picture (FE-24b). Scale, which leans on the view's depth, doesn't.
+    /// Whether it works in {3D}: one whose clicks are points, which land on the view's work plane, and one that picks
+    /// a reference in the picture. Scale, which leans on the view's depth, doesn't.
     fn in_3d(&self) -> bool {
         matches!(self, Tool::Move { .. } | Tool::Rotate { .. } | Tool::Mirror { .. } | Tool::Offset)
     }
@@ -146,7 +178,7 @@ impl Tool {
 }
 
 /// The Options Bar of the Modify tools, kept for the session: Move's and Copy's Constrain and Multiple, Rotate's Angle and
-/// Copy, Mirror's Copy (on, as Revit's), Scale's Graphical or Numerical and its factor, Offset's distance and Copy.
+/// Copy, Mirror's Copy (on at first), Scale's Graphical or Numerical and its factor, Offset's distance and Copy.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Options {
     pub(crate) constrain: bool,
@@ -231,7 +263,7 @@ impl Space {
         Space { origin: st.from_view(which, P2(0.0, 0.0)), across: st.vector(which, P2(1.0, 0.0)), up: st.vector(which, P2(0.0, 1.0)) }
     }
 
-    /// {3D}'s way in (FE-24): its work plane, whose two axes are the tools' as a plan's are.
+    /// {3D}'s way in: its work plane, whose two axes are the tools' as a plan's are.
     pub(crate) fn on_plane(f: &bimcraft_core::family::Frame) -> Space {
         Space { origin: f.origin, across: f.x, up: f.y }
     }
@@ -277,6 +309,10 @@ impl Space {
     }
 }
 
+/// What a Modify tool takes in {3D}, as its work plane has it: each form's box (its eight corners, each where it stands on
+/// the plane and how far off it), and each plane's and line's two ends.
+pub(crate) type Taken3d = (Vec<[(P2, f64); 8]>, Vec<[(P2, f64); 2]>);
+
 /// The faces of a box by its corners `at` (numbered by three bits: across, up and off the plane), as marks the 3D picture draws with its
 /// depth: no fill, each face's outline in `ink`, hidden where a solid stands in front of it.
 fn box_marks(at: &[[f64; 3]; 8], ink: egui::Color32) -> Vec<bimcraft_core::view3d::PlaneMark> {
@@ -315,18 +351,24 @@ fn boxed(space: &Space, points: &[[f64; 3]]) -> Option<[(P2, f64); 8]> {
     Some(std::array::from_fn(|i| (P2(pick(i & 1, 0), pick((i >> 1) & 1, 1)), pick((i >> 2) & 1, 2))))
 }
 
-/// What {3D} picks references among, kept for a draft (FE-24b).
+/// What {3D} picks references among, kept for a draft.
 pub(crate) type Refs3d = std::sync::Arc<bimcraft_core::family::views::References3d>;
+
+/// The draft as {3D} shows it, sized for the type previewed: what its picks are read against, flexed once for a draft.
+pub(crate) type Flexed3d = std::sync::Arc<bimcraft_core::family::Family>;
+
+/// What a Modify tool's point snaps to on {3D}'s work plane: the lines the view shows crossing it, in its axes.
+pub(crate) type Traces = std::sync::Arc<Vec<(P2, P2)>>;
 
 /// What Offset takes: the plane or the line, and its line on the work plane.
 type OffsetTaken = (Picked, (P2, P2));
 
-/// A reference a {3D} tool took, with what it made of it, or why it took none (FE-24b).
-type Taken3d<T> = Result<(Picked3d, T), String>;
+/// A reference a {3D} tool took, with what it made of it, or why it took none.
+type Pick3d<T> = Result<(Picked3d, T), String>;
 
 /// Of `picks` (nearest first), the first `take` takes, with what it makes of it; else why the nearest is refused; none where
-/// there are none (FE-24b).
-fn first_taken<T>(picks: Vec<Picked3d>, take: impl Fn(&Picked3d) -> Result<T, String>) -> Option<Taken3d<T>> {
+/// there are none.
+fn first_taken<T>(picks: Vec<Picked3d>, take: impl Fn(&Picked3d) -> Result<T, String>) -> Option<Pick3d<T>> {
     let mut why = None;
     for k in picks {
         match take(&k) {
@@ -348,14 +390,11 @@ fn lit_reference(painter: &egui::Painter, cam: &bimcraft_core::view3d::Camera, k
     }
 }
 
-/// What a Modify tool's point in {3D} snaps to on the work plane, in its axes (FE-24b).
-pub(crate) type Traces = std::sync::Arc<Vec<(P2, P2)>>;
-
-/// Where Align's padlock stands in {3D} from the point the second reference was picked at, in pixels (FE-24b).
+/// Where Align's padlock stands in {3D} from the point the second reference was picked at, in pixels.
 pub(crate) const PADLOCK_3D: (f32, f32) = (16.0, -16.0);
 
-/// How far from a trace, in pixels, a Modify tool's point in {3D} snaps onto it, as a plan's (FE-24b).
-const SNAP_REACH: f32 = 6.0;
+/// How far from a reference, in pixels, a pick in {3D} takes it.
+const PICK_REACH: f32 = 6.0;
 
 /// The turn from `from` to `to` about `centre`, degrees counter-clockwise, snapped to the Snaps' angle as the project's Rotate.
 fn turn(centre: P2, from: P2, to: P2, snaps: &bimcraft_core::snap::Snaps) -> f64 {
@@ -592,7 +631,7 @@ impl FamilyEditor {
             return Some(tf("{} works on a sketch's lines: edit a form's sketch (double-click the form) first.", &[t(tool.label())]));
         }
         if !self.editing_2d() {
-            // {3D}: a tool whose clicks are points works on the view's work plane (FE-24).
+            // {3D}: a tool whose clicks are points works on the view's work plane.
             if !tool.in_3d() {
                 return Some(tf("{} works in a plan or an elevation, not in {3D}.", &[t(tool.label())]));
             }
@@ -634,9 +673,9 @@ impl FamilyEditor {
             return Err(why);
         }
         self.views.aligning = None;
-        self.views.cutting = None;
         self.views.dimensioning = None;
         self.views.witnessing = None;
+        self.views.cutting = None;
         self.views.pasting = None;
         if let Some(s) = self.sketch.as_mut() {
             s.pasting = None;
@@ -646,34 +685,25 @@ impl FamilyEditor {
             return Ok(());
         }
         self.views.drawing = None;
+        self.views.measuring = None;
         self.views.picking = None;
         self.views.pivoting = None;
         self.placing = None;
         let selection = self.selection.items().to_vec();
         self.views.modify = Some(Modifying { tool, which: self.views.shown, typed: None, selection });
-        self.last_tool = Some(match tool {
-            Tool::Move { copy: false, .. } => "Move",
-            Tool::Move { copy: true, .. } => "Copy",
-            Tool::Rotate { .. } => "Rotate",
-            Tool::Mirror { draw: false, .. } => "Mirror Pick Axis",
-            Tool::Mirror { draw: true, .. } => "Mirror Draw Axis",
-            Tool::Scale { .. } => "Scale",
-            Tool::Offset => "Offset",
-            Tool::TrimTo { many: false, .. } => "Trim/Extend Single Element",
-            Tool::TrimTo { many: true, .. } => "Trim/Extend Multiple Elements",
-            Tool::Split => "Split",
-        });
+        // The tool Repeat Last Command picks up again, by its name in Find.
+        self.last_tool = FIND.iter().find(|(_, t)| t.same_kind(&tool)).map(|(n, _)| *n);
         Ok(())
     }
 
-    /// {3D}'s work plane: where a Modify tool's clicks land there (FE-24).
+    /// {3D}'s work plane: where a Modify tool's clicks land there.
     fn work_frame_3d(&self) -> Result<bimcraft_core::family::Frame, String> {
         self.plane_set().frame(&self.views.work_plane())
     }
 
-    /// A Modify tool in hand in {3D} (FE-24): its clicks land on the view's work plane, whose frame is the tool's space as
+    /// A Modify tool in hand in {3D}: its clicks land on the view's work plane, whose frame is the tool's space as
     /// a plan's is, so the edit is the one a plan makes; a drag still turns the view. `click`, where one landed. It takes
-    /// of the selection what a plan would, but a form hidden in the view. Over the picture go the tool's marks and its
+    /// of the selection what a plan would, but a form hidden for now. Over the picture go the tool's marks and its
     /// rubber band on the plane, and where the click would put them the planes and lines taken; the box of each form taken
     /// is left for the picture to draw with its depth (`ghost_3d`). A tool taken in another view starts again, or is put
     /// down where {3D} can't work with it. What went wrong, if anything.
@@ -745,14 +775,14 @@ impl FamilyEditor {
             }
             Ok(space.coords(q).0)
         };
-        // The point snapped on the plane to what the view shows crossing it (FE-24b), as a plan's is; Offset's is the side
+        // The point snapped on the plane to what the view shows crossing it, as a plan's is; Offset's is the side
         // clicked, as clicked.
         let traces = self.traces_3d();
         let snaps = self.snaps;
         let offsetting = matches!(self.views.modify.as_ref().map(|m| m.tool), Some(Tool::Offset));
         let snapped = |p: Pos2| -> Result<P2, &'static str> {
             let q = at(p)?;
-            let reach = at(p + egui::vec2(SNAP_REACH, 0.0)).map(|r| r.dist(q)).ok().filter(|r| r.is_finite()).unwrap_or(0.0);
+            let reach = at(p + egui::vec2(PICK_REACH, 0.0)).map(|r| r.dist(q)).ok().filter(|r| r.is_finite()).unwrap_or(0.0);
             Ok(if offsetting { q } else { bimcraft_core::snap::on_traces(q, &traces, reach, &snaps) })
         };
         // What of the selection the tool takes: what a plan would, but a form the view hides (Hide Elements, Temporary
@@ -768,9 +798,29 @@ impl FamilyEditor {
                 _ => true,
             })
             .collect();
-        // What the tool takes, as the plane has it: each form's box, and each plane's and line's two ends.
-        let (boxes, segments) = self.taken_3d(&space, &shown);
-        // Rotate's centre where it is the selection's own: the middle of what it takes, as Revit's.
+        // What the tool takes, as the plane has it: each form's box, and each plane's and line's two ends. Worked out once
+        // for the draft, the selection and the plane, not as the pointer moves.
+        let key = self.family().ok().map(|f| {
+            let plane = (space.origin, space.across, space.up);
+            super::views::key_of(&[&f], &[&self.values(), &shown, &plane])
+        });
+        let (boxes, segments) = match self.views.taken_3d.take().filter(|(k, _)| Some(*k) == key) {
+            Some((k, taken)) => {
+                let out = taken.clone();
+                self.views.taken_3d = Some((k, taken));
+                out
+            }
+            None => {
+                let taken = self.taken_3d(&space, &shown);
+                #[cfg(test)]
+                {
+                    self.views.cache_builds += 1;
+                }
+                self.views.taken_3d = key.map(|k| (k, taken.clone()));
+                taken
+            }
+        };
+        // Rotate's centre where it is the selection's own: the middle of what it takes.
         if let Some(m) = self.views.modify.as_mut()
             && let Tool::Rotate { centre: centre @ None, .. } = &mut m.tool
         {
@@ -787,22 +837,22 @@ impl FamilyEditor {
         if self.views.modify.as_ref().is_some_and(|m| m.typed.is_some()) {
             said = self.modify_typed(space, &shown);
         }
-        // Mirror - Pick Axis and Offset (FE-24b): the references under the pointer, the first the tool takes as a line on the
+        // Mirror - Pick Axis and Offset: the references under the pointer, the first the tool takes as a line on the
         // plane, or why the nearest is none.
         let picking_axis = matches!(self.views.modify.as_ref().map(|m| m.tool), Some(Tool::Mirror { draw: false, .. }));
         let pixel = |p: Pos2| (f64::from((p.x - pane.min.x) / sx), f64::from((p.y - pane.min.y) / sy));
-        let reach_px = f64::from(SNAP_REACH / sx.max(1e-6));
-        let refs = self.references_3d();
-        let axis_at = |ed: &Self, p: Pos2| -> Option<Taken3d<(P2, P2)>> {
+        let reach_px = f64::from(PICK_REACH / sx.max(1e-6));
+        let (refs, flexed) = self.references_3d();
+        let axis_at = |p: Pos2| -> Option<Pick3d<(P2, P2)>> {
             if !picking_axis {
                 return None;
             }
-            first_taken(refs.within(cam, pixel(p), reach_px), |k| ed.axis_3d(&frame, k.reference, k.ends))
+            first_taken(refs.within(cam, pixel(p), reach_px), |k| Self::axis_3d(&flexed, &frame, k.reference, k.ends))
         };
         // Offset: what it takes, its line on the plane, and the side clicked. The side is read where the click's ray meets the
         // plane through the reference's drawn line and the way Offset moves it (a plane's normal; for a reference line, square
         // to it along the work plane), so a reference drawn up off the work plane is clicked beside itself.
-        let offset_at = |ed: &Self, p: Pos2| -> Option<Taken3d<(OffsetTaken, P2)>> {
+        let offset_at = |p: Pos2| -> Option<Pick3d<(OffsetTaken, P2)>> {
             use bimcraft_core::family::views::Reference3d;
             if !offsetting {
                 return None;
@@ -814,18 +864,14 @@ impl FamilyEditor {
                     Reference3d::Plane(g) if bimcraft_core::family::datums().iter().any(|d| d.guid == g) => {
                         return Err(t("A datum stays where it is: offset a reference plane of the family's own.").to_string());
                     }
-                    Reference3d::Plane(g) => {
-                        let f = ed.family().map_err(|e| e.to_string())?;
-                        let flexed = f.flexed(&ed.values()).map(std::borrow::Cow::into_owned).unwrap_or_else(|_| f.clone());
-                        (Picked::Plane(g), flexed.planes.iter().find(|q| q.guid == g).map(|q| q.frame().z))
-                    }
+                    Reference3d::Plane(g) => (Picked::Plane(g), flexed.planes.iter().find(|q| q.guid == g).map(|q| q.frame().z)),
                     Reference3d::Line(g) => (Picked::Line(g), Some(cross(along, frame.z))),
                     Reference3d::ModelLine(_) | Reference3d::Edge(_) => {
                         let why = "Offset takes reference planes and reference lines: edit a form's sketch to offset its lines.";
                         return Err(t(why).to_string());
                     }
                 };
-                let line = ed.axis_3d(&frame, k.reference, k.ends)?;
+                let line = Self::axis_3d(&flexed, &frame, k.reference, k.ends)?;
                 let side = moves
                     .map(|m| cross(along, m))
                     .filter(|n| n.iter().map(|x| x * x).sum::<f64>() > 1e-12)
@@ -840,10 +886,10 @@ impl FamilyEditor {
         let free = bimcraft_core::render::View { scale: 1.0, cx: 0.0, cy: 0.0, width: 1, height: 1, angle: 0.0 };
         if let Some(p) = click {
             if picking_axis {
-                match axis_at(self, p) {
+                match axis_at(p) {
                     Some(Err(why)) => said = Some(why),
                     Some(Ok((_, axis))) => {
-                        // A pick: a snap override waiting for the next point is used up by it (FE-21).
+                        // A pick: a snap override waiting for the next point is used up by it.
                         self.took_point = true;
                         let q = snapped(p).unwrap_or(axis.0);
                         said = self.modify_click(q, (Which::Plan, free, 0), space, &shown, Some(axis), None, shift);
@@ -851,7 +897,7 @@ impl FamilyEditor {
                     None => said = self.modify_click(P2(0.0, 0.0), (Which::Plan, free, 0), space, &shown, None, None, shift),
                 }
             } else if offsetting {
-                match offset_at(self, p) {
+                match offset_at(p) {
                     Some(Err(why)) => said = Some(why),
                     Some(Ok((_, (hit, side)))) => {
                         self.took_point = true;
@@ -862,7 +908,7 @@ impl FamilyEditor {
             } else {
                 match snapped(p) {
                     Ok(q) => {
-                        // A point picked: a snap override waiting for one is used up by it (FE-21).
+                        // A point picked: a snap override waiting for one is used up by it.
                         self.took_point = true;
                         said = self.modify_click(q, (Which::Plan, free, 0), space, &shown, None, None, shift);
                     }
@@ -880,8 +926,8 @@ impl FamilyEditor {
         let (tool, o, snaps) = (m.tool, self.views.modify_options.clone(), self.snaps);
         let hover = response.hover_pos().filter(|p| pane.contains(*p)).and_then(|p| snapped(p).ok());
         let under = response.hover_pos().filter(|p| pane.contains(*p));
-        let axis_pick = under.and_then(|p| axis_at(self, p)).and_then(Result::ok);
-        let offset_pick = under.and_then(|p| offset_at(self, p)).and_then(Result::ok);
+        let axis_pick = under.and_then(&axis_at).and_then(Result::ok);
+        let offset_pick = under.and_then(&offset_at).and_then(Result::ok);
         let axis = axis_pick.map(|(_, a)| a);
         // Drawn only while every point of it is on screen: one behind the eye would draw a line across the view.
         let seen = |q: P2| project(space.point(q)).filter(|p| pane.expand(2000.0).contains(*p));
@@ -899,9 +945,9 @@ impl FamilyEditor {
             paint_tool(painter, &tool, &o, hover, &[], &screen, &back, axis, shift, &snaps);
         }
         if picking_axis || offsetting {
-            self.paint_references_3d(painter, &project);
+            self.paint_references_3d(&flexed, painter, &project);
         }
-        // The reference a click would take, lit (FE-24b); one the tool would refuse isn't.
+        // The reference a click would take, lit; one the tool would refuse isn't.
         if let Some(k) = axis_pick.map(|(k, _)| k).or(offset_pick.map(|(k, _)| k)) {
             lit_reference(painter, cam, &k, &project);
         }
@@ -926,12 +972,12 @@ impl FamilyEditor {
         said
     }
 
-    /// Whether Align works in {3D} now (FE-24b): it is shown, in a family that isn't adaptive, no form sketched.
+    /// Whether Align works in {3D} now: it is shown, in a family that isn't adaptive, no form sketched.
     pub(crate) fn aligns_in_3d(&self) -> bool {
         self.views.shown.is_none() && self.adaptive.is_none() && self.sketch.is_none()
     }
 
-    /// Align in {3D} (FE-24b): the reference clicked in the picture to align to, then what moves onto it, each taken as a plan
+    /// Align in {3D}: the reference clicked in the picture to align to, then what moves onto it, each taken as a plan
     /// or an elevation takes what it sees edge on (`constraints::align_ref_3d`), so the move is a plan's (`align_through`).
     /// The padlock is offered where the second click was, while the work plane is one a plan or an elevation sees flat, whose
     /// lock it makes. `click`, where one landed. What went wrong, if anything.
@@ -969,7 +1015,7 @@ impl FamilyEditor {
         };
         let (sx, sy) = (pane.width() / size[0].max(1) as f32, pane.height() / size[1].max(1) as f32);
         let pixel = |p: Pos2| (f64::from((p.x - pane.min.x) / sx), f64::from((p.y - pane.min.y) / sy));
-        let reach_px = f64::from(SNAP_REACH / sx.max(1e-6));
+        let reach_px = f64::from(PICK_REACH / sx.max(1e-6));
         let project = |p: [f64; 3]| {
             let (x, y, _) = cam.project(p);
             (x.is_finite() && y.is_finite()).then(|| pane.min + egui::vec2(x as f32 * sx, y as f32 * sy))
@@ -981,20 +1027,17 @@ impl FamilyEditor {
             self.views.align_lock_3d = lock_view.map(|(_, view)| (a, b, at, view));
             self.views.align_point_3d = None;
         }
-        let refs = self.references_3d();
+        let (refs, flexed) = self.references_3d();
         let values = self.values();
-        let family = self.family().ok();
         // The first reference under `p` Align takes, and what of it; else why the nearest is none.
-        let take = |p: Pos2| {
-            let f = family.as_ref()?;
-            first_taken(refs.within(cam, pixel(p), reach_px), |k| align_ref_3d(f, &values, &frame, k.reference, k.ends))
-        };
+        let take =
+            |p: Pos2| first_taken(refs.within(cam, pixel(p), reach_px), |k| align_ref_3d(&flexed, &values, &frame, k.reference, k.ends));
         let accent = crate::style::canvas_pal().accent;
         let lock_at = self.views.align_lock_3d.and_then(|(.., at, _)| project(at)).map(|c| c + egui::vec2(PADLOCK_3D.0, PADLOCK_3D.1));
         if let Some(at) = lock_at {
             super::dimensions::padlock(painter, at, false, accent);
         }
-        self.paint_references_3d(painter, &project);
+        self.paint_references_3d(&flexed, painter, &project);
         // The reference a click would take, lit; one Align would refuse isn't.
         if let Some(Ok((k, _))) = response.hover_pos().filter(|p| pane.contains(*p)).and_then(take) {
             lit_reference(painter, cam, &k, &project);
@@ -1033,12 +1076,14 @@ impl FamilyEditor {
         }
     }
 
-    /// The reference planes and lines {3D} doesn't draw, over the picture while a tool picks one (FE-24b), as a sketch's are,
+    /// The reference planes and lines {3D} doesn't draw, over the picture while a tool picks one, as a sketch's are,
     /// so they can be seen and picked: a plane dashed along the line it was drawn as, a line whole; not what the view hides.
-    fn paint_references_3d(&self, painter: &egui::Painter, project: &dyn Fn([f64; 3]) -> Option<Pos2>) {
-        let Ok(f) = self.family() else { return };
-        let values = self.values();
-        let flexed = f.flexed(&values).map(std::borrow::Cow::into_owned).unwrap_or_else(|_| f.clone());
+    fn paint_references_3d(
+        &self,
+        flexed: &bimcraft_core::family::Family,
+        painter: &egui::Painter,
+        project: &dyn Fn([f64; 3]) -> Option<Pos2>,
+    ) {
         let stroke = egui::Stroke::new(1.5, super::sketch::REFERENCE);
         for p in flexed.planes.iter().filter(|p| !self.temp_hidden_plane(p.guid)) {
             if let (Some(a), Some(b)) = (project(p.start), project(p.end)) {
@@ -1052,8 +1097,8 @@ impl FamilyEditor {
         }
     }
 
-    /// What {3D} leaves out of `f` for now or for good, as a Modify tool sees it (FE-24b): the planes, reference lines and
-    /// model lines by GUID, and for each form whether it is out.
+    /// What {3D} leaves out of `f` for now or for good, as a Modify tool sees it: the planes and reference lines by GUID,
+    /// and for each form whether it is out.
     fn hidden_3d(&self, f: &bimcraft_core::family::Family) -> (Vec<Guid>, Vec<bool>) {
         let hidden = (f.planes.iter().map(|p| p.guid))
             .chain(f.lines.iter().map(|l| l.guid))
@@ -1063,77 +1108,50 @@ impl FamilyEditor {
         (hidden, (0..f.forms.len()).map(|i| self.temp_hidden_form(i)).collect())
     }
 
-    /// What the draft {3D} shows is, for a cache (FE-24b): the staged scene's key (the family, its values, what Temporary
+    /// What the draft {3D} shows is, for a cache: the staged scene's key (the family, its values, what Temporary
     /// Hide/Isolate and the view hide) with what `more` adds; none while there is no scene, so nothing is kept.
     fn key_3d(&self, more: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)) -> Option<u64> {
         use std::hash::{Hash, Hasher};
-        // A draft the scene couldn't be staged for keeps the last scene's key: nothing is kept then.
-        if self.problem.is_some() {
-            return None;
-        }
-        let scene = self.scene3d.as_ref()?.key;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        scene.hash(&mut h);
+        // A draft the scene couldn't be staged for keeps the last scene's key: the draft's revision and the type previewed
+        // stand for it then.
+        if self.problem.is_some() {
+            (self.document.revision, self.picked).hash(&mut h);
+        } else {
+            self.scene3d.as_ref()?.key.hash(&mut h);
+        }
         more(&mut h);
         Some(h.finish())
     }
 
-    /// What {3D} picks references among (FE-24b): `References3d`, kept while the draft {3D} shows is the same.
-    fn references_3d(&mut self) -> Refs3d {
-        let Ok(f) = self.family() else { return Default::default() };
-        let (hidden, forms_hidden) = self.hidden_3d(&f);
+    /// What {3D} picks references among (`References3d`) and the draft flexed for the type previewed, kept while the draft
+    /// {3D} shows is the same.
+    fn references_3d(&mut self) -> (Refs3d, Flexed3d) {
+        // Keyed on what decides what is hidden (Temporary Hide/Isolate, the view shown and what it keeps), not on the hidden
+        // themselves, so a frame the key holds builds no family.
         let key = self.key_3d(&|h| {
             use std::hash::Hash;
-            (&hidden, &forms_hidden).hash(h);
+            (self.temporary(), self.views.shown, self.views.kept.key(self.views.shown)).hash(h);
         });
-        if let (Some(key), Some((k, refs))) = (key, &self.views.refs_3d)
+        if let (Some(key), Some((k, refs, flexed))) = (key, &self.views.refs_3d)
             && key == *k
         {
-            return refs.clone();
+            return (refs.clone(), flexed.clone());
         }
+        let Ok(f) = self.family() else { return Default::default() };
+        let (hidden, forms_hidden) = self.hidden_3d(&f);
         let shown = |g: Guid| !hidden.contains(&g);
         let form_shown = |i: usize| !forms_hidden.get(i).copied().unwrap_or(false);
-        let refs = std::sync::Arc::new(bimcraft_core::family::views::References3d::new(&f, &self.values(), &shown, &form_shown));
-        self.views.refs_3d = key.map(|k| (k, refs.clone()));
-        refs
-    }
-
-    /// Mirror - Pick Axis' axis or Offset's line in {3D} (FE-24b): reference `r` (its ends `e`) as a line on the work plane `frame`, in its
-    /// axes. A plane's is its trace across the work plane, kept to about the line it was drawn as; a line's or an edge's, it
-    /// seen square on to the plane. Why there is none: a plane parallel to the work plane, a line along what it faces.
-    fn axis_3d(
-        &self,
-        frame: &bimcraft_core::family::Frame,
-        r: bimcraft_core::family::views::Reference3d,
-        e: ([f64; 3], [f64; 3]),
-    ) -> Result<(P2, P2), String> {
-        use bimcraft_core::family::sketch::{on_plane, trace_across};
-        use bimcraft_core::family::views::Reference3d;
-        let Reference3d::Plane(g) = r else {
-            return on_plane(frame, e).map_err(|_| {
-                t("That runs square to the work plane, so it is no line on it: pick another, or set another work plane.").to_string()
-            });
-        };
-        let f = self.family().map_err(|e| e.to_string())?;
         let values = self.values();
-        let flexed = f.flexed(&values).map(std::borrow::Cow::into_owned).unwrap_or_else(|_| f.clone());
-        let parallel =
-            || t("That plane is parallel to the work plane and crosses it nowhere: pick another, or set another work plane.").to_string();
-        let plane = flexed.planes.iter().find(|p| p.guid == g).ok_or_else(parallel)?;
-        let (a, b) = trace_across(frame, &plane.frame()).ok_or_else(parallel)?;
-        // Kept to the feet on it of the line the plane was drawn as, or 1 m either way of one where that line is square to it.
-        let d = (b - a).unit();
-        let foot = |p: [f64; 3]| {
-            let (q, _) = frame.local(p);
-            a + d * (q - a).dot(d)
-        };
-        let (s, e) = (foot(plane.start), foot(plane.end));
-        Ok(if s.dist(e) > 1.0 { (s, e) } else { (s - d * 1000.0, s + d * 1000.0) })
+        let refs = std::sync::Arc::new(bimcraft_core::family::views::References3d::new(&f, &values, &shown, &form_shown));
+        let flexed = std::sync::Arc::new(f.flexed(&values).map(std::borrow::Cow::into_owned).unwrap_or_else(|_| f.clone()));
+        self.views.refs_3d = key.map(|k| (k, refs.clone(), flexed.clone()));
+        (refs, flexed)
     }
 
-    /// What a Modify tool's point snaps to on {3D}'s work plane (FE-24b): `Family::work_plane_traces`, sized as the view
-    /// draws the family, with neither what Temporary Hide/Isolate nor what the view hides for good; found again only when the
-    /// family, its values, the plane or what is hidden changes.
+    /// What a Modify tool's point snaps to on {3D}'s work plane: `Family::work_plane_traces`, sized as the view draws the
+    /// family, with neither what Temporary Hide/Isolate nor what the view hides for good; found again only when the family,
+    /// its values, the plane or what is hidden changes.
     fn traces_3d(&mut self) -> Traces {
         let Ok(f) = self.family() else { return Default::default() };
         let values = self.values();
@@ -1155,10 +1173,39 @@ impl FamilyEditor {
         t
     }
 
+    /// Mirror - Pick Axis' axis or Offset's line in {3D}: reference `r` (its ends `e`) as a line on the work plane `frame`, in its
+    /// axes. A plane's is its trace across the work plane, kept to about the line it was drawn as; a line's or an edge's, it
+    /// seen square on to the plane. Why there is none: a plane parallel to the work plane, a line along what it faces.
+    fn axis_3d(
+        flexed: &bimcraft_core::family::Family,
+        frame: &bimcraft_core::family::Frame,
+        r: bimcraft_core::family::views::Reference3d,
+        e: ([f64; 3], [f64; 3]),
+    ) -> Result<(P2, P2), String> {
+        use bimcraft_core::family::sketch::{on_plane, trace_across};
+        use bimcraft_core::family::views::Reference3d;
+        let Reference3d::Plane(g) = r else {
+            return on_plane(frame, e).map_err(|_| {
+                t("That runs square to the work plane, so it is no line on it: pick another, or set another work plane.").to_string()
+            });
+        };
+        let parallel =
+            || t("That plane is parallel to the work plane and crosses it nowhere: pick another, or set another work plane.").to_string();
+        let plane = flexed.planes.iter().find(|p| p.guid == g).ok_or_else(parallel)?;
+        let (a, b) = trace_across(frame, &plane.frame()).ok_or_else(parallel)?;
+        // Kept to the feet on it of the line the plane was drawn as, or 1 m either way of one where that line is square to it.
+        let d = (b - a).unit();
+        let foot = |p: [f64; 3]| {
+            let (q, _) = frame.local(p);
+            a + d * (q - a).dot(d)
+        };
+        let (s, e) = (foot(plane.start), foot(plane.end));
+        Ok(if s.dist(e) > 1.0 { (s, e) } else { (s - d * 1000.0, s + d * 1000.0) })
+    }
+
     /// What a Modify tool takes in {3D}, as `space`'s plane has it: the box of each form of `shown`, and the two ends of
-    /// each reference plane, reference line and model line of it. A nested instance, a symbol and a connector have none.
-    #[allow(clippy::type_complexity)]
-    fn taken_3d(&self, space: &Space, shown: &[Picked]) -> (Vec<[(P2, f64); 8]>, Vec<[(P2, f64); 2]>) {
+    /// each reference plane and reference line of it. A nested instance, a symbol and a connector have none.
+    fn taken_3d(&self, space: &Space, shown: &[Picked]) -> Taken3d {
         let Ok(f) = self.family() else { return (Vec::new(), Vec::new()) };
         let values = self.values();
         let flexed = f.flexed(&values).map(std::borrow::Cow::into_owned).unwrap_or_else(|_| f.clone());
@@ -1323,7 +1370,7 @@ impl FamilyEditor {
                 d.at = e.at;
             }
         }
-        // A dimension that no longer measures (its references turned apart) deleted, as Revit deletes it.
+        // A dimension that no longer measures (its references turned apart) deleted.
         self.dimensions.retain(|d| !done.dropped.contains(&d.guid));
         self.selection.retain(|p| !matches!(p, Picked::Dimension(g) if done.dropped.contains(g)));
         self.builds(&broken, &names)?;
@@ -1343,10 +1390,11 @@ impl FamilyEditor {
         if items.is_empty() {
             return Some(crate::lang::t("Nothing selected is shown in this view.").to_string());
         }
-        // What is pinned keeps its place (FE-17); its copies are made unpinned.
+        // What is pinned keeps its place; its copies are made unpinned.
         if !copy && let Some(e) = self.pinned_refusal(&items) {
             return Some(e);
         }
+
         match self.transform_items(&items, t, copy) {
             Ok(()) => None,
             Err(Refused::Said(s)) => Some(s),
@@ -1520,7 +1568,7 @@ impl FamilyEditor {
 /// Over the view while a Modify tool is in hand (`hover`, the pointer in the view's mm; `pieces`, what of the selection it
 /// takes on screen; `screen` and `at_view` between the view's mm and the screen): the centre, the axis, the rubber band and
 /// the selection where the click would put it. Rotate's centre is found here where it is the selection's own: the middle of
-/// what it takes, as Revit's.
+/// what it takes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_modify(
     (modify, o): (&mut Option<Modifying>, &Options),
@@ -1643,6 +1691,8 @@ pub(crate) fn picked_centre(s: &super::sketch::FormSketch) -> Option<P2> {
 pub(crate) struct SketchDone {
     pub(crate) said: Option<String>,
     pub(crate) moved: Vec<Guid>,
+    /// A line split: its GUID, kept by the half from its start, and the new half's, which has its end.
+    pub(crate) split: Option<(Guid, Guid)>,
 }
 
 /// The lines picked mapped by `f` (copies of them, with `copy`, picked in their place): what moved.
@@ -1701,7 +1751,7 @@ pub(crate) fn sketch_click(
     pick: &dyn Fn() -> Result<super::sketch::Picked, String>,
     shift: bool,
 ) -> SketchDone {
-    let said = |text: &str| SketchDone { said: Some(t(text).to_string()), moved: Vec::new() };
+    let said = |text: &str| SketchDone { said: Some(t(text).to_string()), moved: Vec::new(), split: None };
     let set = |s: &mut super::sketch::FormSketch, tool: Tool| s.edit = Some(tool);
     let needs = tool.on_selection() && s.sketch.picked.is_empty();
     if needs {
@@ -1768,7 +1818,7 @@ pub(crate) fn sketch_click(
         Tool::Scale { origin, first } => {
             let c = origin.unwrap_or(p);
             let Some(k) = factor_of(o, c, first, p).filter(|k| k.is_finite() && *k > 0.0 && (1e-3..=1e3).contains(k)) else {
-                return SketchDone { said: Some(tf("Scale: `{}` isn't a factor above 0.", &[&o.factor])), moved: Vec::new() };
+                return SketchDone { said: Some(tf("Scale: `{}` isn't a factor above 0.", &[&o.factor])), moved: Vec::new(), split: None };
             };
             s.edit = None;
             return each_picked(s, &|curve| scaled(curve, c, k), false);
@@ -1776,7 +1826,11 @@ pub(crate) fn sketch_click(
         Tool::Offset => {
             let Some(i) = s.sketch.line_at(p, reach) else { return said(msg!("Pick a line of the sketch to offset.")) };
             let Some(d) = o.units.parse(&o.offset).filter(|d| d.is_finite() && *d > 0.0) else {
-                return SketchDone { said: Some(tf("Offset: `{}` isn't a distance above 0.", &[&o.offset])), moved: Vec::new() };
+                return SketchDone {
+                    said: Some(tf("Offset: `{}` isn't a distance above 0.", &[&o.offset])),
+                    moved: Vec::new(),
+                    split: None,
+                };
             };
             let Some(l) = s.sketch.lines.get(i).cloned() else { return SketchDone::default() };
             if axis_line(&l) {
@@ -1813,7 +1867,7 @@ pub(crate) fn sketch_click(
             if !many {
                 set(s, Tool::TrimTo { boundary: None, many });
             }
-            return SketchDone { said: None, moved: vec![l.guid] };
+            return SketchDone { said: None, moved: vec![l.guid], split: None };
         }
         Tool::Split => {
             let Some(i) = s.sketch.line_at(p, reach) else { return said(msg!("Click a line of the sketch where it is split.")) };
@@ -1823,11 +1877,14 @@ pub(crate) fn sketch_click(
             }
             let Some((a, b)) = l.curve.split_at(p) else { return said(msg!("Split between the line's ends.")) };
             s.sketch.lines[i].curve = a;
+            let mut split = None;
             if let Some(b) = b {
-                s.sketch.lines.push(SketchLine { id: 0, guid: Guid::new(), curve: b, ..l.clone() });
+                let guid = Guid::new();
+                s.sketch.lines.push(SketchLine { id: 0, guid, curve: b, ..l.clone() });
+                split = Some((l.guid, guid));
             }
             s.sketch.changed();
-            return SketchDone { said: None, moved: vec![l.guid] };
+            return SketchDone { said: None, moved: vec![l.guid], split };
         }
     }
     SketchDone::default()
@@ -1853,10 +1910,10 @@ pub(crate) fn sketch_typed(s: &mut super::sketch::FormSketch, angle: f64, copy: 
         _ => None,
     };
     let Some(c) = centre else {
-        return SketchDone { said: Some(t("Pick lines of the sketch first.").to_string()), moved: Vec::new() };
+        return SketchDone { said: Some(t("Pick lines of the sketch first.").to_string()), moved: Vec::new(), split: None };
     };
     if !angle.is_finite() {
-        return SketchDone { said: Some(t("Rotate: that isn't an angle in degrees.").to_string()), moved: Vec::new() };
+        return SketchDone { said: Some(t("Rotate: that isn't an angle in degrees.").to_string()), moved: Vec::new(), split: None };
     }
     s.edit = None;
     rotate_picked(s, c, angle, copy)
@@ -1937,7 +1994,31 @@ pub(crate) fn paint_sketch_tool(
 }
 
 impl FamilyEditor {
-    /// The locks a sketch tool broke let go, as Revit releases what no longer holds: a lock or an Align lock added while
+    /// A line of the sketch split (`old`, kept by the half from its start; `new`, the half with its end): what measured to its
+    /// end measures to the new half's, so a dimension or a lock there stays on the same point. The sketch's own dimensions
+    /// and locks change at once; the draft's are held as changed while sketching (written at Finish, dropped by Cancel).
+    pub(crate) fn rebind_split(&mut self, old: Guid, new: Guid) {
+        use bimcraft_core::family::{DimRef, Spot};
+        let Some(s) = self.sketch.as_mut() else { return };
+        let own = s.guid;
+        let at_end = |r: &DimRef| matches!(r, DimRef::Point(f, l, Spot::End) if *f == own && *l == old);
+        let rebind = |d: &mut bimcraft_core::family::FamilyDimension| {
+            for r in &mut d.refs {
+                if at_end(r) {
+                    *r = DimRef::Point(own, new, Spot::End);
+                }
+            }
+        };
+        s.dims.iter_mut().chain(s.locks.iter_mut()).for_each(rebind);
+        for d in self.dimensions.iter().filter(|d| d.refs.iter().any(at_end)) {
+            let mut c = s.changed.iter().find(|c| c.guid == d.guid).cloned().unwrap_or_else(|| d.clone());
+            rebind(&mut c);
+            s.changed.retain(|x| x.guid != d.guid);
+            s.changed.push(c);
+        }
+    }
+
+    /// The locks a sketch tool broke let go, since they no longer hold: a lock or an Align lock added while
     /// sketching, or one the form had, between a line `moved` and what didn't move with it. What to say, if any were.
     pub(crate) fn release_sketch_locks(&mut self, moved: &[Guid]) -> Option<String> {
         let s = self.sketch.as_mut()?;
@@ -1987,26 +2068,26 @@ fn icon(tool: &Tool) -> crate::icons::Icon {
 /// A tool's tooltip.
 fn tip(tool: &Tool) -> &'static str {
     match tool {
-        Tool::Move { copy: false, .. } => msg!("Move (MV): what is selected, from a point clicked to another"),
-        Tool::Move { copy: true, .. } => msg!("Copy (CO): copies of what is selected, from a point clicked to another"),
+        Tool::Move { copy: false, .. } => msg!("Move: what is selected, from a point clicked to another"),
+        Tool::Move { copy: true, .. } => msg!("Copy: copies of what is selected, from a point clicked to another"),
         Tool::Rotate { .. } => {
-            msg!("Rotate (RO): what is selected, about its centre or one placed, by the angle between two clicks or one typed")
+            msg!("Rotate: what is selected, about its centre or one placed, by the angle between two clicks or one typed")
         }
         Tool::Mirror { draw: false, .. } => {
-            msg!("Mirror - Pick Axis (MM): what is selected, mirrored across a line or a plane clicked; Copy keeps the original")
+            msg!("Mirror - Pick Axis: what is selected, mirrored across a line or a plane clicked; Copy keeps the original")
         }
         Tool::Mirror { draw: true, .. } => {
-            msg!("Mirror - Draw Axis (DM): what is selected, mirrored across a line drawn by two clicks; Copy keeps the original")
+            msg!("Mirror - Draw Axis: what is selected, mirrored across a line drawn by two clicks; Copy keeps the original")
         }
-        Tool::Scale { .. } => msg!("Scale (RE): the reference planes and lines selected, or a sketch's lines, about an origin"),
-        Tool::Offset => msg!("Offset (OF): the line or plane clicked, moved or copied the Options Bar's distance toward the side clicked"),
+        Tool::Scale { .. } => msg!("Scale: the reference planes and lines selected, or a sketch's lines, about an origin"),
+        Tool::Offset => msg!("Offset: the line or plane clicked, moved or copied the Options Bar's distance toward the side clicked"),
         Tool::TrimTo { many: false, .. } => {
             msg!("Trim/Extend Single Element: pick the boundary line, then the line to trim or extend, on the part to keep")
         }
         Tool::TrimTo { many: true, .. } => {
             msg!("Trim/Extend Multiple Elements: pick the boundary line, then each line to trim or extend, on the part to keep")
         }
-        Tool::Split => msg!("Split Element (SL): click a line of the sketch where to split it"),
+        Tool::Split => msg!("Split Element: click a line of the sketch where to split it"),
     }
 }
 

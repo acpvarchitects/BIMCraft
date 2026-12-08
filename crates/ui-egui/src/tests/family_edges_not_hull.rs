@@ -1,7 +1,7 @@
-//! FV-2: what Pick Lines and Mirror - Pick Axis take of a form in a plan is an edge the view draws it with, as a click and a
-//! box select it by (FE-20): an L-shaped form's inner edges, never the chord its hull draws across the empty corner.
+//! What Pick Lines and Mirror - Pick Axis take of a form in a plan is an edge the view draws it with, as a click and a box
+//! select it by: an L-shaped form's inner edges, never the chord its hull draws across the empty corner.
 use super::family_drag_move::status;
-use super::family_selection::ELL;
+use super::family_selection::{ELL, command};
 use super::family_views::{click_family, editor, open, view};
 use super::*;
 use crate::editor::select_box::Picked;
@@ -40,7 +40,7 @@ fn mirror_pick_axis_takes_an_inner_edge_of_an_l_and_not_its_hulls_chord() {
     let mut h = ell();
     h.state_mut().active_family_mut().unwrap().selection.apply(&[Picked::Form(0)], crate::editor::select_box::How::Replace);
     h.run();
-    shortcut(&mut h, "MM");
+    command(&mut h, "Mirror - Pick Axis");
     assert!(h.state().prompt().contains("Pick Axis"), "{}", h.state().prompt());
     // The hull's chord: no axis there, nothing mirrored.
     click_family(&mut h, [900.0, 900.0, 0.0]);

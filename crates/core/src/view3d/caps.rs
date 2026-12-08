@@ -261,12 +261,19 @@ impl CapSource {
                 for (i, ring) in self.face(axis, at).iter() {
                     let Some(p) = self.pieces.get(*i) else { continue };
                     let owner = p.solid.owner();
-                    // An infill only where the view's phase fills its opening (T25).
-                    if !plain && !look.shows(owner) || !look.forms_show(p.solid.vis(), true) {
+                    // A framing member, or a wall's layer of a function the view hides (Walls > Finish), as the view shows it; an
+                    // infill only where the view's phase fills its opening (T25).
+                    let vis = p.solid.vis();
+                    let member = crate::family::visibility::framing(vis);
+                    if (!plain && !look.shows(owner)) || !look.forms_show(vis, true) {
                         continue;
                     }
                     let Some(ring) = inside_face(ring.clone(), axis, (lo, hi)) else { continue };
                     let layer: Option<&Layer> = p.layer.and_then(|k| layers_of(m, owner).get(k));
+                    // A framing member's in the framing type's material, where it has one of its own.
+                    let framing = member.filter(|m| *m).and(layer).zip(crate::framing::material_of(m, owner));
+                    let own = framing.map(|(l, material)| Layer { material: material.to_string(), ..l.clone() });
+                    let layer = own.as_ref().or(layer);
                     let u = if axis == 2 { p.along } else { P2(1.0, 0.0) };
                     let (base, strokes) = crate::render::cap_fill(m, look, (owner, layer), &ring, u, (n, detail));
                     let color = base.unwrap_or_else(|| if plain { p.solid_color() } else { look.cut_fill(owner, p.solid_color()) });

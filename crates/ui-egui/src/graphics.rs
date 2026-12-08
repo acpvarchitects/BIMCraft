@@ -217,20 +217,43 @@ impl BimApp {
         }
     }
 
-    /// The graphics the active view holds now: the default 3D view has none until something changes it.
-    pub(crate) fn graphics_now(&self) -> Graphics {
-        let m = &self.session.model;
-        let id = match self.sheet {
+    /// The view the active tab is of, when it is one whose graphics it keeps.
+    fn active_view_id(&self) -> Option<Id> {
+        match self.sheet {
             Sheet::Plan(id) | Sheet::Ceiling(id) | Sheet::Section(id) => Some(id),
             Sheet::View3D => self.active_3d(),
             _ => None,
-        };
-        id.and_then(|id| bimcraft_core::graphics::graphics_of(m, id)).cloned().unwrap_or_default()
+        }
+    }
+
+    /// The graphics view `id` holds now, with a Callout's scale, which it keeps in the view itself.
+    pub(crate) fn graphics_for(&self, id: Id) -> Graphics {
+        let m = &self.session.model;
+        let mut g = bimcraft_core::graphics::graphics_of(m, id).cloned().unwrap_or_default();
+        if let Some(bimcraft_core::model::Element::DetailView(v)) = m.elements.get(id) {
+            g.scale = Some(v.scale);
+        }
+        g
+    }
+
+    /// What view `id`'s graphics come to: its own, but for what its view template controls.
+    pub(crate) fn graphics_shown_for(&self, id: Id) -> Graphics {
+        let m = &self.session.model;
+        let mut g = self.graphics_for(id).resolved(m).into_owned();
+        if let Some(bimcraft_core::model::Element::DetailView(v)) = m.elements.get(id) {
+            g.scale = Some(v.scale);
+        }
+        g
+    }
+
+    /// The graphics the active view holds now: the default 3D view has none until something changes it.
+    pub(crate) fn graphics_now(&self) -> Graphics {
+        self.active_view_id().map_or_else(Default::default, |id| self.graphics_for(id))
     }
 
     /// What the active view's graphics come to: its own, but for what its view template controls.
     pub(crate) fn graphics_shown(&self) -> Graphics {
-        self.graphics_now().resolved(&self.session.model).into_owned()
+        self.active_view_id().map_or_else(Default::default, |id| self.graphics_shown_for(id))
     }
 
     /// The view template that sets `group` of the active view, if it follows one that does.
@@ -572,10 +595,19 @@ impl BimApp {
     /// Properties' Graphics group for the active view: its view template, and Edit… for its
     /// Visibility/Graphics Overrides.
     pub(crate) fn graphics_properties(&mut self, ui: &mut Ui) {
-        let Some(view) = self.graphic_view() else { return };
+        // A Callout picked on its parent view has its own graphics and scale, not the parent's.
+        let picked_detail = match self.subject() {
+            crate::properties::Subject::Element(id)
+                if matches!(self.session.model.elements.get(id), Some(bimcraft_core::model::Element::DetailView(_))) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
+        let Some(view) = picked_detail.map_or_else(|| self.graphic_view(), |id| Some(json!(id))) else { return };
         let model = Arc::clone(&self.session.model);
-        let own = self.graphics_now();
-        let shown = self.graphics_shown();
+        let own = picked_detail.map_or_else(|| self.graphics_now(), |id| self.graphics_for(id));
+        let shown = picked_detail.map_or_else(|| self.graphics_shown(), |id| self.graphics_shown_for(id));
         let group = msg!("Graphics");
         let open = !self.collapsed.contains(group);
         if crate::properties::group_header(ui, t(group), open) && !self.collapsed.remove(group) {
@@ -586,10 +618,10 @@ impl BimApp {
         }
         let (mut edit, mut assign, mut set) = (false, false, None::<(&str, Value)>);
         // The id the scale's field edits under: the view's own, which the 3D view's has no field for.
-        let own_id = match self.sheet {
+        let own_id = picked_detail.or(match self.sheet {
             Sheet::Plan(id) | Sheet::Ceiling(id) | Sheet::Section(id) => Some(id),
             _ => None,
-        };
+        });
         crate::properties::grid(ui, "graphics-properties", |ui| {
             let controlled = |g: Group| own.controlled_by(&model, g).map(controlled_note);
             if let Some(id) = own_id {
@@ -1063,7 +1095,7 @@ fn paint_cell(ui: &Ui, p: &Painter, r: Rect, cell: Cell, o: &Override, ink: Colo
             }
         }
         Cell::ProjectionPatterns | Cell::CutPatterns => {
-            if style.fill.is_some() || style.foreground.is_some() || style.background.is_some() {
+            if style.fill.is_some() || style.foreground.is_some() || style.background.is_some() || style.no_fill.is_some() {
                 pattern_preview(ui, r.shrink2(vec2(0.0, 4.0)), style, model);
             }
         }
@@ -1121,7 +1153,7 @@ fn cell_window(ctx: &Context, d: &mut VgDialog, model: &Model) {
                             }
                             Cell::ProjectionPatterns | Cell::CutPatterns => {
                                 let s = if e.cell.cut() { &mut e.over.cut } else { &mut e.over.projection };
-                                (s.fill, s.foreground, s.background) = (None, None, None);
+                                (s.fill, s.foreground, s.background, s.no_fill) = (None, None, None, None);
                             }
                             Cell::Transparency => e.over.transparency = 0,
                         }
@@ -1177,7 +1209,7 @@ fn categories(ui: &mut Ui, d: &mut VgDialog, model: &Model, shown: &Graphics, na
     // The categories, each with its subcategories under it while unfolded (or while the search finds one of them).
     let mut tops: Vec<(&str, String)> =
         names.iter().filter(|c| bimcraft_core::graphics::sub(c).is_none()).map(|c| (*c, lang::category(c, true))).collect();
-    tops.sort_by_cached_key(|(_, name)| name.to_lowercase());
+    tops.sort_by_cached_key(|(_, name)| lang::sort_key(name));
     let mut rows: Vec<Row> = Vec::new();
     for (cat, name) in tops {
         let subs: Vec<(&str, String)> = bimcraft_core::graphics::subcategories(cat).map(|s| (s.key, t(s.name).to_string())).collect();
@@ -1564,9 +1596,11 @@ fn pattern_rows(ui: &mut Ui, section: &str, s: &mut Style, model: &Model) {
 /// The two layers over paper, also used by the table's pattern cells.
 fn pattern_preview(ui: &Ui, rect: Rect, s: &Style, model: &Model) {
     let rgb = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
-    ui.painter().rect_filled(rect, 0.0, s.fill.map_or(Color32::WHITE, rgb));
-    for layer in [&s.background, &s.foreground].into_iter().flatten() {
-        crate::fillpatterns::paint_pattern(ui, rect, layer.pattern.as_ref().and_then(|n| model.fill_patterns.get(n)), rgb(layer.color));
+    if s.no_fill != Some(true) {
+        ui.painter().rect_filled(rect, 0.0, s.fill.map_or(Color32::WHITE, rgb));
+        for layer in [&s.background, &s.foreground].into_iter().flatten() {
+            crate::fillpatterns::paint_pattern(ui, rect, layer.pattern.as_ref().and_then(|n| model.fill_patterns.get(n)), rgb(layer.color));
+        }
     }
     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color), StrokeKind::Inside);
 }

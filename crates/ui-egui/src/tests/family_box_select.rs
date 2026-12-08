@@ -1,9 +1,10 @@
-//! FE-1: box selection in a family's plans and elevations, as Revit's family editor has it. A drag from nothing, with no tool
+//! FE-1: box selection in a family's plans and elevations. A drag from nothing, with no tool
 //! in hand, draws a box: left to right a window, taking what lies wholly inside it; right to left a crossing, taking what it
 //! touches too. Ctrl adds, Shift takes away, else it is the selection; so does a click with Ctrl or Shift. Several selected,
 //! Properties say how many, Delete takes them all away in one step (Undo puts them all back), Escape and Modify let them go.
 //! The selection is one set: what goes from the draft (undone, redone, changed while another tab was in front) goes from it.
 //! Nothing of it reaches the project.
+use super::family_selection::command;
 use super::family_views::{click_family, editor, open, view};
 use super::*;
 use crate::editor::select_box::Picked;
@@ -85,7 +86,7 @@ pub(super) fn click_with_mods(h: &mut Harness<BimApp>, p: [f64; 3], mods: Modifi
 }
 
 #[test]
-fn a_box_left_to_right_takes_what_lies_wholly_inside_it_and_right_to_left_what_it_touches_as_in_revit() {
+fn a_box_left_to_right_takes_what_lies_wholly_inside_it_and_right_to_left_what_it_touches() {
     let mut h = plan();
     let project = h.state().session.model.to_json().unwrap();
     // Left to right round B: B alone, the planes running past it left out.
@@ -168,19 +169,19 @@ fn several_selected_show_their_count_and_go_with_one_delete_that_one_undo_brings
     let f = editor(&h).draft_family().unwrap();
     assert_eq!((f.forms.len(), f.symbols.len(), f.dimensions.len()), (2, 1, 1), "one step back, all of it");
     assert!(f.planes.iter().any(|p| p.guid == g(EDGE)));
-    // Escape lets several go; so does Modify (MD).
+    // Escape lets several go; so does Modify.
     pick_four(&mut h);
     assert_eq!(selected(&h).len(), 4);
     key(&mut h, Key::Escape);
     assert!(selected(&h).is_empty(), "Escape");
     pick_four(&mut h);
-    shortcut(&mut h, "MD");
+    command(&mut h, "Modify");
     assert!(selected(&h).is_empty(), "Modify");
-    // DE deletes them as the Delete key does, a datum among them staying.
+    // Delete, as Find runs it, deletes them as the Delete key does, a datum among them staying.
     pick_four(&mut h);
     click_with_mods(&mut h, [0.0, -300.0, 0.0], Modifiers::COMMAND);
     assert!(selected(&h).contains(&Picked::Plane(bimcraft_core::family::CENTER_LEFT_RIGHT)));
-    shortcut(&mut h, "DE");
+    command(&mut h, "Delete");
     let f = editor(&h).draft_family().unwrap();
     assert!(f.forms.is_empty() && f.symbols.is_empty());
     assert!(f.planes.iter().any(|p| p.guid == bimcraft_core::family::CENTER_LEFT_RIGHT), "the datum stays");
@@ -188,10 +189,10 @@ fn several_selected_show_their_count_and_go_with_one_delete_that_one_undo_brings
     assert_eq!(h.state().session.model.to_json().unwrap(), project, "nothing of it reaches the project");
 }
 
-/// DE typed, the family document's own key (FE-13, `editor/keys.rs`), with several selected: all of them go as one step, as
-/// the Delete key takes them, and one Ctrl+Z brings them all back.
+/// Delete, as Find runs it (`BimApp::family_find_action`), with several selected: all of them go as one step, as the Delete
+/// key takes them, and one Ctrl+Z brings them all back.
 #[test]
-fn de_typed_with_several_selected_takes_them_all_away_and_one_undo_brings_them_all_back() {
+fn delete_with_several_selected_takes_them_all_away_and_one_undo_brings_them_all_back() {
     let mut h = plan();
     let project = h.state().session.model.to_json().unwrap();
     boxed(&mut h, [400.0, 700.0, 0.0], [1000.0, 100.0, 0.0], Modifiers::NONE);
@@ -203,9 +204,9 @@ fn de_typed_with_several_selected_takes_them_all_away_and_one_undo_brings_them_a
         set(vec![Picked::Form(0), Picked::Form(1), Picked::Plane(g(EDGE)), Picked::Line(g(LINE)), Picked::Symbol(0)]),
         "both boxes, Edge, the reference line and the symbol"
     );
-    shortcut(&mut h, "DE");
+    command(&mut h, "Delete");
     let f = editor(&h).draft_family().unwrap();
-    assert!(f.forms.is_empty() && f.symbols.is_empty() && f.lines.is_empty(), "DE: every one of them gone");
+    assert!(f.forms.is_empty() && f.symbols.is_empty() && f.lines.is_empty(), "every one of them gone");
     assert!(!f.planes.iter().any(|p| p.guid == g(EDGE)) && f.dimensions.is_empty(), "Edge, and the dimension to it");
     assert!(selected(&h).is_empty());
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
@@ -248,7 +249,8 @@ fn a_drag_from_an_element_with_a_tool_in_hand_or_by_the_middle_button_draws_no_b
     click_family(&mut h, [700.0, 400.0, 0.0]);
     assert_eq!(selected(&h), vec![Picked::Form(1)]);
     // From A's edge, leftwards over Edge: no box, while it is dragged or once it is let go; the drag is A's, which it selects
-    // and moves (FE-7). (Since FE-20 the face of a form that isn't selected is the box's to begin in, as Revit's, so that a
+    // and moves.
+    // (Since FE-20 the face of a form that isn't selected is the box's to begin in, so that a
     // crossing box can be drawn inside a face: Select Elements by Face, `family_selection`. A drag from an element's edge, or
     // from one selected, is still the element's.)
     let (a, b) = (editor(&h).views.screen_of([-500.0, 400.0, 0.0]).unwrap(), editor(&h).views.screen_of([-1400.0, 300.0, 0.0]).unwrap());
@@ -289,7 +291,7 @@ fn an_elevation_boxes_as_a_plan_does() {
     assert_eq!(selected(&h), vec![Picked::Form(1)], "a window round B");
     boxed(&mut h, [-400.0, 0.0, 400.0], [-1400.0, 0.0, 300.0], Modifiers::NONE);
     assert_eq!(selected(&h), set(vec![Picked::Form(0), Picked::Plane(g(EDGE))]), "a crossing over A and Edge");
-    // A view opened keeps the selection, as Revit's does.
+    // A view opened keeps the selection.
     view(&mut h, Some(Which::Plan));
     assert_eq!(selected(&h), set(vec![Picked::Form(0), Picked::Plane(g(EDGE))]));
 }
@@ -374,4 +376,75 @@ pub(super) fn near_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
     (a + ab * t).distance(p)
+}
+
+/// Looking at the result: with `BIMCRAFT_FAMILY_BOX_DUMP` naming a folder, the family's plan while a window and a crossing
+/// box are dragged, and what each took once let go, light and dark.
+#[test]
+fn box_selection_screenshots() {
+    let Ok(folder) = std::env::var("BIMCRAFT_FAMILY_BOX_DUMP") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, dark) in [("light", false), ("dark", true)] {
+        let mut h = app(BOXES);
+        h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        h.set_size(vec2(1600., 1000.));
+        h.state_mut().edit_family("Boxes");
+        h.run();
+        view(&mut h, Some(Which::Plan));
+        let save = |h: &mut Harness<BimApp>, what: &str| {
+            h.render().unwrap().save(std::path::Path::new(&folder).join(format!("box-{what}-{name}.png"))).unwrap();
+        };
+        for (what, a, b) in
+            [("window", [400.0, 700.0, 0.0], [1000.0, 100.0, 0.0]), ("crossing", [-400.0, 500.0, 0.0], [-1400.0, 300.0, 0.0])]
+        {
+            let (a, b) = (editor(&h).views.screen_of(a).unwrap(), editor(&h).views.screen_of(b).unwrap());
+            h.hover_at(a);
+            h.run();
+            h.event(Event::PointerButton { pos: a, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            h.run();
+            for t in [0.25, 0.5, 0.75, 1.0] {
+                h.hover_at(a + (b - a) * t);
+                h.run();
+            }
+            save(&mut h, &format!("{what}-dragged"));
+            h.event(Event::PointerButton { pos: b, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            h.run();
+            h.hover_at(egui::pos2(1500.0, 950.0));
+            h.run();
+            save(&mut h, &format!("{what}-taken"));
+        }
+    }
+}
+
+/// DE typed, the family document's own key (FE-13, `editor/keys.rs`), with several selected: all of them go as one step, as
+/// the Delete key takes them, and one Ctrl+Z brings them all back.
+#[test]
+fn de_typed_with_several_selected_takes_them_all_away_and_one_undo_brings_them_all_back() {
+    let mut h = plan();
+    let project = h.state().session.model.to_json().unwrap();
+    boxed(&mut h, [400.0, 700.0, 0.0], [1000.0, 100.0, 0.0], Modifiers::NONE);
+    boxed(&mut h, [-400.0, 500.0, 0.0], [-1400.0, 300.0, 0.0], Modifiers::COMMAND);
+    boxed(&mut h, [-200.0, -600.0, 0.0], [200.0, -800.0, 0.0], Modifiers::COMMAND);
+    boxed(&mut h, [-300.0, 1000.0, 0.0], [300.0, 800.0, 0.0], Modifiers::COMMAND);
+    assert_eq!(
+        selected(&h),
+        set(vec![Picked::Form(0), Picked::Form(1), Picked::Plane(g(EDGE)), Picked::Line(g(LINE)), Picked::Symbol(0)]),
+        "both boxes, Edge, the reference line and the symbol"
+    );
+    shortcut(&mut h, "DE");
+    let f = editor(&h).draft_family().unwrap();
+    assert!(f.forms.is_empty() && f.symbols.is_empty() && f.lines.is_empty(), "DE: every one of them gone");
+    assert!(!f.planes.iter().any(|p| p.guid == g(EDGE)) && f.dimensions.is_empty(), "Edge, and the dimension to it");
+    assert!(selected(&h).is_empty());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    let f = editor(&h).draft_family().unwrap();
+    assert_eq!((f.forms.len(), f.symbols.len(), f.lines.len(), f.dimensions.len()), (2, 1, 1, 1), "one Undo, all of it back");
+    assert!(f.planes.iter().any(|p| p.guid == g(EDGE)), "Edge too");
+    // And one Redo takes them all away again.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    h.run();
+    let f = editor(&h).draft_family().unwrap();
+    assert!(f.forms.is_empty() && f.symbols.is_empty() && f.lines.is_empty(), "one Redo, all of it gone again");
+    assert_eq!(h.state().session.model.to_json().unwrap(), project, "nothing of it reaches the project");
 }

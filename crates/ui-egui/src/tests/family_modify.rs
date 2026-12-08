@@ -1,8 +1,9 @@
-//! FE-8: the Modify panel's tools in a family that isn't adaptive. Move, Copy, Rotate, Mirror (Pick and Draw Axis), Scale and
+//! The Modify panel's tools in a family that isn't adaptive. Move, Copy, Rotate, Mirror (Pick and Draw Axis), Scale and
 //! Offset on what is selected in a plan, by clicks and the Options Bar, each one step of the history; what can't be done says
 //! why (a form for Scale, a sketch's tool outside a sketch, a constraint asked about as "Constraints are not satisfied"). In
 //! sketch mode the same on the lines picked, with Trim/Extend Single Element and Split Element.
 use super::family_drag_move::{A, A_LINE, CENTER_LR, EDGE, ed, family, family_with, g, near, pick, plan, plan_of, points, status};
+use super::family_selection::command;
 use super::family_views::editor;
 use super::*;
 use crate::editor::modify::Tool as M;
@@ -32,7 +33,7 @@ fn move_by_two_clicks_moves_the_selection_as_one_step_and_puts_the_tool_down() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
     let before = points(&h, 0);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     assert_eq!(tool(&h), Some(M::Move { copy: false, from: None }), "{}", status(&h));
     assert!(h.state().prompt().contains("point to move from"), "{}", h.state().prompt());
     click(&mut h, [300.0, 300.0]);
@@ -54,15 +55,15 @@ fn move_by_two_clicks_moves_the_selection_as_one_step_and_puts_the_tool_down() {
 fn what_temporary_hide_hides_isnt_moved_or_rotated() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "HH");
+    command(&mut h, "Temporary Hide Element");
     pick(&mut h, &[Picked::Form(0), Picked::Form(1)]);
     let (a, b) = (points(&h, 0), points(&h, 1));
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     click(&mut h, [300.0, 300.0]);
     click(&mut h, [300.0, 800.0]);
     assert!(same(points(&h, 0)[0], [a[0][0], a[0][1] + 500.0]), "{:?} {}", points(&h, 0), status(&h));
     assert_eq!(points(&h, 1), b, "the hidden box stays");
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [700.0, 800.0]);
     click(&mut h, [300.0, 1200.0]);
     assert_eq!(points(&h, 1), b, "the hidden box stays");
@@ -74,9 +75,9 @@ fn copy_with_multiple_makes_a_copy_at_each_click_and_escape_steps_back() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
     let n = family(&h).forms.len();
-    shortcut(&mut h, "CO");
+    command(&mut h, "Copy");
     ed(&mut h).views.modify_options.multiple = true;
-    // Within what the view frames: it stays as it was while the copies are made (FE-26).
+    // Steps the plan shows whole, the second copy's click still on the canvas.
     click(&mut h, [300.0, 300.0]);
     click(&mut h, [300.0, 800.0]);
     click(&mut h, [300.0, 1300.0]);
@@ -100,7 +101,7 @@ fn rotate_turns_the_selection_about_its_centre_by_two_clicks_or_a_typed_angle() 
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
     let before = points(&h, 0);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     // Its centre found as the view is drawn: the middle of the box.
     match tool(&h) {
         Some(M::Rotate { centre: Some(c), .. }) => assert!(near(c.0, 300.0) && near(c.1, 300.0), "{c:?}"),
@@ -115,7 +116,7 @@ fn rotate_turns_the_selection_about_its_centre_by_two_clicks_or_a_typed_angle() 
     assert_eq!(editor(&h).steps(), 1);
     assert_eq!(tool(&h), None);
     // Typed: 90 more on the Options Bar, Enter.
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     type_into(&mut h, "Angle:", "90");
     key(&mut h, Key::Enter);
     h.run();
@@ -143,9 +144,9 @@ fn mirror_pick_axis_copies_across_a_plane_and_draw_axis_mirrors_in_place() {
     pick(&mut h, &[Picked::Form(0)]);
     let before = points(&h, 0);
     let n = family(&h).forms.len();
-    shortcut(&mut h, "MM");
+    command(&mut h, "Mirror - Pick Axis");
     assert!(h.state().prompt().contains("Pick Axis"), "{}", h.state().prompt());
-    // Edge, at x 1000: a mirrored copy (Copy is on, as Revit's), selected; each point in its order, the arc the other way.
+    // Edge, at x 1000: a mirrored copy (Copy is on at first), selected; each point in its order, the arc the other way.
     click(&mut h, [1000.0, 600.0]);
     assert_eq!(family(&h).forms.len(), n + 1, "{}", status(&h));
     let copy = points(&h, 1);
@@ -157,7 +158,7 @@ fn mirror_pick_axis_copies_across_a_plane_and_draw_axis_mirrors_in_place() {
     assert_eq!(points(&h, 0), before);
     assert_eq!(editor(&h).selection.items(), &[Picked::Form(1)]);
     // Draw Axis with Copy off: the copy mirrored back across x 1000 in place, point for point, the arc as it was drawn.
-    shortcut(&mut h, "DM");
+    command(&mut h, "Mirror - Draw Axis");
     ed(&mut h).views.modify_options.mirror_copy = false;
     click(&mut h, [1000.0, -100.0]);
     click(&mut h, [1000.0, 100.0]);
@@ -194,7 +195,7 @@ fn in_an_elevation_a_half_turn_and_a_mirror_across_the_level_put_the_box_below_i
     let mut h = front();
     pick(&mut h, &[Picked::Form(0)]);
     let before = points(&h, 0);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     if let Some(m) = ed(&mut h).views.modify.as_mut() {
         m.tool = M::Rotate { centre: None, start: None, placing: true };
     }
@@ -207,7 +208,7 @@ fn in_an_elevation_a_half_turn_and_a_mirror_across_the_level_put_the_box_below_i
     }
     // Mirrored across the level line (Draw Axis, Copy off): back above it, its plan as it now is.
     let now = points(&h, 0);
-    shortcut(&mut h, "DM");
+    command(&mut h, "Mirror - Draw Axis");
     ed(&mut h).views.modify_options.mirror_copy = false;
     click3(&mut h, [-500.0, 0.0, 0.0]);
     click3(&mut h, [500.0, 0.0, 0.0]);
@@ -220,7 +221,7 @@ fn in_an_elevation_a_half_turn_and_a_mirror_across_the_level_put_the_box_below_i
 fn in_an_elevation_scale_holds_the_depth_it_looks_along() {
     let mut h = front();
     pick(&mut h, &[Picked::Plane(g(EDGE))]);
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     {
         let o = &mut ed(&mut h).views.modify_options;
         o.numerical = true;
@@ -236,17 +237,17 @@ fn in_an_elevation_scale_holds_the_depth_it_looks_along() {
 fn rotate_mirror_and_scale_with_only_a_dimension_selected_say_why() {
     let mut h = plan();
     pick(&mut h, &[Picked::Dimension(g(super::family_drag_move::DIM))]);
-    for keys in ["RO", "MM", "DM", "RE"] {
+    for name in ["Rotate", "Mirror - Pick Axis", "Mirror - Draw Axis", "Scale"] {
         h.state_mut().status = crate::Status::default();
-        shortcut(&mut h, keys);
-        assert!(status(&h).contains("a dimension goes with what it measures"), "{keys}: {}", status(&h));
+        command(&mut h, name);
+        assert!(status(&h).contains("a dimension goes with what it measures"), "{name}: {}", status(&h));
         assert_eq!(tool(&h), None);
     }
     // A hidden form and a dimension: Rotate is picked, but its click says nothing selected is shown; its typed angle too.
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "HH");
+    command(&mut h, "Temporary Hide Element");
     pick(&mut h, &[Picked::Form(1), Picked::Dimension(g(super::family_drag_move::DIM))]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     assert!(matches!(tool(&h), Some(M::Rotate { centre: None, .. })), "{:?} {}", tool(&h), status(&h));
     type_into(&mut h, "Angle:", "45");
     key(&mut h, Key::Enter);
@@ -267,7 +268,7 @@ fn rotating_in_plan_a_form_drawn_on_a_datum_says_the_datum_stays() {
     );
     let mut h = plan_of(&script);
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [500.0, 0.0]);
     click(&mut h, [100.0, 400.0]);
     assert!(status(&h).contains("a datum, which stays"), "{}", status(&h));
@@ -278,12 +279,12 @@ fn rotating_in_plan_a_form_drawn_on_a_datum_says_the_datum_stays() {
 fn scale_is_greyed_for_a_form_saying_why_and_scales_a_plane_by_a_factor() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     assert_eq!(tool(&h), None);
     assert!(status(&h).contains("a form is sized by its dimensions"), "{}", status(&h));
     assert!(h.state().status.error);
     pick(&mut h, &[Picked::Plane(g(EDGE))]);
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     assert!(matches!(tool(&h), Some(M::Scale { .. })), "{}", status(&h));
     {
         let o = &mut ed(&mut h).views.modify_options;
@@ -298,7 +299,7 @@ fn scale_is_greyed_for_a_form_saying_why_and_scales_a_plane_by_a_factor() {
 #[test]
 fn offset_copies_a_plane_toward_the_side_clicked_and_refuses_a_form() {
     let mut h = plan();
-    shortcut(&mut h, "OF");
+    command(&mut h, "Offset");
     assert_eq!(tool(&h), Some(M::Offset));
     ed(&mut h).views.modify_options.offset = "250".into();
     // Just west of Edge's trace: a copy 250 west of it.
@@ -318,26 +319,26 @@ fn offset_copies_a_plane_toward_the_side_clicked_and_refuses_a_form() {
 #[test]
 fn trim_split_and_the_selection_tools_with_nothing_selected_say_why_outside_a_sketch() {
     let mut h = plan();
-    for (keys, said) in [
-        ("SL", "works on a sketch's lines"),
-        ("TR", "works on a sketch's lines"),
-        ("MV", "Select what Move takes first"),
-        ("RO", "Select what Rotate takes first"),
+    for (name, said) in [
+        ("Split Element", "works on a sketch's lines"),
+        ("Trim/Extend Single Element", "works on a sketch's lines"),
+        ("Move", "Select what Move takes first"),
+        ("Rotate", "Select what Rotate takes first"),
     ] {
         h.state_mut().status = crate::Status::default();
-        shortcut(&mut h, keys);
-        assert!(status(&h).contains(said), "{keys}: {}", status(&h));
+        command(&mut h, name);
+        assert!(status(&h).contains(said), "{name}: {}", status(&h));
         assert!(h.state().status.error);
         assert_eq!(tool(&h), None);
     }
-    // In {3D} Move works, on the work plane (FE-24); Scale, which leans on the view's depth, is a plan's or an elevation's
-    // still (FE-24b).
+    // In {3D} Move works, on the work plane; Scale, which leans on the view's depth, is a plan's or an elevation's
+    // still.
     super::family_views::view(&mut h, None);
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     assert!(status(&h).contains("plan or an elevation"), "{}", status(&h));
     assert_eq!(tool(&h), None);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     assert_eq!(tool(&h), Some(M::Move { copy: false, from: None }));
 }
 
@@ -350,7 +351,7 @@ fn rotating_a_form_a_label_ties_to_a_datum_asks_and_remove_constraints_does_it()
     let mut h = plan_of(&family_with(&dim));
     pick(&mut h, &[Picked::Form(0)]);
     let before = points(&h, 0);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [700.0, 300.0]);
     click(&mut h, [300.0, 700.0]);
     // Nothing turned yet: asked.
@@ -376,7 +377,7 @@ fn remove_constraints_refused_again_leaves_neither_the_constraints_off_nor_a_ste
     );
     let mut h = plan_of(&family_with(&dim));
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [700.0, 300.0]);
     click(&mut h, [300.0, 700.0]);
     assert!(editor(&h).views.unsatisfied.is_some());
@@ -404,7 +405,7 @@ fn a_formula_the_rotation_would_change_refuses_it_leaving_everything_as_it_was()
     let mut h = plan_of(&script);
     pick(&mut h, &[Picked::Form(0)]);
     let before = family(&h).forms[0].clone();
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [700.0, 300.0]);
     click(&mut h, [300.0, 700.0]);
     assert!(status(&h).contains("worked out by a formula"), "{}", status(&h));
@@ -419,21 +420,21 @@ fn in_a_sketch_the_tools_act_on_the_lines_picked_and_split_cuts_the_line_clicked
     ed(&mut h).edit_form_sketch(0).unwrap();
     h.run();
     // Nothing picked: Move says to pick lines first.
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     assert!(status(&h).contains("Pick lines of the sketch first"), "{}", status(&h));
     {
         let s = ed(&mut h).sketch.as_mut().unwrap();
         s.sketch.picked = (0..4).collect();
     }
     h.run();
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     assert!(matches!(tool(&h), Some(M::Move { .. })), "{}", status(&h));
     click(&mut h, [100.0, 100.0]);
     click(&mut h, [300.0, 100.0]);
     let starts: Vec<_> = ed(&mut h).sketch.as_ref().unwrap().sketch.lines.iter().map(|l| l.curve.start()).collect();
     assert!(starts.iter().any(|p| near(p.0, 300.0) && near(p.1, 100.0)), "{starts:?} {}", status(&h));
     // Split the south line (now 300 to 700 along y 100) at x 500.
-    shortcut(&mut h, "SL");
+    command(&mut h, "Split Element");
     assert_eq!(tool(&h), Some(M::Split));
     click(&mut h, [500.0, 100.0]);
     assert_eq!(ed(&mut h).sketch.as_ref().unwrap().sketch.lines.len(), 5, "{}", status(&h));
@@ -444,13 +445,13 @@ fn in_a_sketch_the_tools_act_on_the_lines_picked_and_split_cuts_the_line_clicked
         let s = e.sketch.as_mut().unwrap();
         s.sketch.picked = (0..5).collect();
     }
-    shortcut(&mut h, "DM");
+    command(&mut h, "Mirror - Draw Axis");
     click(&mut h, [0.0, -100.0]);
     click(&mut h, [0.0, 600.0]);
     let xs: Vec<f64> = ed(&mut h).sketch.as_ref().unwrap().sketch.lines.iter().map(|l| l.curve.start().0).collect();
     assert!(xs.iter().all(|x| *x < 0.0), "{xs:?} {}", status(&h));
     // Finished, the form is where the sketch put it.
-    shortcut(&mut h, "FG");
+    press(&mut h, "Finish Edit Mode");
     assert!(ed(&mut h).sketch.is_none(), "{}", status(&h));
     assert!(points(&h, 0).iter().all(|p| p[0] <= 0.0 && p[0] >= -700.0 - 1e-6), "{:?}", points(&h, 0));
 }
@@ -460,7 +461,7 @@ fn in_a_sketch_offset_copies_a_line_and_trim_extend_single_brings_one_to_a_bound
     let mut h = plan();
     ed(&mut h).edit_form_sketch(0).unwrap();
     h.run();
-    shortcut(&mut h, "OF");
+    command(&mut h, "Offset");
     ed(&mut h).views.modify_options.offset = "50".into();
     // The north line (y 500), clicked just inside: a copy at y 450.
     click(&mut h, [300.0, 495.0]);
@@ -489,10 +490,10 @@ fn undo_delete_and_another_selection_let_go_of_what_a_tool_clicked() {
     // In the views: Move's start goes with an undo, and with another selection.
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     click(&mut h, [300.0, 300.0]);
     click(&mut h, [400.0, 300.0]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     if let Some(m) = ed(&mut h).views.modify.as_mut() {
         m.tool = M::Rotate { centre: None, start: None, placing: true };
     }
@@ -507,7 +508,7 @@ fn undo_delete_and_another_selection_let_go_of_what_a_tool_clicked() {
         t => panic!("{t:?}"),
     };
     assert!(near(centre.0, 300.0) && near(centre.1, 300.0), "the placed centre let go, the selection's found again: {centre:?}");
-    shortcut(&mut h, "CO");
+    command(&mut h, "Copy");
     click(&mut h, [300.0, 300.0]);
     assert!(matches!(tool(&h), Some(M::Move { from: Some(_), .. })));
     pick(&mut h, &[Picked::Form(1)]);
@@ -547,7 +548,7 @@ fn sketch_scale_scales_a_circles_radius() {
         s.sketch.picked = [4].into();
     }
     h.run();
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     {
         let o = &mut ed(&mut h).views.modify_options;
         o.numerical = true;
@@ -570,11 +571,11 @@ fn the_ribbon_greys_a_tool_that_cant_be_used_and_its_button_picks_it() {
     assert!(editor(&h).modify_blocked(&M::Split).is_some());
 }
 
-/// Each tool at work in plan, saved where `BIMCRAFT_FE8_DUMP` says (only then): its marks, the preview of where the click would
+/// Each tool at work in plan, saved where `BIMCRAFT_MODIFY_TOOLS_DUMP` says (only then): its marks, the preview of where the click would
 /// put the selection, its Options Bar and its prompt.
 #[test]
 fn family_modify_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE8_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_MODIFY_TOOLS_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
     let start = || {
         let dim = format!(
@@ -590,7 +591,7 @@ fn family_modify_screenshots() {
     let save = |h: &mut Harness<BimApp>, name: &str| {
         h.run();
         h.run();
-        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("fe8-{name}.png"))).unwrap();
+        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("modify-{name}.png"))).unwrap();
     };
     let hover = |h: &mut Harness<BimApp>, p: [f64; 2]| {
         let at = editor(h).views.screen_of([p[0], p[1], 0.0]).unwrap();
@@ -600,12 +601,12 @@ fn family_modify_screenshots() {
     // Move: from the box's corner, the pointer north-east.
     let mut h = start();
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     click(&mut h, [-1000.0, 100.0]);
     hover(&mut h, [-500.0, 900.0]);
     save(&mut h, "move");
     // Copy with Multiple: two copies made, the third under way.
-    shortcut(&mut h, "CO");
+    command(&mut h, "Copy");
     ed(&mut h).views.modify_options.multiple = true;
     click(&mut h, [-1000.0, 100.0]);
     click(&mut h, [-1000.0, 700.0]);
@@ -614,14 +615,14 @@ fn family_modify_screenshots() {
     // Rotate: the box and the plane Edge about their centre, the first ray east, the pointer at 60°.
     let mut h = start();
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [-400.0, 300.0]);
     hover(&mut h, [-800.0 + 400.0 * 0.5, 300.0 + 400.0 * 0.866]);
     save(&mut h, "rotate");
     // Mirror - Pick Axis over Edge.
     let mut h = start();
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "MM");
+    command(&mut h, "Mirror - Pick Axis");
     hover(&mut h, [1000.0, 600.0]);
     save(&mut h, "mirror-pick");
     click(&mut h, [1000.0, 600.0]);
@@ -629,25 +630,25 @@ fn family_modify_screenshots() {
     // Mirror - Draw Axis: the axis' first point, the pointer at its second.
     let mut h = start();
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "DM");
+    command(&mut h, "Mirror - Draw Axis");
     click(&mut h, [-300.0, -400.0]);
     hover(&mut h, [-300.0, 1000.0]);
     save(&mut h, "mirror-draw");
     // Scale, Graphical, on Edge and the reference line: origin, a point, the pointer half as far.
     let mut h = start();
     pick(&mut h, &[Picked::Plane(g(EDGE)), Picked::Line(g(super::family_drag_move::LINE))]);
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     click(&mut h, [0.0, 0.0]);
     click(&mut h, [1000.0, 0.0]);
     hover(&mut h, [1400.0, 0.0]);
     save(&mut h, "scale");
     // Scale on a form: greyed, the reason in the status bar.
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     save(&mut h, "scale-form-refused");
     // Offset: Edge copied 300 west.
     let mut h = start();
-    shortcut(&mut h, "OF");
+    command(&mut h, "Offset");
     hover(&mut h, [990.0, 600.0]);
     save(&mut h, "offset");
     click(&mut h, [990.0, 600.0]);
@@ -655,7 +656,7 @@ fn family_modify_screenshots() {
     // Rotate the box its label ties to Center (Left/Right): asked.
     let mut h = start();
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [700.0, 300.0]);
     click(&mut h, [300.0, 700.0]);
     save(&mut h, "constraints");
@@ -664,13 +665,13 @@ fn family_modify_screenshots() {
     ed(&mut h).edit_form_sketch(1).unwrap();
     h.run();
     ed(&mut h).sketch.as_mut().unwrap().sketch.picked = (0..4).collect();
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     click(&mut h, [-400.0, 300.0]);
     hover(&mut h, [-500.0, 700.0]);
     save(&mut h, "sketch-rotate");
     key(&mut h, Key::Escape);
     key(&mut h, Key::Escape);
-    shortcut(&mut h, "SL");
+    command(&mut h, "Split Element");
     hover(&mut h, [-800.0, 100.0]);
     save(&mut h, "sketch-split");
     click(&mut h, [-800.0, 100.0]);
@@ -678,14 +679,14 @@ fn family_modify_screenshots() {
     click(&mut h, [-1000.0, 300.0]);
     hover(&mut h, [-700.0, 500.0]);
     save(&mut h, "sketch-trim-multiple");
-    shortcut(&mut h, "OF");
+    command(&mut h, "Offset");
     hover(&mut h, [-800.0, 480.0]);
     save(&mut h, "sketch-offset");
     // In the Front elevation: a half turn about a centre placed on the level line, under way and done; the box below the level.
     let mut h = start();
     super::family_views::view(&mut h, Some(Which::Elevation(bimcraft_core::family::views::Side::Front)));
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     if let Some(m) = ed(&mut h).views.modify.as_mut() {
         m.tool = M::Rotate { centre: None, start: None, placing: true };
     }
@@ -703,6 +704,31 @@ fn family_modify_screenshots() {
     pick(&mut h, &[Picked::Dimension(g(super::family_drag_move::DIM))]);
     super::family_views::view(&mut h, Some(Which::Plan));
     pick(&mut h, &[Picked::Dimension(g(super::family_drag_move::DIM))]);
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     save(&mut h, "dimension-alone-refused");
+}
+
+#[test]
+fn a_split_line_keeps_what_measured_to_its_end_on_its_end() {
+    use bimcraft_core::family::{DimRef, Spot};
+    // A plain dimension from box A's south line's end (500, 100) to Edge (x 1000).
+    let dim = format!(
+        r#", {{"refs": [{{"form": "{A}", "line": "{A_LINE}0", "point": "end"}}, {{"plane": "{EDGE}"}}], "view": "plan", "at": [750, 0, 0]}}"#
+    );
+    let mut h = plan_of(&family_with(&dim));
+    ed(&mut h).edit_form_sketch(0).unwrap();
+    h.run();
+    command(&mut h, "Split Element");
+    click(&mut h, [300.0, 100.0]);
+    let s = ed(&mut h).sketch.as_ref().unwrap();
+    assert_eq!(s.sketch.lines.len(), 5, "{}", status(&h));
+    let far =
+        s.sketch.lines.iter().find(|l| same([l.curve.end().0, l.curve.end().1], [500.0, 100.0]) && l.guid != g(&format!("{A_LINE}0")));
+    let far = far.expect("the new half, from the split to the line's end").guid;
+    press(&mut h, "Finish Edit Mode");
+    assert!(ed(&mut h).sketch.is_none(), "{}", status(&h));
+    let f = family(&h);
+    let d = f.dimensions.iter().find(|d| matches!(d.refs[0], DimRef::Point(..))).expect("the dimension");
+    assert_eq!(d.refs[0], DimRef::Point(g(A), far, Spot::End), "it measures to the same point, now the new half's end");
+    assert_eq!(d.refs[1], DimRef::Plane(g(EDGE)));
 }

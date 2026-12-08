@@ -112,11 +112,11 @@ pub(crate) struct FormSketch {
     pub(crate) align_from: Option<(DimRef, (P2, P2), Option<usize>)>,
     /// Align's padlock, offered until the next click: the lock it adds.
     pub(crate) offer: Option<FamilyDimension>,
-    /// Locks added while sketching, and those the form had that were taken off (or dimensions deleted, FE-12): written at
+    /// Locks added while sketching, and those the form had that were taken off (or dimensions deleted): written at
     /// Finish, dropped by Cancel.
     pub(crate) locks: Vec<FamilyDimension>,
     pub(crate) unlocked: Vec<Guid>,
-    /// FE-12: dimensions made while sketching, the draft's own as their labels, locks and EQ were changed while sketching,
+    /// Dimensions made while sketching, the draft's own as their labels, locks and EQ were changed while sketching,
     /// and the parameters Create Parameter… made for their labels: written at Finish, dropped by Cancel.
     pub(crate) dims: Vec<FamilyDimension>,
     pub(crate) changed: Vec<FamilyDimension>,
@@ -135,7 +135,7 @@ pub(crate) struct FormSketch {
     pub(crate) lock: bool,
     /// Trim/Extend to Corner (TR), on: the first line picked, where it was clicked (the part kept).
     pub(crate) trim: Option<Option<(usize, P2)>>,
-    /// A Modify tool on the lines (FE-8, `modify.rs`): Move, Copy, Rotate, Mirror, Scale, Offset, Trim/Extend Single or
+    /// A Modify tool on the lines (`modify.rs`): Move, Copy, Rotate, Mirror, Scale, Offset, Trim/Extend Single or
     /// Multiple Elements, Split Element, with what has been clicked on the plane.
     pub(crate) edit: Option<super::modify::Tool>,
     /// Rotate's Angle typed on the Options Bar and Enter pressed, for the next frame of the view to turn the lines by.
@@ -143,14 +143,14 @@ pub(crate) struct FormSketch {
     /// The lines and those picked as the Modify tool last left them: changed otherwise (Ctrl+Z, Delete, a pick), what it
     /// clicked is let go, so a boundary or a start that moved or went isn't used.
     pub(crate) edit_seen: Option<(Vec<SketchLine>, std::collections::BTreeSet<usize>)>,
-    /// Paste following the pointer (FE-14): the lines copied, their middle where the pointer is.
+    /// Paste following the pointer: the lines copied, their middle where the pointer is.
     pub(crate) pasting: Option<bimcraft_core::family::clipboard::SketchClip>,
-    /// A Sweep's or a Swept Blend's mode inside its mode (FE-27): Sketch Path or Edit Profile, open; none, the sweep's own
+    /// A Sweep's or a Swept Blend's mode inside its mode: Sketch Path or Edit Profile, open; none, the sweep's own
     /// (Modify | Sweep), which draws nothing.
     pub(crate) nested: Option<Nested>,
 }
 
-/// A Sweep's or a Swept Blend's Sketch Path or Edit Profile, open (FE-27): the part it draws, its lines as it began (what its
+/// A Sweep's or a Swept Blend's Sketch Path or Edit Profile, open: the part it draws, its lines as it began (what its
 /// own Cancel puts back), and how many steps the sketch's history held then (its Undo goes no further back).
 #[derive(Clone)]
 pub(crate) struct Nested {
@@ -159,15 +159,15 @@ pub(crate) struct Nested {
     floor: usize,
 }
 
-/// Where a sweep's profile is drawn, before the profile itself: a profile sketched (Revit's <By Sketch>) or, once profile
-/// families come (F6c), one loaded. Only the sketch is made today.
+/// Where a sweep's profile is drawn, before the profile itself: a profile sketched (<By Sketch>) or, once profile
+/// families come, one loaded. Only the sketch is made today.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ProfileSource {
     #[default]
     Sketch,
 }
 
-/// A step of a sketch's own history: what a change while sketching may change, together (FE-12).
+/// A step of a sketch's own history: what a change while sketching may change, together.
 #[derive(Clone, PartialEq)]
 struct Snap {
     lines: [Vec<SketchLine>; 4],
@@ -222,7 +222,7 @@ impl FormSketch {
         self.set_tool(Some(Shape::Line), false);
     }
 
-    /// Whether this is a Sweep's or a Swept Blend's own mode, with no Sketch Path or Edit Profile open (FE-27): it draws
+    /// Whether this is a Sweep's or a Swept Blend's own mode, with no Sketch Path or Edit Profile open: it draws
     /// nothing.
     pub(crate) fn parent(&self) -> bool {
         self.kind.swept() && self.nested.is_none()
@@ -266,7 +266,7 @@ impl FormSketch {
     /// parameters together; false when there's none to take back.
     pub(crate) fn undo(&mut self) -> bool {
         self.track();
-        // Inside Sketch Path or Edit Profile, never back past where it began (FE-27).
+        // Inside Sketch Path or Edit Profile, never back past where it began.
         if self.nested.as_ref().is_some_and(|n| self.history.len() <= n.floor) {
             return false;
         }
@@ -331,7 +331,7 @@ impl FormSketch {
         self.sketch.lines.iter().find(|l| is_axis(l)).map(|l| [l.start(), l.end()])
     }
 
-    /// Line `l` as drawn: where it was before the sketch's dimensions moved it, while it is still where they put it (FE-12),
+    /// Line `l` as drawn: where it was before the sketch's dimensions moved it, while it is still where they put it,
     /// unless `kept` says it is to be taken where it is.
     pub(crate) fn undriven(&self, l: &SketchLine, kept: &[Guid]) -> SketchLine {
         let driven = self.driven.iter().find(|(g, _, to)| *g == l.guid && !l.guid.is_nil() && super::sketch_dims::same(&l.curve, to));
@@ -365,7 +365,7 @@ impl FormSketch {
     fn add(&mut self, curves: Vec<Curve>) {
         if self.axis_tool {
             if let Some(c) = curves.into_iter().find(|c| c.kind() == "line") {
-                // The axis drawn again is the same line (its id and GUID), so what measures to it still does (FE-12).
+                // The axis drawn again is the same line (its id and GUID), so what measures to it still does.
                 let was = self.sketch.lines.iter().find(|l| is_axis(l)).map(|l| (l.id, l.guid)).filter(|(_, g)| !g.is_nil());
                 let (id, guid) = was.unwrap_or((0, Guid::new()));
                 self.sketch.lines.retain(|l| !is_axis(l));
@@ -378,7 +378,7 @@ impl FormSketch {
             for piece in bimcraft_core::curves::explode(&c) {
                 let end = piece.end();
                 let way = piece.tangent(piece.domain().1);
-                // A GUID of its own as it is drawn (FE-12), so a dimension can name it while sketching.
+                // A GUID of its own as it is drawn, so a dimension can name it while sketching.
                 self.sketch.add(SketchLine { guid: Guid::new(), ..SketchLine::from(piece) });
                 self.last = Some((end, way));
             }
@@ -529,6 +529,7 @@ impl FormSketch {
         self.fillet = None;
         self.trim = None;
         self.edit = None;
+        self.pasting = None;
     }
 
     /// Trim/Extend to Corner (TR) on: the next two lines picked meet at a corner.
@@ -680,14 +681,14 @@ impl FamilyEditor {
         }
     }
 
-    /// The planes a sweep's profiles are drawn on (FE-27): a Sweep's, a Swept Blend's two; none while the path doesn't chain.
+    /// The planes a sweep's profiles are drawn on: a Sweep's, a Swept Blend's two; none while the path doesn't chain.
     pub(crate) fn profile_planes(&self) -> Vec<Frame> {
         let Some(s) = self.sketch.as_ref().filter(|s| s.kind.swept()) else { return Vec::new() };
         let parts: &[Part] = if s.kind == FormKind::Sweep { &[Part::Profile] } else { &[Part::Profile, Part::End] };
         parts.iter().filter_map(|p| self.part_frame(s, *p)).collect()
     }
 
-    /// Sketch Path, Edit Profile, Profile 1 or Profile 2 (FE-27): part `p` of the sweep opened in a mode of its own, in the view
+    /// Sketch Path, Edit Profile, Profile 1 or Profile 2: part `p` of the sweep opened in a mode of its own, in the view
     /// shown where it sees the part's plane flat ({3D} sees any), else Go To View is asked, listing the views that do. A
     /// profile is refused while the path doesn't chain, saying why.
     pub(crate) fn enter_part(&mut self, p: Part, pick: bool) -> Result<(), String> {
@@ -727,7 +728,7 @@ impl FamilyEditor {
         self.views.aligning = None;
     }
 
-    /// Finish Edit Mode in Sketch Path or Edit Profile (FE-27): the path checked to chain (a Swept Blend's, one line or one
+    /// Finish Edit Mode in Sketch Path or Edit Profile: the path checked to chain (a Swept Blend's, one line or one
     /// arc), a profile to close into loops; then back to the sweep's own mode. Refused, saying why, the lines at fault red.
     fn finish_nested(&mut self, units: bimcraft_core::units::Units) -> Result<(), String> {
         let Some(s) = self.sketch.as_mut() else { return Ok(()) };
@@ -738,7 +739,7 @@ impl FamilyEditor {
         Ok(())
     }
 
-    /// Cancel Edit Mode: in Sketch Path or Edit Profile, its lines as it began and back to the sweep's own mode (FE-27);
+    /// Cancel Edit Mode: in Sketch Path or Edit Profile, its lines as it began and back to the sweep's own mode;
     /// else the whole sketch dropped.
     pub(crate) fn cancel_edit_mode(&mut self) {
         if let Some(s) = self.sketch.as_mut()
@@ -839,9 +840,10 @@ impl FamilyEditor {
     pub(super) fn start_form_sketch(&mut self, index: Option<usize>, kind: FormKind, void: bool, host: PlaneRef, lines: Vec<SketchLine>) {
         let edit = index.is_some();
         let revolve = kind == FormKind::Revolve;
-        // A Modify tool of the views put down: the sketch has its own (FE-8).
+        // A Modify tool of the views put down: the sketch has its own.
         self.views.modify = None;
         self.views.pasting = None;
+        self.views.measuring = None;
         let (from, to) = match kind {
             FormKind::Revolve => ("0", "360"),
             FormKind::Sweep | FormKind::SweptBlend => ("0", "0"),
@@ -867,7 +869,7 @@ impl FamilyEditor {
             from: from.into(),
             to: to.into(),
             material: String::new(),
-            // A sweep's own mode draws nothing: Sketch Path opens the path's (FE-27).
+            // A sweep's own mode draws nothing: Sketch Path opens the path's.
             tool: (!kind.swept()).then_some(Shape::Line),
             axis_tool: false,
             points: Vec::new(),
@@ -991,7 +993,7 @@ impl FamilyEditor {
         for &p in &parts {
             if let Err(e) = check_part(s, p, units) {
                 // A sweep's part at fault opened in its own mode, in a view that sees it flat (Go To View where the view shown
-                // doesn't): never left on a plane the view sees edge-on (FE-27). A Blend's put on screen.
+                // doesn't): never left on a plane the view sees edge-on. A Blend's put on screen.
                 if kind.swept() {
                     let _ = self.enter_part(p, false);
                 } else {
@@ -1113,12 +1115,12 @@ impl FamilyEditor {
     }
 
     /// Form `form` (made by Finish from `before`, the one at `index`, or a new one) put in the draft with the dimensions made,
-    /// changed and taken off while sketching (Align's locks among them, FE-12) and the parameters made for their labels: built
+    /// changed and taken off while sketching (Align's locks among them) and the parameters made for their labels: built
     /// with each type first, a fault of it or a constraint a type can't hold refusing it, the draft as it was.
     fn commit_form(&mut self, index: Option<usize>, form: Form, before: &Form) -> Result<(), String> {
         let Some(s) = self.sketch.as_ref() else { return Ok(()) };
         let made_params = s.params.clone();
-        // Its dimensions: those added while sketching, less those taken off, and none to a line that is gone (F7b).
+        // Its dimensions: those added while sketching, less those taken off, and none to a line that is gone.
         let mut gone = Family { dimensions: self.sketch_dimensions(), forms: vec![form.clone()], ..Family::default() };
         gone.forget_lines_gone(std::slice::from_ref(before));
         let dims = gone.dimensions;
@@ -1275,7 +1277,7 @@ impl FamilyEditor {
                 painter.add(egui::Shape::line(pts, Stroke::new(1.5, GHOST)));
             }
         }
-        // A sweep's profile planes marked (FE-27), about a few points across, as the view is scaled where they are.
+        // A sweep's profile planes marked, about a few points across, as the view is scaled where they are.
         for f in self.profile_planes() {
             let at = |q: P2| shown(f.point(q, 0.0)).map(|p| Pos2::new(p.0 as f32, p.1 as f32));
             let scale = at(P2(0.0, 0.0)).zip(at(P2(100.0, 0.0))).map_or(0.1, |(a, b)| f64::from(a.distance(b)) / 100.0);
@@ -1345,8 +1347,9 @@ impl FamilyEditor {
         let shift = ui.input(|i| i.modifiers.shift);
         let options = self.views.modify_options.clone();
         let mut moved: Vec<Guid> = Vec::new();
+        let mut split: Option<(Guid, Guid)> = None;
         let s = self.sketch.as_mut()?;
-        // A sweep's own mode draws nothing (FE-27): its lines shown, no click taken.
+        // A sweep's own mode draws nothing: its lines shown, no click taken.
         if s.parent() {
             (s.hover, s.found) = (None, None);
             s.paint(painter, screen, None);
@@ -1373,13 +1376,15 @@ impl FamilyEditor {
         s.hover = hover;
         s.found = found;
         let hovered = hover.filter(|_| s.tool.is_none()).and_then(|p| s.sketch.line_at(p, reach));
-        // A Modify tool's clicks let go where the lines or the picks changed since it last saw them (FE-8).
+        // A Modify tool's clicks let go where the lines or the picks changed since it last saw them.
         if s.edit.is_some() && s.edit_seen.as_ref().is_some_and(|(lines, picked)| *lines != s.sketch.lines || *picked != s.sketch.picked) {
             s.edit = s.edit.map(|t| t.fresh());
         }
         let mut problem = None;
-        // Paste following the pointer (FE-14): where the click puts the lines' middle.
+        // Paste following the pointer: where the click puts the lines' middle.
         let mut paste_at: Option<P2> = None;
+        // Whether a point was picked, which a snap override waiting for it was for.
+        let mut took = false;
         // A picked line's end, dragged with Modify: the lines joined there follow it.
         if s.tool.is_none()
             && s.edit.is_none()
@@ -1389,8 +1394,6 @@ impl FamilyEditor {
         {
             s.sketch.drag = Some(Drag::Grip(g));
         }
-        // Whether a point was picked, which a snap override waiting for it (FE-21) was for.
-        let mut took = false;
         if response.drag_stopped() {
             if let (Some(Drag::Grip(from)), Some(to)) = (s.sketch.drag, hover) {
                 took = true;
@@ -1406,13 +1409,14 @@ impl FamilyEditor {
             match picked {
                 Some(p) if s.pasting.is_some() => paste_at = Some(p),
                 Some(p) if s.edit.is_some() => {
-                    // A Modify tool (FE-8): on the lines picked, or the line clicked.
+                    // A Modify tool: on the lines picked, or the line clicked.
                     let tool = s.edit?;
                     let raw = at(pos).unwrap_or(p);
                     let target = if super::modify::snaps_points(Some(tool)) { p } else { raw };
                     let done = super::modify::sketch_click(s, tool, target, reach, &options, &snaps, &|| pick(pos), shift);
                     problem = done.said;
                     moved = done.moved;
+                    split = done.split;
                 }
                 Some(p) => {
                     let shift = ui.input(|i| i.modifiers.shift);
@@ -1424,7 +1428,7 @@ impl FamilyEditor {
                 None => {}
             }
         }
-        // Rotate's Angle typed on the Options Bar (FE-8).
+        // Rotate's Angle typed on the Options Bar.
         if let Some(a) = s.typed.take() {
             let done = super::modify::sketch_typed(s, a, options.rotate_copy);
             problem = problem.or(done.said);
@@ -1435,7 +1439,7 @@ impl FamilyEditor {
         s.track();
         s.paint(painter, screen, hovered);
         super::modify::paint_sketch_tool(s, painter, screen, &options, shift, &snaps);
-        // The lines a paste would put where the pointer is (FE-14).
+        // The lines a paste would put where the pointer is.
         if let (Some(clip), Some(h)) = (s.pasting.as_ref(), s.hover)
             && let Some(c) = clip.centre()
         {
@@ -1459,9 +1463,13 @@ impl FamilyEditor {
                 t(f.kind.name()).to_string(),
             );
         }
-        self.took_point |= took;
         if let Some(p) = paste_at {
             self.views.said = self.sketch_paste_click(p);
+        }
+        self.took_point |= took;
+        // A line split: what measured to its end measures to the new half's.
+        if let Some((old, new)) = split {
+            self.rebind_split(old, new);
         }
         // Locks to what didn't move with the lines let go, saying so.
         if !moved.is_empty()
@@ -1602,8 +1610,8 @@ impl FamilyEditor {
 
     /// The handles of a selected extrusion's Start and End in view `which`, where the view sees its plane edge-on: where each
     /// shows (the view's millimetres), whether it is End, why it can't be dragged if it can't (a parameter it is tied to can't be
-    /// set), the normal it moves along, and the parameters a drag goes through (FE-25). A lock or EQ holding it, or the form
-    /// pinned: none. None while a tool is in hand.
+    /// set), the normal it moves along, and the parameters a drag goes through. A lock or EQ holding it: none. None
+    /// while a tool is in hand.
     pub(crate) fn end_handles(&self, st: &Staged, which: Which) -> Vec<EndHandle> {
         if !self.handles_shown() {
             return Vec::new();
@@ -1626,11 +1634,12 @@ impl FamilyEditor {
         let Some(first) = loops.first() else { return Vec::new() };
         let c = bimcraft_core::geom::centroid(&first.outer);
         let Ok(family) = self.family() else { return Vec::new() };
+        let key = self.drive_key(&family);
         let mut out = Vec::new();
         for (text, end) in [(&ft.from, false), (&ft.to, true)] {
             if let Some(d) = crate::adaptive_editor::worth(&text_expr(text), &values) {
-                // Tied to a parameter, its drag goes through it; a lock or EQ holding it, or the form pinned, no handle (FE-25).
-                let (blocked, param) = match self.drive(&family, i, super::handle_params::Target::End(end)) {
+                // Tied to a parameter, its drag goes through it; a lock or EQ holding it, no handle.
+                let (blocked, param) = match self.drive(key, &family, i, super::handle_params::Target::End(end)) {
                     super::handle_params::Drive::Free => (None, None),
                     super::handle_params::Drive::Param(names) => (None, Some(names)),
                     super::handle_params::Drive::Refused(why) => (Some(why), None),
@@ -1675,7 +1684,7 @@ impl FamilyEditor {
 }
 
 /// A Start or End handle: where it shows (the view's mm), whether it is End, why it can't be dragged, the normal it moves
-/// along, and the parameters its drag goes through where its number is theirs (FE-25).
+/// along, and the parameters its drag goes through where its number is theirs.
 pub(crate) type EndHandle = (P2, bool, Option<String>, [f64; 3], Option<Vec<String>>);
 
 /// What the status bar asks for while a form is sketched.
@@ -1683,7 +1692,7 @@ pub(crate) fn prompt(s: &FormSketch, o: &super::modify::Options) -> &'static str
     if let Some(tool) = s.edit.as_ref() {
         return super::modify::prompt(tool, o, true);
     }
-    // A sweep's own mode (FE-27): what comes next.
+    // A sweep's own mode: what comes next.
     if s.parent() {
         return match s.kind {
             FormKind::SweptBlend => {
@@ -1692,7 +1701,7 @@ pub(crate) fn prompt(s: &FormSketch, o: &super::modify::Options) -> &'static str
             _ => msg!("Sketch Path or Pick Path for the path, Edit Profile for the profile; Finish Edit Mode makes the sweep."),
         };
     }
-    // A Blend (FE-27b): its base closed, Edit Top is next; on its top, the plane at its Second End, then Finish.
+    // A Blend: its base closed, Edit Top is next; on its top, the plane at its Second End, then Finish.
     if s.kind == FormKind::Blend && s.trim.is_none() && s.tool.is_some_and(|t| t != Shape::PickLines) {
         let closed = |p: Part| {
             let lines = s.part_lines(p);
@@ -1738,7 +1747,7 @@ pub(crate) fn options_bar(ui: &mut Ui, ed: &mut FamilyEditor, units: bimcraft_co
     let values = ed.values();
     let flat_view = ed.views.shown.is_some();
     let Some(s) = ed.sketch.as_mut() else { return };
-    // A Modify tool on the lines (FE-8): its options alone.
+    // A Modify tool on the lines: its options alone.
     if let Some(tool) = s.edit.as_mut() {
         if let Some(a) = super::modify::options_bar(ui, &mut ed.views.modify_options, tool, units) {
             s.typed = Some(a);
@@ -1804,7 +1813,7 @@ pub(crate) fn options_bar(ui: &mut Ui, ed: &mut FamilyEditor, units: bimcraft_co
     }
 }
 
-/// A sweep's profile plane marked where it crosses the path (FE-27), `at` putting its points on screen and `scale` the
+/// A sweep's profile plane marked where it crosses the path, `at` putting its points on screen and `scale` the
 /// points a millimetre there makes: a dot, and the plane's two axes a few points either way of it, so a view that sees it
 /// edge-on shows where it stands and one that sees it flat a cross.
 fn mark_profile_plane(painter: &egui::Painter, at: &dyn Fn(P2) -> Option<Pos2>, scale: f64) {
@@ -1821,7 +1830,7 @@ fn mark_profile_plane(painter: &egui::Painter, at: &dyn Fn(P2) -> Option<Pos2>, 
     }
 }
 
-/// Part `p` of sketch `s` checked as Finish checks it (F6): a sweep's path to chain (a Swept Blend's, one line or one arc),
+/// Part `p` of sketch `s` checked as Finish checks it: a sweep's path to chain (a Swept Blend's, one line or one arc),
 /// anything else to close into loops. Refused, saying why, the lines at fault red where the part is on screen.
 fn check_part(s: &mut FormSketch, p: Part, units: bimcraft_core::units::Units) -> Result<(), String> {
     let kind = s.kind;
@@ -1855,8 +1864,8 @@ fn check_part(s: &mut FormSketch, p: Part, units: bimcraft_core::units::Units) -
 impl BimApp {
     /// The contextual tab while a form is sketched, as Revit's "Modify | Create Extrusion": Mode (Finish and Cancel Edit
     /// Mode), Draw (Boundary Line and, for a revolve, Axis Line over the gallery and Pick Lines), Modify (Delete), Work Plane
-    /// (Show). A sketch's Copy, Cut and Paste (FE-14) are Ctrl+C, Ctrl+X and Ctrl+V: a Clipboard panel would fold Dimension
-    /// and Work Plane at 1600 pixels.
+    /// (Show). A sketch's Copy, Cut and Paste are Ctrl+C, Ctrl+X, Ctrl+V and Find's: a Clipboard panel would fold
+    /// Dimension and Work Plane at 1600 pixels.
     pub(crate) fn form_sketch_panels(&mut self, ui: &mut Ui, ed: &mut FamilyEditor) {
         let units = self.session.model.units;
         let mut finish = false;
@@ -1896,7 +1905,7 @@ impl BimApp {
                         part = Some(to);
                     }
                 }),
-                // Sketch Path or Edit Profile open (FE-27): its own Draw, Modify and Dimension, not the sweep's.
+                // Sketch Path or Edit Profile open: its own Draw, Modify and Dimension, not the sweep's.
                 FormKind::Sweep | FormKind::SweptBlend if !parent => {}
                 FormKind::Sweep | FormKind::SweptBlend => {
                     ribbon::panel(ui, if kind == FormKind::Sweep { msg!("Sweep") } else { msg!("Swept Blend") }, |ui| {
@@ -1961,7 +1970,7 @@ impl BimApp {
             }
         }
         if let Some(p) = part {
-            // A sweep's part opens a mode of its own (FE-27); a Blend's base and top are put on screen.
+            // A sweep's part opens a mode of its own; a Blend's base and top are put on screen.
             let swept = ed.sketch.as_ref().is_some_and(|s| s.kind.swept());
             match if swept { ed.enter_part(p, twist == i32::MIN) } else { ed.show_part(p) } {
                 Ok(()) => self.status = Status::default(),
@@ -1974,7 +1983,7 @@ impl BimApp {
                 s.twist = (s.twist + twist).clamp(-forms::MAX_TWIST, forms::MAX_TWIST);
             }
         }
-        // The sweep's own mode: nothing to draw, so no Draw, Modify, Dimension or Work Plane panel (FE-27).
+        // The sweep's own mode: nothing to draw, so no Draw, Modify, Dimension or Work Plane panel.
         if parent {
             self.sketch_mode_done(ed, finish, cancel, units);
             return;
@@ -1998,7 +2007,7 @@ impl BimApp {
                 let mut shapes: Vec<Shape> = if s.axis_tool { vec![Shape::Line] } else { GALLERY.to_vec() };
                 shapes.push(Shape::PickLines);
                 for row in shapes.chunks(4) {
-                    ui.horizontal(|ui| {
+                    crate::clipboard::row(ui, |ui| {
                         for shape in row {
                             if crate::small_button(
                                 ui,
@@ -2020,40 +2029,52 @@ impl BimApp {
         let aligning = ed.views.aligning.is_some();
         let (mut align, mut trim, mut modify) = (false, false, false);
         let mut delete_dim = None;
-        // FE-8: Modify's tools on the lines picked, and the sketch's Trim/Extend and Split.
+        // Modify's tools on the lines picked, and the sketch's Trim/Extend and Split.
         let mut tool = None;
         let mut tools = super::modify::VIEW_TOOLS.to_vec();
         tools.extend(super::modify::SKETCH_TOOLS);
         let states = super::modify::states(ed, &tools);
         let Some(s) = ed.sketch.as_mut() else { return };
+        // Two rows, as the project's Clipboard panel has (`clipboard::row`): the sketch's own tools over the Modify tools, so
+        // the panel leaves the Dimension and Work Plane panels room.
+        let (view_tools, sketch_tools) = states.split_at(super::modify::VIEW_TOOLS.len());
         ribbon::panel(ui, msg!("Modify"), |ui| {
-            let tip = msg!("Modify (MD): pick lines of the sketch, and drag their ends");
-            let trimming = s.trim.is_some();
-            let dimensioning = ed.views.dimensioning.is_some();
-            let free = s.tool.is_none() && s.edit.is_none() && !aligning && !trimming && !dimensioning;
-            if crate::small_button(ui, Icon::Modify, "Modify", free, tip).clicked() {
-                s.set_tool(None, false);
-                modify = true;
-            }
-            // Trim/Extend to Corner (TR): two lines trimmed or extended to where they meet, each keeping the part clicked.
-            let tip = msg!("Trim/Extend to Corner (TR): pick two lines, on the parts to keep");
-            if crate::small_button(ui, Icon::Trim, "Trim/Extend to Corner", trimming, tip).clicked() {
-                trim = true;
-            }
-            tool = super::modify::buttons(ui, &states);
-            // Align (AL, F7b): a line of the sketch onto a plane, a reference line or another line; its padlock locks them.
-            let tip = msg!("Align (AL): pick a reference, then a line of the sketch that moves onto it; its padlock locks them");
-            align = crate::small_button(ui, Icon::Align, "Align", aligning, tip).clicked();
-            let tip = msg!("Delete (DE): the lines picked");
-            let can = !s.sketch.picked.is_empty() || s.selected_dim.is_some();
-            if ui.add_enabled_ui(can, |ui| crate::small_button(ui, Icon::Delete, "Delete", false, tip)).inner.clicked() {
-                match s.selected_dim {
-                    Some(g) => delete_dim = Some(g),
-                    None => s.delete_picked(),
-                }
-            }
+            ui.vertical(|ui| {
+                crate::clipboard::row(ui, |ui| {
+                    let tip = msg!("Modify (MD): pick lines of the sketch, and drag their ends");
+                    let trimming = s.trim.is_some();
+                    let dimensioning = ed.views.dimensioning.is_some();
+                    let free = s.tool.is_none() && s.edit.is_none() && !aligning && !trimming && !dimensioning;
+                    if crate::small_button(ui, Icon::Modify, "Modify", free, tip).clicked() {
+                        s.set_tool(None, false);
+                        modify = true;
+                    }
+                    // Trim/Extend to Corner: two lines trimmed or extended to where they meet, each keeping the part clicked.
+                    let tip = msg!("Trim/Extend to Corner (TR): pick two lines, on the parts to keep");
+                    if crate::small_button(ui, Icon::Trim, "Trim/Extend to Corner", trimming, tip).clicked() {
+                        trim = true;
+                    }
+                    tool = super::modify::buttons(ui, sketch_tools);
+                    // Align: a line of the sketch onto a plane, a reference line or another line; its padlock locks them.
+                    let tip = msg!("Align (AL): pick a reference, then a line of the sketch that moves onto it; its padlock locks them");
+                    align = crate::small_button(ui, Icon::Align, "Align", aligning, tip).clicked();
+                    let tip = msg!("Delete (DE): the lines picked");
+                    let can = !s.sketch.picked.is_empty() || s.selected_dim.is_some();
+                    if ui.add_enabled_ui(can, |ui| crate::small_button(ui, Icon::Delete, "Delete", false, tip)).inner.clicked() {
+                        match s.selected_dim {
+                            Some(g) => delete_dim = Some(g),
+                            None => s.delete_picked(),
+                        }
+                    }
+                });
+                crate::clipboard::row(ui, |ui| {
+                    if let Some(t) = super::modify::buttons(ui, view_tools) {
+                        tool = Some(t);
+                    }
+                });
+            });
         });
-        // FE-12: the Dimension tools, in a plan or an elevation that sees the sketch's plane flat.
+        // The Dimension tools, in a plan or an elevation that sees the sketch's plane flat.
         super::document::dimension_panel(ui, ed);
         ribbon::panel(ui, msg!("Work Plane"), |ui| {
             let tip =
@@ -2097,7 +2118,7 @@ impl BimApp {
         self.sketch_mode_done(ed, finish, cancel, units);
     }
 
-    /// Finish or Cancel Edit Mode clicked: of Sketch Path or Edit Profile where one is open (FE-27), else of the form.
+    /// Finish or Cancel Edit Mode clicked: of Sketch Path or Edit Profile where one is open, else of the form.
     fn sketch_mode_done(&mut self, ed: &mut FamilyEditor, finish: bool, cancel: bool, units: bimcraft_core::units::Units) {
         if finish {
             match ed.finish_form_sketch(units) {
