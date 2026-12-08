@@ -381,3 +381,79 @@ fn plan_survey_draws_a_sloped_roof_and_column_top_with_shared_export_colour() {
     .unwrap();
     assert_eq!(printed, Some([16, 32, 48]));
 }
+
+#[test]
+fn plan_survey_fills_are_below_room_tags_grids_and_floor_edges() {
+    let mut s = Session::new();
+    run(&mut s, "wall", json!({"points":[[0,0],[6000,0],[6000,5000],[0,5000]],"closed":true}));
+    let f = first(&run(&mut s, "floor", json!({"boundary":[[0,0],[6000,0],[6000,5000],[0,5000]]})));
+    let patch = plan_survey(&mut s, f, [[1000, 1000], [5000, 1000], [5000, 4000], [1000, 4000]]);
+    let room = first(&run(&mut s, "room", json!({"point":[3000,2500],"name":"Office"})));
+    let grid = first(&run(&mut s, "grid", json!({"start":[2000,0],"end":[2000,5000]})));
+    let d = render::plan(&s.model, 100000, 900, 600);
+    let fill = d
+        .paint_prims()
+        .filter(|(index, p)| d.owners[*index] == Some(patch) && matches!(p, Prim::Fill { .. }))
+        .map(|(index, _)| index)
+        .max()
+        .unwrap();
+    for (id, name) in [(room, "room tag"), (grid, "grid"), (f, "floor edge")] {
+        assert!(d.paint_prims().any(|(index, p)| d.owners[index] == Some(id) && matches!(p, Prim::Line { .. })));
+        assert!(
+            d.paint_prims()
+                .filter(|(index, p)| d.owners[*index] == Some(id) && matches!(p, Prim::Line { .. }))
+                .all(|(index, _)| fill < index),
+            "{name} is below the survey fill"
+        );
+    }
+}
+
+#[test]
+fn plan_survey_keeps_all_exposed_slanted_outline_spans() {
+    use crate::geom::{self, P2};
+    let mut s = Session::new();
+    let f = first(&run(&mut s, "floor", json!({"boundary":[[0,0],[6000,0],[6000,6000],[0,6000]]})));
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let outline = [P2(-1800.0, -1800.0), P2(1800.0, -1800.0), P2(1800.0, 1800.0), P2(-1800.0, 1800.0)]
+        .map(|P2(x, y)| P2(3000.0 + x * cos - y * sin, 3000.0 + x * sin + y * cos));
+    let patch = first(&run(
+        &mut s,
+        "survey_area",
+        json!({
+            "host":f,"face":"top","outline":outline.map(|p| [p.0,p.1]),"condition":"crust"
+        }),
+    ));
+    run(&mut s, "floor", json!({"boundary":[[3000,0],[6000,0],[6000,6000],[3000,6000]],"offset":600}));
+    let d = render::plan(&s.model, 100000, 900, 600);
+    let millimetres: f64 = d
+        .paint_prims()
+        .filter(|(i, _)| d.owners[*i] == Some(patch))
+        .map(|(_, p)| match p {
+            Prim::Line { pts, .. } => pts.windows(2).map(|p| f64::from((p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)) / d.view.scale).sum(),
+            _ => 0.0,
+        })
+        .sum();
+    let expected: f64 = geom::ring_edges(&outline)
+        .map(|(a, b)| match (a.0 <= 3000.0, b.0 <= 3000.0) {
+            (true, true) => a.dist(b),
+            (false, false) => 0.0,
+            (true, false) => a.dist(b) * (3000.0 - a.0) / (b.0 - a.0),
+            (false, true) => a.dist(b) * (3000.0 - b.0) / (a.0 - b.0),
+        })
+        .sum();
+    assert!((millimetres - expected).abs() < 1.0, "visible outline: {millimetres:.1} mm, expected {expected:.1} mm");
+}
+
+#[test]
+fn plan_callout_survey_legend_counts_only_its_visible_areas() {
+    let mut s = Session::new();
+    let f = first(&run(&mut s, "floor", json!({"boundary":[[0,0],[6000,0],[6000,5000],[0,5000]]})));
+    let a = plan_survey(&mut s, f, [[500, 500], [1500, 500], [1500, 1500], [500, 1500]]);
+    let b = plan_survey(&mut s, f, [[3500, 500], [4500, 500], [4500, 1500], [3500, 1500]]);
+    let detail = first(&run(&mut s, "detail_view", json!({"parent":100000,"region":[[0,0],[2500,2500]],"name":"Plan corner"})));
+    let legend = run(&mut s, "colour_fill", json!({"view":detail,"by":"Condition","colors":{"Crust":"#102030"},"legend":[100,2400]}));
+    let d = render::plan(&s.model, detail, 900, 600);
+    assert!(d.owners.contains(&Some(a)));
+    assert!(!d.owners.contains(&Some(b)));
+    assert_eq!(legend["rows"][0]["count"], 1);
+}
