@@ -1,1 +1,1 @@
-221M	/mnt/data/emiliano_capasso/cargo-targets/bench-fornjot
+221M	/srv/bench/cargo-targets/bench-fornjot

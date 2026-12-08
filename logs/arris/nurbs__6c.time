@@ -1,5 +1,5 @@
 Command terminated by signal 9
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-arris/release/nurbs 6c"
+	Command being timed: "/srv/bench/cargo-targets/bench-arris/release/nurbs 6c"
 	User time (seconds): 89.87
 	System time (seconds): 0.45
 	Percent of CPU this job got: 99%

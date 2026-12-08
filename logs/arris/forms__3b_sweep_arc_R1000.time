@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-arris/release/arris-t 3b sweep arc R1000"
+	Command being timed: "/srv/bench/cargo-targets/bench-arris/release/arris-t 3b sweep arc R1000"
 	User time (seconds): 0.03
 	System time (seconds): 0.00
 	Percent of CPU this job got: 100%

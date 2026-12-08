@@ -1,1 +1,1 @@
-1.5G	/mnt/data/emiliano_capasso/cargo-targets/bench-occt
+1.5G	/srv/bench/cargo-targets/bench-occt

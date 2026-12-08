@@ -12,7 +12,7 @@ This file turns that line, plus run.py's process status, into one of
   ok | refused | wrong | crash | timeout | no op
 usage: hardcases.py suites <kernel> <bin>      -> writes harness/suites/<kernel>-hard.json
        hardcases.py table <results.jsonl>...   -> markdown table on stdout
-       hardcases.py readme                     -> results/ade-hardcases/{table.md,README.md} from the three kernels' records
+       hardcases.py readme                     -> results/server-hardcases/{table.md,README.md} from the three kernels' records
 """
 import json, math, sys
 
@@ -160,7 +160,7 @@ if __name__ == "__main__":
         print(table(sys.argv[2:]), end="")
     elif sys.argv[1] == "readme":
         import os
-        root = os.path.dirname(sys.path[0]); d = f"{root}/results/ade-hardcases"
+        root = os.path.dirname(sys.path[0]); d = f"{root}/results/server-hardcases"
         tb = table([f"{d}/{k}.jsonl" for k in ("arris", "sc-main", "cadcore") if os.path.exists(f"{d}/{k}.jsonl")])
         tb = tb.replace("| case | arris | sc-main | cadcore |", "| case | arris 0.12.0 | solidcore main | CadCore main |")
         open(f"{d}/table.md", "w").write(tb)

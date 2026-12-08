@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-fornjot/release/panels c 1000 8 mesh"
+	Command being timed: "/srv/bench/cargo-targets/bench-fornjot/release/panels c 1000 8 mesh"
 	User time (seconds): 4.47
 	System time (seconds): 2.73
 	Percent of CPU this job got: 429%

@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-arris/release/panels c 1000 72 mesh"
+	Command being timed: "/srv/bench/cargo-targets/bench-arris/release/panels c 1000 72 mesh"
 	User time (seconds): 51.99
 	System time (seconds): 0.43
 	Percent of CPU this job got: 4993%

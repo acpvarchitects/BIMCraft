@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-arris/release/arris-t 5b blend along arc (smooth loft 3 sect)"
+	Command being timed: "/srv/bench/cargo-targets/bench-arris/release/arris-t 5b blend along arc (smooth loft 3 sect)"
 	User time (seconds): 13.77
 	System time (seconds): 0.61
 	Percent of CPU this job got: 99%

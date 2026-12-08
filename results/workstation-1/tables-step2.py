@@ -1,43 +1,43 @@
-"""Tables for step 2 (laptop): hard cases against ADE, and the panel for arris 0.12 and solidcore main.
+"""Tables for step 2 (laptop): hard cases against the server, and the panel for arris 0.12 and solidcore main.
 usage: python -I tables-step2.py <bench checkout> <out.md>"""
 import json, os, re, sys
 R, OUT = sys.argv[1], sys.argv[2]
 sys.path.insert(0, os.path.join(R, "harness")); import hardcases as H
-W = os.path.join(R, "results", "workstation-emiliano")
+W = os.path.join(R, "results", "workstation-1")
 NAMES = {"arris": "arris 0.12.0", "sc-main": "solidcore main", "cadcore": "CadCore main"}
 md = []
 
-# --- hard cases: the laptop table, then where the laptop's outcome differs from ADE's
+# --- hard cases: the laptop table, then where the laptop's outcome differs from the server's
 paths = [os.path.join(W, "hardcases", f"{k}.jsonl") for k in NAMES]
 tb = H.table([p for p in paths if os.path.exists(p)])
 head, rest = tb.split("\n", 1)
 for k, v in NAMES.items(): head = head.replace(f" {k} ", f" {v} ")
 md += ["### Hard cases on the laptop", "",
-       "Times are the kernel's own (`ms` in the case's last line), not the process wall. — = not run: CadCore runs only its 15 cases that have an operation (the other 28 are no op, as on ADE).", "",
+       "Times are the kernel's own (`ms` in the case's last line), not the process wall. — = not run: CadCore runs only its 15 cases that have an operation (the other 28 are no op, as on the server).", "",
        head + "\n" + rest, ""]
 diff, same, speed = [], 0, {}
 for k in NAMES:
     lap = {json.loads(l)["name"]: json.loads(l) for l in open(os.path.join(W, "hardcases", f"{k}.jsonl"))}
-    ade = {json.loads(l)["name"]: json.loads(l) for l in open(os.path.join(R, "results", "ade-hardcases", f"{k}.jsonl"))}
+    srv = {json.loads(l)["name"]: json.loads(l) for l in open(os.path.join(R, "results", "server-hardcases", f"{k}.jsonl"))}
     for n, r in lap.items():
-        a = ade.get(n)
+        a = srv.get(n)
         if not a: continue
         sl, nl = H.classify(r); sa, na = H.classify(a)
-        if sl != sa: diff.append(f"- {n}, {NAMES[k]}: laptop **{sl}** ({nl}), ADE **{sa}** ({na})")
+        if sl != sa: diff.append(f"- {n}, {NAMES[k]}: laptop **{sl}** ({nl}), server **{sa}** ({na})")
         else: same += 1
         def ms(x):
             try: return json.loads(x["stdout"].splitlines()[-1]).get("ms")
             except Exception: return None
         if sl == sa == "ok" and ms(r) and ms(a) and min(ms(r), ms(a)) >= 5: speed.setdefault(k, []).append((n, ms(r), ms(a)))
-md += ["### Laptop against ADE", "", f"{same} case runs have the same outcome on both machines." + (" These differ:" if diff else " None differs."), ""] + diff + [""]
+md += ["### Laptop against the server", "", f"{same} case runs have the same outcome on both machines." + (" These differ:" if diff else " None differs."), ""] + diff + [""]
 for k in NAMES:
     xs = speed.get(k)
     if not xs: md.append(f"- {NAMES[k]}: no case that both ran ok takes 5 ms or more, so no ratio."); continue
     import statistics
     ratio = statistics.median(a / l for _, l, a in xs if l > 0)
     slow = sorted(xs, key=lambda x: -x[1])[:3]
-    md.append(f"- {NAMES[k]}: on the {len(xs)} cases both ran ok in 5 ms or more, the laptop is {ratio:.2f}x faster than ADE (median of ADE time / laptop time); slowest here: "
-              + "; ".join(f"{n} {l:.0f} ms (ADE {a:.0f})" for n, l, a in slow))
+    md.append(f"- {NAMES[k]}: on the {len(xs)} cases both ran ok in 5 ms or more, the laptop is {ratio:.2f}x faster than the server (median of server time / laptop time); slowest here: "
+              + "; ".join(f"{n} {l:.0f} ms (server {a:.0f})" for n, l, a in slow))
 md.append("")
 
 # --- panel
@@ -68,6 +68,6 @@ for k in ("arris", "sc-main"):
 open(OUT, "w", encoding="utf-8", newline="\n").write("\n".join(md))
 cut = md.index("### Panel: arris 0.12.0, mimalloc") if "### Panel: arris 0.12.0, mimalloc" in md else len(md)
 open(os.path.join(W, "hardcases", "table.md"), "w", encoding="utf-8", newline="\n").write(
-    "# Hard cases on Emiliano's laptop (MSVC, mimalloc), 2026-11-25\n\nStep 2 in ../README.md. Records: `<kernel>.jsonl` here; logs: `../logs/hardcases/`.\n\n"
+    "# Hard cases on workstation 1, a Windows laptop (MSVC, mimalloc), 2026-11-25\n\nStep 2 in ../README.md. Records: `<kernel>.jsonl` here; logs: `../logs/hardcases/`.\n\n"
     + "\n".join(md[:cut]).rstrip() + "\n")
 print("\n".join(md))

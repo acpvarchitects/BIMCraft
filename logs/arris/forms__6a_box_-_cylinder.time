@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-arris/release/arris-t 6a box - cylinder"
+	Command being timed: "/srv/bench/cargo-targets/bench-arris/release/arris-t 6a box - cylinder"
 	User time (seconds): 0.09
 	System time (seconds): 0.01
 	Percent of CPU this job got: 100%

@@ -1,9 +1,9 @@
 #!/bin/bash
-# Step 2 on Emiliano's laptop: the 43 hard cases (CadCore: its 15) at 90 s, then the panel for arris 0.12 and
+# Step 2 on workstation 1 (a Windows laptop): the 43 hard cases (CadCore: its 15) at 90 s, then the panel for arris 0.12 and
 # solidcore main at 900 s a call. Everything built with --features mimalloc (MSVC).
 set -u
 R=$(cd "$(dirname "$0")/../.." && pwd)   # the bench checkout
-W=$R/results/workstation-emiliano
+W=$R/results/workstation-1
 cd $R
 state() {
   echo "== $1 $(date -Iseconds)"

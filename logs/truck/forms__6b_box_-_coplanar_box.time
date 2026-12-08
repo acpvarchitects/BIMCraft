@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-truck/release/suite 6b box - coplanar box"
+	Command being timed: "/srv/bench/cargo-targets/bench-truck/release/suite 6b box - coplanar box"
 	User time (seconds): 0.08
 	System time (seconds): 0.09
 	Percent of CPU this job got: 1600%

@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-occt/release/nurbs 5e"
+	Command being timed: "/srv/bench/cargo-targets/bench-occt/release/nurbs 5e"
 	User time (seconds): 0.01
 	System time (seconds): 0.00
 	Percent of CPU this job got: 100%

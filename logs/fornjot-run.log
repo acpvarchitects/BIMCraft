@@ -1,7 +1,7 @@
-free on /mnt/data before fornjot: 190 GB
+free on /srv/bench before fornjot: 190 GB
 	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:20.60
 	Maximum resident set size (kbytes): 499724
-221M	/mnt/data/emiliano_capasso/cargo-targets/bench-fornjot
+221M	/srv/bench/cargo-targets/bench-fornjot
 [fornjot] forms__1a_extrude_rect: ok 0.01s rss=8MB
 [fornjot] forms__1b_extrude_L: ok 0.01s rss=8MB
 [fornjot] forms__2_revolve_ring: ok 0.01s rss=2MB

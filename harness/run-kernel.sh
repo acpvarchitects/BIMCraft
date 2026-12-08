@@ -1,12 +1,13 @@
 #!/bin/bash
 # usage: run-kernel.sh <name> <suite.json> <root-crates-csv> <dir>...   (dirs = cargo projects built into one target dir)
 set -u
-export PATH=/mnt/data/emiliano_capasso/tools-venv/bin:$HOME/.cargo/bin:$PATH; export CMAKE_POLICY_VERSION_MINIMUM=3.5
+W=${BENCH_WORK:-/srv/bench}   # work disk: tools venv and cargo target dirs
+export PATH=$W/tools-venv/bin:$HOME/.cargo/bin:$PATH; export CMAKE_POLICY_VERSION_MINIMUM=3.5
 name=$1; suite=$2; roots=$3; shift 3
 R=${BENCH_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}   # the bench checkout
-export CARGO_TARGET_DIR=/mnt/data/emiliano_capasso/cargo-targets/bench-$name
-free=$(df -BG --output=avail /mnt/data | tail -1 | tr -dc 0-9)
-echo "free on /mnt/data before $name: ${free} GB"; [ "$free" -lt 60 ] && { echo "STOP: under 60 GB free"; exit 3; }
+export CARGO_TARGET_DIR=$W/cargo-targets/bench-$name
+free=$(df -BG --output=avail $W | tail -1 | tr -dc 0-9)
+echo "free on $W before $name: ${free} GB"; [ "$free" -lt 60 ] && { echo "STOP: under 60 GB free"; exit 3; }
 mkdir -p $R/logs/$name $R/results; rm -f $R/results/$name.jsonl
 { echo "load before build: $(cat /proc/loadavg)"; } > $R/logs/$name/build.log
 first=1

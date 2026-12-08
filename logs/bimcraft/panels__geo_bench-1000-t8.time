@@ -1,4 +1,4 @@
-	Command being timed: "///mnt/data/emiliano_capasso/cargo-targets/bench-bimcraft/release/build/bimcraft-core/73e7552bcfcc5dd3/out/bimcraft_core-73e7552bcfcc5dd3 geo_bench --ignored --nocapture"
+	Command being timed: "///srv/bench/cargo-targets/bench-bimcraft/release/build/bimcraft-core/73e7552bcfcc5dd3/out/bimcraft_core-73e7552bcfcc5dd3 geo_bench --ignored --nocapture"
 	User time (seconds): 0.63
 	System time (seconds): 0.01
 	Percent of CPU this job got: 281%

@@ -1,7 +1,7 @@
-free on /mnt/data before truck: 189 GB
+free on /srv/bench before truck: 189 GB
 	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:22.32
 	Maximum resident set size (kbytes): 576788
-373M	/mnt/data/emiliano_capasso/cargo-targets/bench-truck
+373M	/srv/bench/cargo-targets/bench-truck
 [truck] forms__1a_extrude_rect: ok 0.02s rss=4MB
 [truck] forms__1b_extrude_L: ok 0.02s rss=4MB
 [truck] forms__2_revolve_ring: ok 0.02s rss=3MB

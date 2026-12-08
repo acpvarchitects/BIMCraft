@@ -1,4 +1,4 @@
-"""Exercise the one-operation contract with lightweight workers on the ADE host."""
+"""Exercise the one-operation contract with lightweight workers on the Linux server."""
 import json
 import os
 from pathlib import Path
@@ -39,7 +39,7 @@ class KernelCallTests(unittest.TestCase):
 
     def archived(self, case):
         name = "hard__" + case.replace(" ", "_") + ".out"
-        return json.loads((ROOT / "logs/ade-hardcases/arris" / name).read_text())
+        return json.loads((ROOT / "logs/server-hardcases/arris" / name).read_text())
 
     def test_solid_and_geometric_refusal_with_the_same_exit_code(self):
         cases = {case: self.archived(case) for case in (SOLID, REFUSAL)}

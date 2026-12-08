@@ -1,7 +1,7 @@
-# Workstation bench on Emiliano's laptop (MSVC), 2026-11-18
+# Workstation bench on workstation 1, a Windows laptop (MSVC), 2026-11-18
 
 The #499 bench on an ordinary machine: `geo_bench` (BIMCraft's mesh path) and arris's `panels` (variants b and c) at 1, 8,
-16 and 24 threads, the same calls as ADE's `harness/suites`. Same CPU as `results/workstation-vincenzo/`, but built with the
+16 and 24 threads, the same calls as the server's `harness/suites`. Same CPU as `results/workstation-2/`, but built with the
 **MSVC** toolchain instead of windows-gnu, so the two laptops differ in toolchain (linker, C runtime, allocator) only. Raw
 logs: `logs/<call>.out` and `.err`; one line per call: `runs.csv`.
 
@@ -23,24 +23,24 @@ with mimalloc.
 
 | bench | where | commit |
 |---|---|---|
-| `geo_bench` | `acpvarchitects/BIMCraft`, #81's head (`vp/geo2ef-void-fast-paths`) | `f3901009` |
+| `geo_bench` | this BIMCraft fork, #81's head (`vp/geo2ef-void-fast-paths`) | `f3901009` |
 | `panels` | this branch, `arris-perf/` (arris 0.11.1, rayon 1.12.0) | `bc91122d` |
 | `panels` with mimalloc | a local copy of `arris-perf/`, **not committed**: `mimalloc = "0.1"` in `Cargo.toml` (resolved to mimalloc 0.1.52, libmimalloc-sys 0.1.49) and two lines at the top of `src/bin/panels.rs`: `#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;` | `bc91122d` + that change |
 
 ## How it ran
 
 - **Calls:** `bimcraft_core-<hash>.exe geo_bench --ignored --nocapture` with `GEO_PANELS` 10000 and 1000 and `RAYON_NUM_THREADS` 1, 8, 16, 24; `panels <b|c> <n> <T> mesh` with n 10000 and 1000 and T 1, 8, 16, 24. These are the calls of `harness/suites/{bimcraft,arris}.json`, with 16 and 24 threads in place of 72.
-- **One process per call**, one after another, from a PowerShell runner. Wall time is measured outside the process. Peak RSS is the process's peak working set, sampled every 100 ms. Each call had a budget of 900 s (ADE's was 90 s). No call reached it, so every row is complete.
+- **One process per call**, one after another, from a PowerShell runner. Wall time is measured outside the process. Peak RSS is the process's peak working set, sampled every 100 ms. Each call had a budget of 900 s (the server's was 90 s). No call reached it, so every row is complete.
 - **Build:** release. Not clean figures: the `bimcraft-core` test build (11 min 40 s) and `arris-perf` (114 s) ran at the same time.
 - **mimalloc:** b only, after the main run: 1,000 panels at 1 and 8 threads, then 10,000 at 8 and 24.
 
 ## What the numbers say
 
-- **The toolchain explains Vincenzo's slow single thread.** arris b at 1,000 panels on 1 thread builds in 51.7 s here with MSVC, against 122 s with windows-gnu on the same CPU and 44.2 s on ADE. `geo_bench` shows the same at 1 thread: 0.77 s no void and 2.48 s with void, against 1.56 and 4.65 s on gnu.
-- **b at 10,000 panels doesn't scale with the default Windows allocator.** Build: 495 s at 1 thread, 435 at 8, 397 at 16, 411 at 24 (gnu: 357 s at 8, 288 at 16, 187 at 24; ADE: 49.4 s at 8, 15.3 at 72). At 1,000 panels it scales normally (51.7 s at 1 thread, 4.8 s at 24).
-- **mimalloc fixes that.** b at 10,000 panels builds in **57.5 s at 8 threads** (7.6× faster than the default allocator, close to ADE's 49.4 s) and **31.0 s at 24** (13×). At 1,000 panels: 38.9 s at 1 thread (1.33×) and 5.4 s at 8 (1.47×). Meshing gets faster too (2 mm at 10,000 panels, 24 threads: 10.9 s against 40.1 s). So the collapse is allocator contention in the Windows heap under the boolean path's allocations, not Windows itself and not arris's algorithm. c, which barely allocates, scales on both toolchains.
-- **c (void as a profile hole)** at 10,000 panels builds in 20.0 s at 1 thread, 3.0 s at 8 and 1.5 s at 24 (gnu: 17.0, 2.55, 1.33; ADE: 26.1 at 1, 4.21 at 8). Meshing dominates: 137 s at 2 mm on one thread.
-- **BIMCraft's mesh path:** 10,000 panels in 0.17 s (no void) and 0.28 s (void) at 24 threads, and 0.77 and 2.48 s at 1 thread, with 344 and 476 triangles a panel and under 30 MB. Its panel is comparable in kind to arris's, not value for value (see the ADE README's Method). The void case is about 5 to 8 times faster than arris's profile-hole variant (c), and more than 100 times faster than its boolean variant (b) on the default allocator.
+- **The toolchain explains workstation 2's slow single thread.** arris b at 1,000 panels on 1 thread builds in 51.7 s here with MSVC, against 122 s with windows-gnu on the same CPU and 44.2 s on the server. `geo_bench` shows the same at 1 thread: 0.77 s no void and 2.48 s with void, against 1.56 and 4.65 s on gnu.
+- **b at 10,000 panels doesn't scale with the default Windows allocator.** Build: 495 s at 1 thread, 435 at 8, 397 at 16, 411 at 24 (gnu: 357 s at 8, 288 at 16, 187 at 24; server: 49.4 s at 8, 15.3 at 72). At 1,000 panels it scales normally (51.7 s at 1 thread, 4.8 s at 24).
+- **mimalloc fixes that.** b at 10,000 panels builds in **57.5 s at 8 threads** (7.6× faster than the default allocator, close to the server's 49.4 s) and **31.0 s at 24** (13×). At 1,000 panels: 38.9 s at 1 thread (1.33×) and 5.4 s at 8 (1.47×). Meshing gets faster too (2 mm at 10,000 panels, 24 threads: 10.9 s against 40.1 s). So the collapse is allocator contention in the Windows heap under the boolean path's allocations, not Windows itself and not arris's algorithm. c, which barely allocates, scales on both toolchains.
+- **c (void as a profile hole)** at 10,000 panels builds in 20.0 s at 1 thread, 3.0 s at 8 and 1.5 s at 24 (gnu: 17.0, 2.55, 1.33; server: 26.1 at 1, 4.21 at 8). Meshing dominates: 137 s at 2 mm on one thread.
+- **BIMCraft's mesh path:** 10,000 panels in 0.17 s (no void) and 0.28 s (void) at 24 threads, and 0.77 and 2.48 s at 1 thread, with 344 and 476 triangles a panel and under 30 MB. Its panel is comparable in kind to arris's, not value for value (see the server README's Method). The void case is about 5 to 8 times faster than arris's profile-hole variant (c), and more than 100 times faster than its boolean variant (b) on the default allocator.
 
 ## geo_bench with mimalloc (A/B, added later the same day)
 
@@ -111,8 +111,8 @@ heap. To see what mimalloc does there:
 ## Step 2 (2026-11-25): arris 0.12.0 and solidcore `main` with mimalloc, and the hard cases
 
 Step 2 of the #499 plan on the same laptop and toolchain: every binary built with mimalloc as its global allocator; the
-facade panel for arris 0.12.0 and for solidcore `main`; and the 43 hard cases of the ADE run (`../../README.md`, "Hard
-cases (ADE run, 2026-11-25)"), with CadCore limited to its 15 cases that have an operation and no panel for CadCore.
+facade panel for arris 0.12.0 and for solidcore `main`; and the 43 hard cases of the server run (`../../README.md`, "Hard
+cases (server run, 2026-11-25)"), with CadCore limited to its 15 cases that have an operation and no panel for CadCore.
 
 ### Code
 
@@ -120,9 +120,9 @@ cases (ADE run, 2026-11-25)"), with CadCore limited to its 15 cases that have an
 |---|---|
 | bench | this branch, `6122ecfc` plus the commit that adds this section |
 | arris | 0.12.0 from crates.io, `arris12-t/`. Panel: `arris12-t/src/bin/panels.rs`, `arris-perf/src/bin/panels.rs` unchanged but for its header |
-| solidcore | git `main` `a60ac806`, through `solidcore-ops` and `solidcore-tess` (both 0.1.0), `sc-main-t/`. Panel: `sc-main-t/src/bin/panels.rs`, new: the panel and parameters of `sc-t/src/common.rs` (solidcore 1.0.1, ADE) built through `solidcore-ops`, meshed with `solidcore-tess` |
+| solidcore | git `main` `a60ac806`, through `solidcore-ops` and `solidcore-tess` (both 0.1.0), `sc-main-t/`. Panel: `sc-main-t/src/bin/panels.rs`, new: the panel and parameters of `sc-t/src/common.rs` (solidcore 1.0.1, server) built through `solidcore-ops`, meshed with `solidcore-tess` |
 | CadCore | git `main` `31b2808b` (0.2.6), `cadcore-t/`, hard cases only |
-| allocator | mimalloc 0.1.52 (libmimalloc-sys 0.1.49), behind a `mimalloc` Cargo feature in the three crates, off by default so ADE's builds don't change; built with `cargo build --release --features mimalloc` |
+| allocator | mimalloc 0.1.52 (libmimalloc-sys 0.1.49), behind a `mimalloc` Cargo feature in the three crates, off by default so the server's builds don't change; built with `cargo build --release --features mimalloc` |
 | Rust | rustc 1.99.1, `stable-x86_64-pc-windows-msvc`, release with `debug = "line-tables-only"`, rayon 1.12.0 |
 
 ### How it ran
@@ -130,7 +130,7 @@ cases (ADE run, 2026-11-25)"), with CadCore limited to its 15 cases that have an
 - **Runner:** `harness/run_win.py`, `run.py` for Windows: the same suites, records and files, one child process per call;
   peak RSS is the child's peak working set and CPU time comes from `GetProcessTimes`; a call over budget is killed.
 - **Hard cases:** `harness/suites/arris-hard.json`, `sc-main-hard.json` and `cadcore-hard-ops.json` (new: CadCore's 15),
-  90 s a case as on ADE. Records in `hardcases/<kernel>.jsonl`, table and notes in `hardcases/table.md`, logs in
+  90 s a case as on the server. Records in `hardcases/<kernel>.jsonl`, table and notes in `hardcases/table.md`, logs in
   `logs/hardcases/`.
 - **Panel:** `harness/suites/panels-workstation.json` (new): `panels <b|c> <n> <T> mesh` with n 1,000 and 10,000 and T 1,
   8, 16 and 24, 900 s a call as on 11-18. b = void by a boolean cut, c = void as a hole in the profile; mesh at a 2 mm and
@@ -140,14 +140,14 @@ cases (ADE run, 2026-11-25)"), with CadCore limited to its 15 cases that have an
   Sampled CPU load: 35 % before, 20 % after the hard cases, 10 % after arris's panels, 16 % at the end; free RAM 22-23 GB
   throughout.
 - **Scripts:** `run-step2.sh` ran it all (its console output, with the machine samples, is `logs/step2-run.log`);
-  `tables-step2.py` makes the tables below and `hardcases/table.md` (`python -I results/workstation-emiliano/tables-step2.py . out.md`).
+  `tables-step2.py` makes the tables below and `hardcases/table.md` (`python -I results/workstation-1/tables-step2.py . out.md`).
 
 ### What the numbers say
 
-- **Hard cases: the laptop gives the same outcome as ADE on all 101 case runs** (43 arris, 43 solidcore, 15 CadCore).
+- **Hard cases: the laptop gives the same outcome as the server on all 101 case runs** (43 arris, 43 solidcore, 15 CadCore).
   arris 26 ok, 16 refused, 1 timeout (5d, NURBS-NURBS round); solidcore 31 ok, 11 refused, 1 wrong (1d, the revolve
   across the axis); CadCore 2 ok, 2 refused, 10 wrong, 1 timeout (4e). Windows, MSVC and mimalloc change nothing in
-  robustness. The laptop is faster case by case: median 1.59 times ADE for arris (12 cases of 5 ms or more) and 1.67 times
+  robustness. The laptop is faster case by case: median 1.59 times the server for arris (12 cases of 5 ms or more) and 1.67 times
   for solidcore (27 cases).
 - **arris 0.12.0: every call builds and meshes all its panels, no error.** 10,000 panels, b: build 256 s on 1 thread,
   36.1 s on 8, 24.0 s on 16, 21.4 s on 24, the whole call (build and both meshes) 38.5 s on 24. c: build 18.6 s on 1
@@ -165,8 +165,8 @@ cases (ADE run, 2026-11-25)"), with CadCore limited to its 15 cases that have an
   168 s, peak 5.9 GB. It scales (b: 7 times on 8 threads, 16.6 times on 24, against 1,000 panels on 1 thread times ten), so
   the cost is per panel, not contention.
   - Unlike arris, the profile-hole variant c is slower than the boolean cut b.
-  - **Against solidcore 1.0.1 on ADE** (`sc-t`, its core API, no mesh): 1,000 panels on 1 thread took 19.6 s (b) and
-    16.4 s (c) there, 128 and 172 s here, on a machine that runs the hard cases 1.67 times faster than ADE. So the same
+  - **Against solidcore 1.0.1 on the server** (`sc-t`, its core API, no mesh): 1,000 panels on 1 thread took 19.6 s (b) and
+    16.4 s (c) there, 128 and 172 s here, on a machine that runs the hard cases 1.67 times faster than the server. So the same
     panel through `main`'s `solidcore-ops` costs about 6.5 (b) and 10.5 (c) times the wall time of 1.0.1. This run doesn't
     split it by operation (extrude, revolve, loft, cut); `sc-main-t/src/bin/panels.rs` is where to do that.
 - **Mesh on 24 threads, 10,000 panels:** solidcore 11.9 s at 2 mm and 43.5 s at 0.5 mm (b); arris 7.6 and 9.0 s (b).
@@ -175,7 +175,7 @@ cases (ADE run, 2026-11-25)"), with CadCore limited to its 15 cases that have an
 
 ### Results: hard cases on the laptop
 
-Times are the kernel's own (`ms` in the case's last line), not the process wall. — = not run: CadCore runs only its 15 cases that have an operation (the other 28 are no op, as on ADE).
+Times are the kernel's own (`ms` in the case's last line), not the process wall. — = not run: CadCore runs only its 15 cases that have an operation (the other 28 are no op, as on the server).
 
 | case | arris 0.12.0 | solidcore main | CadCore main |
 |---|---|---|---|
@@ -224,15 +224,15 @@ Times are the kernel's own (`ms` in the case's last line), not the process wall.
 | 6l extrude a self-intersecting profile | refused 0.1 ms | refused 1.0 ms | — |
 | **total** | 26 ok, 16 refused, 1 timeout | 31 ok, 11 refused, 1 wrong | 2 ok, 2 refused, 10 wrong, 1 timeout |
 
-Notes on every result other than ok: `hardcases/table.md` (the same as ADE's).
+Notes on every result other than ok: `hardcases/table.md` (the same as the server's).
 
-### Laptop against ADE
+### Laptop against the server
 
 101 case runs have the same outcome on both machines. None differs.
 
 
-- arris 0.12.0: on the 12 cases both ran ok in 5 ms or more, the laptop is 1.59x faster than ADE (median of ADE time / laptop time); slowest here: 4a cylinder minus a cylinder at 45deg 734 ms (ADE 1075); 3g box minus a thin NURBS panel 579 ms (ADE 795); 4b ruled loft minus a cylinder 460 ms (ADE 994)
-- solidcore main: on the 27 cases both ran ok in 5 ms or more, the laptop is 1.67x faster than ADE (median of ADE time / laptop time); slowest here: 5c fillet NURBS-plane 5426 ms (ADE 9265); 5f offset a cylindrical face 1470 ms (ADE 2536); 5e shell a cylinder open at the top 1022 ms (ADE 1783)
+- arris 0.12.0: on the 12 cases both ran ok in 5 ms or more, the laptop is 1.59x faster than the server (median of server time / laptop time); slowest here: 4a cylinder minus a cylinder at 45deg 734 ms (server 1075); 3g box minus a thin NURBS panel 579 ms (server 795); 4b ruled loft minus a cylinder 460 ms (server 994)
+- solidcore main: on the 27 cases both ran ok in 5 ms or more, the laptop is 1.67x faster than the server (median of server time / laptop time); slowest here: 5c fillet NURBS-plane 5426 ms (server 9265); 5f offset a cylindrical face 1470 ms (server 2536); 5e shell a cylinder open at the top 1022 ms (server 1783)
 - CadCore main: no case that both ran ok takes 5 ms or more, so no ratio.
 
 ### Results: panel, arris 0.12.0, mimalloc

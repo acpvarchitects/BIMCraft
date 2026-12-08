@@ -1,5 +1,5 @@
 Command terminated by signal 11
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-occt/release/suite hostile: NaN extrude"
+	Command being timed: "/srv/bench/cargo-targets/bench-occt/release/suite hostile: NaN extrude"
 	User time (seconds): 0.00
 	System time (seconds): 0.00
 	Percent of CPU this job got: 0%
