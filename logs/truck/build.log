@@ -107,7 +107,7 @@ load before build: 33.13 37.65 48.94 32/44730 2827104
    Compiling vtkio v0.6.3
    Compiling truck-meshalgo v0.4.0
    Compiling truck-shapeops v0.4.0
-   Compiling truck-t v0.1.0 (/mnt/data/emiliano_capasso/bench-kernels/truck-t)
+   Compiling truck-t v0.1.0 (/srv/bench/bench-kernels/truck-t)
     Finished `release` profile [optimized] target(s) in 22.29s
 warning: the following packages contain code that will be rejected by a future version of Rust: nom v3.2.1, quick-xml v0.22.0
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
@@ -135,4 +135,4 @@ note: to see what the problems were, use the option `--future-incompat-report`, 
 	Page size (bytes): 4096
 	Exit status: 0
 load after build: 38.47 38.47 48.90 19/44713 2838636
-373M	/mnt/data/emiliano_capasso/cargo-targets/bench-truck
+373M	/srv/bench/cargo-targets/bench-truck

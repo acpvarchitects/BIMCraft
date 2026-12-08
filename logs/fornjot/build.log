@@ -61,7 +61,7 @@ load before build: 46.61 52.31 57.58 30/44769 2645425
    Compiling fj-math v0.49.0
    Compiling fj-interop v0.49.0
    Compiling fj-core v0.49.0
-   Compiling fj-t v0.1.0 (/mnt/data/emiliano_capasso/bench-kernels/fj-t)
+   Compiling fj-t v0.1.0 (/srv/bench/bench-kernels/fj-t)
     Finished `release` profile [optimized] target(s) in 20.58s
 	Command being timed: "cargo build --release"
 	User time (seconds): 88.15
@@ -87,4 +87,4 @@ load before build: 46.61 52.31 57.58 30/44769 2645425
 	Page size (bytes): 4096
 	Exit status: 0
 load after build: 42.84 51.10 57.07 18/44805 2654610
-221M	/mnt/data/emiliano_capasso/cargo-targets/bench-fornjot
+221M	/srv/bench/cargo-targets/bench-fornjot

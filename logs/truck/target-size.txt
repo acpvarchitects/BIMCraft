@@ -1,1 +1,1 @@
-373M	/mnt/data/emiliano_capasso/cargo-targets/bench-truck
+373M	/srv/bench/cargo-targets/bench-truck

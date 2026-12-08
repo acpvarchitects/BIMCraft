@@ -1,5 +1,5 @@
 Command terminated by signal 9
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-arris/release/panels b 10000 8 mesh"
+	Command being timed: "/srv/bench/cargo-targets/bench-arris/release/panels b 10000 8 mesh"
 	User time (seconds): 706.80
 	System time (seconds): 15.07
 	Percent of CPU this job got: 797%

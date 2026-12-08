@@ -1,4 +1,4 @@
-# K1 kernel checks on ADE
+# K1 kernel checks on the server
 
 ## Solidcore full revolution
 
@@ -27,8 +27,8 @@ The example ran on Linux with three Solidcore commits.
 
 All three runs exited 1 and emitted identical output. Combined stdout and stderr
 have SHA-256 `a1c93cf51e235bc4b130780855215b720bd57d689f5a060f55de429523db0f44`.
-The original [ADE](../ade-hardcases/sc-main.jsonl) and
-[Windows](../workstation-emiliano/hardcases/sc-main.jsonl) records agree on
+The original [server](../server-hardcases/sc-main.jsonl) and
+[Windows](../workstation-1/hardcases/sc-main.jsonl) records agree on
 the volumes for 1c and 1d. To run the standalone check at the historical pin, use the bench manifest.
 
 ```sh
@@ -37,22 +37,22 @@ cargo run --locked --manifest-path sc-main-t/Cargo.toml --example revolve_axis
 
 ## Arris release comparison
 
-The original 43 operations have one result each on [ADE](../ade-hardcases/arris.jsonl)
-and [Windows](../workstation-emiliano/hardcases/arris.jsonl) for Arris 0.12.0.
+The original 43 operations have one result each on [server](../server-hardcases/arris.jsonl)
+and [Windows](../workstation-1/hardcases/arris.jsonl) for Arris 0.12.0.
 On both machines the [benchmark classifier](../../harness/hardcases.py) records
 26 accepted operations, 16 geometric refusals and one deadline. Case 5d, a
 fillet between NURBS faces, reached the 90 s wall budget. Total elapsed time
-including process cleanup was 90.358 s on ADE and 90.077 s on Windows. The
+including process cleanup was 90.358 s on the server and 90.077 s on Windows. The
 last progress messages reported that constructing the loft and measuring its
 volume took 1.739 s and 1.122 s respectively. No geometry reply was recorded
 before either deadline. The elapsed time beyond the cutoff is unknown.
 
-The [full 0.12.1 ADE run](arris-0.12.1.jsonl) classified all 43 cases the same
+The [full 0.12.1 server run](arris-0.12.1.jsonl) classified all 43 cases the same
 way as 0.12.0. Case 5d reached 90.423 s elapsed with 162 MiB peak RSS. The
 loft and volume checkpoint took 1.6185 s. The harness terminated the process
 at its deadline without receiving a geometry reply.
 
-The [0.13.0 ADE run](arris-0.13.0.jsonl) also classified all 43 cases the same
+The [0.13.0 server run](arris-0.13.0.jsonl) also classified all 43 cases the same
 way as 0.12.0 and 0.12.1. Outcomes, refusal messages, volumes, face counts and
 validity match 0.12.1 case by case. Case 5d reached 90.548 s elapsed with 162 MiB
 peak RSS. The loft and volume checkpoint took 0.6993 s. The harness again
@@ -64,10 +64,10 @@ Arris crates at 0.13.0, and the record is committed as it was produced.
 
 | Release and host | Accepted | Refused | Timed out | Wrong geometry or crash |
 | --- | ---: | ---: | ---: | ---: |
-| 0.12.0, ADE Linux | 26 | 16 | 1 | 0 |
+| 0.12.0, server Linux | 26 | 16 | 1 | 0 |
 | 0.12.0, Windows | 26 | 16 | 1 | 0 |
-| 0.12.1, ADE Linux | 26 | 16 | 1 | 0 |
-| 0.13.0, ADE Linux | 26 | 16 | 1 | 0 |
+| 0.12.1, server Linux | 26 | 16 | 1 | 0 |
+| 0.13.0, server Linux | 26 | 16 | 1 | 0 |
 
 ### Reproducing the release comparison
 

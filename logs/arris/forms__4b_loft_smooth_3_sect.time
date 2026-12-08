@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-arris/release/arris-t 4b loft smooth 3 sect"
+	Command being timed: "/srv/bench/cargo-targets/bench-arris/release/arris-t 4b loft smooth 3 sect"
 	User time (seconds): 11.23
 	System time (seconds): 0.58
 	Percent of CPU this job got: 99%

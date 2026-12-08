@@ -62,7 +62,7 @@ load before build: 56.80 59.01 50.21 115/44980 1734302
    Compiling arris-ops v0.11.1
    Compiling arris-io v0.11.1
    Compiling arris v0.11.1
-   Compiling arris-t v0.1.0 (/mnt/data/emiliano_capasso/bench-kernels/arris-t)
+   Compiling arris-t v0.1.0 (/srv/bench/bench-kernels/arris-t)
     Finished `release` profile [optimized] target(s) in 48.26s
 	Command being timed: "cargo build --release"
 	User time (seconds): 213.20
@@ -93,7 +93,7 @@ load before build: 56.80 59.01 50.21 115/44980 1734302
    Compiling rayon-core v1.13.0
    Compiling either v1.19.0
    Compiling rayon v1.12.0
-   Compiling arris-perf v0.1.0 (/mnt/data/emiliano_capasso/bench-kernels/arris-perf)
+   Compiling arris-perf v0.1.0 (/srv/bench/bench-kernels/arris-perf)
     Finished `release` profile [optimized] target(s) in 7.02s
 	Command being timed: "cargo build --release"
 	User time (seconds): 16.05
@@ -119,4 +119,4 @@ load before build: 56.80 59.01 50.21 115/44980 1734302
 	Page size (bytes): 4096
 	Exit status: 0
 load after build: 44.09 55.30 49.46 32/44901 1759796
-264M	/mnt/data/emiliano_capasso/cargo-targets/bench-arris
+264M	/srv/bench/cargo-targets/bench-arris

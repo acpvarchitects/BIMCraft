@@ -1,7 +1,7 @@
-free on /mnt/data before occt: 174 GB
+free on /srv/bench before occt: 174 GB
 	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:02.41
 	Maximum resident set size (kbytes): 591692
-1.5G	/mnt/data/emiliano_capasso/cargo-targets/bench-occt
+1.5G	/srv/bench/cargo-targets/bench-occt
 [occt] forms__1a_extrude_rect: ok 0.01s rss=10MB
 [occt] forms__1b_extrude_L: ok 0.01s rss=10MB
 [occt] forms__2_revolve_ring: ok 0.02s rss=11MB

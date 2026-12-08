@@ -36,7 +36,7 @@ load before build: 17.79 22.31 21.49 97/44723 1890446
    Compiling cxxbridge-macro v1.0.205
    Compiling opencascade-sys v0.3.0
    Compiling opencascade v0.3.0
-   Compiling occt-t v0.1.0 (/mnt/data/emiliano_capasso/bench-kernels/occt-t)
+   Compiling occt-t v0.1.0 (/srv/bench/bench-kernels/occt-t)
     Finished `release` profile [optimized] target(s) in 3m 02s
 	Command being timed: "cargo build --release"
 	User time (seconds): 5589.78
@@ -62,4 +62,4 @@ load before build: 17.79 22.31 21.49 97/44723 1890446
 	Page size (bytes): 4096
 	Exit status: 0
 load after build: 65.18 47.95 31.92 21/45468 2020213
-1.5G	/mnt/data/emiliano_capasso/cargo-targets/bench-occt
+1.5G	/srv/bench/cargo-targets/bench-occt

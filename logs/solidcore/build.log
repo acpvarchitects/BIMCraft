@@ -12,7 +12,7 @@ load before build: 125.70 81.69 64.61 111/45053 2265798
    Compiling rayon v1.12.0
    Compiling thiserror-impl v2.0.21
    Compiling solidcore v1.0.1
-   Compiling sc-t v0.1.0 (/mnt/data/emiliano_capasso/bench-kernels/sc-t)
+   Compiling sc-t v0.1.0 (/srv/bench/bench-kernels/sc-t)
     Finished `release` profile [optimized] target(s) in 2m 10s
 	Command being timed: "cargo build --release"
 	User time (seconds): 672.60
@@ -38,4 +38,4 @@ load before build: 125.70 81.69 64.61 111/45053 2265798
 	Page size (bytes): 4096
 	Exit status: 0
 load after build: 67.82 75.34 64.69 37/45201 2354380
-307M	/mnt/data/emiliano_capasso/cargo-targets/bench-solidcore
+307M	/srv/bench/cargo-targets/bench-solidcore

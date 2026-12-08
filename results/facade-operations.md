@@ -12,7 +12,7 @@ The separate box probe in that log measures a single slab with a profile hole. T
 
 ## Whole-facade controls on the MSVC workstation
 
-Each row uses one thread, mimalloc and 10,000 actual panels. The Arris figures are single builds. The mesh figures are the median of three builds with the individual observations shown. The paths use different profiles and dimensions. These measurements establish whole-build baselines. A comparison of operation timings needs matching panel geometry and timer boundaries. [Kernel runs](workstation-emiliano/panels/arris.jsonl) · [mesh runs](workstation-emiliano/geo-mimalloc.csv) · [machine, allocator and commands](workstation-emiliano/README.md)
+Each row uses one thread, mimalloc and 10,000 actual panels. The Arris figures are single builds. The mesh figures are the median of three builds with the individual observations shown. The paths use different profiles and dimensions. These measurements establish whole-build baselines. A comparison of operation timings needs matching panel geometry and timer boundaries. [Kernel runs](workstation-1/panels/arris.jsonl) · [mesh runs](workstation-1/geo-mimalloc.csv) · [machine, allocator and commands](workstation-1/README.md)
 
 | Path | Geometry in that run | Facade build, s | Individual runs, s |
 |---|---|---:|---|
@@ -21,9 +21,9 @@ Each row uses one thread, mimalloc and 10,000 actual panels. The Arris figures a
 | Mesh at `f3901009` | No void | 0.57 | 0.56, 0.57, 1.11 |
 | Mesh at `f3901009` | With void | 2.16 | 1.95, 2.16, 4.41 |
 
-## Matched facade on ADE
+## Matched facade on the server
 
-Measured on 30 November 2026 on an Intel Xeon w9-3475X using Linux x86-64, Rust 1.100.0 and release drivers from `8ed5c83b`. Both ran the same 10,000 panel dimensions with eight worker threads and the system allocator. Each backend completed every panel with zero errors. Each row represents one build per backend. [Six original harness records](ade-facade-operations.jsonl)
+Measured on 30 November 2026 on an Intel Xeon w9-3475X using Linux x86-64, Rust 1.100.0 and release drivers from `8ed5c83b`. Both ran the same 10,000 panel dimensions with eight worker threads and the system allocator. Each backend completed every panel with zero errors. Each row represents one build per backend. [Six original harness records](server-facade-operations.jsonl)
 
 Variant **a** builds a solid slab. **b** cuts a through-cylinder from the slab. **c** extrudes the slab with the hole already in its profile. The two tables show mean elapsed time per completed panel operation and wall time for the whole build. Worker times overlap across threads. The Arris timers cover B-rep construction. The production mesh operations also generate their triangles.
 
@@ -55,7 +55,7 @@ The `panels` binary in `arris12-t` reports elapsed nanoseconds summed over succe
 
 `mesh-t` calls the production `MeshKernel` at the same revision as the historical mesh benchmark. The mesh and Arris executables import the same 10,000 sets of dimensions. Each builds an L slab, a revolved ring and a ruled square-to-circle loft. Variant `b` creates a through-cylinder and subtracts it. Variant `c` extrudes the L with a circular hole in its profile. The mesh uses the pinned product's 32 segments per turn. The Arris operation timings end when each B-rep body has been built. Mesh construction includes the triangles made by its operations. [Shared dimensions](../harness/facade.rs) · [mesh calls and geometry controls](../mesh-t/src/bin/mesh_panels.rs) · [Arris calls](../arris12-t/src/bin/panels.rs)
 
-Build both release binaries with the same allocator. With the default features, both select the system allocator. Run the mesh geometry test before measuring the variants. On ADE the project runner owns the native slot and target directory.
+Build both release binaries with the same allocator. With the default features, both select the system allocator. Run the mesh geometry test before measuring the variants. On the server the project runner owns the native slot and target directory.
 
 ```sh
 cargo test --locked --release --manifest-path mesh-t/Cargo.toml --bin mesh_panels

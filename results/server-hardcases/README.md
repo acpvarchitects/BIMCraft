@@ -1,6 +1,6 @@
-## Hard cases (ADE run, 2026-11-25)
+## Hard cases (server run, 2026-11-25)
 
-A second suite, about robustness rather than speed: 43 cases that are known to break B-rep kernels, run on arris 0.12.0, solidcore from its git `main` and CadCore from its git `main`. The case list, the expected answers and the classifier are in `harness/hardcases.py`; each kernel's cases are a `hardcases` binary in `arris12-t/`, `sc-main-t/` and `cadcore-t/`; raw records are in `results/ade-hardcases/<kernel>.jsonl` and logs in `logs/ade-hardcases/`.
+A second suite, about robustness rather than speed: 43 cases that are known to break B-rep kernels, run on arris 0.12.0, solidcore from its git `main` and CadCore from its git `main`. The case list, the expected answers and the classifier are in `harness/hardcases.py`; each kernel's cases are a `hardcases` binary in `arris12-t/`, `sc-main-t/` and `cadcore-t/`; raw records are in `results/server-hardcases/<kernel>.jsonl` and logs in `logs/server-hardcases/`.
 
 **Pins.**
 
@@ -44,9 +44,9 @@ A second suite, about robustness rather than speed: 43 cases that are known to b
 
 For the hostile cases, refusing is always fine. A solid is accepted only where the input still describes one (an inverted box, a negative radius, a self-crossing extrusion counted as two triangles), and only if its volume is right. For "box cut by itself" the right answer is empty or a refusal.
 
-Times are for one call on a shared machine (ADE, 72 logical cores, under load from other users); read them as orders of magnitude.
+Times are for one call on a shared machine (a 72-core Linux server, under load from other users); read them as orders of magnitude.
 
-To run it: `python3 harness/hardcases.py suites <kernel> hardcases`, then `cargo build --release` in the kernel's crate. Then `BENCH_RESULTS=results/ade-hardcases BENCH_LOGS=logs/ade-hardcases python3 harness/run.py <kernel> <target>/release harness/suites/<kernel>-hard.json`. Finally, `python3 harness/hardcases.py readme` rebuilds this section from the records.
+To run it: `python3 harness/hardcases.py suites <kernel> hardcases`, then `cargo build --release` in the kernel's crate. Then `BENCH_RESULTS=results/server-hardcases BENCH_LOGS=logs/server-hardcases python3 harness/run.py <kernel> <target>/release harness/suites/<kernel>-hard.json`. Finally, `python3 harness/hardcases.py readme` rebuilds this section from the records.
 
 ### Results
 

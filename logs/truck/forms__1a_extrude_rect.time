@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-truck/release/suite 1a extrude rect"
+	Command being timed: "/srv/bench/cargo-targets/bench-truck/release/suite 1a extrude rect"
 	User time (seconds): 0.10
 	System time (seconds): 0.02
 	Percent of CPU this job got: 1562%

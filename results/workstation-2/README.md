@@ -1,12 +1,12 @@
-# Bench geometria su workstation Windows (Vincenzo), 18/11/2026
+# Bench geometria su workstation Windows (workstation 2), 18/11/2026
 
-Seconda macchina oltre al portatile di Emiliano. Una run per ogni combinazione.
+Seconda macchina oltre a workstation 1 (`results/workstation-1/`). Una run per ogni combinazione.
 
 ## Macchina
 
 | voce | valore |
 |---|---|
-| modello | portatile Dell |
+| modello | portatile |
 | CPU | Intel Core Ultra 9 275HX, 24 core, 24 thread (8 P-core e 16 E-core, niente hyper-threading) |
 | `[Environment]::ProcessorCount` | 24, quindi thread misurati: 1, 8, 16, 24 |
 | RAM | 64 GB (63,5 GB visibili) |
@@ -14,7 +14,7 @@ Seconda macchina oltre al portatile di Emiliano. Una run per ogni combinazione.
 | rustc | 1.99.1 (58cf8f9c3 2026-10-13) |
 | toolchain | `stable-x86_64-pc-windows-gnu` (vedi sotto) |
 | alimentazione | collegato alla corrente, batteria al 96-97 %, piano energetico Bilanciato |
-| programmi aperti | Chrome (8,3 GB), Rhino e altre applicazioni desktop, antivirus, 6 processi `bimcraft-cli` (server MCP). Non è stato possibile chiuderle. |
+| programmi aperti | Chrome (8,3 GB), un'applicazione CAD desktop e altre applicazioni desktop, antivirus, 6 processi `bimcraft-cli` (server MCP). Non è stato possibile chiuderle. |
 | carico CPU medio (5 s) | 24,8 % prima di geo_bench, 16,0 % prima di arris, 9,6 % alla fine |
 
 ### Toolchain
@@ -35,7 +35,7 @@ Visual Studio 2022 Community 17.14 è installato, ma senza `vcvarsall.bat`, senz
 | installata | 0.9.0 (`bimcraft-cli --version`) |
 | ultima release | v0.12.0 |
 
-L'installazione è per utente, con file del 27/10/2026. Non c'è una voce BIMCraft nelle chiavi `Uninstall` del registro, quindi la query delle istruzioni non restituisce niente. La versione installata non è l'ultima. Vincenzo ha il link all'installer: https://github.com/IPedrax/BIMCraft/releases/latest. I benchmark non dipendono dalla versione installata: compilano dal sorgente.
+L'installazione è per utente, con file del 27/10/2026. Non c'è una voce BIMCraft nelle chiavi `Uninstall` del registro, quindi la query delle istruzioni non restituisce niente. La versione installata non è l'ultima. Il proprietario della macchina ha il link all'installer: https://github.com/IPedrax/BIMCraft/releases/latest. I benchmark non dipendono dalla versione installata: compilano dal sorgente.
 
 ## Codice
 
@@ -79,11 +79,11 @@ La b a 1 thread con n=1000 è partita a mano subito dopo lo script (15:38-15:40)
 
 `panels` stampa triangoli e memoria solo con il quarto argomento `mesh`. Le istruzioni non lo prevedono, quindi qui non ci sono triangoli né memoria.
 
-## Confronto con ADE (72 thread)
+## Confronto con the server (72 thread)
 
-Numeri di ADE presi da `logs/arris` e `logs/bimcraft` del ramo `bench/kernels`.
+Numeri del server presi da `logs/arris` e `logs/bimcraft` del ramo `bench/kernels`.
 
-| misura | ADE | questo PC |
+| misura | server | questo PC |
 |---|---|---|
 | geo_bench 1 thread, no void / with void (s, 10.000) | 0,97 / 3,01 | 1,56 / 4,65 |
 | geo_bench 8 thread, no void / with void (s, 10.000) | 0,13 / 0,40 | 0,19 / 0,43 |
@@ -92,7 +92,7 @@ Numeri di ADE presi da `logs/arris` e `logs/bimcraft` del ramo `bench/kernels`.
 | arris b, 1.000, 1 thread (s) | 44,22 | 122,15 |
 | arris b, 10.000, 8 thread (s) | 49,40 | 357,35 |
 
-La variante c qui è più veloce di ADE. La variante b è 2,8 volte più lenta a 1 thread (122 ms a pannello contro 44) e 7,2 volte più lenta a 8 thread. Scala poco con i thread: rispetto a 1 thread va 3,4 volte più veloce a 8 thread, 4,2 volte a 16 e 6,5 volte a 24. A 1 thread i 10.000 pannelli avrebbero richiesto circa 1.220 s, oltre il limite di 15 minuti. La causa non è verificata. Le differenze note rispetto ad ADE sono la toolchain gnu, Windows e le app aperte durante le misure.
+La variante c qui è più veloce del server. La variante b è 2,8 volte più lenta a 1 thread (122 ms a pannello contro 44) e 7,2 volte più lenta a 8 thread. Scala poco con i thread: rispetto a 1 thread va 3,4 volte più veloce a 8 thread, 4,2 volte a 16 e 6,5 volte a 24. A 1 thread i 10.000 pannelli avrebbero richiesto circa 1.220 s, oltre il limite di 15 minuti. La causa non è verificata. Le differenze note rispetto al server sono la toolchain gnu, Windows e le app aperte durante le misure.
 
 ## Output grezzo
 

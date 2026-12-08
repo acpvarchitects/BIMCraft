@@ -1,10 +1,10 @@
-# Hard cases on Emiliano's laptop (MSVC, mimalloc), 2026-11-25
+# Hard cases on workstation 1, a Windows laptop (MSVC, mimalloc), 2026-11-25
 
 Step 2 in ../README.md. Records: `<kernel>.jsonl` here; logs: `../logs/hardcases/`.
 
 ### Hard cases on the laptop
 
-Times are the kernel's own (`ms` in the case's last line), not the process wall. — = not run: CadCore runs only its 15 cases that have an operation (the other 28 are no op, as on ADE).
+Times are the kernel's own (`ms` in the case's last line), not the process wall. — = not run: CadCore runs only its 15 cases that have an operation (the other 28 are no op, as on the server).
 
 | case | arris 0.12.0 | solidcore main | CadCore main |
 |---|---|---|---|
@@ -99,11 +99,11 @@ Notes (every result other than ok and no op):
 - 6l extrude a self-intersecting profile, sc-main: refused: solidcore failed (status 1001)
 
 
-### Laptop against ADE
+### Laptop against the server
 
 101 case runs have the same outcome on both machines. None differs.
 
 
-- arris 0.12.0: on the 12 cases both ran ok in 5 ms or more, the laptop is 1.59x faster than ADE (median of ADE time / laptop time); slowest here: 4a cylinder minus a cylinder at 45deg 734 ms (ADE 1075); 3g box minus a thin NURBS panel 579 ms (ADE 795); 4b ruled loft minus a cylinder 460 ms (ADE 994)
-- solidcore main: on the 27 cases both ran ok in 5 ms or more, the laptop is 1.67x faster than ADE (median of ADE time / laptop time); slowest here: 5c fillet NURBS-plane 5426 ms (ADE 9265); 5f offset a cylindrical face 1470 ms (ADE 2536); 5e shell a cylinder open at the top 1022 ms (ADE 1783)
+- arris 0.12.0: on the 12 cases both ran ok in 5 ms or more, the laptop is 1.59x faster than the server (median of server time / laptop time); slowest here: 4a cylinder minus a cylinder at 45deg 734 ms (server 1075); 3g box minus a thin NURBS panel 579 ms (server 795); 4b ruled loft minus a cylinder 460 ms (server 994)
+- solidcore main: on the 27 cases both ran ok in 5 ms or more, the laptop is 1.67x faster than the server (median of server time / laptop time); slowest here: 5c fillet NURBS-plane 5426 ms (server 9265); 5f offset a cylindrical face 1470 ms (server 2536); 5e shell a cylinder open at the top 1022 ms (server 1783)
 - CadCore main: no case that both ran ok takes 5 ms or more, so no ratio.

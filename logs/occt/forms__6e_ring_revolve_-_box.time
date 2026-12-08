@@ -1,4 +1,4 @@
-	Command being timed: "/mnt/data/emiliano_capasso/cargo-targets/bench-occt/release/suite 6e ring(revolve) - box"
+	Command being timed: "/srv/bench/cargo-targets/bench-occt/release/suite 6e ring(revolve) - box"
 	User time (seconds): 0.01
 	System time (seconds): 0.00
 	Percent of CPU this job got: 93%
