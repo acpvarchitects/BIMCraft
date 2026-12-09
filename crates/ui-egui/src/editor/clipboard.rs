@@ -1,36 +1,43 @@
-//! FE-14: the Clipboard panel in a family that isn't adaptive, as Revit's family editor has it. Copy to Clipboard (Ctrl+C)
-//! and Cut to Clipboard (Ctrl+X) put what is selected on the window's clipboard (`BimApp::clipboard`, [`Held`]), Cut taking it
-//! away as one step of the history (refused where Delete refuses it); Paste (Ctrl+V) has the copies follow the pointer in the
-//! plan or elevation shown, a click putting them there as one step (Escape gives it up, nothing changed); Paste Aligned puts
-//! them back Aligned to Same Place, or, for dimensions copied alone, Aligned to Current View or to Selected Views (a dialog of
-//! the views that can draw them). Aligned to Selected Levels and Aligned to Picked Level are greyed: a family has one level.
-//! While a form is sketched the same keys copy, cut and paste the lines picked, into the same sketch (its contextual tab has
-//! no room for the panel).
+//! The Clipboard panel in a family that isn't adaptive: the project's panel (`crate::clipboard::panel`) on the family's
+//! Modify tab, with the same Copy to Clipboard (Ctrl+C), Cut to Clipboard (Ctrl+X), Paste (Ctrl+V) and Paste's Aligned options.
+//! Copy and Cut put what is selected on the window's family clipboard ([`Held`]) and on the system clipboard as the core's
+//! text (`bimcraft_core::family::clipboard::text`), as a project's copy does; Cut takes it away as one step of the history
+//! (refused where Delete refuses it). Paste from Clipboard has the copies follow the pointer in the plan or elevation shown, a
+//! click putting them there as one step (Escape gives it up, nothing changed); Aligned to Same Place puts them back where they
+//! were, and, for dimensions copied alone, Aligned to Current View or to Selected Views (a dialog of the views that can draw
+//! them). Aligned to Selected Levels and Aligned to Picked Level are greyed: a family has one level. While a form is
+//! sketched the same commands copy, cut and paste the lines picked, into the same sketch (its contextual tab has no room for
+//! the panel: Ctrl+C, Ctrl+X, Ctrl+V and Find do it).
 //!
-//! What is copied, kept and refused is the core's (`bimcraft_core::family::clipboard`): FE-4's copies, new GUIDs at each paste,
-//! the constraints among them kept and those to what was left behind dropped (the status bar says how many); a paste that
-//! follows the pointer is FE-7's move of the copies (`move_picked`), so a number it would change that is a formula refuses it.
-//! The clipboard is the window's, so it outlives views, ribbon tabs and document tabs; pasting into another family's document
-//! is refused for now (the copies name the first family's planes, parameters and nested families).
+//! The keys and the ribbon's paste go through the project's plumbing (`BimApp::clipboard_events`, `ask_paste`): the window's
+//! Copy, Cut and Paste events, and the system clipboard's text asked for. A paste takes the window's own copy where that text
+//! is it, or isn't a family's at all; a family's copy from another window is refused, naming its family.
 //!
-//! A command that can't be used now is greyed with why in its tooltip, as FE-8's tools are, and its key says why. The panel
-//! takes a list of states ([`panel`]), so a project's clipboard can draw the same one.
+//! What is copied, kept and refused is the core's (`bimcraft_core::family::clipboard`): a Ctrl+drag's copies, new GUIDs at
+//! each paste, the constraints among them kept and those to what was left behind dropped (the status bar says how many); a
+//! paste that follows the pointer is a drag's move of the copies (`move_picked`), so a number it would change that is a
+//! formula refuses it. The clipboard is the window's, so it outlives views, ribbon tabs and document tabs; pasting into
+//! another family's document is refused for now (the copies name the first family's planes, parameters and nested
+//! families).
+//!
+//! A command that can't be used now is greyed with why in its tooltip, as the Modify tools are, and Find says why.
 use super::drag_move::{Kept, Names, Origin, copy_said};
 use super::select_box::{How, Picked};
 use super::tabs::DocId;
 use super::*;
-use crate::icons::Icon;
-use bimcraft_core::family::clipboard::{Clip, PasteRefused, SketchClip};
+use crate::clipboard::{Command, PasteMode, Request};
+use bimcraft_core::family::clipboard::{self as core_clip, Clip, Copied, PasteRefused, SketchClip, Source};
 use bimcraft_core::family::constraints::{Copying, DimView};
 use bimcraft_core::family::views::Which;
 use bimcraft_core::geom::P2;
+use bimcraft_core::ids::Guid;
 
-/// What the clipboard holds: a family document's elements, or lines of one of its sketches; the document they came from and
-/// its family's name.
+/// What the clipboard holds: a family document's elements, or lines of one of its sketches; the document they came from, its
+/// family's name, and the GUID of the copy, which its text on the system clipboard carries.
 #[derive(Clone, Debug)]
 pub(crate) enum Held {
-    Elements { doc: DocId, family: String, clip: Box<Clip> },
-    Lines { doc: DocId, family: String, clip: SketchClip },
+    Elements { doc: DocId, family: String, copy: Guid, clip: Box<Clip> },
+    Lines { doc: DocId, family: String, copy: Guid, clip: SketchClip },
 }
 
 impl Held {
@@ -45,137 +52,41 @@ impl Held {
             Held::Elements { family, .. } | Held::Lines { family, .. } => family,
         }
     }
-}
 
-/// How Paste puts the copies back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Paste {
-    /// Following the pointer, where a click puts them.
-    Pointer,
-    SamePlace,
-    CurrentView,
-    SelectedViews,
-    SelectedLevels,
-    PickedLevel,
-}
-
-/// A command of the Clipboard panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Command {
-    Copy,
-    Cut,
-    Paste(Paste),
-}
-
-/// Paste Aligned's choices, in the order Revit's drop-down lists them.
-pub(crate) const ALIGNED: [Paste; 5] =
-    [Paste::SelectedLevels, Paste::SelectedViews, Paste::CurrentView, Paste::SamePlace, Paste::PickedLevel];
-
-impl Command {
-    /// Every command, the panel's order.
-    pub(crate) const ALL: [Command; 8] = [
-        Command::Paste(Paste::Pointer),
-        Command::Cut,
-        Command::Copy,
-        Command::Paste(Paste::SelectedLevels),
-        Command::Paste(Paste::SelectedViews),
-        Command::Paste(Paste::CurrentView),
-        Command::Paste(Paste::SamePlace),
-        Command::Paste(Paste::PickedLevel),
-    ];
-
-    /// Its name: on the ribbon and in `shortcuts::ACTIONS`.
-    pub(crate) fn label(self) -> &'static str {
+    fn copy(&self) -> Guid {
         match self {
-            Command::Copy => msg!("Copy to Clipboard"),
-            Command::Cut => msg!("Cut to Clipboard"),
-            Command::Paste(Paste::Pointer) => msg!("Paste"),
-            Command::Paste(Paste::SamePlace) => msg!("Aligned to Same Place"),
-            Command::Paste(Paste::CurrentView) => msg!("Aligned to Current View"),
-            Command::Paste(Paste::SelectedViews) => msg!("Aligned to Selected Views"),
-            Command::Paste(Paste::SelectedLevels) => msg!("Aligned to Selected Levels"),
-            Command::Paste(Paste::PickedLevel) => msg!("Aligned to Picked Level"),
+            Held::Elements { copy, .. } | Held::Lines { copy, .. } => *copy,
         }
     }
 
-    /// The command an action of `shortcuts::ACTIONS` names.
-    pub(crate) fn of(action: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|c| c.label() == action)
-    }
-
-    fn tip(self) -> &'static str {
+    /// Its text on the system clipboard.
+    fn text(&self) -> Result<String, String> {
+        let source = Source { family: self.family().to_string(), copy: self.copy() };
         match self {
-            Command::Copy => msg!("Copy to Clipboard (Ctrl+C): what is selected, or the lines picked in a sketch, for Paste"),
-            Command::Cut => msg!("Cut to Clipboard (Ctrl+X): what is selected taken away, for Paste"),
-            Command::Paste(Paste::Pointer) => msg!("Paste (Ctrl+V): the copies follow the pointer; click where they go, Esc cancels"),
-            Command::Paste(Paste::SamePlace) => msg!("Aligned to Same Place: the copies where what was copied is"),
-            Command::Paste(Paste::CurrentView) => msg!("Aligned to Current View: dimensions copied alone, drawn in the view shown"),
-            Command::Paste(Paste::SelectedViews) => msg!("Aligned to Selected Views: dimensions copied alone, drawn in the views picked"),
-            Command::Paste(Paste::SelectedLevels) => msg!("Aligned to Selected Levels: the copies on each level picked"),
-            Command::Paste(Paste::PickedLevel) => msg!("Aligned to Picked Level: the copies on a level clicked in an elevation"),
-        }
-    }
-
-    fn icon(self) -> Icon {
-        match self {
-            Command::Copy => Icon::Copy,
-            Command::Cut => Icon::Cut,
-            Command::Paste(_) => Icon::Paste,
+            Held::Elements { clip, .. } => core_clip::text(&source, Copied::Elements(clip)),
+            Held::Lines { clip, .. } => core_clip::text(&source, Copied::Lines(clip)),
         }
     }
 }
 
-/// The Clipboard panel: Paste, Paste Aligned's drop-down, Cut and Copy, each greyed with why it can't be used now
-/// (`states`, each command's reason, if any). The command clicked.
-pub(crate) fn panel(ui: &mut Ui, states: &[(Command, Option<String>)]) -> Option<Command> {
-    let why = |c: Command| states.iter().find(|(k, _)| *k == c).and_then(|(_, w)| w.clone());
-    let clicked = std::cell::Cell::new(None);
-    let button = |ui: &mut Ui, c: Command, big: bool| {
-        let blocked = why(c);
-        let r = ui
-            .add_enabled_ui(blocked.is_none(), |ui| {
-                if big {
-                    crate::big_button(ui, c.icon(), c.label(), false, c.tip())
-                } else {
-                    crate::stacked_button(ui, c.icon(), c.label(), false, c.tip())
-                }
-            })
-            .inner;
-        let r = match blocked {
-            Some(w) => r.on_disabled_hover_text(w),
-            None => r,
-        };
-        if r.clicked() {
-            clicked.set(Some(c));
-        }
-    };
-    let aligned = |ui: &mut Ui| {
-        let tip = msg!("Paste Aligned: the copies where what was copied is, or its dimensions in other views");
-        let r = crate::stacked_button(ui, Icon::Paste, msg!("Paste Aligned"), false, tip);
-        crate::ribbon::choices(ui, &r, false, |ui| {
-            for p in ALIGNED {
-                let c = Command::Paste(p);
-                let blocked = why(c);
-                let r = ui.add_enabled(blocked.is_none(), egui::Button::new(t(c.label())));
-                let r = match blocked {
-                    Some(w) => r.on_disabled_hover_text(w),
-                    None => r.on_hover_text(t(c.tip())),
-                };
-                if r.clicked() {
-                    clicked.set(Some(c));
-                    ui.close();
-                }
-            }
-        });
-    };
-    button(ui, Command::Paste(Paste::Pointer), true);
-    crate::stacked(ui, |ui| {
-        button(ui, Command::Cut, false);
-        button(ui, Command::Copy, false);
-        aligned(ui);
-    });
-    clicked.get()
+/// The clipboard's commands as Find lists them on a family tab, by their names on the ribbon. Aligned to Selected Levels and
+/// to Picked Level are left out: a family has one level.
+pub(crate) const FIND: [(&str, Command); 6] = [
+    ("Copy to Clipboard", Command::Copy),
+    ("Cut to Clipboard", Command::Cut),
+    ("Paste from Clipboard", Command::Paste(PasteMode::Manual)),
+    ("Aligned to Same Place", Command::Paste(PasteMode::SamePlace)),
+    ("Aligned to Current View", Command::Paste(PasteMode::CurrentView)),
+    ("Aligned to Selected Views", Command::Paste(PasteMode::SelectedViews)),
+];
+
+/// The command Find's `name` names.
+pub(crate) fn found(name: &str) -> Option<Command> {
+    FIND.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
 }
+
+/// Copy to Clipboard's tooltip on a family tab.
+pub(crate) const COPY_TIP: &str = msg!("Copy to Clipboard (Ctrl+C): what is selected, or the lines picked in a sketch, for Paste");
 
 /// A paste following the pointer in a plan or an elevation: what it pastes, and where the copies' middle is in the view it was
 /// last drawn in (what the pointer holds).
@@ -216,7 +127,7 @@ fn reporting(f: &Family) -> impl Fn(&str) -> bool + '_ {
 }
 
 impl FamilyEditor {
-    /// Why `c` can't be used now, if it can't: what its greyed button's tooltip and its key say. `held`, the clipboard;
+    /// Why `c` can't be used now, if it can't: what its greyed button's tooltip and Find say. `held`, the clipboard;
     /// `doc`, this document.
     pub(crate) fn clipboard_blocked(&self, c: Command, held: Option<&Held>, doc: DocId) -> Option<String> {
         let said = |s: &str| Some(t(s).to_string());
@@ -241,7 +152,7 @@ impl FamilyEditor {
             }
             Command::Paste(p) => p,
         };
-        if matches!(paste, Paste::SelectedLevels | Paste::PickedLevel) {
+        if matches!(paste, PasteMode::SelectedLevels | PasteMode::PickedLevel) {
             return said(msg!("A family has one level, Ref. Level, which what is copied is on already: use Aligned to Same Place."));
         }
         let Some(held) = held else { return said(msg!("Nothing has been copied to the clipboard.")) };
@@ -259,21 +170,21 @@ impl FamilyEditor {
                     return said(msg!("The clipboard holds lines of another sketch: paste them into the sketch they were copied from."));
                 }
                 match paste {
-                    Paste::Pointer | Paste::SamePlace => None,
-                    _ => said(msg!("In a sketch, lines are pasted with Paste or Aligned to Same Place.")),
+                    PasteMode::Manual | PasteMode::SamePlace => None,
+                    _ => said(msg!("In a sketch, lines are pasted with Paste from Clipboard or Aligned to Same Place.")),
                 }
             }
             (Held::Elements { clip, .. }, None) => match paste {
-                Paste::Pointer | Paste::SamePlace if clip.view_specific() => {
+                PasteMode::Manual | PasteMode::SamePlace if clip.view_specific() => {
                     said(msg!("Dimensions copied alone are pasted into views: use Aligned to Current View or Aligned to Selected Views."))
                 }
-                Paste::Pointer if !self.editing_2d() => {
-                    said(msg!("Paste follows the pointer in a plan or an elevation; in {3D}, use Aligned to Same Place."))
+                PasteMode::Manual if !self.editing_2d() => {
+                    said(msg!("Paste from Clipboard follows the pointer in a plan or an elevation; in {3D}, use Aligned to Same Place."))
                 }
-                Paste::CurrentView | Paste::SelectedViews if !clip.view_specific() => said(msg!(
+                PasteMode::CurrentView | PasteMode::SelectedViews if !clip.view_specific() => said(msg!(
                     "Aligned to Current View and to Selected Views paste dimensions copied alone; forms, planes and lines go Aligned to Same Place."
                 )),
-                Paste::CurrentView if !self.editing_2d() => said(msg!("Dimensions are drawn in a plan or an elevation, not in {3D}.")),
+                PasteMode::CurrentView if !self.editing_2d() => said(msg!("Dimensions are drawn in a plan or an elevation, not in {3D}.")),
                 _ => None,
             },
         }
@@ -301,10 +212,20 @@ impl FamilyEditor {
             let clip = SketchClip::of(s.guid, s.part as usize, &lines, &constraints, &reporting(&f));
             let n = clip.lines.len();
             if cut {
+                // What was copied is taken away: the Axis Line, never copied, stays.
+                let axis: Vec<usize> = s
+                    .sketch
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.style.as_deref() == Some(super::sketch::AXIS))
+                    .map(|(i, _)| i)
+                    .collect();
+                s.sketch.picked.retain(|i| !axis.contains(i));
                 s.delete_picked();
             }
             let said = tf("{} line(s) on the clipboard.", &[&n.to_string()]);
-            return Ok((Held::Lines { doc, family, clip }, said));
+            return Ok((Held::Lines { doc, family, copy: Guid::new(), clip }, said));
         }
         let f = self.family()?;
         let mut c = Copying::default();
@@ -328,18 +249,18 @@ impl FamilyEditor {
             self.delete_selected()?;
         }
         let said = tf("{} element(s) on the clipboard.", &[&clip.count().to_string()]);
-        Ok((Held::Elements { doc, family, clip: Box::new(clip) }, said))
+        Ok((Held::Elements { doc, family, copy: Guid::new(), clip: Box::new(clip) }, said))
     }
 
     /// Paste `how` of what `held` holds: done (what to say), begun (Paste following the pointer, the views' dialog), or why
     /// not, nothing changed.
-    fn paste_held(&mut self, how: Paste, held: &Held) -> Result<Option<String>, String> {
+    fn paste_held(&mut self, how: PasteMode, held: &Held) -> Result<Option<String>, String> {
         match held {
             Held::Lines { clip, .. } => {
                 let Some(s) = self.sketch.as_mut() else { return Ok(None) };
                 s.set_tool(None, false);
                 s.edit = None;
-                if how == Paste::SamePlace {
+                if how == PasteMode::SamePlace {
                     let frame = self.sketch_frame();
                     return Ok(self.paste_lines(clip, P2(0.0, 0.0), frame.as_ref()));
                 }
@@ -347,18 +268,18 @@ impl FamilyEditor {
                 Ok(None)
             }
             Held::Elements { clip, .. } => match how {
-                Paste::Pointer => {
+                PasteMode::Manual | PasteMode::Where3D => {
                     self.put_view_tools_down();
                     self.views.pasting = Some(Pasting { clip: (**clip).clone(), anchor: None });
                     self.last_tool = None;
                     Ok(None)
                 }
-                Paste::SamePlace => self.paste_elements(clip, None).map(Some),
-                Paste::CurrentView => {
+                PasteMode::SamePlace => self.paste_elements(clip, None).map(Some),
+                PasteMode::CurrentView => {
                     let Some(which) = self.views.shown else { return Ok(None) };
                     self.paste_dimensions(clip, &[which]).map(Some)
                 }
-                Paste::SelectedViews => {
+                PasteMode::SelectedViews => {
                     let views = self.views_for(clip);
                     if views.is_empty() {
                         return Err(t("No view can draw the dimensions copied.").to_string());
@@ -367,7 +288,7 @@ impl FamilyEditor {
                         Some(PasteViews { clip: (**clip).clone(), views: views.into_iter().map(|w| (w, false)).collect() });
                     Ok(None)
                 }
-                Paste::SelectedLevels | Paste::PickedLevel => Ok(None),
+                PasteMode::SelectedLevels | PasteMode::PickedLevel => Ok(None),
             },
         }
     }
@@ -375,6 +296,7 @@ impl FamilyEditor {
     /// The views' tools put down for a paste: drawing, picking, dimensioning, Align, Pivot, a Modify tool, Component.
     fn put_view_tools_down(&mut self) {
         self.views.drawing = None;
+        self.views.measuring = None;
         self.views.picking = None;
         self.views.dimensioning = None;
         self.views.witnessing = None;
@@ -473,6 +395,10 @@ impl FamilyEditor {
     pub(super) fn paste_click(&mut self, q: P2, which: Which, space: super::modify::Space) -> Result<String, String> {
         let Some(p) = self.views.pasting.clone() else { return Ok(String::new()) };
         let Some((_, anchor)) = p.anchor.filter(|(w, _)| *w == which) else {
+            // The copies can't be made (what one is drawn on is gone): why; else they aren't drawn in this view.
+            if let Err(e) = self.family()?.paste(&p.clip) {
+                return Err(paste_said(&e));
+            }
             return Err(t("Nothing on the clipboard is drawn in this view: paste it in a view that shows it, or Aligned to Same Place.")
                 .to_string());
         };
@@ -497,6 +423,7 @@ impl FamilyEditor {
         f.planes.extend(c.planes);
         f.lines.extend(c.lines);
         f.model_lines.extend(c.model_lines);
+
         f.symbols.extend(c.symbols);
         f.nested_instances.extend(c.nested);
         f.connectors.extend(c.connectors);
@@ -552,11 +479,6 @@ impl FamilyEditor {
     }
 }
 
-/// Each command and why it can't be used now, if it can't, in the active document `doc`: what [`panel`] draws.
-pub(crate) fn states(ed: &FamilyEditor, held: Option<&Held>, doc: DocId) -> Vec<(Command, Option<String>)> {
-    Command::ALL.into_iter().map(|c| (c, ed.clipboard_blocked(c, held, doc))).collect()
-}
-
 /// `c` done in `ed` (document `doc`) with the window's clipboard `held`: what to say, or why not. A copy puts what it took
 /// on `held`.
 pub(crate) fn run(ed: &mut FamilyEditor, held: &mut Option<Held>, doc: DocId, c: Command) -> Result<Option<String>, String> {
@@ -576,58 +498,74 @@ pub(crate) fn run(ed: &mut FamilyEditor, held: &mut Option<Held>, doc: DocId, c:
     }
 }
 
-/// The clipboard's key in the events of the frame: Ctrl+C, Ctrl+X or Ctrl+V, taken from the frame. Ctrl+C and Ctrl+X come as
-/// the window's Copy and Cut. Ctrl+V comes as Paste only when the system's clipboard holds text, and then as nothing more, but
-/// V let go with Ctrl still held always comes as a key: so Paste is heard either way, the system's clipboard never written or
-/// read, and `heard` (kept from frame to frame) says a Paste came with this press, so its V let go isn't heard twice. A
-/// harness's keys come as keys, down and up.
-pub(crate) fn key(ctx: &Context, heard: &mut bool) -> Option<Command> {
-    ctx.input_mut(|i| {
-        let mut found = None;
-        i.events.retain(|e| {
-            let c = match e {
-                egui::Event::Copy => Command::Copy,
-                egui::Event::Cut => Command::Cut,
-                egui::Event::Paste(_) => {
-                    *heard = true;
-                    Command::Paste(Paste::Pointer)
+impl BimApp {
+    /// Copy to Clipboard, or Cut to Clipboard (`cut`), on the active family document, as Ctrl+C and Ctrl+X, its ribbon and
+    /// Find ask it (`crate::clipboard`): what it took on the window's family clipboard and, as its text, on the system's.
+    pub(crate) fn family_copy(&mut self, ctx: &Context, cut: bool) {
+        let before = self.family_clip.as_ref().map(Held::copy);
+        self.family_clipboard(if cut { Command::Cut } else { Command::Copy });
+        let Some(held) = self.family_clip.as_ref().filter(|h| Some(h.copy()) != before) else { return };
+        match held.text() {
+            Ok(text) => {
+                ctx.copy_text(text.clone());
+                self.copied = Some(text);
+            }
+            Err(text) => self.status = Status { text, error: true },
+        }
+    }
+
+    /// A paste on the active family document, placed as `mode` says, of `text` (the system clipboard's, where it gave any):
+    /// the window's own copy where the text is it or isn't a family's at all; refused, naming the family, where it is a copy
+    /// made in another window.
+    pub(crate) fn family_pasted(&mut self, text: Option<String>, mode: PasteMode) {
+        // A project's copy, made since: the clipboard's last copy isn't the family's, so the family's older one isn't pasted.
+        if text.as_deref().is_some_and(bimcraft_core::clipboard::is_clipboard) {
+            let why = t("The clipboard holds a project's elements: paste them on the project's tab, or copy in the family again.");
+            self.status = Status { text: why.to_string(), error: true };
+            return;
+        }
+        if let Some(text) = text.filter(|t| core_clip::is_family_clipboard(t)) {
+            let mine = self.family_clip.as_ref().map(Held::copy);
+            match core_clip::source(&text) {
+                Ok(s) if Some(s.copy) == mine => {}
+                Ok(s) => {
+                    let why = tf(
+                        "The clipboard holds what was copied in {} in another window: paste it there. Pasting from one family into another isn't done yet.",
+                        &[&s.family],
+                    );
+                    self.status = Status { text: why, error: true };
+                    return;
                 }
-                egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. } if modifiers.command => {
-                    *heard = true;
-                    Command::Paste(Paste::Pointer)
+                Err(text) => {
+                    self.status = Status { text, error: true };
+                    return;
                 }
-                egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. } => {
-                    // Its press was heard (a Paste, or the key down): this is the same Ctrl+V.
-                    if std::mem::take(heard) || !modifiers.command {
-                        return !modifiers.command;
-                    }
-                    Command::Paste(Paste::Pointer)
-                }
-                _ => return true,
-            };
-            found = found.or(Some(c));
-            false
-        });
-        for (k, c) in [(egui::Key::C, Command::Copy), (egui::Key::X, Command::Cut)] {
-            if i.consume_key(egui::Modifiers::COMMAND, k) {
-                found = found.or(Some(c));
             }
         }
-        found
-    })
-}
+        // A family's {3D} has no Where3D question: Aligned to Same Place does it there.
+        let mode = if mode == PasteMode::Where3D { PasteMode::SamePlace } else { mode };
+        self.family_clipboard(Command::Paste(mode));
+    }
 
-impl BimApp {
-    /// `c` on the active family document, as its ribbon's Clipboard panel and its keys do it: the status bar says what came
-    /// of it.
+    /// One of Find's clipboard commands on a family tab: done on the next frame, as the right-click menu's are, where the
+    /// window's context lets it reach the system clipboard (`BimApp::clipboard_events`).
+    pub(crate) fn family_clipboard_asked(&mut self, c: Command) {
+        self.clip_request = Some(match c {
+            Command::Copy => Request::Copy,
+            Command::Cut => Request::Cut,
+            Command::Paste(mode) => Request::Aligned(mode),
+        });
+    }
+
+    /// `c` on the active family document: the status bar says what came of it.
     pub(crate) fn family_clipboard(&mut self, c: Command) {
         let Some(doc) = self.active_doc() else { return };
-        let mut held = self.clipboard.take();
+        let mut held = self.family_clip.take();
         let done = match self.active_family_mut() {
             Some(ed) => run(ed, &mut held, doc, c),
             None => Ok(None),
         };
-        self.clipboard = held;
+        self.family_clip = held;
         self.clipboard_said(done);
     }
 

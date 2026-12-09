@@ -10,6 +10,7 @@
 use super::dimensions::{self as dims, Clicked};
 use super::select_box::Picked;
 use super::*;
+use bimcraft_core::family::annotation::PaperMark;
 use bimcraft_core::family::views::{self as fv, Side, Staged, Which};
 use bimcraft_core::family::{DimRef, FamilyDimension};
 use bimcraft_core::geom::P2;
@@ -17,6 +18,210 @@ use bimcraft_core::graphics::Override;
 use bimcraft_core::ids::Guid;
 use bimcraft_core::model::Element;
 use bimcraft_core::render::{Drawing, Rgb, View};
+
+/// A paste's strokes on screen: all of them, and those of what has a size of its own, whose middle the pointer holds.
+pub(crate) type PasteGhost = (Vec<[egui::Pos2; 2]>, Vec<[egui::Pos2; 2]>);
+
+/// What a point in a family's view snaps to: planes' traces, and the edges of reference lines, symbols and forms.
+type SnapTargets = (Vec<(P2, P2)>, Vec<(P2, P2)>);
+
+/// A key for what `parts` (each written as JSON, or as Rust writes it) were: what a cache is kept by.
+pub(super) fn key_of(json: &[&dyn erased::Json], debug: &[&dyn std::fmt::Debug]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for j in json {
+        j.json().hash(&mut h);
+    }
+    for d in debug {
+        format!("{d:?}").hash(&mut h);
+    }
+    h.finish()
+}
+
+pub(super) mod erased {
+    /// What can be written as JSON, behind a reference of one type.
+    pub(crate) trait Json {
+        fn json(&self) -> String;
+    }
+
+    impl<T: serde::Serialize> Json for T {
+        fn json(&self) -> String {
+            serde_json::to_string(self).unwrap_or_default()
+        }
+    }
+}
+
+/// A symbol the plan is drawing: a line, an arc or a fill by its clicks, or a label, text or dot where one is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SymbolKind {
+    Line,
+    Arc,
+    Fill,
+    Label,
+    Text,
+    Dot,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SymbolDraw {
+    pub(crate) kind: SymbolKind,
+    pub(crate) points: Vec<P2>,
+    pub(crate) fill_type: String,
+}
+
+impl SymbolDraw {
+    pub(crate) fn new(kind: SymbolKind) -> SymbolDraw {
+        SymbolDraw { kind, points: Vec::new(), fill_type: "Solid Black".into() }
+    }
+}
+
+/// A grip a symbol's plan draws and a drag takes: a point of a line, a ring's point, or an arc's start, middle or end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SymbolNode {
+    Line(usize),
+    Ring { ring: usize, point: usize },
+    ArcGrip(usize),
+}
+
+/// A symbol coordinate moved by `d`: a number by adding it, a formula by adding it to the formula, so the expression stays
+/// readable and any parameters in it keep working.
+fn shifted(e: &bimcraft_core::family::Expr, d: f64) -> bimcraft_core::family::Expr {
+    use bimcraft_core::family::Expr;
+    match e {
+        Expr::Number(x) => Expr::Number(x + d),
+        Expr::Formula(f) => Expr::Formula(format!("({f}) + {d}")),
+    }
+}
+
+fn shifted_text(s: &str, d: f64) -> String {
+    super::expr_text(&shifted(&super::text_expr(s), d))
+}
+
+/// An arc's centre, radius and end angles, when every one of them is a plain number the grips can be worked from.
+fn arc_numbers(y: &super::SymbolText) -> Option<(P2, f64, f64, f64)> {
+    let x = y.centre[0].trim().parse::<f64>().ok()?;
+    let z = y.centre[1].trim().parse::<f64>().ok()?;
+    let r = y.radius.trim().parse::<f64>().ok()?;
+    let from = y.from.trim().parse::<f64>().ok()?;
+    let to = y.to.trim().parse::<f64>().ok()?;
+    (r > 0.0 && from != to).then_some((P2(x, z), r, from, to))
+}
+
+/// A point `deg` degrees round an arc's centre.
+fn on_arc(c: P2, r: f64, deg: f64) -> P2 {
+    let (s, co) = deg.to_radians().sin_cos();
+    P2(c.0 + r * co, c.1 + r * s)
+}
+
+/// An arc's three grips: its start, its middle and its end.
+fn arc_grips(y: &super::SymbolText) -> Option<[P2; 3]> {
+    let (c, r, from, to) = arc_numbers(y)?;
+    Some([on_arc(c, r, from), on_arc(c, r, (from + to) * 0.5), on_arc(c, r, to)])
+}
+
+/// The arc through `a`, `b` and `c`: its centre, radius, and the angles it runs from and to, so that it passes `b`.
+fn fit_arc(a: P2, b: P2, c: P2) -> Option<(P2, f64, f64, f64)> {
+    let d = 2.0 * (a.0 * (b.1 - c.1) + b.0 * (c.1 - a.1) + c.0 * (a.1 - b.1));
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let (a2, b2, c2) = (a.0 * a.0 + a.1 * a.1, b.0 * b.0 + b.1 * b.1, c.0 * c.0 + c.1 * c.1);
+    let centre =
+        P2((a2 * (b.1 - c.1) + b2 * (c.1 - a.1) + c2 * (a.1 - b.1)) / d, (a2 * (c.0 - b.0) + b2 * (a.0 - c.0) + c2 * (b.0 - a.0)) / d);
+    let r = centre.dist(a);
+    if !r.is_finite() || r <= 1e-9 {
+        return None;
+    }
+    let angle = |p: P2| (p.1 - centre.1).atan2(p.0 - centre.0).to_degrees();
+    let (fa, fb, fc) = (angle(a), angle(b), angle(c));
+    let to_c = (fc - fa).rem_euclid(360.0);
+    let to_b = (fb - fa).rem_euclid(360.0);
+    // Counter-clockwise when the middle point lies between the ends that way; clockwise when it lies the other.
+    let to = if to_b <= to_c { fa + to_c } else { fa - (360.0 - to_c) };
+    Some((centre, r, fa, to))
+}
+
+/// Points along the arc through `a`, `b` and `c`, for a preview or a drag, at most a turn.
+fn arc_points(a: P2, b: P2, c: P2) -> Option<Vec<P2>> {
+    let (centre, r, from, to) = fit_arc(a, b, c)?;
+    let steps = (((to - from).abs() / 5.0).ceil() as usize).clamp(8, 96);
+    Some((0..=steps).map(|k| on_arc(centre, r, from + (to - from) * k as f64 / steps as f64)).collect())
+}
+
+/// A symbol moved by `d`, or one grip of it moved alone: the same as a drag, for Copy.
+fn shift_symbol(y: &mut super::SymbolText, node: Option<SymbolNode>, d: P2) {
+    use super::Part;
+    match y.part {
+        Part::Line => {
+            if let Ok(mut pts) = super::text_profile(&y.line) {
+                match node {
+                    Some(SymbolNode::Line(n)) if n < pts.len() => {
+                        pts[n][0] = shifted(&pts[n][0], d.0);
+                        pts[n][1] = shifted(&pts[n][1], d.1);
+                    }
+                    Some(_) => {}
+                    None => {
+                        for p in &mut pts {
+                            p[0] = shifted(&p[0], d.0);
+                            p[1] = shifted(&p[1], d.1);
+                        }
+                    }
+                }
+                y.line =
+                    pts.iter().map(|[a, b]| format!("{}, {}", super::expr_text(a), super::expr_text(b))).collect::<Vec<_>>().join("\n");
+            }
+        }
+        Part::Arc => {
+            let Some((centre, r, from, to)) = arc_numbers(y) else { return };
+            let moved = match node {
+                Some(SymbolNode::ArcGrip(which)) => {
+                    let Some([a, m, b]) = arc_grips(y) else { return };
+                    // A grip moves and the arc is drawn through the other two, so an end swings and the middle bends it.
+                    match which {
+                        0 => fit_arc(a + d, m, b),
+                        2 => fit_arc(a, m, b + d),
+                        _ => fit_arc(a, m + d, b),
+                    }
+                }
+                None => Some((centre + d, r, from, to)),
+                _ => None,
+            };
+            if let Some((centre, r, from, to)) = moved {
+                y.centre = [format!("{}", centre.0), format!("{}", centre.1)];
+                y.radius = format!("{r}");
+                y.from = format!("{from}");
+                y.to = format!("{to}");
+            }
+        }
+        Part::Fill => match node {
+            Some(SymbolNode::Ring { ring, point }) => {
+                if let Ok(mut rings) = serde_json::from_str::<Vec<Vec<[f64; 2]>>>(&y.fill)
+                    && let Some(p) = rings.get_mut(ring).and_then(|r| r.get_mut(point))
+                {
+                    p[0] += d.0;
+                    p[1] += d.1;
+                    y.fill = serde_json::to_string(&rings).unwrap_or_default();
+                }
+            }
+            Some(_) => {}
+            None => {
+                if let Ok(mut rings) = serde_json::from_str::<Vec<Vec<[f64; 2]>>>(&y.fill) {
+                    for ring in &mut rings {
+                        for p in ring {
+                            p[0] += d.0;
+                            p[1] += d.1;
+                        }
+                    }
+                    y.fill = serde_json::to_string(&rings).unwrap_or_default();
+                }
+            }
+        },
+        _ => {
+            y.centre[0] = shifted_text(&y.centre[0], d.0);
+            y.centre[1] = shifted_text(&y.centre[1], d.1);
+        }
+    }
+}
 
 /// What the family document's views keep for the session.
 #[derive(Default)]
@@ -45,7 +250,7 @@ pub(crate) struct Views {
     pub(crate) visibility: Option<super::visibility::Dialog>,
     /// The document's Detail Level, which every one of its views draws at (F8): the session's, Fine when a family opens.
     pub(crate) detail: bimcraft_core::graphics::Detail,
-    /// Each view's graphics for the session (FE-18): Visibility/Graphics, visual style, Graphic Display Options, View Range.
+    /// Each view's graphics for the session: Visibility/Graphics, visual style, Graphic Display Options, View Range.
     pub(crate) kept: super::view_graphics::Kept,
     /// The Reference Plane tool, on, with its first click once made.
     pub(crate) drawing: Option<Option<P2>>,
@@ -65,8 +270,15 @@ pub(crate) struct Views {
     /// pointer is read through while it goes on (the view refitting round the plane would otherwise change its scale under
     /// the hand).
     pub(super) drag: Option<(P2, View)>,
-    /// The press origin, retained while Shift constrains a drag across frames.
+    /// Whether the hand is still within a click's few points (`select_box::still`) of where the button went down: a move of
+    /// the selection and a plane's drag wait until it leaves them, so a shaky click moves nothing.
+    still: bool,
+    /// Where a plane's drag began, snapped: Shift keeps its axis from here, while `drag` follows the last frame.
     drag_origin: Option<P2>,
+    /// A symbolic line, an arc, a fill, a text, a label or a dot being drawn in the plan.
+    pub(crate) symbol: Option<SymbolDraw>,
+    /// A symbol being dragged: its place in the list, the grip taken (none, the whole symbol), and where the pointer was.
+    pub(crate) symbol_drag: Option<(usize, Option<SymbolNode>, P2)>,
     /// A selected extrusion's Start or End (true) being dragged by its handle (F5): where the pointer was, in the view's
     /// millimetres, the normal it moves along, and the view as it was when the drag began, which the pointer is read through
     /// while it goes on (a drag that changes what the view frames would otherwise change its scale under the hand).
@@ -94,8 +306,17 @@ pub(crate) struct Views {
     pub(crate) ghost_3d: Vec<bimcraft_core::view3d::PlaneMark>,
     /// What a Modify tool's point snaps to on {3D}'s work plane (FE-24b), and what it was found for.
     pub(crate) traces_3d: Option<(u64, super::modify::Traces)>,
-    /// What {3D} picks references among (FE-24b), and what it was made for.
-    pub(crate) refs_3d: Option<(u64, super::modify::Refs3d)>,
+    /// What a Modify tool in hand in {3D} takes, as its work plane has it (`modify::taken_3d`), and what it was worked out
+    /// for: worked out again only when the draft, the selection or the plane change, not as the pointer moves.
+    pub(crate) taken_3d: Option<(u64, super::modify::Taken3d)>,
+    /// A paste following the pointer: the copies' strokes in the view and those that hold it, and what they were drawn for
+    /// (the draft, the clipboard, the view): drawn again only when one of those changes, not as the pointer moves.
+    pub(crate) paste_ghost: Option<(u64, PasteGhost)>,
+    /// How many times a cache above was worked out: what a test reads to see it kept as the pointer moves.
+    #[cfg(test)]
+    pub(crate) cache_builds: u32,
+    /// What {3D} picks references among and the draft flexed as it shows it, and what they were made for.
+    pub(crate) refs_3d: Option<(u64, super::modify::Refs3d, super::modify::Flexed3d)>,
     /// The Modify tools' Options Bar, kept for the session.
     pub(crate) modify_options: super::modify::Options,
     /// Whether the pointer was last over something selected that a drag would move, with no tool in hand: what the status
@@ -107,15 +328,18 @@ pub(crate) struct Views {
     pub(crate) shapes_shown: Vec<(egui::Pos2, super::shape_handles::ShapeHandle)>,
     /// Where the selected form's Start and End handles were last shown on screen, and whether each can be dragged.
     pub(crate) ends_shown: Vec<(egui::Pos2, bool)>,
+    /// Each view's fitted frame, and the size it was fitted for: kept while the family changes, so a drag leaves the frame
+    /// where it was, and each view keeps its own while another is shown. Zoom to Fit lets the shown view's go (`refit`).
+    fitted: std::collections::HashMap<Which, ([u32; 2], View)>,
+    /// Each view fitted to the room the family takes up and to the marks round it, and what it was fitted for (the room, the
+    /// size, the view's graphics): worked out again only when one of those changes, as the fit draws the view a few times.
+    room_fit: std::collections::HashMap<Which, (u64, View)>,
     /// The picture shown, and what it was drawn of.
     pub(super) cache: Option<Arc<Cached>>,
-    /// The view shown fitted (UI-1: what it draws, inside its picture), and what it was fitted for: kept while only the zoom
-    /// and the pan change, as the fit draws the view again a few times.
-    fitted: Option<(Which, View)>,
     /// Aligned Dimension (DI): on, with the references picked so far; Radial or Diameter Dimension too (`dim_kind`), its
     /// circle picked once it is.
     pub(crate) dimensioning: Option<Vec<DimRef>>,
-    /// Edit Witness Lines (FE-23c): on, on this dimension.
+    /// Edit Witness Lines: on, on this dimension.
     pub(crate) witnessing: Option<Guid>,
     /// What the dimension tool on measures: aligned, or a circle's radius or diameter (F7b).
     pub(crate) dim_kind: bimcraft_core::family::DimKind,
@@ -123,7 +347,7 @@ pub(crate) struct Views {
     pub(crate) aligning: Option<Option<DimRef>>,
     /// The padlock Align leaves until the next click: the two references, where it shows (the view's mm), in which view.
     pub(crate) align_lock: Option<(DimRef, DimRef, P2, Which)>,
-    /// Align's padlock in {3D} (FE-24b): the two references aligned, where the second was picked (the family's axes) and the
+    /// Align's padlock in {3D}: the two references aligned, where the second was picked (the family's axes) and the
     /// view whose lock it makes, until the next click.
     pub(crate) align_lock_3d: Option<(DimRef, DimRef, [f64; 3], bimcraft_core::family::constraints::DimView)>,
     /// Where Align's second pick in {3D} was, for a padlock offered after Remove Constraints.
@@ -143,7 +367,7 @@ pub(crate) struct Views {
     /// Where on screen the view was last shown.
     pub(crate) pane: Option<Rect>,
     /// Where the view shown, a plan, an elevation or {3D}, was last drawn, as `view_2d` and `family_3d` were given it: what a test
-    /// reads to see it clear of the tabs (UI-1).
+    /// reads to see it clear of the tabs.
     #[cfg(test)]
     pub(crate) drawn: Option<Rect>,
     /// Where the pointer was last over {3D} and the camera {3D} was seen through, and the form or nested instance under it
@@ -199,7 +423,7 @@ pub(super) enum StackKey {
 impl Views {
     /// The frame relative to which this view's zoom and pan were recorded.
     pub(super) fn fit_for(&self, which: Which) -> Option<View> {
-        self.fitted.filter(|(view, _)| *view == which).map(|(_, fitted)| fitted)
+        self.fitted.get(&which).map(|(_, fitted)| *fitted)
     }
 
     /// Keep the recorded world frame. Pixel dimensions still belong to the pane that is showing it now.
@@ -207,8 +431,9 @@ impl Views {
         if let Some(current) = self.fit_for(which) {
             (saved.width, saved.height) = (current.width, current.height);
         }
-        if self.fitted != Some((which, saved)) {
-            self.fitted = Some((which, saved));
+        let size = [saved.width, saved.height];
+        if self.fitted.get(&which) != Some(&(size, saved)) {
+            self.fitted.insert(which, (size, saved));
             self.cache = None;
         }
     }
@@ -250,24 +475,22 @@ impl Views {
         }
     }
 
-    /// When a tile becomes active, exchange its picture and fit with the active view's.
+    /// When a tile becomes active, exchange its picture with the active view's; each view's fit is its own already.
     pub(crate) fn activate_tile(&mut self, old: Option<Which>, new: Option<Which>) {
         if old == new || !self.tiled {
             return;
         }
         if let Some(which) = old {
-            self.tiles_2d.insert(which, Tile2d { cache: self.cache.take(), fitted: self.fitted.take() });
+            self.tiles_2d.insert(which, Tile2d { cache: self.cache.take() });
         } else {
             self.cache = None;
-            self.fitted = None;
         }
         let next = new.and_then(|which| self.tiles_2d.remove(&which)).unwrap_or_default();
         self.cache = next.cache;
-        self.fitted = next.fitted;
     }
 }
 
-/// A selected extrusion's Start or End (`end`) being dragged by its handle (F5): where the pointer was (the view's
+/// A selected extrusion's Start or End (`end`) being dragged by its handle: where the pointer was (the view's
 /// millimetres), the normal it moves along, the view as the drag began (the pointer is read through it), what the end was
 /// typed before and the form's tag (what Escape puts back), and the view it is dragged in with the last pass it was drawn in.
 #[derive(Clone)]
@@ -309,7 +532,6 @@ pub(super) struct Cached {
 #[derive(Default)]
 struct Tile2d {
     cache: Option<Arc<Cached>>,
-    fitted: Option<(Which, View)>,
 }
 
 pub(super) struct Tile3d {
@@ -534,6 +756,7 @@ impl FamilyEditor {
             self.views.picking = None;
             self.views.modify = None;
             self.views.pasting = None;
+            self.views.measuring = None;
             self.let_everything_go();
         }
     }
@@ -566,18 +789,18 @@ impl FamilyEditor {
     fn staged(&self, base: &Model, which: Which) -> Result<Staged, String> {
         let f = self.family()?;
         let values = self.values();
-        // The form being sketched again is left out: its sketch stands for it, as Revit's sketch mode hides the form (FE-12).
+        // The form being sketched again is left out: its sketch stands for it.
         let editing = self.sketch.as_ref().and_then(|s| s.index);
-        // F8: what the view's Visibility Settings leave out, at the document's Detail Level, drawn halftone too. A plan's cut plane
-        // is its View Range's (FE-18).
+        // What the view's Visibility Settings leave out, at the document's Detail Level, drawn halftone too. A plan's cut plane
+        // is its View Range's.
         let cut = match which {
             Which::Plan => self.views.kept.range_of(which).cut,
             // The ceiling plan and the elevations cut at the project's default cut height, not the scratch level's range: a
-            // family view keeps a View Range for its floor plan alone (FE-18), and the scratch level's is that default.
+            // family view keeps a View Range for its floor plan alone, and the scratch level's is that default.
             Which::Ceiling | Which::Elevation(_) => bimcraft_core::model::CUT_HEIGHT,
         };
         let by_view = fv::hidden_in(&f, &values, Some(which), self.views.detail, cut);
-        // FE-18: the forms the view draws apart, each a component of its own with graphics of its own (an override, or Reveal
+        // The forms the view draws apart, each a component of its own with graphics of its own (an override, or Reveal
         // Hidden Elements' magenta), left out of the family's own component.
         let apart = self.apart_forms(Some(which), &f, &values, &by_view);
         let hidden = |i: usize| self.temp_hidden_form(i) || editing == Some(i) || apart.iter().any(|(k, _)| *k == i);
@@ -631,7 +854,7 @@ impl FamilyEditor {
         for id in copies {
             st.identify_copy(id);
         }
-        // What the floor plan sees, once its View Range is set (FE-18).
+        // What the floor plan sees, once its View Range is set.
         if which == Which::Plan {
             st.seen = self.views.kept.seen(which);
         }
@@ -643,7 +866,7 @@ impl FamilyEditor {
         for (id, of) in ids {
             let graphics = match st.model.elements.get_mut(id) {
                 Some(Element::Level(l)) => {
-                    // The floor plan's View Range (FE-18); a ceiling plan cuts where a project's does.
+                    // The floor plan's View Range; a ceiling plan cuts where a project's does.
                     if of == Which::Plan {
                         l.view_range = self.views.kept.range_of(of);
                     }
@@ -659,7 +882,7 @@ impl FamilyEditor {
             if host_hidden {
                 graphics.categories.insert("wall".into(), Override { hidden: true, ..Default::default() });
             }
-            // The view's own Visibility/Graphics (FE-18), under what the document sets for now.
+            // The view's own Visibility/Graphics, under what the document sets for now.
             super::view_graphics::lay_over(graphics, &self.views.kept.drawn_graphics(Some(of)));
         }
         Ok(st)
@@ -667,7 +890,12 @@ impl FamilyEditor {
 
     /// The view shown fitted afresh the next time it is drawn (Zoom to Fit): to the room the family takes up now.
     pub(super) fn refit(&mut self) {
-        self.views.fitted = None;
+        match self.views.shown {
+            Some(which) => {
+                self.views.fitted.remove(&which);
+            }
+            None => self.views.fitted.clear(),
+        }
         self.views.cache = None;
     }
 
@@ -692,7 +920,7 @@ impl FamilyEditor {
                 Some(generation) => generation.hash(&mut h),
                 None => self.family().ok().map(|f| serde_json::to_string(&f).unwrap_or_default()).hash(&mut h),
             }
-            // The view's own graphics and range (FE-18).
+            // The view's own graphics and range.
             graphics.hash(&mut h);
             (base.materials.len(), base.images.len()).hash(&mut h);
             // The form being sketched again, which the view leaves out.
@@ -703,20 +931,46 @@ impl FamilyEditor {
         if self.views.cache.as_ref().is_some_and(|c| c.key == key) {
             return;
         }
-        let kept = self.views.fit_for(which);
+        let kept = self.views.fitted.get(&which).filter(|(at, _)| *at == size).map(|(_, v)| *v);
+        let dragging = self.views.moving.is_some()
+            || self.views.edge_drag.is_some()
+            || self.views.end_drag.is_some()
+            || self.views.param_drag.is_some()
+            || self.views.drag.is_some()
+            || self.views.grip.is_some();
+        let room_fit = self.views.room_fit.get(&which).copied();
         let drawn = self.staged(base, which).and_then(|mut st| {
-            // Fit the visible family when the view is first shown, its pane changes size or Zoom to Fit clears the frame.
-            // Zoom and pan are relative to this frame. Changing Visibility/Graphics redraws the visible elements around
-            // the same world point and at the same scale. Dragging or copying a form beyond the frame likewise keeps
-            // the view in place (FE-26).
-            let fitted = kept.filter(|v| [v.width, v.height] == size).unwrap_or_else(|| st.fitted(which, size[0], size[1]));
+            // A view is fitted to the room the family takes up when it is first shown at this size and when Zoom to Fit asks
+            // (`refit`), and keeps that frame while the family changes: a drag that takes a form past the room would
+            // otherwise zoom the view out under the hand, frame after frame. Once nothing is dragged, a family grown past the
+            // frame (a form sketched far off in a family that began empty, a file reloaded) is fitted again.
+            // The room's fit (a plan's elevation marks wholly in) draws the view a few times: it is worked out again only when
+            // the room, the view, its size or its graphics change, and not while a drag keeps the frame anyway.
+            let fit_key = {
+                let mut h = DefaultHasher::new();
+                (st.room.0.map(f64::to_bits), st.room.1.map(f64::to_bits), which, size, &graphics).hash(&mut h);
+                h.finish()
+            };
+            let room = match (kept, room_fit) {
+                (Some(v), _) if dragging => (fit_key, v),
+                (_, Some((k, v))) if k == fit_key => (k, v),
+                _ => (fit_key, st.fitted(which, size[0], size[1])),
+            };
+            let fitted = match kept {
+                Some(v) if dragging || holds(&v, &room.1) => v,
+                _ => room.1,
+            };
             let shown = st.draw_lines_at(which, fitted, zoom, P2(pan.0, pan.1))?;
-            Ok((st, shown, (which, fitted)))
+            Ok((st, shown, fitted, room))
         });
         match drawn {
-            Ok((staged, mut shown, fitted)) => {
-                self.views.fitted = Some(fitted);
-                // A plane the view hides, revealed (FE-18): its trace in magenta, as a form is (the drawing draws every plane in
+            Ok((staged, mut shown, fitted, room)) => {
+                self.views.fitted.insert(which, (size, fitted));
+                // A drag's frame is the kept one, no fit of the room: what was fitted before stays.
+                if !(dragging && kept.is_some()) {
+                    self.views.room_fit.insert(which, room);
+                }
+                // A plane the view hides, revealed: its trace in magenta, as a form is (the drawing draws every plane in
                 // the one colour, whatever its graphics).
                 for (prim, owner) in shown.drawing.prims.iter_mut().zip(&shown.drawing.owners) {
                     if let bimcraft_core::render::Prim::Line { color, .. } = prim
@@ -744,13 +998,387 @@ impl FamilyEditor {
                     #[cfg(test)]
                     picture: shown.picture,
                 }));
-                self.problem = None;
+                self.problem = self.family().ok().and_then(|f| super::missing_materials(base, &f));
             }
             Err(e) => {
-                self.views.cache = None;
+                // Keep the last picture on screen: a mistyped label says what is wrong under the tab instead of leaving a blank
+                // view, and the next good edit draws again.
                 self.problem = Some(e);
             }
         }
+    }
+
+    /// A symbolic line, a fill or a label being drawn in the plan: its clicks, its preview, and the symbol it makes when it
+    /// closes. Click the line's points and press Enter or double-click; click a fill's ring, its first point again or Enter;
+    /// click where a label goes.
+    #[allow(clippy::too_many_arguments)]
+    fn symbol_in_view(
+        &mut self,
+        ui: &mut Ui,
+        response: &egui::Response,
+        painter: &egui::Painter,
+        view: View,
+        pane: Rect,
+        which: Which,
+        staged: &Staged,
+    ) -> Option<String> {
+        if which != Which::Plan {
+            self.views.symbol = None;
+            return Some(t("annotation symbols are drawn in the plan").to_string());
+        }
+        let mut draw = self.views.symbol.take()?;
+        let screen = |q: P2| {
+            let (x, y) = view.px(q);
+            pane.min + vec2(x, y)
+        };
+        let at_view = |p: egui::Pos2| view.mm((p.x - pane.min.x, p.y - pane.min.y));
+        // The same snaps as the project: the family's symbols, forms, reference planes and lines.
+        let family = self.family().ok();
+        let values = self.values();
+        let mut traces: Vec<(P2, P2)> = Vec::new();
+        let mut segments: Vec<(P2, P2)> = Vec::new();
+        if let Some(f) = &family {
+            for g in staged.planes.values() {
+                if let Some(p) = f.planes.iter().find(|p| p.guid == *g)
+                    && let Some((a, b)) = plane_trace(staged, which, &p.frame())
+                {
+                    traces.push((a, b));
+                }
+            }
+            for l in &f.lines {
+                segments.push((staged.to_view(which, l.start), staged.to_view(which, l.end)));
+            }
+            if let Ok(marks) = f.marks(&values) {
+                for mark in marks {
+                    if let bimcraft_core::family::Mark::Line(pts) = mark {
+                        for w in pts.windows(2) {
+                            segments.push((w[0], w[1]));
+                        }
+                    }
+                }
+            }
+            for i in 0..f.forms.len() {
+                let ring = fv::outline(f, &values, staged, which, i);
+                for k in 0..ring.len() {
+                    segments.push((ring[k], ring[(k + 1) % ring.len()]));
+                }
+            }
+        }
+        let reach =
+            bimcraft_core::snap::Reach { point: crate::canvas::SNAP / view.scale, line: f64::from(crate::canvas::PICK) / view.scale };
+        let square = ui.input(|i| i.modifiers.shift);
+        let (snaps, snap_to_coordinates) = (self.snaps, self.snap_to_coordinates);
+        let snap_step = if self.snap_step.is_finite() && self.snap_step > 0.0 { self.snap_step } else { 1.0 };
+        let snap_at = |q: P2, from: &[P2]| {
+            let found = bimcraft_core::snap::among(&traces, &segments, &[], q, reach, from, square, &snaps);
+            // The engine's last resort rounds to 10 mm: a paper millimetre grid in a family, too coarse to draw with. Off,
+            // a point with nothing to snap to stays where the cursor is; on, it rounds to the family's own step.
+            if found.kind == bimcraft_core::snap::Kind::Free {
+                let at =
+                    if snap_to_coordinates { P2((q.0 / snap_step).round() * snap_step, (q.1 / snap_step).round() * snap_step) } else { q };
+                bimcraft_core::snap::Found { at, ..found }
+            } else {
+                found
+            }
+        };
+        let hover = response.hover_pos().filter(|p| pane.contains(*p)).map(at_view).map(|q| snap_at(q, &draw.points).at);
+        let close_reach = 8.0 / view.scale.max(1e-9);
+        if let Some(f) = response.hover_pos().filter(|p| pane.contains(*p)).map(at_view) {
+            let found = snap_at(f, &draw.points);
+            crate::canvas::snap_mark(
+                painter,
+                screen(found.at),
+                found.guide.map(|g| screen(g.from)),
+                found.kind,
+                crate::canvas::Lock::Free,
+                crate::canvas::GuideLook::of(painter, false),
+                found.kind.name().to_string(),
+            );
+        }
+        // The preview: the line so far and to the pointer, the fill's ring, where the label would go, or the arc through the
+        // start, the pointer and the end.
+        if draw.kind == SymbolKind::Arc {
+            match (draw.points.as_slice(), hover) {
+                ([a], Some(b)) => {
+                    painter.line_segment([screen(*a), screen(b)], Stroke::new(1.5, PICKED));
+                }
+                ([a, b], Some(t)) => match arc_points(*a, t, *b) {
+                    Some(pts) => {
+                        painter.add(egui::Shape::line(pts.iter().map(|p| screen(*p)).collect(), Stroke::new(1.5, PICKED)));
+                    }
+                    None => {
+                        painter.line_segment([screen(*a), screen(*b)], Stroke::new(1.0, pal().muted));
+                    }
+                },
+                _ => {}
+            }
+        } else {
+            let preview = draw.points.iter().copied().chain(hover.filter(|_| !draw.points.is_empty())).collect::<Vec<_>>();
+            if preview.len() >= 2 {
+                painter.add(egui::Shape::line(preview.iter().map(|p| screen(*p)).collect(), Stroke::new(1.5, PICKED)));
+            }
+        }
+        for p in &draw.points {
+            painter.circle_filled(screen(*p), 3.0, PICKED);
+        }
+        if matches!(draw.kind, SymbolKind::Label | SymbolKind::Text)
+            && let Some(p) = hover
+        {
+            let at = screen(p);
+            painter.line_segment([at + vec2(-6.0, 0.0), at + vec2(6.0, 0.0)], Stroke::new(1.0, PICKED));
+            painter.line_segment([at + vec2(0.0, -6.0), at + vec2(0.0, 6.0)], Stroke::new(1.0, PICKED));
+        }
+        if draw.kind == SymbolKind::Dot
+            && let Some(p) = hover
+        {
+            painter.circle_stroke(screen(p), view.scale as f32, Stroke::new(1.0, PICKED));
+        }
+        let mut close = false;
+        // A click that only puts the pointer in the view — just after a ribbon button — may arrive as a release without egui's
+        // `clicked`; take it too, so the first point after switching tools lands.
+        let released = ui.input(|i| i.pointer.primary_released()) && ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| pane.contains(p));
+        let clicked = response.clicked() || released;
+        let pointer = response.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.latest_pos()));
+        if response.double_clicked()
+            && let Some(p) = response.interact_pointer_pos().map(at_view).map(|q| snap_at(q, &draw.points).at)
+        {
+            if draw.kind == SymbolKind::Line {
+                draw.points.push(p);
+                close = true;
+            }
+        } else if clicked && let Some(p) = pointer.filter(|p| pane.contains(*p)).map(at_view).map(|q| snap_at(q, &draw.points).at) {
+            match draw.kind {
+                SymbolKind::Label => {
+                    self.place_label(p);
+                    return None;
+                }
+                SymbolKind::Text => {
+                    self.place_text(p);
+                    return None;
+                }
+                SymbolKind::Dot => {
+                    self.place_dot(p);
+                    return None;
+                }
+                SymbolKind::Arc => match draw.points.as_slice() {
+                    // Start, then end, then a point the arc passes through.
+                    [] | [_] => draw.points.push(p),
+                    [a, b] => {
+                        if fit_arc(*a, p, *b).is_some() {
+                            self.place_arc(*a, *b, p);
+                            return None;
+                        }
+                        self.views.status = Some(t("Arc: click the third point off the line through the first two").to_string());
+                    }
+                    _ => {}
+                },
+                SymbolKind::Line => draw.points.push(p),
+                SymbolKind::Fill => {
+                    let first = draw.points.first().copied();
+                    if draw.points.len() >= 3 && first.is_some_and(|q| q.dist(p) <= close_reach) {
+                        close = true;
+                    } else {
+                        draw.points.push(p);
+                    }
+                }
+            }
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            close = true;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.views.symbol = None;
+            return None;
+        }
+        if close {
+            match draw.kind {
+                SymbolKind::Line if draw.points.len() >= 2 => self.place_line(&draw.points),
+                SymbolKind::Fill if draw.points.len() >= 3 => self.place_fill(&draw.points, &draw.fill_type),
+                SymbolKind::Label | SymbolKind::Text | SymbolKind::Dot | SymbolKind::Arc => {}
+                _ => self.views.symbol = Some(draw),
+            }
+            self.views.symbol = None;
+        } else {
+            self.views.symbol = Some(draw);
+        }
+        None
+    }
+
+    /// The symbols as the plan draws them, each with its place in the family's list.
+    fn symbol_marks(&self) -> Vec<(usize, PaperMark)> {
+        let Some(f) = self.family().ok() else { return Vec::new() };
+        let values = self.values();
+        bimcraft_core::family::annotation::marks_indexed(&f, &values).unwrap_or_default()
+    }
+
+    /// The symbol under `q`, and the grip of it when the pointer is on one: what a click selects and a drag takes.
+    fn symbol_at(&self, q: P2, reach: f64) -> Option<(usize, Option<SymbolNode>)> {
+        for (i, mark) in self.symbol_marks() {
+            match mark {
+                PaperMark::Line { pts, .. } => {
+                    // A grip first, so an end can be moved without moving the whole symbol.
+                    if let Some(arc) = self.symbols.get(i).filter(|y| y.part == super::Part::Arc) {
+                        if let Some(node) = arc_grips(arc).and_then(|g| g.iter().position(|p| p.dist(q) <= reach)) {
+                            return Some((i, Some(SymbolNode::ArcGrip(node))));
+                        }
+                    } else if let Some(node) = pts.iter().position(|p| p.dist(q) <= reach) {
+                        return Some((i, Some(SymbolNode::Line(node))));
+                    }
+                    if pts.windows(2).any(|w| bimcraft_core::geom::dist_to_segment(q, w[0], w[1]) <= reach) {
+                        return Some((i, None));
+                    }
+                }
+                PaperMark::Fill { rings, .. } => {
+                    // A ring's point first, so a corner can be dragged without moving the whole region.
+                    for (ring, points) in rings.iter().enumerate() {
+                        if let Some(point) = points.iter().position(|p| p.dist(q) <= reach) {
+                            return Some((i, Some(SymbolNode::Ring { ring, point })));
+                        }
+                    }
+                    if rings.iter().any(|r| bimcraft_core::geom::contains(r, q)) {
+                        return Some((i, None));
+                    }
+                }
+                PaperMark::Dot { centre, radius } => {
+                    if centre.dist(q) <= radius + reach {
+                        return Some((i, None));
+                    }
+                }
+                PaperMark::Label { at, height, text, .. } => {
+                    let wide = text.chars().count() as f64 * height * 0.6;
+                    if q.0 >= at.0 - reach && q.0 <= at.0 + wide + reach && (q.1 - at.1).abs() <= height.max(reach) {
+                        return Some((i, None));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The plan's next tool takes its clicks: any other drawing, dimension or Modify tool lets go.
+    fn begin_plan_tool(&mut self) {
+        self.views.symbol = None;
+        self.views.drawing = None;
+        self.views.dimensioning = None;
+        self.views.aligning = None;
+    }
+
+    pub(crate) fn start_symbol_draw(&mut self, kind: SymbolKind, fill_type: &str) {
+        let mut draw = SymbolDraw::new(kind);
+        if !fill_type.is_empty() {
+            draw.fill_type = fill_type.to_string();
+        }
+        self.begin_plan_tool();
+        self.views.symbol = Some(draw);
+    }
+
+    fn drag_symbol(&mut self, i: usize, node: Option<SymbolNode>, d: P2) {
+        let Some(y) = self.symbols.get_mut(i) else { return };
+        shift_symbol(y, node, d);
+    }
+
+    /// A symbol over the picture: selected, its grips drawn.
+    fn paint_symbol(&self, painter: &egui::Painter, view: View, pane: Rect, mark: &PaperMark) {
+        let screen = |q: P2| {
+            let (x, y) = view.px(q);
+            pane.min + vec2(x, y)
+        };
+        let grip = |p: P2| {
+            painter.circle_filled(screen(p), 4.0, PICKED);
+            painter.circle_stroke(screen(p), 4.0, Stroke::new(1.0, Color32::WHITE));
+        };
+        let selected = self.selected_symbol().and_then(|i| self.symbols.get(i));
+        // The selection's own highlight is `select_box`'s, for every element; here are the grips a drag takes.
+        match mark {
+            PaperMark::Line { pts, .. } => match selected.map(|y| y.part) {
+                // A line's every point is a grip; an arc's start, middle and end are.
+                Some(super::Part::Arc) => {
+                    if let Some(grips) = selected.and_then(arc_grips) {
+                        grips.into_iter().for_each(grip);
+                    }
+                }
+                Some(super::Part::Line) => pts.iter().copied().for_each(grip),
+                _ => {}
+            },
+            PaperMark::Fill { rings, .. } => {
+                // Both regions — Filled and Masking — take a drag of any of their corners.
+                for ring in rings {
+                    ring.iter().copied().for_each(grip);
+                }
+            }
+            PaperMark::Dot { .. } | PaperMark::Label { .. } => {}
+        }
+    }
+
+    /// A line through `points` as a symbolic line, selected.
+    fn place_line(&mut self, points: &[P2]) {
+        use super::Part;
+        let mut t = super::SymbolText::blank(Part::Line);
+        t.line = points.iter().map(|p| format!("{}, {}", p.0, p.1)).collect::<Vec<_>>().join("\n");
+        self.symbols.push(t);
+        let i = self.symbols.len() - 1;
+        self.select_symbol(i);
+    }
+
+    /// The arc from `start` to `end` through `through`, as a symbolic arc, selected.
+    fn place_arc(&mut self, start: P2, end: P2, through: P2) {
+        use super::Part;
+        let Some((centre, radius, from, to)) = fit_arc(start, through, end) else { return };
+        let mut t = super::SymbolText::blank(Part::Arc);
+        t.centre = [format!("{}", centre.0), format!("{}", centre.1)];
+        t.radius = format!("{radius}");
+        t.from = format!("{from}");
+        t.to = format!("{to}");
+        self.symbols.push(t);
+        let i = self.symbols.len() - 1;
+        self.select_symbol(i);
+    }
+
+    /// The ring `points` as a filled region of `type_name`, selected.
+    fn place_fill(&mut self, points: &[P2], type_name: &str) {
+        use super::Part;
+        let mut t = super::SymbolText::blank(Part::Fill);
+        let ring = points.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>();
+        t.fill = serde_json::to_string(&vec![ring]).unwrap_or_default();
+        t.fill_type = type_name.to_string();
+        self.symbols.push(t);
+        let i = self.symbols.len() - 1;
+        self.select_symbol(i);
+    }
+
+    /// A label at `at`, reading the family's first parameter until its Properties say another.
+    fn place_label(&mut self, at: P2) {
+        use super::Part;
+        let mut t = super::SymbolText::blank(Part::Text);
+        t.centre = [format!("{}", at.0), format!("{}", at.1)];
+        t.radius = "2.5".into();
+        t.value = self.parameter_kinds().first().map_or_else(String::new, |(name, _)| format!("{{{name}}}"));
+        self.symbols.push(t);
+        let i = self.symbols.len() - 1;
+        self.select_symbol(i);
+    }
+
+    /// Plain text at `at`, selected: its Properties say what it reads.
+    fn place_text(&mut self, at: P2) {
+        use super::Part;
+        let mut t = super::SymbolText::blank(Part::Text);
+        t.centre = [format!("{}", at.0), format!("{}", at.1)];
+        t.radius = "2.5".into();
+        t.value = "Text".into();
+        self.symbols.push(t);
+        let i = self.symbols.len() - 1;
+        self.select_symbol(i);
+    }
+
+    /// A filled dot at `at`, 1 mm across in the family's units, selected; its Properties change the radius.
+    fn place_dot(&mut self, at: P2) {
+        use super::Part;
+        let mut t = super::SymbolText::blank(Part::Dot);
+        t.centre = [format!("{}", at.0), format!("{}", at.1)];
+        t.radius = "1".into();
+        self.symbols.push(t);
+        let i = self.symbols.len() - 1;
+        self.select_symbol(i);
     }
 
     /// Draw an inactive view as a picture. Its rendering cache and fit belong to this tile, and
@@ -759,7 +1387,6 @@ impl FamilyEditor {
         let size = [pane.width().clamp(64.0, 2400.0) as u32, pane.height().clamp(64.0, 1600.0) as u32];
         let mut tile = self.views.tiles_2d.remove(&which).unwrap_or_default();
         std::mem::swap(&mut self.views.cache, &mut tile.cache);
-        std::mem::swap(&mut self.views.fitted, &mut tile.fitted);
         if !(freeze && self.views.cache.is_some()) {
             self.refresh_view(ui.ctx(), base, which, size, Some(self.document.revision));
         }
@@ -773,7 +1400,6 @@ impl FamilyEditor {
             crate::canvas::paint(&painter, crate::canvas::Place::at(pane.min), &c.drawing, &[], None, thin, &[]);
         }
         std::mem::swap(&mut self.views.cache, &mut tile.cache);
-        std::mem::swap(&mut self.views.fitted, &mut tile.fitted);
         self.views.tiles_2d.insert(which, tile);
     }
 
@@ -789,7 +1415,7 @@ impl FamilyEditor {
         accepts_input: bool,
     ) -> Option<String> {
         let size = [pane.width().clamp(64.0, 2400.0) as u32, pane.height().clamp(64.0, 1600.0) as u32];
-        // A handle's drag begun in another view, or in this one before something else was shown, is given up (FE-5).
+        // A handle's drag begun in another view, or in this one before something else was shown, is given up.
         let pass = ui.ctx().cumulative_pass_nr();
         let stale = |w: Which, seen: u64| w != which || seen + 1 < pass;
         if self.views.edge_drag.as_ref().is_some_and(|d| d.which.is_none_or(|w| stale(w, d.seen)))
@@ -828,6 +1454,18 @@ impl FamilyEditor {
         {
             self.views.drawn = Some(pane);
         }
+        // A symbolic line, a fill or a label takes the plan's clicks until it is done; the family is drawn under it.
+        if self.views.symbol.is_some() {
+            let cache = self.views.cache.take().filter(|c| c.which == which)?;
+            let view = cache.view;
+            let painter = ui.painter_at(pane);
+            painter.rect_filled(pane, 0.0, crate::canvas::color(bimcraft_core::render::PAPER));
+            crate::canvas::paint(&painter, crate::canvas::Place::at(pane.min), &cache.drawing, &[], None, false, &[]);
+            let problem = self.symbol_in_view(ui, &response, &painter, view, pane, which, &cache.staged);
+            self.views.cache = Some(cache);
+            self.zoom_and_pan(ui, &response, which, view.scale);
+            return problem;
+        }
         let free_selection = accepts_input && self.free_selection();
         let primary_down = ui.input(|i| i.pointer.primary_down());
         if !free_selection || self.boxing() || (!primary_down && response.hover_pos().is_none()) {
@@ -851,6 +1489,24 @@ impl FamilyEditor {
         };
         let at_view = |p: egui::Pos2| view.mm((p.x - pane.min.x, p.y - pane.min.y));
         let editable = self.adaptive.is_none();
+        // Annotation symbols have paper marks and their own grips; a component family keeps the selection #598 gives it.
+        let annotation = self.category.is_annotation();
+        // A filled region's boundary is invisible in the project; here a dashed hint shows where its contour is. It is the
+        // editor's alone, not a symbol line: it never reaches the family's drawing or a sheet.
+        if editable {
+            for (_, mark) in self.symbol_marks() {
+                if let PaperMark::Fill { rings, .. } = mark {
+                    for ring in rings {
+                        if ring.len() < 2 {
+                            continue;
+                        }
+                        let mut pts: Vec<egui::Pos2> = ring.iter().map(|p| screen(*p)).collect();
+                        pts.push(pts[0]);
+                        painter.add(egui::Shape::dashed_line(&pts, Stroke::new(1.0, pal().muted), 5.0, 3.0));
+                    }
+                }
+            }
+        }
         // The planes under the pointer, and Tab stepping through them where several lie on one another (F10c).
         let under =
             response.hover_pos().map(|p| planes_under(&c.drawing, &c.staged, (p.x - pane.min.x, p.y - pane.min.y))).unwrap_or_default();
@@ -951,7 +1607,7 @@ impl FamilyEditor {
                 let q = at_view(p);
                 let f = family.as_ref()?;
                 let mut best: Option<(f64, (P2, P2))> = None;
-                // An edge the view draws the form with (FV-2): an L's inner edges, never its hull's chord across the corner.
+                // An edge the view draws the form with: an L's inner edges, never its hull's chord across the corner.
                 for i in (0..f.forms.len()).filter(|i| Some(*i) != editing) {
                     for (a, b) in fv::outline_edges(f, &values, &cache.staged, which, i) {
                         let d = bimcraft_core::geom::dist_to_segment(q, a, b);
@@ -970,7 +1626,7 @@ impl FamilyEditor {
                 Some(pane.min + vec2(x, y))
             };
             let mut lines = drawn_lines(&cache.drawing, pane.min);
-            // The sketch's dimensions (FE-12): those made while sketching and the draft's that measure the form, and the one
+            // The sketch's dimensions: those made while sketching and the draft's that measure the form, and the one
             // being placed. Align's padlocks keep off them too.
             self.prune_selected_dim();
             let mm_screen = dims::screen_of(view, pane.min);
@@ -1307,7 +1963,15 @@ impl FamilyEditor {
         if editable && let Some(scene) = scene.as_ref() {
             scene.paint_selected(&painter, self.selection.items(), candidate.filter(|_| idle));
         }
-        // A Modify tool (FE-8): what of the selection the view shows and takes, the view's way into the family, the axis Mirror
+        // An annotation symbol selected: its grips, which the plan's clicks drag.
+        if editable
+            && annotation
+            && let Some(i) = self.selected_symbol()
+            && let Some((_, mark)) = self.symbol_marks().into_iter().find(|(j, _)| *j == i)
+        {
+            self.paint_symbol(&painter, view, pane, &mark);
+        }
+        // A Modify tool: what of the selection the view shows and takes, the view's way into the family, the axis Mirror
         // - Pick Axis would take under the pointer, and what Offset takes where a click is.
         let space = super::modify::Space::of(&c.staged, which);
         let shown_selection: Vec<Picked> = match scene.as_ref() {
@@ -1340,7 +2004,7 @@ impl FamilyEditor {
                 return (a.dist(b) > 1e-6).then_some((a, b));
             }
             let mut best: Option<(f64, (P2, P2))> = None;
-            // An edge the view draws a form with (FV-2), as Pick Lines takes: never its hull's chord.
+            // An edge the view draws a form with, as Pick Lines takes: never its hull's chord.
             for i in (0..f.forms.len()).filter(|i| !hidden.get(*i).copied().unwrap_or(false)) {
                 for (a, b) in fv::outline_edges(f, &values, &c.staged, which, i) {
                     let d = bimcraft_core::geom::dist_to_segment(q, a, b);
@@ -1368,34 +2032,43 @@ impl FamilyEditor {
             fv::form_at(f, &values, &c.staged, which, q)
                 .map(|_| Err(t("Offset takes reference planes and reference lines: edit a form's sketch to offset its lines.").to_string()))
         };
-        // The planes' and lines' traces a Modify tool's points snap to (FE-8), and Measure's and a drawn plane's or line's
-        // (FE-21b). A model line is one too, seen flat. What the view hides, as the staged view leaves it out, is none.
+        // What a Modify tool's points, Measure's and a drawn plane's or line's snap to: planes and reference lines, the forms'
+        // own edges, and the model lines seen flat. What the view hides, as the staged view leaves it out, is none.
         let snapping = self.views.modify.is_some() || self.views.measuring.is_some() || self.views.drawing.is_some();
-        let traces: Vec<(P2, P2)> = match family.as_ref() {
+        let (traces, segments): SnapTargets = match family.as_ref() {
             Some(f) if snapping => {
-                let planes = f
-                    .planes
-                    .iter()
-                    .cloned()
-                    .chain(bimcraft_core::family::datums().into_iter().filter(|d| !f.planes.iter().any(|p| p.guid == d.guid)));
-                planes
-                    .filter(|p| !self.plane_hidden(p.guid))
-                    .filter_map(|p| plane_trace(&c.staged, which, &p.frame()))
-                    .chain(f.lines.iter().map(|l| (c.staged.to_view(which, l.start), c.staged.to_view(which, l.end))))
-                    .chain(
-                        f.model_lines
-                            .iter()
-                            .filter(|l| !self.plane_hidden(l.guid))
-                            .map(|l| (c.staged.to_view(which, l.start), c.staged.to_view(which, l.end))),
-                    )
-                    .collect()
+                // What the view hides, for now or for good, pulls nothing.
+                let hidden_refs: Vec<Picked> = (f.planes.iter().map(|p| Picked::Plane(p.guid)))
+                    .chain(bimcraft_core::family::datums().into_iter().map(|d| Picked::Plane(d.guid)))
+                    .chain(f.lines.iter().map(|l| Picked::Line(l.guid)))
+                    .filter(|p| match p {
+                        Picked::Plane(g) | Picked::Line(g) => self.plane_hidden(*g),
+                        _ => false,
+                    })
+                    .collect();
+                let (mut traces, segments) = snap_targets(f, &values, &c.staged, which, &hidden_refs);
+
+                traces.extend(
+                    f.model_lines
+                        .iter()
+                        .filter(|l| !self.plane_hidden(l.guid))
+                        .map(|l| (c.staged.to_view(which, l.start), c.staged.to_view(which, l.end))),
+                );
+                (traces, segments)
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
-        // As Manage > Snaps says, or a snap override (FE-21) for the next point.
+        // As Manage > Snaps says, or a snap override for the next point.
         let snaps = self.snaps;
-        let snapped = |p: egui::Pos2| bimcraft_core::snap::on_traces(at_view(p), &traces, reach, &snaps);
-        // A drawn point's or Measure's second, from `first`: with Shift held squared, then snapped along the square line (FE-21b).
+        let snap_reach =
+            bimcraft_core::snap::Reach { point: crate::canvas::SNAP / view.scale, line: f64::from(crate::canvas::PICK) / view.scale };
+        let snapped = |p: egui::Pos2| {
+            let q = at_view(p);
+            let found = bimcraft_core::snap::among(&traces, &segments, &[], q, snap_reach, &[], false, &snaps);
+            // A family's free point is the pointer's: the project's 10 mm step is too coarse to draw a family with.
+            if found.kind == bimcraft_core::snap::Kind::Free { q } else { found.at }
+        };
+        // A drawn point's or Measure's second, from `first`: with Shift held squared, then snapped along the square line.
         let shift = ui.input(|i| i.modifiers.shift);
         let second = |first: Option<P2>, p: egui::Pos2| match first {
             Some(a) if shift => bimcraft_core::snap::on_traces_square(a, at_view(p), &traces, reach, &snaps),
@@ -1434,48 +2107,69 @@ impl FamilyEditor {
         // Paste following the pointer (FE-14): the copies where they were copied, as the view draws them, their middle held by
         // the pointer; that middle is what a click puts where it is.
         if self.views.pasting.is_some() && editable {
-            let preview = self.paste_preview();
-            let mut ghost: Vec<[egui::Pos2; 2]> = Vec::new();
-            let mut held: Vec<[egui::Pos2; 2]> = Vec::new();
-            if let Some((trial, items)) = preview.as_ref() {
-                let flexed = trial.flexed(&values).map(std::borrow::Cow::into_owned).unwrap_or_else(|_| trial.clone());
-                let s = super::select_box::Scene {
-                    family: &flexed,
-                    values: &values,
-                    staged: &c.staged,
-                    drawing: &c.drawing,
-                    which,
-                    view,
-                    min: pane.min,
-                    dims: &marks,
-                    dimensions: &self.dimensions,
-                    connectors: &connector_marks,
-                    detail: self.views.detail,
-                    hidden: &hidden,
-                    by_face: false,
-                    drag_faces: false,
-                };
-                // A form's or a nested instance's copy isn't drawn yet: its edges from the trial family itself (GEO-2c-2e).
-                for &item in items {
-                    let part = match item {
-                        Picked::Form(i) => Some(fv::Part::Form(i)),
-                        Picked::Nested(i) => Some(fv::Part::Nested(i)),
-                        _ => None,
-                    };
-                    let edges = match part {
-                        Some(part) => fv::draft_outline_edges(&flexed, &values, &c.staged, which, part)
-                            .into_iter()
-                            .map(|(a, b)| [screen(a), screen(b)])
-                            .collect(),
-                        None => s.pieces(item),
-                    };
-                    // Held by the middle of what has a size of its own: a plane's trace runs across the view.
-                    if !matches!(item, Picked::Plane(_)) {
-                        held.extend_from_slice(&edges);
-                    }
-                    ghost.extend(edges);
+            // Worked out once for the draft, the clipboard and the view; the pointer only moves it.
+            let key = self.views.pasting.as_ref().map(|p| {
+                let view_now = (which, view.scale, view.cx, view.cy, view.width, view.height, view.angle, pane.min, self.views.detail);
+                key_of(&[&family, &p.clip], &[&values, &view_now, &hidden])
+            });
+            let kept = self.views.paste_ghost.take().filter(|(k, _)| Some(*k) == key);
+            let (ghost, held) = match kept {
+                Some((_, g)) => {
+                    let out = g.clone();
+                    self.views.paste_ghost = Some((key.unwrap_or_default(), g));
+                    out
                 }
-            }
+                None => {
+                    let mut ghost: Vec<[egui::Pos2; 2]> = Vec::new();
+                    let mut held: Vec<[egui::Pos2; 2]> = Vec::new();
+                    let preview = self.paste_preview();
+                    if let Some((trial, items)) = preview.as_ref() {
+                        let flexed = trial.flexed(&values).map(std::borrow::Cow::into_owned).unwrap_or_else(|_| trial.clone());
+                        let s = super::select_box::Scene {
+                            family: &flexed,
+                            values: &values,
+                            staged: &c.staged,
+                            drawing: &c.drawing,
+                            which,
+                            view,
+                            min: pane.min,
+                            dims: &marks,
+                            dimensions: &self.dimensions,
+                            connectors: &connector_marks,
+                            detail: self.views.detail,
+                            hidden: &hidden,
+                            by_face: false,
+                            drag_faces: false,
+                        };
+                        // A form's or a nested instance's copy isn't drawn yet: its edges from the trial family itself (GEO-2c-2e).
+                        for &item in items {
+                            let part = match item {
+                                Picked::Form(i) => Some(fv::Part::Form(i)),
+                                Picked::Nested(i) => Some(fv::Part::Nested(i)),
+                                _ => None,
+                            };
+                            let edges = match part {
+                                Some(part) => fv::draft_outline_edges(&flexed, &values, &c.staged, which, part)
+                                    .into_iter()
+                                    .map(|(a, b)| [screen(a), screen(b)])
+                                    .collect(),
+                                None => s.pieces(item),
+                            };
+                            // Held by the middle of what has a size of its own: a plane's trace runs across the view.
+                            if !matches!(item, Picked::Plane(_)) {
+                                held.extend_from_slice(&edges);
+                            }
+                            ghost.extend(edges);
+                        }
+                    }
+                    #[cfg(test)]
+                    {
+                        self.views.cache_builds += 1;
+                    }
+                    self.views.paste_ghost = key.map(|k| (k, (ghost.clone(), held.clone())));
+                    (ghost, held)
+                }
+            };
             let by = if held.is_empty() { &ghost } else { &held };
             let anchor = (!by.is_empty()).then(|| {
                 let r = egui::Rect::from_points(&by.iter().flatten().copied().collect::<Vec<_>>());
@@ -1562,13 +2256,13 @@ impl FamilyEditor {
             painter.galley(at.min, galley, PICKED);
         }
         // A selected extrusion's Start and End, where the view sees its plane edge-on: shape handles to drag (F5); one tied to
-        // a parameter, a formula or a dimension, greyed. Its profile's edges' handles too (FE-5), drawn alike.
+        // a parameter, a formula or a dimension, greyed. Its profile's edges' handles too, drawn alike.
         let handles = if editable { self.end_handles(&c.staged, which) } else { Vec::new() };
         let shapes = match (drawn.as_ref(), family.as_ref()) {
             (Some(d), Some(f)) if editable => self.shape_handles(d, f, &c.staged, which),
             _ => Vec::new(),
         };
-        // The handle under the pointer that a drag takes, lit (FE-25); a greyed one never is.
+        // The handle under the pointer that a drag takes, lit; a greyed one never is.
         let hover = response.hover_pos();
         let lit = hover.and_then(|p| {
             let free = handles.iter().filter(|h| h.2.is_none()).map(|h| screen(h.0));
@@ -1583,7 +2277,7 @@ impl FamilyEditor {
             let way = egui::vec2(towards.0 as f32, -towards.1 as f32).normalized();
             super::handles3d::paint_arrow(&painter, centre, way, free, lit == Some(centre));
         };
-        // The side or end held, lined up with something (FE-26): a dashed line through it, along what it lines up with.
+        // The side or end held, lined up with something: a dashed line through it, along what it lines up with.
         if self.lined_up() {
             let (side, end) = (self.views.edge_drag.as_ref().map(|d| d.line()), self.views.end_drag.as_ref().map(|d| d.end));
             let held = shapes.iter().find(|h| Some(h.line) == side).map(|h| (h.at, h.way));
@@ -1619,7 +2313,7 @@ impl FamilyEditor {
             if let Some((_, end, blocked, n, param)) = handles.iter().find(|h| screen(h.0).distance(p) <= HANDLE) {
                 match blocked {
                     None => {
-                        // Through a parameter (FE-25): its drag begun below, once the view is drawn.
+                        // Through a parameter: its drag begun below, once the view is drawn.
                         if let (Some(names), Some(i)) = (param, self.selected_form()) {
                             begin_param = Some((i, super::handle_params::Target::End(*end), names.clone()));
                         }
@@ -1669,6 +2363,7 @@ impl FamilyEditor {
         }
         // What a click selects (FE-1): an element, or (inner none) nothing.
         let mut select: Option<Option<Picked>> = None;
+        let mut symbol_move: Option<(usize, Option<SymbolNode>, P2)> = None;
         let mut pin: Option<(Guid, (bimcraft_core::family::PivotPoint, bimcraft_core::family::PivotAt))> = None;
         let mut grip_moved: Option<super::pivot::GripMove> = None;
         // A grip pressed (F7d): the rotate grip, or a line's end; the drag is the grip's.
@@ -1810,7 +2505,7 @@ impl FamilyEditor {
                 // Align's padlock, waiting: it locks what was aligned, whatever tool is on.
                 on_dims = Some((Clicked::AlignLock, Vec::new()));
             } else if let Some(g) = self.views.witnessing {
-                // Edit Witness Lines (FE-23c): the reference clicked added or taken off; a click on nothing ends it.
+                // Edit Witness Lines: the reference clicked added or taken off; a click on nothing ends it.
                 witness_at = Some((g, reference_at(p)));
             } else if let Some(refs) = self.views.dimensioning.as_mut() {
                 // A dimension tool: references picked one after another, then a click where it goes (`dims::dimension_click`).
@@ -1861,6 +2556,8 @@ impl FamilyEditor {
             } else if selection_click {
                 // A box released where it began uses the same filtered candidates as a stationary click.
                 select = Some(click_candidate(p));
+            } else if annotation && let Some((i, _)) = self.symbol_at(q, 6.0 / view.scale.max(1e-9)) {
+                select = Some(Some(Picked::Symbol(i)));
             } else if let Some(i) = super::connector_marks::pick(&connector_marks, &project, p) {
                 select = Some(Some(Picked::Connector(i)));
             } else if let Some(i) = scene.as_ref().and_then(|s| s.nested_face(q)) {
@@ -1917,8 +2614,32 @@ impl FamilyEditor {
             && self.views.moving.is_none()
             && self.views.modify.is_none()
             && self.views.pasting.is_none();
+        // Where the annotation symbols' grips show: a press on one drags that corner, not the selection.
+        let symbol_grips: Vec<egui::Pos2> = if annotation {
+            self.symbol_marks()
+                .into_iter()
+                .flat_map(|(i, mark)| {
+                    let part = self.symbols.get(i).map(|y| y.part);
+                    let pts: Vec<P2> = match mark {
+                        PaperMark::Line { .. } if part == Some(super::Part::Arc) => {
+                            self.symbols.get(i).and_then(arc_grips).map(|g| g.to_vec()).unwrap_or_default()
+                        }
+                        PaperMark::Line { pts, .. } => pts,
+                        PaperMark::Fill { rings, .. } => rings.into_iter().flatten().collect(),
+                        _ => Vec::new(),
+                    };
+                    pts.into_iter().map(&on_screen).collect::<Vec<_>>()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let press_hit = |p: egui::Pos2| -> Option<Picked> {
-            if !tools_free || on_handle(p) || grips.iter().any(|(_, at)| at.distance(p) <= super::pivot::REACH) {
+            if !tools_free
+                || on_handle(p)
+                || grips.iter().any(|(_, at)| at.distance(p) <= super::pivot::REACH)
+                || symbol_grips.iter().any(|g| g.distance(p) <= 6.0)
+            {
                 return None;
             }
             match dims::clicked(&marks, &self.dimensions, selected_dim, align_lock, &locks, p, &on_screen) {
@@ -1942,7 +2663,7 @@ impl FamilyEditor {
         let on_pinned = |s: &super::select_box::Scene, p: egui::Pos2| !pins && s.hit(p, pick_plane(p), &chosen).is_some_and(is_pinned);
         self.views.over_selected =
             !self.selection.is_empty() && response.hover_pos().and_then(press_hit).is_some_and(|h| self.selection.contains(h));
-        // Ctrl held: a drag of the selection copies it (FE-4), and the status bar says so.
+        // Ctrl held: a drag of the selection copies it, and the status bar says so.
         let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         self.views.ctrl = ctrl;
         let pressed =
@@ -1986,6 +2707,7 @@ impl FamilyEditor {
                 free && scene.as_ref().is_some_and(|s| !s.under(*p, &chosen) || on_pinned(s, *p))
                     && !on_handle(*p)
                     && grips.iter().all(|(_, at)| at.distance(*p) > super::pivot::REACH)
+                    && (!annotation || self.symbol_at(at_view(*p), reach).is_none_or(|(_, n)| n.is_none()))
                     && dims::clicked(&marks, &self.dimensions, selected_dim, align_lock, &locks, *p, &on_screen).is_none()
             });
         let boxed = super::select_box::track(&mut self.selection, ui, &response, &painter, pane, start);
@@ -1995,8 +2717,8 @@ impl FamilyEditor {
         }
         // The view's ways in the family's axes, for the move below (the view's drawing isn't read past here).
         let (across, up) = (c.staged.vector(which, P2(1.0, 0.0)), c.staged.vector(which, P2(0.0, 1.0)));
-        // A press on an element and a drag (FE-7): one not selected is selected first, alone or with Ctrl added; then the
-        // selection moves, but a lone plane of the family's own, which F4's drag below moves through its constraints.
+        // A press on an element and a drag: one not selected is selected first, alone or with Ctrl added; then the
+        // selection moves, but a lone plane of the family's own, which the plane's own drag below moves through its constraints.
         if let Some(hit) = pressed
             && let Some(p) = ui.input(|i| i.pointer.press_origin())
         {
@@ -2009,23 +2731,72 @@ impl FamilyEditor {
             }
             let lone_plane =
                 self.selected_plane().is_some_and(|g| self.planes.iter().any(|q| q.guid == g && !q.datum() && q.pivot.is_none()));
-            // With Ctrl, a lone plane is copied too (FE-4): a copy goes as the selection's move does.
+            // With Ctrl, a lone plane is copied too: a copy goes as the selection's move does.
             if self.selection.contains(hit) && (!lone_plane || ctrl) {
                 let lone = self.selected_plane().filter(|_| lone_plane);
-                self.views.moving = Some(self.move_drag((at_view(p), view, which, pass), &in_view, ctrl, lone));
+                let base = self.snap_in_view(&c.staged, which, &view, at_view(p), &[], false, &[]);
+                self.views.moving = Some(self.move_drag((base, view, which, pass), &in_view, ctrl, lone));
+                if self.unplaced_connector_selected() {
+                    self.views.said = Some(
+                        t("A connector with no place of its own stays where it is: give it one in Properties to move it.").to_string(),
+                    );
+                }
             }
         }
-        let mut move_by: Option<[f64; 3]> = None;
-        if let Some((from, then)) = self.views.moving.as_ref().map(|d| (d.from, d.view))
-            && let Some(to) = response.interact_pointer_pos().map(|p| held_at(then, p))
-            && response.dragged_by(PointerButton::Primary)
+        // An annotation symbol's grip pressed: that corner, arc end or line point drags alone; the whole symbol is the
+        // selection's drag above.
+        if editable
+            && annotation
+            && self.views.symbol_drag.is_none()
+            && self.views.moving.is_none()
+            && self.views.modify.is_none()
+            && self.views.measuring.is_none()
+            && response.drag_started_by(PointerButton::Primary)
+            && let Some(p) = ui.input(|i| i.pointer.press_origin())
         {
-            let P2(dx, dy) = super::drag_move::delta(from, to, ui.input(|i| i.modifiers.shift));
+            let q = at_view(p);
+            if let Some((i, Some(node))) = self.symbol_at(q, 6.0 / view.scale.max(1e-9)) {
+                self.selection.apply(&[Picked::Symbol(i)], super::select_box::How::Replace);
+                self.views.symbol_drag = Some((i, Some(node), q));
+            }
+        }
+        if let Some((i, node, last)) = self.views.symbol_drag
+            && response.dragged_by(PointerButton::Primary)
+            && let Some(now) = response.interact_pointer_pos().map(at_view)
+        {
+            let d = P2(now.0 - last.0, now.1 - last.1);
+            if d.0 != 0.0 || d.1 != 0.0 {
+                symbol_move = Some((i, node, d));
+                self.views.symbol_drag = Some((i, node, now));
+            }
+        }
+        // Within a click's few points of the press, a drag moves nothing yet; once past them, it does to the end.
+        if response.drag_started_by(PointerButton::Primary) {
+            self.views.still = true;
+        }
+        if let (Some(o), Some(p)) = (ui.input(|i| i.pointer.press_origin()), response.interact_pointer_pos())
+            && !super::select_box::still(o, p)
+        {
+            self.views.still = false;
+        }
+        let shaking = self.views.still;
+        let mut move_by: Option<[f64; 3]> = None;
+        if let Some((base, then)) = self.views.moving.as_ref().map(|d| (d.base, d.view))
+            && let Some(raw) = response.interact_pointer_pos().map(|p| held_at(then, p))
+            && response.dragged_by(PointerButton::Primary)
+            && !shaking
+        {
+            let shift = ui.input(|i| i.modifiers.shift);
+            // A move snaps to the rest of the draft; a copy may snap to the originals, which stay where they are.
+            let avoid: &[Picked] = if ctrl { &[] } else { &in_view };
+            let to = self.snap_in_view(&c.staged, which, &then, raw, &[base], shift, avoid);
+            let P2(dx, dy) = super::drag_move::delta(base, to, shift);
             move_by = Some(std::array::from_fn(|k| across[k] * dx + up[k] * dy));
         }
         // A plane of the family's own, selected, dragged square to itself.
         if editable
             && self.views.moving.is_none()
+            && self.views.symbol_drag.is_none()
             && self.views.drawing.is_none()
             && self.views.picking.is_none()
             && self.views.end_drag.is_none()
@@ -2037,20 +2808,29 @@ impl FamilyEditor {
             if response.drag_started()
                 && let Some(p) = ui.input(|i| i.pointer.press_origin())
             {
-                // A plane its pivot holds turns by its grip, never slides (F7d).
+                // A plane its pivot holds turns by its grip, never slides.
                 let own = self.selected_plane().filter(|g| self.planes.iter().any(|q| q.guid == *g && !q.datum() && q.pivot.is_none()));
-                self.views.drag = own.filter(|g| pick_plane(p) == Some(*g)).map(|_| (at_view(p), view));
-                self.views.drag_origin = self.views.drag.map(|(q, _)| q);
+                match own.filter(|g| pick_plane(p) == Some(*g)) {
+                    Some(_) => {
+                        let base = self.snap_in_view(&c.staged, which, &view, at_view(p), &[], false, &[]);
+                        self.views.drag = Some((base, view));
+                        self.views.drag_origin = Some(base);
+                    }
+                    None => {
+                        self.views.drag = None;
+                        self.views.drag_origin = None;
+                    }
+                }
             }
-            if let (Some((from, then)), Some(g)) = (self.views.drag, self.selected_plane())
-                && let Some(to) = response.interact_pointer_pos().map(|p| held_at(then, p))
+            if let (Some((base, then)), Some(g)) = (self.views.drag, self.selected_plane())
+                && let Some(raw) = response.interact_pointer_pos().map(|p| held_at(then, p))
+                && !shaking
             {
-                let to = if ui.input(|i| i.modifiers.shift) {
-                    self.views.drag_origin.map_or(to, |origin| bimcraft_core::snap::orthogonal_step(origin, to).0)
-                } else {
-                    to
-                };
-                moved = Some((g, c.staged.vector(which, P2(to.0 - from.0, to.1 - from.1))));
+                let shift = ui.input(|i| i.modifiers.shift);
+                let avoid = [Picked::Plane(g)];
+                let origin = self.views.drag_origin.unwrap_or(base);
+                let to = self.snap_in_view(&c.staged, which, &then, raw, &[origin], shift, &avoid);
+                moved = Some((g, c.staged.vector(which, P2(to.0 - base.0, to.1 - base.1))));
                 self.views.drag = Some((to, then));
             }
         }
@@ -2062,10 +2842,11 @@ impl FamilyEditor {
             self.views.drag_origin = None;
             self.views.end_drag = None;
             self.views.grip = None;
+            self.views.symbol_drag = None;
         }
         let param_let_go = response.drag_stopped() || !ui.input(|i| i.pointer.primary_down());
         self.zoom_and_pan(ui, &response, which, view.scale);
-        // A handle's drag through a parameter begun (FE-25); none can move it: the drag given up, saying why.
+        // A handle's drag through a parameter begun; none can move it: the drag given up, saying why.
         if let Some((i, target, names)) = begin_param
             && let Err(e) = self.start_param_drag(i, target, &names, true)
         {
@@ -2074,7 +2855,7 @@ impl FamilyEditor {
             (end_moved, edge_moved) = (None, None);
             problem = Some(e);
         }
-        // What the side or end held can line up with (FE-26), within a few points as the view is scaled.
+        // What the side or end held can line up with, within a few points as the view is scaled.
         if let Some((target, way, free)) = begin_snap
             && (self.views.edge_drag.is_some() || self.views.end_drag.is_some())
         {
@@ -2099,7 +2880,7 @@ impl FamilyEditor {
         {
             problem = Some(e);
         }
-        // Lined up with something a padlock can lock it to (FE-26): said, while it is held there.
+        // Lined up with something a padlock can lock it to: said, while it is held there.
         let lock = self.snap_lock();
         if lock.is_some() {
             self.views.said = Some(t("Aligned: let go, then click the padlock to lock it there.").to_string());
@@ -2114,7 +2895,7 @@ impl FamilyEditor {
             {
                 self.views.align_lock = Some((on, own, at_view(p), which));
             }
-            // Ctrl as the button comes up decides between a copy and a move (FE-4, as Revit's).
+            // Ctrl as the button comes up decides between a copy and a move.
             let m = crate::canvas::click_modifiers(ui);
             if self.moving()
                 && let Err(e) = self.settle_drag(m.ctrl || m.command)
@@ -2124,7 +2905,7 @@ impl FamilyEditor {
             self.views.edge_drag = None;
             self.views.moving = None;
         }
-        // A parameter dragged by a handle: written as the drag left it (FE-25).
+        // A parameter dragged by a handle: written as the drag left it.
         if param_let_go && self.views.end_drag.is_none() {
             self.let_param_go();
         }
@@ -2246,7 +3027,7 @@ impl FamilyEditor {
         };
         // A plane its dimensions hold is dragged through them: a label it changes takes the new length, what is locked to it
         // follows, and what can't hold says so.
-        // Refused where it leaves the family failing its checks it passed (FE-7 review): put back, saying why.
+        // Refused where it leaves the family failing its checks it passed: put back, saying why.
         let kept = moved.map(|_| (self.draft(), self.sound()));
         let was = (self.planes.clone(), self.lines.clone());
         let mut placed = Vec::new();
@@ -2269,7 +3050,7 @@ impl FamilyEditor {
                 p.start[i] += k * along;
                 p.end[i] += k * along;
             }
-            // The reference lines drawn on it go with it (FE-7 review).
+            // The reference lines drawn on it go with it.
             super::drag_move::carry_lines(&mut self.lines, g, std::array::from_fn(|i| n[i] * along));
         }
         // The model lines drawn on what moved go with it (FE-15), but those its constraints placed (part 2).
@@ -2309,11 +3090,84 @@ impl FamilyEditor {
                 self.select_only(Picked::Line(guid));
             }
         }
+        if let Some((i, node, d)) = symbol_move {
+            self.drag_symbol(i, node, d);
+        }
         problem.or_else(|| self.views.status.take())
     }
 }
 
+/// The planes' traces and the reference lines, symbols' lines and forms' edges a Modify tool's or a drag's points snap to,
+/// dropping what `avoid` names: what a drag moves must not attract its own point.
+fn snap_targets(
+    f: &bimcraft_core::family::Family,
+    values: &std::collections::BTreeMap<String, bimcraft_core::family::Val>,
+    st: &Staged,
+    which: Which,
+    avoid: &[Picked],
+) -> SnapTargets {
+    let mut traces = Vec::new();
+    let mut segments = Vec::new();
+    let planes =
+        f.planes.iter().cloned().chain(bimcraft_core::family::datums().into_iter().filter(|d| !f.planes.iter().any(|p| p.guid == d.guid)));
+    for p in planes {
+        if avoid.contains(&Picked::Plane(p.guid)) {
+            continue;
+        }
+        if let Some(t) = plane_trace(st, which, &p.frame()) {
+            traces.push(t);
+        }
+    }
+    for l in &f.lines {
+        if avoid.contains(&Picked::Line(l.guid)) {
+            continue;
+        }
+        segments.push((st.to_view(which, l.start), st.to_view(which, l.end)));
+    }
+    if let Ok(marks) = f.marks(values) {
+        for mark in marks {
+            if let bimcraft_core::family::Mark::Line(pts) = mark {
+                for w in pts.windows(2) {
+                    segments.push((w[0], w[1]));
+                }
+            }
+        }
+    }
+    for i in 0..f.forms.len() {
+        if avoid.contains(&Picked::Form(i)) {
+            continue;
+        }
+        // From `f` itself, not from what the view drew: a drag snaps by the family as it began, not by the copies it drew.
+        segments.extend(fv::draft_outline_edges(f, values, st, which, fv::Part::Form(i)));
+    }
+    (traces, segments)
+}
+
 impl FamilyEditor {
+    /// Where a point of view `which` lands: on the family's planes, reference lines, symbols and forms, the same snaps the
+    /// project has; `avoid` names what is moving and lends nothing, `from` are the points picked so far, `square` keeps a
+    /// step from the last of them.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn snap_in_view(&self, st: &Staged, which: Which, view: &View, q: P2, from: &[P2], square: bool, avoid: &[Picked]) -> P2 {
+        // A copy in hand snaps by the family as it began: the draft holds the copy, which would catch it.
+        let Ok(f) = self.views.moving.as_ref().filter(|d| d.copy).map_or_else(|| self.family(), |d| d.began.clone()) else { return q };
+
+        let values = self.values();
+        // Shift keeps the drag square from where it began; a snap off the axis would break that, so it is not asked for.
+        if square && let Some(base) = from.last().copied() {
+            return bimcraft_core::geom::micron(bimcraft_core::snap::orthogonal_step(base, q).0);
+        }
+        let (traces, segments) = snap_targets(&f, &values, st, which, avoid);
+        let reach =
+            bimcraft_core::snap::Reach { point: crate::canvas::SNAP / view.scale, line: f64::from(crate::canvas::PICK) / view.scale };
+        // No passive angle step from the press: a drag follows the hand, and 15° steps made a vector of its own.
+        let found = bimcraft_core::snap::among(&traces, &segments, &[], q, reach, &[], false, &self.snaps);
+
+        // A family's free point is the pointer's: the project's 10 mm step is too coarse to draw a family with.
+        // A formed outline's point can carry floating noise (100.000066), so a family's snap lands on a micron.
+        if found.kind == bimcraft_core::snap::Kind::Free { q } else { bimcraft_core::geom::micron(found.at) }
+    }
+
     /// How close view `which` is, by the wheel over it, and where, moved by the middle button (its `scale`, pixels a mm).
     pub(super) fn zoom_and_pan(&mut self, ui: &Ui, response: &egui::Response, which: Which, scale: f64) {
         let mut frame = self.views.frames.get(&which).copied().unwrap_or((1.0, (0.0, 0.0)));
@@ -2459,4 +3313,18 @@ pub(super) fn plane_trace(st: &Staged, which: Which, f: &bimcraft_core::family::
     let reach = (0..3).map(|i| (st.room.1[i] - st.room.0[i]).abs()).fold(0.0, f64::max);
     let at = |k: f64| std::array::from_fn(|i| f.origin[i] + d[i] / len * k * reach);
     Some((st.to_view(which, at(-1.0)), st.to_view(which, at(1.0))))
+}
+
+/// Whether frame `kept` takes in the room `room` frames (the middle three quarters of its picture, as `Staged::fitted`
+/// leaves a margin round it): what lets a view keep its frame while the family changes.
+fn holds(kept: &View, room: &View) -> bool {
+    let half = |v: &View, k: f64| (k * f64::from(v.width) / (2.0 * v.scale), k * f64::from(v.height) / (2.0 * v.scale));
+    let (rw, rh) = half(room, 0.75);
+    let (kw, kh) = half(kept, 1.0);
+    kept.scale > 0.0
+        && room.scale > 0.0
+        && room.cx - rw >= kept.cx - kw - 1e-6
+        && room.cx + rw <= kept.cx + kw + 1e-6
+        && room.cy - rh >= kept.cy - kh - 1e-6
+        && room.cy + rh <= kept.cy + kh + 1e-6
 }

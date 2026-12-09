@@ -1,4 +1,4 @@
-//! FE-25: a selected form's shape handles, dragged as a mouse drags them (the button down on the arrow, several frames of
+//! A selected form's shape handles, dragged as a mouse drags them (the button down on the arrow, several frames of
 //! moves with it held, then up) on a form just sketched in a new family: each side in plan, Extrusion End in an elevation, and
 //! in {3D} with the default camera its sides and its End and Start, a blend's base. A greyed handle refuses saying why, the view
 //! not turning (`family_handle_params.rs`); Escape mid-drag puts the form back; a drag is one step Undo takes back. A sweep has no handles.
@@ -236,7 +236,7 @@ fn a_sweep_has_no_handles_in_plan_or_3d() {
     }
     h.key_press(Key::Escape);
     h.run();
-    // The path's own Finish, then Edit Profile in the elevation Go To View opens (FE-27).
+    // The path's own Finish, then Edit Profile in the elevation Go To View opens.
     button(&mut h, "Finish Edit Mode");
     button(&mut h, "Edit Profile");
     button(&mut h, "Open View");
@@ -297,10 +297,10 @@ fn in_3d_escape_mid_drag_puts_the_form_back_and_a_drag_is_one_step_undo_takes_ba
 }
 
 /// A form selected with its handles in plan and in {3D}, and after a drag in {3D}, in the three looks, saved where
-/// `BIMCRAFT_FE25_DUMP` says (only then).
+/// `BIMCRAFT_HANDLES_3D_DUMP` says (only then).
 #[test]
 fn family_handles_3d_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE25_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_HANDLES_3D_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
     for (look, dark, light_canvas) in [("light", false, false), ("dark", true, false), ("dark-ui-light-canvas", true, true)] {
         let mut h = app("");

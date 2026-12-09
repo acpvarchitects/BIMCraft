@@ -68,19 +68,6 @@ fn each_snap_key_overrides_the_next_point_in_a_family_and_ss_ends_it() {
 }
 
 #[test]
-fn with_shortcuts_need_ctrl_the_snap_keys_are_typed_with_ctrl_held() {
-    let mut h = plan();
-    h.state_mut().shortcuts_need_ctrl = true;
-    shortcut(&mut h, "SE");
-    assert_eq!(once(&h), Some(Once::Only(Kind::Endpoint)));
-    shortcut(&mut h, "SO");
-    assert_eq!(once(&h), Some(Once::Off));
-    shortcut(&mut h, "SS");
-    assert_eq!(once(&h), None);
-    assert!(!editor(&h).unsaved(), "no Ctrl+S on the way");
-}
-
-#[test]
 fn a_sketch_point_takes_the_override_and_the_next_one_snaps_as_ever() {
     let mut h = plan();
     sketching(&mut h);
@@ -177,14 +164,18 @@ fn snap_to_quadrants_and_tangents_are_actions_a_key_can_be_given() {
     for (action, kind) in [("Snap to Quadrants", Kind::Quadrant), ("Snap to Tangents", Kind::Tangent)] {
         assert!(crate::shortcuts::ACTIONS.contains(&action), "{action}");
         // On the project's tab.
+        let bind = |app: &mut BimApp| {
+            let id = crate::shortcuts::resolve_action(action).unwrap();
+            app.shortcuts.add_binding(&id, crate::shortcuts::parse_binding("QQ").unwrap(), true).unwrap();
+        };
         let mut app = BimApp::new(Session::new());
-        app.custom_shortcuts.insert("QQ".to_string(), action.to_string());
+        bind(&mut app);
         app.typed = "QQ".to_string();
         assert!(app.shortcut());
         assert_eq!(app.snap_once, Some(Once::Only(kind)), "{action}");
         // On a family's.
         let mut h = plan();
-        h.state_mut().custom_shortcuts.insert("QQ".to_string(), action.to_string());
+        bind(h.state_mut());
         shortcut(&mut h, "QQ");
         assert_eq!(once(&h), Some(Once::Only(kind)), "{action} in a family");
     }

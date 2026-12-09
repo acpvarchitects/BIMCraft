@@ -208,6 +208,16 @@ fn nested_drawn(family: &Family, values: &BTreeMap<String, Val>, st: &Staged, wh
 /// What `family` takes up sized by `values`, in its axes, its least and greatest corners: what any of its types draws (a form
 /// the type hides is still drawn, halftone); a family that builds nothing, two metres round its origin.
 pub fn extents(family: &Family, values: &BTreeMap<String, Val>) -> (P3, P3) {
+    // An annotation family is a sheet of paper: its frame is Width by Height, not the size of what happens to be drawn on it.
+    // A symbol past that edge is clipped until Width or Height says otherwise, as a sheet's is.
+    if family.is_annotation() {
+        let size = |name: &str, default: f64| match values.get(name) {
+            Some(Val::Number(x)) if x.is_finite() && *x > 1.0 => *x,
+            _ => default,
+        };
+        let (width, height) = (size("Width", 200.0), size("Height", 150.0));
+        return ([0.0, 0.0, 0.0], [width, height, 0.0]);
+    }
     let mut every = family.clone();
     every.forms.iter_mut().for_each(|f| f.visible = None);
     let shapes = every.shapes(values);
@@ -250,10 +260,15 @@ pub fn stage(mut m: Model, family: &Family, values: &BTreeMap<String, Val>, show
             (lo[i], hi[i]) = (lo[i].min(p[i]), hi[i].max(p[i]));
         }
     }
-    let room: (P3, P3) = (
-        std::array::from_fn(|i| if i == 2 { (lo[i] - 300.0).min(0.0) } else { (lo[i] - 300.0).min(-1500.0) }),
-        std::array::from_fn(|i| (hi[i] + 300.0).max(1500.0)),
-    );
+    let room: (P3, P3) = if family.is_annotation() {
+        // Its paper, 20 mm around it: a click across the canvas makes a line of paper millimetres, not metres.
+        ([lo[0] - 20.0, lo[1] - 20.0, lo[2] - 20.0], [hi[0] + 20.0, hi[1] + 20.0, hi[2] + 20.0])
+    } else {
+        (
+            std::array::from_fn(|i| if i == 2 { (lo[i] - 300.0).min(0.0) } else { (lo[i] - 300.0).min(-1500.0) }),
+            std::array::from_fn(|i| (hi[i] + 300.0).max(1500.0)),
+        )
+    };
     // Ref. Level runs across the room in every elevation, as the planes' traces do, and under the reference lines drawn
     // over the views, which aren't elements of the model and so wouldn't stretch it.
     if let Some(Element::Level(l)) = m.elements.get_mut(level) {
@@ -280,8 +295,11 @@ pub fn stage(mut m: Model, family: &Family, values: &BTreeMap<String, Val>, show
         let end = l * back + r * b;
         let section = Section {
             name: side.name().into(),
+            type_name: None,
+            number: None,
             start,
             end,
+            near: None,
             depth: None,
             crop: None,
             reference: None,
@@ -1426,17 +1444,19 @@ mod tests {
             }
             assert!(dark(&st.draw(Which::Plan, w, h, 1.0, P2(0.0, 0.0)).unwrap()), "{w}: the box, drawn");
             // A range above the box: from 2500 up to 3500, cut at 3000.
-            let above = ViewRange { top: Some(3500.0), cut: 3000.0, bottom: 2500.0, depth: 2500.0 };
+            let above = ViewRange { top: Some(3500.0), cut: 3000.0, bottom: 2500.0, depth: 2500.0, ..ViewRange::default() };
             set(&mut st, above);
             assert!(!dark(&st.draw(Which::Plan, w, h, 1.0, P2(0.0, 0.0)).unwrap()), "{w}: a box under the view's depth is left out");
             // Drawing leaves the range as it was set: its cut stays 3000.
             assert_eq!(st.model.level(st.level).map(|l| l.view_range), Some(above), "the range kept");
             // One through it sees it.
-            set(&mut st, ViewRange { top: Some(3500.0), cut: 3000.0, bottom: 0.0, depth: 0.0 });
+            set(&mut st, ViewRange { top: Some(3500.0), cut: 3000.0, bottom: 0.0, depth: 0.0, ..ViewRange::default() });
             assert!(dark(&st.draw(Which::Plan, w, h, 1.0, P2(0.0, 0.0)).unwrap()), "{w}: through it");
         }
     }
 
+    /// FE-20, Select Elements by Face: off, a form or a nested instance is taken by an edge of its outline alone; on,
+    /// a crossing box drawn wholly inside its face takes it too. A void, never seen, is taken by neither.
     #[test]
     fn a_form_is_taken_by_an_edge_of_its_outline_and_by_a_crossing_box_inside_its_face() {
         use crate::geom::SelectBox;

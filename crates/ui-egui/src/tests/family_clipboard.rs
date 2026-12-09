@@ -1,13 +1,15 @@
-//! FE-14: the Clipboard panel in a family that isn't adaptive. Ctrl+C and Ctrl+X put the selection on the clipboard (Cut taking
-//! it away as one step); Ctrl+V has the copies follow the pointer in a plan or an elevation, a click putting them there as one
-//! step and Escape giving it up; Paste Aligned puts them back in the same place, or dimensions copied alone into the view shown
-//! or the views picked. In a sketch the same on the lines picked. What can't be done says why, nothing changed.
+//! The Clipboard panel in a family that isn't adaptive. Ctrl+C and Ctrl+X, as the window's system hands them over, put the
+//! selection on the clipboard (Cut taking it away as one step) and its text on the system clipboard; Ctrl+V has the copies
+//! follow the pointer in a plan or an elevation, a click putting them there as one step and Escape giving it up; Paste's
+//! Aligned options put them back in the same place, or dimensions copied alone into the view shown or the views picked. In a
+//! sketch the same on the lines picked. What can't be done says why, nothing changed.
 use super::family_drag_move::{
     A, A_LINE, CENTER_LR, DIM, EDGE, ed, family, family_with, g, near, pick, plan, plan_of, points, shift, status, untouched,
 };
+use super::family_selection::command;
 use super::family_views::{editor, view};
 use super::*;
-use crate::editor::clipboard::{Command, Paste};
+use crate::clipboard::{Command, PasteMode};
 use crate::editor::select_box::Picked;
 use bimcraft_core::family::constraints::DimView;
 use bimcraft_core::family::views::{Side, Which};
@@ -24,13 +26,31 @@ fn hover3(h: &mut Harness<BimApp>, p: [f64; 3]) {
     h.run();
 }
 
-/// Ctrl and `k`, as the window gets Ctrl+C, Ctrl+X or Ctrl+V.
+/// Ctrl and `k`, as the window gets Ctrl+Z.
 fn ctrl(h: &mut Harness<BimApp>, k: Key) {
     h.key_press_modifiers(Modifiers::COMMAND, k);
     h.run();
 }
 
-fn paste(h: &mut Harness<BimApp>, how: Paste) {
+/// Ctrl+C, Ctrl+X and Ctrl+V as the window's system hands them over: Copy, Cut, and Paste with the system clipboard's text,
+/// here what the window copied last.
+fn ctrl_c(h: &mut Harness<BimApp>) {
+    h.event(Event::Copy);
+    h.run();
+}
+
+pub(super) fn ctrl_x(h: &mut Harness<BimApp>) {
+    h.event(Event::Cut);
+    h.run();
+}
+
+fn ctrl_v(h: &mut Harness<BimApp>) {
+    let text = h.state().copied.clone().unwrap_or_default();
+    h.event(Event::Paste(text));
+    h.run();
+}
+
+fn paste(h: &mut Harness<BimApp>, how: PasteMode) {
     h.state_mut().family_clipboard(Command::Paste(how));
     h.run();
     h.run();
@@ -48,10 +68,10 @@ fn ctrl_c_and_ctrl_v_in_plan_put_a_copy_where_the_click_is_as_one_step() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
     let a = points(&h, 0);
-    ctrl(&mut h, Key::C);
+    ctrl_c(&mut h);
     assert!(status(&h).contains("1 element"), "{}", status(&h));
     assert!(untouched(&h), "a copy changes nothing");
-    ctrl(&mut h, Key::V);
+    ctrl_v(&mut h);
     assert!(editor(&h).pasting());
     assert!(h.state().prompt().contains("click where the copies go"), "{}", h.state().prompt());
     // The box's middle (300, 300) under the pointer: the click puts it at (1300, 1100).
@@ -67,7 +87,7 @@ fn ctrl_c_and_ctrl_v_in_plan_put_a_copy_where_the_click_is_as_one_step() {
     assert_eq!(editor(&h).steps(), 1);
     assert!(!editor(&h).pasting());
     // The clipboard pastes again, with GUIDs of its own.
-    ctrl(&mut h, Key::V);
+    ctrl_v(&mut h);
     click3(&mut h, [1300.0, -1100.0, 0.0]);
     let f = family(&h);
     assert_eq!(f.forms.len(), 4, "{}", status(&h));
@@ -80,8 +100,8 @@ fn a_paste_in_an_elevation_moves_a_copy_up_by_its_start_and_end() {
     let mut h = plan();
     view(&mut h, Some(Which::Elevation(Side::Front)));
     pick(&mut h, &[Picked::Form(0)]);
-    ctrl(&mut h, Key::C);
-    ctrl(&mut h, Key::V);
+    ctrl_c(&mut h);
+    ctrl_v(&mut h);
     // The box (x 100 to 500, 0 to 300 high) seen from the front: its middle (300, 150) taken 1000 up and 2000 east.
     hover3(&mut h, [2300.0, 0.0, 1150.0]);
     click3(&mut h, [2300.0, 0.0, 1150.0]);
@@ -100,8 +120,8 @@ fn a_paste_in_an_elevation_moves_a_copy_up_by_its_start_and_end() {
 fn escape_gives_a_paste_up_with_nothing_changed() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
-    ctrl(&mut h, Key::C);
-    ctrl(&mut h, Key::V);
+    ctrl_c(&mut h);
+    ctrl_v(&mut h);
     hover3(&mut h, [1300.0, 300.0, 0.0]);
     key(&mut h, Key::Escape);
     assert!(!editor(&h).pasting());
@@ -115,11 +135,11 @@ fn cut_takes_the_selection_away_as_one_step_and_undo_brings_it_back() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(1)]);
     let b = family(&h).forms[1].clone();
-    ctrl(&mut h, Key::X);
+    ctrl_x(&mut h);
     assert_eq!(family(&h).forms.len(), 1, "{}", status(&h));
     assert_eq!(editor(&h).steps(), 1);
     // Pasted in the same place: a box where it was, a new one.
-    paste(&mut h, Paste::SamePlace);
+    paste(&mut h, PasteMode::SamePlace);
     let f = family(&h);
     assert_eq!(f.forms.len(), 2, "{}", status(&h));
     assert_eq!(
@@ -141,15 +161,15 @@ fn cut_refuses_what_delete_refuses_and_copy_what_a_copy_refuses() {
     let mut h = plan();
     // A datum: neither copied nor taken away.
     pick(&mut h, &[Picked::Plane(g(CENTER_LR))]);
-    ctrl(&mut h, Key::X);
+    ctrl_x(&mut h);
     assert!(!status(&h).is_empty() && h.state().status.error, "{}", status(&h));
-    ctrl(&mut h, Key::C);
+    ctrl_c(&mut h);
     assert!(status(&h).contains("datum"), "{}", status(&h));
     assert!(untouched(&h));
-    assert!(h.state().clipboard.is_none());
+    assert!(h.state().family_clip.is_none());
     // Nothing on the clipboard: Paste is greyed, saying why.
     let doc = h.state().active_doc().unwrap();
-    let why = editor(&h).clipboard_blocked(Command::Paste(Paste::Pointer), None, doc);
+    let why = editor(&h).clipboard_blocked(Command::Paste(PasteMode::Manual), None, doc);
     assert!(why.is_some_and(|w| w.contains("Nothing has been copied")));
 }
 
@@ -158,8 +178,8 @@ fn a_paste_a_formula_would_have_to_change_is_refused_with_nothing_changed() {
     let script = family_with("").replace(&super::family_drag_move::square(-1000, 100, -600, 500, None), r#"[{"start": ["-W", 100], "end": ["-W / 2", 100]}, {"start": ["-W / 2", 100], "end": ["-W / 2", 500]}, {"start": ["-W / 2", 500], "end": ["-W", 500]}, {"start": ["-W", 500], "end": ["-W", 100]}]"#).replace(r#""parameters": ["#, r#""parameters": [{"name": "W", "value": 1000}, "#);
     let mut h = plan_of(&script);
     pick(&mut h, &[Picked::Form(1)]);
-    ctrl(&mut h, Key::C);
-    ctrl(&mut h, Key::V);
+    ctrl_c(&mut h);
+    ctrl_v(&mut h);
     // East, its x would change: refused, nothing made, still pasting.
     click3(&mut h, [250.0, 300.0, 0.0]);
     assert!(status(&h).contains("formula"), "{}", status(&h));
@@ -176,8 +196,8 @@ fn constraints_among_the_copies_come_along_and_those_to_what_stays_are_dropped()
     let dims = family(&h).dimensions.len();
     // The box and Edge: the lock between them comes along, Len to Center (Left/Right) is dropped.
     pick(&mut h, &[Picked::Form(0), Picked::Plane(g(EDGE))]);
-    ctrl(&mut h, Key::C);
-    ctrl(&mut h, Key::V);
+    ctrl_c(&mut h);
+    ctrl_v(&mut h);
     click3(&mut h, [800.0, 1300.0, 0.0]);
     let f = family(&h);
     assert_eq!(f.forms.len(), 3, "{}", status(&h));
@@ -189,8 +209,8 @@ fn constraints_among_the_copies_come_along_and_those_to_what_stays_are_dropped()
     assert!(!h.state().status.error);
     // The box alone: both are dropped, and said.
     pick(&mut h, &[Picked::Form(0)]);
-    ctrl(&mut h, Key::C);
-    paste(&mut h, Paste::SamePlace);
+    ctrl_c(&mut h);
+    paste(&mut h, PasteMode::SamePlace);
     assert_eq!(family(&h).dimensions.len(), dims + 1);
     assert!(status(&h).contains("2 constraint"), "{}", status(&h));
 }
@@ -199,14 +219,14 @@ fn constraints_among_the_copies_come_along_and_those_to_what_stays_are_dropped()
 fn dimensions_copied_alone_paste_into_the_view_shown_or_the_views_picked() {
     let mut h = plan();
     pick(&mut h, &[Picked::Dimension(g(DIM))]);
-    ctrl(&mut h, Key::C);
+    ctrl_c(&mut h);
     let doc = h.state().active_doc().unwrap();
     // Not where they go: into views.
-    let held = h.state().clipboard.clone();
-    assert!(editor(&h).clipboard_blocked(Command::Paste(Paste::Pointer), held.as_ref(), doc).is_some());
-    assert!(editor(&h).clipboard_blocked(Command::Paste(Paste::SamePlace), held.as_ref(), doc).is_some());
+    let held = h.state().family_clip.clone();
+    assert!(editor(&h).clipboard_blocked(Command::Paste(PasteMode::Manual), held.as_ref(), doc).is_some());
+    assert!(editor(&h).clipboard_blocked(Command::Paste(PasteMode::SamePlace), held.as_ref(), doc).is_some());
     view(&mut h, Some(Which::Ceiling));
-    paste(&mut h, Paste::CurrentView);
+    paste(&mut h, PasteMode::CurrentView);
     let f = family(&h);
     let made = f.dimensions.last().unwrap();
     assert_eq!(made.view, DimView::Ceiling, "{}", status(&h));
@@ -214,7 +234,7 @@ fn dimensions_copied_alone_paste_into_the_view_shown_or_the_views_picked() {
     assert_eq!(made.refs, f.dimensions.iter().find(|d| d.guid == g(DIM)).unwrap().refs);
     assert_eq!(editor(&h).steps(), 1);
     // Selected Views: a dialog of the views that can draw it (plans: the elevations see Edge flat or edge-on along it).
-    paste(&mut h, Paste::SelectedViews);
+    paste(&mut h, PasteMode::SelectedViews);
     let views: Vec<Which> = editor(&h).views.paste_views.as_ref().expect("the dialog").views.iter().map(|(w, _)| *w).collect();
     assert!(views.contains(&Which::Plan) && views.contains(&Which::Ceiling), "{views:?}");
     h.get_by_label("Floor Plan: Ref. Level").click();
@@ -226,39 +246,42 @@ fn dimensions_copied_alone_paste_into_the_view_shown_or_the_views_picked() {
     assert_eq!(editor(&h).steps(), 2);
     // Model elements don't paste into views.
     pick(&mut h, &[Picked::Plane(g(EDGE))]);
-    ctrl(&mut h, Key::C);
-    let held = h.state().clipboard.clone();
-    assert!(editor(&h).clipboard_blocked(Command::Paste(Paste::CurrentView), held.as_ref(), doc).is_some());
-    assert!(editor(&h).clipboard_blocked(Command::Paste(Paste::PickedLevel), held.as_ref(), doc).is_some());
+    ctrl_c(&mut h);
+    let held = h.state().family_clip.clone();
+    assert!(editor(&h).clipboard_blocked(Command::Paste(PasteMode::CurrentView), held.as_ref(), doc).is_some());
+    assert!(editor(&h).clipboard_blocked(Command::Paste(PasteMode::PickedLevel), held.as_ref(), doc).is_some());
 }
 
 #[test]
 fn aligned_to_same_place_works_from_3d_where_paste_by_the_pointer_is_greyed() {
     let mut h = plan();
     pick(&mut h, &[Picked::Plane(g(EDGE))]);
-    ctrl(&mut h, Key::C);
+    ctrl_c(&mut h);
     view(&mut h, None);
     let doc = h.state().active_doc().unwrap();
-    let held = h.state().clipboard.clone();
-    assert!(editor(&h).clipboard_blocked(Command::Paste(Paste::Pointer), held.as_ref(), doc).is_some_and(|w| w.contains("{3D}")));
-    paste(&mut h, Paste::SamePlace);
+    let held = h.state().family_clip.clone();
+    assert!(editor(&h).clipboard_blocked(Command::Paste(PasteMode::Manual), held.as_ref(), doc).is_some_and(|w| w.contains("{3D}")));
+    paste(&mut h, PasteMode::SamePlace);
     let f = family(&h);
     let copy = f.planes.last().unwrap();
     assert!(copy.guid != g(EDGE) && copy.start[0] == 1000.0, "{copy:?} {}", status(&h));
     assert_eq!(editor(&h).selection.items(), &[Picked::Plane(copy.guid)]);
     // Another document's clipboard is refused, saying where to paste it.
     let other = crate::editor::tabs::DocId(doc.0 + 1);
-    assert!(editor(&h).clipboard_blocked(Command::Paste(Paste::SamePlace), held.as_ref(), other).is_some_and(|w| w.contains("Movers")));
+    assert!(editor(&h).clipboard_blocked(Command::Paste(PasteMode::SamePlace), held.as_ref(), other).is_some_and(|w| w.contains("Movers")));
 }
 
 #[test]
-fn the_ribbons_paste_aligned_drops_its_choices_and_one_pastes() {
+fn the_ribbons_paste_drops_its_aligned_options_and_one_pastes() {
     let mut h = plan();
     pick(&mut h, &[Picked::Plane(g(EDGE))]);
     press(&mut h, "Copy to Clipboard");
-    assert!(h.state().clipboard.is_some(), "{}", status(&h));
-    press(&mut h, "Paste Aligned");
+    assert!(h.state().family_clip.is_some(), "{}", status(&h));
+    press(&mut h, "Paste");
     press(&mut h, "Aligned to Same Place");
+    for _ in 0..30 {
+        h.step();
+    }
     h.run();
     assert_eq!(family(&h).planes.iter().filter(|p| p.start[0] == 1000.0).count(), 2, "{}", status(&h));
 }
@@ -277,7 +300,6 @@ fn in_a_sketch_lines_paste_into_it_with_the_locks_among_them() {
     let lock = |a, b| bimcraft_core::family::FamilyDimension {
         id: 0,
         guid: bimcraft_core::ids::Guid::new(),
-        pinned: false,
         view: DimView::Plan,
         refs: vec![DimRef::Sketch(form, a), DimRef::Sketch(form, b)],
         at: [0.0; 3],
@@ -286,6 +308,7 @@ fn in_a_sketch_lines_paste_into_it_with_the_locks_among_them() {
         equal: false,
         alignment: false,
         kind: Default::default(),
+        pinned: false,
     };
     {
         let s = ed(&mut h).sketch.as_mut().unwrap();
@@ -296,15 +319,15 @@ fn in_a_sketch_lines_paste_into_it_with_the_locks_among_them() {
     h.run();
     let n = ed(&mut h).sketch.as_ref().unwrap().sketch.lines.len();
     let dims = ed(&mut h).sketch.as_ref().unwrap().dims.len();
-    ctrl(&mut h, Key::C);
+    ctrl_c(&mut h);
     assert!(status(&h).contains("2 line"), "{}", status(&h));
-    ctrl(&mut h, Key::V);
+    ctrl_v(&mut h);
     assert!(h.state().prompt().contains("click where the copies go"), "{}", h.state().prompt());
     // Escape gives it up; then again, and a click: the two lines' middle (300, 300) put at (300, 1300).
     key(&mut h, Key::Escape);
     assert!(!editor(&h).pasting());
     assert_eq!(ed(&mut h).sketch.as_ref().unwrap().sketch.lines.len(), n);
-    ctrl(&mut h, Key::V);
+    ctrl_v(&mut h);
     hover3(&mut h, [300.0, 1300.0, 0.0]);
     click3(&mut h, [300.0, 1300.0, 0.0]);
     let s = ed(&mut h).sketch.as_ref().unwrap();
@@ -326,25 +349,39 @@ fn in_a_sketch_lines_paste_into_it_with_the_locks_among_them() {
     assert_eq!(ed(&mut h).sketch.as_ref().unwrap().sketch.lines.len(), n);
     // Elements on the clipboard don't paste into a sketch.
     let doc = h.state().active_doc().unwrap();
-    let held = Some(crate::editor::clipboard::Held::Elements { doc, family: "Movers".into(), clip: Default::default() });
-    assert!(editor(&h).clipboard_blocked(Command::Paste(Paste::Pointer), held.as_ref(), doc).is_some());
+    let held = Some(crate::editor::clipboard::Held::Elements {
+        doc,
+        family: "Movers".into(),
+        copy: bimcraft_core::ids::Guid::new(),
+        clip: Default::default(),
+    });
+    assert!(editor(&h).clipboard_blocked(Command::Paste(PasteMode::Manual), held.as_ref(), doc).is_some());
 }
 
 #[test]
-fn the_clipboards_commands_are_the_family_documents_and_keyboard_shortcuts_lists_them() {
-    for c in Command::ALL {
-        assert!(crate::shortcuts::ACTIONS.contains(&c.label()), "{}", c.label());
-        assert!(crate::shortcuts::family_only(c.label()));
-        assert!(crate::editor::keys::in_family(c.label()));
-        assert!(!crate::editor::keys::FAMILY_SHORTCUTS.iter().any(|(_, a)| *a == c.label()), "no key of Revit's");
+fn find_lists_the_clipboards_commands_and_runs_them_on_the_next_frame() {
+    let mut h = plan();
+    let listed = h.state().family_find_actions();
+    for (name, _) in crate::editor::clipboard::FIND {
+        assert!(listed.contains(&name), "{name}");
     }
+    pick(&mut h, &[Picked::Plane(g(EDGE))]);
+    command(&mut h, "Copy to Clipboard");
+    assert!(h.state().family_clip.is_some(), "{}", status(&h));
+    command(&mut h, "Aligned to Same Place");
+    // The system clipboard asked for its text, which a harness never gives: the window's own copy once it has waited.
+    for _ in 0..30 {
+        h.step();
+    }
+    h.run();
+    assert_eq!(family(&h).planes.iter().filter(|p| p.start[0] == 1000.0).count(), 2, "{}", status(&h));
 }
 
-/// The Clipboard panel with Paste Aligned dropped down, and a paste following the pointer in plan, saved where
-/// `BIMCRAFT_FE14_DUMP` says (only then).
+/// The Clipboard panel with Paste dropped down, and a paste following the pointer in plan, saved where
+/// `BIMCRAFT_FAMILY_CLIPBOARD_DUMP` says (only then).
 #[test]
 fn family_clipboard_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE14_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_FAMILY_CLIPBOARD_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
     let mut h = app(&constrained());
     h.set_size(vec2(1600.0, 1000.0));
@@ -354,16 +391,16 @@ fn family_clipboard_screenshots() {
     let save = |h: &mut Harness<BimApp>, name: &str| {
         h.run();
         h.run();
-        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("fe14-{name}.png"))).unwrap();
+        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("clipboard-{name}.png"))).unwrap();
     };
     pick(&mut h, &[Picked::Form(0), Picked::Plane(g(EDGE))]);
-    ctrl(&mut h, Key::C);
-    // The panel, its caption under it; then Paste Aligned dropped down, its list over the caption.
+    ctrl_c(&mut h);
+    // The panel, its caption under it; then Paste dropped down, its list over the caption.
     save(&mut h, "clipboard-panel");
-    press(&mut h, "Paste Aligned");
+    press(&mut h, "Paste");
     save(&mut h, "paste-aligned");
     key(&mut h, Key::Escape);
-    ctrl(&mut h, Key::V);
+    ctrl_v(&mut h);
     hover3(&mut h, [1300.0, -900.0, 0.0]);
     save(&mut h, "pasting");
     click3(&mut h, [1300.0, -900.0, 0.0]);
@@ -372,8 +409,8 @@ fn family_clipboard_screenshots() {
     ed(&mut h).edit_form_sketch(1).unwrap();
     h.run();
     ed(&mut h).sketch.as_mut().unwrap().sketch.picked = (0..4).collect();
-    ctrl(&mut h, Key::C);
-    ctrl(&mut h, Key::V);
+    ctrl_c(&mut h);
+    ctrl_v(&mut h);
     hover3(&mut h, [-800.0, 1100.0, 0.0]);
     save(&mut h, "sketch-pasting");
 }
@@ -382,24 +419,24 @@ fn family_clipboard_screenshots() {
 fn select_previous_after_a_paste_takes_the_originals_and_after_cut_and_undo_what_was_cut() {
     let mut h = plan();
     pick(&mut h, &[Picked::Form(0)]);
-    ctrl(&mut h, Key::C);
-    ctrl(&mut h, Key::V);
+    ctrl_c(&mut h);
+    ctrl_v(&mut h);
     click3(&mut h, [1300.0, 1100.0, 0.0]);
     assert_eq!(editor(&h).selection.items(), &[Picked::Form(2)], "{}", status(&h));
-    // FE-20's Select Previous (PR): the box copied, and again the copy.
-    shortcut(&mut h, "PR");
+    // Select Previous: the box copied, and again the copy.
+    command(&mut h, "Select Previous");
     assert_eq!(editor(&h).selection.items(), &[Picked::Form(0)]);
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(editor(&h).selection.items(), &[Picked::Form(2)]);
     // Cut box B, as Delete takes it: undone, Select Previous takes what was selected before it (the copy, followed through
     // the cut and the undo to its place, 3rd again), as after a Delete undone.
     pick(&mut h, &[Picked::Form(1)]);
-    ctrl(&mut h, Key::X);
+    ctrl_x(&mut h);
     assert_eq!(family(&h).forms.len(), 2, "{}", status(&h));
     h.state_mut().family_undo();
     h.run();
     assert_eq!(family(&h).forms.len(), 3);
-    shortcut(&mut h, "PR");
+    command(&mut h, "Select Previous");
     assert_eq!(editor(&h).selection.items(), &[Picked::Form(2)], "{}", status(&h));
     assert_ne!(family(&h).forms[2].guid, g(A), "the copy, not box A");
 }
@@ -407,14 +444,14 @@ fn select_previous_after_a_paste_takes_the_originals_and_after_cut_and_undo_what
 #[test]
 fn a_box_leaves_a_hidden_form_out_and_so_does_the_copy() {
     let mut h = plan();
-    // Box B hidden for now (HH); a window round both boxes takes A alone, and Ctrl+C copies A alone.
+    // Box B hidden for now; a window round both boxes takes A alone, and Ctrl+C copies A alone.
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "HH");
+    command(&mut h, "Temporary Hide Element");
     super::family_box_select::boxed(&mut h, [-1100.0, -50.0, 0.0], [600.0, 700.0, 0.0], Modifiers::NONE);
     assert_eq!(editor(&h).selection.items(), &[Picked::Form(0)], "{}", status(&h));
-    ctrl(&mut h, Key::C);
+    ctrl_c(&mut h);
     assert!(status(&h).contains("1 element"), "{}", status(&h));
-    paste(&mut h, Paste::SamePlace);
+    paste(&mut h, PasteMode::SamePlace);
     let f = family(&h);
     assert_eq!(f.forms.len(), 3, "{}", status(&h));
     assert_eq!(
@@ -424,36 +461,124 @@ fn a_box_leaves_a_hidden_form_out_and_so_does_the_copy() {
 }
 
 #[test]
-fn ctrl_v_is_heard_whatever_the_systems_clipboard_holds_and_a_copy_never_writes_it() {
-    for ctrl in [false, true] {
-        let mut h = plan();
-        // Shortcuts as plain letters, and needing Ctrl: the window's Copy and Paste are the clipboard's either way.
-        h.state_mut().shortcuts_need_ctrl = ctrl;
-        pick(&mut h, &[Picked::Form(0)]);
-        // Ctrl+C as the window gets it: Copy. Nothing goes to the system's clipboard.
-        h.event(Event::Copy);
-        h.run();
-        assert!(h.state().clipboard.is_some(), "{}", status(&h));
-        let wrote = h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(_)));
-        assert!(!wrote, "the system's clipboard is the user's");
-        // The system's clipboard empty (or not text): no Paste comes, only V let go with Ctrl held.
-        let up = |h: &mut Harness<BimApp>| {
-            h.event(Event::Key { key: Key::V, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::COMMAND });
-            h.run();
-        };
-        up(&mut h);
-        assert!(editor(&h).pasting(), "{}", status(&h));
-        key(&mut h, Key::Escape);
-        // Text on it: Paste comes with the press, then V let go: one paste, the elements, whatever the text.
-        h.event(Event::Paste("some text of the user's".into()));
-        h.run();
-        assert!(editor(&h).pasting());
-        click3(&mut h, [1300.0, 1100.0, 0.0]);
-        assert_eq!(family(&h).forms.len(), 3, "{}", status(&h));
-        up(&mut h);
-        assert!(!editor(&h).pasting(), "the V let go of the Ctrl+V that came as Paste begins no second paste");
-        // The next Ctrl+V, with nothing on the system's clipboard, is heard again.
-        up(&mut h);
-        assert!(editor(&h).pasting());
+fn a_copy_puts_its_text_on_the_system_clipboard_and_ctrl_v_pastes_this_windows_copy() {
+    let mut h = plan();
+    pick(&mut h, &[Picked::Form(0)]);
+    h.event(Event::Copy);
+    // The frame that copies: what it asks the window's system to do.
+    h.step();
+    assert!(h.state().family_clip.is_some(), "{}", status(&h));
+    let wrote: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(wrote.len(), 1, "the system clipboard has the copy's text");
+    assert!(bimcraft_core::family::clipboard::is_family_clipboard(&wrote[0]));
+    assert!(!bimcraft_core::clipboard::is_clipboard(&wrote[0]), "not a project's");
+    assert_eq!(h.state().copied.as_deref(), Some(wrote[0].as_str()));
+    h.run();
+    // That text: this window's copy, following the pointer.
+    ctrl_v(&mut h);
+    assert!(editor(&h).pasting(), "{}", status(&h));
+    key(&mut h, Key::Escape);
+    // Text of anything else's (the user's, a project's): this window's copy too.
+    h.event(Event::Paste("some text of the user's".into()));
+    h.run();
+    assert!(editor(&h).pasting());
+    click3(&mut h, [1300.0, 1100.0, 0.0]);
+    assert_eq!(family(&h).forms.len(), 3, "{}", status(&h));
+    // A family's copy made in another window: refused, naming its family, nothing changed.
+    let source = bimcraft_core::family::clipboard::Source { family: "Elsewhere".into(), copy: bimcraft_core::ids::Guid::new() };
+    let clip = bimcraft_core::family::clipboard::Clip::default();
+    let other = bimcraft_core::family::clipboard::text(&source, bimcraft_core::family::clipboard::Copied::Elements(&clip)).unwrap();
+    h.event(Event::Paste(other));
+    h.run();
+    assert!(!editor(&h).pasting());
+    assert!(status(&h).contains("Elsewhere") && h.state().status.error, "{}", status(&h));
+    assert_eq!(family(&h).forms.len(), 3);
+}
+
+#[test]
+fn cut_in_a_revolves_sketch_leaves_the_axis_line_it_doesnt_copy() {
+    let mut h = plan();
+    ed(&mut h).create_form(bimcraft_core::family::forms::FormKind::Revolve, false);
+    h.run();
+    {
+        let s = ed(&mut h).sketch.as_mut().expect("a sketch");
+        let mut axis = bimcraft_core::sketch::SketchLine::new(P2(0.0, -500.0), P2(0.0, 500.0));
+        axis.style = Some(crate::editor::sketch::AXIS.to_string());
+        s.sketch.lines = vec![bimcraft_core::sketch::SketchLine::new(P2(100.0, 0.0), P2(300.0, 0.0)), axis];
+        s.sketch.picked = [0, 1].into();
     }
+    h.run();
+    ctrl_x(&mut h);
+    let s = &ed(&mut h).sketch.as_ref().unwrap().sketch;
+    assert_eq!(s.lines.len(), 1, "{}", status(&h));
+    assert_eq!(s.lines[0].style.as_deref(), Some(crate::editor::sketch::AXIS), "the Axis Line stays");
+}
+
+#[test]
+fn a_projects_copy_made_since_isnt_taken_for_the_familys() {
+    let mut h = plan();
+    pick(&mut h, &[Picked::Form(0)]);
+    ctrl_c(&mut h);
+    // A project's clipboard text, as a project tab's Copy writes it (marked as the project's kind).
+    let text = format!(r#"{{"bimcraft":"{}","version":1}}"#, bimcraft_core::clipboard::KIND);
+    h.event(Event::Paste(text));
+    h.run();
+    assert!(!editor(&h).pasting());
+    assert!(status(&h).contains("project's elements") && h.state().status.error, "{}", status(&h));
+}
+
+#[test]
+fn a_paste_asked_on_another_tab_is_given_up() {
+    let mut h = plan();
+    pick(&mut h, &[Picked::Form(0)]);
+    ctrl_c(&mut h);
+    // Asked on the project's tab (no document), the answer coming while the family's is shown: neither pastes.
+    let text = h.state().copied.clone().unwrap();
+    h.state_mut().paste_asked = Some((PasteMode::SamePlace, 0.0, None));
+    h.event(Event::Paste(text));
+    h.run();
+    assert!(h.state().paste_asked.is_none());
+    assert_eq!(family(&h).forms.len(), 2, "{}", status(&h));
+    assert!(!editor(&h).pasting());
+}
+
+#[test]
+fn ctrl_v_in_3d_pastes_where_the_copies_were() {
+    let mut h = plan();
+    pick(&mut h, &[Picked::Plane(g(EDGE))]);
+    ctrl_c(&mut h);
+    view(&mut h, None);
+    ctrl_v(&mut h);
+    let f = family(&h);
+    assert_eq!(f.planes.iter().filter(|p| p.start[0] == 1000.0).count(), 2, "{}", status(&h));
+    assert!(!editor(&h).pasting());
+}
+
+#[test]
+fn a_paste_following_the_pointer_draws_its_copies_once_as_the_pointer_moves() {
+    let mut h = plan();
+    pick(&mut h, &[Picked::Form(0)]);
+    ctrl_c(&mut h);
+    ctrl_v(&mut h);
+    hover3(&mut h, [1300.0, 1100.0, 0.0]);
+    let built = editor(&h).views.cache_builds;
+    assert!(built >= 1);
+    for x in [900.0, 1100.0, 1500.0, 1700.0] {
+        hover3(&mut h, [x, 1100.0, 0.0]);
+    }
+    assert_eq!(editor(&h).views.cache_builds, built, "the pointer only moves what was drawn");
+    // The draft changed (a paste made): drawn again for it.
+    click3(&mut h, [1300.0, 1100.0, 0.0]);
+    ctrl_v(&mut h);
+    hover3(&mut h, [1300.0, -900.0, 0.0]);
+    assert!(editor(&h).views.cache_builds > built);
 }

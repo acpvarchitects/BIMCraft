@@ -50,9 +50,8 @@ struct Armed {
 type Tools = ([bool; 16], Option<(Option<bimcraft_core::draw::Shape>, bool, bool)>, crate::adaptive_view::Draw);
 
 impl FamilyEditor {
-    /// The tools in hand: a plane or a line being drawn (a reference or a model line), a pick, a dimension, Align, a pivot, a
-    /// component, a sketch and its shape, the modelling view's tool; and Measure, Cut and Join's picks, Paint, Modify's tools,
-    /// Edit Witness Lines and a paste following the pointer.
+    /// The tools in hand: a plane or a line being drawn, a pick, a dimension, Align, a pivot, a component, a sketch and its shape,
+    /// the modelling view's tool.
     fn tools(&self) -> Tools {
         let v = &self.views;
         let flags = [
@@ -115,7 +114,7 @@ impl FamilyEditor {
         self.zoom.previous.entry(self.views.shown).or_default().push(now);
     }
 
-    /// The view control bar's Zoom to Fit (ZF, ZE, ZX, ZA): the view shown fitted afresh, a plan, an elevation or {3D}. A step for
+    /// The view control bar's Zoom to Fit (ZF, ZE, ZA): the view shown fitted afresh, a plan, an elevation or {3D}. A step for
     /// Previous unless the view is fitted already (or its fit is still to come).
     pub(crate) fn zoom_to_fit(&mut self) {
         let now = self.look();
@@ -135,7 +134,7 @@ impl FamilyEditor {
         match self.views.shown {
             Some(which) => {
                 self.views.frames.remove(&which);
-                // To the room the family takes up now: an edit never fits the view by itself (FE-26).
+                // To the room the family takes up now: an edit never fits the view by itself.
                 self.refit();
             }
             None => {
@@ -145,7 +144,7 @@ impl FamilyEditor {
         }
     }
 
-    /// Zoom Out (2x) (ZO, ZV): the view shown half as close, about its middle.
+    /// Zoom Out (2x): the view shown half as close, about its middle.
     pub(crate) fn zoom_out(&mut self) {
         let look = match self.look() {
             Look::Flat { zoom, pan, fit } => Look::Flat { zoom: (zoom * zoom::OUT).clamp(CLOSEST.0, CLOSEST.1), pan, fit },
@@ -157,7 +156,7 @@ impl FamilyEditor {
         }
     }
 
-    /// Zoom In Region (ZR, ZZ): the next drag in the view shown is a rectangle it fits. Escape gives it up.
+    /// Zoom In Region: the next drag in the view shown is a rectangle it fits. Escape gives it up.
     pub(crate) fn zoom_region_tool(&mut self) {
         self.zoom.region = Some(Armed { view: self.views.shown, from: None, tools: self.tools(), pass: self.zoom.drawn });
     }
@@ -181,7 +180,7 @@ impl FamilyEditor {
         }
     }
 
-    /// Previous Pan/Zoom (ZP, ZC): the view shown as it was before its last zoom command; nothing with none before.
+    /// Previous Pan/Zoom: the view shown as it was before its last zoom command; nothing with none before.
     pub(crate) fn previous_zoom(&mut self) {
         if let Some(look) = self.zoom.previous.get_mut(&self.views.shown).and_then(Previous::pop) {
             self.set_look(look);

@@ -62,11 +62,12 @@ fn the_modify_panels_name_sits_on_the_ribbons_baseline_with_the_others() {
     h.set_size(egui::vec2(1600.0, 1000.0));
     h.run();
     pick(&mut h, &[Picked::Form(0)]);
-    // Its tools are all small, one row: the panel keeps the ribbon's height all the same, its name where the others' are.
-    // (A name over tools that all show is painted, and no widget: the ribbon says where it drew it.)
+    // Its tools are all small, one row: the panel keeps a big button's height all the same, its name where Measure's is.
+    // (A name over tools that all show is painted, and no widget: the ribbon says where it drew it.) The Clipboard panel,
+    // the project's own, is a stack of small buttons and keeps its own height.
     let y = |h: &Harness<BimApp>, name: &str| crate::ribbon::name_rect(&h.ctx, name).expect("the panel is drawn").center().y;
-    let (modify, clipboard, measure) = (y(&h, "Modify"), y(&h, "Clipboard"), y(&h, "Measure"));
-    assert!((modify - clipboard).abs() < 1.0 && (modify - measure).abs() < 1.0, "{modify} {clipboard} {measure}");
+    let (modify, measure) = (y(&h, "Modify"), y(&h, "Measure"));
+    assert!((modify - measure).abs() < 1.0, "{modify} {measure}");
 }
 
 #[test]
@@ -75,13 +76,13 @@ fn a_drag_of_a_pinned_form_moves_nothing_and_says_so_and_ctrl_copies_it_unpinned
     pick(&mut h, &[Picked::Form(0)]);
     shortcut(&mut h, "PN");
     let a0 = points(&h, 0);
-    // From A's edge, off its handle at the edge's middle (which says it is pinned too).
-    drag(&mut h, [500.0, 150.0, 0.0], [0.0, -400.0, 0.0], Modifiers::NONE);
+    // From A's corner, off its handle at the edge's middle (which says it is pinned too), where the press snaps to itself.
+    drag(&mut h, [500.0, 100.0, 0.0], [0.0, -400.0, 0.0], Modifiers::NONE);
     assert_eq!(points(&h, 0), a0, "A stays");
     assert!(status(&h).contains("pinned"), "{}", status(&h));
     assert_eq!(editor(&h).steps(), 1, "the pin alone");
     // Ctrl, held as the button comes up: a copy, unpinned, and selected.
-    super::family_drag_copy::copy_drag(&mut h, [500.0, 150.0, 0.0], [0.0, -700.0, 0.0]);
+    super::family_drag_copy::copy_drag(&mut h, [500.0, 100.0, 0.0], [0.0, -700.0, 0.0]);
     let f = family(&h);
     assert_eq!(f.forms.len(), 3, "{}", status(&h));
     assert_eq!(points(&h, 0), a0, "the original stays");
@@ -179,9 +180,10 @@ fn cut_refuses_what_is_pinned_as_delete_does() {
     let mut h = plan();
     pick(&mut h, &[Picked::Symbol(0)]);
     shortcut(&mut h, "PN");
-    h.key_press_modifiers(Modifiers::COMMAND, Key::X);
-    h.run();
+    // Ctrl+X, as the window hears it: its Cut.
+    super::family_clipboard::ctrl_x(&mut h);
     assert_eq!(family(&h).symbols.len(), 1, "the symbol stays");
+
     assert!(status(&h).contains("pinned"), "{}", status(&h));
 }
 

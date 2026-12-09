@@ -248,7 +248,7 @@ impl<'a> Ray<'a> {
         }
         // Restrict edge extraction to this actual occurrence so coincident outlines keep both identities.
         let mut part = Scene::bare(triangles.iter().filter(shown).copied().collect());
-        part.planes = planes(&part.tris);
+        part.planes = planes(&part.tris.clone().into_list()).into_iter().map(super::plane_number).collect();
         let lines: Vec<_> = part.edges().iter().filter_map(|(_, seg)| self.line(*seg)).collect();
         if wire {
             depth = lines.iter().filter(|(line, _)| self.wire_hit(*line)).map(|(_, z)| *z).max_by(f64::total_cmp);
@@ -330,7 +330,7 @@ impl Scene {
         let mut ray = Ray::new(cam, None, look, at);
         for span in &self.spans {
             if ray.may_hit(&span.bounds) {
-                ray.owner(span.id, &self.tris[span.at.clone()]);
+                ray.owner(span.id, &self.tris.get(span.at.clone()).unwrap_or_default());
             }
         }
         ray.strokes(&self.strokes);

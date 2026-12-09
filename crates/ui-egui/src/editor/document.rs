@@ -18,17 +18,7 @@ use bimcraft_core::adaptive::{Definition, Evaluated, Plane, PointType, WorkPlane
 use bimcraft_core::family::views::Part;
 use bimcraft_core::model::Id;
 use bimcraft_core::units::Units;
-use egui::{Align2, FontId, Frame, Margin, UiBuilder};
-
-/// Keep the canvas input widget in the same position in egui's ID sequence while a dialog or
-/// a view-control menu opens. Only this widget is disabled, so the picture keeps its normal opacity.
-pub(super) fn canvas_response(ui: &mut Ui, pane: Rect, id: UiId, accepts_input: bool) -> egui::Response {
-    let mut input = ui.new_child(UiBuilder::new().id_salt(id).max_rect(pane));
-    if !accepts_input {
-        input.disable();
-    }
-    input.interact(pane, id, Sense::click_and_drag())
-}
+use egui::{Align2, Event, FontId, Frame, Margin, UiBuilder};
 
 /// Row-major tiles in the clear canvas. Every open view has a stable pane as tabs change.
 pub(crate) fn family_tile_rects(area: Rect, count: usize) -> Vec<Rect> {
@@ -49,6 +39,16 @@ pub(crate) fn family_tile_rects(area: Rect, count: usize) -> Vec<Rect> {
             Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
         })
         .collect()
+}
+
+/// Keep the canvas input widget in the same position in egui's ID sequence while a dialog or
+/// a view-control menu opens. Only this widget is disabled, so the picture keeps its normal opacity.
+pub(super) fn canvas_response(ui: &mut Ui, pane: Rect, id: UiId, accepts_input: bool) -> egui::Response {
+    let mut input = ui.new_child(UiBuilder::new().id_salt(id).max_rect(pane));
+    if !accepts_input {
+        input.disable();
+    }
+    input.interact(pane, id, Sense::click_and_drag())
 }
 
 fn picked_3d(part: Part) -> Picked {
@@ -263,16 +263,32 @@ impl FamilyEditor {
 
     /// Re-arm the document's last tool from its initial state. Commands that directly edit the draft are never recorded.
     pub(crate) fn repeat_last_tool(&mut self) -> Result<(), String> {
-        let Some(action) = self.last_tool else { return Ok(()) };
-        if let Some(tool) = super::modify::Tool::of(action) {
+        let Some(action) = self.last_tool else {
+            return Err(t("Repeat Last Command: no tool has been picked in this family yet.").to_string());
+        };
+        if let Some(tool) = super::modify::found(action).or_else(|| super::modify::Tool::of(action)) {
             return self.modify_tool_on(tool);
         }
         if let Some(mode) = super::cutting::CutTool::of(action) {
             return self.cutting_tool(mode);
         }
         match action {
-            "Paint" => self.paint_tool(false),
-            "Remove Paint" => self.paint_tool(true),
+            "Paint" => {
+                self.paint_tool(false);
+                return Ok(());
+            }
+            "Remove Paint" => {
+                self.paint_tool(true);
+                return Ok(());
+            }
+            _ => {}
+        }
+        // The tools that draw or pick in a plan or an elevation (Align in {3D} too) say so elsewhere, as their buttons do.
+        let in_2d = self.editing_2d() || (action == "Align" && self.aligns_in_3d());
+        if !in_2d && action != "Component" {
+            return Err(tf("{} works in a plan or an elevation.", &[t(action)]));
+        }
+        match action {
             "Reference Plane" => self.reference_plane_tool(),
             "Reference Line" => self.reference_line_tool(),
             "Model Line" => self.model_line_tool(),
@@ -282,6 +298,7 @@ impl FamilyEditor {
             "Diameter Dimension" => self.radial_tool(bimcraft_core::family::DimKind::Diameter),
             "Align" => self.align_tool(),
             "Measure" => self.measure_tool(),
+            "Edit Witness Lines" => self.witness_tool(),
             "Component" => {
                 let chosen = self.last_component.clone();
                 self.component_tool();
@@ -405,7 +422,7 @@ impl FamilyEditor {
     /// last one, once nothing is going on any more (no button held, no field being typed in, no dialog open), so a drag, a
     /// word typed or a dialog's whole visit is one step. Cancel in a dialog puts back what it began from, leaving no step.
     pub(super) fn history(&mut self, ctx: &Context, ask: &Asked) {
-        // Undo and Redo give up a handle being dragged, the form put back as it was before it (FE-5).
+        // Undo and Redo give up a handle being dragged, the form put back as it was before it.
         if ask.undo || ask.redo {
             self.document.revision = self.document.revision.wrapping_add(1);
             ctx.request_repaint();
@@ -462,8 +479,8 @@ impl FamilyEditor {
     }
 }
 
-/// Revit's Dimension panel: Aligned Dimension, Angular, Radial and Diameter (F7), on the Create tab and, while a form is
-/// sketched, on its contextual tab (FE-12), greyed in {3D} and where a sketch's plane isn't seen flat, saying why.
+/// The Dimension panel: Aligned Dimension, Angular, Radial and Diameter, on the Create tab and, while a form is
+/// sketched, on its contextual tab, greyed in {3D} and where a sketch's plane isn't seen flat, saying why.
 pub(super) fn dimension_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
     let why = if ed.sketching() { ed.sketch_undimensionable() } else { None };
     let usable = ed.editing_2d() && why.is_none();
@@ -481,8 +498,8 @@ pub(super) fn dimension_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
         {
             ed.dimension_tool();
         }
-        // The angles between lines that cross (F7c); a circle or an arc of a sketch, its radius or its diameter
-        // (F7b).
+        // The angles between lines that cross; a circle or an arc of a sketch, its radius or its diameter
+        //.
         for (kind, icon, label, tip) in [
             (
                 bimcraft_core::family::DimKind::Angular,
@@ -558,7 +575,7 @@ fn context(ed: &FamilyEditor) -> Option<&'static str> {
         if ed.placing.is_some() {
             return Some(msg!("Modify | Place Component"));
         }
-        // Several selected (FE-1), as Revit names a selection of more than one.
+        // Several selected (FE-1): the tab named for a selection of more than one.
         if ed.selection.len() > 1 {
             return Some(msg!("Modify | Multi-Select"));
         }
@@ -664,22 +681,24 @@ impl BimApp {
             let key = (h.finish(), size);
             if ed.views.tile_3d.as_ref().is_none_or(|c| c.key != key) {
                 ed.stage_3d(&self.session.model);
-                let Some(staged) = ed.scene3d.as_ref() else { return };
-                let scene = Scene::new(&staged.model);
-                let look = Look::of_3d(&staged.model);
-                let cam = scene.fit_in(azimuth, elevation, size[0], size[1], &look);
-                let image = scene.render_in(&cam, &[], &look);
-                let pixels = image
-                    .rgba
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|p| crate::canvas::color(bimcraft_core::render::Rgb(p[0], p[1], p[2])))
-                    .collect();
-                let picture =
-                    egui::ColorImage { size: [image.width as usize, image.height as usize], pixels, source_size: Default::default() };
-                let texture = ui.ctx().load_texture("family-tile-3d", picture, egui::TextureOptions::NEAREST);
-                ed.views.tile_3d = Some(super::views::Tile3d { key, texture });
+                // A draft {3D} can't be staged for keeps the last picture.
+                if let Some(staged) = ed.scene3d.as_ref().filter(|_| ed.problem.is_none()) {
+                    let scene = Scene::new(&staged.model);
+                    let look = Look::of_3d(&staged.model);
+                    let cam = scene.fit_in(azimuth, elevation, size[0], size[1], &look);
+                    let image = scene.render_in(&cam, &[], &look);
+                    let pixels = image
+                        .rgba
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|p| crate::canvas::color(bimcraft_core::render::Rgb(p[0], p[1], p[2])))
+                        .collect();
+                    let picture =
+                        egui::ColorImage { size: [image.width as usize, image.height as usize], pixels, source_size: Default::default() };
+                    let texture = ui.ctx().load_texture("family-tile-3d", picture, egui::TextureOptions::NEAREST);
+                    ed.views.tile_3d = Some(super::views::Tile3d { key, texture });
+                }
             }
         }
         if let Some(tile) = &ed.views.tile_3d {
@@ -695,7 +714,8 @@ impl BimApp {
     /// The title the window and its title bar give a family document: the family and its view.
     pub(crate) fn family_title(&self) -> Option<String> {
         let ed = self.active_family()?;
-        Some(format!("{} · {}", ed.title(), super::views::view_title(ed.views.shown)))
+        let view = if ed.category.is_annotation() { t("Generic Annotation").to_string() } else { super::views::view_title(ed.views.shown) };
+        Some(format!("{} · {}", ed.title(), view))
     }
 
     /// The family document's ribbon: its tabs, then the active tab's panels, folding to fit as the project's do.
@@ -742,11 +762,17 @@ impl BimApp {
         Frame::new().inner_margin(Margin { left: 6, right: 6, top: 4, bottom: 4 }).show(ui, |ui| {
             let key = UiId::new(("family-ribbon-widths", ed.doc_tab as u8));
             let room = ui.available_width();
+            let tab = format!("family:{}", ed.doc_tab.key());
+            ribbon::set_tab(&tab);
+            ribbon::begin_tab();
             ScrollArea::horizontal().id_salt(("family-ribbon", ed.doc_tab as u8)).auto_shrink([false, true]).show(ui, |ui| {
                 ribbon::tab(ui, key, room, |ui| {
                     ui.horizontal(|ui| self.family_panels(ui, &mut ed));
                 });
             });
+            if ribbon::drawn_panels() == 0 && ribbon::hidden_panels() > 0 {
+                self.empty_tab_notice(ui, &tab);
+            }
         });
         self.put_family(ed);
     }
@@ -780,6 +806,10 @@ impl BimApp {
             // A family that isn't adaptive is made of forms drawn in sketches, which BIMCraft doesn't have yet: its forms are
             // added and edited in Properties.
             DocTab::Create => ribbon::panel(ui, msg!("Forms"), |ui| {
+                if ed.category.is_annotation() {
+                    ui.label(t("An annotation family is two-dimensional: draw it with Symbolic Line, Text and Filled Region."));
+                    return;
+                }
                 // Extrusion and Revolve sketch on the work plane (F5); Blend, Sweep and Swept Blend too (F6).
                 use bimcraft_core::family::forms::FormKind;
                 let tip = msg!("Extrusion: sketch a profile on the work plane, extruded along its normal");
@@ -835,7 +865,7 @@ impl BimApp {
                     {
                         ed.component_tool();
                     }
-                    // FE-15: a model line of the family's own, which every view shows; an adaptive family draws its own in {3D}.
+                    // A model line of the family's own, which every view shows; an adaptive family draws its own in {3D}.
                     let tip = msg!(
                         "Model Line: a line of the family's own on the view's work plane, which every view shows, drawn by two clicks in a plan or an elevation"
                     );
@@ -883,9 +913,54 @@ impl BimApp {
                 }
             }
             DocTab::Annotate => {
-                // What the family's plans draw besides its forms (a door's swing): Revit's Symbolic Line and Text, and a dot. Each
-                // is made selected, its numbers typed in Properties.
-                if !adaptive {
+                // What an annotation family's plan draws: symbolic lines, arcs, text, labels, dots and regions. A component
+                // family keeps the Annotate tab as it was; its symbols are plan marks made in Properties, not drawn here.
+                if !adaptive && ed.category.is_annotation() {
+                    use super::views::SymbolKind;
+                    ribbon::panel(ui, msg!("Detail"), |ui| {
+                        let drawing = ed.views.symbol.as_ref().map(|d| d.kind);
+                        let tip = msg!("Line: click its points in the plan; Enter or a double-click closes it");
+                        if big_button(ui, Icon::Line, msg!("Line"), drawing == Some(SymbolKind::Line), tip).clicked() {
+                            ed.start_symbol_draw(SymbolKind::Line, "");
+                        }
+                        let tip = msg!("Arc: click its start and its end, then a point the arc passes through");
+                        if big_button(ui, Icon::Arc, msg!("Arc"), drawing == Some(SymbolKind::Arc), tip).clicked() {
+                            ed.start_symbol_draw(SymbolKind::Arc, "");
+                        }
+                        let tip = msg!("Text: click where plain text goes, then type it in Properties");
+                        if big_button(ui, Icon::Text, "Text", drawing == Some(SymbolKind::Text), tip).clicked() {
+                            ed.start_symbol_draw(SymbolKind::Text, "");
+                        }
+                        let tip = msg!("Label: click where a label reading a parameter goes");
+                        if big_button(ui, Icon::Tag, msg!("Label"), drawing == Some(SymbolKind::Label), tip).clicked() {
+                            ed.start_symbol_draw(SymbolKind::Label, "");
+                        }
+                        let tip = msg!("Dot: click where a filled circle goes");
+                        if big_button(ui, Icon::PointElement, msg!("Dot"), drawing == Some(SymbolKind::Dot), tip).clicked() {
+                            ed.start_symbol_draw(SymbolKind::Dot, "");
+                        }
+                        let drawing_fill = ed
+                            .views
+                            .symbol
+                            .as_ref()
+                            .is_some_and(|d| d.kind == SymbolKind::Fill && !d.fill_type.eq_ignore_ascii_case("Masking"));
+                        let tip = msg!("Filled Region: click its ring's corners, then its first corner again or Enter");
+                        if big_button(ui, Icon::FilledRegion, msg!("Filled Region"), drawing_fill, tip).clicked() {
+                            ed.start_symbol_draw(SymbolKind::Fill, "");
+                        }
+                        let drawing_mask = ed
+                            .views
+                            .symbol
+                            .as_ref()
+                            .is_some_and(|d| d.kind == SymbolKind::Fill && d.fill_type.eq_ignore_ascii_case("Masking"));
+                        let tip = msg!("Masking Region: a filled region that hides the model under it");
+                        if big_button(ui, Icon::MaskingRegion, msg!("Masking Region"), drawing_mask, tip).clicked() {
+                            ed.start_symbol_draw(SymbolKind::Fill, "Masking");
+                        }
+                    });
+                } else if !adaptive {
+                    // A component family's plan symbols: a line or an arc, text and a dot, made selected so Properties show
+                    // their numbers. They are plan marks, not annotation paper.
                     use super::Part;
                     ribbon::panel(ui, msg!("Detail"), |ui| {
                         let tip = msg!("Symbolic Line: a line or an arc the family's plans draw, not part of its forms (a door's swing)");
@@ -902,9 +977,9 @@ impl BimApp {
                         if big_button(ui, Icon::Text, "Text", false, tip).clicked() {
                             ed.add_symbol(Part::Text);
                         }
-                        // FE-23b: Find/Replace in the family's text, as Revit's beside Text; greyed while a form is sketched, as
-                        // its keyboard path is.
-                        let tip = msg!("Find/Replace: find text in the family's labels, and replace it");
+                        // Find/Replace in the family's text, beside Text; greyed while a form is sketched, as Find leaves it
+                        // out then.
+                        let tip = msg!("Find/Replace: find words in the family's text, and replace them");
                         let free = ed.sketch.is_none();
                         let find = ui.add_enabled_ui(free, |ui| big_button(ui, Icon::Text, msg!("Find/Replace"), false, tip)).inner;
                         if find.on_disabled_hover_text(t("Finish or cancel the sketch first.")).clicked() {
@@ -937,15 +1012,15 @@ impl BimApp {
                 });
             }
             DocTab::View => {
-                // FE-18: the view shown's Visibility/Graphics, and the window's Thin Lines.
+                // The view shown's Visibility/Graphics, and the window's Thin Lines.
                 ribbon::panel(ui, msg!("Graphics"), |ui| {
-                    let tip = msg!("Visibility/Graphics (VV): what the view shown draws of each category, for the session");
+                    let tip = msg!("Visibility/Graphics: what the view shown draws of each category, for the session");
                     if big_button(ui, Icon::Visibility, msg!("Visibility/Graphics"), self.vg_dialog.is_some(), tip).clicked()
                         && let Some(doc) = self.active_doc()
                     {
                         self.vg_dialog = Some(super::view_graphics::vg_for(doc, ed));
                     }
-                    if big_button(ui, Icon::ThinLines, msg!("Thin Lines"), self.thin, "Thin Lines (TL): every line one pixel wide")
+                    if big_button(ui, Icon::ThinLines, msg!("Thin Lines"), self.thin, msg!("Thin Lines: every line one pixel wide"))
                         .clicked()
                     {
                         self.thin = !self.thin;
@@ -954,16 +1029,12 @@ impl BimApp {
                 ribbon::panel(ui, msg!("Windows"), |ui| {
                     if ui
                         .button(t(msg!("Tile Windows")))
-                        .on_hover_text(t(msg!("Tile Windows (WT): show this family's open views together")))
+                        .on_hover_text(t(msg!("Tile Windows: show this family's open views together")))
                         .clicked()
                     {
                         ed.views.tiled = true;
                     }
-                    if ui
-                        .button(t(msg!("Tab Windows")))
-                        .on_hover_text(t(msg!("Tab Windows (TW): show one family view at a time")))
-                        .clicked()
-                    {
+                    if ui.button(t(msg!("Tab Windows"))).on_hover_text(t(msg!("Tab Windows: show one family view at a time"))).clicked() {
                         ed.views.tiled = false;
                     }
                     let tip = msg!("Close Inactive Views: keep this view and one view of every other open family");
@@ -986,19 +1057,14 @@ impl BimApp {
                     if big_button(ui, Icon::Materials, "Materials", self.materials_dialog.is_some(), tip).clicked() {
                         ed.ask.manage = Some(Manage::Materials);
                     }
-                    let now = self.session.model.units;
-                    let tip = tf("Project Units: how lengths show and read, the project's; now {}", &[&t(now.label()).to_lowercase()]);
-                    let r = big_button(ui, Icon::Units, msg!("Project Units"), false, &tip);
-                    let asked = self.open_units;
-                    let opened = ribbon::choices(ui, &r, asked, |ui| {
-                        ui.label(RichText::new(t(super::PROJECT_NOTE_UNITS)).small().color(pal().muted));
-                        for u in bimcraft_core::units::Units::ALL {
-                            if ui.selectable_label(u == now, t(u.label())).clicked() {
-                                self.run("units", json!({"length": u.name()}));
-                            }
-                        }
-                    });
-                    self.open_units &= !opened;
+                    let tip = msg!("Project Units: the units, rounding and places each kind of value is shown in, the project's");
+                    if big_button(ui, Icon::Units, msg!("Project Units"), self.project_units.is_some(), tip).clicked() {
+                        self.open_project_units();
+                    }
+                    let tip = msg!("Snaps: what this family's plans stick to while its symbols are drawn");
+                    if big_button(ui, Icon::Snaps, msg!("Snaps"), ed.snaps_open, tip).clicked() {
+                        ed.snaps_open = !ed.snaps_open;
+                    }
                     let tip = msg!("Purge Unused: take out of the family the parameters and nested families nothing in it uses");
                     if big_button(ui, Icon::Delete, "Purge Unused", ed.purging(), tip).clicked() {
                         ed.ask.manage = Some(Manage::Purge);
@@ -1028,16 +1094,20 @@ impl BimApp {
                     draw_panel(ui, ed);
                     work_plane_panel(ui, ed);
                 }
-                // FE-14: Copy, Cut, Paste and Paste Aligned; an adaptive family's Paste stays greyed.
+                // The project's Clipboard panel, for the family's clipboard: done on the next frame, where the window's context
+                // reaches the system clipboard. An adaptive family's Paste stays greyed.
                 let doc = self.active_doc();
-                let mut asked: Option<super::clipboard::Command> = None;
+                let mut asked: Option<crate::clipboard::Command> = None;
                 ribbon::panel(ui, msg!("Clipboard"), |ui| match doc.filter(|_| !adaptive) {
-                    Some(doc) => asked = super::clipboard::panel(ui, &super::clipboard::states(ed, self.clipboard.as_ref(), doc)),
+                    Some(doc) => {
+                        let held = self.family_clip.as_ref();
+                        let tip = super::clipboard::COPY_TIP;
+                        asked = crate::clipboard::panel(ui, ed.pasting(), tip, |c| ed.clipboard_blocked(c, held, doc));
+                    }
                     None => later(ui, Icon::Copy, msg!("Paste")),
                 });
-                if let (Some(c), Some(doc)) = (asked, doc) {
-                    let done = super::clipboard::run(ed, &mut self.clipboard, doc, c);
-                    self.clipboard_said(done);
+                if let Some(c) = asked {
+                    self.family_clipboard_asked(c);
                 }
                 let mut modify: Option<super::modify::Tool> = None;
                 ribbon::panel(ui, msg!("Modify"), |ui| {
@@ -1114,8 +1184,6 @@ impl BimApp {
                             ed.modeller.tool = Draw::Rotate { centre, start: None };
                             ed.last_tool = None;
                         }
-                        later_small(ui, Icon::Trim, msg!("Trim/Extend"));
-                        later_small(ui, Icon::Split, msg!("Split Element"));
                     }
                     // FE-17: Pin, or Unpin where all that is selected is pinned already: one slot, so the panel keeps its width.
                     let (on, icon, label, tip) = if ed.can_pin(true) || !ed.can_pin(false) {
@@ -1166,70 +1234,74 @@ impl BimApp {
                 // so the ribbon keeps the room it had at 1600 px.
                 let mut cutting: Option<super::cutting::CutTool> = None;
                 let mut painting: Option<bool> = None;
-                ribbon::panel(ui, msg!("Geometry"), |ui| {
-                    use super::cutting::CutTool;
-                    let why = ed.cutting_blocked();
-                    let hand = ed.views.cutting.map(|c| c.mode);
-                    let groups = [
-                        (
-                            [(CutTool::Cut, msg!("Cut Geometry")), (CutTool::Uncut, msg!("Uncut Geometry"))].as_slice(),
-                            (Icon::CutGeometry, "Cut"),
-                            msg!("Cut Geometry (GU): pick a form, then the form or void that cuts it; Uncut Geometry takes a cut back"),
-                        ),
-                        (
-                            [
-                                (CutTool::Join, msg!("Join Geometry")),
-                                (CutTool::Switch, msg!("Switch Join Order")),
-                                (CutTool::Unjoin, msg!("Unjoin Geometry")),
-                            ]
-                            .as_slice(),
-                            (Icon::JoinGeometry, "Join Geometry"),
-                            msg!(
-                                "Join Geometry (JO): pick a solid form, then another that cuts it where they overlap; Switch Join Order flips which cuts which, and Unjoin Geometry takes the join back"
+                // On the Modify tab and while Paint or a Cut/Join tool is in hand: a selected form's contextual tab keeps its
+                // room for Work Plane.
+                if tab == DocTab::Modify || ed.views.painting.is_some() || ed.views.cutting.is_some() {
+                    ribbon::panel(ui, msg!("Geometry"), |ui| {
+                        use super::cutting::CutTool;
+                        let why = ed.cutting_blocked();
+                        let hand = ed.views.cutting.map(|c| c.mode);
+                        let groups = [
+                            (
+                                [(CutTool::Cut, msg!("Cut Geometry")), (CutTool::Uncut, msg!("Uncut Geometry"))].as_slice(),
+                                (Icon::CutGeometry, "Cut"),
+                                msg!("Cut Geometry (GU): pick a form, then the form or void that cuts it; Uncut Geometry takes a cut back"),
                             ),
-                        ),
-                    ];
-                    // Cut over Join, two high, so Paint beside them leaves the panel as wide as it was (FE-16c-1).
-                    crate::stacked(ui, |ui| {
-                        for (tools, (icon, label), tip) in groups {
-                            let active = hand.filter(|m| tools.iter().any(|(t, _)| t == m));
-                            let icon = match active {
-                                Some(CutTool::Uncut) => Icon::UncutGeometry,
-                                Some(CutTool::Switch) => Icon::SwitchJoinOrder,
-                                Some(CutTool::Unjoin) => Icon::UnjoinGeometry,
-                                _ => icon,
-                            };
-                            let r = ui.add_enabled_ui(why.is_none(), |ui| crate::small_button(ui, icon, label, active.is_some(), tip));
-                            let button = match why.as_deref() {
-                                Some(why) => r.inner.on_disabled_hover_text(why),
-                                None => r.inner,
-                            };
-                            ribbon::choices(ui, &button, false, |ui| {
-                                for (mode, name) in tools {
-                                    if ui.button(t(name)).clicked() {
-                                        cutting = Some(*mode);
+                            (
+                                [
+                                    (CutTool::Join, msg!("Join Geometry")),
+                                    (CutTool::Switch, msg!("Switch Join Order")),
+                                    (CutTool::Unjoin, msg!("Unjoin Geometry")),
+                                ]
+                                .as_slice(),
+                                (Icon::JoinGeometry, "Join Geometry"),
+                                msg!(
+                                    "Join Geometry (JO): pick a solid form, then another that cuts it where they overlap; Switch Join Order flips which cuts which, and Unjoin Geometry takes the join back"
+                                ),
+                            ),
+                        ];
+                        // Cut over Join, two high, so Paint beside them leaves the panel as wide as it was (FE-16c-1).
+                        crate::stacked(ui, |ui| {
+                            for (tools, (icon, label), tip) in groups {
+                                let active = hand.filter(|m| tools.iter().any(|(t, _)| t == m));
+                                let icon = match active {
+                                    Some(CutTool::Uncut) => Icon::UncutGeometry,
+                                    Some(CutTool::Switch) => Icon::SwitchJoinOrder,
+                                    Some(CutTool::Unjoin) => Icon::UnjoinGeometry,
+                                    _ => icon,
+                                };
+                                let r = ui.add_enabled_ui(why.is_none(), |ui| crate::small_button(ui, icon, label, active.is_some(), tip));
+                                let button = match why.as_deref() {
+                                    Some(why) => r.inner.on_disabled_hover_text(why),
+                                    None => r.inner,
+                                };
+                                ribbon::choices(ui, &button, false, |ui| {
+                                    for (mode, name) in tools {
+                                        if ui.button(t(name)).clicked() {
+                                            cutting = Some(*mode);
+                                        }
                                     }
-                                }
-                            });
-                        }
-                    });
-                    // FE-16c-1: Paint and Remove Paint, on the forms' faces in {3D}: one small button dropping both down, as Cut and
-                    // Join do, so the contextual tabs beside the panel keep their room at 1280 px.
-                    let ready = ed.paint_ready();
-                    let icon = if ed.views.painting == Some(true) { Icon::Unpaint } else { Icon::Paint };
-                    let tip = msg!("Paint (PT): lay a material, and its texture, over the face you click in the 3D view");
-                    let button =
-                        ui.add_enabled_ui(ready, |ui| crate::small_button(ui, icon, "Paint", ed.views.painting.is_some(), tip)).inner;
-                    ribbon::choices(ui, &button, false, |ui| {
-                        for (remove, name) in [(false, msg!("Paint")), (true, msg!("Remove Paint"))] {
-                            if ui.button(t(name)).clicked() {
-                                painting = Some(remove);
+                                });
                             }
-                        }
+                        });
+                        // FE-16c-1: Paint and Remove Paint, on the forms' faces in {3D}: one small button dropping both down, as Cut and
+                        // Join do, so the contextual tabs beside the panel keep their room at 1280 px.
+                        let ready = ed.paint_ready();
+                        let icon = if ed.views.painting == Some(true) { Icon::Unpaint } else { Icon::Paint };
+                        let tip = msg!("Paint (PT): lay a material, and its texture, over the face you click in the 3D view");
+                        let button =
+                            ui.add_enabled_ui(ready, |ui| crate::small_button(ui, icon, "Paint", ed.views.painting.is_some(), tip)).inner;
+                        ribbon::choices(ui, &button, false, |ui| {
+                            for (remove, name) in [(false, msg!("Paint")), (true, msg!("Remove Paint"))] {
+                                if ui.button(t(name)).clicked() {
+                                    painting = Some(remove);
+                                }
+                            }
+                        });
+                        // Small buttons only: the panel keeps the ribbon's height, its name on the others' baseline.
+                        ribbon::full_height(ui);
                     });
-                    // Small buttons only: the panel keeps the ribbon's height, its name on the others' baseline.
-                    ribbon::full_height(ui);
-                });
+                }
                 if let Some(remove) = painting {
                     ed.paint_tool(remove);
                     self.status = Status::default();
@@ -1332,7 +1404,7 @@ impl BimApp {
             if big_button(ui, Icon::Modify, "Modify", ed.modeller.tool == Draw::Modify && ed.views.drawing.is_none(), tip).clicked() {
                 ed.modify_tool();
             }
-            // Filter, while several are selected (FE-20): on Modify | Multi-Select, where Revit has it.
+            // Filter, while several are selected (FE-20): on Modify | Multi-Select.
             super::selection::filter_button(ui, ed);
         });
         let shown = self.docking.shown(Palette::Properties);
@@ -1426,7 +1498,7 @@ impl BimApp {
         let category = category_label(ed.category);
         let selected = ed.modeller.selection.clone();
         let params = ed.parameter_kinds();
-        // Several selected (FE-1): how many, as Revit's Properties say, and none of their rows.
+        // Several selected (FE-1): how many, and none of their rows.
         if ed.adaptive.is_none() && ed.selection.len() > 1 {
             selector(ui, Icon::Modify, &tf("Multi-Select ({})", &[&ed.selection.len().to_string()]));
             self.put_family(ed);
@@ -1672,12 +1744,18 @@ impl BimApp {
                     use bimcraft_core::family::views::{Side, Which};
                     let elevations: Vec<(Option<Which>, &str)> = Side::ALL.iter().map(|s| (Some(Which::Elevation(*s)), s.name())).collect();
                     type Entries<'a> = Vec<(Option<Which>, &'a str)>;
-                    let groups: [(&str, Entries); 4] = [
-                        (msg!("Floor Plans"), vec![(Some(Which::Plan), "Ref. Level")]),
-                        (msg!("Ceiling Plans"), vec![(Some(Which::Ceiling), "Ref. Level")]),
-                        (msg!("3D Views"), vec![(None, VIEW)]),
-                        (msg!("Elevations"), elevations),
-                    ];
+                    // An annotation family is drawn in its plan alone: no ceiling plan, no 3D view, no elevations.
+                    let annotation = self.active_family().is_some_and(|ed| ed.category.is_annotation());
+                    let groups: Vec<(&str, Entries)> = if annotation {
+                        vec![(msg!("Generic Annotation"), vec![(Some(Which::Plan), "Ref. Level")])]
+                    } else {
+                        vec![
+                            (msg!("Floor Plans"), vec![(Some(Which::Plan), "Ref. Level")]),
+                            (msg!("Ceiling Plans"), vec![(Some(Which::Ceiling), "Ref. Level")]),
+                            (msg!("3D Views"), vec![(None, VIEW)]),
+                            (msg!("Elevations"), elevations),
+                        ]
+                    };
                     let shown = self.active_family().and_then(|ed| ed.views.shown);
                     for (group, views) in groups {
                         egui::CollapsingHeader::new(t(group)).id_salt(("family-views", group)).default_open(true).show(ui, |ui| {
@@ -1792,7 +1870,7 @@ impl BimApp {
     /// button, and its view control bar at the bottom.
     pub(crate) fn family_central(&mut self, ui: &mut Ui) {
         let Some(mut ed) = self.take_family() else { return };
-        // A snap override (FE-21) waits for a point of the tool in hand: another tool picked up ends it.
+        // A snap override waits for a point of the tool in hand: another tool picked up ends it.
         let tool = ed.tool_in_hand();
         match (self.snap_once.is_some(), ed.override_tool) {
             (true, Some(was)) if was != tool => self.snap_once = None,
@@ -1802,15 +1880,19 @@ impl BimApp {
         if self.snap_once.is_none() {
             ed.override_tool = None;
         }
-        ed.snaps = self.snaps_now();
+        // Its own Snaps dialog wins once it changed anything; until then the window's settings seed it.
+        if !ed.snaps_edited {
+            ed.snaps = self.snaps_now();
+        }
+        ed.snaps_dialog(ui.ctx());
         (ed.selecting.by_face, ed.selecting.drag_faces) = (self.select_by_face, self.drag_on_selection);
         ed.selecting.pins = self.select_pinned;
         let pane = ui.available_rect_before_wrap();
         self.pane = pane;
-        // A plan, an elevation and {3D} are drawn below the tabs that float over the view's top (UI-1: as they were last drawn),
+        // A plan, an elevation and {3D} are drawn below the tabs that float over the view's top (as they were last drawn),
         // so a plane's name along an elevation's top and the top of what {3D} fits show; above, the canvas.
         // On a whole pixel, as the pane's own top is, so a point on screen stands for the same millimetres as before.
-        // UI-3: and between the Options Bar's row, kept whether or not a card is on it so the view never moves as one comes and
+        // And between the Options Bar's row, kept whether or not a card is on it so the view never moves as one comes and
         // goes, and the view-control bar along its foot, so neither a plane's name nor {3D}'s box runs under them.
         let row = if ed.adaptive.is_none() { f32::from(crate::style::gap()) + crate::OPTIONS_CARD } else { 0.0 };
         // An adaptive family's canvas fills the pane, as before.
@@ -1836,7 +1918,11 @@ impl BimApp {
         let values = ed.values();
         let hidden = ed.adaptive.as_ref().map(|d| ed.temp_hidden(d)).unwrap_or_default();
         let tabs = self.active_doc().map(|id| self.doc_tabs(id)).unwrap_or_default();
-        let tiled = ed.adaptive.is_none() && ed.views.tiled && tabs.len() > 1;
+        // Down to one view, there is nothing to tile: the next view opened comes as a tab, as Tab Windows would have it.
+        if tabs.len() < 2 {
+            ed.views.tiled = false;
+        }
+        let tiled = ed.adaptive.is_none() && ed.views.tiled;
         let open: Vec<Option<bimcraft_core::family::views::Which>> = if tiled {
             tabs.iter()
                 .filter_map(|s| match s {
@@ -1947,10 +2033,10 @@ impl BimApp {
                         }
                     });
                 }
-                // FE-18: {3D}'s Visual Style, as the project's 3D view has it, with its Graphic Display Options.
+                // {3D}'s Visual Style, as the project's 3D view has it, with its Graphic Display Options.
                 if ed.views.shown.is_none() {
                     let now = ed.views.kept.graphics_of(None).style;
-                    let tip = msg!("Visual Style: how {3D} draws surfaces: Shaded, Hidden Line (WF, HL and SD set them) or Wireframe");
+                    let tip = msg!("Visual Style: how {3D} draws surfaces: Shaded, Hidden Line or Wireframe");
                     let r = crate::footer::menu_button(ui, "Visual Style", now.name(), tip, None);
                     egui::Popup::menu(&r).show(|ui| {
                         for v in bimcraft_core::graphics::VisualStyle::ALL {
@@ -1990,10 +2076,10 @@ impl BimApp {
                     }
                 }
                 self.family_temp_menu(ui, &mut ed);
-                // FE-18: Reveal Hidden Elements, as the project's bar has it: what the view hides in magenta, to unhide.
+                // Reveal Hidden Elements, as the project's bar has it: what the view hides in magenta, to unhide.
                 if ed.adaptive.is_none() {
                     let on = ed.views.kept.revealing(ed.views.shown);
-                    let tip = msg!("Reveal Hidden Elements (RH): what the view hides drawn in magenta, so it can be picked and unhidden");
+                    let tip = msg!("Reveal Hidden Elements: what the view hides drawn in magenta, so it can be picked and unhidden");
                     if crate::small_button(ui, Icon::Reveal, "Reveal Hidden Elements", on, tip).clicked() {
                         ed.toggle_reveal();
                     }
@@ -2050,7 +2136,7 @@ impl BimApp {
         if ed.sketching() {
             ui.horizontal(|ui| {
                 ui.set_min_height(24.0);
-                // A dimension selected while sketching (FE-12): its Label and Value.
+                // A dimension selected while sketching: its Label and Value.
                 if let Some(g) = ed.sketch.as_ref().and_then(|s| s.selected_dim) {
                     if let Some(e) = super::sketch_dims::dimension_bar(ui, ed, g, units) {
                         self.status = Status { text: e, error: true };
@@ -2130,7 +2216,7 @@ impl BimApp {
                     self.status = Status { text: e, error: true };
                 }
             }
-            // A selected extrusion's (or Blend's) Depth, as Revit's Options Bar has it: a sweep has no ends to measure (FE-27).
+            // A selected extrusion's (or Blend's) Depth on the Options Bar: a sweep has no ends to measure.
             let driven = ed.selected_form().map(|i| ed.driven_ends(i)).unwrap_or_default();
             if let Some(i) = ed.selected_form()
                 && let Some(f) = ed.forms.get_mut(i)
@@ -2169,7 +2255,7 @@ impl BimApp {
                     Some(_) => msg!("Click the line of the sketch that moves onto it; its padlock locks them."),
                 });
             }
-            // A dimension tool while sketching (FE-12): its prompt, as outside sketch mode.
+            // A dimension tool while sketching: its prompt, as outside sketch mode.
             if ed.views.dimensioning.is_some() {
                 return Some(dimension_prompt(ed.views.dim_kind));
             }
@@ -2273,15 +2359,73 @@ impl BimApp {
         }
     }
 
-    /// What Find lists on a family tab, by name in `shortcuts::ACTIONS`: what the family document does itself (Delete, Align and
-    /// Aligned Dimension in a plan or an elevation, Temporary Hide/Isolate, Zoom to Fit in the view shown, its {3D} view) and what is the
-    /// window's (Properties, Project Browser, Keyboard Shortcuts). The project's tools are left out: from a family tab they
-    /// would change the project out of sight.
+    /// What Find lists on a family tab, by name: what the family document does itself (Modify, Delete, Align and Aligned
+    /// Dimension in a plan or an elevation, the selection's commands, the Modify panel's tools and the clipboard's, Measure, Create Similar, the view's graphics, Temporary Hide/Isolate, Zoom to Fit in the view shown,
+    /// its {3D} view) and what is the window's (Properties, Project Browser, Keyboard Shortcuts). The project's tools are left
+    /// out: from a family tab they would change the project out of sight. [`family_find_action`](Self::family_find_action)
+    /// does each, as its button does.
     pub(crate) fn family_find_actions(&self) -> Vec<&'static str> {
         let Some(ed) = self.active_family() else { return Vec::new() };
-        let mut out = vec!["Delete"];
+        // A sweep's own mode draws nothing: the sketch's tools wait for Sketch Path or Edit Profile.
+        let waits = ed.sketch.as_ref().is_some_and(|s| s.parent());
+        let mut out = vec!["Modify"];
+        if !waits {
+            out.push("Delete");
+        }
         if ed.editing_2d() && ed.sketch.is_none() {
-            out.extend(["Aligned Dimension", "Align"]);
+            out.extend(["Aligned Dimension", "Align", msg!("Reference Line")]);
+        } else if ed.editing_2d() && !waits {
+            // While a form is sketched, the dimensions where the view sees the sketch's plane flat.
+            out.push("Aligned Dimension");
+        }
+        // Align in {3D}, on what the picture shows.
+        if ed.aligns_in_3d() {
+            out.push("Align");
+        }
+        // The selection's commands (FE-20), in a family that isn't adaptive, outside a sketch; the status bar's two toggles
+        // where they change something.
+        if ed.adaptive.is_none() && !ed.sketching() {
+            out.extend([msg!("Filter Selection"), msg!("Select Previous"), msg!("Select by ID")]);
+        }
+        if ed.adaptive.is_none() && ed.picks_by_face() {
+            out.extend([msg!("Select Elements by Face"), msg!("Drag Elements on Selection")]);
+        }
+        // The Modify panel's tools, in a family that isn't adaptive: one that can't be used now says why, as its greyed
+        // button's tooltip does.
+        if ed.adaptive.is_none() && !waits {
+            out.extend(super::modify::FIND.iter().map(|(name, _)| *name));
+            out.extend(super::clipboard::FIND.iter().map(|(name, _)| *name));
+        }
+        // Measure in a plan or an elevation, and Create Similar, outside a sketch of a family that isn't adaptive.
+        if ed.adaptive.is_none() && !ed.sketching() {
+            if ed.editing_2d() {
+                out.push("Measure");
+            }
+            out.push("Create Similar");
+        }
+        // Manage's (FE-19), outside a sketch.
+        if !ed.sketching() {
+            out.extend(["Object Styles", "Materials", "Project Units", "Purge Unused"]);
+        }
+        // The view shown's graphics, for the session: Visibility/Graphics, {3D}'s visual styles and Graphic Display Options,
+        // the floor plan's View Range, Hide in View and its undoing, Reveal Hidden Elements and Override Graphics, in a family
+        // that isn't adaptive (whose views hide for now only); and the window's Thin Lines.
+        out.push("Thin Lines");
+        if ed.adaptive.is_none() {
+            out.extend([
+                "Visibility/Graphics",
+                "Wireframe",
+                "Hidden Line",
+                "Shaded",
+                "Graphic Display Options",
+                "View Range",
+                "Hide Element",
+                "Hide Category",
+                "Unhide Elements",
+                "Unhide Category",
+                "Reveal Hidden Elements",
+                "Override Graphics by Element",
+            ]);
         }
         out.extend([
             "Temporary Hide Element",
@@ -2291,14 +2435,27 @@ impl BimApp {
             "Reset Temporary Hide/Isolate",
             "3D View",
         ]);
-        out.push("Zoom to Fit");
-        // FE-23a: Selection Box, from any of its views.
+        // The window's commands: Close Inactive Views, Tile Windows and Tab Windows (this family's views together or one at a
+        // time, but for an adaptive family, whose modelling view keeps the whole canvas), and Repeat Last Command outside a
+        // sketch.
+        out.push("Close Inactive Views");
         if ed.adaptive.is_none() {
-            out.push("Section Box");
+            out.extend(["Tile Windows", "Tab Windows"]);
         }
-        // FE-23b: Find/Replace on its text, outside a sketch.
+        if !ed.sketching() {
+            out.push("Repeat Last Command");
+        }
+        out.push("Zoom to Fit");
+        // Selection Box, from any of its views.
+        if ed.adaptive.is_none() {
+            out.push(msg!("Selection Box"));
+        }
+        // Find/Replace on its text, outside a sketch; Edit Witness Lines in a plan or an elevation.
         if ed.adaptive.is_none() && ed.sketch.is_none() {
             out.push("Find/Replace");
+            if ed.editing_2d() {
+                out.push("Edit Witness Lines");
+            }
         }
         out.extend(["Properties", "Project Browser", "Keyboard Shortcuts"]);
         out
@@ -2312,16 +2469,107 @@ impl BimApp {
         let temp = |category| super::temp_hide::Asked::Hide { category };
         let isolate = |category| super::temp_hide::Asked::Isolate { category };
         match action {
-            "Section Box" => self.family_selection_box(),
+            "Modify" => {
+                let Some(ed) = self.active_family_mut() else { return false };
+                // While a form is sketched, the sketch's Modify: its Draw panel's shape put down.
+                match ed.sketch.as_mut() {
+                    Some(s) => {
+                        s.set_tool(None, false);
+                        ed.views.aligning = None;
+                        ed.views.dimensioning = None;
+                        ed.views.witnessing = None;
+                    }
+                    None => ed.modify_tool(),
+                }
+            }
+            _ if super::clipboard::found(action).is_some() => {
+                if let Some(c) = super::clipboard::found(action) {
+                    self.family_clipboard_asked(c);
+                }
+            }
+            _ if super::modify::found(action).is_some() => {
+                let Some(ed) = self.active_family_mut() else { return false };
+                let Some(tool) = super::modify::found(action) else { return false };
+                match ed.modify_tool_on(tool) {
+                    Ok(()) => self.status = Status::default(),
+                    Err(text) => self.status = Status { text, error: true },
+                }
+            }
+            "Measure" | "Create Similar" => {
+                let Some(ed) = self.active_family_mut() else { return false };
+                if action == "Measure" {
+                    ed.measure_tool();
+                } else if let Err(text) = ed.create_similar() {
+                    self.status = Status { text, error: true };
+                }
+            }
+            "Filter Selection" | "Select Previous" | "Select by ID" => {
+                let Some(ed) = self.active_family_mut() else { return false };
+                match action {
+                    "Filter Selection" => ed.open_filter(),
+                    "Select Previous" => ed.select_previous(),
+                    _ => ed.open_select_by_id(),
+                }
+            }
+            "Object Styles" | "Materials" | "Purge Unused" => {
+                let Some(ed) = self.active_family_mut() else { return false };
+                ed.ask.manage = Some(match action {
+                    "Object Styles" => super::Manage::ObjectStyles,
+                    "Materials" => super::Manage::Materials,
+                    _ => super::Manage::Purge,
+                });
+            }
+            "Project Units" => {
+                let Some(ed) = self.active_family_mut() else { return false };
+                ed.doc_tab = super::DocTab::Manage;
+                self.open_project_units();
+            }
+            "Visibility/Graphics" => self.family_vg(),
+            "Thin Lines" => self.thin = !self.thin,
+            "Wireframe" => self.family_style(bimcraft_core::graphics::VisualStyle::Wireframe),
+            "Hidden Line" => self.family_style(bimcraft_core::graphics::VisualStyle::HiddenLine),
+            "Shaded" => self.family_style(bimcraft_core::graphics::VisualStyle::Shaded),
+            "Graphic Display Options" => self.family_display(),
+            "View Range" => self.family_view_range(),
+            "Hide Element"
+            | "Hide Category"
+            | "Unhide Elements"
+            | "Unhide Category"
+            | "Reveal Hidden Elements"
+            | "Override Graphics by Element" => self.family_view_element(action),
+            "Select Elements by Face" => self.select_by_face = !self.select_by_face,
+            "Drag Elements on Selection" => self.drag_on_selection = !self.drag_on_selection,
+            "Selection Box" => self.family_selection_box(),
+            "Close Inactive Views" => self.close_inactive_family_views(),
+            "Tile Windows" | "Tab Windows" => {
+                if let Some(ed) = self.active_family_mut() {
+                    ed.views.tiled = action == "Tile Windows";
+                }
+            }
+            "Repeat Last Command" => {
+                if let Some(ed) = self.active_family_mut().filter(|ed| ed.sketch.is_none() && !ed.modal())
+                    && let Err(text) = ed.repeat_last_tool()
+                {
+                    self.status = Status { text, error: true };
+                }
+            }
             "Find/Replace" => {
                 if let Some(ed) = self.active_family_mut() {
                     ed.open_find_replace();
                 }
             }
+            "Edit Witness Lines" => {
+                if let Some(ed) = self.active_family_mut() {
+                    ed.witness_tool();
+                }
+            }
             "Delete" => {
                 let Some(ed) = self.active_family_mut() else { return false };
-                // A sketch's lines picked, else what is selected, as the Delete key does.
-                if let Some(s) = ed.sketch.as_mut() {
+                // The dimension selected while sketching, else a sketch's lines picked, else what is selected, as the Delete
+                // key does.
+                if let Some(g) = ed.sketch.as_ref().and_then(|s| s.selected_dim) {
+                    ed.delete_dimension(g);
+                } else if let Some(s) = ed.sketch.as_mut() {
                     s.delete_picked();
                 } else if ed.deletable()
                     && let Err(text) = ed.delete_selected()
@@ -2329,12 +2577,12 @@ impl BimApp {
                     self.status = Status { text, error: true };
                 }
             }
-            "Aligned Dimension" | "Align" => {
+            "Aligned Dimension" | "Align" | "Reference Line" => {
                 let Some(ed) = self.active_family_mut() else { return false };
-                if action == "Align" {
-                    ed.align_tool();
-                } else {
-                    ed.dimension_tool();
+                match action {
+                    "Align" => ed.align_tool(),
+                    "Reference Line" => ed.reference_line_tool(),
+                    _ => ed.dimension_tool(),
                 }
             }
             "Temporary Hide Element" => self.family_temp(temp(false)),
@@ -2352,6 +2600,23 @@ impl BimApp {
         }
         true
     }
+
+    /// The chords a family tab takes from the registry: its own Save, Save As, Find, Undo and Redo, and the window's palettes
+    /// and dialogs, which act the same there. A project tool's chord is the project's, and a family tab leaves it.
+    const FAMILY_CHORDS: &'static [&'static str] = &[
+        "cmd.save",
+        "ui.file.save_as",
+        "ui.find",
+        "cmd.undo",
+        "cmd.redo",
+        "ui.palette.properties",
+        "ui.palette.browser",
+        "ui.settings",
+        "ui.settings.shortcuts",
+        "ui.view.3d",
+        "ui.view.zoom_fit",
+        "ui.assistant",
+    ];
 
     /// Save and Save As on a family tab (the Quick Access Toolbar's Save, File > Save Family and Save Family As…, Ctrl+S and
     /// Ctrl+Shift+S): the active family document to its file, as Revit saves the active document; the project never.
@@ -2371,32 +2636,44 @@ impl BimApp {
         ed.modal() || ed.views.kept.dialog_open() || self.keys_taken(ctx) || ctx.memory(|m| m.top_modal_layer().is_some())
     }
 
-    /// The family document's keys: Ctrl+S saves it (Ctrl+Shift+S asks where), Ctrl+K opens Find, Ctrl+Z undoes a step of its
-    /// own, Ctrl+Y and Ctrl+Shift+Z redo one, and the two letters of Temporary Hide/Isolate (`temp_hide.rs`), unless a field
-    /// being typed in (whose own they are) or a dialog has them; Ctrl+S and Ctrl+K work while a field has the keyboard, as on
-    /// a project's tab.
+    /// The family document's keys: the chords Keyboard Shortcuts assigned (Ctrl+S saves the family, Ctrl+Shift+S asks where,
+    /// Ctrl+K opens Find, Ctrl+Z and Ctrl+Y undo and redo a step of the document's own), and the two letters of Temporary
+    /// Hide/Isolate (`temp_hide.rs`), unless a field being typed in (whose own they are) or a dialog has them; Ctrl+S and
+    /// Ctrl+K work while a field has the keyboard, as on a project's tab.
     pub(crate) fn family_keys(&mut self, ctx: &Context) {
         let Some(ed) = self.active_family() else { return };
-        // A dialog of the document's, of its views' (FE-18), or of the window's has the keys.
+        // A dialog of the document's, of its views', or of the window's has the keys.
         if self.family_dialog_has_input(ctx, ed) {
             return;
         }
         {
-            let pressed = |m: egui::Modifiers, k: egui::Key| ctx.input_mut(|i| i.consume_key(m, k));
-            if pressed(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::S) {
-                self.family_save(true);
-            }
-            // In a text field Ctrl's keys are the field's but S and K, which act at once; so they do everywhere with plain
-            // letters for shortcuts. With Shortcuts need Ctrl they are letters typed with Ctrl (`family_typed`) elsewhere,
-            // which wait for a second.
-            if ctx.text_edit_focused() || !self.shortcuts_need_ctrl {
-                if pressed(egui::Modifiers::COMMAND, egui::Key::S) {
-                    self.family_save(false);
+            let focused = ctx.text_edit_focused();
+            let events: Vec<Event> = ctx.input(|i| i.events.clone());
+            let mut handled: Vec<(egui::Key, Option<egui::Key>, egui::Modifiers)> = Vec::new();
+            for event in &events {
+                let Event::Key { key, physical_key, pressed: true, repeat: false, modifiers, .. } = event else { continue };
+                // A bare key (Delete, the arrows, the F keys) belongs to the document's own handling, or has no binding of
+                // its own. Only a combination is a chord the registry resolves here.
+                if !(modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.mac_cmd) {
+                    continue;
                 }
-                if pressed(egui::Modifiers::COMMAND, egui::Key::K) {
-                    self.find = Some(String::new());
+                // A field being typed in keeps its own keys but for the ones a family tab shares with the project.
+                if focused && !matches!(physical_key.unwrap_or(*key), egui::Key::S | egui::Key::K) {
+                    continue;
                 }
+                let physical = physical_key.unwrap_or(*key);
+                let chord = crate::shortcuts::KeyChord::from_event(physical, *modifiers);
+                let Some(action) = self.shortcuts.action_for_chord(&chord).cloned() else { continue };
+                // Only what a family tab does: its own Save, Save As, Find, Undo and Redo, and the window's palettes and
+                // dialogs. A project tool's chord is the project's, and would change it out of sight.
+                if !Self::FAMILY_CHORDS.contains(&action.as_ref()) {
+                    continue;
+                }
+                handled.push((*key, *physical_key, *modifiers));
+                self.typed.clear();
+                self.family_shortcut_action(ctx, &action);
             }
+            crate::consume_key_events(ctx, &handled);
         }
         if ctx.text_edit_focused() {
             return;
@@ -2405,7 +2682,7 @@ impl BimApp {
         if !egui::Popup::is_any_open(ctx) {
             self.family_typed(ctx);
         }
-        // Keyboard Shortcuts, opened over the document (KS), has the keys: Escape and Delete are not the document's then.
+        // Keyboard Shortcuts, opened over the document, has the keys: Escape and Delete are not the document's then.
         if self.show_shortcuts {
             return;
         }
@@ -2418,14 +2695,13 @@ impl BimApp {
         {
             self.status = Status { text, error: true };
         }
-        // FE-14: the window's Copy, Cut and Paste (Ctrl+C, Ctrl+X and Ctrl+V), in a family that isn't adaptive, at once and
-        // whatever Shortcuts need Ctrl says: they are the clipboard's, never letters of a shortcut (`crate::ctrl_letters`).
-        if self.active_family().is_some_and(|ed| ed.adaptive.is_none())
-            && let Some(c) = super::clipboard::key(ctx, &mut self.paste_heard)
-        {
-            self.family_clipboard(c);
+        // Ctrl+C, Ctrl+X and Ctrl+V in a family that isn't adaptive: the window's Copy, Cut and Paste, taken as on a
+        // project's tab (`BimApp::clipboard_events`), for the family's clipboard.
+        // Not while a dialog of the window's has the keys, as on a project's tab.
+        if !self.keys_taken(ctx) && self.active_family().is_some_and(|ed| ed.adaptive.is_none()) {
+            self.clipboard_events(ctx);
         }
-        // A snap override waiting for its point (FE-21) goes first, leaving what is being drawn, as the project's Escape does.
+        // A snap override waiting for its point goes first, leaving what is being drawn, as the project's Escape does.
         if self.snap_once.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.snap_once = None;
             return;
@@ -2511,12 +2787,27 @@ impl BimApp {
         {
             refused = Some(e);
         }
-        // Ctrl+Z and Ctrl+Y are `family_ctrl_key`'s (`family_typed`); Ctrl+Shift+Z redoes at once.
-        if pressed(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z) {
-            ed.ask.redo = true;
-        }
+        // Ctrl+Shift+Z redoes, as its binding says; the sketch's own Z is the sketch's, above.
         if let Some(text) = refused {
             self.status = Status { text, error: true };
+        }
+    }
+
+    /// One of the registry's actions done on the active family document where the document does it itself, else as the window
+    /// does everywhere: Save saves the family (asking where when its file is unknown), Find opens, Undo and Redo step through
+    /// the document's own history, and its two-letter actions are the document's.
+    fn family_shortcut_action(&mut self, ctx: &Context, action: &str) {
+        match action {
+            "cmd.save" => self.family_save(false),
+            "ui.file.save_as" => self.family_save(true),
+            "ui.find" => self.find = Some(String::new()),
+            "cmd.undo" => self.family_undo(),
+            "cmd.redo" => self.family_redo(),
+            _ => {
+                if !self.execute_action(ctx, action) {
+                    self.status = Status { text: t("That shortcut has nothing to do here").to_string(), error: true };
+                }
+            }
         }
     }
 
@@ -2543,7 +2834,7 @@ impl BimApp {
         ed.visibility_dialog(ctx);
         // FE-19: Manage > Purge Unused, on the draft.
         ed.purge_dialog(ctx);
-        // FE-23b: Annotate > Find/Replace, on the family's text.
+        // Annotate > Find/Replace, on the family's text.
         if let Some(said) = ed.find_replace_dialog(ctx) {
             self.status = Status { text: said.text, error: said.error };
         }
@@ -2569,7 +2860,7 @@ impl BimApp {
         let width = if dialog == DocDialog::Category { 560.0 } else { 900.0 };
         let r = Modal::new(UiId::new(("family-dialog", dialog as u8)), title).width(width).show(ctx, |ui| {
             crate::popup::body(ui, |ui| match dialog {
-                DocDialog::Types => super::types_dialog::body(ed, ui, &base, materials),
+                DocDialog::Types => super::types_dialog::body(ed, ui, &base, materials, self.show_units),
                 DocDialog::Category => category_body(ed, ui, units),
             });
             crate::popup::footer(ui, |ui| {
@@ -2582,7 +2873,7 @@ impl BimApp {
         });
         if dialog == DocDialog::Types {
             // Name and Parameter Properties, over Family Types.
-            super::types_dialog::over(ctx, ed);
+            super::types_dialog::over(ctx, ed, &base);
         }
         // A formula that doesn't read is refused, as Revit's Family Types refuses it, with T9's words; Cancel still goes back.
         if (ok || apply)
@@ -2971,7 +3262,7 @@ impl BimApp {
             }
             None => cam,
         };
-        // A selected form's handles (FE-25), where the view shows them as the hand found it: a press on one holds it, and the
+        // A selected form's handles, where the view shows them as the hand found it: a press on one holds it, and the
         // drag is the handle's, not the view's.
         ed.keep_3d(ui.ctx().cumulative_pass_nr());
         let before = on_pane(cam, [w, h], pane);
@@ -3148,7 +3439,7 @@ impl BimApp {
         {
             self.status = Status { text: e, error: true };
         }
-        // The parameter a handle drags, at its value now (FE-25).
+        // The parameter a handle drags, at its value now.
         if let Some(text) = ed.views.said.take() {
             self.status = Status { text, error: false };
         }
@@ -3167,19 +3458,21 @@ impl BimApp {
                 mesh
             }
         };
-        // Selection Box (FE-23a): what the box cuts, filled as the project's 3D view fills it, once the worker has cut it.
+        // Half the pixels while the hand, the wheel or the 3D mouse move the camera, as in the project's 3D view.
+        let scale = if nav.settled { bimcraft_core::view3d::PictureScale::Full } else { bimcraft_core::view3d::PictureScale::Half };
+        // Selection Box: what the box cuts, filled as the project's 3D view fills it, once the worker has cut it.
         let boxed = look3.section_box();
         let caps = boxed
             .filter(|_| self.cut_fills_3d && look3.style() != bimcraft_core::graphics::VisualStyle::Wireframe)
             .and_then(|cut| ed.orbit.caps_for(ui.ctx(), &model, cut));
-        let shot = crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, cut: boxed, caps };
+        let shot = crate::orbit::Shown { model: &model, scene: &scene, cam, tints: &tints, marks: &plane_marks, cut: boxed, caps, scale };
         if let Some(status) = ed.orbit.paint(ui.ctx(), &p, &mut self.card, mesh.as_ref(), shot) {
             self.status = status;
         }
-        // Its scene refined for the camera once that settles, on a worker, as the project's 3D view's is (GEO-2c-2c); the
+        // Its scene refined for the camera once that settles, on a worker, as the project's 3D view's is; the
         // picture drawn as it is meanwhile.
         ed.orbit.refine(ui.ctx(), &model, cam, card_ready);
-        // The box's frame, with no grips: BX on another selection makes another.
+        // The box's frame, with no grips: Selection Box on another selection makes another.
         if let Some(b) = boxed {
             let at = on_pane(cam, size, pane);
             crate::section_box::draw(&p, &cam, b, false, (None, None), |q| at(q).unwrap_or(egui::pos2(f32::NAN, f32::NAN)));
@@ -3226,7 +3519,7 @@ impl BimApp {
         {
             self.status = Status { text: e, error: true };
         }
-        // Align, on what the picture shows (FE-24b).
+        // Align, on what the picture shows.
         if !ed.sketching()
             && let Some(e) = ed.align_3d(&response, &p, &cam, size, pane, tool_click)
         {

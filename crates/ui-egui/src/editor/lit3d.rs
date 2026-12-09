@@ -196,7 +196,7 @@ impl FamilyEditor {
                 guids.insert(id, back);
             }
         }
-        // FE-18: a part {3D} overrides, or reveals in magenta, drawn so.
+        // A part {3D} overrides, or reveals in magenta, drawn so.
         let apart = self.apart_forms(None, f, &values, &by_view);
         let parted: Vec<(bimcraft_core::ids::Guid, bimcraft_core::graphics::Override)> = part
             .iter()
@@ -231,12 +231,14 @@ impl FamilyEditor {
             azimuth: AZIMUTH,
             elevation: ELEVATION,
             graphics,
-            // Selection Box (FE-23a): the box BX keeps, while it keeps one.
+            // Selection Box: the box kept, while there is one.
             section_box: self.views.kept.section_box.map(|(min, max)| bimcraft_core::model::SectionBox { min, max, on: true }),
             perspective: None,
             camera: None,
+            parallel_frame: None,
             display: self.views.kept.display,
             work_plane: None,
+            background: Default::default(),
         }));
         let look = bimcraft_core::graphics::Look::of(m, view);
         let visible_parts = part.iter().filter_map(|(id, p)| look.shows(*id).then_some(*p)).collect();

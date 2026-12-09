@@ -455,7 +455,7 @@ fn p1_standalone_family_carries_each_parameter_image_once_to_a_clean_project() {
     let pixmap = tiny_skia::Pixmap::new(4, 3).unwrap();
     std::fs::write(&picture, pixmap.encode_png().unwrap()).unwrap();
     run(&mut s, "material", json!({"name":"P1 sample","texture":{"kind":"image","path":picture}}));
-    let key = s.model.images.keys().next().unwrap().clone();
+    let key = s.model.materials["P1 sample"].texture.as_ref().unwrap().image.clone();
     cabinet(&mut s);
     for (name, instance) in [("Illustration", false), ("Photograph", true)] {
         run(&mut s, "family", json!({"name":"Cabinet","parameter":{"name":name,"kind":"image","value":key,"instance":instance}}));
@@ -534,7 +534,7 @@ fn p1_rejects_an_oversize_family_picture_table_before_decoding_pixels() {
     let mut s = Session::new();
     let entries: serde_json::Map<String, Value> = (0..=crate::texture::MAX_IMAGES).map(|i| (i.to_string(), Value::Null)).collect();
     let error = err(&mut s, "family", json!({"name":"Too many","images":entries}));
-    assert!(error.contains("more than 24 pictures"), "{error}");
+    assert!(error.contains(&format!("more than {} pictures", crate::texture::MAX_IMAGES)), "{error}");
     assert!(!s.model.families.contains_key("Too many"));
 }
 

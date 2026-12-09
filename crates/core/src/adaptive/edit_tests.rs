@@ -240,3 +240,18 @@ fn the_pointer_is_over_points_then_lines_then_forms_each_nearest_first() {
     assert_eq!(r.pick_all(&plan, (500., -400.)), [Picked::Form(upper), Picked::Form(form)]);
     assert!(r.pick_all(&plan, (3000., 3000.)).is_empty());
 }
+
+#[test]
+fn family_with_only_adaptive_changes_the_family_in_one_undo_step() {
+    let mut s = Session::new();
+    let (d, ..) = drawn();
+    s.execute("family", &json!({"name":"Drawn panel","types":{"A":{}},"adaptive":d})).unwrap();
+    let adaptive = |s: &Session| s.model.families["Drawn panel"].adaptive.clone();
+    let (before, steps) = (adaptive(&s), s.undo_len());
+    // The Family Editor sends no other key: with `adaptive` missing from the keys that make a change this was read as a read.
+    s.execute("family", &json!({"name":"Drawn panel","adaptive":{"nodes":[]}})).unwrap();
+    assert_eq!(adaptive(&s), Some(Definition::default()));
+    assert_eq!(s.undo_len(), steps + 1);
+    s.execute("undo", &json!({})).unwrap();
+    assert_eq!(adaptive(&s), before);
+}

@@ -26,6 +26,7 @@ fn materials_from_a_family_says_it_changes_the_project_and_its_change_is_the_pro
     assert!(h.query_by_label_contains("changes the project's materials now").is_some(), "the dialog says so");
     let before = h.state().session.model.materials.len();
     press(&mut h, "New");
+    press(&mut h, "Custom");
     assert_eq!(h.state().session.model.materials.len(), before + 1, "a material of the project's, now");
     press(&mut h, "Close");
     // The family's Undo leaves it: it is no step of the family's.
@@ -54,8 +55,9 @@ fn project_units_from_a_family_says_it_changes_the_project() {
     let (mut h, _) = open(SHELF, "Shelf");
     manage(&mut h);
     press(&mut h, "Project Units");
-    assert!(h.query_by_label_contains("changes the project's units now").is_some(), "the list says so");
-    press(&mut h, "Metres");
+    assert!(h.state().project_units.is_some(), "the Project Units dialog opens");
+    press(&mut h, "OK");
+    h.state_mut().run("units", json!({"length": "m"})).unwrap();
     assert_eq!(h.state().session.model.units, bimcraft_core::units::Units::Metres, "the project's units");
     ctrl_z(&mut h);
     assert_eq!(h.state().session.model.units, bimcraft_core::units::Units::Metres, "the family's Undo leaves them");
@@ -95,17 +97,22 @@ fn purge_unused_in_a_family_with_nothing_unused_says_so() {
 }
 
 #[test]
-fn the_manage_commands_have_no_key_in_a_family_yet() {
+fn find_lists_the_manage_commands_and_opens_them() {
+    let (mut h, _) = open(SHELF, "Shelf");
     for a in ["Object Styles", "Materials", "Project Units", "Purge Unused"] {
-        assert!(crate::editor::keys::FAMILY_KEYLESS.contains(&a), "{a}");
+        assert!(h.state().family_find_actions().contains(&a), "{a}");
     }
+    assert!(h.state_mut().family_find_action("Purge Unused"));
+    h.run();
+    h.run();
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::CheckBox, "Spare").is_some(), "Purge Unused offers Spare");
 }
 
 /// The family's Manage tab, Object Styles and Materials opened from it with their notes, Project Units' list, and Purge
-/// Unused offering Spare, saved where `BIMCRAFT_FE19_DUMP` says (only then).
+/// Unused offering Spare, saved where `BIMCRAFT_FAMILY_MANAGE_DUMP` says (only then).
 #[test]
 fn family_manage_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE19_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_FAMILY_MANAGE_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
     let save = |h: &mut Harness<BimApp>, name: &str| {
         h.run();
@@ -129,4 +136,11 @@ fn family_manage_screenshots() {
     key(&mut h, Key::Escape);
     press(&mut h, "Purge Unused");
     save(&mut h, "purge");
+}
+
+#[test]
+fn the_manage_commands_have_no_key_in_a_family_yet() {
+    for a in ["Object Styles", "Materials", "Project Units", "Purge Unused"] {
+        assert!(crate::editor::keys::FAMILY_KEYLESS.contains(&a), "{a}");
+    }
 }

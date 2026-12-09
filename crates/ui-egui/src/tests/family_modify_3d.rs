@@ -1,8 +1,9 @@
-//! FE-24: the Modify panel's tools in the family's {3D}. Move, Copy, Rotate and Mirror - Draw Axis work there on the view's
+//! The Modify panel's tools in the family's {3D}. Move, Copy, Rotate and Mirror - Draw Axis work there on the view's
 //! work plane (Ref. Level until Work Plane > Set picks another): a click lands on the plane, and the edit is the one a plan
 //! makes. Mirror - Pick Axis, Offset and Align, which pick something of the view, stay greyed there, saying why.
 
 use super::family_drag_move::{ed, family, family_with, pick, points, status};
+use super::family_selection::command;
 use super::family_views::{editor, open, view};
 use super::*;
 use crate::editor::modify::Tool as M;
@@ -47,9 +48,9 @@ fn move_and_copy_work_in_3d_on_the_work_plane() {
     let mut h = in_3d();
     pick(&mut h, &[Picked::Form(0)]);
     let before = corner(&h, 0);
-    // The button is live in {3D}, and its key takes the tool.
+    // The button is live in {3D}, and Find takes the tool.
     assert_eq!(editor(&h).modify_blocked(&M::Move { copy: false, from: None }), None);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     assert_eq!(tool(&h), Some(M::Move { copy: false, from: None }));
     // The prompt is the tool's, as in a plan, not {3D}'s own.
     let prompt = h.state().prompt().to_string();
@@ -64,7 +65,7 @@ fn move_and_copy_work_in_3d_on_the_work_plane() {
     assert_eq!(editor(&h).steps(), 1, "one step");
     // Copy: the original stays, a copy of it stands that far off.
     let forms = family(&h).forms.len();
-    shortcut(&mut h, "CO");
+    command(&mut h, "Copy");
     click3(&mut h, [0.0, 0.0, 0.0]);
     click3(&mut h, [0.0, 1000.0, 0.0]);
     assert_eq!(family(&h).forms.len(), forms + 1, "{}", status(&h));
@@ -76,7 +77,7 @@ fn rotate_and_mirror_draw_axis_work_in_3d_about_the_work_planes_normal() {
     let mut h = in_3d();
     pick(&mut h, &[Picked::Form(0)]);
     // Mirror - Draw Axis: the axis drawn along y through the origin, the box from 100 to 500 goes to -500 to -100.
-    shortcut(&mut h, "DM");
+    command(&mut h, "Mirror - Draw Axis");
     assert_eq!(tool(&h), Some(M::Mirror { draw: true, start: None }));
     editor_mut(&mut h).views.modify_options.mirror_copy = false;
     click3(&mut h, [0.0, -300.0, 0.0]);
@@ -90,7 +91,7 @@ fn rotate_and_mirror_draw_axis_work_in_3d_about_the_work_planes_normal() {
     // seen from over the plane.
     let before = points(&h, 0);
     let centre = [-300.0, 300.0];
-    shortcut(&mut h, "RO");
+    command(&mut h, "Rotate");
     for _ in 0..2 {
         h.run();
     }
@@ -117,7 +118,7 @@ fn an_upright_work_plane_moves_up_and_down() {
     ed(&mut h).views.set_work_plane(plane);
     pick(&mut h, &[Picked::Form(0)]);
     let (before, ends) = (corner(&h, 0), serde_json::to_value(&family(&h).forms[0]).unwrap());
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     click3(&mut h, [0.0, 0.0, 0.0]);
     click3(&mut h, [0.0, 0.0, 400.0]);
     assert_eq!(tool(&h), None, "{}", status(&h));
@@ -134,11 +135,11 @@ fn what_picks_from_the_view_stays_greyed_in_3d_and_says_why() {
     // Nothing selected: Move asks for a selection, as in a plan.
     let why = editor(&h).modify_blocked(&M::Move { copy: false, from: None }).expect("nothing selected");
     assert!(why.contains("Select"), "{why}");
-    // Scale, which leans on the view's depth, stays greyed (FE-24b gave Mirror - Pick Axis, Offset and Align references).
+    // Scale, which leans on the view's depth, stays greyed.
     pick(&mut h, &[Picked::Plane(super::family_drag_move::g(super::family_drag_move::EDGE))]);
     let why = editor(&h).modify_blocked(&M::Scale { origin: None, first: None }).expect("greyed in {3D}");
     assert!(why.contains("{3D}") && why.contains("plan or an elevation"), "{why}");
-    assert!(!editor(&h).editing_2d() && editor(&h).aligns_in_3d(), "Align works in {{3D}} too (FE-24b)");
+    assert!(!editor(&h).editing_2d() && editor(&h).aligns_in_3d(), "Align works in {{3D}} too");
     // In a plan they all work, as before.
     view(&mut h, Some(Which::Plan));
     pick(&mut h, &[Picked::Form(0)]);
@@ -151,7 +152,7 @@ fn a_tool_in_hand_is_this_views_and_esc_lets_go_of_it() {
     let (mut h, _) = open(&family_with(""), "Movers");
     view(&mut h, Some(Which::Plan));
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     let at = editor(&h).views.screen_of([0.0, 0.0, 0.0]).unwrap();
     click_at(&mut h, at);
     assert!(matches!(tool(&h), Some(M::Move { from: Some(_), .. })));
@@ -171,7 +172,7 @@ fn a_tool_in_hand_is_this_views_and_esc_lets_go_of_it() {
     view(&mut h, Some(Which::Plan));
     let edge = Picked::Plane(super::family_drag_move::g(super::family_drag_move::EDGE));
     pick(&mut h, &[edge]);
-    shortcut(&mut h, "RE");
+    command(&mut h, "Scale");
     assert_eq!(tool(&h), Some(M::Scale { origin: None, first: None }));
     view(&mut h, None);
     for _ in 0..4 {
@@ -186,7 +187,7 @@ fn a_tool_in_hand_is_this_views_and_esc_lets_go_of_it() {
 fn a_tools_click_in_3d_is_no_selecting_click_and_uses_up_a_waiting_snap_override() {
     let mut h = in_3d();
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     // A snap override typed for the next point (FE-21): the tool's click in {3D} is that point, and takes it.
     shortcut(&mut h, "SE");
     assert!(h.state().snap_once.is_some(), "the override waits");
@@ -200,30 +201,30 @@ fn a_tools_click_in_3d_is_no_selecting_click_and_uses_up_a_waiting_snap_override
 #[test]
 fn a_form_hidden_in_3d_is_not_taken_by_a_tool_there() {
     let mut h = in_3d();
-    // Box B hidden in {3D} (Hide Elements): selected still, with A, it stays where it is when the two are moved.
+    // Box B hidden for now (Temporary Hide): selected still, with A, it stays where it is when the two are moved.
     pick(&mut h, &[Picked::Form(1)]);
-    shortcut(&mut h, "EH");
+    command(&mut h, "Temporary Hide Element");
     for _ in 0..4 {
         h.run();
     }
     pick(&mut h, &[Picked::Form(0), Picked::Form(1)]);
     let (a, b) = (corner(&h, 0), corner(&h, 1));
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     click3(&mut h, [0.0, 0.0, 0.0]);
     click3(&mut h, [300.0, 0.0, 0.0]);
     assert!(close([corner(&h, 0)[0] - a[0], corner(&h, 0)[1] - a[1]], [300.0, 0.0]), "A moved: {}", status(&h));
-    assert!(close(corner(&h, 1), b), "B, hidden in the view, stayed");
+    assert!(close(corner(&h, 1), b), "B, hidden for now, stayed");
 }
 
 /// Move and Rotate mid-way in {3D}, the work plane shown under them, the rubber band and the box where the click would put
-/// the form, in the three looks: saved where `BIMCRAFT_FE24_DUMP` says (only then).
+/// the form, in the three looks: saved where `BIMCRAFT_MODIFY_3D_DUMP` says (only then).
 #[test]
 fn modify_in_3d_screenshots() {
-    let Ok(dir) = std::env::var("BIMCRAFT_FE24_DUMP") else { return };
+    let Ok(dir) = std::env::var("BIMCRAFT_MODIFY_3D_DUMP") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     for (look, dark, light_canvas) in [("light", false, false), ("dark", true, false), ("dark-ui-light-canvas", true, true)] {
-        for (name, keys, first, then) in
-            [("move", "MV", [0.0, 0.0, 0.0], [-400.0, 500.0, 0.0]), ("rotate", "RO", [800.0, 300.0, 0.0], [600.0, 600.0, 0.0])]
+        for (name, tool, first, then) in
+            [("move", "Move", [0.0, 0.0, 0.0], [-400.0, 500.0, 0.0]), ("rotate", "Rotate", [800.0, 300.0, 0.0], [600.0, 600.0, 0.0])]
         {
             // The ribbon's harness, whose renderer draws: the family's own keeps pictures and draws none.
             let mut h = app(&family_with(""));
@@ -239,7 +240,7 @@ fn modify_in_3d_screenshots() {
                 h.run();
             }
             pick(&mut h, &[Picked::Form(0)]);
-            shortcut(&mut h, keys);
+            command(&mut h, tool);
             for _ in 0..2 {
                 h.run();
             }
@@ -249,7 +250,7 @@ fn modify_in_3d_screenshots() {
             for _ in 0..3 {
                 h.run();
             }
-            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("fe24-{name}-{look}.png"))).unwrap();
+            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("modify-3d-{name}-{look}.png"))).unwrap();
         }
     }
 }
@@ -287,7 +288,7 @@ fn the_work_plane_shows_while_a_tool_is_in_hand_in_3d() {
     // Bare ground on Ref. Level, clear of both boxes and of the grid lines through the origin.
     let ground = [-200.0, -200.0, 0.0];
     let bare = round(&mut h, ground);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     let tinted = round(&mut h, ground);
     assert_ne!(tinted, bare, "the work plane is laid over the ground");
     // Put down, the plane goes: Work Plane > Show is off.
@@ -300,7 +301,7 @@ fn the_work_plane_shows_while_a_tool_is_in_hand_in_3d() {
 fn the_box_of_what_a_move_takes_is_drawn_where_the_click_would_put_it() {
     let mut h = drawn_3d();
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     click3(&mut h, [0.0, 0.0, 0.0]);
     // Box A's top front edge runs from (100, 100, 300) to (500, 100, 300): moved by (-400, 500), its middle is here.
     let edge = [-100.0, 600.0, 300.0];
@@ -323,12 +324,12 @@ fn a_shape_handle_gives_way_to_a_modify_tool_in_hand() {
     for _ in 0..3 {
         h.run();
     }
-    // Selected, the form has its handles in {3D} (FE-25).
+    // Selected, the form has its handles in {3D}.
     let handles = editor(&h).views.handles3d_shown.clone();
     assert!(!handles.is_empty(), "a selected form's handles show");
     let (at, _) = handles[0];
     // A tool in hand: none is drawn, and none can be grabbed.
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     for _ in 0..2 {
         h.run();
     }
@@ -364,8 +365,28 @@ fn a_plans_shape_handles_give_way_to_a_modify_tool_too() {
     view(&mut h, Some(Which::Plan));
     pick(&mut h, &[Picked::Form(0)]);
     assert!(editor(&h).handles_shown());
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     assert!(!editor(&h).handles_shown(), "a tool in hand: its clicks are its own");
     key(&mut h, Key::Escape);
     assert!(editor(&h).handles_shown());
+}
+
+#[test]
+fn what_a_tool_takes_in_3d_is_worked_out_once_as_the_pointer_moves() {
+    let mut h = in_3d();
+    pick(&mut h, &[Picked::Form(0)]);
+    command(&mut h, "Move");
+    click3(&mut h, [0.0, 0.0, 0.0]);
+    let built = editor(&h).views.cache_builds;
+    assert!(built >= 1);
+    for p in [[-400.0, 500.0, 0.0], [200.0, 300.0, 0.0], [600.0, -200.0, 0.0]] {
+        let at = h.state().family_screen3(p).expect("{3D} drawn");
+        h.hover_at(at);
+        h.run();
+    }
+    assert_eq!(editor(&h).views.cache_builds, built, "the pointer only moves the boxes");
+    // Another selection: worked out again.
+    pick(&mut h, &[Picked::Form(1)]);
+    h.run();
+    assert!(editor(&h).views.cache_builds > built);
 }

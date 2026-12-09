@@ -25,7 +25,7 @@ fn east(d: &Drawing, view: &View, owner: Id) -> Option<f64> {
         .flat_map(|(p, _)| match p {
             Prim::Line { pts, .. } => pts.clone(),
             Prim::Fill { rings, .. } => rings.iter().flatten().copied().collect(),
-            Prim::Image { .. } => Vec::new(),
+            Prim::Image { .. } | Prim::Text { .. } => Vec::new(),
         })
         .map(|q| view.mm(q).0)
         .reduce(f64::max)

@@ -28,14 +28,17 @@ pub(crate) fn coexist(a: Lifetime, b: Lifetime) -> bool {
 /// - 0: drawn everywhere (no bit set);
 /// - a family form's Visibility Settings ([`crate::family::visibility::packed`]): bit 31 set, its seven flags in bits 0 to 6,
 ///   its component's angle in bits 8 to 23; never bit 30;
-/// - an infill's: bit 30 set and bit 31 clear; in bits 0 to 13 where its opening stands, the phase it is made in in the low
-///   seven and the one it comes down in in the next seven ([`NEVER`] for none); where it is the part of two openings' holes
-///   both cover, bit 29 ([`TWO`]) set and where the other stands in bits 14 to 27.
-pub(crate) const INFILL: u32 = 1 << 30;
+/// - a framed wall's, floor's or roof's pieces ([`crate::family::visibility::MEMBER`], `FRAMED`, `FLOOR`, `ROOF`, a layer's
+///   function in bits 24 to 26): bit 30 or bit 29, never both;
+/// - an infill's: bits 30 and 29 both set and bit 31 clear; in bits 0 to 13 where its opening stands, the phase it is made in
+///   in the low seven and the one it comes down in in the next seven ([`NEVER`] for none); where it is the part of two
+///   openings' holes both cover, bit 28 ([`TWO`]) set and where the other stands in bits 14 to 27. An infill is never one of
+///   its wall's layers, so no layer's function is written over those bits.
+pub(crate) const INFILL: u32 = (1 << 30) | (1 << 29);
 /// The bit a family form's Visibility Settings set: a `vis` with it is never an infill's.
 const SETTINGS: u32 = 1 << 31;
 /// The bit of an infill two openings' holes share: it fills only where neither opening is there.
-const TWO: u32 = 1 << 29;
+const TWO: u32 = 1 << 28;
 /// No phase, in the seven bits that hold one.
 const NEVER: u32 = 0x7f;
 
@@ -84,7 +87,7 @@ pub(crate) fn infill_bits(m: &Model, e: &Element, wall: &Element) -> Option<u32>
 
 /// Where an infill's opening stands, and the other's of a part two share, from its `vis`; none for anything else's.
 pub(crate) fn infill_of(bits: u32) -> Option<(Lifetime, Option<Lifetime>)> {
-    if bits & INFILL == 0 || bits & SETTINGS != 0 {
+    if bits & INFILL != INFILL || bits & SETTINGS != 0 {
         return None;
     }
     Some((unpack_one(bits & 0x3fff), (bits & TWO != 0).then(|| unpack_one((bits >> 14) & 0x3fff))))

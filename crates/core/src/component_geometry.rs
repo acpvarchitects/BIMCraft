@@ -25,17 +25,22 @@ pub(crate) struct Coarse {
 
 /// One local family shape and every component that places it. Mirroring and instance parameters
 /// are part of the shape key; rotation and translation belong to the placement. GEO-2c-2b: so is the fineness it is built at,
-/// so copies in one band share a shape and copies in two are two.
+/// so copies in one band share a shape and copies in two are two. The scene finds its copies an element at a time
+/// ([`SharedComponents::key`]); the whole set is what the tests hold that to.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct SharedComponents {
     pub(crate) shapes: Vec<Arc<Built>>,
     /// Local triangle bounds for each shape, used to bound placed instances without expanding triangles.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) bounds: Vec<Option<[[f64; 3]; 2]>>,
     pub(crate) instances: Vec<ComponentInstance>,
-    /// Each shape's key and fineness, and where it is in `shapes`.
+    /// Each shape's key and fineness, and where it is in `shapes`. The scene now finds copies an element at a time, so only
+    /// what the tests check of the whole set reads it.
+    #[allow(dead_code)]
     pub(crate) keys: BTreeMap<(Key, Fineness), usize>,
     /// GEO-2c-2b: each instance's default build, as refining reads it, and the fineness it is drawn at: the one asked of it, or
     /// the default where that builds it no otherwise.
+    #[allow(dead_code)]
     pub(crate) coarse: Vec<(Arc<Coarse>, Fineness)>,
 }
 
@@ -103,6 +108,7 @@ impl SharedComponents {
 
     /// Build each local shape once, each component's at the fineness `chosen` names (GEO-2c-2b; the default where it names
     /// none), through a 3D scene's [`Components::for_3d`]. No triangles are placed or copied for the instances here.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(model: &Model, chosen: Option<&Finer>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
         let mut components = Components::for_3d(model, chosen);
         let mut shapes = Vec::new();
@@ -1266,6 +1272,49 @@ impl<'a> Components<'a> {
             assert_eq!(outlines, self.model.component_pieces(c).into_iter().flat_map(|p| p.outline).collect::<Vec<_>>());
         }
         outlines
+    }
+
+    /// Its pieces' plan rings where it is placed: each outline and each hole, without triangles. A tilted component gives
+    /// each piece's hull in plan; its holes, which no single projection can be trusted for, are left out. What a plan's
+    /// snap is built from, so a family's corners and edges are where the plan draws them.
+    pub(crate) fn plan_rings(&mut self, c: &Component) -> Vec<Vec<P2>> {
+        let placed = self.model.component_placement(c);
+        if !placed.upright {
+            return self
+                .corners(c)
+                .iter()
+                .filter_map(|points| {
+                    let hull = crate::geom::hull(
+                        points
+                            .iter()
+                            .map(|p| placed.place(*p))
+                            .filter(|p| p.iter().all(|v| v.is_finite()))
+                            .map(|p| P2(p[0], p[1]))
+                            .collect(),
+                    );
+                    (!hull.is_empty()).then_some(hull)
+                })
+                .collect();
+        }
+        let mut rings = Vec::new();
+        // The default build's, as its heights and a tilted copy's outline are (GEO-2c).
+        let built = self.default_any(c);
+        for piece in &built.pieces {
+            for ring in std::iter::once(&piece.outline).chain(&piece.holes) {
+                let placed_ring: Vec<P2> = ring
+                    .iter()
+                    .map(|q| {
+                        let p = placed.place([q.0, q.1, 0.0]);
+                        P2(p[0], p[1])
+                    })
+                    .filter(|q| q.0.is_finite() && q.1.is_finite())
+                    .collect();
+                if placed_ring.len() >= 2 {
+                    rings.push(placed_ring);
+                }
+            }
+        }
+        rings
     }
 
     /// Its pieces where it is placed, as the 3D view draws them ([`crate::hosting::Placement::solid`]): no outline in plan.

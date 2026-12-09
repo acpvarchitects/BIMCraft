@@ -17,7 +17,7 @@ use egui::{Painter, Pos2};
 pub(crate) enum Grip {
     Rotate(Guid),
     End(Guid, Spot),
-    /// A model line's end (FE-15).
+    /// A model line's end.
     ModelEnd(Guid, Spot),
 }
 
@@ -134,7 +134,7 @@ pub(super) fn picked(
 
 impl FamilyEditor {
     /// The reference line selected, while it alone is and the family has it.
-    /// The model line selected (FE-15), while it alone is.
+    /// The model line selected, while it alone is.
     pub(crate) fn selected_model_line(&self) -> Option<Guid> {
         match self.only_selected() {
             Some(super::select_box::Picked::ModelLine(g)) => Some(g),
@@ -176,6 +176,7 @@ impl FamilyEditor {
             self.last_tool = None;
             self.views.modify = None;
             self.views.pasting = None;
+            self.views.measuring = None;
         }
     }
 
@@ -268,7 +269,7 @@ impl FamilyEditor {
         which: Which,
         screen: &dyn Fn(P2) -> Pos2,
     ) -> Vec<(Grip, Pos2)> {
-        // A model line's ends, unless it is pinned (FE-17).
+        // A model line's ends, unless it is pinned.
         if let Some(super::select_box::Picked::ModelLine(g)) = self.only_selected() {
             let Some(l) = flexed.model_lines.iter().find(|l| l.guid == g && !l.pinned) else { return Vec::new() };
             let (a, b) = (st.to_view(which, l.start), st.to_view(which, l.end));

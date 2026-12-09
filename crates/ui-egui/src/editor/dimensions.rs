@@ -642,7 +642,7 @@ pub(super) fn drawn_as(flexed: &Family, values: &BTreeMap<String, Val>, st: &Sta
 impl FamilyEditor {
     /// Aligned Dimension (DI): the tool, in a plan or an elevation of a family that isn't adaptive; the selection goes.
     pub(crate) fn dimension_tool(&mut self) {
-        // While a form is sketched (FE-12), where the view sees its plane flat.
+        // While a form is sketched, where the view sees its plane flat.
         if self.sketch.is_some() {
             self.sketch_dimension_tool(DimKind::Aligned);
             return;
@@ -677,7 +677,7 @@ impl FamilyEditor {
     /// Align (AL): the tool, as Aligned Dimension's. While a form is sketched, its lines are aligned (F7b): Modify's picks
     /// stay, the Draw panel's shape goes.
     pub(crate) fn align_tool(&mut self) {
-        // {3D} (FE-24b): on what the picture shows, as seen on the work plane.
+        // {3D}: on what the picture shows, as seen on the work plane.
         if self.aligns_in_3d() {
             self.drop_tools();
             self.views.aligning = Some(None);
@@ -713,7 +713,6 @@ impl FamilyEditor {
         self.views.dimensioning = None;
         self.views.witnessing = None;
         self.views.dim_kind = DimKind::Aligned;
-        self.views.witnessing = None;
         self.views.aligning = None;
         self.views.align_lock = None;
         self.views.pivoting = None;
@@ -730,7 +729,7 @@ impl FamilyEditor {
         }
     }
 
-    /// Edit Witness Lines (EW, FE-23c): on the aligned dimension selected, in a plan or an elevation; clicks then add or take
+    /// Edit Witness Lines: on the aligned dimension selected, in a plan or an elevation; clicks then add or take
     /// off its references. Else a note of what it needs.
     pub(crate) fn witness_tool(&mut self) {
         let aligned = |g: &Guid| self.dimensions.iter().any(|d| d.guid == *g && d.kind == DimKind::Aligned && !d.alignment);
@@ -740,7 +739,7 @@ impl FamilyEditor {
         };
         self.drop_tools();
         self.views.witnessing = Some(g);
-        self.selection.apply(&[Picked::Dimension(g)], super::select_box::How::Replace);
+        self.selection.apply(&[super::select_box::Picked::Dimension(g)], super::select_box::How::Replace);
         self.last_tool = Some("Edit Witness Lines");
     }
 
@@ -767,7 +766,7 @@ impl FamilyEditor {
     /// The draft's family with `change` made to its dimensions, if its constraints still solve for the type previewed: else
     /// why not, nothing changed.
     fn try_dimensions(&mut self, change: impl FnOnce(&mut Vec<FamilyDimension>)) -> Result<(), Unsat> {
-        // While a form is sketched, the sketch's dimensions, its lines driven by them (FE-12).
+        // While a form is sketched, the sketch's dimensions, its lines driven by them.
         if self.sketch.is_some() {
             return self.sketch_try(change);
         }
@@ -871,7 +870,7 @@ impl FamilyEditor {
                     }
                 }
                 // Only the coordinate that moved is written: a face aligned to a plane holds the face there, and its corners
-                // still slide along it, each keeping the formula that places it across (FE-26).
+                // still slide along it, each keeping the formula that places it across.
                 Edit::Point(i, k, spot, p) => self.shift_sketch_point(i, k, spot, p, &values),
                 Edit::Line(g, by) => {
                     // The line and the lines drawn on it, as far down as they go.
@@ -1048,7 +1047,7 @@ impl FamilyEditor {
         self.lock_aligned(reference, target, at, DimView::of(which));
     }
 
-    /// Align's padlock clicked in {3D} (FE-24b): the lock is the view's that sees the work plane flat.
+    /// Align's padlock clicked in {3D}: the lock is the view's that sees the work plane flat.
     pub(super) fn lock_alignment_3d(&mut self) {
         let Some((reference, target, at, view)) = self.views.align_lock_3d.take() else { return };
         self.lock_aligned(reference, target, at, view);
@@ -1234,7 +1233,7 @@ impl FamilyEditor {
         let p: Parameter =
             serde_json::from_value(json!({"name": name, "kind": kind, "instance": c.instance, "reporting": c.reporting, "value": length}))
                 .map_err(|e| e.to_string())?;
-        // While a form is sketched, held with the sketch until Finish (FE-12).
+        // While a form is sketched, held with the sketch until Finish.
         self.params_held().push(ParamText::of(&p));
         match self.set_label(c.dim, Some(name.to_string())) {
             Ok(()) => Ok(()),
@@ -1296,7 +1295,7 @@ impl FamilyEditor {
         if create {
             self.views.creating = Some(Creating { dim: g, ..Creating::default() });
         }
-        // FE-23c: Revit's Modify | Dimensions > Edit Witness Lines.
+        // Modify | Dimensions > Edit Witness Lines.
         let aligned = d.kind == DimKind::Aligned && !d.alignment;
         if ui.add_enabled(aligned, egui::Button::new(t("Edit Witness Lines"))).clicked() {
             self.witness_tool();
@@ -1335,7 +1334,7 @@ pub(super) fn parallel(flexed: &Family, values: &BTreeMap<String, Val>, refs: &[
     })
 }
 
-/// Edit Witness Lines (FE-23c): dimension `d` of `flexed` with reference `r` added, in order along the way it measures, or,
+/// Edit Witness Lines: dimension `d` of `flexed` with reference `r` added, in order along the way it measures, or,
 /// where it has it, taken off; and a note of what that cost (a lock gone, EQ ended). Why not where it can't: a dimension keeps
 /// two references, a labelled one measures one segment, a reference must be parallel to the others, and a reference a locked
 /// segment needs stays unless the segments it parts are both locked (they become one, locked at their sum).

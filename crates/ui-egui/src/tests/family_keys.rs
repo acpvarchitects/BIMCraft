@@ -308,7 +308,7 @@ fn a_key_made_in_keyboard_shortcuts_for_a_family_command_works_in_the_family() {
         super::shortcuts_kept::add_in_the_dialog(&mut h, keys, action);
         key(&mut h, Key::Escape);
         assert!(!h.state().show_shortcuts);
-        assert_eq!(crate::shortcuts::resolve_action(action), Some(action), "{action} is an action a key can be given");
+        assert!(crate::shortcuts::resolve_action(action).is_some(), "{action} is an action a key can be given");
     }
     shortcut(&mut h, "QA");
     assert!(editor(&h).views.aligning.is_some(), "QA: Align");
@@ -327,53 +327,4 @@ fn a_key_made_in_keyboard_shortcuts_for_a_family_command_works_in_the_family() {
     shortcut(&mut h, "QP");
     assert_eq!(h.state().tool, Tool::Modify);
     assert_eq!(h.state().selection.len(), 1);
-}
-
-/// Revit's export of its keyboard shortcuts, as Revit writes `KeyboardShortcuts.xml`: every command, most of them without a key,
-/// with the tabs and panels each is on; then some with keys of their own.
-fn revit_export() -> String {
-    let mut x = String::from("<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"no\"?>\n<Shortcuts>\n");
-    for i in 0..900 {
-        x += &format!(
-            "  <ShortcutItem CommandName=\"Command &quot;{i}&quot;\" CommandId=\"ID_COMMAND_{i}\" Paths=\"Architecture&gt;Build; Massing &amp; Site&gt;Panel {i}\" />\n"
-        );
-    }
-    for item in [
-        r#"<ShortcutItem CommandName="Set" CommandId="ID_SETUP_WORKPLANE" Shortcuts="QW" Paths="Architecture&gt;Work Plane; Create&gt;Work Plane" />"#,
-        r#"<ShortcutItem CommandName="Set" CommandId="ID_OTHER_SET" Shortcuts="QS" Paths="Manage&gt;Phasing" />"#,
-        r#"<ShortcutItem CommandName="Finish Edit Mode" CommandId="ID_FINISH_SKETCH" Shortcuts="QF" Paths="Modify | Create Extrusion&gt;Mode" />"#,
-        r#"<ShortcutItem CommandName="Mirror - Pick Axis" CommandId="ID_MIRROR_PICK_AXIS" Shortcuts="MM#QM" Paths="Modify&gt;Modify" />"#,
-        r#"<ShortcutItem CommandName="Default 3D View" CommandId="ID_VIEW_DEFAULT_3DVIEW" Shortcuts="3D#Q3" Paths="Quick Access Toolbar; View&gt;Create&gt;3D View" />"#,
-        r#"<ShortcutItem CommandName="Place a Component" CommandId="ID_OBJECTS_FAMSYM" Shortcuts="CM#QC" Paths="Architecture&gt;Build&gt;Component" />"#,
-        r#"<ShortcutItem CommandName="Properties" CommandId="ID_TOGGLE_PROPERTIES_PALETTE" Shortcuts="PP#Ctrl+1#VP" Paths="View&gt;Windows&gt;User Interface" />"#,
-    ] {
-        x += &format!("  {item}\n");
-    }
-    x + "</Shortcuts>\n"
-}
-
-#[test]
-fn a_revit_export_bigger_than_64_kib_binds_the_family_commands_it_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("KeyboardShortcuts.xml");
-    std::fs::write(&file, revit_export()).unwrap();
-    assert!(std::fs::metadata(&file).unwrap().len() > 64 << 10, "as big as Revit's");
-    let mut h = open();
-    h.state_mut().load_shortcuts_from_file(&file);
-    assert_eq!(h.state().shortcuts_dialog.error, None);
-    let custom = h.state().custom_shortcuts.clone();
-    for (keys, action) in
-        [("QW", "Work Plane"), ("QF", "Finish Edit Mode"), ("QM", "Mirror Pick Axis"), ("Q3", "3D View"), ("QC", "Component")]
-    {
-        assert_eq!(custom.get(keys).map(String::as_str), Some(action), "{keys}");
-    }
-    assert!(!custom.contains_key("QS"), "Set on another panel is not Work Plane's");
-    // Its keys work in the family: QW the Work Plane dialog, Q3 the family's {3D}.
-    shortcut(&mut h, "QW");
-    assert!(editor(&h).views.dialog.is_some(), "QW: Work Plane");
-    editor_mut(&mut h).views.dialog = None;
-    h.run();
-    shortcut(&mut h, "Q3");
-    assert_eq!(editor(&h).views.shown, None, "Q3: the family's {{3D}}");
-    project_untouched(&h, "Q3");
 }

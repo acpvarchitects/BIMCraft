@@ -334,7 +334,7 @@ fn a_components_line_under_the_cut_is_drawn_though_its_forms_are_above_it() {
     run(
         &mut s,
         "family",
-        json!({"name": "High", "category": "generic", "types": {"T": {}},
+        json!({"name": "High", "category": "furniture", "types": {"T": {}},
                "forms": [{"profile": [[0, 0], [200, 0], [200, 200], [0, 200]], "from": 2000, "to": 2500}],
                "model_lines": [{"start": [0, 100, 0], "end": [3000, 100, 0]}]}),
     );

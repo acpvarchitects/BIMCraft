@@ -572,7 +572,7 @@ impl Region {
     }
 }
 
-/// A selection box dragged from one point to another (a screen's pixels or a plan's millimetres alike), as Revit's: dragged
+/// A selection box dragged from one point to another (a screen's pixels or a plan's millimetres alike): dragged
 /// left to right it is a window, which takes what lies wholly inside it; right to left a crossing, which takes what lies inside
 /// it or crosses its edges too. The one rule every view that boxes elements goes by (an adaptive family's modelling view, a
 /// family's plans and elevations), each handing it what it draws an element with.
@@ -627,7 +627,7 @@ impl SelectBox {
 
     /// Whether some of triangle `t` lies in it, its edges counting: a corner of the triangle in it, an edge of the triangle
     /// across it, or the whole of it inside the triangle. What a crossing takes a face by, where a face selects what it is
-    /// of (Revit's Select Elements by Face). A triangle not finite is never touched.
+    /// of (Select Elements by Face). A triangle not finite is never touched.
     pub fn touches(&self, t: &[P2; 3]) -> bool {
         if t.iter().any(|p| !p.is_finite()) {
             return false;
@@ -646,6 +646,69 @@ impl SelectBox {
 /// standing inside it (a shaft in an open office). `None` when nothing encloses `p`.
 pub fn region_at(segs: &[(P2, P2)], p: P2, tol: f64) -> Option<Region> {
     region_in(&faces(segs, tol), p, tol)
+}
+
+/// The faces [`faces`] makes, each with its area and box found once: what [`region_in`] asks of every face, for each point,
+/// asked of a plan once. A tower's storey placed thousands of room labels, each looking at every face.
+#[derive(Debug, Clone, Default)]
+pub struct Faces {
+    rings: Vec<Vec<P2>>,
+    areas: Vec<f64>,
+    /// `[x0, y0, x1, y1]`, grown by [`Faces::SLACK`] so a point the ring holds is surely in it.
+    boxes: Vec<[f64; 4]>,
+}
+
+impl Faces {
+    /// How far past a ring's corners its box reaches, mm: past any rounding of [`contains`] at a ring's edge.
+    const SLACK: f64 = 1.0;
+
+    pub fn new(rings: Vec<Vec<P2>>) -> Faces {
+        let areas = rings.iter().map(|f| area(f)).collect();
+        let boxes = rings.iter().map(|f| ring_box(f, Faces::SLACK)).collect();
+        Faces { rings, areas, boxes }
+    }
+
+    /// [`region_in`] among these faces: the same region, found by their boxes first.
+    pub fn region_in(&self, p: P2, tol: f64) -> Option<Region> {
+        let holds = |b: &[f64; 4], q: P2| b[0] <= q.0 && q.0 <= b[2] && b[1] <= q.1 && q.1 <= b[3];
+        let all = || self.rings.iter().zip(&self.areas).zip(&self.boxes).map(|((f, a), b)| (f, *a, b));
+        let (outer, _, ob) =
+            all().filter(|(f, a, b)| *a > tol * tol && holds(b, p) && contains(f, p)).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        // Outlines of other pieces lying inside it; ours is the one around `p`.
+        let islands: Vec<&Vec<P2>> = all()
+            .filter(|(f, a, b)| {
+                *a < 0.0
+                    && b[0] >= ob[0]
+                    && b[1] >= ob[1]
+                    && b[2] <= ob[2]
+                    && b[3] <= ob[3]
+                    && !contains(f, p)
+                    && f.iter().all(|q| contains(outer, *q))
+            })
+            .map(|(f, _, _)| f)
+            .collect();
+        let holes = islands
+            .iter()
+            .filter(|h| !islands.iter().any(|o| !std::ptr::eq(*o, **h) && h.iter().all(|q| contains(o, *q))))
+            .map(|h| h.iter().rev().copied().collect())
+            .collect();
+        let found = Region { outer: outer.clone(), holes };
+        // Its twin, which tests hold it to: every face asked, as `region_in` asks.
+        #[cfg(test)]
+        assert_eq!(Some(&found), region_in(&self.rings, p, tol).as_ref(), "faces found by their boxes aren't those every face gives");
+        Some(found)
+    }
+}
+
+/// A ring's box, `[x0, y0, x1, y1]`, grown by `grow`; an empty ring's holds nothing, one not finite everything.
+pub fn ring_box(ring: &[P2], grow: f64) -> [f64; 4] {
+    let b = ring.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| {
+        [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
+    });
+    if ring.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
+        return [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
+    }
+    [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow]
 }
 
 /// What [`region_at`] answers, among faces already made by [`faces`]: the arrangement of a plan's walls is the costly part,
@@ -860,7 +923,7 @@ mod tests {
         }
     }
 
-    /// Revit's selection box: dragged left to right a window, which takes what lies wholly inside it; right to left a
+    /// A selection box: dragged left to right a window, which takes what lies wholly inside it; right to left a
     /// crossing, which takes what it touches too. Its edges count as inside; what draws nothing, or isn't finite, is never
     /// taken.
     #[test]

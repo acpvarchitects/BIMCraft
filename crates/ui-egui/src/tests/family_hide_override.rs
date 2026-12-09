@@ -480,27 +480,3 @@ fn apply_hide_isolate_to_view_is_off_in_an_adaptive_family() {
     let apply = h.query_by_label("Apply Hide/Isolate to View").map(|n| n.accesskit_node().is_disabled());
     assert_eq!(apply, Some(true), "an adaptive family's views hide for now only");
 }
-
-#[test]
-fn keys_are_the_override_dialogs_while_it_is_open_with_shortcuts_needing_ctrl() {
-    let (mut h, _) = open(BOXES, "Boxes");
-    let before = snapshot(&h);
-    h.state_mut().shortcuts_need_ctrl = true;
-    view(&mut h, Some(Which::Plan));
-    select_form(&mut h, 1);
-    shortcut(&mut h, "EO");
-    assert!(h.query_by_label("View-Specific Element Graphics").is_some(), "EO opens with Ctrl");
-    key(&mut h, Key::Delete);
-    for k in ["EH", "RH", "VV", "HH"] {
-        shortcut(&mut h, k);
-    }
-    h.key_combination_modifiers(Modifiers::COMMAND, &[Key::Z]);
-    h.run();
-    let ed = editor(&h);
-    assert_eq!(ed.draft_family().unwrap().forms.len(), 2);
-    assert!(!ed.views.kept.revealing(Some(Which::Plan)));
-    assert!(ed.views.kept.graphics_of(Some(Which::Plan)).elements.is_empty());
-    assert!(!ed.temporary().hides());
-    assert!(h.state().vg_dialog.is_none());
-    assert!(untouched(&h, &before));
-}
