@@ -1,4 +1,4 @@
-//! UI-2: a component's Properties show each of Revit's groups once. The instance parameters of its family a group the element's
+//! A component's Properties show each parameter group once. The instance parameters of its family a group the element's
 //! own fields already head (Other: where it is, its rotation) are listed in that group, not under a second header of the name.
 use super::*;
 use bimcraft_core::model::Element;
@@ -22,7 +22,7 @@ fn a_components_properties_head_other_once_its_yes_no_parameter_under_it() {
     let mut h = selected();
     assert_eq!(h.get_all_by_label("Other").count(), 1, "one Other");
     assert_eq!(h.get_all_by_label("Dimensions").count(), 1, "one Dimensions");
-    // Lit under Other, Depth under Dimensions: a component's own Dimensions come before its Other, each group once.
+    // In the element's own order of groups: Dimensions, which holds Depth, then Other, which holds Lit.
     let (lit, dims, depth) = (
         h.get_by_role_and_label(Role::CheckBox, "Lit").rect().top(),
         h.get_by_label("Dimensions").rect().top(),

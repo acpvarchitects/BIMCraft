@@ -1,5 +1,5 @@
-//! FE-23c: Edit Witness Lines on a family's dimension (keyless: the project's EW is Wire), as Revit's: with an aligned dimension selected, a click on a
-//! reference the Dimension tool takes adds it, in order along the dimension; a click on one it has takes it off; a click on
+//! Edit Witness Lines on a family's dimension (no key in a family yet: the project's EW is Wire): with an aligned dimension
+//! selected, a click on a reference the Dimension tool takes adds it, in order along the dimension; a click on one it has takes it off; a click on
 //! nothing, or Esc, ends. Each click is one step. What it can't do it refuses, saying why: a dimension keeps two references,
 //! a labelled one measures one segment, a reference must be parallel to the dimension's, a lock or EQ isn't lost silently.
 use super::family_views::{click_family, editor, open, view};
@@ -171,7 +171,7 @@ fn ew_takes_a_forms_end_and_works_in_an_elevation() {
 fn modify_delete_and_undo_leave_the_tool_as_they_should() {
     // Modify puts it down: a click on a plane then selects the plane, and the dimension is as it was.
     let mut h = editing(&dim(&[LEFT, RIGHT], ""));
-    shortcut(&mut h, "MD");
+    super::family_selection::command(&mut h, "Modify");
     assert!(editor(&h).views.witnessing.is_none());
     click_family(&mut h, [0.0, 600.0, 0.0]);
     assert_eq!(refs(&h), planes(&[LEFT, RIGHT]));

@@ -168,7 +168,7 @@ impl FamilyEditor {
     }
 
     /// Whether form `i` of a family that isn't adaptive is hidden for now.
-    /// FE-18: or hidden in the view shown for good (`view_graphics.rs`), unless it reveals what it hides.
+    /// Or hidden in the view shown for good (`view_graphics.rs`), unless it reveals what it hides.
     pub(super) fn temp_hidden_form(&self, i: usize) -> bool {
         self.temp_only_form(i) || self.kept_hides_form(self.views.shown, i)
     }
@@ -179,7 +179,7 @@ impl FamilyEditor {
         t.kinds.contains(&Kind::Forms) || self.forms.get(i).is_some_and(|f| t.forms.contains(&f.tag))
     }
 
-    /// Apply Hide/Isolate to View (FE-18): the forms and planes hidden for now, and Forms hidden as a category, hidden in the view
+    /// Apply Hide/Isolate to View: the forms and planes hidden for now, and Forms hidden as a category, hidden in the view
     /// shown for good, as its Hide in View does; what a family's view has no way to keep (the reference planes, the wall as
     /// categories) stays hidden for now. Not in an adaptive family, whose views hide for now only.
     pub(crate) fn apply_temp_to_view(&mut self) {
@@ -256,7 +256,7 @@ impl BimApp {
                 }
             }
             ui.separator();
-            // FE-18: what is hidden for now, hidden in the view for good; an adaptive family's views hide for now only.
+            // What is hidden for now, hidden in the view for good; an adaptive family's views hide for now only.
             if ui.add_enabled(hides && ed.adaptive.is_none(), egui::Button::new(t("Apply Hide/Isolate to View"))).clicked() {
                 ed.apply_temp_to_view();
             }

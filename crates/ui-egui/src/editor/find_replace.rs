@@ -1,7 +1,7 @@
-//! Find/Replace on a family's text (FE-23b), as Revit's Annotate > Text > Find/Replace: what to find, what to put in its
+//! Find/Replace on a family's text, Annotate > Find/Replace: what to find, what to put in its
 //! place, Match case and Match whole word only. Find All selects the texts it is found in; Replace All replaces it in every
 //! text of the family, the dialog's whole visit one step of the history (`FamilyEditor::history`). What a text names in
-//! braces (`{Width}`, a parameter) is never found nor changed. Keyless: the project's FR is Filled Region.
+//! braces (`{Width}`, a parameter) is never found nor changed. It has no key in a family yet: the project's FR is Filled Region.
 
 use egui::{Align, Context, Id as UiId, Layout, TextEdit};
 use unicode_general_category::{GeneralCategory, get_general_category};

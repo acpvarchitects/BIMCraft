@@ -71,9 +71,8 @@ impl Kept {
     }
 }
 
-/// The selection being dragged: the view it is dragged in and the last pass that view was drawn in (shown no longer, the
-/// drag is given up), where the button went down (the view's millimetres) and the view as it was then (the pointer is read
-/// through it), what moves, the draft as it was, the types that didn't build before it, and how far it has gone.
+/// The selection being dragged: its view and the last pass that drew it (shown no longer, the drag is given up), where the
+/// button went down (the view's mm) and the view then (the pointer is read through it), what moves, and how it all was.
 #[derive(Clone)]
 pub(crate) struct MoveDrag {
     pub(super) which: Which,
@@ -93,8 +92,7 @@ pub(crate) struct MoveDrag {
     selected: Vec<Picked>,
     /// Whether it copies (Ctrl held) rather than moves: Ctrl as the button comes up decides.
     pub(super) copy: bool,
-    /// A lone plane of the family's own, pressed with Ctrl: moved, it goes as its own drag takes it, square to itself
-    /// through its constraints.
+    /// A lone plane of the family's own, pressed with Ctrl: moved, it goes by its own drag, square to itself through its constraints.
     lone: Option<Guid>,
 }
 
@@ -230,7 +228,6 @@ impl FamilyEditor {
         // The types that don't solve or build as it is: a move isn't refused for them.
         let broken = self.broken_types();
         let items = self.selection.items().iter().copied().filter(|p| self.holds(*p) && shown.contains(p)).collect();
-        let selected = self.selection.items().to_vec();
         MoveDrag {
             which,
             seen,
@@ -240,10 +237,9 @@ impl FamilyEditor {
             before: Kept::of(self),
             began: self.family(),
             broken,
-
             sound: self.sound(),
             last: [0.0; 3],
-            selected,
+            selected: self.selection.items().to_vec(),
             copy,
             lone,
         }
@@ -309,7 +305,7 @@ impl FamilyEditor {
         });
         match (&done, chosen) {
             (Err(_), _) => drag.put_back(self),
-            // The copies selected in place of what they copy, as Revit's are.
+            // The copies selected in place of what they copy.
             (Ok(()), Some(copies)) => self.selection.apply(&copies, How::Replace),
             (Ok(()), None) => {}
         }
@@ -356,7 +352,7 @@ impl FamilyEditor {
 
     /// `copies` added to the draft: what then moves (every copy, the dimensions that hold constraints among them too), what is
     /// selected after (the copies of what was selected), and where each came from. A form's copy goes right after the form
-    /// `of` names in its place (FE-4's, so a void's cuts what its original cuts); with none, and the rest, at the end.
+    /// `of` names in its place (as a Ctrl+drag's, so a void's cuts what its original cuts); with none, and the rest, at the end.
     pub(super) fn add_copies(
         &mut self,
         copies: bimcraft_core::family::constraints::Copies,
@@ -557,7 +553,7 @@ impl FamilyEditor {
                     if let Some(c) = y.dot.as_mut() {
                         ok &= by(&mut c.centre);
                     }
-                    // An annotation's filled region goes with it: every point of every ring.
+                    // A filled area goes with it: every point of every ring.
                     if let Some(f) = y.fill.as_mut() {
                         ok &= f.rings.iter_mut().flatten().all(by);
                     }

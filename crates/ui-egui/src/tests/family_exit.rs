@@ -149,7 +149,7 @@ fn a_parametric_window_drawn_from_blank_is_placed_flexed_scheduled_and_exported(
     // (the opening's size: Family Types refuses deleting them), so the dimensions are labelled with them.
     let width = aligned_dimension(&mut h, &[[-450.0, -1000.0, 0.0], [450.0, -1000.0, 0.0]], [200.0, -1300.0, 0.0]);
     label(&mut h, [200.0, -1300.0, 0.0], width, "Width");
-    // Placed clear of the Front elevation's mark, which the plan shows now (UI-3).
+    // Placed clear of the Front elevation's mark, which the plan shows now.
     let eq = aligned_dimension(&mut h, &[[-450.0, -1000.0, 0.0], [0.0, -1000.0, 0.0], [450.0, -1000.0, 0.0]], [300.0, -1450.0, 0.0]);
     click_family(&mut h, [-225.0, -1450.0, 0.0]);
     assert_eq!(editor(&h).selected_dimension(), Some(editor(&h).dimensions[eq].guid));

@@ -31,6 +31,10 @@ mod camera_view_tests;
 mod carrier_fill;
 #[cfg(test)]
 mod ceiling_plan_tests;
+pub mod central;
+#[cfg(test)]
+mod central_tests;
+pub mod chain;
 #[cfg(test)]
 mod circuit_tests;
 mod clash;
@@ -194,8 +198,13 @@ mod framing_roof_output_tests;
 mod framing_roof_tests;
 #[cfg(test)]
 mod framing_tests;
+pub mod geo;
 #[cfg(test)]
 mod geo_bench;
+#[cfg(test)]
+mod geo_site_tests;
+#[cfg(test)]
+mod geo_tests;
 pub mod geom;
 #[cfg(test)]
 mod georef_tests;
@@ -252,6 +261,7 @@ mod links_tests;
 pub mod loads;
 #[cfg(test)]
 mod macro_files_tests;
+pub mod map;
 pub mod massing;
 #[cfg(test)]
 mod material_tests;
@@ -274,6 +284,9 @@ mod openings_past_top_tests;
 mod oracle_tests;
 #[cfg(test)]
 mod origin_tests;
+pub mod osm;
+#[cfg(test)]
+mod osm_import_tests;
 pub mod paint;
 pub mod panel_schedule;
 #[cfg(test)]
@@ -358,6 +371,9 @@ mod scale_tests;
 #[cfg(test)]
 mod scene_memory_tests;
 pub mod schedule;
+pub mod scope_box;
+#[cfg(test)]
+mod scope_box_tests;
 #[cfg(test)]
 mod section_box_tests;
 #[cfg(test)]
@@ -372,6 +388,9 @@ pub mod shared;
 mod shared_parameter_tests;
 pub mod shared_parameters;
 pub mod sheet;
+pub mod shell;
+#[cfg(test)]
+mod shell_tests;
 pub mod shortcuts;
 pub mod site;
 pub mod skeleton;
@@ -385,6 +404,8 @@ pub mod standards;
 pub mod step;
 pub mod storm;
 pub mod styles;
+#[cfg(test)]
+mod symbol_region_tests;
 pub mod symbol_set;
 pub mod table;
 #[cfg(test)]

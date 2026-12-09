@@ -1,4 +1,4 @@
-//! FE-27: a Sweep and a Swept Blend are made as Revit makes them, a mode inside a mode. Create > Sweep opens Modify | Sweep,
+//! A Sweep and a Swept Blend are made a mode inside a mode. Create > Sweep opens Modify | Sweep,
 //! which draws nothing itself: Sketch Path opens Modify | Sweep > Sketch Path, whose own Finish checks the path chains and
 //! goes back, and whose own Cancel puts the path back as it was; Edit Profile opens Modify | Sweep > Edit Profile the same
 //! way, asking Go To View (the views that see the profile's plane flat) where the view shown doesn't. The profile's plane is
@@ -261,41 +261,45 @@ fn edit_sweep_opens_the_sweeps_own_mode_with_its_path_and_profile() {
     assert!(!editor(&h).sketching(), "{:?}", status(&h));
 }
 
-/// The stuck-in-plan case and the new flow, each step, saved where `BIMCRAFT_FE27_DUMP` says (only then).
+/// Each step of making a sweep, from its own mode to Sketch Path and Edit Profile, in the light and the dark look, saved where
+/// `BIMCRAFT_SWEEP_MODES_DUMP` says (only then).
 #[test]
 fn sweep_modes_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE27_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_SWEEP_MODES_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
-    let mut h = open();
-    let save = |h: &mut Harness<BimApp>, name: &str| {
-        h.run();
-        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("fe27-{name}.png"))).unwrap();
-    };
-    button(&mut h, "Sweep");
-    save(&mut h, "1-sweep");
-    button(&mut h, "Sketch Path");
-    l_path(&mut h);
-    save(&mut h, "2-path");
-    button(&mut h, "Finish Edit Mode");
-    save(&mut h, "3-path-finished");
-    button(&mut h, "Edit Profile");
-    save(&mut h, "4-go-to-view");
-    go_to(&mut h, "Elevation: Right");
-    rectangle(&mut h, P2(-100.0, 0.0), P2(100.0, 200.0));
-    save(&mut h, "5-profile");
-    button(&mut h, "Finish Edit Mode");
-    save(&mut h, "6-profile-finished");
-    button(&mut h, "Finish Edit Mode");
-    super::family_views::view(&mut h, None);
-    // {3D} keeps the frame it had; Zoom to Fit takes the sweep in too.
-    h.state_mut().active_family_mut().unwrap().zoom_to_fit();
-    for _ in 0..4 {
-        h.run();
+    for (look, dark) in [("light", false), ("dark", true)] {
+        let mut h = open();
+        h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        let save = |h: &mut Harness<BimApp>, name: &str| {
+            h.run();
+            h.render().unwrap().save(std::path::Path::new(&folder).join(format!("sweep-modes-{name}-{look}.png"))).unwrap();
+        };
+        button(&mut h, "Sweep");
+        save(&mut h, "1-sweep");
+        button(&mut h, "Sketch Path");
+        l_path(&mut h);
+        save(&mut h, "2-path");
+        button(&mut h, "Finish Edit Mode");
+        save(&mut h, "3-path-finished");
+        button(&mut h, "Edit Profile");
+        save(&mut h, "4-go-to-view");
+        go_to(&mut h, "Elevation: Right");
+        rectangle(&mut h, P2(-100.0, 0.0), P2(100.0, 200.0));
+        save(&mut h, "5-profile");
+        button(&mut h, "Finish Edit Mode");
+        save(&mut h, "6-profile-finished");
+        button(&mut h, "Finish Edit Mode");
+        super::family_views::view(&mut h, None);
+        // {3D} keeps the frame it had; Zoom to Fit takes the sweep in too.
+        h.state_mut().active_family_mut().unwrap().zoom_to_fit();
+        for _ in 0..4 {
+            h.run();
+        }
+        save(&mut h, "7-made");
     }
-    save(&mut h, "7-made");
 }
 
-/// FE-27 review: Cancel in a nested mode puts back all it changed, a dimension made there too.
+/// Cancel in a nested mode puts back all it changed, a dimension made there too.
 #[test]
 fn a_nested_cancel_takes_back_a_dimension_made_in_it() {
     let mut h = open();
@@ -318,7 +322,7 @@ fn a_nested_cancel_takes_back_a_dimension_made_in_it() {
     assert!(editor(&h).sketch.as_ref().unwrap().dims.is_empty(), "the dimension went with the mode");
 }
 
-/// FE-27 review: Pick Path from a view that sees the work plane edge-on goes through Go To View and picks there.
+/// Pick Path from a view that sees the work plane edge-on goes through Go To View and picks there.
 #[test]
 fn pick_path_through_go_to_view_picks() {
     // A sweep on Ref. Level, begun in plan, then the front elevation shown, which sees that plane edge-on.
@@ -332,7 +336,7 @@ fn pick_path_through_go_to_view_picks() {
     assert_eq!(editor(&h).sketch.as_ref().unwrap().tool, Some(crate::draw::Shape::PickLines), "picking, not drawing");
 }
 
-/// FE-27 review: past the history's cap, Undo inside a nested mode still reaches as far back as the history holds of it.
+/// Past the history's cap, Undo inside a nested mode still reaches as far back as the history holds of it.
 #[test]
 fn a_nested_undo_floor_follows_the_history_cap() {
     let mut h = open();
@@ -355,16 +359,19 @@ fn a_nested_undo_floor_follows_the_history_cap() {
     assert_eq!(part_len(&h, crate::editor::sketch::Part::Main), start + 20);
 }
 
-/// FE-27 review: the sketch's tools wait at the sweep's own level, and the profile's plane can't be moved under the profile.
+/// The sketch's tools wait at the sweep's own level, and the profile's plane can't be moved under the profile.
 #[test]
 fn the_sweeps_own_mode_takes_no_tool_and_a_profile_keeps_its_plane() {
     let mut h = open();
     button(&mut h, "Sweep");
-    shortcut(&mut h, "AL");
-    assert!(editor(&h).views.aligning.is_none(), "Align waits");
-    assert!(status(&h).1, "said why: {:?}", status(&h));
+    // Find leaves the sketch's tools out: Modify alone is there.
+    assert!(!h.state().family_find_actions().contains(&"Aligned Dimension"));
+    assert!(h.state_mut().family_find_action("Modify"));
+    assert!(!h.state_mut().family_find_action("Aligned Dimension"));
+    h.run();
+    assert!(editor(&h).views.dimensioning.is_none(), "Aligned Dimension waits");
     button(&mut h, "Sketch Path");
-    assert!(editor(&h).views.aligning.is_none());
+    assert!(editor(&h).views.dimensioning.is_none());
     l_path(&mut h);
     button(&mut h, "Finish Edit Mode");
     button(&mut h, "Edit Profile");
@@ -374,7 +381,7 @@ fn the_sweeps_own_mode_takes_no_tool_and_a_profile_keeps_its_plane() {
     assert!(editor(&h).views.dialog.is_none(), "no Work Plane dialog for a profile");
 }
 
-/// FE-27 review: Go To View with no view that sees the plane flat says so and offers {3D}.
+/// Go To View with no view that sees the plane flat says so and offers {3D}.
 #[test]
 fn go_to_view_offers_3d_alone_when_no_view_sees_the_plane_flat() {
     let mut h = open();

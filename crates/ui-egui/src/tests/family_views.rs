@@ -445,7 +445,7 @@ fn a_form_the_type_hides_is_halftone_until_preview_visibility_and_a_form_hidden_
     let first = [750.0, 500.0, 0.0];
     let ink = darkest(&around(&h, &pictures, first, 2));
     let ghost = darkest(&around(&h, &pictures, second, 2));
-    // Ink, however thin the pen the view's fit draws it with (UI-3's room for the Options Bar and the view-control bar draws it
+    // Ink, however thin the pen the view's fit draws it with (the room kept for the Options Bar and the view-control bar draws it
     // a little smaller), and the hidden one plainly lighter.
     assert!(ink < 300, "the first form, in ink: {ink}");
     assert!(ghost > ink + 100 && ghost < 700, "the hidden one, halftone: {ghost} against {ink}");

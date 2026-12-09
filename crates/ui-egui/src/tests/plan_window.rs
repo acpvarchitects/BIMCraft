@@ -69,6 +69,8 @@ fn after_a_pan_a_table_by_the_screens_edge_is_hovered_picked_and_reached_with_ta
     let first = h.state().selection.clone();
     h.hover_at(h.state().screen(edge));
     h.run();
+    // Tab's first press lights the first candidate (its chain, where it has one), the next the one after it.
+    key(&mut h, Key::Tab);
     key(&mut h, Key::Tab);
     click(&mut h, edge);
     let tabbed = h.state().selection.clone();

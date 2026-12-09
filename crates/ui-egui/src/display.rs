@@ -18,7 +18,7 @@ use crate::{BimApp, Sheet, Status};
 pub(crate) struct DisplayDialog {
     pub(crate) options: DisplayOptions,
     error: Option<String>,
-    /// Opened on a family document's {3D} (FE-18): OK and Apply hand the options back to it rather than run a command.
+    /// Opened on a family document's {3D}: OK and Apply hand the options back to it rather than run a command.
     family: Option<crate::editor::tabs::DocId>,
 }
 
@@ -84,6 +84,10 @@ impl BimApp {
                 ui.label(RichText::new(t("Shadows")).strong());
                 ui.checkbox(&mut d.options.ambient_shadows, t("Show Ambient Shadows"))
                     .on_hover_text(t("Soft shadows where faces meet inside a corner"));
+                ui.add_space(8.0);
+                ui.label(RichText::new(t("Point Clouds")).strong());
+                ui.checkbox(&mut d.options.eye_dome, t("Eye-Dome Lighting"))
+                    .on_hover_text(t("A scan's points darkened where they lie behind their neighbours, so its edges read"));
                 if let Some(e) = &d.error {
                     ui.add_space(6.0);
                     ui.label(RichText::new(e).color(pal().error));
@@ -110,7 +114,7 @@ impl BimApp {
     /// view has it now. A refusal is said in the dialog.
     fn apply_display(&mut self) -> bool {
         let Some(o) = self.display_dialog.as_ref().map(|d| d.options) else { return false };
-        // A family document's {3D} (FE-18): its options for the session.
+        // A family document's {3D}: its options for the session.
         if let Some(doc) = self.display_dialog.as_ref().and_then(|d| d.family) {
             self.family_display_done(doc, o);
             return true;
@@ -119,7 +123,9 @@ impl BimApp {
             return true;
         }
         let view = self.active_3d().map_or_else(|| json!("{3D}"), |id| json!(id));
-        let p = json!({"view": view, "edges": o.edges, "silhouette": o.silhouette, "ambient_shadows": o.ambient_shadows});
+        let p = json!({
+            "view": view, "edges": o.edges, "silhouette": o.silhouette, "ambient_shadows": o.ambient_shadows, "eye_dome": o.eye_dome,
+        });
         if self.run("graphic_display_options", p).is_some() {
             return true;
         }

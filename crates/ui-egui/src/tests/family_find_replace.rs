@@ -1,7 +1,7 @@
-//! FE-23b: Find/Replace on a family's text, as Revit's Annotate > Text > Find/Replace: what to find and what to put in its
+//! Find/Replace on a family's text, Annotate > Find/Replace: what to find and what to put in its
 //! place, Match case and Match whole word only; Find All selects the text it is found in, Replace All replaces it in every
 //! text of the family, the dialog's visit one step of the history. A parameter a text names (`{Width}`) is never changed.
-//! Keyless, as the project's FR is Filled Region.
+//! It has no key in a family yet (the project's FR is Filled Region); Find lists it.
 use super::*;
 use egui_kittest::kittest::NodeT;
 
@@ -86,17 +86,26 @@ fn nothing_to_find_finds_nothing() {
 }
 
 #[test]
+fn find_lists_find_replace_on_a_family_tab_and_runs_it() {
+    let mut h = open();
+    assert!(h.state().family_find_actions().contains(&"Find/Replace"));
+    assert!(h.state_mut().family_find_action("Find/Replace"));
+    h.run();
+    assert!(h.state().active_family().unwrap().finding());
+    press(&mut h, "Close");
+}
+
+#[test]
 fn find_replace_is_keyless_in_the_family_and_listed_in_keyboard_shortcuts() {
     assert!(crate::editor::keys::FAMILY_KEYLESS.contains(&"Find/Replace"));
     assert!(crate::shortcuts::ACTIONS.contains(&"Find/Replace"));
     assert!(crate::editor::keys::FAMILY_SHORTCUTS.iter().all(|(k, a)| *k != "FR" || *a != "Find/Replace"));
-    // A key Keyboard Shortcuts gives it runs it through the family's table, and Find Actions offers it.
+    // A key Keyboard Shortcuts gives it runs it through the family's table.
     let mut h = open();
     assert!(h.state_mut().family_action("Find/Replace"));
     h.run();
     assert!(h.state().active_family().unwrap().finding());
     press(&mut h, "Close");
-    assert!(h.state().family_find_actions().contains(&"Find/Replace"));
 }
 
 #[test]
@@ -109,4 +118,21 @@ fn a_brace_in_what_replaces_it_is_refused() {
     assert!(status.error && status.text.contains('{'), "{status:?}");
     press(&mut h, "Close");
     assert_eq!(texts(&h), before);
+}
+
+/// Find/Replace open on the family's text, in the light and the dark look, saved where `BIMCRAFT_FIND_REPLACE_DUMP` says
+/// (only then).
+#[test]
+fn find_replace_screenshots() {
+    let Ok(folder) = std::env::var("BIMCRAFT_FIND_REPLACE_DUMP") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for (look, dark) in [("light", false), ("dark", true)] {
+        let mut h = open();
+        h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        ask(&mut h, "Door", "Gate", false, false);
+        for _ in 0..3 {
+            h.run();
+        }
+        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("find-replace-{look}.png"))).unwrap();
+    }
 }

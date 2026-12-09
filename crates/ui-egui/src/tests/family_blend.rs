@@ -1,6 +1,6 @@
 //! F6: Blend, Sweep and Swept Blend in the family document. Create > Blend sketches a base, Edit Top its top on the plane at
 //! its Second End; Create > Sweep's Sketch Path sketches a path, Edit Profile its profile on the plane square to it (in a
-//! view that sees that plane flat), each a mode of its own with its own Finish (FE-27, `family_sweep_modes.rs`); Create >
+//! view that sees that plane flat), each a mode of its own with its own Finish (`family_sweep_modes.rs`); Create >
 //! Swept Blend a one-line path and Profile 1 and 2. Finish makes the form, one step of the
 //! history; what can't be made is refused, the part at fault put on screen. Edit Blend and the like sketch it again with
 //! every part, and Edit Vertices' twist is kept.
@@ -262,7 +262,7 @@ fn family_blend_screenshots() {
     button(&mut h, "Cancel Edit Mode");
 }
 
-/// FE-27b: a Blend says what comes next. Its base not yet closed, the shape's own prompt; closed, Edit Top; on the top, to
+/// A Blend says what comes next. Its base not yet closed, the shape's own prompt; closed, Edit Top; on the top, to
 /// draw it at the Second End and Finish; a Finish with no top puts the top on screen, its base drawn grey under it.
 #[test]
 fn a_blend_says_edit_top_once_its_base_closes_and_finish_on_the_top() {
