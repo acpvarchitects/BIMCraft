@@ -1145,7 +1145,7 @@ impl Family {
             let q = placed.point([p.0, p.1, 0.0]);
             P2(q[0], q[1])
         };
-        Ok(nested.family.marks_metered(&own, detail, meter)?.into_iter().map(|(m, sub)| (m.map(to), sub)).collect())
+        Ok(nested.family.marks_metered(&own, detail, meter)?.into_iter().map(|(m, sub, color)| (m.map(to), sub, color)).collect())
     }
 
     /// Whether a plan at `detail` draws plan marks of nested instance `i`, sized by `values` (the host's), where it stands

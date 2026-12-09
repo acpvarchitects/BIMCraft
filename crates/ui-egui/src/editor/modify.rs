@@ -990,7 +990,7 @@ impl FamilyEditor {
         pane: egui::Rect,
         click: Option<Pos2>,
     ) -> Option<String> {
-        use bimcraft_core::family::constraints::{DimView, align_ref_3d};
+        use bimcraft_core::family::constraints::{DimView, align_ref_3d_flexed};
         if self.views.aligning.is_none() || !self.aligns_in_3d() {
             self.views.align_lock_3d = None;
             return None;
@@ -1030,8 +1030,9 @@ impl FamilyEditor {
         let (refs, flexed) = self.references_3d();
         let values = self.values();
         // The first reference under `p` Align takes, and what of it; else why the nearest is none.
-        let take =
-            |p: Pos2| first_taken(refs.within(cam, pixel(p), reach_px), |k| align_ref_3d(&flexed, &values, &frame, k.reference, k.ends));
+        let take = |p: Pos2| {
+            first_taken(refs.within(cam, pixel(p), reach_px), |k| align_ref_3d_flexed(&flexed, &values, &frame, k.reference, k.ends))
+        };
         let accent = crate::style::canvas_pal().accent;
         let lock_at = self.views.align_lock_3d.and_then(|(.., at, _)| project(at)).map(|c| c + egui::vec2(PADLOCK_3D.0, PADLOCK_3D.1));
         if let Some(at) = lock_at {

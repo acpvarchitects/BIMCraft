@@ -1,4 +1,4 @@
-//! UI-1: a family's plan, elevation and {3D} are drawn below the view tabs that float over the view's top, and fitted to what
+//! A family's plan, elevation and {3D} are drawn below the view tabs that float over the view's top, and fitted to what
 //! they draw, lettering included: an elevation's plane names along its top, a plan's elevation marks' names at its sides, and
 //! {3D}'s box all show, in the BIMCraft profile's narrower view as in the Rev profile's.
 use super::family_views::{editor, view};

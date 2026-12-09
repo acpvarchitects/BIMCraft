@@ -128,6 +128,26 @@ pub struct Staged {
     pub seen: Option<(f64, f64)>,
 }
 
+/// A copy to frame a view with ([`Staged::fitted`] draws it): what the view last drew isn't copied, so a pick in the copy
+/// reads the family rather than a drawing.
+impl Clone for Staged {
+    fn clone(&self) -> Self {
+        Staged {
+            model: self.model.clone(),
+            form_ids: self.form_ids.clone(),
+            instance_ids: self.instance_ids.clone(),
+            displayed: None,
+            level: self.level,
+            elevations: self.elevations.clone(),
+            planes: self.planes.clone(),
+            room: self.room,
+            lines: self.lines.clone(),
+            model_lines: self.model_lines.clone(),
+            seen: self.seen,
+        }
+    }
+}
+
 /// How far the elevations stand outside what they look at.
 const OUTSIDE: f64 = 1000.0;
 
@@ -302,10 +322,12 @@ pub fn stage(mut m: Model, family: &Family, values: &BTreeMap<String, Val>, show
             near: None,
             depth: None,
             crop: None,
+            crop_visible: true,
             reference: None,
             mark: None,
             graphics: crate::graphics::Graphics::default(),
             underlay: None,
+            scope_box: None,
         };
         elevations.push((side, m.insert(Element::Elevation(section)), start));
     }
@@ -444,12 +466,12 @@ impl Staged {
     /// only they change.
     ///
     /// The room fitted; then, in a plan or the ceiling plan, every elevation mark the picture leaves out or cuts at its edge
-    /// (its name reaches past the room, beyond a narrow view's side: UI-1) brought wholly in, as Revit's template shows all
-    /// four (UI-3): the frame shrunk about what the marks and the room take, in a few passes, as lettering keeps its size on
+    /// (its name reaches past the room, beyond a narrow view's side) brought wholly in, as a default plan shows all
+    /// four: the frame shrunk about what the marks and the room take, in a few passes, as lettering keeps its size on
     /// paper while the frame shrinks. A view that shows them all keeps the room's frame. An elevation makes room for its levels'
     /// names by itself (`frame`), and its planes run from edge to edge of the picture, their names along its top, whatever the
     /// frame.
-    pub fn fitted(&self, which: Which, width: u32, height: u32) -> View {
+    pub fn fitted(&mut self, which: Which, width: u32, height: u32) -> View {
         const MARGIN: f32 = 8.0;
         // Shrunk no further than this much of the room's frame, whatever a pass asks.
         const LEAST: f64 = 0.05;
@@ -463,7 +485,7 @@ impl Staged {
             return room;
         }
         let (lo, hi) = ((MARGIN, MARGIN), (w - MARGIN, h - MARGIN));
-        // Each elevation mark's box (its ring, arrow and name) in a frame: worked out, never drawn (UI-3b).
+        // Each elevation mark's box (its ring, arrow and name) in a frame: worked out, never drawn.
         let marks: Vec<&crate::model::Section> = self
             .elevations
             .iter()
@@ -476,7 +498,7 @@ impl Staged {
             marks
                 .iter()
                 .flat_map(|m| {
-                    let r = render::elevation_mark_box(v, m);
+                    let r = render::elevation_mark_box(v, &self.model, m, 1.0);
                     [(r[0], r[1]), (r[2], r[3])]
                 })
                 .collect()
@@ -484,7 +506,7 @@ impl Staged {
         let cut = |pts: &[(f32, f32)]| {
             pts.iter().any(|p| !(p.0.is_finite() && p.1.is_finite()) || p.0 < lo.0 || p.1 < lo.1 || p.0 > hi.0 || p.1 > hi.1)
         };
-        // UI-3b: every mark, as Revit's template shows all four; a frame that holds them all whole stays as it is.
+        // Every mark, all four; a frame that holds them all whole stays as it is.
         if !cut(&boxes(&room)) {
             return room;
         }
@@ -556,27 +578,20 @@ impl Staged {
     /// The family's reference line drawn nearest point `q` of view `which` (mm), within `reach` mm of it: its place in the
     /// family's `lines`. A line seen end on is a point there, and is picked as one.
     pub fn line_at(&self, which: Which, q: P2, reach: f64) -> Option<usize> {
-        self.lines
+        self.lines_at(which, q, reach).first().copied()
+    }
+
+    /// Every reference line drawn within `reach` mm of `q` in `which`, nearest first, by its place in the family.
+    pub fn lines_at(&self, which: Which, q: P2, reach: f64) -> Vec<usize> {
+        let mut near: Vec<(usize, f64)> = self
+            .lines
             .iter()
             .enumerate()
             .map(|(i, (a, b))| (i, geom::dist_to_segment(q, self.to_view(which, *a), self.to_view(which, *b))))
             .filter(|(_, d)| d.is_finite() && *d <= reach)
-            .min_by(|x, y| x.1.total_cmp(&y.1))
-            .map(|(i, _)| i)
-    }
-
-    /// Every reference line within `reach` of the view point, nearest first. Equal distances keep the family's line order.
-    pub fn lines_at(&self, which: Which, q: P2, reach: f64) -> Vec<usize> {
-        nearest_first(
-            self.lines
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (a, b))| {
-                    let distance = geom::dist_to_segment(q, self.to_view(which, *a), self.to_view(which, *b));
-                    (distance.is_finite() && distance <= reach).then_some((i, distance))
-                })
-                .collect(),
-        )
+            .collect();
+        near.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        near.into_iter().map(|(i, _)| i).collect()
     }
 
     /// The family's plane a reference plane of the scratch model drawn by `owner` stands for: Ref. Level for the level an
@@ -1416,7 +1431,7 @@ mod tests {
         (-2..=2).any(|dx| (-2..=2).any(|dy| green(pixel(s, (at.0 + dx as f32, at.1 + dy as f32)))))
     }
 
-    /// FE-18: a family's plan sees every form whatever its height until its View Range is set (`seen`); then, as a project's
+    /// A family's plan sees every form whatever its height until its View Range is set (`seen`); then, as a project's
     /// plan, only what lies between its view depth and its top.
     #[test]
     fn a_plan_sees_every_form_until_its_view_range_is_set_and_then_what_lies_within_it() {
@@ -2107,7 +2122,7 @@ mod tests {
 
     /// A box family's planes, the datums with Left, Right, Front, Back and Top of its own, drawn in every view: no plane's
     /// name lies on any plane's trace, its own or another's.
-    /// UI-1: fitted, no elevation mark (its name with it) is cut at a plan's edge, in a narrow window as in a wide one: each is
+    /// Fitted, no elevation mark (its name with it) is cut at a plan's edge, in a narrow window as in a wide one: each is
     /// wholly inside, 8 px clear of the edges, or wholly outside; a wide one keeps the room's frame. An elevation draws all it
     /// draws inside its picture.
     #[test]
@@ -2134,7 +2149,7 @@ mod tests {
                     }
                 }
                 assert_eq!(marks.len(), 4, "{which:?}: four marks");
-                // UI-3: all four shown, each whole, as Revit's template shows them.
+                // All four shown, each whole.
                 for (id, pts) in &marks {
                     let within = |p: &(f32, f32)| (7.5..=wf - 7.5).contains(&p.0) && (7.5..=hf - 7.5).contains(&p.1);
                     assert!(pts.iter().all(within), "{which:?} {w}x{h}: mark {id} not wholly in");
@@ -2169,7 +2184,7 @@ mod tests {
         assert!(refitted > 0, "a narrow view is refitted");
     }
 
-    /// UI-1 review: across a sweep of pane sizes, a plan's fit cuts no elevation mark, one the room's frame hid that a refit
+    /// Across a sweep of pane sizes, a plan's fit cuts no elevation mark, one the room's frame hid that a refit
     /// brings partly in included.
     #[test]
     fn no_pane_size_leaves_a_mark_cut() {
@@ -2280,7 +2295,7 @@ mod tests {
         }
     }
 
-    /// UI-3: in a plan, no reference plane's name runs into an elevation mark (its ring, its arrow or its name): the datums'
+    /// In a plan, no reference plane's name runs into an elevation mark (its ring, its arrow or its name): the datums'
     /// at a family's default views, and a plane's drawn close to a mark, across pane sizes.
     #[test]
     fn no_plane_name_runs_into_an_elevation_mark() {
@@ -2351,7 +2366,7 @@ mod tests {
         }
     }
 
-    /// UI-3 review: a name lettered beside its trace, crowded off both its ends, leaves the trace whole; only one slid in along
+    /// A name lettered beside its trace, crowded off both its ends, leaves the trace whole; only one slid in along
     /// it cuts it.
     #[test]
     fn a_name_beside_its_trace_leaves_it_whole() {
@@ -2394,7 +2409,7 @@ mod tests {
         assert!(named.values().all(|l| (l - longest(&bare)).abs() < 1.0), "named {named:?} against bare {bare:?}");
     }
 
-    /// UI-3b: in a narrow plan no reference plane's name lies over a form's drawn lines: a form's outline is in a name's way
+    /// In a narrow plan no reference plane's name lies over a form's drawn lines: a form's outline is in a name's way
     /// as an elevation mark is.
     #[test]
     fn no_plane_name_lies_over_a_forms_lines_in_a_narrow_plan() {
@@ -2444,10 +2459,10 @@ mod tests {
         }
     }
 
-    /// UI-3b review: a pane too small to hold a mark keeps the room's frame, of a finite scale, never one of none.
+    /// A pane too small to hold a mark keeps the room's frame, of a finite scale, never one of none.
     #[test]
     fn a_tiny_plan_keeps_a_finite_frame() {
-        let st = staged(&boxed(0.0, 900.0));
+        let mut st = staged(&boxed(0.0, 900.0));
         for (w, h) in [(1, 1), (16, 16), (10, 300), (300, 10), (40, 40)] {
             let v = st.fitted(Which::Plan, w, h);
             assert!(v.scale.is_finite() && v.cx.is_finite() && v.cy.is_finite(), "{w}x{h}: {v:?}");

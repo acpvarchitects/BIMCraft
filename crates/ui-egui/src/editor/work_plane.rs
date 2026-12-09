@@ -33,7 +33,7 @@ pub(crate) enum Then {
     Sketch,
     /// Create > Extrusion, Blend, Revolve, Sweep or Swept Blend (`kind`), solid or `void`: sketch mode on it (F5, F6).
     Create { kind: bimcraft_core::family::forms::FormKind, void: bool },
-    /// A sweep's Sketch Path or Edit Profile (FE-27): that part opened in its mode, on its own plane (the view's work plane
+    /// A sweep's Sketch Path or Edit Profile: that part opened in its mode, on its own plane (the view's work plane
     /// left as it is).
     Part(super::sketch::Part, bool),
 }
@@ -97,7 +97,7 @@ impl FamilyEditor {
     /// The Work Plane dialog opened for `target`, Name on the plane it has now.
     pub(crate) fn open_work_plane_dialog(&mut self, target: Target) {
         // A sweep's profile is drawn on the plane square to its path where it is shown: it has no work plane of its own to
-        // set, and setting the sketch's would move the path, and the plane, under it (FE-27).
+        // set, and setting the sketch's would move the path, and the plane, under it.
         if target == Target::Sketch
             && self.sketch.as_ref().and_then(|s| s.nested.as_ref()).is_some_and(|n| n.part != super::sketch::Part::Main)
         {

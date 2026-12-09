@@ -7,6 +7,7 @@
 //! halfway with its edges whole while what stands in front of it still hides it. A void, never seen, is drawn see-through
 //! while it is selected. A reference plane or line selected in a plan or an elevation is laid over the picture in the
 //! selection's colour, depth tested as the work plane is (`view3d::PlaneMark`).
+use super::select_box::Picked;
 use super::*;
 use bimcraft_core::family::views::Part;
 use bimcraft_core::ids::Guid;
@@ -82,11 +83,22 @@ impl FamilyEditor {
         }
         let selected = self.selected_3d();
         let hovered = self.views.hover3d.and_then(|(_, _, p)| p).map(Lit::Part).filter(|h| !selected.contains(h));
+        let chain: Vec<Lit> = self
+            .views
+            .chain_members()
+            .into_iter()
+            .filter_map(|p| match p {
+                Picked::Line(g) => Some(Lit::Line(g)),
+                _ => None,
+            })
+            .filter(|h| !selected.contains(h))
+            .collect();
         let colour = |c: Color32| Rgb(c.r(), c.g(), c.b());
         selected
             .into_iter()
             .map(|s| (s, colour(crate::style::canvas_pal().accent)))
             .chain(hovered.map(|h| (h, colour(crate::style::canvas_pal().hover))))
+            .chain(chain.into_iter().map(|h| (h, colour(crate::style::canvas_pal().hover))))
             .collect()
     }
 
@@ -239,6 +251,7 @@ impl FamilyEditor {
             display: self.views.kept.display,
             work_plane: None,
             background: Default::default(),
+            scope_box: None,
         }));
         let look = bimcraft_core::graphics::Look::of(m, view);
         let visible_parts = part.iter().filter_map(|(id, p)| look.shows(*id).then_some(*p)).collect();
@@ -449,7 +462,7 @@ fn datum_mark(cam: &Camera, f: &Family, lit: Lit, c: Color32, extents: ([f64; 3]
 const BOX_GROWS: (f64, f64) = (0.05, 50.0);
 
 impl BimApp {
-    /// Selection Box (BX, FE-23a), as the project's: {3D} cut to a box round the forms and nested instances selected, a little
+    /// Selection Box, as the project's: {3D} cut to a box round the forms and nested instances selected, a little
     /// bigger, and opened. With nothing selected, a box it keeps is taken away; with none, a note says what to select. The
     /// box is the view's for the session, as its other graphics are (`view_graphics.rs`): not saved, no step of the history.
     pub(crate) fn family_selection_box(&mut self) {

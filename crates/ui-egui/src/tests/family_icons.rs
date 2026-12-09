@@ -1,10 +1,10 @@
-//! The Family Editor's Create tab, each tool with an icon of its own (UI-4): the six forms, which shared Create Form's, Model
+//! The Family Editor's Create tab, each tool with an icon of its own: the six forms, which shared Create Form's, Model
 //! Text, Connector and Show; Reference Plane and Set take the icons the project's own tools have.
 
 use super::*;
 use crate::icons::Icon;
 
-/// The icons UI-4 drew, in the Create tab's order.
+/// The Create tab's own icons, in its order.
 const DRAWN: [Icon; 9] = [
     Icon::Extrusion,
     Icon::Blend,
@@ -32,10 +32,10 @@ fn a_selected_forms_properties_show_its_own_tools_icon() {
 }
 
 /// The Create tab in both profiles and the three looks, and a sheet of the new icons at the ribbon's size, at a list's and
-/// enlarged four times: saved where `BIMCRAFT_UI4_DUMP` says (only then).
+/// enlarged four times: saved where `BIMCRAFT_FAMILY_CREATE_ICONS_DUMP` says (only then).
 #[test]
 fn family_create_tab_icons_screenshots() {
-    let Ok(dir) = std::env::var("BIMCRAFT_UI4_DUMP") else { return };
+    let Ok(dir) = std::env::var("BIMCRAFT_FAMILY_CREATE_ICONS_DUMP") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::path::Path::new(&dir);
     let script = super::family_drag_move::family_with("");
@@ -49,7 +49,7 @@ fn family_create_tab_icons_screenshots() {
             for _ in 0..3 {
                 h.run();
             }
-            h.render().unwrap().save(dir.join(format!("ui4-create-{profile}-{look}.png"))).unwrap();
+            h.render().unwrap().save(dir.join(format!("create-icons-{profile}-{look}.png"))).unwrap();
         }
     }
     for (name, ink, paper) in [
@@ -68,6 +68,6 @@ fn family_create_tab_icons_screenshots() {
             }
         });
         h.run();
-        h.render().unwrap().save(dir.join(format!("ui4-sheet-{name}.png"))).unwrap();
+        h.render().unwrap().save(dir.join(format!("create-icons-sheet-{name}.png"))).unwrap();
     }
 }

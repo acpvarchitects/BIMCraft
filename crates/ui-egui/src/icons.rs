@@ -1,12 +1,13 @@
-//! The icons: monochrome, original BIMCraft artwork on a 24 × 24 grid. A single 1.5 pt pen is
-//! used at every display size; compact glyphs leave out secondary details at 19 pt and below. Shapes
-//! are centred in the smaller dimension of their allocation, including tall or wide rectangles. No
-//! fill, embedded colour or third-party assets are used. The `icon_catalog` example exports these
-//! outlines for review.
+//! BIMCraft's icon catalog. The desktop paints the large SVG above 19 points and the separately
+//! drawn compact SVG at smaller sizes. Both use the caller's ink. The original 24-point outlines
+//! are also available to clients of the geometry API and the JSON catalog exporter.
+
+mod svg;
 
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use std::f32::consts::TAU;
 
+/// Stroke of the original 24-point outline catalog.
 pub const STROKE_WIDTH: f32 = 1.5;
 
 macro_rules! icon_names {
@@ -15,6 +16,13 @@ macro_rules! icon_names {
         pub enum Icon { $($name),* }
         impl Icon {
             pub const ALL: &'static [Self] = &[$(Self::$name),*];
+            /// Editable artwork used by the desktop and the SVG catalog exporter.
+            pub const fn svg(self, compact: bool) -> &'static str {
+                match (self, compact) {
+                    $((Self::$name, true) => include_str!(concat!("../assets/icons/16/", stringify!($name), ".svg")),
+                      (Self::$name, false) => include_str!(concat!("../assets/icons/32/", stringify!($name), ".svg")),)*
+                }
+            }
             pub const fn name(self) -> &'static str {
                 match self { $(Self::$name => stringify!($name)),* }
             }
@@ -78,6 +86,7 @@ icon_names! {
     View3D,
     Section,
     DetailView,
+    ScopeBox,
     Elevation,
     Camera,
     Sheet,
@@ -143,6 +152,8 @@ icon_names! {
     Ceiling,
     Shaft,
     Mass,
+    FromMap,
+    Shell,
     SlopeArrow,
     ModifySubElements,
     AddPoint,
@@ -159,6 +170,7 @@ icon_names! {
     Link,
     PointCloud,
     ImportCad,
+    Image,
     LinkCad,
     Parameters,
     ProjectInfo,
@@ -269,7 +281,7 @@ icon_names! {
     Stop,
 }
 
-/// A single unfilled contour in grid coordinates, shared by egui and the catalog.
+/// One contour of the original outline catalog in 24-point grid coordinates.
 #[derive(Clone, Debug)]
 pub struct Outline {
     pub points: Vec<Pos2>,
@@ -873,6 +885,22 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.circle((18.0, 17.5), 3.5);
             g.line(&[(15.0, 13.0), (16.2, 15.3)]);
         }
+        Icon::ScopeBox => {
+            // A scope box: an outline of dashes, and a grip at one corner.
+            for (a, b) in [
+                ((3.0, 5.0), (8.0, 5.0)),
+                ((11.0, 5.0), (16.0, 5.0)),
+                ((19.0, 5.0), (19.0, 10.0)),
+                ((19.0, 13.0), (19.0, 19.0)),
+                ((16.0, 19.0), (11.0, 19.0)),
+                ((8.0, 19.0), (3.0, 19.0)),
+                ((3.0, 16.0), (3.0, 11.0)),
+                ((3.0, 8.0), (3.0, 5.0)),
+            ] {
+                g.line(&[a, b]);
+            }
+            g.closed(&[(17.0, 3.0), (21.0, 3.0), (21.0, 7.0), (17.0, 7.0)]);
+        }
         Icon::Elevation => {
             // An elevation direction marker, with the triangle above the circular head.
             g.closed(&[(7.0, 10.0), (12.0, 3.0), (17.0, 10.0)]);
@@ -1429,6 +1457,18 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.line(&[(4.0, 4.0), (20.0, 20.0)]);
             g.line(&[(20.0, 4.0), (4.0, 20.0)]);
         }
+        Icon::FromMap => {
+            // Buildings, as a map of them: three blocks of different heights.
+            g.closed(&[(3.0, 21.0), (3.0, 12.0), (9.0, 12.0), (9.0, 21.0)]);
+            g.closed(&[(9.0, 21.0), (9.0, 5.0), (15.0, 5.0), (15.0, 21.0)]);
+            g.closed(&[(15.0, 21.0), (15.0, 14.0), (21.0, 14.0), (21.0, 21.0)]);
+        }
+        Icon::Shell => {
+            // A house: walls, a floor across them and a hipped roof.
+            g.closed(&[(4.0, 12.0), (4.0, 20.0), (20.0, 20.0), (20.0, 12.0)]);
+            g.line(&[(2.0, 12.0), (12.0, 4.0), (22.0, 12.0)]);
+            g.line(&[(4.0, 16.0), (20.0, 16.0)]);
+        }
         Icon::Mass => {
             // A rectangular volume with parallel receding edges.
             g.closed(&[(4.0, 9.0), (15.0, 9.0), (15.0, 20.0), (4.0, 20.0)]);
@@ -1545,6 +1585,12 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.line(&[(15.0, 3.0), (15.0, 8.0), (20.0, 8.0)]);
             g.closed(&[(7.0, 11.0), (17.0, 11.0), (17.0, 18.0), (7.0, 18.0)]);
             g.line(&[(12.0, 11.0), (12.0, 14.5)]);
+        }
+        Icon::Image => {
+            // A postcard: a landscape, a rolling hill under the sky.
+            g.closed(&[(3.0, 5.0), (21.0, 5.0), (21.0, 19.0), (3.0, 19.0)]);
+            g.cubic([(3.0, 15.0), (6.5, 11.0), (10.5, 10.8), (14.2, 13.4)]);
+            g.cubic([(14.2, 13.4), (16.6, 15.0), (18.8, 14.6), (21.0, 12.6)]);
         }
         Icon::LinkCad => {
             // The drawing's sheet, and a chain's link through its foot.
@@ -2300,7 +2346,7 @@ impl Glyph {
     }
 }
 
-/// Fit an icon without distortion; keep one pen weight across all strokes.
+/// Fit the original line-only geometry to a rectangle with a constant-width pen.
 pub fn shapes(icon: Icon, rect: Rect, ink: Color32) -> Vec<Shape> {
     let side = rect.width().min(rect.height());
     if !side.is_finite() || side <= 0.0 || !rect.min.is_finite() || !rect.max.is_finite() {
@@ -2318,8 +2364,9 @@ pub fn shapes(icon: Icon, rect: Rect, ink: Color32) -> Vec<Shape> {
         .collect()
 }
 
+/// Paint the optical size appropriate to the allocation, centered without distortion.
 pub fn paint(painter: &Painter, icon: Icon, rect: Rect, ink: Color32) {
-    painter.extend(shapes(icon, rect, ink));
+    svg::paint(painter, icon, rect, ink);
 }
 
 #[cfg(test)]

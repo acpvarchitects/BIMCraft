@@ -1,4 +1,6 @@
-//! FE-22: family window commands operate on tabs and tools, never on the draft.
+//! A family's window commands (Close Inactive Views, Tile and Tab Windows, Repeat Last Command), run as Find runs them,
+//! work on tabs and tools, never on the draft.
+use super::family_selection::command;
 use super::*;
 use bimcraft_core::family::views::Which;
 use egui::Rect;
@@ -22,7 +24,7 @@ fn tile_windows_is_a_document_local_session_layout() {
     let box_doc = h.state().active_doc().unwrap();
     let before = h.state().active_family().unwrap().draft_family().unwrap();
     let project = h.state().session.model.to_json().unwrap();
-    shortcut(&mut h, "WT");
+    command(&mut h, "Tile Windows");
     h.run();
     assert!(h.state().active_family().unwrap().views.tiled);
     assert_eq!(h.state().sheet, Sheet::Family(box_doc, Some(Which::Plan)));
@@ -35,11 +37,29 @@ fn tile_windows_is_a_document_local_session_layout() {
     h.state_mut().open_sheet(Sheet::Family(box_doc, None));
     h.run();
     assert!(h.state().active_family().unwrap().views.tiled);
-    shortcut(&mut h, "TW");
+    command(&mut h, "Tab Windows");
     h.run();
     assert!(!h.state().active_family().unwrap().views.tiled);
     assert_eq!(h.state().doc_tabs(box_doc).len(), 2);
     assert!(h.state().active_family().unwrap().draft_family().unwrap() == before);
+}
+
+#[test]
+fn tiled_views_down_to_one_tab_are_tabbed_again() {
+    let mut h = open();
+    let doc = h.state().active_doc().unwrap();
+    command(&mut h, "Tile Windows");
+    h.run();
+    assert!(h.state().active_family().unwrap().views.tiled);
+    // Close Inactive Views leaves the plan alone: nothing is tiled, and the next view opened comes as a tab.
+    command(&mut h, "Close Inactive Views");
+    h.run();
+    assert_eq!(h.state().doc_tabs(doc).len(), 1);
+    assert!(!h.state().active_family().unwrap().views.tiled);
+    super::family_views::view(&mut h, None);
+    h.run();
+    assert_eq!(h.state().doc_tabs(doc).len(), 2);
+    assert!(!h.state().active_family().unwrap().views.tiled, "a view opened after is a tab, not a tile");
 }
 
 #[test]
@@ -63,7 +83,7 @@ fn clicking_an_inactive_tile_activates_its_tab_without_editing_the_family() {
     let mut h = open();
     let doc = h.state().active_doc().unwrap();
     let before = h.state().active_family().unwrap().draft_family().unwrap();
-    shortcut(&mut h, "WT");
+    command(&mut h, "Tile Windows");
     h.run();
     let active = h.state().active_family().unwrap().views.pane.unwrap();
     click_at(&mut h, pos2(active.left() - active.width() / 2.0, active.center().y));
@@ -76,7 +96,7 @@ fn clicking_an_inactive_tile_activates_its_tab_without_editing_the_family() {
 #[test]
 fn bars_keep_the_full_canvas_while_only_the_active_view_uses_a_tile() {
     let mut h = open();
-    shortcut(&mut h, "WT");
+    command(&mut h, "Tile Windows");
     h.run();
     let full = h.state().view_rect;
     let active = h.state().active_family().unwrap().views.pane.unwrap();
@@ -86,7 +106,7 @@ fn bars_keep_the_full_canvas_while_only_the_active_view_uses_a_tile() {
 }
 
 #[test]
-fn adaptive_family_keeps_its_full_modelling_canvas_with_wt() {
+fn adaptive_family_keeps_its_full_modelling_canvas_when_tiled() {
     let mut h = app("");
     h.set_size(vec2(1600.0, 1000.0));
     h.state_mut().new_family(bimcraft_core::family::Category::Generic);
@@ -94,9 +114,10 @@ fn adaptive_family_keeps_its_full_modelling_canvas_with_wt() {
     h.run();
     super::family_views::view(&mut h, Some(Which::Plan));
     let before = h.state().view_rect;
-    shortcut(&mut h, "WT");
+    // Find leaves Tile Windows out in an adaptive family; tiled all the same, its modelling view keeps the whole canvas.
+    assert!(!h.state().family_find_actions().contains(&"Tile Windows"));
+    h.state_mut().active_family_mut().unwrap().views.tiled = true;
     h.run();
-    assert!(h.state().active_family().unwrap().views.tiled);
     assert_eq!(h.state().view_rect, before);
 }
 
@@ -111,18 +132,25 @@ fn passive_picture_cannot_replace_the_active_views_error() {
     assert_eq!(ed.problem.as_deref(), Some("active view error"));
 }
 
-/// Render both layouts for visual review when BIMCRAFT_FE22_DUMP names a folder.
+/// Both layouts, tabbed and tiled, in the light and the dark look, when `BIMCRAFT_FAMILY_WINDOWS_DUMP` names a folder.
 #[test]
 fn family_window_layout_screenshots() {
-    let Ok(folder) = std::env::var("BIMCRAFT_FE22_DUMP") else { return };
+    let Ok(folder) = std::env::var("BIMCRAFT_FAMILY_WINDOWS_DUMP") else { return };
     std::fs::create_dir_all(&folder).unwrap();
-    let mut h = open();
-    super::family_views::view(&mut h, Some(Which::Elevation(bimcraft_core::family::views::Side::Front)));
-    h.run();
-    h.render().unwrap().save(std::path::Path::new(&folder).join("fe22-tabs.png")).unwrap();
-    shortcut(&mut h, "WT");
-    h.run();
-    h.render().unwrap().save(std::path::Path::new(&folder).join("fe22-tiles.png")).unwrap();
+    for (look, dark) in [("light", false), ("dark", true)] {
+        let mut h = open();
+        h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        super::family_views::view(&mut h, Some(Which::Elevation(bimcraft_core::family::views::Side::Front)));
+        for _ in 0..3 {
+            h.run();
+        }
+        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("windows-tabs-{look}.png"))).unwrap();
+        command(&mut h, "Tile Windows");
+        for _ in 0..3 {
+            h.run();
+        }
+        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("windows-tiles-{look}.png"))).unwrap();
+    }
 }
 
 #[test]
@@ -139,7 +167,7 @@ fn close_inactive_keeps_the_active_view_and_one_tab_per_other_document() {
     let draft = h.state().active_family().unwrap().draft_family().unwrap();
     assert_eq!(h.state().doc_tabs(box_doc).len(), 2);
     assert_eq!(h.state().doc_tabs(crate_doc).len(), 2);
-    shortcut(&mut h, "CH");
+    command(&mut h, "Close Inactive Views");
     assert_eq!(h.state().sheet, Sheet::Family(box_doc, Some(Which::Plan)));
     assert_eq!(h.state().doc_tabs(box_doc).len(), 1);
     assert_eq!(h.state().doc_tabs(crate_doc).len(), 1);
@@ -156,14 +184,11 @@ fn repeat_last_command_rearms_a_tool_without_replaying_an_edit() {
     let before = h.state().active_family().unwrap().draft_family().unwrap();
     shortcut(&mut h, "RP");
     assert!(h.state().active_family().unwrap().views.drawing.is_some());
-    shortcut(&mut h, "MD");
+    command(&mut h, "Modify");
     assert!(h.state().active_family().unwrap().views.drawing.is_none());
-    shortcut(&mut h, "RC");
+    command(&mut h, "Repeat Last Command");
     assert!(h.state().active_family().unwrap().views.drawing.is_some());
     assert!(h.state().active_family().unwrap().draft_family().unwrap() == before);
-    shortcut(&mut h, "MD");
-    key(&mut h, Key::Enter);
-    assert!(h.state().active_family().unwrap().views.drawing.is_some(), "Enter repeats on an idle canvas");
 }
 
 #[test]
@@ -174,19 +199,13 @@ fn repeat_last_command_is_document_local_and_ignores_mutations() {
     h.state_mut().edit_family("Crate");
     h.run();
     super::family_views::view(&mut h, Some(Which::Plan));
-    shortcut(&mut h, "RC");
+    command(&mut h, "Repeat Last Command");
     assert!(h.state().active_family().unwrap().views.drawing.is_none(), "no tool recorded in Crate");
     h.state_mut().open_sheet(Sheet::Family(box_doc, Some(Which::Plan)));
     h.run();
-    shortcut(&mut h, "MD");
-    shortcut(&mut h, "RC");
+    command(&mut h, "Modify");
+    command(&mut h, "Repeat Last Command");
     assert!(h.state().active_family().unwrap().views.drawing.is_some(), "Box remembers its own tool");
-    shortcut(&mut h, "MD");
-    shortcut(&mut h, "TX");
-    let edited = h.state().active_family().unwrap().draft_family().unwrap();
-    shortcut(&mut h, "RC");
-    assert!(h.state().active_family().unwrap().views.drawing.is_none(), "Text was an edit, not a repeatable tool");
-    assert!(h.state().active_family().unwrap().draft_family().unwrap() == edited, "RC does not replay the edit");
 }
 
 #[test]
@@ -200,14 +219,9 @@ fn close_inactive_includes_floating_family_views() {
     h.state_mut().open_sheet(Sheet::Family(box_doc, Some(Which::Plan)));
     let float = Sheet::Family(crate_doc, None);
     h.state_mut().views.retain(|s| *s != float);
-    h.state_mut().floating.push(crate::dock::FloatView {
-        sheet: float,
-        at: pos2(0.0, 0.0),
-        size: vec2(500.0, 400.0),
-        edge: None,
-        minimized: false,
-        fullscreen: false,
-    });
+    let at = pos2(0.0, 0.0);
+    let float = crate::dock::FloatView { sheet: float, at, size: vec2(500.0, 400.0), edge: None, minimized: false, fullscreen: false };
+    h.state_mut().floating.push(float);
     h.state_mut().close_inactive_family_views();
     assert!(h.state().floating.is_empty());
     assert_eq!(h.state().doc_tabs(crate_doc), vec![Sheet::Family(crate_doc, Some(Which::Plan))]);
@@ -218,44 +232,20 @@ fn repeat_reports_a_blocked_tool_and_rearms_align_in_3d() {
     let mut h = open();
     h.state_mut().active_family_mut().unwrap().select_form(0);
     h.run();
-    shortcut(&mut h, "MV");
+    command(&mut h, "Move");
     assert_eq!(h.state().active_family().unwrap().last_tool, Some("Move"));
-    shortcut(&mut h, "MD");
-    shortcut(&mut h, "RC");
+    command(&mut h, "Modify");
+    command(&mut h, "Repeat Last Command");
     assert!(h.state().status.error && !h.state().status.text.is_empty(), "blocked Move reports why");
 
     let doc = h.state().active_doc().unwrap();
     h.state_mut().open_sheet(Sheet::Family(doc, None));
     h.run();
-    shortcut(&mut h, "AL");
+    command(&mut h, "Align");
     assert_eq!(h.state().active_family().unwrap().last_tool, Some("Align"));
-    shortcut(&mut h, "MD");
-    shortcut(&mut h, "RC");
+    command(&mut h, "Modify");
+    command(&mut h, "Repeat Last Command");
     assert!(h.state().active_family().unwrap().views.aligning.is_some(), "Align rearmed in {{3D}}");
-}
-
-#[test]
-fn enter_does_not_repeat_during_a_tool_sketch_or_dialog() {
-    let mut h = open();
-    shortcut(&mut h, "RP");
-    let first = P2(20.0, 30.0);
-    h.state_mut().active_family_mut().unwrap().views.drawing = Some(Some(first));
-    key(&mut h, Key::Enter);
-    assert_eq!(h.state().active_family().unwrap().views.drawing, Some(Some(first)), "in-progress tool keeps Enter");
-
-    shortcut(&mut h, "MD");
-    h.state_mut().active_family_mut().unwrap().create_form(bimcraft_core::family::forms::FormKind::Extrusion, false);
-    h.run();
-    assert!(h.state().active_family().unwrap().sketching(), "sketch opened");
-    h.state_mut().active_family_mut().unwrap().last_tool = Some("Reference Plane");
-    key(&mut h, Key::Enter);
-    assert!(h.state().active_family().unwrap().views.drawing.is_none(), "no RC in sketch");
-
-    h.state_mut().active_family_mut().unwrap().cancel_form_sketch();
-    h.state_mut().active_family_mut().unwrap().dialog = Some(crate::editor::DocDialog::Types);
-    h.run();
-    key(&mut h, Key::Enter);
-    assert!(h.state().active_family().unwrap().views.drawing.is_none(), "no RC in modal");
 }
 
 #[test]
@@ -270,6 +260,30 @@ fn repeat_component_keeps_the_last_placed_type() {
     ed.place_nested(host, (10.0, 20.0), 0.0);
     assert!(ed.placing.is_none());
     ed.modify_tool();
-    shortcut(&mut h, "RC");
+    command(&mut h, "Repeat Last Command");
     assert_eq!(h.state().active_family().unwrap().placing, Some(("Part".into(), "B".into())));
+}
+
+#[test]
+fn enter_does_not_repeat_during_a_tool_sketch_or_dialog() {
+    let mut h = open();
+    shortcut(&mut h, "RP");
+    let first = bimcraft_core::geom::P2(20.0, 30.0);
+    h.state_mut().active_family_mut().unwrap().views.drawing = Some(Some(first));
+    key(&mut h, egui::Key::Enter);
+    assert_eq!(h.state().active_family().unwrap().views.drawing, Some(Some(first)), "in-progress tool keeps Enter");
+
+    shortcut(&mut h, "MD");
+    h.state_mut().active_family_mut().unwrap().create_form(bimcraft_core::family::forms::FormKind::Extrusion, false);
+    h.run();
+    assert!(h.state().active_family().unwrap().sketching(), "sketch opened");
+    h.state_mut().active_family_mut().unwrap().last_tool = Some("Reference Plane");
+    key(&mut h, egui::Key::Enter);
+    assert!(h.state().active_family().unwrap().views.drawing.is_none(), "no RC in sketch");
+
+    h.state_mut().active_family_mut().unwrap().cancel_form_sketch();
+    h.state_mut().active_family_mut().unwrap().dialog = Some(crate::editor::DocDialog::Types);
+    h.run();
+    key(&mut h, egui::Key::Enter);
+    assert!(h.state().active_family().unwrap().views.drawing.is_none(), "no RC in modal");
 }

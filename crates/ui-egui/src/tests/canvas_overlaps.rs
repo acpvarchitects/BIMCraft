@@ -1,6 +1,5 @@
-//! UI-3: what floats over a view keeps clear of what the view draws and of each other: a plane's name of an elevation mark,
-//! the drawing of the view-control bar and of the Options Bar's row, the Options Bar's card of nothing, the refusal card of
-//! the view-control bar.
+//! What floats over a view keeps clear of what the view draws and of each other: a plane's name of an elevation mark,
+//! the drawing of the view-control bar and of the Options Bar's row, the refusal card of the view-control bar.
 use super::family_views::view;
 use super::*;
 use bimcraft_core::family::views::{Side, Which};
@@ -24,7 +23,13 @@ fn a_tool_with_nothing_on_the_options_bar_shows_no_card() {
         assert_eq!(h.state().options_rect, egui::Rect::NOTHING, "{tool}: no card of nothing");
         key(&mut h, egui::Key::Escape);
     }
-    // A tool with options still has its card.
+}
+
+#[test]
+fn a_tool_with_options_keeps_its_card() {
+    let mut h = app(WALLS);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run();
     press(&mut h, "Architecture");
     press(&mut h, "Wall");
     for _ in 0..2 {
@@ -44,7 +49,7 @@ fn the_refusal_card_stands_above_the_view_control_bar() {
         for which in [Some(Which::Plan), None] {
             view(&mut h, which);
             h.run();
-            shortcut(&mut h, "TR");
+            super::family_selection::command(&mut h, "Move");
             for _ in 0..3 {
                 h.run();
             }
@@ -121,11 +126,11 @@ fn a_family_view_in_a_window_too_small_for_it_draws_without_a_panic() {
     }
 }
 
-/// Before and after: the new Generic family's views, a tool's Options Bar and a refusal, and a project's Join and Cut Geometry,
-/// when `BIMCRAFT_UI3_DUMP` names a folder.
+/// The new Generic family's views, a tool's Options Bar and a refusal (Move with nothing selected), when
+/// `BIMCRAFT_CANVAS_OVERLAPS_DUMP` names a folder.
 #[test]
-fn ui3_screenshots() {
-    let Ok(dir) = std::env::var("BIMCRAFT_UI3_DUMP") else { return };
+fn canvas_overlaps_screenshots() {
+    let Ok(dir) = std::env::var("BIMCRAFT_CANVAS_OVERLAPS_DUMP") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     for (prof, own) in [("bimcraft", true), ("rev", false)] {
         for (w, hgt) in [(1600.0, 1000.0), (1400.0, 900.0)] {
@@ -158,33 +163,32 @@ fn ui3_screenshots() {
             key(&mut h, egui::Key::Escape);
             key(&mut h, egui::Key::Escape);
             view(&mut h, Some(Which::Plan));
-            shortcut(&mut h, "TR");
+            super::family_selection::command(&mut h, "Move");
             shot(&mut h, "plan-refusal");
             view(&mut h, None);
-            shortcut(&mut h, "TR");
+            super::family_selection::command(&mut h, "Move");
             shot(&mut h, "3d-refusal");
         }
     }
 }
 
+/// A project's Join and Cut Geometry, which have nothing on the Options Bar, when `BIMCRAFT_CANVAS_OVERLAPS_DUMP` names a folder.
 #[test]
-fn ui3_project_join_screenshots() {
-    let Ok(dir) = std::env::var("BIMCRAFT_UI3_DUMP") else { return };
+fn project_join_screenshots() {
+    let Ok(dir) = std::env::var("BIMCRAFT_CANVAS_OVERLAPS_DUMP") else { return };
     std::fs::create_dir_all(&dir).unwrap();
-    for (prof, own) in [("rev", false)] {
-        let mut h = if own { bimcraft(WALLS) } else { app(WALLS) };
-        h.set_size(egui::vec2(1600.0, 1000.0));
-        h.run();
-        for label in ["Join Geometry", "Cut Geometry"] {
-            topmost(&mut h, "Modify");
-            press(&mut h, if label == "Join Geometry" { "Join" } else { "Cut" });
-            press(&mut h, label);
-            for _ in 0..3 {
-                h.run();
-            }
-            let name = label.replace(' ', "-");
-            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("{prof}-project-{name}.png"))).unwrap();
-            key(&mut h, egui::Key::Escape);
+    let mut h = app(WALLS);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run();
+    for label in ["Join Geometry", "Cut Geometry"] {
+        topmost(&mut h, "Modify");
+        press(&mut h, if label == "Join Geometry" { "Join" } else { "Cut" });
+        press(&mut h, label);
+        for _ in 0..3 {
+            h.run();
         }
+        let name = label.replace(' ', "-");
+        h.render().unwrap().save(std::path::Path::new(&dir).join(format!("project-{name}.png"))).unwrap();
+        key(&mut h, egui::Key::Escape);
     }
 }

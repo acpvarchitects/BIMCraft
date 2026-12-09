@@ -1,9 +1,11 @@
-//! FE-24, part 2: in the family's {3D} a Modify tool's point snaps on the work plane to what the view shows crossing it (the
-//! planes' traces, the reference and model lines and the forms' edges, seen square on to it), as a plan's does; Mirror - Pick
-//! Axis, Offset and Align pick references in the picture.
+//! In the family's {3D}, Mirror - Pick Axis, Offset and Align pick references in the picture: reference planes (the datums
+//! too), reference lines and the forms' edges as drawn. On the fork a Modify tool's point there also snaps on the work plane to
+//! what the view shows crossing it (the planes' traces, the reference and model lines and the forms' edges, seen square on to
+//! it), as a plan's does (FE-24).
 
 use super::family_drag_move::{EDGE, g, pick, status};
 use super::family_modify_3d::{in_3d, tool};
+use super::family_selection::command;
 use super::*;
 use crate::editor::modify::Tool as M;
 use crate::editor::select_box::Picked;
@@ -109,7 +111,7 @@ fn about(a: [f64; 4], b: [f64; 4]) -> bool {
 fn mirroring() -> Harness<'static, BimApp> {
     let mut h = zoomed();
     pick(&mut h, &[Picked::Form(0)]);
-    shortcut(&mut h, "MM");
+    command(&mut h, "Mirror - Pick Axis");
     super::family_drag_move::ed(&mut h).views.modify_options.mirror_copy = false;
     assert_eq!(tool(&h), Some(M::Mirror { draw: false, start: None }), "{}", status(&h));
     h
@@ -134,17 +136,18 @@ fn mirror_pick_axis_in_3d_takes_a_plane_a_reference_line_or_a_forms_edge() {
 #[test]
 fn mirror_pick_axis_in_3d_refuses_a_line_along_the_planes_normal_and_a_plane_parallel_to_it() {
     use super::family_drag_move::ed;
-    // An upright model line: square to Ref. Level, it is a point on it.
+    // An upright reference line, on Center (Front/Back): square to Ref. Level, it is a point on it.
     let mut h = mirroring();
-    ed(&mut h).model_lines.push(bimcraft_core::family::ModelLine {
+    ed(&mut h).lines.push(bimcraft_core::family::RefLine {
         guid: bimcraft_core::ids::Guid::new(),
-        start: [1400.0, -600.0, 0.0],
-        end: [1400.0, -600.0, 900.0],
+        start: [1400.0, 0.0, 0.0],
+        end: [1400.0, 0.0, 900.0],
+        host: bimcraft_core::family::PlaneRef::Plane(bimcraft_core::family::CENTER_FRONT_BACK),
         ..Default::default()
     });
     h.run();
     let before = extent(&h, 0);
-    click_off(&mut h, [1400.0, -600.0, 450.0]);
+    click_off(&mut h, [1400.0, 0.0, 450.0]);
     assert!(about(extent(&h, 0), before), "nothing mirrored");
     assert!(status(&h).contains("square to the work plane"), "{}", status(&h));
     // A plane level with Ref. Level, 600 over it: it crosses the plane nowhere.
@@ -172,7 +175,7 @@ fn click_on(h: &mut Harness<BimApp>, p: [f64; 3]) {
 /// Offset in hand in {3D}, its distance 300, moving (no copy).
 fn offsetting() -> Harness<'static, BimApp> {
     let mut h = zoomed();
-    shortcut(&mut h, "OF");
+    command(&mut h, "Offset");
     assert_eq!(tool(&h), Some(M::Offset), "{}", status(&h));
     super::family_drag_move::ed(&mut h).views.modify_options.offset_copy = false;
     h
@@ -212,7 +215,7 @@ fn offset_in_3d_refuses_a_forms_edge_saying_what_it_takes() {
 /// Align in hand in {3D}.
 fn aligning() -> Harness<'static, BimApp> {
     let mut h = zoomed();
-    shortcut(&mut h, "AL");
+    command(&mut h, "Align");
     assert!(super::family_views::editor(&h).views.aligning.is_some(), "Align in hand in {{3D}}: {}", status(&h));
     h
 }
@@ -257,11 +260,11 @@ fn align_in_3d_says_why_where_it_takes_nothing() {
 }
 
 /// Mirror - Pick Axis over Edge, Offset over the reference line and Align's padlock, in {3D} in the three looks, when
-/// `BIMCRAFT_FE24B_DUMP` names a folder.
+/// `BIMCRAFT_MODIFY_3D_REFERENCES_DUMP` names a folder.
 #[test]
 fn references_in_3d_screenshots() {
     use super::family_drag_move::family_with;
-    let Ok(dir) = std::env::var("BIMCRAFT_FE24B_DUMP") else { return };
+    let Ok(dir) = std::env::var("BIMCRAFT_MODIFY_3D_REFERENCES_DUMP") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     for (look, dark, light_canvas) in [("light", false, false), ("dark", true, false), ("dark-ui-light-canvas", true, true)] {
         for name in ["mirror", "offset", "align"] {
@@ -287,15 +290,15 @@ fn references_in_3d_screenshots() {
             let hover = match name {
                 "mirror" => {
                     pick(&mut h, &[Picked::Form(0)]);
-                    shortcut(&mut h, "MM");
+                    command(&mut h, "Mirror - Pick Axis");
                     [1000.0, 600.0, 0.0]
                 }
                 "offset" => {
-                    shortcut(&mut h, "OF");
+                    command(&mut h, "Offset");
                     [0.0, 1210.0, 0.0]
                 }
                 _ => {
-                    shortcut(&mut h, "AL");
+                    command(&mut h, "Align");
                     click_off(&mut h, [1000.0, 600.0, 0.0]);
                     click_off(&mut h, [500.0, 300.0, 300.0]);
                     [500.0, 300.0, 300.0]
@@ -306,7 +309,7 @@ fn references_in_3d_screenshots() {
             for _ in 0..3 {
                 h.run();
             }
-            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("fe24b-{name}-{look}.png"))).unwrap();
+            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("modify-3d-references-{name}-{look}.png"))).unwrap();
         }
     }
 }
@@ -385,7 +388,7 @@ fn top_onto_a_shelf(work: Option<[[f64; 3]; 3]>) -> (Harness<'static, BimApp>, O
         ed(&mut h).views.set_work_plane(bimcraft_core::family::PlaneRef::Plane(w));
         h.run();
     }
-    shortcut(&mut h, "AL");
+    command(&mut h, "Align");
     click_off(&mut h, [0.0, 800.0, 600.0]);
     // Box A's south edge on its top, running along x.
     click_off(&mut h, [300.0, 100.0, 300.0]);

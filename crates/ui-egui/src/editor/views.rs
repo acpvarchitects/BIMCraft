@@ -193,29 +193,21 @@ fn shift_symbol(y: &mut super::SymbolText, node: Option<SymbolNode>, d: P2) {
                 y.to = format!("{to}");
             }
         }
-        Part::Fill => match node {
-            Some(SymbolNode::Ring { ring, point }) => {
-                if let Ok(mut rings) = serde_json::from_str::<Vec<Vec<[f64; 2]>>>(&y.fill)
-                    && let Some(p) = rings.get_mut(ring).and_then(|r| r.get_mut(point))
-                {
-                    p[0] += d.0;
-                    p[1] += d.1;
-                    y.fill = serde_json::to_string(&rings).unwrap_or_default();
-                }
-            }
-            Some(_) => {}
-            None => {
-                if let Ok(mut rings) = serde_json::from_str::<Vec<Vec<[f64; 2]>>>(&y.fill) {
-                    for ring in &mut rings {
-                        for p in ring {
-                            p[0] += d.0;
-                            p[1] += d.1;
+        Part::Fill => {
+            if let Ok(mut rings) = super::text_loops(&y.fill) {
+                let by = |p: &mut [bimcraft_core::family::Expr; 2]| *p = [shifted(&p[0], d.0), shifted(&p[1], d.1)];
+                match node {
+                    Some(SymbolNode::Ring { ring, point }) => {
+                        if let Some(p) = rings.get_mut(ring).and_then(|r| r.get_mut(point)) {
+                            by(p);
                         }
                     }
-                    y.fill = serde_json::to_string(&rings).unwrap_or_default();
+                    Some(_) => {}
+                    None => rings.iter_mut().flatten().for_each(by),
                 }
+                y.fill = super::loops_text(&rings);
             }
-        },
+        }
         _ => {
             y.centre[0] = shifted_text(&y.centre[0], d.0);
             y.centre[1] = shifted_text(&y.centre[1], d.1);
@@ -388,7 +380,12 @@ pub(crate) struct Views {
     pub(crate) stack: Vec<Picked>,
     pub(crate) stack_at: usize,
     stack_key: Option<StackKey>,
-    /// Paste following the pointer (FE-14, `clipboard.rs`).
+    /// Tab's candidates for the reference lines and plane traces under the pointer: a chain, or one line.
+    pub(crate) chain_candidates: Vec<crate::chain::Candidate<Picked>>,
+    pub(crate) chain_index: usize,
+    pub(crate) chain_active: bool,
+    pub(crate) chain_view: Option<Which>,
+    /// Paste following the pointer (`clipboard.rs`).
     pub(crate) pasting: Option<super::clipboard::Pasting>,
     /// Paste Aligned to Selected Views' dialog, open.
     pub(crate) paste_views: Option<super::clipboard::PasteViews>,
@@ -516,6 +513,25 @@ pub(super) fn planes_under(drawing: &Drawing, staged: &Staged, at: (f32, f32)) -
     out
 }
 
+/// The family's reference lines as the chain builder sees them: their real 3D ends, so a chain joins only lines that
+/// actually meet in 3D, whatever the view shows.
+fn ref_line_chains(lines: &[RefLine]) -> Vec<bimcraft_core::chain::ChainLine<Picked, [f64; 3]>> {
+    use bimcraft_core::chain::{ChainEnds, ChainLine};
+    lines.iter().filter_map(|l| Some(ChainLine { key: Picked::Line(l.guid), ends: ChainEnds::of_segment(l.start, l.end)? })).collect()
+}
+
+/// The family's reference planes as traces in `which`: a plane the view looks at edge-on has none and joins nothing.
+fn ref_plane_chains(planes: &[RefPlane], st: &Staged, which: Which) -> Vec<bimcraft_core::chain::ChainLine<Picked>> {
+    use bimcraft_core::chain::{ChainEnds, ChainLine};
+    planes
+        .iter()
+        .filter_map(|p| {
+            let (a, b) = plane_trace(st, which, &p.frame())?;
+            Some(ChainLine { key: Picked::Plane(p.guid), ends: ChainEnds::of_line(a, b)? })
+        })
+        .collect()
+}
+
 /// A view drawn: what it was drawn of, its scratch model, its frame and drawing (to pick in) and its picture.
 pub(super) struct Cached {
     key: u64,
@@ -599,6 +615,40 @@ const PRESELECT: Color32 = Color32::from_rgb(110, 170, 240);
 pub(crate) const TINT: Color32 = crate::workplane::TINT;
 
 impl Views {
+    /// The things Tab is lighting: a chain of reference lines or planes, or none.
+    pub(crate) fn chain_members(&self) -> Vec<Picked> {
+        if !self.chain_active {
+            return Vec::new();
+        }
+        self.chain_candidates.get(self.chain_index).map(|c| c.members()).unwrap_or_default()
+    }
+
+    pub(crate) fn chain_clear(&mut self) -> bool {
+        let was = self.chain_active || !self.chain_candidates.is_empty();
+        self.chain_candidates.clear();
+        self.chain_index = 0;
+        self.chain_active = false;
+        self.chain_view = None;
+        was
+    }
+
+    pub(crate) fn chain_start3d(&mut self, list: Vec<crate::chain::Candidate<Picked>>, shift: bool) {
+        self.chain_index = if shift { list.len().saturating_sub(1) } else { 0 };
+        self.chain_candidates = list;
+        self.chain_active = !self.chain_candidates.is_empty();
+        self.chain_view = None;
+    }
+
+    pub(crate) fn chain_advance(&mut self, shift: bool) {
+        let n = self.chain_candidates.len();
+        if n == 0 {
+            self.chain_clear();
+            return;
+        }
+        self.chain_index = if shift { (self.chain_index + n - 1) % n } else { (self.chain_index + 1) % n };
+        self.chain_active = true;
+    }
+
     /// The work plane of the view shown.
     pub(crate) fn work_plane(&self) -> PlaneRef {
         self.work_planes.get(&self.shown).copied().unwrap_or_else(|| default_work_plane(self.shown))
@@ -613,6 +663,7 @@ impl Views {
     pub(crate) fn show(&mut self, which: Option<Which>) {
         if self.shown != which {
             self.shown = which;
+            self.chain_clear();
             self.drawing = None;
             self.picking = None;
             self.drag = None;
@@ -1261,6 +1312,7 @@ impl FamilyEditor {
         self.views.drawing = None;
         self.views.dimensioning = None;
         self.views.aligning = None;
+        self.views.witnessing = None;
     }
 
     pub(crate) fn start_symbol_draw(&mut self, kind: SymbolKind, fill_type: &str) {
@@ -1338,8 +1390,7 @@ impl FamilyEditor {
     fn place_fill(&mut self, points: &[P2], type_name: &str) {
         use super::Part;
         let mut t = super::SymbolText::blank(Part::Fill);
-        let ring = points.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>();
-        t.fill = serde_json::to_string(&vec![ring]).unwrap_or_default();
+        t.fill = points.iter().map(|p| format!("{}, {}", p.0, p.1)).collect::<Vec<_>>().join("\n");
         t.fill_type = type_name.to_string();
         self.symbols.push(t);
         let i = self.symbols.len() - 1;
@@ -1460,7 +1511,7 @@ impl FamilyEditor {
             let view = cache.view;
             let painter = ui.painter_at(pane);
             painter.rect_filled(pane, 0.0, crate::canvas::color(bimcraft_core::render::PAPER));
-            crate::canvas::paint(&painter, crate::canvas::Place::at(pane.min), &cache.drawing, &[], None, false, &[]);
+            crate::canvas::paint(&painter, crate::canvas::Place::at(pane.min), &cache.drawing, &[], None, thin, &[]);
             let problem = self.symbol_in_view(ui, &response, &painter, view, pane, which, &cache.staged);
             self.views.cache = Some(cache);
             self.zoom_and_pan(ui, &response, which, view.scale);
@@ -1507,11 +1558,41 @@ impl FamilyEditor {
                 }
             }
         }
-        // The planes under the pointer, and Tab stepping through them where several lie on one another (F10c).
+        // The planes under the pointer, and Tab stepping through them where several lie on one another (F10c); the
+        // reference lines there first, their tangent chain lighting all of it, then the planes' traces.
         let under =
             response.hover_pos().map(|p| planes_under(&c.drawing, &c.staged, (p.x - pane.min.x, p.y - pane.min.y))).unwrap_or_default();
         if under != self.views.under {
-            (self.views.under, self.views.cycle) = (under, 0);
+            (self.views.under, self.views.cycle) = (under.clone(), 0);
+        }
+        let reach = 6.0 / view.scale.max(1e-9);
+        let here = response.hover_pos().map(at_view);
+        let line_under: Vec<Picked> = here
+            .map(|q| c.staged.lines_at(which, q, reach))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|i| self.lines.get(i).map(|l| Picked::Line(l.guid)))
+            .collect();
+        let plane_under: Vec<Picked> = under.iter().map(|g| Picked::Plane(*g)).collect();
+        let under_all: Vec<Picked> = line_under.iter().chain(&plane_under).copied().collect();
+        // A chain stays while the pointer moves along it, and goes when it leaves, another view shows or a tool takes over.
+        let chain_ok = editable
+            && self.views.modify.is_none()
+            && self.views.drawing.is_none()
+            && self.views.picking.is_none()
+            && self.views.dimensioning.is_none()
+            && self.views.measuring.is_none()
+            && self.views.aligning.is_none()
+            && self.views.pivoting.is_none()
+            && self.sketch.is_none();
+        if self.views.chain_active {
+            let members: Vec<Picked> = self.views.chain_candidates.get(self.views.chain_index).map(|c| c.members()).unwrap_or_default();
+            if !chain_ok || self.views.chain_view != Some(which) || !under_all.iter().any(|p| members.contains(p)) {
+                self.views.chain_candidates.clear();
+                self.views.chain_index = 0;
+                self.views.chain_active = false;
+                self.views.chain_view = None;
+            }
         }
         let tab = response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab));
         if tab {
@@ -1520,8 +1601,49 @@ impl FamilyEditor {
                     m.surrender_focus(f);
                 }
             });
-            if !free_selection && self.views.under.len() > 1 {
-                self.views.cycle = (self.views.cycle + 1) % self.views.under.len();
+            let shift = ui.input(|i| i.modifiers.shift);
+            if !chain_ok {
+                // A tool in hand keeps Tab; only planes on one another still step under it, as they always have.
+                if !free_selection && self.views.under.len() > 1 {
+                    self.views.cycle = (self.views.cycle + 1) % self.views.under.len();
+                }
+            } else if self.views.chain_active {
+                let n = self.views.chain_candidates.len();
+                if n == 0 {
+                    self.views.chain_active = false;
+                } else {
+                    self.views.chain_index = if shift { (self.views.chain_index + n - 1) % n } else { (self.views.chain_index + 1) % n };
+                }
+            } else if line_under.is_empty() {
+                // Only planes under the pointer: Tab steps through them as it always has; with nothing in hand, the stack of
+                // everything under the pointer does (`step_stack`).
+                if !free_selection && self.views.under.len() > 1 {
+                    self.views.cycle = (self.views.cycle + 1) % self.views.under.len();
+                }
+            } else {
+                let line_lines = ref_line_chains(&self.lines);
+                let mut list = crate::chain::candidates3d(&line_under, 64, |_| line_lines.clone());
+                // Planes under the same pointer come after the lines: their chains and their singles.
+                let plane_lines = ref_plane_chains(&self.planes, &c.staged, which);
+                list.extend(crate::chain::candidates(&plane_under, 64, |_| plane_lines.clone()));
+                list.truncate(64);
+                // With nothing in hand, lines that make no chain are left to the stack's Tab, which steps through them in turn.
+                if list.is_empty() || (free_selection && !list.iter().any(|c| c.is_chain())) {
+                    if !free_selection && self.views.under.len() > 1 {
+                        self.views.cycle = (self.views.cycle + 1) % self.views.under.len();
+                    }
+                } else {
+                    self.views.chain_index = if shift { list.len().saturating_sub(1) } else { 0 };
+                    self.views.chain_candidates = list;
+                    self.views.chain_active = true;
+                    self.views.chain_view = Some(which);
+                }
+            }
+            if let Some(candidate) = self.views.chain_candidates.get(self.views.chain_index)
+                && candidate.is_chain()
+            {
+                let n = candidate.members().len();
+                self.views.said = Some(crate::chain::status(n, candidate.truncated()));
             }
         }
         let (under, cycle) = (self.views.under.clone(), self.views.cycle);
@@ -1530,8 +1652,28 @@ impl FamilyEditor {
             let here = planes_under(drawing, staged, (p.x - pane.min.x, p.y - pane.min.y));
             if !free_selection && here.len() > 1 && here == under { here.get(cycle % here.len()).copied() } else { here.first().copied() }
         };
-        // Where several planes lie on one another, the one a click would take, lit.
-        if editable && !free_selection && under.len() > 1 {
+        // What Tab lit: every line of the chain, or (when nothing does) the plane under several others.
+        if editable && self.views.chain_active {
+            let members: Vec<Picked> = self.views.chain_candidates.get(self.views.chain_index).map(|c| c.members()).unwrap_or_default();
+            for p in members {
+                match p {
+                    Picked::Plane(g) => {
+                        for s in plane_strokes(&c.drawing, &c.staged, g, pane.min) {
+                            painter.line_segment(s, Stroke::new(2.0, PRESELECT));
+                        }
+                    }
+                    Picked::Line(g) => {
+                        if let Some(l) = self.lines.iter().find(|l| l.guid == g) {
+                            painter.line_segment(
+                                [screen(c.staged.to_view(which, l.start)), screen(c.staged.to_view(which, l.end))],
+                                Stroke::new(2.0, PRESELECT),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else if editable && !free_selection && under.len() > 1 {
             for s in plane_strokes(&c.drawing, &c.staged, under[cycle % under.len()], pane.min) {
                 painter.line_segment(s, Stroke::new(2.0, PRESELECT));
             }
@@ -1924,7 +2066,8 @@ impl FamilyEditor {
                 let hits = scene.as_ref().map(|s| s.stack(p, pins, &is_pinned)).unwrap_or_default();
                 self.views.set_stack(key, hits);
             }
-            if tab {
+            // Tab steps the stack, unless it lit a chain of reference lines or planes.
+            if tab && !self.views.chain_active {
                 self.views.step_stack();
             }
         }
@@ -2974,7 +3117,15 @@ impl FamilyEditor {
         // Select Pinned Elements off (FE-17): a click on what is pinned is one on nothing.
         let select = select.map(|hit| hit.filter(|p| pins || !is_pinned(*p)));
         if let Some(hit) = select {
-            self.click_select(hit, crate::canvas::click_modifiers(ui));
+            let mods = crate::canvas::click_modifiers(ui);
+            let chain = self.views.chain_members();
+            if !chain.is_empty() && hit.is_some_and(|h| chain.contains(&h)) {
+                self.selection.apply(&chain, super::select_box::How::of(mods));
+                self.views.chain_clear();
+            } else {
+                self.views.chain_clear();
+                self.click_select(hit, mods);
+            }
         }
         // A paste's click (FE-14).
         if let Some(q) = paste_at {
@@ -3145,13 +3296,12 @@ fn snap_targets(
 
 impl FamilyEditor {
     /// Where a point of view `which` lands: on the family's planes, reference lines, symbols and forms, the same snaps the
-    /// project has; `avoid` names what is moving and lends nothing, `from` are the points picked so far, `square` keeps a
-    /// step from the last of them.
+    /// project has; `avoid` names what is moving and lends nothing, `from` are the points picked so far, `square` keeps a step
+    /// from the last of them. A copy in hand snaps by the family as it began: the draft holds the copy, which would catch it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn snap_in_view(&self, st: &Staged, which: Which, view: &View, q: P2, from: &[P2], square: bool, avoid: &[Picked]) -> P2 {
         // A copy in hand snaps by the family as it began: the draft holds the copy, which would catch it.
         let Ok(f) = self.views.moving.as_ref().filter(|d| d.copy).map_or_else(|| self.family(), |d| d.began.clone()) else { return q };
-
         let values = self.values();
         // Shift keeps the drag square from where it began; a snap off the axis would break that, so it is not asked for.
         if square && let Some(base) = from.last().copied() {

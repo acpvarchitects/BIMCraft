@@ -989,6 +989,14 @@ impl BimApp {
                         if big_button(ui, Icon::PointElement, msg!("Dot"), false, tip).clicked() {
                             ed.add_symbol(Part::Dot);
                         }
+                        // Sketched as closed loops on Ref. Level in a plan; its pattern and colour are its Properties'.
+                        let tip = msg!("Filled Region: an area the family's plans fill, under their lines, sketched as closed loops");
+                        let on = ed.sketch.as_ref().is_some_and(|s| s.region.is_some());
+                        if big_button(ui, Icon::FilledRegion, msg!("Filled Region"), on, tip).clicked()
+                            && let Err(e) = ed.region_sketch(None)
+                        {
+                            self.status = Status { text: e, error: true };
+                        }
                     });
                 }
             }
@@ -1345,6 +1353,18 @@ impl BimApp {
                     if let Some(i) = ed.selected_nested() {
                         visibility_panel(ui, ed, super::visibility::Target::Nested(i));
                     }
+                    // A component's fill's rings sketched again (an annotation's are dragged by their grips).
+                    let fill = |i: &usize| !ed.category.is_annotation() && ed.symbols.get(*i).is_some_and(|y| y.part == super::Part::Fill);
+                    if let Some(i) = ed.selected_symbol().filter(fill) {
+                        let mut edit = false;
+                        ribbon::panel(ui, msg!("Mode"), |ui| {
+                            let tip = "Edit Boundary: sketch its outline and holes again";
+                            edit = big_button(ui, Icon::Line, "Edit Boundary", false, tip).clicked();
+                        });
+                        if edit && let Err(e) = ed.region_sketch(Some(i)) {
+                            self.status = Status { text: e, error: true };
+                        }
+                    }
                     if !lines.is_empty() {
                         self.form_panel(ui, ed, &lines);
                     }
@@ -1603,7 +1623,9 @@ impl BimApp {
         if let Some(i) = ed.selected_symbol() {
             selector(ui, Icon::Line, &ed.symbol_name(i));
             ui.add_space(6.0);
-            super::symbol_properties(&mut ed, ui, i);
+            let patterns: Vec<String> =
+                self.session.model.fill_patterns.iter().filter(|(_, p)| !p.is_solid()).map(|(name, _)| name.clone()).collect();
+            super::symbol_properties(&mut ed, ui, i, &patterns);
             self.put_family(ed);
             return;
         }
@@ -3262,6 +3284,73 @@ impl BimApp {
             }
             None => cam,
         };
+        // Tab's chain of reference lines in {3D}: their real 3D ends, projected as the picture shows them.
+        if ed.views.chain_view.is_some() {
+            ed.views.chain_clear();
+        }
+        let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
+        let shift = ui.input(|i| i.modifiers.shift);
+        let chain_lines: Vec<bimcraft_core::chain::ChainLine<Picked, [f64; 3]>> =
+            if ed.views.modify.is_none() && !ed.sketching() && (tab || ed.views.chain_active) {
+                ed.lines
+                    .iter()
+                    .filter_map(|l| {
+                        Some(bimcraft_core::chain::ChainLine {
+                            key: Picked::Line(l.guid),
+                            ends: bimcraft_core::chain::ChainEnds::of_segment(l.start, l.end)?,
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let line_under: Vec<Picked> = input
+            .hover
+            .map(|at| {
+                let ppp = f64::from(input.ppp);
+                let (cx, cy) = (f64::from(at.x - pane.min.x) * ppp, f64::from(at.y - pane.min.y) * ppp);
+                let reach = f64::from(crate::canvas::PICK) * ppp;
+                let mut near: Vec<(Picked, f64)> = Vec::new();
+                for line in &chain_lines {
+                    let Some([a, b]) = cam.in_front(line.ends.a, line.ends.b) else { continue };
+                    let (x1, y1, _) = cam.project(a);
+                    let (x2, y2, _) = cam.project(b);
+                    if !(x1.is_finite() && y1.is_finite() && x2.is_finite() && y2.is_finite()) {
+                        continue;
+                    }
+                    let d = crate::sketch3d::to_segment(
+                        egui::Pos2::new(cx as f32, cy as f32),
+                        egui::Pos2::new(x1 as f32, y1 as f32),
+                        egui::Pos2::new(x2 as f32, y2 as f32),
+                    );
+                    if f64::from(d) <= reach {
+                        near.push((line.key, f64::from(d)));
+                    }
+                }
+                near.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                near.into_iter().map(|(key, _)| key).collect()
+            })
+            .unwrap_or_default();
+        if ed.views.chain_active {
+            let members = ed.views.chain_members();
+            if !line_under.iter().any(|p| members.contains(p)) {
+                ed.views.chain_clear();
+            }
+        }
+        let mut chain_tabbed = false;
+        if tab && ed.views.modify.is_none() && !ed.sketching() && (ed.views.chain_active || !line_under.is_empty()) {
+            if ed.views.chain_active {
+                ed.views.chain_advance(shift);
+            } else if !line_under.is_empty() {
+                let list = crate::chain::candidates3d(&line_under, 64, |_| chain_lines.clone());
+                ed.views.chain_start3d(list, shift);
+            }
+            let n = ed.views.chain_members().len();
+            if n > 1 {
+                ed.views.said = Some(crate::chain::status(n, false));
+            }
+            chain_tabbed = ed.views.chain_active;
+        }
         // A selected form's handles, where the view shows them as the hand found it: a press on one holds it, and the
         // drag is the handle's, not the view's.
         ed.keep_3d(ui.ctx().cumulative_pass_nr());
@@ -3370,7 +3459,7 @@ impl BimApp {
                         let hits = hits_at(ed, p, picture);
                         ed.views.set_stack(key, hits);
                     }
-                    if response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+                    if !chain_tabbed && response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
                         ui.ctx().memory_mut(|m| {
                             if let Some(f) = m.focused() {
                                 m.surrender_focus(f);
@@ -3410,10 +3499,17 @@ impl BimApp {
                 let picture = owner_at(ed, p);
                 let hit = candidate(ed, p, picture);
                 if on_handle(p).is_none() {
-                    match hit {
-                        Some(Picked::Connector(i)) => ed.select_connector(i),
-                        _ => ed.click_3d(part_3d(hit)),
+                    // A chain Tab lit is taken whole.
+                    let members = ed.views.chain_members();
+                    if !members.is_empty() && line_under.iter().any(|q| members.contains(q)) {
+                        ed.selection.apply(&members, super::select_box::How::Replace);
+                    } else {
+                        match hit {
+                            Some(Picked::Connector(i)) => ed.select_connector(i),
+                            _ => ed.click_3d(part_3d(hit)),
+                        }
                     }
+                    ed.views.chain_clear();
                 }
                 if response.double_clicked()
                     && let Some(Picked::Form(i)) = hit

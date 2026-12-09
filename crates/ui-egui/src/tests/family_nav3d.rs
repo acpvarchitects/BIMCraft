@@ -188,10 +188,10 @@ fn cube_ink(cam: Camera, hover: Option<Pos2>, at: &[Pos2]) -> Vec<[u8; 4]> {
 }
 
 /// The cube with the pointer on a face, on an edge and on a corner, from the default view and from the front, four times
-/// its size: saved where `BIMCRAFT_FE6_DUMP` says (only then).
+/// its size: saved where `BIMCRAFT_VIEWCUBE_DUMP` says (only then).
 #[test]
 fn viewcube_zones_screenshots() {
-    let Ok(dir) = std::env::var("BIMCRAFT_FE6_DUMP") else { return };
+    let Ok(dir) = std::env::var("BIMCRAFT_VIEWCUBE_DUMP") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     let (h, _) = opened();
     let home = Camera { azimuth: bimcraft_core::view3d::AZIMUTH, elevation: bimcraft_core::view3d::ELEVATION, ..camera(&h) };
@@ -205,7 +205,7 @@ fn viewcube_zones_screenshots() {
                 Orbit::draw_cube(ui.painter(), &cam, rect, hover);
             });
             h.run();
-            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("fe6-cube-{view}-{name}.png"))).unwrap();
+            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("viewcube-{view}-{name}.png"))).unwrap();
         }
     }
 }

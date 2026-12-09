@@ -122,7 +122,8 @@ impl FamilyEditor {
             // Compare the projection on screen with the fit of those same visible elements at the current pane size.
             // A visibility change can move that fit even at 1x; a resize can already have applied it.
             Some(which) => match self.views.cache.as_ref().filter(|c| c.which == which) {
-                Some(c) => c.view == c.staged.fitted(which, c.view.width, c.view.height),
+                // Fitting marks the view's frame by drawing it: on a copy of its scratch model, the drawn one kept as it is.
+                Some(c) => c.view == c.staged.clone().fitted(which, c.view.width, c.view.height),
                 None => self.views.frames.get(&which).is_none_or(|frame| *frame == FITTED),
             },
             None => matches!(self.zoom.fitted, Some((None, last)) if last.is_none_or(|look| look == now)),
