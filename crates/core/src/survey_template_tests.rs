@@ -129,6 +129,16 @@ fn a_view_that_stops_following_has_its_own_colour_fill_again() {
     run(&mut s, "graphics", json!({"view": e2, "template": "Survey"}));
     run(&mut s, "template", json!({"name": "Survey", "delete": true}));
     assert_eq!(fills_of(&s, e2, Some(crust)), vec![Rgb(NOT_SET[0], NOT_SET[1], NOT_SET[2])]);
+    // A view with no fill of its own that places its legend while it follows takes the template's fill as its own, to hold
+    // the place: when it stops following it stays coloured as it was.
+    run(&mut s, "colour_fill", json!({"view": e1, "legend": [0, 2800]}));
+    run(&mut s, "template", json!({"name": "Survey", "from": e1, "controls": ["colour_fills"]}));
+    run(&mut s, "graphics", json!({"view": e2, "template": "Survey"}));
+    run(&mut s, "colour_fill", json!({"view": e2, "legend": [500, 2500]}));
+    run(&mut s, "graphics", json!({"view": e2, "template": null}));
+    assert_eq!(run(&mut s, "colour_fill", json!({"view": e2}))["colour_fill"]["by"], "Condition", "the template's, kept");
+    assert_eq!(legend(&mut s, e2), json!([500.0, 2500.0]));
+    assert_eq!(fills_of(&s, e2, Some(crust)), vec![crust_colour()]);
 }
 
 #[test]

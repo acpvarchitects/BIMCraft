@@ -127,7 +127,9 @@ A view template holds colour fills (`Group::ColourFills`): a template made `from
 follows it is coloured by the template's field and colours, its legend shown or not as the template says. Where the legend
 stands is the view's own (`colour_fill {legend: [x, y]}`; until it places one, where the template's stands), and the rest
 of its own fill is refused while it follows and comes back when it stops (`Graphics::resolved`: `graphics::followed_fills`;
-`check_followed`: `only_legends_moved`). A point cloud's dots do not hide an area in a section.
+`check_followed`: `only_legends_moved`). A view that places its legend while it follows has no fill of its own to hold the
+place, so it takes the template's field and colours as its own: when it stops following it stays coloured as it was, by
+that field, until it changes or turns it `off`. A point cloud's dots do not hide an area in a section.
 
 ## Survey areas in IFC (SA-5)
 
