@@ -108,7 +108,7 @@ fn paint_area(d: &mut Drawing, id: Id, seen: &Seen) {
 /// draws of its category, a swatch of its colour beside it. Laid out as annotation is (`d.k`), no smaller than on paper and
 /// no more than twice that, so a canvas zoomed far in or out still reads it.
 pub(super) fn legends(d: &mut Drawing, m: &Model, view: Id, at: &dyn Fn(&Drawing, P2) -> (f32, f32), drawn: &dyn Fn(&str) -> BTreeSet<Id>) {
-    let Some(g) = crate::graphics::graphics_of(m, view) else { return };
+    let Some(g) = crate::graphics::graphics_of(m, view).map(|g| g.resolved(m)) else { return };
     for (category, fill) in &g.colour_fills {
         let Some(corner) = fill.legend else { continue };
         let rows = colour_fill::legend(m, category, fill, &drawn(category));
@@ -119,21 +119,23 @@ pub(super) fn legends(d: &mut Drawing, m: &Model, view: Id, at: &dyn Fn(&Drawing
 /// A floor plan only adds the legend for survey surfaces.
 pub(super) fn plan_legend(d: &mut Drawing, m: &Model, view: Id, drawn: &BTreeSet<Id>) {
     if let Some((fill, corner)) = plan_fill(m, view) {
-        let rows = colour_fill::legend(m, "surveyarea", fill, drawn);
-        key(d, m, fill, &rows, d.view.px(corner));
+        let rows = colour_fill::legend(m, "surveyarea", &fill, drawn);
+        key(d, m, &fill, &rows, d.view.px(corner));
     }
 }
 
 pub(super) fn plan_legend_box(m: &Model, view: Id, scale: f64) -> Option<[P2; 2]> {
     let (fill, corner) = plan_fill(m, view)?;
-    let rows = colour_fill::legend(m, "surveyarea", fill, &super::plan_survey_ids(m, view));
-    let (w, h) = size(m, fill, &rows, 1.0);
+    let rows = colour_fill::legend(m, "surveyarea", &fill, &super::plan_survey_ids(m, view));
+    let (w, h) = size(m, &fill, &rows, 1.0);
     Some([P2(corner.0, corner.1 - f64::from(h) / scale), P2(corner.0 + f64::from(w) / scale, corner.1)])
 }
 
-fn plan_fill(m: &Model, view: Id) -> Option<(&ColourFill, P2)> {
-    let fill = crate::graphics::graphics_of(m, view)?.colour_fills.get("surveyarea")?;
-    Some((fill, fill.legend?))
+/// Plan `view`'s colour fill of survey areas in force (its template's, where it follows one), and where its legend stands.
+fn plan_fill(m: &Model, view: Id) -> Option<(ColourFill, P2)> {
+    let fill = crate::graphics::graphics_of(m, view)?.resolved(m).colour_fills.get("surveyarea")?.clone();
+    let corner = fill.legend?;
+    Some((fill, corner))
 }
 
 /// A legend's title and the name of each of its rows, as it letters them.
@@ -155,7 +157,7 @@ fn size(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f32) -
 /// The box section or elevation `view`'s legends take, in its own mm, at `scale` px per mm with annotation laid out at `k`:
 /// what fitting the view takes in with what it shows. None where it places none.
 pub(super) fn legends_box(m: &Model, view: Id, scale: f64, k: f32) -> Option<[P2; 2]> {
-    let g = crate::graphics::graphics_of(m, view)?;
+    let g = crate::graphics::graphics_of(m, view)?.resolved(m);
     let boxes = g.colour_fills.iter().filter_map(|(category, fill)| {
         let corner = fill.legend?;
         let rows = colour_fill::legend(m, category, fill, &crate::commands::colour_fill::drawn(m, view, category));
@@ -169,7 +171,7 @@ pub(super) fn legends_box(m: &Model, view: Id, scale: f64, k: f32) -> Option<[P2
 /// the room fitting the view leaves them. Each as tall as a row for every value its category holds in the project, so the
 /// room is the same whatever the view shows.
 pub fn legends_reach_3d(m: &Model, view: Id) -> (f64, f64) {
-    let Some(g) = crate::graphics::graphics_of(m, view) else { return (0.0, 0.0) };
+    let Some(g) = crate::graphics::graphics_of(m, view).map(|g| g.resolved(m)) else { return (0.0, 0.0) };
     let k = crate::sheet::DENSITY;
     g.colour_fills
         .iter()

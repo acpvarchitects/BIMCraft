@@ -123,7 +123,11 @@ The plan projects each area through its view range and clips its fill and outlin
 solid or a cut hides it. A roof on its own level follows the plan's full roof projection. The view depth and halftone
 follow the plan settings. The same geometry is used for picking and vector export.
 
-A view template cannot yet hold colour fills. A point cloud's dots do not hide an area in a section.
+A view template holds colour fills (`Group::ColourFills`): a template made `from` a view takes its fills, and a view that
+follows it is coloured by the template's field and colours, its legend shown or not as the template says. Where the legend
+stands is the view's own (`colour_fill {legend: [x, y]}`; until it places one, where the template's stands), and the rest
+of its own fill is refused while it follows and comes back when it stops (`Graphics::resolved`: `graphics::followed_fills`;
+`check_followed`: `only_legends_moved`). A point cloud's dots do not hide an area in a section.
 
 ## Survey areas in IFC (SA-5)
 

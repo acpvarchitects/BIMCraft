@@ -9,6 +9,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use bimcraft_core::geom::P2;
+use bimcraft_core::graphics::colour_fill::ColourFill;
 use bimcraft_core::graphics::{Group, ViewKind, ViewTemplate};
 use bimcraft_core::model::Model;
 use bimcraft_i18n::msg;
@@ -79,7 +81,7 @@ fn listed(t: &ViewTemplate, kind: ViewKind) -> bool {
 const SET: [Group; 3] = [Group::Categories, Group::Filters, Group::Phase];
 
 /// The settings of a template, Revit's order: how it draws, what it shows, then its range and phase.
-const ORDER: [Group; 9] = [
+const ORDER: [Group; 10] = [
     Group::Scale,
     Group::Detail,
     Group::Style,
@@ -89,6 +91,7 @@ const ORDER: [Group; 9] = [
     Group::Range,
     Group::Phase,
     Group::BackgroundGrid,
+    Group::ColourFills,
 ];
 
 /// The `template` command's parameters that turn `was` into `now`: none for no difference.
@@ -131,6 +134,15 @@ fn patch(was: &ViewTemplate, now: &ViewTemplate) -> Option<serde_json::Map<Strin
     }
     if a.background_grid != b.background_grid {
         p.insert("background_grid".into(), json!(b.background_grid));
+    }
+    // The dialog edits the survey areas' colour fill: its field, and its legend shown or not.
+    let (fa, fb) = (a.colour_fills.get("surveyarea"), b.colour_fills.get("surveyarea"));
+    if fa != fb {
+        let fill = match fb {
+            None => json!({"off": true}),
+            Some(f) => json!({"by": f.by, "legend": f.legend.is_some()}),
+        };
+        p.insert("colour_fill".into(), fill);
     }
     (!p.is_empty()).then_some(p)
 }
@@ -697,6 +709,46 @@ fn group_rows(rows: &mut Rows, g: Group, now: &mut ViewTemplate, m: &Model) -> O
         Group::Options => rows.edit(t("Design Options"), include, Ask::Graphics(OPTIONS_TAB)),
         Group::Range => rows.edit(t("View Range"), include, Ask::Range),
         Group::BackgroundGrid => rows.edit(t("Background Grids"), include, Ask::Grid),
+        Group::ColourFills => {
+            let fill = gr.colour_fills.get("surveyarea").cloned();
+            let now_by = fill.as_ref().map(|f| f.by.clone());
+            rows.row(t("Colour Fill"), include, |ui, l| {
+                let mut chosen = now_by.clone();
+                egui::ComboBox::from_id_salt("template-colour-fill")
+                    .selected_text(chosen.as_deref().map_or_else(|| t("None"), t))
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut chosen, None, t("None"));
+                        for (name, _) in bimcraft_core::schedule::fields(m, "surveyarea") {
+                            let shown = t(&name).to_string();
+                            ui.selectable_value(&mut chosen, Some(name), shown);
+                        }
+                    })
+                    .response
+                    .labelled_by(l);
+                if chosen != now_by {
+                    match chosen {
+                        // A new field forgets the colours chosen for the old one, as the command does.
+                        Some(by) => {
+                            let legend = fill.as_ref().and_then(|f| f.legend);
+                            gr.colour_fills.insert("surveyarea".into(), ColourFill { by, colors: Default::default(), legend });
+                        }
+                        None => {
+                            gr.colour_fills.remove("surveyarea");
+                        }
+                    }
+                }
+            });
+            if let Some(f) = gr.colour_fills.get_mut("surveyarea") {
+                rows.row(t("Legend"), None, |ui, l| {
+                    let mut on = f.legend.is_some();
+                    if ui.checkbox(&mut on, "").labelled_by(l).changed() {
+                        f.legend = on.then_some(f.legend.unwrap_or(P2(10.0, 10.0)));
+                    }
+                });
+            }
+            None
+        }
         Group::Phase => {
             let none = t("<None>").to_string();
             rows.row(t("Phase Filter"), include, |ui, l| {

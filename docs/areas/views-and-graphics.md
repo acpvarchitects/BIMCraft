@@ -44,6 +44,9 @@ Colour fill (`graphics/colour_fill.rs`, the `colour_fill` command): a view colou
 each element filled in the colour of what it holds, with a legend placed in the view (`Graphics::colour_fills`, by category;
 FORMAT 21). `Look::with` gives each its colour as the fill of its surfaces and its cut, over the category's row and under
 the filters and the element's own override, so it reaches whatever draws that fill. Survey areas use it first ([HBIM](hbim.md)).
+A view template controls it as the `colour_fills` group: the field and colours of each category, and whether its legend
+shows; where a legend stands stays each view's. The `template` command's `colour_fill` takes the `colour_fill` command's
+parameters but `view`, and the legends' readers (`render/survey.rs`, `render::legends_3d`) read `Graphics::resolved`.
 
 Paper space and model space. A view's geometry is model millimetres; its annotation and its line weights are millimetres of the paper the
 view stands for, 1 : n of the model. A sheet is that paper ([`sheet::DENSITY`] px to the mm). On screen, or in an image of a view, `k`

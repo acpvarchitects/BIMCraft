@@ -625,7 +625,8 @@ pub struct Graphics {
     #[serde(skip_serializing_if = "Orientation::is_project")]
     pub orientation: Orientation,
     /// What it colours by value, by category: each element of the category filled in the colour of what it holds of one
-    /// field, with a legend ([`colour_fill::ColourFill`]). The view's own: a view template leaves it to each view.
+    /// field, with a legend ([`colour_fill::ColourFill`]). A view template that controls [`Group::ColourFills`] says which
+    /// fields and colours, and whether each legend shows; where a legend stands stays each view's own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colour_fills: BTreeMap<String, colour_fill::ColourFill>,
 }
@@ -698,6 +699,9 @@ impl Graphics {
         }
         if t.controls.contains(&Group::BackgroundGrid) {
             g.background_grid = t.graphics.background_grid;
+        }
+        if t.controls.contains(&Group::ColourFills) {
+            g.colour_fills = followed_fills(&t.graphics.colour_fills, &self.colour_fills);
         }
         std::borrow::Cow::Owned(g)
     }
@@ -937,10 +941,14 @@ pub enum Group {
     /// The canvas background grid display settings.
     #[serde(rename = "background_grid")]
     BackgroundGrid,
+    /// What it colours by value, by which field and in which colours, and whether each legend shows (where it stands is
+    /// the view's own).
+    #[serde(rename = "colour_fills")]
+    ColourFills,
 }
 
 impl Group {
-    pub const ALL: [Group; 9] = [
+    pub const ALL: [Group; 10] = [
         Group::Categories,
         Group::Filters,
         Group::Range,
@@ -950,6 +958,7 @@ impl Group {
         Group::Detail,
         Group::Style,
         Group::BackgroundGrid,
+        Group::ColourFills,
     ];
 }
 
@@ -1098,6 +1107,7 @@ pub fn check_followed(m: &Model, old: &Element, new: &Element) -> Result<(), Str
     follows(Group::Detail, a.detail == b.detail, "detail level")?;
     follows(Group::Style, a.style == b.style, "visual style")?;
     follows(Group::BackgroundGrid, a.background_grid == b.background_grid, "background grids")?;
+    follows(Group::ColourFills, only_legends_moved(&t.graphics.colour_fills, &a.colour_fills, &b.colour_fills), "colour fills")?;
     if let (Element::Level(x), Element::Level(y)) = (old, new) {
         follows(Group::Range, x.view_range == y.view_range, "view range")?;
     }
@@ -1105,6 +1115,37 @@ pub fn check_followed(m: &Model, old: &Element, new: &Element) -> Result<(), Str
         follows(Group::Range, x.view_range == y.view_range, "view range")?;
     }
     Ok(())
+}
+
+/// The colour fills a view draws while it follows a template's `followed`: the template's, each legend where the view's
+/// `own` fill of that category places it, or where the template's does when the view places none; and none where the
+/// template's is off.
+pub fn followed_fills(
+    followed: &BTreeMap<String, colour_fill::ColourFill>,
+    own: &BTreeMap<String, colour_fill::ColourFill>,
+) -> BTreeMap<String, colour_fill::ColourFill> {
+    followed
+        .iter()
+        .map(|(c, f)| {
+            let legend = f.legend.map(|at| own.get(c).and_then(|o| o.legend).unwrap_or(at));
+            (c.clone(), colour_fill::ColourFill { legend, ..f.clone() })
+        })
+        .collect()
+}
+
+/// Whether a following view's own colour fills going from `was` to `now` changed no more than it may while it follows
+/// `followed`: where its legends stand, and a category's scheme only to the template's (where a view keeps its legend's
+/// place).
+fn only_legends_moved(
+    followed: &BTreeMap<String, colour_fill::ColourFill>,
+    was: &BTreeMap<String, colour_fill::ColourFill>,
+    now: &BTreeMap<String, colour_fill::ColourFill>,
+) -> bool {
+    let scheme = |f: Option<&colour_fill::ColourFill>| f.map(|f| (f.by.clone(), f.colors.clone()));
+    was.keys().chain(now.keys()).all(|c| {
+        let after = scheme(now.get(c));
+        after == scheme(was.get(c)) || (after.is_some() && after == scheme(followed.get(c)))
+    })
 }
 
 /// The graphics element `e` holds, if it is a view.
