@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BIMCraft Studio · Dialog review</title>
+    <link rel="stylesheet" href="gallery.css" />
+    <link
+      rel="icon"
+      href="../../../assets/app-icon/hicolor/32x32/apps/io.github.ipedrax.bimcraft.png"
+    />
+    <script src="catalog.js" defer></script>
+    <script src="upstream-materials.js" defer></script>
+    <script src="gallery.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <img
+          src="../../../assets/app-icon/hicolor/32x32/apps/io.github.ipedrax.bimcraft.png"
+          alt=""
+        />
+        <strong>BIMCraft</strong>
+        <span>Studio</span>
+      </div>
+      <div class="doctitle">Dialog review</div>
+      <div class="tools">
+        <button id="upstream">Upstream workspace</button>
+        <button id="theme" aria-pressed="false">Dark theme</button>
+        <button id="desk">Desktop size ↗</button>
+      </div>
+    </header>
+    <div class="review">
+      <aside class="index">
+        <header>
+          <h2>Dialogs</h2>
+          <div id="count"></div>
+        </header>
+        <input
+          type="search"
+          id="search"
+          aria-label="Find a dialog"
+          placeholder="Find a dialog…"
+        />
+        <select id="collection" aria-label="Filter by collection"></select>
+        <nav id="list" aria-label="Designs"></nav>
+      </aside>
+      <main class="reader">
+        <header class="readerhead">
+          <div>
+            <div id="eyebrow"></div>
+            <h1 id="name"></h1>
+          </div>
+          <div
+            class="segments"
+            id="versions"
+            aria-label="Dialog version"
+            role="group"
+            hidden
+          >
+            <button id="after" aria-pressed="true">Studio</button>
+            <button id="native" aria-pressed="false">Upstream</button>
+          </div>
+        </header>
+        <div id="stage">
+          <div id="scene">
+            <img
+              id="workspace"
+              src="assets/upstream/workspace-bimcraft-clean.png"
+              alt=""
+            />
+            <div id="overlay"></div>
+            <img
+              id="reference"
+              alt="Native upstream dialog screenshot"
+              hidden
+            />
+          </div>
+        </div>
+        <section class="details">
+          <div>
+            <h2>Design notes</h2>
+            <p id="rationale"></p>
+            <ul id="variants"></ul>
+          </div>
+          <div class="impl">
+            <h2>Source</h2>
+            <a id="fileLink" target="_blank" rel="noopener"></a>
+            <span id="revision"></span>
+            <p>Interactive design study. Edits stay in this preview.</p>
+          </div>
+        </section>
+        <details class="coverage">
+          <summary>Review coverage and source revisions</summary>
+          <p>
+            The catalog covers 105 dialog IDs in upstream main and three
+            additional Family Editor fork IDs. Some IDs open several distinct
+            forms. The catalog also includes Classification Manager, Find, and
+            the pointer-anchored scale input. File dialogs use the operating
+            system’s interface.
+          </p>
+          <p>
+            “Upstream” shows the corresponding native screenshot where
+            available. Studio views use synthetic examples and the Sample House
+            workspace.
+          </p>
+          <p>
+            <a
+              href="https://github.com/IPedrax/BIMCraft/commit/f902289cc037272254b51b834d9f81f97192520b"
+              target="_blank"
+              rel="noopener"
+              >Upstream f902289cc</a
+            >
+            ·
+            <a
+              href="https://github.com/acpvarchitects/BIMCraft/commit/43d993d48737bea4ae95c88ba87caec9ffdd2ff5"
+              target="_blank"
+              rel="noopener"
+              >Family Editor fork 43d993d48</a
+            >
+          </p>
+        </details>
+      </main>
+    </div>
+    <dialog id="compare" aria-labelledby="compare-title">
+      <header>
+        <h2 id="compare-title">Upstream workspace</h2>
+        <button id="closeUp" aria-label="Close upstream comparison">
+          Close
+        </button>
+      </header>
+      <div class="nativeswitch">
+        <button data-profile="Default">BIMCraft profile</button>
+        <button data-profile="Rev">Rev profile</button>
+        <span>Sample House · Level 1 · f902289cc</span>
+      </div>
+      <img id="upImage" alt="Native upstream Sample House workspace" />
+      <p id="upCaption"></p>
+    </dialog>
+  </body>
+</html>
