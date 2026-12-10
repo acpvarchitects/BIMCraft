@@ -86,7 +86,8 @@ with what was divided from them. The old keys are first read in the new recipe's
 gap or depth) is identified wherever it occurs in the recipe. Pieces uniquely matched through surviving cuts keep their
 ids, GUIDs and survey values. Replacing a contour elsewhere creates fresh pieces with new ids and no recorded decay.
 For example, crust recorded on a patch of plaster stays with the surveyed area. Removing that contour and drawing
-another retires the old survey. A separate unchanged contour keeps its survey. `cuts: []` makes the part whole.
+another retires the old survey. A separate unchanged contour keeps its survey. `cuts: []` makes the part whole. A level a
+part's cut divides by can't be deleted while that part stays: `delete` names the level and the part.
 A part divided by hand (`parent` without `piece`) is refused,
 since its pieces would be counted with the division's. The divided part is the sum of its pieces, as HP-1 already counted
 it: listings and schedules count the pieces.

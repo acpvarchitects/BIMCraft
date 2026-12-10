@@ -2008,7 +2008,7 @@ other_files(
         "{ids: [id,…], keep_finishes?} deleting a wall deletes its doors and windows, deleting those their tags; a view takes its notes and \
          spot elevations, and what a spot elevation reads takes it; dimensions lose what's deleted. A room takes the floor and \
          the ceiling connected to it (see `room_finish`), unless `keep_finishes`: then they stay, as ordinary ones; an element takes its \
-         parts (`create_parts`), and a part the parts divided from it",
+         parts (`create_parts`), and a part the parts divided from it. A level a part's cut divides by is refused while that part stays",
         delete,
     ),
     edit(
@@ -17071,6 +17071,34 @@ fn hosted_openings(m: &Model, hosts: &BTreeSet<Guid>) -> Vec<Id> {
         .collect()
 }
 
+/// Refused for a level that a part's cut divides by while the part stays: its pieces would have no height to be cut at.
+fn refuse_cut_levels(c: &str, m: &Model, gone: &BTreeSet<Guid>) -> Result<(), String> {
+    for (_, guid, e) in m.elements.with_guids() {
+        let Element::Part(p) = e else { continue };
+        if gone.contains(&guid) {
+            continue;
+        }
+        let Some(recipe) = &p.division else { continue };
+        for cut in &recipe.cuts {
+            if let crate::divide::Cut::Level(level) = cut.cut
+                && gone.contains(&level)
+            {
+                let name = m.level(level).map_or_else(String::new, |l| format!(" `{}`", l.name));
+                return Err(bad(
+                    c,
+                    format!(
+                        "level {}{name} divides part {}: divide that part again without it (`divide_parts`), or delete the part \
+                         with it, first",
+                        m.shown(level),
+                        m.shown(guid)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// An error naming the pinned elements among `ids`, which command `c` would `verb`; a command that changes where an
 /// element is calls this before it touches the model.
 fn refuse_pinned(c: &str, m: &Model, ids: &[Id], verb: &str) -> Result<(), String> {
@@ -18971,6 +18999,7 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
     // What goes takes what is pinned with it: refuse, rather than delete what was locked.
     let pinned: Vec<Id> = gone.iter().filter(|g| m.pinned.contains(*g)).filter_map(|g| m.elements.id(*g)).collect();
     refuse_pinned("delete", m, &pinned, "delete")?;
+    refuse_cut_levels("delete", m, &gone)?;
     let mut deleted: Vec<Id> = gone.iter().filter_map(|g| m.elements.id(*g)).collect();
     deleted.sort_unstable();
     let ties: BTreeSet<Id> = gone
@@ -19124,6 +19153,7 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
     }
     let pinned: Vec<Id> = gone.iter().filter(|g| m.pinned.contains(*g)).filter_map(|g| m.elements.id(*g)).collect();
     refuse_pinned(c, m, &pinned, "delete")?;
+    refuse_cut_levels(c, m, &gone)?;
     // A circuit loses the devices that go, and stays, a spare, when none is left.
     let mut emptied = Vec::new();
     for (id, guid, e) in m.elements.with_guids() {
