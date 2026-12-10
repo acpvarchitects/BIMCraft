@@ -53,7 +53,7 @@ msgstr "Ladrillo"
 msgid "Brick 225 x 75"
 msgstr "Ladrillo 225 x 75"
 
-#: crates/core/src/commands.rs:7264
+#: crates/core/src/commands.rs:7267
 msgid "Camera"
 msgstr "Cámara"
 
@@ -136,11 +136,11 @@ msgstr ""
 msgid "Copper"
 msgstr "Cobre"
 
-#: crates/core/src/commands.rs:2625
+#: crates/core/src/commands.rs:2626
 msgid "Copy"
 msgstr "Copia"
 
-#: crates/core/src/commands.rs:2632
+#: crates/core/src/commands.rs:2633
 msgid "Copy to Clipboard"
 msgstr ""
 
@@ -156,7 +156,7 @@ msgstr ""
 msgid "Crosshatch"
 msgstr "Sombreado cruzado"
 
-#: crates/core/src/commands.rs:2642
+#: crates/core/src/commands.rs:2643
 msgid "Cut to Clipboard"
 msgstr ""
 
@@ -188,7 +188,7 @@ msgstr ""
 msgid "Demand Factor"
 msgstr ""
 
-#: crates/core/src/commands.rs:17050
+#: crates/core/src/commands.rs:17058
 msgid "Dependent"
 msgstr "Dependiente"
 
@@ -207,7 +207,7 @@ msgid "Desk"
 msgstr "Escritorio"
 
 #: crates/core/src/commands/rebar_detail.rs:163
-#: crates/core/src/commands.rs:16840
+#: crates/core/src/commands.rs:16848
 msgid "Detail"
 msgstr "Detalle"
 
@@ -272,21 +272,21 @@ msgstr "Este"
 msgid "Elbow 90"
 msgstr "Codo 90"
 
-#: crates/core/src/graphics.rs:1048
+#: crates/core/src/graphics.rs:1057
 msgid "Electrical Ceiling"
 msgstr "Cielo raso eléctrico"
 
-#: crates/core/src/graphics.rs:1047
+#: crates/core/src/graphics.rs:1056
 msgid "Electrical Lighting"
 msgstr "Iluminación eléctrica"
 
-#: crates/core/src/graphics.rs:1046
+#: crates/core/src/graphics.rs:1055
 msgid "Electrical Power"
 msgstr "Fuerza eléctrica"
 
-#: crates/core/src/commands.rs:16705
-#: crates/core/src/commands.rs:16721
-#: crates/core/src/commands.rs:22156
+#: crates/core/src/commands.rs:16713
+#: crates/core/src/commands.rs:16729
+#: crates/core/src/commands.rs:22164
 msgid "Elevation"
 msgstr "Elevación"
 
@@ -523,7 +523,7 @@ msgstr "Ancho de la pata"
 msgid "Length"
 msgstr "Longitud"
 
-#: crates/core/src/commands.rs:10397
+#: crates/core/src/commands.rs:10405
 #: crates/core/src/model.rs:5092
 msgid "Level"
 msgstr "Nivel"
@@ -564,7 +564,7 @@ msgstr "Marca"
 msgid "Masking"
 msgstr "Máscara"
 
-#: crates/core/src/commands.rs:13423
+#: crates/core/src/commands.rs:13431
 msgid "Mass"
 msgstr "Masa"
 
@@ -584,8 +584,8 @@ msgstr "Líneas medias"
 msgid "Membrane"
 msgstr "Lámina impermeable"
 
-#: crates/core/src/commands.rs:5013
-#: crates/core/src/commands.rs:20589
+#: crates/core/src/commands.rs:5016
+#: crates/core/src/commands.rs:20597
 #: crates/core/src/curtain.rs:133
 #: crates/core/src/family.rs:3515
 #: crates/core/src/model.rs:6916
@@ -613,8 +613,8 @@ msgstr "Nueva construcción"
 msgid "No"
 msgstr "No"
 
-#: crates/core/src/commands/colour_fill.rs:151
-#: crates/core/src/render/survey.rs:141
+#: crates/core/src/commands/colour_fill.rs:225
+#: crates/core/src/render/survey.rs:143
 msgid "None"
 msgstr ""
 
@@ -670,7 +670,7 @@ msgstr ""
 msgid "Panel"
 msgstr ""
 
-#: crates/core/src/commands.rs:2650
+#: crates/core/src/commands.rs:2651
 msgid "Paste"
 msgstr ""
 
@@ -717,7 +717,7 @@ msgstr "Porcelana"
 msgid "Profile"
 msgstr ""
 
-#: crates/core/src/commands.rs:5341
+#: crates/core/src/commands.rs:5344
 #: crates/core/src/title_starters.rs:35
 #: crates/core/src/title_starters.rs:55
 #: crates/core/src/title_starters.rs:75
@@ -728,7 +728,7 @@ msgstr "Proyecto"
 msgid "Project no."
 msgstr ""
 
-#: crates/core/src/commands.rs:11374
+#: crates/core/src/commands.rs:11382
 msgid "Property Line"
 msgstr ""
 
@@ -778,7 +778,7 @@ msgstr ""
 msgid "Roof tiles"
 msgstr "Tejas"
 
-#: crates/core/src/commands.rs:13953
+#: crates/core/src/commands.rs:13961
 msgid "Room"
 msgstr "Habitación"
 
@@ -820,8 +820,8 @@ msgstr "Recrecido"
 msgid "Seat Height"
 msgstr "Altura del asiento"
 
-#: crates/core/src/commands.rs:16639
-#: crates/core/src/commands.rs:22155
+#: crates/core/src/commands.rs:16647
+#: crates/core/src/commands.rs:22163
 #: crates/core/src/schedule.rs:729
 msgid "Section"
 msgstr "Sección"
@@ -1005,7 +1005,7 @@ msgstr "Madera"
 msgid "Title"
 msgstr ""
 
-#: crates/core/src/commands.rs:11416
+#: crates/core/src/commands.rs:11424
 msgid "Toposolid"
 msgstr ""
 
@@ -1043,7 +1043,7 @@ msgstr "Altura no delimitada"
 msgid "Unclassified"
 msgstr ""
 
-#: crates/core/src/commands.rs:17398
+#: crates/core/src/commands.rs:17406
 msgid "Unnamed"
 msgstr "Sin nombre"
 

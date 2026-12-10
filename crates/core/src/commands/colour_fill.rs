@@ -104,7 +104,10 @@ pub(super) fn edit(
                     fill.colors.remove(value);
                 } else {
                     let rgb = colour(given).ok_or_else(|| {
-                        bad(c, format!("`colors`: the colour of `{value}` is [r, g, b], each 0 to 255, or \"#rrggbb\", or null, not {given}"))
+                        bad(
+                            c,
+                            format!("`colors`: the colour of `{value}` is [r, g, b], each 0 to 255, or \"#rrggbb\", or null, not {given}"),
+                        )
                     })?;
                     fill.colors.insert(value.clone(), rgb);
                 }
@@ -137,7 +140,12 @@ pub(super) fn edit(
 
 /// A view template's colour fill changed as `p` (the `template` command's `colour_fill`) asks: the `colour_fill` command's
 /// parameters but `view`.
-pub(super) fn edit_template(c: &str, m: &Model, p: &Value, fills: &mut std::collections::BTreeMap<String, ColourFill>) -> Result<(), String> {
+pub(super) fn edit_template(
+    c: &str,
+    m: &Model,
+    p: &Value,
+    fills: &mut std::collections::BTreeMap<String, ColourFill>,
+) -> Result<(), String> {
     let Value::Object(o) = p else {
         return Err(bad(c, format!("`colour_fill` is {{category?, by?, colors?, legend?, off?}}, not {p}")));
     };
@@ -174,7 +182,9 @@ pub(super) fn colour_fill(s: &mut Session, p: &Value) -> R {
             if ["by", "colors", "off"].iter().any(|k| p.get(*k).is_some()) || (p.get("legend").is_some() && !moves) {
                 return Err(bad(
                     c,
-                    format!("its colour fills follow view template `{name}`; change the template, or `template: null` to stop following it"),
+                    format!(
+                        "its colour fills follow view template `{name}`; change the template, or `template: null` to stop following it"
+                    ),
                 ));
             }
             if moves {

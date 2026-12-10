@@ -101,7 +101,7 @@ msgstr ""
 msgid "3. Classify: by hand, or with your AI agent."
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:47
+#: crates/ui-egui/src/templates.rs:49
 msgid "3D"
 msgstr "3D"
 
@@ -172,24 +172,24 @@ msgstr ""
 #: crates/ui-egui/src/editor/dimensions.rs:26
 #: crates/ui-egui/src/fillpatterns.rs:357
 #: crates/ui-egui/src/fillpatterns.rs:359
-#: crates/ui-egui/src/graphics.rs:752
-#: crates/ui-egui/src/graphics.rs:1568
-#: crates/ui-egui/src/graphics.rs:1570
+#: crates/ui-egui/src/graphics.rs:765
+#: crates/ui-egui/src/graphics.rs:1581
+#: crates/ui-egui/src/graphics.rs:1583
 #: crates/ui-egui/src/phasing.rs:439
 #: crates/ui-egui/src/phasing.rs:481
-#: crates/ui-egui/src/templates.rs:214
-#: crates/ui-egui/src/templates.rs:439
-#: crates/ui-egui/src/templates.rs:701
+#: crates/ui-egui/src/templates.rs:226
+#: crates/ui-egui/src/templates.rs:451
+#: crates/ui-egui/src/templates.rs:753
 #: crates/ui-egui/src/underlay.rs:374
 #: crates/ui-egui/src/viewrange.rs:93
 msgid "<None>"
 msgstr "<无>"
 
-#: crates/ui-egui/src/templates.rs:537
+#: crates/ui-egui/src/templates.rs:549
 msgid "<None>: the view follows no template, and its settings are its own."
 msgstr "<无>：视图不跟随任何样板，其设置为自身所有。"
 
-#: crates/ui-egui/src/graphics.rs:1268
+#: crates/ui-egui/src/graphics.rs:1281
 msgid "<Pick>"
 msgstr "<拾取>"
 
@@ -309,7 +309,7 @@ msgstr ""
 msgid "A family type parameter needs the category of the families whose types it picks."
 msgstr "族类型参数需要其所选类型所属族的类别。"
 
-#: crates/ui-egui/src/graphics.rs:1275
+#: crates/ui-egui/src/graphics.rs:1288
 msgid "A filter is made in View > Filters"
 msgstr "过滤器在“视图”>“过滤器”中创建"
 
@@ -535,11 +535,11 @@ msgstr ""
 msgid "A type needs a name."
 msgstr "类型需要名称。"
 
-#: crates/ui-egui/src/graphics.rs:600
+#: crates/ui-egui/src/graphics.rs:607
 msgid "A view always has a scale"
 msgstr "视图始终有比例"
 
-#: crates/ui-egui/src/templates.rs:252
+#: crates/ui-egui/src/templates.rs:264
 msgid "A view template is named {} already: give the set another name"
 msgstr "已有名为 {} 的视图样板：请为此可见性集另起一个名称"
 
@@ -748,7 +748,7 @@ msgstr ""
 msgid "Add Distribution System"
 msgstr "添加配电系统"
 
-#: crates/core/src/commands.rs:2213
+#: crates/core/src/commands.rs:2214
 msgid "Add Family Parameters"
 msgstr ""
 
@@ -842,7 +842,7 @@ msgstr "添加比例："
 msgid "Add Segment"
 msgstr "添加线段"
 
-#: crates/ui-egui/src/graphics.rs:1334
+#: crates/ui-egui/src/graphics.rs:1347
 msgid "Add Selected"
 msgstr "添加所选"
 
@@ -921,7 +921,7 @@ msgstr ""
 msgid "Add at End"
 msgstr "添加到末尾"
 
-#: crates/ui-egui/src/graphics.rs:1266
+#: crates/ui-egui/src/graphics.rs:1279
 msgid "Add filter:"
 msgstr "添加过滤器："
 
@@ -941,7 +941,7 @@ msgstr "添加到收藏夹"
 msgid "Add to Favorites: the family to your Favorites"
 msgstr ""
 
-#: crates/core/src/commands.rs:3009
+#: crates/core/src/commands.rs:3010
 msgid "Add to Group"
 msgstr ""
 
@@ -968,7 +968,7 @@ msgstr "添加到选择集"
 msgid "Add {}"
 msgstr ""
 
-#: crates/core/src/commands.rs:2751
+#: crates/core/src/commands.rs:2752
 msgid "Add/Delete Vertex"
 msgstr ""
 
@@ -1084,7 +1084,7 @@ msgstr "接闪器 (AT)：在屋顶上单击处放置接闪器；按空格键旋�
 msgid "Air Terminals"
 msgstr "接闪器"
 
-#: crates/core/src/commands.rs:2574
+#: crates/core/src/commands.rs:2575
 #: crates/ui-egui/src/editor/document.rs:773
 #: crates/ui-egui/src/editor/sketch.rs:1822
 #: crates/ui-egui/src/editor.rs:1202
@@ -1127,7 +1127,7 @@ msgstr ""
 msgid "Aligned"
 msgstr "对齐"
 
-#: crates/core/src/commands.rs:1524
+#: crates/core/src/commands.rs:1525
 #: crates/ui-egui/src/editor/document.rs:299
 msgid "Aligned Dimension"
 msgstr "对齐尺寸标注"
@@ -1140,7 +1140,7 @@ msgstr "对齐尺寸标注 (DI)：拾取平行的参照平面、拉伸端面或�
 msgid "Aligned Dimension (DI): pick parallel wall faces, wall ends, doors, windows or grids, or endpoints, then click where the dimension line goes"
 msgstr "对齐尺寸标注 (DI)：拾取平行的墙面、墙端、门、窗、轴网或端点，然后单击尺寸线所在位置"
 
-#: crates/core/src/commands.rs:1562
+#: crates/core/src/commands.rs:1563
 msgid "Aligned Dimension in 3D"
 msgstr "三维对齐尺寸标注"
 
@@ -1516,7 +1516,7 @@ msgstr "适用于所有视图；捕捉到当前视图中已启用的主网格或
 #: crates/ui-egui/src/coordinates.rs:1273
 #: crates/ui-egui/src/display.rs:80
 #: crates/ui-egui/src/editor/document.rs:2091
-#: crates/ui-egui/src/graphics.rs:413
+#: crates/ui-egui/src/graphics.rs:420
 #: crates/ui-egui/src/halftone.rs:65
 #: crates/ui-egui/src/linestyles.rs:343
 #: crates/ui-egui/src/lineweights.rs:150
@@ -1623,7 +1623,7 @@ msgstr ""
 msgid "Area"
 msgstr "面积"
 
-#: crates/core/src/commands.rs:3152
+#: crates/core/src/commands.rs:3153
 msgid "Area and Volume Computations"
 msgstr ""
 
@@ -1721,7 +1721,7 @@ msgstr ""
 msgid "Asset Manager: the project's materials, fill types and patterns, line patterns and styles and pictures, where each is used, and their import and export as a .bima file"
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:303
+#: crates/ui-egui/src/templates.rs:315
 msgid "Assign View Template"
 msgstr "指定视图样板"
 
@@ -2000,8 +2000,8 @@ msgstr "背景颜色"
 #: crates/ui-egui/src/background_grid.rs:98
 #: crates/ui-egui/src/footer.rs:448
 #: crates/ui-egui/src/graphics.rs:125
-#: crates/ui-egui/src/graphics.rs:699
-#: crates/ui-egui/src/templates.rs:699
+#: crates/ui-egui/src/graphics.rs:712
+#: crates/ui-egui/src/templates.rs:711
 msgid "Background Grids"
 msgstr "背景网格"
 
@@ -2104,7 +2104,7 @@ msgstr "浴缸"
 msgid "Batter"
 msgstr ""
 
-#: crates/core/src/commands.rs:1318
+#: crates/core/src/commands.rs:1319
 #: crates/ui-egui/src/steel.rs:282
 msgid "Beam"
 msgstr "梁"
@@ -2341,11 +2341,11 @@ msgstr ""
 msgid "Building Code Check"
 msgstr ""
 
-#: crates/core/src/commands.rs:3264
+#: crates/core/src/commands.rs:3265
 msgid "Building Code Rules"
 msgstr ""
 
-#: crates/core/src/commands.rs:3207
+#: crates/core/src/commands.rs:3208
 #: crates/ui-egui/src/codes.rs:1653
 #: crates/ui-egui/src/lib.rs:6030
 msgid "Building Codes"
@@ -2360,7 +2360,7 @@ msgid "Building Codes…"
 msgstr ""
 
 #: crates/core/src/codes.rs:348
-#: crates/core/src/commands.rs:3935
+#: crates/core/src/commands.rs:3938
 msgid "Building Demand"
 msgstr ""
 
@@ -2412,12 +2412,12 @@ msgstr ""
 msgid "By Structure Layer"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:729
-#: crates/ui-egui/src/graphics.rs:735
+#: crates/ui-egui/src/graphics.rs:742
+#: crates/ui-egui/src/graphics.rs:748
 msgid "By Type"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1052
+#: crates/ui-egui/src/graphics.rs:1065
 msgid "By View"
 msgstr "按视图"
 
@@ -2472,7 +2472,7 @@ msgstr ""
 msgid "CSV table"
 msgstr ""
 
-#: crates/core/src/commands.rs:1366
+#: crates/core/src/commands.rs:1367
 msgid "Cable Tray"
 msgstr "电缆桥架"
 
@@ -2480,7 +2480,7 @@ msgstr "电缆桥架"
 msgid "Cable Tray (CT): click its start and its end; a chain of clicks makes a tray for each step"
 msgstr "电缆桥架 (CT)：单击起点和终点；连续单击可为每一段创建一段桥架"
 
-#: crates/core/src/commands.rs:1400
+#: crates/core/src/commands.rs:1401
 msgid "Cabling"
 msgstr "布线"
 
@@ -2505,7 +2505,7 @@ msgstr "计算值"
 msgid "Calculated Value…"
 msgstr "计算值…"
 
-#: crates/core/src/commands.rs:1829
+#: crates/core/src/commands.rs:1830
 #: crates/ui-egui/src/lib.rs:2421
 #: crates/ui-egui/src/lib.rs:2496
 #: crates/ui-egui/src/lib.rs:2501
@@ -2532,7 +2532,7 @@ msgstr ""
 msgid "Came in: {}"
 msgstr "已导入：{}"
 
-#: crates/core/src/commands.rs:3556
+#: crates/core/src/commands.rs:3557
 #: crates/ui-egui/src/camera.rs:38
 #: crates/ui-egui/src/lib.rs:5761
 #: crates/ui-egui/src/properties.rs:351
@@ -2573,8 +2573,8 @@ msgstr "相机：单击视点所在位置，再单击其观察的目标：创建
 #: crates/ui-egui/src/export/mod.rs:375
 #: crates/ui-egui/src/filter.rs:112
 #: crates/ui-egui/src/finishes.rs:155
-#: crates/ui-egui/src/graphics.rs:414
-#: crates/ui-egui/src/graphics.rs:1155
+#: crates/ui-egui/src/graphics.rs:421
+#: crates/ui-egui/src/graphics.rs:1168
 #: crates/ui-egui/src/groups.rs:165
 #: crates/ui-egui/src/groups.rs:556
 #: crates/ui-egui/src/halftone.rs:66
@@ -2616,7 +2616,7 @@ msgstr "相机：单击视点所在位置，再单击其观察的目标：创建
 #: crates/ui-egui/src/shortcuts.rs:3712
 #: crates/ui-egui/src/shortcuts.rs:3798
 #: crates/ui-egui/src/standards.rs:334
-#: crates/ui-egui/src/templates.rs:749
+#: crates/ui-egui/src/templates.rs:801
 #: crates/ui-egui/src/titleblocks.rs:756
 #: crates/ui-egui/src/typeprops.rs:347
 #: crates/ui-egui/src/viewrange.rs:262
@@ -2640,7 +2640,7 @@ msgstr "取消编辑模式：放弃这些线，保持原样"
 msgid "Cancel Export"
 msgstr ""
 
-#: crates/core/src/commands.rs:3030
+#: crates/core/src/commands.rs:3031
 msgid "Cancel Group"
 msgstr ""
 
@@ -2701,7 +2701,7 @@ msgstr "平开窗"
 msgid "Casework"
 msgstr "橱柜"
 
-#: crates/ui-egui/src/graphics.rs:490
+#: crates/ui-egui/src/graphics.rs:497
 #: crates/ui-egui/src/parameters.rs:697
 #: crates/ui-egui/src/parameters.rs:1726
 #: crates/ui-egui/src/parameters.rs:1832
@@ -2712,7 +2712,7 @@ msgstr "类别"
 msgid "Categories for rows that name none"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1239
+#: crates/ui-egui/src/graphics.rs:1252
 msgid "Categories not overridden are drawn as Object Styles sets them."
 msgstr "未替换的类别按对象样式的设定绘制。"
 
@@ -2744,7 +2744,7 @@ msgstr ""
 msgid "Category Name"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1189
+#: crates/ui-egui/src/graphics.rs:1202
 msgid "Category name search:"
 msgstr "类别名称搜索："
 
@@ -2918,19 +2918,19 @@ msgstr ""
 msgid "Check All Parameters"
 msgstr ""
 
-#: crates/core/src/commands.rs:3846
+#: crates/core/src/commands.rs:3849
 msgid "Check Bathroom Volumes"
 msgstr ""
 
-#: crates/core/src/commands.rs:3286
+#: crates/core/src/commands.rs:3287
 msgid "Check Building Codes"
 msgstr ""
 
-#: crates/core/src/commands.rs:2290
+#: crates/core/src/commands.rs:2291
 msgid "Check Classification"
 msgstr ""
 
-#: crates/core/src/commands.rs:4071
+#: crates/core/src/commands.rs:4074
 msgid "Check Measured Carrier Fill"
 msgstr ""
 
@@ -2943,15 +2943,15 @@ msgstr "全部不选"
 msgid "Check Override Formatting in the Options Bar to make a part bold, italic or underlined."
 msgstr "在选项栏中勾选“替代格式”，才能将部分文字设为粗体、斜体或下划线。"
 
-#: crates/core/src/commands.rs:3826
+#: crates/core/src/commands.rs:3829
 msgid "Check Residual-Current Protection"
 msgstr ""
 
-#: crates/core/src/commands.rs:3328
+#: crates/core/src/commands.rs:3329
 msgid "Check Stairs"
 msgstr ""
 
-#: crates/core/src/commands.rs:3870
+#: crates/core/src/commands.rs:3873
 msgid "Check Surge Protection"
 msgstr ""
 
@@ -3018,7 +3018,7 @@ msgstr ""
 msgid "Checking for updates…"
 msgstr "正在检查更新…"
 
-#: crates/core/src/commands.rs:5507
+#: crates/core/src/commands.rs:5510
 msgid "Checking the model"
 msgstr ""
 
@@ -3055,7 +3055,7 @@ msgstr ""
 msgid "Circle: click its centre, then a point on it (or only its centre, with Radius)"
 msgstr "圆：单击圆心，然后单击圆上一点（勾选半径时只需单击圆心）"
 
-#: crates/core/src/commands.rs:3699
+#: crates/core/src/commands.rs:3702
 msgid "Circuit"
 msgstr ""
 
@@ -3100,7 +3100,7 @@ msgstr ""
 msgid "Classification"
 msgstr "分类"
 
-#: crates/core/src/commands.rs:2274
+#: crates/core/src/commands.rs:2275
 msgid "Classification Brief"
 msgstr ""
 
@@ -3113,7 +3113,7 @@ msgstr ""
 msgid "Classification Manager (CI): a classification system's tables and parameters, codes picked by hand for the selection, or proposed by the AI assistant"
 msgstr ""
 
-#: crates/core/src/commands.rs:2232
+#: crates/core/src/commands.rs:2233
 msgid "Classification Systems"
 msgstr ""
 
@@ -3121,7 +3121,7 @@ msgstr ""
 msgid "Classification system"
 msgstr ""
 
-#: crates/core/src/commands.rs:2264
+#: crates/core/src/commands.rs:2265
 #: crates/ui-egui/src/classification.rs:655
 msgid "Classify"
 msgstr ""
@@ -3136,7 +3136,7 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1141
+#: crates/ui-egui/src/graphics.rs:1154
 msgid "Clear Overrides"
 msgstr "清除替换"
 
@@ -4001,7 +4001,7 @@ msgstr ""
 #: crates/ui-egui/src/cowork.rs:691
 #: crates/ui-egui/src/editor/selection.rs:320
 #: crates/ui-egui/src/favorites.rs:209
-#: crates/ui-egui/src/graphics.rs:535
+#: crates/ui-egui/src/graphics.rs:542
 #: crates/ui-egui/src/inquiry.rs:203
 #: crates/ui-egui/src/lib.rs:7758
 #: crates/ui-egui/src/manage_links.rs:180
@@ -4170,7 +4170,9 @@ msgid "Colour"
 msgstr "颜色"
 
 #: crates/core/src/commands.rs:1152
-#: crates/ui-egui/src/graphics.rs:666
+#: crates/ui-egui/src/graphics.rs:126
+#: crates/ui-egui/src/graphics.rs:675
+#: crates/ui-egui/src/templates.rs:715
 msgid "Colour Fill"
 msgstr ""
 
@@ -4178,7 +4180,7 @@ msgstr ""
 msgid "Colour on plans"
 msgstr "平面图中的颜色"
 
-#: crates/core/src/commands.rs:1290
+#: crates/core/src/commands.rs:1291
 #: crates/ui-egui/src/curtain.rs:325
 #: crates/ui-egui/src/steel.rs:283
 msgid "Column"
@@ -4233,7 +4235,7 @@ msgstr ""
 msgid "Compact"
 msgstr "紧凑"
 
-#: crates/core/src/commands.rs:2875
+#: crates/core/src/commands.rs:2876
 msgid "Compare Cross-Check"
 msgstr ""
 
@@ -4241,7 +4243,7 @@ msgstr ""
 msgid "Comparison"
 msgstr "比较"
 
-#: crates/core/src/commands.rs:2496
+#: crates/core/src/commands.rs:2497
 #: crates/ui-egui/src/editor/document.rs:601
 msgid "Component"
 msgstr "构件"
@@ -4284,7 +4286,7 @@ msgstr ""
 msgid "Condition"
 msgstr ""
 
-#: crates/core/src/commands.rs:1358
+#: crates/core/src/commands.rs:1359
 msgid "Conduit"
 msgstr "线管"
 
@@ -4297,7 +4299,7 @@ msgid "Conduit (CN): click its start and its end; a chain of clicks makes a cond
 msgstr "线管 (CN)：单击起点和终点；连续单击可为每一段创建一根线管"
 
 #: crates/core/src/codes.rs:404
-#: crates/core/src/commands.rs:3730
+#: crates/core/src/commands.rs:3733
 msgid "Conduit Fill"
 msgstr ""
 
@@ -4472,7 +4474,7 @@ msgstr ""
 msgid "Convert Back: make this sketched stair the stair it was before it was converted"
 msgstr ""
 
-#: crates/core/src/commands.rs:1281
+#: crates/core/src/commands.rs:1282
 msgid "Convert Coordinates"
 msgstr ""
 
@@ -4484,7 +4486,7 @@ msgstr "转换线"
 msgid "Convert Lines: make the selected folding lines split lines, so the top keeps folding along them"
 msgstr "转换线：将所选折叠线转换为分割线，使顶面继续沿其折叠"
 
-#: crates/core/src/commands.rs:2761
+#: crates/core/src/commands.rs:2762
 #: crates/ui-egui/src/draw.rs:1149
 msgid "Convert Spline"
 msgstr "转换样条曲线"
@@ -4493,7 +4495,7 @@ msgstr "转换样条曲线"
 msgid "Convert Spline: a spline through points becomes the same curve by its control points, or one by its control points a spline through points"
 msgstr "转换样条曲线：通过点的样条曲线变为相同的控制点样条曲线，或控制点样条曲线变为通过点的样条曲线"
 
-#: crates/core/src/commands.rs:3295
+#: crates/core/src/commands.rs:3296
 msgid "Convert Stair to Sketch"
 msgstr ""
 
@@ -4513,7 +4515,7 @@ msgstr ""
 msgid "Coordinate Origin"
 msgstr ""
 
-#: crates/core/src/commands.rs:1226
+#: crates/core/src/commands.rs:1227
 msgid "Coordinates"
 msgstr ""
 
@@ -4573,7 +4575,7 @@ msgstr ""
 msgid "Copper"
 msgstr "铜"
 
-#: crates/core/src/commands.rs:2625
+#: crates/core/src/commands.rs:2626
 #: crates/ui-egui/src/codes/tree.rs:419
 #: crates/ui-egui/src/coordinates.rs:1219
 #: crates/ui-egui/src/cowork.rs:600
@@ -4625,7 +4627,7 @@ msgstr "复制 ID"
 msgid "Copy IFC GlobalIds"
 msgstr "复制 IFC GlobalId"
 
-#: crates/core/src/commands.rs:4099
+#: crates/core/src/commands.rs:4102
 msgid "Copy ODT Document Set"
 msgstr ""
 
@@ -4641,7 +4643,7 @@ msgstr "复制其 ID、GUID 和 IFC GlobalId"
 msgid "Copy the table to paste it into a spreadsheet"
 msgstr ""
 
-#: crates/core/src/commands.rs:2632
+#: crates/core/src/commands.rs:2633
 #: crates/ui-egui/src/clipboard.rs:136
 #: crates/ui-egui/src/context.rs:129
 msgid "Copy to Clipboard"
@@ -4829,7 +4831,7 @@ msgstr ""
 #: crates/ui-egui/src/printsets.rs:147
 #: crates/ui-egui/src/publisher.rs:616
 #: crates/ui-egui/src/pyaddins.rs:909
-#: crates/ui-egui/src/templates.rs:497
+#: crates/ui-egui/src/templates.rs:509
 #: crates/ui-egui/src/typeprops.rs:100
 msgid "Create"
 msgstr "创建"
@@ -4874,7 +4876,7 @@ msgstr ""
 msgid "Create Form: a solid or a void of the lines selected: one closed profile extruded, two or more lofted"
 msgstr ""
 
-#: crates/core/src/commands.rs:2917
+#: crates/core/src/commands.rs:2918
 #: crates/ui-egui/src/context.rs:113
 #: crates/ui-egui/src/groups.rs:132
 #: crates/ui-egui/src/groups.rs:374
@@ -4986,7 +4988,7 @@ msgstr ""
 msgid "Creator"
 msgstr ""
 
-#: crates/core/src/commands.rs:1841
+#: crates/core/src/commands.rs:1842
 #: crates/ui-egui/src/lib.rs:5713
 msgid "Crop View"
 msgstr "裁剪视图"
@@ -5126,7 +5128,7 @@ msgstr ""
 msgid "Cut Image Width"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:864
+#: crates/ui-egui/src/graphics.rs:877
 msgid "Cut Lines"
 msgstr "剖切线"
 
@@ -5151,7 +5153,7 @@ msgstr "剖面填充图案"
 msgid "Cut Pattern Fill"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:865
+#: crates/ui-egui/src/graphics.rs:878
 msgid "Cut Patterns"
 msgstr "剖切图案"
 
@@ -5177,7 +5179,7 @@ msgstr "剖切面"
 msgid "Cut an opening in the floor above the stair where the headroom is too low"
 msgstr ""
 
-#: crates/core/src/commands.rs:2642
+#: crates/core/src/commands.rs:2643
 #: crates/ui-egui/src/clipboard.rs:130
 #: crates/ui-egui/src/context.rs:128
 msgid "Cut to Clipboard"
@@ -5237,7 +5239,7 @@ msgstr "划线"
 msgid "Dash Dot"
 msgstr "划线点"
 
-#: crates/ui-egui/src/graphics.rs:1602
+#: crates/ui-egui/src/graphics.rs:1615
 msgid "Dashed"
 msgstr "虚线"
 
@@ -5344,7 +5346,7 @@ msgstr ""
 msgid "Degrees, 5 to 135: to the left, or with a minus to the right"
 msgstr ""
 
-#: crates/core/src/commands.rs:2777
+#: crates/core/src/commands.rs:2778
 #: crates/ui-egui/src/adaptive_editor.rs:806
 #: crates/ui-egui/src/codes.rs:1034
 #: crates/ui-egui/src/coordinates.rs:648
@@ -5357,7 +5359,7 @@ msgstr ""
 #: crates/ui-egui/src/electrical.rs:277
 #: crates/ui-egui/src/fillpatterns.rs:398
 #: crates/ui-egui/src/fillpatterns.rs:581
-#: crates/ui-egui/src/graphics.rs:482
+#: crates/ui-egui/src/graphics.rs:489
 #: crates/ui-egui/src/linestyles/creator.rs:183
 #: crates/ui-egui/src/linestyles.rs:213
 #: crates/ui-egui/src/linestyles.rs:248
@@ -5367,7 +5369,7 @@ msgstr ""
 #: crates/ui-egui/src/presets.rs:330
 #: crates/ui-egui/src/properties.rs:4098
 #: crates/ui-egui/src/shortcuts.rs:3194
-#: crates/ui-egui/src/templates.rs:477
+#: crates/ui-egui/src/templates.rs:489
 #: crates/ui-egui/src/titleblocks.rs:670
 msgid "Delete"
 msgstr "删除"
@@ -5393,7 +5395,7 @@ msgstr ""
 msgid "Delete Checked"
 msgstr ""
 
-#: crates/core/src/commands.rs:1619
+#: crates/core/src/commands.rs:1620
 msgid "Delete Dimension Segment"
 msgstr ""
 
@@ -5438,7 +5440,7 @@ msgstr "删除选项集：选项集及其各选项中的所有图元都会被删
 msgid "Delete Them Too"
 msgstr ""
 
-#: crates/core/src/commands.rs:3066
+#: crates/core/src/commands.rs:3067
 #: crates/ui-egui/src/editor/types_dialog.rs:245
 msgid "Delete Type"
 msgstr "删除类型"
@@ -5516,7 +5518,7 @@ msgstr ""
 msgid "Demand Factors"
 msgstr ""
 
-#: crates/core/src/commands.rs:3892
+#: crates/core/src/commands.rs:3895
 msgid "Demand and Service Category"
 msgstr ""
 
@@ -5536,7 +5538,7 @@ msgstr "已拆除"
 msgid "Demolition"
 msgstr "拆除"
 
-#: crates/core/src/commands.rs:17050
+#: crates/core/src/commands.rs:17058
 msgid "Dependent"
 msgstr "相关"
 
@@ -5585,10 +5587,10 @@ msgstr ""
 msgid "Design Option"
 msgstr "设计选项"
 
-#: crates/core/src/commands.rs:3672
+#: crates/core/src/commands.rs:3675
 #: crates/ui-egui/src/lib.rs:6143
 #: crates/ui-egui/src/phasing.rs:318
-#: crates/ui-egui/src/templates.rs:697
+#: crates/ui-egui/src/templates.rs:709
 msgid "Design Options"
 msgstr "设计选项"
 
@@ -5614,7 +5616,7 @@ msgstr "分离顶部/底部"
 msgid "Detach Top/Base: the tops and bases of the walls and columns their own again"
 msgstr ""
 
-#: crates/core/src/commands.rs:16840
+#: crates/core/src/commands.rs:16848
 #: crates/ui-egui/src/draw.rs:693
 #: crates/ui-egui/src/editor/document.rs:645
 #: crates/ui-egui/src/structure.rs:111
@@ -5633,11 +5635,11 @@ msgstr "详图组"
 msgid "Detail Group: click to place the group on the Options Bar"
 msgstr "详图组：单击以放置选项栏中的组"
 
-#: crates/core/src/commands.rs:1896
-#: crates/ui-egui/src/graphics.rs:608
-#: crates/ui-egui/src/graphics.rs:653
-#: crates/ui-egui/src/graphics.rs:969
-#: crates/ui-egui/src/templates.rs:680
+#: crates/core/src/commands.rs:1897
+#: crates/ui-egui/src/graphics.rs:615
+#: crates/ui-egui/src/graphics.rs:660
+#: crates/ui-egui/src/graphics.rs:982
+#: crates/ui-egui/src/templates.rs:692
 msgid "Detail Level"
 msgstr "详细程度"
 
@@ -5658,7 +5660,7 @@ msgstr "详细程度：族的每个视图按可见性设置绘制的形状和符
 msgid "Detail Levels"
 msgstr "详细程度"
 
-#: crates/core/src/commands.rs:3045
+#: crates/core/src/commands.rs:3046
 #: crates/ui-egui/src/draw.rs:698
 msgid "Detail Line"
 msgstr "详图线"
@@ -5771,7 +5773,7 @@ msgstr ""
 msgid "Dimension"
 msgstr "尺寸标注"
 
-#: crates/core/src/commands.rs:1608
+#: crates/core/src/commands.rs:1609
 msgid "Dimension Constraints"
 msgstr ""
 
@@ -5787,7 +5789,7 @@ msgstr "尺寸标注字符串类型"
 msgid "Dimension Terminator:"
 msgstr "尺寸端点样式:"
 
-#: crates/core/src/commands.rs:1630
+#: crates/core/src/commands.rs:1631
 #: crates/ui-egui/src/dimtypes.rs:300
 msgid "Dimension Text"
 msgstr "尺寸标注文字"
@@ -5796,11 +5798,11 @@ msgstr "尺寸标注文字"
 msgid "Dimension Text Placement:"
 msgstr "尺寸文字对齐:"
 
-#: crates/core/src/commands.rs:1640
+#: crates/core/src/commands.rs:1641
 msgid "Dimension Types"
 msgstr ""
 
-#: crates/core/src/commands.rs:2586
+#: crates/core/src/commands.rs:2587
 msgid "Dimension Value"
 msgstr "尺寸标注值"
 
@@ -5943,7 +5945,7 @@ msgid "Distribution System"
 msgstr ""
 
 #: crates/core/src/codes.rs:372
-#: crates/core/src/commands.rs:1193
+#: crates/core/src/commands.rs:1194
 #: crates/ui-egui/src/electrical.rs:21
 msgid "Distribution Systems"
 msgstr "配电系统"
@@ -6036,7 +6038,7 @@ msgstr "门明细表"
 msgid "Doors and Openings"
 msgstr ""
 
-#: crates/core/src/commands.rs:1513
+#: crates/core/src/commands.rs:1514
 msgid "Dormer"
 msgstr "老虎窗"
 
@@ -6063,7 +6065,7 @@ msgstr ""
 msgid "Dot: a filled circle the family's plans draw"
 msgstr "点：族的平面中绘制的实心圆"
 
-#: crates/ui-egui/src/graphics.rs:1603
+#: crates/ui-egui/src/graphics.rs:1616
 msgid "Dotted"
 msgstr "点线"
 
@@ -6083,12 +6085,12 @@ msgstr "双扇平开"
 msgid "Double-clicking a tab's name does the same; a click on a tab then shows its tools until one is picked"
 msgstr "双击选项卡名称也有同样效果；之后单击选项卡会显示其工具，直到选取其中一个"
 
-#: crates/ui-egui/src/graphics.rs:1298
+#: crates/ui-egui/src/graphics.rs:1311
 #: crates/ui-egui/src/linestyles/creator.rs:179
 msgid "Down"
 msgstr "下移"
 
-#: crates/core/src/commands.rs:1382
+#: crates/core/src/commands.rs:1383
 msgid "Down Conductor"
 msgstr "引下线"
 
@@ -6219,7 +6221,7 @@ msgstr "绘制中…"
 msgid "Drawn by"
 msgstr ""
 
-#: crates/core/src/commands.rs:1347
+#: crates/core/src/commands.rs:1348
 msgid "Duct"
 msgstr "风管"
 
@@ -6247,7 +6249,7 @@ msgstr "复制"
 msgid "Duplicate Checked"
 msgstr ""
 
-#: crates/core/src/commands.rs:1851
+#: crates/core/src/commands.rs:1852
 #: crates/ui-egui/src/lib.rs:5726
 msgid "Duplicate View"
 msgstr "复制视图"
@@ -6268,7 +6270,7 @@ msgstr "作为相关视图复制"
 msgid "Duplicate with Detailing"
 msgstr "带详图复制"
 
-#: crates/ui-egui/src/templates.rs:468
+#: crates/ui-egui/src/templates.rs:480
 #: crates/ui-egui/src/typeprops.rs:93
 msgid "Duplicate…"
 msgstr "复制…"
@@ -6327,7 +6329,7 @@ msgstr ""
 msgid "Earthing"
 msgstr "接地"
 
-#: crates/core/src/commands.rs:1391
+#: crates/core/src/commands.rs:1392
 msgid "Earthing Conductor"
 msgstr "接地线"
 
@@ -6382,7 +6384,7 @@ msgstr ""
 msgid "Edit"
 msgstr "编辑"
 
-#: crates/ui-egui/src/graphics.rs:701
+#: crates/ui-egui/src/graphics.rs:714
 msgid "Edit Background Grids"
 msgstr "编辑背景网格"
 
@@ -6559,7 +6561,7 @@ msgstr "编辑顶部"
 msgid "Edit Top: sketch the blend's top, at its Second End"
 msgstr "编辑顶部：在第二端点处绘制融合的顶部"
 
-#: crates/core/src/commands.rs:1938
+#: crates/core/src/commands.rs:1939
 #: crates/ui-egui/src/properties.rs:1907
 msgid "Edit Type"
 msgstr "编辑类型"
@@ -6595,10 +6597,10 @@ msgstr ""
 msgid "Edit the type"
 msgstr "编辑类型"
 
-#: crates/ui-egui/src/graphics.rs:763
+#: crates/ui-egui/src/graphics.rs:776
 #: crates/ui-egui/src/properties.rs:2689
 #: crates/ui-egui/src/properties.rs:3789
-#: crates/ui-egui/src/templates.rs:655
+#: crates/ui-egui/src/templates.rs:667
 msgid "Edit {}"
 msgstr "编辑 {}"
 
@@ -6629,12 +6631,12 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/extrusion.rs:230
 #: crates/ui-egui/src/editor.rs:1240
-#: crates/ui-egui/src/graphics.rs:700
-#: crates/ui-egui/src/graphics.rs:762
+#: crates/ui-egui/src/graphics.rs:713
+#: crates/ui-egui/src/graphics.rs:775
 #: crates/ui-egui/src/properties.rs:2688
 #: crates/ui-egui/src/properties.rs:3787
 #: crates/ui-egui/src/properties.rs:3910
-#: crates/ui-egui/src/templates.rs:657
+#: crates/ui-egui/src/templates.rs:669
 #: crates/ui-egui/src/underlay.rs:321
 msgid "Edit…"
 msgstr "编辑…"
@@ -6654,7 +6656,7 @@ msgstr "90° 弯头"
 msgid "Electrical"
 msgstr "电气"
 
-#: crates/core/src/graphics.rs:1048
+#: crates/core/src/graphics.rs:1057
 msgid "Electrical Ceiling"
 msgstr ""
 
@@ -6666,11 +6668,11 @@ msgstr "电气设备"
 msgid "Electrical Equipment (EE): a distribution board, where you click on the wall; Space turns it"
 msgstr "电气设备 (EE)：在墙上单击处放置配电箱；按空格键旋转"
 
-#: crates/core/src/graphics.rs:1047
+#: crates/core/src/graphics.rs:1056
 msgid "Electrical Lighting"
 msgstr ""
 
-#: crates/core/src/graphics.rs:1046
+#: crates/core/src/graphics.rs:1055
 msgid "Electrical Power"
 msgstr ""
 
@@ -6683,7 +6685,7 @@ msgstr "电气设置"
 msgid "Electrical Settings: the voltages, distribution systems and wire types circuits and panels refer to; sections in mm²"
 msgstr "电气设置：电路和配电箱所引用的电压、配电系统和导线类型；截面积单位为 mm²"
 
-#: crates/core/src/commands.rs:4056
+#: crates/core/src/commands.rs:4059
 msgid "Elements"
 msgstr "图元"
 
@@ -6691,7 +6693,7 @@ msgstr "图元"
 msgid "Elev"
 msgstr ""
 
-#: crates/core/src/commands.rs:1744
+#: crates/core/src/commands.rs:1745
 #: crates/ui-egui/src/canvas.rs:6307
 #: crates/ui-egui/src/coordinates.rs:576
 #: crates/ui-egui/src/coordinates.rs:793
@@ -6719,7 +6721,7 @@ msgstr ""
 msgid "Elevation from Level"
 msgstr "标高中的高程"
 
-#: crates/ui-egui/src/templates.rs:46
+#: crates/ui-egui/src/templates.rs:48
 msgid "Elevation/Section"
 msgstr "立面/剖面"
 
@@ -6936,7 +6938,7 @@ msgstr ""
 msgid "Excel workbook"
 msgstr ""
 
-#: crates/core/src/commands.rs:2979
+#: crates/core/src/commands.rs:2980
 #: crates/ui-egui/src/context.rs:116
 #: crates/ui-egui/src/groups.rs:410
 msgid "Exclude"
@@ -6976,7 +6978,7 @@ msgstr "展开功能区"
 msgid "Experimental: its files have not yet been proven in the programs that read them."
 msgstr ""
 
-#: crates/core/src/commands.rs:2769
+#: crates/core/src/commands.rs:2770
 #: crates/ui-egui/src/lib.rs:6353
 msgid "Explode Polyline"
 msgstr "分解多段线"
@@ -7000,15 +7002,15 @@ msgstr ""
 msgid "Export Assets"
 msgstr ""
 
-#: crates/core/src/commands.rs:3240
+#: crates/core/src/commands.rs:3241
 msgid "Export Building Code"
 msgstr ""
 
-#: crates/core/src/commands.rs:2866
+#: crates/core/src/commands.rs:2867
 msgid "Export Cross-Check"
 msgstr ""
 
-#: crates/core/src/commands.rs:2885
+#: crates/core/src/commands.rs:2886
 msgid "Export Fill Patterns"
 msgstr ""
 
@@ -7016,11 +7018,11 @@ msgstr ""
 msgid "Export Formats"
 msgstr ""
 
-#: crates/core/src/commands.rs:4077
+#: crates/core/src/commands.rs:4080
 msgid "Export ODS Catalogue"
 msgstr ""
 
-#: crates/core/src/commands.rs:2157
+#: crates/core/src/commands.rs:2158
 msgid "Export Parameters"
 msgstr ""
 
@@ -7138,7 +7140,7 @@ msgstr ""
 msgid "Face = triangle index + barycentric coordinates; edge/vertex = native mesh index."
 msgstr ""
 
-#: crates/core/src/commands.rs:1175
+#: crates/core/src/commands.rs:1176
 msgid "Faces"
 msgstr ""
 
@@ -7267,7 +7269,7 @@ msgstr "大型模型更快。显卡失败时，三维视图由处理器绘制"
 msgid "Favorite {}"
 msgstr ""
 
-#: crates/core/src/commands.rs:2046
+#: crates/core/src/commands.rs:2047
 #: crates/ui-egui/src/favorites.rs:113
 #: crates/ui-egui/src/lib.rs:5951
 msgid "Favorites"
@@ -7342,11 +7344,11 @@ msgstr ""
 msgid "Fill"
 msgstr ""
 
-#: crates/core/src/commands.rs:4092
+#: crates/core/src/commands.rs:4095
 msgid "Fill ODT Template"
 msgstr ""
 
-#: crates/core/src/commands.rs:2811
+#: crates/core/src/commands.rs:2812
 #: crates/ui-egui/src/asset_manager.rs:20
 #: crates/ui-egui/src/fillpatterns.rs:706
 msgid "Fill Patterns"
@@ -7360,7 +7362,7 @@ msgstr "填充图案：填充区域和材质使用的图案，简单图案或由
 msgid "Fill Types"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1549
+#: crates/ui-egui/src/graphics.rs:1562
 msgid "Fill color"
 msgstr "填充颜色"
 
@@ -7386,7 +7388,7 @@ msgstr ""
 msgid "Filled Arrowhead"
 msgstr "实心箭头"
 
-#: crates/core/src/commands.rs:2905
+#: crates/core/src/commands.rs:2906
 #: crates/ui-egui/src/sketch.rs:1698
 msgid "Filled Region"
 msgstr "填充区域"
@@ -7395,7 +7397,7 @@ msgstr "填充区域"
 msgid "Filled Region (FR): sketch an area filled with a pattern, in this view"
 msgstr "填充区域 (FR)：在此视图中绘制以图案填充的区域"
 
-#: crates/core/src/commands.rs:2893
+#: crates/core/src/commands.rs:2894
 msgid "Filled Region Types"
 msgstr ""
 
@@ -7403,7 +7405,7 @@ msgstr ""
 msgid "Filled region"
 msgstr "填充区域"
 
-#: crates/core/src/commands.rs:2743
+#: crates/core/src/commands.rs:2744
 msgid "Fillet Arc"
 msgstr "圆角弧"
 
@@ -7416,18 +7418,18 @@ msgstr "圆角弧：拾取两条线，然后单击确定圆弧大小（或设置
 msgid "Fills"
 msgstr ""
 
-#: crates/core/src/commands.rs:4046
+#: crates/core/src/commands.rs:4049
 #: crates/ui-egui/src/editor/document.rs:2155
 #: crates/ui-egui/src/editor/selection.rs:197
 #: crates/ui-egui/src/editor/selection.rs:342
 #: crates/ui-egui/src/filter.rs:91
-#: crates/ui-egui/src/graphics.rs:478
+#: crates/ui-egui/src/graphics.rs:485
 #: crates/ui-egui/src/lib.rs:5285
 #: crates/ui-egui/src/parameters.rs:1853
 msgid "Filter"
 msgstr "过滤条件"
 
-#: crates/ui-egui/src/graphics.rs:507
+#: crates/ui-egui/src/graphics.rs:514
 msgid "Filter Rules"
 msgstr "过滤规则"
 
@@ -7442,7 +7444,7 @@ msgstr "过滤选择集"
 msgid "Filter by:"
 msgstr "过滤条件："
 
-#: crates/ui-egui/src/graphics.rs:467
+#: crates/ui-egui/src/graphics.rs:474
 #: crates/ui-egui/src/parameters.rs:1852
 msgid "Filter:"
 msgstr "过滤器："
@@ -7455,7 +7457,7 @@ msgstr "过滤器：按类别或按共有参数的值保留部分选择"
 msgid "Filter: keep some of the selection, by what each thing selected is"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:463
+#: crates/ui-egui/src/graphics.rs:470
 #: crates/ui-egui/src/lib.rs:5682
 msgid "Filters"
 msgstr "过滤器"
@@ -7564,7 +7566,7 @@ msgstr "面层面：外部"
 msgid "Finish Face: Interior"
 msgstr "面层面：内部"
 
-#: crates/core/src/commands.rs:3022
+#: crates/core/src/commands.rs:3023
 msgid "Finish Group"
 msgstr ""
 
@@ -7686,7 +7688,7 @@ msgstr ""
 msgid "Flights and Landings"
 msgstr ""
 
-#: crates/core/src/commands.rs:2520
+#: crates/core/src/commands.rs:2521
 #: crates/ui-egui/src/lib.rs:6477
 #: crates/ui-egui/src/lib.rs:6498
 #: crates/ui-egui/src/lib.rs:6572
@@ -7850,7 +7852,7 @@ msgstr ""
 msgid "Focal Length"
 msgstr "焦距"
 
-#: crates/ui-egui/src/graphics.rs:1003
+#: crates/ui-egui/src/graphics.rs:1016
 msgid "Fold"
 msgstr "折叠"
 
@@ -8016,7 +8018,7 @@ msgstr ""
 msgid "Framing Lines"
 msgstr ""
 
-#: crates/core/src/commands.rs:3376
+#: crates/core/src/commands.rs:3377
 msgid "Framing Members"
 msgstr ""
 
@@ -8171,7 +8173,7 @@ msgstr "钢种"
 msgid "Grade (1:x)"
 msgstr ""
 
-#: crates/core/src/commands.rs:3544
+#: crates/core/src/commands.rs:3545
 #: crates/ui-egui/src/display.rs:53
 msgid "Graphic Display Options"
 msgstr "图形显示选项"
@@ -8199,7 +8201,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/extrusion.rs:225
 #: crates/ui-egui/src/editor/nested.rs:304
 #: crates/ui-egui/src/editor.rs:1213
-#: crates/ui-egui/src/graphics.rs:569
+#: crates/ui-egui/src/graphics.rs:576
 #: crates/ui-egui/src/properties.rs:1458
 #: crates/ui-egui/src/stairtype.rs:366
 #: crates/ui-egui/src/stairtype.rs:631
@@ -8288,7 +8290,7 @@ msgstr ""
 msgid "Grid Kind: {}"
 msgstr ""
 
-#: crates/core/src/commands.rs:1659
+#: crates/core/src/commands.rs:1660
 msgid "Grid Types"
 msgstr ""
 
@@ -8361,7 +8363,7 @@ msgstr ""
 msgid "Group:"
 msgstr "组："
 
-#: crates/core/src/commands.rs:2970
+#: crates/core/src/commands.rs:2971
 msgid "Groups"
 msgstr ""
 
@@ -8392,7 +8394,7 @@ msgid "Gypsum board"
 msgstr "石膏板"
 
 #: crates/core/src/lines.rs:223
-#: crates/ui-egui/src/graphics.rs:1461
+#: crates/ui-egui/src/graphics.rs:1474
 msgid "Hairline"
 msgstr "发丝线"
 
@@ -8404,14 +8406,14 @@ msgstr ""
 msgid "Half"
 msgstr "一半"
 
-#: crates/ui-egui/src/graphics.rs:965
-#: crates/ui-egui/src/graphics.rs:1042
-#: crates/ui-egui/src/graphics.rs:1442
+#: crates/ui-egui/src/graphics.rs:978
+#: crates/ui-egui/src/graphics.rs:1055
+#: crates/ui-egui/src/graphics.rs:1455
 #: crates/ui-egui/src/halftone.rs:30
 msgid "Halftone"
 msgstr "半色调"
 
-#: crates/core/src/commands.rs:3111
+#: crates/core/src/commands.rs:3112
 #: crates/ui-egui/src/halftone.rs:27
 msgid "Halftone/Underlay"
 msgstr ""
@@ -8722,7 +8724,7 @@ msgstr ""
 msgid "How plans draw stairs of this type. A view can override this in Visibility/Graphics."
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:725
+#: crates/ui-egui/src/graphics.rs:738
 msgid "How stairs show in this view. By Type follows each stair type's Floor Plan Display."
 msgstr ""
 
@@ -8788,7 +8790,7 @@ msgstr "ID"
 msgid "ID {}"
 msgstr ""
 
-#: crates/core/src/commands.rs:4029
+#: crates/core/src/commands.rs:4032
 #: crates/ui-egui/src/editor/selection.rs:270
 #: crates/ui-egui/src/editor/selection.rs:360
 #: crates/ui-egui/src/inquiry.rs:160
@@ -8910,7 +8912,7 @@ msgstr ""
 msgid "Import Assets"
 msgstr ""
 
-#: crates/core/src/commands.rs:3251
+#: crates/core/src/commands.rs:3252
 msgid "Import Building Code"
 msgstr ""
 
@@ -8932,7 +8934,7 @@ msgstr ""
 msgid "Import DXF…"
 msgstr ""
 
-#: crates/core/src/commands.rs:2853
+#: crates/core/src/commands.rs:2854
 msgid "Import Fill Patterns"
 msgstr ""
 
@@ -8944,7 +8946,7 @@ msgstr ""
 msgid "Import Mesh"
 msgstr ""
 
-#: crates/core/src/commands.rs:4084
+#: crates/core/src/commands.rs:4087
 msgid "Import ODS Catalogue"
 msgstr ""
 
@@ -8956,7 +8958,7 @@ msgstr ""
 msgid "Import PDF…"
 msgstr ""
 
-#: crates/core/src/commands.rs:2140
+#: crates/core/src/commands.rs:2141
 msgid "Import Parameters"
 msgstr ""
 
@@ -9078,7 +9080,7 @@ msgstr "未启用 (平放归档)"
 msgid "Inches"
 msgstr "英寸"
 
-#: crates/ui-egui/src/templates.rs:567
+#: crates/ui-egui/src/templates.rs:579
 msgid "Include"
 msgstr "包含"
 
@@ -9138,7 +9140,7 @@ msgstr ""
 msgid "Inside the rules"
 msgstr ""
 
-#: crates/core/src/commands.rs:3416
+#: crates/core/src/commands.rs:3417
 msgid "Inspect"
 msgstr ""
 
@@ -9281,7 +9283,7 @@ msgstr ""
 msgid "Invalid Dimensions"
 msgstr "无效尺寸标注"
 
-#: crates/ui-egui/src/graphics.rs:1171
+#: crates/ui-egui/src/graphics.rs:1184
 msgid "Invert"
 msgstr "反选"
 
@@ -9295,7 +9297,7 @@ msgstr "隔离类别 (IC)"
 msgid "Isolate Element (HI)"
 msgstr "隔离图元 (HI)"
 
-#: crates/core/src/commands.rs:1310
+#: crates/core/src/commands.rs:1311
 #: crates/ui-egui/src/steel.rs:285
 msgid "Isolated Footing"
 msgstr "独立基础"
@@ -9422,7 +9424,7 @@ msgstr "加入"
 msgid "Join a session"
 msgstr "加入会话"
 
-#: crates/core/src/commands.rs:2733
+#: crates/core/src/commands.rs:2734
 #: crates/ui-egui/src/lib.rs:6349
 msgid "Join into Polyline"
 msgstr "合并为多段线"
@@ -9662,7 +9664,7 @@ msgstr ""
 msgid "Layers"
 msgstr "构造层"
 
-#: crates/ui-egui/src/graphics.rs:1358
+#: crates/ui-egui/src/graphics.rs:1371
 msgid "Layers this view shows of each drawing"
 msgstr "此视图显示的各图纸图层"
 
@@ -9770,7 +9772,8 @@ msgstr "左/右"
 msgid "Leg Width"
 msgstr "腿宽度"
 
-#: crates/ui-egui/src/graphics.rs:689
+#: crates/ui-egui/src/graphics.rs:701
+#: crates/ui-egui/src/templates.rs:743
 msgid "Legend"
 msgstr ""
 
@@ -9876,7 +9879,7 @@ msgstr "标高明细表"
 msgid "Level:"
 msgstr ""
 
-#: crates/core/src/commands.rs:4007
+#: crates/core/src/commands.rs:4010
 msgid "Library"
 msgstr ""
 
@@ -9921,7 +9924,7 @@ msgstr "线"
 msgid "Line (LI): click points, or the work plane, in turn; the first again closes a profile"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:872
+#: crates/ui-egui/src/graphics.rs:885
 msgid "Line Graphics"
 msgstr "线图形"
 
@@ -9933,7 +9936,7 @@ msgstr ""
 msgid "Line Pattern Creator"
 msgstr "线型图案创建器"
 
-#: crates/core/src/commands.rs:2786
+#: crates/core/src/commands.rs:2787
 #: crates/ui-egui/src/asset_manager.rs:21
 msgid "Line Patterns"
 msgstr ""
@@ -9954,7 +9957,7 @@ msgstr "线样式"
 msgid "Line Style:"
 msgstr "线样式："
 
-#: crates/core/src/commands.rs:2799
+#: crates/core/src/commands.rs:2800
 #: crates/ui-egui/src/asset_manager.rs:22
 #: crates/ui-egui/src/linestyles.rs:315
 msgid "Line Styles"
@@ -9974,7 +9977,7 @@ msgstr "尺寸线经过点"
 msgid "Line Weight"
 msgstr "线宽"
 
-#: crates/core/src/commands.rs:3096
+#: crates/core/src/commands.rs:3097
 #: crates/ui-egui/src/lineweights.rs:128
 msgid "Line Weights"
 msgstr "线宽"
@@ -9983,11 +9986,11 @@ msgstr "线宽"
 msgid "Line Weights: what each pen draws on paper, the model's at each scale and the annotation's at any"
 msgstr "线宽：每支笔在图纸上画出的宽度，模型的按各比例设定，注释的在任何比例下都相同"
 
-#: crates/ui-egui/src/graphics.rs:1503
+#: crates/ui-egui/src/graphics.rs:1516
 msgid "Line color"
 msgstr "线颜色"
 
-#: crates/ui-egui/src/graphics.rs:1525
+#: crates/ui-egui/src/graphics.rs:1538
 msgid "Line dash"
 msgstr "线型虚实"
 
@@ -10003,7 +10006,7 @@ msgstr "线间电压"
 msgid "Line to neutral"
 msgstr "线对中性线电压"
 
-#: crates/ui-egui/src/graphics.rs:1509
+#: crates/ui-egui/src/graphics.rs:1522
 msgid "Line weight"
 msgstr "线宽"
 
@@ -10023,7 +10026,7 @@ msgstr "线性"
 msgid "Linear Dimension: pick endpoints (wall ends and corners, line ends, grid ends), then click where it goes: horizontal or vertical as the cursor lies"
 msgstr "线性尺寸标注：拾取端点（墙端和墙角、线端、轴网端），然后单击放置位置：按光标位置为水平或垂直"
 
-#: crates/ui-egui/src/graphics.rs:852
+#: crates/ui-egui/src/graphics.rs:865
 #: crates/ui-egui/src/titleblocks.rs:23
 msgid "Lines"
 msgstr "线"
@@ -10045,7 +10048,7 @@ msgstr "{} 的线"
 msgid "Lines overlap ({}): one lies along another, or a line is drawn twice."
 msgstr "线重叠（{}）：一条线沿另一条线放置，或一条线画了两次。"
 
-#: crates/core/src/commands.rs:2841
+#: crates/core/src/commands.rs:2842
 #: crates/ui-egui/src/lib.rs:6288
 msgid "Linework"
 msgstr "线处理"
@@ -10130,15 +10133,15 @@ msgstr "载入 AREI 符号"
 msgid "Load AREI Symbols: the Belgian AREI/RGIE's plan symbols (Table 2.23) as families, named in the project's language; loading them again changes nothing"
 msgstr "载入 AREI 符号：比利时 AREI/RGIE 的平面符号（表 2.23），以族的形式载入，按项目语言命名；再次载入不会产生任何更改"
 
-#: crates/core/src/commands.rs:2253
+#: crates/core/src/commands.rs:2254
 msgid "Load Classification Parameters"
 msgstr ""
 
-#: crates/core/src/commands.rs:2241
+#: crates/core/src/commands.rs:2242
 msgid "Load Classification Table"
 msgstr ""
 
-#: crates/core/src/commands.rs:2310
+#: crates/core/src/commands.rs:2311
 #: crates/ui-egui/src/editor/document.rs:670
 #: crates/ui-egui/src/sketch.rs:1401
 msgid "Load Family"
@@ -10156,7 +10159,7 @@ msgstr ""
 msgid "Load Image…"
 msgstr ""
 
-#: crates/core/src/commands.rs:2177
+#: crates/core/src/commands.rs:2178
 msgid "Load Parameter Dictionary"
 msgstr ""
 
@@ -10172,7 +10175,7 @@ msgstr ""
 msgid "Load Summary by Phase"
 msgstr ""
 
-#: crates/core/src/commands.rs:2483
+#: crates/core/src/commands.rs:2484
 msgid "Load Symbol Set"
 msgstr ""
 
@@ -10251,7 +10254,7 @@ msgstr ""
 msgid "Local grid"
 msgstr ""
 
-#: crates/core/src/commands.rs:1244
+#: crates/core/src/commands.rs:1245
 #: crates/core/src/panel_schedule.rs:370
 #: crates/ui-egui/src/coordinates.rs:1246
 #: crates/ui-egui/src/editor/connectors.rs:291
@@ -10487,7 +10490,7 @@ msgstr "使族自适应：其点放置在每个实例的单击位置，如 Revit
 msgid "Make Field"
 msgstr ""
 
-#: crates/core/src/commands.rs:2828
+#: crates/core/src/commands.rs:2829
 msgid "Make Fill Pattern"
 msgstr ""
 
@@ -10655,7 +10658,7 @@ msgstr "体量楼层 (MF)：在所选体量穿过的每个标高处创建一个�
 msgid "Massing"
 msgstr "体量建模"
 
-#: crates/core/src/commands.rs:2550
+#: crates/core/src/commands.rs:2551
 msgid "Match Properties"
 msgstr "匹配属性"
 
@@ -10689,7 +10692,7 @@ msgstr ""
 msgid "Material:"
 msgstr "材质："
 
-#: crates/core/src/commands.rs:1998
+#: crates/core/src/commands.rs:1999
 #: crates/ui-egui/src/asset_manager.rs:18
 #: crates/ui-egui/src/editor/document.rs:706
 #: crates/ui-egui/src/lib.rs:5947
@@ -10749,7 +10752,7 @@ msgstr "最大角度"
 msgid "Maximum Riser Height"
 msgstr "最大踢面高度"
 
-#: crates/core/src/commands.rs:3688
+#: crates/core/src/commands.rs:3691
 #: crates/ui-egui/src/editor/document.rs:854
 #: crates/ui-egui/src/editor/document.rs:858
 #: crates/ui-egui/src/editor/document.rs:862
@@ -10821,7 +10824,7 @@ msgstr ""
 msgid "Merge File..."
 msgstr ""
 
-#: crates/core/src/commands.rs:2188
+#: crates/core/src/commands.rs:2189
 msgid "Merge Parameters"
 msgstr ""
 
@@ -10923,7 +10926,7 @@ msgstr ""
 msgid "Minimum offcut"
 msgstr ""
 
-#: crates/core/src/commands.rs:2676
+#: crates/core/src/commands.rs:2677
 #: crates/ui-egui/src/editor/modify.rs:1212
 msgid "Mirror"
 msgstr ""
@@ -11047,7 +11050,7 @@ msgstr ""
 msgid "Models"
 msgstr "模型"
 
-#: crates/core/src/commands.rs:2533
+#: crates/core/src/commands.rs:2534
 #: crates/ui-egui/src/editor/document.rs:767
 #: crates/ui-egui/src/editor/document.rs:959
 #: crates/ui-egui/src/editor/sketch.rs:1803
@@ -11298,7 +11301,7 @@ msgstr ""
 msgid "Mounting Height"
 msgstr "安装高度"
 
-#: crates/core/src/commands.rs:2601
+#: crates/core/src/commands.rs:2602
 #: crates/ui-egui/src/editor/document.rs:809
 #: crates/ui-egui/src/underlay.rs:441
 msgid "Move"
@@ -11522,7 +11525,7 @@ msgstr ""
 #: crates/ui-egui/src/phasing.rs:350
 #: crates/ui-egui/src/phasing.rs:536
 #: crates/ui-egui/src/properties.rs:4604
-#: crates/ui-egui/src/templates.rs:503
+#: crates/ui-egui/src/templates.rs:515
 #: crates/ui-egui/src/typeprops.rs:100
 #: crates/ui-egui/src/typeprops.rs:101
 #: crates/ui-egui/src/workplane.rs:272
@@ -11563,7 +11566,7 @@ msgid "Never"
 msgstr "从不"
 
 #: crates/core/src/commands.rs:112
-#: crates/ui-egui/src/graphics.rs:476
+#: crates/ui-egui/src/graphics.rs:483
 #: crates/ui-egui/src/lib.rs:5199
 #: crates/ui-egui/src/materials.rs:359
 #: crates/ui-egui/src/titleblocks.rs:664
@@ -11664,7 +11667,7 @@ msgstr "新图元创建于此选项中；当前屏幕上的视图显示该选项
 msgid "New filter:"
 msgstr "新过滤器："
 
-#: crates/ui-egui/src/templates.rs:485
+#: crates/ui-egui/src/templates.rs:497
 msgid "New from This View…"
 msgstr "从此视图新建…"
 
@@ -11737,7 +11740,7 @@ msgstr "不剪裁"
 msgid "No area: its points aren't in one plane"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1231
+#: crates/ui-egui/src/graphics.rs:1244
 msgid "No category has that name."
 msgstr "没有类别叫这个名称。"
 
@@ -11749,7 +11752,7 @@ msgstr "尚无设计选项集：点击“新建选项集”创建一个。"
 msgid "No dictionary is loaded in this project yet."
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1325
+#: crates/ui-egui/src/graphics.rs:1338
 msgid "No element is hidden or overridden here: select some and Add Selected."
 msgstr "此处没有被隐藏或替换的图元：请选择一些图元，然后点击“添加所选”。"
 
@@ -11765,11 +11768,11 @@ msgstr "尚无收藏的材质：请通过“管理”>“材质”保存一个�
 msgid "No favorite title blocks yet: save one from View > Title Blocks."
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1260
+#: crates/ui-egui/src/graphics.rs:1273
 msgid "No filters applied."
 msgstr "未应用任何过滤器。"
 
-#: crates/ui-egui/src/graphics.rs:530
+#: crates/ui-egui/src/graphics.rs:537
 msgid "No filters yet: New makes one."
 msgstr "尚无过滤器：点击“新建”创建一个。"
 
@@ -11862,7 +11865,7 @@ msgstr ""
 msgid "No source given."
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:539
+#: crates/ui-egui/src/templates.rs:551
 msgid "No template picked."
 msgstr "未选择样板。"
 
@@ -11882,7 +11885,7 @@ msgstr "无纹理"
 msgid "No view can draw the dimensions copied."
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:453
+#: crates/ui-egui/src/templates.rs:465
 msgid "No {} templates yet: New from This View makes one from a view of the kind."
 msgstr "尚无{}样板：“从此视图新建”可由同类视图创建一个。"
 
@@ -11910,8 +11913,8 @@ msgstr "标称文字高度:"
 msgid "Non-Normalized Curve Parameter"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:151
-#: crates/core/src/render/survey.rs:141
+#: crates/core/src/commands/colour_fill.rs:225
+#: crates/core/src/render/survey.rs:143
 #: crates/ui-egui/src/adaptive_editor.rs:271
 #: crates/ui-egui/src/curtain.rs:281
 #: crates/ui-egui/src/curtain.rs:364
@@ -11921,8 +11924,8 @@ msgstr ""
 #: crates/ui-egui/src/editor.rs:1228
 #: crates/ui-egui/src/editor.rs:1230
 #: crates/ui-egui/src/export/mod.rs:173
-#: crates/ui-egui/src/graphics.rs:670
-#: crates/ui-egui/src/graphics.rs:673
+#: crates/ui-egui/src/graphics.rs:681
+#: crates/ui-egui/src/graphics.rs:684
 #: crates/ui-egui/src/materials.rs:535
 #: crates/ui-egui/src/materials.rs:537
 #: crates/ui-egui/src/plugins.rs:445
@@ -11938,6 +11941,8 @@ msgstr ""
 #: crates/ui-egui/src/spots.rs:355
 #: crates/ui-egui/src/steel.rs:421
 #: crates/ui-egui/src/steel.rs:423
+#: crates/ui-egui/src/templates.rs:718
+#: crates/ui-egui/src/templates.rs:721
 msgid "None"
 msgstr "无"
 
@@ -12160,7 +12165,7 @@ msgstr ""
 msgid "Nothing selected here can be copied."
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:333
+#: crates/ui-egui/src/graphics.rs:334
 msgid "Nothing selected is hidden in this view. Reveal Hidden Elements (RH) draws what is, to select it."
 msgstr "所选内容在此视图中均未隐藏。“显示隐藏的图元”(RH) 会绘制被隐藏的内容，以便选择。"
 
@@ -12246,8 +12251,8 @@ msgstr ""
 #: crates/ui-egui/src/editor.rs:1441
 #: crates/ui-egui/src/export/mod.rs:384
 #: crates/ui-egui/src/filter.rs:113
-#: crates/ui-egui/src/graphics.rs:415
-#: crates/ui-egui/src/graphics.rs:1156
+#: crates/ui-egui/src/graphics.rs:422
+#: crates/ui-egui/src/graphics.rs:1169
 #: crates/ui-egui/src/halftone.rs:67
 #: crates/ui-egui/src/inquiry.rs:144
 #: crates/ui-egui/src/linestyles.rs:345
@@ -12268,7 +12273,7 @@ msgstr ""
 #: crates/ui-egui/src/scale.rs:137
 #: crates/ui-egui/src/scale.rs:196
 #: crates/ui-egui/src/standards.rs:335
-#: crates/ui-egui/src/templates.rs:750
+#: crates/ui-egui/src/templates.rs:802
 #: crates/ui-egui/src/titleblocks.rs:757
 #: crates/ui-egui/src/typeprops.rs:348
 #: crates/ui-egui/src/viewrange.rs:263
@@ -12280,7 +12285,7 @@ msgstr "确定"
 msgid "Object Snaps"
 msgstr "对象捕捉"
 
-#: crates/core/src/commands.rs:3122
+#: crates/core/src/commands.rs:3123
 #: crates/ui-egui/src/editor/document.rs:700
 #: crates/ui-egui/src/objectstyles.rs:63
 msgid "Object Styles"
@@ -12294,7 +12299,7 @@ msgstr "对象样式：每个类别在所有视图中所用的笔，可见线和
 msgid "Object Styles: the project's pens for each category, the family's first; it changes the project now"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1240
+#: crates/ui-egui/src/graphics.rs:1253
 msgid "Object Styles…"
 msgstr "对象样式…"
 
@@ -12335,7 +12340,7 @@ msgstr "关：访客只能查看，可以看到项目和其他人，但不能更
 msgid "Off: no agent can reach this window"
 msgstr "已关闭：没有智能体可以访问此窗口"
 
-#: crates/core/src/commands.rs:2705
+#: crates/core/src/commands.rs:2706
 #: crates/core/src/schedule.rs:217
 #: crates/ui-egui/src/editor/nested.rs:301
 #: crates/ui-egui/src/editor/sketch.rs:1631
@@ -12500,7 +12505,7 @@ msgstr "请打开平面图以选取图案的线：详图线绘制在平面图中
 msgid "Open a schedule"
 msgstr "打开明细表"
 
-#: crates/ui-egui/src/templates.rs:489
+#: crates/ui-egui/src/templates.rs:501
 msgid "Open a view of the kind ({}) to make a template from it."
 msgstr "打开该类视图（{}），即可由其创建样板。"
 
@@ -12635,7 +12640,7 @@ msgid "Organization Name"
 msgstr ""
 
 #: crates/ui-egui/src/export/mod.rs:808
-#: crates/ui-egui/src/graphics.rs:619
+#: crates/ui-egui/src/graphics.rs:626
 #: crates/ui-egui/src/properties.rs:288
 msgid "Orientation"
 msgstr "方向"
@@ -12757,7 +12762,7 @@ msgstr "按图元替换图形"
 msgid "Override Graphics by Element (EO): draw the selected elements their own way in this view"
 msgstr "按图元替换图形 (EO)：在此视图中以自定义方式绘制所选图元"
 
-#: crates/ui-egui/src/graphics.rs:1021
+#: crates/ui-egui/src/graphics.rs:1034
 msgid "Override…"
 msgstr "替换…"
 
@@ -12845,7 +12850,7 @@ msgstr ""
 msgid "Pages to print"
 msgstr ""
 
-#: crates/core/src/commands.rs:2089
+#: crates/core/src/commands.rs:2090
 #: crates/ui-egui/src/lib.rs:6692
 msgid "Paint"
 msgstr "油漆"
@@ -12860,7 +12865,7 @@ msgstr "油漆 (PT)：在三维视图中为您单击的面铺上材质及其纹�
 msgid "Palettes"
 msgstr "面板"
 
-#: crates/core/src/commands.rs:1215
+#: crates/core/src/commands.rs:1216
 #: crates/core/src/panel_schedule.rs:351
 #: crates/ui-egui/src/curtain.rs:171
 #: crates/ui-egui/src/curtain.rs:566
@@ -12930,16 +12935,16 @@ msgstr "按角度和间距排列的平行线，可交叉或不交叉"
 #: crates/ui-egui/src/parameters.rs:770
 #: crates/ui-egui/src/parameters.rs:1208
 #: crates/ui-egui/src/parameters.rs:1641
-#: crates/ui-egui/src/templates.rs:567
+#: crates/ui-egui/src/templates.rs:579
 #: crates/ui-egui/src/typeprops.rs:164
 msgid "Parameter"
 msgstr "参数"
 
-#: crates/core/src/commands.rs:2130
+#: crates/core/src/commands.rs:2131
 msgid "Parameter Batch"
 msgstr ""
 
-#: crates/core/src/commands.rs:2165
+#: crates/core/src/commands.rs:2166
 msgid "Parameter Dictionary"
 msgstr ""
 
@@ -12947,7 +12952,7 @@ msgstr ""
 msgid "Parameter Formula"
 msgstr "参数公式"
 
-#: crates/core/src/commands.rs:2123
+#: crates/core/src/commands.rs:2124
 msgid "Parameter List"
 msgstr ""
 
@@ -13005,7 +13010,7 @@ msgstr ""
 msgid "Passphrase:"
 msgstr ""
 
-#: crates/core/src/commands.rs:2650
+#: crates/core/src/commands.rs:2651
 #: crates/ui-egui/src/clipboard.rs:56
 #: crates/ui-egui/src/clipboard.rs:115
 #: crates/ui-egui/src/context.rs:130
@@ -13096,7 +13101,7 @@ msgstr ""
 msgid "Pattern"
 msgstr "图案"
 
-#: crates/ui-egui/src/graphics.rs:873
+#: crates/ui-egui/src/graphics.rs:886
 msgid "Pattern Graphics"
 msgstr "图案图形"
 
@@ -13108,11 +13113,11 @@ msgstr "图案名称"
 msgid "Pattern preview"
 msgstr "图案预览"
 
-#: crates/ui-egui/src/graphics.rs:853
+#: crates/ui-egui/src/graphics.rs:866
 msgid "Patterns"
 msgstr "图案"
 
-#: crates/ui-egui/src/graphics.rs:1133
+#: crates/ui-egui/src/graphics.rs:1146
 msgid "Patterns appear in plans, ceiling plans, section cuts and filled regions."
 msgstr "图案显示在平面图、天花板平面图、剖面切割和填充区域中。"
 
@@ -13171,7 +13176,7 @@ msgstr "垂足"
 msgid "Persistent ID: {}"
 msgstr ""
 
-#: crates/core/src/commands.rs:3533
+#: crates/core/src/commands.rs:3534
 #: crates/ui-egui/src/camera.rs:21
 msgid "Perspective"
 msgstr "透视"
@@ -13182,7 +13187,7 @@ msgstr "透视：像透过相机一样查看三维视图，视点的远近由镜
 
 #: crates/core/src/panel_schedule.rs:391
 #: crates/ui-egui/src/phasing.rs:449
-#: crates/ui-egui/src/templates.rs:709
+#: crates/ui-egui/src/templates.rs:761
 msgid "Phase"
 msgstr "阶段"
 
@@ -13198,9 +13203,9 @@ msgstr "创建的阶段"
 msgid "Phase Demolished"
 msgstr "拆除的阶段"
 
-#: crates/core/src/commands.rs:3660
+#: crates/core/src/commands.rs:3663
 #: crates/ui-egui/src/phasing.rs:438
-#: crates/ui-egui/src/templates.rs:702
+#: crates/ui-egui/src/templates.rs:754
 msgid "Phase Filter"
 msgstr "阶段过滤器"
 
@@ -13229,7 +13234,7 @@ msgstr "相数"
 msgid "Phases, in order:"
 msgstr "阶段（按顺序）："
 
-#: crates/core/src/commands.rs:3624
+#: crates/core/src/commands.rs:3627
 #: crates/ui-egui/src/lib.rs:6137
 #: crates/ui-egui/src/phasing.rs:258
 msgid "Phasing"
@@ -13631,12 +13636,12 @@ msgstr ""
 msgid "Pieces"
 msgstr ""
 
-#: crates/core/src/commands.rs:2558
+#: crates/core/src/commands.rs:2559
 #: crates/ui-egui/src/context.rs:124
 msgid "Pin"
 msgstr ""
 
-#: crates/core/src/commands.rs:1336
+#: crates/core/src/commands.rs:1337
 msgid "Pipe"
 msgstr "管道"
 
@@ -13668,7 +13673,7 @@ msgstr "管件"
 msgid "Pipe Fitting (PF): an elbow or a tee, where you click on a pipe's height; Space turns it"
 msgstr "管件 (PF)：在单击处、管道的高度放置弯头或三通；按空格键旋转"
 
-#: crates/core/src/commands.rs:3784
+#: crates/core/src/commands.rs:3787
 msgid "Pipe Network"
 msgstr ""
 
@@ -13741,7 +13746,7 @@ msgstr ""
 msgid "Place Data Outlet"
 msgstr "放置数据插座"
 
-#: crates/core/src/commands.rs:2933
+#: crates/core/src/commands.rs:2934
 #: crates/ui-egui/src/lib.rs:2409
 msgid "Place Detail Group"
 msgstr "放置详图组"
@@ -13814,7 +13819,7 @@ msgstr "放置标高"
 msgid "Place Lighting Fixture"
 msgstr "放置照明设备"
 
-#: crates/core/src/commands.rs:2942
+#: crates/core/src/commands.rs:2943
 #: crates/ui-egui/src/lib.rs:2410
 msgid "Place Model Group"
 msgstr ""
@@ -13875,7 +13880,7 @@ msgstr "放置结构柱"
 msgid "Place Text"
 msgstr "放置文字"
 
-#: crates/core/src/commands.rs:1814
+#: crates/core/src/commands.rs:1815
 #: crates/ui-egui/src/lib.rs:5799
 msgid "Place View"
 msgstr "放置视图"
@@ -13950,7 +13955,7 @@ msgstr ""
 msgid "Plain"
 msgstr "纯色"
 
-#: crates/ui-egui/src/templates.rs:45
+#: crates/ui-egui/src/templates.rs:47
 msgid "Plan"
 msgstr "平面"
 
@@ -14208,7 +14213,7 @@ msgstr "预设"
 msgid "Press a combination…"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1583
+#: crates/ui-egui/src/graphics.rs:1596
 #: crates/ui-egui/src/linestyles/creator.rs:117
 #: crates/ui-egui/src/materials.rs:708
 msgid "Preview"
@@ -14222,7 +14227,7 @@ msgstr "预览可见性"
 msgid "Previous Pan/Zoom"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1391
+#: crates/ui-egui/src/graphics.rs:1404
 msgid "Primary ({})"
 msgstr "主选项（{}）"
 
@@ -14329,7 +14334,7 @@ msgstr ""
 msgid "Project Browser"
 msgstr "项目浏览器"
 
-#: crates/core/src/commands.rs:2297
+#: crates/core/src/commands.rs:2298
 #: crates/ui-egui/src/projectinfo.rs:111
 msgid "Project Information"
 msgstr ""
@@ -14342,7 +14347,7 @@ msgstr ""
 msgid "Project Issue Date"
 msgstr ""
 
-#: crates/core/src/commands.rs:3185
+#: crates/core/src/commands.rs:3186
 #: crates/ui-egui/src/lib.rs:6095
 msgid "Project Language"
 msgstr "项目语言"
@@ -14351,7 +14356,7 @@ msgstr "项目语言"
 msgid "Project Language: what the drawings say and how new things are named; now {}"
 msgstr "项目语言：图纸上的文字以及新建对象的命名方式；当前为 {}"
 
-#: crates/core/src/commands.rs:3163
+#: crates/core/src/commands.rs:3164
 #: crates/ui-egui/src/lib.rs:6112
 msgid "Project Location"
 msgstr ""
@@ -14362,7 +14367,7 @@ msgstr ""
 
 #: crates/ui-egui/src/canvas.rs:6439
 #: crates/ui-egui/src/canvas.rs:6451
-#: crates/ui-egui/src/graphics.rs:621
+#: crates/ui-egui/src/graphics.rs:628
 msgid "Project North"
 msgstr ""
 
@@ -14370,7 +14375,7 @@ msgstr ""
 msgid "Project Number"
 msgstr ""
 
-#: crates/core/src/commands.rs:2099
+#: crates/core/src/commands.rs:2100
 #: crates/ui-egui/src/materials.rs:814
 #: crates/ui-egui/src/parameters.rs:688
 #: crates/ui-egui/src/projectinfo.rs:128
@@ -14393,7 +14398,7 @@ msgstr ""
 msgid "Project Templates"
 msgstr "项目样板"
 
-#: crates/core/src/commands.rs:3137
+#: crates/core/src/commands.rs:3138
 #: crates/ui-egui/src/editor/document.rs:711
 #: crates/ui-egui/src/lib.rs:6055
 msgid "Project Units"
@@ -14431,7 +14436,7 @@ msgstr "项目规模："
 msgid "Projection"
 msgstr "投影"
 
-#: crates/ui-egui/src/graphics.rs:861
+#: crates/ui-egui/src/graphics.rs:874
 msgid "Projection Lines"
 msgstr "投影线"
 
@@ -14439,7 +14444,7 @@ msgstr "投影线"
 msgid "Projection Method:"
 msgstr "投影方法:"
 
-#: crates/ui-egui/src/graphics.rs:862
+#: crates/ui-egui/src/graphics.rs:875
 msgid "Projection Patterns"
 msgstr "投影图案"
 
@@ -14447,7 +14452,7 @@ msgstr "投影图案"
 msgid "Projection Pen"
 msgstr "投影笔号"
 
-#: crates/ui-egui/src/graphics.rs:946
+#: crates/ui-egui/src/graphics.rs:959
 msgid "Projection/Surface"
 msgstr "投影/表面"
 
@@ -14472,7 +14477,7 @@ msgid "Properties over the Project Browser on the left, every panel and tool sho
 msgstr ""
 
 #: crates/core/src/commands.rs:901
-#: crates/core/src/commands.rs:11374
+#: crates/core/src/commands.rs:11382
 msgid "Property Line"
 msgstr ""
 
@@ -14524,11 +14529,11 @@ msgstr ""
 msgid "Publishing sets saved to {}"
 msgstr ""
 
-#: crates/core/src/commands.rs:2197
+#: crates/core/src/commands.rs:2198
 msgid "Purge Parameters"
 msgstr ""
 
-#: crates/core/src/commands.rs:3086
+#: crates/core/src/commands.rs:3087
 #: crates/ui-egui/src/editor/document.rs:723
 #: crates/ui-egui/src/editor/purge.rs:46
 #: crates/ui-egui/src/parameters.rs:966
@@ -14629,7 +14634,7 @@ msgstr "半径符号"
 msgid "Radius:"
 msgstr "半径："
 
-#: crates/core/src/commands.rs:1480
+#: crates/core/src/commands.rs:1481
 msgid "Railing"
 msgstr "栏杆扶手"
 
@@ -14650,7 +14655,7 @@ msgstr ""
 msgid "Rainfall, slopes, roughness, the minimum downpipe and the downpipe charts."
 msgstr ""
 
-#: crates/core/src/commands.rs:1464
+#: crates/core/src/commands.rs:1465
 msgid "Ramp"
 msgstr "坡道"
 
@@ -14683,7 +14688,7 @@ msgstr ""
 msgid "Read Answer"
 msgstr ""
 
-#: crates/core/src/commands.rs:2283
+#: crates/core/src/commands.rs:2284
 msgid "Read Classification Answer"
 msgstr ""
 
@@ -14699,7 +14704,7 @@ msgstr ""
 msgid "Reading elements"
 msgstr ""
 
-#: crates/core/src/commands.rs:5464
+#: crates/core/src/commands.rs:5467
 msgid "Reading the file"
 msgstr ""
 
@@ -15029,8 +15034,8 @@ msgstr ""
 #: crates/ui-egui/src/favorites.rs:143
 #: crates/ui-egui/src/favorites.rs:172
 #: crates/ui-egui/src/favorites.rs:195
-#: crates/ui-egui/src/graphics.rs:1286
-#: crates/ui-egui/src/graphics.rs:1341
+#: crates/ui-egui/src/graphics.rs:1299
+#: crates/ui-egui/src/graphics.rs:1354
 #: crates/ui-egui/src/groups.rs:332
 #: crates/ui-egui/src/materials.rs:905
 #: crates/ui-egui/src/project_templates.rs:299
@@ -15099,7 +15104,7 @@ msgstr "移除枢轴：它不再旋转，停留在绘制的位置"
 msgid "Remove Row"
 msgstr ""
 
-#: crates/core/src/commands.rs:3015
+#: crates/core/src/commands.rs:3016
 msgid "Remove from Group"
 msgstr ""
 
@@ -15173,7 +15178,7 @@ msgstr ""
 #: crates/ui-egui/src/phasing.rs:554
 #: crates/ui-egui/src/printsets.rs:147
 #: crates/ui-egui/src/publisher.rs:618
-#: crates/ui-egui/src/templates.rs:498
+#: crates/ui-egui/src/templates.rs:510
 #: crates/ui-egui/src/typeprops.rs:101
 msgid "Rename"
 msgstr "重命名"
@@ -15194,7 +15199,7 @@ msgstr ""
 msgid "Rename Set"
 msgstr "重命名选项集"
 
-#: crates/core/src/commands.rs:3076
+#: crates/core/src/commands.rs:3077
 #: crates/ui-egui/src/editor/types_dialog.rs:242
 msgid "Rename Type"
 msgstr "重命名类型"
@@ -15204,16 +15209,16 @@ msgstr "重命名类型"
 msgid "Rename to"
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:473
+#: crates/ui-egui/src/templates.rs:485
 #: crates/ui-egui/src/typeprops.rs:133
 msgid "Rename…"
 msgstr "重命名…"
 
-#: crates/core/src/commands.rs:3423
+#: crates/core/src/commands.rs:3424
 msgid "Render"
 msgstr ""
 
-#: crates/core/src/commands.rs:3643
+#: crates/core/src/commands.rs:3646
 #: crates/ui-egui/src/phasing.rs:189
 msgid "Renovation"
 msgstr "改造"
@@ -15230,7 +15235,7 @@ msgstr "重新打开之前打开的视图"
 msgid "Repeat the stair on every level on the way up, each storey with as many risers as its height needs"
 msgstr ""
 
-#: crates/core/src/commands.rs:2953
+#: crates/core/src/commands.rs:2954
 #: crates/ui-egui/src/draw.rs:723
 msgid "Repeating Detail"
 msgstr "重复详图"
@@ -15323,7 +15328,7 @@ msgstr ""
 
 #: crates/ui-egui/src/codes.rs:1240
 #: crates/ui-egui/src/coordinates.rs:1359
-#: crates/ui-egui/src/graphics.rs:1450
+#: crates/ui-egui/src/graphics.rs:1463
 #: crates/ui-egui/src/lineweights.rs:146
 #: crates/ui-egui/src/objectstyles.rs:99
 #: crates/ui-egui/src/shortcuts.rs:3259
@@ -15432,7 +15437,7 @@ msgstr "重置为 NBR 默认值"
 msgid "Reset to Standard View"
 msgstr ""
 
-#: crates/core/src/commands.rs:3802
+#: crates/core/src/commands.rs:3805
 msgid "Residential Load Points"
 msgstr ""
 
@@ -15444,7 +15449,7 @@ msgstr ""
 msgid "Resolution"
 msgstr ""
 
-#: crates/core/src/commands.rs:3036
+#: crates/core/src/commands.rs:3037
 msgid "Resolve Group Conflict"
 msgstr ""
 
@@ -15468,7 +15473,7 @@ msgstr ""
 msgid "Resting the pointer on a point or an edge marks it as a snap reference; Q does it at once"
 msgstr ""
 
-#: crates/core/src/commands.rs:2988
+#: crates/core/src/commands.rs:2989
 #: crates/ui-egui/src/context.rs:117
 #: crates/ui-egui/src/groups.rs:403
 msgid "Restore All Excluded"
@@ -15644,7 +15649,7 @@ msgstr ""
 msgid "Roller"
 msgstr ""
 
-#: crates/core/src/commands.rs:1491
+#: crates/core/src/commands.rs:1492
 msgid "Roof"
 msgstr "屋顶"
 
@@ -15767,7 +15772,7 @@ msgstr ""
 msgid "RotZ (degrees)"
 msgstr ""
 
-#: crates/core/src/commands.rs:2668
+#: crates/core/src/commands.rs:2669
 #: crates/ui-egui/src/editor/document.rs:829
 #: crates/ui-egui/src/underlay.rs:444
 msgid "Rotate"
@@ -15781,7 +15786,7 @@ msgstr "旋转 (RO)：单击角度的起始边，再单击终止边"
 msgid "Rotate (RO): what is selected, about its centre, by the angle between two clicks"
 msgstr ""
 
-#: crates/core/src/commands.rs:1270
+#: crates/core/src/commands.rs:1271
 #: crates/ui-egui/src/coordinates.rs:827
 #: crates/ui-egui/src/coordinates.rs:837
 msgid "Rotate Project North"
@@ -16043,7 +16048,7 @@ msgstr "每隔多久保存一次恢复副本"
 msgid "Save and Save As write the project zipped: the file is several times smaller. Either kind opens as before, and an uncompressed project stays readable as text."
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:230
+#: crates/ui-egui/src/templates.rs:242
 msgid "Save as"
 msgstr "另存为"
 
@@ -16107,7 +16112,7 @@ msgstr ""
 msgid "Saving"
 msgstr ""
 
-#: crates/core/src/commands.rs:2684
+#: crates/core/src/commands.rs:2685
 #: crates/core/src/title_starters.rs:41
 #: crates/core/src/title_starters.rs:66
 #: crates/core/src/title_starters.rs:81
@@ -16137,7 +16142,7 @@ msgstr ""
 msgid "Scale 1:"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:595
+#: crates/ui-egui/src/graphics.rs:602
 msgid "Scale Value 1:"
 msgstr "比例值 1："
 
@@ -16202,7 +16207,7 @@ msgstr ""
 msgid "Scan"
 msgstr "扫描"
 
-#: crates/core/src/commands.rs:3441
+#: crates/core/src/commands.rs:3442
 msgid "Schedule"
 msgstr "明细表"
 
@@ -16318,7 +16323,7 @@ msgstr "座面高度"
 msgid "Second End"
 msgstr "第二端点"
 
-#: crates/core/src/commands.rs:1736
+#: crates/core/src/commands.rs:1737
 #: crates/core/src/schedule.rs:729
 #: crates/ui-egui/src/lib.rs:5753
 #: crates/ui-egui/src/underlay.rs:382
@@ -16333,7 +16338,7 @@ msgstr "剖面 (CR)：单击起点，再单击终点；视线朝向这条线的�
 msgid "Section Area"
 msgstr ""
 
-#: crates/core/src/commands.rs:3521
+#: crates/core/src/commands.rs:3522
 #: crates/ui-egui/src/section_box.rs:73
 msgid "Section Box"
 msgstr "剖面框"
@@ -16432,7 +16437,7 @@ msgstr "选择"
 msgid "Select All"
 msgstr ""
 
-#: crates/core/src/commands.rs:4037
+#: crates/core/src/commands.rs:4040
 #: crates/ui-egui/src/browser.rs:746
 #: crates/ui-egui/src/context.rs:26
 #: crates/ui-egui/src/context.rs:107
@@ -16479,7 +16484,7 @@ msgstr ""
 msgid "Select an element first to match its properties"
 msgstr "先选择一个元素以匹配其属性"
 
-#: crates/core/src/commands.rs:4019
+#: crates/core/src/commands.rs:4022
 #: crates/ui-egui/src/editor/document.rs:1722
 #: crates/ui-egui/src/editor/selection.rs:226
 #: crates/ui-egui/src/editor/selection.rs:354
@@ -16582,7 +16587,7 @@ msgstr ""
 msgid "Sent to {}."
 msgstr ""
 
-#: crates/core/src/commands.rs:1908
+#: crates/core/src/commands.rs:1909
 #: crates/ui-egui/src/lib.rs:6548
 msgid "Separate Storeys"
 msgstr ""
@@ -16619,7 +16624,7 @@ msgstr "设置工作平面…"
 msgid "Set by its dimensions and locks for the type {}: {} or the dimensions change it."
 msgstr "由类型 {} 的尺寸标注和锁定确定：可通过 {} 或尺寸标注更改。"
 
-#: crates/ui-egui/src/graphics.rs:154
+#: crates/ui-egui/src/graphics.rs:155
 msgid "Set by view template {}: change the template, or stop following it."
 msgstr "由视图样板 {} 设定：请修改样板，或取消跟随。"
 
@@ -16728,7 +16733,7 @@ msgstr "共享族已载入"
 msgid "Shared North"
 msgstr ""
 
-#: crates/core/src/commands.rs:2059
+#: crates/core/src/commands.rs:2060
 msgid "Shared Parameters"
 msgstr ""
 
@@ -16756,7 +16761,7 @@ msgstr ""
 msgid "Shed"
 msgstr "单坡"
 
-#: crates/core/src/commands.rs:1759
+#: crates/core/src/commands.rs:1760
 #: crates/core/src/title_starters.rs:40
 #: crates/core/src/title_starters.rs:80
 #: crates/ui-egui/src/lib.rs:5785
@@ -17037,7 +17042,7 @@ msgstr ""
 msgid "Single Door"
 msgstr "单扇门"
 
-#: crates/core/src/commands.rs:3274
+#: crates/core/src/commands.rs:3275
 #: crates/ui-egui/src/codes.rs:1372
 msgid "Site and Climate"
 msgstr ""
@@ -17052,27 +17057,27 @@ msgstr ""
 msgid "Size"
 msgstr "尺寸"
 
-#: crates/core/src/commands.rs:3961
+#: crates/core/src/commands.rs:3964
 msgid "Size Cold Water Pipes"
 msgstr ""
 
-#: crates/core/src/commands.rs:3768
+#: crates/core/src/commands.rs:3771
 msgid "Size Hydrants"
 msgstr ""
 
-#: crates/core/src/commands.rs:3976
+#: crates/core/src/commands.rs:3979
 msgid "Size Water Reservation"
 msgstr ""
 
-#: crates/core/src/commands.rs:3744
+#: crates/core/src/commands.rs:3747
 msgid "Size a Sanitary Drain"
 msgstr ""
 
-#: crates/core/src/commands.rs:3759
+#: crates/core/src/commands.rs:3762
 msgid "Size a Sanitary Vent"
 msgstr ""
 
-#: crates/core/src/commands.rs:3993
+#: crates/core/src/commands.rs:3996
 msgid "Size a Storm Drain"
 msgstr ""
 
@@ -17319,7 +17324,7 @@ msgid "Soft shadows where faces meet inside a corner"
 msgstr "面在内角相交处的柔和阴影"
 
 #: crates/ui-egui/src/editor/extrusion.rs:261
-#: crates/ui-egui/src/graphics.rs:1601
+#: crates/ui-egui/src/graphics.rs:1614
 msgid "Solid"
 msgstr "实线"
 
@@ -17358,7 +17363,7 @@ msgstr ""
 msgid "Solid/Void"
 msgstr ""
 
-#: crates/core/src/commands.rs:3317
+#: crates/core/src/commands.rs:3318
 msgid "Solve Stair"
 msgstr ""
 
@@ -17449,7 +17454,7 @@ msgstr "间距："
 msgid "Spare"
 msgstr ""
 
-#: crates/core/src/commands.rs:1259
+#: crates/core/src/commands.rs:1260
 #: crates/ui-egui/src/coordinates.rs:747
 msgid "Specify Coordinates at a Point"
 msgstr ""
@@ -17496,7 +17501,7 @@ msgstr "通过点的样条曲线：单击它经过的点；按 Enter 完成"
 msgid "Spline: click its control points; Enter finishes it"
 msgstr "样条曲线：单击其控制点；按 Enter 完成"
 
-#: crates/core/src/commands.rs:2723
+#: crates/core/src/commands.rs:2724
 msgid "Split"
 msgstr "拆分"
 
@@ -17531,7 +17536,7 @@ msgstr "请在线的两端之间拆分。"
 msgid "Split by:"
 msgstr ""
 
-#: crates/core/src/commands.rs:1682
+#: crates/core/src/commands.rs:1683
 msgid "Spot Coordinate"
 msgstr ""
 
@@ -17539,7 +17544,7 @@ msgstr ""
 msgid "Spot Coordinate (PC): click a point in a plan, then where its leader ends; it reads north, east and the elevation as its type says"
 msgstr ""
 
-#: crates/core/src/commands.rs:1696
+#: crates/core/src/commands.rs:1697
 msgid "Spot Coordinate Types"
 msgstr ""
 
@@ -17547,7 +17552,7 @@ msgstr ""
 msgid "Spot Coordinates"
 msgstr ""
 
-#: crates/core/src/commands.rs:1672
+#: crates/core/src/commands.rs:1673
 msgid "Spot Elevation"
 msgstr "高程点"
 
@@ -17555,7 +17560,7 @@ msgstr "高程点"
 msgid "Spot Elevation (EL): click a floor, a roof or a stair; in a section, a point"
 msgstr "高程点 (EL)：单击楼板、屋顶或楼梯；在剖面中则单击一个点"
 
-#: crates/core/src/commands.rs:1716
+#: crates/core/src/commands.rs:1717
 #: crates/ui-egui/src/lib.rs:2416
 #: crates/ui-egui/src/lib.rs:5552
 msgid "Spot Slope"
@@ -17569,15 +17574,15 @@ msgstr "点坡度：在平面中单击楼板或屋顶；箭头指向下坡方向
 msgid "Square Grid"
 msgstr "方格"
 
-#: crates/core/src/commands.rs:1409
+#: crates/core/src/commands.rs:1410
 msgid "Stair"
 msgstr "楼梯"
 
-#: crates/core/src/commands.rs:1917
+#: crates/core/src/commands.rs:1918
 msgid "Stair Display"
 msgstr ""
 
-#: crates/core/src/commands.rs:3306
+#: crates/core/src/commands.rs:3307
 msgid "Stair Opening"
 msgstr ""
 
@@ -17593,15 +17598,15 @@ msgstr ""
 msgid "Stairs and Railings"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:717
+#: crates/ui-egui/src/graphics.rs:730
 msgid "Stairs on Their Own Level"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:718
+#: crates/ui-egui/src/graphics.rs:731
 msgid "Stairs on the Level Above"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:716
+#: crates/ui-egui/src/graphics.rs:729
 msgid "Stairs on the Level Below"
 msgstr ""
 
@@ -17838,7 +17843,7 @@ msgstr ""
 msgid "Structural"
 msgstr "结构"
 
-#: crates/core/src/commands.rs:1300
+#: crates/core/src/commands.rs:1301
 #: crates/ui-egui/src/steel.rs:284
 msgid "Structural Column"
 msgstr "结构柱"
@@ -17980,7 +17985,7 @@ msgstr "表面填充图案"
 msgid "Surface Pattern Fill"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:874
+#: crates/ui-egui/src/graphics.rs:887
 msgid "Surface Transparency"
 msgstr "表面透明度"
 
@@ -18234,7 +18239,7 @@ msgstr "标记"
 msgid "Tag All"
 msgstr "全部标记"
 
-#: crates/core/src/commands.rs:1725
+#: crates/core/src/commands.rs:1726
 #: crates/ui-egui/src/lib.rs:5610
 msgid "Tag by Category"
 msgstr "按类别标记"
@@ -18300,7 +18305,7 @@ msgstr "目标高度："
 msgid "Team"
 msgstr "团队"
 
-#: crates/core/src/commands.rs:3195
+#: crates/core/src/commands.rs:3196
 #: crates/ui-egui/src/lib.rs:6023
 #: crates/ui-egui/src/standards.rs:271
 msgid "Technical Standards"
@@ -18377,7 +18382,7 @@ msgstr "临时尺寸标注 {}"
 msgid "Test Placement"
 msgstr ""
 
-#: crates/core/src/commands.rs:1574
+#: crates/core/src/commands.rs:1575
 #: crates/core/src/family.rs:366
 #: crates/ui-egui/src/editor/document.rs:657
 #: crates/ui-egui/src/editor.rs:286
@@ -18436,7 +18441,7 @@ msgstr ""
 msgid "Text Size"
 msgstr "文字大小"
 
-#: crates/core/src/commands.rs:1591
+#: crates/core/src/commands.rs:1592
 msgid "Text Types"
 msgstr ""
 
@@ -18917,11 +18922,11 @@ msgstr "轮廓与轴线相交：请将其绘制在轴线的一侧。"
 msgid "The project changed while this window was open: Cancel, and open it again."
 msgstr "此窗口打开期间项目已更改：请取消并重新打开。"
 
-#: crates/ui-egui/src/graphics.rs:1355
+#: crates/ui-egui/src/graphics.rs:1368
 msgid "The project has no CAD drawings: Insert > Import CAD brings one in."
 msgstr "项目中没有 CAD 图纸：插入 > 导入 CAD 可导入。"
 
-#: crates/ui-egui/src/graphics.rs:1385
+#: crates/ui-egui/src/graphics.rs:1398
 msgid "The project has no design options: Manage > Design Options makes them."
 msgstr "项目没有设计选项：可通过“管理”>“设计选项”创建。"
 
@@ -19459,8 +19464,8 @@ msgid "This value would move a reference plane or a reference line, not the sket
 msgstr ""
 
 #: crates/ui-egui/src/footer.rs:228
-#: crates/ui-egui/src/graphics.rs:245
-#: crates/ui-egui/src/graphics.rs:292
+#: crates/ui-egui/src/graphics.rs:246
+#: crates/ui-egui/src/graphics.rs:293
 #: crates/ui-egui/src/lib.rs:5371
 msgid "This view has no graphics to override."
 msgstr "此视图没有可替换的图形。"
@@ -19578,7 +19583,7 @@ msgstr "图块宽度"
 msgid "Timber"
 msgstr "木材"
 
-#: crates/core/src/commands.rs:3408
+#: crates/core/src/commands.rs:3409
 msgid "Timber Wall Framing"
 msgstr ""
 
@@ -19594,7 +19599,7 @@ msgstr "标题"
 msgid "Title Block"
 msgstr ""
 
-#: crates/core/src/commands.rs:1804
+#: crates/core/src/commands.rs:1805
 msgid "Title Block Values"
 msgstr ""
 
@@ -19606,7 +19611,7 @@ msgstr "标题栏宽度:"
 msgid "Title Block {}"
 msgstr ""
 
-#: crates/core/src/commands.rs:1773
+#: crates/core/src/commands.rs:1774
 #: crates/ui-egui/src/lib.rs:5791
 #: crates/ui-egui/src/purge.rs:17
 #: crates/ui-egui/src/titleblocks.rs:645
@@ -19737,7 +19742,7 @@ msgid "Topology: {} ({} triangles)"
 msgstr ""
 
 #: crates/core/src/commands.rs:913
-#: crates/core/src/commands.rs:11416
+#: crates/core/src/commands.rs:11424
 msgid "Toposolid"
 msgstr ""
 
@@ -19768,7 +19773,7 @@ msgstr ""
 msgid "Transfer Checked"
 msgstr ""
 
-#: crates/core/src/commands.rs:2205
+#: crates/core/src/commands.rs:2206
 msgid "Transfer Family Parameters"
 msgstr ""
 
@@ -19780,8 +19785,8 @@ msgstr ""
 msgid "Transfer to {}"
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:1123
-#: crates/ui-egui/src/graphics.rs:1444
+#: crates/ui-egui/src/graphics.rs:1136
+#: crates/ui-egui/src/graphics.rs:1457
 #: crates/ui-egui/src/materials.rs:479
 msgid "Transparency"
 msgstr "透明度"
@@ -19841,7 +19846,7 @@ msgstr ""
 msgid "Trim/Extend Multiple Elements: pick the line to trim or extend to, then each line to change, on the part to keep"
 msgstr "修剪/延伸多个图元：拾取边界线，然后在要保留的部分上逐一拾取要更改的线"
 
-#: crates/core/src/commands.rs:2714
+#: crates/core/src/commands.rs:2715
 #: crates/ui-egui/src/editor/modify.rs:73
 #: crates/ui-egui/src/editor/modify.rs:94
 #: crates/ui-egui/src/lib.rs:6295
@@ -19858,7 +19863,7 @@ msgstr ""
 msgid "Trim/Extend Single Element: pick the line to trim or extend to, then the line to change, on the part to keep"
 msgstr "修剪/延伸单个图元：拾取边界线，然后在要保留的部分上拾取要更改的线"
 
-#: crates/core/src/commands.rs:2697
+#: crates/core/src/commands.rs:2698
 #: crates/ui-egui/src/editor/document.rs:790
 #: crates/ui-egui/src/editor/sketch.rs:1816
 #: crates/ui-egui/src/sketch.rs:1312
@@ -19891,7 +19896,7 @@ msgstr ""
 
 #: crates/ui-egui/src/canvas.rs:6440
 #: crates/ui-egui/src/canvas.rs:6452
-#: crates/ui-egui/src/graphics.rs:622
+#: crates/ui-egui/src/graphics.rs:629
 msgid "True North"
 msgstr ""
 
@@ -19995,7 +20000,7 @@ msgstr ""
 msgid "Type Name"
 msgstr "类型名称"
 
-#: crates/core/src/commands.rs:2223
+#: crates/core/src/commands.rs:2224
 msgid "Type Parameter Values"
 msgstr ""
 
@@ -20112,7 +20117,7 @@ msgstr ""
 msgid "Unbounded Height"
 msgstr "无支撑高度"
 
-#: crates/ui-egui/src/graphics.rs:1131
+#: crates/ui-egui/src/graphics.rs:1144
 msgid "Unchecked layers inherit; <None> hides a layer."
 msgstr "未勾选的图层继承原始图案；<无>隐藏图层。"
 
@@ -20130,7 +20135,7 @@ msgstr "未连接"
 msgid "Unconnected Height"
 msgstr "无连接高度"
 
-#: crates/core/src/commands.rs:1864
+#: crates/core/src/commands.rs:1865
 #: crates/ui-egui/src/underlay.rs:290
 msgid "Underlay"
 msgstr ""
@@ -20191,11 +20196,11 @@ msgstr "撤销 {}"
 msgid "Undo {} steps"
 msgstr "撤销 {} 步"
 
-#: crates/ui-egui/src/graphics.rs:1003
+#: crates/ui-egui/src/graphics.rs:1016
 msgid "Unfold"
 msgstr "展开"
 
-#: crates/core/src/commands.rs:2963
+#: crates/core/src/commands.rs:2964
 #: crates/ui-egui/src/context.rs:114
 #: crates/ui-egui/src/groups.rs:398
 #: crates/ui-egui/src/groups.rs:549
@@ -20292,15 +20297,15 @@ msgstr ""
 msgid "Unlock alignment"
 msgstr "解锁对齐"
 
-#: crates/core/src/commands.rs:17398
+#: crates/core/src/commands.rs:17406
 msgid "Unnamed"
 msgstr "未命名"
 
-#: crates/core/src/commands.rs:5481
+#: crates/core/src/commands.rs:5484
 msgid "Unpacking the project"
 msgstr ""
 
-#: crates/core/src/commands.rs:2567
+#: crates/core/src/commands.rs:2568
 #: crates/ui-egui/src/context.rs:125
 msgid "Unpin"
 msgstr ""
@@ -20323,7 +20328,7 @@ msgstr ""
 msgid "Untitled project"
 msgstr "未命名项目"
 
-#: crates/ui-egui/src/graphics.rs:1292
+#: crates/ui-egui/src/graphics.rs:1305
 #: crates/ui-egui/src/linestyles/creator.rs:174
 msgid "Up"
 msgstr "上移"
@@ -20423,11 +20428,11 @@ msgstr "用户界面"
 msgid "Using the key in {}"
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:696
+#: crates/ui-egui/src/templates.rs:708
 msgid "V/G Filters"
 msgstr "V/G 替换过滤器"
 
-#: crates/ui-egui/src/templates.rs:695
+#: crates/ui-egui/src/templates.rs:707
 msgid "V/G Overrides"
 msgstr "V/G 替换"
 
@@ -20440,7 +20445,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/sketch_dims.rs:471
 #: crates/ui-egui/src/editor/types_dialog.rs:262
 #: crates/ui-egui/src/parameters.rs:1342
-#: crates/ui-egui/src/templates.rs:567
+#: crates/ui-egui/src/templates.rs:579
 #: crates/ui-egui/src/titleblocks.rs:155
 #: crates/ui-egui/src/typeprops.rs:164
 msgid "Value"
@@ -20517,7 +20522,7 @@ msgstr "视图"
 msgid "View Depth"
 msgstr "视图深度"
 
-#: crates/core/src/commands.rs:3589
+#: crates/core/src/commands.rs:3590
 msgid "View Filter"
 msgstr ""
 
@@ -20530,14 +20535,14 @@ msgstr "视图过滤器"
 msgid "View Name"
 msgstr "视图名称"
 
-#: crates/ui-egui/src/templates.rs:551
+#: crates/ui-egui/src/templates.rs:563
 msgid "View Properties"
 msgstr "视图属性"
 
 #: crates/ui-egui/src/graphics.rs:119
 #: crates/ui-egui/src/properties.rs:577
-#: crates/ui-egui/src/templates.rs:698
-#: crates/ui-egui/src/templates.rs:738
+#: crates/ui-egui/src/templates.rs:710
+#: crates/ui-egui/src/templates.rs:790
 #: crates/ui-egui/src/viewrange.rs:242
 msgid "View Range"
 msgstr "视图范围"
@@ -20550,9 +20555,9 @@ msgstr ""
 msgid "View Range: {} plans"
 msgstr ""
 
-#: crates/core/src/commands.rs:1884
-#: crates/ui-egui/src/graphics.rs:587
-#: crates/ui-egui/src/templates.rs:672
+#: crates/core/src/commands.rs:1885
+#: crates/ui-egui/src/graphics.rs:594
+#: crates/ui-egui/src/templates.rs:684
 msgid "View Scale"
 msgstr "视图比例"
 
@@ -20564,18 +20569,18 @@ msgstr "视图比例（1 : n）"
 msgid "View Specific Display"
 msgstr "视图专用显示"
 
-#: crates/core/src/commands.rs:3602
-#: crates/ui-egui/src/graphics.rs:751
-#: crates/ui-egui/src/graphics.rs:755
+#: crates/core/src/commands.rs:3603
+#: crates/ui-egui/src/graphics.rs:764
+#: crates/ui-egui/src/graphics.rs:768
 msgid "View Template"
 msgstr "视图样板"
 
-#: crates/ui-egui/src/graphics.rs:164
+#: crates/ui-egui/src/graphics.rs:165
 msgid "View Template: {}"
 msgstr "视图样板：{}"
 
 #: crates/ui-egui/src/lib.rs:5686
-#: crates/ui-egui/src/templates.rs:303
+#: crates/ui-egui/src/templates.rs:315
 msgid "View Templates"
 msgstr "视图样板"
 
@@ -20609,22 +20614,22 @@ msgstr "视图"
 msgid "Views (all)"
 msgstr "视图（全部）"
 
-#: crates/ui-egui/src/templates.rs:553
+#: crates/ui-egui/src/templates.rs:565
 msgid "Views following it: {}"
 msgstr "跟随它的视图：{}"
 
 #: crates/core/src/family.rs:367
 #: crates/ui-egui/src/editor/document.rs:2409
-#: crates/ui-egui/src/graphics.rs:944
+#: crates/ui-egui/src/graphics.rs:957
 msgid "Visibility"
 msgstr "可见性"
 
-#: crates/ui-egui/src/templates.rs:210
-#: crates/ui-egui/src/templates.rs:257
+#: crates/ui-egui/src/templates.rs:222
+#: crates/ui-egui/src/templates.rs:269
 msgid "Visibility Set"
 msgstr "可见性集"
 
-#: crates/ui-egui/src/templates.rs:204
+#: crates/ui-egui/src/templates.rs:216
 msgid "Visibility Set: the view template this view follows, to switch what it shows at a click; <None> for its own"
 msgstr "可见性集：此视图所跟随的视图样板，一键即可切换其显示内容；<无> 表示使用视图自身的设置"
 
@@ -20636,7 +20641,7 @@ msgstr "可见性设置"
 msgid "Visibility Settings: the views it is drawn in (Plan/RCP, Front/Back, Left/Right, only when cut) and at which detail levels"
 msgstr "可见性设置：绘制它的视图（平面/天花板平面、前/后、左/右、仅当被剖切时）以及详细程度"
 
-#: crates/core/src/commands.rs:3478
+#: crates/core/src/commands.rs:3479
 #: crates/ui-egui/src/editor/document.rs:688
 #: crates/ui-egui/src/lib.rs:5675
 msgid "Visibility/Graphics"
@@ -20647,12 +20652,12 @@ msgid "Visibility/Graphics (VV): what this view hides, and how it draws the rest
 msgstr "可见性/图形 (VV)：此视图隐藏什么，以及如何绘制其余内容，按类别、过滤器和图元设置"
 
 #: crates/ui-egui/src/editor/extrusion.rs:228
-#: crates/ui-egui/src/graphics.rs:761
-#: crates/ui-egui/src/graphics.rs:763
+#: crates/ui-egui/src/graphics.rs:774
+#: crates/ui-egui/src/graphics.rs:776
 msgid "Visibility/Graphics Overrides"
 msgstr "可见性/图形替换"
 
-#: crates/ui-egui/src/graphics.rs:353
+#: crates/ui-egui/src/graphics.rs:354
 msgid "Visibility/Graphics Overrides for {}"
 msgstr "{} 的可见性/图形替换"
 
@@ -20683,9 +20688,9 @@ msgstr ""
 msgid "Visible on this network"
 msgstr "在此网络中可见"
 
-#: crates/core/src/commands.rs:1928
-#: crates/ui-egui/src/graphics.rs:643
-#: crates/ui-egui/src/templates.rs:688
+#: crates/core/src/commands.rs:1929
+#: crates/ui-egui/src/graphics.rs:650
+#: crates/ui-egui/src/templates.rs:700
 msgid "Visual Style"
 msgstr "视觉样式"
 
@@ -20775,7 +20780,7 @@ msgstr ""
 msgid "Voltage"
 msgstr "电压"
 
-#: crates/core/src/commands.rs:1184
+#: crates/core/src/commands.rs:1185
 msgid "Voltage Definitions"
 msgstr ""
 
@@ -20857,7 +20862,7 @@ msgstr "墙中心线"
 msgid "Wall Component:"
 msgstr ""
 
-#: crates/core/src/commands.rs:1328
+#: crates/core/src/commands.rs:1329
 #: crates/ui-egui/src/steel.rs:286
 msgid "Wall Footing"
 msgstr "条形基础"
@@ -20870,7 +20875,7 @@ msgstr "条形基础 (FW)：在墙下单击起点和终点，或连续单击"
 msgid "Wall Joins"
 msgstr ""
 
-#: crates/core/src/commands.rs:2616
+#: crates/core/src/commands.rs:2617
 msgid "Wall Length"
 msgstr ""
 
@@ -21171,7 +21176,7 @@ msgstr "窗明细表"
 msgid "Windows"
 msgstr "窗口"
 
-#: crates/core/src/commands.rs:1374
+#: crates/core/src/commands.rs:1375
 msgid "Wire"
 msgstr "导线"
 
@@ -21180,7 +21185,7 @@ msgid "Wire (EW): click its start and its end; a chain of clicks makes a wire fo
 msgstr "导线 (EW)：单击起点和终点；连续单击可为每一段创建一根导线"
 
 #: crates/core/src/codes.rs:380
-#: crates/core/src/commands.rs:1204
+#: crates/core/src/commands.rs:1205
 #: crates/ui-egui/src/electrical.rs:21
 msgid "Wire Types"
 msgstr "导线类型"
@@ -21249,7 +21254,7 @@ msgstr "尺寸界线延伸量:"
 msgid "Wood"
 msgstr ""
 
-#: crates/core/src/commands.rs:3570
+#: crates/core/src/commands.rs:3571
 #: crates/ui-egui/src/adaptive_editor.rs:587
 #: crates/ui-egui/src/editor/document.rs:2326
 #: crates/ui-egui/src/editor/document.rs:2344
@@ -21523,7 +21528,7 @@ msgid "`{}` is not a point; type x, y in mm"
 msgstr "`{}` 不是点；请输入以毫米为单位的 x, y"
 
 #: crates/ui-egui/src/footer.rs:312
-#: crates/ui-egui/src/graphics.rs:602
+#: crates/ui-egui/src/graphics.rs:609
 msgid "`{}` is not a scale"
 msgstr "`{}` 不是有效的比例"
 
@@ -22364,11 +22369,11 @@ msgstr ""
 msgid "used {}×"
 msgstr ""
 
-#: crates/core/src/graphics.rs:1071
+#: crates/core/src/graphics.rs:1080
 msgid "view filter"
 msgstr "视图过滤器"
 
-#: crates/core/src/graphics.rs:1075
+#: crates/core/src/graphics.rs:1084
 msgid "view template"
 msgstr "视图样板"
 
@@ -22505,7 +22510,7 @@ msgstr "{}明细表"
 msgid "{} Settings"
 msgstr ""
 
-#: crates/ui-egui/src/templates.rs:492
+#: crates/ui-egui/src/templates.rs:504
 msgid "{} Template"
 msgstr "{}样板"
 
@@ -22646,7 +22651,7 @@ msgstr ""
 msgid "{} floors framed as {}: {} members."
 msgstr ""
 
-#: crates/ui-egui/src/graphics.rs:373
+#: crates/ui-egui/src/graphics.rs:380
 msgid "{} follow view template {}: change them there."
 msgstr "{} 跟随视图样板 {}：请在样板中更改。"
 
