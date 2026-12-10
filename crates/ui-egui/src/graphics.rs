@@ -123,6 +123,7 @@ pub(crate) fn group_name(g: Group) -> &'static str {
         Group::Detail => "Detail Level",
         Group::Style => "Visual Style",
         Group::BackgroundGrid => msg!("Background Grids"),
+        Group::ColourFills => msg!("Colour Fill"),
     }
 }
 
@@ -363,7 +364,13 @@ impl BimApp {
                             .filter(|g| {
                                 !matches!(
                                     g,
-                                    Group::Range | Group::Phase | Group::Scale | Group::Detail | Group::Style | Group::BackgroundGrid
+                                    Group::Range
+                                        | Group::Phase
+                                        | Group::Scale
+                                        | Group::Detail
+                                        | Group::Style
+                                        | Group::BackgroundGrid
+                                        | Group::ColourFills
                                 )
                             })
                             .map(|g| t(group_name(*g)))
@@ -662,22 +669,27 @@ impl BimApp {
             // Survey areas coloured by one of their fields (`colour_fill`), and its legend shown or not: in a section, an
             // elevation and the 3D view, which draw them.
             if matches!(self.sheet, Sheet::Section(_) | Sheet::View3D) {
-                let fill = own.colour_fills.get("surveyarea");
+                // As its template says, where it follows one that controls colour fills: then not its own to change here.
+                let note = controlled(Group::ColourFills);
+                let fill = shown.colour_fills.get("surveyarea");
                 let label = ui.label(t("Colour Fill"));
+                let label = if let Some(n) = &note { label.on_hover_text(n) } else { label };
                 let now = fill.map(|f| f.by.clone());
                 let mut chosen = now.clone();
-                egui::ComboBox::from_id_salt("colour-fill")
-                    .selected_text(chosen.as_deref().map_or_else(|| t("None"), t))
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut chosen, None, t("None"));
-                        for (name, _) in bimcraft_core::schedule::fields(&model, "surveyarea") {
-                            let shown = t(&name).to_string();
-                            ui.selectable_value(&mut chosen, Some(name), shown);
-                        }
-                    })
-                    .response
-                    .labelled_by(label.id);
+                ui.add_enabled_ui(note.is_none(), |ui| {
+                    egui::ComboBox::from_id_salt("colour-fill")
+                        .selected_text(chosen.as_deref().map_or_else(|| t("None"), t))
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut chosen, None, t("None"));
+                            for (name, _) in bimcraft_core::schedule::fields(&model, "surveyarea") {
+                                let shown = t(&name).to_string();
+                                ui.selectable_value(&mut chosen, Some(name), shown);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                });
                 if chosen != now {
                     set = Some(match chosen {
                         Some(by) => ("colour_fill", json!({"view": view, "by": by})),
@@ -688,7 +700,8 @@ impl BimApp {
                 if let Some(f) = fill {
                     let label = ui.label(t("Legend"));
                     let mut on = f.legend.is_some();
-                    if ui.checkbox(&mut on, "").labelled_by(label.id).changed() {
+                    let changed = ui.add_enabled_ui(note.is_none(), |ui| ui.checkbox(&mut on, "").labelled_by(label.id).changed()).inner;
+                    if changed {
                         set = Some(("colour_fill", json!({"view": view, "legend": on})));
                     }
                     ui.end_row();

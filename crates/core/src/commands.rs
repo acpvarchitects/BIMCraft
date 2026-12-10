@@ -1164,7 +1164,8 @@ other_files(
          own colour back, `colors: null` all of them); a new `by` forgets them. `legend` places the legend, its top left \
          corner at [x, y] mm in the view (a plan's x and y; a section's or an elevation's along its line from its start, and \
          up; a 3D view's, mm of paper from its picture's top left corner), `true` at the view's top left, null or false takes it away. `off: true` takes the colour \
-         fill away. With `view` alone it reads. Replies with `colour_fill` (null for none), `available` (the fields it can go \
+         fill away. A view following a view template that controls colour fills is coloured as the template says: only `legend: \
+         [x, y]` is its own then, where the template shows the legend. With `view` alone it reads. Replies with `colour_fill` (null for none), `available` (the fields it can go \
          by) and the legend's `rows`: for each value among what the view draws of the category (a section's or an \
          elevation's survey areas, those on faces it sees), its `value` (null: none), `label`, `color`, `count` and \
          `area_m2` (survey areas' net area); and `count` and `area_m2`, their totals",
@@ -3603,16 +3604,18 @@ other_files(
         &[],
         "{name, from?: a level's, section's, elevation's or 3D view's name or id, like?: another template's name, \
          kind?: plan | section | 3d | null, rename?, controls?: [categories, filters, range, \
-         phase, options, scale, detail, style, background_grid], view_range?: {top?, cut?, bottom?, depth?, top_from?, bottom_from?, depth_from?}, phase?, phase_filter?, options?, \
+         phase, options, scale, detail, style, background_grid, colour_fills], view_range?: {top?, cut?, bottom?, depth?, top_from?, bottom_from?, depth_from?}, phase?, phase_filter?, options?, \
          scale?: 1 | … | 100000, detail?: coarse | medium | fine, visual_style?: shaded | hidden_line | wireframe, \
-         background_grid?: grid settings as in graphics, hide?, show?, categories?, filters?, reset?, delete?: true} a view template, as Revit's: settings under a name for \
+         background_grid?: grid settings as in graphics, colour_fill?: {category?, by?, colors?, legend?: true | false, off?: true}, hide?, show?, categories?, filters?, reset?, delete?: true} a view template, as Revit's: settings under a name for \
          views to follow with `graphics {template}`. `kind` is the views it is for (plans, elevations and sections, or 3D \
          views; null, any), which `from` sets; `like` makes a new one a copy of another (Duplicate); `rename` names it anew, \
          and its views follow it under that name. `from` takes a view's categories (hidden and overridden), filters and, a \
-         plan's, view range, its phase and phase filter, its design options, its scale, detail level and visual style; \
-         `controls` is what views following it get from it (all nine unless it says) and cannot change for themselves: its \
+         plan's, view range, its phase and phase filter, its design options, its scale, detail level and visual style, its colour fills; \
+         `controls` is what views following it get from it (all ten unless it says) and cannot change for themselves: its \
          categories, its filters, a plan's view range, its phase with its phase filter, its design options, its scale (`scale` \
-         command), its detail level (`detail`), its visual style (`visual_style`). `hide`, `show`, `categories`, `filters`, \
+         command), its detail level (`detail`), its visual style (`visual_style`), its colour fills: by which field and in which colours each \
+         category is coloured, and whether its legend shows; where the legend stands stays each view's (`colour_fill {legend: [x, y]}`). \
+         `colour_fill` changes one of its colour fills as the `colour_fill` command does, but for `view`. `hide`, `show`, `categories`, `filters`, \
          `phase`, `phase_filter`, `options`, `scale`, `detail`, `visual_style`, `background_grid` and `reset` change it as they change a view; \
          `view_range` merges into its range, its planes measured from the level of each plan that follows it (associated, \
          above, below or unlimited; never a level named, as `modify` may give a plan's). Changed, every view following it follows. Gone, they keep their own settings. \
@@ -6975,7 +6978,7 @@ fn graphics_reply(g: &Graphics) -> Value {
         "hidden": hidden, "categories": g.categories, "filters": g.filters, "layers": g.layers,
         "phase": g.phase, "phase_filter": g.phase_filter, "options": g.options,
         "scale": g.scale, "detail": g.detail, "visual_style": g.style,
-        "background_grid": g.background_grid, "orientation": g.orientation,
+        "background_grid": g.background_grid, "orientation": g.orientation, "colour_fills": g.colour_fills,
     })
 }
 
@@ -7417,6 +7420,7 @@ fn view_template(s: &mut Session, p: &Value) -> R {
         "detail",
         "visual_style",
         "background_grid",
+        "colour_fill",
     ];
     let makes = keys.iter().any(|k| !absent(p.get(k))) || p.get("template").is_some();
     if was.is_none() && !makes {
@@ -7461,6 +7465,7 @@ fn view_template(s: &mut Session, p: &Value) -> R {
             detail: resolved.detail,
             style: resolved.style,
             background_grid: resolved.background_grid,
+            colour_fills: resolved.colour_fills.clone(),
             ..Graphics::default()
         };
         t.view_range = match m.elements.get(view) {
@@ -7509,6 +7514,9 @@ fn view_template(s: &mut Session, p: &Value) -> R {
     }
     t.graphics.detail = detail_param(c, p)?.unwrap_or(t.graphics.detail);
     t.graphics.style = style_param(c, p, "visual_style")?.unwrap_or(t.graphics.style);
+    if let Some(fill) = p.get("colour_fill") {
+        colour_fill::edit_template(c, m, fill, &mut t.graphics.colour_fills)?;
+    }
     if was.as_ref() != Some(&t) {
         s.model_mut().view_templates.insert(name.clone(), t.clone());
         t.check(&s.model).map_err(|e| bad(c, e))?;

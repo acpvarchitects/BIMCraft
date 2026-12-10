@@ -3413,7 +3413,7 @@ fn section_finish_cancellable(
 /// The legends of 3D view `view`'s colour fills that stand somewhere, to go over its picture of `width` by `height` px: each
 /// its legend's mm of paper from the picture's top left corner, at paper size. None where it draws none.
 pub fn legends_3d(m: &Model, view: Id, width: u32, height: u32) -> Option<Drawing> {
-    let g = crate::graphics::graphics_of(m, view)?;
+    let g = crate::graphics::graphics_of(m, view)?.resolved(m);
     if g.colour_fills.values().all(|f| f.legend.is_none()) {
         return None;
     }
