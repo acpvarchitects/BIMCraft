@@ -251,6 +251,13 @@ fn an_outline_away_from_its_shape_or_one_an_area_may_not_have_is_said() {
         let crust = areas(&back.model).into_iter().find(|(g, _)| *g == s.model.guid(ids[0])).unwrap().1.clone();
         assert_eq!(crust.outline[0], P2(1100.0, 500.0), "{schema:?}: the outline is kept");
         assert_eq!(said_of(&back, "mm from its shape in the file").len(), 1, "{schema:?}: {:?}", back.skipped);
+        // Its hole dropped: each corner lies in the other's patch, but not as much area; kept, and said.
+        let hole = r#""holes":[[[1200.0,700.0],[1400.0,700.0],[1400.0,900.0],[1200.0,900.0]]]"#;
+        assert!(file.contains(hole));
+        let back = ifc(file.replace(hole, r#""holes":[]"#).as_bytes(), "back").unwrap();
+        let crust = areas(&back.model).into_iter().find(|(g, _)| *g == s.model.guid(ids[0])).unwrap().1.clone();
+        assert!(crust.holes.is_empty(), "{schema:?}: the outline is kept");
+        assert_eq!(said_of(&back, "mm from its shape in the file").len(), 1, "{schema:?}: {:?}", back.skipped);
         // Crossing itself: the shape's outline instead, and said.
         let crossed = file.replace(drawn, r#""outline":[[1000.0,500.0],[4000.0,2500.0],[4000.0,500.0],[1000.0,2500.0]]"#);
         let back = ifc(crossed.as_bytes(), "back").unwrap();

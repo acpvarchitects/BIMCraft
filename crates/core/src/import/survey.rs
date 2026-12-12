@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::decay::Decay;
-use crate::face::{FaceId, Surface};
+use crate::face::FaceId;
 use crate::geom::{self, P2};
 use crate::model::{Element, Guid, Id, MAX_COORD, MAX_POINTS, Model};
 use crate::step::{Entity, V};
@@ -27,8 +27,11 @@ const TOLERANCE: f64 = 1.0;
 /// The most triangles of an area's shape an import reads.
 const MAX_SHAPE: usize = 100_000;
 
-/// The most corner-to-triangle distances the check of one area's outline against its shape works out.
+/// The most boxes the check of one area's outline against its shape looks a corner up in.
 const MAX_CHECK: usize = 50_000_000;
+
+/// The most boxes the checks of all of a file's areas look corners up in: past it, the rest go unchecked, said.
+const MAX_CHECKS: usize = 500_000_000;
 
 /// The longest `Outline` read, bytes: [`MAX_POINTS`] points, each two numbers written long.
 const MAX_OUTLINE: usize = MAX_POINTS * 64;
@@ -282,13 +285,38 @@ fn distance(p: P3, [a, b, c]: [P3; 3]) -> f64 {
     dot(d, d).sqrt()
 }
 
+/// The area of triangles in space, mm².
+fn area3(tris: &[[P3; 3]]) -> f64 {
+    tris.iter()
+        .map(|[a, b, c]| {
+            let n = crate::view3d::cross(sub(*b, *a), sub(*c, *a));
+            dot(n, n).sqrt() / 2.0
+        })
+        .sum()
+}
+
+/// A triangle's box, grown by [`TOLERANCE`].
+fn reach(t: &[P3; 3]) -> [P3; 2] {
+    let lo = std::array::from_fn(|i| t.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min) - TOLERANCE);
+    let hi = std::array::from_fn(|i| t.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max) + TOLERANCE);
+    [lo, hi]
+}
+
 /// Whether every corner of `ours` lies within [`TOLERANCE`] of a triangle of `theirs`, and every corner of `theirs` of one of
-/// `ours`; none where that is more to work out than [`MAX_CHECK`].
-fn alike(ours: &[[P3; 3]], theirs: &[[P3; 3]]) -> Option<bool> {
-    if ours.len().saturating_mul(theirs.len()).saturating_mul(3) > MAX_CHECK {
+/// `ours`: a corner is measured only to the triangles whose box, grown by the tolerance, holds it. None where that is more
+/// boxes to look in than [`MAX_CHECK`], or than what is left of the import's `budget`, which it takes them from.
+fn alike(ours: &[[P3; 3]], theirs: &[[P3; 3]], budget: &mut usize) -> Option<bool> {
+    let cost = ours.len().saturating_mul(theirs.len()).saturating_mul(6);
+    if cost > MAX_CHECK || cost > *budget {
         return None;
     }
-    let within = |a: &[[P3; 3]], b: &[[P3; 3]]| a.iter().flatten().all(|p| b.iter().any(|t| distance(*p, *t) <= TOLERANCE));
+    *budget -= cost;
+    let within = |a: &[[P3; 3]], b: &[[P3; 3]]| {
+        let boxes: Vec<[P3; 2]> = b.iter().map(reach).collect();
+        a.iter().flatten().all(|p| {
+            b.iter().zip(&boxes).any(|(t, [lo, hi])| (0..3).all(|i| lo[i] <= p[i] && p[i] <= hi[i]) && distance(*p, *t) <= TOLERANCE)
+        })
+    };
     Some(within(ours, theirs) && within(theirs, ours))
 }
 
@@ -500,6 +528,7 @@ pub(super) fn read(
 /// keeps an outline's rules, checked against the shape, else the shape's on the face. An area with none is taken out of `m`
 /// and said in `skipped`, as everything the import has to say of it.
 pub(super) fn settle(r: &Reader, m: &mut Model, areas: Vec<Read>, skipped: &mut Vec<String>, from: &mut HashMap<Id, String>) {
+    let mut budget = MAX_CHECKS;
     for Read { id, step, name, outline, measured, mut notes } in areas {
         let Some(Element::SurveyArea(mut area)) = m.elements.get(id).cloned() else { continue };
         let chart = m.face_chart(area.host, area.face);
@@ -511,7 +540,8 @@ pub(super) fn settle(r: &Reader, m: &mut Model, areas: Vec<Read>, skipped: &mut 
             skipped.extend(notes.into_iter().map(|n| format!("{name}: {n}")));
         };
         // A top's or a bottom's `Outline` is in the file's plan: in the model's, as its shape is, brought near the origin.
-        let plan = chart.as_ref().is_some_and(|ch| matches!(ch.surface, Surface::Plan { .. }));
+        // Every top and bottom is charted in plan (`Surface::Plan`), whether its host has the face now or not.
+        let plan = matches!(area.face, FaceId::Top | FaceId::Bottom);
         let shift = |ring: Vec<P2>| if plan { ring.into_iter().map(|q| q - r.shift).collect() } else { ring };
         let drawn = match outline {
             Some(Ok((outline, holes))) => {
@@ -544,14 +574,25 @@ pub(super) fn settle(r: &Reader, m: &mut Model, areas: Vec<Read>, skipped: &mut 
                         notes.push(format!("its shape has more than {MAX_SHAPE} faces, so its outline wasn't checked against it"))
                     }
                     (Some(ch), Some(Some(theirs))) => {
+                        // Its corners and the shape's, each within a millimetre of the other; and, since a hole one has and the
+                        // other hasn't has its corners in the other's patch, as much area, to a millimetre along its edges.
                         let ours = crate::survey_area::ifc_patch(&candidate, ch);
-                        match alike(&ours, theirs) {
-                            Some(true) => {}
-                            Some(false) => notes.push(format!(
-                                "its outline's net patch on its face is more than {TOLERANCE} mm from its shape in the file; the \
+                        let edges = ch.length(&candidate.outline) + candidate.holes.iter().map(|h| ch.length(h)).sum::<f64>();
+                        let (a, b) = (area3(&ours), area3(theirs));
+                        let same_area = (a - b).abs() <= TOLERANCE * edges.max(1.0);
+                        match alike(&ours, theirs, &mut budget) {
+                            Some(true) if same_area => {}
+                            Some(_) => notes.push(format!(
+                                "its outline's net patch on its face ({a:.0} mm²) is more than {TOLERANCE} mm from its shape in the \
+                                 file ({b:.0} mm²); the outline is kept"
+                            )),
+                            None if !same_area => notes.push(format!(
+                                "its outline's net patch on its face ({a:.0} mm²) isn't its shape's in the file ({b:.0} mm²); the \
                                  outline is kept"
                             )),
-                            None => notes.push("its shape is too large to check its outline against".into()),
+                            None => notes.push(
+                                "its shape is more than the import checks, so its outline was checked against it by area only".into(),
+                            ),
                         }
                     }
                     (Some(_), None) => {}

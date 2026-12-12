@@ -1167,17 +1167,22 @@ impl Step {
         }
         // A top's or a bottom's (u, v) is the model's plan: in the file's, as the site's placement puts its shape.
         let (offset, (c, sn)) = (self.site.0, (self.site.1.0, self.site.1.1));
+        // Every top and bottom is charted in plan, whether the host has the face now or not: the import reads it so.
+        let plan = matches!(a.face, crate::face::FaceId::Top | crate::face::FaceId::Bottom);
         let in_file = |ring: &[P2]| -> Vec<P2> {
-            match chart.map(|ch| &ch.surface) {
-                Some(crate::face::Surface::Plan { .. }) => {
-                    ring.iter().map(|q| P2(offset.0 + c * q.0 - sn * q.1, offset.1 + sn * q.0 + c * q.1)).collect()
-                }
-                _ => ring.to_vec(),
+            if plan {
+                ring.iter().map(|q| P2(offset.0 + c * q.0 - sn * q.1, offset.1 + sn * q.0 + c * q.1)).collect()
+            } else {
+                ring.to_vec()
             }
         };
         let holes: Vec<Vec<P2>> = a.holes.iter().map(|h| in_file(h)).collect();
         let outline = serde_json::json!({"outline": in_file(&a.outline), "holes": holes}).to_string();
-        props.push(self.text_property("Outline", Some("JSON: the outline and holes drawn, in the face's (u, v), mm"), &outline));
+        props.push(self.text_property(
+            "Outline",
+            Some("JSON: the outline and holes drawn, in the face's (u, v), in the file's length unit"),
+            &outline,
+        ));
         if let Some(severity) = a.severity {
             props.push(self.typed_property("Severity", "IFCINTEGER", &severity.to_string()));
         }

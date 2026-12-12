@@ -185,8 +185,12 @@ GlobalId. It is read with the other elements, before the project's parameters, s
 element's. Its outline is settled once its host has its GUID and its openings. `Outline` is used where it keeps the rules
 an area's outline keeps (a ring that doesn't cross itself, holes inside it) and is checked against the shape. Every corner
 of its net patch on the face must lie within 1 mm of the shape, and every corner of the shape within 1 mm of the patch.
-Where they don't, the import says so and keeps the outline. It also says when the check can't be made: the host has no
-such face, or the shape is too large. A file without a usable `Outline` (another tool's, or one that breaks the rules)
+Since a hole one has and the other hasn't keeps its corners inside the other's patch, their areas must also agree, to
+1 mm along the outline's edges. Where they don't, the import says so and keeps the outline. It also says when the check
+can't be made: the host has no such face, or the shape is too large. The corner check looks each corner up only in the
+triangles whose box holds it, with a budget for the whole file; past it, an outline is checked by area only, and said.
+Every top and bottom is charted in plan, whether its host has the face or not, so a top's or a bottom's `Outline` is
+always written in the file's plan and read back from it. A file without a usable `Outline` (another tool's, or one that breaks the rules)
 gets the outline back from the shape: the triangles' boundary loops mapped back to (u, v), the largest the outline and
 those inside it holes. Round a column the loops are laid out so a patch across where u starts again stays whole. Openings
 then come back as holes the user never drew, and what lay off the face is lost. The import says that too. An annotation
