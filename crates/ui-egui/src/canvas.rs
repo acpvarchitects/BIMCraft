@@ -2569,7 +2569,8 @@ impl BimApp {
         self.spot_grip_drag(ui, &response, rect, &view, level);
         self.image_grip_drag(ui, &response, rect, &view);
         let dragged = self.shape_grip_drag(ui, &response, rect, &view, level) || dragged;
-        // A drag from a colour fill's legend moves it, where no grip took the press (a ceiling plan draws none).
+        // A drag from a colour fill's legend moves it, where no grip took the press and Underlay Settings isn't picking (a
+        // ceiling plan draws none).
         let grips_free = self.canvas.crop_drag.is_none()
             && self.canvas.callout_drag.is_none()
             && self.canvas.callout_mark_drag.is_none()
@@ -2580,7 +2581,14 @@ impl BimApp {
             && self.adaptive_grip.is_none()
             && self.spot_grip.is_none()
             && self.image_grip.is_none();
-        let legend_held = self.legend_drag(ui, &response, key, d.drawing(), d.place, grips_free && !up && !sketching && !writing);
+        let legend_held = self.legend_drag(
+            ui,
+            &response,
+            key,
+            d.drawing(),
+            d.place,
+            grips_free && !up && !sketching && !writing && self.underlay_edit.is_none(),
+        );
         // A drag from an element moves the selection; from empty floor, it draws a selection box. Walls' Outline's open
         // panel takes every drag as a box over the walls it picks.
         // Underlay Settings' Move or Rotate is picking here: the view's own clicks and drags wait.

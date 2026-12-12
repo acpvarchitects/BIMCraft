@@ -1939,9 +1939,10 @@ impl BimApp {
         let paste_box = paste_plane.and_then(|_| self.paste_extent(&bimcraft_core::clipboard::Frame::ThreeD));
         // A drag from a colour fill's legend over the picture moves it: read before the view's state is borrowed.
         let (w3, h3) = (rect.width() as u32, rect.height() as u32);
-        let legend_held = active.and_then(|v| Some((v, bimcraft_core::render::legends_3d(&model, v, w3, h3)?))).is_some_and(|(v, d)| {
+        let legends = active.and_then(|v| Some((v, bimcraft_core::render::legends_3d(&model, v, w3, h3)?)));
+        let legend_held = legends.as_ref().is_some_and(|(v, d)| {
             let free = !wall_grip_captured && !placement_captured && !picking && sketch_z.is_none();
-            self.legend_drag(ui, &response, v, &d, crate::canvas::Place::at(rect.min), free)
+            self.legend_drag(ui, &response, *v, d, crate::canvas::Place::at(rect.min), free)
         });
         let held_legend = self.legend_drag.clone();
         let o = &mut self.orbit;
@@ -2368,10 +2369,10 @@ impl BimApp {
             }
         });
         // The legends of the view's colour fills, over the picture at their place from its corner.
-        if let Some((v, d)) = active.and_then(|v| Some((v, bimcraft_core::render::legends_3d(&model, v, w3, h3)?))) {
+        if let Some((v, d)) = &legends {
             let place = crate::canvas::Place::at(rect.min);
-            crate::canvas::paint(&p, place, &d, &[], None, false, &[]);
-            crate::legend_drag::overlay(held_legend.as_ref(), &model, ui, &p, (v, &d, place));
+            crate::canvas::paint(&p, place, d, &[], None, false, &[]);
+            crate::legend_drag::overlay(held_legend.as_ref(), &model, ui, &p, (*v, d, place));
         }
         // The Aligned Dimension tool: what a click would pick, and once two are picked, the dimension its line would make.
         let dimming = matches!(self.tool, Tool::Dimension(..)) && sketch_z.is_none() && !picking;
