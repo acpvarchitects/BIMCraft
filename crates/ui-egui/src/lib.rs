@@ -63,6 +63,7 @@ pub mod icons;
 mod image_grips;
 mod inquiry;
 pub mod lang;
+mod legend_drag;
 mod linestyles;
 mod lineweights;
 mod links;
@@ -983,6 +984,8 @@ pub struct BimApp {
     spot_grip: Option<Id>,
     /// The selected image's corner being dragged: the image, and which corner.
     pub(crate) image_grip: Option<(Id, usize)>,
+    /// A colour fill's legend being dragged (`legend_drag.rs`).
+    pub(crate) legend_drag: Option<legend_drag::LegendDrag>,
     /// Insert > PDF's page picker, while a PDF of several pages waits for its page.
     pub(crate) pdf_page_box: Option<mesh::PdfPageBox>,
     curtain_editor: Option<curtain::CurtainEditor>,
@@ -2049,6 +2052,7 @@ impl BimApp {
             spot_type_dialog: None,
             spot_grip: None,
             image_grip: None,
+            legend_drag: None,
             pdf_page_box: None,
             curtain_editor: None,
             go_to_view: None,

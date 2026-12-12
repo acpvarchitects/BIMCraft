@@ -511,9 +511,13 @@ impl BimApp {
             .zip(render::section_camera(&model, id, view))
             .map(|(surface, (cam, _))| crate::sketch3d::Plane { cam, rect, ppp: 1.0, surface });
         let gripped = self.sketch3d_grab(ui, &response, profile);
-        let boxed = if gripped { Vec::new() } else { self.drag_box(ui, &response, rect, inside) };
+        // A drag from a colour fill's legend moves it, where no grip took the press.
+        let free = !gripped && self.canvas.section_grips_free();
+        let legend_held = self.legend_drag(ui, &response, id, &d, place, free);
+        let boxed = if gripped || legend_held { Vec::new() } else { self.drag_box(ui, &response, rect, inside) };
         self.cut.image = held;
         p.extend(boxed);
+        self.legend_drag_overlay(ui, &p, id, &d, place);
         p.extend(datum);
         let clicked = self.clicked_at(&response).filter(|_| !picking).map(|at| (at.x - rect.min.x, at.y - rect.min.y));
         if let Some(plane) = profile {

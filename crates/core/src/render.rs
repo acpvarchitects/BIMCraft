@@ -43,8 +43,8 @@ mod regions;
 mod spots;
 mod survey;
 pub use spots::leader_end;
-pub use survey::legends_reach_3d;
 pub(crate) use survey::plan::Cache as PlanSurveyCache;
+pub use survey::{LegendBox, legend_at, legend_boxes, legend_corner, legends_reach_3d};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -7444,7 +7444,7 @@ pub(crate) fn spaced(dash: &[f32]) -> String {
 }
 
 /// SVG path data for a polyline or ring.
-fn path_data(pts: &[(f32, f32)], closed: bool) -> String {
+pub(crate) fn path_data(pts: &[(f32, f32)], closed: bool) -> String {
     let mut s = String::new();
     for (i, (x, y)) in pts.iter().enumerate() {
         let _ = write!(s, "{}{x:.1} {y:.1}", if i == 0 { "M" } else { " L" });
