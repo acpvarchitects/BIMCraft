@@ -242,3 +242,41 @@ fn check_mirrored_drawings(s: &mut Session, host: Id, face: FaceId, expected: Op
     compare(before_survey, after_survey);
     compare(before_stroke, after_stroke);
 }
+
+#[test]
+fn mirroring_an_unmatched_column_face_is_refused_atomically() {
+    for command in ["face_linework", "survey_area"] {
+        let mut s = Session::new();
+        let other = wall(&mut s);
+        run(
+            &mut s,
+            "type",
+            json!({"category": "structuralcolumn", "name": "Unequal angle", "shape": "L", "width": 160, "depth": 100, "thickness": 10}),
+        );
+        let host =
+            run(&mut s, "structural_column", json!({"at": [800, 700], "type": "Unequal angle", "angle": 30}))["id"].as_u64().unwrap();
+        // The entire lower leg's outer face has no reflected edge on this section.
+        let face = FaceId::Side(0);
+        assert!(s.model.face_chart(s.model.guid(host), face).is_some());
+        let drawing = match command {
+            "face_linework" => json!({"host": host, "face": face, "curves": [{"start": [20, 20], "end": [80, 60]}], "style": "Thin Lines"}),
+            _ => json!({"host": host, "face": face, "outline": [[20, 20], [80, 20], [80, 60], [20, 60]]}),
+        };
+        let drawing = run(&mut s, command, drawing)["id"].as_u64().unwrap();
+        let before = s.model.clone();
+        let history = s.history().len();
+        for copy in [false, true] {
+            // Mirror copies bring linework along with its host. Include the survey area to copy it explicitly.
+            let mut ids = vec![other, host];
+            if copy && command == "survey_area" {
+                ids.push(drawing);
+            }
+            let error = s.execute("mirror", &json!({"ids": ids, "axis": [[0, 0], [0, 1000]], "copy": copy})).unwrap_err();
+            assert!(error.contains("can't be mirrored") && error.contains(&host.to_string()), "{error}");
+            assert_eq!(s.model, before, "{command}, copy: {copy}");
+            assert_eq!(s.history().len(), history);
+        }
+        run(&mut s, "rotate", json!({"ids": [host], "about": [0, 0], "angle": 90}));
+        assert_ne!(s.model, before);
+    }
+}

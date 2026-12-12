@@ -1154,9 +1154,11 @@ other_files(
         "Face Linework",
         &[],
         "{id?, host?, face?, curves?: [curve, …], style?: name, fill?: name | null, detail?: coarse|medium|fine, delete?: true} \
-         strokes on a model face in its own coordinates (see `faces`). Curves use the shapes `detail_line` takes. For a new \
-         element give `host`, `face`, `curves` and a project's line `style`. With a `fill` pattern the curves form one closed \
-         boundary with optional holes; null leaves strokes only. The minimum view detail defaults to coarse. Give an `id` to \
+         strokes on a model face in its own coordinates (see `faces`). On a wall side, x is the station along the wall's \
+         location line from its start and y is height above its base, both in mm. Radii are in mm along the face itself, \
+         including on a curved wall. Curves use the shapes `detail_line` takes. For a new element give `host`, `face`, `curves` \
+         and a project's line `style`. With a `fill` pattern the curves form one closed boundary with optional holes. Use \
+         null for strokes only. The minimum view detail defaults to coarse. Give an `id` to \
          change only the supplied fields, or alone to query the element and whether it extends outside the face. Deleting its \
          host also deletes its face linework. Give `id` and `delete: true` to delete only the face linework",
         face_linework::run,
@@ -21170,6 +21172,7 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
     let f = mo.map;
     let within = |g: Guid| m.elements.id(g).is_some_and(|i| with.contains(&i));
     let category = e.category();
+    let unmatched_face = |host| bad(c, format!("{category} {id} can't be mirrored because host {} has no matching face", m.shown(host)));
     // Its sketch goes with it, line for line.
     if let Some(lines) = e.sketch_mut() {
         lines.iter_mut().for_each(|l| *l = l.map(f));
@@ -21197,7 +21200,8 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         Element::SurveyArea(a) if within(a.host) => {
             a.face = move_face_drawing(m, a.host, a.face, mo, |map| {
                 a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|q| *q = map(*q));
-            });
+            })
+            .ok_or_else(|| unmatched_face(a.host))?;
         }
         Element::SurveyArea(_) => {
             return Err(bad(
@@ -21206,7 +21210,7 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
             ));
         }
         Element::FaceLinework(a) if within(a.host) => {
-            a.face = move_face_drawing(m, a.host, a.face, mo, |map| a.map(map));
+            a.face = move_face_drawing(m, a.host, a.face, mo, |map| a.map(map)).ok_or_else(|| unmatched_face(a.host))?;
         }
         Element::FaceLinework(_) => {
             return Err(bad(c, format!("face linework {id} goes with its host; select the host or edit its curves with `face_linework`")));
@@ -21584,59 +21588,58 @@ fn face_hosted(m: &Model, ids: &[Id]) -> (Vec<Id>, Vec<Id>) {
 }
 
 /// Apply the host's motion to a drawing's chart coordinates, returning its face after the motion. Top and bottom charts
-/// use plan coordinates. Side charts follow the host; a reflection can change which edge starts the chart or its direction.
+/// use plan coordinates. Side charts follow the host. A reflection can change the chart's edge or direction, and a
+/// column's asymmetric profile may have no corresponding edge. In that case the drawing cannot go with the host.
 fn move_face_drawing(
     m: &Model,
     host: Guid,
     face: crate::face::FaceId,
     mo: &Motion,
     map: impl FnOnce(&dyn Fn(P2) -> P2),
-) -> crate::face::FaceId {
+) -> Option<crate::face::FaceId> {
     use crate::face::FaceId;
     if matches!(face, FaceId::Top | FaceId::Bottom) {
         map(mo.map);
-        return face;
+        return Some(face);
     }
-    let Some(host) = m.elements.get(host).filter(|_| mo.mirror) else { return face };
+    let Some(host) = m.elements.get(host).filter(|_| mo.mirror) else { return Some(face) };
     let (to, across) = match (face, host) {
         // A mirrored wall runs from its other end, with its sides still named the same way.
         (FaceId::Exterior | FaceId::Interior, Element::Wall(w)) => (face, Axis::of(w).length()),
-        (FaceId::Start, Element::Wall(_)) => return FaceId::End,
-        (FaceId::End, Element::Wall(_)) => return FaceId::Start,
+        (FaceId::Start, Element::Wall(_)) => return Some(FaceId::End),
+        (FaceId::End, Element::Wall(_)) => return Some(FaceId::Start),
         // Floors and ceilings reverse their boundary to keep its winding. A roof keeps its edge indices and direction.
         (FaceId::Side(i), Element::Floor(Floor { boundary, .. }) | Element::Ceiling(Ceiling { boundary, .. })) => {
             let (i, n) = (i as usize, boundary.len());
-            let Some((a, b)) = geom::ring_edges(boundary).nth(i) else { return face };
+            let Some((a, b)) = geom::ring_edges(boundary).nth(i) else { return Some(face) };
             let mirrored = if i + 1 == n { i } else { n - 2 - i };
             (FaceId::Side(mirrored as u32), a.dist(b))
         }
         (FaceId::Side(i), _) if m.column_type(host).is_some_and(|t| t.round && t.profile.is_none()) => {
             if i != 0 {
-                return face;
+                return Some(face);
             }
             (face, 0.0)
         }
         (FaceId::Side(i), _) => {
-            let Some((side, length)) = mirrored_column_side(m, host, i) else { return face };
-            (FaceId::Side(side), length)
+            let Some(col) = host.column() else { return Some(face) };
+            let outline = m.column_outline(host);
+            let Some(edge) = geom::ring_edges(&outline).nth(i as usize) else { return Some(face) };
+            (FaceId::Side(mirrored_column_side(col, &outline, edge)?), edge.0.dist(edge.1))
         }
-        _ => return face,
+        _ => return Some(face),
     };
     map(&|q| P2(across - q.0, q.1));
-    to
+    Some(to)
 }
 
 /// The column's x direction is reflected by `turned`, while the section keeps its local shape. The reflected edge is
 /// therefore the face across its local x axis, going the other way. An asymmetric profile may have no matching face.
-fn mirrored_column_side(m: &Model, host: &Element, i: u32) -> Option<(u32, f64)> {
-    let col = host.column()?;
-    let outline = m.column_outline(host);
-    let (a, b) = geom::ring_edges(&outline).nth(i as usize)?;
+fn mirrored_column_side(col: &Column, outline: &[P2], (a, b): Line) -> Option<u32> {
     let y = heading(col.angle).perp();
     let reflect = |q: P2| q - y * (2.0 * (q - col.at).dot(y));
     let (ra, rb) = (reflect(a), reflect(b));
-    let side = geom::ring_edges(&outline).position(|(c, d)| c.dist(rb) < 1e-5 && d.dist(ra) < 1e-5)?;
-    Some((side as u32, a.dist(b)))
+    geom::ring_edges(outline).position(|(c, d)| c.dist(rb) < 1e-5 && d.dist(ra) < 1e-5).map(|side| side as u32)
 }
 
 /// The linework and survey areas drawn on these hosts, found through what points at them.

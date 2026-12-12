@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::geometry;
 use crate::curves::Curve;
 use crate::engine::Session;
-use crate::face::FaceId;
+use crate::face::{FaceId, Surface};
 use crate::face_linework::FaceLinework;
 use crate::geom::P2;
 use crate::graphics::{Detail, Look};
@@ -233,4 +233,28 @@ fn arc_wall_radii_hatching_and_pen_width_use_the_true_face_length() {
         let [lo, hi] = super::bounds(tris.into_iter().flatten().map(local));
         assert!((hi.0 - lo.0 - width).abs() < 1e-5, "{lo:?}, {hi:?}, {width}");
     }
+}
+
+#[test]
+fn an_arc_wall_rejects_face_points_and_keeps_its_developed_scale() {
+    let mut s = Session::new();
+    let wall = run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 3000}));
+    let guid = s.model.guid(wall);
+    let original = s.model.wall(wall).unwrap().clone();
+    let error = s.execute("add_wall_face_point", &json!({"id": wall, "face": "exterior", "at": [3000, 1500], "z": 100})).unwrap_err();
+    assert!(error.contains("straight, upright wall"), "{error}");
+    assert_eq!(s.model.wall(wall), Some(&original));
+
+    // Both charts use stations on the location line of radius 2 m. The face radii are 1.9 and 2.1 m.
+    for (face, stretch) in [(FaceId::Exterior, 0.95), (FaceId::Interior, 1.05)] {
+        let chart = s.model.face_chart(guid, face).unwrap();
+        assert!(matches!(&chart.surface, Surface::Side { .. }));
+        assert!((chart.station_scale() - stretch).abs() < 1e-10);
+    }
+
+    // A height-only batter is valid on an arc, and uses no point-shape facets in the face chart.
+    run(&mut s, "batter", json!({"id": wall, "face": "exterior", "top": 40}));
+    assert!(s.model.wall(wall).unwrap().shape.exterior.is_some());
+    let chart = s.model.face_chart(guid, FaceId::Exterior).unwrap();
+    assert!(matches!(&chart.surface, Surface::Side { .. }));
 }

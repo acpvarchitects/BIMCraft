@@ -29,7 +29,7 @@ The coordinates are Place on Face's where it has them (`Model::face_at`, `face_u
 - A round column's side: `u` the arc length counter-clockwise from its angle, round and round (`Chart::period`): an
   outline across where `u` starts again measures as it lies. Its top is laid out with 512 sides.
 
-A wall side with survey points can be faceted or smoothed. The survey area and its visible fill follow the
+A straight, upright wall side with survey points can be faceted or smoothed. The survey area and its visible fill follow the
 triangulated wall surface in either mode, including across a bulge or crease. Holes and wall openings cut the fill.
 A lifted survey outline includes the places where it crosses facet boundaries. Point offsets use the same wall coordinates as the survey outline.
 See [Shaped wall faces](levels-walls-roofs.md) for the controls and variable layer.
@@ -48,8 +48,8 @@ schedule works each face out once (`rooms::Rooms::chart`). `Model::faces_of` lea
 is joined to it. Site toposolids, when they come, are a top of this kind.
 
 A wall's sides end square at the ends of its location line. A mitre or a join does not lengthen them.
-When a column is mirrored, drawings follow the corresponding reflected edge. If an asymmetric profile has
-no matching edge, the drawings keep their original face reference.
+When a column is mirrored, drawings follow the corresponding reflected edge. If a survey area or face drawing
+would have no matching edge on an asymmetric profile, the mirror is refused and the model stays unchanged.
 
 ## Survey areas (`survey_area.rs`, `commands/survey.rs`)
 
@@ -221,6 +221,8 @@ A `FaceLinework` element (category `facelinework`) stores its host GUID, face an
 `(u, v)` coordinates in millimetres. An arc remains an arc when reopened. On a curved wall, anchor points use the wall's
 location-line stations. The sketch and renderer use distances along the face itself for radii, pen widths and pattern
 spacing. In 3D, pen widths and drafting patterns use the project's default drawing scale.
+On a battered wall, the shared survey chart uses the nominal wall side. The drawing can sit above or behind the
+surface where the batter changes the wall thickness with height.
 The drawing follows its host. Deleting the host removes the drawing. A view shows the drawing from
 the chosen detail level up. For example, **Medium** shows it in
 Medium and Fine views. Floor plans look down on top faces and reflected ceiling plans look up at bottom faces. Hiding

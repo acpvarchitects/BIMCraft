@@ -306,6 +306,7 @@ impl Chart {
     pub fn station_scale(&self) -> f64 {
         match self.surface {
             Surface::Side { k, .. } => k,
+            // FacetedSide only exists on straight walls. Shape validation rejects points and split lines on arcs.
             _ => 1.0,
         }
     }
