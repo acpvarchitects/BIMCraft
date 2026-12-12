@@ -209,6 +209,14 @@ pub const CONNECTOR_SET: &str = "BIMCraft_Connector";
 /// those too, as typed, so they come back as they were.
 pub const PROJECT_INFO: &str = "BIMCraft_ProjectInformation";
 
+/// The property set a survey area or a drawn item goes out with (`survey_area.rs`): its face, its kind, what the survey says
+/// of it, and its `Outline`, the ring and holes drawn in the face's `(u, v)` (JSON), which its shape, the net patch on the
+/// face, doesn't keep: what openings cut out of it and what lies off the face. The import reads it back by these.
+pub const SURVEY_SET: &str = "BIMCraft_SurveyArea";
+
+/// The quantities of a survey area: what it measured where its host stood when it went out.
+pub const SURVEY_QUANTITIES: &str = "BIMCraft_SurveyAreaQuantities";
+
 /// The property set an element's phase and design option go in; on the project, its phases and design option sets.
 pub const PHASING: &str = "BIMCraft_Phasing";
 
@@ -1154,6 +1162,8 @@ impl Step {
                 props.push(self.text_property(name, None, value));
             }
         }
+        let outline = serde_json::json!({"outline": a.outline, "holes": a.holes}).to_string();
+        props.push(self.text_property("Outline", Some("JSON: the outline and holes drawn, in the face's (u, v), mm"), &outline));
         if let Some(severity) = a.severity {
             props.push(self.typed_property("Severity", "IFCINTEGER", &severity.to_string()));
         }
@@ -1169,7 +1179,7 @@ impl Step {
                 props.push(self.text_property("CampaignMethod", None, campaign.method.label()));
             }
         }
-        self.define(ent, "BIMCraft_SurveyArea", &props, (SURVEY_AREA_PROPERTIES, SURVEY_AREA_DEFINES), id);
+        self.define(ent, SURVEY_SET, &props, (SURVEY_AREA_PROPERTIES, SURVEY_AREA_DEFINES), id);
         // As for other host quantities, areas and volumes use the IFC unit assignment's m² and m³.
         let mut quantities = vec![
             ("GrossArea", "AREA", values.area / 1e6),
@@ -1180,7 +1190,7 @@ impl Step {
         if let Some(volume) = values.volume {
             quantities.push(("Volume", "VOLUME", volume / 1e9));
         }
-        self.quantities(ent, "BIMCraft_SurveyAreaQuantities", &quantities, id);
+        self.quantities(ent, SURVEY_QUANTITIES, &quantities, id);
         ent
     }
 
@@ -3562,6 +3572,11 @@ mod tests {
                 assert!(file.contains(prop), "{schema:?}: {prop}");
             }
             assert!(!file.contains("private.jpg"));
+            // The outline and holes as drawn, which the net patch doesn't keep, for the import to read back.
+            assert!(
+                file.contains(r#"IFCTEXT('{"holes":[[[1200.0,700.0],[1400.0,700.0],[1400.0,900.0],[1200.0,900.0]]],"outline":[[1000.0,500.0],[4000.0,500.0],[4000.0,2500.0],[1000.0,2500.0]]}')"#),
+                "{schema:?}: the Outline property"
+            );
         }
     }
 

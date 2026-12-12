@@ -37,6 +37,7 @@ use crate::walls::{self, Axis, Plane};
 use serde_json::json;
 
 mod shapes;
+mod survey;
 
 /// What a product whose body builds nothing is left out with; where the reader knows why, the note says that too.
 const NO_BODY: &str = "it has no body BIMCraft can read";
@@ -4947,6 +4948,9 @@ pub(crate) fn from_step(file: File, name: &str, seed: u64, budget: &Budget) -> R
     }
     m.elements = m.elements.regiven(&globals);
     m.resolve();
+    // Survey areas and drawn items, on the faces of what their hosts came in as, now that those have their GUIDs and their
+    // openings.
+    survey::read(&survey::Context { r: &r, ids: &ids, origin: &origin, seed }, &mut m, &mut skipped, &mut seen, &mut from);
     // The project's, its site's and its building's GlobalIds, where they are ones, so the export writes them back: the first
     // of each in the file, as the project's name and units are its first project's (a project writes one site and one
     // building). One an element already took, as a file that gives two things one GlobalId may, the export makes its own.

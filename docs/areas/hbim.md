@@ -160,6 +160,7 @@ IFC4 and IFC4.3 use an open `IfcTriangulatedFaceSet` (representation identifier 
 | `BIMCraft_SurveyArea` property set | `Face` is the model face name (for example `exterior` or `side 2`). `Kind` identifies the survey area or drawn item. |
 | Condition properties | `Condition` is the decay label, including custom labels. `Severity` is an integer. `Description` and `Intervention` are text. |
 | Campaign properties | `Campaign` is the survey name. `CampaignDate` is its ISO calendar-date text and `CampaignMethod` is its recorded label. |
+| `Outline` property | Text, JSON `{"outline": [[u, v], …], "holes": [[[u, v], …], …]}`: the outline and holes as drawn, in the face's (u, v), mm. The shape doesn't keep them: it is the net patch, less openings and cut at the face's edge, and an off-face area has none. |
 | Depth and conflict properties | `Depth` is the recorded length in mm. `Conflict` records unavailable faces or outlines lying off the face. Omit unset values and local photo paths. |
 | `BIMCraft_SurveyAreaQuantities` quantity set | `GrossArea`, `CutArea` and `NetArea` are `IfcQuantityArea` in m². Gross excludes drawn holes. Cut is the deduction for host openings. Net is gross minus cut. |
 | Perimeter and volume | `Perimeter` is `IfcQuantityLength` in mm and includes the outline and drawn holes. `Volume` is `IfcQuantityVolume` in m³ when depth is present, computed from net area and depth. |
@@ -177,6 +178,19 @@ for each represented annotation. Check host assignment, face and campaign proper
 holes and openings on a planar face, an arc wall, and both faceted and smoothed shaped walls. Compare all
 three IFC area quantities against the same project's survey schedule within 1 mm². Check perimeter and volume
 against the schedule as well.
+
+The import (`crates/core/src/import/survey.rs`) reads each annotation with a `BIMCraft_SurveyArea` set back as an area on
+the face named by `Face` of the element its `IfcRelAssignsToProduct` host came in as, under the annotation's GlobalId. It
+trusts `Outline` for the outline and holes, and checks it against the shape: where the outline's net area on the face
+differs from the shape's by more than 1 mm along its edges, the import says so and keeps the outline. A file without
+`Outline` (another tool's) gets the outline back from the shape: the triangles' boundary loops mapped back to (u, v), the
+largest the outline and those inside it holes. Openings then come back as holes the user never drew, and what lay off the
+face is lost. The import says that too. An annotation with no shape and no `Outline` is left out. So is one with no host,
+a host that didn't come in or a face its host hasn't, each named in what the import left out. A campaign comes back as a
+survey of the project, with its date and method. A value that breaks a rule (a severity past 5, a depth of 0 or less, a
+date that isn't `YYYY-MM-DD`) is left out of the area and said. The quantities are read only to check them: where
+`GrossArea` or `NetArea` differs from what the area measures on its host as it came in, the import says so. Photos never
+come back.
 
 A viewer can overlay the patch and the host at the same depth. In the planar control viewed in Chrome with
 Model Viewer 4.4.0, using IfcOpenShell 0.8.5 to convert the IFC to glTF, the isolated annotation showed both the
