@@ -1951,6 +1951,9 @@ impl BimApp {
             if !ids.is_empty() {
                 self.parameters(ui, &model, &ids, rows);
                 if let Subject::Element(id) = subject {
+                    if let Some(Element::SurveyArea(area)) = model.elements.get(id) {
+                        self.survey_properties(ui, &model, id, area);
+                    }
                     self.stair_turns(ui, &model, id);
                     self.stair_flights(ui, &model, id);
                     self.ramp_flights(ui, &model, id);
@@ -3278,22 +3281,37 @@ impl BimApp {
     /// A text field that edits as the user types and commits once, when they press Enter or
     /// click away (Escape drops the edit): the text typed, if it changed.
     pub(crate) fn field(&mut self, ui: &mut Ui, id: Id, key: &str, current: String, label: UiId, hint: &str) -> Option<String> {
+        self.field_editor(ui, id, key, current, |ui, text, wid| {
+            ui.add(TextEdit::singleline(text).id(wid).desired_width(f32::INFINITY).hint_text(hint)).labelled_by(label)
+        })
+    }
+
+    /// Like the palette's single-line editor, with Enter available for adding lines.
+    pub(crate) fn note_field(&mut self, ui: &mut Ui, id: Id, key: &str, current: String, label: UiId, limit: usize) -> Option<String> {
+        self.field_editor(ui, id, key, current, |ui, text, wid| {
+            ui.add(TextEdit::multiline(text).id(wid).desired_width(f32::INFINITY).desired_rows(2).char_limit(limit)).labelled_by(label)
+        })
+    }
+
+    fn field_editor(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        key: &str,
+        current: String,
+        editor: impl FnOnce(&mut Ui, &mut String, UiId) -> egui::Response,
+    ) -> Option<String> {
         let wid = ui.make_persistent_id(("field", id, key));
-        let focused = ui.memory(|m| m.has_focus(wid));
-        let mut typed = match &self.edit {
-            Some((i, k, t)) if focused && *i == id && k == key => t.clone(),
-            _ => current.clone(),
-        };
-        let r = ui.add(TextEdit::singleline(&mut typed).id(wid).desired_width(f32::INFINITY).hint_text(hint)).labelled_by(label);
+        // When focus moves up the palette, the new editor can run before the previous one commits.
+        let mut typed = ui
+            .data_mut(|d| d.remove_temp::<String>(wid))
+            .filter(|_| ui.memory(|m| m.has_focus(wid) || m.had_focus_last_frame(wid)))
+            .unwrap_or_else(|| current.clone());
+        let r = editor(ui, &mut typed, wid);
         if r.has_focus() {
-            self.edit = Some((id, key.to_string(), typed));
-            return None;
-        }
-        if r.lost_focus() {
-            self.edit = None;
-            if typed != current && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                return Some(typed);
-            }
+            ui.data_mut(|d| d.insert_temp(wid, typed));
+        } else if r.lost_focus() && typed != current && !ui.input(|i| i.key_pressed(Key::Escape)) {
+            return Some(typed);
         }
         None
     }

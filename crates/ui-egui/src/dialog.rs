@@ -12,6 +12,8 @@ use egui::Context;
 
 use crate::BimApp;
 
+type Files = Pin<Box<dyn Future<Output = Option<Vec<rfd::FileHandle>>> + Send>>;
+
 /// What is done with the paths a dialog gives.
 pub(crate) type Then = Box<dyn FnOnce(&mut BimApp, Vec<PathBuf>)>;
 
@@ -31,14 +33,14 @@ impl BimApp {
         save: bool,
         then: impl FnOnce(&mut BimApp, PathBuf) + 'static,
     ) {
-        let future: Pin<Box<dyn Future<Output = Option<Vec<rfd::FileHandle>>> + Send>> = if save {
+        let future: Files = if save {
             Box::pin(async move { dialog.save_file().await.map(|f| vec![f]) })
         } else {
             Box::pin(async move { dialog.pick_file().await.map(|f| vec![f]) })
         };
         self.begin(
             ctx,
-            future,
+            || future,
             Box::new(|app, paths| {
                 if let Some(path) = paths.into_iter().next() {
                     then(app, path);
@@ -49,11 +51,10 @@ impl BimApp {
 
     /// Asks for a folder, and calls `then` with its path in a later frame, as [`BimApp::ask_file`] does.
     pub(crate) fn ask_folder(&mut self, ctx: &Context, dialog: rfd::AsyncFileDialog, then: impl FnOnce(&mut BimApp, PathBuf) + 'static) {
-        let future: Pin<Box<dyn Future<Output = Option<Vec<rfd::FileHandle>>> + Send>> =
-            Box::pin(async move { dialog.pick_folder().await.map(|f| vec![f]) });
+        let future: Files = Box::pin(async move { dialog.pick_folder().await.map(|f| vec![f]) });
         self.begin(
             ctx,
-            future,
+            || future,
             Box::new(|app, paths| {
                 if let Some(path) = paths.into_iter().next() {
                     then(app, path);
@@ -69,15 +70,15 @@ impl BimApp {
         dialog: rfd::AsyncFileDialog,
         then: impl FnOnce(&mut BimApp, Vec<PathBuf>) + 'static,
     ) {
-        self.begin(ctx, Box::pin(dialog.pick_files()), Box::new(then));
+        self.begin(ctx, || Box::pin(dialog.pick_files()), Box::new(then));
     }
 
-    fn begin(&mut self, ctx: &Context, future: Pin<Box<dyn Future<Output = Option<Vec<rfd::FileHandle>>> + Send>>, then: Then) {
+    fn begin(&mut self, ctx: &Context, open: impl FnOnce() -> Files, then: Then) {
         if self.dialog.is_some() {
             return;
         }
         let (tx, answer) = channel();
-        wait(ctx, future, tx);
+        wait(ctx, open, tx);
         self.dialog = Some(Dialog { answer, then });
     }
 
@@ -98,11 +99,11 @@ impl BimApp {
     }
 }
 
-/// Waits for `future`'s answer on a thread of its own and sends it on `tx`. The future is made by the caller, on the window's
-/// thread: on macOS that is where the dialog is begun (its sheet opens at once and does not block), and only waiting for it
-/// is done on the thread.
+/// Start the picker on the window thread. On macOS creating the multi-file future already opens the sheet.
+/// Only waiting for its answer belongs on the worker.
 #[cfg(not(test))]
-fn wait(ctx: &Context, future: Pin<Box<dyn Future<Output = Option<Vec<rfd::FileHandle>>> + Send>>, tx: Sender<Option<Vec<PathBuf>>>) {
+fn wait(ctx: &Context, open: impl FnOnce() -> Files, tx: Sender<Option<Vec<PathBuf>>>) {
+    let future = open();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         let files = pollster::block_on(future);
@@ -113,8 +114,7 @@ fn wait(ctx: &Context, future: Pin<Box<dyn Future<Output = Option<Vec<rfd::FileH
 
 /// A test opens no system dialog: the dialog it begins is answered through `BEGUN`'s sender.
 #[cfg(test)]
-fn wait(_: &Context, future: Pin<Box<dyn Future<Output = Option<Vec<rfd::FileHandle>>> + Send>>, tx: Sender<Option<Vec<PathBuf>>>) {
-    drop(future);
+fn wait(_: &Context, _open: impl FnOnce() -> Files, tx: Sender<Option<Vec<PathBuf>>>) {
     BEGUN.with(|b| b.borrow_mut().push(tx));
 }
 
