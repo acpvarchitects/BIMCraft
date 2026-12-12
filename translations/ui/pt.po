@@ -7521,7 +7521,7 @@ msgstr "Encontra {}; nada tem estes: {}"
 msgid "Fine"
 msgstr "Fino"
 
-#: crates/core/src/import.rs:1816
+#: crates/core/src/import.rs:1817
 #: crates/ui-egui/src/notes.rs:466
 #: crates/ui-egui/src/properties.rs:994
 #: crates/ui-egui/src/sketch.rs:537
@@ -9207,7 +9207,7 @@ msgstr ""
 msgid "Instances of {} are placed in the family: delete them first."
 msgstr "Há instâncias de {} inseridas na família: exclua-as primeiro."
 
-#: crates/core/src/import.rs:1815
+#: crates/core/src/import.rs:1816
 #: crates/ui-egui/src/draw.rs:703
 msgid "Insulation"
 msgstr "Isolamento"
@@ -10807,7 +10807,7 @@ msgstr "Linhas médias"
 msgid "Members: {}"
 msgstr "Elementos: {}"
 
-#: crates/core/src/import.rs:1818
+#: crates/core/src/import.rs:1819
 #: crates/ui-egui/src/properties.rs:993
 msgid "Membrane"
 msgstr "Membrana"
@@ -13209,7 +13209,7 @@ msgstr "Fase de demolição"
 msgid "Phase Filter"
 msgstr "Filtro de fase"
 
-#: crates/core/src/ifc.rs:3422
+#: crates/core/src/ifc.rs:3451
 msgid "Phase Filters"
 msgstr "Filtros de fase"
 
@@ -17903,7 +17903,7 @@ msgstr "Pena da subgrade"
 msgid "Subject"
 msgstr ""
 
-#: crates/core/src/import.rs:1817
+#: crates/core/src/import.rs:1818
 #: crates/ui-egui/src/properties.rs:991
 msgid "Substrate"
 msgstr "Substrato"
