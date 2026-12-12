@@ -318,6 +318,8 @@ mod survey_drawn_tests;
 #[cfg(test)]
 mod survey_hidden_tests;
 #[cfg(test)]
+mod survey_legend_tests;
+#[cfg(test)]
 mod survey_schedule_tests;
 #[cfg(test)]
 mod survey_template_tests;

@@ -305,6 +305,11 @@ impl Shown {
         self.drawing.pick(self.own(at), tol / self.place.k)
     }
 
+    /// The drawing shown.
+    pub(crate) fn drawing(&self) -> &Drawing {
+        &self.drawing
+    }
+
     pub(crate) fn pick_all(&self, at: (f32, f32), tol: f32) -> Vec<Id> {
         self.drawing.pick_all(self.own(at), tol / self.place.k)
     }
@@ -511,6 +516,11 @@ impl Canvas {
             Some(v) => self.rect.min + Vec2::from(v.px(p)),
             None => self.rect.center(),
         }
+    }
+
+    /// Whether no grip of a section's or an elevation's (its crop's, a callout's, a level's) holds a drag.
+    pub(crate) fn section_grips_free(&self) -> bool {
+        self.crop_drag.is_none() && self.callout_drag.is_none() && self.callout_mark_drag.is_none() && self.level_grip.is_none()
     }
 
     /// Whether the cursor was over the plan last frame.
@@ -2559,6 +2569,18 @@ impl BimApp {
         self.spot_grip_drag(ui, &response, rect, &view, level);
         self.image_grip_drag(ui, &response, rect, &view);
         let dragged = self.shape_grip_drag(ui, &response, rect, &view, level) || dragged;
+        // A drag from a colour fill's legend moves it, where no grip took the press (a ceiling plan draws none).
+        let grips_free = self.canvas.crop_drag.is_none()
+            && self.canvas.callout_drag.is_none()
+            && self.canvas.callout_mark_drag.is_none()
+            && self.canvas.grip.is_none()
+            && self.canvas.view_grip.is_none()
+            && self.canvas.stair_grip.is_none()
+            && self.drawing.grip.is_none()
+            && self.adaptive_grip.is_none()
+            && self.spot_grip.is_none()
+            && self.image_grip.is_none();
+        let legend_held = self.legend_drag(ui, &response, key, d.drawing(), d.place, grips_free && !up && !sketching && !writing);
         // A drag from an element moves the selection; from empty floor, it draws a selection box. Walls' Outline's open
         // panel takes every drag as a box over the walls it picks.
         // Underlay Settings' Move or Rotate is picking here: the view's own clicks and drags wait.
@@ -2568,16 +2590,8 @@ impl BimApp {
             && (!sketching || outline_walls)
             && !writing
             && !picking
-            && self.canvas.crop_drag.is_none()
-            && self.canvas.callout_drag.is_none()
-            && self.canvas.callout_mark_drag.is_none()
-            && self.canvas.grip.is_none()
-            && self.canvas.view_grip.is_none()
-            && self.canvas.stair_grip.is_none()
-            && self.drawing.grip.is_none()
-            && self.adaptive_grip.is_none()
-            && self.spot_grip.is_none()
-            && self.image_grip.is_none()
+            && grips_free
+            && !legend_held
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
         {
             let o = (o.x - rect.min.x, o.y - rect.min.y);
@@ -3020,6 +3034,7 @@ impl BimApp {
         self.spot_grip_overlay(&ui.painter_at(rect), rect, &view, spot_cursor);
         self.image_frames(&ui.painter_at(rect), rect, &view, hovered);
         self.image_grip_overlay(ui, &ui.painter_at(rect), rect, &view);
+        self.legend_drag_overlay(ui, &ui.painter_at(rect), key, d.drawing(), d.place);
         self.shape_overlay(ui, &model, &view, rect, level);
         self.temporary_dimension(ui, &model, &view, rect);
         self.dimension_overlays(ui, &model, &view, rect, key);

@@ -114,7 +114,11 @@ would. The colours are the same in every view and run: a decay term has its own 
 Parts' theme picked), a severity runs pale yellow to dark red, any other value takes the colour its text hashes to (the
 next free where two collide); taken in the legend's order, a value whose colour reads like one before it (`colour_fill::close`: near in CIELAB, or of one hue and about as light) steps to the first of 144 others that doesn't, so a fill's colours are told apart and still the same in every view; a view may choose others, and `""` for what holds none (else a neutral grey). Its legend
 stands where the view puts it (`legend`, the top left corner in the view's mm; a 3D view's, mm of paper from the
-picture's corner), and fitting the view takes it in (a 3D view fits the model beside or under it): the field, then each value among what the view draws with its swatch, what holds none last. Heritage
+picture's corner), and fitting the view takes it in (a 3D view fits the model beside or under it): the field, then each value among what the view draws with its swatch, what holds none last. In the
+desktop a legend is dragged with Modify in a plan, a section or an elevation, or the 3D view (`ui-egui/src/legend_drag.rs`): a
+press on it holds it, its outline follows the pointer, and letting go runs `colour_fill {view, category, legend}`, one step to
+undo, so the screen, the SVG and the PDF draw it where it was let go. The core says where each legend is drawn and where one
+let go stands (`render::legend_boxes`, `render::legend_at`, `render::legend_corner`). Heritage
 Parts' theme and rooms' colour on plans could become colour fills of `part` and `room`: the shape is the theme's, by
 category.
 

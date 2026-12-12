@@ -184,6 +184,66 @@ pub fn legends_reach_3d(m: &Model, view: Id) -> (f64, f64) {
         .fold((0.0, 0.0), |(a, b), (w, h)| (f64::max(a, w), f64::max(b, h)))
 }
 
+/// A colour fill's legend as a drawing of its view lays it out: the category it keys, and its box, top left and bottom right,
+/// px of the drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegendBox {
+    pub category: String,
+    pub lo: (f32, f32),
+    pub hi: (f32, f32),
+}
+
+/// Whether view `view` is a 3D view, whose legends stand their mm of paper from its picture's corner: neither a plan nor a
+/// section, an elevation or a detail view, which place theirs in the view.
+fn over_a_picture(m: &Model, view: Id) -> bool {
+    m.plan_level(view).is_none()
+        && !matches!(m.elements.get(view), Some(Element::Section(_) | Element::Elevation(_) | Element::DetailView(_)))
+}
+
+/// Where drawing `d` of view `view` puts the top left of a legend standing at `corner`, px of `d`.
+fn placed(m: &Model, view: Id, d: &Drawing, corner: P2) -> (f32, f32) {
+    if over_a_picture(m, view) {
+        let k = crate::sheet::DENSITY as f32;
+        (corner.0 as f32 * k, corner.1 as f32 * k)
+    } else {
+        d.view.px(corner)
+    }
+}
+
+/// The legends drawing `d` of view `view` lays out, as [`legends`] and [`plan_legend`] draw them: a plan's of survey areas
+/// alone, any other's of each category it colours, in the order they are drawn.
+pub fn legend_boxes(m: &Model, view: Id, d: &Drawing) -> Vec<LegendBox> {
+    let Some(g) = crate::graphics::graphics_of(m, view).map(|g| g.resolved(m)) else { return Vec::new() };
+    let plan = m.plan_level(view).is_some();
+    g.colour_fills
+        .iter()
+        .filter(|(category, _)| !plan || category.as_str() == "surveyarea")
+        .filter_map(|(category, fill)| {
+            let corner = fill.legend?;
+            let rows = colour_fill::legend(m, category, fill, &crate::commands::colour_fill::drawn(m, view, category));
+            let (w, h) = size(m, fill, &rows, d.k);
+            let lo = placed(m, view, d, corner);
+            Some(LegendBox { category: category.clone(), lo, hi: (lo.0 + w, lo.1 + h) })
+        })
+        .collect()
+}
+
+/// The legend under point `q` of drawing `d` of view `view`, px of `d`: of two, the one drawn over the other.
+pub fn legend_at(m: &Model, view: Id, d: &Drawing, q: (f32, f32)) -> Option<LegendBox> {
+    legend_boxes(m, view, d).into_iter().rev().find(|b| b.lo.0 <= q.0 && q.0 <= b.hi.0 && b.lo.1 <= q.1 && q.1 <= b.hi.1)
+}
+
+/// Where a legend stands whose box drawing `d` of view `view` lays with its top left at `top_left`, px of `d`: what
+/// `colour_fill {legend}` takes to put it there. A 3D view's in mm of paper from its picture's corner, any other's in the view.
+pub fn legend_corner(m: &Model, view: Id, d: &Drawing, (x, y): (f32, f32)) -> P2 {
+    if over_a_picture(m, view) {
+        let k = crate::sheet::DENSITY;
+        P2(f64::from(x) / k, f64::from(y) / k)
+    } else {
+        d.view.mm((x, y))
+    }
+}
+
 /// One legend, its top left corner at `(x, y)` px.
 fn key(d: &mut Drawing, m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], (x, y): (f32, f32)) {
     let k = d.k.clamp(1.0, 2.0);

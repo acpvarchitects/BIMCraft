@@ -7024,6 +7024,7 @@ mod guides;
 mod inspector;
 mod korean;
 mod labels;
+mod legend_drag;
 mod light_canvas;
 mod lines;
 mod lineweights;

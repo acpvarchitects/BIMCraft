@@ -1937,6 +1937,13 @@ impl BimApp {
         let pasting = self.tool == Tool::Paste && sketch_z.is_none() && !picking;
         let paste_plane = pasting.then(|| model.work_plane(active).resolve(&model).ok()).flatten();
         let paste_box = paste_plane.and_then(|_| self.paste_extent(&bimcraft_core::clipboard::Frame::ThreeD));
+        // A drag from a colour fill's legend over the picture moves it: read before the view's state is borrowed.
+        let (w3, h3) = (rect.width() as u32, rect.height() as u32);
+        let legend_held = active.and_then(|v| Some((v, bimcraft_core::render::legends_3d(&model, v, w3, h3)?))).is_some_and(|(v, d)| {
+            let free = !wall_grip_captured && !placement_captured && !picking && sketch_z.is_none();
+            self.legend_drag(ui, &response, v, &d, crate::canvas::Place::at(rect.min), free)
+        });
+        let held_legend = self.legend_drag.clone();
         let o = &mut self.orbit;
         (o.rect, o.ppp) = (rect, ppp);
         o.show_view(&model, active);
@@ -2209,7 +2216,7 @@ impl BimApp {
         let still = o.lift.is_some();
         // The hand's drag turns or pans the view (Shift and the middle button, the middle button), unless a grip or the sketch
         // holds it; the primary button boxes, in Modify (the sketch's lines while sketching). A click on the triad's end turns it too.
-        let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some();
+        let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some() || legend_held;
         if primary_drag_started
             && !grabbed
             && !placement_captured
@@ -2361,8 +2368,10 @@ impl BimApp {
             }
         });
         // The legends of the view's colour fills, over the picture at their place from its corner.
-        if let Some(d) = active.and_then(|v| bimcraft_core::render::legends_3d(&model, v, rect.width() as u32, rect.height() as u32)) {
-            crate::canvas::paint(&p, crate::canvas::Place::at(rect.min), &d, &[], None, false, &[]);
+        if let Some((v, d)) = active.and_then(|v| Some((v, bimcraft_core::render::legends_3d(&model, v, w3, h3)?))) {
+            let place = crate::canvas::Place::at(rect.min);
+            crate::canvas::paint(&p, place, &d, &[], None, false, &[]);
+            crate::legend_drag::overlay(held_legend.as_ref(), &model, ui, &p, (v, &d, place));
         }
         // The Aligned Dimension tool: what a click would pick, and once two are picked, the dimension its line would make.
         let dimming = matches!(self.tool, Tool::Dimension(..)) && sketch_z.is_none() && !picking;
