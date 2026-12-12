@@ -5,6 +5,14 @@ use bimcraft_core::render::{self, Rgb, View};
 use bimcraft_core::view3d::{Image, MAX_SIDE};
 use std::sync::Arc;
 
+/// Keep the section image, overlay and face coordinates registered on a large high-DPI canvas.
+/// Both dimensions and the camera scale must use the same downsampling factor.
+pub(super) fn raster_view(view: View, ppp: f64) -> View {
+    let factor = ppp.min(f64::from(MAX_SIDE) / f64::from(view.width.max(view.height).max(1)));
+    let side = |v: u32| (f64::from(v) * factor).round().max(1.0) as u32;
+    View { scale: view.scale * factor, width: side(view.width), height: side(view.height), ..view }
+}
+
 #[derive(Clone)]
 pub(super) struct Request {
     pub model: Arc<Model>,
@@ -78,8 +86,7 @@ impl Renderer {
         if cancelled() {
             return None;
         }
-        let side = |v: u32| ((f64::from(v) * request.ppp).round().max(1.0) as u32).min(MAX_SIDE);
-        let pixels = View { scale: view.scale * request.ppp, width: side(view.width), height: side(view.height), ..view };
+        let pixels = raster_view(view, request.ppp);
         let rebuilt = !self.base.as_ref().is_some_and(|(id, old, p, ..)| *id == request.id && *old == view && *p == pixels);
         if rebuilt {
             self.base = None;

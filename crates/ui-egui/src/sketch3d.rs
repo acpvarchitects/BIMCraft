@@ -36,13 +36,14 @@ impl Surface {
         match self {
             Surface::Plan(p) => [q.0, q.1, p.at(q)],
             Surface::Profile(frame) => frame.point(q),
+            Surface::Survey(chart) => chart.point(q),
         }
     }
 }
 
 /// The sketch's plane as a view shows it (the 3D view, or a section or an elevation looking at a wall): the camera, where the
 /// view is on screen and the pixels a point holds, and the face the lines lie on.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Plane {
     pub cam: Camera,
     pub rect: Rect,
@@ -50,8 +51,9 @@ pub(crate) struct Plane {
     pub surface: Surface,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Surface {
+    Survey(std::sync::Arc<bimcraft_core::face::Chart>),
     Plan(walls::Plane),
     Profile(Frame),
 }
@@ -59,14 +61,46 @@ pub(crate) enum Surface {
 impl Plane {
     /// Where point `q` of the plane shows on screen.
     pub fn screen(&self, q: P2) -> Pos2 {
-        let (x, y, _) = self.cam.project(self.surface.world(q));
+        self.project(self.surface.world(q))
+    }
+
+    fn path(&self, points: Vec<P2>) -> Vec<Pos2> {
+        if let Surface::Survey(chart) = &self.surface {
+            return chart.lift_path(&points, 100.0).into_iter().map(|world| self.project(world)).collect();
+        }
+        points.into_iter().map(|q| self.screen(q)).collect()
+    }
+
+    fn project(&self, world: [f64; 3]) -> Pos2 {
+        let (x, y, _) = self.cam.project(world);
+        self.screen_pixel(x, y)
+    }
+
+    fn screen_pixel(&self, x: f64, y: f64) -> Pos2 {
         self.rect.min + vec2(x as f32 / self.ppp, y as f32 / self.ppp)
+    }
+
+    /// The screen position and whether a press there would land back on this grip.
+    fn grip(&self, q: P2) -> (Pos2, bool) {
+        let world = self.surface.world(q);
+        let (x, y, depth) = self.cam.project(world);
+        let screen = self.screen_pixel(x, y);
+        let Surface::Survey(chart) = &self.surface else { return (screen, true) };
+        let visible = depth.is_finite()
+            && crate::survey_face::facing(&self.cam, world, chart.normal(q))
+            && crate::survey_face::at(chart, &self.cam, (x, y)).is_some_and(|back| {
+                // A column's grip may lie a full turn from the cursor's chart coordinates, at the same model point.
+                let gap_sq = world.into_iter().zip(chart.point(back)).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
+                gap_sq <= 1e-8
+            });
+        (screen, visible)
     }
 
     /// The plane's point under `at` on screen; none where the view is edge-on to it.
     pub fn at(&self, at: Pos2) -> Option<P2> {
         let px = (f64::from((at.x - self.rect.min.x) * self.ppp), f64::from((at.y - self.rect.min.y) * self.ppp));
         match self.surface {
+            Surface::Survey(ref chart) => crate::survey_face::at(chart, &self.cam, px),
             Surface::Plan(p) => self.cam.on_slope(px, p).map(|p| P2(p[0], p[1])),
             Surface::Profile(frame) => self.cam.on(px, frame.origin, frame.normal).map(|p| frame.coordinates(p)),
         }
@@ -84,7 +118,7 @@ impl Plane {
             .iter()
             .enumerate()
             .map(|(i, l)| {
-                let shown: Vec<Pos2> = l.points().into_iter().map(|q| self.screen(q)).collect();
+                let shown = self.path(l.points());
                 (i, shown.windows(2).map(|w| to_segment(at, w[0], w[1])).fold(f32::INFINITY, f32::min))
             })
             .filter(|(_, d)| *d <= PICK)
@@ -99,7 +133,7 @@ impl Plane {
             .filter_map(|&i| sk.lines.get(i))
             .flat_map(|l| l.curve.handles())
             .map(|q| (q, self.screen(q).distance(at)))
-            .filter(|(_, d)| *d <= GRIP)
+            .filter(|(q, d)| *d <= GRIP && self.grip(*q).1)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(q, _)| q)
     }
@@ -136,6 +170,7 @@ impl BimApp {
     pub(crate) fn sketch_face_in(&self, sheet: Sheet) -> Option<Surface> {
         let sk = self.sketch.as_ref().filter(|sk| sk.plan == sheet)?;
         match sk.of {
+            Of::Survey { host, face, .. } => self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.into())),
             Of::Profile(id) => Surface::of_wall(&self.session.model, id),
             _ if sheet != Sheet::View3D => None,
             Of::Edit(id) => self.session.model.sketch_plane(id).map(Surface::Plan),
@@ -147,8 +182,15 @@ impl BimApp {
     /// Where a point picked at `raw` on the plane lands, with the points `from` already picked: on what the sketch's level's
     /// plan has there or the sketch's own lines, as Manage > Snaps says. `square` keeps the step from the last horizontal or
     /// vertical.
-    fn snap3(&self, m: &Model, plane: &Plane, raw: P2, from: &[P2], square: bool) -> P2 {
+    fn snap3(&self, m: &Model, plane: &Plane, mut raw: P2, from: &[P2], square: bool) -> P2 {
         let Some(sk) = &self.sketch else { return raw };
+        // At a round column's seam, continue the line on the same turn of the surface.
+        if let Surface::Survey(chart) = &plane.surface
+            && let Some(period) = chart.period()
+            && let Some(anchor) = from.last().copied().or_else(|| sk.lines.first().map(|l| l.curve.start()))
+        {
+            raw.0 += ((anchor.0 - raw.0) / period).round() * period;
+        }
         let reach = Reach { point: plane.mm(SNAP), line: plane.mm(f64::from(PICK)) };
         // A wall's profile, in its face's own axes: onto the sketch's lines (their ends, middles, crossings, the nearest point
         // of one), the wall's base and ends and the levels across it, with the plan's switches and Shift's square step.
@@ -159,6 +201,10 @@ impl BimApp {
         if let Of::Profile(id) = sk.of {
             return on_lines(&crate::profile::traces(m, id));
         }
+        if let Surface::Survey(chart) = &plane.surface {
+            let edges: Vec<_> = chart.outline.iter().chain(&chart.openings).flat_map(|r| bimcraft_core::geom::ring_edges(r)).collect();
+            return on_lines(&edges);
+        }
         if matches!(sk.of, Of::RoofProfile(_)) {
             return on_lines(&[]);
         }
@@ -166,11 +212,20 @@ impl BimApp {
             Of::Edit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
             Of::Floor(level) | Of::Ceiling(level) | Of::Roof(level) | Of::Shaft(level) | Of::Ramp(level) => (Some(level), None),
             Of::RampEdit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
-            Of::Region { .. } | Of::Form { .. } | Of::Profile(_) | Of::RoofProfile(_) => (None, None),
+            Of::Survey { .. } | Of::Region { .. } | Of::Form { .. } | Of::Profile(_) | Of::RoofProfile(_) => (None, None),
         };
         let Some(level) = level else { return on_lines(&[]) };
         let sketch = snap::Sketch { view: level, lines: &sk.lines, editing };
         snap::in_sketch(m, sketch, raw, reach, from, square, &self.snaps_now()).at
+    }
+
+    /// A grip on a round column stays on its own turn, even when the first outline vertex is on the other side.
+    fn snapped_grip(&self, m: &Model, plane: &Plane, raw: P2, from: P2) -> P2 {
+        let anchor = match &plane.surface {
+            Surface::Survey(chart) if chart.period().is_some() => std::slice::from_ref(&from),
+            _ => &[],
+        };
+        self.snap3(m, plane, raw, anchor, false)
     }
 
     /// The points the shape in hand has picked, that the next one snaps from.
@@ -216,9 +271,10 @@ impl BimApp {
         if response.drag_stopped()
             && let Some(Drag::Grip(from)) = self.sketch.as_mut().and_then(|sk| sk.drag.take())
             && !self.canvas.quick()
+            && plane.grip(from).1
             && let Some(raw) = latest.and_then(|at| plane.at(at))
         {
-            let to = self.snap3(&m, &plane, raw, &[], false);
+            let to = self.snapped_grip(&m, &plane, raw, from);
             if let Some(sk) = &mut self.sketch {
                 sk.move_end(from, to);
             }
@@ -230,9 +286,15 @@ impl BimApp {
         let picking = matches!(self.tool, Tool::Modify | Tool::Trim(_) | Tool::TrimTo { .. }) && sk.drag.is_none();
         let over = hover.filter(|_| picking).and_then(|at| plane.line_at(sk, at));
         // The snapped cursor is for a grip being dragged and for what a sketch tool shows.
-        let wanted = sk.drag.is_some() || matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick);
-        let cursor =
-            hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| self.snap3(&m, &plane, raw, &self.sketch_from(), shift));
+        let wanted = match sk.drag {
+            Some(Drag::Grip(from)) => plane.grip(from).1,
+            Some(Drag::Box(_)) => true,
+            None => matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick),
+        };
+        let cursor = hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| match sk.drag {
+            Some(Drag::Grip(from)) => self.snapped_grip(&m, &plane, raw, from),
+            _ => self.snap3(&m, &plane, raw, &self.sketch_from(), shift),
+        });
         // The walls picked for Walls' Outline, under the sketch's lines: the contour must stay over a wall's face.
         if self.outline_pending {
             for id in &self.outline_walls {
@@ -242,7 +304,7 @@ impl BimApp {
                 }
             }
         }
-        sk.paint(p, |q| plane.screen(q), over, cursor, &self.sketch_lit());
+        sk.paint_on(p, |q| plane.grip(q), |path| plane.path(path), over, cursor, &self.sketch_lit());
         // Pick Lines: the picked line beside the one under the pointer, by the Options Bar's Offset.
         if matches!(self.tool, Tool::SketchLine(_))
             && self.shape() == draw::Shape::PickLines
@@ -274,7 +336,7 @@ impl BimApp {
         if let (Tool::SketchLine(chain), Some(c)) = (&self.tool, cursor) {
             let stroke = Stroke::new(2.0, pal().accent);
             for line in self.sketch3d_preview(c) {
-                p.add(Shape::line(line.into_iter().map(|q| plane.screen(q)).collect(), stroke));
+                p.add(Shape::line(plane.path(line), stroke));
             }
             p.circle_stroke(plane.screen(c), 4.0, Stroke::new(1.5, pal().accent));
             // How long the line to come is, as the plan says it.
@@ -327,7 +389,7 @@ impl BimApp {
             .iter()
             .enumerate()
             .filter(|(_, l)| {
-                let shown: Vec<Pos2> = l.points().into_iter().map(|q| plane.screen(q)).collect();
+                let shown = plane.path(l.points());
                 match crossing {
                     false => shown.iter().all(|q| r.contains(*q)),
                     true => shown.iter().any(|q| r.contains(*q)) || shown.windows(2).any(|w| crosses(r, w[0], w[1])),
@@ -419,3 +481,39 @@ impl BimApp {
 }
 
 const ALIGN: &str = msg!("Align lines up with what a plan shows: in the 3D view, drag a line's end or draw it again.");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bimcraft_core::engine::Session;
+    use bimcraft_core::face::FaceId;
+    use bimcraft_core::sketch::SketchLine;
+    use serde_json::json;
+
+    #[test]
+    fn grips_on_the_back_of_a_round_column_cannot_be_grabbed() {
+        let mut session = Session::new();
+        let made = session.execute("column", &json!({"type": "Round 300", "at": [0, 0], "height": 2500})).unwrap();
+        let id = made["id"].as_u64().or_else(|| made["ids"][0].as_u64()).unwrap();
+        let host = session.model.guid(id);
+        let face = FaceId::Side(0);
+        let chart = session.model.face_chart(host, face).unwrap();
+        let east = chart.uv([150.0, 0.0, 1000.0]) + P2(chart.period().unwrap(), 0.0);
+        let west = chart.uv([-150.0, 0.0, 1500.0]);
+        let lines = [east, west].map(|q| SketchLine::new(q, q + P2(0.0, 200.0)));
+        let mut app = BimApp::new(session);
+        app.start_sketch(Of::Survey { host, face, edit: None }, lines.into());
+        let sketch = app.sketch.as_mut().unwrap();
+        sketch.picked.extend([0, 1]);
+
+        let cam = Camera { azimuth: 0.0, elevation: 0.0, scale: 0.2, target: [0.0, 0.0, 1250.0], width: 800, height: 600, lens: None };
+        let rect = Rect::from_min_size(egui::pos2(40.0, 80.0), vec2(400.0, 300.0));
+        let mut plane = Plane { cam, rect, ppp: 2.0, surface: Surface::Survey(chart.into()) };
+        assert_eq!(plane.grip_at(sketch, plane.screen(east)), Some(east));
+        assert_eq!(plane.grip_at(sketch, plane.screen(west)), None);
+
+        plane.cam.azimuth = 180.0;
+        assert_eq!(plane.grip_at(sketch, plane.screen(east)), None);
+        assert_eq!(plane.grip_at(sketch, plane.screen(west)), Some(west));
+    }
+}

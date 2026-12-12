@@ -3064,6 +3064,7 @@ impl BimApp {
         ui: &Ui,
         response: &Response,
         rect: Rect,
+        sketch: Option<&crate::sketch3d::Plane>,
         inside: impl Fn((f32, f32), (f32, f32), bool) -> Vec<Id>,
     ) -> Vec<Shape> {
         let local = |p: Pos2| (p.x - rect.min.x, p.y - rect.min.y);
@@ -3083,7 +3084,11 @@ impl BimApp {
             && let (Some(Drag::Box(from)), Some(q)) = (self.canvas.drag.take(), at)
             && self.finish_drag()
         {
-            self.pick_up(inside(from, q, q.0 < from.0), click_modifiers(ui));
+            if let Some(plane) = sketch {
+                self.sketch3d_box(plane, rect.min + vec2(from.0, from.1), rect.min + vec2(q.0, q.1), click_modifiers(ui));
+            } else {
+                self.pick_up(inside(from, q, q.0 < from.0), click_modifiers(ui));
+            }
         }
         match (self.canvas.drag, at) {
             (Some(Drag::Box(from)), Some(q)) => box_shapes(rect, from, q),
@@ -3707,7 +3712,7 @@ impl BimApp {
                 }
             }
             // Paint and wall face shaping open the 3D view and take no picks in plan.
-            Tool::Paint | Tool::Unpaint | Tool::WallFaceShape(..) => {}
+            Tool::Paint | Tool::Unpaint | Tool::WallFaceShape(..) | Tool::SurveyArea => {}
             // An endpoint or a reference under the cursor joins the dimension; a click away from them places it, laid as
             // its mode says.
             Tool::Dimension(mode, refs) => {
