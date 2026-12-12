@@ -7009,6 +7009,7 @@ mod dock_policy;
 mod draw;
 mod electrical;
 mod export;
+mod face_linework;
 mod family_formulas;
 mod file_extensions;
 mod fills;

@@ -165,6 +165,7 @@ pub const RARE: &[&str] = &[
     "modelgroup",
     "detailgroup",
     "surveyarea",
+    "facelinework",
 ];
 
 /// The categories of a drawing set: views, sheets and what places a view on a sheet. Their names and numbers are kept

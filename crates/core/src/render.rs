@@ -39,6 +39,7 @@ use crate::{font, massing, sheet, stairs};
 mod crop;
 mod dimensions;
 use dimensions::dimension;
+pub(crate) mod face_linework;
 mod regions;
 mod spots;
 mod survey;
@@ -3341,6 +3342,7 @@ fn section_finish_cancellable(
     let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
     // The survey areas on the faces it sees, over the model, under its regions and annotation; in its own coordinates.
     let surveyed = survey::areas(&mut d, m, &v, &look, hiding);
+    face_linework::section(&mut d, m, &v, &look, scale_of(m, id), hiding);
     // A detail of a section keeps its annotation in its parent's coordinates: its own view starts where its region does,
     // so what is drawn in it moves back by that much.
     let shift = match m.elements.get(id) {
@@ -4493,6 +4495,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             property_label(&mut d, m, pl, &room_labels);
         }
     }
+    face_linework::plan::draw_plan(&mut d, m, key, &look, range, up, n, &mut underlay);
     // The images drawn in front of the model.
     if !up {
         images(&mut d, m, key, level, &look, true);

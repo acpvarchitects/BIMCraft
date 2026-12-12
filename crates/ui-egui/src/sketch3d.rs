@@ -170,7 +170,9 @@ impl BimApp {
     pub(crate) fn sketch_face_in(&self, sheet: Sheet) -> Option<Surface> {
         let sk = self.sketch.as_ref().filter(|sk| sk.plan == sheet)?;
         match sk.of {
-            Of::Survey { host, face, .. } => self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.into())),
+            Of::Survey { host, face, .. } | Of::FaceLinework { host, face, .. } => {
+                self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.into()))
+            }
             Of::Profile(id) => Surface::of_wall(&self.session.model, id),
             _ if sheet != Sheet::View3D => None,
             Of::Edit(id) => self.session.model.sketch_plane(id).map(Surface::Plan),
@@ -212,7 +214,9 @@ impl BimApp {
             Of::Edit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
             Of::Floor(level) | Of::Ceiling(level) | Of::Roof(level) | Of::Shaft(level) | Of::Ramp(level) => (Some(level), None),
             Of::RampEdit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
-            Of::Survey { .. } | Of::Region { .. } | Of::Form { .. } | Of::Profile(_) | Of::RoofProfile(_) => (None, None),
+            Of::Survey { .. } | Of::FaceLinework { .. } | Of::Region { .. } | Of::Form { .. } | Of::Profile(_) | Of::RoofProfile(_) => {
+                (None, None)
+            }
         };
         let Some(level) = level else { return on_lines(&[]) };
         let sketch = snap::Sketch { view: level, lines: &sk.lines, editing };

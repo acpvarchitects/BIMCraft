@@ -206,3 +206,33 @@ from the wall. Isolate or highlight the annotation to inspect its boundary.
 Files: the `surveyarea` elements and the project's `surveys` are written only when there are any, so a project without
 them saves as it always did. A BIMCraft from before refuses a file with a survey area in it (an element of a category it
 doesn't know), so these need a `FORMAT` step before they go upstream, taken with Heritage Parts'.
+
+## Face linework (`face_linework.rs`, `commands/face_linework.rs`, `render/face_linework/`)
+
+Use **Annotate → Region → Face Linework** to trace a joint, draw a crack or hatch part of a surface. Pick the face of a
+wall, column, floor, roof or ceiling in an elevation, section or 3D view. Starting the tool in a plan opens the 3D view.
+Draw with the usual sketch tools. Choose **Line Style**, **Fill Pattern** and **Minimum Detail Level** in the Options Bar.
+With **None** for the fill, the strokes can be open or disconnected. With a fill, draw one closed boundary and any holes.
+Finish the sketch to create one element. Select it to change these settings in Properties, use **Edit Sketch** to move
+grips or redraw curves, or delete it. Cancel leaves the saved drawing intact. Each completed change takes one Undo.
+
+A `FaceLinework` element (category `facelinework`) stores its host GUID, face and curves in the face's own
+`(u, v)` coordinates in millimetres. An arc remains an arc when reopened. The drawing follows its host, and deleting the
+host removes the drawing. A view shows the drawing from the chosen detail level up. For example, **Medium** shows it in
+Medium and Fine views. Floor plans look down on top faces and reflected ceiling plans look up at bottom faces. Hiding
+the host, the drawing or its category hides the drawing. Parts beyond the face or across openings are clipped in the
+view. Properties warns about them and the sketch retains the full curves so they can be corrected.
+
+The `faces` command reports available faces and their coordinates. This example uses a new project with English styles.
+
+```text
+wall {"points":[[0,0],[6000,0]],"height":3000}
+face_linework {"host":100002,"face":"exterior","style":"Wide Lines","curves":[{"start":[500,800],"through":[2000,1800],"end":[3500,800]}]}
+face_linework {"id":100003,"detail":"medium"}
+face_linework {"id":100003}
+```
+
+With only `id`, the command returns the drawing and its `outside` flag. Supply just the fields to change for an edit.
+Set `fill` to an existing fill pattern name on a closed sketch, or to `null` to remove it. Use `{"id":100003,"delete":true}`
+to delete the drawing alone. A drawing has no survey quantities or campaign. Use a survey area's item category for
+counted objects. Face linework uses project format 21. IFC export of this linework is outside the scope of this change.

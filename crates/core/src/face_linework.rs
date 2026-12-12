@@ -1,0 +1,339 @@
+//! Curves drawn in a host face's own coordinates, with a stroke and an optional fill.
+
+use serde::{Deserialize, Serialize};
+
+use crate::curves::Curve;
+use crate::face::{Chart, FaceId};
+use crate::geom::{self, P2, Region};
+use crate::graphics::Detail;
+use crate::model::{Guid, MAX_COORD, MAX_POINTS, MAX_TEXT, Model, TOL};
+use crate::sketch::{self, SketchLine};
+
+#[cfg(test)]
+mod tests;
+
+/// The total number of chart-space points a set of curves can be drawn with.
+pub const MAX_DRAWN_POINTS: usize = 2 * MAX_POINTS;
+/// The most turns resolved for one segment on a periodic face.
+const MAX_TURNS: f64 = 64.0;
+/// Bound the paths handed to the renderer when clipping multiplies the number of segments.
+const MAX_CLIPPED_POINTS: usize = 131_072;
+const EPS: f64 = 1e-6;
+
+/// A set of strokes on one face, optionally forming one filled boundary with holes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaceLinework {
+    pub host: Guid,
+    pub face: FaceId,
+    #[serde(with = "curves")]
+    pub curves: Vec<Curve>,
+    pub style: String,
+    #[serde(default)]
+    pub fill: Option<String>,
+    #[serde(default = "coarse")]
+    pub detail: Detail,
+}
+
+const fn coarse() -> Detail {
+    Detail::Coarse
+}
+
+/// Curves use the same flat fields as individual detail and sketch lines.
+mod curves {
+    use std::fmt;
+
+    use serde::de::{Error, SeqAccess, Visitor};
+    use serde::{Deserializer, Serializer, ser::SerializeSeq};
+
+    use super::{Curve, MAX_COORD, MAX_POINTS};
+    use crate::curves::Fields;
+
+    pub(super) fn serialize<S: Serializer>(curves: &[Curve], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(curves.len()))?;
+        for curve in curves {
+            seq.serialize_element(&Fields::of(curve))?;
+        }
+        seq.end()
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Curve>, D::Error> {
+        deserializer.deserialize_seq(Curves)
+    }
+
+    struct Curves;
+
+    impl<'de> Visitor<'de> for Curves {
+        type Value = Vec<Curve>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "a list of curves with up to {MAX_POINTS} curve points in all")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let too_many = || A::Error::custom(format!("up to {MAX_POINTS} curve points in all"));
+            if seq.size_hint().is_some_and(|len| len > MAX_POINTS) {
+                return Err(too_many());
+            }
+            let mut curves = Vec::new();
+            let mut count: usize = 0;
+            while let Some(fields) = seq.next_element::<Fields>()? {
+                let size = [
+                    fields.start.zip(fields.end).map(|_| 2),
+                    fields.points.as_ref().map(Vec::len),
+                    fields.arcs.as_ref().map(Vec::len),
+                    fields.control.as_ref().map(Vec::len),
+                    fields.knots.as_ref().map(Vec::len),
+                    fields.fit.as_ref().map(Vec::len),
+                ]
+                .into_iter()
+                .flatten()
+                .max()
+                .unwrap_or(1)
+                .max(1);
+                count = count.saturating_add(size);
+                if count > MAX_POINTS {
+                    return Err(too_many());
+                }
+                if fields.through.is_some_and(|q| !q.is_finite() || q.0.abs().max(q.1.abs()) > MAX_COORD) {
+                    return Err(A::Error::custom(format!("an arc's through point must be within {MAX_COORD} mm")));
+                }
+                curves.push(fields.curve().map_err(A::Error::custom)?);
+            }
+            Ok(curves)
+        }
+    }
+}
+
+/// Read the same list of curves from a command as from a project file.
+pub(crate) fn read_curves(value: &serde_json::Value) -> Result<Vec<Curve>, serde_json::Error> {
+    curves::deserialize(value)
+}
+
+impl FaceLinework {
+    /// A filled set's boundary and holes, resolved by the sketch solver.
+    pub fn region(&self) -> Option<Region> {
+        self.fill.as_ref()?;
+        self.solve().ok()
+    }
+
+    fn solve(&self) -> Result<Region, String> {
+        let lines: Vec<SketchLine> = self.curves.iter().cloned().map(Into::into).collect();
+        sketch::solve_one(&lines).map_err(|why| sketch::say(&why, &sketch::namer(&lines)))
+    }
+
+    /// Whether any stroke or filled area extends beyond the available face, including its openings.
+    pub fn outside(&self, m: &Model) -> bool {
+        m.face_chart(self.host, self.face).is_none_or(|chart| self.outside_on(&chart))
+    }
+
+    /// The off-face warning on a face chart already obtained from the model.
+    pub fn outside_on(&self, chart: &Chart) -> bool {
+        let outside_stroke = self.curves.iter().any(|curve| {
+            curve.points().windows(2).any(|w| {
+                let a = w[0];
+                let b = w[1];
+                let length = a.dist(b);
+                let kept: f64 = clip_segment(chart, [a, b]).iter().map(|[a, b]| a.dist(*b)).sum();
+                length - kept > EPS.max(length * 1e-12)
+            })
+        });
+        outside_stroke
+            || self.region().is_some_and(|region| {
+                let measured = chart.measure(&region.outer, &region.holes);
+                let tol = (region.area().abs() * 1e-9).max(0.01);
+                measured.outside > tol || measured.cut > 0.01
+            })
+    }
+
+    /// Stroke paths in chart coordinates, clipped to the face and wrapped to its principal turn. Paths split at openings,
+    /// the chart seam, and any interval outside the face.
+    pub fn clipped_paths(&self, chart: &Chart) -> Vec<Vec<P2>> {
+        let mut paths: Vec<Vec<P2>> = Vec::new();
+        let mut count = 0;
+        for curve in &self.curves {
+            let mut can_join = false;
+            for w in curve.points().windows(2) {
+                let parts = clip_segment(chart, [w[0], w[1]]);
+                if parts.is_empty() {
+                    can_join = false;
+                }
+                for [a, b] in parts {
+                    if count + 2 > MAX_CLIPPED_POINTS {
+                        return paths;
+                    }
+                    if can_join
+                        && let Some(path) = paths.last_mut()
+                        && path.last().is_some_and(|end| end.dist(a) <= EPS)
+                    {
+                        path.push(b);
+                        count += 1;
+                    } else {
+                        paths.push(vec![a, b]);
+                        count += 2;
+                    }
+                    can_join = true;
+                }
+            }
+        }
+        paths
+    }
+
+    /// Take all curves by a rigid map in their chart, including the handedness of arcs and tangents.
+    pub(crate) fn map(&mut self, f: impl Fn(P2) -> P2) {
+        self.curves.iter_mut().for_each(|c| *c = c.map(&f));
+    }
+}
+
+/// Clip a chord to the union of the face's outlines, less the interiors of its openings.
+/// The returned chords follow its original direction, split and wrapped at seams of a periodic face.
+pub(crate) fn clip_segment(chart: &Chart, [a, b]: [P2; 2]) -> Vec<[P2; 2]> {
+    let Some(period) = chart.period().filter(|p| *p > EPS) else { return clip_turn(chart, a, b) };
+    let first = (a.0.min(b.0) / period).floor();
+    let last = (a.0.max(b.0) / period).ceil().max(first + 1.0) - 1.0;
+    if !(first.is_finite() && last.is_finite()) || last - first >= MAX_TURNS {
+        return Vec::new();
+    }
+    (0..=((last - first) as usize))
+        .flat_map(|i| {
+            let turn = if a.0 <= b.0 { first + i as f64 } else { last - i as f64 };
+            let shift = P2(turn * period, 0.0);
+            clip_turn(chart, a - shift, b - shift)
+        })
+        .collect()
+}
+
+fn clip_turn(chart: &Chart, a: P2, b: P2) -> Vec<[P2; 2]> {
+    let length = a.dist(b);
+    if !length.is_finite() || length <= EPS {
+        return Vec::new();
+    }
+    let direction = (b - a) * (1.0 / length);
+    let inside = union(chart.outline.iter().flat_map(|ring| ring_spans(a, direction, length, ring, true)).collect());
+    let cut = union(chart.openings.iter().flat_map(|ring| ring_spans(a, direction, length, ring, false)).collect());
+    difference(inside, &cut).into_iter().map(|[s, t]| [a + direction * s, a + direction * t]).collect()
+}
+
+type Span = [f64; 2];
+
+/// Each intersection of a ring with the line toggles its interior. Intersections at vertices follow the half-open rule,
+/// and any collinear spans are treated separately so strokes can lie along the rim of a hole.
+fn ring_spans(a: P2, u: P2, length: f64, ring: &[P2], include_boundary: bool) -> Vec<Span> {
+    let mut crossings = Vec::new();
+    let mut boundary = Vec::new();
+    let signed = |p: P2| {
+        let h = u.cross(p);
+        if h.abs() <= EPS { 0.0 } else { h }
+    };
+    for (p, q) in geom::ring_edges(ring) {
+        let (p, q) = (p - a, q - a);
+        let (h, k) = (signed(p), signed(q));
+        if (h > 0.0) != (k > 0.0) {
+            crossings.push(u.dot(p + (q - p) * (h / (h - k))));
+        }
+        if h == 0.0 && k == 0.0 {
+            let (s, t) = (u.dot(p), u.dot(q));
+            boundary.push([s.min(t), s.max(t)]);
+        }
+    }
+    let trim = |s: f64, t: f64| {
+        let (s, t) = (s.max(0.0), t.min(length));
+        (t - s > EPS).then_some([s, t])
+    };
+    crossings.sort_by(f64::total_cmp);
+    let mut inside: Vec<_> = crossings.as_chunks::<2>().0.iter().filter_map(|&[a, b]| trim(a, b)).collect();
+    let boundary: Vec<_> = boundary.into_iter().filter_map(|[s, t]| trim(s, t)).collect();
+    if include_boundary {
+        inside.extend(boundary);
+        inside
+    } else {
+        difference(inside, &union(boundary))
+    }
+}
+
+fn union(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut merged: Vec<Span> = Vec::new();
+    for span in spans {
+        if let Some(last) = merged.last_mut()
+            && span[0] <= last[1] + EPS
+        {
+            last[1] = last[1].max(span[1]);
+        } else {
+            merged.push(span);
+        }
+    }
+    merged
+}
+
+fn difference(inside: Vec<Span>, cut: &[Span]) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut cutter = 0;
+    for [mut a, b] in inside {
+        while let Some(&[s, t]) = cut.get(cutter).filter(|span| span[0] < b) {
+            if s - a > EPS {
+                out.push([a, s]);
+            }
+            a = a.max(t);
+            if a >= b {
+                break;
+            }
+            cutter += 1;
+        }
+        if b - a > EPS {
+            out.push([a, b]);
+        }
+    }
+    out
+}
+
+/// Validate references and the curve budgets before tessellating any strokes or solving a filled boundary.
+pub(crate) fn check(m: &Model, who: &str, a: &FaceLinework) -> Result<(), String> {
+    let Some(host) = m.elements.get(a.host) else {
+        return Err(format!("{who}: its host {} is missing", m.shown(a.host)));
+    };
+    if !a.face.of(host.category()) {
+        return Err(format!("{who}: a {} has no {} face", host.category(), a.face.name()));
+    }
+    let check_name = |name: &str, what: &str, exists: bool| {
+        if name.trim().is_empty() || name.chars().take(MAX_TEXT + 1).count() > MAX_TEXT || name.chars().any(char::is_control) {
+            Err(format!("{who}: its {what} is a name of up to {MAX_TEXT} characters"))
+        } else if !exists {
+            Err(format!("{who}: the project has no {what} named `{name}`"))
+        } else {
+            Ok(())
+        }
+    };
+    check_name(&a.style, "line style", m.line_styles.contains_key(&a.style))?;
+    if let Some(name) = &a.fill {
+        check_name(name, "fill pattern", m.fill_patterns.contains_key(name))?;
+    }
+    if a.curves.is_empty() {
+        return Err(format!("{who}: draw at least one curve"));
+    }
+    let count = a.curves.iter().fold(0usize, |n, c| n.saturating_add(c.count().max(1)));
+    if count > MAX_POINTS {
+        return Err(format!("{who}: up to {MAX_POINTS} curve points in all"));
+    }
+    let mut drawn = 0;
+    for (i, curve) in a.curves.iter().enumerate() {
+        curve.sound(&format!("{who} curve {}", i + 1))?;
+        drawn += curve.drawn_len();
+        if drawn > MAX_DRAWN_POINTS {
+            return Err(format!("{who}: up to {MAX_DRAWN_POINTS} drawn points in all"));
+        }
+    }
+    for (i, curve) in a.curves.iter().enumerate() {
+        let points = curve.points();
+        if points.iter().any(|q| !q.is_finite() || q.0.abs().max(q.1.abs()) > MAX_COORD + EPS) {
+            return Err(format!("{who} curve {}: it reaches beyond {MAX_COORD} mm", i + 1));
+        }
+        if points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() <= TOL {
+            return Err(format!("{who} curve {}: it is {TOL} mm long or less", i + 1));
+        }
+    }
+    if a.fill.is_some() {
+        a.solve().map_err(|e| format!("{who}: its filled curves must form one boundary with any holes. {e}"))?;
+    }
+    Ok(())
+}

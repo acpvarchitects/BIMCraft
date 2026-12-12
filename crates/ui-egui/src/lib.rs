@@ -36,6 +36,7 @@ mod draw;
 mod editor;
 mod electrical;
 mod export;
+mod face_linework_properties;
 mod favorites;
 mod fillpatterns;
 mod filter;
@@ -364,6 +365,8 @@ pub enum Tool {
     WallFaceShape(Id, wall_face_shape::Mode),
     /// Choose a visible face for a survey boundary.
     SurveyArea,
+    /// Choose a visible face for curves or a filled region.
+    FaceLinework,
     /// Sketch mode's Draw panel: the points clicked so far of the shape it draws (Line: since the last loop closed).
     SketchLine(Vec<P2>),
     /// Sketch mode's Pick Walls: a line along each wall clicked.
@@ -2401,6 +2404,7 @@ impl BimApp {
             Tool::CurtainSegment { .. } => Some(msg!("Add/Remove Segments")),
             Tool::Wall(_) => Some(msg!("Place Wall")),
             Tool::SurveyArea => Some(msg!("Survey Area")),
+            Tool::FaceLinework => Some(msg!("Face Linework")),
             Tool::Paint => Some("Paint"),
             Tool::Unpaint => Some("Remove Paint"),
             Tool::Door => Some(msg!("Place Door")),
@@ -3642,7 +3646,7 @@ impl BimApp {
         if matches!(tool, Tool::Paint | Tool::Unpaint) && self.sheet != Sheet::View3D {
             self.open_sheet(Sheet::View3D);
         }
-        if tool == Tool::SurveyArea && !matches!(self.sheet, Sheet::Section(_) | Sheet::View3D) {
+        if matches!(tool, Tool::SurveyArea | Tool::FaceLinework) && !matches!(self.sheet, Sheet::Section(_) | Sheet::View3D) {
             self.open_sheet(Sheet::View3D);
         }
         if let Tool::WallFaceShape(id, _) = tool {
@@ -4350,11 +4354,17 @@ impl BimApp {
         // The tools that pick points work in plans (Text in sections and on sheets too, Spot
         // Elevation in sections, Demolish in sections and 3D); any other view takes clicks to select.
         let works = match sheet {
-            Sheet::Plan(_) | Sheet::Ceiling(_) => self.tool != Tool::SurveyArea,
+            Sheet::Plan(_) | Sheet::Ceiling(_) => !matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework),
             Sheet::Section(_) => {
                 matches!(
                     self.tool,
-                    Tool::Text | Tool::Spot | Tool::Demolish | Tool::SurveyArea | Tool::CurtainGrid { .. } | Tool::CurtainSegment { .. }
+                    Tool::Text
+                        | Tool::Spot
+                        | Tool::Demolish
+                        | Tool::SurveyArea
+                        | Tool::FaceLinework
+                        | Tool::CurtainGrid { .. }
+                        | Tool::CurtainSegment { .. }
                 )
             }
             Sheet::View3D => {
@@ -4364,6 +4374,7 @@ impl BimApp {
                         | Tool::Paint
                         | Tool::Unpaint
                         | Tool::SurveyArea
+                        | Tool::FaceLinework
                         | Tool::CurtainGrid { .. }
                         | Tool::CurtainSegment { .. }
                 )
@@ -7347,7 +7358,8 @@ impl BimApp {
             }
             (Sheet::Section(_), Tool::DetailLine(_) | Tool::Trim(_) | Tool::TrimTo { .. }) => {}
             // Demolish picks in these views as it does in a plan; Paint in the 3D view alone.
-            (Sheet::View3D | Sheet::Section(_), Tool::Demolish | Tool::SurveyArea) | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
+            (Sheet::View3D | Sheet::Section(_), Tool::Demolish | Tool::SurveyArea | Tool::FaceLinework)
+            | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
             // Shape Editing works on the floor's top in the 3D view too.
             (Sheet::View3D, Tool::ModifySubElements) => {
                 return msg!(
@@ -7468,6 +7480,7 @@ impl BimApp {
             Tool::DetailGroup | Tool::ModelGroup => msg!("Click where the group's origin goes."),
             Tool::RepeatingDetail(None) => msg!("Click where the repeating detail starts."),
             Tool::RepeatingDetail(Some(_)) => msg!("Click where it ends: the group repeats along the line every spacing."),
+            Tool::FaceLinework => msg!("Pick a wall, floor, roof, ceiling or column face to draw linework."),
             Tool::SurveyArea => msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area."),
             Tool::Paint => msg!("Click a face to paint it with the material in the Options Bar; the 3D view orbits as ever."),
             Tool::Unpaint => msg!("Click a painted face to take its paint off."),

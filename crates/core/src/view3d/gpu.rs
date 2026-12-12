@@ -471,7 +471,7 @@ impl Mesh {
         let shown: Vec<usize> = shown.iter().copied().filter(|&i| !clear(i)).chain(shown.iter().copied().filter(|&i| clear(i))).collect();
         // A texture is looked up as the CPU does unless the view colours its surface another way.
         let colour = |t: &super::Tri| {
-            if lines {
+            if lines && !t.face_ink() {
                 crate::render::PAPER
             } else if plain {
                 t.color
@@ -483,7 +483,7 @@ impl Mesh {
             |t: &super::Tri| !lines && scene.skins.get(t.texture() as usize).is_some_and(Option::is_some) && colour(t) == t.color;
         let packed = |t: &super::Tri| {
             let Rgb(r, g, b) = colour(t);
-            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
+            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16 | u32::from(t.face_ink()) << 24
         };
         let tex_of = |t: &super::Tri| if textured(t) { t.texture() } else { 0 };
         // The copies drawn from their shape: shown, opaque, and in every triangle coloured, textured, faced and curved as the
@@ -653,7 +653,8 @@ impl Mesh {
             let color = packed(t);
             let face = unit(cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])));
             let smooth = scene.smooth.get(i).and_then(Option::as_deref);
-            let plane = scene.planes.get(i).map_or(i, |p| *p) as u32 + 1;
+            // Reserved by the shader for face markings, which contribute colour but no engraved edge.
+            let plane = if t.face_ink() { u32::MAX - 1 } else { scene.planes.get(i).map_or(i, |p| *p) as u32 + 1 };
             let tex = tex_of(t);
             for (k, p) in t.p.iter().enumerate() {
                 let normal = smooth.map_or(face, |n| unit(n[k])).map(|v| v as f32);

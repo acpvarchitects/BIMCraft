@@ -23,17 +23,15 @@ use crate::styles::BY_CATEGORY;
 use crate::survey_area::{Frame, Seen};
 use crate::view3d::{P3, Scene};
 
-/// The triangles in space that may hide a view's survey areas, each with its element ([`hiding`]).
+/// The triangles in space that may hide a view's face markings, each with its element ([`hiding`]).
 pub(super) type Hiding = Vec<(Id, [P3; 3])>;
 
-/// What may hide the survey areas section or elevation `id` sees through `view` ([`Model::survey_seen`]): the triangles its
-/// picture draws opaque, from a scene of what can show in it as the picture's is, each with its element; only those past
-/// its line where an area it sees lies on the screen, and no survey area's own. None, and no scene made, where it sees
-/// none. None when cancelled.
+/// The section or elevation's opaque triangles where they can hide a survey area or face linework. Each carries its owner;
+/// triangles wholly before the view line or outside the markings' bounds are discarded. None when cancelled.
 pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Hiding> {
     let Some(v) = m.section_geometry(id) else { return Some(Vec::new()) };
     let look = Look::of(m, id);
-    let boxes: Vec<[P2; 2]> = m
+    let mut boxes: Vec<[P2; 2]> = m
         .elements
         .iter()
         .filter(|(id, _)| look.shows(**id))
@@ -45,6 +43,7 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
             Some(pts.fold([first, first], |[lo, hi], q| [P2(lo.0.min(q.0), lo.1.min(q.1)), P2(hi.0.max(q.0), hi.1.max(q.1))]))
         })
         .collect();
+    boxes.extend(super::face_linework::section_boxes(m, &v, &look, crate::graphics::scale_of(m, id)));
     if boxes.is_empty() {
         return Some(Vec::new());
     }
@@ -53,7 +52,7 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
     let frame = Frame::of(&v);
     let hiding = scene
         .opaque_in_section(&look)
-        .filter(|(owner, _)| !matches!(m.elements.get(*owner), Some(Element::SurveyArea(_))))
+        .filter(|(owner, _)| !matches!(m.elements.get(*owner), Some(Element::SurveyArea(_) | Element::FaceLinework(_))))
         .filter(|(_, t)| {
             if t.iter().all(|p| frame.past(*p) < 0.0) {
                 return false;

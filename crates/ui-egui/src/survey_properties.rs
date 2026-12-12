@@ -91,7 +91,7 @@ impl BimApp {
             self.run("survey_area", Value::Object(fields));
         }
         if edit {
-            self.edit_survey_boundary(id);
+            self.edit_face_sketch(id);
         } else if delete {
             self.delete_elements(vec![id]);
         }
