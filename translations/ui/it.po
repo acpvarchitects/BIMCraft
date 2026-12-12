@@ -879,7 +879,7 @@ msgid "Add Text"
 msgstr "Aggiungi testo"
 
 #: crates/ui-egui/src/draw.rs:1124
-#: crates/ui-egui/src/sketch.rs:2028
+#: crates/ui-egui/src/sketch.rs:2016
 msgid "Add Vertex"
 msgstr "Aggiungi vertice"
 
@@ -3597,7 +3597,7 @@ msgstr "Clicca la linea da tagliare o estendere fino al limite, sulla parte da t
 msgid "Click the line's end: the profile rises from it at the Options Bar's slope."
 msgstr "Clicca la fine della linea: il profilo sale da lì con la pendenza indicata nella Barra delle opzioni."
 
-#: crates/ui-egui/src/sketch.rs:1952
+#: crates/ui-egui/src/sketch.rs:1940
 msgid "Click the line's end; the next starts there. The first point again closes the loop; Esc stops."
 msgstr "Clicca la fine della linea; la successiva parte da lì. Cliccando di nuovo il primo punto si chiude il contorno; Esc interrompe."
 
@@ -3625,7 +3625,7 @@ msgstr "Clicca il punto successivo; Invio o Esc termina la catena, Shift la tien
 msgid "Click the next point; the first again closes the profile; Enter or Escape finishes it open."
 msgstr "Clicca il punto successivo; di nuovo il primo chiude il profilo; Invio o Esc lo termina aperto."
 
-#: crates/ui-egui/src/sketch.rs:1950
+#: crates/ui-egui/src/sketch.rs:1938
 msgid "Click the next profile point. Keep the profile open; Esc stops drawing."
 msgstr "Clicca il punto successivo del profilo. Lascia il profilo aperto; Esc smette di disegnare."
 
@@ -7182,7 +7182,7 @@ msgstr "Faccia = indice del triangolo + coordinate baricentriche; spigolo/vertic
 
 #: crates/ui-egui/src/lib.rs:2407
 #: crates/ui-egui/src/sketch.rs:196
-#: crates/ui-egui/src/sketch.rs:1926
+#: crates/ui-egui/src/sketch.rs:1917
 msgid "Face Linework"
 msgstr ""
 
@@ -7440,11 +7440,11 @@ msgid "Filled Arrowhead"
 msgstr "Freccia piena"
 
 #: crates/core/src/commands.rs:2922
-#: crates/ui-egui/src/sketch.rs:1898
+#: crates/ui-egui/src/sketch.rs:1903
 msgid "Filled Region"
 msgstr "Retino"
 
-#: crates/ui-egui/src/sketch.rs:1899
+#: crates/ui-egui/src/sketch.rs:1902
 msgid "Filled Region (FR): sketch an area filled with a pattern, in this view"
 msgstr "Retino (FR): disegna un'area riempita con un motivo, in questa vista"
 
@@ -7743,7 +7743,7 @@ msgstr "Rampe e pianerottoli"
 #: crates/ui-egui/src/lib.rs:6514
 #: crates/ui-egui/src/lib.rs:6535
 #: crates/ui-egui/src/lib.rs:6609
-#: crates/ui-egui/src/sketch.rs:2037
+#: crates/ui-egui/src/sketch.rs:2025
 msgid "Flip"
 msgstr "Inverti"
 
@@ -10692,11 +10692,11 @@ msgstr ""
 msgid "Masking"
 msgstr "Mascheramento"
 
-#: crates/ui-egui/src/sketch.rs:1904
+#: crates/ui-egui/src/sketch.rs:1908
 msgid "Masking Region"
 msgstr "Area di mascheramento"
 
-#: crates/ui-egui/src/sketch.rs:1905
+#: crates/ui-egui/src/sketch.rs:1907
 msgid "Masking Region: sketch an area that hides what's under it, in this view"
 msgstr "Area di mascheramento: disegna un'area che nasconde ciò che sta sotto, in questa vista"
 
@@ -12430,7 +12430,7 @@ msgstr "Disattivato: nessun agente può raggiungere questa finestra"
 #: crates/ui-egui/src/linestyles/creator.rs:89
 #: crates/ui-egui/src/properties.rs:708
 #: crates/ui-egui/src/sketch.rs:1509
-#: crates/ui-egui/src/sketch.rs:2030
+#: crates/ui-egui/src/sketch.rs:2018
 #: crates/ui-egui/src/viewrange.rs:160
 #: crates/ui-egui/src/workplane.rs:341
 msgid "Offset"
@@ -13379,11 +13379,11 @@ msgstr "Scegli muri"
 msgid "Pick Walls: a boundary line along each wall clicked"
 msgstr "Scegli muri: una linea di contorno lungo ogni muro cliccato"
 
-#: crates/ui-egui/src/sketch.rs:1954
+#: crates/ui-egui/src/sketch.rs:1942
 msgid "Pick Walls: a boundary line on the wall's core face under the pointer."
 msgstr "Scegli muri: una linea di contorno sulla faccia del nucleo del muro sotto il puntatore."
 
-#: crates/ui-egui/src/sketch.rs:1956
+#: crates/ui-egui/src/sketch.rs:1944
 msgid "Pick Walls: a boundary line on the wall's finish face under the pointer."
 msgstr "Scegli muri: una linea di contorno sulla faccia di finitura del muro sotto il puntatore."
 
@@ -13411,7 +13411,7 @@ msgstr "Scegli un muro curvo o un arco."
 msgid "Pick a face of a wall, a floor, a ceiling or a roof to place it on."
 msgstr "Scegli una faccia di un muro, un solaio, un controsoffitto o una copertura su cui posizionarlo."
 
-#: crates/ui-egui/src/sketch.rs:1941
+#: crates/ui-egui/src/sketch.rs:1929
 msgid "Pick a highlighted model edge or sketch line as the alignment reference."
 msgstr "Scegli uno spigolo del modello o una linea dello schizzo evidenziati come riferimento di allineamento."
 
@@ -13482,7 +13482,7 @@ msgstr "Scegli un piano: clicca un piano di riferimento o un elemento di riferim
 msgid "Pick a plane: one of a point's planes, the level or a reference plane; Escape gives up."
 msgstr "Scegli un piano: uno dei piani di un punto, il piano dell'edificio o un piano di riferimento; Esc rinuncia."
 
-#: crates/ui-egui/src/sketch.rs:1958
+#: crates/ui-egui/src/sketch.rs:1946
 msgid "Pick a profile line; drag its end grips or edit Along and Height in Properties. Finish applies the open profile; Cancel discards it."
 msgstr "Scegli una linea del profilo; trascina le maniglie degli estremi o modifica Lungo la linea e Altezza nelle Proprietà. Termina applica il profilo aperto; Annulla lo scarta."
 
@@ -13535,11 +13535,11 @@ msgstr "Scegli un pilastro circolare, un muro curvo, un cerchio o un arco."
 msgid "Pick a session in the list, or type the host's address, to ask to join"
 msgstr "Scegli una sessione dall'elenco, o scrivi l'indirizzo dell'host, per chiedere di unirti"
 
-#: crates/ui-egui/src/sketch.rs:1945
+#: crates/ui-egui/src/sketch.rs:1933
 msgid "Pick a sketch line as the trim/extend boundary."
 msgstr "Scegli una linea dello schizzo come limite per tagliare/estendere."
 
-#: crates/ui-egui/src/sketch.rs:1946
+#: crates/ui-egui/src/sketch.rs:1934
 msgid "Pick a sketch line to trim or extend, on the part to keep. Esc clears the boundary."
 msgstr "Scegli una linea dello schizzo da tagliare o estendere, sulla parte da tenere. Esc cancella il limite."
 
@@ -13569,12 +13569,12 @@ msgid "Pick a wall, a grid or another line; then one that meets it."
 msgstr "Scegli un muro, una griglia o un'altra linea; poi una che la incontra."
 
 #: crates/ui-egui/src/lib.rs:7489
-#: crates/ui-egui/src/sketch.rs:1927
+#: crates/ui-egui/src/sketch.rs:1916
 msgid "Pick a wall, floor, roof, ceiling or column face to draw linework."
 msgstr ""
 
 #: crates/ui-egui/src/lib.rs:7490
-#: crates/ui-egui/src/sketch.rs:1921
+#: crates/ui-egui/src/sketch.rs:1912
 msgid "Pick a wall, floor, roof, ceiling or column face to sketch a survey area."
 msgstr ""
 
@@ -13621,11 +13621,11 @@ msgstr "Scegli linee che si incrociano, poi clicca dove va la quota."
 msgid "Pick more references, or click away from them where the dimension line goes; Tab steps over the faces, axes and corners of the element under the cursor. A picked reference clicked again is taken out, Backspace takes out the last, Esc starts over. Space steps Auto, Aligned, Horizontal, Vertical."
 msgstr "Scegli altri riferimenti, o clicca lontano da essi dove va la linea di quota; Tab scorre facce, assi e vertici dell'elemento sotto il cursore. Un riferimento cliccato di nuovo viene tolto, Backspace toglie l'ultimo, Esc ricomincia. Spazio passa tra Automatica, Allineata, Orizzontale, Verticale."
 
-#: crates/ui-egui/src/sketch.rs:1962
+#: crates/ui-egui/src/sketch.rs:1950
 msgid "Pick sketch lines (a box picks several); drag a picked line's end over its plane to move it; Shift and the middle button orbit; Delete removes them. Finish Edit Mode when every loop is closed."
 msgstr "Scegli le linee dello schizzo (un riquadro ne sceglie diverse); trascina l'estremo di una linea scelta sul suo piano per spostarlo; Shift e il tasto centrale ruotano la vista; Canc le elimina. Termina modifica quando ogni contorno è chiuso."
 
-#: crates/ui-egui/src/sketch.rs:1967
+#: crates/ui-egui/src/sketch.rs:1955
 msgid "Pick sketch lines (a box picks several); drag a picked line's end to move it; Delete removes them. Finish Edit Mode when every loop is closed."
 msgstr "Scegli le linee dello schizzo (un riquadro ne sceglie più di una); trascina l'estremo di una linea scelta per spostarlo; Canc le elimina. Fine modalità di modifica quando ogni contorno è chiuso."
 
@@ -13645,7 +13645,7 @@ msgstr "Scegli la prima linea da raccordare."
 msgid "Pick the first line, on the part to keep."
 msgstr "Scegli la prima linea, sulla parte da tenere."
 
-#: crates/ui-egui/src/sketch.rs:1943
+#: crates/ui-egui/src/sketch.rs:1931
 msgid "Pick the first sketch line, on the part to keep."
 msgstr "Scegli la prima linea dello schizzo, sulla parte da tenere."
 
@@ -13653,7 +13653,7 @@ msgstr "Scegli la prima linea dello schizzo, sulla parte da tenere."
 msgid "Pick the first wall or line, on the part to keep."
 msgstr "Scegli il primo muro o la prima linea, sulla parte da tenere."
 
-#: crates/ui-egui/src/sketch.rs:1942
+#: crates/ui-egui/src/sketch.rs:1930
 msgid "Pick the highlighted sketch line to move and turn onto the reference; joined ends follow."
 msgstr "Scegli la linea dello schizzo evidenziata da spostare e ruotare sul riferimento; gli estremi collegati la seguono."
 
@@ -13685,7 +13685,7 @@ msgstr "Scegli la seconda linea."
 msgid "Pick the second point on the arc. Esc cancels."
 msgstr "Scegli il secondo punto sull'arco. Esc annulla."
 
-#: crates/ui-egui/src/sketch.rs:1944
+#: crates/ui-egui/src/sketch.rs:1932
 msgid "Pick the second sketch line, on the part to keep."
 msgstr "Scegli la seconda linea dello schizzo, sulla parte da tenere."
 
@@ -17620,7 +17620,7 @@ msgstr "Dividi"
 #: crates/ui-egui/src/editor/modify.rs:96
 #: crates/ui-egui/src/lib.rs:6318
 #: crates/ui-egui/src/sketch.rs:1508
-#: crates/ui-egui/src/sketch.rs:2029
+#: crates/ui-egui/src/sketch.rs:2017
 msgid "Split Element"
 msgstr "Dividi elemento"
 
@@ -18120,7 +18120,7 @@ msgstr ""
 #: crates/ui-egui/src/lib.rs:2406
 #: crates/ui-egui/src/sketch.rs:195
 #: crates/ui-egui/src/sketch.rs:1801
-#: crates/ui-egui/src/sketch.rs:1920
+#: crates/ui-egui/src/sketch.rs:1913
 #: crates/ui-egui/src/survey_properties.rs:108
 #: crates/ui-egui/src/survey_properties.rs:111
 msgid "Survey Area"
@@ -19988,7 +19988,7 @@ msgstr "Taglia/Estendi singolo elemento: scegli la linea limite, poi la linea da
 #: crates/ui-egui/src/editor/document.rs:790
 #: crates/ui-egui/src/editor/sketch.rs:1816
 #: crates/ui-egui/src/sketch.rs:1492
-#: crates/ui-egui/src/sketch.rs:2031
+#: crates/ui-egui/src/sketch.rs:2019
 msgid "Trim/Extend to Corner"
 msgstr "Taglia/Estendi ad angolo"
 

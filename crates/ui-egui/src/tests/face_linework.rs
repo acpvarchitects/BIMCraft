@@ -37,6 +37,17 @@ fn edit(h: &mut Harness<BimApp>) {
 }
 
 #[test]
+fn annotate_keeps_region_and_tag_tools_in_view_at_1280() {
+    let mut h = app(WALL);
+    press(&mut h, "Annotate");
+    let window = h.ctx.content_rect();
+    for tool in ["Filled Region", "Masking Region", "Survey Area", "Face Linework", "Text", "Measure", "Tag by Category", "Tag All"] {
+        assert!(h.get_all_by_label(tool).any(|node| window.contains_rect(node.rect())), "{tool} is missing or clipped");
+    }
+    picture(&mut h, "linework-annotate-1280");
+}
+
+#[test]
 fn open_arc_in_elevation_survives_edit_and_cancel() {
     let mut h = wide(WALL);
     let host = ids(&h, "wall")[0];

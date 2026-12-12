@@ -1889,48 +1889,36 @@ impl BimApp {
         self.refit_picks();
     }
 
-    /// Annotate’s Region panel includes view-specific regions and drawings on a model face.
+    /// Keep a full-size Filled Region beside three named rows, leaving room for Tag All on the Annotate tab.
     pub(crate) fn region_panel(&mut self, ui: &mut Ui) {
         panel(ui, msg!("Region"), |ui| {
-            for (icon, label, tip, masking) in [
-                (
-                    Icon::FilledRegion,
-                    msg!("Filled Region"),
-                    msg!("Filled Region (FR): sketch an area filled with a pattern, in this view"),
-                    false,
-                ),
-                (
-                    Icon::MaskingRegion,
-                    msg!("Masking Region"),
-                    msg!("Masking Region: sketch an area that hides what's under it, in this view"),
-                    true,
-                ),
-            ] {
-                let on = matches!(self.sketch.as_ref().map(|s| s.of), Some(Of::Region { masking: m, .. }) if m == masking);
-                if big_button(ui, icon, label, on, tip).clicked()
-                    && let Some(view) = self.plan_key()
-                {
-                    self.start_sketch(Of::Region { view, masking }, Vec::new());
+            let sketch = self.sketch.as_ref().map(|s| s.of);
+            let active = |masking| matches!(sketch, Some(Of::Region { masking: m, .. }) if m == masking);
+            let start = |app: &mut Self, masking| {
+                if let Some(view) = app.plan_key() {
+                    app.start_sketch(Of::Region { view, masking }, Vec::new());
                 }
+            };
+            let tip = msg!("Filled Region (FR): sketch an area filled with a pattern, in this view");
+            if big_button(ui, Icon::FilledRegion, msg!("Filled Region"), active(false), tip).clicked() {
+                start(self, false);
             }
-            for (tool, icon, label, tip) in [
-                (
-                    Tool::SurveyArea,
-                    Icon::Line,
-                    msg!("Survey Area"),
-                    msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area."),
-                ),
-                (
-                    Tool::FaceLinework,
-                    Icon::Linework,
-                    msg!("Face Linework"),
-                    msg!("Pick a wall, floor, roof, ceiling or column face to draw linework."),
-                ),
-            ] {
-                if ui.add_enabled_ui(self.sketch.is_none(), |ui| big_button(ui, icon, label, self.tool == tool, tip)).inner.clicked() {
-                    self.set_tool(tool);
+            crate::stacked(ui, |ui| {
+                let tip = msg!("Masking Region: sketch an area that hides what's under it, in this view");
+                if crate::stacked_button(ui, Icon::MaskingRegion, msg!("Masking Region"), active(true), tip).clicked() {
+                    start(self, true);
                 }
-            }
+                ui.add_enabled_ui(self.sketch.is_none(), |ui| {
+                    let tip = msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area.");
+                    if crate::stacked_button(ui, Icon::Line, msg!("Survey Area"), self.tool == Tool::SurveyArea, tip).clicked() {
+                        self.set_tool(Tool::SurveyArea);
+                    }
+                    let tip = msg!("Pick a wall, floor, roof, ceiling or column face to draw linework.");
+                    if crate::stacked_button(ui, Icon::Linework, msg!("Face Linework"), self.tool == Tool::FaceLinework, tip).clicked() {
+                        self.set_tool(Tool::FaceLinework);
+                    }
+                });
+            });
         });
     }
 
