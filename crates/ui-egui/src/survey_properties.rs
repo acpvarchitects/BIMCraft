@@ -77,7 +77,7 @@ impl BimApp {
             {
                 let label = ui.label(label);
                 if let Some(typed) = self.note_field(ui, id, key, value.clone(), label.id, MAX_NOTE) {
-                    fields.insert(key.into(), json!(typed));
+                    fields.insert(key.into(), json!(typed.replace('\r', "")));
                 }
                 ui.end_row();
             }
@@ -387,6 +387,28 @@ mod tests {
         let send = crate::dialog::BEGUN.with(|b| b.borrow_mut().pop()).expect("the file picker");
         send.send(Some(picked)).unwrap();
         h.run();
+    }
+
+    #[test]
+    fn survey_properties_accept_pasted_notes_and_delete_only_the_area() {
+        let (mut h, id) = panel();
+        let host = area(&h.state().session.model, id).host;
+        for label in ["Description", "Intervention"] {
+            h.get_by_role_and_label(Role::MultilineTextInput, label).focus();
+            h.run();
+            h.event(egui::Event::Paste("First line\r\nSecond line".into()));
+            h.run();
+            h.get_by_role_and_label(Role::Button, "Apply").click();
+            h.run();
+        }
+        let current = area(&h.state().session.model, id);
+        assert_eq!(current.description, "First line\nSecond line");
+        assert_eq!(current.intervention, current.description);
+        h.get_by_role_and_label(Role::Button, "Delete").click();
+        h.run();
+        let model = &h.state().session.model;
+        assert!(model.elements.get(id).is_none());
+        assert!(matches!(model.elements.get(host), Some(Element::Wall(_))));
     }
 
     #[test]

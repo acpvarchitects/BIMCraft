@@ -219,6 +219,15 @@ impl BimApp {
         snap::in_sketch(m, sketch, raw, reach, from, square, &self.snaps_now()).at
     }
 
+    /// A grip on a round column stays on its own turn, even when the first outline vertex is on the other side.
+    fn snapped_grip(&self, m: &Model, plane: &Plane, raw: P2, from: P2) -> P2 {
+        let anchor = match &plane.surface {
+            Surface::Survey(chart) if chart.period().is_some() => std::slice::from_ref(&from),
+            _ => &[],
+        };
+        self.snap3(m, plane, raw, anchor, false)
+    }
+
     /// The points the shape in hand has picked, that the next one snaps from.
     fn sketch_from(&self) -> Vec<P2> {
         match &self.tool {
@@ -265,7 +274,7 @@ impl BimApp {
             && plane.grip(from).1
             && let Some(raw) = latest.and_then(|at| plane.at(at))
         {
-            let to = self.snap3(&m, &plane, raw, &[], false);
+            let to = self.snapped_grip(&m, &plane, raw, from);
             if let Some(sk) = &mut self.sketch {
                 sk.move_end(from, to);
             }
@@ -282,8 +291,10 @@ impl BimApp {
             Some(Drag::Box(_)) => true,
             None => matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick),
         };
-        let cursor =
-            hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| self.snap3(&m, &plane, raw, &self.sketch_from(), shift));
+        let cursor = hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| match sk.drag {
+            Some(Drag::Grip(from)) => self.snapped_grip(&m, &plane, raw, from),
+            _ => self.snap3(&m, &plane, raw, &self.sketch_from(), shift),
+        });
         // The walls picked for Walls' Outline, under the sketch's lines: the contour must stay over a wall's face.
         if self.outline_pending {
             for id in &self.outline_walls {

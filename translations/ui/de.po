@@ -1119,7 +1119,7 @@ msgstr "Ausrichten (AL): eine Referenz wählen, dann das, was darauf verschoben 
 msgid "Align can't put it there: {}"
 msgstr ""
 
-#: crates/ui-egui/src/sketch3d.rs:472
+#: crates/ui-egui/src/sketch3d.rs:483
 msgid "Align lines up with what a plan shows: in the 3D view, drag a line's end or draw it again."
 msgstr "Ausrichten richtet Linien an dem aus, was ein Grundriss zeigt: in der 3D-Ansicht das Ende einer Linie ziehen oder sie neu zeichnen."
 
@@ -8612,7 +8612,7 @@ msgstr "Element unter dem Cursor hervorheben"
 msgid "Home"
 msgstr "Start"
 
-#: crates/ui-egui/src/orbit.rs:3087
+#: crates/ui-egui/src/orbit.rs:3091
 msgid "Home View"
 msgstr "Startansicht"
 
@@ -13372,7 +13372,7 @@ msgstr "Einen Kreis oder einen Bogen wählen, dann an die Stelle der Bemaßung k
 msgid "Pick a corner, an edge or a face of the model to dimension."
 msgstr "Eine Ecke, eine Kante oder eine Fläche des Modells zum Bemaßen wählen."
 
-#: crates/ui-egui/src/orbit.rs:2930
+#: crates/ui-egui/src/orbit.rs:2934
 msgid "Pick a corner, an edge or a face of the model to measure."
 msgstr ""
 
@@ -13380,7 +13380,7 @@ msgstr ""
 msgid "Pick a curved wall or an arc."
 msgstr "Eine gekrümmte Wand oder einen Bogen wählen."
 
-#: crates/ui-egui/src/orbit.rs:2880
+#: crates/ui-egui/src/orbit.rs:2884
 msgid "Pick a face of a wall, a floor, a ceiling or a roof to place it on."
 msgstr "Fläche einer Wand, eines Bodens, einer Decke oder eines Dachs wählen, um es darauf zu platzieren."
 
@@ -19250,7 +19250,7 @@ msgstr ""
 msgid "The utility's service categories by supply system and use: the load or demand of each, with its breaker and cables."
 msgstr ""
 
-#: crates/ui-egui/src/sketch3d.rs:420
+#: crates/ui-egui/src/sketch3d.rs:431
 msgid "The view is edge-on to the sketch's plane: turn it to pick on it."
 msgstr "Die Ansicht blickt genau an der Skizzenebene entlang: drehen, um darauf zu wählen."
 
@@ -21551,7 +21551,7 @@ msgstr ""
 
 #: crates/ui-egui/src/canvas.rs:3105
 #: crates/ui-egui/src/editor/document.rs:1451
-#: crates/ui-egui/src/orbit.rs:3090
+#: crates/ui-egui/src/orbit.rs:3094
 msgid "Zoom to Fit"
 msgstr "Alles einpassen"
 
@@ -21799,11 +21799,11 @@ msgstr ""
 msgid "click on the curtain wall"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:3012
+#: crates/ui-egui/src/orbit.rs:3016
 msgid "click on the floor's top"
 msgstr "auf die Oberseite des Bodens klicken"
 
-#: crates/ui-egui/src/orbit.rs:2907
+#: crates/ui-egui/src/orbit.rs:2911
 msgid "click on the work plane, where the view doesn't run along it"
 msgstr ""
 
@@ -22430,7 +22430,7 @@ msgstr ""
 msgid "this machine"
 msgstr "dieser Rechner"
 
-#: crates/ui-egui/src/orbit.rs:2897
+#: crates/ui-egui/src/orbit.rs:2901
 #: crates/ui-egui/src/paper.rs:180
 #: crates/ui-egui/src/section.rs:657
 msgid "this tool works in plan views: open one from the Project Browser"

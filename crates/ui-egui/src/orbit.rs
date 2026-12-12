@@ -2849,17 +2849,21 @@ impl BimApp {
             under.and_then(|u| Some((u.id, model.face_role(u.id, u.at, u.normal)?, u.at)))
         });
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
-        let survey_face = click.filter(|_| surveying && !picking).and_then(|at| {
-            let (shown, rendered, ..) = o.shown.as_ref()?;
-            if !Arc::ptr_eq(shown, &model) || *rendered != cam {
-                return None;
-            }
+        // The picture can trail the camera. Wait for a matching pick buffer before judging the face.
+        let survey_click = click.filter(|_| {
+            surveying && !picking && o.shown.as_ref().is_some_and(|(shown, rendered, ..)| Arc::ptr_eq(shown, &model) && *rendered == cam)
+        });
+        let survey_face = survey_click.and_then(|at| {
             let hit = pick(&o.picker, at)?;
             let point = surface(&o.picker, &cam, at)?;
             crate::survey_face::pick(&model, &cam, px(at), hit.id, point.at, Some(hit.face)).filter(|(id, _)| look3.shows(*id))
         });
         match clicked {
-            Some(_) if surveying => self.survey_face_click(survey_face),
+            Some(_) if surveying => {
+                if survey_click.is_some() {
+                    self.survey_face_click(survey_face);
+                }
+            }
             Some(_) if self.curtain_face_tool() => {
                 let on = click.and_then(face_at);
                 self.curtain_face_click(on);

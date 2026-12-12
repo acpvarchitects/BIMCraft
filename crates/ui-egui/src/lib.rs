@@ -4350,7 +4350,7 @@ impl BimApp {
         // The tools that pick points work in plans (Text in sections and on sheets too, Spot
         // Elevation in sections, Demolish in sections and 3D); any other view takes clicks to select.
         let works = match sheet {
-            Sheet::Plan(_) | Sheet::Ceiling(_) => true,
+            Sheet::Plan(_) | Sheet::Ceiling(_) => self.tool != Tool::SurveyArea,
             Sheet::Section(_) => {
                 matches!(
                     self.tool,

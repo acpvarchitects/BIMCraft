@@ -1120,7 +1120,7 @@ msgstr "Allinea (AL): scegli un riferimento, poi cosa vi si sposta sopra; il suo
 msgid "Align can't put it there: {}"
 msgstr "Allinea non può metterlo lì: {}"
 
-#: crates/ui-egui/src/sketch3d.rs:472
+#: crates/ui-egui/src/sketch3d.rs:483
 msgid "Align lines up with what a plan shows: in the 3D view, drag a line's end or draw it again."
 msgstr "Allinea agisce su ciò che mostra una pianta: nella vista 3D, trascina l'estremo di una linea o ridisegnala."
 
@@ -8613,7 +8613,7 @@ msgstr "Evidenzia ciò che è sotto il cursore"
 msgid "Home"
 msgstr "Home"
 
-#: crates/ui-egui/src/orbit.rs:3087
+#: crates/ui-egui/src/orbit.rs:3091
 msgid "Home View"
 msgstr "Vista iniziale"
 
@@ -13373,7 +13373,7 @@ msgstr "Scegli un cerchio o un arco, poi clicca dove va la quota."
 msgid "Pick a corner, an edge or a face of the model to dimension."
 msgstr "Scegli un vertice, uno spigolo o una faccia del modello da quotare."
 
-#: crates/ui-egui/src/orbit.rs:2930
+#: crates/ui-egui/src/orbit.rs:2934
 msgid "Pick a corner, an edge or a face of the model to measure."
 msgstr "Scegli un vertice, uno spigolo o una faccia del modello da misurare."
 
@@ -13381,7 +13381,7 @@ msgstr "Scegli un vertice, uno spigolo o una faccia del modello da misurare."
 msgid "Pick a curved wall or an arc."
 msgstr "Scegli un muro curvo o un arco."
 
-#: crates/ui-egui/src/orbit.rs:2880
+#: crates/ui-egui/src/orbit.rs:2884
 msgid "Pick a face of a wall, a floor, a ceiling or a roof to place it on."
 msgstr "Scegli una faccia di un muro, un solaio, un controsoffitto o una copertura su cui posizionarlo."
 
@@ -19251,7 +19251,7 @@ msgstr "Le pedate sporgono troppo oltre le alzate. Dai al tipo di scala un naso 
 msgid "The utility's service categories by supply system and use: the load or demand of each, with its breaker and cables."
 msgstr "Le categorie di fornitura del distributore per sistema di alimentazione e uso: il carico o il fabbisogno di ciascuna, con interruttore e cavi."
 
-#: crates/ui-egui/src/sketch3d.rs:420
+#: crates/ui-egui/src/sketch3d.rs:431
 msgid "The view is edge-on to the sketch's plane: turn it to pick on it."
 msgstr "La vista è di taglio rispetto al piano dello schizzo: ruotala per scegliere su di esso."
 
@@ -21552,7 +21552,7 @@ msgstr "Zoom indietro (2x)"
 
 #: crates/ui-egui/src/canvas.rs:3105
 #: crates/ui-egui/src/editor/document.rs:1451
-#: crates/ui-egui/src/orbit.rs:3090
+#: crates/ui-egui/src/orbit.rs:3094
 msgid "Zoom to Fit"
 msgstr "Adatta alla finestra"
 
@@ -21800,11 +21800,11 @@ msgstr "clicca una linea di griglia della facciata continua"
 msgid "click on the curtain wall"
 msgstr "clicca sulla facciata continua"
 
-#: crates/ui-egui/src/orbit.rs:3012
+#: crates/ui-egui/src/orbit.rs:3016
 msgid "click on the floor's top"
 msgstr "clicca sulla superficie superiore del solaio"
 
-#: crates/ui-egui/src/orbit.rs:2907
+#: crates/ui-egui/src/orbit.rs:2911
 msgid "click on the work plane, where the view doesn't run along it"
 msgstr "clicca sul piano di lavoro, dove la vista non gli è allineata"
 
@@ -22431,7 +22431,7 @@ msgstr "non c'è ancora un gruppo di modello: seleziona elementi del modello e C
 msgid "this machine"
 msgstr "questa macchina"
 
-#: crates/ui-egui/src/orbit.rs:2897
+#: crates/ui-egui/src/orbit.rs:2901
 #: crates/ui-egui/src/paper.rs:180
 #: crates/ui-egui/src/section.rs:657
 msgid "this tool works in plan views: open one from the Project Browser"
