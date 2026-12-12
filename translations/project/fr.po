@@ -483,7 +483,7 @@ msgstr ""
 msgid "Inspection Box"
 msgstr "Regard de visite"
 
-#: crates/core/src/import.rs:1815
+#: crates/core/src/import.rs:1816
 msgid "Insulation"
 msgstr "Isolant"
 
@@ -580,7 +580,7 @@ msgstr ""
 msgid "Medium Lines"
 msgstr "Lignes moyennes"
 
-#: crates/core/src/import.rs:1818
+#: crates/core/src/import.rs:1819
 msgid "Membrane"
 msgstr "Membrane"
 

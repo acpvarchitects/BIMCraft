@@ -7557,7 +7557,7 @@ msgstr "Tìm {}; không có đối tượng nào có: {}"
 msgid "Fine"
 msgstr "Chi tiết"
 
-#: crates/core/src/import.rs:1816
+#: crates/core/src/import.rs:1817
 #: crates/ui-egui/src/notes.rs:466
 #: crates/ui-egui/src/properties.rs:994
 #: crates/ui-egui/src/sketch.rs:560
@@ -9245,7 +9245,7 @@ msgstr ""
 msgid "Instances of {} are placed in the family: delete them first."
 msgstr "Trong họ có các đối tượng của {}: hãy xóa chúng trước."
 
-#: crates/core/src/import.rs:1815
+#: crates/core/src/import.rs:1816
 #: crates/ui-egui/src/draw.rs:705
 msgid "Insulation"
 msgstr "Lớp cách nhiệt"
@@ -10852,7 +10852,7 @@ msgstr "Nét trung bình"
 msgid "Members: {}"
 msgstr ""
 
-#: crates/core/src/import.rs:1818
+#: crates/core/src/import.rs:1819
 #: crates/ui-egui/src/properties.rs:993
 msgid "Membrane"
 msgstr "Màng"
@@ -13268,7 +13268,7 @@ msgstr "Giai đoạn phá dỡ"
 msgid "Phase Filter"
 msgstr "Bộ lọc giai đoạn"
 
-#: crates/core/src/ifc.rs:3422
+#: crates/core/src/ifc.rs:3456
 msgid "Phase Filters"
 msgstr "Bộ lọc giai đoạn"
 
@@ -17979,7 +17979,7 @@ msgstr "Bút lưới phụ"
 msgid "Subject"
 msgstr ""
 
-#: crates/core/src/import.rs:1817
+#: crates/core/src/import.rs:1818
 #: crates/ui-egui/src/properties.rs:991
 msgid "Substrate"
 msgstr "Lớp nền"
