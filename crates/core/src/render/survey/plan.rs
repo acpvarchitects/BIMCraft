@@ -189,8 +189,14 @@ impl Projection<'_> {
 
     pub(in crate::render) fn projects(&self, m: &Model, e: &Element) -> bool {
         if self.up {
+            // A sloping slab can project only part of its underside into the reflected view's height range.
+            let soffit_in_range = |(ring, plane, _): (Vec<P2>, Plane, Plane)| {
+                ring.iter().any(|&p| plane.at(p) >= self.range.cut) && ring.iter().any(|&p| plane.at(p) <= self.range.top)
+            };
             let bottom = match e {
                 Element::Ceiling(c) => m.elevation(c.level) + c.offset,
+                Element::Floor(f) => return m.floor_prisms(f).into_iter().any(soffit_in_range),
+                Element::Roof(r) => return m.roof_prisms(r).into_iter().any(soffit_in_range),
                 Element::Beam(_) => match m.run_geom(e) {
                     Some(beam) => beam.z_span().0,
                     None => return false,
@@ -220,7 +226,9 @@ impl Projection<'_> {
                 return None;
             }
             let candidate = if self.up {
-                matches!(e, Element::Ceiling(_) | Element::Wall(_)) || e.column().is_some() || e.run().is_some()
+                matches!(e, Element::Ceiling(_) | Element::Floor(_) | Element::Roof(_) | Element::Wall(_))
+                    || e.column().is_some()
+                    || e.run().is_some()
             } else {
                 can_cover(m, e, self.level, &self.range)
             };
@@ -254,7 +262,7 @@ impl Projection<'_> {
             &occluders
         };
         crate::view3d::opaque_triangles(m, candidates, &index, self.look, cancelled, |id, t| {
-            let roof = m.elements.get(id).is_some_and(|e| own_roof(e, self.level));
+            let roof = !self.up && m.elements.get(id).is_some_and(|e| own_roof(e, self.level));
             if let Some(cover) = Surface::from_triangle(t, self.heights(roof), self.crop).filter(|s| covered(s.bounds)) {
                 covers.push((cover, roof));
             }

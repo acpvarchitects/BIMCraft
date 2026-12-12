@@ -157,3 +157,80 @@ fn section_elevation_and_3d_pick_linework_and_respect_detail_and_host_visibility
     assert_ne!(scene.render_in(&cam, &[], &hidden_host).pick(x, y), Some(id));
     assert_ne!(Mesh::new(&scene, &hidden_host).unwrap().pick(&cam, &[], x, y).map(|h| h.id), Some(id));
 }
+
+#[test]
+fn the_inside_of_an_apse_keeps_a_continuous_stroke_in_elevation_and_section() {
+    let mut s = Session::new();
+    let wall = run(&mut s, "wall", json!({"points":[[0,0],[12000,0]],"arc":-140,"height":3000}));
+    let chart = s.model.face_chart(s.model.guid(wall), FaceId::Interior).unwrap();
+    let length = crate::walls::Axis::of(s.model.wall(wall).unwrap()).length();
+    let station = |part: f64| P2(part * length, 1500.0);
+    let id = run(
+        &mut s,
+        "face_linework",
+        json!({
+            "host":wall, "face":"interior", "style":"Wide Lines",
+            "curves":[{"start":station(0.06), "end":station(0.94)}]
+        }),
+    );
+    for command in ["section", "elevation"] {
+        let view = run(&mut s, command, json!({"start":[-1000,-1000],"end":[13000,-1000]}));
+        let v = s.model.section_geometry(view).unwrap();
+        let frame = crate::survey_area::Frame::of(&v);
+        let at = render::section_fit(&s.model, view, 1500, 800);
+        let d = render::section(&s.model, view, at);
+        let drawn = d
+            .prims
+            .iter()
+            .zip(&d.owners)
+            .filter_map(|(prim, owner)| match prim {
+                Prim::Line { pts, .. } if *owner == Some(id) => Some(pts),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(drawn.len(), 1, "{command} should not hide a stroke behind chords of its own wall");
+        for i in 7..94 {
+            let at = at.px(frame.seen(chart.point(station(f64::from(i) / 100.0))));
+            assert_eq!(d.pick(at, 2.0), Some(id), "{command}, station {i}%");
+        }
+    }
+}
+
+#[test]
+fn arc_wall_radii_hatching_and_pen_width_use_the_true_face_length() {
+    let mut s = Session::new();
+    let wall = run(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"arc":180,"height":3000}));
+    s.model_mut().fill_patterns.insert(
+        "Vertical model".into(),
+        crate::fills::FillPattern {
+            target: crate::fills::Target::Model,
+            lines: vec![crate::fills::HatchLine::simple(90.0, 150.0)],
+            drawn: None,
+        },
+    );
+    let centre = P2(3000.0, 1500.0);
+    for face in [FaceId::Interior, FaceId::Exterior] {
+        let mut a = linework(&s, wall, face, vec![Curve::Circle { centre, radius: 600.0 }]);
+        let chart = s.model.face_chart(a.host, face).unwrap();
+        let k = chart.station_scale();
+        assert!((k - 1.0).abs() > 0.04);
+        let local = |p| {
+            let uv = chart.uv(p) - centre;
+            P2(uv.0 * k, uv.1)
+        };
+        a.fill = Some("Vertical model".into());
+        let g = geometry(&s.model, &a, 100.0);
+        assert!(g.strokes[0].iter().all(|&p| (local(p).length() - 600.0).abs() < 0.5));
+        let mut x: Vec<_> = g.hatch.iter().map(|seg| local(seg[0]).0).collect();
+        x.sort_by(f64::total_cmp);
+        x.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
+        assert!(x.len() >= 6 && x.windows(2).all(|p| ((p[1] - p[0]) - 150.0).abs() < 1e-4), "{x:?}");
+        a.fill = None;
+        a.curves = vec![Curve::line(centre, centre + P2(0.0, 500.0))];
+        let (_, tris) = super::decal(&s.model, &a).unwrap();
+        let scale = s.model.units.default_scale();
+        let width = s.model.line_weights().at(scale).mm(s.model.line_styles[&a.style].pen, false).max(0.1) * scale;
+        let [lo, hi] = super::bounds(tris.into_iter().flatten().map(local));
+        assert!((hi.0 - lo.0 - width).abs() < 1e-5, "{lo:?}, {hi:?}, {width}");
+    }
+}

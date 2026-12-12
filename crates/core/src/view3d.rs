@@ -4188,24 +4188,49 @@ impl Scene {
         let mut hit = vec![u32::MAX; w * h];
         let mut curve_lit = vec![0.0; w * h];
         let opaque = |t: &Tri| shown(t) && !see_through(t);
+        let model_surface = |t: &Tri| !t.face_ink() && opaque(t);
         // A 3D view's section box keeps what lies inside it; a section has its own clip.
         let cut = look.section_box().filter(|_| clip.is_none()).map(|b| Boxed::new(cam, b));
         let cut = cut.as_ref();
-        self.raster_cancellable((cam, clip, cut), (w, h), opaque, None, &corner_light, (&mut depth, &mut hit, &mut curve_lit), cancelled);
+        self.raster_cancellable(
+            (cam, clip, cut),
+            (w, h),
+            model_surface,
+            None,
+            &corner_light,
+            (&mut depth, &mut hit, &mut curve_lit),
+            cancelled,
+        );
         if cancelled() {
             return Image::empty();
         }
         // The view's edges, silhouettes and ambient shadows, from the opaque surfaces' depths before a scan's dots are in them;
         // a section's picture draws as ever. Hidden Line draws its edges whatever the view says.
         let display = if clip.is_some() { DisplayOptions::default() } else { look.display() };
-        let has_ink = clip.is_none() && self.tris.iter().any(Tri::face_ink);
-        let ink_at = |hit: &[u32], k: usize| has_ink && hit.get(k).and_then(|i| self.tris.get(*i as usize)).is_some_and(Tri::face_ink);
-        let shadows = display.ambient_shadows.then(|| ambient(&depth, (w, h), cam, &|k| ink_at(&hit, k)));
+        let shadows = display.ambient_shadows.then(|| ambient(&depth, (w, h), cam));
         let outlined = (display.silhouette > 0).then(|| {
             let plane = |k: usize| hit.get(k).and_then(|t| self.planes.get(*t as usize)).copied();
-            outlines(&depth, &plane, (w, h), cam, display.silhouette.min(MAX_SILHOUETTE), &|k| ink_at(&hit, k))
+            outlines(&depth, &plane, (w, h), cam, display.silhouette.min(MAX_SILHOUETTE))
         });
         let edges = display.edges || flat;
+        // The ink paints and picks in front of the model, while edges still use the surfaces beneath it.
+        let opaque_ink = |t: &Tri| t.face_ink() && opaque(t);
+        let has_ink = clip.is_none() && self.tris.iter().any(opaque_ink);
+        let model_hit = (has_ink && (edges || outlined.is_some())).then(|| hit.clone());
+        if has_ink {
+            self.raster_cancellable(
+                (cam, clip, cut),
+                (w, h),
+                opaque_ink,
+                None,
+                &|_| None,
+                (&mut depth, &mut hit, &mut curve_lit),
+                cancelled,
+            );
+            if cancelled() {
+                return Image::empty();
+            }
+        }
         // The scans' points, each a dot in its colour where nothing opaque is nearer; in a section's picture, those between its
         // line and its far clip. A pixel a point shows holds its scan's slot, after the triangles', and the point's colour.
         let first = self.tris.len();
@@ -4282,25 +4307,31 @@ impl Scene {
         let tints: BTreeMap<Id, Rgb> = tints.iter().copied().collect();
         let tri = |k: usize| hit.get(k).map(|&t| t as usize).filter(|t| *t < self.tris.len());
         let through = |k: usize| seen.get(k).map(|&t| t as usize).filter(|t| *t < self.tris.len());
-        let plane = |k: usize| tri(k).and_then(|t| self.planes.get(t)).copied();
+        let surface = |k: usize| model_hit.as_ref().unwrap_or(&hit).get(k).map(|&t| t as usize);
+        let plane = |k: usize| surface(k).and_then(|t| self.planes.get(t)).copied();
         // The scan a point at pixel `k` is of, and its colour.
         let dot = |k: usize| {
             let scan = self.scans.get((*hit.get(k)? as usize).checked_sub(first)?)?;
             Some((scan.owner, *dots.get(k)?))
         };
-        let ink = |k: usize| ink_at(&hit, k);
+        let ink = |k: usize| has_ink && tri(k).and_then(|t| self.tris.get(t)).is_some_and(Tri::face_ink);
         let pixel = |k: usize, tints: &BTreeMap<Id, Rgb>| {
             // A surface's edge is where it meets another surface or nothing; a point is not one.
             let outline = outlined.as_ref().is_some_and(|o| o.get(k) == Some(&true));
-            let edge = dot(k).is_none() && !ink(k) && (outline || (edges && edge_at(k, (w, h), &plane, &|n| dot(n).is_some() || ink(n))));
+            let edge = dot(k).is_none() && (outline || (edges && edge_at(k, (w, h), &plane, &|n| dot(n).is_some())));
             let owner_at = |k: usize| tri(k).and_then(|t| self.tris.get(t)).map(|t| t.owner);
             let tint = owner_at(k).and_then(|o| tints.get(&o));
             // An edge is drawn in the colour the view gives the edges of what it bounds.
-            let edge_of =
-                || [k, k + 1, k + w].into_iter().find_map(|k| tri(k).and_then(|t| self.tris.get(t))).map_or(EDGE, |t| t.edge(look, EDGE));
+            let surface_at = |n| dot(n).is_none().then(|| surface(n)).flatten().and_then(|t| self.tris.get(t));
+            let edge_of = || {
+                surface_at(k)
+                    .and_then(|t| tints.get(&t.owner))
+                    .copied()
+                    .unwrap_or_else(|| [k, k + 1, k + w].into_iter().find_map(surface_at).map_or(EDGE, |t| t.edge(look, EDGE)))
+            };
             let c = match (edge, dot(k), tri(k).and_then(|t| shaded(t, k, &curve_lit, &depth))) {
                 (_, Some((owner, c)), _) => tints.get(&owner).map_or(c, |t| mix(c, *t)),
-                (true, ..) => tint.copied().unwrap_or_else(edge_of),
+                (true, ..) => edge_of(),
                 (false, _, Some(s)) => {
                     let s = if ink(k) { s } else { shadows.as_ref().and_then(|v| v.get(k)).map_or(s, |l| paint(s, f64::from(*l))) };
                     tint.map_or(s, |c| mix(s, *c))
@@ -4736,10 +4767,10 @@ fn per_pixel<T: Copy + Send + Sync>((w, h): (usize, usize), empty: T, at: &(dyn 
 /// it, nothing negative infinity. A pixel the surfaces round it rise toward the eye from, on both sides, is in a corner, and as
 /// dark as they rise, in pixels' worth of depth a pixel across. Over a plane the depth runs straight, so the pixels across from
 /// each other are as near on average as the one between them: a flat face takes no shadow, nor does an edge that stands out.
-fn ambient(depth: &[f32], (w, h): (usize, usize), cam: &Camera, ink: &(dyn Fn(usize) -> bool + Sync)) -> Vec<f32> {
+fn ambient(depth: &[f32], (w, h): (usize, usize), cam: &Camera) -> Vec<f32> {
     let at = |x: i64, y: i64| -> Option<f64> {
         let inside = x >= 0 && y >= 0 && x < w as i64 && y < h as i64;
-        let k = inside.then(|| y as usize * w + x as usize).filter(|k| !ink(*k))?;
+        let k = inside.then(|| y as usize * w + x as usize)?;
         depth.get(k).map(|d| f64::from(*d)).filter(|d| d.is_finite())
     };
     per_pixel((w, h), 1.0, &|k| {
@@ -4764,22 +4795,14 @@ fn ambient(depth: &[f32], (w, h): (usize, usize), cam: &Camera, ink: &(dyn Fn(us
 /// shows: wherever two neighbouring pixels are one on a surface and one on nothing, or on two surfaces [`OUTLINE_GAP`] pixels'
 /// worth apart in depth, each pixel whose square `width + 1` across (from `width / 2` before it) holds both is outlined. So a
 /// straight outline is `width` px wide, about the line between what stands in front and what is behind.
-fn outlines(
-    depth: &[f32],
-    plane: &dyn Fn(usize) -> Option<usize>,
-    (w, h): (usize, usize),
-    cam: &Camera,
-    width: u32,
-    ink: &dyn Fn(usize) -> bool,
-) -> Vec<bool> {
+fn outlines(depth: &[f32], plane: &dyn Fn(usize) -> Option<usize>, (w, h): (usize, usize), cam: &Camera, width: u32) -> Vec<bool> {
     let near = |k: usize| depth.get(k).copied().filter(|d| d.is_finite());
     let gap = |k: usize, n: usize| match (near(k), near(n)) {
         (Some(a), Some(b)) => plane(k) != plane(n) && f64::from((a - b).abs()) > cam.slack(OUTLINE_GAP, f64::from(a.max(b))),
         (a, b) => a.is_some() != b.is_some(),
     };
-    let at = |k, n| !ink(k) && !ink(n) && gap(k, n);
-    let across: Vec<bool> = (0..w * h).map(|k| k % w + 1 < w && at(k, k + 1)).collect();
-    let down: Vec<bool> = (0..w * h).map(|k| k / w + 1 < h && at(k, k + w)).collect();
+    let across: Vec<bool> = (0..w * h).map(|k| k % w + 1 < w && gap(k, k + 1)).collect();
+    let down: Vec<bool> = (0..w * h).map(|k| k / w + 1 < h && gap(k, k + w)).collect();
     // Whether `mask` holds anywhere `lo..=hi` from each pixel, along a row or down a column.
     let spread = |mask: &[bool], (lo, hi): (i64, i64), along: bool| -> Vec<bool> {
         (0..w * h)
@@ -5720,6 +5743,9 @@ impl Scene {
         }
     }
 }
+
+#[cfg(test)]
+mod face_ink_tests;
 
 #[cfg(test)]
 mod tests {

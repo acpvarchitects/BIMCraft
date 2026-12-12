@@ -2,6 +2,7 @@
 //   1. vs_scene / fs_scene: the opaque surfaces into a colour target (shaded and textured) and an id target (the plane a pixel
 //      shows and its element), with their depth; then vs_instanced / fs_scene, each shape's copies, placed. Under a section box,
 //      fs_scene_cut, which keeps only what lies in it. Then vs_dot / fs_dot, a scan's points, in the same targets and depth.
+//      Before drawing opaque face ink, copy model IDs and depth so the edge pass can still see what the ink covers.
 //   2. vs_scene and vs_instanced_clear / fs_clear: the surfaces seen through, the nearest of them where it is nearer than anything opaque, into a
 //      colour target and an element target of their own (only when the view sees through something).
 //   3. vs_full / fs_post: an edge wherever the opaque plane changes between a pixel and the one to its right or below it, and
@@ -111,6 +112,8 @@ struct Seg {
 @group(1) @binding(0) var scene_color: texture_2d<f32>;
 @group(1) @binding(1) var scene_ids: texture_2d<u32>;
 @group(1) @binding(2) var scene_depth: texture_depth_2d;
+@group(1) @binding(3) var model_ids: texture_2d<u32>;
+@group(1) @binding(4) var model_depth: texture_depth_2d;
 
 @group(2) @binding(0) var clear_color: texture_2d<f32>;
 @group(2) @binding(1) var clear_ids: texture_2d<u32>;
@@ -335,6 +338,21 @@ fn ids_at(x: i32, y: i32) -> vec2<u32> {
     return textureLoad(scene_ids, vec2<i32>(x, y), 0).xy;
 }
 
+// The opaque geometry underneath ink owns the edges. At all other pixels the main targets already hold it.
+fn surface_ids(q: vec2<i32>, visible: vec2<u32>) -> vec2<u32> {
+    if visible.x == FACE_INK_PLANE {
+        return textureLoad(model_ids, q, 0).xy;
+    }
+    return visible;
+}
+
+fn surface_depth(q: vec2<i32>, visible: vec2<u32>) -> f32 {
+    if visible.x == FACE_INK_PLANE {
+        return textureLoad(model_depth, q, 0);
+    }
+    return textureLoad(scene_depth, q, 0);
+}
+
 // A colour target's pixel as 0 to 255.
 fn bytes(c: vec4<f32>) -> vec3<f32> {
     return floor(c.xyz * 255.0 + vec3<f32>(0.5));
@@ -346,11 +364,12 @@ fn depth_at(x: i32, y: i32) -> f32 {
     if x < 0 || y < 0 || x >= size.x || y >= size.y {
         return 0.0;
     }
-    let plane = textureLoad(scene_ids, vec2<i32>(x, y), 0).x;
-    if plane == DOT_PLANE || plane == FACE_INK_PLANE {
+    let q = vec2<i32>(x, y);
+    let visible = textureLoad(scene_ids, q, 0).xy;
+    if surface_ids(q, visible).x == DOT_PLANE {
         return 0.0;
     }
-    return textureLoad(scene_depth, vec2<i32>(x, y), 0);
+    return surface_depth(q, visible);
 }
 
 // A pixel's worth of depth where the depth is `d`, as the core's `Camera::slack` gives it.
@@ -419,11 +438,12 @@ fn outlined(x: i32, y: i32) -> bool {
             var d = 0.0;
             var p = 0u;
             if inside {
-                p = textureLoad(scene_ids, q, 0).x;
-                d = textureLoad(scene_depth, q, 0);
+                let visible = textureLoad(scene_ids, q, 0).xy;
+                p = surface_ids(q, visible).x;
+                d = surface_depth(q, visible);
             }
             // The processor finds silhouettes before a scan's points are drawn: a pixel a point covers is asked of no neighbour.
-            if p == DOT_PLANE || p == FACE_INK_PLANE {
+            if p == DOT_PLANE {
                 inside = false;
             }
             if inside && left_in && gap(left_d, left_p, d, p) {
@@ -467,13 +487,13 @@ fn sliver(x: i32, y: i32, here: u32) -> bool {
 
 // Whether the pixel at (x, y) shows a surface on another plane than `here`, or nothing (a point is neither).
 fn plane_differs(x: i32, y: i32, here: u32) -> bool {
-    let p = ids_at(x, y).x;
-    return p != DOT_PLANE && p != FACE_INK_PLANE && p != here;
+    let p = surface_ids(vec2<i32>(x, y), ids_at(x, y)).x;
+    return p != DOT_PLANE && p != here;
 }
 
 // Whether the pixel at (x, y) shows plane `here` (not a point).
 fn plane_same(x: i32, y: i32, here: u32) -> bool {
-    let p = ids_at(x, y).x;
+    let p = surface_ids(vec2<i32>(x, y), ids_at(x, y)).x;
     return p != DOT_PLANE && p == here;
 }
 
@@ -483,25 +503,26 @@ fn fs_post(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let y = i32(frag.y);
     let size = vec2<i32>(g.size.xy);
     let here = ids_at(x, y);
-    let right = ids_at(x + 1, y);
-    let below = ids_at(x, y + 1);
+    let surface = surface_ids(vec2<i32>(x, y), here);
+    let right = surface_ids(vec2<i32>(x + 1, y), ids_at(x + 1, y));
+    let below = surface_ids(vec2<i32>(x, y + 1), ids_at(x, y + 1));
     // A surface's edge is where it meets another surface or nothing; a point is not one. Hidden line draws its edges whatever
     // the view says, as the processor's does.
     let on_dot = here.x == DOT_PLANE;
     let on_ink = here.x == FACE_INK_PLANE;
     let lines = g.ground.w > 0.5;
-    let differs = (x + 1 < size.x && right.x != DOT_PLANE && right.x != FACE_INK_PLANE && right.x != here.x)
-        || (y + 1 < size.y && below.x != DOT_PLANE && below.x != FACE_INK_PLANE && below.x != here.x);
-    let edge = !on_dot && !on_ink && (((g.display.x > 0.5 || lines) && (differs || sliver(x, y, here.x))) || outlined(x, y));
+    let differs = (x + 1 < size.x && right.x != DOT_PLANE && right.x != surface.x)
+        || (y + 1 < size.y && below.x != DOT_PLANE && below.x != surface.x);
+    let edge = surface.x != DOT_PLANE && (((g.display.x > 0.5 || lines) && (differs || sliver(x, y, surface.x))) || outlined(x, y));
     var rgb = select(g.ground.xyz, vec3<f32>(255.0), lines);
     if edge {
         // In the tint where the pixel's own element is tinted, else in the edge colour of the first element of it, the pixel
         // to its right and the one below it that shows one.
         var color = vec3<f32>(48.0);
-        if here.y != 0u && owners[here.y - 1u].tint.w > 0.5 {
-            color = owners[here.y - 1u].tint.xyz;
-        } else if here.y != 0u {
-            color = owners[here.y - 1u].edge.xyz;
+        if surface.y != 0u && owners[surface.y - 1u].tint.w > 0.5 {
+            color = owners[surface.y - 1u].tint.xyz;
+        } else if surface.y != 0u {
+            color = owners[surface.y - 1u].edge.xyz;
         } else if right.y != 0u && right.x != DOT_PLANE {
             color = owners[right.y - 1u].edge.xyz;
         } else if below.y != 0u && below.x != DOT_PLANE {

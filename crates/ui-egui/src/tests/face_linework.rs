@@ -154,3 +154,27 @@ fn tools_palette_opens_the_face_picker_from_a_plan() {
     assert_eq!(h.state().sheet, Sheet::View3D);
     assert_eq!(h.state().sketch.as_ref().unwrap().picked.len(), 1);
 }
+
+#[test]
+fn arc_wall_sketch_uses_face_millimetres_and_saves_the_anchor_at_its_wall_station() {
+    let mut h = wide(
+        r#"wall {"points":[[0,0],[4000,0]],"arc":180,"height":3000}
+face_linework {"host":100002,"face":"exterior","style":"Wide Lines","curves":[{"centre":[3000,1500],"radius":450}]}"#,
+    );
+    let id = ids(&h, "facelinework")[0];
+    h.state_mut().selection = vec![id];
+    h.run();
+    edit(&mut h);
+    let sketch = h.state().sketch.as_ref().unwrap();
+    let Curve::Circle { centre, radius } = sketch.lines[0].curve else { panic!("circle") };
+    assert!(centre.dist(P2(2850.0, 1500.0)) < 1e-5);
+    assert_eq!(radius, 450.0);
+    h.state_mut().sketch.as_mut().unwrap().lines[0].curve = Curve::Circle { centre: centre + P2(190.0, 0.0), radius };
+    h.run();
+    press(&mut h, "Finish Edit Mode");
+    let (same, a) = selected(&h);
+    assert_eq!(same, id);
+    let Curve::Circle { centre, radius } = a.curves[0] else { panic!("circle") };
+    assert!(centre.dist(P2(3200.0, 1500.0)) < 1e-5);
+    assert_eq!(radius, 450.0);
+}

@@ -301,7 +301,8 @@ other_files(
          smaller, slower to save and open; a .json path is always plain; `open` reads either); .ifc exports IFC4, its \
          coordinates' origin at `ifc_origin`: internal (the default), base (the Project Base Point), survey (the Survey Point) or \
          shared (the map's coordinates themselves), with the active location's IfcMapConversion and IfcProjectedCRS, true north, \
-         and the site's latitude and longitude where the project has a CRS; .glb exports the default 3D view's scene as \
+         and the site's latitude and longitude where the project has a CRS. Face linework is omitted from IFC and reported in \
+         `warnings`; .glb exports the default 3D view's scene as \
          glTF 2.0 (metres, y up, a node for each element named by its id, GUID and category in `extras`; returns `elements` and \
          `triangles`); .svg or .png exports the lowest level's plan; .pdf prints every sheet, a page each",
         save,
@@ -325,7 +326,7 @@ other_files(
          isn't written), version?: \"1.4\" to \"2.0\" (1.7), raster? (each page a picture at `page.dpi`), cut_marks? (the pages \
          of a tiled drawing get hairlines in the margin where they meet), title?, author?, subject?, keywords?: [..], creator?, producer? (omitted/null: defaults; blank: omit; otherwise as given)}. \
          `ifc_origin` is IFC's, as `save` takes it; `selected` (ids or GUIDs) the elements a BCF topic is about. Returns `written` ({path, format, of}) and `failed` ({of, format, \
-         error})",
+         error}), with `warnings` ({format, category, count}) for elements omitted from successful exports",
         export,
         Files::Write,
     ),
@@ -6001,8 +6002,12 @@ fn save(s: &mut Session, p: &Value) -> R {
     let format = ext(&path);
     let options = crate::export::Options { ifc_origin: ifc_origin(c, p)?, ..Default::default() };
     if format == "ifc" {
-        save_through(s, c, "ifc4", &[None], &options, &path)?;
-        return Ok(json!({"path": path, "format": "IFC4"}));
+        let (_, warnings) = save_through(s, c, "ifc4", &[None], &options, &path)?;
+        let mut reply = json!({"path": path, "format": "IFC4"});
+        if !warnings.is_empty() {
+            reply["warnings"] = json!(warnings);
+        }
+        return Ok(reply);
     }
     if format == "glb" {
         let out = crate::gltf::export(&crate::link::seen(&s.model)).map_err(|e| bad(c, e))?;
@@ -6025,7 +6030,7 @@ fn save(s: &mut Session, p: &Value) -> R {
         }
         sheets.sort_by(|a, b| a.0.cmp(b.0));
         let ids: Vec<Option<Id>> = sheets.iter().map(|(_, id)| Some(*id)).collect();
-        let pages = save_through(s, c, "pdf", &ids, &options, &path)?;
+        let (pages, _) = save_through(s, c, "pdf", &ids, &options, &path)?;
         return Ok(json!({"path": path, "format": "PDF", "pages": pages}));
     }
     if matches!(format.as_str(), "svg" | "png") {
@@ -6071,7 +6076,7 @@ fn ifc_origin(c: &str, p: &Value) -> Result<crate::ifc::Origin, String> {
 }
 
 /// `ids` (none: the project) written as the registry's `format` to the one file at `path`, as `save` writes its exports: the
-/// number of sources written.
+/// number of sources written and omissions reported by its writer.
 fn save_through(
     s: &Session,
     c: &str,
@@ -6079,7 +6084,7 @@ fn save_through(
     ids: &[Option<Id>],
     options: &crate::export::Options,
     path: &Path,
-) -> Result<usize, String> {
+) -> Result<(usize, Vec<crate::export::Omission>), String> {
     let f = s.exports.find(format).map_err(|e| bad(c, e))?.clone();
     let seen = crate::link::seen(&s.model);
     let prepared = ids
@@ -6092,7 +6097,7 @@ fn save_through(
         return Err(bad(c, format!("{} made {} files where one was asked for", f.label(), out.len())));
     };
     std::fs::write(path, &out.bytes).map_err(|e| bad(c, format!("{}: {e}", path.display())))?;
-    Ok(prepared.len())
+    Ok((prepared.len(), f.omissions(&prepared)))
 }
 
 /// What `export` is asked to export: an element by id or GUID, a view by name, a sheet by number; none or `project`, the
@@ -21188,21 +21193,11 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         Element::ProjectInfo(_) => {
             return Err(bad(c, format!("{id} is the project's information, which has no place in plan; a project has one")));
         }
-        // A survey area has no place of its own: it is on its host's face, and goes with it.
-        // On a top or a bottom it is in plan: taken as its host is. On a wall's side or end, mirrored, the wall runs back
-        // the other way: from its other end, and its start is its end.
+        // Face drawings go with their host, in the coordinates of the resulting face.
         Element::SurveyArea(a) if within(a.host) => {
-            use crate::face::FaceId;
-            match a.face {
-                FaceId::Top | FaceId::Bottom => a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|q| *q = f(*q)),
-                FaceId::Exterior | FaceId::Interior if mo.mirror => {
-                    let length = m.wall(a.host).map_or(0.0, |w| Axis::of(w).length());
-                    a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|q| q.0 = length - q.0);
-                }
-                FaceId::Start if mo.mirror => a.face = FaceId::End,
-                FaceId::End if mo.mirror => a.face = FaceId::Start,
-                _ => {}
-            }
+            a.face = move_face_drawing(m, a.host, a.face, mo, |map| {
+                a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|q| *q = map(*q));
+            });
         }
         Element::SurveyArea(_) => {
             return Err(bad(
@@ -21210,7 +21205,9 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
                 format!("survey area {id} is on its host's face: move its host, or give it another `outline` with `survey_area`"),
             ));
         }
-        Element::FaceLinework(a) if within(a.host) => move_face_linework(m, a, mo),
+        Element::FaceLinework(a) if within(a.host) => {
+            a.face = move_face_drawing(m, a.host, a.face, mo, |map| a.map(map));
+        }
         Element::FaceLinework(_) => {
             return Err(bad(c, format!("face linework {id} goes with its host; select the host or edit its curves with `face_linework`")));
         }
@@ -21586,41 +21583,60 @@ fn face_hosted(m: &Model, ids: &[Id]) -> (Vec<Id>, Vec<Id>) {
     (slabs, sides)
 }
 
-/// Take face coordinates by the host's motion. A side carries its own chart while tops and bottoms use plan
-/// coordinates. Reflections can change a side's first edge, axis direction or name.
-fn move_face_linework(m: &Model, a: &mut crate::face_linework::FaceLinework, mo: &Motion) {
+/// Apply the host's motion to a drawing's chart coordinates, returning its face after the motion. Top and bottom charts
+/// use plan coordinates. Side charts follow the host; a reflection can change which edge starts the chart or its direction.
+fn move_face_drawing(
+    m: &Model,
+    host: Guid,
+    face: crate::face::FaceId,
+    mo: &Motion,
+    map: impl FnOnce(&dyn Fn(P2) -> P2),
+) -> crate::face::FaceId {
     use crate::face::FaceId;
-    if matches!(a.face, FaceId::Top | FaceId::Bottom) {
-        a.map(mo.map);
-        return;
+    if matches!(face, FaceId::Top | FaceId::Bottom) {
+        map(mo.map);
+        return face;
     }
-    if !mo.mirror {
-        return;
-    }
-    let Some(host) = m.elements.get(a.host) else { return };
-    match (a.face, host) {
-        (FaceId::Exterior | FaceId::Interior, Element::Wall(w)) => {
-            let length = Axis::of(w).length();
-            a.map(|q| P2(length - q.0, q.1));
-        }
-        (FaceId::Start, Element::Wall(_)) => a.face = FaceId::End,
-        (FaceId::End, Element::Wall(_)) => a.face = FaceId::Start,
+    let Some(host) = m.elements.get(host).filter(|_| mo.mirror) else { return face };
+    let (to, across) = match (face, host) {
+        // A mirrored wall runs from its other end, with its sides still named the same way.
+        (FaceId::Exterior | FaceId::Interior, Element::Wall(w)) => (face, Axis::of(w).length()),
+        (FaceId::Start, Element::Wall(_)) => return FaceId::End,
+        (FaceId::End, Element::Wall(_)) => return FaceId::Start,
+        // Floors and ceilings reverse their boundary to keep its winding. A roof keeps its edge indices and direction.
         (FaceId::Side(i), Element::Floor(Floor { boundary, .. }) | Element::Ceiling(Ceiling { boundary, .. })) => {
             let (i, n) = (i as usize, boundary.len());
-            if let Some(from) = boundary.get(i)
-                && let Some(to) = boundary.get((i + 1) % n)
-            {
-                let length = from.dist(*to);
-                let mirrored = if i + 1 == n { i } else { n - 2 - i };
-                a.face = FaceId::Side(mirrored as u32);
-                a.map(|q| P2(length - q.0, q.1));
+            let Some((a, b)) = geom::ring_edges(boundary).nth(i) else { return face };
+            let mirrored = if i + 1 == n { i } else { n - 2 - i };
+            (FaceId::Side(mirrored as u32), a.dist(b))
+        }
+        (FaceId::Side(i), _) if m.column_type(host).is_some_and(|t| t.round && t.profile.is_none()) => {
+            if i != 0 {
+                return face;
             }
+            (face, 0.0)
         }
-        (FaceId::Side(0), _) if m.column_type(host).is_some_and(|t| t.round && t.profile.is_none()) => {
-            a.map(|q| P2(-q.0, q.1));
+        (FaceId::Side(i), _) => {
+            let Some((side, length)) = mirrored_column_side(m, host, i) else { return face };
+            (FaceId::Side(side), length)
         }
-        _ => {}
-    }
+        _ => return face,
+    };
+    map(&|q| P2(across - q.0, q.1));
+    to
+}
+
+/// The column's x direction is reflected by `turned`, while the section keeps its local shape. The reflected edge is
+/// therefore the face across its local x axis, going the other way. An asymmetric profile may have no matching face.
+fn mirrored_column_side(m: &Model, host: &Element, i: u32) -> Option<(u32, f64)> {
+    let col = host.column()?;
+    let outline = m.column_outline(host);
+    let (a, b) = geom::ring_edges(&outline).nth(i as usize)?;
+    let y = heading(col.angle).perp();
+    let reflect = |q: P2| q - y * (2.0 * (q - col.at).dot(y));
+    let (ra, rb) = (reflect(a), reflect(b));
+    let side = geom::ring_edges(&outline).position(|(c, d)| c.dist(rb) < 1e-5 && d.dist(ra) < 1e-5)?;
+    Some((side as u32, a.dist(b)))
 }
 
 /// The linework and survey areas drawn on these hosts, found through what points at them.

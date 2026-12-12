@@ -12,7 +12,8 @@ use crate::view3d::P3;
 const OFFSET: f64 = 2.0;
 
 pub(crate) fn decal(m: &Model, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>)> {
-    let chart = m.face_chart(a.host, a.face)?;
+    let (chart, drawing) = a.developed(m)?;
+    let a = drawing.as_ref();
     let style = m.line_styles.get(&a.style)?;
     let [r, g, b] = style.color;
     let color = Rgb(r, g, b);

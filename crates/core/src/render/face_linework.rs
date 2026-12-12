@@ -7,7 +7,7 @@ mod section;
 mod tests;
 
 pub(crate) use decal::decal;
-pub(super) use section::{section, section_boxes};
+pub(super) use section::{Prepared, prepare, section};
 
 use super::{Drawing, Part, Rgb};
 use crate::face::{Chart, Surface};
@@ -30,7 +30,7 @@ pub(crate) struct Geometry {
 
 /// The visible part of the drawing in its host's own coordinates, projected onto the true surface.
 pub(crate) fn geometry(m: &Model, a: &FaceLinework, scale: f64) -> Geometry {
-    m.face_chart(a.host, a.face).map_or_else(Geometry::default, |chart| geometry_on(m, a, &chart, scale))
+    a.developed(m).map_or_else(Geometry::default, |(chart, drawing)| geometry_on(m, &drawing, &chart, scale))
 }
 
 fn geometry_on(m: &Model, a: &FaceLinework, chart: &Chart, scale: f64) -> Geometry {

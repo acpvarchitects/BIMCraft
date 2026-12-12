@@ -608,6 +608,7 @@ pub struct Derived {
     /// Each schedule's table, with the token and version of the elements it is of.
     tables: Mutex<Option<KeptTables>>,
     pub(crate) plan_surveys: crate::render::PlanSurveyCache,
+    pub(crate) plan_face_linework: crate::render::PlanFaceLineworkCache,
 }
 
 /// A model's box, with the token and version of its elements and the types, families and materials it was made of.
@@ -764,6 +765,7 @@ impl Derived {
             *tables = None;
         }
         self.plan_surveys.clear();
+        self.plan_face_linework.clear();
     }
 
     /// The lookup of `elements` if it is made already: what asks only where it costs nothing.
@@ -805,6 +807,7 @@ impl Clone for Derived {
             plans: Mutex::new(None),
             tables: Mutex::new(None),
             plan_surveys: Default::default(),
+            plan_face_linework: Default::default(),
         }
     }
 }

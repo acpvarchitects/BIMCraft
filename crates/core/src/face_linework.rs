@@ -122,13 +122,26 @@ impl FaceLinework {
         sketch::solve_one(&lines).map_err(|why| sketch::say(&why, &sketch::namer(&lines)))
     }
 
+    /// Use the same stored station as a survey item, but construct circles, hatches and
+    /// line patterns in millimetres on the developed surface. Other hosts need no copy.
+    pub(crate) fn developed(&self, m: &Model) -> Option<(Chart, std::borrow::Cow<'_, Self>)> {
+        let chart = m.face_chart(self.host, self.face)?;
+        let k = chart.station_scale();
+        if k == 1.0 {
+            return Some((chart, std::borrow::Cow::Borrowed(self)));
+        }
+        let mut a = self.clone();
+        a.map(|p| P2(p.0 * k, p.1));
+        Some((chart.developed(), std::borrow::Cow::Owned(a)))
+    }
+
     /// Whether any stroke or filled area extends beyond the available face, including its openings.
     pub fn outside(&self, m: &Model) -> bool {
-        m.face_chart(self.host, self.face).is_none_or(|chart| self.outside_on(&chart))
+        self.developed(m).is_none_or(|(chart, a)| a.outside_on(&chart))
     }
 
     /// The off-face warning on a face chart already obtained from the model.
-    pub fn outside_on(&self, chart: &Chart) -> bool {
+    fn outside_on(&self, chart: &Chart) -> bool {
         let outside_stroke = self.curves.iter().any(|curve| {
             curve.points().windows(2).any(|w| {
                 let a = w[0];
@@ -333,7 +346,13 @@ pub(crate) fn check(m: &Model, who: &str, a: &FaceLinework) -> Result<(), String
         }
     }
     if a.fill.is_some() {
-        a.solve().map_err(|e| format!("{who}: its filled curves must form one boundary with any holes. {e}"))?;
+        let developed =
+            if matches!(host, crate::model::Element::Wall(w) if w.arc != 0.0) { a.developed(m).map(|(_, drawing)| drawing) } else { None };
+        developed
+            .as_deref()
+            .unwrap_or(a)
+            .solve()
+            .map_err(|e| format!("{who}: its filled curves must form one boundary with any holes. {e}"))?;
     }
     Ok(())
 }

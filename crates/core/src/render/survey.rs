@@ -24,12 +24,16 @@ use crate::survey_area::{Frame, Seen};
 use crate::view3d::{P3, Scene};
 
 /// The triangles in space that may hide a view's face markings, each with its element ([`hiding`]).
-pub(super) type Hiding = Vec<(Id, [P3; 3])>;
+#[derive(Default)]
+pub(super) struct Hiding {
+    pub(super) solids: Vec<(Id, [P3; 3])>,
+    pub(super) drawings: Vec<super::face_linework::Prepared>,
+}
 
 /// The section or elevation's opaque triangles where they can hide a survey area or face linework. Each carries its owner;
 /// triangles wholly before the view line or outside the markings' bounds are discarded. None when cancelled.
 pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Hiding> {
-    let Some(v) = m.section_geometry(id) else { return Some(Vec::new()) };
+    let Some(v) = m.section_geometry(id) else { return Some(Hiding::default()) };
     let look = Look::of(m, id);
     let mut boxes: Vec<[P2; 2]> = m
         .elements
@@ -43,14 +47,15 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
             Some(pts.fold([first, first], |[lo, hi], q| [P2(lo.0.min(q.0), lo.1.min(q.1)), P2(hi.0.max(q.0), hi.1.max(q.1))]))
         })
         .collect();
-    boxes.extend(super::face_linework::section_boxes(m, &v, &look, crate::graphics::scale_of(m, id)));
+    let drawings = super::face_linework::prepare(m, &v, &look, crate::graphics::scale_of(m, id), cancelled)?;
+    boxes.extend(drawings.iter().map(|drawing| drawing.bounds));
     if boxes.is_empty() {
-        return Some(Vec::new());
+        return Some(Hiding::default());
     }
-    let Some((cam, clip)) = section_camera(m, id, view) else { return Some(Vec::new()) };
+    let Some((cam, clip)) = section_camera(m, id, view) else { return Some(Hiding::default()) };
     let scene = Scene::section_cancellable(m, (&w.solids, &w.ranges, &w.placed, &w.boxes), &cam, &clip, &look, cancelled)?;
     let frame = Frame::of(&v);
-    let hiding = scene
+    let solids = scene
         .opaque_in_section(&look)
         .filter(|(owner, _)| !matches!(m.elements.get(*owner), Some(Element::SurveyArea(_) | Element::FaceLinework(_))))
         .filter(|(_, t)| {
@@ -63,7 +68,7 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
             boxes.iter().any(|[a, b]| lo.0 <= b.0 && a.0 <= hi.0 && lo.1 <= b.1 && a.1 <= hi.1)
         })
         .collect();
-    (!cancelled()).then_some(hiding)
+    (!cancelled()).then_some(Hiding { solids, drawings })
 }
 
 /// The survey areas section or elevation `v` sees, as `look` shows them, drawn into `d` (in `v`'s own millimetres): each
@@ -76,7 +81,7 @@ pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look, hiding
         if !look.shows(*id) {
             continue;
         }
-        let Some(seen) = m.survey_seen(a, v, hiding) else { continue };
+        let Some(seen) = m.survey_seen(a, v, &hiding.solids) else { continue };
         drawn.insert(*id);
         paint_area(d, *id, &seen);
     }

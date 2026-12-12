@@ -1,117 +1,252 @@
 //! Visible face linework in the floor plan and the reflected ceiling plan.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use crate::face::FaceId;
-use crate::face_linework::FaceLinework;
+use crate::family::Family;
+use crate::fills::FillPattern;
 use crate::geom::{self, P2};
 use crate::graphics::Look;
-use crate::model::{Element, Guid, Id, Model};
-use crate::render::Drawing;
+use crate::model::{Element, Guid, Id, Material, Model, Types};
 use crate::render::survey::plan::{Bounds, Projection, Surface, overlaps, own_roof};
+use crate::render::{Drawing, detail_of, plan_range_for};
+use crate::shared::Identity;
 use crate::view_range::PlanRange;
 use crate::view3d::P3;
 
 use super::{Geometry, bounds, geometry, paint};
 
-struct Mark<'a> {
+struct Mark {
     id: Id,
-    item: &'a FaceLinework,
     roof: bool,
     geometry: Geometry,
     bounds: Bounds,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::render) fn draw_plan(
-    d: &mut Drawing,
-    m: &Model,
-    key: Guid,
-    look: &Look,
-    range: PlanRange,
-    up: bool,
-    scale: f64,
-    underlay: &mut BTreeSet<Id>,
-) {
-    let lookup = m.lookup();
-    let projection = Projection {
-        level: m.plan_level(key).map_or(key, |id| m.guid(id)),
-        range,
-        crop: m.shown_crop(key).filter(|_| !up),
-        look,
-        detail: d.detail,
-        up,
-    };
-    let face = if up { FaceId::Bottom } else { FaceId::Top };
-    let marks: Vec<_> = lookup
-        .rare("facelinework")
-        .filter(|&id| look.shows(id))
-        .filter_map(|id| {
-            let Element::FaceLinework(item) = m.elements.get(id)? else { return None };
-            if item.face != face {
-                return None;
-            }
-            let host = m.elements.id(item.host).filter(|&id| look.shows(id))?;
-            let host = m.elements.get(host).filter(|e| projection.projects(m, e))?;
-            let roof = own_roof(host, projection.level);
-            let geometry = geometry(m, item, scale);
-            let mut points =
-                geometry.strokes.iter().flatten().chain(geometry.hatch.iter().flatten()).chain(geometry.fill.iter().flatten()).peekable();
-            points.peek()?;
-            let bounds = bounds(points.copied().map(xy));
-            projection.crop.is_none_or(|crop| overlaps(crop, bounds)).then_some(Mark { id, item, roof, geometry, bounds })
-        })
-        .collect();
-    if marks.is_empty() {
-        return;
+/// Keeps projected model-space curves across zoom, pan and raster or vector output.
+#[derive(Default)]
+pub(crate) struct Cache(Mutex<Option<Entry>>);
+
+struct Entry {
+    elements: (u64, u64),
+    types: Identity<Types>,
+    families: Identity<BTreeMap<String, Family>>,
+    materials: Identity<BTreeMap<String, Material>>,
+    views: BTreeMap<(Guid, bool, u64), CachedView>,
+}
+
+impl Entry {
+    fn new(m: &Model) -> Self {
+        Self {
+            elements: m.elements.state(),
+            types: m.types.identity(),
+            families: m.families.identity(),
+            materials: m.materials.identity(),
+            views: BTreeMap::new(),
+        }
     }
 
-    let Some(covers) = projection.covers(m, |b| marks.iter().any(|mark| overlaps(b, mark.bounds)), &|| false) else { return };
+    fn matches(&self, m: &Model) -> bool {
+        self.elements == m.elements.state()
+            && self.types.is_of(&m.types)
+            && self.families.is_of(&m.families)
+            && self.materials.is_of(&m.materials)
+    }
+}
+
+struct CachedView {
+    look: Arc<Look>,
+    range: PlanRange,
+    crop: Option<Bounds>,
+    fills: UsedFills,
+    visible: Arc<Visible>,
+}
+
+impl Cache {
+    pub(crate) fn clear(&self) {
+        if let Ok(mut entry) = self.0.lock() {
+            *entry = None;
+        }
+    }
+
+    pub(in crate::render) fn get(
+        &self,
+        m: &Model,
+        key: Guid,
+        up: bool,
+        scale: f64,
+        look: Arc<Look>,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Arc<Visible>> {
+        if cancelled() {
+            return None;
+        }
+        let level = m.plan_level(key).map_or(key, |id| m.guid(id));
+        let range = plan_range_for(m, key, level, up);
+        let crop = m.shown_crop(key).filter(|_| !up);
+        let view = (key, up, scale.to_bits());
+        if let Ok(cache) = self.0.lock()
+            && let Some(entry) = cache.as_ref().filter(|e| e.matches(m))
+            && let Some(cached) = entry.views.get(&view)
+            && cached.look == look
+            && cached.range == range
+            && cached.crop == crop
+            && cached.fills.iter().all(|(name, p)| m.fill_patterns.get(name) == p.as_ref())
+        {
+            return Some(Arc::clone(&cached.visible));
+        }
+        let projection = Projection { level, range, crop, look: &look, detail: detail_of(m, key), up };
+        let (visible, fills) = make(m, &projection, scale, cancelled)?;
+        let visible = Arc::new(visible);
+        if cancelled() {
+            return None;
+        }
+        if let Ok(mut cache) = self.0.lock() {
+            if cache.as_ref().is_none_or(|entry| !entry.matches(m)) {
+                *cache = Some(Entry::new(m));
+            }
+            if let Some(entry) = cache.as_mut() {
+                if entry.views.len() == 4 && !entry.views.contains_key(&view) {
+                    entry.views.pop_first();
+                }
+                entry.views.insert(view, CachedView { look, range, crop, fills, visible: Arc::clone(&visible) });
+            }
+        }
+        Some(visible)
+    }
+}
+
+#[derive(Default)]
+pub(in crate::render) struct Visible {
+    marks: Vec<VisibleMark>,
+}
+
+struct VisibleMark {
+    id: Id,
+    strokes: Vec<Vec<P2>>,
+    hatch: Vec<[P2; 2]>,
+    fill: Vec<Vec<P2>>,
+    faded: bool,
+}
+
+impl Visible {
+    pub(in crate::render) fn paint(&self, d: &mut Drawing, m: &Model, underlay: &mut BTreeSet<Id>) {
+        for mark in &self.marks {
+            let Some(Element::FaceLinework(item)) = m.elements.get(mark.id) else { continue };
+            paint(d, m, mark.id, item, &mark.strokes, &mark.hatch, &mark.fill);
+            if mark.faded {
+                underlay.insert(mark.id);
+            }
+        }
+    }
+}
+
+type UsedFills = BTreeMap<String, Option<FillPattern>>;
+
+fn make(m: &Model, projection: &Projection<'_>, scale: f64, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<(Visible, UsedFills)> {
+    let face = if projection.up { FaceId::Bottom } else { FaceId::Top };
+    let lookup = m.lookup();
+    let mut marks = Vec::new();
+    let mut fills = UsedFills::new();
+    for id in lookup.rare("facelinework").filter(|&id| projection.look.shows(id)) {
+        if cancelled() {
+            return None;
+        }
+        let Some(Element::FaceLinework(item)) = m.elements.get(id) else { continue };
+        if item.face != face {
+            continue;
+        }
+        let Some(host) = m.elements.id(item.host).filter(|&id| projection.look.shows(id)).and_then(|id| m.elements.get(id)) else {
+            continue;
+        };
+        if !projection.projects(m, host) {
+            continue;
+        }
+        let roof = !projection.up && own_roof(host, projection.level);
+        if let Some(fill) = &item.fill {
+            fills.entry(fill.clone()).or_insert_with(|| m.fill_patterns.get(fill).cloned());
+        }
+        let geometry = geometry(m, item, scale);
+        if cancelled() {
+            return None;
+        }
+        let mut points =
+            geometry.strokes.iter().flatten().chain(geometry.hatch.iter().flatten()).chain(geometry.fill.iter().flatten()).peekable();
+        if points.peek().is_none() {
+            continue;
+        }
+        let bounds = bounds(points.copied().map(xy));
+        if projection.crop.is_none_or(|crop| overlaps(crop, bounds)) {
+            marks.push(Mark { id, roof, geometry, bounds });
+        }
+    }
+    if marks.is_empty() {
+        return Some((Visible::default(), fills));
+    }
+
+    let covers = projection.covers(m, |b| marks.iter().any(|mark| overlaps(b, mark.bounds)), cancelled)?;
     let cover_edges: Vec<_> = covers
         .iter()
         .map(|(cover, _)| {
+            if cancelled() {
+                return None;
+            }
             let ccw = geom::area(&cover.ring) > 0.0;
-            geom::ring_edges(&cover.ring).map(|(a, b)| if ccw { (a, b) } else { (b, a) }).collect::<Vec<_>>()
+            Some(geom::ring_edges(&cover.ring).map(|(a, b)| if ccw { (a, b) } else { (b, a) }).collect::<Vec<_>>())
         })
-        .collect();
-    for Mark { id, item, roof, geometry, .. } in marks {
+        .collect::<Option<_>>()?;
+    let mut visible = Visible::default();
+    for Mark { id, roof, geometry, .. } in marks {
+        if cancelled() {
+            return None;
+        }
         let mut top = f64::NEG_INFINITY;
         let mut segment = |seg| {
-            let visible = visible_segments(seg, roof, &projection, &covers, &cover_edges);
+            let visible = visible_segments(seg, roof, projection, &covers, &cover_edges, cancelled)?;
             for p in visible.iter().flatten() {
                 top = top.max(p[2]);
             }
-            visible.into_iter().map(|seg| seg.map(xy))
+            Some(visible.into_iter().map(|seg| seg.map(xy)))
         };
         let mut strokes: Vec<Vec<P2>> = Vec::new();
         for path in geometry.strokes {
             let first = strokes.len();
-            for [a, b] in path.windows(2).flat_map(|p| segment([p[0], p[1]])) {
-                if strokes.len() > first
-                    && let Some(last) = strokes.last_mut().filter(|p| p.last().is_some_and(|p| p.dist(a) < 1e-6))
-                {
-                    last.push(b);
-                } else {
-                    strokes.push(vec![a, b]);
+            for p in path.windows(2) {
+                for [a, b] in segment([p[0], p[1]])? {
+                    if strokes.len() > first
+                        && let Some(last) = strokes.last_mut().filter(|p| p.last().is_some_and(|p| p.dist(a) < 1e-6))
+                    {
+                        last.push(b);
+                    } else {
+                        strokes.push(vec![a, b]);
+                    }
                 }
             }
         }
-        let hatch: Vec<_> = geometry.hatch.into_iter().flat_map(segment).collect();
+        let mut hatch = Vec::new();
+        for p in geometry.hatch {
+            hatch.extend(segment(p)?);
+        }
         let mut fill = Vec::new();
         for triangle in geometry.fill {
+            if cancelled() {
+                return None;
+            }
             let Some(surface) = Surface::from_triangle(triangle, projection.heights(roof), projection.crop) else { continue };
             let plane = surface.plane;
-            let Some(pieces) = projection.visible_fill(surface, roof, &covers, &|| false) else { continue };
+            let pieces = projection.visible_fill(surface, roof, &covers, cancelled)?;
             for ring in pieces {
                 top = ring.iter().map(|&p| plane.at(p)).fold(top, f64::max);
                 fill.push(ring);
             }
         }
-        paint(d, m, id, item, &strokes, &hatch, &fill);
-        if !up && !roof && range.under(top) {
-            underlay.insert(id);
+        if !(strokes.is_empty() && hatch.is_empty() && fill.is_empty()) {
+            let faded = !projection.up && !roof && projection.range.under(top);
+            visible.marks.push(VisibleMark { id, strokes, hatch, fill, faded });
         }
     }
+    Some((visible, fills))
 }
 
 fn xy(p: P3) -> P2 {
@@ -141,10 +276,14 @@ fn visible_segments(
     projection: &Projection<'_>,
     covers: &[(Surface, bool)],
     cover_edges: &[Vec<(P2, P2)>],
-) -> Vec<[P3; 2]> {
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Vec<[P3; 2]>> {
+    if cancelled() {
+        return None;
+    }
     let (p, q) = (xy(a), xy(b));
     if p.dist(q) < 1e-9 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let heights = projection.heights(roof);
     let clip = |span| {
@@ -160,22 +299,22 @@ fn visible_segments(
         }
         Some(span)
     };
-    let Some((mut from, to)) = clip((0.0, 1.0)) else { return Vec::new() };
+    let Some((mut from, to)) = clip((0.0, 1.0)) else { return Some(Vec::new()) };
     let extent = bounds([p, q].into_iter());
-    let mut hidden: Vec<_> = covers
-        .iter()
-        .zip(cover_edges)
-        .filter(|((cover, _), _)| overlaps(extent, cover.bounds))
-        .filter_map(|((cover, over_roof), edges)| {
-            let mut span = crate::survey_area::inside(p, q, edges, 1e-6)?;
-            let (z0, z1) = (cover.plane.at(p), cover.plane.at(q));
-            span = positive(span, projection.nearer(a[2], z0), projection.nearer(b[2], z1))?;
-            if *over_roof && !roof {
-                span = positive(span, projection.range.cut - z0, projection.range.cut - z1)?;
-            }
-            Some(span)
-        })
-        .collect();
+    let mut hidden = Vec::new();
+    for ((cover, over_roof), edges) in covers.iter().zip(cover_edges) {
+        if cancelled() {
+            return None;
+        }
+        if !overlaps(extent, cover.bounds) {
+            continue;
+        }
+        let Some(span) = crate::survey_area::inside(p, q, edges, 1e-6) else { continue };
+        let (z0, z1) = (cover.plane.at(p), cover.plane.at(q));
+        let Some(span) = positive(span, projection.nearer(a[2], z0), projection.nearer(b[2], z1)) else { continue };
+        let span = if *over_roof && !roof { positive(span, projection.range.cut - z0, projection.range.cut - z1) } else { Some(span) };
+        hidden.extend(span);
+    }
     hidden.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let at = |t| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
     let mut shown = Vec::new();
@@ -191,17 +330,18 @@ fn visible_segments(
     if from < to {
         shown.push([at(from), at(to)]);
     }
-    shown
+    Some(shown)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use serde_json::{Value, json};
 
+    use super::*;
     use crate::engine::Session;
-    use crate::geom::P2;
-    use crate::model::Id;
-    use crate::render::{Drawing, View, draw, draw_ceiling, png};
+    use crate::render::{View, draw, draw_cancellable, draw_ceiling, draw_ceiling_cancellable, png};
 
     const LEVEL: Id = 100000;
     const VIEW: View = View { scale: 0.2, cx: 3000.0, cy: 2000.0, width: 1200, height: 800, angle: 0.0 };
@@ -211,6 +351,80 @@ mod tests {
         let mut s = Session::new();
         s.execute("line_style", &json!({"name": "Field tracing", "color": [INK.0, INK.1, INK.2], "pen": 8})).unwrap();
         s
+    }
+
+    #[test]
+    fn reflected_plan_draws_floor_and_roof_soffits_within_its_own_range() {
+        let mut s = setup();
+        let floor = create(&mut s, "floor", json!({"boundary": [[0, 0], [4300, 0], [4300, 4000], [0, 4000]], "offset": 3000}));
+        let stroke = create(
+            &mut s,
+            "face_linework",
+            json!({
+                "host": floor, "face": "bottom", "style": "Field tracing",
+                "curves": [{"start": [1000, 2000], "end": [4000, 2000]}],
+            }),
+        );
+        let roof = create(
+            &mut s,
+            "roof",
+            json!({"level": LEVEL, "boundary": [[4500, 0], [6000, 0], [6000, 4000], [4500, 4000]], "offset": 2750, "slope": 0}),
+        );
+        let roof_stroke = create(
+            &mut s,
+            "face_linework",
+            json!({
+                "host": roof, "face": "bottom", "style": "Field tracing",
+                "curves": [{"start": [4650, 2000], "end": [5750, 2000]}],
+            }),
+        );
+        let point = P2(1500.0, 2000.0);
+        let roof_point = P2(5000.0, 2000.0);
+        let plan = draw_ceiling_cancellable(&s.model, LEVEL, VIEW, &|| false).unwrap();
+        assert_eq!(pixel(&plan, point), INK);
+        assert_eq!(plan.pick(VIEW.px(point), 2.0), Some(stroke));
+        assert_eq!(pixel(&plan, roof_point), INK);
+        assert_eq!(plan.pick(VIEW.px(roof_point), 2.0), Some(roof_stroke));
+        s.execute("modify", &json!({"id": LEVEL, "view_range": {"top": 2500}})).unwrap();
+        assert_ne!(pixel(&draw_ceiling(&s.model, LEVEL, VIEW), point), INK);
+        assert_ne!(pixel(&draw_ceiling(&s.model, LEVEL, VIEW), roof_point), INK);
+    }
+
+    #[test]
+    fn plans_warm_the_cache_and_cancel_before_publishing_partial_linework() {
+        let mut s = setup();
+        s.execute("fill_pattern", &json!({"name": "Field hatch", "lines": [{"angle": 0, "spacing": 2}]})).unwrap();
+        let floor = create(&mut s, "floor", json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]}));
+        let patch = create(
+            &mut s,
+            "face_linework",
+            json!({
+                "host": floor, "face": "top", "style": "Field tracing", "fill": "Field hatch",
+                "curves": [{"points": [[1000, 600], [4300, 600], [4300, 3100], [1000, 3100]], "closed": true}],
+            }),
+        );
+        let mut model = (*s.model).clone();
+        let key = model.guid(LEVEL);
+        let scale = crate::graphics::scale_of(&model, key);
+        let cache = &model.derived.plan_face_linework;
+        let visits = AtomicUsize::new(0);
+        let cancelled = || visits.fetch_add(1, Ordering::Relaxed) >= 5;
+        assert!(draw_cancellable(&model, LEVEL, VIEW, &cancelled).is_none());
+        assert!(cache.0.lock().unwrap().is_none(), "a cancelled draw must leave no partial linework in the cache");
+
+        assert!(draw_cancellable(&model, LEVEL, VIEW, &|| false).unwrap().owners.contains(&Some(patch)));
+        let first = Arc::clone(&cache.0.lock().unwrap().as_ref().unwrap().views[&(key, false, scale.to_bits())].visible);
+        let cached =
+            |m: &Model, scale| m.derived.plan_face_linework.get(m, key, false, scale, Arc::new(Look::of(m, key)), &|| false).unwrap();
+        let resized = View { width: 1400, ..VIEW };
+        assert!(draw(&model, LEVEL, resized).owners.contains(&Some(patch)));
+        assert!(Arc::ptr_eq(&first, &cached(&model, scale)));
+        assert_ne!(first.marks[0].hatch, cached(&model, scale * 2.0).marks[0].hatch);
+
+        // A library edit can leave every element revision unchanged.
+        model.fill_patterns.get_mut("Field hatch").unwrap().lines[0].angle = 90.0;
+        let edited = cached(&model, scale);
+        assert_ne!(first.marks[0].hatch, edited.marks[0].hatch);
     }
 
     fn create(s: &mut Session, command: &str, p: Value) -> Id {

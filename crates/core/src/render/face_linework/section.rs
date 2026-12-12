@@ -19,19 +19,38 @@ fn drawings<'a>(m: &'a Model, look: &'a Look) -> impl Iterator<Item = (Id, &'a F
     })
 }
 
-/// The portions of the section image that can hide linework, in view millimetres.
-pub(in crate::render) fn section_boxes(m: &Model, v: &Section, look: &Look, scale: f64) -> Vec<[P2; 2]> {
+/// Keep the same geometry for finding foreground solids and painting the overlay. A section
+/// snapshot may be painted many times as view annotations change.
+pub(in crate::render) struct Prepared {
+    id: Id,
+    chart: Chart,
+    geometry: Geometry,
+    pub(in crate::render) bounds: [P2; 2],
+}
+
+pub(in crate::render) fn prepare(
+    m: &Model,
+    v: &Section,
+    look: &Look,
+    scale: f64,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Vec<Prepared>> {
     let frame = Frame::of(v);
-    drawings(m, look)
-        .filter_map(|(_, a)| {
-            let chart = m.face_chart(a.host, a.face)?;
-            let Geometry { strokes, hatch, fill } = geometry_on(m, a, &chart, scale);
-            let mut points =
-                strokes.iter().flatten().copied().chain(hatch.into_iter().flatten()).chain(fill.into_iter().flatten()).peekable();
-            points.peek()?;
-            Some(bounds(points.map(|p| frame.seen(p))))
-        })
-        .collect()
+    let mut prepared = Vec::new();
+    for (id, a) in drawings(m, look) {
+        if cancelled() {
+            return None;
+        }
+        let Some((chart, drawing)) = a.developed(m) else { continue };
+        let geometry = geometry_on(m, &drawing, &chart, scale);
+        let Geometry { strokes, hatch, fill } = &geometry;
+        let mut points = strokes.iter().flatten().chain(hatch.iter().flatten()).chain(fill.iter().flatten()).peekable();
+        if points.peek().is_some() {
+            let bounds = bounds(points.map(|&p| frame.seen(p)));
+            prepared.push(Prepared { id, chart, geometry, bounds });
+        }
+    }
+    Some(prepared)
 }
 
 struct Cover {
@@ -68,11 +87,6 @@ impl Depth {
     }
 }
 
-/// A chord stays outside its own face if it is in front of it by less than its tessellation error.
-fn tolerance(c: &Cover, host: Option<Id>) -> f64 {
-    if Some(c.owner) == host { 2.0 } else { 0.1 }
-}
-
 fn clipped_span(span: (f64, f64), at_start: f64, at_end: f64) -> Option<(f64, f64)> {
     let (a, b) = span;
     match (at_start >= 0.0, at_end >= 0.0) {
@@ -84,16 +98,13 @@ fn clipped_span(span: (f64, f64), at_start: f64, at_end: f64) -> Option<(f64, f6
     .filter(|(a, b)| b - a > EDGE_EPSILON)
 }
 
-fn facing(chart: &Chart, point: P3, toward: P3) -> bool {
-    dot(chart.normal(chart.uv(point)), toward) > 1e-6
-}
-
 fn path(line: &[P3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id>, toward: P3, covers: &[Cover]) -> Vec<Vec<P2>> {
     let mut runs: Vec<Vec<P2>> = Vec::new();
     for p in line.windows(2) {
         let [a, b] = [p[0], p[1]];
         let mid = std::array::from_fn(|i| (a[i] + b[i]) * 0.5);
-        if !facing(chart, mid, toward) {
+        let normal = chart.normal(chart.uv(mid));
+        if dot(normal, toward) <= 1e-6 {
             continue;
         }
         let (a2, b2) = (frame.seen(a), frame.seen(b));
@@ -118,7 +129,7 @@ fn path(line: &[P3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id>
             .filter(|c| overlaps(span, c.on_screen))
             .filter_map(|c| {
                 let span = inside(a2, b2, &c.edges, 0.0)?;
-                let tol = tolerance(c, host);
+                let tol = frame.occlusion_gap(normal, Some(c.owner) == host);
                 clipped_span(span, ad - c.plane.at(a2) - tol, bd - c.plane.at(b2) - tol)
             })
             .collect();
@@ -148,7 +159,8 @@ fn path(line: &[P3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id>
 
 fn fill(tri: [P3; 3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id>, toward: P3, covers: &[Cover]) -> Vec<Vec<P2>> {
     let mid = std::array::from_fn(|i| (tri[0][i] + tri[1][i] + tri[2][i]) / 3.0);
-    if !facing(chart, mid, toward) {
+    let normal = chart.normal(chart.uv(mid));
+    if dot(normal, toward) <= 1e-6 {
         return Vec::new();
     }
     let Some(plane) = Depth::of(frame, tri) else { return Vec::new() };
@@ -156,7 +168,7 @@ fn fill(tri: [P3; 3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id
     let mut pieces: Vec<Vec<P2>> = vec![surface.into_iter().map(|p| frame.seen(p)).collect()];
     let span = bounds(pieces.iter().flatten().copied());
     for cover in covers.iter().filter(|c| overlaps(span, c.on_screen)) {
-        let tol = tolerance(cover, host);
+        let tol = frame.occlusion_gap(normal, Some(cover.owner) == host);
         let projected: Vec<_> = cover.space.iter().map(|p| frame.seen(*p)).collect();
         let hole = geom::clip(&projected, |p| plane.at(p) - cover.plane.at(p) - tol);
         if hole.len() >= 3 && geom::area(&hole).abs() > EDGE_EPSILON {
@@ -178,11 +190,21 @@ fn fill(tri: [P3; 3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id
         .collect()
 }
 
-pub(in crate::render) fn section(d: &mut Drawing, m: &Model, v: &Section, look: &Look, scale: f64, hiding: &[(Id, [P3; 3])]) {
+pub(in crate::render) fn section(
+    d: &mut Drawing,
+    m: &Model,
+    v: &Section,
+    hiding: &crate::render::survey::Hiding,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<()> {
+    if hiding.drawings.is_empty() {
+        return Some(());
+    }
     let frame = Frame::of(v);
     let looking = v.looking();
     let toward = [-looking.0, -looking.1, 0.0];
     let covers: Vec<_> = hiding
+        .solids
         .iter()
         .filter_map(|&(owner, tri)| {
             let plane = Depth::of(&frame, tri)?;
@@ -196,18 +218,21 @@ pub(in crate::render) fn section(d: &mut Drawing, m: &Model, v: &Section, look: 
             Some(Cover { owner, space, on_screen: bounds(seen.into_iter()), edges, plane })
         })
         .collect();
-    for (id, a) in drawings(m, look) {
-        let Some(chart) = m.face_chart(a.host, a.face) else { continue };
-        let g = geometry_on(m, a, &chart, scale);
+    for Prepared { id, chart, geometry: g, .. } in &hiding.drawings {
+        if cancelled() {
+            return None;
+        }
+        let Some(Element::FaceLinework(a)) = m.elements.get(*id) else { continue };
         let host = m.elements.id(a.host);
-        let lines = g.strokes.iter().flat_map(|line| path(line, &chart, v, &frame, host, toward, &covers)).collect::<Vec<_>>();
+        let lines = g.strokes.iter().flat_map(|line| path(line, chart, v, &frame, host, toward, &covers)).collect::<Vec<_>>();
         let hatch = g
             .hatch
             .iter()
-            .flat_map(|line| path(line, &chart, v, &frame, host, toward, &covers))
+            .flat_map(|line| path(line, chart, v, &frame, host, toward, &covers))
             .flat_map(|r| r.windows(2).map(|p| [p[0], p[1]]).collect::<Vec<_>>())
             .collect::<Vec<_>>();
-        let fill = g.fill.into_iter().flat_map(|tri| fill(tri, &chart, v, &frame, host, toward, &covers)).collect::<Vec<_>>();
-        paint(d, m, id, a, &lines, &hatch, &fill);
+        let fill = g.fill.iter().flat_map(|&tri| fill(tri, chart, v, &frame, host, toward, &covers)).collect::<Vec<_>>();
+        paint(d, m, *id, a, &lines, &hatch, &fill);
     }
+    Some(())
 }

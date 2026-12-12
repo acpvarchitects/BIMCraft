@@ -47,8 +47,9 @@ the face, where it reaches the face. They are found through the model's lookup o
 schedule works each face out once (`rooms::Rooms::chart`). `Model::faces_of` leaves out a wall's end where another wall
 is joined to it. Site toposolids, when they come, are a top of this kind.
 
-Not yet: a wall's sides end square at its location line's ends (a mitre or a join doesn't lengthen them), and a column's
-side faces are not carried by a mirror.
+A wall's sides end square at the ends of its location line. A mitre or a join does not lengthen them.
+When a column is mirrored, drawings follow the corresponding reflected edge. If an asymmetric profile has
+no matching edge, the drawings keep their original face reference.
 
 ## Survey areas (`survey_area.rs`, `commands/survey.rs`)
 
@@ -217,8 +218,11 @@ Finish the sketch to create one element. Select it to change these settings in P
 grips or redraw curves, or delete it. Cancel leaves the saved drawing intact. Each completed change takes one Undo.
 
 A `FaceLinework` element (category `facelinework`) stores its host GUID, face and curves in the face's own
-`(u, v)` coordinates in millimetres. An arc remains an arc when reopened. The drawing follows its host, and deleting the
-host removes the drawing. A view shows the drawing from the chosen detail level up. For example, **Medium** shows it in
+`(u, v)` coordinates in millimetres. An arc remains an arc when reopened. On a curved wall, anchor points use the wall's
+location-line stations. The sketch and renderer use distances along the face itself for radii, pen widths and pattern
+spacing. In 3D, pen widths and drafting patterns use the project's default drawing scale.
+The drawing follows its host. Deleting the host removes the drawing. A view shows the drawing from
+the chosen detail level up. For example, **Medium** shows it in
 Medium and Fine views. Floor plans look down on top faces and reflected ceiling plans look up at bottom faces. Hiding
 the host, the drawing or its category hides the drawing. Parts beyond the face or across openings are clipped in the
 view. Properties warns about them and the sketch retains the full curves so they can be corrected.
@@ -235,4 +239,4 @@ face_linework {"id":100003}
 With only `id`, the command returns the drawing and its `outside` flag. Supply just the fields to change for an edit.
 Set `fill` to an existing fill pattern name on a closed sketch, or to `null` to remove it. Use `{"id":100003,"delete":true}`
 to delete the drawing alone. A drawing has no survey quantities or campaign. Use a survey area's item category for
-counted objects. Face linework uses project format 21. IFC export of this linework is outside the scope of this change.
+counted objects. Face linework uses project format 21. IFC export omits face linework and reports the number of drawings left out.

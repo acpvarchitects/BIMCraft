@@ -4514,7 +4514,13 @@ impl BimApp {
         if files::is_project(path) {
             p["compress"] = json!(self.compressed_save);
         }
-        let saved = self.run("save", p).is_some();
+        let result = self.run("save", p);
+        if let Some(warnings) = result.as_ref().and_then(|v| v.get("warnings"))
+            && let Ok(omissions) = serde_json::from_value::<Vec<bimcraft_core::export::Omission>>(warnings.clone())
+        {
+            export::worker::append_omissions(&mut self.status.text, &omissions);
+        }
+        let saved = result.is_some();
         // A template saved is listed for New, and the project's own file is still the one it saves to.
         if saved && ext == files::TEMPLATE {
             self.note_template(path);

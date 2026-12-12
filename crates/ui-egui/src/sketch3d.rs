@@ -170,8 +170,9 @@ impl BimApp {
     pub(crate) fn sketch_face_in(&self, sheet: Sheet) -> Option<Surface> {
         let sk = self.sketch.as_ref().filter(|sk| sk.plan == sheet)?;
         match sk.of {
-            Of::Survey { host, face, .. } | Of::FaceLinework { host, face, .. } => {
-                self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.into()))
+            Of::Survey { host, face, .. } => self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.into())),
+            Of::FaceLinework { host, face, .. } => {
+                self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.developed().into()))
             }
             Of::Profile(id) => Surface::of_wall(&self.session.model, id),
             _ if sheet != Sheet::View3D => None,

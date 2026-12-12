@@ -749,10 +749,19 @@ impl BimApp {
             self.status = Status { text: t("The host face is unavailable.").into(), error: true };
             return;
         };
-        let (of, lines) = match element {
-            Element::SurveyArea(a) => (Of::Survey { host, face, edit: Some(id) }, solver::lines_of(&a.outline, &a.holes)),
+        let (of, lines, chart) = match element {
+            Element::SurveyArea(a) => (Of::Survey { host, face, edit: Some(id) }, solver::lines_of(&a.outline, &a.holes), chart),
             Element::FaceLinework(a) => {
-                (Of::FaceLinework { host, face, edit: Some(id) }, a.curves.iter().cloned().map(SketchLine::from).collect())
+                let k = chart.station_scale();
+                let lines = a
+                    .curves
+                    .iter()
+                    .map(|curve| {
+                        let c = if k == 1.0 { curve.clone() } else { curve.map(|p| P2(p.0 * k, p.1)) };
+                        SketchLine::from(c)
+                    })
+                    .collect();
+                (Of::FaceLinework { host, face, edit: Some(id) }, lines, chart.developed())
             }
             _ => return,
         };
@@ -953,8 +962,16 @@ impl BimApp {
             self.status = Status { text: friendly(&problems, &sk.lines, self.session.model.units), error: true };
             return;
         }
-        let lines = json!(sk.lines.iter().map(sent).collect::<Vec<_>>());
         let m = &self.session.model;
+        let lines = if let Of::FaceLinework { host, face, .. } = sk.of
+            && let Some(chart) = m.face_chart(host, face)
+            && chart.station_scale() != 1.0
+        {
+            let k = chart.station_scale();
+            json!(sk.lines.iter().map(|l| sent(&l.map(|p| P2(p.0 / k, p.1)))).collect::<Vec<_>>())
+        } else {
+            json!(sk.lines.iter().map(sent).collect::<Vec<_>>())
+        };
         // Begun on the 3D view's (level) work plane: it stands on the level below the plane, as high above it as the plane is.
         if let Some(surface) = sk.surface {
             let Some((level, offset)) = bimcraft_core::workplane::host(m, surface, P2(0.0, 0.0)) else { return };

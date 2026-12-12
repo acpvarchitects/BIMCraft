@@ -119,7 +119,7 @@ struct PlanDone {
 fn plan_job(job: PlanJob, cancel: &crate::view_worker::Cancel) -> Option<PlanDone> {
     let PlanJob { model, level, view, ceiling, pipeline, look, selected, hovered } = job;
     let drawing = Arc::new(if ceiling {
-        render::draw_ceiling(&model, level, view)
+        render::draw_ceiling_cancellable(&model, level, view, &|| cancel.cancelled())?
     } else {
         render::draw_cancellable(&model, level, view, &|| cancel.cancelled())?
     });
