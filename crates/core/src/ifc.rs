@@ -647,6 +647,9 @@ struct Step {
     /// IFC2x3's map conversion and its CRS, said before there's a project to hold them: each set's name, GlobalId roles and
     /// properties.
     mapped: Vec<(&'static str, (u64, u64), Vec<u64>)>,
+    /// Where the site's placement puts a point of the model's plan in the file's: its offset and the way the model's x
+    /// points, `(cos, sin)` (the file's origin, `Origin`, and the shared coordinates' turn).
+    site: (P2, P2),
 }
 
 /// The IFC schema a file is written in: IFC4 (ISO 16739-1:2018); IFC4.3 (ISO 16739-1:2024, `IFC4X3_ADD2`), which IFC4's
@@ -1162,7 +1165,18 @@ impl Step {
                 props.push(self.text_property(name, None, value));
             }
         }
-        let outline = serde_json::json!({"outline": a.outline, "holes": a.holes}).to_string();
+        // A top's or a bottom's (u, v) is the model's plan: in the file's, as the site's placement puts its shape.
+        let (offset, (c, sn)) = (self.site.0, (self.site.1.0, self.site.1.1));
+        let in_file = |ring: &[P2]| -> Vec<P2> {
+            match chart.map(|ch| &ch.surface) {
+                Some(crate::face::Surface::Plan { .. }) => {
+                    ring.iter().map(|q| P2(offset.0 + c * q.0 - sn * q.1, offset.1 + sn * q.0 + c * q.1)).collect()
+                }
+                _ => ring.to_vec(),
+            }
+        };
+        let holes: Vec<Vec<P2>> = a.holes.iter().map(|h| in_file(h)).collect();
+        let outline = serde_json::json!({"outline": in_file(&a.outline), "holes": holes}).to_string();
         props.push(self.text_property("Outline", Some("JSON: the outline and holes drawn, in the face's (u, v), mm"), &outline));
         if let Some(severity) = a.severity {
             props.push(self.typed_property("Severity", "IFCINTEGER", &severity.to_string()));
@@ -1737,6 +1751,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         schema,
         owner: 0,
         mapped: Vec::new(),
+        site: (P2(0.0, 0.0), P2(1.0, 0.0)),
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // IFC2x3 requires an owner history of every rooted entity: one for the file, by the project's author with BIMCraft.
@@ -1826,9 +1841,13 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         w.add(format!("IFCPROJECT({},$,{},$,$,$,{phase},(#{ctx}),#{units})", w.spatial(PROJECT, m.spatial_guids.project), s(&m.name)));
     w.map_sets(project);
     let site_at = match from {
-        Some(o) => w.place(None, (-o[0], -o[1], -o[2]), None),
+        Some(o) => {
+            w.site = (P2(-o[0], -o[1]), P2(1.0, 0.0));
+            w.place(None, (-o[0], -o[1], -o[2]), None)
+        }
         None => {
             let q = g.to_shared([0.0; 3]);
+            w.site = (P2(q[0], q[1]), P2(turn_c, turn_s));
             w.place(None, (q[0], q[1], q[2]), Some(P2(turn_c, turn_s)))
         }
     };
