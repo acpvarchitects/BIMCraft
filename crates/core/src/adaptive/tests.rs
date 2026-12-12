@@ -52,6 +52,7 @@ fn definition_and_instance_frames_are_independent() {
     ));
     let placement = Placement {
         handles: BTreeMap::new(),
+        hosts: BTreeMap::new(),
         bindings: BTreeMap::new(),
         frames: [(1, Frame::at([100., 100., 100.]).transformed([0.; 3], [0., 0., 90.]).unwrap())].into(),
         context: "cylinder sample".into(),
@@ -89,6 +90,7 @@ fn nonparallel_placement_frames_keep_orthonormal_curve_hosts() {
     ));
     let p = Placement {
         handles: BTreeMap::new(),
+        hosts: BTreeMap::new(),
         bindings: BTreeMap::new(),
         frames: [
             (1, Frame::at([0., 0., 0.]).transformed([0.; 3], [20., 30., 0.]).unwrap()),
@@ -195,6 +197,7 @@ fn errors_keep_valid_upstream_geometry_and_replay_exact_placement() {
     let d = panel();
     let placement = Placement {
         handles: BTreeMap::new(),
+        hosts: BTreeMap::new(),
         bindings: BTreeMap::new(),
         frames: [(2, Frame::at([0., 0., 0.]))].into(),
         context: "failed panel 7".into(),
@@ -232,6 +235,7 @@ fn subelement_hosts_track_geometry_but_reject_topology_changes() {
     near(xyz(&d.evaluate(&BTreeMap::new(), &Placement::default()), "vertex"), [1000., 1000., 0.]);
     let p = Placement {
         handles: BTreeMap::new(),
+        hosts: BTreeMap::new(),
         bindings: BTreeMap::new(),
         frames: [(3, Frame::at([1200., 1000., 0.]))].into(),
         context: String::new(),

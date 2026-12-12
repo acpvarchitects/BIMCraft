@@ -16,7 +16,8 @@ here is copied from Autodesk (the root rules).
 
 **Read, in order:** this page; `crates/core/src/adaptive/mod.rs` (the definition, `Host`, `Operation`, `Placement`, the
 evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
-local/project conversions), `adaptive/geometry.rs` (meshes); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
+local/project conversions), `adaptive/geometry.rs` (meshes), `adaptive/divided.rs` (divided surfaces, `divide_surface` and
+`repeat`); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
 `adaptive_evaluate` in `commands.rs`; `Model::component_axes`, `adaptive_placement`, `adaptive_points` in `model.rs`. In the
 desktop: `adaptive_view.rs` (the modelling view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
 (placing and grips in a plan), and `editor/document.rs`, the family document every family opens as.
@@ -193,6 +194,66 @@ on the level or, within 10 px, exactly on another adaptive instance's point; the
 adaptive point, numbered; a drag moves that point over the plan at its height (`adaptive_move`, one undo step), and the form
 follows.
 
+## Divided surfaces
+
+A divided surface (`dividedsurface`, `adaptive/divided.rs`) is Revit's Divide Surface on a side face of a mass: a grid of lines
+whose crossings, its nodes, adaptive points stand on. `divide_surface {mass, faces?, u?, v?, nodes?}`
+divides the faces listed, numbered as `wall_by_face` numbers them, or all of them, one surface each; it refuses a face divided
+already, which `modify` changes instead. The u lines are spaced along the face from its first corner and run up it; the v lines
+are spaced up it from its base and run across it. Each way is `{"number": n}`, n equal divisions (1 to 200, 10 by default), or
+`{"distance": mm}`, lines that far apart across the face's middle, the remainder split between its two ends. It is kept as
+`{layout, number, distance}`, so `modify` changes one key at a time (`{"u": {"layout": "distance"}}` spaces it by the distance
+it holds, 1000 mm unless given). `nodes: true` shows its nodes. A twisted face is ruled straight between its base and top
+edges. The 3D view draws the lines, picked as the surface; `elements` lists its `grid`, `corners`, `u_lines`,
+`v_lines`, `mass_id` and `hosting` (the components on it).
+
+n by m divisions have (n+1)·(m+1) nodes, borders included; node (u, v), counted from 0, is where u line u crosses v line v,
+(0, 0) at the face's first corner at its base. A point on a node stands there, its Z square to the face and out of the mass and
+its X along it, so a panel modelled lying flat stands on the face. `adaptive_place` puts points on nodes by number, with no
+frame: `"hosts": {"1": {"on": "node", "surface": id, "u": 0, "v": 0}, …}`; a node the grid hasn't is refused.
+
+**Following.** After every command (`divided::keep`) a point is put back on its node, wherever the mass, its levels or the grid
+moved it; a panel moved on its own goes back too. A point lets go of its node, where it stands, when the node goes (fewer
+lines), when it is dragged (`adaptive_move`) or when the surface is deleted; the panel stays. Deleting the mass deletes its
+surfaces, and a copy of the mass (`copy`, `rotate` or `mirror` with `copy`, or pasted) takes them, each on the same face of the
+copy (a mirrored copy's has another number); a surface alone is not copied, and a face is divided once, however a second would
+come (`modify` of its `face` or `mass` too). A copy of a panel stands on no node, and a pasted panel keeps its nodes only with
+their surface, so a mass and its panels pasted together stand as they did. Groups refuse divided surfaces, and links don't
+draw them.
+
+**Repeat** (`repeat {id, step?}`) is how a panel is propagated across a face: place the first with all its points on one
+surface's nodes, then repeat it. It copies the panel at every shift of `step` nodes, `[along, up]` (by default its span each
+way, at least 1), that keeps all its points on the grid, both ways from the first, skipping places where a component of the
+same family and type stands on those nodes already, so repeating again only fills gaps. It is one undo step, refuses to make
+more than 4096, and returns `ids`, `skipped` and `step`. Unlike Revit's Repeat, which makes one element, each copy is a
+component of its own, following its own nodes.
+
+In one script with the family line of `samples/adaptive-panel.txt` (`Adaptive panel`), these lines cover a mass's south face
+with 54 panels a metre square, 60 mm thick out of it, then stretch them to 2 m high:
+
+```text
+@tower = mass {"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "height": 9000}
+@south = divide_surface {"mass": "@tower", "faces": [0], "u": {"number": 6}, "v": {"number": 9}}
+@panel = adaptive_place {"family": "Adaptive panel", "placements": [{"adaptive": {"hosts": {"1": {"on": "node", "surface": "@south.ids.0", "u": 0, "v": 0}, "2": {"on": "node", "surface": "@south.ids.0", "u": 1, "v": 0}, "3": {"on": "node", "surface": "@south.ids.0", "u": 1, "v": 1}, "4": {"on": "node", "surface": "@south.ids.0", "u": 0, "v": 1}}}}]}
+repeat {"id": "@panel.ids.0"}
+modify {"id": "@tower", "height": 18000}
+```
+
+**Not yet.** Only masses' side faces are divided: no tops or bottoms, family forms, curved surfaces or paths, no surface
+patterns or tiles, no grid rotated, justified, offset or laid out by levels or reference planes, and a point stands only on a
+node, not on the lines between. Faces and nodes are held by number: changing the divisions moves a point to the node of
+the same numbers (past the grid's end, it lets go), and mirroring a mass in place renumbers its surfaces' faces while the points
+keep their nodes' numbers, now counted from the face's other end, so a panel mirrored with its mass lands across the face's
+middle from its mirror image. All of it is still to try against Revit by hand.
+
+**In the window** (`crates/ui-egui/src/divided.rs`). Massing > Divide > Divide Surface divides each side face of the masses selected
+that no surface divides yet, ten by ten. A surface is picked by its lines in the 3D view: Properties gives its U Grid and
+V Grid (Layout, Number, Distance) and Nodes, and Modify > Surface Representation > Nodes shows its nodes as dots or hides
+them. With nodes shown, an adaptive component placed in the 3D view (Component, an adaptive family) puts each point on the
+node clicked, the one under the pointer ringed; only the nodes of faces toward the camera are shown and taken. A click away
+from a node puts the point on another instance's point, a face or the work plane. With a panel whose points are all on
+nodes selected, Modify > Divided Surface > Repeat fills its grid.
+
 ## Status and next steps
 
 Done: the definition and its evaluator (frames, hosts, curves, forms, diagnostics), persistence (file format 18, with the Family Editor's), the commands
@@ -200,12 +261,14 @@ Done: the definition and its evaluator (frames, hosts, curves, forms, diagnostic
 Create Form, the gizmo, Delete and Undo, Properties, and placing and reshaping instances in a plan. Of the parity study's step 1:
 point types with shape handles, Revit's numbering, Orients to as measured in Revit, the six measurement types, and the show
 options. Each is covered by tests in `adaptive/tests.rs`, `adaptive/edit_tests.rs`, `adaptive/revit_tests.rs` (Revit's rules)
-and the desktop's `tests/adaptive_modelling.rs`.
+and the desktop's `tests/adaptive_modelling.rs`. Done since: warped four-point panels as smooth surfaces and extrusions that
+keep their side of the points' loop (`adaptive/smooth_tests.rs`), and, of step 6, divided surfaces on the side faces of
+masses, points on their nodes and Repeat (`adaptive/divided_tests.rs`).
 
 Next: the order of work in [adaptive-revit-parity.md](../adaptive-revit-parity.md), the study of how Revit does it (with its
 defaults, observed in Revit 2025) and where each tool here differs. What is left of step 1: Mirrored and Flipped, and dragging shape handles in a project;
 then the family editor's space, Create Form, the 3D control, placing
-in the project, and divided surfaces.
+in the project, and the rest of step 6: divided paths, and what [divided surfaces](#divided-surfaces) don't do yet.
 
 ## Frame convention
 
@@ -240,11 +303,11 @@ Antipodal normals follow a deterministic great circle. A degenerate projected di
 
 ## Geometry and topology
 
-Patch triangulates a closed simple chain. Extrude translates the original 3D boundary and its cap triangulation: it does **not** flatten a warped boundary. Default extrusion direction is the smallest-eigenvalue covariance normal of the boundary, with deterministic positive Z/Y/X sign; callers can supply an explicit direction. Clockwise and counterclockwise rings produce consistent directed edges. Loft connects an ordered series of open or closed profiles; all must agree on closure. The union of profile corner parameters preserves unequal profile corners; correspondence is parameter-based, not geometric matching. Closed lofts are capped.
+Patch triangulates a closed simple chain. Extrude translates the original 3D boundary and its cap: it does **not** flatten a warped boundary. A four-point chain whose corners lie more than 0.01 mm off the plane that best fits them (`WARP_TOL`), and that is convex seen square to that plane, is a warped panel: Patch, and each cap of Extrude, is the surface its corners span straight both ways (a bilinear patch, a hyperbolic paraboloid), cut into 8 by 8 cells (`WARP_STEPS`), so a twisted panel shows no crease along a diagonal. Its corners stay the placed points, its first vertices in their order, and Extrude's sides follow its edges. Any other chain, a flat or barely warped four-point one too, keeps the triangles it had. Default extrusion direction is the smallest-eigenvalue covariance normal of the boundary, with deterministic positive Z/Y/X sign, turned to the side of the profile's loop that the family's own points give it (`geometry::sense`, `Evaluation::senses`): if the family's extrusion goes the way its points wind (to the side from which they run counter-clockwise), a placed one goes the way the placed points wind, and if not, against it. So the sample panel, whose points run counter-clockwise seen from above and which thickens upward, thickens out of a mass when its points are clicked counter-clockwise seen from outside, on any face, and into it when they are clicked the other way round. An instance saved before this rule keeps its points, and may now extrude to the other side of them. Callers can supply an explicit direction, which is kept. Clockwise and counterclockwise rings produce consistent directed edges. Loft connects an ordered series of open or closed profiles; all must agree on closure. The union of profile corner parameters preserves unequal profile corners; correspondence is parameter-based, not geometric matching. Closed lofts are capped.
 
 The actual kernel is BIMCraft's polygonal triangulation and BSP subtraction, not analytic B-rep. A closed profile must be simple and have nonzero area in its best-fit projection; folds or crossings in that projection are rejected with a diagnostic. Warped boundaries passing that check are supported. Closed meshes validate nonzero volume and two opposite directed uses per edge. Arbitrary global 3D self-intersection of a loft or swept form is not certified; split complicated profiles into simpler explicit forms and inspect them. There are no analytic NURBS faces here.
 
-A host reference is owner node ID + mesh connectivity token + native triangle/edge/vertex index. The token survives coordinate flex and rejects connectivity changes. Face coordinates are barycentric on a triangle; edges include triangulation diagonals, in sorted vertex-pair order. Vertex and edge normals average incident triangle area normals. Their auxiliary triangles never become independent model elements. Topology tokens and counts are shown under Evaluation and host references; `adaptive_evaluate` returns full indexed meshes. Hidden forms retain geometry for hosts. Appearance affects rendering; voids require closed solids and use the native CSG kernel. A failed cut is diagnosed and preceding geometry is retained atomically. As in traditional families, plan outlines retain their uncut footprint after CSG.
+A host reference is owner node ID + mesh connectivity token + native triangle/edge/vertex index. The token survives coordinate flex and rejects connectivity changes. A four-point profile flexed from flat to warped, or back, changes connectivity (its two triangles become the 8 by 8 cells), so a host on its mesh is rejected there. Face coordinates are barycentric on a triangle; edges include triangulation diagonals, in sorted vertex-pair order. Vertex and edge normals average incident triangle area normals. Their auxiliary triangles never become independent model elements. Topology tokens and counts are shown under Evaluation and host references; `adaptive_evaluate` returns full indexed meshes. Hidden forms retain geometry for hosts. Appearance affects rendering; voids require closed solids and use the native CSG kernel. A failed cut is diagnosed and preceding geometry is retained atomically. As in traditional families, plan outlines retain their uncut footprint after CSG.
 
 Direction Intersection takes two explicit frame axes, tests a unique intersection and optionally forward rays, and reports parallel or skew directions. It never infers relationships from proximity.
 
@@ -252,7 +315,7 @@ Direction Intersection takes two explicit frame axes, tests a unique intersectio
 
 `adaptive_capture {sources:[{id,host:{type:"frame",point:"p1"}}, ...]}` captures ordered full project frames from existing adaptive components. IDs or GUIDs are accepted. Face/edge/vertex host structures can be supplied instead, with owner form and current topology token. Output is a Placement with world frames, context text, and source component GUID + exact host per placement number. These source references are provenance of a snapshot, not live constraints: deleting or moving a source does not silently change an existing instance. Capture again to refresh intentionally. Capture supports adaptive component geometry; picking arbitrary wall/roof surfaces directly in the viewport is not yet exposed.
 
-Use captured output as `family {name,adaptive:{nodes,preview:placement}}` for authoring in that context, and `adaptive_place {family,type?,placements:[{adaptive:placement,at?,level?,angle?,offset?,params?}, ...]}` to place on the same hosts: up to 1000 panels in one atomic Undo step, each held in its own axes (`at` defaults to the first frame's point), providing a route for a caller to generate a grid of host snapshots. Face and edge hosts read their barycentric coordinates and parameter with the source instance's resolved parameters. Automatic grid discovery and live project-host constraints are not implemented.
+Use captured output as `family {name,adaptive:{nodes,preview:placement}}` for authoring in that context, and `adaptive_place {family,type?,placements:[{adaptive:placement,at?,level?,angle?,offset?,params?}, ...]}` to place on the same hosts: up to 1000 panels in one atomic Undo step, each held in its own axes (`at` defaults to the first frame's point), providing a route for a caller to generate a grid of host snapshots. Face and edge hosts read their barycentric coordinates and parameter with the source instance's resolved parameters. Automatic grid discovery is not implemented, and the one live project host is a divided surface's node: to propagate a panel across a face of a mass, divide the face, place the panel on its nodes and `repeat` it ([divided surfaces](#divided-surfaces)).
 
 An adaptive component (frames of its own, or its family's test placement) is placed by its points and has no work plane but its level: `Model::check` refuses a `host` on one (a project's reference plane, [families](families.md)), so `component` and `edit_work_plane` can't put one on a plane, and `Model::component_placement` and `settle_hosts` leave it upright where its points put it (`adaptive/host_tests.rs`).
 

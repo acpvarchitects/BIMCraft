@@ -4,6 +4,9 @@ mod edit;
 #[cfg(test)]
 mod edit_tests;
 pub use edit::{Picked, REACH, gizmo_end};
+pub mod divided;
+#[cfg(test)]
+mod divided_tests;
 pub mod frame;
 mod sample;
 pub use sample::four_point_panel;
@@ -16,6 +19,8 @@ mod placement_tests;
 mod plane_tests;
 #[cfg(test)]
 mod revit_tests;
+#[cfg(test)]
+mod smooth_tests;
 #[cfg(test)]
 mod tests;
 
@@ -414,6 +419,10 @@ pub struct Placement {
     /// The shape handles dragged in this instance, by the point's id; the others stay where the family has them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub handles: BTreeMap<String, Frame>,
+    /// What each point stands on in the project, by its number: it stands where that puts it, and follows it
+    /// ([`divided::keep`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "numbered")]
+    pub hosts: BTreeMap<u32, divided::PointHost>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -444,6 +453,9 @@ impl Placement {
         }
         if self.handles.len() > MAX_NODES {
             return Err(format!("A placement has at most {MAX_NODES} shape handles"));
+        }
+        if self.hosts.len() > MAX_NODES || self.hosts.contains_key(&0) {
+            return Err(format!("A placement's points on hosts are numbered from 1, at most {MAX_NODES} of them"));
         }
         for (id, frame) in &self.handles {
             frame.checked().map_err(|e| format!("shape handle `{id}`: {e}"))?;
@@ -626,6 +638,10 @@ pub struct Evaluation {
     /// are fewer than three or they are in a line.
     #[serde(skip)]
     winding: Option<(P3, P3)>,
+    /// Each extrusion's side of its profile's loop where the family has its points, by its node: true when it goes the way
+    /// they wind (`geometry::sense`). Placed anywhere, it keeps that side: clicked the other way round, a panel turns over.
+    #[serde(skip)]
+    senses: BTreeMap<String, bool>,
 }
 // A replay carries no family parameter declarations. Distinguish a price from text containing the same decimal.
 mod replay_parameters {
@@ -927,14 +943,8 @@ impl Definition {
             report.diagnostics.push(Diagnostic { node: String::new(), code: "definition".into(), message, path: vec![], warning: false });
             return report;
         }
-        let placed = self.placed(placement);
-        let from: Vec<P3> = placed.iter().map(|p| p.0.origin).collect();
-        let to: Vec<P3> = placed.iter().map(|p| p.1.origin).collect();
-        report.instance = frame::best_fit(&from, &to);
-        report.winding = match (frame::newell(&from), frame::newell(&to)) {
-            (Some(a), Some(b)) => Some((a, b)),
-            _ => None,
-        };
+        self.begin(&mut report);
+        report.senses = self.senses(values);
         let nodes = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut failed = BTreeSet::new();
         for node in &self.nodes {
@@ -942,6 +952,44 @@ impl Definition {
         }
         report.diagnostics.extend(report.compose().1);
         report
+    }
+    /// The instance's axes and the windings of an evaluation of its placement, before any node.
+    fn begin(&self, report: &mut Evaluation) {
+        let placed = self.placed(&report.placement);
+        let from: Vec<P3> = placed.iter().map(|p| p.0.origin).collect();
+        let to: Vec<P3> = placed.iter().map(|p| p.1.origin).collect();
+        report.instance = frame::best_fit(&from, &to);
+        report.winding = match (frame::newell(&from), frame::newell(&to)) {
+            (Some(a), Some(b)) => Some((a, b)),
+            _ => None,
+        };
+    }
+    /// Each extrusion that takes its direction from its profile, and which side of its profile's loop it goes where the family
+    /// has its points: only its profile and what that needs are evaluated there.
+    fn senses(&self, values: &BTreeMap<String, Val>) -> BTreeMap<String, bool> {
+        let extrusions: Vec<(&str, &str)> = self
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.operation {
+                Operation::Extrude { chain, direction: None, .. } => Some((n.id.as_str(), chain.as_str())),
+                _ => None,
+            })
+            .collect();
+        if extrusions.is_empty() {
+            return BTreeMap::new();
+        }
+        let own = Placement::default();
+        let mut report = Evaluation { placement: own.clone(), parameters: values.clone(), ..Evaluation::default() };
+        self.begin(&mut report);
+        let nodes = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let mut failed = BTreeSet::new();
+        extrusions
+            .into_iter()
+            .filter_map(|(id, chain)| {
+                evaluate_node(chain, &nodes, values, &own, &mut report, &mut failed, &mut Vec::new());
+                Some((id.to_string(), geometry::sense(&curve(&report, chain).ok()?.samples())?))
+            })
+            .collect()
     }
 }
 fn evaluate_node<'a>(
@@ -1194,7 +1242,8 @@ fn evaluate_operation(
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Extrude { chain, distance, direction } => {
-            form = Some(geometry::extrude(&curve(report, chain)?, read(distance, values)?, *direction)?);
+            let sense = report.senses.get(&node.id).copied();
+            form = Some(geometry::extrude(&curve(report, chain)?, read(distance, values)?, *direction, sense)?);
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Loft { profiles } => {

@@ -36,6 +36,7 @@ fn built(e: &Element) -> bool {
         e,
         Element::Grid(_)
             | Element::ScopeBox(_)
+            | Element::DividedSurface(_)
             | Element::Room(_)
             | Element::Dimension(_)
             | Element::Tag(_)

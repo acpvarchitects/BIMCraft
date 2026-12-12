@@ -35,6 +35,7 @@ mod curtain;
 mod dialog;
 mod dimtypes;
 mod display;
+mod divided;
 mod dock;
 mod draw;
 mod editor;
@@ -1427,6 +1428,8 @@ pub struct BimApp {
     window_flip_facing: bool,
     /// An adaptive component's points clicked so far, in the project, before the last one places it.
     pub(crate) adaptive_clicks: Vec<[f64; 3]>,
+    /// The nodes of divided surfaces those points were clicked on, by the point's number: the surface, its u and v.
+    pub(crate) adaptive_hosts: BTreeMap<u32, (Id, u32, u32)>,
     /// What Cut Geometry's second pick can take (T23), for the model, wall and mode it was worked out for: kept between frames,
     /// since a project's every component is asked for its voids.
     cut_candidates: Option<((usize, Id, bool), Vec<bimcraft_core::project_geometry::Candidate>)>,
@@ -2034,7 +2037,7 @@ const PANELS: [(Tab, &[&str]); 14] = [
     (Tab::Data, &["Select", "Outlets & Equipment", "Cabling"]),
     (Tab::Insert, &["Link", "Import"]),
     (Tab::Annotate, &["Select", "Dimension", "Detail", "Region", "Text", "Measure", "Tag", "Symbols"]),
-    (Tab::Massing, &["Conceptual Mass", "Model by Face"]),
+    (Tab::Massing, &["Conceptual Mass", "Model by Face", "Divide"]),
     (Tab::Collaborate, &["Work Together"]),
     (Tab::View, &["Graphics", "Create", "Sheet Composition", "Windows"]),
     (Tab::Manage, &["Settings", "Inquiry", "Phasing", "Design Options", "Macros"]),
@@ -2458,6 +2461,7 @@ impl BimApp {
             rehost: None,
             window_flip_facing: false,
             adaptive_clicks: Vec::new(),
+            adaptive_hosts: BTreeMap::new(),
             cut_candidates: None,
             adaptive_grip: None,
             placement_plane: None,
@@ -4134,6 +4138,7 @@ impl BimApp {
         }
         self.rehost = None;
         self.adaptive_clicks.clear();
+        self.adaptive_hosts.clear();
         self.cut_candidates = None;
         if !matches!(tool, Tool::Paste | Tool::PickLevel) {
             self.pasting = None;
@@ -4690,6 +4695,7 @@ impl BimApp {
         // An adaptive instance's points clicked go next, leaving the tool.
         if !self.adaptive_clicks.is_empty() {
             self.adaptive_clicks.clear();
+            self.adaptive_hosts.clear();
             self.status = Status::default();
             return;
         }
@@ -6015,6 +6021,7 @@ impl BimApp {
                 }
             });
         });
+        self.divide_panel(ui, selected);
         panel(ui, msg!("Modify Site"), |ui| {
             let on = matches!(self.sketch.as_ref().map(|s| s.of), Some(crate::sketch::Of::PropertyLine(_)));
             let tip = msg!("Property Line: sketch the site's boundary; plans draw it dash-dot with its name and area");
@@ -7321,6 +7328,8 @@ impl BimApp {
                 }
             });
         }
+        // A divided surface selected: its Nodes; an adaptive component on nodes: Repeat.
+        self.divided_panels(ui);
         // Work plane-based components selected: Revit's Work Plane panel, Edit Work Plane (T12).
         let hosted = self.work_plane_components();
         if !hosted.is_empty() && self.tool == Tool::Modify {

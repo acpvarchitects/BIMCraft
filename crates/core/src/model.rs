@@ -298,6 +298,9 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// 21 also: a component family's symbol may be a `fill` (filled solid or with a fill `pattern`), and any symbol may draw in a
 /// `color` of its own; a build that reads up to 20 would leave `color` out as a field it doesn't know, drawing the symbol in
 /// the element's colour, and refuse a component's fill. A file of 20 needs no step: it holds neither.
+/// 21 also: divided surfaces (`dividedsurface`, a mass's face laid out in a grid) and an adaptive component's points on their
+/// nodes (`hosts`); a 21 reader from before them lists both in a project's `left_out`, its panels standing where they were. A
+/// file of 20 needs no step: it holds neither.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -3384,6 +3387,7 @@ macro_rules! visit_refs {
                 for g in & $($m)? b.hidden_in { f(g) }
                 for g in & $($m)? b.shown_in { f(g) }
             }
+            Element::DividedSurface(d) => f(& $($m)? d.mass),
             Element::RefPlane(_) | Element::Sheet(_) | Element::Link(_) | Element::ProjectInfo(_) => {}
             Element::PlanView(v) => {
                 f(& $($m)? v.level);
@@ -3457,6 +3461,12 @@ macro_rules! visit_refs {
             Element::Component(c) => {
                 f(& $($m)? c.level);
                 for g in & $($m)? c.void_cuts { f(g) }
+                if let Some(a) = & $($m)? c.adaptive {
+                    #[allow(clippy::for_kv_map)]
+                    for (_, h) in & $($m)? a.hosts {
+                        match h { crate::adaptive::divided::PointHost::Node { surface, .. } => f(surface) }
+                    }
+                }
                 if let Some(Hosted { host: HostRef::Plane(g) | HostRef::Face { element: g, .. }, .. }) = & $($m)? c.host { f(g) }
                 if let Some(p) = & $($m)? c.panel
                     && let Some(g) = & $($m)? p.supply_from
@@ -3962,6 +3972,8 @@ pub enum Element {
     FramingSystem(FramingSystem),
     /// A scope box ([`crate::scope_box`]): an outline in plan between two heights that grids, levels and views follow.
     ScopeBox(crate::scope_box::ScopeBox),
+    /// A divided surface ([`crate::adaptive::divided`]): a face of a mass laid out in a grid, whose nodes adaptive points stand on.
+    DividedSurface(crate::adaptive::divided::DividedSurface),
 }
 
 impl Element {
@@ -4234,6 +4246,7 @@ impl Element {
             Element::Spot(_) => "spot",
             Element::NorthArrow(_) => "northarrow",
             Element::ScopeBox(_) => "scopebox",
+            Element::DividedSurface(_) => crate::adaptive::divided::CATEGORY,
             Element::Link(_) => "link",
             Element::PointCloud(_) => "pointcloud",
             Element::CadImport(_) => "cadimport",
@@ -9337,6 +9350,7 @@ impl Model {
             | Element::Dimension3D(_)
             | Element::DetailView(_)
             | Element::ScopeBox(_)
+            | Element::DividedSurface(_)
             | Element::View3D(_) => None,
         }
     }
@@ -13946,6 +13960,7 @@ impl Model {
             }
             // Its rules, and those of what follows it, are `scope_box::check`'s, above.
             Element::ScopeBox(_) => {}
+            Element::DividedSurface(d) => crate::adaptive::divided::check(self, &who, d)?,
             Element::NorthArrow(n) => {
                 if self.plan_level(n.view).is_none() {
                     return Err(format!("{who}: place a north arrow in a plan"));
@@ -14363,6 +14378,7 @@ impl Model {
                         return Err(format!("{who}: adaptive placement requires an adaptive family"));
                     }
                     placement.check().map_err(|e| format!("{who}: {e}"))?;
+                    crate::adaptive::divided::check_hosts(self, &who, placement)?;
                 }
                 // Its shape, built once for each family, type and values the project's components have.
                 let build = || f.values(&c.type_name, &c.params).and_then(|v| f.pieces(&v).and(f.marks(&v))).map(|_| ());

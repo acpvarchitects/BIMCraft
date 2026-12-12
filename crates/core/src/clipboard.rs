@@ -255,6 +255,7 @@ fn taken(m: &Model, ids: &[Id]) -> Result<(BTreeSet<Id>, Vec<String>), String> {
             Element::Door(o) | Element::Window(o) => hosts.contains(&o.host),
             Element::Railing(r) => r.host.is_some_and(|h| hosts.contains(&h)),
             Element::Component(c) => c.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && hosts.contains(&h.host.guid())),
+            Element::DividedSurface(d) => hosts.contains(&d.mass),
             _ => false,
         };
         if hosted {
@@ -777,6 +778,9 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
                 if let Some(p) = &mut c.panel {
                     p.supply_from = p.supply_from.filter(|g| copied(g) || here(g));
                 }
+                if let Some(a) = &mut c.adaptive {
+                    a.hosts.retain(|_, h| copied(&h.surface()));
+                }
                 if let Some(h) = c.host
                     && !copied(&h.host.guid())
                     && !here(&h.host.guid())
@@ -802,6 +806,7 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
             Element::Dimension(d) if d.refs.iter().any(|r| !copied(&r.target()) && !here(&r.target())) => {
                 need = Some("it goes with what it measures; copy that too")
             }
+            Element::DividedSurface(d) if !copied(&d.mass) => need = Some("it is its mass's face's; copy the mass, and it comes along"),
             Element::Dimension3D(_) if !t.in_place => need = Some("it measures the model where it was; paste it to the same place"),
             _ => {}
         }

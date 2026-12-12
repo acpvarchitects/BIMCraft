@@ -113,6 +113,7 @@ pub fn kind_of(e: &Element) -> Result<Kind, String> {
         E::Component(_) => Ok(Kind::Model),
         E::Text(_) | E::Table(_) | E::DetailLine(_) | E::FilledRegion(_) | E::Dimension(_) => Ok(Kind::Detail),
         E::ModelGroup(_) | E::DetailGroup(_) => Err("a group can't hold another group yet; ungroup it first".into()),
+        E::DividedSurface(_) => Err("a divided surface is its mass's face's: group what stands round the mass without it".into()),
         E::Level(_) | E::Grid(_) | E::RefPlane(_) | E::ScopeBox(_) => {
             Err("a datum is no group's: groups stand on levels and among grids".into())
         }

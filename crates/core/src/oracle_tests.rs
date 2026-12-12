@@ -407,6 +407,8 @@ const NOT_EDITED_AT_RANDOM: &[&str] = &[
     "column",
     "detail",
     "detailgroup",
+    // A divided surface: a grid on its mass's face, which the oracles don't make.
+    "dividedsurface",
     "downconductor",
     "duct",
     "elevation",

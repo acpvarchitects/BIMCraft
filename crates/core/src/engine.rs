@@ -961,6 +961,10 @@ impl Session {
                 if cmd.undoable {
                     crate::scope_box::keep(self, &before, verified);
                 }
+                // Adaptive points on a divided surface's nodes stand on them, wherever the command moved them.
+                if cmd.undoable {
+                    crate::adaptive::divided::keep(self, &before, verified);
+                }
                 // An elevation that looks at a reference looks at it from wherever the command left its mark.
                 if cmd.undoable {
                     crate::elevation::keep(self, &before, verified);

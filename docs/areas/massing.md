@@ -45,6 +45,13 @@ corners clicked, Enter or the first corner again finishes, `finish_mass`), Show 
 masses) and, for each selected mass, the Model by Face buttons, which run the face commands, and Update to Face; a mass's Properties
 hold its levels and offsets and `Top Outline`, its corners as `x, y` parted by `;`, blank for none.
 
+A side face of a mass can be divided (`divide_surface`, `adaptive/divided.rs`): a grid of lines, by number or distance each way,
+whose nodes adaptive components' points stand on. A divided surface holds its mass's GUID and its face's number, as `wall_by_face`
+numbers it; it goes when its mass is deleted, a copy of the mass (copied, mirrored or pasted) takes it along, and its face is
+renumbered when the mass is mirrored in place (`massing::mirrored`) or copied mirrored,
+and the points on its nodes follow the mass, its levels and the grid after every command. The rest, Repeat among it, is in
+[adaptive families](adaptive-families.md#divided-surfaces).
+
 ## Building shell
 
 `building_shell {ids, storeys?, storey_height?, walls?, floors?, roof?, doors?, shape?, angle?, height?, orientation?}` (`commands.rs`, the pure

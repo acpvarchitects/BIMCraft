@@ -275,15 +275,104 @@ fn cap(points: &[P3]) -> Result<Vec<[usize; 3]>, String> {
     // Ear clipping returns CCW triangles in the projection; lift their original 3D vertices unchanged.
     Ok(triangles)
 }
+/// How many cells a warped four-point profile's surface is cut into each way. Its sixty-four cells turn a few degrees each
+/// where a twisted panel's two triangles would fold along a diagonal; each cell's two triangles lie within a sixty-fourth of
+/// the twist off the true surface.
+pub const WARP_STEPS: usize = 8;
+/// How far, in mm, a four-point profile's corners may lie off the plane that best fits them and it still be flat: two
+/// triangles, as before. A hundredth of a millimetre is below anything a drawing shows and above what rounding leaves.
+const WARP_TOL: f64 = 0.01;
+/// A closed profile's face: the profile's points first, in their order, then any points inside it or along its edges; its
+/// triangles, wound as the profile runs; and its border as a loop through those points, from the first.
+struct Surface {
+    vertices: Vec<P3>,
+    triangles: Vec<[usize; 3]>,
+    rim: Vec<usize>,
+}
+/// The face a closed profile spans: flat, the triangles `cap` cuts it into; a four-point profile whose corners don't lie in one
+/// plane, the curved surface they span ([`warped_quad`]).
+fn surface(points: &[P3]) -> Result<Surface, String> {
+    let triangles = cap(points)?;
+    Ok(warped_quad(points).unwrap_or_else(|| Surface { vertices: points.to_vec(), triangles, rim: (0..points.len()).collect() }))
+}
+/// A four-point profile whose corners don't lie in one plane, as the surface that spans them straight along both ways (the
+/// bilinear patch, a hyperbolic paraboloid: what a twisted panel is), cut into [`WARP_STEPS`] by [`WARP_STEPS`] cells. None
+/// for a flat one (within [`WARP_TOL`]), any other number of points, or one that isn't convex seen square to its best-fit
+/// plane, whose patch would fold over itself: two triangles are what that one has.
+fn warped_quad(points: &[P3]) -> Option<Surface> {
+    let [p0, p1, p2, p3] = <[P3; 4]>::try_from(points).ok()?;
+    let normal = profile_normal(points).ok()?;
+    let centre = mul(points.iter().copied().fold([0.; 3], add), 0.25);
+    if points.iter().all(|p| dot(sub(*p, centre), normal).abs() <= WARP_TOL) {
+        return None;
+    }
+    let frame = Frame::from_z(p0, normal, [1., 0., 0.]).ok()?;
+    let ring: Vec<P2> = points
+        .iter()
+        .map(|p| {
+            let q = frame.inverse_point(*p);
+            P2(q[0], q[1])
+        })
+        .collect();
+    let turns: Vec<f64> = (0..4).map(|i| (ring[(i + 1) % 4] - ring[i]).cross(ring[(i + 2) % 4] - ring[(i + 1) % 4])).collect();
+    if !(turns.iter().all(|t| *t > EPS) || turns.iter().all(|t| *t < -EPS)) {
+        return None;
+    }
+    let m = WARP_STEPS;
+    // The patch's point a fraction `s` of the way from p0 to p1 and `t` from p0 to p3: straight along both.
+    let at = |i: usize, j: usize| {
+        let (s, t) = (i as f64 / m as f64, j as f64 / m as f64);
+        add(add(mul(p0, (1. - s) * (1. - t)), mul(p1, s * (1. - t))), add(mul(p2, s * t), mul(p3, (1. - s) * t)))
+    };
+    let mut vertices = points.to_vec();
+    let mut index = vec![vec![0; m + 1]; m + 1];
+    for (i, column) in index.iter_mut().enumerate() {
+        for (j, slot) in column.iter_mut().enumerate() {
+            *slot = match (i, j) {
+                (0, 0) => 0,
+                (i, 0) if i == m => 1,
+                (i, j) if i == m && j == m => 2,
+                (0, j) if j == m => 3,
+                _ => {
+                    vertices.push(at(i, j));
+                    vertices.len() - 1
+                }
+            };
+        }
+    }
+    // Counter-clockwise in (s, t) as the profile p0, p1, p2, p3 is, so each triangle winds as it does.
+    let mut triangles = Vec::with_capacity(2 * m * m);
+    for i in 0..m {
+        for j in 0..m {
+            let (a, b, c, d) = (index[i][j], index[i + 1][j], index[i + 1][j + 1], index[i][j + 1]);
+            triangles.push([a, b, c]);
+            triangles.push([a, c, d]);
+        }
+    }
+    // From p0 along to p1, up to p2, back to p3 and down to p0.
+    let mut rim = Vec::with_capacity(4 * m);
+    rim.extend((0..m).map(|i| index[i][0]));
+    rim.extend((0..m).map(|j| index[m][j]));
+    rim.extend((0..m).map(|k| index[m - k][m]));
+    rim.extend((0..m).map(|k| index[0][m - k]));
+    Some(Surface { vertices, triangles, rim })
+}
+/// Whether the way a profile extrudes when it is given none (square to it, turned to point up, else north, else east) runs
+/// the way its points wind (their right-hand normal); none when they don't wind, being in a line.
+pub fn sense(points: &[P3]) -> Option<bool> {
+    Some(dot(profile_normal(points).ok()?, super::frame::newell(points)?) > 0.)
+}
 pub fn patch(curve: &Curve) -> Result<Mesh, String> {
     if !curve.closed {
         return Err("Patch requires a closed curve chain".into());
     }
-    let vertices = curve.samples();
-    let faces = cap(&vertices)?;
-    Mesh { vertices, faces, closed: false }.checked()
+    let face = surface(&curve.samples())?;
+    Mesh { vertices: face.vertices, faces: face.triangles, closed: false }.checked()
 }
-pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>) -> Result<Mesh, String> {
+/// The solid a closed profile sweeps `distance` mm along `direction`, or, given none, square to the profile: up, else north,
+/// else east, unless `sense` says which way round its points' loop the family's goes (true: the way they wind), which a placed
+/// instance keeps. Its vertices are the profile's points, then their copies, then the points inside its faces.
+pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Mesh, String> {
     if !curve.closed {
         return Err("Extrude requires a closed curve chain".into());
     }
@@ -292,20 +381,35 @@ pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>) -> Result<Me
     }
     let base = curve.samples();
     let n = base.len();
-    let direction = unit(direction.unwrap_or(profile_normal(&base)?))?;
+    let direction = match direction {
+        Some(d) => unit(d)?,
+        None => {
+            let normal = profile_normal(&base)?;
+            match (sense, super::frame::newell(&base)) {
+                (Some(along), Some(winds)) if (dot(normal, winds) > 0.) != along => mul(normal, -1.),
+                _ => normal,
+            }
+        }
+    };
     let offset = mul(direction, distance);
+    let face = surface(&base)?;
+    let inside = face.vertices.len() - n;
+    // A flat profile's: its points, then their copies. A curved face's points inside it come after, the base's then the top's.
+    let bottom = |q: usize| if q < n { q } else { n + q };
+    let top = |q: usize| if q < n { n + q } else { n + inside + q };
     let mut vertices = base.clone();
     vertices.extend(base.iter().map(|p| add(*p, offset)));
-    let caps = cap(&base)?;
+    vertices.extend(face.vertices[n..].iter().copied());
+    vertices.extend(face.vertices[n..].iter().map(|p| add(*p, offset)));
     let mut faces = Vec::new();
-    for [a, b, c] in caps {
-        faces.push([a, c, b]);
-        faces.push([a + n, b + n, c + n]);
+    for [a, b, c] in &face.triangles {
+        faces.push([bottom(*a), bottom(*c), bottom(*b)]);
+        faces.push([top(*a), top(*b), top(*c)]);
     }
-    for i in 0..n {
-        let j = (i + 1) % n;
-        faces.push([i, j, j + n]);
-        faces.push([i, j + n, i + n]);
+    for (k, i) in face.rim.iter().enumerate() {
+        let j = face.rim[(k + 1) % face.rim.len()];
+        faces.push([bottom(*i), bottom(j), top(j)]);
+        faces.push([bottom(*i), top(j), top(*i)]);
     }
     Mesh { vertices, faces, closed: true }.checked()
 }

@@ -7468,6 +7468,7 @@ mod curtain;
 mod curtain_shapes;
 mod cut_geometry;
 mod dialog;
+mod divided_surfaces;
 mod dimensions;
 mod dims3d;
 mod display;

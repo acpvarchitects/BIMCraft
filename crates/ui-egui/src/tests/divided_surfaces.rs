@@ -1,0 +1,137 @@
+//! Divided surfaces in the window, as in Revit: Divide Surface on the Massing tab divides the side faces of the mass selected;
+//! Nodes on the Modify tab shows a surface's nodes; in the 3D view an adaptive panel's points clicked on nodes stand on them,
+//! square to the face and out of the mass; Repeat fills the grid with copies of the panel.
+use super::*;
+use bimcraft_core::adaptive::divided::{DividedSurface, Grid, PointHost};
+
+/// A mass 6 m by 4 m and 9 m tall and the four-point panel, on a screen wide enough for the 3D view.
+fn tower() -> (Harness<'static, BimApp>, Id) {
+    let mut h = app("");
+    h.set_size(vec2(1800., 1000.));
+    let s = &mut h.state_mut().session;
+    let mass = s.execute("mass", &json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "height": 9000})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    s.execute("family", &json!({"name": "Panel", "types": {"A": {}}, "adaptive": bimcraft_core::adaptive::four_point_panel()}))
+        .unwrap();
+    h.run();
+    (h, mass)
+}
+
+fn surfaces(h: &Harness<BimApp>) -> Vec<(Id, DividedSurface)> {
+    let m = &h.state().session.model;
+    m.elements
+        .iter()
+        .filter_map(|(id, e)| match e {
+            Element::DividedSurface(d) => Some((*id, d.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The south face divided six along and nine up, its nodes shown.
+fn south(h: &mut Harness<BimApp>, mass: Id) -> Id {
+    let made = h.state_mut().session.execute(
+        "divide_surface",
+        &json!({"mass": mass, "faces": [0], "u": {"number": 6}, "v": {"number": 9}, "nodes": true}),
+    );
+    h.run();
+    made.unwrap()["ids"][0].as_u64().unwrap()
+}
+
+fn grid(h: &Harness<BimApp>, surface: Id) -> Grid {
+    let m = &h.state().session.model;
+    let Some(Element::DividedSurface(d)) = m.elements.get(surface) else { panic!("a divided surface") };
+    Grid::of(m, d).unwrap()
+}
+
+fn panels(h: &Harness<BimApp>) -> Vec<Id> {
+    let m = &h.state().session.model;
+    m.elements.iter().filter(|(_, e)| matches!(e, Element::Component(_))).map(|(id, _)| *id).collect()
+}
+
+#[test]
+fn divide_surface_divides_the_side_faces_of_the_mass_selected_once() {
+    let (mut h, mass) = tower();
+    h.state_mut().selection = vec![mass];
+    press(&mut h, "Massing");
+    press(&mut h, "Divide Surface");
+    let made = surfaces(&h);
+    assert_eq!(made.iter().map(|(_, d)| d.face).collect::<Vec<_>>(), [0, 1, 2, 3], "{}", h.state().status.text);
+    assert!(made.iter().all(|(_, d)| !d.nodes && d.u.number == 10 && d.v.number == 10), "ten by ten, its nodes not shown");
+    assert_eq!(h.state().session.history().last().copied(), Some("Divide Surface"));
+    // Again: no face is left to divide, and it says so.
+    press(&mut h, "Divide Surface");
+    assert_eq!(surfaces(&h).len(), 4);
+    assert!(h.state().status.text.contains("divided already"), "{}", h.state().status.text);
+}
+
+#[test]
+fn nodes_shows_a_divided_surfaces_nodes_and_hides_them_again() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    h.state_mut().session.execute("modify", &json!({"id": surface, "nodes": false})).unwrap();
+    h.state_mut().selection = vec![surface];
+    h.run();
+    topmost(&mut h, "Modify");
+    topmost(&mut h, "Nodes");
+    let on = |h: &Harness<BimApp>| matches!(h.state().session.model.elements.get(surface), Some(Element::DividedSurface(d)) if d.nodes);
+    assert!(on(&h), "{}", h.state().status.text);
+    topmost(&mut h, "Nodes");
+    assert!(!on(&h));
+}
+
+#[test]
+fn a_panels_points_clicked_on_nodes_in_3d_stand_on_them_out_of_the_mass() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    press(&mut h, "Default 3D View");
+    h.state_mut().component = Some(("Panel".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    let g = grid(&h, surface);
+    let nodes = [(2, 3), (3, 3), (3, 4), (2, 4)];
+    for (k, (u, v)) in nodes.iter().enumerate() {
+        assert!(panels(&h).is_empty(), "nothing placed before the last point");
+        let at = h.state().screen3(g.point(*u, *v).unwrap());
+        click_at(&mut h, at);
+        if k < 3 {
+            assert_eq!(h.state().adaptive_hosts.len(), k + 1, "point {} on its node: {}", k + 1, h.state().status.text);
+        }
+    }
+    let placed = panels(&h);
+    assert_eq!(placed.len(), 1, "the fourth click places it: {}", h.state().status.text);
+    let m = &h.state().session.model;
+    let Some(Element::Component(c)) = m.elements.get(placed[0]) else { panic!("a component") };
+    let hosts = &c.adaptive.as_ref().unwrap().hosts;
+    let guid = m.guid(surface);
+    for (n, (u, v)) in (1..).zip(nodes) {
+        assert_eq!(hosts.get(&n), Some(&PointHost::Node { surface: guid, u, v }), "point {n}");
+    }
+    for (n, f) in m.adaptive_points(c) {
+        let (u, v) = nodes[n as usize - 1];
+        let want = g.point(u, v).unwrap();
+        assert!((0..3).all(|i| (f.origin[i] - want[i]).abs() < 1e-6), "point {n} at {:?}, its node at {want:?}", f.origin);
+    }
+    // The panel lies on the face, out of the mass: south of it.
+    let ys: Vec<f64> = m.component_pieces(c).iter().flat_map(|p| p.tris.iter().flatten().map(|q| q[1]).collect::<Vec<_>>()).collect();
+    assert!(ys.iter().all(|y| *y <= 1e-6) && ys.iter().any(|y| *y < -30.0), "{ys:?}");
+    assert!(h.state().adaptive_hosts.is_empty() && h.state().adaptive_clicks.is_empty());
+}
+
+#[test]
+fn repeat_fills_the_grid_with_copies_of_the_panel_selected() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    let node = |u: u32, v: u32| json!({"on": "node", "surface": surface, "u": u, "v": v});
+    let hosts = json!({"1": node(0, 0), "2": node(1, 0), "3": node(1, 1), "4": node(0, 1)});
+    let made = h.state_mut().session.execute("adaptive_place", &json!({"family": "Panel", "placements": [{"adaptive": {"hosts": hosts}}]}));
+    let panel = made.unwrap()["ids"][0].as_u64().unwrap();
+    h.state_mut().selection = vec![panel];
+    h.run();
+    topmost(&mut h, "Modify");
+    press(&mut h, "Repeat");
+    assert_eq!(panels(&h).len(), 6 * 9, "one on every cell: {}", h.state().status.text);
+    assert!(h.state().status.text.contains("53"), "{}", h.state().status.text);
+    assert_eq!(h.state().session.history().last().copied(), Some("Repeat"));
+}

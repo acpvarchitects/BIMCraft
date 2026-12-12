@@ -306,6 +306,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Extrusion height dragged with the 3D control | Depth in Properties | differs |
 | X-Ray, Add Edge, Add Profile, Dissolve, Lock Profiles, Edit Profile | no | missing |
 | A void cuts solids | yes | same |
+| A form on four points out of one plane is a smooth warped surface [guess] | Patch and Extrude span them with the surface straight both ways, in 8 by 8 cells, with no crease | same, to try in Revit |
 
 ### 2.4 The 3D control
 
@@ -320,13 +321,18 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 
 | Revit | BIMCraft today | Status |
 |---|---|---|
-| Click points in order, preview under the cursor | click points, in plan only | differs: no 3D, no preview |
+| Click points in order, preview under the cursor | click points, in a plan or in the 3D view | differs: no preview |
 | Esc after k points places with k | Esc forgets the points | **differs** |
-| Clicks host on faces, edges, points, nodes | snaps to other instances' points only | differs |
+| Clicks host on faces, edges, points, nodes | snaps to other instances' points; in the 3D view a click on a node shown puts the point on it (`hosts`), one on a face puts it there unhosted | differs: faces and edges don't host |
+| The order of the clicks sets which way an extrusion points (§1.9) | an extrusion keeps the side of its points' loop that the family gives it: clicked the other way round, a panel turns over | same, to try in Revit |
 | Points dragged in plan and 3D | numbered grips in plan | differs: no 3D |
 | Pick New Host, Flipped, Ctrl-drag copy | no | missing |
 | Shape handles dragged after placing | no | missing |
-| Divided path and surface, Repeat | no | missing |
+| Divide Surface: U and V grids on a face, nodes where the lines cross [unverified] | `divide_surface` on the side faces of masses: u and v lines by number (10 by default) or distance, nodes at their crossings, borders included; `modify` changes them | differs: side faces of masses only; no rotation, justification or offsets, no grid from levels or planes |
+| Surface patterns and tiles | no | missing |
+| Divide Path | no | missing |
+| A point placed on a node is hosted on it (§1.9) | `adaptive_place`'s `hosts`, a node by its numbers: the point follows the mass and the grid, and lets go where it stands when its node goes or it is dragged | same, to try in Revit |
+| Repeat: one element over the nodes [unverified] | `repeat`: a component of its own at every step across the grid, each following its own nodes | differs: separate components |
 | Batch placement (API) | `adaptive_place`, up to 1,000 in one undo step | same, and as a command |
 
 ## 3. Where we mean to do better
@@ -374,7 +380,9 @@ The data comes first: every interface step stands on it.
    - Placing in the 3D view.
    - Clicks host on faces, edges and points.
    - Flipped, Pick New Host, shape handles dragged.
-6. **Divided path and surface, and Repeat.**
+6. **Divided path and surface, and Repeat.** Done on 2026-12-12 for the side faces of masses: Divide Surface, points on its
+   nodes, and Repeat as separate components ([the write-up](areas/adaptive-families.md#divided-surfaces)). Left: Divide Path,
+   other faces and forms, surface patterns, and the grid's rotation, justification, offsets and levels; all of it to try in Revit.
 
 How the instance's axes follow from its points, and what each Orients to option gives on a sloped, a vertical and a curved host,
 were measured (§1.4). Still to try by hand in Revit, since the API cannot press Esc:

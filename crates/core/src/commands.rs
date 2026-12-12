@@ -98,7 +98,9 @@ pub static ALL: &[Command] = &[
         "adaptive_place",
         ui_msg!("Place Adaptive Instances"),
         &[],
-        "{family,type?,placements:[{adaptive:{frames,context?,bindings?},at?:[x,y],level?,angle?,offset?,params?}]} batch placement, up to 1000 instances, in one undo step. The frames are the project's (as adaptive_capture gives them): each instance builds on them wherever it stands, holding them in its own axes; `at` defaults to the first frame's point",
+        "{family,type?,placements:[{adaptive:{frames?,hosts?,context?,bindings?},at?:[x,y],level?,angle?,offset?,params?}]} batch placement, up to 1000 instances, in one undo step. The frames are the project's (as adaptive_capture gives them): each instance builds on them wherever it stands, holding them in its own axes; `at` defaults to the first frame's point. \
+         `hosts` puts points on a divided surface's nodes, by number: {\"1\": {on: node, surface, u, v}, …}; such a point stands on its node \
+         (its Z square to the face, out of the mass, its X along it) and follows it as the mass or the grid changes, and needs no frame",
         adaptive_place,
     ),
     edit(
@@ -106,8 +108,19 @@ pub static ALL: &[Command] = &[
         ui_msg!("Move Adaptive Point"),
         &[],
         "{id, number, to: [x,y,z]} adaptive point `number` of adaptive component `id` moved to project point `to`, its axes kept: \
-         what dragging its grip does",
+         what dragging its grip does. A point on a divided surface's node lets go of it",
         adaptive_move,
+    ),
+    edit(
+        "repeat",
+        ui_msg!("Repeat"),
+        &[],
+        "{id, step?: [along, up]} copies of adaptive component `id`, all of whose points stand on nodes of one divided surface, \
+         across that surface's grid: one at every shift of `step` nodes along and up (by default as many as the component spans \
+         each way, at least 1) that keeps all its points on nodes, skipping a place a component of its family and type \
+         stands on already; each copy on its own nodes, following them. At most 4096 copies, in one undo step. Returns ids, \
+         skipped, step",
+        crate::adaptive::divided::repeat,
     ),
     other(
         "adaptive_evaluate",
@@ -826,6 +839,21 @@ pub static ALL: &[Command] = &[
          point), or the `faces` given, as tall as the mass; its exterior finish on the edge, facing out (`location` changes \
          that line). Ordinary walls from then on",
         wall_by_face,
+    ),
+    edit(
+        "divide_surface",
+        ui_msg!("Divide Surface"),
+        &[],
+        "{mass, faces?: [face, …], u?, v?, nodes?} a divided surface on each side face of the mass given (numbered as \
+         `wall_by_face` numbers them), or on all of them: a grid of u lines, which run up the face and are spaced along it \
+         from its first corner, and v lines, which run across it and are spaced up it from its base. Each of `u` and `v` is \
+         {\"number\": n} (n equal divisions, 1 to 200; 10 by default) or {\"distance\": mm} (lines that far apart, measured \
+         across the face's middle, the rest split between its ends; 1000 by default), stored as {layout: number|distance, \
+         number, distance}. Its nodes, where the lines cross, borders included (node [i, j] on u line i and v line j), are \
+         where adaptive points stand (`adaptive_place` `hosts`), square to the face and out of the mass; `nodes: true` shows \
+         them, to place points on. A face is divided once; `modify` changes its `u`, `v` (one field of them at a time too) \
+         and `nodes`. It goes with its mass. Returns ids",
+        crate::adaptive::divided::divide,
     ),
     edit(
         "curtain_part",
@@ -5866,6 +5894,19 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
         }
         Element::NorthArrow(_) => {
             extra.insert("level".into(), json!(m.level_of(e)));
+        }
+        // Its nodes each way, and its lines' places along and up its face, as fractions of the way.
+        Element::DividedSurface(d) => {
+            if let Some(g) = crate::adaptive::divided::Grid::of(m, d) {
+                extra.insert("grid".into(), json!(g.size()));
+                extra.insert("corners".into(), json!(g.corners));
+                extra.insert("u_lines".into(), json!(g.u));
+                extra.insert("v_lines".into(), json!(g.v));
+            }
+            extra.insert("mass_id".into(), json!(m.elements.id(d.mass)));
+            let guid = m.guid(id);
+            let on: Vec<Id> = m.lookup().referrers(&guid).collect();
+            extra.insert("hosting".into(), json!(on));
         }
         // Its size and its edges (numbered as `scope_box_edge` takes them), and what follows it.
         Element::ScopeBox(b) => {
@@ -26236,6 +26277,8 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         }
         Element::RoomSeparator(rs) => (rs.start, rs.end) = (f(rs.start), f(rs.end)),
         Element::PropertyLine(pl) => pl.points.iter_mut().for_each(|q| *q = f(*q)),
+        // It is where its mass's face is: the mass moves it.
+        Element::DividedSurface(_) => {}
         // Its outline goes; what is on it keeps its own place and follows its new boundary (`scope_box::keep`).
         Element::ScopeBox(b) => {
             b.outline.iter_mut().for_each(|q| *q = micron(f(*q)));
@@ -27063,6 +27106,11 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
             Element::Component(cp)
                 if cp.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && copying_guids.contains(&h.host.guid())) => {}
             ref e if panel(e) => {}
+            // A divided surface is its mass's face's: it comes with a copy of its mass (below), and alone is no copy.
+            Element::DividedSurface(d) if copying_guids.contains(&d.mass) => {}
+            Element::DividedSurface(_) => {
+                return Err(bad(c, "a divided surface is its mass's face's: copy the mass, and its divided surfaces come with it"));
+            }
             e @ (Element::Dimension(_) | Element::Tag(_) | Element::Spot(_)) => notes.push((id, e)),
             e => copies.push((id, e)),
         }
@@ -27073,11 +27121,22 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
         .filter(|(_, e)| match e {
             Element::Door(o) | Element::Window(o) => copying_guids.contains(&o.host),
             Element::Railing(r) => r.host.is_some_and(|h| copying_guids.contains(&h)),
+            Element::DividedSurface(d) => copying_guids.contains(&d.mass),
             e => panel(e),
         })
         .map(|(&id, e)| {
             let mut e = e.clone();
             match &mut e {
+                // A mirrored mass runs its outline round the other way: the same face has another number on it.
+                Element::DividedSurface(d) if mo.mirror => {
+                    let n = match m.elements.get(d.mass) {
+                        Some(Element::Mass(ms)) => ms.boundary.len(),
+                        _ => 0,
+                    };
+                    if d.face < n {
+                        d.face = (2 * n - 2 - d.face) % n;
+                    }
+                }
                 // On a mirrored copy, which runs back the other way: from its other end, on the other jamb.
                 Element::Door(o) | Element::Window(o) if mo.mirror => {
                     o.offset = m.wall(o.host).map_or(o.offset, |w| Axis::of(w).length() - o.offset);
@@ -27140,6 +27199,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
                 }
             }
             Element::Wall(Wall { panel_of: Some(q), .. }) => q.host = hosts.get(&q.host).copied().unwrap_or(q.host),
+            Element::DividedSurface(d) => d.mass = hosts.get(&d.mass).copied().unwrap_or(d.mass),
             Element::Door(o) | Element::Window(o) => {
                 o.host = hosts.get(&o.host).copied().unwrap_or(o.host);
                 o.mark = next_number(m.elements.values().filter_map(|e| match e {
@@ -27150,10 +27210,11 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
             }
             _ => {}
         }
-        // A copy is no mass's floor or face.
+        // A copy is no mass's floor or face, and stands on no divided surface's nodes: on its original's, it would stand on them.
         if let Some(params) = e.params_mut() {
             massing::detach(params);
         }
+        crate::adaptive::divided::detach(&mut e);
         // A group's copy places its members anew (`groups::keep`).
         crate::groups::commands::as_copy(&mut e);
         let id = m.insert(e);
@@ -29242,6 +29303,8 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 Some(Element::Railing(r)) => r.host.is_some_and(|h| gone.contains(&h)),
                 Some(Element::Rebar(rb)) => rb.host.is_some_and(|h| gone.contains(&h)),
                 Some(Element::Component(cp)) => cp.host.is_some_and(|h| gone.contains(&h.host.guid())),
+                // A divided surface goes with its mass.
+                Some(Element::DividedSurface(d)) => gone.contains(&d.mass),
                 // A shared nested instance's element goes with its host.
                 Some(Element::Nested(n)) => gone.contains(&n.host),
                 Some(Element::PlanView(v)) => gone.contains(&v.level) || v.parent.is_some_and(|p| gone.contains(&p)),
@@ -29332,8 +29395,12 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
             Some(Element::Railing(r)) => r.hosts.iter().any(|g| gone.contains(g)),
             // A 3D view whose work plane's level goes sketches on the lowest level again.
             Some(Element::View3D(v)) => v.work_plane.as_ref().is_some_and(|wp| wp.level.is_some_and(|l| gone.contains(&l))),
-            // A board supplied by one that goes is left without a supply.
-            Some(Element::Component(c)) => c.panel.as_ref().and_then(|p| p.supply_from).is_some_and(|up| gone.contains(&up)),
+            // A board supplied by one that goes is left without a supply; points on the nodes of a divided surface that goes
+            // let go of them.
+            Some(e @ Element::Component(c)) => {
+                c.panel.as_ref().and_then(|p| p.supply_from).is_some_and(|up| gone.contains(&up))
+                    || crate::adaptive::divided::stands_on(e, &gone)
+            }
             // A circuit loses the devices that go, and stays, a spare, when none is left.
             Some(Element::Circuit(x)) => x.devices.iter().any(|d| gone.contains(d)),
             // A framing system loses the members that go; a member gone directly leaves its system.
@@ -29434,6 +29501,9 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 {
                     p.supply_from = None;
                 }
+                if let Some(a) = &mut c.adaptive {
+                    a.hosts.retain(|_, h| !gone.contains(&h.surface()));
+                }
             }
             Some(Element::Circuit(x)) => x.devices.retain(|d| !gone.contains(d)),
             // A system loses the members that go; a member gone directly leaves its system.
@@ -29466,6 +29536,7 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
                         Element::Railing(r) => r.host.is_some_and(|h| gone.contains(&h)),
                         Element::Rebar(rb) => rb.host.is_some_and(|h| gone.contains(&h)),
                         Element::Component(cp) => cp.host.is_some_and(|h| gone.contains(&h.host.guid())),
+                        Element::DividedSurface(d) => gone.contains(&d.mass),
                         Element::Nested(n) => gone.contains(&n.host),
                         // A circuit hangs on its board.
                         Element::Circuit(x) => gone.contains(&x.panel),
@@ -29542,11 +29613,17 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
     for (id, guid, e) in m.elements.with_guids() {
         if let Element::Component(c) = e
             && !gone.contains(&guid)
-            && c.panel.as_ref().and_then(|p| p.supply_from).is_some_and(|up| gone.contains(&up))
+            && (c.panel.as_ref().and_then(|p| p.supply_from).is_some_and(|up| gone.contains(&up))
+                || crate::adaptive::divided::stands_on(e, &gone))
         {
             let mut c = c.clone();
-            if let Some(p) = &mut c.panel {
+            if let Some(p) = &mut c.panel
+                && p.supply_from.is_some_and(|up| gone.contains(&up))
+            {
                 p.supply_from = None;
+            }
+            if let Some(a) = &mut c.adaptive {
+                a.hosts.retain(|_, h| !gone.contains(&h.surface()));
             }
             unfed.push((id, c));
         }
@@ -31815,6 +31892,8 @@ fn adaptive_move(s: &mut Session, p: &Value) -> R {
     let world = crate::adaptive::Frame { origin: to, ..local.from_local(axes, mirrored)? };
     let mut next = placement;
     next.frames.insert(number, world.into_local(axes, mirrored).map_err(|e| bad(c, e))?);
+    // Dragged off its node, a point lets go of it.
+    next.hosts.remove(&number);
     if let Some(Element::Component(comp)) = s.model_mut().elements.get_mut(id) {
         comp.adaptive = Some(next);
     }
@@ -31840,11 +31919,15 @@ fn adaptive_place(s: &mut Session, p: &Value) -> R {
         if let Some(t) = p.get("type") {
             args["type"] = t.clone();
         }
-        let world: crate::adaptive::Placement = match args.get("adaptive") {
+        let mut world: crate::adaptive::Placement = match args.get("adaptive") {
             Some(v) if !v.is_null() => serde_json::from_value(v.clone()).map_err(|e| format!("adaptive_place: adaptive: {e}"))?,
-            _ => return Err("adaptive_place: each instance needs explicit adaptive frames".into()),
+            _ => return Err("adaptive_place: each instance needs explicit adaptive frames, or hosts".into()),
         };
-        let Some(first) = world.frames.values().next() else { return Err("adaptive_place: adaptive frames are empty".into()) };
+        // A point on a node stands where the node is, its Z square to the face.
+        crate::adaptive::divided::place(&s.model, &mut world).map_err(|e| format!("adaptive_place: {e}"))?;
+        let Some(first) = world.frames.values().next() else {
+            return Err("adaptive_place: give each instance its points' frames, or the nodes they stand on (hosts)".into());
+        };
         if args.get("at").is_none_or(Value::is_null) {
             args["at"] = json!([first.origin[0], first.origin[1]]);
         }

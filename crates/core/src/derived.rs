@@ -187,6 +187,7 @@ pub const RARE: &[&str] = &[
     "viewport",
     "planview",
     "scopebox",
+    "dividedsurface",
     "section",
     "elevation",
     "detail",

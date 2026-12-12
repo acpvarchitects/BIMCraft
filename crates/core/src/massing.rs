@@ -248,6 +248,7 @@ pub(crate) fn mirrored_with_lookup(m: &mut Model, mass: Id, lookup: &crate::deri
             mark.insert("face".into(), Value::from(mirrored));
         }
     }
+    crate::adaptive::divided::mirrored(m, guid, n, lookup);
 }
 
 /// The outline of a lofted mass a fraction `t` of the way up, from `bottom` (0) to `top` (1): each corner that far along its

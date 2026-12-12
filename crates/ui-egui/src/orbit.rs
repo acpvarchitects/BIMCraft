@@ -2400,6 +2400,10 @@ impl BimApp {
         };
         // Place on Face: the Component tool placing a work plane-based family on the face clicked.
         let placing_on_face = matches!(self.tool, Tool::Component) && self.place_on_face && self.placing_on_work_plane();
+        // An adaptive component's points, clicked one by one (on the nodes shown, another instance's points or a face), and
+        // those clicked so far.
+        let adaptive3d = self.adaptive_count().is_some();
+        let adaptive_clicked = self.adaptive_clicks.clone();
         // Site's points the view shows, and which is selected: read before the view's state is borrowed.
         let shown_points = self.points_in_3d();
         let mut lit_ids = self.lit_selection();
@@ -3261,7 +3265,10 @@ impl BimApp {
             let f = snap3d(&model, &cam, px(at), ppp, q, plane, &from, shift, &snaps);
             Some(([f.at.0, f.at.1, plane.z], plane, f))
         };
-        if let Some((q, plane, found)) = hover.filter(|_| drawing && o.drag.is_none()).and_then(|at| aimed(&o.picker, at))
+        // Over a node an adaptive point would go on, the node shows it (`divided::paint_nodes`), not a point on a face.
+        let on_node = |at: &Pos2| adaptive3d && crate::divided::node_at(&model, &cam, &screen, *at).is_some();
+        if let Some((q, plane, found)) =
+            hover.filter(|at| drawing && o.drag.is_none() && !on_node(at)).and_then(|at| aimed(&o.picker, at))
             && let at = screen(q)
             && at.is_finite()
         {
@@ -3287,6 +3294,16 @@ impl BimApp {
                 None => t(kind.name()).to_string(),
             };
             crate::canvas::tag(&p, at + vec2(12.0, 14.0), egui::Align2::LEFT_TOP, name);
+        }
+        // The nodes divided surfaces show, the one an adaptive point would go on ringed, and the adaptive points clicked so far.
+        crate::divided::paint_nodes(&p, &model, &cam, &screen, hover, adaptive3d);
+        for (k, q) in adaptive_clicked.iter().enumerate() {
+            let s = screen(*q);
+            if s.is_finite() {
+                p.circle_filled(s, 4.0, pal().accent);
+                let n = (k + 1).to_string();
+                p.text(s + vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, n, egui::FontId::proportional(13.0), pal().accent);
+            }
         }
         // Where a click lands on the floor being shaped, in plan: a point or corner within reach of it, else on an edge within
         // reach (the edge, to light up), else its top there.
@@ -3461,6 +3478,24 @@ impl BimApp {
             under.and_then(|u| Some((u.id, model.face_role(u.id, u.at, u.normal)?, u.at)))
         });
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
+        // An adaptive component's next point: the node shown under the click, else another instance's point within reach,
+        // else where a drawing tool's point goes, else the point of the face under the click.
+        let adaptive_pick = click.filter(|_| adaptive3d).and_then(|at| {
+            if let Some((q, node)) = crate::divided::node_at(&model, &cam, &screen, at) {
+                return Some((q, Some(node), crate::divided::node_level(&model, node.0)));
+            }
+            let near = BimApp::adaptive_snaps(&model)
+                .into_iter()
+                .map(|q| (q, screen(q).distance(at)))
+                .filter(|(_, d)| d.is_finite() && *d <= crate::divided::REACH)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(q, _)| q);
+            match (near, &target) {
+                (Some(q), _) => Some((q, None, None)),
+                (None, Some((q, plane, _))) => Some((*q, None, Some(plane.level))),
+                (None, None) => surface(&o.picker, &cam, at).map(|s| (s.at, None, None)),
+            }
+        });
         let roof_edge_hit =
             click.and_then(|at| self.roof_edge_edit.as_ref().and_then(|edit| edit.hit(at, |q| on_screen(&cam, rect, ppp, q))));
         if let Some(edit) = &self.roof_edge_edit {
@@ -3489,6 +3524,13 @@ impl BimApp {
             },
             // Nothing under the cursor: nothing to take down, or to paint.
             Some(None) if demolish || paint || unpaint => {}
+            Some(_) if adaptive3d => match adaptive_pick {
+                Some((q, node, level)) => self.adaptive_point(q, node, level),
+                None => {
+                    self.status =
+                        Status { text: t("Click a node of a divided surface, a face or another instance's point.").into(), error: true }
+                }
+            },
             Some(_) if on_face => match face_target.flatten() {
                 Some((id, face, at)) => self.place_component_on_face(id, face, at),
                 None => {
