@@ -192,13 +192,15 @@ fn narrow_rounded_crests_survive_changes_in_heading_and_grid_position() {
 }
 
 #[test]
-fn a_step_keeps_the_raised_face_when_it_covers_more_than_the_lower_face() {
+fn a_vertical_step_selects_the_face_nearest_the_model() {
     let size = P2(4000.0, 1000.0);
     for (profile, start, run, rise) in [("rounded", 1250.0, 300.0, 150.0), ("linear", 1900.0, 150.0, 110.0)] {
-        // The rounded step has a long upper face. The linear step's upper
-        // face occupies less than half the chart but exceeds the lower face.
         let sin = 60.0_f64.to_radians().sin();
         let end = start + if profile == "rounded" { run * sin } else { run };
+        // The raised face is larger in both profiles and covers more than half
+        // the chart in the rounded profile. Its depth is +90 or +50 mm while
+        // the lower face stays at -60 mm.
+        assert!(size.0 - end > start);
         let points = (0..=4000).step_by(5).flat_map(|u: i32| {
             (0..=1000).step_by(10).map(move |v| {
                 let at = P2(f64::from(u), f64::from(v));
@@ -215,12 +217,13 @@ fn a_step_keeps_the_raised_face_when_it_covers_more_than_the_lower_face() {
             })
         });
         let fit = orientation::Orientation::measure(size, points.clone());
-        let lower = points.clone().filter(|&(at, _)| at.0 < start - 125.0);
-        assert!(lower.filter(|&(at, depth)| fit.accepts(at, depth)).count() == 0, "kept returns on the lower face of the {profile} step");
-        let upper = points.filter(|&(at, _)| at.0 > end);
-        let retained = upper.clone().filter(|&(at, depth)| fit.accepts(at, depth)).count();
-        let total = upper.count();
-        assert!(retained * 100 >= 95 * total, "{profile} step kept {retained} of {total} upper-face returns");
+        let lower_is_nearer = profile == "rounded";
+        let expected = points.clone().filter(|&(at, _)| if lower_is_nearer { at.0 < start - 125.0 } else { at.0 > end });
+        let rejected = points.filter(|&(at, _)| if lower_is_nearer { at.0 > end } else { at.0 < start - 125.0 });
+        let retained = expected.clone().filter(|&(at, depth)| fit.accepts(at, depth)).count();
+        let total = expected.count();
+        assert!(retained * 100 >= 95 * total, "{profile} step kept {retained} of {total} returns on the nearer face");
+        assert!(rejected.filter(|&(at, depth)| fit.accepts(at, depth)).count() == 0, "{profile} step kept returns on the farther face");
     }
 }
 
@@ -271,7 +274,7 @@ fn a_rotated_planar_step_and_curved_junction_select_different_wall_faces() {
 #[test]
 fn a_square_step_can_fall_exactly_between_evidence_cells() {
     let size = P2(1000.0, 500.0);
-    for (width, height) in [(625.0, 110.0), (250.0, 110.0), (625.0, 80.0)] {
+    for (width, height) in [(625.0, 110.0), (250.0, 110.0), (625.0, 100.0), (625.0, 80.0)] {
         let points = (0..200).flat_map(|u| {
             (0..100).map(move |v| {
                 let at = P2(2.0 + f64::from(u) * 5.0, 2.0 + f64::from(v) * 5.0);
@@ -281,8 +284,7 @@ fn a_square_step_can_fall_exactly_between_evidence_cells() {
         });
         let fit = orientation::Orientation::measure(size, points.clone());
         for (at, depth) in points {
-            let on_majority = (depth > 60.0) == (width > size.0 * 0.5);
-            assert_eq!(fit.accepts(at, depth), height <= 100.0 || on_majority);
+            assert_eq!(fit.accepts(at, depth), height <= 100.0 || depth == 60.0, "{width} mm wide, {height} mm rise at {at:?}");
         }
     }
 }
@@ -296,8 +298,229 @@ fn an_unrelated_crossing_does_not_hide_a_square_step() {
     let mut crossing =
         (60..260).step_by(2).flat_map(|d| (100..350).step_by(2).map(move |v| (P2(650.0 + f64::from(d - 60), f64::from(v)), f64::from(d))));
     let fit = orientation::Orientation::measure(size, wall.clone().chain(crossing.clone()));
-    assert!(wall.all(|(at, depth)| fit.accepts(at, depth) == (at.0 >= 1500.0)));
-    assert!(crossing.all(|(at, depth)| !fit.accepts(at, depth)));
+    assert!(wall.all(|(at, depth)| fit.accepts(at, depth) == (at.0 < 1500.0)));
+    // At its attachment the crossing shares the retained wall plane.
+    assert!(crossing.all(|(at, depth)| depth < 80.0 || !fit.accepts(at, depth)));
+}
+
+fn planar_returns(
+    width: std::ops::Range<i32>,
+    height: std::ops::Range<i32>,
+    depth: f64,
+    spacing: usize,
+) -> impl Iterator<Item = (P2, f64)> + Clone {
+    let half_step = spacing as i32 / 2;
+    (width.start + half_step..width.end)
+        .step_by(spacing)
+        .flat_map(move |u| (height.start + half_step..height.end).step_by(spacing).map(move |v| (P2(f64::from(u), f64::from(v)), depth)))
+}
+
+fn check_horizontal_bands(bands: &[(i32, i32, usize)], reference: usize) {
+    let width = 1200;
+    let height: i32 = bands.iter().map(|&(height, _, _)| height).sum();
+    let mut points = Vec::new();
+    let mut bottom = 0;
+    for (i, &(height, rise, spacing)) in bands.iter().enumerate() {
+        let top = bottom + height;
+        points.extend(planar_returns(0..width, bottom..top, 60.0 + f64::from(rise), spacing));
+        if let Some(&(_, next_rise, _)) = bands.get(i + 1) {
+            let riser = rise.min(next_rise) + 5..rise.max(next_rise);
+            points.extend(
+                (0..width)
+                    .step_by(10)
+                    .flat_map(|u| riser.clone().step_by(5).map(move |rise| (P2(f64::from(u), f64::from(top)), 60.0 + f64::from(rise)))),
+            );
+        }
+        bottom = top;
+    }
+    let fit = orientation::Orientation::measure(P2(f64::from(width), f64::from(height)), points.into_iter());
+    let mut bottom = 0;
+    for (i, &(height, rise, spacing)) in bands.iter().enumerate() {
+        let top = bottom + height;
+        // Check the planar interiors separately from mixed cells at each riser.
+        let interior = f64::from(bottom + 75)..f64::from(top - 75);
+        for (at, depth) in planar_returns(0..width, bottom..top, 60.0 + f64::from(rise), spacing).filter(|(at, _)| interior.contains(&at.1))
+        {
+            assert_eq!(fit.accepts(at, depth), i == reference, "bands {bands:?}, {rise} mm rise at {at:?}");
+        }
+        bottom = top;
+    }
+}
+
+#[test]
+fn a_full_width_plinth_selects_the_larger_face() {
+    for (height, reference) in [(1200, 1), (1560, 0), (1800, 0)] {
+        check_horizontal_bands(&[(height, 120, 10), (3000 - height, 0, 10)], reference);
+    }
+}
+
+#[test]
+fn a_partial_width_plinth_selects_the_face_nearest_the_model() {
+    let size = P2(2000.0, 2000.0);
+    // The plinth covers 60% of the wall area, with measured wall at both ends.
+    let planes = planar_returns(0..2000, 0..2000, 60.0, 10).map(|(at, depth)| {
+        let raised = (250.0..1750.0).contains(&at.0) && at.1 < 1600.0;
+        (at, if raised { 180.0 } else { depth })
+    });
+    let risers = (65..180).step_by(5).flat_map(|depth| {
+        let depth = f64::from(depth);
+        let top = (250..1750).step_by(10).map(move |u| (P2(f64::from(u), 1600.0), depth));
+        let sides = (0..1600).step_by(10).flat_map(move |v| [250.0, 1750.0].into_iter().map(move |u| (P2(u, f64::from(v)), depth)));
+        top.chain(sides)
+    });
+    let fit = orientation::Orientation::measure(size, planes.clone().chain(risers));
+    for (at, depth) in planes {
+        // Check the planar interiors separately from mixed cells at each riser.
+        if (at.1 - 1600.0).abs() >= 75.0 && (at.0 - 250.0).abs() >= 75.0 && (at.0 - 1750.0).abs() >= 75.0 {
+            assert_eq!(fit.accepts(at, depth), depth == 60.0, "{depth} mm depth at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stack_of_horizontal_bands_selects_the_largest_face_and_breaks_ties_by_depth() {
+    for ([bottom, middle, top], reference) in [([40, 30, 30], 0), ([45, 10, 45], 2), ([50, 30, 20], 0), ([30, 40, 30], 1)] {
+        check_horizontal_bands(&[(bottom * 30, 240, 10), (middle * 30, 120, 10), (top * 30, 0, 10)], reference);
+    }
+}
+
+#[test]
+fn a_plinth_sampling_density_does_not_determine_its_area() {
+    for upper_spacing in [20, 40] {
+        check_horizontal_bands(&[(1200, 120, 5), (1800, 0, upper_spacing)], 1);
+        check_horizontal_bands(&[(1800, 120, 5), (1200, 0, upper_spacing)], 0);
+    }
+}
+
+#[test]
+fn a_stepped_pier_measures_each_rise_from_the_wall_face() {
+    let size = P2(1600.0, 500.0);
+    for rise in [60, 90] {
+        let faces = [
+            (0..500, 60.0, true),
+            (500..650, f64::from(60 + rise), true),
+            (650..950, f64::from(60 + 2 * rise), false),
+            (950..1100, f64::from(60 + rise), true),
+            (1100..1600, 60.0, true),
+        ];
+        let planes = faces.iter().flat_map(|(width, depth, _)| planar_returns(width.clone(), 0..500, *depth, 5));
+        let risers = [(500, 60), (650, 60 + rise), (950, 60 + rise), (1100, 60)].into_iter().flat_map(|(u, base)| {
+            (0..500)
+                .step_by(10)
+                .flat_map(move |v| (base + 5..base + rise).step_by(5).map(move |depth| (P2(f64::from(u), f64::from(v)), f64::from(depth))))
+        });
+        let fit = orientation::Orientation::measure(size, planes.chain(risers));
+        for (width, depth, expected) in faces {
+            let interior = width.start + 40..width.end - 40;
+            for (at, depth) in planar_returns(interior, 0..500, depth, 5) {
+                assert_eq!(fit.accepts(at, depth), expected, "{rise} mm risers, {depth} mm depth at {at:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn horizontal_bands_use_measured_area_and_preserve_a_narrow_middle_course() {
+    // Each 62.5 mm row is sampled at ten heights, with a clear step at the row boundary.
+    for (rows, lower, middle, missing, expected) in [(49, 25, 0, 0, 300.0), (50, 26, 1, 0, 300.0), (48, 26, 0, 5, 60.0)] {
+        let size = P2(1250.0, f64::from(rows) * 62.5);
+        let returns = (0..200).flat_map(|x| {
+            (0..10 * rows).filter_map(move |y| {
+                let raised = y < 10 * lower;
+                // Five unobserved columns in the longer course make its measured area smaller.
+                if raised && (7..7 + missing).contains(&(x / 10)) {
+                    return None;
+                }
+                let depth = if raised {
+                    300.0
+                } else if y < 10 * (lower + middle) {
+                    180.0
+                } else {
+                    60.0
+                };
+                Some((P2((f64::from(x) + 0.5) * 6.25, (f64::from(y) + 0.5) * 6.25), depth))
+            })
+        });
+        let fit = orientation::Orientation::measure(size, returns);
+        for (at, depth) in [(P2(300.0, 300.0), 300.0), (P2(300.0, 2700.0), 60.0)] {
+            assert_eq!(fit.accepts(at, depth), depth == expected, "{rows} rows, {missing} missing columns at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_horizontal_step_does_not_hide_a_smooth_bow_in_the_main_face() {
+    let size = P2(4000.0, 3000.0);
+    let points = planar_returns(0..4000, 0..3000, 60.0, 10).map(|(at, base)| {
+        let radius = (at - P2(2000.0, 2000.0)).length();
+        let bow = 75.0 * (1.0 + (std::f64::consts::PI * (radius / 750.0).min(1.0)).cos());
+        (at, if at.1 < 750.0 { base + 120.0 } else { base + bow })
+    });
+    let fit = orientation::Orientation::measure(size, points.clone());
+    for (at, depth) in points {
+        if at.1 < 650.0 || at.1 > 850.0 {
+            assert_eq!(fit.accepts(at, depth), at.1 > 850.0, "depth {depth} at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn the_nearer_face_wins_at_a_sparse_vertical_step() {
+    let points = planar_returns(0..2000, 0..1000, 60.0, 40).map(|(at, base)| (at, if at.0 < 750.0 { base } else { base + 120.0 }));
+    let fit = orientation::Orientation::measure(P2(2000.0, 1000.0), points.clone());
+    for (at, depth) in points {
+        assert_eq!(fit.accepts(at, depth), depth == 60.0, "depth {depth} at {at:?}");
+    }
+}
+
+#[test]
+fn a_single_cell_can_cover_a_wall_ledge_and_deep_front() {
+    let points = planar_returns(0..1000, 0..500, 60.0, 3).map(|(at, base)| {
+        let rise = if at.0 < 516.0 {
+            0.0
+        } else if at.0 < 547.0 {
+            60.0
+        } else {
+            120.0
+        };
+        (at, base + rise)
+    });
+    let fit = orientation::Orientation::measure(P2(1000.0, 500.0), points.clone());
+    for (at, depth) in points {
+        assert_eq!(fit.accepts(at, depth), depth <= 120.0, "depth {depth} at {at:?}");
+    }
+}
+
+#[test]
+fn a_noisy_wall_with_an_overlapping_oblique_return_keeps_both_sides() {
+    let mut seed = 0x1234567_u64;
+    let mut uniform = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let mut points = Vec::new();
+    for x in (0..=4000).step_by(10) {
+        for y in (0..=3000).step_by(10) {
+            let at = P2((f64::from(x) + 0.5 * uniform()).min(4000.0), (f64::from(y) + 0.5 * uniform()).min(3000.0));
+            let noise = 2.0 * (-2.0 * uniform().max(1e-12).ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
+            if !(1940.0..2000.0).contains(&at.0) {
+                points.push((at, 60.0 + noise));
+            }
+        }
+    }
+    let wall = points.len();
+    // A crossing covers some of the masonry without replacing the wall beyond it.
+    for depth in (62..=250).step_by(5).map(f64::from) {
+        for y in (0..=3000).step_by(10) {
+            points.push((P2(1940.0 + depth, (f64::from(y) + uniform()).min(3000.0)), depth));
+        }
+    }
+    let fit = orientation::Orientation::measure(P2(4000.0, 3000.0), points.iter().copied());
+    let retained = points[..wall].iter().filter(|&&(at, depth)| fit.accepts(at, depth)).count();
+    assert!(retained * 100 >= 99 * wall, "retained {retained} of {wall} wall returns");
+    assert!(points[wall..].iter().all(|&(at, depth)| depth < 80.0 || !fit.accepts(at, depth)));
 }
 
 fn wall() -> (Session, Id, PointCloud) {

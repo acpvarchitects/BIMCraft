@@ -679,35 +679,60 @@ fn a_fit_takes_the_median_of_every_match_in_the_cell_regardless_of_scan_encoding
 }
 
 #[test]
-fn a_fit_uses_the_larger_surface_when_the_lower_surface_has_more_points() {
+fn a_fit_uses_the_larger_plinth_when_the_upper_wall_has_more_points() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = session();
     let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
     let mut uniform = scan_uniform();
-    // The raised surface covers 2500 of the 4000 mm wall. Scan the lower
-    // surface more densely so that it has more returns despite its smaller area.
-    let mut samples = noisy_wall_scan(3000, 5, &mut uniform, |u, _| !(1150.0..=3650.0).contains(&u));
-    let lower_count = samples.iter().filter(|[u, _, _]| *u < 1000.0 || *u > 3800.0).count();
-    for [u, y, _] in &mut samples {
-        *y += 110.0 * ((*u - 1000.0).min(3800.0 - *u) / 150.0).clamp(0.0, 1.0);
-    }
-    let raised = noisy_wall_scan(3000, 10, &mut uniform, |u, _| (1150.0..=3650.0).contains(&u));
-    assert!(lower_count > raised.len());
-    samples.extend(raised.into_iter().map(|[u, y, v]| [u, y + 110.0, v]));
-    let cloud = placed_scan(&mut s, &dir.path().join("raised-main-wall.xyz"), samples);
+    // The plinth covers 60% of the wall area. The denser upper scan still has more points.
+    let mut samples = noisy_wall_scan(3000, 10, &mut uniform, |_, v| v >= 1800.0);
+    let plinth = noisy_wall_scan(3000, 20, &mut uniform, |_, v| v < 1800.0);
+    assert!(samples.len() > plinth.len());
+    samples.extend(plinth.into_iter().map(|[u, y, v]| [u, y + 120.0, v]));
+    samples.extend((0..=4000).step_by(10).flat_map(|u| (215..330).step_by(5).map(move |y| [f64::from(u), f64::from(y), 1800.0])));
+    let cloud = placed_scan(&mut s, &dir.path().join("plinth.xyz"), samples);
     run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
     let w = wall_of(&s, id);
     let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
-    for u in (1250..=3500).step_by(250).map(f64::from) {
+    for u in [250.0, 1000.0, 2000.0, 3000.0, 3750.0] {
+        for v in [250.0, 750.0, 1500.0] {
+            let at = P2(u, v);
+            let control = controls.iter().find(|p| p.at == at).unwrap_or_else(|| panic!("missing plinth control at {at:?}"));
+            assert!(near(control.z, 180.0, 4.0), "plinth control at {at:?} is {} mm", control.z);
+        }
+    }
+    assert!(controls.iter().all(|p| p.at.1 < 1925.0), "authored controls in the sampled upper wall away from the riser");
+}
+
+#[test]
+fn a_fit_uses_the_nearer_face_at_a_vertical_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let id = wall(&mut s, [0.0, 0.0], [4000.0, 0.0]);
+    let mut uniform = scan_uniform();
+    // The projecting face covers 2500 of the 4000 mm wall and has more returns.
+    let mut samples = noisy_wall_scan(3000, 10, &mut uniform, |u, _| !(1150.0..=3650.0).contains(&u));
+    let lower_count = samples.iter().filter(|[u, _, _]| *u < 1000.0 || *u > 3800.0).count();
+    for [u, y, _] in &mut samples {
+        *y += 120.0 * ((*u - 1000.0).min(3800.0 - *u) / 150.0).clamp(0.0, 1.0);
+    }
+    let raised = noisy_wall_scan(3000, 10, &mut uniform, |u, _| (1150.0..=3650.0).contains(&u));
+    assert!(raised.len() > lower_count);
+    samples.extend(raised.into_iter().map(|[u, y, v]| [u, y + 120.0, v]));
+    let cloud = placed_scan(&mut s, &dir.path().join("vertical-step.xyz"), samples);
+    run(&mut s, FIT, json!({"id": id, "face": "exterior", "cloud": cloud, "spacing": 125, "reach": 250}));
+    let w = wall_of(&s, id);
+    let controls = &w.shape.exterior.as_ref().unwrap().points().unwrap().points;
+    for u in [250.0, 500.0, 750.0, 3875.0, 4000.0] {
         for v in [250.0, 1500.0, 2750.0] {
             let at = P2(u, v);
-            let control = controls.iter().find(|p| p.at == at).unwrap_or_else(|| panic!("missing raised wall control at {at:?}"));
-            assert!(near(control.z, 170.0, 4.0), "raised wall control at {at:?} is {} mm", control.z);
+            let control = controls.iter().find(|p| p.at == at).unwrap_or_else(|| panic!("missing nearer wall control at {at:?}"));
+            assert!(near(control.z, 60.0, 4.0), "nearer wall control at {at:?} is {} mm", control.z);
         }
     }
     assert!(
-        controls.iter().all(|p| p.at.0 > 875.0 && p.at.0 < 3875.0),
-        "authored controls in the sampled lower surface away from the transitions"
+        controls.iter().all(|p| !(1250.0..=3500.0).contains(&p.at.0)),
+        "authored controls in the sampled raised surface away from the transitions"
     );
 }
 

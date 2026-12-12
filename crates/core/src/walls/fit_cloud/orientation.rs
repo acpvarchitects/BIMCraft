@@ -2,6 +2,10 @@
 
 use crate::geom::P2;
 
+mod bands;
+mod ridges;
+mod steps;
+
 /// Survey evidence uses a physical chart scale, independent of the authored control grid.
 const EVIDENCE_PITCH: f64 = 62.5;
 /// Coarsen the pitch on very large walls before allocating the evidence grid.
@@ -40,6 +44,21 @@ impl EdgeDepth {
     }
 }
 
+/// A corner can cross a bin between its centre and its edge. Keep the actual positions of the
+/// measured returns in each occupied quarter so that a narrow crest can be located within the bin.
+#[derive(Default)]
+struct Sample {
+    count: u32,
+    sums: [i64; 3],
+}
+
+impl Sample {
+    fn mean(&self) -> (P2, f64) {
+        let [u, v, n] = self.sums.map(|sum| sum as f64 / (f64::from(self.count) * EVIDENCE_SCALE));
+        (P2(u, v), n)
+    }
+}
+
 #[derive(Default)]
 struct Accumulator {
     count: u32,
@@ -50,6 +69,7 @@ struct Accumulator {
     peak: [i64; 3],
     chart_occupancy: u16,
     edge_depths: [EdgeDepth; 4],
+    subcells: Option<Box<[Sample; 16]>>,
 }
 
 impl Accumulator {
@@ -81,6 +101,11 @@ impl Accumulator {
         let band = (offset / band_width).floor() as i64;
         self.depth_bands |= 1 << (band & 63);
         self.chart_occupancy |= 1 << subcell;
+        let sample = &mut self.subcells.get_or_insert_with(Box::default)[subcell];
+        sample.count += 1;
+        for (sum, coord) in sample.sums.iter_mut().zip(coords) {
+            *sum += coord;
+        }
         let (col, row) = (subcell % 4, subcell / 4);
         for (edge, present) in [col == 0, col == 3, row == 0, row == 3].into_iter().enumerate() {
             if present {
@@ -106,6 +131,7 @@ impl Accumulator {
             chart_occupancy: self.chart_occupancy,
             peak: self.peak.map(|coord| coord as f64 / EVIDENCE_SCALE),
             edge_depths: self.edge_depths,
+            subcells: self.subcells,
             min_depth: self.depth_bounds[0] as f64 / EVIDENCE_SCALE,
             depth_span: (self.depth_bounds[1] - self.depth_bounds[0]) as f64 / EVIDENCE_SCALE,
         }
@@ -123,6 +149,7 @@ struct Evidence {
     chart_occupancy: u16,
     peak: [f64; 3],
     edge_depths: [EdgeDepth; 4],
+    subcells: Option<Box<[Sample; 16]>>,
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +160,13 @@ enum Crossing {
 }
 
 impl Evidence {
+    fn subcell_means(&self) -> impl Iterator<Item = (P2, f64, u32)> + '_ {
+        self.subcells.iter().flat_map(|cells| cells.iter()).filter(|s| s.count != 0).map(|s| {
+            let (at, depth) = s.mean();
+            (at, depth, s.count)
+        })
+    }
+
     fn scatters(&self) -> [f64; 2] {
         let [u, v, _] = self.squares;
         let trace = u + v;
@@ -401,6 +435,13 @@ impl Surface {
         shallow.variance <= 2.0 * self.variance.max((4.0_f64 / 3.0).powi(2)) && self.joins_wall(shallow, at, noisy)
     }
 
+    /// One acceptance interval spanning two levels where they meet at a shallow riser.
+    fn span(self, other: Self, at: P2) -> Self {
+        let (lo, hi) = (self.depth_at(at), other.depth_at(at));
+        let tolerance = (hi - lo).abs() * 0.5 + (3.0 * self.variance.max(other.variance).sqrt()).max(4.0);
+        Self { centre: at, offset: (lo + hi) * 0.5, slope: (self.slope + other.slope) * 0.5, variance: (tolerance / 3.0).powi(2) }
+    }
+
     fn filter(self) -> Filter {
         let Self { centre, offset, slope, variance } = self;
         Filter::Near { centre, offset, slope, tolerance: (3.0 * variance.sqrt()).max(4.0) }
@@ -492,7 +533,6 @@ struct DenseCrossings {
     buffer: Vec<bool>,
     wall_surface: Vec<Option<Surface>>,
     projecting: Vec<bool>,
-    raised_step: Option<[Surface; 2]>,
 }
 
 struct ProjectionFront {
@@ -1149,92 +1189,6 @@ impl Orientation {
             && evidence.scatters()[0] >= min_variance * f64::from(evidence.count)
     }
 
-    /// Two dense planes can meet exactly on a bin boundary, so neither bin
-    /// contains the square riser. Use measured returns on both facing edges.
-    fn aligned_step(&self, evidence: &[Evidence]) -> Option<[Surface; 2]> {
-        let mut upper_edge = Vec::new();
-        let mut lower_edge = Vec::new();
-        for (i, a) in evidence.iter().enumerate().filter(|(_, e)| e.count >= MIN_DENSE_RETURNS) {
-            for (edge, j) in [(1, i + 1), (3, i + self.columns)] {
-                if j >= evidence.len() || (edge == 1 && j.is_multiple_of(self.columns)) {
-                    continue;
-                }
-                let b = &evidence[j];
-                if b.count < MIN_DENSE_RETURNS
-                    || (a.depth() - b.depth()).abs() + self.pitch.0.max(self.pitch.1) * WALL_SLOPE < MAX_WALL_RELIEF
-                {
-                    continue;
-                }
-                let (Some(a_edge), Some(b_edge)) = (a.edge_depths[edge].mean(), b.edge_depths[edge ^ 1].mean()) else { continue };
-                let (left, right) = (Surface::new(a, a.measured_slope()), Surface::new(b, b.measured_slope()));
-                let at = self.shared_boundary(i, j);
-                let error = 3.0 * (left.variance / f64::from(a.count) + right.variance / f64::from(b.count)).sqrt();
-                if left.slope.length() > WALL_SLOPE
-                    || right.slope.length() > WALL_SLOPE
-                    || left.depth_gap(&right, at) <= MAX_WALL_RELIEF + error
-                    || (a_edge - b_edge).abs() + 0.25 * self.pitch.0.max(self.pitch.1) * WALL_SLOPE <= MAX_WALL_RELIEF
-                    || !self.covered_cell(a)
-                    || !self.covered_cell(b)
-                {
-                    continue;
-                }
-                let (high, low) = if left.depth_at(at) > right.depth_at(at) { (i, j) } else { (j, i) };
-                upper_edge.push(high);
-                lower_edge.push(low);
-            }
-        }
-        let (Some(high), Some(low)) = (self.covered_plane(evidence, &upper_edge), self.covered_plane(evidence, &lower_edge)) else {
-            return None;
-        };
-        let area = |plane| evidence.iter().filter(|e| self.covered_cell(e) && Self::on_step_plane(plane, e)).count();
-        Some(if area(high) > area(low) { [high, low] } else { [low, high] })
-    }
-
-    fn select_step_face(
-        &self,
-        [main, minor]: [Surface; 2],
-        evidence: &[Evidence],
-        projecting: &[bool],
-        buffer: &mut [bool],
-        wall_surface: &mut [Option<Surface>],
-    ) -> Vec<bool> {
-        let sampled = |plane, e: &Evidence| e.count > 0 && Self::on_step_plane(plane, e);
-        let mut hidden = vec![false; evidence.len()];
-        for (i, e) in evidence.iter().enumerate().filter(|(_, e)| e.count != 0) {
-            let at = e.chart();
-            if main.depth_gap(&minor, at) <= MAX_WALL_RELIEF {
-                continue;
-            }
-            if sampled(main, e) {
-                if buffer[i] || projecting[i] {
-                    wall_surface[i] = Some(main);
-                    buffer[i] = false;
-                }
-                continue;
-            }
-            let depth = minor.depth_at(at);
-            let margin = (3.0 * minor.variance.sqrt()).max(4.0) + minor.slope.length() * self.pitch.0.hypot(self.pitch.1);
-            let observes_minor = e.min_depth <= depth + margin
-                && e.min_depth + e.depth_span >= depth - margin
-                && (sampled(minor, e) || self.nearby(i, 2).any(|j| sampled(minor, &evidence[j])));
-            let major_depth = main.depth_at(at);
-            let observed_side = (projecting[i] || buffer[i]) && (depth.min(major_depth)..=depth.max(major_depth)).contains(&e.depth());
-            if !observes_minor && !observed_side {
-                continue;
-            }
-            // In a cell shared by the two faces, accept only depths supported
-            // by the main face. Farther away an unrelated return may cross its
-            // extrapolated plane, without any main wall there to measure.
-            if self.nearby(i, 1).any(|j| sampled(main, &evidence[j])) {
-                wall_surface[i] = Some(main);
-                buffer[i] = false;
-            } else {
-                hidden[i] = true;
-            }
-        }
-        hidden
-    }
-
     fn on_step_plane(plane: Surface, e: &Evidence) -> bool {
         let tolerance = (3.0 * plane.variance.sqrt()).max(4.0);
         (e.depth() - plane.depth_at(e.chart())).abs() <= tolerance && e.residual_variance(plane.slope) <= tolerance.powi(2)
@@ -1264,119 +1218,6 @@ impl Orientation {
         Some(Surface { centre, offset, slope, variance: (tolerance / 3.0).powi(2) })
     }
 
-    fn matches_riser(&self, evidence: &[Evidence], at: P2, side: Surface, lower: Surface, raised: Surface) -> bool {
-        let bounds = P2(self.columns as f64 * self.pitch.0, self.rows as f64 * self.pitch.1);
-        if !(0.0..=bounds.0).contains(&at.0) || !(0.0..=bounds.1).contains(&at.1) {
-            return false;
-        }
-        let (u, v) = self.cell(at);
-        let sample = &evidence[v * self.columns + u];
-        if !self.covered_cell(sample) {
-            return false;
-        }
-        // Estimate the observed depth over the cell footprint. At a join,
-        // evaluating only its centre would turn a sampled corner into a bend.
-        let subcells = (0..16).filter(|i| sample.chart_occupancy & (1 << i) != 0).map(|i| {
-            P2((u as f64 + (i % 4) as f64 * 0.25 + 0.125) * self.pitch.0, (v as f64 + (i / 4) as f64 * 0.25 + 0.125) * self.pitch.1)
-        });
-        let count = f64::from(sample.chart_occupancy.count_ones());
-        let mean = subcells.clone().fold(P2(0.0, 0.0), |sum, p| sum + p) * (1.0 / count);
-        let shift = sample.chart() - mean;
-        let across_subcell = |gradient: P2| 0.125 * (gradient.0.abs() * self.pitch.0 + gradient.1.abs() * self.pitch.1);
-        let lower_extent = across_subcell(side.slope - lower.slope);
-        let raised_extent = across_subcell(side.slope - raised.slope);
-        let mut total_depth = 0.0;
-        let mut join_uncertainty = 0.0;
-        for at in subcells.map(|p| p + shift) {
-            let (riser, bottom, top) = (side.depth_at(at), lower.depth_at(at), raised.depth_at(at));
-            total_depth += riser.max(bottom).min(top);
-            if (riser - bottom).abs() <= lower_extent {
-                join_uncertainty += lower_extent;
-            }
-            if (riser - top).abs() <= raised_extent {
-                join_uncertainty += raised_extent;
-            }
-        }
-        let noise = side.variance.max(lower.variance).max(raised.variance) / f64::from(sample.count);
-        (sample.depth() - total_depth / count).abs() <= (3.0 * noise.sqrt()).max(4.0) + join_uncertainty / count
-    }
-
-    fn has_planar_riser(&self, evidence: &[Evidence], steep: &[Option<Surface>], raised: Surface, lower: Surface) -> bool {
-        steep.iter().flatten().any(|side| {
-            let origin = side.centre;
-            let gradient = side.slope - lower.slope;
-            let axis = gradient.unit();
-            let below = (side.offset - lower.depth_at(origin)) / gradient.length();
-            let above = (raised.depth_at(origin) - side.offset) / (side.slope - raised.slope).dot(axis);
-            if !(below >= 0.0 && above >= 0.0 && below.is_finite() && above.is_finite()) {
-                return false;
-            }
-            let pitch = self.pitch.0.min(self.pitch.1);
-            let begin = origin - axis * below;
-            let length = below + above;
-            let samples = [-0.5 * pitch, 0.0, 0.25 * length, 0.5 * length, 0.75 * length, length, length + 0.5 * pitch];
-            let tangent = P2(-axis.1, axis.0);
-            let half_across = 0.5 * (tangent.0.abs() * self.pitch.0 + tangent.1.abs() * self.pitch.1);
-            let matches =
-                |shift| samples.iter().all(|&d| self.matches_riser(evidence, begin + axis * d + tangent * shift, *side, lower, raised));
-            // A rounded shoulder can match the averaged depths in one chart
-            // transect. Corroborate the same plane along the seam, where the
-            // second transect must measure at least one other sloping cell.
-            let primary = samples.map(|d| self.cell(begin + axis * d));
-            let new_riser_cell = |shift| samples[2..5].iter().any(|&d| !primary.contains(&self.cell(begin + axis * d + tangent * shift)));
-            matches(0.0) && [-half_across, half_across].into_iter().any(|shift| new_riser_cell(shift) && matches(shift))
-        })
-    }
-
-    fn raised_step_reference(
-        &self,
-        evidence: &[Evidence],
-        footprints: &[bool],
-        projecting: &[bool],
-        steep: &[Option<Surface>],
-        square_contacts: &[(usize, usize, usize, P2)],
-    ) -> Option<[Surface; 2]> {
-        let covered = footprints.iter().filter(|&&b| b).count();
-        let raised_cells: Vec<_> = (0..footprints.len()).filter(|&i| footprints[i] && projecting[i]).collect();
-        if raised_cells.len() * 2 <= covered {
-            return None;
-        }
-        let lower_cells: Vec<_> = (0..footprints.len()).filter(|&i| footprints[i] && !projecting[i]).collect();
-        let (Some(raised), Some(lower)) = (self.covered_plane(evidence, &raised_cells), self.covered_plane(evidence, &lower_cells)) else {
-            return None;
-        };
-        let raised_area = raised_cells.iter().filter(|&&i| Self::on_step_plane(raised, &evidence[i])).count();
-        let lower_area = lower_cells.iter().filter(|&&i| Self::on_step_plane(lower, &evidence[i])).count();
-        let deep_step = |at| raised.depth_at(at) - lower.depth_at(at) > MAX_WALL_RELIEF;
-        if raised_area * 2 <= covered || lower_area < 3 || !deep_step(raised.centre) || !deep_step(lower.centre) {
-            return None;
-        }
-
-        // Curved shoulders can approach the raised depth while still turning.
-        // Count only measured planar coverage toward a majority of the entire
-        // observed chart, which includes the transition between the two faces.
-        let measured_area: u32 = evidence.iter().map(|e| e.chart_occupancy.count_ones()).sum();
-        let planar_area: u32 = raised_cells
-            .iter()
-            .map(|&i| &evidence[i])
-            .filter(|e| {
-                let slope = e.measured_slope();
-                let scatter = e.scatters()[0].max(f64::from(e.count));
-                let variance = raised.variance + e.residual_variance(slope);
-                let height_error = (variance / f64::from(e.count)).sqrt();
-                let slope_error = (variance / scatter).sqrt();
-                (e.depth() - raised.depth_at(e.chart())).abs() <= 3.0 * height_error && (slope - raised.slope).length() <= 3.0 * slope_error
-            })
-            .map(|e| e.chart_occupancy.count_ones())
-            .sum();
-        let square = || {
-            square_contacts
-                .iter()
-                .any(|&(_, high, low, _)| Self::on_step_plane(raised, &evidence[high]) && Self::on_step_plane(lower, &evidence[low]))
-        };
-        (planar_area * 2 > measured_area || square() || self.has_planar_riser(evidence, steep, raised, lower)).then_some([raised, lower])
-    }
-
     fn dense_crossing_buffers(
         &self,
         evidence: &[Evidence],
@@ -1400,7 +1241,7 @@ impl Orientation {
         let perpendicular =
             |i: usize| matches!(detected[i], Some(Crossing::Perpendicular)) && crossing[i] && evidence[i].count >= MIN_DENSE_RETURNS;
         if steep.iter().all(Option::is_none) && !(0..evidence.len()).any(perpendicular) {
-            return DenseCrossings { buffer, wall_surface, projecting: vec![false; evidence.len()], raised_step: None };
+            return DenseCrossings { buffer, wall_surface, projecting: vec![false; evidence.len()] };
         }
         let mut near_steep = vec![false; evidence.len()];
         for (i, _) in steep.iter().enumerate().filter(|(_, s)| s.is_some()) {
@@ -1678,17 +1519,8 @@ impl Orientation {
                     if deep {
                         buffer[edge] = true;
                     } else if let Some(top) = wall[hi] {
-                        let at = evidence[edge].chart();
-                        let lo = base.depth_at(at);
-                        let hi = top.depth_at(at);
-                        let tol = (hi - lo).abs() * 0.5 + (3.0 * top.variance.max(base.variance).sqrt()).max(4.0);
                         buffer[edge] = false;
-                        wall_surface[edge] = Some(Surface {
-                            centre: at,
-                            offset: (lo + hi) * 0.5,
-                            slope: (top.slope + base.slope) * 0.5,
-                            variance: (tol / 3.0).powi(2),
-                        });
+                        wall_surface[edge] = Some(base.span(top, evidence[edge].chart()));
                     }
                 }
                 for &j in &front.cells {
@@ -1722,8 +1554,8 @@ impl Orientation {
             }
         }
         self.retain_ridge_crests(evidence, &steep, &wall, &buffer, &mut wall_surface);
-        let raised_step = self.raised_step_reference(evidence, &wall_footprints, &projecting, &steep, &contacts);
-        DenseCrossings { buffer, wall_surface, projecting, raised_step }
+        ridges::restore(self, evidence, detected, &mut buffer, &mut wall_surface, &mut projecting);
+        DenseCrossings { buffer, wall_surface, projecting }
     }
 
     fn fit_wall_step<'a>(
@@ -1816,10 +1648,9 @@ impl Orientation {
         let evidence: Vec<_> = accumulators.into_iter().map(Accumulator::finish).collect();
         let detected: Vec<_> = evidence.iter().map(Evidence::crossing).collect();
         let crossing: Vec<_> = evidence.iter().zip(&detected).map(|(e, c)| c.is_some() && e.lateral_support()).collect();
-        let DenseCrossings { buffer: mut dense_buffer, mut wall_surface, projecting, raised_step } =
+        let DenseCrossings { buffer: mut dense_buffer, mut wall_surface, projecting } =
             orientation.dense_crossing_buffers(&evidence, &detected, &crossing, band_width);
-        let step = raised_step.or_else(|| orientation.aligned_step(&evidence));
-        let hidden = step.map(|faces| orientation.select_step_face(faces, &evidence, &projecting, &mut dense_buffer, &mut wall_surface));
+        let hidden = steps::classify(&orientation, &evidence, &detected, &projecting, &mut dense_buffer, &mut wall_surface);
         let roughness: Vec<_> = evidence
             .iter()
             .enumerate()
@@ -1844,7 +1675,7 @@ impl Orientation {
             .iter()
             .enumerate()
             .map(|(index, e)| {
-                if hidden.as_ref().is_some_and(|cells| cells[index]) {
+                if hidden[index] {
                     return Filter::Across;
                 }
                 let dense = dense_buffer[index];

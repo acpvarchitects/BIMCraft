@@ -179,20 +179,22 @@ controls and the deviation report. A surface at about 33° or less to the nomina
 masonry. The fit may retain that surface. Inspect the fit at those junctions, especially with a long search distance.
 A shorter search distance or a manually placed face point can keep the fitted surface on the masonry.
 
-**Bows and steps.** The fit follows a continuous, rounded bow in the masonry up to the selected search distance,
-including its flanks and crest. On a stepped wall, the plane covering the larger observed area of the face is
-the reference. A broad raised plinth can therefore be the main face, even when the lower plane has more scan
-points. Controls come from measured returns. Where the accepted face is hidden, the fit leaves the area
-without a measured control. Check a steep bow on a finer grid to see how closely its controls follow the flanks.
-If depth noise obscures the curvature of a narrow crest, the fit can omit it. Inspect the result against the scan.
-When two planes meet at a rounded step and cover nearly equal areas, uncertainty at the join can change which
-plane the fit selects. Check the preview controls on both sides against the scan.
+**Bows and steps.** The fit follows the flanks and crest of a smooth masonry bow up to the search distance.
+Use a finer control grid to check a steep bow against the scan. Noise can hide the shape of a narrow crest.
 
-For a projection with flat angled or square sides, the fit measures the depth from that reference face.
-Relief up to 100 mm can be part of the fitted wall. Model deeper features such as a flat-fronted buttress,
-pier or corbel separately. Extending the search distance can capture a deeper smooth bow. The 100 mm limit
-for a stepped projection stays the same. Near that limit, preview at a control spacing fine enough to resolve
-the crest and both sides. Scan noise and widely spaced controls can affect the fitted profile.
+For a plinth, offset or string course that runs horizontally across the entire wall, the band with the largest
+measured area sets the reference face. Each band counts separately, so a band covering 40% wins over two
+bands covering 30% each. A denser scan adds detail without increasing the measured area. If the areas are
+indistinguishable at the survey resolution, the plane nearest the modelled face wins.
+
+At a pier, a joining wall or a step that stops short of an end, the plane nearest the modelled face sets the
+reference. The fit measures a stepped projection from that same plane across every ledge. For example, on a
+pier with two 60 mm steps, the first 60 mm ledge lies within the 100 mm relief limit. The front at 120 mm
+lies outside it. Model deeper features with flat angled or square sides separately. Increasing the search
+distance leaves the 100 mm relief limit unchanged.
+
+Controls come from measured returns. Where the accepted face is hidden, the fit leaves the area without
+a measured control. Check nearly equal bands and projections close to the relief limit in the preview.
 
 **Sparse photogrammetry.** When both the wall and adjoining surfaces are sampled about 20–50 mm apart, the fit
 cannot reliably filter out angled surfaces. Returns from adjoining walls, floors or reveals can set a control as

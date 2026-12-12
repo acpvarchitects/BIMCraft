@@ -1,0 +1,213 @@
+//! Choose one reference for a stepped wall before classifying individual ledges.
+use super::{Crossing, Evidence, MAX_WALL_RELIEF, Orientation, P2, Surface, WALL_SLOPE, bands};
+
+/// Fit each contiguous patch in the wall chart independently. Voting across
+/// absolute depths would split a leaning wall, and a single riser can have
+/// more returns than either of the surfaces it separates.
+fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Crossing>]) -> (Vec<Option<Surface>>, Option<Surface>) {
+    let mut remaining: Vec<_> = evidence
+        .iter()
+        .zip(detected)
+        .map(|(e, crossing)| {
+            // Widely spaced returns can leave just one observation in a cell.
+            // Admit these only to an extended, coherent patch (checked below).
+            let sparse = e.count > 0 && e.depth_span <= 8.0;
+            if crossing.is_some() || !(sparse || chart.covered_cell(e)) {
+                return None;
+            }
+            let surface = Surface::new(e, e.measured_slope());
+            (surface.slope.length() <= WALL_SLOPE && surface.variance.sqrt() < 0.2 * MAX_WALL_RELIEF).then_some(surface)
+        })
+        .collect();
+    let mut largest = 0;
+    let mut dominant = None;
+    let mut fitted = vec![None; evidence.len()];
+    let mut cells = Vec::new();
+    for seed in 0..remaining.len() {
+        if remaining[seed].take().is_none() {
+            continue;
+        }
+        cells.clear();
+        cells.push(seed);
+        let mut next = 0;
+        while next < cells.len() {
+            let i = cells[next];
+            next += 1;
+            let surface = Surface::new(&evidence[i], evidence[i].measured_slope());
+            for j in chart.nearby(i, 1) {
+                let Some(other) = remaining[j] else { continue };
+                if surface.continues(&other, surface.centre) && surface.continues(&other, other.centre) {
+                    remaining[j] = None;
+                    cells.push(j);
+                }
+            }
+        }
+        if !cells.iter().any(|&i| chart.covered_cell(&evidence[i])) {
+            // A sparse scan line cannot establish a second wall face.
+            let (mut left, mut right) = (chart.columns, 0);
+            let (mut bottom, mut top) = (chart.rows, 0);
+            for &i in &cells {
+                left = left.min(i % chart.columns);
+                right = right.max(i % chart.columns);
+                bottom = bottom.min(i / chart.columns);
+                top = top.max(i / chart.columns);
+            }
+            if cells.len() < 12 || right - left < 2 || top - bottom < 2 {
+                continue;
+            }
+        }
+        let Some(plane) = chart.covered_plane(evidence, &cells) else { continue };
+        // A rounded flank can have a shallow tangent near its crest. Require a
+        // plane supported across the patch, with deviations comparable to the
+        // observed noise within its cells.
+        let noise = cells.iter().map(|&i| evidence[i].wall_roughness().powi(2)).sum::<f64>() / cells.len() as f64;
+        if plane.slope.length() > WALL_SLOPE || plane.variance > (2.0 * noise).max(4.0) {
+            continue;
+        }
+        let mut area = 0;
+        for &i in &cells {
+            if Orientation::on_step_plane(plane, &evidence[i]) {
+                fitted[i] = Some(plane);
+                area += 1;
+            }
+        }
+        if area > largest {
+            dominant = Some(plane);
+            largest = area;
+        }
+    }
+    (fitted, dominant)
+}
+
+/// A ledge narrower than two bins may have no pure bin between its two
+/// risers. Look for an observed strip of returns at a common depth in the
+/// shared cell. A lone return or the mean of a whole riser cannot supply it.
+fn ledge(e: &Evidence, main: Surface) -> Option<Surface> {
+    let tolerance = (3.0 * main.variance.sqrt()).max(4.0);
+    let cells = e.subcells.as_ref()?;
+    let rise = |index: usize| {
+        let cell = &cells[index];
+        if cell.count < super::MIN_WALL_ANCHOR_RETURNS {
+            return None;
+        }
+        let (at, depth) = cell.mean();
+        let offset = depth - main.depth_at(at);
+        (offset.abs() > tolerance && offset.abs() <= MAX_WALL_RELIEF).then_some(offset)
+    };
+    // A strip on an inclined flank can run along a contour of constant
+    // depth. Require agreement in both directions across a 2×2 patch.
+    let rise = (0..3)
+        .flat_map(|row| (0..3).map(move |col| 4 * row + col))
+        .filter_map(|i| {
+            let mut offsets = [rise(i)?, rise(i + 1)?, rise(i + 4)?, rise(i + 5)?];
+            offsets.sort_unstable_by(f64::total_cmp);
+            (offsets[3] - offsets[0] <= tolerance).then_some((offsets[1] + offsets[2]) * 0.5)
+        })
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+    Some(Surface { offset: main.offset + rise, ..main })
+}
+
+/// Horizontal courses spanning the wall are compared by area. At other
+/// steps, including vertical changes of wall, use the face nearest the
+/// model. Compare both planes at the same station and height on a lean.
+pub(super) fn classify(
+    chart: &Orientation,
+    evidence: &[Evidence],
+    detected: &[Option<Crossing>],
+    projecting: &[bool],
+    buffer: &mut [bool],
+    surfaces: &mut [Option<Surface>],
+) -> Vec<bool> {
+    let mut hidden = vec![false; evidence.len()];
+    let (mut planes, dominant) = plateaus(chart, evidence, detected);
+    let band = bands::select(chart, evidence, detected, &mut planes);
+    let Some(axis) = band.or(dominant) else { return hidden };
+    // A sloping shoulder can extrapolate through the nominal origin, despite
+    // lying far away where it was measured. Only compare parallel levels.
+    for plane in &mut planes {
+        if let Some(p) = plane {
+            let mismatch = (p.slope - axis.slope).length() * chart.pitch.0.min(chart.pitch.1);
+            let tolerance = (3.0 * (axis.variance + p.variance).sqrt()).max(4.0);
+            let drift = (p.slope - axis.slope).dot(p.centre - axis.centre).abs();
+            if mismatch > tolerance || drift > 2.0 * tolerance {
+                *plane = None;
+            }
+        }
+    }
+    let centre = P2(0.5 * chart.pitch.0 * chart.columns as f64, 0.5 * chart.pitch.1 * chart.rows as f64);
+    let nearest = || planes.iter().flatten().copied().min_by(|a, b| a.depth_at(centre).abs().total_cmp(&b.depth_at(centre).abs()));
+    let Some(main) = band.or_else(nearest) else { return hidden };
+    let deep = |p: Surface| p.depth_gap(&main, p.centre) > MAX_WALL_RELIEF + 0.5 / super::EVIDENCE_SCALE;
+    if !planes.iter().flatten().copied().any(deep) {
+        return hidden;
+    }
+    let accepted = |i: usize| {
+        let e = &evidence[i];
+        if e.count == 0 {
+            return None;
+        }
+        if Orientation::on_step_plane(main, e) { Some(main) } else { planes[i].filter(|p| !deep(*p)) }
+    };
+    for (i, e) in evidence.iter().enumerate().filter(|(_, e)| e.count != 0) {
+        if let Some(level) = accepted(i) {
+            if projecting[i] || buffer[i] || surfaces[i].is_some() {
+                surfaces[i] = Some(level);
+                buffer[i] = false;
+            }
+            continue;
+        }
+        let at = e.chart();
+        if planes[i].is_some_and(deep) {
+            hidden[i] = true;
+            continue;
+        }
+        let adjacent_deep = chart.nearby(i, 1).any(|j| planes[j].is_some_and(deep));
+        let tolerance = (3.0 * main.variance.sqrt()).max(4.0);
+        let mixed = e.wall_roughness() > tolerance;
+        let farthest = (e.min_depth - main.depth_at(at)).abs().max((e.min_depth + e.depth_span - main.depth_at(at)).abs());
+        if !adjacent_deep && !projecting[i] {
+            // Both treads of a shallow step can share this cell with the
+            // riser. Include both measured levels, even if a single fitted
+            // slope through the riser cuts short of the tread on either side.
+            if mixed
+                && farthest <= MAX_WALL_RELIEF + tolerance
+                && chart.nearby(i, 1).any(|j| evidence[j].count > 0 && Orientation::on_step_plane(main, &evidence[j]))
+                && let Some(level) = chart.nearby(i, 1).filter_map(accepted).find(|p| {
+                    let (a, b) = (p.depth_at(at), main.depth_at(at));
+                    (a - b).abs() > 2.0 * tolerance
+                        && e.min_depth <= a.min(b) + tolerance
+                        && e.min_depth + e.depth_span >= a.max(b) - tolerance
+                })
+            {
+                surfaces[i] = Some(main.span(level, at));
+                buffer[i] = false;
+            }
+            continue;
+        }
+        // Keep only returns supported by an adjoining shallow face at a
+        // mixed riser. Never extend the reference through an occlusion.
+        let near = chart
+            .nearby(i, 1)
+            .filter_map(accepted)
+            .min_by(|a, b| (a.depth_at(at) - e.depth()).abs().total_cmp(&(b.depth_at(at) - e.depth()).abs()));
+        let near = if adjacent_deep
+            && mixed
+            && let Some(shelf) = ledge(e, main)
+        {
+            Some(near.map_or(shelf, |other| other.span(shelf, at)))
+        } else {
+            near
+        };
+        let near = near.or_else(|| {
+            let at_wall = (e.min_depth - tolerance..=e.min_depth + e.depth_span + tolerance).contains(&main.depth_at(at));
+            (at_wall && mixed && chart.nearby(i, 2).any(|j| accepted(j).is_some())).then_some(main)
+        });
+        if let Some(near) = near {
+            surfaces[i] = Some(near);
+            buffer[i] = false;
+        } else {
+            hidden[i] = true;
+        }
+    }
+    hidden
+}
