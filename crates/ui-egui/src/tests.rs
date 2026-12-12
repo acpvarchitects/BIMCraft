@@ -7070,6 +7070,7 @@ mod spots;
 mod standards;
 mod start;
 mod steel;
+mod survey_sketch;
 mod templates;
 mod themes;
 mod titlebar;

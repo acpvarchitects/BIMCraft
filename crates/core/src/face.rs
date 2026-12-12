@@ -410,8 +410,21 @@ impl Chart {
     /// Ring `ring` in `(u, v)` in space: each edge cut where it crosses from one plane of the face to another (a roof's
     /// ridge or valley) and, on a curved face, every `step` mm, so the points follow the face.
     pub fn lift(&self, ring: &[P2], step: f64) -> Vec<P3> {
+        self.lift_edges(geom::ring_edges(ring), step)
+    }
+
+    /// The open path a sketch previews on this face, split in the same places as its finished outline.
+    pub fn lift_path(&self, path: &[P2], step: f64) -> Vec<P3> {
+        let mut out = self.lift_edges(path.windows(2).map(|w| (w[0], w[1])), step);
+        if let Some(last) = path.last() {
+            out.push(self.point(*last));
+        }
+        out
+    }
+
+    fn lift_edges(&self, edges: impl Iterator<Item = (P2, P2)>, step: f64) -> Vec<P3> {
         let mut out = Vec::new();
-        for (a, b) in geom::ring_edges(ring) {
+        for (a, b) in edges {
             let mut ts: Vec<f64> = vec![0.0];
             match &self.surface {
                 Surface::Side { axis, .. } if axis.arc().is_some() => ts.extend(steps(a.dist(b), step)),

@@ -135,6 +135,21 @@ of its own fill is refused while it follows and comes back when it stops (`Graph
 place, so it takes the template's field and colours as its own: when it stops following it stays coloured as it was, by
 that field, until it changes or turns it `off`. A point cloud's dots do not hide an area in a section.
 
+## Drawing and editing survey areas
+
+In a section, elevation or 3D view, choose **Annotate → Region → Survey Area** and pick the host face.
+Draw a closed outline with the sketch tools. Draw closed loops inside it for holes. For a drawn item,
+enter its category in **Item Category** before finishing. Leave the field blank for a survey area.
+**Finish Edit Mode** saves the whole sketch in one undo step. The outline follows its host, and
+views with a survey colour fill draw it according to their current scheme.
+
+Select the area to change its condition, severity, description, intervention, depth or survey in
+**Properties**. **Edit Boundary** reopens the outline and holes on the same face. Drag a grip to move
+a corner, then finish the edit. Deleting the area leaves its host in place.
+
+Save the project before using **Add Photos…**. Choose files in the project folder or its subfolders.
+The project stores relative links. Keep those folders with the project when moving it.
+
 ## Survey areas in IFC (SA-5)
 
 Each survey area or drawn item is a separate [`IfcAnnotation`][ifc-survey-annotation], with the area’s own

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::{self, Rgb, View};
-use bimcraft_core::view3d::{Image, MAX_SIDE};
+use bimcraft_core::view3d::Image;
 use egui::{Color32, ColorImage, Context, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2};
 use serde_json::json;
 
@@ -267,8 +267,7 @@ impl BimApp {
         let datum = self.level_grips(ui, &response, rect, &view, id, level_ends);
         // The picture at the screen's pixels, framed as the drawing is in points.
         let ppp = f64::from(ui.ctx().pixels_per_point());
-        let side = |v: u32| ((f64::from(v) * ppp).round().max(1.0) as u32).min(MAX_SIDE);
-        let pixels = View { scale: view.scale * ppp, width: side(view.width), height: side(view.height), ..view };
+        let pixels = crate::section_worker::raster_view(view, ppp);
         let ground = color(render::PAPER);
         // Framing/model changes rebuild visibility; interaction changes only paint.
         // Under a background grid or an underlay drawn behind, the picture's paper is clear.
@@ -310,7 +309,14 @@ impl BimApp {
         // Modify and Demolish pick what is under the cursor, and the section tools take their references from it.
         let picks = matches!(
             self.tool,
-            Tool::Modify | Tool::Demolish | Tool::Dimension(..) | Tool::Move(_) | Tool::DetailLine(_) | Tool::Trim(_) | Tool::TrimTo { .. }
+            Tool::Modify
+                | Tool::SurveyArea
+                | Tool::Demolish
+                | Tool::Dimension(..)
+                | Tool::Move(_)
+                | Tool::DetailLine(_)
+                | Tool::Trim(_)
+                | Tool::TrimTo { .. }
         );
         // The level line under the cursor, though a wall or a floor lies nearer: what Aligned to Picked Level takes.
         let pick_level =
@@ -510,18 +516,44 @@ impl BimApp {
             .sketch_face_in(Sheet::Section(id))
             .zip(render::section_camera(&model, id, view))
             .map(|(surface, (cam, _))| crate::sketch3d::Plane { cam, rect, ppp: 1.0, surface });
-        let gripped = self.sketch3d_grab(ui, &response, profile);
+        let gripped = self.sketch3d_grab(ui, &response, profile.clone());
         // A drag from a colour fill's legend moves it, where no grip took the press.
         let free = !gripped && self.canvas.section_grips_free();
         let legend_held = self.legend_drag(ui, &response, id, &d, place, free);
-        let boxed = if gripped || legend_held { Vec::new() } else { self.drag_box(ui, &response, rect, inside) };
+        let boxed = if gripped || legend_held { Vec::new() } else { self.drag_box(ui, &response, rect, profile.as_ref(), inside) };
         self.cut.image = held;
         p.extend(boxed);
         self.legend_drag_overlay(ui, &p, id, &d, place);
         p.extend(datum);
         let clicked = self.clicked_at(&response).filter(|_| !picking).map(|at| (at.x - rect.min.x, at.y - rect.min.y));
         if let Some(plane) = profile {
-            self.sketch3d(ui, &response, &p, plane, clicked.map(|q| rect.min + egui::vec2(q.0, q.1)), None);
+            // A completed grip or selection box already handled the release. A second click would clear the picked lines.
+            let dragged = self.tool == Tool::Modify && response.drag_stopped_by(egui::PointerButton::Primary) && !self.canvas.quick();
+            let click = clicked.filter(|_| !dragged).map(|q| rect.min + egui::vec2(q.0, q.1));
+            self.sketch3d(ui, &response, &p, plane, click, None);
+            self.context_menu(&response);
+            self.nav_bar(ui, rect, id);
+            return;
+        }
+        if self.tool == Tool::SurveyArea && !self.passive {
+            if let Some(q) = clicked {
+                // Pick the displayed pixel in its original camera, including the scale of a retained picture.
+                let picked = self.cut.shown.as_ref().and_then(|(shown, key, _, pixels)| {
+                    if *key != id || !Arc::ptr_eq(shown, &model) {
+                        return None;
+                    }
+                    let image = self.cut.image.as_ref()?;
+                    let (cam, _) = render::section_camera(&model, id, *pixels)?;
+                    let (x, y) = unproject(q);
+                    if crate::survey_face::over_cut(&d, (x, y)) {
+                        return None;
+                    }
+                    let (x, y) = (f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1]);
+                    let hit = image.point(&cam, x, y)?;
+                    crate::survey_face::pick(&model, &cam, (x.floor() + 0.5, y.floor() + 0.5), image.pick(x, y)?, hit, image.face(x, y))
+                });
+                self.survey_face_click(picked);
+            }
             self.context_menu(&response);
             self.nav_bar(ui, rect, id);
             return;

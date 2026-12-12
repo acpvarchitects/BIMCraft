@@ -1862,7 +1862,7 @@ impl BimApp {
         // An Edit Boundary begun here: its lines on the element's plane, a drag from a picked one's end holding its grip.
         let sketch_z = self.sketch_surface();
         let last = self.orbit.camera.map(|c| Camera { width: w, height: h, ..c });
-        let held = self.sketch3d_grab(ui, &response, sketch_z.zip(last).map(|(surface, cam)| Plane { cam, rect, ppp, surface }));
+        let held = self.sketch3d_grab(ui, &response, sketch_z.clone().zip(last).map(|(surface, cam)| Plane { cam, rect, ppp, surface }));
         // Pick in View, taking the work plane's surface or points: clicks are its, not the selection's.
         let picking = self.work_plane_picking().is_some();
         // The work plane's patch, in Modify while nothing is sketched: a click on it opens the Work Plane dialog.
@@ -1873,6 +1873,7 @@ impl BimApp {
             Tool::WallFaceShape(id, mode) if !picking && !self.passive && self.wall_face_shape_target() == Some(id) => Some((id, mode)),
             _ => None,
         };
+        let surveying = self.tool == Tool::SurveyArea && !self.passive;
         let (paint, unpaint) = (self.tool == Tool::Paint, self.tool == Tool::Unpaint);
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
@@ -2285,7 +2286,7 @@ impl BimApp {
         let lit_dim = hover.filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking).and_then(dim_at);
         let hovered = hover
             .filter(|_| {
-                (modify || demolish || paint || unpaint || attaching || trimming)
+                (modify || demolish || paint || unpaint || surveying || attaching || trimming)
                     && o.drag.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()
@@ -2848,7 +2849,17 @@ impl BimApp {
             under.and_then(|u| Some((u.id, model.face_role(u.id, u.at, u.normal)?, u.at)))
         });
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
+        let survey_face = click.filter(|_| surveying && !picking).and_then(|at| {
+            let (shown, rendered, ..) = o.shown.as_ref()?;
+            if !Arc::ptr_eq(shown, &model) || *rendered != cam {
+                return None;
+            }
+            let hit = pick(&o.picker, at)?;
+            let point = surface(&o.picker, &cam, at)?;
+            crate::survey_face::pick(&model, &cam, px(at), hit.id, point.at, Some(hit.face)).filter(|(id, _)| look3.shows(*id))
+        });
         match clicked {
+            Some(_) if surveying => self.survey_face_click(survey_face),
             Some(_) if self.curtain_face_tool() => {
                 let on = click.and_then(face_at);
                 self.curtain_face_click(on);

@@ -115,6 +115,8 @@ mod start;
 mod steel;
 mod structure;
 mod style;
+mod survey_face;
+mod survey_properties;
 mod swap;
 mod templates;
 #[cfg(test)]
@@ -360,6 +362,8 @@ pub enum Tool {
     AddSplitLine(Option<P2>),
     /// Shape Editing for one wall: the command target stays fixed until the tool is left.
     WallFaceShape(Id, wall_face_shape::Mode),
+    /// Choose a visible face for a survey boundary.
+    SurveyArea,
     /// Sketch mode's Draw panel: the points clicked so far of the shape it draws (Line: since the last loop closed).
     SketchLine(Vec<P2>),
     /// Sketch mode's Pick Walls: a line along each wall clicked.
@@ -1111,8 +1115,6 @@ pub struct BimApp {
     /// The model as last opened or saved: any other is unsaved.
     saved: Arc<Model>,
     autosave: autosave::State,
-    /// The palette field being typed in: element, field, text so far.
-    edit: Option<(Id, String, String)>,
     /// The Level tool's elevation and name, as typed in the Options Bar.
     new_level: (String, String),
     /// The letters typed without a modifier, for the two- and three-key sequences (`WA` for Wall): one waits for the next
@@ -2125,7 +2127,6 @@ impl BimApp {
             cut: section::Cut::default(),
             minimap: minimap::Minimap::default(),
             paper: paper::Papers::default(),
-            edit: None,
             new_level: (String::new(), String::new()),
             typed: String::new(),
             typed_at: 0.0,
@@ -2399,6 +2400,7 @@ impl BimApp {
             Tool::CurtainGrid { .. } => Some(msg!("Place Curtain Grid")),
             Tool::CurtainSegment { .. } => Some(msg!("Add/Remove Segments")),
             Tool::Wall(_) => Some(msg!("Place Wall")),
+            Tool::SurveyArea => Some(msg!("Survey Area")),
             Tool::Paint => Some("Paint"),
             Tool::Unpaint => Some("Remove Paint"),
             Tool::Door => Some(msg!("Place Door")),
@@ -3640,6 +3642,9 @@ impl BimApp {
         if matches!(tool, Tool::Paint | Tool::Unpaint) && self.sheet != Sheet::View3D {
             self.open_sheet(Sheet::View3D);
         }
+        if tool == Tool::SurveyArea && !matches!(self.sheet, Sheet::Section(_) | Sheet::View3D) {
+            self.open_sheet(Sheet::View3D);
+        }
         if let Tool::WallFaceShape(id, _) = tool {
             if self.wall_face_shape_target() != Some(id) {
                 return;
@@ -4347,10 +4352,21 @@ impl BimApp {
         let works = match sheet {
             Sheet::Plan(_) | Sheet::Ceiling(_) => true,
             Sheet::Section(_) => {
-                matches!(self.tool, Tool::Text | Tool::Spot | Tool::Demolish | Tool::CurtainGrid { .. } | Tool::CurtainSegment { .. })
+                matches!(
+                    self.tool,
+                    Tool::Text | Tool::Spot | Tool::Demolish | Tool::SurveyArea | Tool::CurtainGrid { .. } | Tool::CurtainSegment { .. }
+                )
             }
             Sheet::View3D => {
-                matches!(self.tool, Tool::Demolish | Tool::Paint | Tool::Unpaint | Tool::CurtainGrid { .. } | Tool::CurtainSegment { .. })
+                matches!(
+                    self.tool,
+                    Tool::Demolish
+                        | Tool::Paint
+                        | Tool::Unpaint
+                        | Tool::SurveyArea
+                        | Tool::CurtainGrid { .. }
+                        | Tool::CurtainSegment { .. }
+                )
             }
             Sheet::Paper(_) => self.tool == Tool::Text,
             _ => false,
@@ -7331,7 +7347,7 @@ impl BimApp {
             }
             (Sheet::Section(_), Tool::DetailLine(_) | Tool::Trim(_) | Tool::TrimTo { .. }) => {}
             // Demolish picks in these views as it does in a plan; Paint in the 3D view alone.
-            (Sheet::View3D | Sheet::Section(_), Tool::Demolish) | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
+            (Sheet::View3D | Sheet::Section(_), Tool::Demolish | Tool::SurveyArea) | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
             // Shape Editing works on the floor's top in the 3D view too.
             (Sheet::View3D, Tool::ModifySubElements) => {
                 return msg!(
@@ -7452,6 +7468,7 @@ impl BimApp {
             Tool::DetailGroup | Tool::ModelGroup => msg!("Click where the group's origin goes."),
             Tool::RepeatingDetail(None) => msg!("Click where the repeating detail starts."),
             Tool::RepeatingDetail(Some(_)) => msg!("Click where it ends: the group repeats along the line every spacing."),
+            Tool::SurveyArea => msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area."),
             Tool::Paint => msg!("Click a face to paint it with the material in the Options Bar; the 3D view orbits as ever."),
             Tool::Unpaint => msg!("Click a painted face to take its paint off."),
             Tool::Dimension(_, refs) if refs.is_empty() => {
