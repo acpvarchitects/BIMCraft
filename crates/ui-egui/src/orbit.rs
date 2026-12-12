@@ -1862,7 +1862,7 @@ impl BimApp {
         // An Edit Boundary begun here: its lines on the element's plane, a drag from a picked one's end holding its grip.
         let sketch_z = self.sketch_surface();
         let last = self.orbit.camera.map(|c| Camera { width: w, height: h, ..c });
-        let held = self.sketch3d_grab(ui, &response, sketch_z.zip(last).map(|(surface, cam)| Plane { cam, rect, ppp, surface }));
+        let held = self.sketch3d_grab(ui, &response, sketch_z.clone().zip(last).map(|(surface, cam)| Plane { cam, rect, ppp, surface }));
         // Pick in View, taking the work plane's surface or points: clicks are its, not the selection's.
         let picking = self.work_plane_picking().is_some();
         // The work plane's patch, in Modify while nothing is sketched: a click on it opens the Work Plane dialog.
@@ -1873,6 +1873,7 @@ impl BimApp {
             Tool::WallFaceShape(id, mode) if !picking && !self.passive && self.wall_face_shape_target() == Some(id) => Some((id, mode)),
             _ => None,
         };
+        let surveying = self.tool == Tool::SurveyArea && !self.passive;
         let (paint, unpaint) = (self.tool == Tool::Paint, self.tool == Tool::Unpaint);
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
@@ -1937,6 +1938,14 @@ impl BimApp {
         let pasting = self.tool == Tool::Paste && sketch_z.is_none() && !picking;
         let paste_plane = pasting.then(|| model.work_plane(active).resolve(&model).ok()).flatten();
         let paste_box = paste_plane.and_then(|_| self.paste_extent(&bimcraft_core::clipboard::Frame::ThreeD));
+        // A drag from a colour fill's legend over the picture moves it: read before the view's state is borrowed.
+        let (w3, h3) = (rect.width() as u32, rect.height() as u32);
+        let legends = active.and_then(|v| Some((v, bimcraft_core::render::legends_3d(&model, v, w3, h3)?)));
+        let legend_held = legends.as_ref().is_some_and(|(v, d)| {
+            let free = !wall_grip_captured && !placement_captured && !picking && sketch_z.is_none();
+            self.legend_drag(ui, &response, *v, d, crate::canvas::Place::at(rect.min), free)
+        });
+        let held_legend = self.legend_drag.clone();
         let o = &mut self.orbit;
         (o.rect, o.ppp) = (rect, ppp);
         o.show_view(&model, active);
@@ -2209,7 +2218,7 @@ impl BimApp {
         let still = o.lift.is_some();
         // The hand's drag turns or pans the view (Shift and the middle button, the middle button), unless a grip or the sketch
         // holds it; the primary button boxes, in Modify (the sketch's lines while sketching). A click on the triad's end turns it too.
-        let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some();
+        let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some() || legend_held;
         if primary_drag_started
             && !grabbed
             && !placement_captured
@@ -2277,7 +2286,7 @@ impl BimApp {
         let lit_dim = hover.filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking).and_then(dim_at);
         let hovered = hover
             .filter(|_| {
-                (modify || demolish || paint || unpaint || attaching || trimming)
+                (modify || demolish || paint || unpaint || surveying || attaching || trimming)
                     && o.drag.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()
@@ -2361,8 +2370,10 @@ impl BimApp {
             }
         });
         // The legends of the view's colour fills, over the picture at their place from its corner.
-        if let Some(d) = active.and_then(|v| bimcraft_core::render::legends_3d(&model, v, rect.width() as u32, rect.height() as u32)) {
-            crate::canvas::paint(&p, crate::canvas::Place::at(rect.min), &d, &[], None, false, &[]);
+        if let Some((v, d)) = &legends {
+            let place = crate::canvas::Place::at(rect.min);
+            crate::canvas::paint(&p, place, d, &[], None, false, &[]);
+            crate::legend_drag::overlay(held_legend.as_ref(), &model, ui, &p, (*v, d, place));
         }
         // The Aligned Dimension tool: what a click would pick, and once two are picked, the dimension its line would make.
         let dimming = matches!(self.tool, Tool::Dimension(..)) && sketch_z.is_none() && !picking;
@@ -2838,7 +2849,21 @@ impl BimApp {
             under.and_then(|u| Some((u.id, model.face_role(u.id, u.at, u.normal)?, u.at)))
         });
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
+        // The picture can trail the camera. Wait for a matching pick buffer before judging the face.
+        let survey_click = click.filter(|_| {
+            surveying && !picking && o.shown.as_ref().is_some_and(|(shown, rendered, ..)| Arc::ptr_eq(shown, &model) && *rendered == cam)
+        });
+        let survey_face = survey_click.and_then(|at| {
+            let hit = pick(&o.picker, at)?;
+            let point = surface(&o.picker, &cam, at)?;
+            crate::survey_face::pick(&model, &cam, px(at), hit.id, point.at, Some(hit.face)).filter(|(id, _)| look3.shows(*id))
+        });
         match clicked {
+            Some(_) if surveying => {
+                if survey_click.is_some() {
+                    self.survey_face_click(survey_face);
+                }
+            }
             Some(_) if self.curtain_face_tool() => {
                 let on = click.and_then(face_at);
                 self.curtain_face_click(on);

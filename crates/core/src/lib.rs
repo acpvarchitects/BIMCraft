@@ -315,6 +315,16 @@ pub mod survey_area;
 mod survey_area_tests;
 #[cfg(test)]
 mod survey_drawn_tests;
+#[cfg(test)]
+mod survey_hidden_tests;
+#[cfg(test)]
+mod survey_ifc_tests;
+#[cfg(test)]
+mod survey_legend_tests;
+#[cfg(test)]
+mod survey_schedule_tests;
+#[cfg(test)]
+mod survey_template_tests;
 pub mod symbol_set;
 pub mod text;
 pub mod texture;

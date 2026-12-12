@@ -707,6 +707,9 @@ const OWN: &[(&str, usize, &[Own])] = &[
             ("Host", Kind::Number, From::Ref("host")),
             (msg!("Face"), Kind::Text, From::Key("face_name")),
             (msg!("Gross Area"), Kind::Area, From::Key("gross_m2")),
+            // Its outline's and holes' length on the face, mm, and its host's type.
+            (msg!("Perimeter"), Kind::Length, From::Key("perimeter")),
+            (msg!("Host Type"), Kind::Text, From::Key("host_type")),
             (msg!("Description"), Kind::Text, From::Key("description")),
             (msg!("Intervention"), Kind::Text, From::Key("intervention")),
             (msg!("Conflict"), Kind::Text, From::Key("conflict")),

@@ -947,6 +947,36 @@ fn solids_among_cancellable(m: &Model, among: Option<&BTreeSet<Id>>, cancelled: 
     Some(solids_in(m, &elements, Some(&index)))
 }
 
+/// Opaque projection triangles for a small set of possible covers, without building a scene, textures or normals.
+pub(crate) fn opaque_triangles(
+    m: &Model,
+    elements: &[(Id, &Element)],
+    index: &walls::Index,
+    look: &Look,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    mut use_triangle: impl FnMut(Id, [P3; 3]),
+) -> Option<()> {
+    let mut components = crate::component_geometry::Components::new(m);
+    let mut triangles = Vec::new();
+    for element in elements {
+        if cancelled() {
+            return None;
+        }
+        for solid in solids_in_with(m, std::slice::from_ref(element), Some(index), &mut components) {
+            if cancelled() {
+                return None;
+            }
+            solid.tris(&mut triangles);
+            for t in triangles.drain(..) {
+                if t.seen_in(look) {
+                    use_triangle(t.owner, t.p);
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 /// What [`solids_and_extremes`] makes: the solids, each element's farthest points and its box.
 pub(crate) type Made = (Vec<Solid>, Vec<(Id, Vec<P3>)>, Vec<Option<[P3; 2]>>);
 
@@ -3706,6 +3736,17 @@ impl Scene {
     /// A section's or an elevation's picture of what `look` shows.
     pub fn cut_in(&self, cam: &Camera, clip: &Clip, tints: &[(Id, Rgb)], look: &Look) -> Image {
         self.picture(cam, Some(clip), tints, look)
+    }
+
+    /// The triangles a section's or an elevation's picture ([`Scene::cut_in`]) draws opaque through `look`, each with its
+    /// element, before its clip cuts them: what hides, in it, whatever lies behind them. As `picture` takes them in hidden
+    /// line, where nothing is seen through.
+    pub(crate) fn opaque_in_section<'a>(&'a self, look: &'a Look) -> impl Iterator<Item = (Id, [P3; 3])> + 'a {
+        let plain = look.is_plain();
+        self.tris
+            .iter()
+            .filter(move |t| (plain || t.seen_in(look)) && look.forms_show(t.vis, false) && !self.masses.contains(&t.owner))
+            .map(|t| (t.owner, t.p))
     }
 
     /// The triangles `keep` takes, drawn into `into`'s depths and hits: the nearest at each pixel of a

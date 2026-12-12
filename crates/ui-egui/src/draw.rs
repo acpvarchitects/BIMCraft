@@ -318,9 +318,11 @@ impl BimApp {
     /// The Draw panel for `target`: a button for each shape it draws, two rows of them as Revit's are.
     pub(crate) fn draw_panel(&mut self, ui: &mut Ui, target: Target) {
         let profile = target == Target::Sketch && self.editing_roof_profile();
+        let surveying = self.sketch.as_ref().is_some_and(|sk| matches!(sk.of, crate::sketch::Of::Survey { .. }));
         let shapes: Vec<Shape> = Shape::ALL
             .into_iter()
             .filter(|s| !profile || matches!(s, Shape::Line | Shape::Polyline))
+            .filter(|s| !surveying || *s != Shape::PickLines)
             .filter(|s| match target {
                 Target::Wall => s.for_walls(),
                 Target::Detail | Target::Sketch => s.for_lines(),
@@ -346,7 +348,7 @@ impl BimApp {
                                 self.set_shape(target, s);
                             }
                         }
-                        if target == Target::Sketch && k == 1 && !profile {
+                        if target == Target::Sketch && k == 1 && !profile && !surveying {
                             let tip = msg!("Pick Walls: a boundary line along each wall clicked");
                             if small_button(ui, Icon::Wall, "Pick Walls", picking_walls, tip).clicked() {
                                 // Pick Walls is a tool of its own: Walls' Outline's Options Bar closes.

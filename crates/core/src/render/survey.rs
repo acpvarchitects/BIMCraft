@@ -3,45 +3,104 @@
 //! A survey area is drawn where the view sees its host's face (turned toward it, past its line and short of its far clip,
 //! in its crop) as a filled outline over the model's picture and its cut, under the view's regions and annotation. Its
 //! fill is the grey of no value until the view colours it ([`crate::graphics::colour_fill`]); its outline is its category's
-//! projection pen. Not yet: what stands in front of the face, past the line, doesn't hide the area, which is drawn over it.
+//! projection pen. What stands in front of the face past the line hides the area as it hides the face's own lines, the
+//! area clipped to what is left of it ([`Model::survey_seen`]): the same triangles the picture draws, in space, so the
+//! drawing, its SVG, PDF and DXF agree with the picture.
+
+pub(super) mod plan;
 
 use std::collections::BTreeSet;
 
 use bimcraft_i18n::msg;
 
-use super::{Drawing, INK, PAPER, Part, Prim, Rgb};
+use super::{Drawing, INK, PAPER, Part, Prim, Rgb, SectionWork, View, section_camera};
 use crate::font;
 use crate::geom::P2;
 use crate::graphics::Look;
 use crate::graphics::colour_fill::{self, ColourFill, NOT_SET};
 use crate::model::{Element, Id, Model, Section};
 use crate::styles::BY_CATEGORY;
+use crate::survey_area::{Frame, Seen};
+use crate::view3d::{P3, Scene};
+
+/// The triangles in space that may hide a view's survey areas, each with its element ([`hiding`]).
+pub(super) type Hiding = Vec<(Id, [P3; 3])>;
+
+/// What may hide the survey areas section or elevation `id` sees through `view` ([`Model::survey_seen`]): the triangles its
+/// picture draws opaque, from a scene of what can show in it as the picture's is, each with its element; only those past
+/// its line where an area it sees lies on the screen, and no survey area's own. None, and no scene made, where it sees
+/// none. None when cancelled.
+pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Hiding> {
+    let Some(v) = m.section_geometry(id) else { return Some(Vec::new()) };
+    let look = Look::of(m, id);
+    let boxes: Vec<[P2; 2]> = m
+        .elements
+        .iter()
+        .filter(|(id, _)| look.shows(**id))
+        .filter_map(|(_, e)| {
+            let Element::SurveyArea(a) = e else { return None };
+            let rings = m.survey_in_section(a, &v);
+            let mut pts = rings.iter().flatten();
+            let first = *pts.next()?;
+            Some(pts.fold([first, first], |[lo, hi], q| [P2(lo.0.min(q.0), lo.1.min(q.1)), P2(hi.0.max(q.0), hi.1.max(q.1))]))
+        })
+        .collect();
+    if boxes.is_empty() {
+        return Some(Vec::new());
+    }
+    let Some((cam, clip)) = section_camera(m, id, view) else { return Some(Vec::new()) };
+    let scene = Scene::section_cancellable(m, (&w.solids, &w.ranges, &w.placed, &w.boxes), &cam, &clip, &look, cancelled)?;
+    let frame = Frame::of(&v);
+    let hiding = scene
+        .opaque_in_section(&look)
+        .filter(|(owner, _)| !matches!(m.elements.get(*owner), Some(Element::SurveyArea(_))))
+        .filter(|(_, t)| {
+            if t.iter().all(|p| frame.past(*p) < 0.0) {
+                return false;
+            }
+            let seen = t.map(|p| frame.seen(p));
+            let (lo, hi) =
+                seen.iter().fold((seen[0], seen[0]), |(lo, hi), q| (P2(lo.0.min(q.0), lo.1.min(q.1)), P2(hi.0.max(q.0), hi.1.max(q.1))));
+            boxes.iter().any(|[a, b]| lo.0 <= b.0 && a.0 <= hi.0 && lo.1 <= b.1 && a.1 <= hi.1)
+        })
+        .collect();
+    (!cancelled()).then_some(hiding)
+}
 
 /// The survey areas section or elevation `v` sees, as `look` shows them, drawn into `d` (in `v`'s own millimetres): each
-/// filled and outlined. What it drew.
-pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look) -> BTreeSet<Id> {
+/// filled and outlined where what `hiding` puts in front of its face leaves it seen ([`Model::survey_seen`]). What it
+/// drew: each area the view sees, hidden or not, as its legend counts them.
+pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look, hiding: &Hiding) -> BTreeSet<Id> {
     let mut drawn = BTreeSet::new();
-    let [r, g, b] = NOT_SET;
     for (id, e) in &m.elements {
         let Element::SurveyArea(a) = e else { continue };
         if !look.shows(*id) {
             continue;
         }
-        let rings = m.survey_in_section(a, v);
-        if rings.is_empty() {
-            continue;
-        }
-        let px: Vec<Vec<(f32, f32)>> = rings.iter().map(|ring| ring.iter().map(|q| d.view.px(*q)).collect()).collect();
-        d.own(Some(*id));
-        d.part(Part::Projection);
-        d.push(Prim::Fill { rings: px.clone(), color: Rgb(r, g, b) });
-        for ring in px {
-            d.stroke(ring, BY_CATEGORY, INK, None, true);
-        }
+        let Some(seen) = m.survey_seen(a, v, hiding) else { continue };
         drawn.insert(*id);
+        paint_area(d, *id, &seen);
     }
     d.own(None);
     drawn
+}
+
+fn paint_area(d: &mut Drawing, id: Id, seen: &Seen) {
+    if seen.fill.is_empty() && seen.lines.is_empty() {
+        return;
+    }
+    let [r, g, b] = NOT_SET;
+    let px = |ring: &[P2]| -> Vec<(f32, f32)> { ring.iter().map(|q| d.view.px(*q)).collect() };
+    let fill: Vec<_> = seen.fill.iter().map(|r| px(r)).collect();
+    let lines: Vec<_> = seen.lines.iter().map(|(line, closed)| (px(line), *closed)).collect();
+    d.own(Some(id));
+    d.part(Part::Projection);
+    if !fill.is_empty() {
+        d.push(Prim::Fill { rings: fill, color: Rgb(r, g, b) });
+    }
+    for (line, closed) in lines {
+        d.stroke(line, BY_CATEGORY, INK, None, closed);
+    }
 }
 
 /// The legends of view `view`'s colour fills that stand somewhere, drawn into `d`: each at its corner (`at` turns a legend's
@@ -49,12 +108,34 @@ pub(super) fn areas(d: &mut Drawing, m: &Model, v: &Section, look: &Look) -> BTr
 /// draws of its category, a swatch of its colour beside it. Laid out as annotation is (`d.k`), no smaller than on paper and
 /// no more than twice that, so a canvas zoomed far in or out still reads it.
 pub(super) fn legends(d: &mut Drawing, m: &Model, view: Id, at: &dyn Fn(&Drawing, P2) -> (f32, f32), drawn: &dyn Fn(&str) -> BTreeSet<Id>) {
-    let Some(g) = crate::graphics::graphics_of(m, view) else { return };
+    let Some(g) = crate::graphics::graphics_of(m, view).map(|g| g.resolved(m)) else { return };
     for (category, fill) in &g.colour_fills {
         let Some(corner) = fill.legend else { continue };
         let rows = colour_fill::legend(m, category, fill, &drawn(category));
         key(d, m, fill, &rows, at(d, corner));
     }
+}
+
+/// A floor plan only adds the legend for survey surfaces.
+pub(super) fn plan_legend(d: &mut Drawing, m: &Model, view: Id, drawn: &BTreeSet<Id>) {
+    if let Some((fill, corner)) = plan_fill(m, view) {
+        let rows = colour_fill::legend(m, "surveyarea", &fill, drawn);
+        key(d, m, &fill, &rows, d.view.px(corner));
+    }
+}
+
+pub(super) fn plan_legend_box(m: &Model, view: Id, scale: f64) -> Option<[P2; 2]> {
+    let (fill, corner) = plan_fill(m, view)?;
+    let rows = colour_fill::legend(m, "surveyarea", &fill, &super::plan_survey_ids(m, view));
+    let (w, h) = size(m, &fill, &rows, 1.0);
+    Some([P2(corner.0, corner.1 - f64::from(h) / scale), P2(corner.0 + f64::from(w) / scale, corner.1)])
+}
+
+/// Plan `view`'s colour fill of survey areas in force (its template's, where it follows one), and where its legend stands.
+fn plan_fill(m: &Model, view: Id) -> Option<(ColourFill, P2)> {
+    let fill = crate::graphics::graphics_of(m, view)?.resolved(m).colour_fills.get("surveyarea")?.clone();
+    let corner = fill.legend?;
+    Some((fill, corner))
 }
 
 /// A legend's title and the name of each of its rows, as it letters them.
@@ -76,7 +157,7 @@ fn size(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f32) -
 /// The box section or elevation `view`'s legends take, in its own mm, at `scale` px per mm with annotation laid out at `k`:
 /// what fitting the view takes in with what it shows. None where it places none.
 pub(super) fn legends_box(m: &Model, view: Id, scale: f64, k: f32) -> Option<[P2; 2]> {
-    let g = crate::graphics::graphics_of(m, view)?;
+    let g = crate::graphics::graphics_of(m, view)?.resolved(m);
     let boxes = g.colour_fills.iter().filter_map(|(category, fill)| {
         let corner = fill.legend?;
         let rows = colour_fill::legend(m, category, fill, &crate::commands::colour_fill::drawn(m, view, category));
@@ -90,7 +171,7 @@ pub(super) fn legends_box(m: &Model, view: Id, scale: f64, k: f32) -> Option<[P2
 /// the room fitting the view leaves them. Each as tall as a row for every value its category holds in the project, so the
 /// room is the same whatever the view shows.
 pub fn legends_reach_3d(m: &Model, view: Id) -> (f64, f64) {
-    let Some(g) = crate::graphics::graphics_of(m, view) else { return (0.0, 0.0) };
+    let Some(g) = crate::graphics::graphics_of(m, view).map(|g| g.resolved(m)) else { return (0.0, 0.0) };
     let k = crate::sheet::DENSITY;
     g.colour_fills
         .iter()
@@ -101,6 +182,66 @@ pub fn legends_reach_3d(m: &Model, view: Id) -> (f64, f64) {
             Some((corner.0 * k + f64::from(w), corner.1 * k + f64::from(h)))
         })
         .fold((0.0, 0.0), |(a, b), (w, h)| (f64::max(a, w), f64::max(b, h)))
+}
+
+/// A colour fill's legend as a drawing of its view lays it out: the category it keys, and its box, top left and bottom right,
+/// px of the drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegendBox {
+    pub category: String,
+    pub lo: (f32, f32),
+    pub hi: (f32, f32),
+}
+
+/// Whether view `view` is a 3D view, whose legends stand their mm of paper from its picture's corner: neither a plan nor a
+/// section, an elevation or a detail view, which place theirs in the view.
+fn over_a_picture(m: &Model, view: Id) -> bool {
+    m.plan_level(view).is_none()
+        && !matches!(m.elements.get(view), Some(Element::Section(_) | Element::Elevation(_) | Element::DetailView(_)))
+}
+
+/// Where drawing `d` of view `view` puts the top left of a legend standing at `corner`, px of `d`.
+fn placed(m: &Model, view: Id, d: &Drawing, corner: P2) -> (f32, f32) {
+    if over_a_picture(m, view) {
+        let k = crate::sheet::DENSITY as f32;
+        (corner.0 as f32 * k, corner.1 as f32 * k)
+    } else {
+        d.view.px(corner)
+    }
+}
+
+/// The legends drawing `d` of view `view` lays out, as [`legends`] and [`plan_legend`] draw them: a plan's of survey areas
+/// alone, any other's of each category it colours, in the order they are drawn.
+pub fn legend_boxes(m: &Model, view: Id, d: &Drawing) -> Vec<LegendBox> {
+    let Some(g) = crate::graphics::graphics_of(m, view).map(|g| g.resolved(m)) else { return Vec::new() };
+    let plan = m.plan_level(view).is_some();
+    g.colour_fills
+        .iter()
+        .filter(|(category, _)| !plan || category.as_str() == "surveyarea")
+        .filter_map(|(category, fill)| {
+            let corner = fill.legend?;
+            let rows = colour_fill::legend(m, category, fill, &crate::commands::colour_fill::drawn(m, view, category));
+            let (w, h) = size(m, fill, &rows, d.k);
+            let lo = placed(m, view, d, corner);
+            Some(LegendBox { category: category.clone(), lo, hi: (lo.0 + w, lo.1 + h) })
+        })
+        .collect()
+}
+
+/// The legend under point `q` of drawing `d` of view `view`, px of `d`: of two, the one drawn over the other.
+pub fn legend_at(m: &Model, view: Id, d: &Drawing, q: (f32, f32)) -> Option<LegendBox> {
+    legend_boxes(m, view, d).into_iter().rev().find(|b| b.lo.0 <= q.0 && q.0 <= b.hi.0 && b.lo.1 <= q.1 && q.1 <= b.hi.1)
+}
+
+/// Where a legend stands whose box drawing `d` of view `view` lays with its top left at `top_left`, px of `d`: what
+/// `colour_fill {legend}` takes to put it there. A 3D view's in mm of paper from its picture's corner, any other's in the view.
+pub fn legend_corner(m: &Model, view: Id, d: &Drawing, (x, y): (f32, f32)) -> P2 {
+    if over_a_picture(m, view) {
+        let k = crate::sheet::DENSITY;
+        P2(f64::from(x) / k, f64::from(y) / k)
+    } else {
+        d.view.mm((x, y))
+    }
 }
 
 /// One legend, its top left corner at `(x, y)` px.

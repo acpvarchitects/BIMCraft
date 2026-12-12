@@ -43,7 +43,8 @@ mod regions;
 mod spots;
 mod survey;
 pub use spots::leader_end;
-pub use survey::legends_reach_3d;
+pub(crate) use survey::plan::Cache as PlanSurveyCache;
+pub use survey::{LegendBox, legend_at, legend_boxes, legend_corner, legends_reach_3d};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -510,9 +511,8 @@ impl Drawing {
         }
     }
 
-    /// The solid fills of a surface pushed since `from` (a floor's pattern or its background, filled), first, in the order they
-    /// were drawn in: under all else pushed since, so a room's colour lies over them and under their lines.
-    fn solid_fills_under(&mut self, from: usize) {
+    /// Surface backgrounds under room colours, then survey patches, then the linework.
+    fn solid_fills_under(&mut self, from: usize, survey_start: usize) {
         fn put<T>(v: &mut Vec<T>, from: usize, order: &[usize]) {
             let mut tail: Vec<Option<T>> = v.drain(from.min(v.len())..).map(Some).collect();
             v.extend(order.iter().filter_map(|&i| tail.get_mut(i.checked_sub(from)?).and_then(Option::take)));
@@ -523,14 +523,26 @@ impl Drawing {
                 && matches!(self.prims.get(*i), Some(Prim::Fill { .. }))
         };
         let mut order: Vec<usize> = (from..self.prims.len()).collect();
-        if !order.iter().any(solid) {
+        let surveyed = survey_start < self.prims.len();
+        if !surveyed && !order.iter().any(solid) {
             return;
         }
-        order.sort_by_key(|i| !solid(i));
+        order.sort_by_key(|i| {
+            if solid(i) {
+                0
+            } else if surveyed && *i >= survey_start {
+                2
+            } else if surveyed && matches!(self.prims[*i], Prim::Fill { .. }) {
+                1
+            } else {
+                3
+            }
+        });
         put(&mut self.prims, from, &order);
         put(&mut self.owners, from, &order);
         put(&mut self.parts, from, &order);
         put(&mut self.pens, from, &order);
+        put(&mut self.subs, from, &order);
     }
     /// Each line marked [`BY_CATEGORY`] in the pen its owner's object style gives, cut or in projection as its part is: before
     /// a view's overrides set theirs.
@@ -1459,7 +1471,8 @@ pub fn plan(m: &Model, level: impl Key, width: u32, height: u32) -> Drawing {
 /// What a plan of `level` takes on paper: all it shows, or cropped, its crop region and the grids'
 /// ends at its edges.
 pub(crate) fn plan_extent(m: &Model, level: impl Key) -> Vec<P2> {
-    match m.shown_crop(level) {
+    let key = m.guid(level);
+    let mut points = match m.shown_crop(key) {
         None => plan_shows(m, level),
         Some([lo, hi]) => {
             let lookup = m.lookup();
@@ -1469,7 +1482,13 @@ pub(crate) fn plan_extent(m: &Model, level: impl Key) -> Vec<P2> {
             });
             [lo, hi].into_iter().chain(grids.flat_map(|(a, b)| [a, b])).collect()
         }
+    };
+    if let Some(view) = m.elements.id(key)
+        && let Some(limits) = survey::plan_legend_box(m, view, crate::sheet::DENSITY / scale_of(m, key))
+    {
+        points.extend(limits);
     }
+    points
 }
 
 /// Everything a plan of `level` shows, uncropped: its walls, floors, rooms, dimensions, tags,
@@ -2489,6 +2508,8 @@ pub(crate) fn section_at_over_in(m: &Model, w: &SectionWork, id: impl Key, view:
 pub struct SectionOverlay {
     id: Id,
     base: Drawing,
+    /// What may hide the survey areas it sees ([`survey::hiding`]).
+    hiding: survey::Hiding,
     levels: std::collections::BTreeMap<Id, (f64, f64)>,
 }
 
@@ -2500,6 +2521,7 @@ impl SectionOverlay {
         Self {
             id,
             base: section_base(m, work, id, view, annotation(m, id, view), scale_of(m, id)),
+            hiding: survey::hiding(m, work, id, view, &|| false).unwrap_or_default(),
             levels: section_level_ends(m, work, id, &|| false).unwrap_or_default(),
         }
     }
@@ -2519,7 +2541,8 @@ impl SectionOverlay {
             return None;
         }
         let levels = section_level_ends(m, work, id, cancelled)?;
-        (!cancelled()).then_some(Self { id, base, levels })
+        let hiding = survey::hiding(m, work, id, view, cancelled)?;
+        (!cancelled()).then_some(Self { id, base, hiding, levels })
     }
 
     pub fn draw(&self, m: &Model, picture: Option<&Image>) -> Drawing {
@@ -2554,7 +2577,7 @@ impl SectionOverlay {
         if let Some(image) = picture {
             d.picture(m, self.id, image);
         }
-        section_finish_cancellable(m, self.id, d, cancelled)
+        section_finish_cancellable(m, self.id, d, &self.hiding, cancelled)
     }
 }
 
@@ -2565,7 +2588,8 @@ fn section_in(m: &Model, work: &SectionWork, id: impl Key, view: View, k: f32, n
     if let Some(image) = picture {
         d.picture(m, id, image);
     }
-    section_finish(m, id, d)
+    let hiding = survey::hiding(m, work, id, view, &|| false).unwrap_or_default();
+    section_finish(m, id, d, &hiding)
 }
 
 fn section_base(m: &Model, work: &SectionWork, id: impl Key, view: View, k: f32, n: f64) -> Drawing {
@@ -3290,19 +3314,33 @@ fn cut_traces(d: &mut Drawing, lettered: &Lettered) {
     }
 }
 
-fn section_finish(m: &Model, id: Id, d: Drawing) -> Drawing {
-    let view = d.view;
-    section_finish_cancellable(m, id, d, &|| false).unwrap_or_else(|| Drawing::new(view))
+/// What may hide the survey areas section or elevation `id` sees through `view` ([`survey::hiding`]).
+#[cfg(test)]
+pub(crate) fn survey_hiding(m: &Model, id: Id, view: View) -> Vec<(Id, [view3d::P3; 3])> {
+    survey::hiding(m, &SectionWork::new(m), id, view, &|| false).unwrap_or_default()
 }
 
-fn section_finish_cancellable(m: &Model, id: Id, mut d: Drawing, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Drawing> {
+fn section_finish(m: &Model, id: Id, d: Drawing, hiding: &survey::Hiding) -> Drawing {
+    let view = d.view;
+    section_finish_cancellable(m, id, d, hiding, &|| false).unwrap_or_else(|| Drawing::new(view))
+}
+
+/// The rest of section or elevation `id` over its model and cut `d`: its survey areas, less what `hiding` puts in front of
+/// them ([`survey::hiding`]), its regions and its annotation.
+fn section_finish_cancellable(
+    m: &Model,
+    id: Id,
+    mut d: Drawing,
+    hiding: &survey::Hiding,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Drawing> {
     if cancelled() {
         return None;
     }
     let Some(v) = m.section_geometry(id) else { return Some(d) };
     let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
     // The survey areas on the faces it sees, over the model, under its regions and annotation; in its own coordinates.
-    let surveyed = survey::areas(&mut d, m, &v, &look);
+    let surveyed = survey::areas(&mut d, m, &v, &look, hiding);
     // A detail of a section keeps its annotation in its parent's coordinates: its own view starts where its region does,
     // so what is drawn in it moves back by that much.
     let shift = match m.elements.get(id) {
@@ -3375,7 +3413,7 @@ fn section_finish_cancellable(m: &Model, id: Id, mut d: Drawing, cancelled: &(dy
 /// The legends of 3D view `view`'s colour fills that stand somewhere, to go over its picture of `width` by `height` px: each
 /// its legend's mm of paper from the picture's top left corner, at paper size. None where it draws none.
 pub fn legends_3d(m: &Model, view: Id, width: u32, height: u32) -> Option<Drawing> {
-    let g = crate::graphics::graphics_of(m, view)?;
+    let g = crate::graphics::graphics_of(m, view)?.resolved(m);
     if g.colour_fills.values().all(|f| f.legend.is_none()) {
         return None;
     }
@@ -3408,6 +3446,16 @@ pub fn section_png_noted(m: &Model, id: impl Key, view: View) -> Result<(Vec<u8>
 /// The plan of `level` as `view` shows it: what a canvas that pans and zooms draws.
 pub fn draw(m: &Model, level: impl Key, view: View) -> Drawing {
     draw_plan(m, level, view, false, annotation(m, level, view), scale_of(m, level), false)
+}
+
+/// The worker's floor plan, giving its survey projection a chance to stop before drawing a superseded frame.
+pub fn draw_cancellable(m: &Model, level: impl Key, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Drawing> {
+    let key = m.guid(level);
+    m.derived.plan_surveys.get(m, key, cancelled)?;
+    if cancelled() {
+        return None;
+    }
+    Some(draw(m, key, view))
 }
 
 /// The reflected ceiling plan of `level` fitted into `width` x `height` px.
@@ -3952,8 +4000,17 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             slope_arrow(&mut d, tail, head, f.slope);
         }
     }
-    if coloured {
-        d.solid_fills_under(under);
+    let survey_start = d.prims.len();
+    let surveyed = if up {
+        Default::default()
+    } else {
+        m.derived.plan_surveys.get(m, key, &|| false).map_or_else(Default::default, |areas| {
+            areas.paint(&mut d, &mut underlay);
+            areas.ids()
+        })
+    };
+    if coloured || !surveyed.is_empty() {
+        d.solid_fills_under(under, survey_start);
     }
     // Components it sees, in projection, as Revit draws furniture: whole while any of one is under
     // the cut plane and over the view depth, or over the cut and under the top where a plan shows its category there
@@ -4389,12 +4446,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             // the view range's top. Under the cut plane, another level's roof is seen from above, as a roof is on its own
             // level's plan: in projection down to the bottom, past it in the underlay.
             Element::Roof(r) => {
-                let (eave, ridge) = m
-                    .roof_faces(r)
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|(loops, p)| loops.into_iter().flatten().map(move |q| p.at(q)))
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+                let (eave, ridge) = roof_heights(m, r);
                 if matches!(range.zone(eave, ridge), Some(Zone::Projection | Zone::Underlay)) {
                     if range.under(ridge) {
                         underlay.insert(id);
@@ -4530,6 +4582,9 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     }
     d.fade_owned(&underlay, look.fade());
     d.weigh(|o| annotates(m, o));
+    if !up && let Some(view) = m.elements.id(key) {
+        survey::plan_legend(&mut d, m, view, &surveyed);
+    }
     if titled {
         let mut title = m.view_name(key).map_or_else(String::new, str::to_string);
         if up {
@@ -4539,6 +4594,11 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
         d.text_turned(&title, at, 16.0, 0.0, INK);
     }
     d
+}
+
+/// The top survey patches a floor plan shows, for its colour-fill legend.
+pub(crate) fn plan_survey_ids(m: &Model, view: Id) -> std::collections::BTreeSet<Id> {
+    m.derived.plan_surveys.get(m, m.guid(view), &|| false).map_or_else(Default::default, |areas| areas.ids())
 }
 
 /// Whether element `e`, its lowest point at `bottom`, is one a plan of range `r` shows over its cut plane: of a category it
@@ -6383,6 +6443,14 @@ fn arrow(d: &mut Drawing, a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
     (x, y)
 }
 
+fn roof_heights(m: &Model, r: &Roof) -> (f64, f64) {
+    m.roof_faces(r)
+        .into_iter()
+        .flatten()
+        .flat_map(|(loops, p)| loops.into_iter().flatten().map(move |q| p.at(q)))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)))
+}
+
 /// A roof in the plan of its level: its outline, and where its slopes meet, its ridges, hips and
 /// valleys.
 // ponytail: openings aren't drawn; a dormer's roof covers its own. Draw them for skylights.
@@ -7376,7 +7444,7 @@ pub(crate) fn spaced(dash: &[f32]) -> String {
 }
 
 /// SVG path data for a polyline or ring.
-fn path_data(pts: &[(f32, f32)], closed: bool) -> String {
+pub(crate) fn path_data(pts: &[(f32, f32)], closed: bool) -> String {
     let mut s = String::new();
     for (i, (x, y)) in pts.iter().enumerate() {
         let _ = write!(s, "{}{x:.1} {y:.1}", if i == 0 { "M" } else { " L" });

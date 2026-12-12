@@ -59,7 +59,7 @@ brick, a painting) counted on a face. It holds `host` (GUID), `face`, `outline` 
 the project, never held in it). It holds nothing in 3D: `Model::survey_resolved` works out its outline in space, its area,
 what openings take out of it (`cut`, `cut_share`), its net area and volume, and `conflict` when its outline lies off its
 face, wholly or in part, or the face is gone. An area in conflict keeps all it says. It goes with its host
-(`delete`), moves only with it, and changes nothing of its host's geometry, quantities or IFC. Flipping a wall puts its
+(`delete`), moves only with it, and changes nothing of its host's geometry or quantities. Flipping a wall puts its
 areas on the other side, as far from the other end; mirroring it takes them from its other end; on a top or a bottom they
 are moved, turned and mirrored with their host, and copied with it when they are copied together.
 
@@ -68,8 +68,21 @@ A survey (campaign) is a library entry, `Model::surveys` by name (`library::Kind
 
 Commands: `survey` (add, change, rename, delete, list), `survey_area` (make with `host`, `face` and `outline`; change with
 `id`; `id` alone shows it with its quantities), `faces` (an element's faces with their outlines in `(u, v)`, and where
-given `(u, v)` lie in space). A schedule of category `surveyarea` lists kind, condition, severity, net area, what openings
-take, volume, survey, level, host, face and conflict.
+given `(u, v)` lie in space).
+
+Scheduled (`schedule {category: "surveyarea"}`, the same schedules as every other category, `schedule.rs`): a row for each
+area or drawn item, with Id, Kind, Condition (the decay term), Severity, Area (net, m²), Openings Area (what openings take),
+Volume, Survey (the campaign), Level (its host's), Host (the host's id), Face, Gross Area, Perimeter, Host Type,
+Description, Intervention, Conflict and Count, and any project parameter made for `surveyarea` (`PARAMETER_CATEGORIES`; an instance parameter only, `TYPELESS`): a
+Mark or Comments of the project's own, set with `modify {id, params}`. Nothing of it is stored: each row is `survey_area::quantities_json` over `Model::survey_resolved`, the
+measure the `survey_area` command replies with, so a schedule moves with its host and an area deleted, or deleted with its
+host, leaves it. Area is on the true surface: developed on a curved wall (the side's radius over the line's), over the
+cosine on a slope, facet by facet on a shaped wall face and on the smoothed surface, as the 3D view draws it; a face's
+openings come out of Area and are Openings Area, its own holes are never counted; the m² are to the mm². Perimeter
+(`Chart::length`) is its outline's and holes' length on the face, mm: exact on a straight or a curved side, a column and a
+plane, edge by edge in space on a top and a shaped side; openings don't change it. Sorted by Condition, Survey or Host and
+grouped, with Area, Perimeter and Count totalled, it is the estimate by decay, by campaign or by element, its total under it;
+`path` writes it as CSV or, ending `.xlsx`, as a workbook, numbers as numbers (in metric, as every schedule's file is).
 
 Drawn (`render/survey.rs`, the 3D scene): an area is drawn on its host's face wherever a view sees that face, and hidden
 where the view hides its host, survey areas (`surveyarea`, a row of Visibility/Graphics and Object Styles) or the area
@@ -81,6 +94,17 @@ on the face `LIFT` (2 mm) off it (`Model::survey_decal`): a curved face in strip
 where they meet, its holes and the face's openings left out; a section's picture shows it and never cuts it. Its fill
 is the grey of no value until a view colours it.
 
+Hidden in a section or an elevation (`Model::survey_seen`, `survey_area/seen.rs`): whatever hides the face hides its
+areas, as it hides the face's own lines. What hides is the triangles the view's hidden-line picture draws opaque
+(`render::survey::hiding`, from the same scene of what can show in the view, made only when the view sees an area), each
+cut at the line as the picture cuts it, so an element the line cuts hides with what lies past the line and what lies
+before it hides nothing. The part of each nearer than the face (by more than 1 mm along the face's normal; 10 mm for the
+host's own, over its curved face's chords) comes out of the fill, piece by piece of the face on one plane (a curved face
+in its 100 mm strips, a shaped face at its facets), and out of the outline, edge by edge, so a partly hidden area is
+clipped to what is seen and its outline stops at what stands in front. What lies behind the face or beside it changes
+nothing: the area is drawn as before. The drawing is in vectors, so the screen, a sheet, SVG, PDF and DXF agree. An area
+wholly hidden keeps its row in the view's colour-fill legend, which lists what the view looks at.
+
 Coloured (`graphics/colour_fill.rs`, the `colour_fill` command): a view's colour fill of a category by one of its fields
 (a survey area's Condition, Severity, Survey, Kind, a project parameter) fills each element in the colour of what it
 holds, under the view's filters and the element's own override. One scheme for every category, not one for survey areas:
@@ -90,12 +114,117 @@ would. The colours are the same in every view and run: a decay term has its own 
 Parts' theme picked), a severity runs pale yellow to dark red, any other value takes the colour its text hashes to (the
 next free where two collide); taken in the legend's order, a value whose colour reads like one before it (`colour_fill::close`: near in CIELAB, or of one hue and about as light) steps to the first of 144 others that doesn't, so a fill's colours are told apart and still the same in every view; a view may choose others, and `""` for what holds none (else a neutral grey). Its legend
 stands where the view puts it (`legend`, the top left corner in the view's mm; a 3D view's, mm of paper from the
-picture's corner), and fitting the view takes it in (a 3D view fits the model beside or under it): the field, then each value among what the view draws with its swatch, what holds none last. Heritage
+picture's corner), and fitting the view takes it in (a 3D view fits the model beside or under it): the field, then each value among what the view draws with its swatch, what holds none last. In the
+desktop a legend is dragged with Modify in a plan, a section or an elevation, or the 3D view (`ui-egui/src/legend_drag.rs`): a
+press on it holds it, its outline follows the pointer, and letting go runs `colour_fill {view, category, legend}`, one step to
+undo, so the screen, the SVG and the PDF draw it where it was let go. The core says where each legend is drawn and where one
+let go stands (`render::legend_boxes`, `render::legend_at`, `render::legend_corner`). Heritage
 Parts' theme and rooms' colour on plans could become colour fills of `part` and `room`: the shape is the theme's, by
 category.
 
-Not yet: in a section or an elevation, what stands in front of a face past the line doesn't hide its areas; a plan
-doesn't draw areas on tops; a view template doesn't hold colour fills.
+In floor plans, survey areas on the upper faces of walls, floors, roofs and columns use the same fill scheme and legend.
+The plan projects each area through its view range and clips its fill and outline at the crop and where a visible
+solid or a cut hides it. A roof on its own level follows the plan's full roof projection. The view depth and halftone
+follow the plan settings. The same geometry is used for picking and vector export.
+
+A view template holds colour fills (`Group::ColourFills`): a template made `from` a view takes its fills, and a view that
+follows it is coloured by the template's field and colours, its legend shown or not as the template says. Where the legend
+stands is the view's own (`colour_fill {legend: [x, y]}`; until it places one, where the template's stands), and the rest
+of its own fill is refused while it follows and comes back when it stops (`Graphics::resolved`: `graphics::followed_fills`;
+`check_followed`: `only_legends_moved`). A view that places its legend while it follows has no fill of its own to hold the
+place, so it takes the template's field and colours as its own: when it stops following it stays coloured as it was, by
+that field, until it changes or turns it `off`. A point cloud's dots do not hide an area in a section.
+
+## Drawing and editing survey areas
+
+In a section, elevation or 3D view, choose **Annotate → Region → Survey Area** and pick the host face.
+Draw a closed outline with the sketch tools. Draw closed loops inside it for holes. For a drawn item,
+enter its category in **Item Category** before finishing. Leave the field blank for a survey area.
+**Finish Edit Mode** saves the whole sketch in one undo step. The outline follows its host, and
+views with a survey colour fill draw it according to their current scheme.
+
+Select the area to change its condition, severity, description, intervention, depth or survey in
+**Properties**. **Edit Boundary** reopens the outline and holes on the same face. Drag a grip to move
+a corner, then finish the edit. Deleting the area leaves its host in place.
+
+Save the project before using **Add Photos…**. Choose files in the project folder or its subfolders.
+The project stores relative links. Keep those folders with the project when moving it.
+
+## Survey areas in IFC (SA-5)
+
+Each survey area or drawn item is a separate [`IfcAnnotation`][ifc-survey-annotation], with the area’s own
+GlobalId and `ObjectType = 'SurveyArea'`. IFC4.3 also sets `PredefinedType = .SURVEY.`. It retains the same
+annotation model as IFC2x3 and IFC4 so readers can identify surveys consistently. `IfcSurfaceFeature` can describe a defect
+or treatment in IFC4.3. A BIMCraft survey area can also be a drawn item, or record both a condition and a proposed
+intervention, so the shared annotation mapping preserves those meanings without changing classes across schemas. The annotation follows
+the host's storey placement in model coordinates and is assigned to the host product through
+[`IfcRelAssignsToProduct`][ifc-assigned-product]. Storey containment keeps it discoverable independently of
+the host assignment. The annotation carries its own shape and quantities separately from the host.
+
+The 3D annotation represents the net patch on the current face. The face chart lifts the triangulated outline
+with its holes and deducts openings through the face. Where a patch lies partly off the face, its representation
+stops at the face boundary and its conflict is recorded. For an area with no remaining surface, export the
+annotation and its data without a shape. Export uses the chart's surface with zero display lift. It follows
+the same faceted or smoothed wall surface as the survey area in BIMCraft and uses chords on cylindrical faces.
+IFC4 and IFC4.3 use an open `IfcTriangulatedFaceSet` (representation identifier `Annotation`, type
+`Tessellation`). IFC2x3 uses an `IfcShellBasedSurfaceModel` of open shells (identifier `Annotation`, type
+`SurfaceModel`). Both representations describe a surface of zero thickness.
+
+| IFC data | Source and unit |
+| --- | --- |
+| `BIMCraft_SurveyArea` property set | `Face` is the model face name (for example `exterior` or `side 2`). `Kind` identifies the survey area or drawn item. |
+| Condition properties | `Condition` is the decay label, including custom labels. `Severity` is an integer. `Description` and `Intervention` are text. |
+| Campaign properties | `Campaign` is the survey name. `CampaignDate` is its ISO calendar-date text and `CampaignMethod` is its recorded label. |
+| `Outline` property | Text, JSON `{"outline": [[u, v], …], "holes": [[[u, v], …], …]}`: the outline and holes as drawn, in the face's (u, v), in the file's length unit (BIMCraft writes mm). A top's or a bottom's (u, v) is the model's plan, so it goes out in the file's plan, as the site's placement puts the shape (the file's origin and, at shared coordinates, their turn). The shape doesn't keep the drawn outline: it is the net patch, less openings and cut at the face's edge, and an off-face area has none. |
+| Depth and conflict properties | `Depth` is the recorded length in mm. `Conflict` records unavailable faces or outlines lying off the face. Omit unset values and local photo paths. |
+| `BIMCraft_SurveyAreaQuantities` quantity set | `GrossArea`, `CutArea` and `NetArea` are `IfcQuantityArea` in m². Gross excludes drawn holes. Cut is the deduction for host openings. Net is gross minus cut. |
+| Perimeter and volume | `Perimeter` is `IfcQuantityLength` in mm and includes the outline and drawn holes. `Volume` is `IfcQuantityVolume` in m³ when depth is present, computed from net area and depth. |
+
+The standard [`Pset_AnnotationSurveyArea`][ifc-survey-pset] describes acquisition equipment and accuracy. The
+custom set preserves decay and campaign data and permits methods such as visual survey and thermography.
+The custom quantity names use the standard [IFC quantity entities][ifc-quantity] and inherit the file's
+`IfcUnitAssignment`, as host quantities do. The current writer declares millimetres for length, square metres
+for area and cubic metres for volume. Quantity values come from the same face-chart calculation as the schedule.
+Triangulation supplies the shape. The developed area of a cylinder is
+the scheduled measure; its IFC shape approximates the cylinder with chords.
+
+Verify the result in IFC2x3, IFC4 and IFC4.3 with IfcOpenShell schema and EXPRESS validation and a shape build
+for each represented annotation. Check host assignment, face and campaign properties, zero-lift placement,
+holes and openings on a planar face, an arc wall, and both faceted and smoothed shaped walls. Compare all
+three IFC area quantities against the same project's survey schedule within 1 mm². Check perimeter and volume
+against the schedule as well.
+
+The import (`crates/core/src/import/survey.rs`) reads each annotation with a `BIMCraft_SurveyArea` set back as an area. It
+lands on the face named by `Face` of the element its `IfcRelAssignsToProduct` host came in as, under the annotation's
+GlobalId. It is read with the other elements, before the project's parameters, so its values of them come back as any
+element's. Its outline is settled once its host has its GUID and its openings. `Outline` is used where it keeps the rules
+an area's outline keeps (a ring that doesn't cross itself, holes inside it) and is checked against the shape. Every corner
+of its net patch on the face must lie within 1 mm of the shape, and every corner of the shape within 1 mm of the patch.
+Since a hole one has and the other hasn't keeps its corners inside the other's patch, their areas must also agree, to
+1 mm along the outline's edges. Where they don't, the import says so and keeps the outline. It also says when the check
+can't be made: the host has no such face, or the shape is too large. The corner check looks each corner up only in the
+triangles whose box holds it, with a budget for the whole file; past it, an outline is checked by area only, and said.
+Every top and bottom is charted in plan, whether its host has the face or not, so a top's or a bottom's `Outline` is
+always written in the file's plan and read back from it. A file without a usable `Outline` (another tool's, or one that breaks the rules)
+gets the outline back from the shape: the triangles' boundary loops mapped back to (u, v), the largest the outline and
+those inside it holes. Round a column the loops are laid out so a patch across where u starts again stays whole. Openings
+then come back as holes the user never drew, and what lay off the face is lost. The import says that too. An annotation
+with no shape and no usable `Outline` is left out. So is one with no host, a host that didn't come in or a face its host
+hasn't. Each is named, with its GlobalId, in what the import left out. A campaign comes back as a survey of the project,
+with its date and method. A value that breaks a rule (a severity past 5, a depth of 0 or less, a date that isn't
+`YYYY-MM-DD`) is left out of the area and said. The quantities are read only to check an outline from `Outline`: where
+`GrossArea` or `NetArea` differs from what the area measures on its host as it came in, the import says so. Photos never
+come back.
+
+A viewer can overlay the patch and the host at the same depth. In the planar control viewed in Chrome with
+Model Viewer 4.4.0, using IfcOpenShell 0.8.5 to convert the IFC to glTF, the isolated annotation showed both the
+drawn hole and the window opening. With the host displayed as well, the annotation was visually indistinguishable
+from the wall. Isolate or highlight the annotation to inspect its boundary.
+
+[ifc-survey-annotation]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/schema/ifcproductextension/lexical/ifcannotation.htm
+[ifc-assigned-product]: https://standards.buildingsmart.org/IFC/RELEASE/IFC2x3/TC1/HTML/ifckernel/lexical/ifcrelassignstoproduct.htm
+[ifc-survey-pset]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/schema/ifcproductextension/pset/pset_annotationsurveyarea.htm
+[ifc-quantity]: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/ADD2_TC1/HTML/schema/ifcproductextension/lexical/ifcelementquantity.htm
 
 Files: the `surveyarea` elements and the project's `surveys` are written only when there are any, so a project without
 them saves as it always did. A BIMCraft from before refuses a file with a survey area in it (an element of a category it

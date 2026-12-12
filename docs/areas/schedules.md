@@ -35,6 +35,8 @@ each framed wall, floor and roof, worked out as it is read and pointing at its h
 sawn, `38 x 89`; plies before it, `2 x 38 x 184`), Length (the cut length to the mm), Stock Length (0 where it is longer than
 every stock length of its framing type), Level, Key and Count. Grouped by Role, Section and Length with Count, it is the cut list
 ([structure and MEP](structure-and-mep.md#wood-framing)).
+Survey areas (`surveyarea`, [historic buildings](hbim.md)) are scheduled the same way, each row worked out from its host's
+face as it is read: condition, survey, host, face, net and gross area, openings area, perimeter, level and volume.
 A table goes to a file as CSV (`schedule::to_csv`, text a spreadsheet would read as a formula guarded with `'`) or, for a path
 ending `.xlsx`, as a workbook of one sheet (`schedule::to_xlsx` over `xlsx.rs`, which writes the parts and the zip by hand on
 `flate2`): headings in bold, numbers as numbers so they sum, text as inline strings, which a spreadsheet never takes for a formula.
