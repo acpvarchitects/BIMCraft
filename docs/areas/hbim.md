@@ -47,8 +47,15 @@ the face, where it reaches the face. They are found through the model's lookup o
 schedule works each face out once (`rooms::Rooms::chart`). `Model::faces_of` leaves out a wall's end where another wall
 is joined to it. Site toposolids, when they come, are a top of this kind.
 
-Not yet: a wall's sides end square at its location line's ends (a mitre or a join doesn't lengthen them), and a column's
-side faces are not carried by a mirror.
+Each wall side reaches the corner where it meets the next wall. At a mitre, one side can start at negative `u` or
+run past the length of the wall while the other ends short. A wall that ends against another stops at that wall's
+face. The outline steps where a neighbour starts or stops partway up, and follows a leaning neighbour with height.
+On an arc the corner's angle sets the end of the developed side. At a mitre, the 3D patch and the survey cursor
+follow the end chord of the wall body. A door jamb can shorten that chord. Survey coordinates keep their original
+reference when a join changes. The measured area, visible fill, IFC patch and part reported off the face follow
+the new outline. A survey in conflict keeps the full outline for editing.
+
+Mirroring a column does not yet carry drawings on its sides.
 
 ## Survey areas (`survey_area.rs`, `commands/survey.rs`)
 

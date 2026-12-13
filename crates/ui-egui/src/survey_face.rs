@@ -99,7 +99,11 @@ pub(crate) fn pick(model: &Model, cam: &Camera, px: (f64, f64), id: Id, hit: P3,
             // The column picture uses its 24-sided outline, while the chart uses its true cylinder.
             Surface::Round { .. } => (edge_distance(sides, plan(hit)), TOL),
             // Curved walls are drawn in chords, at most a millimetre off the axis before its thickness is applied.
-            Surface::Side { k, .. } => (distance(hit, chart.point(q)), TOL * k.max(1.0)),
+            Surface::Side { k, chords, .. } => {
+                let tolerance = TOL * k.max(1.0);
+                let gap = distance(hit, chart.point(q));
+                if gap > tolerance && chords.iter().any(|chord| chord.contains(hit, TOL)) { (0.0, TOL) } else { (gap, tolerance) }
+            }
             _ => (distance(hit, chart.point(q)), TOL),
         };
         if gap > tolerance || (matches!(face, FaceId::Start | FaceId::End) && !model.faces_of(guid).contains(&face)) {
@@ -131,8 +135,18 @@ pub(crate) fn at(chart: &Chart, cam: &Camera, px: (f64, f64)) -> Option<P2> {
     let at_origin = || on(chart.point(P2::default()), chart.normal(P2::default())).map(|hit| chart.uv(hit));
     let q = match &chart.surface {
         Surface::Plane { .. } => at_origin(),
-        Surface::Side { axis, k, .. } => match axis.arc() {
-            Some((centre, radius, ..)) => on_cylinder(chart, cam, px, centre, radius * k),
+        Surface::Side { axis, k, chords, .. } => match axis.arc() {
+            Some((centre, radius, ..)) => chords
+                .iter()
+                .find_map(|chord| {
+                    // A grazing ray can hit the actual corner without intersecting the nominal cylinder.
+                    let a = chord.corner;
+                    let n = (chord.next - a).unit().perp();
+                    let hit = on([a.0, a.1, chord.bottom], [n.0, n.1, 0.0])?;
+                    let q = chart.uv(hit);
+                    (chord.contains(hit, 1e-6) && facing(cam, hit, chart.normal(q))).then_some(q)
+                })
+                .or_else(|| on_cylinder(chart, cam, px, centre, radius * k)),
             None => at_origin(),
         },
         Surface::Round { centre, radius, .. } => on_cylinder(chart, cam, px, *centre, *radius),
@@ -221,6 +235,7 @@ mod tests {
     use bimcraft_core::engine::Session;
     use bimcraft_core::render::{self, View};
     use bimcraft_core::view3d::Scene;
+    use bimcraft_core::walls::{self, Axis};
     use serde_json::{Value, json};
 
     fn make(session: &mut Session, command: &str, params: Value) -> Id {
@@ -270,6 +285,93 @@ mod tests {
         let (x, y, _) = cam.project(chart.point(P2(3000.0, 0.0)));
         let hit = scene.surface_in(&image, &cam, (x, y)).unwrap();
         assert_eq!(pick(model, &cam, (x, y), hit.id, hit.at, image.face(x, y)), Some((front, FaceId::Top)));
+    }
+
+    #[test]
+    fn survey_face_picks_the_curved_wall_chord_at_a_mitre_and_rejects_a_reveal() {
+        let mut s = Session::new();
+        let wall = make(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 3000}));
+        make(&mut s, "wall", json!({"points": [[0, 0], [3000, 0]], "height": 3000}));
+        let door = make(&mut s, "door", json!({"wall": wall, "offset": 1500}));
+        let model = &s.model;
+        let chart = model.face_chart(model.guid(wall), FaceId::Interior).unwrap();
+        let pick_interior = |hit| {
+            let normal = chart.normal(chart.uv(hit));
+            let eye = std::array::from_fn(|i| hit[i] + normal[i] * 5000.0);
+            let cam = Camera::at(eye, hit, 38.0, 800, 600);
+            let (x, y, _) = cam.project(hit);
+            pick(model, &cam, (x, y), wall, hit, Some("interior"))
+        };
+
+        let z = 1500.0;
+        let outline = walls::outline_at(model, wall, z);
+        // The interior starts at the first corner of the start cap and continues along the closing edge.
+        let side = outline[0] * 0.96 + *outline.last().unwrap() * 0.04;
+        let hit = [side.0, side.1, z];
+        assert!(distance(hit, chart.point(chart.uv(hit))) > 1.05 * TOL);
+        assert_eq!(pick_interior(hit), Some((wall, FaceId::Interior)));
+
+        let w = model.wall(wall).unwrap();
+        let e = model.elements.get(door).unwrap();
+        let Element::Door(opening) = e else { panic!("expected a door") };
+        let hole = walls::hole(model, w, e, opening).unwrap();
+        let (_, off) = walls::faces(model, w);
+        // The reveal is even closer to the cylinder than the joined chord was.
+        let reveal = Axis::of(w).at(hole.s0, off + 1.4);
+        assert_eq!(pick_interior([reveal.0, reveal.1, (hole.bottom + hole.top) / 2.0]), None);
+    }
+
+    #[test]
+    fn survey_cursor_projects_a_grazing_hit_on_the_curved_wall_chord() {
+        let mut s = Session::new();
+        let wall = make(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 3000}));
+        make(&mut s, "wall", json!({"points": [[0, 0], [3000, 0]], "height": 3000}));
+        let model = &s.model;
+        let chart = model.face_chart(model.guid(wall), FaceId::Interior).unwrap();
+        let w = model.wall(wall).unwrap();
+        let axis = Axis::of(w);
+        let centre = axis.centre().unwrap();
+        let (_, off) = walls::faces(model, w);
+        let outline = walls::outline_at(model, wall, 1500.0);
+        let point = outline[0] * 0.96 + *outline.last().unwrap() * 0.04;
+        let radial = (point - centre).unit();
+        let toward = radial.perp() + radial * 0.02;
+        // The chord faces the camera, but its ray passes wholly outside the nominal cylinder.
+        assert!((point - centre).cross(toward.unit()).abs() > axis.radius().unwrap() - off + TOL);
+        let hit = [point.0, point.1, 1500.0];
+        let eye = [point.0 + toward.0 * 5000.0, point.1 + toward.1 * 5000.0, hit[2]];
+        let cam = Camera::at(eye, hit, 38.0, 800, 600);
+        let (x, y, _) = cam.project(hit);
+        assert_eq!(pick(model, &cam, (x, y), wall, hit, Some("interior")), Some((wall, FaceId::Interior)));
+        let uv = at(&chart, &cam, (x, y)).expect("the visible chord is available to the sketch");
+        assert!(uv.dist(chart.uv(hit)) < 1e-3, "{uv:?} for {hit:?}");
+    }
+
+    #[test]
+    fn survey_face_picks_the_curved_wall_chord_that_ends_at_a_door_jamb() {
+        let mut s = Session::new();
+        let wall = make(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 3000}));
+        s.execute("type", &json!({"category": "wall", "name": "Wide return", "thickness": 600})).unwrap();
+        make(&mut s, "wall", json!({"points": [[0, 0], [3000, 0]], "type": "Wide return", "height": 3000}));
+        make(&mut s, "door", json!({"wall": wall, "type": "Single 900 x 2100", "offset": 470}));
+        let model = &s.model;
+        let w = model.wall(wall).unwrap();
+        let axis = Axis::of(w);
+        let centre = axis.centre().unwrap();
+        let (_, off) = walls::faces(model, w);
+        let z = 1500.0;
+        let cap = walls::cap_at(model, wall, false, z)[0];
+        let jamb = axis.at(20.0, off);
+        let point = cap * 0.44 + jamb * 0.56;
+        // The door splits the first chord at u = 20. Both the nominal cylinder and the uncut chord miss the hit.
+        let regular = axis.points(0.0, axis.length(), off)[1];
+        assert!(point.dist(centre) - (axis.radius().unwrap() - off) > 1.05 * TOL);
+        assert!(geom::dist_to_segment(point, cap, regular) > TOL);
+        let hit = [point.0, point.1, z];
+        let eye = point + (point - centre).unit() * 5000.0;
+        let cam = Camera::at([eye.0, eye.1, z], hit, 38.0, 800, 600);
+        let (x, y, _) = cam.project(hit);
+        assert_eq!(pick(model, &cam, (x, y), wall, hit, Some("interior")), Some((wall, FaceId::Interior)));
     }
 
     #[test]

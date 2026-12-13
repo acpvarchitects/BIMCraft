@@ -1271,6 +1271,16 @@ pub fn top_at(m: &Model, w: &Wall, s: f64) -> f64 {
     bounds(m, w).1.at(Axis::of(w).at(s, centre(m, w)))
 }
 
+/// Sample both edges of a wall side, preparing any attached roof or floor planes just once for the whole outline.
+pub(crate) fn side_heights(m: &Model, w: &Wall, off: f64) -> impl Fn(f64) -> (f64, f64) + use<> {
+    let (base, top) = bounds(m, w);
+    let axis = Axis::of(w);
+    move |u| {
+        let p = axis.at(u, off);
+        (base.at(p), top.at(p))
+    }
+}
+
 /// A wall's base under the point `s` mm along its location line and `off` mm to its left: on a face, where that face's
 /// bottom edge is when what it stands on slopes.
 pub fn base_at_offset(m: &Model, w: &Wall, s: f64, off: f64) -> f64 {
@@ -1490,6 +1500,19 @@ enum OpeningPrisms {
     Partition,
 }
 
+/// Along-wall cuts shared by the wall body and the end chords of a surveyed arc.
+pub(crate) fn body_stations(w: &Wall, jambs: impl Iterator<Item = f64>) -> Vec<f64> {
+    let axis = Axis::of(w);
+    let len = axis.length();
+    let mut cuts = axis.stations(0.0, len);
+    cuts.extend(jambs.filter(|s| *s > 0.0 && *s < len));
+    // An edited profile turns at its corners: each stretch between two has its own bottom and top.
+    cuts.extend(profile::stations(w).into_iter().filter(|s| *s > 0.0 && *s < len));
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    cuts
+}
+
 fn prisms_holed(m: &Model, id: Id, openings: OpeningPrisms, index: Option<&Index>) -> Vec<Prism> {
     let Some(w) = m.wall(id) else { return Vec::new() };
     let guid = m.guid(id);
@@ -1510,12 +1533,7 @@ fn prisms_holed(m: &Model, id: Id, openings: OpeningPrisms, index: Option<&Index
             _ => None,
         })
         .collect();
-    let mut cuts = axis.stations(0.0, len);
-    cuts.extend(holes.iter().flat_map(|h| [h.s0, h.s1]).filter(|s| *s > 0.0 && *s < len));
-    // An edited profile turns at its corners: each stretch between two has its own bottom and top.
-    cuts.extend(profile::stations(w).into_iter().filter(|s| *s > 0.0 && *s < len));
-    cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let cuts = body_stations(w, holes.iter().flat_map(|h| [h.s0, h.s1]));
     let (start, end) = (cap_in(m, id, false, index), cap_in(m, id, true, index));
     // Where a wall it joins stops within its height, its ends change there: each band of height its own caps.
     let bands = cap_heights(m, id, index);

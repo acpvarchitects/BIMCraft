@@ -45,6 +45,12 @@ fn square(u0: f64, v0: f64, side: f64) -> Vec<P2> {
     vec![P2(u0, v0), P2(u0 + side, v0), P2(u0 + side, v0 + side), P2(u0, v0 + side)]
 }
 
+fn assert_side_extent(c: &Chart, u0: f64, u1: f64, area: f64) {
+    let (lo, hi) = c.outline.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.0), hi.max(q.0)));
+    assert!(near(lo, u0, 1e-6) && near(hi, u1, 1e-6), "{:?}: expected {u0}..{u1}, got {lo}..{hi}", c.face);
+    assert!(near(c.area(), area, 1e-3), "{:?}: expected {area}, got {}", c.face, c.area());
+}
+
 #[test]
 fn a_straight_walls_faces_map_both_ways() {
     let mut s = Session::new();
@@ -72,6 +78,86 @@ fn a_straight_walls_faces_map_both_ways() {
     // A wall has no numbered sides; a floor has no exterior.
     assert!(s.model.face_chart(s.model.guid(w), FaceId::Side(0)).is_none());
     assert_eq!(s.model.faces_of(s.model.guid(w)).len(), 6);
+}
+
+#[test]
+fn side_outlines_follow_both_faces_at_a_mitred_corner() {
+    let mut s = Session::new();
+    let east = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+    let north = first(&run(&mut s, "wall", json!({"points": [[4000, 0], [4000, 5000]], "height": 3000})));
+    // The inside of this turn loses 100 mm on each wall and the outside gains 100 mm.
+    for (face, end, start, corner) in
+        [(FaceId::Exterior, 3900.0, 100.0, [3900.0, 100.0, 0.0]), (FaceId::Interior, 4100.0, -100.0, [4100.0, -100.0, 0.0])]
+    {
+        let a = chart(&s, east, face);
+        let b = chart(&s, north, face);
+        assert_side_extent(&a, 0.0, end, end * 3000.0);
+        assert_side_extent(&b, start, 5000.0, (5000.0 - start) * 3000.0);
+        assert!(near3(a.point(P2(end, 0.0)), corner, 1e-6));
+        assert!(near3(b.point(P2(start, 0.0)), corner, 1e-6));
+    }
+
+    run(&mut s, "modify", json!({"id": north, "join": false}));
+    for face in [FaceId::Exterior, FaceId::Interior] {
+        assert_side_extent(&chart(&s, east, face), 0.0, 4000.0, 12e6);
+        assert_side_extent(&chart(&s, north, face), 0.0, 5000.0, 15e6);
+    }
+}
+
+#[test]
+fn the_sides_of_a_tee_branch_stop_at_the_through_walls_finish() {
+    let mut s = Session::new();
+    let main = first(&run(
+        &mut s,
+        "wall",
+        json!({"points": [[-4000, 0], [4000, 0]], "type": "Exterior - 300mm", "location": "interior-finish", "height": 3000}),
+    ));
+    let main_faces = [FaceId::Exterior, FaceId::Interior].map(|face| chart(&s, main, face));
+    let branch = first(&run(&mut s, "wall", json!({"points": [[3000, 4000], [0, 0]], "height": 3000})));
+    // Both sides of the angled branch reach y = 300 at the exterior finish, at different stations along the branch.
+    for (face, end, x) in [(FaceId::Exterior, 4550.0, 350.0), (FaceId::Interior, 4700.0, 100.0)] {
+        let c = chart(&s, branch, face);
+        assert_side_extent(&c, 0.0, end, end * 3000.0);
+        assert!(near3(c.point(P2(end, 0.0)), [x, 300.0, 0.0], 1e-6));
+    }
+    for c in main_faces {
+        assert_eq!(chart(&s, main, c.face), c);
+    }
+}
+
+#[test]
+fn a_tall_wall_side_steps_where_it_closes_over_a_lower_neighbour() {
+    let mut s = Session::new();
+    run(&mut s, "wall", json!({"points": [[4000, 0], [0, 0]], "height": 3000}));
+    let tall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [0, 4000]], "height": 6000})));
+    // The square end above the short wall reaches u = -100 on both sides. Below its top, the inside starts at u = 100.
+    let ext = chart(&s, tall, FaceId::Exterior);
+    let int = chart(&s, tall, FaceId::Interior);
+    assert_side_extent(&ext, -100.0, 4000.0, 4100.0 * 6000.0);
+    assert_side_extent(&int, -100.0, 4000.0, (3900.0 + 4100.0) * 3000.0);
+    for corner in [P2(100.0, 3000.0), P2(-100.0, 3000.0)] {
+        assert!(int.outline.iter().flatten().any(|q| q.dist(corner) < 1e-6), "missing {corner:?} from {:?}", int.outline);
+    }
+    let m = int.measure(&square(-50.0, 2950.0, 100.0), &[]);
+    assert!(near(m.area, 5000.0, 1e-3) && near(m.outside, 5000.0, 1e-3), "{m:?}");
+}
+
+#[test]
+fn an_upright_walls_side_outlines_follow_its_slanted_neighbour() {
+    let mut s = Session::new();
+    run(&mut s, "wall", json!({"points": [[4000, 0], [0, 0]], "height": 3000, "slant": -15}));
+    let upright = first(&run(&mut s, "wall", json!({"points": [[0, 0], [0, 4000]], "height": 3000})));
+    let angle = 15f64.to_radians();
+    let half = 100.0 / angle.cos();
+    let shift = 3000.0 * angle.tan();
+    // The northward wall's two sides start at the slanted wall's plan offsets, which move north as it rises.
+    for (face, start) in [(FaceId::Exterior, -half), (FaceId::Interior, half)] {
+        let c = chart(&s, upright, face);
+        assert_side_extent(&c, start, 4000.0, (4000.0 - start - shift / 2.0) * 3000.0);
+        for corner in [P2(start, 0.0), P2(start + shift, 3000.0)] {
+            assert!(c.outline.iter().flatten().any(|q| q.dist(corner) < 1e-6), "{face:?}: missing {corner:?} from {:?}", c.outline);
+        }
+    }
 }
 
 #[test]
@@ -111,6 +197,23 @@ fn a_curved_walls_side_is_along_its_location_line_and_measures_developed() {
         assert!(near(p0[1], 0.0, 1e-6), "{p0:?}");
         let m = c.measure(&square(len / 2.0 - 500.0, 1000.0, 1000.0), &[]);
         assert!(near(m.area, 1e6 * radius / 2000.0, 1e-3) && m.outside == 0.0, "{m:?}");
+    }
+}
+
+#[test]
+fn a_curved_side_develops_to_its_join_with_the_same_uv_origin() {
+    let mut s = Session::new();
+    let arc = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 3000})));
+    run(&mut s, "wall", json!({"points": [[0, 0], [3000, 0]], "height": 3000}));
+    let len = std::f64::consts::PI * 2000.0;
+    // The arc leaves the join southward. Its tangent cap corners are (100, -100) and (-100, 100).
+    // Their signed angles about (2000, 0) give the stations along the original location line.
+    for (face, radius, dy, x0) in [(FaceId::Exterior, 1900.0, 100.0, 100.0), (FaceId::Interior, 2100.0, -100.0, -100.0)] {
+        let c = chart(&s, arc, face);
+        let start = 2000.0 * f64::atan(dy / radius);
+        assert_side_extent(&c, start, len, (len - start) * radius / 2000.0 * 3000.0);
+        assert!(near3(c.point(P2(0.0, 500.0)), [x0, 0.0, 500.0], 1e-6));
+        round_trips(&c, &[P2(start, 500.0), P2(len, 3000.0)]);
     }
 }
 
@@ -464,4 +567,142 @@ fn a_shaped_walls_caps_measure_the_changes_along_its_perimeter() {
     assert!(near(bottom.measure(&square(2980.0, -90.0, 20.0), &[]).outside, 400.0, 1e-6));
     assert!(near(start.measure(&square(-80.0, 1490.0, 20.0), &[]).net(), 400.0, 1e-6));
     assert!(near3(start.point(P2(-120.0, 1500.0)), [0.0, 220.0, 1500.0], 1e-6));
+}
+
+#[test]
+fn a_joined_point_shaped_side_measures_and_clips_survey_geometry_at_its_mitre() {
+    use crate::model::Element;
+    use crate::walls::shape::{Face, face_triangles};
+
+    for smooth in [false, true] {
+        let mut s = Session::new();
+        let wall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+        run(&mut s, "wall", json!({"points": [[4000, 0], [4000, 5000]], "height": 3000}));
+        run(
+            &mut s,
+            "edit_wall_face_shape",
+            json!({"id": wall, "face": "interior", "smooth": smooth, "points": [
+                {"at": [0, 0], "z": -40}, {"at": [4000, 0], "z": -40},
+                {"at": [4000, 3000], "z": -40}, {"at": [0, 3000], "z": -40},
+                {"at": [2000, 1500], "z": 70}
+            ]}),
+        );
+        let wall_shape = s.model.wall(wall).unwrap();
+        let nominal_area: f64 = face_triangles(&s.model, wall_shape, Face::Interior)
+            .iter()
+            .map(|(ring, plane)| crate::geom::area(ring).abs() * (1.0 + plane.g.dot(plane.g)).sqrt())
+            .sum();
+        let side = chart(&s, wall, FaceId::Interior);
+        // The -40 mm edge displacement puts the side at y = -60 at the mitre x + y = 4000.
+        // Its last 60 mm are a flat continuation of the authored side.
+        assert_side_extent(&side, 0.0, 4060.0, nominal_area + 60.0 * 3000.0);
+        let inside = P2(4040.0, 1500.0);
+        assert!(near3(side.point(inside), [4040.0, -60.0, 1500.0], 1e-6), "smooth={smooth}: {:?}", side.point(inside));
+        assert!(near3(side.point(P2(4060.0, 1500.0)), [4060.0, -60.0, 1500.0], 1e-6), "smooth={smooth}");
+        round_trips(&side, &[inside]);
+
+        let survey =
+            first(&run(&mut s, "survey_area", json!({"host": wall, "face": "interior", "outline": square(4030.0, 1450.0, 100.0)})));
+        let Some(Element::SurveyArea(area)) = s.model.elements.get(survey) else { panic!("missing survey area {survey}") };
+        let resolved = s.model.survey_resolved(area);
+        assert!(near(resolved.net, 3000.0, 1e-3) && near(resolved.outside, 7000.0, 1e-3), "smooth={smooth}: {resolved:?}");
+        for (triangles, offset) in
+            [(crate::survey_area::ifc_patch(area, &side), 0.0), (s.model.survey_decal(area), crate::survey_area::LIFT)]
+        {
+            let projected_area: f64 = triangles.iter().map(|triangle| crate::geom::area(&triangle.map(|[x, _, z]| P2(x, z))).abs()).sum();
+            assert!(near(projected_area, 3000.0, 1e-3), "smooth={smooth}: {projected_area}");
+            assert!(triangles.iter().flatten().all(|p| p[0] <= 4060.0 + 1e-6 && near(p[1], -60.0 - offset, 1e-6)));
+        }
+    }
+}
+
+#[test]
+fn a_joined_wall_side_follows_its_sloped_attachment_past_the_location_line() {
+    let mut s = Session::new();
+    let slope = 0.5_f64.atan();
+    let floor = first(&run(
+        &mut s,
+        "floor",
+        json!({
+            "boundary": [[-1000, -1000], [6000, -1000], [6000, 2000], [-1000, 2000]],
+            "offset": 2000.0 + 200.0 / slope.cos(),
+            "slope": slope.to_degrees(),
+            "arrow": [[0, 0], [5000, 0]]
+        }),
+    ));
+    let wall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "attach_top": floor})));
+    run(&mut s, "wall", json!({"points": [[4000, 0], [4000, 3000]], "height": 5000}));
+
+    // The underside is z = 2000 + u/2. The interior mitre reaches u = 4100 at both its foot and its top.
+    let side = chart(&s, wall, FaceId::Interior);
+    assert_side_extent(&side, 0.0, 4100.0, 4100.0 * (2000.0 + 4050.0) / 2.0);
+    let corner = P2(4100.0, 4050.0);
+    assert!(side.outline.iter().flatten().any(|q| q.dist(corner) < 1e-6), "{:?}", side.outline);
+    let m = side.measure(&square(4070.0, 4010.0, 15.0), &[]);
+    assert!(near(m.net(), 225.0, 1e-3) && m.outside < 1e-3, "{m:?}");
+}
+
+#[test]
+fn a_sloped_attachment_clips_the_horizontal_ledge_between_join_bands() {
+    let mut s = Session::new();
+    let floor = first(&run(
+        &mut s,
+        "floor",
+        json!({
+            "boundary": [[-1000, -1000], [1000, -1000], [1000, 5000], [-1000, 5000]],
+            "offset": 2950.0 + 200.0 / 45_f64.to_radians().cos(),
+            "slope": 45,
+            "arrow": [[0, 0], [0, 4500]]
+        }),
+    ));
+    run(&mut s, "wall", json!({"points": [[4000, 0], [0, 0]], "height": 3000}));
+    let tall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [0, 4000]], "attach_top": floor})));
+
+    // The interior starts at u = 100 below the join step. Above it the mitre would reach u = -100, but the
+    // underside z = 2950 + u crosses the step at u = 50. The ledge ends there and the rest follows the slope.
+    let side = chart(&s, tall, FaceId::Interior);
+    assert_side_extent(&side, 50.0, 4000.0, 3900.0 * 3000.0 + 3950.0 * 3950.0 / 2.0);
+    for corner in [P2(50.0, 3000.0), P2(100.0, 3000.0)] {
+        assert!(side.outline.iter().flatten().any(|q| q.dist(corner) < 1e-6), "missing {corner:?} from {:?}", side.outline);
+    }
+    let m = side.measure(&square(60.0, 3001.0, 8.0), &[]);
+    assert!(near(m.net(), 64.0, 1e-3) && m.outside < 1e-3, "{m:?}");
+}
+
+#[test]
+fn the_join_of_an_almost_complete_arc_round_trips_past_the_nominal_seam() {
+    let mut s = Session::new();
+    let angle = 5f64.to_radians();
+    let wall = first(&run(
+        &mut s,
+        "wall",
+        json!({
+            "points": [[2000, 0], [2000.0 * angle.cos(), -2000.0 * angle.sin()]], "arc": 355, "height": 3000
+        }),
+    ));
+    run(&mut s, "wall", json!({"points": [[2000, 0], [5000, 0]], "height": 3000}));
+    let face = chart(&s, wall, FaceId::Exterior);
+    let start = -2000.0 * (100.0_f64 / 1900.0).atan();
+    assert!(face.outline[0].iter().any(|q| near(q.0, start, 1e-6)), "{:?}", face.outline);
+    round_trips(&face, &[P2(start, 1500.0), P2(0.0, 500.0), P2(355f64.to_radians() * 2000.0, 2100.0)]);
+}
+
+#[test]
+fn a_control_point_beyond_a_shortened_mitre_cannot_fold_the_measured_side_back_over_itself() {
+    let mut s = Session::new();
+    let wall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+    run(&mut s, "wall", json!({"points": [[4000, 0], [4000, 5000]], "height": 3000}));
+    run(
+        &mut s,
+        "edit_wall_face_shape",
+        json!({"id": wall, "face": "interior", "points": [
+            {"at":[0,0],"z":-150}, {"at":[4000,0],"z":-150}, {"at":[4000,3000],"z":-150}, {"at":[0,3000],"z":-150},
+            {"at":[3980,1500],"z":-150}
+        ]}),
+    );
+    let side = chart(&s, wall, FaceId::Interior);
+    assert_side_extent(&side, 0.0, 3950.0, 3950.0 * 3000.0);
+    assert!(side.measure(&square(3975.0, 1400.0, 10.0), &[]).area < 1e-6);
+    // The part in conflict still follows the original displacement when editing its stored survey.
+    assert!(near3(side.point(P2(3980.0, 1500.0)), [3980.0, 50.0, 1500.0], 1e-6));
 }

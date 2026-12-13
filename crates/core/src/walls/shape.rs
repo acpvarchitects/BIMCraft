@@ -14,7 +14,7 @@ use crate::geom::{self, P2};
 use crate::model::{Function, Id, Layer, MAX_COORD, Model, Shape, Wall};
 
 use super::shape_points::{EPS, PointField};
-pub(crate) use super::shape_points::{FacetIndex, facet_breaks, facet_plane};
+pub(crate) use super::shape_points::{FacetIndex, covering_plane, facet_breaks, facet_plane};
 pub use super::shape_points::{
     checked_face_offsets, face_offset_at, face_offsets, face_outline, face_point, face_point_with_offset, face_triangles, face_uv,
     points_error,
@@ -633,6 +633,64 @@ impl Shaper {
     /// Where the point `p` of the unshaped wall in plan lies at height `z`.
     pub(crate) fn point(&self, p: P2, z: f64) -> P2 {
         self.place(p, Role::Any, z)
+    }
+
+    /// The opposite side's point field cannot move this side. Avoid overlaying two independent
+    /// triangulations when asking for one chart, especially on walls surveyed from both sides.
+    pub(crate) fn for_side(mut self, side: Face) -> Self {
+        self.fields[usize::from(side == Face::Exterior)] = None;
+        self
+    }
+
+    /// Keep the original displacement for lifting a survey off a shortened face. If a corner has slid
+    /// past an interior control, the solid's triangles can fold back over each other in station and height.
+    /// In that case intersect the field with the joined outline so each patch is counted exactly once.
+    pub(crate) fn finish_side(
+        mut self,
+        side: Face,
+        ring: &[P2],
+        facets: &mut Vec<super::shape_points::Facet>,
+    ) -> Vec<super::shape_points::Facet> {
+        let Some(field) = self.fields[usize::from(side == Face::Interior)].take() else { return Vec::new() };
+        let area = geom::area(ring).abs();
+        let covered: f64 = facets.iter().map(|(r, _)| geom::area(r)).sum();
+        if (area - covered).abs() > 1e-6_f64.max(area * 1e-10) {
+            facets.clear();
+            for piece in super::convex_pieces(ring) {
+                let flat = Plane::flat(0.0).lift(&piece);
+                for part in field.partition(&flat, |[u, v, _]| P2(u, v)) {
+                    let polygon: Vec<_> = part.into_iter().map(|[u, v, _]| P2(u, v)).collect();
+                    let Some((&a, rest)) = polygon.split_first() else { continue };
+                    let plane = field.plane(geom::centroid(&polygon));
+                    for pair in rest.windows(2) {
+                        let tri = [a, pair[0], pair[1]];
+                        if geom::area(&tri) > 1e-9 {
+                            facets.push((tri, plane));
+                        }
+                    }
+                }
+            }
+        }
+        field.facets
+    }
+
+    /// One end of a side, from bottom to top. Split the edge at the same profile knots and point-field
+    /// boundaries as the solid, so a chart follows the corner between its lowest and highest points too.
+    pub(crate) fn side_edge(&self, a: [f64; 3], b: [f64; 3]) -> Vec<[f64; 3]> {
+        let mut cuts = vec![0.0, 1.0];
+        cuts.extend(self.knots().into_iter().filter(|z| a[2] < *z && *z < b[2]).map(|z| (z - a[2]) / (b[2] - a[2])));
+        for f in self.projected_fields([a, b].into_iter()) {
+            cuts.extend(f.field.breaks(f.uv(a), f.uv(b)));
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-10);
+        cuts.into_iter()
+            .map(|t| {
+                let [x, y, z] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
+                let q = self.point(P2(x, y), z);
+                [q.0, q.1, z]
+            })
+            .collect()
     }
 
     /// A ring (`closed`) or a line in plan as it lies at height `z`: a corner a face may move past given twice.

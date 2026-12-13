@@ -53,11 +53,14 @@ pub(crate) fn facet_plane(facets: &[Facet], size: P2, at: P2) -> Plane {
     facet_plane_from(facets.iter(), size, at)
 }
 
-fn facet_plane_from<'a>(mut facets: impl Iterator<Item = &'a Facet>, size: P2, at: P2) -> Plane {
+/// The plane of a triangle containing the actual station, including an extension past a joined end.
+pub(crate) fn covering_plane<'a>(mut facets: impl Iterator<Item = &'a Facet>, at: P2) -> Option<Plane> {
+    facets.find(|(ring, _)| geom::ring_edges(ring).all(|(a, b)| (b - a).unit().cross(at - a) >= -EPS)).map(|(_, p)| *p)
+}
+
+fn facet_plane_from<'a>(facets: impl Iterator<Item = &'a Facet>, size: P2, at: P2) -> Plane {
     let q = P2(at.0.clamp(0.0, size.0), at.1.clamp(0.0, size.1));
-    let plane = facets
-        .find(|(ring, _)| geom::ring_edges(ring).all(|(a, b)| (b - a).unit().cross(q - a) >= -EPS))
-        .map_or_else(|| Plane::flat(0.0), |(_, p)| *p);
+    let plane = covering_plane(facets, q).unwrap_or_else(|| Plane::flat(0.0));
     // Beyond a wall side's perimeter, continue its boundary displacement at the join.
     let g = P2(if q.0 == at.0 { plane.g.0 } else { 0.0 }, if q.1 == at.1 { plane.g.1 } else { 0.0 });
     Plane { z: plane.at(q) - g.dot(at), g }

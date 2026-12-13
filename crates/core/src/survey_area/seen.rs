@@ -234,7 +234,7 @@ impl Model {
         let mut fill: Vec<Vec<P2>> = Vec::new();
         let mut hidden_any = false;
         for tri in flat_triangles(a, &chart) {
-            let piece = frame.kept(tri.iter().map(|q| chart.point(*q)).collect(), far, crop);
+            let piece = frame.kept(tri.iter().map(|q| chart.patch_point(*q)).collect(), far, crop);
             if piece.len() < 3 {
                 continue;
             }

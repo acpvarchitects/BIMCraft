@@ -302,7 +302,7 @@ fn pieces_on(a: &SurveyArea, chart: &Chart, trim: bool) -> Vec<Vec<P2>> {
     let Ok(t) = crate::triangulation::constrained(&a.outline, &a.holes, &[], &[]) else { return Vec::new() };
     let mut pieces: Vec<Vec<P2>> =
         t.triangles.iter().map(|tri| tri.iter().filter_map(|i| t.points.get(*i).copied()).collect::<Vec<P2>>()).collect();
-    if trim
+    if (trim || matches!(chart.surface, crate::face::Surface::Side { .. }))
         && !matches!(&chart.surface, crate::face::Surface::FacetedSide { .. })
         && !matches!(&chart.surface, crate::face::Surface::Plan { pieces, .. } if pieces.len() > 1)
     {
@@ -345,6 +345,22 @@ fn pieces_on(a: &SurveyArea, chart: &Chart, trim: bool) -> Vec<Vec<P2>> {
         }
         _ => {}
     }
+    // A survey crossing from the last regular station onto a joined chord bends at that station.
+    if let crate::face::Surface::Side { chords, .. } = &chart.surface {
+        for chord in chords {
+            let u = chord.station;
+            pieces = pieces
+                .into_iter()
+                .flat_map(|p| {
+                    if p.iter().any(|q| q.0 < u - 1e-6) && p.iter().any(|q| q.0 > u + 1e-6) {
+                        vec![geom::clip(&p, |q| u - q.0), geom::clip(&p, |q| q.0 - u)]
+                    } else {
+                        vec![p]
+                    }
+                })
+                .collect();
+        }
+    }
     pieces.retain(|p| p.len() >= 3 && geom::area(p).abs() > 1e-6);
     pieces
 }
@@ -383,7 +399,7 @@ fn patch_triangles(a: &SurveyArea, chart: &Chart, lift: f64, trim: bool) -> Vec<
         return triangles;
     }
     let lifted = |q: P2| {
-        let (p, n) = (chart.point(q), chart.normal(q));
+        let (p, n) = (chart.patch_point(q), chart.normal(q));
         std::array::from_fn(|i| p[i] + n[i] * lift)
     };
     let mut out = Vec::new();
@@ -424,6 +440,33 @@ impl Model {
     }
 }
 
+/// A survey can straddle the shorter side of a mitre, or a step left by a lower neighbour. Keep its
+/// editable outline intact and draw just the part on the wall. The planar graph gives one boundary per
+/// visible region or hole, without strokes along the diagonals between pieces used for the 3D fill.
+fn wall_rings(a: &SurveyArea, chart: &Chart) -> Option<Vec<Vec<P2>>> {
+    use crate::face::Surface;
+    if !matches!(chart.surface, Surface::Side { .. } | Surface::FacetedSide { .. }) {
+        return None;
+    }
+    let wall = chart.outline.first()?;
+    if a.outline.iter().all(|q| geom::contains(wall, *q))
+        && !geom::ring_edges(wall).any(|(p, q)| {
+            geom::ring_edges(&a.outline).any(|(c, d)| geom::dist_to_segment(p, c, d) <= 1e-6 || geom::crossing(p, q, c, d).is_some())
+        })
+    {
+        return None;
+    }
+    let cuts = a.holes.iter().chain(&chart.openings);
+    let edges: Vec<_> = [wall, &a.outline].into_iter().chain(cuts.clone()).flat_map(|r| geom::ring_edges(r)).collect();
+    let regions = geom::faces(&edges, 1e-6).into_iter().filter(|ring| {
+        // Each directed ring walks with its region on the left. Test just inside its longest edge.
+        let Some((p, q)) = geom::ring_edges(ring).max_by(|(a, b), (c, d)| a.dist(*b).total_cmp(&c.dist(*d))) else { return false };
+        let at = (p + q) * 0.5 + (q - p).unit().perp() * 1e-5;
+        geom::contains(wall, at) && geom::contains(&a.outline, at) && !cuts.clone().any(|r| geom::contains(r, at))
+    });
+    Some(regions.collect())
+}
+
 /// Survey area `a` on `chart` as section or elevation `v` sees it, in space: [`Model::survey_in_section`]'s rings before
 /// they are seen, each cut in space at the line, the far clip and the crop, and wound as they will be seen.
 fn section_rings(a: &SurveyArea, chart: &Chart, v: &crate::model::Section) -> Vec<Vec<P3>> {
@@ -442,6 +485,9 @@ fn section_rings(a: &SurveyArea, chart: &Chart, v: &crate::model::Section) -> Ve
         let area = geom::area(&ring.iter().map(|p| frame.seen(*p)).collect::<Vec<_>>());
         (ring.len() >= 3 && area.abs() > 1.0).then(|| if (area < 0.0) == outer { ring } else { ring.into_iter().rev().collect() })
     };
+    if let Some(clipped) = wall_rings(a, chart) {
+        return clipped.iter().filter_map(|r| wound(keep(chart.lift(r, STEP)), geom::area(r) > 0.0)).collect();
+    }
     let mut rings = Vec::new();
     let Some(outer) = wound(keep(chart.lift(&a.outline, STEP)), true) else { return Vec::new() };
     rings.push(outer);
