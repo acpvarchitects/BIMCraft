@@ -503,7 +503,7 @@ fn the_nearer_face_wins_at_a_sparse_vertical_step() {
 }
 
 #[test]
-fn the_nearer_face_wins_at_a_narrow_full_height_vertical_step() {
+fn the_wall_wins_over_a_narrow_full_height_vertical_step() {
     // The edge strips occupy only 5% of the chart. The centre strip has wall on both sides.
     for (width, height, start, near, far) in [(5000, 500, 0, -55.0, 60.0), (5000, 500, 0, 55.0, -60.0), (4000, 3000, 1500, 60.0, 180.0)] {
         let size = P2(f64::from(width), f64::from(height));
@@ -511,7 +511,47 @@ fn the_nearer_face_wins_at_a_narrow_full_height_vertical_step() {
         let points = planar_returns(0..width, 0..height, far, 10).map(|(at, depth)| (at, if strip.contains(&at.0) { near } else { depth }));
         let fit = orientation::Orientation::measure(size, points.clone());
         for (at, depth) in points {
-            assert_eq!(fit.accepts(at, depth), depth == near, "strip at {start} mm, {depth} mm depth at {at:?}");
+            assert_eq!(fit.accepts(at, depth), depth == far, "strip at {start} mm, {depth} mm depth at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_full_height_vertical_step_requires_400_mm_of_measured_width() {
+    let size = P2(4000.0, 1000.0);
+    let (near, wall) = (10.0, 120.0);
+    for (start, width, keeps_near) in [
+        (1517, 250, false),
+        (1517, 399, false),
+        (1517, 400, true),
+        (1517, 450, true),
+        (0, 399, false),
+        (0, 400, true),
+        (3601, 399, false),
+        (3600, 400, true),
+    ] {
+        let end = start + width;
+        let strip = f64::from(start)..=f64::from(end);
+        let faces = planar_returns(0..4000, 0..1000, wall, 10).map(|(at, depth)| (at, if strip.contains(&at.0) { near } else { depth }));
+        // The regular scan spacing alone cannot distinguish 399 mm from 400 mm. Sample both planar
+        // endpoints as well as the square risers at the internal edges.
+        let endpoints = [start, end].into_iter().flat_map(|u| (5..1000).step_by(10).map(move |v| (P2(f64::from(u), f64::from(v)), near)));
+        let riser_stations = [start, end].into_iter().filter(|&u| 0 < u && u < 4000);
+        let risers = riser_stations.clone().flat_map(|u| {
+            (10..1000)
+                .step_by(20)
+                .flat_map(move |v| (25..=105).step_by(20).map(move |depth| (P2(f64::from(u), f64::from(v)), f64::from(depth))))
+        });
+        let fit = orientation::Orientation::measure(size, faces.clone().chain(endpoints).chain(risers));
+        for (at, depth) in faces {
+            // Check the two planar interiors independently of the acceptance filter at the riser.
+            if riser_stations.clone().all(|u| (at.0 - f64::from(u)).abs() > 75.0) {
+                assert_eq!(
+                    fit.accepts(at, depth),
+                    (depth == near) == keeps_near,
+                    "{width} mm strip at {start} mm, {depth} mm depth at {at:?}"
+                );
+            }
         }
     }
 }
@@ -783,8 +823,13 @@ fn a_full_width_plinth_stays_the_reference_with_a_recess_above_it() {
 }
 
 fn wall() -> (Session, Id, PointCloud) {
+    wall_of_length(1000)
+}
+
+fn wall_of_length(length: i32) -> (Session, Id, PointCloud) {
     let mut s = Session::new();
-    let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();
+    let result =
+        s.execute("wall", &serde_json::json!({"points": [[1200, 900], [1200 + length, 900]], "height": 1000, "base_offset": 75})).unwrap();
     let id = result["ids"][0].as_u64().unwrap();
     let placement = PointCloud { cloud: "scan".into(), level: s.model.guid(100001), at: P2(1750.0, 1200.0), offset: 211.0, angle: 90.0 };
     (s, id, placement)
@@ -800,6 +845,22 @@ fn scan(s: &mut Session, placement: &PointCloud, world: &[[f64; 3]]) {
     if m.clouds.insert(placement.cloud.clone(), Cloud::new("scan", scan).unwrap()).is_none() {
         m.insert(Element::PointCloud(placement.clone()));
     }
+}
+
+#[test]
+fn the_only_face_of_a_300_mm_wall_still_fits_a_clean_scan() {
+    let (mut s, id, pc) = wall_of_length(300);
+    let wall = s.model.wall(id).unwrap();
+    let points: Vec<_> = planar_returns(0..300, 0..1000, 35.0, 10)
+        .map(|(at, depth)| face_point_with_offset(&s.model, wall, Face::Exterior, at, depth))
+        .collect();
+    scan(&mut s, &pc, &points);
+    let result = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    assert_eq!(result.matched_points, points.len());
+    assert_eq!(result.covered_cells, result.total_cells);
+    assert!(!result.shape.points.is_empty());
+    assert!(result.shape.points.iter().all(|p| (p.z - 35.0).abs() < 1e-8));
+    assert!(result.max_mm < 1e-8);
 }
 
 #[test]
