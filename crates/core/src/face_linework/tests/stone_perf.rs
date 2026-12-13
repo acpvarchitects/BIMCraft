@@ -125,6 +125,16 @@ fn check_mesh_coverage(fixture: &Fixture, m: &Model, source: Id) {
         })
         .sum();
 
+    // Both pen widths must reach the fast path, including wide mitres that cross the
+    // border. Compare all lifted vertices, not only triangle counts.
+    for style in ["Thin Lines", "Wide Lines"] {
+        let mut styled = drawing.clone();
+        styled.style = style.to_owned();
+        let cached = render::face_linework::stroke_decals(m, m.guid(source), &styled).expect("survey missed the stroke cache");
+        let original = render::face_linework::decal(m, &styled).unwrap();
+        assert!(!cached.2 && !original.2);
+        assert!(cached == original, "cached {style} changed the survey");
+    }
     let scene = Scene::new(m);
     assert!(scene.incomplete_face_linework().is_empty(), "the full drawing hit its drawing budget");
     let mesh = Mesh::new(&scene, &Look::of_3d(m)).unwrap();

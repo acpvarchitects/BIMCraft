@@ -205,6 +205,7 @@ impl Scene {
             skins,
             frames: pattern_frames(after),
             edges: std::sync::OnceLock::new(),
+            ink_planes: std::sync::OnceLock::new(),
             masses,
             levels,
             scans,

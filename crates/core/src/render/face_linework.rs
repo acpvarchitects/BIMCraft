@@ -1,13 +1,17 @@
 //! Face-local curves and hatches shared by the drawings and the 3D scene.
 
+mod batches;
 mod decal;
 pub(super) mod plan;
 mod section;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use decal::decal;
+pub(crate) use batches::Cache as BatchCache;
+pub(crate) use decal::{decal, stroke_decals};
 pub(super) use section::{Prepared, prepare, section};
+
+use std::sync::Arc;
 
 use super::{Drawing, Part, Rgb};
 use crate::face::{Chart, Surface};
@@ -23,14 +27,37 @@ const MIN_AREA: f64 = 1e-6;
 
 #[derive(Default)]
 pub(crate) struct Geometry {
-    pub(crate) strokes: Vec<Vec<P3>>,
+    pub(crate) strokes: Vec<Arc<[P3]>>,
     pub(crate) hatch: Vec<[P3; 2]>,
     pub(crate) fill: Vec<[P3; 3]>,
 }
 
 /// The visible part of the drawing in its host's own coordinates, projected onto the true surface.
+#[cfg(test)]
 pub(crate) fn geometry(m: &Model, a: &FaceLinework, scale: f64) -> Geometry {
     a.developed(m).map_or_else(Geometry::default, |(chart, drawing)| geometry_on(m, &drawing, &chart, scale))
+}
+
+fn surface_geometry(m: &Model, id: Id, a: &FaceLinework, scale: f64) -> Option<(Chart, Geometry)> {
+    let chart = m.face_chart(a.host, a.face)?;
+    let k = chart.station_scale();
+    let chart = chart.developed();
+    let geometry = if let Some(batches) = m.derived.face_linework_batches.get(m.guid(id), a, &chart, k, None) {
+        let mut geometry = Geometry::default();
+        let mut room = MAX_PATCH;
+        for path in batches.batches.iter().flat_map(batches::Batch::lifted) {
+            if room < 2 {
+                break;
+            }
+            let len = path.len().min(room);
+            geometry.strokes.push(if len == path.len() { Arc::clone(path) } else { Arc::from(&path[..len]) });
+            room -= len;
+        }
+        geometry
+    } else {
+        geometry_on(m, &a.at_scale(k), &chart, scale)
+    };
+    Some((chart, geometry))
 }
 
 fn geometry_on(m: &Model, a: &FaceLinework, chart: &Chart, scale: f64) -> Geometry {
@@ -43,7 +70,7 @@ fn geometry_on(m: &Model, a: &FaceLinework, chart: &Chart, scale: f64) -> Geomet
         }
         let line = lift_path(chart, &path, step, left);
         left -= line.len();
-        g.strokes.push(line);
+        g.strokes.push(Arc::from(line));
     }
     if let Some((pattern, region)) = fill_region(m, a) {
         if pattern.is_solid() {
@@ -286,11 +313,13 @@ impl<'a> PatchClip<'a> {
         let first = (lo.0 / step).floor();
         let n = (((hi.0 / step).ceil() - first) as usize).clamp(1, 4096);
         for i in 0..n {
+            let clipped;
             let strip = if n == 1 {
-                ring.to_vec()
+                ring
             } else {
                 let x = |k| (first + k as f64) * step;
-                geom::clip(&geom::clip(ring, |p| p.0 - x(i)), |p| x(i + 1) - p.0)
+                clipped = geom::clip(&geom::clip(ring, |p| p.0 - x(i)), |p| x(i + 1) - p.0);
+                &clipped
             };
             let Some((&a, rest)) = strip.split_first() else { continue };
             for p in rest.windows(2) {
@@ -304,18 +333,18 @@ impl<'a> PatchClip<'a> {
 }
 
 fn lift_triangles(chart: &Chart, uv: Vec<[P2; 3]>, lift: f64) -> Vec<[P3; 3]> {
+    let mut projector = chart.projector();
     uv.into_iter()
         .filter_map(|tri| {
-            let n = chart.normal((tri[0] + tri[1] + tri[2]) * (1.0 / 3.0));
+            let n = projector.normal((tri[0] + tri[1] + tri[2]) * (1.0 / 3.0));
             let [a, b, c] = tri.map(|q| {
-                let p = chart.point(q);
-                let normal = match &chart.surface {
+                let (p, normal) = match &chart.surface {
                     Surface::FacetedSide { axis, out, .. } => {
                         // Keep adjacent facets' shared edge together when moving the marking off the surface.
                         let xy = axis.tangent(0.0).perp() * *out;
-                        [xy.0, xy.1, 0.0]
+                        (projector.point(q), [xy.0, xy.1, 0.0])
                     }
-                    _ => chart.normal(q),
+                    _ => projector.point_and_normal(q),
                 };
                 std::array::from_fn(|i| p[i] + normal[i] * lift)
             });

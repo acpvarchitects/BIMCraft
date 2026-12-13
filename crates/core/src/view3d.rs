@@ -21,7 +21,7 @@ use crate::walls::{self, Axis, Plane};
 pub mod gpu;
 
 /// Shared CPU rendering workers, bounded so background work leaves input and I/O capacity.
-fn render_pool() -> Option<&'static rayon::ThreadPool> {
+pub(crate) fn render_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, usize::from).saturating_sub(1).clamp(1, 8);
@@ -163,6 +163,7 @@ const PANEL: u32 = 0x0040_0000;
 const MULLION: u32 = 0x0080_0000;
 /// The remaining part tag marks ink on a host's face, with no crease or shading of its own.
 const FACE_INK: u32 = PART;
+const DEFER_INK_FACETS: usize = 4096;
 
 /// The part of a curtain wall a skin is on, if any.
 fn part_of(tex: u32) -> Option<crate::curtain::PartKind> {
@@ -619,10 +620,10 @@ impl Solid {
             Solid::Mesh { owner, color, tex, tris, caps, round, shared, vis, .. } => {
                 // A shared surface's key is past any triangle's place, so no other surface's is the same.
                 let first = if *shared { usize::MAX - *caps } else { out.len() };
-                let (surfaces, faces) = if *round {
+                // Shaded ink is unlit and leaves the model's outlines visible underneath.
+                // Weld a large drawing only when a wireframe or a pick needs exact faces.
+                let (surfaces, faces) = if *round || (*tex & PART == FACE_INK && tris.len() >= DEFER_INK_FACETS) {
                     ((0..tris.len()).map(|i| (i >= *caps).then_some(*caps)).collect(), vec![None; tris.len()])
-                } else if *tex & PART == FACE_INK && tris.len() >= 4096 {
-                    indexed_facets(tris, Some(HashSet::new()))
                 } else {
                     facets(tris)
                 };
@@ -869,6 +870,10 @@ fn corner_normals(tris: &[Tri]) -> Vec<Option<Arc<[P3; 3]>>> {
     let at = |key: (Id, usize), p: P3| (key, p.map(|x| (x * 1e3).round() as i64));
     let mut sums: HashMap<((Id, usize), [i64; 3]), P3> = HashMap::new();
     for t in tris {
+        // Surface grouping still matters for picking. Face ink is unlit in both renderers.
+        if t.face_ink() {
+            continue;
+        }
         let Some(key) = t.curve else { continue };
         let n = face(t);
         if dot(n, n) > 0.5 {
@@ -882,6 +887,9 @@ fn corner_normals(tris: &[Tri]) -> Vec<Option<Arc<[P3; 3]>>> {
     }
     tris.iter()
         .map(|t| {
+            if t.face_ink() {
+                return None;
+            }
             let (key, n) = (t.curve?, face(t));
             // Never turned from its own face; where nothing averages, its face's.
             let corner = |p: P3| {
@@ -1842,7 +1850,9 @@ fn solids_in_noted(
                 }
             }
             Element::FaceLinework(a) => {
-                if let Some((color, tris, incomplete)) = crate::render::face_linework::decal(m, a) {
+                if let Some((color, tris, incomplete)) =
+                    crate::render::face_linework::stroke_decals(m, m.guid(id), a).or_else(|| crate::render::face_linework::decal(m, a))
+                {
                     if incomplete {
                         note_incomplete(id);
                     }
@@ -2740,6 +2750,8 @@ pub struct Scene {
     frames: BTreeMap<Id, [f64; 3]>,
     /// The edges a wireframe draws, found when one is first asked for.
     edges: OnceLock<Vec<(usize, [P3; 2])>>,
+    /// The exact surface numbers when a large drawing deferred its weld.
+    ink_planes: OnceLock<Option<Vec<usize>>>,
     /// The masses, which a section's picture leaves out: it outlines where its line cuts them.
     masses: BTreeSet<Id>,
     /// Each level's plane: its name, and the corners of its extent at its elevation.
@@ -3012,6 +3024,7 @@ impl Scene {
             levels: Vec::new(),
             scans: Vec::new(),
             edges: OnceLock::new(),
+            ink_planes: OnceLock::new(),
             placements: Vec::new(),
             shapes: Vec::new(),
             shape_keys: HashMap::new(),
@@ -3084,6 +3097,7 @@ impl Scene {
             levels,
             scans,
             edges: OnceLock::new(),
+            ink_planes: OnceLock::new(),
             placements,
             shapes,
             shape_keys,
@@ -3260,6 +3274,7 @@ impl Scene {
             levels: Vec::new(),
             scans: Vec::new(),
             edges: OnceLock::new(),
+            ink_planes: OnceLock::new(),
             placements: Vec::new(),
             shapes: Vec::new(),
             shape_keys: HashMap::new(),
@@ -3726,6 +3741,37 @@ impl Scene {
         best
     }
 
+    /// One mesh per drawing, including strokes that touch across a batch boundary. Reuse
+    /// the original weld and number its disjoint faces past the scene's other planes.
+    fn pick_planes(&self) -> &[usize] {
+        self.ink_planes
+            .get_or_init(|| {
+                if self.planes.len() != self.tris.len() {
+                    return None;
+                }
+                let mut exact = None;
+                let mut offset = 0;
+                let mut base = 0;
+                for mesh in self.tris.chunk_by(|a, b| a.owner == b.owner) {
+                    if mesh.len() >= DEFER_INK_FACETS && mesh[0].face_ink() {
+                        let planes = exact.get_or_insert_with(|| {
+                            base = self.planes.iter().copied().max().unwrap_or(0) + 1;
+                            self.planes.clone()
+                        });
+                        let tris: Vec<_> = mesh.iter().map(|t| t.p).collect();
+                        let (curves, faces) = indexed_facets(&tris, Some(HashSet::new()));
+                        for (i, (curve, face)) in curves.into_iter().zip(faces).enumerate() {
+                            planes[offset + i] = base + offset + curve.or(face).unwrap_or(i);
+                        }
+                    }
+                    offset += mesh.len();
+                }
+                exact
+            })
+            .as_deref()
+            .unwrap_or(&self.planes)
+    }
+
     /// The face of the model at pixel `at` through `cam`, of what `look` shows: where on it, which way it faces (toward the
     /// camera), whose it is, and its triangles: the element's triangles in that face, which two faces in one plane are two
     /// of. As a work plane is set on a surface.
@@ -3735,8 +3781,9 @@ impl Scene {
         let n = unit(cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])));
         let (back, ..) = cam.axes();
         let normal = if dot(n, back) < 0.0 { mul(n, -1.0) } else { n };
-        let plane = self.planes.get(i).copied();
-        let tris = self.tris.iter().zip(&self.planes).filter(|(o, k)| o.owner == t.owner && Some(**k) == plane).map(|(o, _)| o.p).collect();
+        let planes = if t.face_ink() { self.pick_planes() } else { &self.planes };
+        let plane = planes.get(i).copied();
+        let tris = self.tris.iter().zip(planes).filter(|(o, k)| o.owner == t.owner && Some(**k) == plane).map(|(o, _)| o.p).collect();
         Some(Face { at: cam.at_depth(at, z), normal, owner: t.owner, tris })
     }
 
@@ -4067,7 +4114,8 @@ impl Scene {
         if cancelled() {
             return None;
         }
-        let plane = |side: usize| self.planes.get(side / 3).copied();
+        let planes = self.pick_planes();
+        let plane = |side: usize| planes.get(side / 3).copied();
         let mut edges: Vec<(usize, [P3; 2])> = sides
             .chunk_by(|a, b| (a.0, a.1) == (b.0, b.1))
             .filter(|on| !matches!(on, [x, y] if plane(x.2) == plane(y.2)))

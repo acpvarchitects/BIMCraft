@@ -155,7 +155,17 @@ fn build_scene(job: SceneJob, cancel: &crate::view_worker::Cancel) -> Option<Sce
         return None;
     }
     let look = Look::of_3d_view(&job.model, job.view);
-    let fitted = scene.fit_from(Camera { lens: job.lens, ..scene.fit_in(AZIMUTH, ELEVATION, job.width, job.height, &look) }, &look);
+    // fit_from already fits the parallel view before applying any perspective lens.
+    let camera = Camera {
+        azimuth: AZIMUTH,
+        elevation: ELEVATION,
+        width: job.width,
+        height: job.height,
+        scale: 1.0,
+        target: [0.0; 3],
+        lens: job.lens,
+    };
+    let fitted = scene.fit_from(camera, &look);
     if cancel.cancelled() {
         return None;
     }

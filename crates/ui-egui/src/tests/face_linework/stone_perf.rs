@@ -309,6 +309,7 @@ impl ViewFrame {
         let owned = |drawing: &Drawing| drawing.owners.iter().filter(|owner| **owner == Some(id)).count();
         match self {
             Self::Orbit(scene) => {
+                assert!(scene.incomplete_face_linework().is_empty(), "the desktop clipped an oversized drawing");
                 let mesh = Mesh::new(scene, &Look::of_3d_view(model, app.active_3d())).unwrap();
                 let owner = mesh.owners.iter().position(|o| o.id == id).expect("no 3D face ink") + 1;
                 let vertices = mesh.vertices.iter().filter(|v| v.owner as usize == owner).count();
@@ -362,6 +363,33 @@ fn measure_view(fixture: &Fixture, h: &mut Harness<BimApp>, label: &str, id: Id,
     fixture.emit("ui_first_frame_after_edit", cold, 1, details);
 }
 
+// Measure an edit that leaves all ribbons intact, then one that changes a single stone.
+// As in measure_view, the first-frame timer starts after the command and excludes validation.
+fn local_edits(fixture: &Fixture, h: &mut Harness<BimApp>, id: Id) {
+    let style = linework(h, id).style.clone();
+    let pen = h.state().session.model.line_styles[&style].pen;
+    execute(h, "line_style", json!({"name":"Recoloured survey","pen":pen,"color":[155,50,48]}));
+    h.run_steps(3);
+    let mut curves = serde_json::to_value(linework(h, id)).unwrap()["curves"].take();
+    let mut measure = |what: &str, params: Value| {
+        let before = ViewFrame::shown(h);
+        let begin = Instant::now();
+        execute(h, "face_linework", params);
+        let command = begin.elapsed().as_secs_f64() * 1000.;
+        let elapsed = timed_frames(h, 1);
+        let after = ViewFrame::shown(h);
+        assert!(!before.same(&after));
+        let (_, vertices, _) = after.ink(h, id);
+        assert!(vertices > 0);
+        fixture.emit(what, elapsed, 1, json!({"view":"3d","command_ms":command,"ink_vertices":vertices}));
+        h.run_steps(2);
+    };
+    let point = &mut curves[0]["points"][0][1];
+    *point = json!(point.as_f64().unwrap() + 0.1);
+    measure("recolour", json!({"id":id,"style":"Recoloured survey"}));
+    measure("one_stroke", json!({"id":id,"curves":curves}));
+}
+
 #[test]
 #[ignore = "release benchmark using external stone DXF fixtures"]
 fn stone_perf_view_frames() {
@@ -383,6 +411,11 @@ fn stone_perf_view_frames() {
         h.state_mut().open_sheet(sheet);
         measure_view(&fixture, &mut h, label, id, visible);
     }
+
+    h.state_mut().open_sheet(Sheet::View3D);
+    h.run();
+    face_camera(&mut h, &chart);
+    local_edits(&fixture, &mut h, id);
 
     // Plans show top-face drawings. Put the same outlines on a slab to measure visible ink in plan.
     let x = fixture.width + MARGIN;

@@ -66,3 +66,38 @@ fn full_face_ink_preserves_visible_host_edges() {
         }
     }
 }
+
+#[test]
+fn touching_face_ink_strokes_do_not_add_a_pickable_wireframe_seam() {
+    let mut s = Session::new();
+    let wall = s.execute("wall", &json!({"points": [[0, 0], [6000, 0]], "height": 3000})).unwrap()["ids"][0].as_u64().unwrap();
+    let curves: Vec<_> = (0..2048)
+        .map(|i| {
+            let x = 500 + (i % 128) * 30;
+            let y = 1200 + (i / 128) * 75;
+            json!({"points": [[x, y], [x + 30, y]]})
+        })
+        .collect();
+    let id = s.execute("face_linework", &json!({"host": wall, "face": "exterior", "style": "Thin Lines", "curves": curves})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let scene = Scene::new(&s.model);
+    let Some(crate::model::Element::FaceLinework(drawing)) = s.model.elements.get(id) else { panic!("missing face ink") };
+    let (_, triangles, incomplete) = crate::render::face_linework::decal(&s.model, drawing).unwrap();
+    assert!(!incomplete);
+    assert_eq!(scene.tris.iter().filter(|t| t.owner == id).map(|t| t.p).collect::<Vec<_>>(), triangles);
+
+    let cam = Camera { azimuth: 90.0, elevation: 0.0, scale: 2.0, target: [530.0, 100.0, 1200.0], width: 320, height: 240, lens: None };
+    let at = (160.5, 120.5);
+    let shaded = Look::of_3d(&s.model);
+    assert_eq!(scene.render_in(&cam, &[], &shaded).pick(at.0, at.1), Some(id));
+    assert!(scene.ink_planes.get().is_none());
+    let picked = scene.face_at(&cam, at, &shaded).unwrap();
+    assert_eq!(picked.owner, id);
+    assert_eq!(picked.tris.len(), 256);
+    assert!(scene.ink_planes.get().unwrap().is_some());
+    s.execute("visual_style", &json!({"view": "{3D}", "style": "wireframe"})).unwrap();
+    let wireframe = Look::of_3d(&s.model);
+    assert_eq!(scene.render_in(&cam, &[], &wireframe).pick(at.0, at.1), None);
+    assert_eq!(super::gpu::Mesh::new(&scene, &wireframe).unwrap().pick(&cam, &[], at.0, at.1), None);
+}

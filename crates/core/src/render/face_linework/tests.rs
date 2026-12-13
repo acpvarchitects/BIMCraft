@@ -31,7 +31,7 @@ fn curved_wall_strokes_follow_the_face_and_stop_at_its_boundaries_and_opening() 
     let g = geometry(&s.model, &a, 100.0);
     assert_eq!(g.strokes.len(), 2);
     assert!(g.strokes.iter().all(|p| p.len() > 5));
-    for p in g.strokes.iter().flatten() {
+    for p in g.strokes.iter().flat_map(|path| path.iter()) {
         assert!(((p[0] - 2000.0).hypot(p[1]) - 1900.0).abs() < 1e-6);
         assert!((p[2] - 1250.0).abs() < 1e-6);
     }
@@ -50,7 +50,9 @@ fn a_round_column_seam_keeps_the_stroke_and_solid_fill_on_both_sides() {
     a.fill = s.model.fill_patterns.iter().find(|(_, p)| p.is_solid()).map(|(name, _)| name.clone());
     assert!(a.fill.is_some());
     let g = geometry(&s.model, &a, 100.0);
-    for points in [&g.strokes.iter().flatten().copied().collect::<Vec<_>>(), &g.fill.iter().flatten().copied().collect::<Vec<_>>()] {
+    for points in
+        [&g.strokes.iter().flat_map(|path| path.iter()).copied().collect::<Vec<_>>(), &g.fill.iter().flatten().copied().collect::<Vec<_>>()]
+    {
         assert!(points.iter().any(|p| p[1] > 0.1) && points.iter().any(|p| p[1] < -0.1), "{points:?}");
         assert!(points.iter().all(|p| (p[0].hypot(p[1]) - 150.0).abs() < 1e-6 && p[0] > 100.0));
     }

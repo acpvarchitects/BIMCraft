@@ -3,16 +3,43 @@
 use super::{PatchClip, TriangleBudget, fill_region, hatch, lift_triangles, strokes_on};
 use crate::face_linework::FaceLinework;
 use crate::geom::{self, P2, Region};
-use crate::model::Model;
+use crate::model::{Guid, Model};
 use crate::pen::Pen;
 use crate::render::{Prim, Rgb};
 use crate::view3d::P3;
 
 // A small outward offset keeps the ink in front of the host's tessellation, on either side of a curved wall.
-const OFFSET: f64 = 2.0;
+pub(super) const OFFSET: f64 = 2.0;
 // Subdividing ribbons on a curved face adds triangles to every stroke. Bound their
 // total independently of the clipping budget for any one patch or the drawing's fill.
 const MAX_STROKE_TRIANGLES: usize = 262_144;
+
+/// Complete independent ribbons on the supported chart, in the drawing's stroke order.
+/// If a centreline needs clipping or any drawing limit is hit, the regular decal path still
+/// supplies the same bounded geometry and its usual warnings.
+pub(crate) fn stroke_decals(m: &Model, drawing: Guid, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>, bool)> {
+    let style = m.line_styles.get(&a.style)?;
+    if style.pattern.as_ref().is_some_and(|name| m.line_patterns.contains_key(name)) {
+        return None;
+    }
+    let chart = m.face_chart(a.host, a.face)?;
+    let k = chart.station_scale();
+    let chart = chart.developed();
+    let scale = m.units.default_scale();
+    let width = m.line_weights().at(scale).mm(style.pen, false).max(0.1) * scale;
+    let batches = m.derived.face_linework_batches.get(drawing, a, &chart, k, Some(width))?;
+    let inks: Vec<_> = batches.batches.iter().map(|batch| batch.ink.as_ref()).collect::<Option<_>>()?;
+    let len = inks.iter().map(|ink| ink.tris.len()).sum::<usize>();
+    if len > MAX_STROKE_TRIANGLES {
+        return None;
+    }
+    let mut strokes = Vec::with_capacity(len);
+    for ink in inks {
+        strokes.extend_from_slice(&ink.tris);
+    }
+    let [r, g, b] = style.color;
+    Some((Rgb(r, g, b), strokes, false))
+}
 
 /// The decal and whether some of its geometry exceeded a drawing budget.
 pub(crate) fn decal(m: &Model, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>, bool)> {
@@ -74,7 +101,7 @@ pub(crate) fn decal(m: &Model, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>, b
 }
 
 /// The two sides of a stroke are mitred at its vertices, limited at very sharp turns.
-fn ribbon(path: &[P2], width: f64) -> Vec<[P2; 3]> {
+pub(super) fn ribbon(path: &[P2], width: f64) -> Vec<[P2; 3]> {
     let side = |i: usize, p: P2| {
         let before = i.checked_sub(1).and_then(|k| path.get(k)).map(|&q| (p - q).unit());
         let after = path.get(i + 1).map(|&q| (q - p).unit());

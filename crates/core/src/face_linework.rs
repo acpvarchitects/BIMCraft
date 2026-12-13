@@ -28,7 +28,7 @@ pub const MAX_DRAWN_POINTS: usize = 98_304;
 const MAX_TURNS: f64 = 64.0;
 /// Bound the paths handed to the renderer when clipping multiplies the number of segments.
 const MAX_CLIPPED_POINTS: usize = 131_072;
-const EPS: f64 = 1e-6;
+pub(crate) const EPS: f64 = 1e-6;
 
 /// A set of strokes on one face, optionally forming one filled boundary with holes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -150,7 +150,7 @@ impl FaceLinework {
         Some((chart.developed(), curves))
     }
 
-    fn at_scale(&self, k: f64) -> std::borrow::Cow<'_, Self> {
+    pub(crate) fn at_scale(&self, k: f64) -> std::borrow::Cow<'_, Self> {
         if k == 1.0 {
             return std::borrow::Cow::Borrowed(self);
         }
@@ -292,7 +292,22 @@ impl FaceRect {
             return None;
         }
         let [ring] = chart.outline.as_slice() else { return None };
-        let &[a, b, c, d] = ring.as_slice() else { return None };
+        let [a, b, c, d] = match ring.as_slice() {
+            &[a, b, c, d] => [a, b, c, d],
+            // A curved wall samples both edges at each chord station. On the developed
+            // face those are still straight edges if their heights are exactly constant.
+            samples if samples.len() > 4 && samples.len().is_multiple_of(2) => {
+                let (bottom, top) = samples.split_at(samples.len() / 2);
+                let (a, b, c, d) = (*bottom.first()?, *bottom.last()?, *top.first()?, *top.last()?);
+                if !bottom.windows(2).all(|p| p[0].0 < p[1].0)
+                    || !bottom.iter().zip(top.iter().rev()).all(|(p, q)| p.0 == q.0 && p.1 == a.1 && q.1 == c.1)
+                {
+                    return None;
+                }
+                [a, b, c, d]
+            }
+            _ => return None,
+        };
         if a.0 == c.0
             || a.1 == c.1
             || !((a.0 == b.0 && b.1 == c.1 && c.0 == d.0 && d.1 == a.1) || (a.1 == b.1 && b.0 == c.0 && c.1 == d.1 && d.0 == a.0))

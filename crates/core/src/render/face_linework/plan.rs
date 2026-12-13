@@ -15,7 +15,7 @@ use crate::shared::Identity;
 use crate::view_range::PlanRange;
 use crate::view3d::P3;
 
-use super::{Geometry, bounds, geometry, paint};
+use super::{Geometry, bounds, paint, surface_geometry};
 
 struct Mark {
     id: Id,
@@ -167,12 +167,17 @@ fn make(m: &Model, projection: &Projection<'_>, scale: f64, cancelled: &(dyn Fn(
         if let Some(fill) = &item.fill {
             fills.entry(fill.clone()).or_insert_with(|| m.fill_patterns.get(fill).cloned());
         }
-        let geometry = geometry(m, item, scale);
+        let Some((_, geometry)) = surface_geometry(m, id, item, scale) else { continue };
         if cancelled() {
             return None;
         }
-        let mut points =
-            geometry.strokes.iter().flatten().chain(geometry.hatch.iter().flatten()).chain(geometry.fill.iter().flatten()).peekable();
+        let mut points = geometry
+            .strokes
+            .iter()
+            .flat_map(|path| path.iter())
+            .chain(geometry.hatch.iter().flatten())
+            .chain(geometry.fill.iter().flatten())
+            .peekable();
         if points.peek().is_none() {
             continue;
         }

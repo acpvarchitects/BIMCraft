@@ -115,6 +115,48 @@ fn a_curved_walls_side_is_along_its_location_line_and_measures_developed() {
 }
 
 #[test]
+fn batched_arc_points_and_normals_match_curved_wall_charts() {
+    let mut s = Session::new();
+    for arc in [95, -75] {
+        let wall = first(&run(&mut s, "wall", json!({"points":[[-2000,450],[4000,2850]],"arc":arc,"height":3000,"base_offset":300})));
+        for face in [FaceId::Exterior, FaceId::Interior] {
+            let c = chart(&s, wall, face);
+            for c in [c.clone(), c.developed()] {
+                let mut projector = c.projector();
+                // Repeated stations at different heights and past one cacheful of distinct stations.
+                for (i, station) in [0, -180, 700, 700, 0, 6200, 70, 80, 90, 100, 110, 120, 130, 700, -180].into_iter().enumerate() {
+                    let uv = P2(f64::from(station), i as f64 * 106.0 - 20.0);
+                    let (p, n) = projector.point_and_normal(uv);
+                    assert_eq!(p.map(f64::to_bits), c.point(uv).map(f64::to_bits));
+                    assert_eq!(n.map(f64::to_bits), c.normal(uv).map(f64::to_bits));
+                    assert_eq!(p.map(f64::to_bits), projector.point(uv).map(f64::to_bits));
+                    assert_eq!(n.map(f64::to_bits), projector.normal(uv).map(f64::to_bits));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn uniform_lift_preserves_closed_and_open_sample_positions() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"arc":-90,"height":3000})));
+    let c = chart(&s, w, FaceId::Exterior).developed();
+    let path = [P2(-40.0, 100.0), P2(1200.0, 1300.0), P2(1200.0, 1600.0), P2(1800.0, 100.0)];
+    for step in [100.0, 0.0, f64::INFINITY, 0.1] {
+        let samples = |[a, b]: [P2; 2]| {
+            let n = if step > 0.0 { ((a.dist(b) / step).ceil() as usize).clamp(1, 256) } else { 1 };
+            (0..n).map(move |i| a + (b - a) * (i as f64 / n as f64))
+        };
+        let open = path.windows(2).flat_map(|w| samples([w[0], w[1]]));
+        let expected = open.clone().chain([path[3]]).map(|q| c.point(q)).collect::<Vec<_>>();
+        assert_eq!(c.lift_path(&path, step), expected);
+        let expected = open.chain(samples([path[3], path[0]])).map(|q| c.point(q)).collect::<Vec<_>>();
+        assert_eq!(c.lift(&path, step), expected);
+    }
+}
+
+#[test]
 fn a_floors_top_and_bottom_are_in_its_own_plan_and_measure_on_the_slope() {
     let mut s = Session::new();
     let f = first(&run(&mut s, "floor", json!({"boundary": [[1000, 1000], [7000, 1000], [7000, 5000], [1000, 5000]], "offset": 500})));
