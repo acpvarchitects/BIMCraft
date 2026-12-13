@@ -3,14 +3,14 @@ use super::*;
 use bimcraft_core::face::FaceId;
 use bimcraft_core::survey_area::{SurveyArea, SurveyKind};
 
-const WALL: &str = r#"wall {"points": [[0, 0], [6000, 0]], "height": 3000}"#;
+pub(super) const WALL: &str = r#"wall {"points": [[0, 0], [6000, 0]], "height": 3000}"#;
 
-fn point(h: &Harness<BimApp>, uv: P2) -> Pos2 {
+pub(super) fn point(h: &Harness<BimApp>, uv: P2) -> Pos2 {
     let a = h.state();
     let m = &a.session.model;
     let host = ids(h, "wall")[0];
     let face = match a.sketch.as_ref().map(|sk| sk.of) {
-        Some(crate::sketch::Of::Survey { face, .. }) => face,
+        Some(crate::sketch::Of::Survey { face, .. } | crate::sketch::Of::FaceLinework { face, .. }) => face,
         _ => FaceId::Exterior,
     };
     let p = m.face_chart(m.guid(host), face).unwrap().point(uv);
@@ -58,7 +58,7 @@ fn area(h: &Harness<BimApp>) -> (Id, SurveyArea) {
         .unwrap_or_else(|| panic!("no area: {:?}", h.state().status))
 }
 
-fn picture(h: &mut Harness<BimApp>, name: &str) {
+pub(super) fn picture(h: &mut Harness<BimApp>, name: &str) {
     let Some(folder) = std::env::var_os("BIMCRAFT_SURVEY_DUMP") else { return };
     let folder = std::path::Path::new(&folder);
     std::fs::create_dir_all(folder).unwrap();

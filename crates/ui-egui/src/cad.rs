@@ -5,20 +5,23 @@ use crate::popup::Modal;
 
 use bimcraft_i18n::msg;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use egui::{Align, Button, Checkbox, ComboBox, Context, Grid, Id as UiId, Layout, RichText, TextEdit};
+use bimcraft_core::{curves::Curve, face::Chart, face_linework::DxfPlacement, geom::P2, model::Element};
+use egui::{Align, Button, Checkbox, ComboBox, Context, Grid, Id as UiId, Layout, RichText, ScrollArea, TextEdit, Ui};
 use serde_json::{Value, json};
 
-use crate::BimApp;
-use crate::lang::{t, tc};
+use crate::lang::{t, tc, tf};
 use crate::style::pal;
+use crate::{BimApp, Status, Tool};
 
 /// The units a drawing may be in, as `import_cad` names them: auto reads its file's.
 const UNITS: [&str; 6] = ["auto", "mm", "cm", "m", "in", "ft"];
 
 /// How its colours come in, as `import_cad` names them, and their labels.
 const COLORS: [(&str, &str); 3] = [("preserve", msg!("Preserve")), ("invert", "Invert"), ("black", msg!("Black and White"))];
+
+pub(crate) const FACE_DXF_PROMPT: &str = msg!("Pick a point on the face to place the drawing.");
 
 /// Bringing a drawing in: what was picked and how, until OK or Cancel.
 pub(crate) struct CadBox {
@@ -48,7 +51,95 @@ impl CadBox {
     }
 }
 
+/// A prepared drawing and the placement options for the current face sketch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceDxfPlacement {
+    drawing: Arc<DxfPlacement>,
+    scale: String,
+    rotation: String,
+    // Omission depends on scale alone. Moving the cursor doesn't require a second pass over the DXF.
+    skipped: Option<(f64, usize)>,
+}
+
+impl FaceDxfPlacement {
+    fn new(drawing: DxfPlacement, chart: &Chart) -> Self {
+        Self {
+            scale: drawing.scale.to_string(),
+            rotation: drawing.default_angle(chart).to_string(),
+            drawing: Arc::new(drawing),
+            skipped: None,
+        }
+    }
+
+    pub(crate) fn place(&self, chart: &Chart, at: P2) -> Result<(Vec<Curve>, usize), String> {
+        let scale = crate::properties::number(&self.scale).ok_or_else(|| tf("`{}` is not a number", &[&self.scale]))?;
+        let angle = crate::canvas::parse_angle(&self.rotation).ok_or_else(|| tf("`{}` is not a number", &[&self.rotation]))?;
+        self.drawing.place(chart, at, scale, angle)
+    }
+
+    pub(crate) fn notice(skipped: usize) -> Option<String> {
+        (skipped != 0).then(|| format!("{} ({skipped})", t("Only visible lines, polylines, arcs and circles are placed.")))
+    }
+}
+
 impl BimApp {
+    pub(crate) fn face_dxf_options(&mut self, ui: &mut Ui) {
+        let model = &self.session.model;
+        let ids = model.rare("cadimport");
+        if !ids.is_empty() {
+            let mut picked = None;
+            let button = ui.button(t("Place DXF"));
+            crate::ribbon::choices(ui, &button, false, |ui| {
+                ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                    for id in ids {
+                        if let Some(Element::CadImport(import)) = model.elements.get(id)
+                            && ui.button(format!("{} · {id}", import.cad)).clicked()
+                        {
+                            picked = Some(id);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if let Some(id) = picked {
+                match DxfPlacement::new(model, id) {
+                    Ok(drawing) => {
+                        let Some(crate::sketch3d::Surface::Survey(chart)) =
+                            self.sketch.as_ref().and_then(|sk| self.sketch_face_in(sk.plan))
+                        else {
+                            return;
+                        };
+                        self.set_tool(Tool::PlaceFaceDxf(FaceDxfPlacement::new(drawing, &chart)));
+                        self.status = Status::default();
+                    }
+                    Err(text) => self.status = Status { text, error: true },
+                }
+            }
+        }
+        if let Tool::PlaceFaceDxf(placement) = &mut self.tool {
+            for (name, value, unit) in [(msg!("Scale"), &mut placement.scale, "mm"), (msg!("Rotation"), &mut placement.rotation, "°")] {
+                ui.horizontal(|ui| {
+                    let label = ui.label(t(name));
+                    ui.add(TextEdit::singleline(value).desired_width(52.0)).labelled_by(label.id);
+                    ui.label(unit);
+                });
+            }
+            if let Some(scale) = crate::properties::number(&placement.scale) {
+                let count = match placement.skipped {
+                    Some((at, count)) if at == scale => count,
+                    _ => {
+                        let count = placement.drawing.skipped_at_scale(scale);
+                        placement.skipped = Some((scale, count));
+                        count
+                    }
+                };
+                if let Some(notice) = FaceDxfPlacement::notice(count) {
+                    ui.label(notice);
+                }
+            }
+        }
+    }
+
     /// Insert > Import CAD or Link CAD: the file the user picks, then the box for it.
     pub(crate) fn import_cad_dialog(&mut self, ctx: &Context, link: bool) {
         let dialog = rfd::AsyncFileDialog::new().add_filter(t("CAD drawings (DWG, DXF)"), &["dxf", "dwg"]);

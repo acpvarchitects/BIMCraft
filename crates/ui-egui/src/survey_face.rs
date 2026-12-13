@@ -64,14 +64,23 @@ pub(crate) fn over_cut(drawing: &Drawing, at: (f32, f32)) -> bool {
     })
 }
 
+/// Picking through either kind of drawing returns its support, while normal selection still gets the drawing.
+pub(crate) fn support(e: &Element) -> Option<(bimcraft_core::model::Guid, FaceId)> {
+    match e {
+        Element::SurveyArea(a) => Some((a.host, a.face)),
+        Element::FaceLinework(a) => Some((a.host, a.face)),
+        _ => None,
+    }
+}
+
 /// Interpret the nearest visible pick from the 3D or section picture. Check its position even
 /// where paint names the face, since a reveal or a cut can belong to the same element.
 pub(crate) fn pick(model: &Model, cam: &Camera, px: (f64, f64), id: Id, hit: P3, paint: Option<&str>) -> Option<(Id, FaceId)> {
     let e = model.elements.get(id)?;
-    if let Element::SurveyArea(area) = e {
-        let host = model.elements.id(area.host)?;
-        let chart = model.face_chart(area.host, area.face)?;
-        return at(&chart, cam, px).map(|_| (host, area.face));
+    if let Some((guid, face)) = support(e) {
+        let host = model.elements.id(guid)?;
+        let chart = model.face_chart(guid, face)?;
+        return at(&chart, cam, px).map(|_| (host, face));
     }
     let (caps, sides): (&[FaceId], &[P2]) = match e {
         Element::Wall(_) => (&[FaceId::Exterior, FaceId::Interior, FaceId::Top, FaceId::Bottom, FaceId::Start, FaceId::End], &[]),

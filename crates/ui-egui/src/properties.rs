@@ -1951,8 +1951,10 @@ impl BimApp {
             if !ids.is_empty() {
                 self.parameters(ui, &model, &ids, rows);
                 if let Subject::Element(id) = subject {
-                    if let Some(Element::SurveyArea(area)) = model.elements.get(id) {
-                        self.survey_properties(ui, &model, id, area);
+                    match model.elements.get(id) {
+                        Some(Element::SurveyArea(area)) => self.survey_properties(ui, &model, id, area),
+                        Some(Element::FaceLinework(item)) => self.face_linework_properties(ui, &model, id, item),
+                        _ => {}
                     }
                     self.stair_turns(ui, &model, id);
                     self.stair_flights(ui, &model, id);

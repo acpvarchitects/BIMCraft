@@ -301,7 +301,128 @@ pub struct Frame {
     pub normal: P3,
 }
 
+/// Repeated projections on a chart. The horizontal position and normal of an arc side depend only on its station,
+/// so adjoining triangles can reuse them at different heights.
+pub(crate) struct Projector<'a> {
+    chart: &'a Chart,
+    arc: Option<ArcProjector>,
+}
+
+#[derive(Clone, Copy)]
+struct ArcStation {
+    station: u64,
+    point: P2,
+    normal: P3,
+}
+
+struct ArcProjector {
+    centre: P2,
+    axis_radius: f64,
+    face_radius: f64,
+    start_angle: f64,
+    turn: f64,
+    z0: f64,
+    out: f64,
+    recent: [Option<ArcStation>; 8],
+    next: usize,
+}
+
+impl ArcProjector {
+    fn station(&mut self, u: f64) -> ArcStation {
+        let station = u.to_bits();
+        if let Some(frame) = self.recent.iter().flatten().find(|frame| frame.station == station) {
+            return *frame;
+        }
+        // Keep Axis::at and Axis::tangent's arithmetic, including the angle division and the normal's sign.
+        let angle = self.start_angle + self.turn * u / self.axis_radius;
+        let radial = P2(angle.cos(), angle.sin());
+        let n = (P2(-radial.1, radial.0) * self.turn).perp() * self.out;
+        let frame = ArcStation { station, point: self.centre + radial * self.face_radius, normal: [n.0, n.1, 0.0] };
+        self.recent[self.next] = Some(frame);
+        self.next = (self.next + 1) % self.recent.len();
+        frame
+    }
+}
+
+impl Projector<'_> {
+    pub(crate) fn point(&mut self, uv: P2) -> P3 {
+        if let Some(arc) = &mut self.arc {
+            let frame = arc.station(uv.0);
+            [frame.point.0, frame.point.1, arc.z0 + uv.1]
+        } else {
+            self.chart.point(uv)
+        }
+    }
+
+    pub(crate) fn normal(&mut self, uv: P2) -> P3 {
+        if let Some(arc) = &mut self.arc { arc.station(uv.0).normal } else { self.chart.normal(uv) }
+    }
+
+    pub(crate) fn point_and_normal(&mut self, uv: P2) -> (P3, P3) {
+        if let Some(arc) = &mut self.arc {
+            let frame = arc.station(uv.0);
+            ([frame.point.0, frame.point.1, arc.z0 + uv.1], frame.normal)
+        } else {
+            (self.chart.point(uv), self.chart.normal(uv))
+        }
+    }
+}
+
 impl Chart {
+    /// Prepare a projector once for a batch of points on this face.
+    pub(crate) fn projector(&self) -> Projector<'_> {
+        let arc = match &self.surface {
+            Surface::Side { axis, off, z0, out, .. } => axis.arc().map(|(centre, axis_radius, start_angle, sweep)| {
+                let turn = sweep.signum();
+                ArcProjector {
+                    centre,
+                    axis_radius,
+                    face_radius: axis_radius - turn * off,
+                    start_angle,
+                    turn,
+                    z0: *z0,
+                    out: *out,
+                    recent: [None; 8],
+                    next: 0,
+                }
+            }),
+            _ => None,
+        };
+        Projector { chart: self, arc }
+    }
+
+    /// Length on the face per unit of station along a wall. Equal to one on other hosts.
+    pub fn station_scale(&self) -> f64 {
+        match self.surface {
+            Surface::Side { k, .. } => k,
+            // FacetedSide only exists on straight walls. Shape validation rejects points and split lines on arcs.
+            _ => 1.0,
+        }
+    }
+
+    /// The chart with horizontal distances measured along the actual face. Sketches use this
+    /// chart for radii, angles, pen widths and patterns. Stored anchors remain wall stations.
+    pub fn developed(mut self) -> Self {
+        if let Surface::Side { axis, off, k, .. } = &mut self.surface
+            && let Some((_, _, _, sweep)) = axis.arc()
+            && *k != 1.0
+        {
+            *axis = Axis::new(axis.at(0.0, *off), axis.at(axis.length(), *off), sweep.to_degrees());
+            *off = 0.0;
+            for p in self.outline.iter_mut().chain(&mut self.openings).flatten() {
+                p.0 *= *k;
+            }
+            for (piece, stretch) in &mut self.pieces {
+                for p in piece {
+                    p.0 *= *k;
+                }
+                *stretch = 1.0;
+            }
+            *k = 1.0;
+        }
+        self
+    }
+
     pub fn point(&self, uv: P2) -> P3 {
         self.surface.point_with(uv, |facets, size, q| self.plane_at(facets, size, q))
     }
@@ -415,6 +536,10 @@ impl Chart {
 
     /// The open path a sketch previews on this face, split in the same places as its finished outline.
     pub fn lift_path(&self, path: &[P2], step: f64) -> Vec<P3> {
+        // On a single plane there are no facet boundaries or arcs to subdivide.
+        if self.is_single_plane() {
+            return path.iter().map(|&q| self.point(q)).collect();
+        }
         let mut out = self.lift_edges(path.windows(2).map(|w| (w[0], w[1])), step);
         if let Some(last) = path.last() {
             out.push(self.point(*last));
@@ -422,13 +547,33 @@ impl Chart {
         out
     }
 
+    pub(crate) fn is_single_plane(&self) -> bool {
+        match &self.surface {
+            Surface::Plane { .. } => true,
+            Surface::Side { axis, .. } => axis.arc().is_none(),
+            Surface::Plan { pieces, .. } => pieces.len() <= 1,
+            _ => false,
+        }
+    }
+
     fn lift_edges(&self, edges: impl Iterator<Item = (P2, P2)>, step: f64) -> Vec<P3> {
+        let curved =
+            matches!(&self.surface, Surface::Side { axis, .. } if axis.arc().is_some()) || matches!(&self.surface, Surface::Round { .. });
         let mut out = Vec::new();
+        if curved || self.is_single_plane() {
+            // These edges have no facet crossings. Their samples are already ordered and at least 1/256 apart.
+            let subdivide = curved && step > 0.0 && step.is_finite();
+            let mut projector = self.projector();
+            for (a, b) in edges {
+                let d = b - a;
+                let n = if subdivide { ((d.length() / step).ceil() as usize).clamp(1, 256) } else { 1 };
+                out.extend((0..n).map(|i| projector.point(a + d * (i as f64 / n as f64))));
+            }
+            return out;
+        }
         for (a, b) in edges {
             let mut ts: Vec<f64> = vec![0.0];
             match &self.surface {
-                Surface::Side { axis, .. } if axis.arc().is_some() => ts.extend(steps(a.dist(b), step)),
-                Surface::Round { .. } => ts.extend(steps(a.dist(b), step)),
                 Surface::FacetedSide { facets, .. } => ts.extend(
                     self.facet_index.as_ref().map_or_else(|| walls::shape::facet_breaks(facets, a, b), |index| index.breaks(facets, a, b)),
                 ),
@@ -445,12 +590,6 @@ impl Chart {
         }
         out
     }
-}
-
-/// The parameters strictly between 0 and 1 that cut a length `len` every `step`.
-fn steps(len: f64, step: f64) -> Vec<f64> {
-    let n = if step > 0.0 { ((len / step).ceil() as usize).clamp(1, 256) } else { 1 };
-    (1..n).map(|i| i as f64 / n as f64).collect()
 }
 
 /// The area of `ring` inside every one of the convex rings `convex` (Sutherland-Hodgman, exact for a convex clip).

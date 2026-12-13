@@ -1632,6 +1632,12 @@ impl crate::model::Element {
                     sc.fields.iter_mut().map(|x| &mut x.name).chain(sc.sort.iter_mut().map(|x| &mut x.field)).collect();
                 rules_refs(&mut fields, &mut sc.filters, f);
             }
+            Element::FaceLinework(a) => {
+                f(&Kind::LineStyle, &mut a.style);
+                if let Some(fill) = &mut a.fill {
+                    f(&Kind::FillPattern, fill);
+                }
+            }
             Element::SurveyArea(a) => {
                 if let Some(survey) = &mut a.survey {
                     f(&Kind::Survey, survey);
