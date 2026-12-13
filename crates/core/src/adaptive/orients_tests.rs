@@ -380,7 +380,8 @@ fn a_plan_finds_each_adaptive_copys_heights_by_its_own_shape() {
     };
     let flat = Frame::at([0., 0., 1400.]);
     // Its X dipping 60 degrees: its corner 1 m along it stands 866 under the point.
-    let tilted = Frame::from_z([5000., 0., 1400.], [60f64.to_radians().sin(), 0., 60f64.to_radians().cos()], [0.5, 0., -(0.75f64.sqrt())]).unwrap();
+    let tilted =
+        Frame::from_z([5000., 0., 1400.], [60f64.to_radians().sin(), 0., 60f64.to_radians().cos()], [0.5, 0., -(0.75f64.sqrt())]).unwrap();
     for order in [[flat, tilted], [tilted, flat]] {
         let mut s = s.clone();
         let ids: Vec<Id> = order.iter().map(|f| on(&mut s, *f)).collect();
