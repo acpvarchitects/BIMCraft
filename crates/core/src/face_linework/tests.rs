@@ -281,4 +281,260 @@ fn mirroring_an_unmatched_column_face_is_refused_atomically() {
     }
 }
 
+#[test]
+fn stone_records_from_unfilled_loops_keep_holes_metadata_and_one_undo() {
+    use crate::survey_area::SurveyKind;
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    run(&mut s, "survey", json!({"name": "North elevation", "method": "visual"}));
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host": host, "face":"exterior", "style":"Thin Lines", "curves":[
+            {"points":[[100,100],[1100,100],[1100,1100],[100,1100]],"closed":true},
+            {"points":[[300,300],[500,300],[500,500],[300,500]],"closed":true},
+            {"start":[1300,100],"end":[1800,100]},
+            {"start":[1800,600],"end":[1800,100]},
+            {"start":[1800,600],"end":[1300,600]},
+            {"start":[1300,100],"end":[1300,600]}
+        ]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let guid = s.model.guid(source);
+    let drawing = linework(&s.model, source).clone();
+    let reply = run(
+        &mut s,
+        "survey_area",
+        json!({"from_linework":guid,"item":"Stone","condition":"crust","severity":3,
+        "survey":"North elevation","description":"Limestone","intervention":"Clean","depth":12,"photos":["img/block.jpg"]}),
+    );
+    let ids: Vec<Id> = serde_json::from_value(reply["ids"].clone()).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(linework(&s.model, source), &drawing);
+    let text = s.model.to_json().unwrap();
+    let (reopened, left) = Model::read(&text).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(linework(&reopened, source), &drawing);
+    for (&id, (area, holes)) in ids.iter().zip([(960_000.0, 1), (250_000.0, 0)]) {
+        let Some(Element::SurveyArea(a)) = reopened.elements.get(id) else { panic!("missing item {id}") };
+        assert_eq!((a.host, a.face), (drawing.host, drawing.face));
+        assert_eq!(a.kind, SurveyKind::Item("Stone".into()));
+        assert_eq!(serde_json::to_value(a).unwrap()["source_linework"], json!(guid));
+        assert_eq!(a.holes.len(), holes);
+        assert_eq!(a.condition, Some(crate::decay::Decay::Crust));
+        assert_eq!(a.severity, Some(3));
+        assert_eq!(a.description, "Limestone");
+        assert_eq!(a.intervention, "Clean");
+        assert_eq!(a.survey.as_deref(), Some("North elevation"));
+        assert_eq!(a.photos, ["img/block.jpg"]);
+        let r = reopened.survey_resolved(a);
+        assert!((r.net - area).abs() < 1e-6 && r.conflict.is_none(), "{r:?}");
+        assert_eq!(r.volume, Some(12.0 * area));
+    }
+    run(&mut s, "undo", json!({}));
+    assert!(ids.iter().all(|id| s.model.elements.get(*id).is_none()));
+    assert_eq!(linework(&s.model, source), &drawing);
+    run(&mut s, "redo", json!({}));
+    run(&mut s, "delete", json!({"ids":[source]}));
+    for id in &ids {
+        assert_eq!(run(&mut s, "survey_area", json!({"id":id}))["source_linework"], json!(guid));
+    }
+    let (reopened, left) = Model::read(&s.model.to_json().unwrap()).unwrap();
+    assert!(left.is_empty());
+    assert!(reopened.elements.get(guid).is_none());
+    for id in &ids {
+        let Some(Element::SurveyArea(a)) = reopened.elements.get(*id) else { panic!("missing item {id}") };
+        assert_eq!(a.source_linework, Some(guid));
+    }
+    run(&mut s, "delete", json!({"ids":[host]}));
+    assert!(ids.iter().all(|id| s.model.elements.get(*id).is_none()));
+}
+
+#[test]
+fn a_stone_record_uses_the_developed_radius_of_a_filled_circle_on_an_arc() {
+    let mut s = Session::new();
+    let host = run(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"height":3000,"arc":180}))["ids"][0].as_u64().unwrap();
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host":host,"face":"exterior","style":"Thin Lines","fill":"Solid fill",
+        "curves":[{"centre":[2000,1100],"radius":400}]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let item = run(&mut s, "survey_area", json!({"from_linework":source,"item":"Brick"}))["ids"][0].as_u64().unwrap();
+    let Some(Element::SurveyArea(a)) = s.model.elements.get(item) else { panic!("missing item") };
+    let area = s.model.survey_resolved(a);
+    assert!((area.net / (std::f64::consts::PI * 400.0 * 400.0) - 1.0).abs() < 0.01, "{area:?}");
+    assert!(a.outline.iter().all(|q| ((0.95 * (q.0 - 2000.0)).hypot(q.1 - 1100.0) - 400.0).abs() < 1e-5));
+}
+
+#[test]
+fn stone_records_require_only_closed_loops_and_never_partly_record_a_sketch() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let source = stroke(&mut s, host);
+    let input = json!({"from_linework":source, "item":"Stone"});
+    for extra in [json!({"start":[0,0],"end":[250,0]}), json!({"points":[[10,10],[200,250],[10,250],[200,10]],"closed":true})] {
+        run(&mut s, "face_linework", json!({"id":source,"curves":[{"centre":[1500,1000],"radius":100},extra]}));
+        let before = s.model.clone();
+        let err = s.execute("survey_area", &input).unwrap_err();
+        assert!(err.contains("closed"), "{err}");
+        assert_eq!(s.model, before);
+    }
+    run(&mut s, "face_linework", json!({"id":source,"curves":[{"centre":[1500,1000],"radius":100}]}));
+    let before = s.model.clone();
+    let history = s.history().len();
+    for other in [
+        json!({"id":source}),
+        json!({"host":host}),
+        json!({"face":"interior"}),
+        json!({"outline":[]}),
+        json!({"holes":[]}),
+        json!({"item":null}),
+        json!({"item":" "}),
+        json!({"from_linework":host}),
+        json!({"severity":7}),
+        json!({"survey":"Missing"}),
+    ] {
+        let mut bad = input.clone();
+        bad.as_object_mut().unwrap().extend(other.as_object().unwrap().clone());
+        assert!(s.execute("survey_area", &bad).is_err(), "{bad}");
+        assert_eq!(s.model, before);
+        assert_eq!(s.history().len(), history);
+    }
+    assert!(s.execute("survey_area", &json!({"from_linework":source})).is_err());
+}
+
+#[test]
+fn shared_joints_explain_why_they_cannot_be_recorded_as_separate_stones() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host":host,"face":"exterior","style":"Thin Lines","curves":[
+            {"points":[[0,0],[500,0],[1000,0],[1000,500],[500,500],[0,500]],"closed":true},
+            {"start":[500,0],"end":[500,500]}
+        ]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let before = s.model.clone();
+    let why = s.execute("survey_area", &json!({"from_linework":source,"item":"Stone"})).unwrap_err();
+    assert!(why.contains("shared joint networks"), "{why}");
+    assert_eq!(s.model, before);
+}
+
+#[test]
+fn stone_records_do_not_silently_drop_a_stroke_that_welds_to_one_point() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    // The tiny open arc is longer than 1 mm, but its chord and all its samples weld to one point.
+    let tiny = json!({"centre":[2000,1000],"radii":[1.1,1.1],"span":[0,54]});
+    for curves in [json!([tiny]), json!([tiny,{"centre":[800,900],"radius":100}])] {
+        let id = run(&mut s, "face_linework", json!({"host":host,"face":"exterior","style":"Thin Lines","curves":curves}))["id"]
+            .as_u64()
+            .unwrap();
+        let before = s.model.clone();
+        let why = s.execute("survey_area", &json!({"from_linework":id,"item":"Stone"})).unwrap_err();
+        assert!(why.contains("closed"), "{why}");
+        assert_eq!(s.model, before);
+    }
+}
+
+#[test]
+fn stone_records_bound_the_total_size_of_repeated_survey_data() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let curves: Vec<_> = (0..256)
+        .map(|i| {
+            let x = 20 * i;
+            json!({"points":[[x,100],[x+10,100],[x+10,110],[x,110]],"closed":true})
+        })
+        .collect();
+    let id =
+        run(&mut s, "face_linework", json!({"host":host,"face":"exterior","style":"Thin Lines","curves":curves}))["id"].as_u64().unwrap();
+    let before = s.model.clone();
+    let photos: Vec<_> = (0..64).map(|i| format!("{}-{i}.jpg", "石".repeat(240))).collect();
+    let long = "石".repeat(4000);
+    let error = s
+        .execute(
+            "survey_area",
+            &json!({"from_linework":id,"item":"Stone","photos":photos,
+        "description":long,"intervention":long}),
+        )
+        .unwrap_err();
+    assert!(error.contains("survey data"), "{error}");
+    assert_eq!(s.model, before);
+}
+
+#[test]
+fn stone_records_on_an_interior_face_keep_the_island_inside_a_hole() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let square = |a, b| json!({"points":[[a,a],[b,a],[b,b],[a,b]],"closed":true});
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host":host,"face":"interior","style":"Thin Lines",
+        "curves":[square(900,1100),square(200,1800),square(600,1400)]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let out = run(&mut s, "survey_area", json!({"from_linework":source,"item":"Stone"}));
+    let mut sizes = Vec::new();
+    for id in out["ids"].as_array().unwrap() {
+        let Some(Element::SurveyArea(area)) = s.model.elements.get(id.as_u64().unwrap()) else { panic!("missing item") };
+        assert_eq!(area.face, FaceId::Interior);
+        assert_eq!(area.source_linework, Some(s.model.guid(source)));
+        sizes.push((area.holes.len(), s.model.survey_resolved(area).net));
+    }
+    sizes.sort_by_key(|s| s.0);
+    assert_eq!(sizes, [(0, 40_000.), (1, 1_920_000.)]);
+}
+
+fn stone_source(m: &Model, item: Id) -> Option<Guid> {
+    let Some(Element::SurveyArea(a)) = m.elements.get(item) else { panic!("missing item") };
+    a.source_linework
+}
+
+#[test]
+fn stone_records_copied_with_the_drawing_follow_its_copy_but_never_require_it() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host":host,"face":"exterior","style":"Thin Lines",
+        "curves":[{"centre":[1000,1000],"radius":200}]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let item = run(&mut s, "survey_area", json!({"from_linework":source,"item":"Stone"}))["ids"][0].as_u64().unwrap();
+    let original = s.model.guid(source);
+    // The survey item's GUID is read-only. Check the actual stored reference type as well.
+    let mut invalid = (*s.model).clone();
+    let Some(Element::SurveyArea(a)) = invalid.elements.get_mut(item) else { panic!("missing item") };
+    a.source_linework = Some(s.model.guid(host));
+    assert!(invalid.check().unwrap_err().contains("source drawing"));
+    let mut pasted = (*s.model).clone();
+    let inserted = crate::insert::insert(&mut pasted, &s.model, &[item, source]).unwrap();
+    let new_source = pasted.guid(inserted.ids[&source]);
+    assert_ne!(new_source, original);
+    assert_eq!(stone_source(&pasted, inserted.ids[&item]), Some(new_source));
+    pasted.check().unwrap();
+    // List the item first so the drawing's copy is only known at the end of the command.
+    let copied = run(&mut s, "copy", json!({"ids":[host,item,source],"by":[0,6000]}));
+    let copied_id = |index: usize| copied["ids"][index].as_u64().unwrap();
+    let (new_item, new_drawing) = (copied_id(1), copied_id(2));
+    let copied_guid = s.model.guid(new_drawing);
+    assert_eq!(stone_source(&s.model, new_item), Some(copied_guid));
+    assert_eq!(stone_source(&s.model, item), Some(original));
+    run(&mut s, "delete", json!({"ids":[new_drawing]}));
+    assert_eq!(stone_source(&s.model, new_item), Some(copied_guid));
+    assert!(s.model.check().is_ok());
+}
+
 mod dxf_on_face;

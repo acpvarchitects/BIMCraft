@@ -94,7 +94,11 @@ pub(crate) fn face_linework_options(
 
 impl BimApp {
     pub(crate) fn face_linework_properties(&mut self, ui: &mut Ui, model: &Model, id: Id, item: &FaceLinework) {
-        let (edit, delete) = ui.horizontal_wrapped(|ui| (ui.button(t("Edit Sketch")).clicked(), ui.button(t("Delete")).clicked())).inner;
+        let (edit, record, delete) = ui
+            .horizontal_wrapped(|ui| {
+                (ui.button(t("Edit Sketch")).clicked(), ui.button(t("Record Stones")).clicked(), ui.button(t("Delete")).clicked())
+            })
+            .inner;
         if item.outside(model) {
             ui.colored_label(ui.visuals().warn_fg_color, t("Some linework lies outside the host face."));
         }
@@ -136,6 +140,11 @@ impl BimApp {
             self.edit_face_sketch(id);
         } else if delete {
             self.delete_elements(vec![id]);
+        } else if record
+            && let Some(made) = self.run("survey_area", json!({"from_linework": id, "item": "Stone"}))
+            && let Some(ids) = made["ids"].as_array()
+        {
+            self.selection = ids.iter().filter_map(Value::as_u64).collect();
         }
     }
 }
@@ -144,6 +153,7 @@ impl BimApp {
 mod tests {
     use bimcraft_core::engine::Session;
     use bimcraft_core::model::Element;
+    use bimcraft_core::survey_area::SurveyKind;
     use egui::accesskit::Role;
     use egui_kittest::{Harness, kittest::Queryable};
 
@@ -218,5 +228,69 @@ mod tests {
         h.get_by_role_and_label(Role::Link, &format!("Wall {host}")).click();
         h.run();
         assert_eq!(h.state().selection, [host]);
+    }
+
+    #[test]
+    fn record_stones_selects_the_survey_item_and_shows_its_properties() {
+        let (mut h, id, host) = panel();
+        let source = linework(&h.state().session.model, id).clone();
+        h.get_by_role_and_label(Role::Button, "Record Stones").click();
+        h.run();
+
+        let &[stone] = h.state().selection.as_slice() else { panic!("expected one stone selected") };
+        let model = &h.state().session.model;
+        let Some(Element::SurveyArea(area)) = model.elements.get(stone) else { panic!("selection is not a survey item") };
+        assert_eq!(area.kind, SurveyKind::Item("Stone".into()));
+        assert_eq!(area.host, model.guid(host));
+        assert_eq!(area.face, source.face);
+        assert_eq!(linework(model, id), &source);
+        assert!(h.query_by_label("Item Category").is_some());
+
+        pick(&mut h, "Severity", "3");
+        let Some(Element::SurveyArea(area)) = h.state().session.model.elements.get(stone) else { panic!("stone is missing") };
+        assert_eq!(area.severity, Some(3));
+    }
+
+    #[test]
+    fn record_stones_selects_all_items_from_separate_closed_loops() {
+        let (mut h, id, _) = panel();
+        h.state_mut()
+            .session
+            .execute(
+                "face_linework",
+                &json!({"id": id, "curves": [
+                    {"points": [[100, 100], [1000, 100], [1000, 1000], [100, 1000]], "closed": true},
+                    {"points": [[2100, 100], [3000, 100], [3000, 1000], [2100, 1000]], "closed": true}
+                ]}),
+            )
+            .unwrap();
+        h.run();
+        let before = h.state().session.history().len();
+
+        h.get_by_role_and_label(Role::Button, "Record Stones").click();
+        h.run();
+
+        let model = &h.state().session.model;
+        let mut selected = h.state().selection.clone();
+        selected.sort_unstable();
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected, model.rare("surveyarea"));
+        assert_eq!(h.state().session.history().len(), before + 1);
+    }
+
+    #[test]
+    fn record_stones_keeps_open_linework_selected_when_refused() {
+        let (mut h, id, _) = panel();
+        h.state_mut().session.execute("face_linework", &json!({"id": id, "curves": [{"start": [100, 100], "end": [1000, 100]}]})).unwrap();
+        h.run();
+        let before = h.state().session.history().len();
+
+        h.get_by_role_and_label(Role::Button, "Record Stones").click();
+        h.run();
+
+        assert_eq!(h.state().selection, [id]);
+        assert!(h.state().status.error);
+        assert_eq!(h.state().session.history().len(), before);
+        assert!(h.state().session.model.rare("surveyarea").is_empty());
     }
 }

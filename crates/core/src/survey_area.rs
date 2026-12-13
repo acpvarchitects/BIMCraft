@@ -162,6 +162,9 @@ pub struct SurveyArea {
     /// The element it is drawn on: a wall, a floor, a ceiling, a roof or a column ([`FaceId::HOSTS`]). It goes when its
     /// host does.
     pub host: Guid,
+    /// The drawing this item was recorded from. Its GUID remains as provenance if the drawing is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_linework: Option<Guid>,
     pub face: FaceId,
     #[serde(default, skip_serializing_if = "SurveyKind::is_area")]
     pub kind: SurveyKind,
@@ -542,6 +545,11 @@ pub fn check(m: &Model, who: &str, a: &SurveyArea) -> Result<(), String> {
         if !a.face.of(category) {
             return Err(format!("{who}: a {category} has no {} face", a.face.name()));
         }
+    }
+    if let Some(source) = a.source_linework
+        && (source.pending().is_some() || m.elements.get(source).is_some_and(|e| !matches!(e, crate::model::Element::FaceLinework(_))))
+    {
+        return Err(format!("{who}: the source drawing must be a face linework GUID"));
     }
     check_ring(who, "outline", &a.outline)?;
     if a.holes.len() > MAX_POINTS {

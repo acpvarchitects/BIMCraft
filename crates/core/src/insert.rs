@@ -112,6 +112,14 @@ pub(crate) fn insert_as(to: &mut Model, from: &Model, ids: &[Id], linked: bool, 
                 *r = *n;
             }
         });
+        // A stone can outlive its source. Only redirect this optional link when
+        // the drawing came with it and received a new GUID.
+        if let Element::SurveyArea(area) = &mut e
+            && let Some(source) = &mut area.source_linework
+            && let Some(&new) = instead.get(source)
+        {
+            *source = new;
+        }
         names.free(&mut e);
         e.lib_refs_mut(&mut |kind, name| {
             if let Some(n) = renames.get(&(kind.clone(), name.clone())) {

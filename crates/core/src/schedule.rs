@@ -158,6 +158,49 @@ pub fn named(m: &Model, name: &str) -> Option<Id> {
     })
 }
 
+pub(crate) const STONE_SCHEDULE: &str = msg!("Stone Schedule");
+pub(crate) const STONE_KIND: &str = "Stone";
+
+pub(crate) fn is_stone_schedule(sc: &Schedule) -> bool {
+    sc.category() == "surveyarea"
+        && sc
+            .filters
+            .iter()
+            .any(|f| f.field == "Kind" && f.op == Op::Equals && f.value.as_str().is_some_and(|kind| kind.eq_ignore_ascii_case(STONE_KIND)))
+}
+
+/// The saved preset, preferring a default title in any project language, including a numbered title used to avoid a collision.
+/// A sole matching definition also identifies the preset when it has a different saved title.
+pub fn stone_schedule_id(m: &Model) -> Option<Id> {
+    let lookup = m.lookup();
+    let mut matching = lookup.rare("schedule").filter_map(|id| match m.elements.get(id) {
+        Some(Element::Schedule(sc)) if is_stone_schedule(sc) => Some((id, sc.name.as_str())),
+        _ => None,
+    });
+    let first = matching.next()?;
+    let Some(second) = matching.next() else { return Some(first.0) };
+    let defaults = Language::ALL.map(|language| language.word(STONE_SCHEDULE));
+    [first, second]
+        .into_iter()
+        .chain(matching)
+        .filter_map(|(id, name)| {
+            let number = defaults
+                .iter()
+                .filter_map(|&base| {
+                    if name == base {
+                        return Some(1);
+                    }
+                    let suffix = name.strip_prefix(base)?.strip_prefix(' ')?;
+                    let number = suffix.parse::<u64>().ok()?;
+                    (number >= 2).then_some(number)
+                })
+                .min()?;
+            Some((number, id))
+        })
+        .min()
+        .map(|(_, id)| id)
+}
+
 /// The schedule of category `cat` every project has: the project's own once it's made it so, else
 /// as every project has it, named in its language.
 pub fn standard(m: &Model, cat: &str) -> (Option<Id>, Schedule) {
