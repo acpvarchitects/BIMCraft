@@ -258,13 +258,14 @@ fn plateaus(
     let largest = candidates.iter().max_by_key(|s| s.area);
     let dominant = largest.map(|s| s.plane);
     let largest = largest.map_or(0, |s| s.area);
+    // The largest face always qualifies, including a wall shorter than 400 mm.
     // An inset surrounded by a larger face stays relief even if it is
     // nearer the nominal wall. A join can divide the chart unequally:
     // compare full-height sides at least 400 mm wide, and shorter boundary patches
     // when they have more than half the support of the largest face.
     let references = candidates
         .into_iter()
-        .filter(|s| if s.full_height { s.wide } else { s.area == largest || (s.at_edge && s.area * 2 > largest) })
+        .filter(|s| s.area == largest || if s.full_height { s.wide } else { s.at_edge && s.area * 2 > largest })
         .map(|s| s.plane)
         .collect();
     Plateaus { planes, dominant, references }

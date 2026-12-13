@@ -187,7 +187,8 @@ measured area sets the reference face. Each band counts separately, so a band co
 bands covering 30% each. A denser scan adds detail without increasing the measured area. If the areas are
 indistinguishable at the survey resolution, the plane nearest the modelled face wins.
 
-At a vertical join, the fit uses the eligible wall plane nearest the modelled face. A full-height strip
+At a vertical join, the fit uses the eligible wall plane nearest the modelled face. The largest face always
+qualifies, including on walls shorter than 400 mm. A competing full-height strip
 must measure at least 400 mm along wall `u` to compete as the nearer reference. The fit checks the span
 between measured returns in each row. At least half the measured rows must reach the minimum. Include
 both edges of a strip in the scan when its width is close to the threshold. Matching planes visible at both

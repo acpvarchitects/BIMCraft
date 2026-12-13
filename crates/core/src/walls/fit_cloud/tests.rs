@@ -823,8 +823,13 @@ fn a_full_width_plinth_stays_the_reference_with_a_recess_above_it() {
 }
 
 fn wall() -> (Session, Id, PointCloud) {
+    wall_of_length(1000)
+}
+
+fn wall_of_length(length: i32) -> (Session, Id, PointCloud) {
     let mut s = Session::new();
-    let result = s.execute("wall", &serde_json::json!({"points": [[1200, 900], [2200, 900]], "height": 1000, "base_offset": 75})).unwrap();
+    let result =
+        s.execute("wall", &serde_json::json!({"points": [[1200, 900], [1200 + length, 900]], "height": 1000, "base_offset": 75})).unwrap();
     let id = result["ids"][0].as_u64().unwrap();
     let placement = PointCloud { cloud: "scan".into(), level: s.model.guid(100001), at: P2(1750.0, 1200.0), offset: 211.0, angle: 90.0 };
     (s, id, placement)
@@ -840,6 +845,22 @@ fn scan(s: &mut Session, placement: &PointCloud, world: &[[f64; 3]]) {
     if m.clouds.insert(placement.cloud.clone(), Cloud::new("scan", scan).unwrap()).is_none() {
         m.insert(Element::PointCloud(placement.clone()));
     }
+}
+
+#[test]
+fn the_only_face_of_a_300_mm_wall_still_fits_a_clean_scan() {
+    let (mut s, id, pc) = wall_of_length(300);
+    let wall = s.model.wall(id).unwrap();
+    let points: Vec<_> = planar_returns(0..300, 0..1000, 35.0, 10)
+        .map(|(at, depth)| face_point_with_offset(&s.model, wall, Face::Exterior, at, depth))
+        .collect();
+    scan(&mut s, &pc, &points);
+    let result = fit(&s.model, "wall", id, Face::Exterior, &pc, OPTIONS).unwrap();
+    assert_eq!(result.matched_points, points.len());
+    assert_eq!(result.covered_cells, result.total_cells);
+    assert!(!result.shape.points.is_empty());
+    assert!(result.shape.points.iter().all(|p| (p.z - 35.0).abs() < 1e-8));
+    assert!(result.max_mm < 1e-8);
 }
 
 #[test]

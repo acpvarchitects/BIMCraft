@@ -53,7 +53,8 @@ would have no matching edge on an asymmetric profile, the mirror is refused and 
 
 ### Wall-face fit reference
 
-A full-height strip needs at least 400 mm of measured width along wall `u` to compete as the nearer reference.
+The largest measured wall face remains eligible at any width. A competing full-height strip must measure at least
+400 mm along wall `u` to supply the nearer reference.
 See [Fit a wall face to a point cloud](levels-walls-roofs.md#fit-a-wall-face-to-a-point-cloud) for the selection rules.
 
 When fitted wall pieces are more than 20 mm out of line, the fit counts them separately. A recess with more
