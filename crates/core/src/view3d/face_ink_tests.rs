@@ -92,7 +92,16 @@ fn touching_face_ink_strokes_do_not_add_a_pickable_wireframe_seam() {
     let shaded = Look::of_3d(&s.model);
     assert_eq!(scene.render_in(&cam, &[], &shaded).pick(at.0, at.1), Some(id));
     assert!(scene.ink_planes.get().is_none());
+    assert!(scene.needs_ink_picking());
+    let hover = scene.preview_face_at(&cam, at, &shaded).unwrap();
+    assert!(hover.tris.is_empty());
+    assert_eq!(scene.surface_point_at(&cam, at, &shaded), Some(hover.at));
+    assert!(scene.ink_planes.get().is_none());
+    scene.prepare_ink_picking();
+    assert!(!scene.needs_ink_picking());
     let picked = scene.face_at(&cam, at, &shaded).unwrap();
+    assert_eq!((hover.owner, hover.at, hover.normal), (picked.owner, picked.at, picked.normal));
+    assert_eq!(scene.preview_face_at(&cam, at, &shaded).unwrap(), picked);
     assert_eq!(picked.owner, id);
     assert_eq!(picked.tris.len(), 256);
     assert!(scene.ink_planes.get().unwrap().is_some());

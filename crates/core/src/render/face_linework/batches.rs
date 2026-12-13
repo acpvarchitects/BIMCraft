@@ -205,7 +205,9 @@ impl Ink {
 mod tests {
     use super::*;
     use crate::engine::Session;
+    use crate::graphics::Look;
     use crate::model::{Element, Id, Model};
+    use crate::view3d::{Scene, gpu::Mesh};
     use serde_json::json;
 
     fn entry(m: &Model, id: Id, width: f64) -> Arc<DrawingBatches> {
@@ -213,6 +215,29 @@ mod tests {
         let chart = m.face_chart(a.host, a.face).unwrap();
         let k = chart.station_scale();
         m.derived.face_linework_batches.get(m.guid(id), a, &chart.developed(), k, Some(width)).unwrap()
+    }
+
+    fn assert_render_parity(m: &Model, id: Id, expect_cached: bool) -> Vec<[P3; 3]> {
+        let Some(Element::FaceLinework(a)) = m.elements.get(id) else { panic!("missing face linework") };
+        let oracle = super::super::decal(m, a).unwrap();
+        assert!(!oracle.1.is_empty() && !oracle.2);
+        let cached = super::super::stroke_decals(m, m.guid(id), a);
+        assert_eq!(cached.is_some(), expect_cached, "unexpected decal cache eligibility");
+        if let Some(cached) = cached {
+            assert_eq!(cached, oracle);
+        } else {
+            // Scene must retain the uncached decal when the chart loses eligibility.
+            let mesh = Mesh::new(&Scene::new(m), &Look::of_3d(m)).unwrap();
+            let actual = mesh.vertices[mesh.ink_from..mesh.clear_from]
+                .iter()
+                .filter(|v| v.owner != 0 && mesh.owners[v.owner as usize - 1].id == id)
+                .map(|v| v.position);
+            let expected = oracle.1.iter().flatten().map(|p| -> [f32; 3] { std::array::from_fn(|i| (p[i] - mesh.origin[i]) as f32) });
+            assert!(actual.eq(expected), "fallback mesh differs from the uncached decal");
+        }
+        let (_, actual) = super::super::surface_geometry(m, id, a, 100.0).unwrap();
+        assert_eq!(actual.strokes, super::super::geometry(m, a, 100.0).strokes);
+        oracle.1
     }
 
     #[test]
@@ -235,7 +260,8 @@ mod tests {
         let mut s = Session::new();
         let host =
             s.execute("wall", &json!({"points": [[0, 0], [4000, 0]], "height": 3000, "arc": 30})).unwrap()["ids"][0].as_u64().unwrap();
-        let mut curves: Vec<_> = (0..=2 * BATCH_SIZE)
+        // Five cold batches exercise the parallel path when the render pool is available.
+        let mut curves: Vec<_> = (0..=4 * BATCH_SIZE)
             .map(|i| {
                 // A stroke closer than half a pen width to the border exercises clipped ink.
                 let x = if i == 0 { 3 } else { 30 + 15 * (i % 200) };
@@ -246,7 +272,8 @@ mod tests {
         let command = json!({"host": host, "face": "exterior", "style": "Thin Lines", "curves": curves});
         let id = s.execute("face_linework", &command).unwrap()["id"].as_u64().unwrap();
         let initial = entry(&s.model, id, 10.0);
-        assert_eq!(initial.batches.len(), 3);
+        assert_eq!(initial.batches.len(), 5);
+        let original = assert_render_parity(&s.model, id, true);
 
         curves[1]["points"][0] = json!([44, 100]);
         s.execute("face_linework", &json!({"id": id, "curves": curves})).unwrap();
@@ -256,25 +283,65 @@ mod tests {
             assert!(Arc::ptr_eq(&old.strokes, &new.strokes));
             assert!(Arc::ptr_eq(&old.ink.as_ref().unwrap().tris, &new.ink.as_ref().unwrap().tris));
         }
+        assert_ne!(assert_render_parity(&s.model, id, true), original);
 
         s.execute("line_style", &json!({"name": "Thin Lines", "color": [120, 22, 30]})).unwrap();
         let colored = entry(&s.model, id, 10.0);
         assert!(Arc::ptr_eq(&edited, &colored));
-        let wider = entry(&s.model, id, 20.0);
+        let recolored = assert_render_parity(&s.model, id, true);
+        s.execute("line_style", &json!({"name": "Thin Lines", "pen": 8})).unwrap();
+        let scale = s.model.units.default_scale();
+        let pen = s.model.line_styles["Thin Lines"].pen;
+        let width = s.model.line_weights().at(scale).mm(pen, false).max(0.1) * scale;
+        let wider = entry(&s.model, id, width);
         for (old, new) in colored.batches.iter().zip(&wider.batches) {
             assert!(Arc::ptr_eq(&old.strokes, &new.strokes));
             assert!(!Arc::ptr_eq(&old.ink.as_ref().unwrap().tris, &new.ink.as_ref().unwrap().tris));
         }
+        assert_ne!(assert_render_parity(&s.model, id, true), recolored);
 
+        s.execute("undo", &json!({})).unwrap();
         s.execute("undo", &json!({})).unwrap();
         s.execute("undo", &json!({})).unwrap();
         let undone = entry(&s.model, id, 10.0);
         assert_eq!(initial.batches[0].ink.as_ref().unwrap().tris, undone.batches[0].ink.as_ref().unwrap().tris);
         assert!(Arc::ptr_eq(&initial.batches[1].strokes, &undone.batches[1].strokes));
-        let Some(Element::FaceLinework(a)) = s.model.elements.get(id) else { panic!("missing face linework") };
-        let (_, oracle, incomplete) = super::super::decal(&s.model, a).unwrap();
-        let (_, actual, truncated) = super::super::stroke_decals(&s.model, s.model.guid(id), a).unwrap();
-        assert!(!incomplete && !truncated);
-        assert_eq!(actual, oracle);
+        assert_eq!(assert_render_parity(&s.model, id, true), original);
+    }
+
+    #[test]
+    fn warm_batches_follow_host_moves_and_fall_back_for_openings() {
+        for arc in [0, 30] {
+            let mut s = Session::new();
+            let host =
+                s.execute("wall", &json!({"points": [[0, 0], [4000, 0]], "height": 3000, "arc": arc})).unwrap()["ids"][0].as_u64().unwrap();
+            s.execute("type", &json!({"category": "window", "name": "Batch opening", "width": 1000, "height": 1000, "sill": 600})).unwrap();
+            let curves: Vec<_> = (0..=2 * BATCH_SIZE)
+                .map(|i| {
+                    let x = 200 + 10 * i;
+                    let y = 500 + 100 * (i % 7);
+                    json!({"points": [[x, y], [x + 8, y], [x + 8, y + 8]]})
+                })
+                .collect();
+            let drawing = json!({"host": host, "face": "exterior", "style": "Thin Lines", "curves": curves});
+            let id = s.execute("face_linework", &drawing).unwrap()["id"].as_u64().unwrap();
+            let original = assert_render_parity(&s.model, id, true);
+            let before = entry(&s.model, id, 10.0);
+
+            s.execute("move", &json!({"ids": [host], "by": [500, 300]})).unwrap();
+            let moved = assert_render_parity(&s.model, id, true);
+            let after = entry(&s.model, id, 10.0);
+            assert_ne!(moved, original);
+            assert!(before.batches.iter().zip(&after.batches).all(|(old, new)| !Arc::ptr_eq(&old.strokes, &new.strokes)));
+
+            s.execute("window", &json!({"wall": host, "offset": 1500, "type": "Batch opening"})).unwrap();
+            assert_ne!(assert_render_parity(&s.model, id, false), moved);
+
+            s.execute("undo", &json!({})).unwrap();
+            assert_eq!(assert_render_parity(&s.model, id, true), moved);
+            assert!(Arc::ptr_eq(&after, &entry(&s.model, id, 10.0)));
+            s.execute("undo", &json!({})).unwrap();
+            assert_eq!(assert_render_parity(&s.model, id, true), original);
+        }
     }
 }

@@ -3720,8 +3720,9 @@ impl Scene {
     /// nothing is, or only what the section box cuts away.
     fn hit(&self, cam: &Camera, at: (f64, f64), look: &Look) -> Option<(f64, usize)> {
         let mut best: Option<(f64, usize)> = None;
+        let project = cam.projection();
         for (i, t) in self.tris.iter().enumerate().filter(|(_, t)| t.seen_in(look) && !crate::link::is_linked(t.owner)) {
-            let [a, b, c] = t.p.map(|p| cam.project(p));
+            let [a, b, c] = t.p.map(&project);
             let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
             if area.is_nan() || area.abs() <= 1e-12 {
                 continue;
@@ -3772,16 +3773,57 @@ impl Scene {
             .unwrap_or(&self.planes)
     }
 
+    /// Whether this scene has a drawing whose face highlights still need welding.
+    pub fn needs_ink_picking(&self) -> bool {
+        self.ink_planes.get().is_none() && self.has_large_ink()
+    }
+
+    fn has_large_ink(&self) -> bool {
+        self.tris.len() >= DEFER_INK_FACETS
+            && self.tris.chunk_by(|a, b| a.owner == b.owner).any(|mesh| mesh.len() >= DEFER_INK_FACETS && mesh[0].face_ink())
+    }
+
+    /// Prepare exact hover highlights on a worker. Wireframe and exact face queries use the same result.
+    pub fn prepare_ink_picking(&self) {
+        self.pick_planes();
+    }
+
+    /// A surface point for a point tool, without gathering the face's triangles.
+    pub fn surface_point_at(&self, cam: &Camera, at: (f64, f64), look: &Look) -> Option<P3> {
+        self.hit(cam, at, look).map(|(z, _)| cam.at_depth(at, z))
+    }
+
+    /// The exact hit point, normal and owner immediately. The highlight is empty while
+    /// a worker is preparing a large drawing, so the pointer never waits for a weld.
+    pub fn preview_face_at(&self, cam: &Camera, at: (f64, f64), look: &Look) -> Option<Face> {
+        self.picked_face(cam, at, look, true)
+    }
+
     /// The face of the model at pixel `at` through `cam`, of what `look` shows: where on it, which way it faces (toward the
     /// camera), whose it is, and its triangles: the element's triangles in that face, which two faces in one plane are two
     /// of. As a work plane is set on a surface.
     pub fn face_at(&self, cam: &Camera, at: (f64, f64), look: &Look) -> Option<Face> {
+        self.picked_face(cam, at, look, false)
+    }
+
+    fn picked_face(&self, cam: &Camera, at: (f64, f64), look: &Look, preview: bool) -> Option<Face> {
         let (z, i) = self.hit(cam, at, look)?;
         let t = self.tris.get(i)?;
         let n = unit(cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])));
         let (back, ..) = cam.axes();
         let normal = if dot(n, back) < 0.0 { mul(n, -1.0) } else { n };
-        let planes = if t.face_ink() { self.pick_planes() } else { &self.planes };
+        let planes = if !t.face_ink() {
+            &self.planes[..]
+        } else if preview {
+            // OnceLock::get does not wait for an in-progress calculation.
+            match self.ink_planes.get() {
+                Some(planes) => planes.as_deref().unwrap_or(&self.planes),
+                None if self.has_large_ink() => &[],
+                None => &self.planes,
+            }
+        } else {
+            self.pick_planes()
+        };
         let plane = planes.get(i).copied();
         let tris = self.tris.iter().zip(planes).filter(|(o, k)| o.owner == t.owner && Some(**k) == plane).map(|(o, _)| o.p).collect();
         Some(Face { at: cam.at_depth(at, z), normal, owner: t.owner, tris })
@@ -3790,13 +3832,14 @@ impl Scene {
     /// The corner of what `look` shows nearest pixel `at`, within `reach` pixels, that the camera sees (nothing nearer hides
     /// it): what a picked point snaps to, as a dimension's ends snap to corners in plan.
     pub fn corner_near(&self, cam: &Camera, at: (f64, f64), reach: f64, look: &Look) -> Option<P3> {
+        let project = cam.projection();
         let mut near: Vec<(f64, P3)> = self
             .tris
             .iter()
             .filter(|t| t.seen_in(look) && !crate::link::is_linked(t.owner))
             .flat_map(|t| t.p)
             .filter_map(|p| {
-                let (x, y, _) = cam.project(p);
+                let (x, y, _) = project(p);
                 let d = ((x - at.0).powi(2) + (y - at.1).powi(2)).sqrt();
                 (d <= reach).then_some((d, p))
             })

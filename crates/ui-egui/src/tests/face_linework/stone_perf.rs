@@ -363,6 +363,51 @@ fn measure_view(fixture: &Fixture, h: &mut Harness<BimApp>, label: &str, id: Id,
     fixture.emit("ui_first_frame_after_edit", cold, 1, details);
 }
 
+#[test]
+#[ignore = "release benchmark using external stone DXF fixtures"]
+fn stone_perf_first_hover() {
+    use crate::workplane::{Aim, Picking, aim};
+    use std::time::Duration;
+    let fixture = Fixture::from_env();
+    let (mut h, host, chart, anchor) = fixture.wall();
+    let (cad, curves) = fixture.import(&mut h);
+    let id = add_linework(&mut h, host, FaceId::Exterior, anchor, cad, curves);
+    let model = &h.state().session.model;
+    let look = Look::of_3d(model);
+    let points = linework(&h, id).curves[0].points();
+    let edge = points.windows(2).max_by(|a, b| a[0].dist(a[1]).total_cmp(&b[0].dist(b[1]))).unwrap();
+    let mid = (edge[0] + edge[1]) * 0.5;
+    let [nx, ny, _] = chart.normal(mid);
+    let mut orbit = crate::orbit::Orbit::default();
+    let ctx = egui::Context::default();
+    assert!(orbit.prepare(&ctx, model, (1600, 800), None, false));
+    let installed = Instant::now();
+    let scene = &orbit.scene.as_ref().unwrap().1;
+    let mut cam = orbit.camera.unwrap();
+    cam.azimuth = ny.atan2(nx).to_degrees();
+    cam.elevation = 0.0;
+    cam.target = chart.point(mid);
+    let (x, y, _) = cam.project(cam.target);
+    let pick = || {
+        let start = Instant::now();
+        let Some(Aim::Face(face)) = aim(scene, &cam, (x, y), &Picking::Surface, &look, 1.0) else { panic!("missed survey") };
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(face.owner, id);
+        (face, elapsed)
+    };
+    let (first, elapsed) = pick();
+    while scene.needs_ink_picking() {
+        assert!(installed.elapsed() < Duration::from_secs(60), "ink worker did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let ready = installed.elapsed().as_secs_f64() * 1000.0;
+    let (warm, warm_ms) = pick();
+    assert!(!warm.tris.is_empty());
+    assert_eq!((first.owner, first.at, first.normal), (warm.owner, warm.at, warm.normal));
+    assert_eq!(warm, scene.face_at(&cam, (x, y), &look).unwrap());
+    fixture.emit("first_hover",elapsed,1,json!({"timer":"work_plane_surface_pick","view":"3d","warm_ms":warm_ms,"ready_by_ms":ready,"highlight_pending":first.tris.is_empty()}));
+}
+
 // Measure an edit that leaves all ribbons intact, then one that changes a single stone.
 // As in measure_view, the first-frame timer starts after the command and excludes validation.
 fn local_edits(fixture: &Fixture, h: &mut Harness<BimApp>, id: Id) {

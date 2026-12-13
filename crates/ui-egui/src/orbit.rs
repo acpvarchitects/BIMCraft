@@ -136,6 +136,7 @@ struct SceneDone {
     view: Option<Id>,
     scene: Arc<Scene>,
     fitted: Camera,
+    warm_ink: bool,
     mesh: Option<Result<Arc<Mesh>, String>>,
 }
 
@@ -186,7 +187,8 @@ fn build_scene(job: SceneJob, cancel: &crate::view_worker::Cancel) -> Option<Sce
     if cancel.cancelled() {
         return None;
     }
-    Some(SceneDone { streamed, model: job.model, view: job.view, scene, fitted, mesh })
+    let warm_ink = scene.needs_ink_picking();
+    Some(SceneDone { streamed, model: job.model, view: job.view, scene, fitted, warm_ink, mesh })
 }
 
 /// Caps made: of which model, for which box.
@@ -426,6 +428,8 @@ pub struct Orbit {
     /// The mesh of the scene shown last, for the card: or why it can't draw it.
     pub(crate) mesh: Option<Meshed>,
     worker: Option<crate::view_worker::Latest<SceneJob, SceneDone>>,
+    /// Exact face highlights for the installed scene. A newer scene replaces any queued work.
+    ink_worker: Option<crate::view_worker::Latest<Arc<Scene>, ()>>,
     pub(crate) requested: Option<Arc<Model>>,
     requested_card: bool,
     /// Whether a job asked of the worker for the model shown is still to come back with a camera fitted to it.
@@ -533,6 +537,7 @@ impl Default for Orbit {
             on_card: false,
             mesh: None,
             worker: None,
+            ink_worker: None,
             requested: None,
             requested_card: false,
             fitting: false,
@@ -1165,7 +1170,7 @@ impl Orbit {
             && Arc::ptr_eq(&done.model, model)
             && done.view == self.view
         {
-            self.install(done);
+            self.install(ctx, done);
         }
         let current = self.scene.as_ref().is_some_and(|(m, _)| Arc::ptr_eq(m, model));
         // A streamed scene the camera has left the storeys of is made again round where it looks now, the old one shown meanwhile.
@@ -1220,7 +1225,7 @@ impl Orbit {
                 if self.hold_build {
                 } else if cfg!(test) {
                     if let Some(done) = build_scene(job, &crate::view_worker::Cancel::default()) {
-                        self.install(done);
+                        self.install(ctx, done);
                     }
                 } else {
                     let wake = ctx.clone();
@@ -1243,11 +1248,35 @@ impl Orbit {
                 }
             }
         }
+        if let Some(worker) = &self.ink_worker {
+            // A full queue is retried on the next frame. The hit point stays available
+            // even if the worker cannot start.
+            if worker.start().is_ok() && worker.needs_retry() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(32));
+            }
+        }
         self.camera.is_some() && self.scene.as_ref().is_some_and(|(m, _)| Arc::ptr_eq(m, model))
     }
 
     /// What the worker made for a model, in place: its scene, its mesh if it made one, and its fitted camera if the view has none.
-    fn install(&mut self, done: SceneDone) {
+    fn install(&mut self, ctx: &egui::Context, done: SceneDone) {
+        if done.warm_ink {
+            let worker = self.ink_worker.get_or_insert_with(|| {
+                let wake = ctx.clone();
+                crate::view_worker::Latest::new(
+                    |scene: Arc<Scene>, cancel| {
+                        if !cancel.cancelled() {
+                            scene.prepare_ink_picking();
+                        }
+                        Some(())
+                    },
+                    move || wake.request_repaint(),
+                )
+            });
+            worker.request(Arc::clone(&done.scene));
+        } else {
+            self.ink_worker = None;
+        }
         if self.camera.is_none() {
             self.camera = Some(done.fitted);
             self.fitted = Some((done.fitted.width, done.fitted.height));
@@ -3188,6 +3217,33 @@ mod edits {
         assert_eq!(wall_shape_face(&s.model, wall, interior, true), Some(Face::Interior));
         assert_eq!(wall_shape_face(&s.model, wall, unrelated, true), None);
         assert_eq!(wall_shape_face(&s.model, wall, exterior, false), None);
+    }
+
+    #[test]
+    fn installing_a_large_drawing_prepares_exact_face_highlights_in_the_background() {
+        let mut s = bimcraft_core::engine::Session::new();
+        let host = s.execute("wall", &json!({"points": [[0,0],[6000,0]]})).unwrap()["ids"][0].as_u64().unwrap();
+        let curves: Vec<_> = (0..512)
+            .map(|i| {
+                let x = 200 + 80 * (i % 64);
+                let y = 500 + 100 * (i / 64);
+                json!({"points":[[x,y],[x+50,y],[x+50,y+50],[x,y+50]],"closed":true})
+            })
+            .collect();
+        s.execute("face_linework", &json!({"host": host, "face":"exterior","style":"Thin Lines","curves":curves})).unwrap();
+        let mut orbit = Orbit::default();
+        let ctx = egui::Context::default();
+        assert!(orbit.prepare(&ctx, &s.model, (320, 240), None, false));
+        let worker = orbit.ink_worker.as_ref().unwrap();
+        let started = std::time::Instant::now();
+        while worker.busy() {
+            worker.start().unwrap();
+            assert!(started.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(worker.take_error().is_none());
+        assert!(worker.take().is_some());
+        assert!(!orbit.scene.as_ref().unwrap().1.needs_ink_picking());
     }
 
     #[test]

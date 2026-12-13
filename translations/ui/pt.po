@@ -1154,7 +1154,7 @@ msgstr "Cota alinhada (DI): escolha faces de parede paralelas, extremidades de p
 msgid "Aligned Dimension in 3D"
 msgstr "Cota alinhada em 3D"
 
-#: crates/ui-egui/src/orbit.rs:1668
+#: crates/ui-egui/src/orbit.rs:1697
 msgid "Aligned dimension: {}"
 msgstr "Cota alinhada: {}"
 
@@ -1637,7 +1637,7 @@ msgstr "Área"
 msgid "Area and Volume Computations"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:712
+#: crates/ui-egui/src/orbit.rs:717
 msgid "Area {}"
 msgstr ""
 
@@ -1885,7 +1885,7 @@ msgstr "Linha de eixo: a linha em torno da qual o perfil gira, desenhada com doi
 msgid "Axonometric"
 msgstr "Axonométrica"
 
-#: crates/ui-egui/src/orbit.rs:795
+#: crates/ui-egui/src/orbit.rs:800
 msgid "BACK"
 msgstr ""
 
@@ -1959,7 +1959,7 @@ msgstr "do BIMCraft"
 msgid "BIMCraft's own: the tools in a palette, the Inspector and the Navigator on the right"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:793
+#: crates/ui-egui/src/orbit.rs:798
 msgid "BOTTOM"
 msgstr ""
 
@@ -2335,7 +2335,7 @@ msgid "Build"
 msgstr "Construir"
 
 #: crates/ui-egui/src/editor/document.rs:2451
-#: crates/ui-egui/src/orbit.rs:1988
+#: crates/ui-egui/src/orbit.rs:2017
 msgid "Building 3D view…"
 msgstr ""
 
@@ -4726,7 +4726,7 @@ msgid "Cost"
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:2455
-#: crates/ui-egui/src/orbit.rs:1992
+#: crates/ui-egui/src/orbit.rs:2021
 msgid "Could not fit the 3D view: {}"
 msgstr ""
 
@@ -5698,7 +5698,7 @@ msgstr "Linha de detalhe (DL): cada clique faz uma linha a partir da anterior, n
 msgid "Detail elements only ({})"
 msgstr "Só elementos de detalhe ({})"
 
-#: crates/ui-egui/src/orbit.rs:1998
+#: crates/ui-egui/src/orbit.rs:2027
 msgid "Detail shown from {} to {}; {} elements farther away are left out to fit the memory there is."
 msgstr ""
 
@@ -7162,7 +7162,7 @@ msgstr "Altura do olho"
 msgid "Eye Height:"
 msgstr "Altura do olho:"
 
-#: crates/ui-egui/src/orbit.rs:794
+#: crates/ui-egui/src/orbit.rs:799
 msgid "FRONT"
 msgstr ""
 
@@ -8628,7 +8628,7 @@ msgstr "Destacar o que está sob o cursor"
 msgid "Home"
 msgstr "Início"
 
-#: crates/ui-egui/src/orbit.rs:3128
+#: crates/ui-egui/src/orbit.rs:3157
 msgid "Home View"
 msgstr "Vista inicial"
 
@@ -9639,7 +9639,7 @@ msgstr "Pia de cozinha"
 msgid "Know the survey coordinates of one spot, such as a site corner or a benchmark? Type them here, press Pick Point and Specify, and click that spot in the view. The window hides while you pick and comes back so you can check before OK. A wall's corner gives its bottom; a floor, roof or ceiling gives its top."
 msgstr "Sabe as coordenadas do levantamento de um ponto, como um canto do terreno ou um marco? Digite-as aqui, pressione Escolher Ponto e Especificar e clique nesse ponto na vista. A janela some enquanto você escolhe e volta para você conferir antes do OK. O canto de uma parede dá a base dela; um piso, telhado ou forro dá o topo."
 
-#: crates/ui-egui/src/orbit.rs:797
+#: crates/ui-egui/src/orbit.rs:802
 msgid "LEFT"
 msgstr ""
 
@@ -10305,7 +10305,7 @@ msgid "Loaded; nothing taken from it yet"
 msgstr "Carregado; nada foi usado dele ainda"
 
 #: crates/ui-egui/src/editor/document.rs:2566
-#: crates/ui-egui/src/orbit.rs:2304
+#: crates/ui-egui/src/orbit.rs:2333
 msgid "Loading 3D view onto the card…"
 msgstr ""
 
@@ -11808,7 +11808,7 @@ msgstr "Ainda sem chave de API. Adicione uma nas configurações do assistente."
 msgid "No Clip"
 msgstr "Sem recorte"
 
-#: crates/ui-egui/src/orbit.rs:714
+#: crates/ui-egui/src/orbit.rs:719
 msgid "No area: its points aren't in one plane"
 msgstr ""
 
@@ -13399,11 +13399,11 @@ msgstr ""
 msgid "Pick a circle or an arc, then click where the dimension goes."
 msgstr "Selecione um círculo ou um arco e depois clique onde fica a cota."
 
-#: crates/ui-egui/src/orbit.rs:1672
+#: crates/ui-egui/src/orbit.rs:1701
 msgid "Pick a corner, an edge or a face of the model to dimension."
 msgstr "Selecione um vértice, uma aresta ou uma face do modelo para cotar."
 
-#: crates/ui-egui/src/orbit.rs:2971
+#: crates/ui-egui/src/orbit.rs:3000
 msgid "Pick a corner, an edge or a face of the model to measure."
 msgstr ""
 
@@ -13411,7 +13411,7 @@ msgstr ""
 msgid "Pick a curved wall or an arc."
 msgstr "Escolha uma parede curva ou um arco."
 
-#: crates/ui-egui/src/orbit.rs:2921
+#: crates/ui-egui/src/orbit.rs:2950
 msgid "Pick a face of a wall, a floor, a ceiling or a roof to place it on."
 msgstr "Selecione uma face de uma parede, um piso, um forro ou um telhado onde posicioná-lo."
 
@@ -13833,12 +13833,12 @@ msgid "Place Centre"
 msgstr "Posicionar centro"
 
 #: crates/ui-egui/src/lib.rs:2437
-#: crates/ui-egui/src/orbit.rs:1687
+#: crates/ui-egui/src/orbit.rs:1716
 msgid "Place Column"
 msgstr "Inserir pilar"
 
 #: crates/ui-egui/src/lib.rs:2439
-#: crates/ui-egui/src/orbit.rs:1689
+#: crates/ui-egui/src/orbit.rs:1718
 msgid "Place Component"
 msgstr "Inserir componente"
 
@@ -14002,7 +14002,7 @@ msgid "Place Voice Outlet"
 msgstr "Inserir ponto de voz"
 
 #: crates/ui-egui/src/lib.rs:2408
-#: crates/ui-egui/src/orbit.rs:1686
+#: crates/ui-egui/src/orbit.rs:1715
 msgid "Place Wall"
 msgstr "Inserir parede"
 
@@ -14703,7 +14703,7 @@ msgstr ""
 msgid "REDUNDANT"
 msgstr "REDUNDANTE"
 
-#: crates/ui-egui/src/orbit.rs:796
+#: crates/ui-egui/src/orbit.rs:801
 msgid "RIGHT"
 msgstr ""
 
@@ -17492,7 +17492,7 @@ msgstr ""
 msgid "Solve Stair"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:2028
+#: crates/ui-egui/src/orbit.rs:2057
 msgid "Some face linework is too complex to show in full. Split the drawing or hide layers."
 msgstr ""
 
@@ -18348,7 +18348,7 @@ msgstr "Fios do sistema {}"
 msgid "Systems"
 msgstr "Sistemas"
 
-#: crates/ui-egui/src/orbit.rs:792
+#: crates/ui-egui/src/orbit.rs:797
 msgid "TOP"
 msgstr ""
 
@@ -18924,7 +18924,7 @@ msgstr "O método de vazão, a velocidade máxima, a pressão mínima num ponto 
 msgid "The foot of the perpendicular from the last point to a wall or grid"
 msgstr "O pé da perpendicular do último ponto até uma parede ou eixo"
 
-#: crates/ui-egui/src/orbit.rs:396
+#: crates/ui-egui/src/orbit.rs:398
 msgid "The graphics card couldn't draw the 3D view ({}): it is drawn on the processor"
 msgstr "A placa de vídeo não conseguiu desenhar a vista 3D ({}): ela é desenhada no processador"
 
@@ -19317,7 +19317,7 @@ msgstr "As categorias de atendimento da concessionária por sistema e uso: a car
 msgid "The view is edge-on to the sketch's plane: turn it to pick on it."
 msgstr "A vista está de perfil em relação ao plano do esboço: gire-a para escolher nele."
 
-#: crates/ui-egui/src/orbit.rs:1658
+#: crates/ui-egui/src/orbit.rs:1687
 msgid "The view runs along the dimension: turn it to place its line."
 msgstr "A vista olha ao longo da cota: gire-a para posicionar a linha dela."
 
@@ -19910,7 +19910,7 @@ msgstr "Comprimento total"
 msgid "Total selected items: {}"
 msgstr "Total de itens selecionados: {}"
 
-#: crates/ui-egui/src/orbit.rs:705
+#: crates/ui-egui/src/orbit.rs:710
 msgid "Total {}"
 msgstr ""
 
@@ -21614,7 +21614,7 @@ msgstr ""
 
 #: crates/ui-egui/src/canvas.rs:3105
 #: crates/ui-egui/src/editor/document.rs:1451
-#: crates/ui-egui/src/orbit.rs:3131
+#: crates/ui-egui/src/orbit.rs:3160
 msgid "Zoom to Fit"
 msgstr "Zoom para ajustar"
 
@@ -21864,11 +21864,11 @@ msgstr ""
 msgid "click on the curtain wall"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:3053
+#: crates/ui-egui/src/orbit.rs:3082
 msgid "click on the floor's top"
 msgstr "clique no topo do piso"
 
-#: crates/ui-egui/src/orbit.rs:2948
+#: crates/ui-egui/src/orbit.rs:2977
 msgid "click on the work plane, where the view doesn't run along it"
 msgstr "clique no plano de trabalho, num ponto em que a vista não o veja de perfil"
 
@@ -22479,7 +22479,7 @@ msgstr "já existe um parâmetro `{}`"
 msgid "there's no detail group yet: select detail lines and Create Group"
 msgstr "ainda não há grupo de detalhes: selecione linhas de detalhe e Criar grupo"
 
-#: crates/ui-egui/src/orbit.rs:1606
+#: crates/ui-egui/src/orbit.rs:1635
 msgid "there's no face to paint there"
 msgstr "não há face para pintar ali"
 
@@ -22495,7 +22495,7 @@ msgstr "ainda não há grupo de modelos: selecione elementos de modelo e use Cri
 msgid "this machine"
 msgstr "esta máquina"
 
-#: crates/ui-egui/src/orbit.rs:2938
+#: crates/ui-egui/src/orbit.rs:2967
 #: crates/ui-egui/src/paper.rs:180
 #: crates/ui-egui/src/section.rs:660
 msgid "this tool works in plan views: open one from the Project Browser"
@@ -23034,7 +23034,7 @@ msgid "{} of {} up, at {}"
 msgstr ""
 
 #: crates/ui-egui/src/canvas.rs:7230
-#: crates/ui-egui/src/orbit.rs:2675
+#: crates/ui-egui/src/orbit.rs:2704
 msgid "{} of {} {}"
 msgstr "{} de {} {}"
 
@@ -23424,11 +23424,11 @@ msgstr ""
 msgid "{}: how far over the level it is measured from"
 msgstr "{}: a distância acima do nível de onde é medido"
 
-#: crates/ui-egui/src/orbit.rs:1700
+#: crates/ui-egui/src/orbit.rs:1729
 msgid "{}: in the 3D view it stands on a level face (the top of a floor, a flat roof or a level): point at one"
 msgstr "{}: na vista 3D, apoia-se numa face horizontal (o topo de um piso, de um telhado plano ou de um nível): aponte para uma"
 
-#: crates/ui-egui/src/orbit.rs:1696
+#: crates/ui-egui/src/orbit.rs:1725
 msgid "{}: in the 3D view its points go on a level face (the top of a floor, a column, a flat roof or a level): point at one"
 msgstr "{}: na vista 3D, os pontos ficam numa face horizontal (o topo de um piso, de um pilar, de um telhado plano ou de um nível): aponte para uma"
 

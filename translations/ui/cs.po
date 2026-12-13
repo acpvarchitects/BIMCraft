@@ -1153,7 +1153,7 @@ msgstr "Zarovnaná kóta (DI): vyberte rovnoběžné líce stěn, konce stěn, d
 msgid "Aligned Dimension in 3D"
 msgstr "Zarovnaná kóta ve 3D"
 
-#: crates/ui-egui/src/orbit.rs:1668
+#: crates/ui-egui/src/orbit.rs:1697
 msgid "Aligned dimension: {}"
 msgstr "Zarovnaná kóta: {}"
 
@@ -1636,7 +1636,7 @@ msgstr "Plocha"
 msgid "Area and Volume Computations"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:712
+#: crates/ui-egui/src/orbit.rs:717
 msgid "Area {}"
 msgstr ""
 
@@ -1884,7 +1884,7 @@ msgstr "Čára osy: čára, kolem které se profil otáčí, nakreslená dvěma 
 msgid "Axonometric"
 msgstr "Axonometrický"
 
-#: crates/ui-egui/src/orbit.rs:795
+#: crates/ui-egui/src/orbit.rs:800
 msgid "BACK"
 msgstr ""
 
@@ -1958,7 +1958,7 @@ msgstr ""
 msgid "BIMCraft's own: the tools in a palette, the Inspector and the Navigator on the right"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:793
+#: crates/ui-egui/src/orbit.rs:798
 msgid "BOTTOM"
 msgstr ""
 
@@ -2334,7 +2334,7 @@ msgid "Build"
 msgstr "Sestavit"
 
 #: crates/ui-egui/src/editor/document.rs:2451
-#: crates/ui-egui/src/orbit.rs:1988
+#: crates/ui-egui/src/orbit.rs:2017
 msgid "Building 3D view…"
 msgstr ""
 
@@ -4725,7 +4725,7 @@ msgid "Cost"
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:2455
-#: crates/ui-egui/src/orbit.rs:1992
+#: crates/ui-egui/src/orbit.rs:2021
 msgid "Could not fit the 3D view: {}"
 msgstr ""
 
@@ -5697,7 +5697,7 @@ msgstr "Čára detailu (DL): každé kliknutí vytvoří čáru od předchozí v
 msgid "Detail elements only ({})"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:1998
+#: crates/ui-egui/src/orbit.rs:2027
 msgid "Detail shown from {} to {}; {} elements farther away are left out to fit the memory there is."
 msgstr ""
 
@@ -7161,7 +7161,7 @@ msgstr "Výška oka"
 msgid "Eye Height:"
 msgstr "Výška oka:"
 
-#: crates/ui-egui/src/orbit.rs:794
+#: crates/ui-egui/src/orbit.rs:799
 msgid "FRONT"
 msgstr ""
 
@@ -8627,7 +8627,7 @@ msgstr "Zvýraznit prvek pod kurzorem"
 msgid "Home"
 msgstr "Domů"
 
-#: crates/ui-egui/src/orbit.rs:3128
+#: crates/ui-egui/src/orbit.rs:3157
 msgid "Home View"
 msgstr "Výchozí pohled"
 
@@ -9638,7 +9638,7 @@ msgstr "Kuchyňský dřez"
 msgid "Know the survey coordinates of one spot, such as a site corner or a benchmark? Type them here, press Pick Point and Specify, and click that spot in the view. The window hides while you pick and comes back so you can check before OK. A wall's corner gives its bottom; a floor, roof or ceiling gives its top."
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:797
+#: crates/ui-egui/src/orbit.rs:802
 msgid "LEFT"
 msgstr ""
 
@@ -10304,7 +10304,7 @@ msgid "Loaded; nothing taken from it yet"
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:2566
-#: crates/ui-egui/src/orbit.rs:2304
+#: crates/ui-egui/src/orbit.rs:2333
 msgid "Loading 3D view onto the card…"
 msgstr ""
 
@@ -11807,7 +11807,7 @@ msgstr ""
 msgid "No Clip"
 msgstr "Bez oříznutí"
 
-#: crates/ui-egui/src/orbit.rs:714
+#: crates/ui-egui/src/orbit.rs:719
 msgid "No area: its points aren't in one plane"
 msgstr ""
 
@@ -13398,11 +13398,11 @@ msgstr ""
 msgid "Pick a circle or an arc, then click where the dimension goes."
 msgstr "Vyberte kružnici nebo oblouk a potom klikněte do místa kóty."
 
-#: crates/ui-egui/src/orbit.rs:1672
+#: crates/ui-egui/src/orbit.rs:1701
 msgid "Pick a corner, an edge or a face of the model to dimension."
 msgstr "Vyberte roh, hranu nebo plochu modelu pro vytvoření kóty."
 
-#: crates/ui-egui/src/orbit.rs:2971
+#: crates/ui-egui/src/orbit.rs:3000
 msgid "Pick a corner, an edge or a face of the model to measure."
 msgstr ""
 
@@ -13410,7 +13410,7 @@ msgstr ""
 msgid "Pick a curved wall or an arc."
 msgstr "Vyberte zakřivenou stěnu nebo oblouk."
 
-#: crates/ui-egui/src/orbit.rs:2921
+#: crates/ui-egui/src/orbit.rs:2950
 msgid "Pick a face of a wall, a floor, a ceiling or a roof to place it on."
 msgstr "Vyberte plochu stěny, podlahy, podhledu nebo střechy, na kterou se má umístit."
 
@@ -13832,12 +13832,12 @@ msgid "Place Centre"
 msgstr "Umístit střed"
 
 #: crates/ui-egui/src/lib.rs:2437
-#: crates/ui-egui/src/orbit.rs:1687
+#: crates/ui-egui/src/orbit.rs:1716
 msgid "Place Column"
 msgstr "Umístit sloup"
 
 #: crates/ui-egui/src/lib.rs:2439
-#: crates/ui-egui/src/orbit.rs:1689
+#: crates/ui-egui/src/orbit.rs:1718
 msgid "Place Component"
 msgstr "Umístit komponentu"
 
@@ -14001,7 +14001,7 @@ msgid "Place Voice Outlet"
 msgstr "Umístit telefonní zásuvku"
 
 #: crates/ui-egui/src/lib.rs:2408
-#: crates/ui-egui/src/orbit.rs:1686
+#: crates/ui-egui/src/orbit.rs:1715
 msgid "Place Wall"
 msgstr "Umístit stěnu"
 
@@ -14702,7 +14702,7 @@ msgstr ""
 msgid "REDUNDANT"
 msgstr "NADBYTEČNÁ"
 
-#: crates/ui-egui/src/orbit.rs:796
+#: crates/ui-egui/src/orbit.rs:801
 msgid "RIGHT"
 msgstr ""
 
@@ -17491,7 +17491,7 @@ msgstr ""
 msgid "Solve Stair"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:2028
+#: crates/ui-egui/src/orbit.rs:2057
 msgid "Some face linework is too complex to show in full. Split the drawing or hide layers."
 msgstr ""
 
@@ -18347,7 +18347,7 @@ msgstr "Soustava {}: vodiče"
 msgid "Systems"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:792
+#: crates/ui-egui/src/orbit.rs:797
 msgid "TOP"
 msgstr ""
 
@@ -18923,7 +18923,7 @@ msgstr ""
 msgid "The foot of the perpendicular from the last point to a wall or grid"
 msgstr "Pata kolmice z posledního bodu na stěnu nebo modulovou osu"
 
-#: crates/ui-egui/src/orbit.rs:396
+#: crates/ui-egui/src/orbit.rs:398
 msgid "The graphics card couldn't draw the 3D view ({}): it is drawn on the processor"
 msgstr "Grafická karta nemohla vykreslit 3D pohled ({}): je vykreslován procesorem"
 
@@ -19316,7 +19316,7 @@ msgstr ""
 msgid "The view is edge-on to the sketch's plane: turn it to pick on it."
 msgstr "Rovinu náčrtu vidíte z boku: otočte pohled, abyste na ní mohli vybírat."
 
-#: crates/ui-egui/src/orbit.rs:1658
+#: crates/ui-egui/src/orbit.rs:1687
 msgid "The view runs along the dimension: turn it to place its line."
 msgstr "Pohled směřuje podél kóty: otočte jej, abyste mohli umístit její čáru."
 
@@ -19909,7 +19909,7 @@ msgstr ""
 msgid "Total selected items: {}"
 msgstr "Celkem vybraných položek: {}"
 
-#: crates/ui-egui/src/orbit.rs:705
+#: crates/ui-egui/src/orbit.rs:710
 msgid "Total {}"
 msgstr ""
 
@@ -21613,7 +21613,7 @@ msgstr ""
 
 #: crates/ui-egui/src/canvas.rs:3105
 #: crates/ui-egui/src/editor/document.rs:1451
-#: crates/ui-egui/src/orbit.rs:3131
+#: crates/ui-egui/src/orbit.rs:3160
 msgid "Zoom to Fit"
 msgstr "Přizpůsobit oknu"
 
@@ -21863,11 +21863,11 @@ msgstr ""
 msgid "click on the curtain wall"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:3053
+#: crates/ui-egui/src/orbit.rs:3082
 msgid "click on the floor's top"
 msgstr "klikněte na horní líc podlahy"
 
-#: crates/ui-egui/src/orbit.rs:2948
+#: crates/ui-egui/src/orbit.rs:2977
 msgid "click on the work plane, where the view doesn't run along it"
 msgstr ""
 
@@ -22478,7 +22478,7 @@ msgstr "parametr `{}` již existuje"
 msgid "there's no detail group yet: select detail lines and Create Group"
 msgstr "zatím neexistuje žádná skupina detailů: vyberte čáry detailu a zvolte Vytvořit skupinu"
 
-#: crates/ui-egui/src/orbit.rs:1606
+#: crates/ui-egui/src/orbit.rs:1635
 msgid "there's no face to paint there"
 msgstr "zde není žádná plocha k aplikaci barvy"
 
@@ -22494,7 +22494,7 @@ msgstr ""
 msgid "this machine"
 msgstr "tento počítač"
 
-#: crates/ui-egui/src/orbit.rs:2938
+#: crates/ui-egui/src/orbit.rs:2967
 #: crates/ui-egui/src/paper.rs:180
 #: crates/ui-egui/src/section.rs:660
 msgid "this tool works in plan views: open one from the Project Browser"
@@ -23033,7 +23033,7 @@ msgid "{} of {} up, at {}"
 msgstr ""
 
 #: crates/ui-egui/src/canvas.rs:7230
-#: crates/ui-egui/src/orbit.rs:2675
+#: crates/ui-egui/src/orbit.rs:2704
 msgid "{} of {} {}"
 msgstr "{}: {} {}"
 
@@ -23423,11 +23423,11 @@ msgstr ""
 msgid "{}: how far over the level it is measured from"
 msgstr ""
 
-#: crates/ui-egui/src/orbit.rs:1700
+#: crates/ui-egui/src/orbit.rs:1729
 msgid "{}: in the 3D view it stands on a level face (the top of a floor, a flat roof or a level): point at one"
 msgstr "{}: ve 3D pohledu se prvek staví na vodorovnou plochu (horní líc podlahy, ploché střechy nebo podlaží): ukažte na některou"
 
-#: crates/ui-egui/src/orbit.rs:1696
+#: crates/ui-egui/src/orbit.rs:1725
 msgid "{}: in the 3D view its points go on a level face (the top of a floor, a column, a flat roof or a level): point at one"
 msgstr "{}: ve 3D pohledu se body umisťují na vodorovnou plochu (horní líc podlahy, sloupu, ploché střechy nebo podlaží): ukažte na některou"
 
