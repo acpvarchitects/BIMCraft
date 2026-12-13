@@ -263,5 +263,42 @@ face_linework {"id":100003}
 
 With only `id`, the command returns the drawing and its `outside` flag. Supply just the fields to change for an edit.
 Set `fill` to an existing fill pattern name on a closed sketch, or to `null` to remove it. Use `{"id":100003,"delete":true}`
-to delete the drawing alone. A drawing has no survey quantities or campaign. Use a survey area's item category for
-counted objects. Face linework uses project format 21. IFC export omits face linework and reports the number of drawings left out.
+to delete the drawing alone. A drawing has no survey quantities or campaign of its own. Face linework uses
+project format 21. IFC export omits face linework and reports the number of drawings left out.
+
+### Recording stones from face linework
+
+Select a face drawing and choose **Record Stones** in Properties. Each separate closed outline becomes one
+drawn item in the **Stone** category. An inner loop cuts a hole in the enclosing item. A fill is optional.
+Strokes can run in either direction. Leave more than 1 mm between adjacent outlines so their endpoints stay separate. Shared joint networks, open
+strokes and crossings prevent the whole operation, so you can correct the drawing and try again. One Undo
+removes all the records created in that step.
+
+The new items are selected. Select an individual stone to enter its condition, severity, campaign, treatment,
+depth or photos in **Properties**. The original drawing remains available. The item remembers the drawing's
+GUID in `source_linework` and follows its host. Editing or deleting the drawing leaves the recorded outline
+unchanged. Copying an item with its drawing links it to the copied drawing. An item copied alone keeps its
+original source GUID. Recording the drawing again creates additional items. The stored outlines use the sketch's straight
+segments and chords, with curves resolved on the developed face. Quantities, openings and IFC annotations
+work as for any other survey item.
+
+Choose **View → Schedules → Stone Schedule** to create or open a schedule of survey items whose Kind equals
+Stone, ignoring case. It lists each stone with its host, face, campaign and condition and totals the net area,
+perimeter and count. The schedule updates when the stones or their hosts change. Customize it and export it
+to CSV or XLSX like any other schedule. For a different item category, filter a Survey Areas schedule by Kind.
+
+In a new English project, this script records two stones in one survey and changes the second stone's condition.
+
+```text
+@wall = wall {"points":[[0,0],[4200,0]],"height":2500}
+survey {"name":"North elevation","method":"visual"}
+@joints = face_linework {"host":"@wall.ids.0","face":"exterior","style":"Thin Lines","curves":[{"points":[[600,700],[1700,700],[1700,1400],[600,1400]],"closed":true},{"points":[[1720,700],[2700,700],[2700,1400],[1720,1400]],"closed":true}]}
+@stones = survey_area {"from_linework":"@joints.id","item":"Stone","condition":"crust","severity":2,"survey":"North elevation"}
+survey_area {"id":"@stones.ids.1","condition":"crack","severity":4}
+schedule {"template":"stone_schedule"}
+```
+
+`from_linework` accepts a drawing id or GUID. Supply `item` and any shared survey fields. The drawing supplies
+the host, face, outlines and holes. The reply contains `ids` in the order of the outer loops. Query or edit an
+individual record with `survey_area` and its id. The shared survey data copied across a batch is limited to 16 MiB.
+An older format 21 reader may drop the source GUID on saving. The survey items remain usable.
