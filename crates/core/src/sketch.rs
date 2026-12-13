@@ -357,6 +357,12 @@ fn spent(n: usize) {
 /// The lines solved into loops, nested into regions; or every problem found (up to [`MAX_PROBLEMS`]), what to fix first
 /// first ([`Problem::rank`]).
 pub fn solve(lines: &[SketchLine]) -> Result<Profile, Vec<Problem>> {
+    solve_lines(lines, false)
+}
+
+/// When turning a drawing into records every stroke must contribute to a loop. The ordinary
+/// sketch solver can omit a small curve whose samples weld to a single point.
+pub(crate) fn solve_lines(lines: &[SketchLine], require_every_line: bool) -> Result<Profile, Vec<Problem>> {
     if lines.is_empty() {
         return Err(vec![Problem::Empty]);
     }
@@ -401,6 +407,9 @@ pub fn solve(lines: &[SketchLine]) -> Result<Profile, Vec<Problem>> {
         }
         let pts = l.points();
         let nodes: Vec<usize> = pts.iter().map(|p| welder.weld(*p)).collect();
+        if require_every_line && nodes.windows(2).all(|n| n[0] == n[1]) {
+            problems.push(Problem::TooShort { line: i });
+        }
         for (w, n) in pts.windows(2).zip(nodes.windows(2)) {
             // A chord of a small curve that welds to a point is no piece.
             if n[0] != n[1] {

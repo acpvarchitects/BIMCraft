@@ -5803,6 +5803,12 @@ impl BimApp {
                 if ui.button(t("Schedule/Quantities…")).clicked() {
                     self.new_schedule = Some(properties::NewSchedule::default());
                 }
+                let stone_label = t("Stone Schedule");
+                if ui.button(stone_label).clicked()
+                    && let Some(id) = self.run("schedule", json!({"template": "stone_schedule"})).and_then(|made| made["id"].as_u64())
+                {
+                    self.open_sheet(Sheet::Table(id));
+                }
                 ui.separator();
                 for (cat, name) in SCHEDULES {
                     if ui.button(t(name)).clicked() {
@@ -5811,8 +5817,13 @@ impl BimApp {
                 }
                 let made: Vec<(Id, String)> =
                     self.schedules().into_iter().chain(self.panel_schedules()).map(|(id, n)| (id, n.to_string())).collect();
+                let stone_schedule = schedule::stone_schedule_id(&self.session.model);
                 for (id, name) in made {
-                    if ui.button(name).clicked() {
+                    if name == stone_label && stone_schedule == Some(id) {
+                        continue;
+                    }
+                    let label = if name == stone_label { tf("Schedule: {}", &[&name]) } else { name };
+                    if ui.button(label).clicked() {
                         self.open_sheet(Sheet::Table(id));
                     }
                 }

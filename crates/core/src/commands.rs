@@ -1135,7 +1135,7 @@ other_files(
         "survey_area",
         ui_msg!("Survey Area"),
         &[],
-        "{id?, host?, face?, outline?: [[u,v],…], holes?: [[[u,v],…],…], item?: category | null, condition?: word | {custom: text} \
+        "{id?, from_linework?, host?, face?, outline?: [[u,v],…], holes?: [[[u,v],…],…], item?: category | null, condition?: word | {custom: text} \
          | null, severity?: 1 to 5 | null, description?, intervention?, depth?: mm | null, survey?: name | null, photos?: [path]} a \
          survey area (or, with `item`, a drawn item of that category: stone, brick, painting…) on face `face` of `host` (a wall, a \
          floor, a ceiling, a roof or a column): exterior, interior, start, end, top, bottom or {side: i}. Its `outline` and \
@@ -1143,7 +1143,10 @@ other_files(
          length on a curved wall), v up from its base; on a top or a bottom, in plan from the element's first point along its \
          first edge. It follows its host moved, lengthened, thickened or retyped. `condition` is one of the 26 decay terms \
          (alveolization, crust, efflorescence, graffiti…); `photos` are paths of files beside the project. Without `id` it makes \
-         one (`host`, `face` and `outline` required); with `id` it changes what is given; `id` alone shows it. Replies with its \
+         one (`host`, `face` and `outline` required); with `id` it changes what is given; `id` alone shows it. Alternatively, \
+         give `from_linework` (face linework id or GUID) and `item` instead of geometry to record each closed outer loop \
+         and its holes as an independent item. The drawing stays in place. This form returns `ids` in sketch order. \
+         An individual record includes `source_linework` (the drawing GUID) where known. Single-area replies give its \
          `area` on the true surface (developed on a curved wall), `cut` (what openings take out), `net_area`, `cut_share`, \
          `perimeter` (its outline's and holes' length on the face, mm), `volume` (net area by `depth`), `outside` (mm² \
          off the face) and `conflict`: an outline off its face is kept and said so, never dropped. Deleted with `delete`, and with its host",
@@ -3486,7 +3489,9 @@ other_files(
          given with it replace the template's. `template` \"materials_summary\" (`level` a level's name or id) makes a \
          schedule of beams, columns, structural columns, footings, strip footings and floors, by level and category, with their count, \
          volume, formwork area and rebar weight, each totalled, as `quantities` works them out; it cannot split by a project parameter, \
-         which `quantities` with `by` does",
+         which `quantities` with `by` does. `template` \"stone_schedule\" makes a live schedule of Stone survey items with their \
+         campaign, host, face, condition, severity, area, perimeter and count. `name` gives it another name; custom `filters` \
+         narrow the stones shown. Calling the preset again opens the saved schedule with its current settings",
         schedule,
         Files::Write,
     ),
@@ -6592,9 +6597,12 @@ fn with_notes(mut reply: Value, notes: &[String]) -> Value {
 fn schedule(s: &mut Session, p: &Value) -> R {
     let c = "schedule";
     // A steel template is this same call, a schedule of bars, with its fields, filters and sort filled in where the call gives none.
-    let template = choice(c, p, "template", &["steel_list", "steel_summary", "materials_summary"], "")?;
+    let template = choice(c, p, "template", &["steel_list", "steel_summary", "materials_summary", "stone_schedule"], "")?;
     if template == "materials_summary" {
         return quantities::materials_summary(s, p);
+    }
+    if template == "stone_schedule" {
+        return stone_schedule(s, p);
     }
     if !template.is_empty() {
         let m = &s.model;
@@ -6716,6 +6724,51 @@ fn schedule(s: &mut Session, p: &Value) -> R {
         out["totals"] = json!(totals);
     }
     Ok(out)
+}
+
+fn stone_schedule(s: &mut Session, p: &Value) -> R {
+    let c = "schedule";
+    only(c, p, &["template", "name", "category", "fields", "filters", "sort", "grouped", "path"])?;
+    if string(c, p, "category")?.is_some_and(|k| category(&k) != "surveyarea") {
+        return Err(bad(c, "`stone_schedule` is a schedule of survey areas"));
+    }
+    let m = &s.model;
+    let name = name_param(c, p, "name")?;
+    let kept = match &name {
+        Some(name) => schedule::named(m, name),
+        None => schedule::stone_schedule_id(m),
+    };
+    if let Some(Element::Schedule(sc)) = kept.and_then(|id| m.elements.get(id))
+        && schedule::is_stone_schedule(sc)
+    {
+        return schedule(s, &json!({"name": sc.name, "path": p.get("path")}));
+    }
+    let name = match name {
+        Some(name) => {
+            if m.view_named(&name).is_some() || schedule::builtin(Some(&name), None).is_some() {
+                return Err(bad(c, format!("a view is already named `{name}`; give the stone schedule another name")));
+            }
+            name
+        }
+        None => m.free_view_name(m.language.word(schedule::STONE_SCHEDULE), false),
+    };
+    let mut q = p.as_object().cloned().unwrap_or_default();
+    q.remove("template");
+    q.insert("name".into(), json!(name));
+    q.insert("category".into(), json!("surveyarea"));
+    q.entry("fields").or_insert_with(|| {
+        json!(["Id", "Kind", "Survey", "Host", "Face", "Condition", "Severity", {"name": "Area", "total": true},
+               {"name": "Perimeter", "total": true}, {"name": "Count", "total": true}])
+    });
+    q.entry("sort").or_insert_with(|| json!(["Host", "Face", "Id"]));
+    let mut filters = match q.remove("filters") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(filters)) => filters,
+        Some(other) => return Err(bad(c, format!("`filters` is a list, not {other}"))),
+    };
+    filters.push(json!({"field": "Kind", "op": "equals", "value": schedule::STONE_KIND}));
+    q.insert("filters".into(), Value::Array(filters));
+    schedule(s, &Value::Object(q))
 }
 
 /// A list of category names, as `key` gives them: each as views draw it.

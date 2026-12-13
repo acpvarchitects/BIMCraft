@@ -4616,6 +4616,69 @@ fn a_multi_category_schedule_is_made_from_the_new_schedule_dialog_and_lists_wall
 }
 
 #[test]
+fn the_stone_schedule_menu_creates_and_reopens_the_project_schedule() {
+    let mut h = wide(
+        r#"wall {"points":[[0,0],[4200,0]],"height":2500}
+survey {"name":"North elevation","method":"visual"}
+face_linework {"host":100002,"face":"exterior","style":"Thin Lines","curves":[{"points":[[600,700],[1700,700],[1700,1400],[600,1400]],"closed":true},{"points":[[850,850],[1050,850],[1050,1100],[850,1100]],"closed":true},{"points":[[1720,700],[2700,700],[2700,1400],[1720,1400]],"closed":true},{"points":[[2720,700],[3660,700],[3660,1400],[2720,1400]],"closed":true}]}
+survey_area {"from_linework":100003,"item":"Stone","condition":"crust","severity":2,"depth":60,"survey":"North elevation"}
+survey_area {"id":100005,"condition":"crack","severity":4}
+survey_area {"id":100006,"condition":"efflorescence","severity":3}
+survey_area {"host":100002,"face":"exterior","outline":[[600,1420],[1100,1420],[1100,1920],[600,1920]],"item":"Brick"}"#,
+    );
+    let plan = h.state().sheet;
+    press(&mut h, "View");
+    press(&mut h, "Schedules");
+    survey_sketch::picture(&mut h, "sl2-stone-menu");
+    press(&mut h, "Stone Schedule");
+
+    let Sheet::Table(id) = h.state().sheet else { panic!("Stone Schedule did not open") };
+    survey_sketch::picture(&mut h, "sl2-stone-schedule");
+    assert_eq!(ids(&h, "schedule"), [id]);
+    let model = &h.state().session.model;
+    let Some(Element::Schedule(schedule)) = model.elements.get(id) else { panic!("schedule is missing") };
+    assert_eq!(schedule.name, "Stone Schedule");
+    assert_eq!(schedule.of, "surveyarea");
+    let table = bimcraft_core::schedule::table(model, schedule).unwrap();
+    assert_eq!(table.ids, [vec![100004], vec![100005], vec![100006]]);
+
+    h.state_mut().session.execute("schedule", &json!({"name": "Stone Schedule", "fields": ["Kind", "Area"]})).unwrap();
+    let before = h.state().session.history().len();
+    h.state_mut().open_sheet(plan);
+    h.run();
+    press(&mut h, "Schedules");
+    press_near(&mut h, "Stone Schedule", "Schedules");
+
+    assert_eq!(h.state().sheet, Sheet::Table(id));
+    assert_eq!(ids(&h, "schedule"), [id]);
+    assert_eq!(h.state().session.history().len(), before);
+    let Some(Element::Schedule(schedule)) = h.state().session.model.elements.get(id) else { panic!("schedule is missing") };
+    assert_eq!(schedule.fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(), ["Kind", "Area"]);
+}
+
+#[test]
+fn the_stone_schedule_menu_keeps_an_unrelated_schedule_with_the_same_title() {
+    let mut h = wide(r#"schedule {"name": "Stone Schedule", "category": "wall", "fields": ["Length"]}"#);
+    let original = ids(&h, "schedule")[0];
+    press(&mut h, "View");
+    press(&mut h, "Schedules");
+    press_near(&mut h, "Stone Schedule", "Schedules");
+
+    let Sheet::Table(id) = h.state().sheet else { panic!("Stone Schedule did not open") };
+    assert_ne!(id, original);
+    assert_eq!(ids(&h, "schedule"), [original, id]);
+    let Some(Element::Schedule(schedule)) = h.state().session.model.elements.get(id) else { panic!("schedule is missing") };
+    assert_eq!(schedule.of, "surveyarea");
+
+    press(&mut h, "Schedules");
+    press(&mut h, "Schedule: Stone Schedule");
+    assert_eq!(h.state().sheet, Sheet::Table(original));
+    let Some(Element::Schedule(schedule)) = h.state().session.model.elements.get(original) else { panic!("original schedule is missing") };
+    assert_eq!(schedule.of, "wall");
+    assert_eq!(schedule.fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(), ["Length"]);
+}
+
+#[test]
 fn a_schedule_of_the_projects_own_is_deleted_from_the_browser_and_its_tab_closes() {
     let mut h = app(&format!("{SAMPLE}\nschedule {{\"name\": \"Extras\", \"category\": \"multicategory\"}}"));
     let sc = find(&h, |e| matches!(e, Element::Schedule(s) if s.name == "Extras"));

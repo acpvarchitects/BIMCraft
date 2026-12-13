@@ -346,3 +346,73 @@ fn a_mark_and_comments_are_project_parameters_of_survey_areas() {
     );
     assert_eq!(r["rows"], json!([["SA-01", "Under the sill", 2.0], ["SA-02", null, 8.0]]));
 }
+
+#[test]
+fn the_stone_schedule_lists_stones_and_measures_them_live() {
+    let mut s = Session::new();
+    let wall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})));
+    run(&mut s, "survey", json!({"name": "Masonry survey", "date": "2026-04-15", "method": "visual"}));
+    let mut item = |category: Option<&str>, start: f64, end: f64| {
+        first(&run(
+            &mut s,
+            "survey_area",
+            json!({"host": wall, "face": "exterior", "outline": [[start, 500], [end, 500], [end, 1500], [start, 1500]],
+                   "item": category, "survey": "Masonry survey"}),
+        ))
+    };
+    let stone = item(Some("Stone"), 1000.0, 3000.0);
+    let lowercase_stone = item(Some("stone"), 3500.0, 4500.0);
+    item(Some("Brick"), 4500.0, 5000.0);
+    item(None, 5000.0, 6000.0);
+
+    let schedule = run(&mut s, "schedule", json!({"template": "stone_schedule"}));
+    let id = first(&schedule);
+    assert!(matches!(s.model.elements.get(id), Some(Element::Schedule(_))));
+    assert_eq!(schedule["name"], s.model.language.word("Stone Schedule"));
+    assert_eq!(schedule["category"], "surveyarea");
+    assert_eq!(schedule["rows"].as_array().unwrap().len(), 2);
+    let column = |name| schedule["columns"].as_array().unwrap().iter().position(|v| v == name).unwrap();
+    let area = column("Area (m²)");
+    let count = column("Count");
+    let row = row_of(&schedule, stone).unwrap();
+    assert_eq!(row[column("Kind")], "Stone");
+    assert_eq!(row[column("Survey")], "Masonry survey");
+    assert_eq!(row[column("Host")].as_f64(), Some(wall as f64));
+    assert_eq!(row[column("Face")], "exterior");
+    assert_eq!(row[area].as_f64(), Some(2.0));
+    assert_eq!(row_of(&schedule, lowercase_stone).unwrap()[area].as_f64(), Some(1.0));
+    assert_eq!(schedule["totals"][area].as_f64(), Some(3.0));
+    assert_eq!(schedule["totals"][count].as_f64(), Some(2.0));
+
+    run(&mut s, "type", json!({"category": "window", "name": "Small", "width": 500, "height": 500, "sill": 750}));
+    run(&mut s, "window", json!({"wall": wall, "offset": 2000, "type": "Small"}));
+    let updated = run(&mut s, "schedule", json!({"name": schedule["name"]}));
+    assert_eq!(first(&updated), id);
+    assert_eq!(row_of(&updated, stone).unwrap()[area].as_f64(), Some(1.75));
+    assert_eq!(updated["totals"][area].as_f64(), Some(2.75));
+    assert_eq!(updated["totals"][count].as_f64(), Some(2.0));
+}
+
+#[test]
+fn the_stone_schedule_reopens_after_a_name_collision_without_resetting_edits() {
+    let mut s = Session::new();
+    let base = s.model.language.word("Stone Schedule").to_string();
+    let unrelated = run(&mut s, "schedule", json!({"name": base, "category": "surveyarea", "fields": ["Survey"]}));
+    let request = json!({"template": "stone_schedule"});
+    let stones = run(&mut s, "schedule", request.clone());
+    let id = first(&stones);
+    assert_eq!(stones["name"], format!("{base} 2"));
+    assert_ne!(id, first(&unrelated));
+
+    run(&mut s, "schedule", json!({"name": stones["name"], "fields": ["Kind", "Host"]}));
+    let reopened = run(&mut s, "schedule", request);
+    assert_eq!(first(&reopened), id);
+    assert_eq!(reopened["columns"], json!(["Kind", "Host"]));
+    assert_eq!(s.model.lookup().rare("schedule").count(), 2);
+
+    assert!(s.execute("schedule", &json!({"template": "stone_schedule", "name": base})).is_err());
+    assert_eq!(run(&mut s, "schedule", json!({"name": base})), unrelated);
+    let named = run(&mut s, "schedule", json!({"template": "stone_schedule", "name": "North facade stones", "fields": ["Survey", "Area"]}));
+    assert_eq!(named["name"], "North facade stones");
+    assert_eq!(named["columns"], json!(["Survey", "Area (m²)"]));
+}

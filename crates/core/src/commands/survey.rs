@@ -96,6 +96,7 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
         &[
             "id",
             "host",
+            "from_linework",
             "face",
             "outline",
             "holes",
@@ -110,6 +111,21 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
         ],
     )?;
     let m = &s.model;
+    let source = if let Some(value) = p.get("from_linework") {
+        if ["id", "host", "face", "outline", "holes"].iter().any(|key| p.get(key).is_some()) {
+            return Err(bad(c, "`from_linework` creates new items and supplies their host, face, outline and holes"));
+        }
+        if absent(p.get("item")) {
+            return Err(bad(c, "give `item` with `from_linework` to name the category of the recorded items"));
+        }
+        let id = element_id(c, m, value)?;
+        let Some(Element::FaceLinework(drawing)) = m.elements.get(id) else {
+            return Err(bad(c, format!("element {id} is not face linework")));
+        };
+        Some((m.guid(id), drawing))
+    } else {
+        None
+    };
     let id = match p.get("id") {
         v if absent(v) => None,
         Some(v) => Some(element_id(c, m, v)?),
@@ -122,16 +138,21 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
             None => return Err(bad(c, format!("no element {id}"))),
         },
         None => {
-            let (Some(host), Some(face)) = (p.get("host").filter(|v| !v.is_null()), p.get("face").filter(|v| !v.is_null())) else {
-                return Err(bad(c, "a new survey area needs `host` (a wall, a floor, a ceiling, a roof or a column) and its `face`"));
+            let (host, face) = if let Some((_, drawing)) = source {
+                (drawing.host, drawing.face)
+            } else {
+                let (Some(host), Some(face)) = (p.get("host").filter(|v| !v.is_null()), p.get("face").filter(|v| !v.is_null())) else {
+                    return Err(bad(c, "a new survey area needs `host` (a wall, a floor, a ceiling, a roof or a column) and its `face`"));
+                };
+                if absent(p.get("outline")) {
+                    return Err(bad(c, "a new survey area needs its `outline` [[u, v], …] in the face's own coordinates (see `faces`)"));
+                }
+                (m.guid(element_id(c, m, host)?), face_param(c, face)?)
             };
-            if absent(p.get("outline")) {
-                return Err(bad(c, "a new survey area needs its `outline` [[u, v], …] in the face's own coordinates (see `faces`)"));
-            }
-            let host = m.guid(element_id(c, m, host)?);
             SurveyArea {
                 host,
-                face: face_param(c, face)?,
+                source_linework: source.map(|(guid, _)| guid),
+                face,
                 kind: SurveyKind::Area,
                 outline: Vec::new(),
                 holes: Vec::new(),
@@ -233,6 +254,29 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
             ));
         }
     }
+    if let Some((_, drawing)) = source {
+        // Check the whole sketch and every item before writing any of them. A single command
+        // puts them on the undo stack together. The original drawing and its curves stay intact.
+        let regions = drawing.item_regions(m).map_err(|e| bad(c, e))?;
+        // Bound the expansion of shared notes and photo paths before cloning them for each loop.
+        // Match the script expansion budget. The sketch solver bounds the geometry separately.
+        const MAX_RECORD_DATA: usize = 16 << 20;
+        if regions.len() > 1 {
+            let bytes = serde_json::to_vec(&a).map_err(|e| bad(c, e.to_string()))?.len();
+            if bytes.saturating_mul(regions.len()) > MAX_RECORD_DATA {
+                return Err(bad(c, "the repeated survey data exceeds 16 MiB. Record fewer items or shorten the notes and photo list"));
+            }
+        }
+        let mut records = Vec::with_capacity(regions.len());
+        for region in regions {
+            let record = SurveyArea { outline: region.outer, holes: region.holes, ..a.clone() };
+            crate::survey_area::check(m, c, &record)?;
+            records.push(record);
+        }
+        let m = s.model_mut();
+        let ids: Vec<_> = records.into_iter().map(|record| m.insert(Element::SurveyArea(record))).collect();
+        return Ok(json!({"ids": ids}));
+    }
     let id = match id {
         Some(id) if only_shown => id,
         Some(id) => {
@@ -245,6 +289,9 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
     };
     let mut out = json!({"id": id});
     if let (Some(o), Some(Element::SurveyArea(a))) = (out.as_object_mut(), s.model.elements.get(id)) {
+        if let Some(guid) = a.source_linework {
+            o.insert("source_linework".into(), json!(guid));
+        }
         for (k, v) in crate::survey_area::quantities_json(&s.model, a, s.model.face_chart(a.host, a.face).as_ref()) {
             o.insert(k, v);
         }

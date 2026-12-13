@@ -117,8 +117,12 @@ impl FaceLinework {
         self.solve().ok()
     }
 
+    fn lines(&self) -> Vec<SketchLine> {
+        self.curves.iter().cloned().map(Into::into).collect()
+    }
+
     fn solve(&self) -> Result<Region, String> {
-        let lines: Vec<SketchLine> = self.curves.iter().cloned().map(Into::into).collect();
+        let lines = self.lines();
         sketch::solve_one(&lines).map_err(|why| sketch::say(&why, &sketch::namer(&lines)))
     }
 
@@ -126,13 +130,35 @@ impl FaceLinework {
     /// line patterns in millimetres on the developed surface. Other hosts need no copy.
     pub(crate) fn developed(&self, m: &Model) -> Option<(Chart, std::borrow::Cow<'_, Self>)> {
         let chart = m.face_chart(self.host, self.face)?;
-        let k = chart.station_scale();
+        let curves = self.at_scale(chart.station_scale());
+        Some((chart.developed(), curves))
+    }
+
+    fn at_scale(&self, k: f64) -> std::borrow::Cow<'_, Self> {
         if k == 1.0 {
-            return Some((chart, std::borrow::Cow::Borrowed(self)));
+            return std::borrow::Cow::Borrowed(self);
         }
         let mut a = self.clone();
         a.map(|p| P2(p.0 * k, p.1));
-        Some((chart.developed(), std::borrow::Cow::Owned(a)))
+        std::borrow::Cow::Owned(a)
+    }
+
+    /// The independent items enclosed by the strokes, whether filled or unfilled. Solve on the
+    /// developed surface so arc radii are physical lengths, then return to stored face stations.
+    pub(crate) fn item_regions(&self, m: &Model) -> Result<Vec<Region>, String> {
+        let chart = m.face_chart(self.host, self.face).ok_or("the drawing's host face is missing")?;
+        let k = chart.station_scale();
+        let lines = self.at_scale(k).lines();
+        let mut profile = sketch::solve_lines(&lines, true).map_err(|why| {
+            let detail = sketch::say(&why, &sketch::namer(&lines));
+            format!("Use separate closed loops with optional holes. This tool cannot record shared joint networks yet. {detail}")
+        })?;
+        for r in &mut profile.regions {
+            for p in r.outer.iter_mut().chain(r.holes.iter_mut().flatten()) {
+                p.0 /= k;
+            }
+        }
+        Ok(profile.regions)
     }
 
     /// Whether any stroke or filled area extends beyond the available face, including its openings.
