@@ -88,14 +88,14 @@ fn wall_shape_face(model: &Model, wall: Id, hit: Hit, decals: bool) -> Option<bi
     if hit.id == wall {
         return wall_face_shape::face_named(hit.face);
     }
-    // A survey area is drawn on its host's side. Its own pick still belongs to it outside Modify Sub Elements.
+    // Modify Sub Elements reaches the wall through a drawing on its side.
     if decals
-        && let Some(bimcraft_core::model::Element::SurveyArea(area)) = model.elements.get(hit.id)
-        && area.host == model.guid(wall)
+        && let Some((host, face)) = model.elements.get(hit.id).and_then(crate::survey_face::support)
+        && host == model.guid(wall)
     {
         use bimcraft_core::face::FaceId;
         use bimcraft_core::walls::shape::Face;
-        return match area.face {
+        return match face {
             FaceId::Exterior => Some(Face::Exterior),
             FaceId::Interior => Some(Face::Interior),
             _ => None,
@@ -1873,7 +1873,7 @@ impl BimApp {
             Tool::WallFaceShape(id, mode) if !picking && !self.passive && self.wall_face_shape_target() == Some(id) => Some((id, mode)),
             _ => None,
         };
-        let surveying = self.tool == Tool::SurveyArea && !self.passive;
+        let surveying = matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework) && !self.passive;
         let (paint, unpaint) = (self.tool == Tool::Paint, self.tool == Tool::Unpaint);
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
@@ -2861,7 +2861,7 @@ impl BimApp {
         match clicked {
             Some(_) if surveying => {
                 if survey_click.is_some() {
-                    self.survey_face_click(survey_face);
+                    self.host_face_click(survey_face);
                 }
             }
             Some(_) if self.curtain_face_tool() => {

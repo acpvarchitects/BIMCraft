@@ -16,6 +16,7 @@ use bimcraft_i18n::msg;
 
 use std::f64::consts::PI;
 use std::fmt::Write;
+use std::sync::Arc;
 
 use tiny_skia::{Color, FillRule, IntSize, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, StrokeDash, Transform};
 
@@ -39,9 +40,11 @@ use crate::{font, massing, sheet, stairs};
 mod crop;
 mod dimensions;
 use dimensions::dimension;
+pub(crate) mod face_linework;
 mod regions;
 mod spots;
 mod survey;
+pub(crate) use face_linework::plan::Cache as PlanFaceLineworkCache;
 pub use spots::leader_end;
 pub(crate) use survey::plan::Cache as PlanSurveyCache;
 pub use survey::{LegendBox, legend_at, legend_boxes, legend_corner, legends_reach_3d};
@@ -3317,7 +3320,7 @@ fn cut_traces(d: &mut Drawing, lettered: &Lettered) {
 /// What may hide the survey areas section or elevation `id` sees through `view` ([`survey::hiding`]).
 #[cfg(test)]
 pub(crate) fn survey_hiding(m: &Model, id: Id, view: View) -> Vec<(Id, [view3d::P3; 3])> {
-    survey::hiding(m, &SectionWork::new(m), id, view, &|| false).unwrap_or_default()
+    survey::hiding(m, &SectionWork::new(m), id, view, &|| false).unwrap_or_default().solids
 }
 
 fn section_finish(m: &Model, id: Id, d: Drawing, hiding: &survey::Hiding) -> Drawing {
@@ -3341,6 +3344,7 @@ fn section_finish_cancellable(
     let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
     // The survey areas on the faces it sees, over the model, under its regions and annotation; in its own coordinates.
     let surveyed = survey::areas(&mut d, m, &v, &look, hiding);
+    face_linework::section(&mut d, m, &v, hiding, cancelled)?;
     // A detail of a section keeps its annotation in its parent's coordinates: its own view starts where its region does,
     // so what is drawn in it moves back by that much.
     let shift = match m.elements.get(id) {
@@ -3448,14 +3452,11 @@ pub fn draw(m: &Model, level: impl Key, view: View) -> Drawing {
     draw_plan(m, level, view, false, annotation(m, level, view), scale_of(m, level), false)
 }
 
-/// The worker's floor plan, giving its survey projection a chance to stop before drawing a superseded frame.
+/// The worker's floor plan, giving its survey and face linework projections a chance to stop when superseded.
 pub fn draw_cancellable(m: &Model, level: impl Key, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Drawing> {
     let key = m.guid(level);
     m.derived.plan_surveys.get(m, key, cancelled)?;
-    if cancelled() {
-        return None;
-    }
-    Some(draw(m, key, view))
+    draw_plan_checked(m, key, view, false, annotation(m, key, view), scale_of(m, key), false, cancelled)
 }
 
 /// The reflected ceiling plan of `level` fitted into `width` x `height` px.
@@ -3470,6 +3471,12 @@ pub fn ceiling_plan(m: &Model, level: impl Key, width: u32, height: u32) -> Draw
 /// (not mirrored). Its grids and its sections' marks; no annotation of the floor plan's.
 pub fn draw_ceiling(m: &Model, level: impl Key, view: View) -> Drawing {
     draw_plan(m, level, view, true, annotation(m, level, view), scale_of(m, level), false)
+}
+
+/// The worker's reflected ceiling plan, with cancellable face linework projection.
+pub fn draw_ceiling_cancellable(m: &Model, level: impl Key, view: View, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Drawing> {
+    let key = m.guid(level);
+    draw_plan_checked(m, key, view, true, annotation(m, key, view), scale_of(m, key), false, cancelled)
 }
 
 /// How big the annotation of view `id` is drawn through `view`, times the size it is laid out at. A view with a scale
@@ -3861,26 +3868,68 @@ fn pale(v: u8) -> u8 {
 /// it has it; a window letters it itself over the canvas, and shows it in the view's tab, and a sheet has it under its viewport). Its annotation `k` times the size it
 /// is laid out at, its pens the line weights' at 1 : `n`.
 fn draw_plan(m: &Model, plan: impl Key, view: View, up: bool, k: f32, n: f64, titled: bool) -> Drawing {
-    let key = m.guid(plan);
-    let d = draw_plan_among(m, key, view, up, k, n, titled, true);
+    draw_plan_checked(m, m.guid(plan), view, up, k, n, titled, &|| false).unwrap_or_else(|| Drawing::new(view))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_plan_checked(
+    m: &Model,
+    key: Guid,
+    view: View,
+    up: bool,
+    k: f32,
+    n: f64,
+    titled: bool,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Drawing> {
+    if cancelled() {
+        return None;
+    }
+    let look = Arc::new(Look::of(m, key));
+    let ink = m.derived.plan_face_linework.get(m, key, up, n, Arc::clone(&look), cancelled)?;
+    if cancelled() {
+        return None;
+    }
+    let d = draw_plan_among(m, key, view, up, k, n, titled, true, Arc::clone(&look), &ink);
     // Its twin, which tests hold it to: every element looked at, the walls joined through an index of every wall.
     #[cfg(test)]
     {
-        let every = regions::uncounted(|| draw_plan_among(m, key, view, up, k, n, titled, false));
+        let every = regions::uncounted(|| draw_plan_among(m, key, view, up, k, n, titled, false, look, &ink));
         let same = d.prims.len() == every.prims.len()
             && d.owners == every.owners
             && d.parts == every.parts
             && d.prims.iter().zip(&every.prims).all(|(a, b)| a.points() == b.points());
         assert!(same, "a plan drawn among the elements that may show in it isn't the plan drawn among every element");
     }
-    d
+    (!cancelled()).then_some(d)
+}
+
+fn plan_range_for(m: &Model, key: Guid, level: Guid, up: bool) -> PlanRange {
+    // A ceiling plan looks up from its own cut, whatever box its floor plan follows.
+    let mut range = if up { m.plan_range(key) } else { m.shown_range(key) };
+    if up {
+        range.cut = m.elevation(level) + CEILING_CUT;
+        range.top = range.top.max(range.cut);
+    }
+    range
 }
 
 /// [`draw_plan`] of plan `key`: with `among`, its passes look only at the elements that may show in it
 /// ([`plan_elements`]), its walls joined through the model's lookup when it is made; else at every element, through an
 /// index of every wall.
 #[allow(clippy::too_many_arguments)]
-fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, titled: bool, among: bool) -> Drawing {
+fn draw_plan_among(
+    m: &Model,
+    key: Guid,
+    view: View,
+    up: bool,
+    k: f32,
+    n: f64,
+    titled: bool,
+    among: bool,
+    look: Arc<Look>,
+    ink: &face_linework::plan::Visible,
+) -> Drawing {
     // The plan's own guid says what it is: its graphics, range, crop and annotation; its level is what it shows of the model.
     let level = m.plan_level(key).map_or(key, |l| m.guid(l));
     let index = match m.derived.made(&m.elements) {
@@ -3890,15 +3939,9 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
     let index = index.as_ref();
     let mut d = Drawing::new(view);
     (d.k, d.paper, d.detail, d.weights) = (k, paper_of(n, view.scale), detail_of(m, key), m.line_weights().at(n));
-    let look = Look::of(m, key);
     let shown = |id: Id| look.shows(id);
     d.pattern_styles = look.pattern_styles();
-    // A ceiling plan looks up from its own cut, whatever box its floor plan follows.
-    let mut range = if up { m.plan_range(key) } else { m.shown_range(key) };
-    if up {
-        range.cut = m.elevation(level) + CEILING_CUT;
-        range.top = range.top.max(range.cut);
-    }
+    let range = plan_range_for(m, key, level, up);
     let mut components = crate::component_geometry::Components::new(m);
     let elements: Vec<(Id, &Element)> =
         if among { plan_elements(m, key, level, &range, up, &mut components) } else { m.elements.iter().map(|(id, e)| (*id, e)).collect() };
@@ -4493,6 +4536,7 @@ fn draw_plan_among(m: &Model, key: Guid, view: View, up: bool, k: f32, n: f64, t
             property_label(&mut d, m, pl, &room_labels);
         }
     }
+    ink.paint(&mut d, m, &mut underlay);
     // The images drawn in front of the model.
     if !up {
         images(&mut d, m, key, level, &look, true);

@@ -745,6 +745,15 @@ const OWN: &[(&str, usize, &[Own])] = &[
 /// (`selection::common`) and a tag may show. Each one's count is 0: no schedule shows them.
 const MORE: &[(&str, usize, &[Own])] = &[
     ("line", 0, &[("Line Style", Kind::Text, From::Key("style")), LENGTH]),
+    (
+        "facelinework",
+        0,
+        &[
+            ("Line Style", Kind::Text, From::Key("style")),
+            (ui_msg!("Fill Pattern"), Kind::Text, From::Key("fill")),
+            (ui_msg!("Minimum Detail Level"), Kind::Text, From::Key("detail")),
+        ],
+    ),
     ("region", 0, &[TYPE, ("Line Style", Kind::Text, From::Key("line_style"))]),
     ("detailgroup", 0, &[TYPE]),
     ("repeatingdetail", 0, &[TYPE, LENGTH]),

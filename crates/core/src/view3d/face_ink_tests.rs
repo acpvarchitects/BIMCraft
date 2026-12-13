@@ -1,0 +1,51 @@
+use serde_json::json;
+
+use super::{Camera, EDGE, Look, Scene};
+use crate::engine::Session;
+
+#[test]
+fn full_face_ink_preserves_visible_host_edges() {
+    let mut s = Session::new();
+    let wall = s.execute("wall", &json!({"points": [[0, 0], [6000, 0]], "height": 3000})).unwrap()["ids"][0].as_u64().unwrap();
+    // The pier's edges occlude the marked wall and must survive the fill as well.
+    s.execute("wall", &json!({"points": [[3600, 700], [4200, 700]], "height": 2400})).unwrap();
+    s.execute("graphics", &json!({"view": "{3D}", "hide": ["levels"]})).unwrap();
+    let baseline = Scene::new(&s.model);
+    let ink = [207, 53, 79];
+    s.execute("line_style", &json!({"name": "Survey ink", "pen": 8, "color": ink})).unwrap();
+    let marked = s
+        .execute(
+            "face_linework",
+            &json!({
+                "host": wall,
+                "face": "exterior",
+                "style": "Survey ink",
+                "fill": "Solid fill",
+                "curves": [{"points": [[0, 0], [6000, 0], [6000, 3000], [0, 3000]], "closed": true}]
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let scene = Scene::new(&s.model);
+    for (style, edges, silhouette) in [("shaded", true, 0), ("hidden_line", false, 0), ("shaded", false, 5)] {
+        s.execute("visual_style", &json!({"view": "{3D}", "style": style})).unwrap();
+        s.execute("graphic_display_options", &json!({"view": "{3D}", "edges": edges, "silhouette": silhouette})).unwrap();
+        let look = Look::of_3d(&s.model);
+        let cam = baseline.fit_in(75.0, 12.0, 640, 480, &look);
+        for cam in [cam, Camera { lens: Some(super::LENS), ..cam }] {
+            let bare = baseline.render_in(&cam, &[], &look);
+            let drawn = scene.render_in(&cam, &[], &look);
+            let on_edge = |p: &[u8]| p[..3] == [EDGE.0, EDGE.1, EDGE.2];
+            let mut covered = 0;
+            for (k, (original, with_ink)) in bare.rgba.as_chunks::<4>().0.iter().zip(drawn.rgba.as_chunks::<4>().0).enumerate() {
+                assert_eq!(on_edge(original), on_edge(with_ink), "{style}, silhouette {silhouette}, pixel {k}");
+                if on_edge(with_ink) && drawn.pick((k % 640) as f64 + 0.5, (k / 640) as f64 + 0.5) == Some(marked) {
+                    covered += 1;
+                }
+            }
+            assert!(covered > 10, "the test needs edges under a pickable decal, got {covered}");
+            assert!(drawn.rgba.as_chunks::<4>().0.iter().any(|p| p[..3] == ink));
+        }
+    }
+}

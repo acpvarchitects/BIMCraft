@@ -318,7 +318,7 @@ impl BimApp {
     /// The Draw panel for `target`: a button for each shape it draws, two rows of them as Revit's are.
     pub(crate) fn draw_panel(&mut self, ui: &mut Ui, target: Target) {
         let profile = target == Target::Sketch && self.editing_roof_profile();
-        let surveying = self.sketch.as_ref().is_some_and(|sk| matches!(sk.of, crate::sketch::Of::Survey { .. }));
+        let surveying = self.sketch.as_ref().is_some_and(|sk| sk.of.on_face());
         let shapes: Vec<Shape> = Shape::ALL
             .into_iter()
             .filter(|s| !profile || matches!(s, Shape::Line | Shape::Polyline))

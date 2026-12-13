@@ -253,6 +253,8 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// reads up to 20 would leave them out as a field it doesn't know, drawing the view plain. A file of 20 holds none.
 /// And a view template may hold colour fills (`colour_fills` in its graphics, and `colour_fills` among its `controls`); a build
 /// that reads up to 20 would leave the fills out and answer the group with a serde error. A file of 20 holds none.
+/// And a face can hold linework (`facelinework`): curves in face coordinates, with a line style and optional fill pattern
+/// held by their library GUIDs. A file from an earlier build needs no migration for this category.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -3025,6 +3027,7 @@ macro_rules! visit_refs {
             }
             // Its survey is a library entry, named: no element.
             Element::SurveyArea(a) => f(& $($m)? a.host),
+            Element::FaceLinework(a) => f(& $($m)? a.host),
         }
     }};
 }
@@ -3125,6 +3128,8 @@ pub enum Element {
     /// the face's own coordinates, with what a condition survey says of it.
     #[serde(rename = "surveyarea")]
     SurveyArea(crate::survey_area::SurveyArea),
+    /// A set of curves drawn on a model face in that face's coordinates.
+    FaceLinework(crate::face_linework::FaceLinework),
 }
 
 impl Element {
@@ -3315,6 +3320,7 @@ impl Element {
             Element::Image(_) => "image",
             Element::ProjectInfo(_) => crate::project_info::CATEGORY,
             Element::SurveyArea(_) => "surveyarea",
+            Element::FaceLinework(_) => "facelinework",
             Element::Schedule(_) => "schedule",
             Element::View3D(_) => "view3d",
             Element::PlanView(_) => "planview",
@@ -7063,9 +7069,12 @@ impl Model {
             Element::Tag(t) => self.elements.get(t.host).filter(|h| !matches!(h, Element::Tag(_))).and_then(|h| self.level_of(h)),
             // On the board's level: its plan is where it is drawn.
             Element::Circuit(c) => self.elements.get(c.panel).filter(|h| matches!(h, Element::Component(_))).and_then(|h| self.level_of(h)),
-            // A survey area stands where its host does.
+            // A face drawing stands where its host does.
             Element::SurveyArea(a) => {
-                self.elements.get(a.host).filter(|h| !matches!(h, Element::SurveyArea(_))).and_then(|h| self.level_of(h))
+                self.elements.get(a.host).filter(|h| crate::face::FaceId::HOSTS.contains(&h.category())).and_then(|h| self.level_of(h))
+            }
+            Element::FaceLinework(a) => {
+                self.elements.get(a.host).filter(|h| crate::face::FaceId::HOSTS.contains(&h.category())).and_then(|h| self.level_of(h))
             }
             // Notes and spot elevations in a level's plan.
             Element::Text(Note { view, .. })
@@ -10798,6 +10807,7 @@ impl Model {
                 coord(&format!("{who} angle"), pc.angle)?;
             }
             Element::SurveyArea(a) => crate::survey_area::check(self, &who, a)?,
+            Element::FaceLinework(a) => crate::face_linework::check(self, &who, a)?,
             Element::ProjectInfo(info) => {
                 info.check(&who)?;
                 if let Some(k) =

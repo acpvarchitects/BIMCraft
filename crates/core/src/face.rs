@@ -302,6 +302,38 @@ pub struct Frame {
 }
 
 impl Chart {
+    /// Length on the face per unit of station along a wall. Equal to one on other hosts.
+    pub fn station_scale(&self) -> f64 {
+        match self.surface {
+            Surface::Side { k, .. } => k,
+            // FacetedSide only exists on straight walls. Shape validation rejects points and split lines on arcs.
+            _ => 1.0,
+        }
+    }
+
+    /// The chart with horizontal distances measured along the actual face. Sketches use this
+    /// chart for radii, angles, pen widths and patterns. Stored anchors remain wall stations.
+    pub fn developed(mut self) -> Self {
+        if let Surface::Side { axis, off, k, .. } = &mut self.surface
+            && let Some((_, _, _, sweep)) = axis.arc()
+            && *k != 1.0
+        {
+            *axis = Axis::new(axis.at(0.0, *off), axis.at(axis.length(), *off), sweep.to_degrees());
+            *off = 0.0;
+            for p in self.outline.iter_mut().chain(&mut self.openings).flatten() {
+                p.0 *= *k;
+            }
+            for (piece, stretch) in &mut self.pieces {
+                for p in piece {
+                    p.0 *= *k;
+                }
+                *stretch = 1.0;
+            }
+            *k = 1.0;
+        }
+        self
+    }
+
     pub fn point(&self, uv: P2) -> P3 {
         self.surface.point_with(uv, |facets, size, q| self.plane_at(facets, size, q))
     }

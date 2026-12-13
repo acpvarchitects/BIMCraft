@@ -29,7 +29,7 @@ mod fill_tests;
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 49] = [
+pub const MODEL: [&str; 50] = [
     "wall",
     "floor",
     "ceiling",
@@ -79,6 +79,7 @@ pub const MODEL: [&str; 49] = [
     "roof",
     "site",
     "surveyarea",
+    "facelinework",
 ];
 /// What every family component is, named as a whole: an override, a view filter, a view template or a schedule that names
 /// `component` means every one of [`COMPONENTS`], as it did when they were one row. It is no row of Visibility/Graphics or
@@ -1402,6 +1403,14 @@ impl Look {
             ..Look::default()
         };
         look.parts = CURTAIN_PARTS.map(|c| g.categories.get(c).cloned().unwrap_or_default());
+        let linework = m.rare("facelinework");
+        for &id in &linework {
+            if let Some(Element::FaceLinework(a)) = m.elements.get(id)
+                && (g.detail < a.detail || m.elements.id(a.host).is_none())
+            {
+                look.hidden.insert(id);
+            }
+        }
         // Nothing to look for: no graphics of its own, and nothing in the project phased or in an option.
         let linked = m.elements.keys().next_back().is_some_and(|id| crate::link::is_linked(*id));
         if own.draws_as_is() && !linked && !crate::phasing::any(m) && m.rare("mass").is_empty() {
@@ -1498,6 +1507,13 @@ impl Look {
         for (&id, e) in &m.elements {
             if let Element::SurveyArea(a) = e
                 && m.elements.id(a.host).is_none_or(|h| look.hidden.contains(&h))
+            {
+                look.hidden.insert(id);
+            }
+        }
+        for id in linework {
+            if let Some(Element::FaceLinework(a)) = m.elements.get(id)
+                && m.elements.id(a.host).is_some_and(|host| look.hidden.contains(&host))
             {
                 look.hidden.insert(id);
             }

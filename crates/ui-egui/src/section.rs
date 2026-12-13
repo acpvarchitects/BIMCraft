@@ -311,6 +311,7 @@ impl BimApp {
             self.tool,
             Tool::Modify
                 | Tool::SurveyArea
+                | Tool::FaceLinework
                 | Tool::Demolish
                 | Tool::Dimension(..)
                 | Tool::Move(_)
@@ -535,7 +536,7 @@ impl BimApp {
             self.nav_bar(ui, rect, id);
             return;
         }
-        if self.tool == Tool::SurveyArea && !self.passive {
+        if matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework) && !self.passive {
             if let Some(q) = clicked {
                 // Pick the displayed pixel in its original camera, including the scale of a retained picture.
                 let picked = self.cut.shown.as_ref().and_then(|(shown, key, _, pixels)| {
@@ -552,7 +553,7 @@ impl BimApp {
                     let hit = image.point(&cam, x, y)?;
                     crate::survey_face::pick(&model, &cam, (x.floor() + 0.5, y.floor() + 0.5), image.pick(x, y)?, hit, image.face(x, y))
                 });
-                self.survey_face_click(picked);
+                self.host_face_click(picked);
             }
             self.context_menu(&response);
             self.nav_bar(ui, rect, id);
