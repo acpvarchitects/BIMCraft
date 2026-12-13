@@ -60,7 +60,14 @@ pub enum Of {
 
 impl Of {
     pub(crate) fn on_face(self) -> bool {
-        matches!(self, Self::Survey { .. } | Self::FaceLinework { .. })
+        self.face_target().is_some()
+    }
+
+    pub(crate) fn face_target(self) -> Option<(bimcraft_core::model::Guid, bimcraft_core::face::FaceId, Option<Id>)> {
+        match self {
+            Self::Survey { host, face, edit } | Self::FaceLinework { host, face, edit } => Some((host, face, edit)),
+            _ => None,
+        }
     }
 }
 
@@ -74,7 +81,7 @@ struct LineworkOptions {
 /// A drag with Modify while sketching: a grip at a line's end, or a selection box from a pixel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
-    Grip(P2),
+    Grip { from: P2, shift: f64 },
     Box((f32, f32)),
 }
 
@@ -521,50 +528,53 @@ impl Sketch {
     /// line's grips at its ends; the line under the cursor named by its id. While a grip is dragged to `cursor`, the lines
     /// joined there follow it.
     pub fn paint(&self, p: &Painter, at: impl Fn(P2) -> Pos2, hovered: Option<usize>, cursor: Option<P2>, lit: &[usize]) {
-        self.paint_on(p, |q| (at(q), true), |path| path.into_iter().map(&at).collect(), hovered, cursor, lit);
+        let hovered = hovered.and_then(|i| self.lines.get(i).map(|l| (i, at(l.middle()))));
+        self.paint_on(p, |q| [Some(at(q)), None], |path| [path.into_iter().map(&at).collect()], hovered, cursor, lit);
     }
 
-    /// On a curved or folded host, a straight edge in face coordinates can bend on screen, and a point may be hidden as a grip.
-    pub(crate) fn paint_on(
+    /// A face can bend a sketch path, hide a grip or show it at both edges of an unrolled seam.
+    pub(crate) fn paint_on<Paths: IntoIterator<Item = Vec<Pos2>>>(
         &self,
         p: &Painter,
-        at: impl Fn(P2) -> (Pos2, bool),
-        path: impl Fn(Vec<P2>) -> Vec<Pos2>,
-        hovered: Option<usize>,
+        grips: impl Fn(P2) -> [Option<Pos2>; 2],
+        paths: impl Fn(Vec<P2>) -> Paths,
+        hovered: Option<(usize, Pos2)>,
         cursor: Option<P2>,
         lit: &[usize],
     ) {
         let moved = |q: P2| match (self.drag, cursor) {
-            (Some(Drag::Grip(from)), Some(to)) if q.dist(from) <= TOL => to,
+            (Some(Drag::Grip { from, .. }), Some(to)) if q.dist(from) <= TOL => to,
             _ => q,
         };
         for (i, l) in self.lines.iter().enumerate() {
             let (width, colour) = match () {
                 () if self.picked.contains(&i) || lit.contains(&i) => (3.0, canvas_pal().accent),
-                () if hovered == Some(i) => (3.0, canvas_pal().hover),
+                () if hovered.is_some_and(|(index, _)| index == i) => (3.0, canvas_pal().hover),
                 () if self.wrong.contains(&i) => (3.0, canvas_pal().error),
                 () if l.style.as_deref() == Some(bimcraft_core::model::RAMP_RUN) => (2.0, RUN_LINE),
                 () => (2.0, SKETCH),
             };
             let shown = match (self.drag, cursor) {
-                (Some(Drag::Grip(from)), Some(to)) => SketchLine { curve: l.curve.moved(from, to), ..l.clone() },
+                (Some(Drag::Grip { from, .. }), Some(to)) => SketchLine { curve: l.curve.moved(from, to), ..l.clone() },
                 _ => l.clone(),
             };
-            p.add(Shape::line(path(shown.points()), Stroke::new(width, colour)));
+            for path in paths(shown.points()) {
+                p.add(Shape::line(path, Stroke::new(width, colour)));
+            }
         }
         for l in self.picked.iter().filter_map(|&i| self.lines.get(i)) {
             for q in l.curve.handles() {
-                let (centre, visible) = at(moved(q));
-                if visible {
+                for centre in grips(moved(q)).into_iter().flatten() {
                     let r = Rect::from_center_size(centre, vec2(8.0, 8.0));
                     p.rect_filled(r, 0.0, canvas_pal().surface);
                     p.rect_stroke(r, 0.0, Stroke::new(1.5, pal().accent), StrokeKind::Middle);
                 }
             }
         }
-        if let Some(l) = hovered.and_then(|i| self.lines.get(i).map(|l| (i, l))).map(|(i, l)| (name(l, i), l)) {
-            let (middle, _) = at(l.1.middle());
-            tag(p, middle + vec2(10.0, -10.0), Align2::LEFT_BOTTOM, l.0);
+        if let Some((i, at)) = hovered
+            && let Some(l) = self.lines.get(i)
+        {
+            tag(p, at + vec2(10.0, -10.0), Align2::LEFT_BOTTOM, name(l, i));
         }
     }
 }
@@ -768,8 +778,17 @@ impl BimApp {
             self.status = Status { text: t("The host face is unavailable.").into(), error: true };
             return;
         };
+        let unrolled = self.sheet == Sheet::Unrolled && self.unrolled_face() == Some((host, face));
         let (of, lines, chart) = match element {
-            Element::SurveyArea(a) => (Of::Survey { host, face, edit: Some(id) }, solver::lines_of(&a.outline, &a.holes), chart),
+            Element::SurveyArea(a) => {
+                let mut lines = solver::lines_of(&a.outline, &a.holes);
+                if unrolled && chart.station_scale() != 1.0 {
+                    for line in &mut lines {
+                        *line = line.map(|p| bimcraft_core::unrolled::developed_uv(&chart, p));
+                    }
+                }
+                (Of::Survey { host, face, edit: Some(id) }, lines, chart)
+            }
             Element::FaceLinework(a) => {
                 let k = chart.station_scale();
                 let lines = a
@@ -793,7 +812,7 @@ impl BimApp {
         };
         // A plan or an edge-on section gives the grips nowhere to move. Face the drawing in 3D.
         let points = || lines.iter().flat_map(SketchLine::points);
-        if !camera.is_some_and(|cam| points().any(|q| crate::survey_face::facing(&cam, chart.point(q), chart.normal(q)))) {
+        if !unrolled && !camera.is_some_and(|cam| points().any(|q| crate::survey_face::facing(&cam, chart.point(q), chart.normal(q)))) {
             let Some(first) = points().next() else { return };
             let mut min = first;
             let mut max = first;
@@ -1048,7 +1067,16 @@ impl BimApp {
                 ("face_linework", args)
             }
             Of::Survey { host, face, edit } => {
-                let Ok(region) = solver::solve_one(&sk.lines) else { return };
+                let Ok(mut region) = solver::solve_one(&sk.lines) else { return };
+                if sk.plan == Sheet::Unrolled {
+                    let Some(chart) = m.face_chart(host, face) else {
+                        self.status = Status { text: t("The host face is unavailable.").into(), error: true };
+                        return;
+                    };
+                    for q in region.outer.iter_mut().chain(region.holes.iter_mut().flatten()) {
+                        *q = bimcraft_core::unrolled::stored_uv(&chart, *q);
+                    }
+                }
                 let mut args = json!({"outline": region.outer, "holes": region.holes});
                 if let Some(id) = edit {
                     args["id"] = json!(id);
@@ -1171,6 +1199,9 @@ impl BimApp {
         let there = match plan {
             Sheet::Plan(key) | Sheet::Ceiling(key) => self.session.model.plan_level(key).is_some(),
             Sheet::Section(id) if self.sketch.as_ref()?.of.on_face() => self.session.model.elements.get(id).is_some(),
+            Sheet::Unrolled => {
+                self.sketch.as_ref()?.of.face_target().is_some_and(|(host, face, _)| self.unrolled_face() == Some((host, face)))
+            }
             Sheet::View3D => self.sketch_surface().is_some(),
             _ => false,
         };
@@ -1390,7 +1421,7 @@ impl BimApp {
             }
             let q = local(o);
             sk.drag = Some(match sk.grip_at(view.mm(q), f64::from(GRIP) / view.scale) {
-                Some(g) => Drag::Grip(g),
+                Some(from) => Drag::Grip { from, shift: 0.0 },
                 None => Drag::Box(q),
             });
         }
@@ -1404,7 +1435,7 @@ impl BimApp {
         let mods = ui.input(|i| i.modifiers);
         let Some(sk) = &mut self.sketch else { return true };
         match drag {
-            Drag::Grip(from) => sk.move_end(from, to),
+            Drag::Grip { from, .. } => sk.move_end(from, to),
             Drag::Box(from) if (from.0 - at.0).abs().max((from.1 - at.1).abs()) < crate::canvas::STILL => {
                 let reach = f64::from(crate::canvas::PICK) / view.scale;
                 let hit = sk.line_at(view.mm(from), reach);

@@ -192,7 +192,7 @@ impl BimApp {
             }
             Sheet::Section(id) => Some(json!(id)),
             Sheet::View3D => Some(self.active_3d().map_or_else(|| json!("{3D}"), |id| json!(id))),
-            Sheet::Paper(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) => None,
+            Sheet::Paper(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) | Sheet::Unrolled => None,
         }
     }
 
@@ -555,6 +555,31 @@ impl BimApp {
         if !(close || r.should_close()) {
             self.filters_dialog = Some(d);
         }
+    }
+
+    pub(crate) fn unrolled_graphics_properties(&mut self, ui: &mut Ui) {
+        let Some(view) = self.unrolled.as_mut() else { return };
+        let group = msg!("Graphics");
+        let open = !self.collapsed.contains(group);
+        if crate::properties::group_header(ui, t(group), open) && !self.collapsed.remove(group) {
+            self.collapsed.insert(group);
+        }
+        if !open {
+            return;
+        }
+        let units = self.session.model.units;
+        crate::properties::grid(ui, "unrolled-graphics-properties", |ui| {
+            let label = ui.label(t("View Scale"));
+            if let Some(scale) = scale_combo(ui, "unrolled-view-scale", label.id, view.scale, units) {
+                view.scale = scale;
+            }
+            ui.end_row();
+            let label = ui.label(t("Detail Level"));
+            if let Some(detail) = detail_combo(ui, "unrolled-detail-level", label.id, view.detail) {
+                view.detail = detail;
+            }
+            ui.end_row();
+        });
     }
 
     /// Properties' Graphics group for the active view: its view template, and Edit… for its

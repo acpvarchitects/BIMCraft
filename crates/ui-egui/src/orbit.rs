@@ -1912,7 +1912,7 @@ impl BimApp {
             Tool::WallFaceShape(id, mode) if !picking && !self.passive && self.wall_face_shape_target() == Some(id) => Some((id, mode)),
             _ => None,
         };
-        let surveying = matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework) && !self.passive;
+        let surveying = matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll) && !self.passive;
         let (paint, unpaint) = (self.tool == Tool::Paint, self.tool == Tool::Unpaint);
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
@@ -2927,7 +2927,7 @@ impl BimApp {
         match clicked {
             Some(_) if surveying => {
                 if survey_click.is_some() {
-                    self.host_face_click(survey_face);
+                    self.model_face_click(survey_face);
                 }
             }
             Some(_) if self.curtain_face_tool() => {
