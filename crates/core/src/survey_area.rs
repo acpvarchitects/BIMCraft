@@ -214,7 +214,7 @@ pub struct Resolved {
     pub perimeter: f64,
     /// Its net area by its depth, mm³, when it has one.
     pub volume: Option<f64>,
-    /// How much of it lies off its face, mm² in `(u, v)`.
+    /// How much lies off the face, mm² in `(u, v)`, excluding strips trimmed by wall joins.
     pub outside: f64,
     /// What's wrong with where it is, when anything is: off its face, wholly or in part, or a face its host no longer has.
     /// It keeps its data whatever this says.
@@ -248,7 +248,10 @@ impl Model {
                 conflict: Some(format!("its host {} has no {} face now", self.shown(a.host), a.face.name())),
             };
         };
-        let m: Measure = chart.measure(&a.outline, &a.holes);
+        let mut m: Measure = chart.measure(&a.outline, &a.holes);
+        if m.outside > 1e-6 {
+            m.outside = (m.outside - self.trimmed_by_joins(a, chart)).max(0.0);
+        }
         let net = m.net();
         let conflict = if m.outside > OFF_FACE.max(own * OFF_SHARE) {
             Some(if m.area <= 0.0 {
@@ -271,6 +274,43 @@ impl Model {
             outside: m.outside,
             conflict,
         }
+    }
+
+    /// The part inside the square-ended side but outside the joined one. It contributes no area
+    /// and needs no correction by the surveyor. Clip first so a real overrun at the opposite end
+    /// or beyond a sloping attachment is still reported, even on a side extended by another join.
+    fn trimmed_by_joins(&self, a: &SurveyArea, chart: &Chart) -> f64 {
+        use crate::{face::Surface, walls};
+        let (axis, off, z0) = match &chart.surface {
+            Surface::Side { axis, off, z0, .. } | Surface::FacetedSide { axis, off, z0, .. } => (axis, *off, *z0),
+            _ => return 0.0,
+        };
+        let Some(id) = self.elements.id(a.host) else { return 0.0 };
+        let Some(w) = self.wall(id) else { return 0.0 };
+        let index = self.wall_index();
+        if ![false, true].into_iter().any(|end| walls::joined_at(self, id, end, Some(&index))) {
+            return 0.0;
+        }
+        // Sample attachments as on the unjoined side. Each strip is a convex clip in (u, v).
+        let n = if w.attach_base.is_some() || w.attach_top.is_some() { 32 } else { 1 };
+        let heights = walls::side_heights(self, w, off);
+        let edge = |i| {
+            let u = axis.length() * f64::from(i) / f64::from(n);
+            let (lo, hi) = heights(u);
+            (P2(u, lo - z0), P2(u, hi - z0))
+        };
+        let mut trimmed = 0.0;
+        for i in 0..n {
+            let (p, s) = edge(i);
+            let (q, r) = edge(i + 1);
+            let square = [p, q, r, s];
+            let outline = within(&a.outline, &square);
+            if outline.len() >= 3 {
+                let holes: Vec<_> = a.holes.iter().map(|h| within(h, &square)).collect();
+                trimmed += chart.measure(&outline, &holes).outside;
+            }
+        }
+        trimmed
     }
 }
 

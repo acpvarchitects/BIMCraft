@@ -231,6 +231,8 @@ fn a_wall_side_survey_uses_its_joined_extent_and_keeps_its_uv_when_the_join_goes
     ));
     let short_side = s.model.survey_resolved(area_of(&s, b));
     assert_eq!(short_side.area, 0.0);
+    // Half lies in the mitre, half beyond both the joined side and the square end.
+    assert!(near(short_side.outside, 50_000.0, 1e-3), "{short_side:?}");
     assert!(short_side.conflict.as_deref().is_some_and(|c| c.contains("off")), "{short_side:?}");
 
     // Removing the return leaves half the survey on the host. Undo restores the join.
@@ -243,6 +245,32 @@ fn a_wall_side_survey_uses_its_joined_extent_and_keeps_its_uv_when_the_join_goes
     let restored = s.model.survey_resolved(area_of(&s, a));
     assert!(near(restored.net, 100_000.0, 1e-3) && restored.conflict.is_none(), "{restored:?}");
     assert_eq!(area_of(&s, a).outline, stored_uv);
+}
+
+#[test]
+fn survey_conflicts_ignore_only_what_the_joins_trim_from_the_square_side() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+    let id =
+        first(&run(&mut s, "survey_area", json!({"host": w, "face": "exterior", "outline": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]})));
+    let stored = area_of(&s, id).outline.clone();
+    for points in [[[0, 3000], [0, 0]], [[4000, 0], [4000, 3000]]] {
+        run(&mut s, "wall", json!({"points": points, "height": 3000}));
+    }
+    let full = s.model.survey_resolved(area_of(&s, id));
+    assert!(near(full.net, 11_400_000.0, 1e-3) && near(full.outside, 0.0, 1e-3) && full.conflict.is_none(), "{full:?}");
+    assert_eq!(area_of(&s, id).outline, stored);
+
+    // A hole straddles the square end. The 100 mm above the wall is outside even over the mitre.
+    let id = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": "exterior", "outline": [[3800, 2800], [4100, 2800], [4100, 3100], [3800, 3100]],
+          "holes": [[[3950, 2850], [4050, 2850], [4050, 2950], [3950, 2950]]]}),
+    ));
+    let partial = s.model.survey_resolved(area_of(&s, id));
+    assert!(near(partial.net, 20_000.0, 1e-3) && near(partial.outside, 45_000.0, 1e-3), "{partial:?}");
+    assert!(partial.conflict.as_deref().is_some_and(|c| c.contains("45000")), "{partial:?}");
 }
 
 #[test]
@@ -263,8 +291,8 @@ fn a_wall_return_trims_the_survey_in_elevation_3d_and_ifc_without_losing_its_out
     let chart = s.model.face_chart(survey.host, survey.face).unwrap();
     let resolved = s.model.survey_resolved(survey);
     // The last 100 mm are past the inside corner. The 40 by 100 mm hole stays in the visible half.
-    assert!(near(resolved.net, 96_000.0, 1e-3) && near(resolved.outside, 100_000.0, 1e-3), "{resolved:?}");
-    assert!(resolved.conflict.as_deref().is_some_and(|c| c.contains("off")), "{resolved:?}");
+    assert!(near(resolved.net, 96_000.0, 1e-3) && near(resolved.outside, 0.0, 1e-3), "{resolved:?}");
+    assert!(resolved.conflict.is_none(), "{resolved:?}");
     assert!(survey.outline.iter().any(|q| q.0 == 4000.0));
     for triangles in [crate::survey_area::ifc_patch(survey, &chart), s.model.survey_decal(survey)] {
         let area: f64 = triangles.iter().map(|t| crate::geom::area(&t.map(|[x, _, z]| crate::geom::P2(x, z))).abs()).sum();
@@ -637,7 +665,9 @@ fn a_survey_aligned_with_the_join_ledges_stops_at_the_notch_in_elevation() {
     let survey = area_of(&s, id);
     let resolved = s.model.survey_resolved(survey);
     // The survey touches the outer end of both ledges. Between them the face starts at u = 100.
-    assert!(near(resolved.net, 1_100_000.0, 1e-3) && near(resolved.outside, 400_000.0, 1e-3), "{resolved:?}");
+    // Only the 100 mm beyond the original start of the middle band lies off both faces.
+    assert!(near(resolved.net, 1_100_000.0, 1e-3) && near(resolved.outside, 200_000.0, 1e-3), "{resolved:?}");
+    assert!(resolved.conflict.is_some());
     let elevation = s.model.section_geometry(view).unwrap();
     let rings = s.model.survey_in_section(survey, &elevation);
     let area: f64 = rings.iter().map(|r| crate::geom::area(r)).sum();

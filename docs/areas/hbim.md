@@ -54,8 +54,13 @@ If two returns meet or cross on a short wall, the side disappears only at those 
 gap can have two visible parts. On an arc the corner's angle sets the end of the developed side. At a mitre,
 the survey cursor, 3D patch and elevation outline follow the end chord of the wall body. A door jamb can
 shorten that chord. Survey coordinates keep their original reference when a join changes. The measured area,
-visible fill, IFC patch and part reported off the face follow the new outline. A survey in conflict keeps
-the full outline for editing.
+visible fill and IFC patch follow the joined outline.
+
+A survey can still reach the square ends of the wall at `u = 0` and `u = length`. A strip trimmed away by a
+join contributes no measured area and no off-face area or conflict. For example, on a 4 m by 3 m wall with
+100 mm trimmed at each end, a survey of the full side measures 11.4 m² without a warning. A portion outside
+both the joined side and the square-ended side still counts as off the face. The survey keeps its full outline
+for editing. If the entire face disappears, the missing face remains a conflict.
 
 Mirroring a column does not yet carry drawings on its sides.
 
@@ -172,7 +177,7 @@ the host assignment. The annotation carries its own shape and quantities separat
 
 The 3D annotation represents the net patch on the current face. The face chart lifts the triangulated outline
 with its holes and deducts openings through the face. Where a patch lies partly off the face, its representation
-stops at the face boundary and its conflict is recorded. For an area with no remaining surface, export the
+stops at the face boundary and any conflict is recorded. For an area with no remaining surface, export the
 annotation and its data without a shape. Export uses the chart's surface with zero display lift. It follows
 the same faceted or smoothed wall surface as the survey area in BIMCraft and uses chords on cylindrical faces.
 IFC4 and IFC4.3 use an open `IfcTriangulatedFaceSet` (representation identifier `Annotation`, type
