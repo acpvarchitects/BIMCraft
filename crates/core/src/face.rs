@@ -347,23 +347,74 @@ impl Chart {
     }
 
     /// On a joined arc, project a survey patch radially to the solid's terminal chord. Its stored
-    /// coordinates and the developed area still refer to the original cylinder.
-    pub(crate) fn patch_point(&self, uv: P2) -> P3 {
+    /// coordinates and the developed area still refer to the original cylinder. At a ledge two
+    /// chords share a height. Pick the one inside this piece, whose height is given by `within_v`.
+    pub(crate) fn patch_point(&self, uv: P2, within_v: f64) -> P3 {
         let p = self.point(uv);
-        if let Surface::Side { axis, chords, .. } = &self.surface
+        if let Surface::Side { axis, chords, z0, .. } = &self.surface
             && let Some(centre) = axis.centre()
         {
             let q = P2(p[0], p[1]);
             for chord in chords {
                 if let Some(hit) = geom::line_intersection(centre, q, chord.corner, chord.next)
                     && (hit - centre).dot(q - centre) > 0.0
-                    && chord.contains([hit.0, hit.1, p[2]], 1e-6)
+                    && chord.contains([hit.0, hit.1, z0 + within_v], 1e-6)
                 {
                     return [hit.0, hit.1, p[2]];
                 }
             }
         }
         p
+    }
+
+    /// Lines in face coordinates where a survey can cross onto another end chord. Use the same
+    /// cuts for the filled patch and its boundary.
+    pub(crate) fn chord_cuts(&self) -> Vec<(P2, f64)> {
+        let Surface::Side { chords, z0, .. } = &self.surface else { return Vec::new() };
+        let mut cuts = Vec::new();
+        for chord in chords {
+            let u = P2(1.0, 0.0);
+            let v = P2(0.0, 1.0);
+            for cut in [(u, chord.station), (v, chord.bottom - z0), (v, chord.top - z0)] {
+                if !cuts.contains(&cut) {
+                    cuts.push(cut);
+                }
+            }
+        }
+        cuts
+    }
+
+    /// The rendered survey follows each chord right up to a change in the join. Keep both
+    /// positions at that height so a vertical edge steps across the ledge without a diagonal.
+    pub(crate) fn lift_patch(&self, ring: &[P2], step: f64) -> Vec<P3> {
+        let cuts = self.chord_cuts();
+        if cuts.is_empty() {
+            return self.lift(ring, step);
+        }
+        let mut out = Vec::new();
+        for (a, b) in geom::ring_edges(ring) {
+            let mut ts = vec![0.0, 1.0];
+            ts.extend(steps(a.dist(b), step));
+            for &(n, d) in &cuts {
+                let (x, y) = (a.dot(n) - d, b.dot(n) - d);
+                if x * y < 0.0 {
+                    ts.push(x / (x - y));
+                }
+            }
+            ts.sort_by(f64::total_cmp);
+            ts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+            let at = |t| if t == 1.0 { b } else { a + (b - a) * t };
+            for pair in ts.windows(2) {
+                let (p, q) = (at(pair[0]), at(pair[1]));
+                let v = (p.1 + q.1) / 2.0;
+                out.extend([self.patch_point(p, v), self.patch_point(q, v)]);
+            }
+        }
+        out.dedup();
+        if out.first() == out.last() {
+            out.pop();
+        }
+        out
     }
 
     pub fn normal(&self, uv: P2) -> P3 {
@@ -696,16 +747,17 @@ impl Model {
                 let side = if exterior { walls::shape::Face::Exterior } else { walls::shape::Face::Interior };
                 let (voids, holes) = self.cutters(id, element);
                 let jambs = holes.iter().flat_map(|&(s0, s1, _, _)| [s0, s1]);
-                let wall_side::Side { ring, facets, authored, chords } = wall_side::lay(self, id, w, side, off, jambs)?;
+                let wall_side::Side { outline, facets, authored, chords } = wall_side::lay(self, id, w, side, off, jambs)?;
                 let surface = if facets.is_empty() {
-                    let (lo, hi) = ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.0), hi.max(q.0)));
+                    let (lo, hi) =
+                        outline.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.0), hi.max(q.0)));
                     Surface::Side { axis, off, z0, out, k, mid: (lo + hi) / 2.0, chords }
                 } else {
                     Surface::FacetedSide { axis, off, z0, out, size: P2(len, self.own_top(w) - z0), facets, authored }
                 };
                 let mut openings: Vec<Vec<P2>> = holes.into_iter().map(|(s0, s1, b, t)| rect(s0, s1, b - z0, t - z0)).collect();
                 openings.extend(voids.iter().filter_map(|v| void_on(&surface, v)));
-                Some(Laid::new(surface, vec![ring], openings))
+                Some(Laid::new(surface, outline, openings))
             }
             FaceId::Start | FaceId::End => {
                 let at_end = face == FaceId::End;

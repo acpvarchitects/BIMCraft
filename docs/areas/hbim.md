@@ -50,10 +50,12 @@ is joined to it. Site toposolids, when they come, are a top of this kind.
 Each wall side reaches the corner where it meets the next wall. At a mitre, one side can start at negative `u` or
 run past the length of the wall while the other ends short. A wall that ends against another stops at that wall's
 face. The outline steps where a neighbour starts or stops partway up, and follows a leaning neighbour with height.
-On an arc the corner's angle sets the end of the developed side. At a mitre, the 3D patch and the survey cursor
-follow the end chord of the wall body. A door jamb can shorten that chord. Survey coordinates keep their original
-reference when a join changes. The measured area, visible fill, IFC patch and part reported off the face follow
-the new outline. A survey in conflict keeps the full outline for editing.
+If two returns meet or cross on a short wall, the side disappears only at those heights. A survey spanning the
+gap can have two visible parts. On an arc the corner's angle sets the end of the developed side. At a mitre,
+the survey cursor, 3D patch and elevation outline follow the end chord of the wall body. A door jamb can
+shorten that chord. Survey coordinates keep their original reference when a join changes. The measured area,
+visible fill, IFC patch and part reported off the face follow the new outline. A survey in conflict keeps
+the full outline for editing.
 
 Mirroring a column does not yet carry drawings on its sides.
 

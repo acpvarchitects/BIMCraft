@@ -2,7 +2,7 @@
 //! same caps as the wall body. A mitre can move either end past the line, and the two faces can have different ends.
 
 use super::{Axis, EndChord, Id, Model, P2, P3, Plane, station, walls};
-use crate::model::Wall;
+use crate::{geom, model::Wall};
 use walls::shape::{Face, Shaper};
 
 type Facet = ([P2; 3], Plane);
@@ -29,7 +29,7 @@ fn attach(path: &mut Vec<P2>, sign: f64, bound: impl Fn(f64) -> f64) -> Option<(
 }
 
 pub(super) struct Side {
-    pub ring: Vec<P2>,
+    pub outline: Vec<Vec<P2>>,
     pub facets: Vec<Facet>,
     pub authored: Vec<Facet>,
     pub chords: Vec<EndChord>,
@@ -129,11 +129,10 @@ pub(super) fn lay(m: &Model, id: Id, w: &Wall, side: Face, off: f64, jambs: impl
     let [start, end] = edges;
     let (a, b) = (*start.first()?, *end.first()?);
     let (c, d) = (*end.last()?, *start.last()?);
-    if a.0 >= b.0 && d.0 >= c.0 {
-        return None;
-    }
-    // Keep a single outline, without a survey or pick boundary between height bands. Preserve the
-    // sampling of arcs and attachments between the actual ends of each edge.
+    // Most ends cannot meet. Only a short side needs to be split where its two cap paths cross.
+    let rightmost_start = start.iter().map(|q| q.0).fold(f64::NEG_INFINITY, f64::max);
+    let leftmost_end = end.iter().map(|q| q.0).fold(f64::INFINITY, f64::min);
+    // Keep the sampling of arcs and attachments between the actual ends of each edge.
     let samples = |a: P2, b: P2, top: bool| {
         let n = if attached { 32 } else { axis.stations(a.0, b.0).len() - 1 };
         let heights = &heights;
@@ -149,9 +148,13 @@ pub(super) fn lay(m: &Model, id: Id, w: &Wall, side: Face, off: f64, jambs: impl
     ring.extend(samples(c, d, true));
     ring.extend(start.into_iter().skip(1).rev());
     ring.dedup_by(|p, q| p.dist(*q) < 1e-7);
+    let outline = if rightmost_start < leftmost_end { vec![ring] } else { visible_parts(&ring) };
+    if outline.is_empty() {
+        return None;
+    }
     let authored = match field {
         Some(s) => {
-            let original = s.finish_side(side, &ring, &mut facets);
+            let original = s.finish_side(side, &outline, &mut facets);
             if facets.is_empty() {
                 return None;
             }
@@ -159,7 +162,33 @@ pub(super) fn lay(m: &Model, id: Id, w: &Wall, side: Face, off: f64, jambs: impl
         }
         None => Vec::new(),
     };
-    Some(Side { ring, facets, authored, chords })
+    Some(Side { outline, facets, authored, chords })
+}
+
+/// On a short wall the two returns can consume the whole side at just some heights. Split at
+/// crossing ends and overlapping ledges. The walk up the end and down the start winds positively
+/// around visible regions and negatively where the start has passed the end.
+fn visible_parts(ring: &[P2]) -> Vec<Vec<P2>> {
+    let edges: Vec<_> = geom::ring_edges(ring).collect();
+    geom::faces(&edges, 1e-6)
+        .into_iter()
+        .filter(|part| geom::area(part) > 1e-7)
+        .filter(|part| {
+            // An ear gives a point inside even a deeply notched region.
+            let Some([i, j, k]) = geom::triangulate(part).first().copied() else { return false };
+            let at = (part[i] + part[j] + part[k]) * (1.0 / 3.0);
+            let mut winding = 0;
+            for &(a, b) in &edges {
+                let side = (b - a).cross(at - a);
+                if a.1 <= at.1 && at.1 < b.1 && side > 0.0 {
+                    winding += 1;
+                } else if b.1 <= at.1 && at.1 < a.1 && side < 0.0 {
+                    winding -= 1;
+                }
+            }
+            winding > 0
+        })
+        .collect()
 }
 
 /// Reproject the deformed side triangles. Sliding a corner along its mitre can change the station as well

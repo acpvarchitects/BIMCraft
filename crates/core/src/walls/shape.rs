@@ -648,15 +648,15 @@ impl Shaper {
     pub(crate) fn finish_side(
         mut self,
         side: Face,
-        ring: &[P2],
+        outline: &[Vec<P2>],
         facets: &mut Vec<super::shape_points::Facet>,
     ) -> Vec<super::shape_points::Facet> {
         let Some(field) = self.fields[usize::from(side == Face::Interior)].take() else { return Vec::new() };
-        let area = geom::area(ring).abs();
+        let area: f64 = outline.iter().map(|ring| geom::area(ring).abs()).sum();
         let covered: f64 = facets.iter().map(|(r, _)| geom::area(r)).sum();
         if (area - covered).abs() > 1e-6_f64.max(area * 1e-10) {
             facets.clear();
-            for piece in super::convex_pieces(ring) {
+            for piece in outline.iter().flat_map(|ring| super::convex_pieces(ring)) {
                 let flat = Plane::flat(0.0).lift(&piece);
                 for part in field.partition(&flat, |[u, v, _]| P2(u, v)) {
                     let polygon: Vec<_> = part.into_iter().map(|[u, v, _]| P2(u, v)).collect();
