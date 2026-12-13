@@ -44,6 +44,8 @@ fn profile(
     samples: &mut Vec<Sample>,
 ) -> Option<Row> {
     let columns = chart.columns;
+    let left_crosses = detected[0].is_some();
+    let right_crosses = detected[columns - 1].is_some();
     samples.clear();
     for (col, (e, crossing)) in evidence.iter().zip(detected).enumerate() {
         if e.count == 0 || crossing.is_some() {
@@ -62,8 +64,12 @@ fn profile(
     let station = |samples: &[Sample], scratch: &mut Vec<f64>| {
         Some(P2(median(scratch, samples.iter().map(|e| e.at.0))?, median(scratch, samples.iter().map(|e| e.depth))?))
     };
-    let left = station(&samples[..samples.partition_point(|e| e.col < end_strip)], scratch)?;
-    let right = station(&samples[samples.partition_point(|e| e.col < columns - end_strip)..], scratch)?;
+    // At an adjoining wall, take the end measurement one bin farther in.
+    // This leaves a station on narrow charts with a one-bin end strip.
+    let left_limit = end_strip + usize::from(left_crosses);
+    let right_limit = columns - end_strip - usize::from(right_crosses);
+    let left = station(&samples[..samples.partition_point(|e| e.col < left_limit)], scratch)?;
+    let right = station(&samples[samples.partition_point(|e| e.col < right_limit)..], scratch)?;
     let mid_u = 0.5 * columns as f64 * chart.pitch.0;
     let along = (right.1 - left.1) / (right.0 - left.0);
     if along.abs() > WALL_SLOPE || !along.is_finite() {
@@ -86,8 +92,15 @@ fn profile(
     }
     // At 40 mm spacing a chart cell can hold a single return. Coherent
     // measurements across the row still establish the footprint.
-    let end_matches = |e: &Evidence| e.count == 0 || (e.depth() - depth - along * (e.chart().0 - mid_u)).abs() <= 0.3 * MAX_WALL_RELIEF;
-    if count * 4 < columns * 3 || first.col > 1 || last + 2 < columns || !end_matches(&evidence[0]) || !end_matches(&evidence[columns - 1])
+    let end_matches = |e: &Evidence, crosses: bool| {
+        crosses || e.count == 0 || (e.depth() - depth - along * (e.chart().0 - mid_u)).abs() <= 0.3 * MAX_WALL_RELIEF
+    };
+    let observable_columns = columns - usize::from(left_crosses) - usize::from(right_crosses);
+    if count * 4 < observable_columns * 3
+        || first.col > 1
+        || last + 2 < columns
+        || !end_matches(&evidence[0], left_crosses)
+        || !end_matches(&evidence[columns - 1], right_crosses)
     {
         return None;
     }
@@ -317,13 +330,20 @@ fn seam(
     if (after.first - before.last) as f64 * pitch.1 > depth.abs() / WALL_SLOPE + 2.0 * pitch.1 {
         return None;
     }
-    let stations = chart.columns.min(SEAM_STATIONS);
+    // Test the seam inside any crossing already detected at a chart end on
+    // its adjoining faces, where an end wall could mask the riser.
+    let end_crosses =
+        |col: usize| detected[before.last * chart.columns + col].is_some() || detected[after.first * chart.columns + col].is_some();
+    let start = usize::from(end_crosses(0));
+    let end = chart.columns - usize::from(end_crosses(chart.columns - 1));
+    let span = end - start;
+    let stations = span.min(SEAM_STATIONS);
     let mut squares = [0.0; SEAM_STATIONS];
     let mut square_count = 0;
     let mut chamfers = [(0.0, 0.0); SEAM_STATIONS];
     let mut count = 0;
     for station in 0..stations {
-        let col = (2 * station + 1) * chart.columns / (2 * stations);
+        let col = start + (2 * station + 1) * span / (2 * stations);
         let u = (col as f64 + 0.5) * pitch.0;
         let cell = |row: usize| row * chart.columns + col;
         let middle = (before.last + after.first) / 2;

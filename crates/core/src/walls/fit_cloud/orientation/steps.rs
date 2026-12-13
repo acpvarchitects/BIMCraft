@@ -1,10 +1,16 @@
 //! Choose one reference for a stepped wall before classifying individual ledges.
 use super::{Crossing, Evidence, MAX_WALL_RELIEF, Orientation, P2, Surface, WALL_SLOPE, bands};
 
+struct Plateaus {
+    planes: Vec<Option<Surface>>,
+    dominant: Option<Surface>,
+    references: Vec<Surface>,
+}
+
 /// Fit each contiguous patch in the wall chart independently. Voting across
 /// absolute depths would split a leaning wall, and a single riser can have
 /// more returns than either of the surfaces it separates.
-fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Crossing>]) -> (Vec<Option<Surface>>, Option<Surface>) {
+fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Crossing>]) -> Plateaus {
     let mut remaining: Vec<_> = evidence
         .iter()
         .zip(detected)
@@ -21,6 +27,8 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
         .collect();
     let mut largest = 0;
     let mut dominant = None;
+    let mut references = Vec::new();
+    let measured = evidence.iter().filter(|e| e.count > 0).count();
     let mut fitted = vec![None; evidence.len()];
     let mut cells = Vec::new();
     for seed in 0..remaining.len() {
@@ -65,18 +73,29 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
             continue;
         }
         let mut area = 0;
+        let (mut bottom, mut top) = (chart.rows, 0);
         for &i in &cells {
             if Orientation::on_step_plane(plane, &evidence[i]) {
                 fitted[i] = Some(plane);
                 area += 1;
+                bottom = bottom.min(i / chart.columns);
+                top = top.max(i / chart.columns);
             }
+        }
+        // A small inset can be slightly nearer the nominal face than the
+        // wall around it. Require a patch to cover at least a sixteenth of
+        // the measured chart before it can set the wall reference. A narrow
+        // vertical join can still span the height, allowing one mixed row
+        // beside the floor and soffit. All patches remain eligible as relief.
+        if area * 16 >= measured || (bottom <= 1 && top + 2 >= chart.rows) {
+            references.push(plane);
         }
         if area > largest {
             dominant = Some(plane);
             largest = area;
         }
     }
-    (fitted, dominant)
+    Plateaus { planes: fitted, dominant, references }
 }
 
 /// A ledge narrower than two bins may have no pure bin between its two
@@ -119,24 +138,23 @@ pub(super) fn classify(
     surfaces: &mut [Option<Surface>],
 ) -> Vec<bool> {
     let mut hidden = vec![false; evidence.len()];
-    let (mut planes, dominant) = plateaus(chart, evidence, detected);
+    let Plateaus { mut planes, dominant, references } = plateaus(chart, evidence, detected);
     let band = bands::select(chart, evidence, detected, &mut planes);
     let Some(axis) = band.or(dominant) else { return hidden };
     // A sloping shoulder can extrapolate through the nominal origin, despite
     // lying far away where it was measured. Only compare parallel levels.
+    let parallel = |p: &Surface| {
+        let mismatch = (p.slope - axis.slope).length() * chart.pitch.0.min(chart.pitch.1);
+        let tolerance = (3.0 * (axis.variance + p.variance).sqrt()).max(4.0);
+        let drift = (p.slope - axis.slope).dot(p.centre - axis.centre).abs();
+        mismatch <= tolerance && drift <= 2.0 * tolerance
+    };
     for plane in &mut planes {
-        if let Some(p) = plane {
-            let mismatch = (p.slope - axis.slope).length() * chart.pitch.0.min(chart.pitch.1);
-            let tolerance = (3.0 * (axis.variance + p.variance).sqrt()).max(4.0);
-            let drift = (p.slope - axis.slope).dot(p.centre - axis.centre).abs();
-            if mismatch > tolerance || drift > 2.0 * tolerance {
-                *plane = None;
-            }
-        }
+        *plane = plane.filter(parallel);
     }
     let centre = P2(0.5 * chart.pitch.0 * chart.columns as f64, 0.5 * chart.pitch.1 * chart.rows as f64);
-    let nearest = || planes.iter().flatten().copied().min_by(|a, b| a.depth_at(centre).abs().total_cmp(&b.depth_at(centre).abs()));
-    let Some(main) = band.or_else(nearest) else { return hidden };
+    let nearest = || references.into_iter().filter(parallel).min_by(|a, b| a.depth_at(centre).abs().total_cmp(&b.depth_at(centre).abs()));
+    let main = band.or_else(nearest).unwrap_or(axis);
     let deep = |p: Surface| p.depth_gap(&main, p.centre) > MAX_WALL_RELIEF + 0.5 / super::EVIDENCE_SCALE;
     if !planes.iter().flatten().copied().any(deep) {
         return hidden;

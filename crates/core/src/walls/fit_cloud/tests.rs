@@ -355,6 +355,31 @@ fn a_full_width_plinth_selects_the_larger_face() {
 }
 
 #[test]
+fn a_full_width_plinth_keeps_its_area_priority_at_joining_walls() {
+    let size = P2(1200.0, 3000.0);
+    let joins: [&[f64]; 3] = [&[2.0], &[1198.0], &[2.0, 1198.0]];
+    for sign in [-1.0, 1.0] {
+        let plinth = 180.0 * sign;
+        let wall = planar_returns(0..1200, 0..1800, plinth, 10).chain(planar_returns(0..1200, 1800..3000, 60.0 * sign, 10));
+        let riser =
+            (0..1200).step_by(10).flat_map(|u| (65..180).step_by(5).map(move |depth| (P2(f64::from(u), 1800.0), f64::from(depth) * sign)));
+        for stations in joins {
+            let adjoining = stations.iter().flat_map(|&u| {
+                (0..3000)
+                    .step_by(10)
+                    .flat_map(move |v| (65..250).step_by(5).map(move |depth| (P2(u, f64::from(v)), f64::from(depth) * sign)))
+            });
+            let fit = orientation::Orientation::measure(size, wall.clone().chain(riser.clone()).chain(adjoining));
+            for (at, depth) in wall.clone() {
+                if (100.0..1100.0).contains(&at.0) && (at.1 - 1800.0).abs() >= 100.0 {
+                    assert_eq!(fit.accepts(at, depth), depth == plinth, "joins at {stations:?}, {depth} mm depth at {at:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_partial_width_plinth_selects_the_face_nearest_the_model() {
     let size = P2(2000.0, 2000.0);
     // The plinth covers 60% of the wall area, with measured wall at both ends.
@@ -445,6 +470,10 @@ fn horizontal_bands_use_measured_area_and_preserve_a_narrow_middle_course() {
         for (at, depth) in [(P2(300.0, 300.0), 300.0), (P2(300.0, 2700.0), 60.0)] {
             assert_eq!(fit.accepts(at, depth), depth == expected, "{rows} rows, {missing} missing columns at {at:?}");
         }
+        if middle != 0 {
+            let at = P2(300.0, (f64::from(lower) + 0.5) * 62.5);
+            assert!(!fit.accepts(at, 180.0), "kept the narrow middle course at {at:?}");
+        }
     }
 }
 
@@ -470,6 +499,42 @@ fn the_nearer_face_wins_at_a_sparse_vertical_step() {
     let fit = orientation::Orientation::measure(P2(2000.0, 1000.0), points.clone());
     for (at, depth) in points {
         assert_eq!(fit.accepts(at, depth), depth == 60.0, "depth {depth} at {at:?}");
+    }
+}
+
+#[test]
+fn the_nearer_face_wins_at_a_narrow_full_height_vertical_step() {
+    // The nearer strip occupies only 5% of the chart but spans its height.
+    let size = P2(5000.0, 500.0);
+    for sign in [-1.0, 1.0] {
+        let near = -55.0 * sign;
+        let far = 60.0 * sign;
+        let points = planar_returns(0..250, 0..500, near, 10).chain(planar_returns(250..5000, 0..500, far, 10));
+        let fit = orientation::Orientation::measure(size, points.clone());
+        for (at, depth) in points {
+            assert_eq!(fit.accepts(at, depth), depth == near, "{depth} mm depth at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_small_isolated_patch_keeps_the_surrounding_wall_as_reference() {
+    let size = P2(4000.0, 3000.0);
+    for (depth, alternate_depth, width) in [(60.0, -55.0, 500.0), (-60.0, 55.0, 250.0), (60.0, -55.0, 190.0), (60.0, 175.0, 250.0)] {
+        let inside = |at: P2, inset: f64| {
+            let span = 1000.0 + inset..1000.0 + width - inset;
+            span.contains(&at.0) && span.contains(&at.1)
+        };
+        let points =
+            planar_returns(0..4000, 0..3000, depth, 10).map(|(at, wall)| (at, if inside(at, 0.0) { alternate_depth } else { wall }));
+        let fit = orientation::Orientation::measure(size, points.clone());
+        for (at, measured) in points {
+            if inside(at, 30.0) {
+                assert!(!fit.accepts(at, measured), "{width} mm patch at {alternate_depth} mm kept a return at {at:?}");
+            } else if !inside(at, -75.0) {
+                assert!(fit.accepts(at, measured), "{width} mm patch at {alternate_depth} mm hid the {depth} mm wall at {at:?}");
+            }
+        }
     }
 }
 
