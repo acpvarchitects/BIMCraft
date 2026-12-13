@@ -7,8 +7,10 @@ use bimcraft_i18n::msg;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bimcraft_core::curves::Curve;
+use bimcraft_core::face_linework::MAX_DRAWN_POINTS;
 use bimcraft_core::geom::{self, P2};
-use bimcraft_core::model::{Element, Id, Line, Model, TOL, Wall};
+use bimcraft_core::model::{Element, Id, Line, MAX_POINTS, Model, TOL, Wall};
 use bimcraft_core::render::View;
 use bimcraft_core::sketch::{self as solver, Problem, SketchLine};
 use bimcraft_core::units::Units;
@@ -313,6 +315,20 @@ impl Sketch {
             return Some(self.lines.len() - 1);
         }
         None
+    }
+
+    /// Add a prepared CAD placement as a single sketch change.
+    pub(crate) fn add_dxf(&mut self, curves: Vec<Curve>) -> Result<(), String> {
+        let all = || self.lines.iter().map(|line| &line.curve).chain(&curves);
+        if all().map(|curve| curve.count().max(1)).sum::<usize>() > MAX_POINTS {
+            return Err(format!("up to {MAX_POINTS} curve points in all"));
+        }
+        if all().map(Curve::drawn_len).sum::<usize>() > MAX_DRAWN_POINTS {
+            return Err(format!("up to {MAX_DRAWN_POINTS} drawn points in all"));
+        }
+        self.lines.extend(curves.into_iter().map(SketchLine::from));
+        self.changed();
+        Ok(())
     }
 
     pub(crate) fn changed(&mut self) {
@@ -1783,6 +1799,12 @@ impl BimApp {
     /// The Options Bar while sketching: a region's line style, and the face Pick Walls takes and its offset, which the
     /// lines picked from walls follow at once.
     pub(crate) fn sketch_options(&mut self, ui: &mut Ui) {
+        // Keep the placement controls together and clear of the view navigation buttons.
+        // The usual style and fill controls return as soon as the drawing is placed.
+        if matches!(self.tool, Tool::PlaceFaceDxf(_)) {
+            self.face_dxf_options(ui);
+            return;
+        }
         if let Some(a) = self.sketch.as_mut().and_then(|sk| sk.linework.as_mut()) {
             crate::face_linework_properties::face_linework_options(
                 ui,
@@ -1793,6 +1815,7 @@ impl BimApp {
                 false,
             );
             ui.separator();
+            self.face_dxf_options(ui);
         }
         if let Some(sk) = &mut self.sketch
             && matches!(sk.of, Of::Survey { edit: None, .. })
@@ -1932,6 +1955,7 @@ impl BimApp {
             Tool::Trim(_) => msg!("Pick the second sketch line, on the part to keep."),
             Tool::TrimTo { .. } if self.drawing.trim.is_none() => msg!("Pick a sketch line as the trim/extend boundary."),
             Tool::TrimTo { .. } => msg!("Pick a sketch line to trim or extend, on the part to keep. Esc clears the boundary."),
+            Tool::PlaceFaceDxf(_) => crate::cad::FACE_DXF_PROMPT,
             Tool::SketchLine(_) if self.shape() != draw::Shape::Line => return self.shape_prompt(),
             Tool::SketchLine(chain) if chain.is_empty() => "Click where the line starts.",
             Tool::SketchLine(_) if self.editing_roof_profile() => {
