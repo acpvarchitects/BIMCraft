@@ -546,6 +546,35 @@ fn an_enclosed_patch_keeps_the_surrounding_wall_as_reference() {
 }
 
 #[test]
+fn a_floor_level_doorway_keeps_the_surrounding_wall_as_reference() {
+    let size = P2(4000.0, 3000.0);
+    let doorway = |at: P2, inset: f64| (500.0 + inset..2000.0 - inset).contains(&at.0) && at.1 < 2200.0 - inset;
+    for (case, shadow, crossing, lean) in [
+        ("continuous wall", 0.0..0.0, false, 0.0),
+        ("shadow gap", 2400.0..2600.0, false, 0.0),
+        ("crossing wall", 2490.0..2510.0, true, 0.0),
+        ("shadow gap in a leaning wall", 2400.0..2600.0, false, 0.02),
+    ] {
+        let points = planar_returns(0..4000, 0..3000, 60.0, 10).filter(|(at, _)| !shadow.contains(&at.0)).map(|(at, base)| {
+            let wall = base + lean * (at.1 - 1500.0);
+            (at, if doorway(at, 0.0) { wall - 115.0 } else { wall })
+        });
+        let adjoining = (0..3000)
+            .step_by(10)
+            .filter(|_| crossing)
+            .flat_map(|v| (65..250).step_by(5).map(move |d| (P2(2500.0, f64::from(v)), f64::from(d))));
+        let fit = orientation::Orientation::measure(size, points.clone().chain(adjoining));
+        for (at, depth) in points {
+            if doorway(at, 150.0) {
+                assert!(!fit.accepts(at, depth), "{case}: kept the doorway inset at {at:?}");
+            } else if !doorway(at, -150.0) && (!crossing || (at.0 - 2500.0).abs() > 150.0) {
+                assert!(fit.accepts(at, depth), "{case}: rejected the surrounding wall at {at:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_recess_and_an_edge_patch_with_the_same_area_have_different_references() {
     let size = P2(2000.0, 2000.0);
     // Both patches have more than half the area of the surrounding wall.

@@ -7,6 +7,42 @@ struct Plateaus {
     references: Vec<Surface>,
 }
 
+struct Support {
+    plane: Surface,
+    area: usize,
+    largest_piece: usize,
+    full_height: bool,
+    at_edge: bool,
+}
+
+/// A scan shadow or a crossing can split a single wall face. Add the areas
+/// of its measured pieces without fitting the gap or counting it as area.
+/// Sort at one common station so that a leaning face has one depth.
+fn combine_coplanar(pieces: &mut Vec<Support>, centre: P2) {
+    pieces.sort_by(|a, b| a.plane.depth_at(centre).total_cmp(&b.plane.depth_at(centre)));
+    pieces.dedup_by(|piece, group| {
+        let (a, b) = (piece.plane, group.plane);
+        // Check the planes across the chart as well as at the centre.
+        // Two inclined faces may agree only along their intersection.
+        let delta = a.slope - b.slope;
+        let drift = (delta.0 * centre.0).abs() + (delta.1 * centre.1).abs();
+        let tolerance = (3.0 * (a.variance + b.variance).sqrt()).max(4.0);
+        if a.depth_gap(&b, centre) + drift > tolerance {
+            return false;
+        }
+        // Keep the best-supported fit as the representative, so a sequence
+        // of small fragments cannot walk the reference from ledge to ledge.
+        if piece.area > group.largest_piece {
+            group.plane = piece.plane;
+            group.largest_piece = piece.area;
+        }
+        group.area += piece.area;
+        group.full_height |= piece.full_height;
+        group.at_edge |= piece.at_edge;
+        true
+    });
+}
+
 /// Fit each contiguous patch in the wall chart independently. Voting across
 /// absolute depths would split a leaning wall, and a single riser can have
 /// more returns than either of the surfaces it separates.
@@ -25,8 +61,6 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
             (surface.slope.length() <= WALL_SLOPE && surface.variance.sqrt() < 0.2 * MAX_WALL_RELIEF).then_some(surface)
         })
         .collect();
-    let mut largest = 0;
-    let mut dominant = None;
     let mut candidates = Vec::new();
     let mut fitted = vec![None; evidence.len()];
     let mut cells = Vec::new();
@@ -86,21 +120,22 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
             }
         }
         if area > 0 {
-            candidates.push((plane, area, meets_base && meets_top, at_edge));
-        }
-        if area > largest {
-            dominant = Some(plane);
-            largest = area;
+            candidates.push(Support { plane, area, largest_piece: area, full_height: meets_base && meets_top, at_edge });
         }
     }
+    let centre = P2(0.5 * chart.pitch.0 * chart.columns as f64, 0.5 * chart.pitch.1 * chart.rows as f64);
+    combine_coplanar(&mut candidates, centre);
+    let largest = candidates.iter().max_by_key(|s| s.area);
+    let dominant = largest.map(|s| s.plane);
+    let largest = largest.map_or(0, |s| s.area);
     // An inset surrounded by a larger face stays relief even if it is
     // nearer the nominal wall. A join can divide the chart unequally:
     // compare full-height sides at any width, and shorter boundary patches
     // when they have more than half the support of the largest face.
     let references = candidates
         .into_iter()
-        .filter(|&(_, area, full_height, at_edge)| full_height || area == largest || (at_edge && area * 2 > largest))
-        .map(|(plane, ..)| plane)
+        .filter(|s| s.full_height || s.area == largest || (s.at_edge && s.area * 2 > largest))
+        .map(|s| s.plane)
         .collect();
     Plateaus { planes: fitted, dominant, references }
 }
