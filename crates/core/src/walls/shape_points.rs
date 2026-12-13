@@ -173,7 +173,7 @@ pub(super) fn check_shape(outline: [P2; 4], shape: &Shape, smooth: bool) -> Resu
     PointField::new(outline, shape, smooth)
 }
 
-fn on_outline(at: P2, length: f64, height: f64) -> P2 {
+pub(super) fn on_outline(at: P2, length: f64, height: f64) -> P2 {
     let snap = |value: f64, end: f64| {
         if value.abs() <= TOL {
             0.0

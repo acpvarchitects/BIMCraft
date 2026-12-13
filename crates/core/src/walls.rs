@@ -8,6 +8,7 @@
 use std::f64::consts::{PI, TAU};
 
 mod compound;
+pub mod fit_cloud;
 mod index;
 pub(crate) mod profile;
 pub mod shape;
