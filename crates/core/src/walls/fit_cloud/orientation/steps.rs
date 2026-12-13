@@ -15,32 +15,72 @@ struct Support {
     at_edge: bool,
 }
 
-/// A scan shadow or a crossing can split a single wall face. Add the areas
-/// of its measured pieces without fitting the gap or counting it as area.
-/// Sort at one common station so that a leaning face has one depth.
-fn combine_coplanar(pieces: &mut Vec<Support>, centre: P2) {
-    pieces.sort_by(|a, b| a.plane.depth_at(centre).total_cmp(&b.plane.depth_at(centre)));
-    pieces.dedup_by(|piece, group| {
-        let (a, b) = (piece.plane, group.plane);
-        // Check the planes across the chart as well as at the centre.
-        // Two inclined faces may agree only along their intersection.
-        let delta = a.slope - b.slope;
-        let drift = (delta.0 * centre.0).abs() + (delta.1 * centre.1).abs();
-        let tolerance = (3.0 * (a.variance + b.variance).sqrt()).max(4.0);
-        if a.depth_gap(&b, centre) + drift > tolerance {
-            return false;
+/// Only bridge missing measurements and detected crossings. A measured
+/// face between two pieces separates them even when their depths agree.
+/// Each masked run is scanned at most once in each chart direction.
+fn combine_across_gaps(
+    chart: &Orientation,
+    evidence: &[Evidence],
+    detected: &[Option<Crossing>],
+    labels: &[usize],
+    pieces: &mut [Support],
+) {
+    if pieces.len() < 2 {
+        return;
+    }
+    let mut parent: Vec<_> = (0..pieces.len()).collect();
+    let root = |mut i: usize, parent: &[usize]| {
+        while parent[i] != i {
+            i = parent[i];
         }
-        // Keep the best-supported fit as the representative, so a sequence
-        // of small fragments cannot walk the reference from ledge to ledge.
-        if piece.area > group.largest_piece {
-            group.plane = piece.plane;
-            group.largest_piece = piece.area;
+        i
+    };
+    let centre = P2(0.5 * chart.pitch.0 * chart.columns as f64, 0.5 * chart.pitch.1 * chart.rows as f64);
+    let masked = |i: usize| evidence[i].count == 0 || detected[i].is_some();
+    for (i, &piece) in labels.iter().enumerate().filter(|&(_, &p)| p != usize::MAX) {
+        let row_end = (i / chart.columns + 1) * chart.columns;
+        for (stride, end) in [(1, row_end), (chart.columns, labels.len())] {
+            let mut j = i + stride;
+            if j >= end || !masked(j) {
+                continue;
+            }
+            while j < end && masked(j) {
+                j += stride;
+            }
+            if j >= end || labels[j] == usize::MAX {
+                continue;
+            }
+            let mut a = root(piece, &parent);
+            let mut b = root(labels[j], &parent);
+            if a == b {
+                continue;
+            }
+            // Small changes of lean or finish can exceed the scan noise.
+            // Compare the largest difference across the chart with a fifth
+            // of the relief limit. Planes intersecting only along a line
+            // can agree at the centre but diverge toward the corners.
+            let (left, right) = (pieces[a].plane, pieces[b].plane);
+            let delta = left.slope - right.slope;
+            let drift = (delta.0 * centre.0).abs() + (delta.1 * centre.1).abs();
+            if left.depth_gap(&right, centre) + drift > 0.2 * MAX_WALL_RELIEF {
+                continue;
+            }
+            if pieces[a].area < pieces[b].area {
+                std::mem::swap(&mut a, &mut b);
+            }
+            parent[b] = a;
+            // Keep each cell's own fit. Only the support for choosing the
+            // reference is shared, with the largest piece supplying its plane.
+            if pieces[b].largest_piece > pieces[a].largest_piece {
+                pieces[a].plane = pieces[b].plane;
+                pieces[a].largest_piece = pieces[b].largest_piece;
+            }
+            pieces[a].area += pieces[b].area;
+            pieces[a].full_height |= pieces[b].full_height;
+            pieces[a].at_edge |= pieces[b].at_edge;
+            pieces[b].area = 0;
         }
-        group.area += piece.area;
-        group.full_height |= piece.full_height;
-        group.at_edge |= piece.at_edge;
-        true
-    });
+    }
 }
 
 /// Fit each contiguous patch in the wall chart independently. Voting across
@@ -62,7 +102,7 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
         })
         .collect();
     let mut candidates = Vec::new();
-    let mut fitted = vec![None; evidence.len()];
+    let mut labels = vec![usize::MAX; evidence.len()];
     let mut cells = Vec::new();
     for seed in 0..remaining.len() {
         if remaining[seed].take().is_none() {
@@ -109,7 +149,7 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
         let (mut meets_base, mut meets_top, mut at_edge) = (false, false, false);
         for &i in &cells {
             if Orientation::on_step_plane(plane, &evidence[i]) {
-                fitted[i] = Some(plane);
+                labels[i] = candidates.len();
                 area += 1;
                 let (column, row) = (i % chart.columns, i / chart.columns);
                 // A floor or soffit can mask one boundary row. A clear row
@@ -123,8 +163,9 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
             candidates.push(Support { plane, area, largest_piece: area, full_height: meets_base && meets_top, at_edge });
         }
     }
-    let centre = P2(0.5 * chart.pitch.0 * chart.columns as f64, 0.5 * chart.pitch.1 * chart.rows as f64);
-    combine_coplanar(&mut candidates, centre);
+    let planes = labels.iter().map(|&label| candidates.get(label).map(|s| s.plane)).collect();
+    combine_across_gaps(chart, evidence, detected, &labels, &mut candidates);
+    candidates.retain(|s| s.area > 0);
     let largest = candidates.iter().max_by_key(|s| s.area);
     let dominant = largest.map(|s| s.plane);
     let largest = largest.map_or(0, |s| s.area);
@@ -137,7 +178,7 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
         .filter(|s| s.full_height || s.area == largest || (s.at_edge && s.area * 2 > largest))
         .map(|s| s.plane)
         .collect();
-    Plateaus { planes: fitted, dominant, references }
+    Plateaus { planes, dominant, references }
 }
 
 /// A ledge narrower than two bins may have no pure bin between its two

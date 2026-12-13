@@ -545,19 +545,31 @@ fn an_enclosed_patch_keeps_the_surrounding_wall_as_reference() {
     }
 }
 
+const WIDE_DOORWAY: std::ops::Range<f64> = 500.0..2000.0;
+
+fn doorway_contains(at: P2, stations: &std::ops::Range<f64>, inset: f64) -> bool {
+    (stations.start + inset..stations.end - inset).contains(&at.0) && at.1 < 2200.0 - inset
+}
+
 #[test]
 fn a_floor_level_doorway_keeps_the_surrounding_wall_as_reference() {
     let size = P2(4000.0, 3000.0);
-    let doorway = |at: P2, inset: f64| (500.0 + inset..2000.0 - inset).contains(&at.0) && at.1 < 2200.0 - inset;
-    for (case, shadow, crossing, lean) in [
-        ("continuous wall", 0.0..0.0, false, 0.0),
-        ("shadow gap", 2400.0..2600.0, false, 0.0),
-        ("crossing wall", 2490.0..2510.0, true, 0.0),
-        ("shadow gap in a leaning wall", 2400.0..2600.0, false, 0.02),
+    for (case, doorway, shadow, crossing, lean, (right_lean, right_offset)) in [
+        ("narrow doorway", &(1500.0..2500.0), 0.0..0.0, false, 0.0, (0.0, 0.0)),
+        ("continuous wall", &WIDE_DOORWAY, 0.0..0.0, false, 0.0, (0.0, 0.0)),
+        ("shadow gap", &WIDE_DOORWAY, 2400.0..2600.0, false, 0.0, (0.0, 0.0)),
+        ("crossing wall", &WIDE_DOORWAY, 2490.0..2510.0, true, 0.0, (0.0, 0.0)),
+        ("shadow gap in a leaning wall", &WIDE_DOORWAY, 2400.0..2600.0, false, 0.02, (0.0, 0.0)),
+        ("right lean 0.002", &WIDE_DOORWAY, 2400.0..2600.0, false, 0.0, (0.002, 0.0)),
+        ("right lean 0.004", &WIDE_DOORWAY, 2400.0..2600.0, false, 0.0, (0.004, 0.0)),
+        ("right lean 0.008", &WIDE_DOORWAY, 2400.0..2600.0, false, 0.0, (0.008, 0.0)),
+        ("right offset 3 mm", &WIDE_DOORWAY, 2400.0..2600.0, false, 0.0, (0.0, 3.0)),
+        ("right offset 6 mm", &WIDE_DOORWAY, 2400.0..2600.0, false, 0.0, (0.0, 6.0)),
     ] {
         let points = planar_returns(0..4000, 0..3000, 60.0, 10).filter(|(at, _)| !shadow.contains(&at.0)).map(|(at, base)| {
-            let wall = base + lean * (at.1 - 1500.0);
-            (at, if doorway(at, 0.0) { wall - 115.0 } else { wall })
+            let rise = at.1 - 1500.0;
+            let wall = base + lean * rise + if at.0 >= 2600.0 { right_offset + right_lean * rise } else { 0.0 };
+            (at, if doorway_contains(at, doorway, 0.0) { wall - 115.0 } else { wall })
         });
         let adjoining = (0..3000)
             .step_by(10)
@@ -565,11 +577,53 @@ fn a_floor_level_doorway_keeps_the_surrounding_wall_as_reference() {
             .flat_map(|v| (65..250).step_by(5).map(move |d| (P2(2500.0, f64::from(v)), f64::from(d))));
         let fit = orientation::Orientation::measure(size, points.clone().chain(adjoining));
         for (at, depth) in points {
-            if doorway(at, 150.0) {
+            if doorway_contains(at, doorway, 150.0) {
                 assert!(!fit.accepts(at, depth), "{case}: kept the doorway inset at {at:?}");
-            } else if !doorway(at, -150.0) && (!crossing || (at.0 - 2500.0).abs() > 150.0) {
+            } else if !doorway_contains(at, doorway, -150.0) && (!crossing || (at.0 - 2500.0).abs() > 150.0) {
                 assert!(fit.accepts(at, depth), "{case}: rejected the surrounding wall at {at:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_sloped_patch_between_wall_depths_does_not_hide_the_wall() {
+    let size = P2(4000.0, 3000.0);
+    let patch = |at: P2, inset: f64| (2050.0 + inset..2350.0 - inset).contains(&at.0) && (2400.0 + inset..2900.0 - inset).contains(&at.1);
+    let points = planar_returns(0..4000, 0..3000, 60.0, 10).filter(|(at, _)| !(2400.0..2600.0).contains(&at.0)).map(|(at, base)| {
+        let depth = if doorway_contains(at, &WIDE_DOORWAY, 0.0) {
+            -55.0
+        } else if patch(at, 0.0) {
+            // Extrapolate this plane to the chart centre and its depth is between the two wall pieces.
+            61.0 + 0.3 * (at.0 - 2000.0)
+        } else if at.0 >= 2600.0 {
+            62.0
+        } else {
+            base
+        };
+        (at, depth)
+    });
+    let fit = orientation::Orientation::measure(size, points.clone());
+    for (at, depth) in points {
+        if doorway_contains(at, &WIDE_DOORWAY, 150.0) {
+            assert!(!fit.accepts(at, depth), "kept the doorway inset at {at:?}");
+        } else if !doorway_contains(at, &WIDE_DOORWAY, -150.0) && !patch(at, -150.0) {
+            assert!(fit.accepts(at, depth), "rejected the surrounding wall at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn two_disjoint_partial_edge_strips_keep_the_wall_between_them() {
+    let size = P2(4000.0, 3000.0);
+    let strip = |at: P2, inset: f64| at.1 < 700.0 - inset && at.0 < 3000.0 - inset || at.1 >= 2300.0 + inset && at.0 > 1000.0 + inset;
+    let points = planar_returns(0..4000, 0..3000, 60.0, 10).map(|(at, wall)| (at, if strip(at, 0.0) { -55.0 } else { wall }));
+    let fit = orientation::Orientation::measure(size, points.clone());
+    for (at, depth) in points {
+        if strip(at, 150.0) {
+            assert!(!fit.accepts(at, depth), "kept a partial edge strip at {at:?}");
+        } else if !strip(at, -150.0) {
+            assert!(fit.accepts(at, depth), "rejected the wall at {at:?}");
         }
     }
 }
@@ -642,6 +696,90 @@ fn a_noisy_wall_with_an_overlapping_oblique_return_keeps_both_sides() {
     let retained = points[..wall].iter().filter(|&&(at, depth)| fit.accepts(at, depth)).count();
     assert!(retained * 100 >= 99 * wall, "retained {retained} of {wall} wall returns");
     assert!(points[wall..].iter().all(|&(at, depth)| depth < 80.0 || !fit.accepts(at, depth)));
+}
+
+#[test]
+fn orientation_keeps_returns_without_enough_samples_to_resolve_a_step() {
+    let size = P2(4000.0, 3000.0);
+    let empty = orientation::Orientation::measure(size, std::iter::empty());
+    assert!(empty.accepts(P2(10.0, 10.0), 60.0));
+
+    let sparse = planar_returns(0..4000, 0..3000, 60.0, 200).map(|(at, depth)| (at, if at.0 < 1000.0 { depth + 120.0 } else { depth }));
+    let fit = orientation::Orientation::measure(size, sparse.clone());
+    for (at, depth) in sparse {
+        assert!(fit.accepts(at, depth), "rejected sparse return at {at:?} with depth {depth}");
+    }
+
+    let point = (P2(5.0, 5.0), 60.0);
+    let single = orientation::Orientation::measure(P2(100.0, 100.0), std::iter::once(point));
+    assert!(single.accepts(point.0, point.1));
+}
+
+#[test]
+fn a_recess_surrounded_by_a_scan_gap_keeps_the_wall_as_reference() {
+    let recess = |at: P2, inset: f64| {
+        let span = 1000.0 + inset..2000.0 - inset;
+        span.contains(&at.0) && span.contains(&at.1)
+    };
+    let points = planar_returns(0..4000, 0..3000, 60.0, 10)
+        .filter(|&(at, _)| !recess(at, -200.0) || recess(at, 0.0))
+        .map(|(at, depth)| (at, if recess(at, 0.0) { -55.0 } else { depth }));
+    let fit = orientation::Orientation::measure(P2(4000.0, 3000.0), points.clone());
+    for (at, depth) in points {
+        if !recess(at, -350.0) {
+            assert!(fit.accepts(at, depth), "rejected wall beyond the gap at {at:?}");
+        } else if recess(at, 150.0) {
+            assert!(!fit.accepts(at, depth), "kept the recessed plane at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_recess_at_a_joined_corner_keeps_the_wall_as_reference() {
+    let recess = |at: P2, inset: f64| (inset..1800.0 - inset).contains(&at.0) && (600.0 + inset..2400.0 - inset).contains(&at.1);
+    let points = planar_returns(0..4000, 0..3000, 60.0, 10).map(|(at, depth)| (at, if recess(at, 0.0) { -55.0 } else { depth }));
+    let adjoining = (0..3000).step_by(10).flat_map(|v| (65..250).step_by(5).map(move |d| (P2(2.0, f64::from(v)), f64::from(d))));
+    let fit = orientation::Orientation::measure(P2(4000.0, 3000.0), points.clone().chain(adjoining));
+    for (at, depth) in points {
+        if at.0 > 150.0 && !recess(at, -150.0) {
+            assert!(fit.accepts(at, depth), "rejected wall away from the recess and corner at {at:?}");
+        } else if recess(at, 150.0) {
+            assert!(!fit.accepts(at, depth), "kept the recessed plane at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_vertical_step_with_equal_faces_keeps_the_nearer_face() {
+    let points = planar_returns(0..4000, 0..3000, 60.0, 10).map(|(at, depth)| (at, if at.0 < 2000.0 { -55.0 } else { depth }));
+    let fit = orientation::Orientation::measure(P2(4000.0, 3000.0), points.clone());
+    for (at, depth) in points {
+        if (at.0 - 2000.0).abs() > 150.0 {
+            assert_eq!(fit.accepts(at, depth), depth == -55.0, "depth {depth} at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_full_width_plinth_stays_the_reference_with_a_recess_above_it() {
+    let recess = |at: P2, inset: f64| (1500.0 + inset..2500.0 - inset).contains(&at.0) && (2100.0 + inset..2700.0 - inset).contains(&at.1);
+    let points = planar_returns(0..4000, 0..3000, 60.0, 10).map(|(at, depth)| {
+        let depth = if at.1 < 1800.0 {
+            180.0
+        } else if recess(at, 0.0) {
+            -55.0
+        } else {
+            depth
+        };
+        (at, depth)
+    });
+    let riser = (0..4000).step_by(10).flat_map(|u| (65..180).step_by(5).map(move |d| (P2(f64::from(u), 1800.0), f64::from(d))));
+    let fit = orientation::Orientation::measure(P2(4000.0, 3000.0), points.clone().chain(riser));
+    for (at, depth) in points {
+        if (at.1 - 1800.0).abs() > 150.0 && (!recess(at, -150.0) || recess(at, 150.0)) {
+            assert_eq!(fit.accepts(at, depth), depth == 180.0, "depth {depth} at {at:?}");
+        }
+    }
 }
 
 fn wall() -> (Session, Id, PointCloud) {

@@ -191,8 +191,9 @@ At a vertical join, the fit uses the wall plane nearest the modelled face. Even 
 slot or reveal can set this reference. A smaller recess surrounded by masonry stays part of the relief.
 A shorter patch touching the edge of the scan can supply the reference if its measured area is more
 than half that of the largest wall plane. If a scaffold hides a strip of wall or a joining wall crosses
-the scan, the fit counts the measured area on both sides when they lie on the same plane. The hidden
-strip adds no area.
+the scan, the fit can count the measured pieces on either side together. Their fitted planes must stay
+within 20 mm of each other across the wall. The gap adds no area. A measured face between two strips
+keeps them separate even when they have the same depth.
 
 The fit measures a stepped projection from that same plane across every ledge. For example, on a
 pier with two 60 mm steps, the first 60 mm ledge lies within the 100 mm relief limit. The front at 120 mm
