@@ -192,10 +192,16 @@ core's to say. `Evaluation::pick_all` returns the points, lines and forms in Tab
 On the Create tab's Test Placement panel, with adaptive instances selected in the project, **Capture Placement** takes their
 points as the test placement (see Context capture). Selecting an adaptive instance and choosing Edit Family opens it with that
 instance remembered; **Replay Instance** takes its own placement, type and instance parameters, **Apply to Instance** gives it the
-frames edited (`modify`, in its own axes), **Place Instance** places another on them (`adaptive_place`, the frames taken as
-the project's, each adaptive point without a test frame of its own getting the definition's: `Definition::completed`). The test
-placement and each instance's placement are independent snapshots; saving a family keeps its test placement and never changes an
-instance's.
+frames edited (`modify`, in its own axes, as they are), **Place Instance** places another on them (`adaptive_place`, the frames
+taken as the project's, each adaptive point without a test frame of its own getting the definition's: `Definition::completed`).
+While it replays an instance, the document evaluates the test placement on the project's axes as that instance has them in its
+own (`FamilyEditor::project`, from `Model::component_project` when Replay Instance is pressed): its modelling view, Properties,
+the contextual tab and Move, Copy and Rotate see the instance as the project evaluates it (`Model::component_adaptive_evaluation`),
+a point on the project's axes included. Its plan and elevation views still draw the test placement on the family's own axes, as
+a copy standing unturned in a scratch project, and Place Instance places its copy unturned: for a family with a point on the
+project's axes, that copy is built on the project's axes as they are, not as the replayed instance has them. Without a replay, and once Capture Placement ends one, the document takes the
+family's own axes. The test placement and each instance's placement are independent snapshots; saving a family keeps its test
+placement and never changes an instance's.
 
 ## Placing and reshaping instances
 
@@ -285,8 +291,10 @@ that is an adaptive component (a panel already on the nodes) or the node's own f
 are on, outside it where the top turns clockwise and inside where it turns the other way (some 70 mm on a 6 by 4 m mass 9 m
 tall whose top turns 45°), and a pick puts the point a pixel shows on the plane of the triangle at the pixel's middle; so the
 face's own point is where the line of sight through the node meets the plane of one of its triangles within a pixel of the
-node, in the strip it crosses or one either side. Another element, another face of the mass, or a part of the face further off
-that leans out over the node still hides it. A click away
+node, in the strip it crosses or one either side. In perspective, close to a big mass, one end of a face, and so a corner of
+each of its strips, may be behind the eye: such a triangle is cut where it passes behind the eye (`view3d::NEAR` in front of
+it), as the view cuts it to draw and pick it, and what is left of it is what must come within a pixel. Another element, another
+face of the mass, or a part of the face further off that leans out over the node still hides it. A click away
 from a node puts the point on another instance's point, a face or the work plane. With a panel whose points are all on
 nodes selected, Modify > Divided Surface > Repeat fills its grid.
 
@@ -353,14 +361,21 @@ turn the shortest way), so they flip when the points are placed in the other ord
 point, takes the point's family axes through the instance's; Instance (z) then Host (xy) takes Z so and X from the host; Host
 (xyz) takes the host's; Host and Loop System (xyz) the host's, flipped (Z reversed, X and Y swapped) when the placed points wind
 against the family's (`frame::newell`); Global (xyz) the project's; Global (z) then Host (xy) Z up and X from the host. The
-project's axes are the project's on a turned or mirrored instance too: its placement is held in its own axes, and its evaluation
-carries the project's turned back into them (`Evaluation::project`, `Definition::evaluate_in`, `Model::component_project`).
-What is drawn of it is built on the same axes (`Family::pieces_at` takes them with its placement), so plans, sections, the 3D
-view, IFC and its box put a form through such a point where `adaptive_evaluate` reports it. Such a form turns in the instance's
-own axes as the instance turns, so copies of a family with a Global (xyz) or Host (z) then Global (xy) point share a shape only
-at one angle (`Model::shape_key` holds the angle for them, `Definition::reads_global_xy`); copies of any other family turned
-apart still share one. A plan finds each adaptive copy's heights from its own build, never another copy's
-(`Components::heights_of`).
+project's axes are the project's on a turned instance too: its placement is held in its own axes, and its evaluation carries
+the project's turned back into them (`Evaluation::project`, `Definition::evaluate_in`, `Model::component_project`). The project
+is the one the instance was placed in. A link turns the copies it brings in by its own angle and each remembers that turn
+(`Component::project_turn`, set by `link::bring` and never written to a file), so the project's axes are turned back into a
+copy by its own turn alone: a linked copy keeps its own project's axes, turned with the link, and is drawn as its own file
+draws it, turned and moved. On a mirrored instance every point's frame is drawn mirrored: X and Z as Orients to gives them, Y
+the other way. A point on a face keeps the face's X and Z, its Y reversed; a point on the project's axes takes the project's X
+and Z, its Y to the south. This is our rule, to be tried against Revit. What is drawn of an instance is built on the same axes
+(`Family::pieces_at` takes them with its placement), so plans, sections, the 3D view, IFC and its box put a form through such a
+point where `adaptive_evaluate` reports it. Such a form turns in the instance's own axes as the instance turns, so copies of a
+family with a Global (xyz) or Host (z) then Global (xy) point share a shape only at one angle (`Model::shape_key` holds the
+instance's own turn for them, its angle less a link's, `Definition::reads_global_xy`); copies of any other family turned apart
+still share one. A plan finds the heights of each copy of an adaptive family from its own build, never another copy's, whether
+it has frames of its own or stands on the family's test placement (`Components::heights_of`). The family document replays an
+instance on the same axes (Replay Instance, under [modelling as in Revit](#modelling-as-in-revit)).
 
 Three more are ours, not Revit's, for a panel whose points stand square to the surface under each yet turn together: **Host
 (z) then Instance (xy)** (`host_z_then_instance`) takes Z from the host and X from the instance, laid on the host's XY (its Y
@@ -396,8 +411,8 @@ A spline (`Operation::Spline {points, closed}`, `adaptive/spline.rs`) is Revit's
 the cubic that leaves one and reaches the next heading along the line between their neighbours (a uniform Catmull–Rom spline).
 Past an open spline's ends its points go on as the parabola through its first three or last three would, so a spline through
 three points is that parabola and one through two the straight line between them. Points a few degrees apart on a circle give a
-curve within a hair of the arc. It is drawn and built with 8 straight pieces a span (`SPLINE_STEPS`). A zero-length span, or a
-closed spline that repeats its first point, is refused.
+curve within a hair of the arc. It is drawn and built with 8 straight pieces a span (`SPLINE_STEPS`), fewer on a long one
+(`spline::steps`, below). A zero-length span, or a closed spline that repeats its first point, is refused.
 
 A point is hosted on a spline as on any line (`add_hosted_point`): its parameter runs from 0 to the number of spans, as a
 polyline's does, and its lengths are measured along 32 pieces a span; its tangent turns smoothly through the points. It is
@@ -431,17 +446,26 @@ a loop that runs counter-clockwise seen from there), and its y up it. The path's
 points stand on a divided surface's nodes, oriented to their host, stands square to the surface under each. A polyline's points
 are where the profile stands; along a spline or a Bezier, its samples, the up turned from one point's Z to the next's. The up
 doesn't turn the profile over along a piece of the path (`sweep::ups`): a point's Z, laid square to the path, is turned over
-where it faces away from the up carried from the point before. Round a closed path one piece may have to: when the up carried
-once round comes back facing away from the first point's, turning Zs over only moves that turn-over to another piece, so it
-goes on the piece into the point whose Z is furthest from the up carried into it, rather than always on the piece back to the
-first point. Where a point's Z runs with the path (within about six degrees, `SQUARE_ENOUGH`), as up a post whose points stand
-upright, the up is carried along the path by the least turn at each bend, then turned about it toward the next point that
-gives one, by what the carried up is off there times the share of the way the profile has come: the twist between two points
-that give an up is spread along the path, and round a closed path whose points give none, so is the turn the up comes back
-with. Before an open path's first point that gives one and after its last, the up is only carried. At a turn
-the profile stands halfway round it, stretched across it so the two pieces meet as a mitre; a turn sharper than about 157
-degrees is refused. An open path's ends are capped; a profile with holes needs a closed path, for now. A sweep that would pass
-the per-mesh budget (4096 vertices) is refused before it is built.
+where it faces away from the up carried from the point before. An up is carried as the piece between two points sees its ends:
+by the least turn from the way the path runs at the one to the way the piece runs, then by the least turn on to the way it runs
+at the other. Seen along the piece, each of its two end sections, mitred or not, is the profile turned to the up carried so to
+the piece's way, so the turn from the up carried into a point to the point's own is the twist that piece of the solid has, where
+the path leaves a plane as where it stays in one. Round a closed path the ups may have to turn the profile over once: carried
+from the first point that gives an up round to it again, the up may come back facing away from that point's own, and turning Zs
+over only moves that turn-over from one stretch of the path to another, a stretch running from one point that gives an up to the
+next. Left on the stretch back into the first, that stretch's turn is shared between its pieces by their length, as a twist is
+(below); moved onto another, every up from its end round to the first point turned over, that stretch turns a half turn less its
+own turn instead, shared the same way, and the stretch back into the first less than a quarter turn. It goes where the longest
+piece of the stretch that takes it twists least, which is also where the worst piece round the loop twists least: a closed path
+that comes back up a post in five pieces, its points upright, leaves a turn-over of 153 degrees on the post, 31 degrees a piece,
+rather than twisting one piece elsewhere 119. Where a point's Z runs with the path (within about six degrees, `SQUARE_ENOUGH`),
+as up a post whose points stand upright, the up is carried, then turned about the path toward the next point that gives one, by
+what the carried up is off there times the share of the way the profile has come: the twist between two points that give an up
+is spread along the path, each piece twisting its share of it by its length, and round a closed path whose points give none, so
+is the turn the up comes back with. Before an open path's first point that gives one and after its last, the up is only carried.
+At a turn the profile stands halfway round it, stretched across it so the two pieces meet as a mitre; a turn sharper than about
+157 degrees is refused. An open path's ends are capped; a profile with holes needs a closed path, for now. A sweep that would
+pass the per-mesh budget (4096 vertices) is refused before it is built.
 
 **Loaded profiles** (`Definition::profiles`, `LoadedProfile`), as Revit loads a profile family into a family: at most 32 in a
 family, each a name, 1 to 128 characters and unique in the family, and its loops in its own plane, in mm: its outline, then any

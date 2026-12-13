@@ -7315,7 +7315,7 @@ impl Projector {
     /// The pixel `p` shows at, and how near the camera it is (larger is nearer): mm toward the camera from the target in a
     /// parallel view; in perspective, `d² / a - d` for a point `a` in front of an eye `d` from the target, which is as near as
     /// that is at the target and, as `1 / a` is, runs straight across the picture of a plane. Behind the eye, not a number.
-    fn at(&self, p: P3) -> (f64, f64, f64) {
+    pub(crate) fn at(&self, p: P3) -> (f64, f64, f64) {
         let d = sub(p, self.target);
         let (x, y, z) = (dot(d, self.right), dot(d, self.up), dot(d, self.back));
         match self.eye {
@@ -7359,7 +7359,7 @@ impl Projector {
 
     /// The parts of triangle `p` at least [`NEAR`] in front of the eye, each as the weights of its corners on `p`'s: the
     /// triangle itself where it all is, none where none of it is.
-    fn in_front(&self, p: &[P3; 3]) -> ([[P3; 3]; 2], usize) {
+    pub(crate) fn in_front(&self, p: &[P3; 3]) -> ([[P3; 3]; 2], usize) {
         const ONE: [P3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let ahead = p.map(|q| self.ahead(q) - NEAR);
         if ahead.iter().all(|a| *a >= 0.0) {

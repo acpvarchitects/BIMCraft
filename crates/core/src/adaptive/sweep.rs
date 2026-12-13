@@ -5,6 +5,8 @@
 //! outlines, or taken from the steel sections' catalogue (`profiles.rs`), as Revit loads a profile family into a family.
 //! Detail: [adaptive families](../../../../docs/areas/adaptive-families.md#sweeps).
 
+use std::f64::consts::{FRAC_PI_2, PI};
+
 use serde::{Deserialize, Serialize};
 
 use super::frame::{EPS, fallback, norm, unit};
@@ -260,15 +262,19 @@ pub fn sweep(stations: &[(P3, P3)], closed: bool, rings: &[Vec<[f64; 2]>]) -> Re
 }
 
 /// Each station's up, for a path through `points` running `alongs` (of unit length) there: the up its point gives (`given`)
-/// where it gives one, turned over where it faces away from the up carried from the station before, so the profile doesn't
-/// turn over along a piece of the path. Round a closed path one piece may have to: carrying is odd, so whether an odd or an
-/// even number of pieces turn it over doesn't depend on which given ups are turned, and when it's odd the turn over goes on
-/// the piece into the given up furthest from the up carried into it, every up after that turned over. Where a point's Z
-/// runs with the path, the up is carried along the path by the least turn at each bend, then turned about it towards the
-/// next station that gives one: by what the carried up is off there, times the share of the way between the two that the
-/// station has come, so a twist is spread along the path rather than taken in the piece into that station; so is the turn
-/// the up comes back with round a closed path that gives none. Before an open path's first station that gives one and after
-/// its last, the up is only carried. With none given, the first station's up is the one [`fallback`] picks.
+/// where it gives one, turned over where it faces away from the up carried from the station before, so the profile doesn't turn
+/// over along a piece of the path. An up is carried as the piece between two stations sees its ends, to the way the piece runs
+/// and on to the way the path runs at the other station: seen along the piece, each end section is the profile turned to the up
+/// carried so, so the turn from the up carried into a station to its own is the twist that piece of the solid has. Round a
+/// closed path one stretch may have to turn the profile over: carrying is odd, so whether an odd or an even number of pieces
+/// turn it over doesn't depend on which given ups are turned, and when it's odd the turn over goes on the stretch between two
+/// stations whose up is fixed where its pieces twist least once the twist is spread, every up from its end round to the first
+/// station that gives one turned over. Where a point's Z runs with the path, the up is carried, then turned about the path
+/// towards the next station that gives one: by what the carried up is off there, times the share of the way between the two
+/// that the station has come, so a twist is spread along the path, each piece taking its share of it by its length, rather than
+/// taken in the piece into that station; so is the turn the up comes back with round a closed path that gives none. Before an
+/// open path's first station that gives one and after its last, the up is only carried. With none given, the first station's up
+/// is the one [`fallback`] picks.
 pub(super) fn ups(points: &[P3], alongs: &[P3], given: &[Option<P3>], closed: bool) -> Vec<P3> {
     let n = alongs.len().min(points.len()).min(given.len());
     let given = &given[..n];
@@ -280,39 +286,75 @@ pub(super) fn ups(points: &[P3], alongs: &[P3], given: &[Option<P3>], closed: bo
     if n < 2 {
         return ups;
     }
+    // The way piece `k` runs, from station `k` on to the next (round from the last to the first when closed), whichever way it
+    // is walked; none where it has no length.
+    let pieces: Vec<Option<P3>> = (0..n).map(|k| unit(sub(points[(k + 1) % n], points[k])).ok()).collect();
+    // `up` at station `from` carried to station `to` by piece `k` between them, as the piece sees its two ends: by the least
+    // turn from the way the path runs at `from` to the way the piece runs, then by the least turn on to the way it runs at
+    // `to`. A least turn takes the way it starts from to the way it ends at, so an up turned about the first way comes out
+    // turned as much about the second: carrying keeps a twist about the path, which the spread below relies on. Where the
+    // piece has no length, straight from the one way to the other.
+    let across = |up: P3, from: usize, to: usize, k: usize| match pieces[k] {
+        Some(d) => carry(carry(up, alongs[from], d), d, alongs[to]),
+        None => carry(up, alongs[from], alongs[to]),
+    };
     // The station `w` steps on from the anchor, and how many steps there are: round to the anchor again when closed, else to
     // the path's end.
     let at = |w: usize| (anchor + w) % n;
     let end = if closed { n } else { n - anchor };
-    let next = |up: P3, from: usize, to: usize| {
-        let carried = carry(up, alongs[from], alongs[to]);
-        match given[to] {
-            Some(g) if dot(g, carried) < 0. => mul(g, -1.),
-            Some(g) => g,
-            None => carried,
-        }
+    // The up carried into the station `w` steps on, from the one before it; and the turn about the path from that up to the
+    // station's own, the twist the piece between them has.
+    let carried = |ups: &[P3], w: usize| across(ups[at(w - 1)], at(w - 1), at(w), at(w - 1));
+    let off = |ups: &[P3], w: usize| turn(carried(ups, w), ups[at(w)], alongs[at(w)]);
+    let next = |up: P3, to: usize| match given[to] {
+        Some(g) if dot(g, up) < 0. => mul(g, -1.),
+        Some(g) => g,
+        None => up,
     };
-    // On from the anchor (round to the station before it when closed), then back from it to the start of an open path.
+    // On from the anchor (round to the station before it when closed), then back from it to the start of an open path, each
+    // piece walked back still seen running on along the path.
     for w in 1..end {
-        ups[at(w)] = next(ups[at(w - 1)], at(w - 1), at(w));
+        ups[at(w)] = next(carried(&ups, w), at(w));
     }
     if !closed {
-        let mut after = anchor;
         for k in (0..anchor).rev() {
-            ups[k] = next(ups[after], after, k);
-            after = k;
+            ups[k] = next(across(ups[k + 1], k + 1, k, k), k);
         }
     }
+    // The stretches between two stations whose up is fixed (the anchor, each that gives one, and the anchor again round a
+    // closed path), each as the steps to its two ends, its length and its longest piece's. The stations between take the up
+    // carried to them, so a stretch twists as much as its last piece does.
+    let fixed = |w: usize| if w < end { given[at(w)].is_some() } else { closed };
+    let length = |w: usize| norm(sub(points[at(w)], points[at(w - 1)]));
+    let mut stretches = Vec::new();
+    let mut start = (closed || fixed(0)).then_some(0);
+    for w in (1..=end).filter(|w| fixed(*w)) {
+        if let Some(a) = start {
+            let (whole, longest) = (a + 1..=w).fold((0., 0.), |(whole, longest): (f64, f64), k| {
+                let l = length(k);
+                (whole + l, longest.max(l))
+            });
+            stretches.push((a, w, whole, longest));
+        }
+        start = Some(w);
+    }
     if closed {
-        // How well the up carried into each station agrees with its own (the cosine of the turn between), the piece back into
-        // the anchor last. Every other piece agrees; when that one doesn't, the piece into the given up that agrees least
-        // takes the turn over instead, if it agrees less, every up from there on turned over.
-        let agree: Vec<f64> = (1..=n).map(|w| dot(carry(ups[at(w - 1)], alongs[at(w - 1)], alongs[at(w)]), ups[at(w)])).collect();
-        if agree[n - 1] < 0. {
-            let mut over = n;
-            for w in 1..n {
-                if given[at(w)].is_some() && agree[w - 1].abs() < agree[over - 1].abs() {
-                    over = w;
+        // Every stretch but the last, back into the anchor, twists at most a quarter turn; when the last twists more, the ups go
+        // round an odd number of times and one stretch has to turn the profile over. The spread below shares a stretch's twist
+        // T between its pieces by their length, so its longest piece, l of its length L, twists |T| l / L: what leaving the
+        // turn over on the last stretch costs. Moved onto a stretch that ends at a station giving an up, every up from there on
+        // turned over, it costs that stretch (pi - |T|) l / L, and leaves the last stretch less than a quarter turn. It goes
+        // where it costs least, which is also where the worst piece round the loop twists least, since every stretch twists
+        // less without the turn over than with it.
+        let costs: Vec<(usize, f64, f64)> = stretches
+            .iter()
+            .map(|&(_, w, whole, longest)| (w, off(&ups, w).abs(), if whole > EPS { longest / whole } else { 1. }))
+            .collect();
+        if let Some(&(_, back, share)) = costs.last().filter(|c| c.1 > FRAC_PI_2) {
+            let (mut over, mut least) = (n, back * share);
+            for &(w, twisted, part) in &costs {
+                if w < n && (PI - twisted) * part < least {
+                    (over, least) = (w, (PI - twisted) * part);
                 }
             }
             for w in over..n {
@@ -320,35 +362,26 @@ pub(super) fn ups(points: &[P3], alongs: &[P3], given: &[Option<P3>], closed: bo
             }
         }
     }
-    // Between two stations whose up is fixed (the anchor, each that gives one, and the anchor again round a closed path), the
-    // up carried into the second is off its own by a turn about the path: each station between takes the share of it that it
-    // has come of the way between the two.
-    let fixed = |w: usize| if w < end { given[at(w)].is_some() } else { closed };
-    let mut from = (closed || fixed(0)).then_some(0);
-    for w in 1..=end {
-        if !fixed(w) {
-            continue;
-        }
-        if let Some(a) = from.filter(|a| w > a + 1) {
-            let run: Vec<f64> = (a + 1..=w)
-                .scan(0., |length, k| {
-                    *length += norm(sub(points[at(k)], points[at(k - 1)]));
-                    Some(*length)
-                })
-                .collect();
-            let whole = run.last().copied().unwrap_or(0.);
-            let (target, along) = (ups[at(w)], alongs[at(w)]);
-            let carried = carry(ups[at(w - 1)], alongs[at(w - 1)], along);
-            let off = dot(cross(carried, target), along).atan2(dot(carried, target));
-            if whole > EPS {
-                for (k, length) in (a + 1..w).zip(&run) {
-                    ups[at(k)] = twist(ups[at(k)], alongs[at(k)], off * length / whole);
-                }
+    // Between two stations whose up is fixed, the up carried into the second is off its own by a turn about the path: each
+    // station between takes the share of it that it has come of the way between the two, so, since carrying keeps a twist,
+    // each piece twists by its share of the stretch's length.
+    for &(a, w, whole, _) in &stretches {
+        if w > a + 1 && whole > EPS {
+            let twisted = off(&ups, w);
+            let mut come = 0.;
+            for k in a + 1..w {
+                come += length(k);
+                ups[at(k)] = twist(ups[at(k)], alongs[at(k)], twisted * come / whole);
             }
         }
-        from = Some(w);
     }
     ups
+}
+
+/// The turn about `about` (of unit length) that takes `from` to `to`, both square to it, by the right hand: radians, at most a
+/// half turn either way.
+fn turn(from: P3, to: P3, about: P3) -> f64 {
+    dot(cross(from, to), about).atan2(dot(from, to))
 }
 
 /// `v` (of unit length, square to `about`) turned `angle` radians about `about`, by the right hand.
@@ -358,7 +391,7 @@ fn twist(v: P3, about: P3, angle: f64) -> P3 {
 }
 
 /// `v` turned by the least turn that takes direction `from` to `to` (both of unit length), laid square to `to`, of unit length.
-pub(super) fn carry(v: P3, from: P3, to: P3) -> P3 {
+fn carry(v: P3, from: P3, to: P3) -> P3 {
     let axis = cross(from, to);
     let (s, c) = (norm(axis), dot(from, to));
     let turned = if s < EPS {

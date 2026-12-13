@@ -541,7 +541,7 @@ pub(crate) struct Components<'a> {
     /// What it found of each component of the model's, by where the component is: each looked up once a drawing.
     seen: HashMap<usize, Seen>,
     /// The heights of the model's components with no values of their own, over their base, by family, type and mirroring:
-    /// most of a project's, found without a key made for each. Not an adaptive one's, which its points shape.
+    /// most of a project's, found without a key made for each. Not those of an adaptive family's, which their points shape.
     plain: HashMap<(&'a str, &'a str, bool), (f64, f64)>,
     /// The points of each geometry's triangles that may be its farthest any way across or up ([`Components::extremes`]).
     extremes: BTreeMap<Key, Vec<[f64; 3]>>,
@@ -1082,9 +1082,10 @@ impl<'a> Components<'a> {
 
     /// [`Components::heights`] of a component of the model's.
     pub(crate) fn heights_of(&mut self, c: &'a Component) -> (f64, f64) {
-        // An adaptive component is shaped by its points (and, a point taking the project's axes, by its turn): its heights
-        // are its own build's, kept by its shape's key.
-        if !c.params.is_empty() || c.host.is_some() || c.adaptive.is_some() {
+        // A component of an adaptive family is shaped by its points, its own or its family's test placement (and, a point
+        // taking the project's axes, by its turn), so copies of one family and type with no values of their own may still
+        // stand apart: its heights are its own build's, kept by its shape's key (`Model::placed_by_points`).
+        if !c.params.is_empty() || c.host.is_some() || self.model.placed_by_points(c) {
             return self.heights(c);
         }
         let base = self.model.elevation(c.level) + c.offset;

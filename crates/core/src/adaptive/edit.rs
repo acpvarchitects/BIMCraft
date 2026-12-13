@@ -722,7 +722,8 @@ impl Definition {
                 *name = format!("Adaptive point {next}");
             }
         }
-        let moved = self.evaluate(&evaluation.parameters, &self.preview);
+        // Evaluated again on the axes `evaluation` takes for the project's, so the copies move as they were seen.
+        let moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
         self.move_elements(&made, by, &moved)?;
         Ok(made)
     }

@@ -66,6 +66,37 @@ fn close(a: f64, b: f64) {
     assert!((a - b).abs() <= 1e-6 * b.abs().max(1.), "{a} is not {b}");
 }
 
+/// The 60 by 100 profile the sweeps here carry, its middle on the path.
+const SQUARE: [[f64; 2]; 4] = [[-30., -50.], [30., -50.], [30., 50.], [-30., 50.]];
+
+/// Each piece's twist, in degrees about the piece, as the solid `swept` with [`SQUARE`] along `path` (round to its first point
+/// again when `closed`) has it: the turn that takes the corners of the piece's first end section onto those of its last, each
+/// seen along the piece from its own point, square to the piece. Seen so, an end section is the profile turned, whatever its
+/// mitre, so every corner turns alike: checked.
+fn twists_of(swept: &Mesh, path: &[P3], closed: bool) -> Vec<f64> {
+    let (n, corners) = (path.len(), SQUARE.len());
+    (0..if closed { n } else { n - 1 })
+        .map(|k| {
+            let k2 = (k + 1) % n;
+            let d = unit(sub(path[k2], path[k])).unwrap();
+            let seen = |station: usize, j: usize| {
+                let v = sub(swept.vertices[station * corners + j], path[station]);
+                sub(v, mul(d, dot(v, d)))
+            };
+            let (across, along) = (0..corners).fold((0., 0.), |(across, along): (f64, f64), j| {
+                let (a, b) = (seen(k, j), seen(k2, j));
+                (across + dot(cross(a, b), d), along + dot(a, b))
+            });
+            let angle = across.atan2(along);
+            for j in 0..corners {
+                let a = seen(k, j);
+                near(add(mul(a, angle.cos()), mul(cross(d, a), angle.sin())), seen(k2, j), 1e-6);
+            }
+            angle.to_degrees()
+        })
+        .collect()
+}
+
 #[test]
 fn a_profile_swept_round_a_panel_is_a_closed_frame_mitred_at_its_corners() {
     let r = evaluated(&frame_panel_sweep());
@@ -150,23 +181,27 @@ fn a_sweep_whose_path_runs_along_its_points_z_never_turns_its_profile_over() {
 #[test]
 fn a_sweep_round_a_closed_path_turns_its_profile_over_where_it_turns_most_anyway() {
     use super::sweep::sweep;
-    let up = [0., 0., 1.];
-    // Round this path the ups its points give can't all agree with the up carried from the point before, so one piece turns
-    // the profile over. On the piece back to the first point it would turn about 176 degrees and pinch the solid to 23.08e6
-    // mm³; on the piece into the last point, whose up is furthest from the one carried into it, it turns 108 and the solid
-    // holds 24.38e6 (the profile's area times the path's length is 28.97e6).
-    let square = [vec![[-30., -50.], [30., -50.], [30., 50.], [-30., 50.]]];
-    let path = [([0., 0., 0.], up), ([-1000., 0., 0.], up), ([0., -1000., 0.], up), ([0., -1000., -1000.], up)];
-    let volume = sweep(&path, true, &square).unwrap().signed_volume();
+    // Round this path, every point's Z up, the ups its points give can't all agree with the up carried from the point before,
+    // so one piece turns the profile over. Left on the piece back to the first point, it would twist that piece 145 degrees
+    // and pinch the solid to 23.08e6 mm³; it goes on the piece into the last point, whose up is furthest from the one carried
+    // into it, which twists 135, and the solid holds 24.38e6 (the profile's area times the path's length is 28.97e6).
+    let path: [P3; 4] = [[0., 0., 0.], [-1000., 0., 0.], [0., -1000., 0.], [0., -1000., -1000.]];
+    let solid = sweep(&path.map(|p| (p, [0., 0., 1.])), true, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &path, true);
+    for (t, want) in twists.iter().zip([9.7356, 0., -135., 35.2644]) {
+        assert!((t - want).abs() < 0.001, "{twists:?}");
+    }
+    let volume = solid.signed_volume();
     assert!((volume - 24.3773e6).abs() < 1e3, "the solid holds {volume} mm³");
 }
 
 #[test]
 fn a_sweep_round_a_closed_path_whose_points_give_no_up_spreads_its_twist_over_every_piece() {
-    use super::sweep::{carry, ups};
-    // Eight pieces of a metre round a loop that isn't flat (two out along x, across, back, up, back, across and down): an up
-    // carried once round it comes back turned about the path, here by about 51 degrees. Spread round it, each piece twists
-    // an eighth of that, rather than the piece back to the first point all of it.
+    use super::sweep::{sweep, ups};
+    // Eight pieces of a metre round a loop that isn't flat (two out along x, across, back, up, back, across and down), each
+    // point's Z the way the path runs there, so that none gives an up: an up carried once round it comes back turned a quarter
+    // round about the path. Spread round it, each piece of the solid twists an eighth of that, rather than the piece back to
+    // the first point all of it, and every up stays square to the path.
     let points: [P3; 8] = [
         [0., 0., 0.],
         [1000., 0., 0.],
@@ -185,39 +220,133 @@ fn a_sweep_round_a_closed_path_whose_points_give_no_up_spreads_its_twist_over_ev
             unit(add(a, b)).unwrap()
         })
         .collect();
-    let ups = ups(&points, &alongs, &[None; 8], true);
-    let twists: Vec<f64> = (0..n)
-        .map(|k| {
-            let (along, up) = (alongs[(k + 1) % n], ups[(k + 1) % n]);
-            let carried = carry(ups[k], alongs[k], along);
-            dot(cross(carried, up), along).atan2(dot(carried, up)).to_degrees()
-        })
-        .collect();
+    let stations: Vec<(P3, P3)> = points.iter().copied().zip(alongs.iter().copied()).collect();
+    let solid = sweep(&stations, true, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &points, true);
     let whole: f64 = twists.iter().sum();
-    assert!(whole.abs() > 45., "the path turns its up {whole} degrees once round: {twists:?}");
+    assert!((whole.abs() - 90.).abs() < 0.01, "the path turns its up {whole} degrees once round: {twists:?}");
     for t in &twists {
         assert!((t - whole / 8.).abs() < 0.01, "{twists:?} don't each take an eighth of {whole} degrees");
     }
-    for (up, along) in ups.iter().zip(&alongs) {
+    for (up, along) in ups(&points, &alongs, &[None; 8], true).iter().zip(&alongs) {
         assert!((norm(*up) - 1.).abs() < 1e-9 && dot(*up, *along).abs() < 1e-9, "{up:?} is no up square to the path");
     }
 }
 
 #[test]
 fn a_sweep_spreads_the_twist_between_two_points_that_give_an_up_by_how_far_along_each_point_is() {
-    use super::sweep::ups;
-    // A straight open path along x, its second point's up Z and its fifth's Y, the others giving none: the up turns a quarter
-    // round between the two, each point between taking the share of it that it has come of their 4 m (1 m and 3 m), and is
-    // carried on unturned before the first and after the last.
+    use super::sweep::sweep;
+    // A straight open path along x, its second point's Z up and its fifth's Y, the others' along the path, so that they give
+    // none: the up turns a quarter round between the two, each piece between twisting the share of it that it has of their
+    // 4 m (1 m, 2 m and 1 m), and is carried on unturned before the first and after the last.
     let points = [0., 500., 1500., 3500., 4500., 5000.].map(|x| [x, 0., 0.]);
-    let mut given = [None; 6];
-    given[1] = Some([0., 0., 1.]);
-    given[4] = Some([0., 1., 0.]);
-    let ups = ups(&points, &[[1., 0., 0.]; 6], &given, false);
-    assert_eq!(ups.len(), 6);
-    for (up, degrees) in ups.iter().zip([0., 0., 22.5, 67.5, 90., 90.]) {
+    let mut zs = [[1., 0., 0.]; 6];
+    zs[1] = [0., 0., 1.];
+    zs[4] = [0., 1., 0.];
+    let stations: Vec<(P3, P3)> = points.iter().copied().zip(zs).collect();
+    let solid = sweep(&stations, false, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &points, false);
+    for (t, want) in twists.iter().zip([0., -22.5, -45., -22.5, 0.]) {
+        assert!((t - want).abs() < 1e-6, "{twists:?}");
+    }
+    // Each section's y, the profile's 100, along the up there: Z at the second point, Y at the fifth.
+    for (k, degrees) in [0., 0., 22.5, 67.5, 90., 90.].into_iter().enumerate() {
         let a = f64::to_radians(degrees);
-        near(*up, [0., a.sin(), a.cos()], 1e-9);
+        near(unit(sub(solid.vertices[4 * k + 3], solid.vertices[4 * k])).unwrap(), [0., a.sin(), a.cos()], 1e-9);
+    }
+}
+
+#[test]
+fn an_open_sweep_carries_its_up_back_by_each_piece_before_the_first_point_that_gives_one() {
+    use super::sweep::sweep;
+    // Along x, then y, then up z, then back along -x and -y: the first three points' Zs run with the path there and give no
+    // up, the last three's are up. Before the fourth point, the first that gives one, the up is only carried, back along each
+    // piece as the piece sees its two ends, so no piece twists at all. Carried straight from one point's way to the next's,
+    // the second and third pieces would twist 19.5 degrees, one each way.
+    let points: [P3; 6] = [[0., 0., 0.], [1000., 0., 0.], [1000., 1000., 0.], [1000., 1000., 1000.], [0., 1000., 1000.], [0., 0., 1000.]];
+    let r = std::f64::consts::FRAC_1_SQRT_2;
+    let zs: [P3; 6] = [[1., 0., 0.], [r, r, 0.], [0., r, r], [0., 0., 1.], [0., 0., 1.], [0., 0., 1.]];
+    let stations: Vec<(P3, P3)> = points.iter().copied().zip(zs).collect();
+    let solid = sweep(&stations, false, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &points, false);
+    assert!(twists.iter().all(|t| t.abs() < 1e-6), "{twists:?}");
+}
+
+#[test]
+fn a_sweep_round_a_closed_path_leaves_its_turn_over_on_a_post_that_shares_it_between_its_pieces() {
+    use super::sweep::sweep;
+    // Out from the top of a post 2 m high and back to its foot, then up it again in five pieces, every point's Z up: up the
+    // post the Zs run with the path and give no up. The ups come round an odd number of times, so one stretch turns the
+    // profile over. Left on the post, its 153 degrees are shared between the post's five pieces, 31 each; moved onto the
+    // piece into the third point, which twists 61 anyway, it would twist that piece 119 and pinch the solid to 42.0e6 mm³.
+    // So no piece twists more than those 61 degrees, and the solid holds about the profile's area times the path's length.
+    let path: [P3; 8] = [
+        [0., 0., 2000.],
+        [-2000., -1000., 1000.],
+        [-2000., 0., 2000.],
+        [0., 0., 0.],
+        [0., 0., 400.],
+        [0., 0., 800.],
+        [0., 0., 1200.],
+        [0., 0., 1600.],
+    ];
+    let solid = sweep(&path.map(|p| (p, [0., 0., 1.])), true, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &path, true);
+    assert!(twists.iter().all(|t| t.abs() < 62.), "{twists:?}");
+    assert!(twists[3..].iter().all(|t| (t - twists[3]).abs() < 1e-6 && t.abs() > 30.), "the post's pieces share it alike: {twists:?}");
+    let length: f64 = (0..8).map(|k| norm(sub(path[(k + 1) % 8], path[k]))).sum();
+    let (volume, ideal) = (solid.signed_volume(), 60. * 100. * length);
+    assert!((volume / ideal - 1.).abs() < 0.03, "the solid holds {volume} mm³, not about {ideal}");
+}
+
+#[test]
+fn a_sweep_measures_each_pieces_twist_as_its_solid_has_it_where_the_path_turns_out_of_its_plane() {
+    use super::sweep::sweep;
+    // A closed path that turns out of its plane at every point, every point's Z up and giving an up. Measured as each piece
+    // sees its two ends, the ups go round an even number of times, so no piece need turn the profile over, and none does.
+    // Carried straight from one point's way to the next's, as if the piece between weren't there, they would seem to go round
+    // an odd number of times, and turning them over from the fourth point on would twist two pieces 103 and 120 degrees.
+    let closed: [P3; 6] = [
+        [-1000., -1000., 1000.],
+        [1000., -1000., 2000.],
+        [2000., 2000., 1000.],
+        [1000., 2000., -1000.],
+        [-1000., -1000., -1000.],
+        [0., 0., -2000.],
+    ];
+    let solid = sweep(&closed.map(|p| (p, [0., 0., 1.])), true, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &closed, true);
+    assert!(twists.iter().all(|t| t.abs() < 90.), "{twists:?}");
+    // Along an open one, every piece into a point that gives an up twists less than a quarter turn: the piece from the third
+    // point to the fourth 37 degrees, where, its ups carried straight from one point's way to the next's, it would seem to
+    // twist 69 and twist 143, its middle a tenth of the profile.
+    let open: [P3; 6] =
+        [[2000., -1000., 1000.], [2000., 0., -2000.], [-2000., 1000., 0.], [1000., 1000., 0.], [-1000., 0., 0.], [1000., -1000., -2000.]];
+    let solid = sweep(&open.map(|p| (p, [0., 0., 1.])), false, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &open, false);
+    assert!(twists.iter().all(|t| t.abs() < 90.) && twists[2].abs() < 45., "{twists:?}");
+}
+
+#[test]
+fn a_sweeps_ups_stay_square_to_the_path_on_pieces_of_no_length_and_where_no_point_gives_one() {
+    use super::sweep::ups;
+    // Every count of stations from none to five, apart or on top of one another (pieces of no length), open and closed, with
+    // ups given at some or at none: each up of unit length and square to the way the path runs there.
+    let along = [1., 0., 0.];
+    let some = [Some([0., 1., 0.]), None, Some([0., 0., -1.]), None, Some([0., -1., 0.])];
+    for count in 0..=5 {
+        for apart in [0., 1000.] {
+            let points: Vec<P3> = (0..count).map(|k| [apart * k as f64, 0., 0.]).collect();
+            for given in [some[..count].to_vec(), vec![None; count]] {
+                for closed in [false, true] {
+                    let got = ups(&points, &vec![along; count], &given, closed);
+                    assert_eq!(got.len(), count);
+                    for up in &got {
+                        assert!((norm(*up) - 1.).abs() < 1e-9 && dot(*up, along).abs() < 1e-9, "{up:?} of {count} {apart} apart");
+                    }
+                }
+            }
+        }
     }
 }
 

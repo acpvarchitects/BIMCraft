@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::divided::{DividedSurface, Grid, Layout, MAX_DIVISIONS, PointHost, Spacing, stations};
+use super::divided::{DividedSurface, Grid, Layout, MAX_DIVISIONS, PointHost, Spacing, shows_own_face, stations};
 use super::four_point_panel;
 use crate::engine::Session;
 use crate::model::{Element, Id, Model};
@@ -430,7 +430,10 @@ fn a_node_is_hidden_by_what_stands_in_front_of_it_and_never_by_its_own_twisted_f
         "mass",
         json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "top": [[-536, 2707], [3707, -1536], [6536, 1293], [2293, 5536]], "height": 9000}),
     )["id"]);
-    let made = run(&mut s, "divide_surface", json!({"mass": mass, "faces": [0], "u": {"number": 10}, "v": {"number": 10}}));
+    // Eleven rows up: a row of nodes on a strip's edge stands on the ruled surface the strips are cut from, so the rows are
+    // counted so as to fall between edges for any likely number of strips (`massing::STRIPS`, 16 now; ten rows would all fall
+    // on edges at 20), and these counts hold if it changes.
+    let made = run(&mut s, "divide_surface", json!({"mass": mass, "faces": [0], "u": {"number": 10}, "v": {"number": 11}}));
     let g = grid(&s, id(&made["ids"][0]));
     // Hidden Line draws the mass opaque, so at a node a strip more than a pixel's worth in front of it shows, not the grid's lines.
     run(&mut s, "visual_style", json!({"style": "hidden_line"}));
@@ -451,30 +454,40 @@ fn a_node_is_hidden_by_what_stands_in_front_of_it_and_never_by_its_own_twisted_f
     // From the south, square to the face's foot: what stands in front of a node is its own face's strip, no more.
     let south = Camera { azimuth: -90.0, elevation: 0.0, scale: 0.08, target: [3000.0, 0.0, 4500.0], width: 640, height: 800, lens: None };
     let own = behind(&s, &south);
-    assert!(own.len() >= 10, "{} nodes behind their face's strips", own.len());
+    assert!(own.len() >= 5, "{} nodes behind their face's strips", own.len());
     for &(i, j, _, owner, at) in &own {
         assert!(owner == mass && g.shows_face(i, j, &south, at), "node ({i}, {j}): {at:?} is its own face as drawn");
     }
-    // From high in the east, another face of the mass, or its top, stands metres in front of most of the face's nodes; and at
-    // the face's foot a pixel may show its own bottom strip aslant, which a pick puts on the plane of the triangle at the
-    // pixel's middle: some 200 mm in front of node (3, 0) here.
+    // Aslant, a pixel shows a strip further in front of its node, up to some 200 mm here, and dozens of nodes are behind their
+    // own strips more than 50 mm: each is still taken, wherever the camera is moved a little.
+    for (dx, dy, scale) in [(0.0, 0.0, 0.08), (-20.0, 12.0, 0.05), (16.0, -8.0, 0.1)] {
+        let aslant =
+            Camera { azimuth: -60.0, elevation: 15.0, scale, target: [3000.0 + dx, dy, 4500.0], width: 640, height: 800, lens: None };
+        let own = behind(&s, &aslant);
+        assert!(own.len() >= 20, "{} nodes behind their face's strips, aslant at {scale} px/mm", own.len());
+        for &(i, j, _, owner, at) in &own {
+            assert!(owner == mass && g.shows_face(i, j, &aslant, at), "node ({i}, {j}): {at:?} is its own face as drawn, aslant");
+        }
+    }
+    // From high in the east, another face of the mass, or its top, stands metres in front of most of the face's nodes above
+    // its foot; and at the foot, a pixel may show the face's own bottom strip aslant, which a pick puts on the plane of the
+    // triangle at the pixel's middle, a few hundred mm in front of the node, or nothing in front of it, as the camera moves.
     let east =
         Camera { azimuth: -20.0, elevation: 60.0, scale: 0.05, target: [3000.0, 1500.0, 4500.0], width: 900, height: 900, lens: None };
-    let (mut others, mut foot) = (0, 0);
+    let mut others = 0;
     for (i, j, q, owner, at) in behind(&s, &east) {
         // A node where the face turns away from the camera isn't shown.
         if owner != mass || !g.node(i, j).is_some_and(|f| dot(f.z, east.toward(q)) > 0.0) {
             continue;
         }
-        if in_front(&east, at, q) > 500.0 {
+        if j == 0 && (1..10).contains(&i) {
+            assert!(g.shows_face(i, j, &east, at), "node ({i}, {j}): {at:?} is its own bottom strip, aslant");
+        } else if j > 0 && in_front(&east, at, q) > 500.0 {
             others += 1;
             assert!(!g.shows_face(i, j, &east, at), "node ({i}, {j}): {at:?} is on another face of the mass, in front of it");
-        } else if j == 0 && (1..10).contains(&i) {
-            foot += 1;
-            assert!(g.shows_face(i, j, &east, at), "node ({i}, {j}): {at:?} is its own bottom strip, aslant");
         }
     }
-    assert!(others >= 20 && foot >= 1, "{others} nodes behind another face of the mass, {foot} at its foot behind its own strip");
+    assert!(others >= 20, "{others} nodes behind another face of the mass");
     // A block in front of the face's foot hides the nodes behind it.
     let block =
         id(&run(&mut s, "mass", json!({"boundary": [[2000, -3000], [4000, -3000], [4000, -2500], [2000, -2500]], "height": 3000}))["id"]);
@@ -483,6 +496,54 @@ fn a_node_is_hidden_by_what_stands_in_front_of_it_and_never_by_its_own_twisted_f
     for (i, j, _, _, at) in blocked {
         assert!(!g.shows_face(i, j, &south, at), "node ({i}, {j}): the block at {at:?} stands in front of it");
     }
+}
+
+#[test]
+fn a_node_seen_close_up_in_perspective_is_never_hidden_by_its_own_twisted_face_where_that_passes_behind_the_eye() {
+    use crate::graphics::Look;
+    use crate::view3d::{FILM, Scene};
+    let mut s = Session::new();
+    // A tower 30 m square and 120 m high, its top turned 30° clockwise about its middle: the 3D view draws its south face in
+    // flat strips off the ruled surface its nodes are on.
+    let mass = id(&run(
+        &mut s,
+        "mass",
+        json!({"boundary": [[0, 0], [30000, 0], [30000, 30000], [0, 30000]], "top": [[-5490, 9510], [20490, -5490], [35490, 20490], [9510, 35490]], "height": 120000}),
+    )["id"]);
+    // Eleven rows up, as in the test before, so that the rows fall between the strips' edges.
+    let made = run(&mut s, "divide_surface", json!({"mass": mass, "faces": [0], "u": {"number": 10}, "v": {"number": 11}}));
+    let surface = id(&made["ids"][0]);
+    let g = grid(&s, surface);
+    run(&mut s, "visual_style", json!({"style": "hidden_line"}));
+    // Through a 35 mm lens, the eye 8 m from the point it looks at: the face's east edge, and so a corner of each of its strips,
+    // is behind the eye, and the 3D view draws and picks what of each strip is in front of it, which some nodes' pixels show a
+    // few hundred mm in front of them.
+    let scale = 1200.0 * 35.0 / FILM / 8000.0;
+    let cam =
+        Camera { azimuth: -30.0, elevation: 10.0, scale, target: [15000.0, 0.0, 20000.0], width: 1200, height: 1200, lens: Some(35.0) };
+    for corner in [[30000.0, 0.0, 0.0], [20490.0, -5490.0, 120000.0]] {
+        assert!(cam.project(corner).0.is_nan(), "{corner:?} is behind the eye");
+    }
+    let scene = Scene::new(&s.model);
+    let shown = scene.render_in(&cam, &[], &Look::of_3d(&s.model));
+    // Each node whose pixel shows something more than 50 mm (the window's slack) in front of it: its own face's strip, which
+    // hides nothing of it.
+    let mut own = 0;
+    for (i, j, q) in g.points() {
+        // A node where the face turns away from the camera isn't shown.
+        if !g.node(i, j).is_some_and(|f| dot(f.z, cam.toward(q)) > 0.0) {
+            continue;
+        }
+        let (x, y, _) = cam.project(q);
+        let Some(hit) = scene.surface_in(&shown, &cam, (x, y)) else { continue };
+        let at = hit.at;
+        if in_front(&cam, at, q) > 50.0 {
+            own += 1;
+            let taken = hit.id == mass && shows_own_face(&s.model, surface, i, j, &cam, at);
+            assert!(taken, "node ({i}, {j}): {at:?} is its own face as drawn");
+        }
+    }
+    assert!(own >= 5, "{own} nodes behind their face's strips");
 }
 
 /// The divided surfaces of mass `mass`, by face.

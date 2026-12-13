@@ -351,7 +351,12 @@ fn bring(to: &mut Model, l: &crate::model::Link, from: &Model) -> Result<BTreeMa
         if matches!(other.elements.get(*id), Some(Element::Level(_))) {
             continue;
         }
-        let e = transformed("link", &other, *id, &motion, &all)?;
+        let mut e = transformed("link", &other, *id, &motion, &all)?;
+        // A component keeps the axes of the project it was placed in, which an adaptive point may take: it says how much of
+        // its angle is the link's turn, so it is turned back by its own turn alone (`Model::component_project`).
+        if let Element::Component(c) = &mut e {
+            c.project_turn += angle;
+        }
         other.elements.insert(*id, e);
     }
     // Its shared nested instances' elements stand where their hosts now do (T6b).

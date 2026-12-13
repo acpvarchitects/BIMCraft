@@ -349,7 +349,9 @@ impl BimApp {
         ed.document.refused = None;
         ed.saved_as(ed.draft());
         if let Some(d) = &ed.adaptive {
-            if apply_placement && let Some(id) = ed.replay {
+            // Its frames as they are: the document evaluated them on the instance's axes (`FamilyEditor::project`), as the
+            // project evaluates the instance.
+            if apply_placement && let Some(id) = ed.replaying() {
                 self.run("modify", json!({"id":id,"adaptive":d.preview}));
             }
             // The test frames are taken as the project's, so a captured context builds where it was captured.

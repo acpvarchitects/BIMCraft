@@ -2524,6 +2524,12 @@ pub struct Component {
     /// Placed components whose authored host voids cut this occurrence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub void_cuts: Vec<Guid>,
+    /// How many degrees of `angle` the turn of a link that brought it in is (`link::bring` turns it by the link's angle and
+    /// adds that here): 0 for a project's own components, never written to a file nor read from one. An adaptive point that
+    /// takes the project's axes takes those of the project it was placed in, so a linked copy keeps its own project's axes,
+    /// turned with the link, and is drawn as its own file draws it, turned and moved ([`Model::component_project`]).
+    #[serde(skip)]
+    pub project_turn: f64,
 }
 
 /// A stair from `level` up to `top_level` (or `height` mm), climbing from the middle of its first
@@ -7120,11 +7126,14 @@ impl Model {
     }
 
     /// The project's axes in component `c`'s own, which its adaptive points that orient to the project take: its placement is
-    /// held in its own axes, so the project's are turned back into them (and mirrored with it). They depend on its angle and
-    /// its mirroring alone, so they are had wherever it stands.
+    /// held in its own axes, so the project's are turned back into them (and mirrored with it: their X and Z kept, their Y
+    /// the other way, so a mirrored copy draws them with Y to the south). The project is the one it was placed in: a copy a
+    /// link brought in is turned back by its own turn alone, its angle less the link's (`Component::project_turn`), so it keeps
+    /// its own project's axes, turned with the link. They depend on that turn and its mirroring alone, so they are had
+    /// wherever it stands.
     pub fn component_project(&self, c: &Component) -> Result<crate::adaptive::Frame, String> {
-        // Its own axes as `component_axes` turns them, at the project's origin.
-        let axes = crate::adaptive::Frame::default().transformed([0.; 3], [0., 0., c.angle])?;
+        // Its own axes as `component_axes` turns them in its own project, at that project's origin.
+        let axes = crate::adaptive::Frame::default().transformed([0.; 3], [0., 0., c.angle - c.project_turn])?;
         crate::adaptive::Frame::default().into_local(axes, c.mirrored)
     }
 
@@ -7147,10 +7156,11 @@ impl Model {
     }
 
     /// What component `c`'s shape in its own axes is built from: its family, type, mirroring, and of its own values those its
-    /// family evaluates, with its adaptive placement, and its angle where a point of its family takes the project's X and Y
+    /// family evaluates, with its adaptive placement, and its own turn where a point of its family takes the project's X and Y
     /// ([`crate::adaptive::Definition::reads_global_xy`]), which stand turned back by it in its own axes
-    /// ([`Model::component_project`]); copies of any other family turned apart still share one shape. Paint, phase,
-    /// design-option and project parameters' values live in `params` too, but no form reads them
+    /// ([`Model::component_project`]): its angle less the turn of a link that brought it in (`Component::project_turn`), so a
+    /// linked copy is keyed, and built, on the turn it has in its own project. Copies of any other family turned apart still
+    /// share one shape. Paint, phase, design-option and project parameters' values live in `params` too, but no form reads them
     /// ([`crate::family::Family::values`] reads its own parameters by name), so copies differing only in them, as an IFC's
     /// copies of one shape do, are built once. It must hold every input of [`crate::family::Family::values`] and of a build:
     /// GEO-2g-2's index keeps a component's key while its element's revision is unchanged, so an input read from elsewhere in
@@ -7162,8 +7172,9 @@ impl Model {
             c.params.iter().filter(|(name, _)| family.parameters.iter().any(|p| p.name == **name)).collect::<BTreeMap<_, _>>()
         });
         let turned = family.and_then(|f| f.adaptive.as_ref()).is_some_and(|d| d.reads_global_xy());
+        let own_turn = c.angle - c.project_turn;
         let values =
-            if turned { serde_json::to_string(&(&params, &c.adaptive, c.angle)) } else { serde_json::to_string(&(&params, &c.adaptive)) };
+            if turned { serde_json::to_string(&(&params, &c.adaptive, own_turn)) } else { serde_json::to_string(&(&params, &c.adaptive)) };
         (c.family.clone(), c.type_name.clone(), c.mirrored, values.unwrap_or_default())
     }
 

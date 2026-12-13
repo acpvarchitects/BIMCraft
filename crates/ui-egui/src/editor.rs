@@ -652,7 +652,9 @@ pub(crate) struct FamilyEditor {
     pub(crate) adaptive: Option<bimcraft_core::adaptive::Definition>,
     /// The adaptive modelling view's camera, tool and selection.
     pub(crate) modeller: crate::adaptive_view::Modeller,
-    replay: Option<bimcraft_core::model::Id>,
+    /// The instance Replay Instance replays, and the project's axes in its own (`Model::component_project`), which the
+    /// document evaluates on while it replays it ([`FamilyEditor::project`]).
+    replay: Option<(bimcraft_core::model::Id, bimcraft_core::adaptive::Frame)>,
     preview_params: BTreeMap<String, Value>,
     /// Associate Family Parameter, open on a row of Properties its "=" was pressed on.
     pub(crate) associating: Option<crate::adaptive_editor::Associating>,
@@ -1053,13 +1055,16 @@ impl FamilyEditor {
 
     /// Replay Instance: the test placement becomes the placement, the type and the instance parameters of the instance it was
     /// opened from (held in `model`), to see that instance as it is (deformed, or not building) or to start modelling from it;
-    /// Apply to Instance gives it back. Whether there was one to replay.
+    /// Apply to Instance gives it back. Its placement is held in its own axes, so the document takes the project's axes as
+    /// the instance has them there ([`FamilyEditor::project`]), and a point that orients to the project stands as it does in
+    /// the project. Whether there was one to replay.
     pub(crate) fn replay_from(&mut self, model: &Model) -> bool {
         let Some(id) = self.source else { return false };
         let Some(bimcraft_core::model::Element::Component(c)) = model.elements.get(id) else { return false };
+        let Ok(project) = model.component_project(c) else { return false };
         let Some(d) = self.adaptive.as_mut() else { return false };
         d.preview = c.adaptive.clone().unwrap_or_default();
-        self.replay = Some(id);
+        self.replay = Some((id, project));
         self.preview_params = c.params.clone();
         self.picked = self.types.iter().position(|(n, _)| n == &c.type_name).unwrap_or(0);
         true
@@ -1072,7 +1077,14 @@ impl FamilyEditor {
 
     /// The instance it was opened on, replaying its placement, if any.
     pub(crate) fn replaying(&self) -> Option<bimcraft_core::model::Id> {
-        self.replay
+        self.replay.map(|(id, _)| id)
+    }
+
+    /// The axes an adaptive family's document evaluates its test placement on as the project's, which its points that orient
+    /// to the project take: the family's own, or, while it replays an instance, the project's in that instance's own axes, as
+    /// the project evaluates the instance (`Model::component_adaptive_evaluation`).
+    pub(crate) fn project(&self) -> bimcraft_core::adaptive::Frame {
+        self.replay.map(|(_, project)| project).unwrap_or_default()
     }
 
     /// Why it can't be made, if something said so.

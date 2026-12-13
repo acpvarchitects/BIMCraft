@@ -154,13 +154,14 @@ fn host(kind: &str) -> Value {
         _ => json!({"type":"frame","point":"p1"}),
     }
 }
-/// Every element of the family, with its properties, and the test placement; Associate Family Parameter, when an "=" of one
-/// of them was pressed.
+/// Every element of the family, with its properties, and the test placement evaluated on `project`, the axes the document
+/// takes for the project's (`FamilyEditor::project`); Associate Family Parameter, when an "=" of one of them was pressed.
 pub(crate) fn show(
     ui: &mut Ui,
     definition: &mut Option<Definition>,
     values: &BTreeMap<String, Val>,
     params: &[(String, Holds)],
+    project: Frame,
 ) -> Option<Associating> {
     if definition.is_none() {
         ui.label(t("An adaptive family's points are placed where each instance is clicked, as Revit's Generic Model Adaptive."));
@@ -227,7 +228,7 @@ pub(crate) fn show(
             }
         }
     });
-    let report = d.evaluate(values, &d.preview);
+    let report = d.evaluate_in(values, &d.preview, project);
     ui.separator();
     ui.label(RichText::new(t("Evaluation and host references")).strong());
     for id in &report.order {
@@ -587,8 +588,9 @@ fn measured(m: adaptive::Measurement) -> (&'static str, Holds) {
 
 /// An element's properties as Revit's palette groups them, each number, Yes/No and material with Revit's "=" to tie it to one
 /// of the family's `params`. A point: Constraints (its Work Plane, where it is along its line, and how it is turned as `values`
-/// evaluate it; its offsets and rotations are in its relationship, `node_properties`), Adaptive Component (Point, Number, Show Placement Number, Orients to, Constrained),
-/// Graphics (Show Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data.
+/// evaluate it on `project`, the axes the document takes for the project's; its offsets and rotations are in its relationship,
+/// `node_properties`), Adaptive Component (Point, Number, Show Placement Number, Orients to, Constrained), Graphics (Show
+/// Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data.
 /// Associate Family Parameter, when an "=" was pressed.
 pub(crate) fn point_properties(
     ui: &mut Ui,
@@ -597,6 +599,7 @@ pub(crate) fn point_properties(
     id: &str,
     values: &BTreeMap<String, Val>,
     params: &[(String, Holds)],
+    project: Frame,
 ) -> Option<Associating> {
     use crate::editor::document::group;
     let mut asked = None;
@@ -627,7 +630,7 @@ pub(crate) fn point_properties(
     }
     let kind = d.point_type(id)?;
     // Its axes where it is now (an instance replayed may turn them): the angles about X, then Y, then Z from the family's.
-    let angles = match d.evaluate(values, &d.preview).values.get(id) {
+    let angles = match d.evaluate_in(values, &d.preview, project).values.get(id) {
         Some(Evaluated::Point { frame }) => Some(frame.rotations()),
         _ => None,
     };

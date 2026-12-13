@@ -395,6 +395,126 @@ fn a_plan_finds_each_adaptive_copys_heights_by_its_own_shape() {
 }
 
 #[test]
+fn a_plan_finds_the_heights_of_each_copy_on_its_familys_test_placement_by_its_own_shape() {
+    // Copies placed with no frames of their own (`component`) stand on the family's test placement, yet copies turned apart
+    // stand apart where a point takes the project's X: Host (z) then Global (xy) lays the project's east on the point's slope,
+    // which leans back to the south. Turned 0, the triangle's corner along X stays level and the one along Y rises, so it
+    // stands over the plan's cut plane at 1.2 m; turned a quarter, the project's east is the copy's south, down the slope, so
+    // the corner along X dips under the cut plane. The plan draws the second cut and leaves the first out, whichever it
+    // comes to first, though both are of one family and type with no values of their own.
+    let mut d = triangle_on(OrientsTo::HostZThenGlobal);
+    let slope = Frame::from_z([0., 0., 1400.], [0., -(0.75f64.sqrt()), 0.5], [1., 0., 0.]).unwrap();
+    for node in &mut d.nodes {
+        if let Operation::Point { host: Host::Adaptive { frame, .. }, .. } = &mut node.operation {
+            *frame = slope;
+        }
+    }
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Slope", "types": {"A": {}}, "adaptive": d}));
+    let copy = |s: &mut Session, x: f64, angle: f64| -> Id {
+        run(s, "component", json!({"family": "Slope", "at": [x, 0], "angle": angle}))["id"].as_u64().unwrap()
+    };
+    for first_flat in [true, false] {
+        let mut s = s.clone();
+        let (flat, dipping) = if first_flat {
+            let flat = copy(&mut s, 0., 0.);
+            (flat, copy(&mut s, 5000., 90.))
+        } else {
+            let dipping = copy(&mut s, 5000., 90.);
+            (copy(&mut s, 0., 0.), dipping)
+        };
+        assert!(component(&s, flat).adaptive.is_none() && component(&s, dipping).adaptive.is_none(), "on the test placement");
+        let bottom = |id: Id| drawn_corners(&s, component(&s, id)).iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+        let top = |id: Id| drawn_corners(&s, component(&s, id)).iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
+        assert!((bottom(flat) - 1400.).abs() < 1e-6 && (top(flat) - 2766.0254).abs() < 1e-3, "{} to {}", bottom(flat), top(flat));
+        assert!((bottom(dipping) - 533.9746).abs() < 1e-3 && (top(dipping) - 1900.).abs() < 1e-6);
+        let drawn = drawn_in_plan(&s, component(&s, flat).level);
+        assert!(drawn.contains(&dipping), "the copy turned a quarter reaches under the cut plane: {drawn:?}");
+        assert!(!drawn.contains(&flat), "the copy turned 0 stands over it: {drawn:?}");
+    }
+}
+
+#[test]
+fn a_mirrored_copys_point_on_the_projects_axes_draws_its_x_east_and_its_y_south() {
+    // On a mirrored instance every point's frame is drawn mirrored: its X and Z as Orients to gives them, its Y the other way.
+    // A point on the project's axes takes the project's X and Z, its Y to the south: the triangle's corner 1 m along the point's
+    // X stands 1 m east of it, the one 1 m along its Y 1 m south, as drawn and as `adaptive_evaluate` reports, the copy turned
+    // 37 degrees or not at all.
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Global", "types": {"A": {}}, "adaptive": triangle_on(OrientsTo::Global)}));
+    let at = [2000., 3000., 0.];
+    for angle in [37., 0.] {
+        let what = format!("mirrored, turned {angle}");
+        let id = place(&mut s, "Global", at, angle, true);
+        let report = run(&mut s, "adaptive_evaluate", json!({"id": id}));
+        let c = component(&s, id);
+        assert!(c.mirrored, "{what}");
+        // The report is in the copy's own axes, unmirrored: drawn, its y turns about its x and its axes turn into the project's.
+        let axes = s.model.component_axes(c).unwrap();
+        let flip = |p: P3| [p[0], -p[1], p[2]];
+        let reported = |node: &str| -> Frame {
+            let value = &report["evaluation"]["values"][node];
+            serde_json::from_value(value["frame"].clone()).unwrap_or_else(|e| panic!("{what}: {node}'s frame: {e}: {value}"))
+        };
+        let p1 = reported("p1");
+        near(axes.point(flip(p1.origin)), at);
+        near(axes.vector(flip(p1.x)), [1., 0., 0.]);
+        near(axes.vector(flip(p1.y)), [0., -1., 0.]);
+        near(axes.vector(flip(p1.z)), [0., 0., 1.]);
+        near(axes.point(flip(reported("q").origin)), [3000., 3000., 0.]);
+        near(axes.point(flip(reported("r").origin)), [2000., 2000., 0.]);
+        // Drawn, the form has its corners there, and up 500 over them; where its evaluation has them.
+        let drawn = drawn_corners(&s, c);
+        for corner in [[2000., 3000., 0.], [3000., 3000., 0.], [2000., 2000., 0.], [3000., 3000., 500.], [2000., 2000., 500.]] {
+            assert!(drawn.iter().any(|p| norm(sub(*p, corner)) < 1e-6), "{what}: no corner drawn at {corner:?}: {drawn:?}");
+        }
+        same_corners(&what, &drawn, &evaluated_corners(&s, c));
+    }
+}
+
+#[test]
+fn a_linked_copy_on_its_projects_axes_is_drawn_as_its_own_file_draws_it_turned_with_the_link() {
+    // A copy of a family whose point takes the project's axes, turned 37 degrees in its own project, and that project linked
+    // turned a quarter. The copy keeps the axes of the project it was placed in, turned with the link
+    // (`Component::project_turn`): drawn through the link, it is the image of what its own file draws, turned a quarter about
+    // the link's origin, in plans and sections, in its evaluation and in the 3D view; not built again on this project's east.
+    let mut theirs = Session::new();
+    run(&mut theirs, "family", json!({"name": "Global", "types": {"A": {}}, "adaptive": triangle_on(OrientsTo::Global)}));
+    let id = place(&mut theirs, "Global", [2000., 1000., 0.], 37., false);
+    let own = drawn_corners(&theirs, component(&theirs, id));
+    assert!(own.iter().any(|p| norm(sub(*p, [3000., 1000., 0.])) < 1e-6), "east of the point in its own file: {own:?}");
+    let path = std::env::temp_dir().join(format!("bimcraft-orients-link-{}.bimcraft", std::process::id()));
+    let path = path.to_string_lossy().into_owned();
+    run(&mut theirs, "save", json!({"path": path}));
+    let mut s = Session::new();
+    let linked = run(&mut s, "link", json!({"path": path, "angle": 90}));
+    let _ = std::fs::remove_file(&path);
+    assert!(linked.get("id").is_some(), "{linked}");
+    let seen = crate::link::seen(&s.model);
+    let (copy, c) = seen
+        .elements
+        .iter()
+        .find_map(|(id, e)| match e {
+            Element::Component(c) if crate::link::is_linked(*id) => Some((*id, c)),
+            _ => None,
+        })
+        .expect("the linked copy");
+    assert_eq!(c.project_turn, 90., "the link's turn");
+    assert_eq!(component(&theirs, id).project_turn, 0., "its own project's copy");
+    // A quarter turn about the link's origin: (x, y) to (-y, x).
+    let image: Vec<P3> = own.iter().map(|p| [-p[1], p[0], p[2]]).collect();
+    let drawn: Vec<P3> = seen.component_pieces(c).into_iter().flat_map(|p| p.tris.into_iter().flatten()).collect();
+    same_corners("linked, as plans draw it", &drawn, &image);
+    let r = seen.component_adaptive_evaluation(c).unwrap();
+    let Some(Evaluated::Form { mesh, .. }) = r.values.get("form") else { panic!("a form: {:?}", r.values.keys()) };
+    let axes = seen.component_axes(c).unwrap();
+    let evaluated: Vec<P3> = mesh.triangles().into_iter().flatten().map(|p| axes.point(p)).collect();
+    same_corners("linked, as evaluated", &evaluated, &image);
+    let scene: Vec<P3> = crate::view3d::solids(&seen).iter().filter(|x| x.owner() == copy).flat_map(|x| x.corners()).collect();
+    same_corners("linked, in the 3D view", &scene, &image);
+}
+
+#[test]
 fn copies_turned_apart_are_built_each_on_its_own_turn_where_a_point_takes_the_projects_axes() {
     // Two copies alike but for where they stand share one shape. One of them turned (`rotate`), a form on a point that takes
     // the project's X and Y stands otherwise in its own axes, so each copy is built on its own turn: as drawn, in one 3D scene

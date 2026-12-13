@@ -712,7 +712,8 @@ pub struct Evaluation {
     #[serde(default)]
     pub instance: Frame,
     /// The project's axes in the placement's: what Global and Host Z then Global orient to. A family's own in the family; a
-    /// component's turned back by its angle (and mirrored with it), since its placement is held in its own axes.
+    /// component's turned back by its own turn (and mirrored with it), since its placement is held in its own axes: its angle,
+    /// less the turn of a link that brought it in (`Model::component_project`).
     #[serde(default)]
     pub project: Frame,
     /// Which way the family's placement points wind and which way the placed ones do (each a Newell normal); none when there

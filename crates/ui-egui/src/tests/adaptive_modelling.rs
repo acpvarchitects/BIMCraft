@@ -340,6 +340,79 @@ fn edit_family_on_a_deformed_instance_shows_the_family_straight_until_it_is_repl
     assert!(z[2] < 0.999 && z[2] > 0.9, "{z:?}");
 }
 
+/// A family of a placement point that takes the project's axes, Global (xyz), and a triangle on it (the point, 1 m along its X
+/// and 1 m along its Y) extruded 500 up: a form that stands as the project's axes do.
+fn on_the_projects_axes() -> Definition {
+    use bimcraft_core::adaptive::{Appearance, Frame, Node, OrientsTo, Transform};
+    use bimcraft_core::family::Expr;
+    let node = |id: &str, operation: Operation| Node { id: id.into(), name: id.into(), operation, appearance: Appearance::default() };
+    let on_p1 = |offset: [f64; 3]| Operation::Point {
+        host: Host::Frame { point: "p1".into() },
+        transform: Transform { offset: offset.map(Expr::Number), ..Transform::default() },
+    };
+    let p1 = Host::Adaptive { number: 1, frame: Frame::at([0.; 3]), orients: OrientsTo::Global };
+    let nodes = vec![
+        node("p1", Operation::Point { host: p1, transform: Transform::default() }),
+        node("q", on_p1([1000., 0., 0.])),
+        node("r", on_p1([0., 1000., 0.])),
+        node("loop", Operation::Polyline { points: vec!["p1".into(), "q".into(), "r".into()], closed: true }),
+        node("form", Operation::Extrude { chain: "loop".into(), distance: Expr::Number(500.), direction: Some([0., 0., 1.]) }),
+    ];
+    Definition { nodes, ..Definition::default() }
+}
+
+#[test]
+fn replay_instance_evaluates_the_family_on_the_instances_axes_as_the_project_does() {
+    // A copy of a family whose point takes the project's axes, turned a quarter in the project. It holds its placement in its
+    // own axes, so the document, replaying it, takes the project's axes as the copy has them there: the project's east is the
+    // copy's -Y. Point for point, the document evaluates what the project does, and Properties says point 1 is turned a
+    // quarter back; before the replay, on the family's own axes, it is not turned at all.
+    let mut h = app("");
+    h.set_size(vec2(1800., 1000.));
+    let family = json!({"name": "Global", "types": {"A": {}}, "adaptive": on_the_projects_axes()});
+    h.state_mut().session.execute("family", &family).unwrap();
+    let turned = json!({"family": "Global", "placements": [{"adaptive": {"frames": {"1": {"origin": [2000, 3000, 0]}}}, "angle": 90}]});
+    let id = serde_json::from_value(h.state_mut().session.execute("adaptive_place", &turned).unwrap()["ids"][0].clone()).unwrap();
+    h.state_mut().selection = vec![id];
+    h.state_mut().edit_family("Global");
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.modeller.selection = vec!["p1".into()];
+    }
+    h.run();
+    assert!(h.query_by_label("Rotation Z").is_some(), "Properties says how the point is turned");
+    assert_eq!(h.query_all_by_label("-90.00°").count(), 0, "on the family's own axes, unturned");
+    assert_eq!(h.state().active_family().map(|ed| ed.project()), Some(bimcraft_core::adaptive::Frame::default()));
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.modeller.selection = vec!["p1".into()];
+    }
+    h.run();
+    let ed = h.state().active_family().unwrap();
+    assert_eq!(ed.replaying(), Some(id));
+    let d = ed.adaptive.as_ref().unwrap();
+    let document = d.evaluate_in(&ed.values(), &d.preview, ed.project());
+    let m = &h.state().session.model;
+    let Some(Element::Component(c)) = m.elements.get(id) else { panic!("the copy") };
+    assert_eq!(ed.project(), m.component_project(c).unwrap());
+    let project = m.component_adaptive_evaluation(c).unwrap();
+    let point_frame = |r: &bimcraft_core::adaptive::Evaluation, point: &str| match r.values.get(point) {
+        Some(Evaluated::Point { frame }) => *frame,
+        other => panic!("{point}: {other:?}"),
+    };
+    for point in ["p1", "q", "r"] {
+        let (a, b) = (point_frame(&document, point), point_frame(&project, point));
+        for (u, v) in [(a.origin, b.origin), (a.x, b.x), (a.y, b.y), (a.z, b.z)] {
+            assert!((0..3).all(|k| (u[k] - v[k]).abs() < 1e-9), "{point}: the document has {a:?}, the project {b:?}");
+        }
+    }
+    // In the copy's own axes, 1 m along the project's east is 1 m along its -Y.
+    let (p1, q) = (point_frame(&document, "p1"), point_frame(&document, "q"));
+    let along = [q.origin[0] - p1.origin[0], q.origin[1] - p1.origin[1], q.origin[2] - p1.origin[2]];
+    assert!(along[0].abs() < 1e-9 && (along[1] + 1000.).abs() < 1e-9 && along[2].abs() < 1e-9, "{along:?}");
+    assert!(h.query_all_by_label("-90.00°").count() > 0, "Properties: point 1 turned a quarter back, as the copy has the project's axes");
+}
+
 #[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();

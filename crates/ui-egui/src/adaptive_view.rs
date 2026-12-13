@@ -232,9 +232,10 @@ fn number(d: &Definition, id: &str) -> Option<u32> {
     })
 }
 
-/// The points and the lines selected.
-pub(crate) fn selected(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>) -> (Vec<String>, Vec<String>) {
-    let r = d.evaluate(values, &d.preview);
+/// The points and the lines selected, `d` evaluated on `project`, the axes it takes for the project's
+/// (`FamilyEditor::project`).
+pub(crate) fn selected(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>, project: Frame) -> (Vec<String>, Vec<String>) {
+    let r = d.evaluate_in(values, &d.preview, project);
     let points = m.selection.iter().filter(|id| r.origin(id).is_some()).cloned().collect();
     let lines = m.selection.iter().filter(|id| matches!(r.values.get(id.as_str()), Some(Evaluated::Curve { .. }))).cloned().collect();
     (points, lines)
@@ -283,9 +284,10 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
     }
 }
 
-/// Where the points of what is selected are, on average: the centre Rotate turns about.
-pub(crate) fn selection_centre(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>) -> Option<P3> {
-    let r = d.evaluate(values, &d.preview);
+/// Where the points of what is selected are, on average, `d` evaluated on `project` as [`selected`]: the centre Rotate turns
+/// about.
+pub(crate) fn selection_centre(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>, project: Frame) -> Option<P3> {
+    let r = d.evaluate_in(values, &d.preview, project);
     let mut points: Vec<P3> = Vec::new();
     for id in &m.selection {
         match r.values.get(id.as_str()) {
@@ -384,21 +386,24 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
     }
 }
 
-/// The modelling view, `size` points, over definition `d` evaluated with `values`, what is `hidden` for now neither drawn nor
-/// picked.
+/// The modelling view, `size` points, over definition `d` evaluated with `values` on `project`, the axes it takes for the
+/// project's (the family's own, or a replayed instance's: `FamilyEditor::project`), what is `hidden` for now neither drawn
+/// nor picked.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn show(
     ui: &mut Ui,
     d: &mut Definition,
     planes: Planes,
     m: &mut Modeller,
     values: &BTreeMap<String, Val>,
+    project: Frame,
     size: egui::Vec2,
     hidden: &Hidden,
 ) {
     if m.depth <= 0. {
         m.depth = 300.;
     }
-    let mut r = d.evaluate(values, &d.preview);
+    let mut r = d.evaluate_in(values, &d.preview, project);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     m.rect = rect;
     let mut cam = match m.camera {
@@ -486,7 +491,7 @@ pub(crate) fn show(
             }
             Drag::Box(_) => {}
         }
-        r = d.evaluate(values, &d.preview);
+        r = d.evaluate_in(values, &d.preview, project);
     }
     if response.drag_stopped() {
         // A box let go selects what it takes: Ctrl adds it to the selection, Shift takes it away, else it is the selection.
@@ -636,7 +641,7 @@ pub(crate) fn show(
         m.selection.clear();
     }
     m.selection.retain(|id| d.nodes.iter().any(|n| &n.id == id));
-    let r = d.evaluate(values, &d.preview);
+    let r = d.evaluate_in(values, &d.preview, project);
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
 }

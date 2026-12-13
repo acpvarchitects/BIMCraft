@@ -16,7 +16,9 @@ where its line cuts it and never fills it in poché (`section` leaves masses out
 `view3d::crossings`, a lofted one's lines from `massing::section_lines`, the cut of its skin of triangles, joined end to end); 3D draws
 a straight one as a slab and a lofted one as `massing::tris`, a closed skin turned out (two triangles on a side whose twin
 edges are parallel, which makes it flat; a side that twists is cut into `massing::STRIPS` strips up its height, so a twisted loft's volume
-in 3D and IFC is a percent or two off the exact one (over it where the top turns clockwise, under it where it turns the other way), while the areas and volumes the model reports are exact),
+in 3D and IFC is off the exact one, the more the further its top turns and the longer and narrower its footprint: about 2% for a 6 by 4 m
+footprint turned 45°, 3.4% turned 90°, some 16% for a slab ten times as long as it is wide turned 90° (over it where the top turns
+clockwise, under it where it turns the other way), while the areas and volumes the model reports are exact),
 see-through by `graphics::MASS_TRANSPARENCY` unless the view's graphics say otherwise (`Look::with` starts a mass's override there, so a
 project with masses never takes its plain shortcut). Show Mass (`show_mass`, MH) is `graphics {hide|show: [mass]}` on one view.
 `Model::mass_slices` is the levels it crosses, from its base up to, not including, its top, each with how far the mass goes up from

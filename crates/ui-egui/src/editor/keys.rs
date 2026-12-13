@@ -388,8 +388,8 @@ impl BimApp {
                 ed.last_tool = None;
             }
             "Rotate" => {
-                let values = ed.values();
-                let centre = ed.adaptive.as_ref().and_then(|d| adaptive_view::selection_centre(d, &ed.modeller, &values));
+                let (values, project) = (ed.values(), ed.project());
+                let centre = ed.adaptive.as_ref().and_then(|d| adaptive_view::selection_centre(d, &ed.modeller, &values, project));
                 if let Some(centre) = centre.filter(|_| !ed.modeller.selection.is_empty()) {
                     ed.modeller.tool = Draw::Rotate { centre, start: None };
                     ed.last_tool = None;

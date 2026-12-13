@@ -29,7 +29,7 @@ use crate::engine::Session;
 use crate::geom::P2;
 use crate::ids::{Changed, Guid, Id};
 use crate::model::{Component, Element, MAX_COORD, Mass, Model, TOL};
-use crate::view3d::{Camera, P3, add, cross, dot, mul, sub};
+use crate::view3d::{Camera, P3, add, cross, dot, mul, sub, weighed};
 
 /// The category of a divided surface, as `Element::category` names it.
 pub const CATEGORY: &str = "dividedsurface";
@@ -279,8 +279,10 @@ impl Grid {
     /// that stand off the ruled surface its nodes are on, the more the bigger the face and its turn and the more aslant the
     /// line of sight, and a pick puts the point a pixel shows on the plane of the triangle at the pixel's middle: so the face's
     /// own point is where the line of sight through the node meets the plane of one of its triangles that comes within
-    /// [`PIXEL`] of the node on screen, of the strip the line crosses the face in nearest the node or one either side. A part
-    /// of the face further off that leans out over the node hides it.
+    /// [`PIXEL`] of the node on screen, of the strip the line crosses the face in nearest the node or one either side. In
+    /// perspective, of a triangle that passes behind the eye, what must come within a pixel is what is left of it once cut
+    /// [`NEAR`](crate::view3d::NEAR) in front of the eye, as the processor and the card cut it to draw and pick it. A part of
+    /// the face further off that leans out over the node hides it.
     pub fn shows_face(&self, i: u32, j: u32, cam: &Camera, at: P3) -> bool {
         self.face_points(i, j, cam).unwrap_or_default().iter().any(|p| norm(sub(*p, at)) <= ON_FACE)
     }
@@ -289,7 +291,8 @@ impl Grid {
     /// may show at the node's pixel ([`Grid::shows_face`]); none where the node is off the picture.
     fn face_points(&self, i: u32, j: u32, cam: &Camera) -> Option<Vec<P3>> {
         let q = self.point(i, j)?;
-        let (x, y, _) = cam.project(q);
+        let project = cam.projector();
+        let (x, y, _) = project.at(q);
         let toward = cam.toward(q);
         let length = norm(toward);
         if !(x.is_finite() && y.is_finite() && length.is_finite() && length > 0.0) {
@@ -308,9 +311,20 @@ impl Grid {
             None => ((self.v.get(j as usize)? * strips as f64) as usize).min(strips - 1),
         };
         let here = P2(x, y);
-        let on_screen = |p: P3| {
-            let (x, y, _) = cam.project(p);
-            P2(x, y)
+        // Whether triangle `t` comes within a pixel of the node on screen as the view draws it: in perspective, the one or two
+        // triangles its part in front of the eye makes (`Projector::in_front`, as the processor and the card cut it), none where
+        // all of it is behind the eye; in a parallel view, the triangle itself. One that covers no area on screen, which the
+        // processor skips, is none.
+        let near = |t: &[P3; 3]| {
+            let (parts, count) = project.in_front(t);
+            parts.iter().take(count).any(|part| {
+                let seen = weighed(t, part).map(|p| {
+                    let (x, y, _) = project.at(p);
+                    P2(x, y)
+                });
+                let [a, b, c] = seen;
+                seen.iter().all(|s| s.is_finite()) && (b - a).cross(c - a).abs() > 1e-12 && off(here, seen) <= PIXEL
+            })
         };
         // In perspective, only in front of the eye, which is `length` off.
         let parallel = cam.eye().is_none();
@@ -318,10 +332,7 @@ impl Grid {
             .iter()
             .enumerate()
             .filter(|&(n, _)| (n / 2).abs_diff(strip) <= 1)
-            .filter(|&(_, t)| {
-                let seen = [on_screen(t[0]), on_screen(t[1]), on_screen(t[2])];
-                seen.iter().all(|s| s.is_finite()) && off(here, seen) <= PIXEL
-            })
+            .filter(|&(_, t)| near(t))
             .filter_map(|(_, t)| plane_meets(q, along, t))
             .filter(|t| parallel || *t < length)
             .map(|t| add(q, mul(along, t)))

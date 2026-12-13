@@ -12449,6 +12449,7 @@ fn import_mesh(s: &mut Session, p: &Value) -> R {
             panel: None,
             face_paint: Vec::new(),
             void_cuts: Vec::new(),
+            project_turn: 0.0,
         }));
         families.push(name);
         components.push(id);

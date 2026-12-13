@@ -266,7 +266,8 @@ pub fn plumb(bottom: &[P2], top: &[P2], f: usize) -> bool {
 /// How many strips up its height a side that isn't flat is cut into. A side is flat when its twin edges are parallel (a sheared
 /// or a tapered mass), and two triangles are it; one that twists is a curved patch, and each strip of two triangles lies a little
 /// off it: outside it where the top turns clockwise, inside where it turns the other way. shortcut: the error shrinks as
-/// 1/strips (under 2% of the volume for a 45° turn); raise it if a loft needs finer.
+/// 1/strips and grows with the turn and with how long and narrow the outline is (about 2% of the volume for a 6 by 4 m outline
+/// turned 45°, 3.4% turned 90°, 16% for a slab ten times as long as wide turned 90°); raise it if a loft needs finer.
 const STRIPS: usize = 16;
 
 /// How many strips a lofted mass of `n` corners cuts each side that twists into: [`STRIPS`], fewer when it has very many.
