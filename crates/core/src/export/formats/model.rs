@@ -1,6 +1,6 @@
 //! The model in 3D: IFC4, IFC4.3 and IFC2x3 (`ifc::export_as`) and glTF binary (`gltf::export`, what the default 3D view shows, links and all).
 
-use super::super::{Content, Ctx, Family, Format, Options, Out, Prepared, Takes};
+use super::super::{Content, Ctx, Family, Format, Omission, Options, Out, Prepared, Takes};
 use crate::model::Model;
 
 /// The one model a model format writes.
@@ -40,6 +40,10 @@ impl Format for Ifc {
     }
     fn takes(&self) -> &'static [Takes] {
         &[Takes::Model]
+    }
+    fn omissions(&self, items: &[Prepared]) -> Vec<Omission> {
+        let count = model(items).map_or(0, |m| m.rare("facelinework").len());
+        if count == 0 { Vec::new() } else { vec![Omission { category: "facelinework".into(), format: self.label().into(), count }] }
     }
     fn write(&self, items: &[Prepared], options: &Options, _: &Ctx) -> Result<Vec<Out>, String> {
         Ok(vec![Out { suffix: None, bytes: crate::ifc::export_as(model(items)?, options.ifc_origin, self.0).into_bytes() }])

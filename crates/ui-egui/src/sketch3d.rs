@@ -65,10 +65,18 @@ impl Plane {
     }
 
     fn path(&self, points: Vec<P2>) -> Vec<Pos2> {
+        self.path_with(points, &self.cam.projection())
+    }
+
+    fn path_with(&self, points: Vec<P2>, project: &impl Fn([f64; 3]) -> (f64, f64, f64)) -> Vec<Pos2> {
+        let screen = |world| {
+            let (x, y, _) = project(world);
+            self.screen_pixel(x, y)
+        };
         if let Surface::Survey(chart) = &self.surface {
-            return chart.lift_path(&points, 100.0).into_iter().map(|world| self.project(world)).collect();
+            return chart.lift_path(&points, 100.0).into_iter().map(screen).collect();
         }
-        points.into_iter().map(|q| self.screen(q)).collect()
+        points.into_iter().map(|q| screen(self.surface.world(q))).collect()
     }
 
     fn project(&self, world: [f64; 3]) -> Pos2 {
@@ -171,6 +179,9 @@ impl BimApp {
         let sk = self.sketch.as_ref().filter(|sk| sk.plan == sheet)?;
         match sk.of {
             Of::Survey { host, face, .. } => self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.into())),
+            Of::FaceLinework { host, face, .. } => {
+                self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.developed().into()))
+            }
             Of::Profile(id) => Surface::of_wall(&self.session.model, id),
             _ if sheet != Sheet::View3D => None,
             Of::Edit(id) => self.session.model.sketch_plane(id).map(Surface::Plan),
@@ -212,7 +223,9 @@ impl BimApp {
             Of::Edit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
             Of::Floor(level) | Of::Ceiling(level) | Of::Roof(level) | Of::Shaft(level) | Of::Ramp(level) => (Some(level), None),
             Of::RampEdit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
-            Of::Survey { .. } | Of::Region { .. } | Of::Form { .. } | Of::Profile(_) | Of::RoofProfile(_) => (None, None),
+            Of::Survey { .. } | Of::FaceLinework { .. } | Of::Region { .. } | Of::Form { .. } | Of::Profile(_) | Of::RoofProfile(_) => {
+                (None, None)
+            }
         };
         let Some(level) = level else { return on_lines(&[]) };
         let sketch = snap::Sketch { view: level, lines: &sk.lines, editing };
@@ -289,7 +302,9 @@ impl BimApp {
         let wanted = match sk.drag {
             Some(Drag::Grip(from)) => plane.grip(from).1,
             Some(Drag::Box(_)) => true,
-            None => matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick),
+            None => {
+                matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick) || !self.passive && matches!(self.tool, Tool::PlaceFaceDxf(_))
+            }
         };
         let cursor = hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| match sk.drag {
             Some(Drag::Grip(from)) => self.snapped_grip(&m, &plane, raw, from),
@@ -344,6 +359,15 @@ impl BimApp {
                 let text = m.with_unit(last.dist(c));
                 crate::canvas::tag(p, plane.screen(c) + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, text);
             }
+        }
+        if let (Tool::PlaceFaceDxf(placement), Surface::Survey(chart), Some(anchor)) = (&self.tool, &plane.surface, cursor)
+            && let Ok((curves, _)) = placement.place(chart, anchor)
+        {
+            let stroke = Stroke::new(2.0, pal().accent);
+            let project = plane.cam.projection();
+            let shapes: Vec<_> = curves.into_iter().map(|curve| Shape::line(plane.path_with(curve.points(), &project), stroke)).collect();
+            p.extend(shapes);
+            p.circle_stroke(plane.screen(anchor), 4.0, Stroke::new(1.5, pal().accent));
         }
     }
 
@@ -466,6 +490,22 @@ impl BimApp {
             Tool::SketchLine(_) | Tool::SketchPick => {
                 let p = self.snap3(m, plane, raw, &self.sketch_from(), mods.shift);
                 self.sketch_click(m, p, raw, reach, under, mods);
+            }
+            Tool::PlaceFaceDxf(placement) => {
+                let Surface::Survey(chart) = &plane.surface else { return };
+                if self.passive {
+                    return;
+                }
+                let anchor = self.snap3(m, plane, raw, &self.sketch_from(), mods.shift);
+                let placed = placement.place(chart, anchor);
+                let Some(sk) = &mut self.sketch else { return };
+                match placed.and_then(|(curves, skipped)| sk.add_dxf(curves).map(|()| skipped)) {
+                    Ok(skipped) => {
+                        self.status = Status { text: crate::cad::FaceDxfPlacement::notice(skipped).unwrap_or_default(), error: false };
+                        self.tool = Tool::Modify;
+                    }
+                    Err(text) => self.status = Status { text, error: true },
+                }
             }
             &Tool::Vertex { delete } => self.vertex_click(None, raw, reach, delete),
             Tool::Split | Tool::Trim(_) | Tool::TrimTo { .. } | Tool::Offset => {

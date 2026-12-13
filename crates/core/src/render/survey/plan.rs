@@ -9,7 +9,7 @@ use std::{
 
 use crate::face::FaceId;
 use crate::geom::{self, P2};
-use crate::graphics::Look;
+use crate::graphics::{Detail, Look};
 use crate::model::{Element, Guid, Id, Model, TOL};
 use crate::rooms::Rooms;
 use crate::shared::Identity;
@@ -20,12 +20,12 @@ use crate::walls::{Plane, convex_pieces};
 
 use super::super::Drawing;
 
-type Bounds = [P2; 2];
+pub(in crate::render) type Bounds = [P2; 2];
 
-struct Surface {
-    ring: Vec<P2>,
-    plane: Plane,
-    bounds: Bounds,
+pub(in crate::render) struct Surface {
+    pub(in crate::render) ring: Vec<P2>,
+    pub(in crate::render) plane: Plane,
+    pub(in crate::render) bounds: Bounds,
 }
 
 impl Surface {
@@ -33,7 +33,7 @@ impl Surface {
         (ring.len() >= 3 && geom::area(&ring).abs() > 1e-6).then(|| Self { bounds: bounds(&ring), ring, plane })
     }
 
-    fn from_triangle(triangle: [P3; 3], heights: RangeInclusive<f64>, crop: Option<Bounds>) -> Option<Self> {
+    pub(in crate::render) fn from_triangle(triangle: [P3; 3], heights: RangeInclusive<f64>, crop: Option<Bounds>) -> Option<Self> {
         let plane = Plane::of(&triangle)?;
         let ring = triangle.map(|p| P2(p[0], p[1]));
         let ring = geom::clip(&ring, |p| plane.at(p) - heights.start());
@@ -139,17 +139,17 @@ impl Cache {
     }
 }
 
-fn bounds(ring: &[P2]) -> Bounds {
+pub(in crate::render) fn bounds(ring: &[P2]) -> Bounds {
     ring.iter().fold([P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY)], |[a, b], p| {
         [P2(a.0.min(p.0), a.1.min(p.1)), P2(b.0.max(p.0), b.1.max(p.1))]
     })
 }
 
-fn overlaps([a, b]: Bounds, [c, d]: Bounds) -> bool {
+pub(in crate::render) fn overlaps([a, b]: Bounds, [c, d]: Bounds) -> bool {
     a.0 <= d.0 && b.0 >= c.0 && a.1 <= d.1 && b.1 >= c.1
 }
 
-fn own_roof(e: &Element, level: Guid) -> bool {
+pub(in crate::render) fn own_roof(e: &Element, level: Guid) -> bool {
     matches!(e, Element::Roof(r) if r.level == level)
 }
 
@@ -170,6 +170,156 @@ fn can_cover(m: &Model, e: &Element, level: Guid, range: &PlanRange) -> bool {
     top_candidate(m, e, level, range)
         || e.run().is_some()
         || matches!(e, Element::Component(_) | Element::Stair(_) | Element::Ramp(_) | Element::Railing(_) | Element::Toposolid(_))
+}
+
+/// Projection shared by drawings attached to surfaces in a floor plan or reflected ceiling plan.
+pub(in crate::render) struct Projection<'a> {
+    pub(in crate::render) level: Guid,
+    pub(in crate::render) range: PlanRange,
+    pub(in crate::render) crop: Option<Bounds>,
+    pub(in crate::render) look: &'a Look,
+    pub(in crate::render) detail: Detail,
+    pub(in crate::render) up: bool,
+}
+
+impl Projection<'_> {
+    pub(in crate::render) fn heights(&self, roof: bool) -> RangeInclusive<f64> {
+        if self.up { self.range.cut..=self.range.top } else { self.range.depth - TOL..=if roof { f64::INFINITY } else { self.range.cut } }
+    }
+
+    pub(in crate::render) fn projects(&self, m: &Model, e: &Element) -> bool {
+        if self.up {
+            // A sloping slab can project only part of its underside into the reflected view's height range.
+            let soffit_in_range = |(ring, plane, _): (Vec<P2>, Plane, Plane)| {
+                ring.iter().any(|&p| plane.at(p) >= self.range.cut) && ring.iter().any(|&p| plane.at(p) <= self.range.top)
+            };
+            let bottom = match e {
+                Element::Ceiling(c) => m.elevation(c.level) + c.offset,
+                Element::Floor(f) => return m.floor_prisms(f).into_iter().any(soffit_in_range),
+                Element::Roof(r) => return m.roof_prisms(r).into_iter().any(soffit_in_range),
+                Element::Beam(_) => match m.run_geom(e) {
+                    Some(beam) => beam.z_span().0,
+                    None => return false,
+                },
+                _ if e.column().is_some() => m.column_span(e).0,
+                _ => return false,
+            };
+            self.range.cut < bottom && bottom <= self.range.top
+        } else {
+            top_candidate(m, e, self.level, &self.range)
+                && !matches!(e, Element::Wall(w) if m.base_z(w) > self.range.cut || m.top_z(w) <= self.range.depth - TOL)
+        }
+    }
+
+    pub(in crate::render) fn covers(
+        &self,
+        m: &Model,
+        covered: impl Fn(Bounds) -> bool,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Vec<(Surface, bool)>> {
+        let index = m.wall_index();
+        let mut components = crate::component_geometry::Components::new(m);
+        let mut occluders = Vec::new();
+        let mut covers = Vec::new();
+        for (&id, e) in &m.elements {
+            if cancelled() {
+                return None;
+            }
+            let candidate = if self.up {
+                matches!(e, Element::Ceiling(_) | Element::Floor(_) | Element::Roof(_) | Element::Wall(_))
+                    || e.column().is_some()
+                    || e.run().is_some()
+            } else {
+                can_cover(m, e, self.level, &self.range)
+            };
+            if !candidate || !self.look.shows(id) || cover_box(m, id, e, &index).is_some_and(|b| !covered(b)) {
+                continue;
+            }
+            // A component is projected whole when visible, including the top of a form crossing the cut.
+            if let Element::Component(c) = e {
+                let (bottom, top) = components.heights(c);
+                if bottom < self.range.cut && top > self.range.depth || super::super::over_cut(m, e, &self.range, bottom) {
+                    for piece in components.pieces(c).into_iter().filter(|p| super::super::plan_draws(p, self.detail, self.range.cut)) {
+                        covers.extend(
+                            piece
+                                .tris
+                                .into_iter()
+                                .filter_map(|t| Surface::from_triangle(t, self.heights(true), self.crop))
+                                .filter(|s| covered(s.bounds))
+                                .map(|s| (s, false)),
+                        );
+                    }
+                }
+            } else {
+                occluders.push((id, e));
+            }
+        }
+        let projecting;
+        let candidates = if self.up {
+            projecting = occluders.iter().copied().filter(|(_, e)| self.projects(m, e)).collect::<Vec<_>>();
+            &projecting
+        } else {
+            &occluders
+        };
+        crate::view3d::opaque_triangles(m, candidates, &index, self.look, cancelled, |id, t| {
+            let roof = !self.up && m.elements.get(id).is_some_and(|e| own_roof(e, self.level));
+            if let Some(cover) = Surface::from_triangle(t, self.heights(roof), self.crop).filter(|s| covered(s.bounds)) {
+                covers.push((cover, roof));
+            }
+        })?;
+        // The projected triangles alone cannot cover the horizontal slice of a solid that crosses the cut plane.
+        for (id, ring) in super::super::cut_outlines(m, &occluders, self.range.cut, self.look, Some(&index)) {
+            if cancelled() {
+                return None;
+            }
+            let holes = m.elements.get(id).map(|e| m.column_holes(e)).unwrap_or_default();
+            let pieces = holes.iter().fold(vec![ring], |pieces, hole| crate::walls::minus(&pieces, hole));
+            covers.extend(
+                pieces
+                    .iter()
+                    .filter(|ring| covered(bounds(ring)))
+                    .flat_map(|ring| convex_pieces(ring))
+                    .filter_map(|ring| Surface::new(ring, Plane::flat(self.range.cut)))
+                    .map(|s| (s, false)),
+            );
+        }
+        Some(covers)
+    }
+
+    /// The nearer part of a cover hides the face, with the same millimetre tolerance as survey sections.
+    pub(in crate::render) fn nearer(&self, face_z: f64, cover_z: f64) -> f64 {
+        (if self.up { face_z - cover_z } else { cover_z - face_z }) - 1.0
+    }
+
+    pub(in crate::render) fn visible_fill(
+        &self,
+        surface: Surface,
+        own_roof: bool,
+        covers: &[(Surface, bool)],
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Vec<Vec<P2>>> {
+        let mut pieces = vec![surface.ring];
+        for (other, roof) in covers.iter().filter(|(other, _)| overlaps(surface.bounds, other.bounds)) {
+            if cancelled() {
+                return None;
+            }
+            let mut hiding = geom::clip(&other.ring, |p| self.nearer(surface.plane.at(p), other.plane.at(p)));
+            if *roof && !own_roof {
+                hiding = geom::clip(&hiding, |p| self.range.cut - other.plane.at(p));
+            }
+            if hiding.len() >= 3 && geom::area(&hiding).abs() > 1e-6 {
+                let around = bounds(&hiding);
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|p| if overlaps(bounds(&p), around) { geom::subtract_convex(&p, &hiding) } else { vec![p] })
+                    .collect();
+                if pieces.is_empty() {
+                    break;
+                }
+            }
+        }
+        Some(pieces)
+    }
 }
 
 /// Conservative plan bounds for the common covers. A solid whose bounds are not known still participates.
@@ -201,6 +351,7 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
     let look = Look::of(m, key);
     let range = m.shown_range(key);
     let crop = m.shown_crop(key);
+    let projection = Projection { level, range, crop, look: &look, detail: super::super::detail_of(m, key), up: false };
     let rooms = Rooms::new(m);
     let mut patches = Vec::new();
     for id in lookup.rare("surveyarea") {
@@ -212,18 +363,12 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
             continue;
         }
         let Some(host) = m.elements.id(area.host) else { continue };
-        let Some(e) = m.elements.get(host).filter(|e| look.shows(host) && top_candidate(m, e, level, &range)) else { continue };
-        if let Element::Wall(w) = e
-            && (m.base_z(w) > range.cut || m.top_z(w) <= range.depth - TOL)
-        {
-            continue;
-        }
+        let Some(e) = m.elements.get(host).filter(|e| look.shows(host) && projection.projects(m, e)) else { continue };
         let Some(chart) = rooms.chart(area.host, area.face) else { continue };
         let roof = own_roof(e, level);
-        let high = if roof { f64::INFINITY } else { range.cut };
         let surfaces: Vec<_> = crate::survey_area::ifc_patch(area, &chart)
             .into_iter()
-            .filter_map(|t| Surface::from_triangle(t, range.depth - TOL..=high, crop))
+            .filter_map(|t| Surface::from_triangle(t, projection.heights(roof), crop))
             .collect();
         let Some(bounds) =
             surfaces.iter().map(|s| s.bounds).reduce(|[a, b], [c, d]| [P2(a.0.min(c.0), a.1.min(c.1)), P2(b.0.max(d.0), b.1.max(d.1))])
@@ -235,61 +380,7 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
     if patches.is_empty() {
         return Some(Areas::default());
     }
-    let covered = |bounds| patches.iter().any(|p| overlaps(bounds, p.bounds));
-    let index = m.wall_index();
-    let mut components = crate::component_geometry::Components::new(m);
-    let detail = super::super::detail_of(m, key);
-    let mut occluders = Vec::new();
-    let mut covers = Vec::new();
-    for (&id, e) in &m.elements {
-        if cancelled() {
-            return None;
-        }
-        if !can_cover(m, e, level, &range) || !look.shows(id) || cover_box(m, id, e, &index).is_some_and(|b| !covered(b)) {
-            continue;
-        }
-        // A component is projected whole when visible, including the top of a form crossing the cut.
-        if let Element::Component(c) = e {
-            let (bottom, top) = components.heights(c);
-            if bottom < range.cut && top > range.depth || super::super::over_cut(m, e, &range, bottom) {
-                for piece in components.pieces(c).into_iter().filter(|p| super::super::plan_draws(p, detail, range.cut)) {
-                    covers.extend(
-                        piece
-                            .tris
-                            .into_iter()
-                            .filter_map(|t| Surface::from_triangle(t, range.depth - TOL..=f64::INFINITY, crop))
-                            .filter(|s| covered(s.bounds))
-                            .map(|s| (s, false)),
-                    );
-                }
-            }
-        } else {
-            occluders.push((id, e));
-        }
-    }
-    crate::view3d::opaque_triangles(m, &occluders, &index, &look, cancelled, |id, t| {
-        let on_roof = m.elements.get(id).is_some_and(|e| own_roof(e, level));
-        let high = if on_roof { f64::INFINITY } else { range.cut };
-        if let Some(cover) = Surface::from_triangle(t, range.depth - TOL..=high, crop).filter(|s| covered(s.bounds)) {
-            covers.push((cover, on_roof));
-        }
-    })?;
-    // The projected triangles alone cannot cover the horizontal slice of a solid that crosses the cut plane.
-    for (id, ring) in super::super::cut_outlines(m, &occluders, range.cut, &look, Some(&index)) {
-        if cancelled() {
-            return None;
-        }
-        let holes = m.elements.get(id).map(|e| m.column_holes(e)).unwrap_or_default();
-        let pieces = holes.iter().fold(vec![ring], |pieces, hole| crate::walls::minus(&pieces, hole));
-        covers.extend(
-            pieces
-                .iter()
-                .filter(|ring| covered(bounds(ring)))
-                .flat_map(|ring| convex_pieces(ring))
-                .filter_map(|ring| Surface::new(ring, Plane::flat(range.cut)))
-                .map(|s| (s, false)),
-        );
-    }
+    let covers = projection.covers(m, |b| patches.iter().any(|p| overlaps(b, p.bounds)), cancelled)?;
     let mut visible = Vec::new();
     for patch in patches {
         if cancelled() {
@@ -298,29 +389,10 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
         let mut fill = Vec::new();
         let mut top = f64::NEG_INFINITY;
         for surface in patch.surfaces {
-            let mut pieces = vec![surface.ring];
-            for (other, roof) in covers.iter().filter(|(other, _)| overlaps(surface.bounds, other.bounds)) {
-                if cancelled() {
-                    return None;
-                }
-                // More than a millimetre in front, consistent with survey occlusion in sections.
-                let mut hiding = geom::clip(&other.ring, |p| other.plane.at(p) - surface.plane.at(p) - 1.0);
-                if *roof && !patch.own_roof {
-                    hiding = geom::clip(&hiding, |p| range.cut - other.plane.at(p));
-                }
-                if hiding.len() >= 3 && geom::area(&hiding).abs() > 1e-6 {
-                    let around = bounds(&hiding);
-                    pieces = pieces
-                        .into_iter()
-                        .flat_map(|p| if overlaps(bounds(&p), around) { geom::subtract_convex(&p, &hiding) } else { vec![p] })
-                        .collect();
-                    if pieces.is_empty() {
-                        break;
-                    }
-                }
-            }
+            let plane = surface.plane;
+            let pieces = projection.visible_fill(surface, patch.own_roof, &covers, cancelled)?;
             for ring in pieces {
-                top = ring.iter().map(|&p| surface.plane.at(p)).fold(top, f64::max);
+                top = ring.iter().map(|&p| plane.at(p)).fold(top, f64::max);
                 fill.push(ring);
             }
         }

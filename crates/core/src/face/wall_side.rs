@@ -145,7 +145,9 @@ pub(super) fn lay(m: &Model, id: Id, w: &Wall, side: Face, off: f64, jambs: impl
     let mut ring = vec![a];
     ring.extend(samples(a, b, false));
     ring.extend(end);
-    ring.extend(samples(c, d, true));
+    // Sample both edges from the start. Identical stations must stay bit-for-bit equal
+    // on a rectangular developed side so the batch renderer can prove it needs no clipping.
+    ring.extend(samples(d, c, true).rev());
     ring.extend(start.into_iter().skip(1).rev());
     ring.dedup_by(|p, q| p.dist(*q) < 1e-7);
     let outline = if rightmost_start < leftmost_end { vec![ring] } else { visible_parts(&ring) };

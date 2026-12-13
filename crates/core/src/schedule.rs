@@ -158,6 +158,49 @@ pub fn named(m: &Model, name: &str) -> Option<Id> {
     })
 }
 
+pub(crate) const STONE_SCHEDULE: &str = msg!("Stone Schedule");
+pub(crate) const STONE_KIND: &str = "Stone";
+
+pub(crate) fn is_stone_schedule(sc: &Schedule) -> bool {
+    sc.category() == "surveyarea"
+        && sc
+            .filters
+            .iter()
+            .any(|f| f.field == "Kind" && f.op == Op::Equals && f.value.as_str().is_some_and(|kind| kind.eq_ignore_ascii_case(STONE_KIND)))
+}
+
+/// The saved preset, preferring a default title in any project language, including a numbered title used to avoid a collision.
+/// A sole matching definition also identifies the preset when it has a different saved title.
+pub fn stone_schedule_id(m: &Model) -> Option<Id> {
+    let lookup = m.lookup();
+    let mut matching = lookup.rare("schedule").filter_map(|id| match m.elements.get(id) {
+        Some(Element::Schedule(sc)) if is_stone_schedule(sc) => Some((id, sc.name.as_str())),
+        _ => None,
+    });
+    let first = matching.next()?;
+    let Some(second) = matching.next() else { return Some(first.0) };
+    let defaults = Language::ALL.map(|language| language.word(STONE_SCHEDULE));
+    [first, second]
+        .into_iter()
+        .chain(matching)
+        .filter_map(|(id, name)| {
+            let number = defaults
+                .iter()
+                .filter_map(|&base| {
+                    if name == base {
+                        return Some(1);
+                    }
+                    let suffix = name.strip_prefix(base)?.strip_prefix(' ')?;
+                    let number = suffix.parse::<u64>().ok()?;
+                    (number >= 2).then_some(number)
+                })
+                .min()?;
+            Some((number, id))
+        })
+        .min()
+        .map(|(_, id)| id)
+}
+
 /// The schedule of category `cat` every project has: the project's own once it's made it so, else
 /// as every project has it, named in its language.
 pub fn standard(m: &Model, cat: &str) -> (Option<Id>, Schedule) {
@@ -745,6 +788,15 @@ const OWN: &[(&str, usize, &[Own])] = &[
 /// (`selection::common`) and a tag may show. Each one's count is 0: no schedule shows them.
 const MORE: &[(&str, usize, &[Own])] = &[
     ("line", 0, &[("Line Style", Kind::Text, From::Key("style")), LENGTH]),
+    (
+        "facelinework",
+        0,
+        &[
+            ("Line Style", Kind::Text, From::Key("style")),
+            (ui_msg!("Fill Pattern"), Kind::Text, From::Key("fill")),
+            (ui_msg!("Minimum Detail Level"), Kind::Text, From::Key("detail")),
+        ],
+    ),
     ("region", 0, &[TYPE, ("Line Style", Kind::Text, From::Key("line_style"))]),
     ("detailgroup", 0, &[TYPE]),
     ("repeatingdetail", 0, &[TYPE, LENGTH]),
@@ -1428,17 +1480,18 @@ pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
         _ => sc.sort.iter().map(|s| (s.field.as_str(), s.descending)).collect(),
     };
     // Each element its filters keep: its cells, its sort fields' values, and itself.
-    let mut rows: Vec<(Vec<Value>, Vec<Value>, Id)> = Vec::new();
+    let mut rows: Vec<(Vec<Value>, Vec<NaturalKey>, Id)> = Vec::new();
     for (id, e, json) in sources(m, sc, &cat) {
         let mut row = Row { m, e, cat: &cat, json, formulas: &formulas, done: BTreeMap::new() };
         if sc.filters.iter().all(|f| keeps(f, &row.get(&f.field), kind_of(&f.field), m.units)) {
             let cells = fields.iter().map(|f| row.get(&f.name)).collect();
-            rows.push((cells, sort.iter().map(|(n, _)| sorts_as(m, &cat, n, row.get(n))).collect(), id));
+            let keys = sort.iter().map(|(n, _)| NaturalKey::of(&sorts_as(m, &cat, n, row.get(n)))).collect();
+            rows.push((cells, keys, id));
         }
     }
     rows.sort_by(|(_, a, _), (_, b, _)| {
         for ((_, down), (x, y)) in sort.iter().zip(a.iter().zip(b)) {
-            let o = natural(x, y);
+            let o = x.cmp(y);
             if o != Ordering::Equal {
                 return if *down { o.reverse() } else { o };
             }
@@ -1451,10 +1504,10 @@ pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
     });
     let (rows, ids) = if sc.grouped {
         let mut groups: Vec<(Vec<Vec<Value>>, Vec<Id>)> = Vec::new();
-        let mut last: Option<&Vec<Value>> = None;
+        let mut last: Option<&[NaturalKey]> = None;
         for (cells, keys, id) in &rows {
             match (groups.last_mut(), last) {
-                (Some((g, ids)), Some(k)) if k.iter().zip(keys).all(|(a, b)| natural(a, b) == Ordering::Equal) => {
+                (Some((g, ids)), Some(k)) if k.iter().zip(keys).all(|(a, b)| a.cmp(b) == Ordering::Equal) => {
                     g.push(cells.clone());
                     ids.push(*id);
                 }
@@ -1571,18 +1624,33 @@ pub fn natural_text(a: &str, b: &str) -> Ordering {
 }
 
 /// Numbers (and numeric text such as marks "2" and "10") by value first, then other text, in any
-/// case first.
-fn natural(a: &Value, b: &Value) -> Ordering {
-    let key = |v: &Value| {
-        let s = cell(v);
-        (s.trim().parse::<f64>().ok(), s.to_lowercase(), s)
-    };
-    match (key(a), key(b)) {
-        ((Some(x), _, _), (Some(y), _, _)) => x.total_cmp(&y),
-        ((Some(_), _, _), (None, _, _)) => Ordering::Less,
-        ((None, _, _), (Some(_), _, _)) => Ordering::Greater,
-        ((None, x, s), (None, y, t)) => x.cmp(&y).then(s.cmp(&t)),
+/// case first. Each schedule row makes its sort keys once.
+enum NaturalKey {
+    Number(f64),
+    Text { folded: String, original: String },
+}
+
+impl NaturalKey {
+    fn of(value: &Value) -> Self {
+        let original = cell(value);
+        match original.trim().parse::<f64>() {
+            Ok(number) => Self::Number(number),
+            Err(_) => Self::Text { folded: original.to_lowercase(), original },
+        }
     }
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
+            (Self::Number(_), Self::Text { .. }) => Ordering::Less,
+            (Self::Text { .. }, Self::Number(_)) => Ordering::Greater,
+            (Self::Text { folded: a, original: x }, Self::Text { folded: b, original: y }) => a.cmp(b).then_with(|| x.cmp(y)),
+        }
+    }
+}
+
+fn natural(a: &Value, b: &Value) -> Ordering {
+    NaturalKey::of(a).cmp(&NaturalKey::of(b))
 }
 
 fn cell(v: &Value) -> String {
@@ -1668,6 +1736,54 @@ mod tests {
 
     fn headings(t: &Table) -> Vec<String> {
         t.columns.iter().map(|c| heading(Units::Millimetres, c)).collect()
+    }
+
+    #[test]
+    fn cached_sort_keys_keep_the_order_of_values_and_stable_ties() {
+        let values = [
+            json!(null),
+            json!(""),
+            json!(" "),
+            json!(true),
+            json!([2, "A"]),
+            json!({"Value": "a"}),
+            json!("ä"),
+            json!("Ä"),
+            json!(2),
+            json!(" 2.0 "),
+            json!(2.0),
+            json!(10),
+            json!(u64::MAX),
+            json!("-0"),
+            json!(-0.0),
+            json!(0.0),
+            json!("NaN"),
+            json!("inf"),
+        ];
+        let original = |value: &Value| {
+            let text = cell(value);
+            (text.trim().parse::<f64>().ok(), text.to_lowercase(), text)
+        };
+        let cmp = |a: &Value, b: &Value| match (original(a), original(b)) {
+            ((Some(x), _, _), (Some(y), _, _)) => x.total_cmp(&y),
+            ((Some(_), _, _), (None, _, _)) => Ordering::Less,
+            ((None, _, _), (Some(_), _, _)) => Ordering::Greater,
+            ((None, x, s), (None, y, t)) => x.cmp(&y).then(s.cmp(&t)),
+        };
+        let keys: Vec<_> = values.iter().map(NaturalKey::of).collect();
+        for (i, a) in keys.iter().enumerate() {
+            for (j, b) in keys.iter().enumerate() {
+                assert_eq!(a.cmp(b), cmp(&values[i], &values[j]), "{:?}, {:?}", values[i], values[j]);
+            }
+        }
+        let mut ascending: Vec<_> = (0..values.len()).collect();
+        let mut descending = ascending.clone();
+        ascending.sort_by(|&i, &j| keys[i].cmp(&keys[j]));
+        descending.sort_by(|&i, &j| keys[j].cmp(&keys[i]));
+        for order in [ascending, descending] {
+            let ties: Vec<_> = order.into_iter().filter(|i| (8..=10).contains(i)).collect();
+            assert_eq!(ties, [8, 9, 10]);
+        }
     }
 
     #[test]

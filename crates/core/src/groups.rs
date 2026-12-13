@@ -133,6 +133,7 @@ pub fn kind_of(e: &Element) -> Result<Kind, String> {
         E::Circuit(_) => Err("a circuit has no place: group its devices".into()),
         E::ProjectInfo(_) => Err("the project's information is no group's".into()),
         E::SurveyArea(_) => Err("a survey area is drawn on a face of what it surveys, and goes with that, not in a group".into()),
+        E::FaceLinework(_) => Err("face linework is drawn on its host and goes with it".into()),
     }
 }
 

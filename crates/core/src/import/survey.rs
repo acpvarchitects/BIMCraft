@@ -495,6 +495,7 @@ pub(super) fn read(
         });
         let area = SurveyArea {
             host: Guid::of_id(host),
+            source_linework: None,
             face,
             kind,
             outline: Vec::new(),

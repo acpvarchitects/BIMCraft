@@ -315,6 +315,7 @@ pub fn run(model: &Arc<Model>, registry: &Registry, name: &str, root: &Path, ctx
                 }
                 report.written.extend(r.written);
                 report.failed.extend(r.failed);
+                report.note_omissions(r.warnings);
                 report.cancelled |= r.cancelled;
             }
             Err(error) => report.failed.push(failed(error)),

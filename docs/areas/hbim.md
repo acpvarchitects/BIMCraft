@@ -29,7 +29,7 @@ The coordinates are Place on Face's where it has them (`Model::face_at`, `face_u
 - A round column's side: `u` the arc length counter-clockwise from its angle, round and round (`Chart::period`): an
   outline across where `u` starts again measures as it lies. Its top is laid out with 512 sides.
 
-A wall side with survey points can be faceted or smoothed. The survey area and its visible fill follow the
+A straight, upright wall side with survey points can be faceted or smoothed. The survey area and its visible fill follow the
 triangulated wall surface in either mode, including across a bulge or crease. Holes and wall openings cut the fill.
 A lifted survey outline includes the places where it crosses facet boundaries. Point offsets use the same wall coordinates as the survey outline.
 See [Shaped wall faces](levels-walls-roofs.md) for the controls and variable layer.
@@ -62,7 +62,8 @@ join contributes no measured area and no off-face area or conflict. For example,
 both the joined side and the square-ended side still counts as off the face. The survey keeps its full outline
 for editing. If the entire face disappears, the missing face remains a conflict.
 
-Mirroring a column does not yet carry drawings on its sides.
+When a column is mirrored, drawings follow the corresponding reflected edge. If a survey area or face drawing
+would have no matching edge on an asymmetric profile, the mirror is refused and the model stays unchanged.
 
 ## Survey areas (`survey_area.rs`, `commands/survey.rs`)
 
@@ -243,3 +244,113 @@ from the wall. Isolate or highlight the annotation to inspect its boundary.
 Files: the `surveyarea` elements and the project's `surveys` are written only when there are any, so a project without
 them saves as it always did. A BIMCraft from before refuses a file with a survey area in it (an element of a category it
 doesn't know), so these need a `FORMAT` step before they go upstream, taken with Heritage Parts'.
+
+## Face linework (`face_linework.rs`, `commands/face_linework.rs`, `render/face_linework/`)
+
+Use **Annotate → Region → Face Linework** to trace a joint, draw a crack or hatch part of a surface. Pick the face of a
+wall, column, floor, roof or ceiling in an elevation, section or 3D view. Starting the tool in a plan opens the 3D view.
+Draw with the usual sketch tools. Choose **Line Style**, **Fill Pattern** and **Minimum Detail Level** in the Options Bar.
+With **None** for the fill, the strokes can be open or disconnected. With a fill, draw one closed boundary and any holes.
+Finish the sketch to create one element. Select it to change these settings in Properties, use **Edit Sketch** to move
+grips or redraw curves, or delete it. Cancel leaves the saved drawing intact. Each completed change takes one Undo.
+
+### Place an imported DXF
+
+Use **Import CAD** to bring the DXF into a plan. In a **Face Linework** sketch, choose **Place DXF** on the
+Options Bar and pick the imported instance by name and ID. Check **Scale** (millimetres per drawing unit,
+so 1000 for metres) and **Rotation** (degrees counter-clockwise) in the preview. Scale starts at the
+import's value. Rotation starts at the import's plan angle on a top or bottom face and at 0° on other
+faces, so an elevation starts upright. Click to place the drawing at its insertion point. A centred import uses its centre,
+and an origin-based import uses its file origin. The plan position has no effect on the face.
+
+On an elevation, positive drawing X points right as you look at the face from outside, and Y points up.
+On a floor or roof top the axes follow plan X and Y. Escape cancels the preview. After placing, use Undo
+to take back the whole group of strokes or edit them in the sketch. Finish saves ordinary face linework
+using the sketch's line style. Moving, deleting or reloading the source leaves these strokes in place.
+
+The drawing contributes lines, polylines, arcs and circles from layers visible in the selected import.
+The CAD reader may already have converted some curves into polylines. Placement removes neighbouring
+polyline vertices within 1 mm of each other and skips strokes that are too small at the chosen scale.
+The count includes those omitted strokes along with visible text, points and fills. Hidden layers are
+excluded. If no usable strokes remain, change the scale or choose a different drawing.
+One drawing can contain up to 10,000 curves, 65,536 curve points in total and 98,304 points after
+approximating curved strokes. Each individual curve still has a 10,000-point limit. For a larger file, show only the
+layers you need or split it into smaller drawings. Geometry extending beyond the face is retained with a warning.
+
+From a new project with English styles, the following commands put a metre-based drawing on a wall.
+Use the instance ID from `import_cad` for `from_cad`. The placement uses the same face coordinates
+as hand drawing, including wall stations on a curved wall.
+
+```text
+wall {"points":[[0,0],[4200,0]],"height":2500}
+import_cad {"path":"masonry.dxf","position":"origin","units":"m"}
+face_linework {"host":100002,"face":"exterior","style":"Wide Lines","from_cad":100003,"at":[3500,300],"scale":1000,"angle":0}
+```
+
+The last command returns the new ID, whether any linework lies outside the face (`outside`) and
+the count of visible entities omitted at this scale (`skipped`). Omit `scale` and `angle` to use the defaults above.
+
+### Face coordinates and commands
+
+A `FaceLinework` element (category `facelinework`) stores its host GUID, face and curves in the face's own
+`(u, v)` coordinates in millimetres. An arc remains an arc when reopened. On a curved wall, anchor points use the wall's
+location-line stations. The sketch and renderer use distances along the face itself for radii, pen widths and pattern
+spacing. In 3D, pen widths and drafting patterns use the project's default drawing scale.
+On a battered wall, the shared survey chart uses the nominal wall side. The drawing can sit above or behind the
+surface where the batter changes the wall thickness with height.
+The drawing follows its host. Deleting the host removes the drawing. A view shows the drawing from
+the chosen detail level up. For example, **Medium** shows it in
+Medium and Fine views. Floor plans look down on top faces and reflected ceiling plans look up at bottom faces. Hiding
+the host, the drawing or its category hides the drawing. Parts beyond the face or across openings are clipped in the
+view. Properties warns about them and the sketch retains the full curves so they can be corrected.
+
+The `faces` command reports available faces and their coordinates. This example uses a new project with English styles.
+
+```text
+wall {"points":[[0,0],[6000,0]],"height":3000}
+face_linework {"host":100002,"face":"exterior","style":"Wide Lines","curves":[{"start":[500,800],"through":[2000,1800],"end":[3500,800]}]}
+face_linework {"id":100003,"detail":"medium"}
+face_linework {"id":100003}
+```
+
+With only `id`, the command returns the drawing and its `outside` flag. Supply just the fields to change for an edit.
+Set `fill` to an existing fill pattern name on a closed sketch, or to `null` to remove it. Use `{"id":100003,"delete":true}`
+to delete the drawing alone. A drawing has no survey quantities or campaign of its own. Face linework uses
+project format 21. IFC export omits face linework and reports the number of drawings left out.
+
+### Recording stones from face linework
+
+Select a face drawing and choose **Record Stones** in Properties. Each separate closed outline becomes one
+drawn item in the **Stone** category. An inner loop cuts a hole in the enclosing item. A fill is optional.
+Strokes can run in either direction. Leave more than 1 mm between adjacent outlines so their endpoints stay separate. Shared joint networks, open
+strokes and crossings prevent the whole operation, so you can correct the drawing and try again. One Undo
+removes all the records created in that step.
+
+The new items are selected. Select an individual stone to enter its condition, severity, campaign, treatment,
+depth or photos in **Properties**. The original drawing remains available. The item remembers the drawing's
+GUID in `source_linework` and follows its host. Editing or deleting the drawing leaves the recorded outline
+unchanged. Copying an item with its drawing links it to the copied drawing. An item copied alone keeps its
+original source GUID. Recording the drawing again creates additional items. The stored outlines use the sketch's straight
+segments and chords, with curves resolved on the developed face. Quantities, openings and IFC annotations
+work as for any other survey item.
+
+Choose **View → Schedules → Stone Schedule** to create or open a schedule of survey items whose Kind equals
+Stone, ignoring case. It lists each stone with its host, face, campaign and condition and totals the net area,
+perimeter and count. The schedule updates when the stones or their hosts change. Customize it and export it
+to CSV or XLSX like any other schedule. For a different item category, filter a Survey Areas schedule by Kind.
+
+In a new English project, this script records two stones in one survey and changes the second stone's condition.
+
+```text
+@wall = wall {"points":[[0,0],[4200,0]],"height":2500}
+survey {"name":"North elevation","method":"visual"}
+@joints = face_linework {"host":"@wall.ids.0","face":"exterior","style":"Thin Lines","curves":[{"points":[[600,700],[1700,700],[1700,1400],[600,1400]],"closed":true},{"points":[[1720,700],[2700,700],[2700,1400],[1720,1400]],"closed":true}]}
+@stones = survey_area {"from_linework":"@joints.id","item":"Stone","condition":"crust","severity":2,"survey":"North elevation"}
+survey_area {"id":"@stones.ids.1","condition":"crack","severity":4}
+schedule {"template":"stone_schedule"}
+```
+
+`from_linework` accepts a drawing id or GUID. Supply `item` and any shared survey fields. The drawing supplies
+the host, face, outlines and holes. The reply contains `ids` in the order of the outer loops. Query or edit an
+individual record with `survey_area` and its id. The shared survey data copied across a batch is limited to 16 MiB.
+An older format 21 reader may drop the source GUID on saving. The survey items remain usable.

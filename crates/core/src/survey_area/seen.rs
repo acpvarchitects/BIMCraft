@@ -46,6 +46,13 @@ impl Frame {
         Frame { start: v.start, u: (v.end - v.start).unit(), looking: v.looking() }
     }
 
+    /// Depth gap that hides a mark on a face with this unit normal. Chords on the same curved
+    /// host can differ by more than those of two unrelated faces. Project that margin along the view.
+    pub(crate) fn occlusion_gap(&self, normal: P3, own: bool) -> f64 {
+        let margin = if own { OWN } else { FRONT };
+        margin / dot(normal, self.looking3()).abs().max(SQUARE)
+    }
+
     /// How far past the line point `p` lies.
     pub(crate) fn past(&self, p: P3) -> f64 {
         (P2(p[0], p[1]) - self.start).dot(self.looking)
@@ -140,7 +147,7 @@ struct Cover {
     plane: (P3, P3),
     edges: Vec<(P2, P2)>,
     on_screen: [P2; 2],
-    tol: f64,
+    own: bool,
 }
 
 /// The part, from 0 to 1, of the segment from `a` to `b` inside the convex ring whose edges are `edges` (each with the
@@ -220,7 +227,7 @@ impl Model {
                 let ccw = geom::area(&seen) >= 0.0;
                 let edges =
                     geom::ring_edges(&seen).filter(|(e, f)| e.dist(*f) > 1e-9).map(|(e, f)| if ccw { (e, f) } else { (f, e) }).collect();
-                Some(Cover { plane: (space[0], normal), space, edges, on_screen, tol: if Some(*owner) == host { OWN } else { FRONT } })
+                Some(Cover { plane: (space[0], normal), space, edges, on_screen, own: Some(*owner) == host })
             })
             .collect();
         if covers.is_empty() {
@@ -228,8 +235,6 @@ impl Model {
         }
         let far = v.depth;
         let crop = v.crop.map(|c| (v.start.dist(v.end), c));
-        // How much nearer along the view something must be to hide a face turned `n` (a unit vector) to it, by `tol` along `n`.
-        let along = |n: P3, tol: f64| tol / dot(n, look).abs().max(SQUARE);
         // The fill: each flat piece of the face as the view sees it, less the part of each cover nearer than its plane.
         let mut fill: Vec<Vec<P2>> = Vec::new();
         let mut hidden_any = false;
@@ -251,7 +256,7 @@ impl Model {
             let mut parts = vec![seen];
             let around_piece = bounds(&parts[0]);
             for c in covers.iter().filter(|c| overlap(c.on_screen, around_piece)) {
-                let tol = along(unit_normal, c.tol);
+                let tol = frame.occlusion_gap(unit_normal, c.own);
                 let nearer = clip3(&c.space, |p| frame.depth(plane, frame.seen(p)) - frame.past(p) - tol);
                 if nearer.len() < 3 {
                     continue;
@@ -293,7 +298,7 @@ impl Model {
                 let mut hidden: Vec<(f64, f64)> = Vec::new();
                 for c in covers.iter().filter(|c| overlap(c.on_screen, span)) {
                     let Some((mut t0, mut t1)) = inside(ps, qs, &c.edges, 0.0) else { continue };
-                    let tol = along(face, c.tol);
+                    let tol = frame.occlusion_gap(face, c.own);
                     // How much nearer the cover is than the edge, less the tolerance: linear along the edge.
                     let g0 = frame.past(p) - frame.depth(c.plane, ps) - tol;
                     let g1 = frame.past(q) - frame.depth(c.plane, qs) - tol;
