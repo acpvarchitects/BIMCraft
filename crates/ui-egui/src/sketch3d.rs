@@ -65,10 +65,18 @@ impl Plane {
     }
 
     fn path(&self, points: Vec<P2>) -> Vec<Pos2> {
+        self.path_with(points, &self.cam.projection())
+    }
+
+    fn path_with(&self, points: Vec<P2>, project: &impl Fn([f64; 3]) -> (f64, f64, f64)) -> Vec<Pos2> {
+        let screen = |world| {
+            let (x, y, _) = project(world);
+            self.screen_pixel(x, y)
+        };
         if let Surface::Survey(chart) = &self.surface {
-            return chart.lift_path(&points, 100.0).into_iter().map(|world| self.project(world)).collect();
+            return chart.lift_path(&points, 100.0).into_iter().map(screen).collect();
         }
-        points.into_iter().map(|q| self.screen(q)).collect()
+        points.into_iter().map(|q| screen(self.surface.world(q))).collect()
     }
 
     fn project(&self, world: [f64; 3]) -> Pos2 {
@@ -356,9 +364,9 @@ impl BimApp {
             && let Ok((curves, _)) = placement.place(chart, anchor)
         {
             let stroke = Stroke::new(2.0, pal().accent);
-            for curve in curves {
-                p.add(Shape::line(plane.path(curve.points()), stroke));
-            }
+            let project = plane.cam.projection();
+            let shapes: Vec<_> = curves.into_iter().map(|curve| Shape::line(plane.path_with(curve.points(), &project), stroke)).collect();
+            p.extend(shapes);
             p.circle_stroke(plane.screen(anchor), 4.0, Stroke::new(1.5, pal().accent));
         }
     }

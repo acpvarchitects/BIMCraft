@@ -368,7 +368,7 @@ msgid "Gate Valve"
 msgstr "Válvula de compuerta"
 
 #: crates/core/src/family.rs:3515
-#: crates/core/src/view3d.rs:2110
+#: crates/core/src/view3d.rs:2164
 msgid "Glass"
 msgstr "Vidrio"
 
@@ -609,7 +609,7 @@ msgstr "Nombre"
 msgid "New Construction"
 msgstr "Nueva construcción"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "No"
 msgstr "No"
 
@@ -1129,7 +1129,7 @@ msgstr ""
 msgid "Worktop"
 msgstr "Encimera"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "Yes"
 msgstr "Sí"
 

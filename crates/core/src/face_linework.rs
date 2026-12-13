@@ -17,13 +17,18 @@ mod record_errors;
 #[cfg(test)]
 mod tests;
 
+/// Total across all curves in one drawing. Each curve still uses the model's per-curve limit.
+/// Limit the curve count independently so a drawing can enter the sketch solver.
+pub const MAX_CURVE_POINTS: usize = 65_536;
+pub const MAX_CURVES: usize = sketch::MAX_LINES;
+
 /// The total number of chart-space points a set of curves can be drawn with.
-pub const MAX_DRAWN_POINTS: usize = 2 * MAX_POINTS;
+pub const MAX_DRAWN_POINTS: usize = 98_304;
 /// The most turns resolved for one segment on a periodic face.
 const MAX_TURNS: f64 = 64.0;
 /// Bound the paths handed to the renderer when clipping multiplies the number of segments.
 const MAX_CLIPPED_POINTS: usize = 131_072;
-const EPS: f64 = 1e-6;
+pub(crate) const EPS: f64 = 1e-6;
 
 /// A set of strokes on one face, optionally forming one filled boundary with holes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,7 +56,7 @@ mod curves {
     use serde::de::{Error, SeqAccess, Visitor};
     use serde::{Deserializer, Serializer, ser::SerializeSeq};
 
-    use super::{Curve, MAX_COORD, MAX_POINTS};
+    use super::{Curve, MAX_COORD, MAX_CURVE_POINTS, MAX_CURVES, MAX_POINTS};
     use crate::curves::Fields;
 
     pub(super) fn serialize<S: Serializer>(curves: &[Curve], serializer: S) -> Result<S::Ok, S::Error> {
@@ -72,12 +77,12 @@ mod curves {
         type Value = Vec<Curve>;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(f, "a list of curves with up to {MAX_POINTS} curve points in all")
+            write!(f, "a list of curves with up to {MAX_CURVE_POINTS} curve points in all")
         }
 
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            let too_many = || A::Error::custom(format!("up to {MAX_POINTS} curve points in all"));
-            if seq.size_hint().is_some_and(|len| len > MAX_POINTS) {
+            let too_many = || A::Error::custom(format!("up to {MAX_CURVES} curves in all"));
+            if seq.size_hint().is_some_and(|len| len > MAX_CURVES) {
                 return Err(too_many());
             }
             let mut curves = Vec::new();
@@ -97,8 +102,14 @@ mod curves {
                 .unwrap_or(1)
                 .max(1);
                 count = count.saturating_add(size);
-                if count > MAX_POINTS {
+                if curves.len() >= MAX_CURVES {
                     return Err(too_many());
+                }
+                if size > MAX_POINTS {
+                    return Err(A::Error::custom(format!("up to {MAX_POINTS} points per curve")));
+                }
+                if count > MAX_CURVE_POINTS {
+                    return Err(A::Error::custom(format!("up to {MAX_CURVE_POINTS} curve points in all")));
                 }
                 if fields.through.is_some_and(|q| !q.is_finite() || q.0.abs().max(q.1.abs()) > MAX_COORD) {
                     return Err(A::Error::custom(format!("an arc's through point must be within {MAX_COORD} mm")));
@@ -139,7 +150,7 @@ impl FaceLinework {
         Some((chart.developed(), curves))
     }
 
-    fn at_scale(&self, k: f64) -> std::borrow::Cow<'_, Self> {
+    pub(crate) fn at_scale(&self, k: f64) -> std::borrow::Cow<'_, Self> {
         if k == 1.0 {
             return std::borrow::Cow::Borrowed(self);
         }
@@ -181,8 +192,13 @@ impl FaceLinework {
 
     /// The off-face warning on a face chart already obtained from the model.
     pub(crate) fn outside_on(&self, chart: &Chart) -> bool {
+        let rect = FaceRect::new(chart);
         let outside_stroke = self.curves.iter().any(|curve| {
-            curve.points().windows(2).any(|w| {
+            let points = curve.points();
+            if rect.is_some_and(|r| r.contains(&points)) {
+                return false;
+            }
+            points.windows(2).any(|w| {
                 let a = w[0];
                 let b = w[1];
                 let length = a.dist(b);
@@ -201,26 +217,54 @@ impl FaceLinework {
     /// Stroke paths in chart coordinates, clipped to the face and wrapped to its principal turn. Paths split at openings,
     /// the chart seam, and any interval outside the face.
     pub fn clipped_paths(&self, chart: &Chart) -> Vec<Vec<P2>> {
+        self.clipped_strokes(chart).0
+    }
+
+    /// Also tell the renderer whether clipping ran out of room for another visible segment.
+    pub(crate) fn clipped_strokes(&self, chart: &Chart) -> (Vec<Vec<P2>>, bool) {
+        self.clip_to_limit(chart, MAX_CLIPPED_POINTS)
+    }
+
+    fn clip_to_limit(&self, chart: &Chart, limit: usize) -> (Vec<Vec<P2>>, bool) {
         let mut paths: Vec<Vec<P2>> = Vec::new();
+        let mut incomplete = false;
+        let rect = FaceRect::new(chart);
         let mut count = 0;
         for curve in &self.curves {
+            let points = curve.points();
+            if rect.is_some_and(|r| r.contains(&points))
+                && points.len() >= 2
+                && count + points.len() <= limit
+                && points.windows(2).all(|p| p[0].dist(p[1]) > EPS)
+            {
+                count += points.len();
+                paths.push(points);
+                continue;
+            }
             let mut can_join = false;
-            for w in curve.points().windows(2) {
-                let parts = clip_segment(chart, [w[0], w[1]]);
+            for w in points.windows(2) {
+                let Some(parts) = clip_bounded(chart, [w[0], w[1]]) else {
+                    incomplete = true;
+                    can_join = false;
+                    continue;
+                };
                 if parts.is_empty() {
                     can_join = false;
                 }
                 for [a, b] in parts {
-                    if count + 2 > MAX_CLIPPED_POINTS {
-                        return paths;
-                    }
                     if can_join
                         && let Some(path) = paths.last_mut()
                         && path.last().is_some_and(|end| end.dist(a) <= EPS)
                     {
+                        if count == limit {
+                            return (paths, true);
+                        }
                         path.push(b);
                         count += 1;
                     } else {
+                        if count + 2 > limit {
+                            return (paths, true);
+                        }
                         paths.push(vec![a, b]);
                         count += 2;
                     }
@@ -228,7 +272,7 @@ impl FaceLinework {
                 }
             }
         }
-        paths
+        (paths, incomplete)
     }
 
     /// Take all curves by a rigid map in their chart, including the handedness of arcs and tangents.
@@ -237,22 +281,70 @@ impl FaceLinework {
     }
 }
 
+/// A rectangular chart without seams or openings. A stroke or triangle wholly inside
+/// this convex boundary needs no per-edge clipping, even on a developed arc wall.
+#[derive(Clone, Copy)]
+pub(crate) struct FaceRect(P2, P2);
+
+impl FaceRect {
+    pub(crate) fn new(chart: &Chart) -> Option<Self> {
+        if !chart.openings.is_empty() || chart.period().is_some() || chart.facet_index.is_some() {
+            return None;
+        }
+        let [ring] = chart.outline.as_slice() else { return None };
+        let [a, b, c, d] = match ring.as_slice() {
+            &[a, b, c, d] => [a, b, c, d],
+            // A curved wall samples both edges at each chord station. On the developed
+            // face those are still straight edges if their heights are exactly constant.
+            samples if samples.len() > 4 && samples.len().is_multiple_of(2) => {
+                let (bottom, top) = samples.split_at(samples.len() / 2);
+                let (a, b, c, d) = (*bottom.first()?, *bottom.last()?, *top.first()?, *top.last()?);
+                if !bottom.windows(2).all(|p| p[0].0 < p[1].0)
+                    || !bottom.iter().zip(top.iter().rev()).all(|(p, q)| p.0 == q.0 && p.1 == a.1 && q.1 == c.1)
+                {
+                    return None;
+                }
+                [a, b, c, d]
+            }
+            _ => return None,
+        };
+        if a.0 == c.0
+            || a.1 == c.1
+            || !((a.0 == b.0 && b.1 == c.1 && c.0 == d.0 && d.1 == a.1) || (a.1 == b.1 && b.0 == c.0 && c.1 == d.1 && d.0 == a.0))
+        {
+            return None;
+        }
+        Some(Self(P2(a.0.min(c.0), a.1.min(c.1)), P2(a.0.max(c.0), a.1.max(c.1))))
+    }
+
+    pub(crate) fn contains(self, points: &[P2]) -> bool {
+        let Self(lo, hi) = self;
+        points.iter().all(|p| p.0 > lo.0 + EPS && p.1 > lo.1 + EPS && p.0 < hi.0 - EPS && p.1 < hi.1 - EPS)
+    }
+}
+
 /// Clip a chord to the union of the face's outlines, less the interiors of its openings.
 /// The returned chords follow its original direction, split and wrapped at seams of a periodic face.
-pub(crate) fn clip_segment(chart: &Chart, [a, b]: [P2; 2]) -> Vec<[P2; 2]> {
-    let Some(period) = chart.period().filter(|p| *p > EPS) else { return clip_turn(chart, a, b) };
+pub(crate) fn clip_segment(chart: &Chart, chord: [P2; 2]) -> Vec<[P2; 2]> {
+    clip_bounded(chart, chord).unwrap_or_default()
+}
+
+fn clip_bounded(chart: &Chart, [a, b]: [P2; 2]) -> Option<Vec<[P2; 2]>> {
+    let Some(period) = chart.period().filter(|p| *p > EPS) else { return Some(clip_turn(chart, a, b)) };
     let first = (a.0.min(b.0) / period).floor();
     let last = (a.0.max(b.0) / period).ceil().max(first + 1.0) - 1.0;
     if !(first.is_finite() && last.is_finite()) || last - first >= MAX_TURNS {
-        return Vec::new();
+        return None;
     }
-    (0..=((last - first) as usize))
-        .flat_map(|i| {
-            let turn = if a.0 <= b.0 { first + i as f64 } else { last - i as f64 };
-            let shift = P2(turn * period, 0.0);
-            clip_turn(chart, a - shift, b - shift)
-        })
-        .collect()
+    Some(
+        (0..=((last - first) as usize))
+            .flat_map(|i| {
+                let turn = if a.0 <= b.0 { first + i as f64 } else { last - i as f64 };
+                let shift = P2(turn * period, 0.0);
+                clip_turn(chart, a - shift, b - shift)
+            })
+            .collect(),
+    )
 }
 
 fn clip_turn(chart: &Chart, a: P2, b: P2) -> Vec<[P2; 2]> {
@@ -377,19 +469,35 @@ fn check_curves(who: &str, curves: &[Curve]) -> Result<(), String> {
     if curves.is_empty() {
         return Err(format!("{who}: draw at least one curve"));
     }
+    if curves.len() > MAX_CURVES {
+        return Err(format!("{who}: up to {MAX_CURVES} curves in all"));
+    }
     let count = curves.iter().fold(0usize, |n, c| n.saturating_add(c.count().max(1)));
-    if count > MAX_POINTS {
-        return Err(format!("{who}: up to {MAX_POINTS} curve points in all"));
+    if count > MAX_CURVE_POINTS {
+        return Err(format!("{who}: up to {MAX_CURVE_POINTS} curve points in all"));
     }
     let mut drawn = 0;
+    let mut name = format!("{who} curve ");
+    let prefix = name.len();
     for (i, curve) in curves.iter().enumerate() {
-        curve.sound(&format!("{who} curve {}", i + 1))?;
+        use std::fmt::Write as _;
+        name.truncate(prefix);
+        let _ = write!(name, "{}", i + 1);
+        curve.sound(&name)?;
         drawn += curve.drawn_len();
         if drawn > MAX_DRAWN_POINTS {
             return Err(format!("{who}: up to {MAX_DRAWN_POINTS} drawn points in all"));
         }
     }
     for (i, curve) in curves.iter().enumerate() {
+        // sound already checked every straight vertex. A single long edge is
+        // sufficient to establish the minimum length, even for an open path.
+        if let Curve::Poly { points, arcs, .. } = curve
+            && arcs.is_empty()
+            && points[0].dist(points[1]) > TOL
+        {
+            continue;
+        }
         let points = curve.points();
         if points.iter().any(|q| !q.is_finite() || q.0.abs().max(q.1.abs()) > MAX_COORD + EPS) {
             return Err(format!("{who} curve {}: it reaches beyond {MAX_COORD} mm", i + 1));

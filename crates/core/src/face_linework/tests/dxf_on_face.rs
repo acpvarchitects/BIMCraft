@@ -171,8 +171,8 @@ fn conflicting_placement_inputs_and_empty_or_oversized_drawings_leave_no_partial
     let host = wall(&mut s);
     let cad = import(&mut s, "base", LINE, 0.);
     let empty = import(&mut s, "empty", TEXT, 0.);
-    let many = import(&mut s, "many", &LINE.repeat(MAX_POINTS / 2 + 1), 0.);
-    let many_drawn = import(&mut s, "circles", &CIRCLE.repeat(1500), 0.);
+    let many = import(&mut s, "many", &LINE.repeat(MAX_CURVES + 1), 0.);
+    let many_drawn = import(&mut s, "circles", &CIRCLE.repeat(9800), 0.);
     let existing = stroke(&mut s, host);
     let before = s.model.clone();
     for change in [

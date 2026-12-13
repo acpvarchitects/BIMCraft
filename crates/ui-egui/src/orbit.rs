@@ -136,6 +136,7 @@ struct SceneDone {
     view: Option<Id>,
     scene: Arc<Scene>,
     fitted: Camera,
+    warm_ink: bool,
     mesh: Option<Result<Arc<Mesh>, String>>,
 }
 
@@ -155,7 +156,17 @@ fn build_scene(job: SceneJob, cancel: &crate::view_worker::Cancel) -> Option<Sce
         return None;
     }
     let look = Look::of_3d_view(&job.model, job.view);
-    let fitted = scene.fit_from(Camera { lens: job.lens, ..scene.fit_in(AZIMUTH, ELEVATION, job.width, job.height, &look) }, &look);
+    // fit_from already fits the parallel view before applying any perspective lens.
+    let camera = Camera {
+        azimuth: AZIMUTH,
+        elevation: ELEVATION,
+        width: job.width,
+        height: job.height,
+        scale: 1.0,
+        target: [0.0; 3],
+        lens: job.lens,
+    };
+    let fitted = scene.fit_from(camera, &look);
     if cancel.cancelled() {
         return None;
     }
@@ -176,7 +187,8 @@ fn build_scene(job: SceneJob, cancel: &crate::view_worker::Cancel) -> Option<Sce
     if cancel.cancelled() {
         return None;
     }
-    Some(SceneDone { streamed, model: job.model, view: job.view, scene, fitted, mesh })
+    let warm_ink = scene.needs_ink_picking();
+    Some(SceneDone { streamed, model: job.model, view: job.view, scene, fitted, warm_ink, mesh })
 }
 
 /// Caps made: of which model, for which box.
@@ -416,6 +428,8 @@ pub struct Orbit {
     /// The mesh of the scene shown last, for the card: or why it can't draw it.
     pub(crate) mesh: Option<Meshed>,
     worker: Option<crate::view_worker::Latest<SceneJob, SceneDone>>,
+    /// Exact face highlights for the installed scene. A newer scene replaces any queued work.
+    ink_worker: Option<crate::view_worker::Latest<Arc<Scene>, ()>>,
     pub(crate) requested: Option<Arc<Model>>,
     requested_card: bool,
     /// Whether a job asked of the worker for the model shown is still to come back with a camera fitted to it.
@@ -523,6 +537,7 @@ impl Default for Orbit {
             on_card: false,
             mesh: None,
             worker: None,
+            ink_worker: None,
             requested: None,
             requested_card: false,
             fitting: false,
@@ -1155,7 +1170,7 @@ impl Orbit {
             && Arc::ptr_eq(&done.model, model)
             && done.view == self.view
         {
-            self.install(done);
+            self.install(ctx, done);
         }
         let current = self.scene.as_ref().is_some_and(|(m, _)| Arc::ptr_eq(m, model));
         // A streamed scene the camera has left the storeys of is made again round where it looks now, the old one shown meanwhile.
@@ -1210,7 +1225,7 @@ impl Orbit {
                 if self.hold_build {
                 } else if cfg!(test) {
                     if let Some(done) = build_scene(job, &crate::view_worker::Cancel::default()) {
-                        self.install(done);
+                        self.install(ctx, done);
                     }
                 } else {
                     let wake = ctx.clone();
@@ -1233,11 +1248,35 @@ impl Orbit {
                 }
             }
         }
+        if let Some(worker) = &self.ink_worker {
+            // A full queue is retried on the next frame. The hit point stays available
+            // even if the worker cannot start.
+            if worker.start().is_ok() && worker.needs_retry() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(32));
+            }
+        }
         self.camera.is_some() && self.scene.as_ref().is_some_and(|(m, _)| Arc::ptr_eq(m, model))
     }
 
     /// What the worker made for a model, in place: its scene, its mesh if it made one, and its fitted camera if the view has none.
-    fn install(&mut self, done: SceneDone) {
+    fn install(&mut self, ctx: &egui::Context, done: SceneDone) {
+        if done.warm_ink {
+            let worker = self.ink_worker.get_or_insert_with(|| {
+                let wake = ctx.clone();
+                crate::view_worker::Latest::new(
+                    |scene: Arc<Scene>, cancel| {
+                        if !cancel.cancelled() {
+                            scene.prepare_ink_picking();
+                        }
+                        Some(())
+                    },
+                    move || wake.request_repaint(),
+                )
+            });
+            worker.request(Arc::clone(&done.scene));
+        } else {
+            self.ink_worker = None;
+        }
         if self.camera.is_none() {
             self.camera = Some(done.fitted);
             self.fitted = Some((done.fitted.width, done.fitted.height));
@@ -1982,6 +2021,7 @@ impl BimApp {
             self.status = Status { text: crate::lang::tf("Could not fit the 3D view: {}", &[&error]), error: true };
         }
         // A big model's view holds the detail of the storeys round where it looks (`view3d::stream`): it says so, in its corner.
+        let mut note_top = 44.0;
         if let Some(part) = &o.streamed {
             let words = crate::lang::tf(
                 "Detail shown from {} to {}; {} elements farther away are left out to fit the memory there is.",
@@ -1991,9 +2031,35 @@ impl BimApp {
             let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("streamed-3d-note"));
             let p = ui.ctx().layer_painter(layer).with_clip_rect(rect);
             let galley = p.layout(words.to_string(), egui::FontId::proportional(12.0), crate::style::pal().muted, rect.width() * 0.6);
-            let at = rect.left_top() + vec2(12.0, 44.0);
+            let at = rect.left_top() + vec2(12.0, note_top);
+            note_top += galley.size().y + 10.0;
             p.rect_filled(Rect::from_min_size(at, galley.size()).expand2(vec2(8.0, 4.0)), 6.0, crate::style::pal().surface);
             p.galley(at, galley, crate::style::pal().muted);
+        }
+        if let Some((_, scene)) = &o.scene {
+            let incomplete = scene.incomplete_face_linework();
+            if !incomplete.is_empty() {
+                let look = o.look(&model);
+                if incomplete.iter().any(|id| look.shows(*id)) {
+                    egui::Area::new(egui::Id::new("incomplete-face-linework"))
+                        .order(egui::Order::Foreground)
+                        .interactable(false)
+                        .constrain_to(rect)
+                        .fixed_pos(rect.left_top() + vec2(4.0, note_top - 4.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.set_max_width(rect.width() * 0.6);
+                            egui::Frame::new()
+                                .fill(crate::style::pal().surface)
+                                .corner_radius(6)
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.label(crate::lang::t(
+                                        "Some face linework is too complex to show in full. Split the drawing or hide layers.",
+                                    ));
+                                });
+                        });
+                }
+            }
         }
         if let Some(fly) = o.fly.filter(|_| flying) {
             crate::fly::banner(ui.ctx(), rect, &crate::fly::speed_text(model.units, fly.speed));
@@ -3151,6 +3217,33 @@ mod edits {
         assert_eq!(wall_shape_face(&s.model, wall, interior, true), Some(Face::Interior));
         assert_eq!(wall_shape_face(&s.model, wall, unrelated, true), None);
         assert_eq!(wall_shape_face(&s.model, wall, exterior, false), None);
+    }
+
+    #[test]
+    fn installing_a_large_drawing_prepares_exact_face_highlights_in_the_background() {
+        let mut s = bimcraft_core::engine::Session::new();
+        let host = s.execute("wall", &json!({"points": [[0,0],[6000,0]]})).unwrap()["ids"][0].as_u64().unwrap();
+        let curves: Vec<_> = (0..512)
+            .map(|i| {
+                let x = 200 + 80 * (i % 64);
+                let y = 500 + 100 * (i / 64);
+                json!({"points":[[x,y],[x+50,y],[x+50,y+50],[x,y+50]],"closed":true})
+            })
+            .collect();
+        s.execute("face_linework", &json!({"host": host, "face":"exterior","style":"Thin Lines","curves":curves})).unwrap();
+        let mut orbit = Orbit::default();
+        let ctx = egui::Context::default();
+        assert!(orbit.prepare(&ctx, &s.model, (320, 240), None, false));
+        let worker = orbit.ink_worker.as_ref().unwrap();
+        let started = std::time::Instant::now();
+        while worker.busy() {
+            worker.start().unwrap();
+            assert!(started.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(worker.take_error().is_none());
+        assert!(worker.take().is_some());
+        assert!(!orbit.scene.as_ref().unwrap().1.needs_ink_picking());
     }
 
     #[test]

@@ -259,7 +259,8 @@ The CAD reader may already have converted some curves into polylines. Placement 
 polyline vertices within 1 mm of each other and skips strokes that are too small at the chosen scale.
 The count includes those omitted strokes along with visible text, points and fills. Hidden layers are
 excluded. If no usable strokes remain, change the scale or choose a different drawing.
-The sketch limits are 10,000 curve points and 20,000 drawn points. For a larger file, show only the
+One drawing can contain up to 10,000 curves, 65,536 curve points in total and 98,304 points after
+approximating curved strokes. Each individual curve still has a 10,000-point limit. For a larger file, show only the
 layers you need or split it into smaller drawings. Geometry extending beyond the face is retained with a warning.
 
 From a new project with English styles, the following commands put a metre-based drawing on a wall.

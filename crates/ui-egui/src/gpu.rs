@@ -2162,7 +2162,10 @@ pub(crate) fn headless() -> Option<Gpu> {
         }))
         .ok()?;
     match Gpu::from_device(device, queue) {
-        Ok(gpu) => Some(gpu),
+        Ok(mut gpu) => {
+            gpu.adapter = adapter.get_info().name;
+            Some(gpu)
+        }
         // A software adapter may lack what the card needs; a real one that can't draw is a bug to hear about.
         Err(_) if adapter.get_info().device_type == wgpu::DeviceType::Cpu => None,
         Err(e) => panic!("{} can't draw the 3D view: {e}", adapter.get_info().name),
@@ -3495,6 +3498,46 @@ floor {}"#,
                 assert_eq!(read(&whole), read(&split), "{name}, seen through {seen_through}");
             }
         }
+    }
+
+    /// Release benchmark for a saved face drawing. Wait for each off-screen submission to finish.
+    #[test]
+    #[ignore]
+    fn stone_perf_gpu_frames() {
+        use serde_json::json;
+        use std::{path::PathBuf, time::Instant};
+
+        let case = std::env::var("BIMCRAFT_STONE_CASE").unwrap();
+        let file = PathBuf::from(std::env::var_os("BIMCRAFT_STONE_OUT").unwrap()).join("drawing.bimc");
+        let mut s = Session::new();
+        s.execute("open", &json!({"path":file})).unwrap();
+        let mark = s.model.rare("facelinework").into_iter().next().unwrap();
+        let mut gpu = headless().expect("benchmark needs a working Vulkan adapter");
+        let started = Instant::now();
+        let (scene, look) = (Scene::new(&s.model), Look::of_3d(&s.model));
+        let mesh = Arc::new(Mesh::new(&scene, &look).unwrap());
+        let build = started.elapsed().as_secs_f64() * 1000.;
+        assert!(mesh.owners.iter().any(|o| o.id == mark), "drawing absent from 3D mesh");
+        let adapter = gpu.adapter().to_string();
+        println!("STONE_METRIC {}", json!({"case":case,"metric":"mesh_build","ms":build,"vertices":mesh.vertices.len(),"adapter":adapter}));
+        let mut frames = Vec::new();
+        for index in 0..36 {
+            let camera = scene.fit_in(73.0 + f64::from(index), 12., 1920, 1080, &look);
+            let start = Instant::now();
+            gpu.draw(&mesh, &camera, &[], PAPER).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let elapsed = start.elapsed().as_secs_f64() * 1000.;
+            if index == 0 {
+                println!("STONE_METRIC {}", json!({"case":case,"metric":"mesh_upload_draw","ms":elapsed,"adapter":adapter}));
+            } else if index >= 5 {
+                frames.push(elapsed);
+            }
+        }
+        frames.sort_by(f64::total_cmp);
+        println!(
+            "STONE_METRIC {}",
+            json!({"case":case,"metric":"orbit_3d","ms":frames[15],"p95":frames[29],"n":frames.len(),"adapter":adapter})
+        );
     }
 
     #[test]

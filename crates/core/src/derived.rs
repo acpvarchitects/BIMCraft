@@ -609,6 +609,7 @@ pub struct Derived {
     tables: Mutex<Option<KeptTables>>,
     pub(crate) plan_surveys: crate::render::PlanSurveyCache,
     pub(crate) plan_face_linework: crate::render::PlanFaceLineworkCache,
+    pub(crate) face_linework_batches: crate::render::face_linework::BatchCache,
 }
 
 /// A model's box, with the token and version of its elements and the types, families and materials it was made of.
@@ -808,6 +809,7 @@ impl Clone for Derived {
             tables: Mutex::new(None),
             plan_surveys: Default::default(),
             plan_face_linework: Default::default(),
+            face_linework_batches: self.face_linework_batches.clone(),
         }
     }
 }

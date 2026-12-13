@@ -6,6 +6,7 @@ use bimcraft_core::face_linework::FaceLinework;
 use bimcraft_core::graphics::Detail;
 
 mod dxf;
+mod stone_perf;
 
 fn start(h: &mut Harness<BimApp>) {
     press(h, "Annotate");

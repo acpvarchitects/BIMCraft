@@ -1,7 +1,7 @@
 //! Project a face drawing along a section's line and trim it to the visible surface.
 
-use super::{Geometry, bounds, geometry_on, overlaps, paint};
-use crate::face::Chart;
+use super::{Geometry, bounds, overlaps, paint, surface_geometry};
+use crate::face::{Chart, Surface};
 use crate::face_linework::FaceLinework;
 use crate::geom::{self, P2};
 use crate::graphics::Look;
@@ -41,10 +41,9 @@ pub(in crate::render) fn prepare(
         if cancelled() {
             return None;
         }
-        let Some((chart, drawing)) = a.developed(m) else { continue };
-        let geometry = geometry_on(m, &drawing, &chart, scale);
+        let Some((chart, geometry)) = surface_geometry(m, id, a, scale) else { continue };
         let Geometry { strokes, hatch, fill } = &geometry;
-        let mut points = strokes.iter().flatten().chain(hatch.iter().flatten()).chain(fill.iter().flatten()).peekable();
+        let mut points = strokes.iter().flat_map(|path| path.iter()).chain(hatch.iter().flatten()).chain(fill.iter().flatten()).peekable();
         if points.peek().is_some() {
             let bounds = bounds(points.map(|&p| frame.seen(p)));
             prepared.push(Prepared { id, chart, geometry, bounds });
@@ -55,7 +54,7 @@ pub(in crate::render) fn prepare(
 
 struct Cover {
     owner: Id,
-    space: Vec<P3>,
+    projected: Vec<P2>,
     on_screen: [P2; 2],
     edges: Vec<(P2, P2)>,
     plane: Depth,
@@ -98,63 +97,140 @@ fn clipped_span(span: (f64, f64), at_start: f64, at_end: f64) -> Option<(f64, f6
     .filter(|(a, b)| b - a > EDGE_EPSILON)
 }
 
-fn path(line: &[P3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id>, toward: P3, covers: &[Cover]) -> Vec<Vec<P2>> {
-    let mut runs: Vec<Vec<P2>> = Vec::new();
-    for p in line.windows(2) {
-        let [a, b] = [p[0], p[1]];
-        let mid = std::array::from_fn(|i| (a[i] + b[i]) * 0.5);
-        let normal = chart.normal(chart.uv(mid));
-        if dot(normal, toward) <= 1e-6 {
-            continue;
-        }
-        let (a2, b2) = (frame.seen(a), frame.seen(b));
-        let (ad, bd) = (frame.past(a), frame.past(b));
-        let keep = || {
-            let mut range = clipped_span((0.0, 1.0), ad, bd)?;
-            if let Some(depth) = v.depth {
-                range = clipped_span(range, depth - ad, depth - bd)?;
-            }
-            if let Some([bottom, top]) = v.crop {
-                let len = v.start.dist(v.end);
-                for (u, w) in [(a2.0, b2.0), (len - a2.0, len - b2.0), (a2.1 - bottom, b2.1 - bottom), (top - a2.1, top - b2.1)] {
-                    range = clipped_span(range, u, w)?;
-                }
-            }
-            Some(range)
+/// A stroke's edges share their projected vertices and usually overlap the same foreground solids.
+struct Strokes<'a> {
+    chart: &'a Chart,
+    frame: &'a Frame,
+    toward: P3,
+    host: Option<Id>,
+    far: Option<f64>,
+    crop: Option<(f64, [f64; 2])>,
+    covers: &'a [Cover],
+    /// For a cylindrical face the normal points along the radius, with the wall's side choosing its sign.
+    radial: Option<(P2, f64)>,
+    flat_normal: Option<P3>,
+    vertices: Vec<(P2, f64)>,
+    candidates: Vec<usize>,
+    hidden: Vec<(f64, f64)>,
+}
+
+impl<'a> Strokes<'a> {
+    fn new(chart: &'a Chart, v: &Section, frame: &'a Frame, toward: P3, host: Option<Id>, covers: &'a [Cover]) -> Self {
+        let radial = match &chart.surface {
+            Surface::Side { axis, out, .. } => axis.arc().map(|(centre, _, _, sweep)| (centre, -sweep.signum() * *out)),
+            Surface::Round { centre, .. } => Some((*centre, 1.0)),
+            _ => None,
         };
-        let Some((lo, hi)) = keep() else { continue };
-        let span = bounds([a2, b2].into_iter());
-        let mut hidden: Vec<_> = covers
-            .iter()
-            .filter(|c| overlaps(span, c.on_screen))
-            .filter_map(|c| {
-                let span = inside(a2, b2, &c.edges, 0.0)?;
-                let tol = frame.occlusion_gap(normal, Some(c.owner) == host);
-                clipped_span(span, ad - c.plane.at(a2) - tol, bd - c.plane.at(b2) - tol)
-            })
-            .collect();
-        hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let at = |t| a2 + (b2 - a2) * t;
-        let mut show = |start, stop| {
-            let (start, stop) = (at(start), at(stop));
-            if let Some(last) = runs.last_mut().filter(|r| r.last().is_some_and(|p| p.dist(start) < EDGE_EPSILON)) {
-                last.push(stop);
-            } else {
-                runs.push(vec![start, stop]);
-            }
+        let flat_normal = match &chart.surface {
+            Surface::Plane { normal, .. } => Some(*normal),
+            Surface::Side { axis, .. } if axis.arc().is_none() => Some(chart.normal(P2::default())),
+            _ => None,
         };
-        let mut start = lo;
-        for (a, b) in hidden.into_iter().filter(|(a, b)| *a < hi && *b > lo) {
-            if a - start > EDGE_EPSILON {
-                show(start, a);
-            }
-            start = start.max(b);
-        }
-        if hi - start > EDGE_EPSILON {
-            show(start, hi);
+        Self {
+            chart,
+            frame,
+            toward,
+            host,
+            far: v.depth,
+            crop: v.crop.map(|heights| (v.start.dist(v.end), heights)),
+            covers,
+            radial,
+            flat_normal,
+            vertices: Vec::new(),
+            candidates: Vec::new(),
+            hidden: Vec::new(),
         }
     }
-    runs
+
+    fn normal(&self, midpoint: P3) -> P3 {
+        if let Some(normal) = self.flat_normal {
+            return normal;
+        }
+        if let Some((centre, outward)) = self.radial {
+            // The midpoint of a chord can be inside the cylinder. Its plan direction from the centre
+            // still gives the normal at the nearest point, without going through a station and back.
+            let radial = P2(midpoint[0], midpoint[1]) - centre;
+            let length = radial.dot(radial).sqrt();
+            if length > EDGE_EPSILON && length.is_finite() {
+                let n = radial * (outward / length);
+                return [n.0, n.1, 0.0];
+            }
+        }
+        self.chart.normal(self.chart.uv(midpoint))
+    }
+
+    fn path(&mut self, line: &[P3]) -> Vec<Vec<P2>> {
+        let mut runs: Vec<Vec<P2>> = Vec::new();
+        if line.len() < 2 {
+            return runs;
+        }
+        self.vertices.clear();
+        self.vertices.extend(line.iter().map(|&p| (self.frame.seen(p), self.frame.past(p))));
+        let path_bounds = bounds(self.vertices.iter().map(|&(p, _)| p));
+        self.candidates.clear();
+        self.candidates.extend(self.covers.iter().enumerate().filter(|(_, c)| overlaps(path_bounds, c.on_screen)).map(|(i, _)| i));
+
+        for (edge, projected) in line.windows(2).zip(self.vertices.windows(2)) {
+            let [a, b] = [edge[0], edge[1]];
+            let [(a2, ad), (b2, bd)] = [projected[0], projected[1]];
+            let keep = || {
+                let mut range = clipped_span((0.0, 1.0), ad, bd)?;
+                if let Some(depth) = self.far {
+                    range = clipped_span(range, depth - ad, depth - bd)?;
+                }
+                if let Some((len, [bottom, top])) = self.crop {
+                    for (u, w) in [(a2.0, b2.0), (len - a2.0, len - b2.0), (a2.1 - bottom, b2.1 - bottom), (top - a2.1, top - b2.1)] {
+                        range = clipped_span(range, u, w)?;
+                    }
+                }
+                Some(range)
+            };
+            let Some((lo, hi)) = keep() else { continue };
+            let mid = std::array::from_fn(|i| (a[i] + b[i]) * 0.5);
+            let normal = self.normal(mid);
+            if dot(normal, self.toward) <= 1e-6 {
+                continue;
+            }
+
+            let span = bounds([a2, b2].into_iter());
+            let (own_gap, foreign_gap) = (self.frame.occlusion_gap(normal, true), self.frame.occlusion_gap(normal, false));
+            self.hidden.clear();
+            self.hidden.extend(self.candidates.iter().filter_map(|&i| {
+                let c = &self.covers[i];
+                if !overlaps(span, c.on_screen) {
+                    return None;
+                }
+                let tol = if Some(c.owner) == self.host { own_gap } else { foreign_gap };
+                let (at_a, at_b) = (ad - c.plane.at(a2) - tol, bd - c.plane.at(b2) - tol);
+                if at_a < 0.0 && at_b < 0.0 {
+                    return None;
+                }
+                let span = inside(a2, b2, &c.edges, 0.0)?;
+                clipped_span(span, at_a, at_b)
+            }));
+            self.hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let at = |t| a2 + (b2 - a2) * t;
+            let mut show = |start, stop| {
+                let (start, stop) = (at(start), at(stop));
+                if let Some(last) = runs.last_mut().filter(|r| r.last().is_some_and(|p| p.dist(start) < EDGE_EPSILON)) {
+                    last.push(stop);
+                } else {
+                    runs.push(vec![start, stop]);
+                }
+            };
+            let mut start = lo;
+            for (a, b) in self.hidden.iter().copied().filter(|(a, b)| *a < hi && *b > lo) {
+                if a - start > EDGE_EPSILON {
+                    show(start, a);
+                }
+                start = start.max(b);
+            }
+            if hi - start > EDGE_EPSILON {
+                show(start, hi);
+            }
+        }
+        runs
+    }
 }
 
 fn fill(tri: [P3; 3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id>, toward: P3, covers: &[Cover]) -> Vec<Vec<P2>> {
@@ -169,8 +245,7 @@ fn fill(tri: [P3; 3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id
     let span = bounds(pieces.iter().flatten().copied());
     for cover in covers.iter().filter(|c| overlaps(span, c.on_screen)) {
         let tol = frame.occlusion_gap(normal, Some(cover.owner) == host);
-        let projected: Vec<_> = cover.space.iter().map(|p| frame.seen(*p)).collect();
-        let hole = geom::clip(&projected, |p| plane.at(p) - cover.plane.at(p) - tol);
+        let hole = geom::clip(&cover.projected, |p| plane.at(p) - cover.plane.at(p) - tol);
         if hole.len() >= 3 && geom::area(&hole).abs() > EDGE_EPSILON {
             pieces = pieces.into_iter().flat_map(|p| geom::subtract_convex(&p, &hole)).collect();
         }
@@ -215,7 +290,7 @@ pub(in crate::render) fn section(
                 return None;
             }
             let edges = geom::ring_edges(&seen).map(|(a, b)| if area > 0.0 { (a, b) } else { (b, a) }).collect();
-            Some(Cover { owner, space, on_screen: bounds(seen.into_iter()), edges, plane })
+            Some(Cover { owner, on_screen: bounds(seen.iter().copied()), projected: seen, edges, plane })
         })
         .collect();
     for Prepared { id, chart, geometry: g, .. } in &hiding.drawings {
@@ -224,11 +299,12 @@ pub(in crate::render) fn section(
         }
         let Some(Element::FaceLinework(a)) = m.elements.get(*id) else { continue };
         let host = m.elements.id(a.host);
-        let lines = g.strokes.iter().flat_map(|line| path(line, chart, v, &frame, host, toward, &covers)).collect::<Vec<_>>();
+        let mut strokes = Strokes::new(chart, v, &frame, toward, host, &covers);
+        let lines = g.strokes.iter().flat_map(|line| strokes.path(line)).collect::<Vec<_>>();
         let hatch = g
             .hatch
             .iter()
-            .flat_map(|line| path(line, chart, v, &frame, host, toward, &covers))
+            .flat_map(|line| strokes.path(line))
             .flat_map(|r| r.windows(2).map(|p| [p[0], p[1]]).collect::<Vec<_>>())
             .collect::<Vec<_>>();
         let fill = g.fill.iter().flat_map(|&tri| fill(tri, chart, v, &frame, host, toward, &covers)).collect::<Vec<_>>();
