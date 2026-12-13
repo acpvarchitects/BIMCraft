@@ -4,6 +4,23 @@ use super::{Camera, EDGE, Look, Scene};
 use crate::engine::Session;
 
 #[test]
+fn face_ink_grid_preserves_welds_including_neighbours_across_block_boundaries() {
+    let mut regular = std::collections::HashMap::new();
+    let mut indexed = std::collections::HashMap::new();
+    let mut occupied = std::collections::HashSet::new();
+    for cell in -12..=12 {
+        for offset in [0, 1, 126, 128, 127, 129, 130, 131, 255, 254, 0] {
+            let x: i64 = cell * 256 + offset;
+            for q in [[x, 0, 0], [x, x, x], [x, 128, -x], [0, -x, x], [x, 1, 0]] {
+                let p = q.map(|v| v as f64 * 1e-3);
+                assert_eq!(super::welded(&mut regular, None, q, p), super::welded(&mut indexed, Some(&mut occupied), q, p));
+            }
+        }
+    }
+    assert_eq!(regular, indexed);
+}
+
+#[test]
 fn full_face_ink_preserves_visible_host_edges() {
     let mut s = Session::new();
     let wall = s.execute("wall", &json!({"points": [[0, 0], [6000, 0]], "height": 3000})).unwrap()["ids"][0].as_u64().unwrap();

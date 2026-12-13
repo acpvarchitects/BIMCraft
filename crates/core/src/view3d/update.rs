@@ -38,7 +38,7 @@ impl Scene {
     /// [`Scene::update`], none when `cancelled`.
     pub fn update_cancellable(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
         match self.made_again(before, after, cancelled) {
-            Made::Some(made) => self.spliced(after, made, cancelled),
+            Made::Some(made, incomplete) => self.spliced(after, made, incomplete, cancelled),
             Made::Whole => Scene::new_cancellable(after, cancelled),
             Made::Cancelled => None,
         }
@@ -58,13 +58,14 @@ impl Scene {
         // What the scene draws that has no triangles yet: what touches it may give it some.
         let empty: Vec<Id> = after.elements.iter().filter(|(id, e)| draws(e) && self.span(**id).is_none()).map(|(id, _)| *id).collect();
         let mut made: HashMap<Id, Vec<Tri>> = HashMap::new();
+        let mut incomplete = self.incomplete_face_linework.clone();
         // What is to be made next: what the edit touched, then what touches what came out otherwise.
         let mut pending: BTreeSet<Id> = changed.clone();
         // What came out otherwise in the round before, whose pointers either way are made in this one.
         let mut moved: Vec<Id> = Vec::new();
         for _ in 0..ROUNDS {
             if pending.is_empty() && moved.is_empty() {
-                return Made::Some(made);
+                return Made::Some(made, incomplete);
             }
             if cancelled() {
                 return Made::Cancelled;
@@ -86,11 +87,12 @@ impl Scene {
             if (made.len() + fresh.len()) * MOST > after.elements.len().max(1) {
                 return Made::Whole;
             }
-            let tris = element_tris(after, &fresh, &index);
+            let (tris, newly_incomplete) = element_tris(after, &fresh, &index);
             // Where what came out otherwise was and is: what the edit touched (gone, too) and what was made unlike before.
             let mut regions: Vec<[P3; 2]> = Vec::new();
             moved = Vec::new();
             for id in wanted.iter().filter(|id| !made.contains_key(id)) {
+                incomplete.remove(id);
                 let own = tris.get(id).map(Vec::as_slice).unwrap_or_default();
                 let was = self.span(*id).and_then(|s| self.tris.get(s.at.clone())).unwrap_or_default();
                 if changed.contains(id) || own != was {
@@ -101,6 +103,7 @@ impl Scene {
                     moved.push(*id);
                 }
             }
+            incomplete.extend(newly_incomplete);
             for (id, _) in &fresh {
                 made.insert(*id, tris.get(id).cloned().unwrap_or_default());
             }
@@ -128,7 +131,13 @@ impl Scene {
 
     /// This scene with `made`'s elements' triangles in place of theirs, and every element of `after` that isn't any more taken
     /// out.
-    fn spliced(&self, after: &Model, mut made: HashMap<Id, Vec<Tri>>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
+    fn spliced(
+        &self,
+        after: &Model,
+        mut made: HashMap<Id, Vec<Tri>>,
+        incomplete_face_linework: BTreeSet<Id>,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Scene> {
         let mut skins = self.skins.clone();
         for own in made.values() {
             skins_for(after, &mut skins, own);
@@ -189,6 +198,7 @@ impl Scene {
         let (masses, levels, scans) = whole_model(after, &out.spans);
         Some(Scene {
             tris: out.tris,
+            incomplete_face_linework,
             planes: out.planes,
             smooth: out.smooth,
             faces: Arc::new(out.faces),
@@ -275,7 +285,7 @@ impl<'a> Reach<'a> {
 
 /// What making again found.
 enum Made {
-    Some(HashMap<Id, Vec<Tri>>),
+    Some(HashMap<Id, Vec<Tri>>, BTreeSet<Id>),
     Whole,
     Cancelled,
 }
@@ -328,24 +338,30 @@ fn shaft_reach(m: &Model, id: Id) -> Option<[P3; 2]> {
 }
 
 /// The triangles of `elements`, each element's as the whole scene makes them: painted, its curves numbered its own.
-fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::Index) -> HashMap<Id, Vec<Tri>> {
+fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::Index) -> (HashMap<Id, Vec<Tri>>, Vec<Id>) {
     let made = |chunk: &[(Id, &Element)]| {
+        let (solids, incomplete) = solids_in(m, chunk, Some(index));
         let mut tris = Vec::new();
-        for solid in solids_in(m, chunk, Some(index)).into_iter().flat_map(|s| layered(m, s)) {
+        for solid in solids.into_iter().flat_map(|s| layered(m, s)) {
             solid.tris(&mut tris);
         }
-        tris
+        (tris, incomplete)
     };
     // Many, on the render threads as the whole scene makes them.
-    let tris: Vec<Tri> = match (elements.len() >= 1000).then(super::render_pool).flatten() {
+    let (mut tris, incomplete) = match (elements.len() >= 1000).then(super::render_pool).flatten() {
         Some(pool) => {
             use rayon::prelude::*;
-            pool.install(|| elements.par_chunks(128).map(made).collect::<Vec<_>>()).into_iter().flatten().collect()
+            let chunks = pool.install(|| elements.par_chunks(128).map(made).collect::<Vec<_>>());
+            let (mut tris, mut incomplete) = (Vec::new(), Vec::new());
+            for (own, notes) in chunks {
+                tris.extend(own);
+                incomplete.extend(notes);
+            }
+            (tris, incomplete)
         }
         None => made(elements),
     };
     let rules = rules_of(m, elements.iter().map(|(id, _)| *id));
-    let mut tris = tris;
     let faces: Vec<&'static str> = tris.iter().map(|t| rules.get(&t.owner).map_or("", |r| r.face(&t.p))).collect();
     painted(m, &mut tris, &faces);
     let mut out: HashMap<Id, Vec<Tri>> = HashMap::new();
@@ -355,7 +371,7 @@ fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::In
     for own in out.values_mut() {
         local_surfaces(own);
     }
-    out
+    (out, incomplete)
 }
 
 /// The copies of shapes element `id` is, as the whole scene finds them, each with where it starts among the element's
@@ -433,6 +449,7 @@ mod tests {
     /// That `a`, a scene brought up to date, is `b`, the whole scene made again: the same triangles, faces, normals, textures'
     /// ways and copies, planes numbered alike (the same triangles share one), and the same picture.
     fn same(a: &Scene, b: &Scene, what: &str) {
+        assert_eq!(a.incomplete_face_linework(), b.incomplete_face_linework(), "{what}");
         let differ: Vec<(Id, usize, usize)> = {
             let ids: BTreeSet<Id> = a.spans.iter().chain(&b.spans).map(|s| s.id).collect();
             fn own(x: &Scene, id: Id) -> &[Tri] {
@@ -772,6 +789,34 @@ mod tests {
     }
 
     #[test]
+    fn incremental_scene_keeps_coverage_notices_until_the_drawing_is_remade() {
+        let mut s = Session::new();
+        let host = s.execute("wall", &json!({"points": [[0, 0], [4000, 0]], "height": 3000})).unwrap()["ids"][0].as_u64().unwrap();
+        for i in 1..=12 {
+            s.execute("level", &json!({"name": format!("Datum {i}"), "elevation": 3000 * i + 1000})).unwrap();
+        }
+        let drawing = s
+            .execute(
+                "face_linework",
+                &json!({"host": host, "face": "exterior", "style": "Thin Lines", "curves": [{"start": [500, 300], "end": [1500, 300]}]}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let before = Arc::clone(&s.model);
+        let mut scene = Scene::new(&before);
+        // Seed the previous result so this test exercises incremental bookkeeping
+        // without building hundreds of thousands of triangles.
+        scene.incomplete_face_linework.insert(drawing);
+        assert!(scene.update(&before, &before).incomplete_face_linework().contains(&drawing));
+        s.execute("face_linework", &json!({"id": drawing, "curves": [{"start": [500, 400], "end": [1500, 400]}]})).unwrap();
+        let Made::Some(made, incomplete) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
+        assert!(made.contains_key(&drawing));
+        assert!(!incomplete.contains(&drawing));
+        same(&scene.update(&before, &s.model), &Scene::new(&s.model), "drawing remade");
+    }
+
+    #[test]
     fn an_edit_makes_again_what_it_touched_not_the_model() {
         let model = crate::sample::tower::tower_on(crate::sample::tower::Plate::SMALL, 2).unwrap();
         let mut s = Session::new();
@@ -779,7 +824,7 @@ mod tests {
         let scene = Scene::new(&s.model);
         let before = Arc::clone(&s.model);
         let wall = of(&s, "wall").into_iter().find(|w| s.execute("move", &json!({"ids": [w], "by": [0, 200]})).is_ok()).unwrap();
-        let Made::Some(made) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
+        let Made::Some(made, _) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
         let all = s.model.elements.len();
         assert!(made.contains_key(&wall));
         assert!(made.len() * 20 < all, "{} of {all} made again", made.len());
@@ -817,7 +862,7 @@ fn update_speed() {
         s.model.lookup();
         let t = Instant::now();
         let made = match scene.made_again(&before, &s.model, &|| false) {
-            Made::Some(m) => m.len(),
+            Made::Some(m, _) => m.len(),
             _ => usize::MAX,
         };
         let found = t.elapsed().as_secs_f64();

@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
+use super::{MAX_CURVE_POINTS, MAX_CURVES};
 use crate::cad::Cad;
 use crate::curves::Curve;
 use crate::dxf::Shape;
 use crate::face::{Chart, Surface};
 use crate::geom::P2;
-use crate::model::{CAD_SCALE, Element, Id, MAX_COORD, MAX_POINTS, Model, TOL, coord, heading};
+use crate::model::{CAD_SCALE, Element, Id, MAX_COORD, Model, TOL, coord, heading};
 use crate::view3d::{cross, dot};
 
 /// A CAD import's drawing and visible strokes, ready to place without reading files or changing the model.
@@ -44,8 +45,10 @@ impl DxfPlacement {
                     continue;
                 }
             };
-            if points > MAX_POINTS {
-                return Err(format!("DXF placement can hold up to {MAX_POINTS} curve points; hide layers with strokes you don't need"));
+            if strokes.len() >= MAX_CURVES || points > MAX_CURVE_POINTS {
+                return Err(format!(
+                    "DXF placement can hold up to {MAX_CURVES} curves and {MAX_CURVE_POINTS} curve points; hide layers with strokes you don't need"
+                ));
             }
             strokes.push(i);
         }

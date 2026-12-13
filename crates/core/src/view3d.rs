@@ -621,6 +621,8 @@ impl Solid {
                 let first = if *shared { usize::MAX - *caps } else { out.len() };
                 let (surfaces, faces) = if *round {
                     ((0..tris.len()).map(|i| (i >= *caps).then_some(*caps)).collect(), vec![None; tris.len()])
+                } else if *tex & PART == FACE_INK && tris.len() >= 4096 {
+                    indexed_facets(tris, Some(HashSet::new()))
                 } else {
                     facets(tris)
                 };
@@ -753,6 +755,10 @@ const SMOOTH: f64 = 20.0;
 /// index; one with none is a face, numbered the same way, so two faces in one plane that do not touch are two. None for a
 /// triangle with no area, which has no plane to be one.
 fn facets(tris: &[[P3; 3]]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
+    indexed_facets(tris, None)
+}
+
+fn indexed_facets(tris: &[[P3; 3]], mut occupied: Option<HashSet<[i64; 3]>>) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
     /// The first triangle of `i`'s surface, as `up` links them, shortening the way as it goes.
     fn first(up: &mut [usize], mut i: usize) -> usize {
         while let Some(&p) = up.get(i)
@@ -779,7 +785,7 @@ fn facets(tris: &[[P3; 3]]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
     for (i, t) in tris.iter().enumerate() {
         let mut corner = |k: usize| {
             let p = t.get(k % 3).copied().unwrap_or_default();
-            welded(&mut canon, p.map(|x| (x * 1e3).round() as i64), p)
+            welded(&mut canon, occupied.as_mut(), p.map(|x| (x * 1e3).round() as i64), p)
         };
         let corners = [corner(0), corner(1), corner(2)];
         for k in 0..3 {
@@ -816,9 +822,19 @@ fn facets(tris: &[[P3; 3]]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
 /// The corner a rounded `q` stands for: itself, or the first corner already met within the weld, which a cell's edge may
 /// have put next door. `p` is `q` before it was rounded: a corner within a micron of another can land either side of a
 /// cell's edge, and the two are one point.
-fn welded(canon: &mut HashMap<[i64; 3], [i64; 3]>, q: [i64; 3], p: P3) -> [i64; 3] {
+fn welded(canon: &mut HashMap<[i64; 3], [i64; 3]>, occupied: Option<&mut HashSet<[i64; 3]>>, q: [i64; 3], p: P3) -> [i64; 3] {
     if let Some(c) = canon.get(&q) {
         return *c;
+    }
+    // On a large tracing most distinct corners are millimetres apart. An empty 256-micron
+    // block rules out all 26 neighbours for its interior. On its boundary keep the full
+    // search and the usual tie order. Centre the blocks on zero so axis-aligned faces benefit.
+    if let Some(occupied) = occupied {
+        let shifted = q.map(|x| x.saturating_add(128));
+        if occupied.insert(shifted.map(|x| x.div_euclid(256))) && shifted.iter().all(|x| !matches!(x.rem_euclid(256), 0 | 255)) {
+            canon.insert(q, q);
+            return q;
+        }
     }
     for dx in -1..=1 {
         for dy in -1..=1 {
@@ -920,12 +936,16 @@ pub(crate) fn solids(m: &Model) -> Vec<Solid> {
 }
 
 fn solids_cancellable(m: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Solid>> {
-    solids_among_cancellable(m, None, cancelled)
+    Some(solids_among_cancellable(m, None, cancelled)?.0)
 }
 
-/// [`solids_cancellable`] of the elements `among` names (none: all), each made against the whole model, so each is what it
-/// is in the whole scene.
-fn solids_among_cancellable(m: &Model, among: Option<&BTreeSet<Id>>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Solid>> {
+/// [`solids`] of the elements `among` names (none: all), and which drawings hit their geometry budget.
+/// Each element is made against the whole model, so its geometry is what it is in the whole scene.
+fn solids_among_cancellable(
+    m: &Model,
+    among: Option<&BTreeSet<Id>>,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<(Vec<Solid>, Vec<Id>)> {
     if cancelled() {
         return None;
     }
@@ -946,7 +966,13 @@ fn solids_among_cancellable(m: &Model, among: Option<&BTreeSet<Id>>, cancelled: 
         let parts = pool.install(|| {
             elements.par_chunks(128).map(|chunk| (!cancelled()).then(|| solids_in(m, chunk, Some(&index)))).collect::<Vec<_>>()
         });
-        return Some(parts.into_iter().collect::<Option<Vec<_>>>()?.into_iter().flatten().collect());
+        let (mut solids, mut incomplete) = (Vec::new(), Vec::new());
+        for part in parts {
+            let (own, notes) = part?;
+            solids.extend(own);
+            incomplete.extend(notes);
+        }
+        return Some((solids, incomplete));
     }
     if cancelled() {
         return None;
@@ -1773,8 +1799,10 @@ fn curtain_copies(
     out
 }
 
-fn solids_in(m: &Model, elements: &[(Id, &Element)], index: Option<&walls::Index>) -> Vec<Solid> {
-    solids_in_with(m, elements, index, &mut crate::component_geometry::Components::new(m))
+fn solids_in(m: &Model, elements: &[(Id, &Element)], index: Option<&walls::Index>) -> (Vec<Solid>, Vec<Id>) {
+    let mut incomplete = Vec::new();
+    let solids = solids_in_noted(m, elements, index, &mut crate::component_geometry::Components::new(m), |id| incomplete.push(id));
+    (solids, incomplete)
 }
 
 /// [`solids_in`], its families' geometry from `components`.
@@ -1783,6 +1811,16 @@ fn solids_in_with(
     elements: &[(Id, &Element)],
     index: Option<&walls::Index>,
     components: &mut crate::component_geometry::Components,
+) -> Vec<Solid> {
+    solids_in_noted(m, elements, index, components, |_| {})
+}
+
+fn solids_in_noted(
+    m: &Model,
+    elements: &[(Id, &Element)],
+    index: Option<&walls::Index>,
+    components: &mut crate::component_geometry::Components,
+    mut note_incomplete: impl FnMut(Id),
 ) -> Vec<Solid> {
     let mut out = Vec::new();
     for &(id, e) in elements {
@@ -1804,7 +1842,13 @@ fn solids_in_with(
                 }
             }
             Element::FaceLinework(a) => {
-                if let Some((color, tris)) = crate::render::face_linework::decal(m, a) {
+                if let Some((color, tris, incomplete)) = crate::render::face_linework::decal(m, a) {
+                    if incomplete {
+                        note_incomplete(id);
+                    }
+                    if tris.is_empty() {
+                        continue;
+                    }
                     out.push(Solid::Mesh {
                         owner: id,
                         color,
@@ -2684,6 +2728,7 @@ pub fn stream(m: &Model, budget: u64, focus: f64) -> Option<Streamed> {
 
 pub struct Scene {
     tris: Vec<Tri>,
+    incomplete_face_linework: BTreeSet<Id>,
     planes: Vec<usize>,
     smooth: Vec<Option<Arc<[P3; 3]>>>,
     /// Each triangle's face, as paint names them: `exterior`, `interior`, `top`, `bottom`, `all`, or none.
@@ -2957,6 +3002,7 @@ impl Scene {
     pub fn new(m: &Model) -> Scene {
         Self::new_cancellable(m, &|| false).unwrap_or_else(|| Scene {
             tris: Vec::new(),
+            incomplete_face_linework: BTreeSet::new(),
             planes: Vec::new(),
             smooth: Vec::new(),
             faces: Arc::default(),
@@ -2986,7 +3032,8 @@ impl Scene {
             return None;
         }
         let mut tris = Vec::new();
-        for solid in solids_among_cancellable(m, among, cancelled)?.into_iter().flat_map(|s| layered(m, s)) {
+        let (solids, incomplete_face_linework) = solids_among_cancellable(m, among, cancelled)?;
+        for solid in solids.into_iter().flat_map(|s| layered(m, s)) {
             if cancelled() {
                 return None;
             }
@@ -3027,6 +3074,7 @@ impl Scene {
         let (shapes, shape_keys, placements) = placements(m, &tris, cancelled)?;
         Some(Scene {
             tris,
+            incomplete_face_linework: incomplete_face_linework.into_iter().collect(),
             planes,
             smooth,
             faces: Arc::new(faces),
@@ -3042,6 +3090,11 @@ impl Scene {
             spans,
             table,
         })
+    }
+
+    /// The drawing elements whose 3D decal exceeded a geometry budget.
+    pub fn incomplete_face_linework(&self) -> &BTreeSet<Id> {
+        &self.incomplete_face_linework
     }
 
     /// The scene a section's or an elevation's picture through `cam` and `clip` is drawn from, of what `look` shows: only
@@ -3197,6 +3250,7 @@ impl Scene {
     fn bare(tris: Vec<Tri>) -> Scene {
         Scene {
             tris,
+            incomplete_face_linework: BTreeSet::new(),
             planes: Vec::new(),
             smooth: Vec::new(),
             faces: Arc::new(Vec::new()),
@@ -5039,6 +5093,12 @@ impl Camera {
         self.projector().at(p)
     }
 
+    /// Project many points with this camera's axes worked out once.
+    pub fn projection(&self) -> impl Fn(P3) -> (f64, f64, f64) + use<> {
+        let projector = self.projector();
+        move |point| projector.at(point)
+    }
+
     /// The model point that pixel `(x, y)` shows at nearness `z`, as [`project`](Self::project) gives it.
     pub fn point_at(&self, (x, y): (f64, f64), z: f64) -> P3 {
         let (back, ..) = self.axes();
@@ -5902,7 +5962,7 @@ mod tests {
             }
             tris
         };
-        assert_eq!(triangles(solids(&m)), triangles(solids_in(&m, &elements, None)));
+        assert_eq!(triangles(solids(&m)), triangles(solids_in(&m, &elements, None).0));
     }
 
     #[test]

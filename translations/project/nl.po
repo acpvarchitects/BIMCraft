@@ -368,7 +368,7 @@ msgid "Gate Valve"
 msgstr "Schuifafsluiter"
 
 #: crates/core/src/family.rs:3515
-#: crates/core/src/view3d.rs:2110
+#: crates/core/src/view3d.rs:2154
 msgid "Glass"
 msgstr "Glas"
 
@@ -609,7 +609,7 @@ msgstr "Naam"
 msgid "New Construction"
 msgstr "Nieuwbouw"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "No"
 msgstr "Nee"
 
@@ -1129,7 +1129,7 @@ msgstr ""
 msgid "Worktop"
 msgstr "Werkblad"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "Yes"
 msgstr "Ja"
 

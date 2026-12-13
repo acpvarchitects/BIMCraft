@@ -447,11 +447,24 @@ impl Chart {
 
     /// The open path a sketch previews on this face, split in the same places as its finished outline.
     pub fn lift_path(&self, path: &[P2], step: f64) -> Vec<P3> {
+        // On a single plane there are no facet boundaries or arcs to subdivide.
+        if self.is_single_plane() {
+            return path.iter().map(|&q| self.point(q)).collect();
+        }
         let mut out = self.lift_edges(path.windows(2).map(|w| (w[0], w[1])), step);
         if let Some(last) = path.last() {
             out.push(self.point(*last));
         }
         out
+    }
+
+    pub(crate) fn is_single_plane(&self) -> bool {
+        match &self.surface {
+            Surface::Plane { .. } => true,
+            Surface::Side { axis, .. } => axis.arc().is_none(),
+            Surface::Plan { pieces, .. } => pieces.len() <= 1,
+            _ => false,
+        }
     }
 
     fn lift_edges(&self, edges: impl Iterator<Item = (P2, P2)>, step: f64) -> Vec<P3> {

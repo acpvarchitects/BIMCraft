@@ -227,7 +227,8 @@ fn arc_wall_radii_hatching_and_pen_width_use_the_true_face_length() {
         assert!(x.len() >= 6 && x.windows(2).all(|p| ((p[1] - p[0]) - 150.0).abs() < 1e-4), "{x:?}");
         a.fill = None;
         a.curves = vec![Curve::line(centre, centre + P2(0.0, 500.0))];
-        let (_, tris) = super::decal(&s.model, &a).unwrap();
+        let (_, tris, incomplete) = super::decal(&s.model, &a).unwrap();
+        assert!(!incomplete);
         let scale = s.model.units.default_scale();
         let width = s.model.line_weights().at(scale).mm(s.model.line_styles[&a.style].pen, false).max(0.1) * scale;
         let [lo, hi] = super::bounds(tris.into_iter().flatten().map(local));

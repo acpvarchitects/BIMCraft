@@ -8,15 +8,15 @@ use bimcraft_i18n::msg;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bimcraft_core::curves::Curve;
-use bimcraft_core::face_linework::MAX_DRAWN_POINTS;
+use bimcraft_core::face_linework::{MAX_CURVE_POINTS, MAX_CURVES, MAX_DRAWN_POINTS};
 use bimcraft_core::geom::{self, P2};
-use bimcraft_core::model::{Element, Id, Line, MAX_POINTS, Model, TOL, Wall};
+use bimcraft_core::model::{Element, Id, Line, Model, TOL, Wall};
 use bimcraft_core::render::View;
 use bimcraft_core::sketch::{self as solver, Problem, SketchLine};
 use bimcraft_core::units::Units;
 use bimcraft_core::walls::{self, Axis, Face};
 use egui::{Align2, Color32, Modifiers, Painter, PointerButton, Pos2, Rect, Response, Shape, Stroke, StrokeKind, TextEdit, Ui, vec2};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::canvas::{box_shapes, tag};
 use crate::icons::Icon;
@@ -320,8 +320,11 @@ impl Sketch {
     /// Add a prepared CAD placement as a single sketch change.
     pub(crate) fn add_dxf(&mut self, curves: Vec<Curve>) -> Result<(), String> {
         let all = || self.lines.iter().map(|line| &line.curve).chain(&curves);
-        if all().map(|curve| curve.count().max(1)).sum::<usize>() > MAX_POINTS {
-            return Err(format!("up to {MAX_POINTS} curve points in all"));
+        if self.lines.len() + curves.len() > MAX_CURVES {
+            return Err(format!("up to {MAX_CURVES} curves in all"));
+        }
+        if all().map(|curve| curve.count().max(1)).sum::<usize>() > MAX_CURVE_POINTS {
+            return Err(format!("up to {MAX_CURVE_POINTS} curve points in all"));
         }
         if all().map(Curve::drawn_len).sum::<usize>() > MAX_DRAWN_POINTS {
             return Err(format!("up to {MAX_DRAWN_POINTS} drawn points in all"));
@@ -984,9 +987,9 @@ impl BimApp {
             && chart.station_scale() != 1.0
         {
             let k = chart.station_scale();
-            json!(sk.lines.iter().map(|l| sent(&l.map(|p| P2(p.0 / k, p.1)))).collect::<Vec<_>>())
+            Value::Array(sk.lines.iter().map(|l| sent(&l.map(|p| P2(p.0 / k, p.1)))).collect())
         } else {
-            json!(sk.lines.iter().map(sent).collect::<Vec<_>>())
+            Value::Array(sk.lines.iter().map(sent).collect())
         };
         // Begun on the 3D view's (level) work plane: it stands on the level below the plane, as high above it as the plane is.
         if let Some(surface) = sk.surface {
@@ -1034,8 +1037,8 @@ impl BimApp {
             }
             Of::FaceLinework { host, face, edit } => {
                 let Some(options) = &sk.linework else { return };
-                let mut args = json!({"curves": lines,
-                    "style": options.style, "fill": options.fill, "detail": options.detail});
+                let mut args = json!({"style": options.style, "fill": options.fill, "detail": options.detail});
+                args["curves"] = lines;
                 if let Some(id) = edit {
                     args["id"] = json!(id);
                 } else {

@@ -368,7 +368,7 @@ msgid "Gate Valve"
 msgstr "Saracinesca"
 
 #: crates/core/src/family.rs:3515
-#: crates/core/src/view3d.rs:2110
+#: crates/core/src/view3d.rs:2154
 msgid "Glass"
 msgstr "Vetro"
 
@@ -609,7 +609,7 @@ msgstr "Nome"
 msgid "New Construction"
 msgstr "Nuova costruzione"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "No"
 msgstr "No"
 
@@ -1129,7 +1129,7 @@ msgstr ""
 msgid "Worktop"
 msgstr "Piano di lavoro cucina"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "Yes"
 msgstr "Sì"
 

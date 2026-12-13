@@ -1,6 +1,6 @@
 //! The same face-local geometry drawn as a thin marking on the host in 3D.
 
-use super::{PatchClip, fill_region, hatch, lift_triangles, strokes_on};
+use super::{PatchClip, TriangleBudget, fill_region, hatch, lift_triangles, strokes_on};
 use crate::face_linework::FaceLinework;
 use crate::geom::{self, P2, Region};
 use crate::model::Model;
@@ -10,8 +10,12 @@ use crate::view3d::P3;
 
 // A small outward offset keeps the ink in front of the host's tessellation, on either side of a curved wall.
 const OFFSET: f64 = 2.0;
+// Subdividing ribbons on a curved face adds triangles to every stroke. Bound their
+// total independently of the clipping budget for any one patch or the drawing's fill.
+const MAX_STROKE_TRIANGLES: usize = 262_144;
 
-pub(crate) fn decal(m: &Model, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>)> {
+/// The decal and whether some of its geometry exceeded a drawing budget.
+pub(crate) fn decal(m: &Model, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>, bool)> {
     let (chart, drawing) = a.developed(m)?;
     let a = drawing.as_ref();
     let style = m.line_styles.get(&a.style)?;
@@ -22,8 +26,9 @@ pub(crate) fn decal(m: &Model, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>)> 
     let clip = PatchClip::new(&chart);
     let width = weights.mm(style.pen, false).max(0.1) * scale;
     let pattern = style.pattern.as_ref().and_then(|name| m.line_patterns.get(name));
-    let mut uv = Vec::new();
-    for path in strokes_on(a, &chart) {
+    let mut uv = TriangleBudget::new(MAX_STROKE_TRIANGLES);
+    let (paths, clipped) = strokes_on(a, &chart);
+    'strokes: for path in paths {
         if let Some(pattern) = pattern {
             let Some(&first) = path.first() else { continue };
             // Evaluate in local coordinates so f32 fields in the pattern preserve mm even far along a face.
@@ -33,38 +38,39 @@ pub(crate) fn decal(m: &Model, a: &FaceLinework) -> Option<(Rgb, Vec<[P3; 3]>)> 
                 match prim {
                     Prim::Line { pts, width, .. } => {
                         let path: Vec<_> = pts.into_iter().map(point).collect();
-                        uv.extend(clip.triangles(ribbon(&path, f64::from(width)).into_iter()));
+                        if !uv.append(clip.triangles(ribbon(&path, f64::from(width)).into_iter())) {
+                            break 'strokes;
+                        }
                     }
                     Prim::Fill { rings, .. } => {
                         let rings: Vec<Vec<P2>> = rings.into_iter().map(|r| r.into_iter().map(point).collect()).collect();
                         for region in regions(&rings) {
-                            uv.extend(clip.region(&region));
+                            if !uv.append(clip.region(&region)) {
+                                break 'strokes;
+                            }
                         }
                     }
                     _ => {}
                 }
-                if uv.len() >= super::MAX_PATCH {
-                    break;
-                }
             }
-        } else {
-            uv.extend(clip.triangles(ribbon(&path, width).into_iter()));
-        }
-        if uv.len() >= super::MAX_PATCH {
+        } else if !uv.append(clip.triangles(ribbon(&path, width).into_iter())) {
             break;
         }
     }
-    let mut tris = lift_triangles(&chart, uv, OFFSET + 0.1);
+    let mut incomplete = clipped || uv.incomplete;
+    let mut tris = lift_triangles(&chart, uv.triangles, OFFSET + 0.1);
     if let Some((pattern, region)) = fill_region(m, a) {
         let fill = if pattern.is_solid() {
             clip.region(&region)
         } else {
             let fine = weights.mm(Pen::FINE, false) * scale;
-            clip.triangles(hatch(pattern, region, scale).into_iter().flat_map(|seg| ribbon(&seg, fine)))
+            let Some(strokes) = hatch(pattern, region, scale) else { return Some((color, tris, true)) };
+            clip.triangles(strokes.into_iter().flat_map(|seg| ribbon(&seg, fine)))
         };
-        tris.extend(lift_triangles(&chart, fill, OFFSET));
+        incomplete |= fill.incomplete;
+        tris.extend(lift_triangles(&chart, fill.triangles, OFFSET));
     }
-    (!tris.is_empty()).then_some((color, tris))
+    (!tris.is_empty() || incomplete).then_some((color, tris, incomplete))
 }
 
 /// The two sides of a stroke are mitred at its vertices, limited at very sharp turns.

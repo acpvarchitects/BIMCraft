@@ -88,7 +88,7 @@ fn invalid_updates_roll_back_and_a_malformed_host_cannot_recurse() {
         json!({"curves": [{"start": [0, 0], "end": [1e30, 0]}]}),
         json!({"curves": [{"start": [0, 0], "end": [10, 0], "arcs": [10]}]}),
         json!({"curves": [{"points": [[0, 0], [10, 0]], "arcs": vec![0; MAX_POINTS + 1]}]}),
-        json!({"curves": vec![json!({"centre": [0, 0], "radius": 900_000_000.0}); 4]}),
+        json!({"curves": vec![json!({"centre": [0, 0], "radius": 900_000_000.0}); MAX_DRAWN_POINTS / crate::curves::MAX_DRAWN + 1]}),
         json!({"curves": vec![json!({"start": [0, 0], "end": [10, 0]}); MAX_POINTS + 1]}),
     ] {
         let mut p = input.as_object().unwrap().clone();
@@ -139,6 +139,51 @@ fn strokes_go_with_the_host_and_copy_to_its_copy() {
 }
 
 #[test]
+fn a_plain_rectangle_skips_clipping_only_in_its_interior() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let id = stroke(&mut s, host);
+    let mut a = linework(&s.model, id).clone();
+    let mut chart = s.model.face_chart(a.host, a.face).unwrap();
+    let ring = vec![P2(20., 200.), P2(120., 210.), P2(100., 500.), P2(40., 450.)];
+    for closed in [true, false] {
+        let curve = Curve::Poly { points: ring.clone(), arcs: Vec::new(), closed };
+        let original: Vec<_> = curve.samples().into_iter().map(|(_, p)| p).collect();
+        assert_eq!(curve.points(), original);
+        assert_eq!(curve.drawn_len(), original.len());
+        a.curves = vec![curve];
+        assert_eq!(a.clipped_paths(&chart), vec![original.clone()]);
+        assert!(!a.clip_to_limit(&chart, original.len()).1);
+        assert!(a.clip_to_limit(&chart, original.len() - 1).1);
+        assert_eq!(chart.lift_path(&original, 0.1), original.iter().map(|&p| chart.point(p)).collect::<Vec<_>>());
+    }
+    let rect = FaceRect::new(&chart).unwrap();
+    assert!(rect.contains(&ring));
+    assert!(!rect.contains(&[P2(0., 300.)]));
+    assert!(!rect.contains(&[P2(-10., 300.)]));
+    chart.outline[0].reverse();
+    assert!(FaceRect::new(&chart).unwrap().contains(&ring));
+    chart.openings.push(ring);
+    assert!(FaceRect::new(&chart).is_none());
+    chart.openings.clear();
+    chart.outline[0][0].0 += 1.;
+    assert!(FaceRect::new(&chart).is_none());
+}
+
+#[test]
+fn drawing_point_and_chord_budgets_are_independent() {
+    let poly = |n: usize| Curve::Poly { points: (0..n).map(|i| P2(5. * i as f64, 0.)).collect(), arcs: Vec::new(), closed: false };
+    let mut curves = vec![poly(MAX_POINTS); MAX_CURVE_POINTS / MAX_POINTS];
+    curves.push(poly(MAX_CURVE_POINTS % MAX_POINTS));
+    check_curves("at limit", &curves).unwrap();
+    curves.push(poly(2));
+    assert!(check_curves("over limit", &curves).unwrap_err().contains("curve points"));
+    let circle = Curve::Circle { centre: P2(0., 0.), radius: 1_000_000. };
+    let circles = vec![circle.clone(); MAX_DRAWN_POINTS / circle.drawn_len() + 1];
+    assert!(check_curves("too many chords", &circles).unwrap_err().contains("drawn points"));
+}
+
+#[test]
 fn a_stroke_crossing_an_opening_is_kept_with_a_warning() {
     let mut s = Session::new();
     let host = wall(&mut s);
@@ -173,6 +218,13 @@ fn a_stroke_can_cross_the_seam_of_a_round_face_on_any_turn() {
     assert!((paths[0][1].0 - period).abs() < EPS);
     assert!(paths[1][0].0.abs() < EPS);
     assert!((paths[1][1].0 - 100.0).abs() < EPS);
+    let mut huge = linework(&s.model, id).clone();
+    assert!(!huge.clipped_strokes(&chart).1);
+    huge.curves.push(Curve::line(P2(0., 500.), P2(period * (MAX_TURNS + 1.), 500.)));
+    let (kept, incomplete) = huge.clipped_strokes(&chart);
+    assert!(incomplete);
+    assert_eq!(kept, paths);
+    assert!(crate::render::face_linework::decal(&s.model, &huge).unwrap().2);
 }
 
 #[test]
@@ -538,3 +590,4 @@ fn stone_records_copied_with_the_drawing_follow_its_copy_but_never_require_it() 
 }
 
 mod dxf_on_face;
+mod stone_perf;

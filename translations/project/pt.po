@@ -368,7 +368,7 @@ msgid "Gate Valve"
 msgstr "Registro de gaveta"
 
 #: crates/core/src/family.rs:3515
-#: crates/core/src/view3d.rs:2110
+#: crates/core/src/view3d.rs:2154
 msgid "Glass"
 msgstr "Vidro"
 
@@ -609,7 +609,7 @@ msgstr "Nome"
 msgid "New Construction"
 msgstr "Nova construção"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "No"
 msgstr "Não"
 
@@ -1129,7 +1129,7 @@ msgstr ""
 msgid "Worktop"
 msgstr "Bancada"
 
-#: crates/core/src/schedule.rs:1612
+#: crates/core/src/schedule.rs:1613
 msgid "Yes"
 msgstr "Sim"
 

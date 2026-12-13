@@ -236,6 +236,16 @@ impl Model {
     /// [`Model::survey_resolved`] on `chart`, its host's face as [`Model::face_chart`] gave it: what a listing or a schedule
     /// of many areas on a few faces asks, working each face out once ([`crate::rooms::Rooms::chart`]).
     pub fn survey_resolved_on(&self, a: &SurveyArea, chart: Option<&Chart>) -> Resolved {
+        let mut resolved = self.survey_measured_on(a, chart);
+        if let Some(chart) = chart {
+            resolved.outline = chart.lift(&a.outline, STEP);
+            resolved.holes = a.holes.iter().map(|h| chart.lift(h, STEP)).collect();
+        }
+        resolved
+    }
+
+    /// The scalar results shared by the spatial representation and the quantities listing.
+    fn survey_measured_on(&self, a: &SurveyArea, chart: Option<&Chart>) -> Resolved {
         let own = (geom::area(&a.outline).abs() - a.holes.iter().map(|h| geom::area(h).abs()).sum::<f64>()).max(0.0);
         let Some(chart) = chart else {
             return Resolved {
@@ -263,8 +273,8 @@ impl Model {
             None
         };
         Resolved {
-            outline: chart.lift(&a.outline, STEP),
-            holes: a.holes.iter().map(|h| chart.lift(h, STEP)).collect(),
+            outline: Vec::new(),
+            holes: Vec::new(),
             area: m.area,
             cut: m.cut,
             net,
@@ -639,7 +649,7 @@ pub fn photo_path(p: &str) -> bool {
 /// mm² and the mm³ (so a schedule's sums and its CSV come out as written), its host's type and its words.
 pub fn quantities_json(m: &Model, a: &SurveyArea, chart: Option<&Chart>) -> Vec<(String, serde_json::Value)> {
     use serde_json::json;
-    let r = m.survey_resolved_on(a, chart);
+    let r = m.survey_measured_on(a, chart);
     let fine = |x: f64| (x * 1e6).round() / 1e6 + 0.0;
     let host_type = match m.elements.get(a.host) {
         Some(crate::model::Element::Wall(w)) => Some(w.type_name.as_str()),
@@ -674,4 +684,36 @@ pub fn quantities_json(m: &Model, a: &SurveyArea, chart: Option<&Chart>) -> Vec<
         out.push(("volume_m3".to_string(), json!((m3 * 1e9).round() / 1e9 + 0.0)));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Session;
+    use crate::model::Element;
+    use serde_json::json;
+
+    #[test]
+    fn scalar_survey_results_equal_the_results_with_lifted_rings() {
+        let mut s = Session::new();
+        let wall = s.execute("wall", &json!({"points":[[0,0],[4000,0]],"arc":90,"height":3000})).unwrap()["ids"][0].clone();
+        let area = s
+            .execute(
+                "survey_area",
+                &json!({
+                    "host": wall, "face": "exterior", "depth": 75,
+                    "outline": [[-100,500],[2800,500],[2800,2000],[-100,2000]],
+                    "holes": [[[1000,800],[1600,800],[1600,1400],[1000,1400]]],
+                }),
+            )
+            .unwrap();
+        let id = area["id"].as_u64().unwrap();
+        let Some(Element::SurveyArea(area)) = s.model.elements.get(id) else { panic!("missing survey area") };
+        let chart = s.model.face_chart(area.host, area.face).unwrap();
+        let lifted = s.model.survey_resolved_on(area, Some(&chart));
+        assert!(lifted.outline.len() > area.outline.len());
+        assert!(lifted.holes[0].len() > area.holes[0].len());
+        assert!(lifted.volume.is_some() && lifted.conflict.is_some());
+        assert_eq!(s.model.survey_measured_on(area, Some(&chart)), Resolved { outline: Vec::new(), holes: Vec::new(), ..lifted });
+    }
 }

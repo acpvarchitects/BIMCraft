@@ -11,7 +11,7 @@ pub(super) use section::{Prepared, prepare, section};
 
 use super::{Drawing, Part, Rgb};
 use crate::face::{Chart, Surface};
-use crate::face_linework::{FaceLinework, clip_segment};
+use crate::face_linework::{FaceLinework, FaceRect, clip_segment};
 use crate::fills::{self, Target};
 use crate::geom::{self, P2, Region};
 use crate::model::{Id, Model};
@@ -37,7 +37,7 @@ fn geometry_on(m: &Model, a: &FaceLinework, chart: &Chart, scale: f64) -> Geomet
     let mut g = Geometry::default();
     let mut left = MAX_PATCH;
     let step = step(chart);
-    for path in strokes_on(a, chart) {
+    for path in strokes_on(a, chart).0 {
         if left < 2 {
             break;
         }
@@ -49,9 +49,9 @@ fn geometry_on(m: &Model, a: &FaceLinework, chart: &Chart, scale: f64) -> Geomet
         if pattern.is_solid() {
             let clip = PatchClip::new(chart);
             let uv = clip.region(&region);
-            g.fill = lift_triangles(chart, uv, 0.0);
+            g.fill = lift_triangles(chart, uv.triangles, 0.0);
         } else {
-            for seg in hatch(pattern, region, scale).into_iter().flat_map(|seg| clip_segment(chart, seg)) {
+            for seg in hatch(pattern, region, scale).unwrap_or_default().into_iter().flat_map(|seg| clip_segment(chart, seg)) {
                 if left < 2 {
                     break;
                 }
@@ -65,6 +65,9 @@ fn geometry_on(m: &Model, a: &FaceLinework, chart: &Chart, scale: f64) -> Geomet
 }
 
 fn lift_path(chart: &Chart, path: &[P2], step: f64, max: usize) -> Vec<P3> {
+    if chart.is_single_plane() {
+        return chart.lift_path(&path[..path.len().min(max)], step);
+    }
     let mut line = Vec::new();
     for seg in path.windows(2) {
         let points = chart.lift_path(seg, step);
@@ -78,9 +81,9 @@ fn lift_path(chart: &Chart, path: &[P2], step: f64, max: usize) -> Vec<P3> {
 }
 
 /// A stroke crossing a round face's seam keeps its pattern phase, so the two ends of the chart act as one point.
-fn strokes_on(a: &FaceLinework, chart: &Chart) -> Vec<Vec<P2>> {
-    let paths = a.clipped_paths(chart);
-    let Some(period) = chart.period() else { return paths };
+fn strokes_on(a: &FaceLinework, chart: &Chart) -> (Vec<Vec<P2>>, bool) {
+    let (paths, incomplete) = a.clipped_strokes(chart);
+    let Some(period) = chart.period() else { return (paths, incomplete) };
     let mut joined: Vec<Vec<P2>> = Vec::new();
     let mut last_raw = None::<P2>;
     for path in paths {
@@ -97,18 +100,18 @@ fn strokes_on(a: &FaceLinework, chart: &Chart) -> Vec<Vec<P2>> {
             joined.push(path);
         }
     }
-    joined
+    (joined, incomplete)
 }
 
 fn fill_region<'a>(m: &'a Model, a: &FaceLinework) -> Option<(&'a fills::FillPattern, Region)> {
     Some((m.fill_patterns.get(a.fill.as_ref()?)?, a.region()?))
 }
 
-fn hatch(p: &fills::FillPattern, r: Region, scale: f64) -> Vec<[P2; 2]> {
+fn hatch(p: &fills::FillPattern, r: Region, scale: f64) -> Option<Vec<[P2; 2]>> {
     let [lo, hi] = bounds(r.outer.iter().copied());
     let rings: Vec<_> = std::iter::once(r.outer).chain(r.holes).collect();
     let k = if p.target == Target::Drafting { scale } else { 1.0 };
-    fills::strokes(p, &rings, k, (lo, hi), MAX_HATCH).unwrap_or_default()
+    fills::strokes(p, &rings, k, (lo, hi), MAX_HATCH)
 }
 
 /// Draw a developed patch with the named line style's ink and the pen of each stroke.
@@ -162,8 +165,40 @@ fn within(ring: &[P2], convex: &[P2]) -> Vec<P2> {
     out
 }
 
+struct TriangleBudget {
+    triangles: Vec<[P2; 3]>,
+    limit: usize,
+    incomplete: bool,
+}
+
+impl TriangleBudget {
+    fn new(limit: usize) -> Self {
+        Self { triangles: Vec::new(), limit, incomplete: false }
+    }
+
+    fn push(&mut self, triangle: [P2; 3]) -> bool {
+        if self.triangles.len() == self.limit {
+            self.incomplete = true;
+            return false;
+        }
+        self.triangles.push(triangle);
+        true
+    }
+
+    /// Whether this patch fit the aggregate budget. An incomplete patch does not prevent
+    /// later patches from using any space that still remains.
+    fn append(&mut self, patch: Self) -> bool {
+        let room = self.limit - self.triangles.len();
+        let fits = patch.triangles.len() <= room;
+        self.incomplete |= patch.incomplete || !fits;
+        self.triangles.extend(patch.triangles.into_iter().take(room));
+        fits
+    }
+}
+
 struct PatchClip<'a> {
     chart: &'a Chart,
+    rect: Option<FaceRect>,
     faces: Vec<([P2; 2], Vec<P2>)>,
     openings: Vec<([P2; 2], Vec<P2>)>,
 }
@@ -174,23 +209,39 @@ impl<'a> PatchClip<'a> {
             |rings: &[Vec<P2>]| rings.iter().flat_map(|r| crate::walls::convex_pieces(r)).map(|r| (bounds(r.iter().copied()), r)).collect();
         // On a faceted side the indexed facet polygons partition the chart themselves.
         let faces = if chart.facet_index.is_some() { Vec::new() } else { pieces(&chart.outline) };
-        Self { chart, faces, openings: pieces(&chart.openings) }
+        Self { chart, rect: FaceRect::new(chart), faces, openings: pieces(&chart.openings) }
     }
 
-    fn region(&self, r: &Region) -> Vec<[P2; 3]> {
-        let Ok(mesh) = crate::triangulation::constrained(&r.outer, &r.holes, &[], &[]) else { return Vec::new() };
+    fn region(&self, r: &Region) -> TriangleBudget {
+        let Ok(mesh) = crate::triangulation::constrained(&r.outer, &r.holes, &[], &[]) else {
+            return TriangleBudget { incomplete: true, ..TriangleBudget::new(MAX_PATCH) };
+        };
         self.triangles(mesh.triangles.into_iter().map(|t| t.map(|i| mesh.points[i])))
     }
 
-    fn triangles(&self, triangles: impl Iterator<Item = [P2; 3]>) -> Vec<[P2; 3]> {
-        let mut out = Vec::new();
+    fn triangles(&self, triangles: impl Iterator<Item = [P2; 3]>) -> TriangleBudget {
+        self.triangles_with_limit(triangles, MAX_PATCH)
+    }
+
+    fn triangles_with_limit(&self, triangles: impl Iterator<Item = [P2; 3]>, limit: usize) -> TriangleBudget {
+        let mut out = TriangleBudget::new(limit);
         for tri in triangles {
+            if self.rect.is_some_and(|r| r.contains(&tri)) {
+                if geom::area(&tri).abs() > MIN_AREA {
+                    let fits = if self.chart.is_single_plane() { out.push(tri) } else { self.triangulate_piece(&tri, &mut out) };
+                    if !fits {
+                        return out;
+                    }
+                }
+                continue;
+            }
             let [lo, hi] = bounds(tri.into_iter());
             let turn = match self.chart.period() {
                 Some(period) => ((lo.0 / period).floor() as i64, (hi.0 / period).floor() as i64),
                 None => (0, 0),
             };
             if turn.1.saturating_sub(turn.0) > 64 {
+                out.incomplete = true;
                 continue;
             }
             for turn in turn.0..=turn.1 {
@@ -209,18 +260,17 @@ impl<'a> PatchClip<'a> {
                 for piece in pieces.into_iter().filter(|r| r.len() >= 3 && geom::area(r).abs() > MIN_AREA) {
                     let mut net = vec![piece];
                     for (_, hole) in self.openings.iter().filter(|(b, _)| overlaps(span, *b)) {
-                        net = net.into_iter().flat_map(|r| geom::subtract_convex(&r, hole)).collect();
+                        net = net.into_iter().flat_map(|r| geom::subtract_convex(&r, hole)).take(MAX_PATCH + 1).collect();
                         if net.is_empty() {
                             break;
                         }
-                        if net.len() >= MAX_PATCH {
+                        if net.len() > MAX_PATCH {
+                            out.incomplete = true;
                             return out;
                         }
                     }
                     for piece in net {
-                        self.triangulate_piece(&piece, &mut out);
-                        if out.len() >= MAX_PATCH {
-                            out.truncate(MAX_PATCH);
+                        if !self.triangulate_piece(&piece, &mut out) {
                             return out;
                         }
                     }
@@ -230,7 +280,7 @@ impl<'a> PatchClip<'a> {
         out
     }
 
-    fn triangulate_piece(&self, ring: &[P2], out: &mut Vec<[P2; 3]>) {
+    fn triangulate_piece(&self, ring: &[P2], out: &mut TriangleBudget) -> bool {
         let step = step(self.chart);
         let [lo, hi] = bounds(ring.iter().copied());
         let first = (lo.0 / step).floor();
@@ -244,11 +294,12 @@ impl<'a> PatchClip<'a> {
             };
             let Some((&a, rest)) = strip.split_first() else { continue };
             for p in rest.windows(2) {
-                if (p[0] - a).cross(p[1] - a).abs() > MIN_AREA {
-                    out.push([a, p[0], p[1]]);
+                if (p[0] - a).cross(p[1] - a).abs() > MIN_AREA && !out.push([a, p[0], p[1]]) {
+                    return false;
                 }
             }
         }
+        true
     }
 }
 
@@ -274,4 +325,48 @@ fn lift_triangles(chart: &Chart, uv: Vec<[P2; 3]>, lift: f64) -> Vec<[P3; 3]> {
             Some(if dot(cross(sub(b, a), sub(c, a)), n) >= 0.0 { [a, b, c] } else { [a, c, b] })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use crate::engine::Session;
+    use serde_json::json;
+
+    #[test]
+    fn clipping_budget_distinguishes_exact_capacity_from_one_triangle_too_many() {
+        for arc in [0, 30] {
+            let mut s = Session::new();
+            let host =
+                s.execute("wall", &json!({"points": [[0, 0], [4000, 0]], "height": 3000, "arc": arc})).unwrap()["ids"][0].as_u64().unwrap();
+            let chart = s.model.face_chart(s.model.guid(host), crate::face::FaceId::Exterior).unwrap().developed();
+            let clip = PatchClip::new(&chart);
+            let tri = [P2(20.0, 20.0), P2(30.0, 20.0), P2(20.0, 30.0)];
+            let exact = clip.triangles_with_limit([tri, tri].into_iter(), 2);
+            assert_eq!(exact.triangles.len(), 2);
+            assert!(!exact.incomplete);
+            let extra = clip.triangles_with_limit([tri, tri, tri].into_iter(), 2);
+            assert_eq!(extra.triangles, exact.triangles);
+            assert!(extra.incomplete);
+        }
+    }
+
+    #[test]
+    fn stroke_budget_keeps_exact_fits_and_reports_an_omitted_triangle_or_patch() {
+        let tri = [P2(20.0, 20.0), P2(30.0, 20.0), P2(20.0, 30.0)];
+        let mut all = TriangleBudget::new(1);
+        let patch = || TriangleBudget { triangles: vec![tri], ..TriangleBudget::new(1) };
+        assert!(all.append(patch()));
+        assert!(all.append(TriangleBudget::new(1)));
+        assert!(!all.incomplete);
+        assert!(!all.append(patch()));
+        assert_eq!(all.triangles, [tri]);
+        assert!(all.incomplete);
+
+        let mut all = TriangleBudget::new(2);
+        assert!(all.append(TriangleBudget { incomplete: true, ..patch() }));
+        assert!(all.append(patch()));
+        assert_eq!(all.triangles, [tri, tri]);
+        assert!(all.incomplete);
+    }
 }

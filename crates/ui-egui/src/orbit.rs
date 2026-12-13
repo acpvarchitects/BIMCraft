@@ -1982,6 +1982,7 @@ impl BimApp {
             self.status = Status { text: crate::lang::tf("Could not fit the 3D view: {}", &[&error]), error: true };
         }
         // A big model's view holds the detail of the storeys round where it looks (`view3d::stream`): it says so, in its corner.
+        let mut note_top = 44.0;
         if let Some(part) = &o.streamed {
             let words = crate::lang::tf(
                 "Detail shown from {} to {}; {} elements farther away are left out to fit the memory there is.",
@@ -1991,9 +1992,35 @@ impl BimApp {
             let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("streamed-3d-note"));
             let p = ui.ctx().layer_painter(layer).with_clip_rect(rect);
             let galley = p.layout(words.to_string(), egui::FontId::proportional(12.0), crate::style::pal().muted, rect.width() * 0.6);
-            let at = rect.left_top() + vec2(12.0, 44.0);
+            let at = rect.left_top() + vec2(12.0, note_top);
+            note_top += galley.size().y + 10.0;
             p.rect_filled(Rect::from_min_size(at, galley.size()).expand2(vec2(8.0, 4.0)), 6.0, crate::style::pal().surface);
             p.galley(at, galley, crate::style::pal().muted);
+        }
+        if let Some((_, scene)) = &o.scene {
+            let incomplete = scene.incomplete_face_linework();
+            if !incomplete.is_empty() {
+                let look = o.look(&model);
+                if incomplete.iter().any(|id| look.shows(*id)) {
+                    egui::Area::new(egui::Id::new("incomplete-face-linework"))
+                        .order(egui::Order::Foreground)
+                        .interactable(false)
+                        .constrain_to(rect)
+                        .fixed_pos(rect.left_top() + vec2(4.0, note_top - 4.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.set_max_width(rect.width() * 0.6);
+                            egui::Frame::new()
+                                .fill(crate::style::pal().surface)
+                                .corner_radius(6)
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.label(crate::lang::t(
+                                        "Some face linework is too complex to show in full. Split the drawing or hide layers.",
+                                    ));
+                                });
+                        });
+                }
+            }
         }
         if let Some(fly) = o.fly.filter(|_| flying) {
             crate::fly::banner(ui.ctx(), rect, &crate::fly::speed_text(model.units, fly.speed));
