@@ -16,8 +16,9 @@ here is copied from Autodesk (the root rules).
 
 **Read, in order:** this page; `crates/core/src/adaptive/mod.rs` (the definition, `Host`, `Operation`, `Placement`, the
 evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
-local/project conversions), `adaptive/geometry.rs` (meshes), `adaptive/divided.rs` (divided surfaces, `divide_surface` and
-`repeat`); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
+local/project conversions), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
+(sweeps and the profiles loaded for them), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
+`adaptive/sample.rs` (the ready-made panels); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
 `adaptive_evaluate` in `commands.rs`; `Model::component_axes`, `adaptive_placement`, `adaptive_points` in `model.rs`. In the
 desktop: `adaptive_view.rs` (the modelling view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
 (placing and grips in a plan), and `editor/document.rs`, the family document every family opens as.
@@ -32,7 +33,9 @@ frames are the project's and `adaptive_place` converts them.
 and `cargo test -p bimcraft-ui-egui adaptive` (the window's). The core is optimised even in a dev build, which makes each build
 take minutes; `cargo --config 'profile.dev.package.bimcraft-core.opt-level=0' test …` builds it faster. The whole workspace's tests
 take about 25 minutes. To look at an adaptive family's Properties in the three looks, set `BIMCRAFT_ADAPTIVE_UI_DUMP` to a folder (under
-`target/`) and run `cargo test -p bimcraft-ui-egui adaptive_editor_visual_preview_in_three_looks`; to try it by hand,
+`target/`) and run `cargo test -p bimcraft-ui-egui adaptive_editor_visual_preview_in_three_looks`; to look at the ready-made
+panels on curved, twisted and square masses, set `BIMCRAFT_DIVIDED_DUMP` to a folder (under `target/`) and run
+`cargo test -p bimcraft-core curved_and_framed_panels`, which writes three views and the project; to try it by hand,
 `cargo run -p bimcraft`.
 
 **What Revit does**, tool by tool and with its defaults, and where we differ, is in
@@ -44,7 +47,8 @@ point, the view's buttons by label).
 ## Try it
 
 1. File > New > Family…, any category; Manage > Adaptive Component > **Make Family Adaptive** (or **Four-Point Panel** for a
-   ready-made one). The family opens as a document of its own, taking the window.
+   ready-made one; the others are under [ready-made panels](#ready-made-panels)). The family opens as a document of its own,
+   taking the window.
 2. Create > **Point Element**: click four points on the work plane. **Line**: click them in turn and the first again, closing
    a profile.
 3. **Create Form** > **Solid Form** with the profile selected. **Modify**: select the points (Ctrl adds) in the order they should
@@ -72,7 +76,7 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
   name and category; the parameters and the types).
 - **Draw** (Create, and the contextual tab while drawing): Model, Reference, Plane, then the gallery: Line and Point Element
   work; Rectangle, Inscribed Polygon, Circle, Center-ends Arc, Spline, Ellipse, Spline Through Points, Pick Lines, Pick Faces
-  are greyed, as are Reference and Plane.
+  are greyed, as are Reference and Plane (Spline Through Points works on points selected, below).
 - **Work Plane** (the same): **Set** picks the work plane in the view (as Placement Plane's Pick), **Show** draws it (tinted,
   with a grid); Viewer is greyed.
 - **Model**, **Datum** (Create): greyed (Component, Model Text, Level, Reference Plane).
@@ -87,6 +91,8 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
   on, a line's points, never a point's host; a point hosted on another moves within it, a copied placement point is numbered
   next). Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
 - **Adaptive Component** (contextual, with points selected): Make Adaptive.
+- **Draw** (contextual, with two points or more selected): Spline Through Points, a spline through them in the order selected
+  ([splines](#splines)).
 - **Family Editor** (every tab): Load into Project, Load into Project and Close.
 
 What they ask for is done when the frame ends (`FamilyEditor::ask`, `family_asked`). The docked Properties
@@ -144,10 +150,12 @@ Its tools:
 - **Line**: clicks on points (or on the work plane, which places one) draw a chain through them; a click on the first point again
   closes it into a profile, Enter, Escape or a right click finish it open (`add_chain`).
 - **Make Adaptive** is a toggle, as Revit's: the points selected are made placement points, numbered next in the order they are
-  made adaptive and oriented to the instance (Revit's default); if all of them are adaptive already, they go back to reference
-  points and the higher numbers close up (`make_adaptive`, `make_reference`).
+  made adaptive and oriented to their host (Revit orients a new one to the instance: [Orients to](#frame-convention)), so the
+  points of a panel on a curved surface stand square to it each where it is; if all of them are adaptive already, they go back
+  to reference points and the higher numbers close up (`make_adaptive`, `make_reference`).
+- **Spline Through Points**: a spline through the points selected, in the order selected, then selected itself (`add_spline`).
 - **Create Solid Form** and **Create Void Form**: one closed profile selected is extruded `Depth` along its normal, two or more
-  profiles are lofted in the order selected (`create_form`).
+  profiles are lofted in the order selected (`create_form`); a spline is a profile as a polyline is, closed or open.
 - **Modify** selects the highlighted candidate on a click. Ctrl or Shift toggles it in the selection. Where several elements overlap,
   Tab steps through the points and then the lines in order of distance from the pointer, followed by forms from front to back at that pixel.
   The candidate chosen with Tab stays highlighted while the same elements remain under the pointer, even if their order changes.
@@ -175,7 +183,10 @@ shows its value, greyed), <None> unties it keeping the value it had. **New Param
 Properties (a name, Type or Instance; the kind is the row's) and adds it to the family at once, with the row's value
 (`adaptive_editor::associate`, held open in `FamilyEditor::associating`). Then come its relationship (host) and a form's depth and void. Below it, **All elements and the test placement**
 lists every element with the same fields, the test placement's frames, and what the evaluation says; that is where a relationship
-the tools don't make yet (a point on a form's face by index, an intersection, a Bezier) is set. What is under the pointer is the
+the tools don't make yet (a point on a form's face by index, an intersection, a Bezier, a sweep) is set, and where **Loaded
+profiles** lists the profiles loaded for sweeps, each with Unload, and loads a section of the steel catalogue by its name
+([sweeps](#sweeps)). A family that isn't adaptive yet offers there Make this family adaptive and the
+[ready-made panels](#ready-made-panels). What is under the pointer is the
 core's to say. `Evaluation::pick_all` returns the points, lines and forms in Tab order, and `pick` returns its first candidate.
 
 On the Create tab's Test Placement panel, with adaptive instances selected in the project, **Capture Placement** takes their
@@ -197,28 +208,42 @@ follows.
 ## Divided surfaces
 
 A divided surface (`dividedsurface`, `adaptive/divided.rs`) is Revit's Divide Surface on a side face of a mass: a grid of lines
-whose crossings, its nodes, adaptive points stand on. `divide_surface {mass, faces?, u?, v?, nodes?}`
-divides the faces listed, numbered as `wall_by_face` numbers them, or all of them, one surface each; it refuses a face divided
-already, which `modify` changes instead. The u lines are spaced along the face from its first corner and run up it; the v lines
+whose crossings, its nodes, adaptive points stand on. `divide_surface {mass, faces?, as_one?, u?, v?, nodes?}`
+divides the faces listed, numbered as `wall_by_face` numbers them, or all of them, one surface each, or with `as_one: true` one
+surface across them all (a run of faces, below); it refuses a face divided already, which `modify` changes instead. The u lines are spaced along the face from its first corner and run up it; the v lines
 are spaced up it from its base and run across it. Each way is `{"number": n}`, n equal divisions (1 to 200, 10 by default), or
 `{"distance": mm}`, lines that far apart across the face's middle, the remainder split between its two ends. It is kept as
 `{layout, number, distance}`, so `modify` changes one key at a time (`{"u": {"layout": "distance"}}` spaces it by the distance
 it holds, 1000 mm unless given). `nodes: true` shows its nodes. A twisted face is ruled straight between its base and top
-edges. The 3D view draws the lines, picked as the surface; `elements` lists its `grid`, `corners`, `u_lines`,
-`v_lines`, `mass_id` and `hosting` (the components on it).
+edges. The 3D view draws the lines, picked as the surface; `elements` lists its `grid`, `faces` (each face's four corners, in
+order), `span`, `u_lines`, `v_lines`, `mass_id` and `hosting` (the components on it).
 
 n by m divisions have (n+1)·(m+1) nodes, borders included; node (u, v), counted from 0, is where u line u crosses v line v,
 (0, 0) at the face's first corner at its base. A point on a node stands there, its Z square to the face and out of the mass and
 its X along it, so a panel modelled lying flat stands on the face. `adaptive_place` puts points on nodes by number, with no
 frame: `"hosts": {"1": {"on": "node", "surface": id, "u": 0, "v": 0}, …}`; a node the grid hasn't is refused.
 
-**Following.** After every command (`divided::keep`) a point is put back on its node, wherever the mass, its levels or the grid
-moved it; a panel moved on its own goes back too. A point lets go of its node, where it stands, when the node goes (fewer
+**A run of faces.** With `as_one: true` the faces listed must follow one another round the mass, the way its footprint runs
+(`[2, 3, 4]`; all of them, the whole way round), or the command is refused. The surface is kept as its first `face` and the
+`span` of faces it runs across (1, the face alone, is not written); `modify` changes `span`, and two surfaces on one mass may
+not share a face. A surface given a face its mass hasn't, or a `span` of 0 or of more faces than its mass has, is refused with
+its own error: when `divided::check` counts the surfaces on a face it leaves such a surface out, so the one beside it is never
+said to be divided already. Its u lines are laid out along the run as along one face as wide as its faces together, measured across their
+middles, and each node stands on the face its place falls on; its v lines run across each face in turn. Divided the whole way
+round, its first u line and its last are on the same edge. A mass whose footprint follows a curve with many corners so has a
+curved surface to divide, as a smooth face of a Revit mass has. A node on the edge between two faces that turn 45° or less (a
+footprint of eight corners or more) stands square to both on average, at the run's two ends too, with the mass's faces beside
+it; at a sharper corner, a box's, a node stands square to its own face. A panel of three nodes along such a surface bends through
+them ([ready-made panels](#ready-made-panels)). Mirrored, a run begins at what was its last face.
+
+**Following.** After every command (`divided::keep`, after the groups are placed again) a point is put back on its node, wherever
+the mass, its levels or the grid moved it; a panel moved on its own goes back too, and so does one whose own level moved. A point lets go of its node, where it stands, when the node goes (fewer
 lines), when it is dragged (`adaptive_move`) or when the surface is deleted; the panel stays. Deleting the mass deletes its
 surfaces, and a copy of the mass (`copy`, `rotate` or `mirror` with `copy`, or pasted) takes them, each on the same face of the
 copy (a mirrored copy's has another number); a surface alone is not copied, and a face is divided once, however a second would
 come (`modify` of its `face` or `mass` too). A copy of a panel stands on no node, and a pasted panel keeps its nodes only with
-their surface, so a mass and its panels pasted together stand as they did. Groups refuse divided surfaces, and links don't
+their surface, pasted with its mass, so a mass and its panels pasted together stand as they did, and a panel pasted with its
+surface but not the mass lets go of the nodes where it is pasted. Groups refuse divided surfaces, and links don't
 draw them.
 
 **Repeat** (`repeat {id, step?}`) is how a panel is propagated across a face: place the first with all its points on one
@@ -239,20 +264,62 @@ repeat {"id": "@panel.ids.0"}
 modify {"id": "@tower", "height": 18000}
 ```
 
-**Not yet.** Only masses' side faces are divided: no tops or bottoms, family forms, curved surfaces or paths, no surface
-patterns or tiles, no grid rotated, justified, offset or laid out by levels or reference planes, and a point stands only on a
-node, not on the lines between. Faces and nodes are held by number: changing the divisions moves a point to the node of
+**Not yet.** Only masses' side faces are divided, one or a run of them: no tops or bottoms, family forms or paths, a curved
+surface only as a run of flat faces (no revolved or smooth lofted mass), no surface patterns or tiles, no grid rotated,
+justified, offset or laid out by levels or reference planes, and a point stands only on a node, not on the lines between. Faces and nodes are held by number: changing the divisions moves a point to the node of
 the same numbers (past the grid's end, it lets go), and mirroring a mass in place renumbers its surfaces' faces while the points
 keep their nodes' numbers, now counted from the face's other end, so a panel mirrored with its mass lands across the face's
 middle from its mirror image. All of it is still to try against Revit by hand.
 
 **In the window** (`crates/ui-egui/src/divided.rs`). Massing > Divide > Divide Surface divides each side face of the masses selected
-that no surface divides yet, ten by ten. A surface is picked by its lines in the 3D view: Properties gives its U Grid and
-V Grid (Layout, Number, Distance) and Nodes, and Modify > Surface Representation > Nodes shows its nodes as dots or hides
-them. With nodes shown, an adaptive component placed in the 3D view (Component, an adaptive family) puts each point on the
-node clicked, the one under the pointer ringed; only the nodes of faces toward the camera are shown and taken. A click away
+that no surface divides yet (a run's faces are divided), ten by ten. Faces in a row that turn gently from one to the next (45
+degrees or less each, three faces or more: the facets of a curved side) are divided as one surface across the run
+(`divided::smooth_runs`), as Revit divides a curved face whole; a box's faces, which turn square, one each. However many
+surfaces one click makes, they are one undo step, all or nothing (`BimApp::run_all`). A surface is picked by its lines in the 3D view: Properties
+gives its U Grid and V Grid (Layout, Number, Distance), Faces Spanned (`span`) and Nodes, and Modify > Surface Representation >
+Nodes shows its nodes as dots or hides them. With nodes shown, an adaptive component placed in the 3D view (Component, an adaptive family) puts each point on the
+node clicked, the one under the pointer ringed; only the nodes of faces toward the camera, of surfaces the view shows and inside
+its section box, are shown and taken, and a node the picture shows something more than 50 mm in front of is not taken, unless
+that is an adaptive component (a panel already on the nodes) or the node's own face as the 3D view draws it
+(`divided::shows_own_face`). A twisted face is drawn in flat strips (`massing::side`) that stand off the ruled surface its nodes
+are on, outside it where the top turns clockwise and inside where it turns the other way (some 70 mm on a 6 by 4 m mass 9 m
+tall whose top turns 45°), and a pick puts the point a pixel shows on the plane of the triangle at the pixel's middle; so the
+face's own point is where the line of sight through the node meets the plane of one of its triangles within a pixel of the
+node, in the strip it crosses or one either side. Another element, another face of the mass, or a part of the face further off
+that leans out over the node still hides it. A click away
 from a node puts the point on another instance's point, a face or the work plane. With a panel whose points are all on
 nodes selected, Modify > Divided Surface > Repeat fills its grid.
+
+## Ready-made panels
+
+`adaptive/sample.rs` holds panels made as one makes them in Revit, each lying flat in its family. The window offers them on a
+family document's Manage tab, in the Adaptive Component panel beside Make Family Adaptive and Four-Point Panel, while the family
+isn't adaptive yet: Six-Point Panel, Nine-Point Panel, Framed Panel (Lofts) and Framed Panel (Sweep). Their
+points go on a divided surface's nodes and follow them, and Repeat fills a surface with them.
+
+- **Six-point panel** (`six_point_panel`), two cells along and one up, 2400 by 1200 mm: points 1, 2, 3 along its base and 4, 5, 6
+  back along its top, a spline through each row (p1–p2–p3, p6–p5–p4) and the surface lofted between them. Placed on nodes
+  (u, v), (u+1, v), (u+2, v), (u+2, v+1), (u+1, v+1), (u, v+1) of a curved surface, each row bends through its three nodes.
+  Repeat steps it two along and one up.
+- **Nine-point panel** (`nine_point_panel`), two cells each way, 2400 mm square: points 1 to 8 round its border from a corner (1, 2, 3
+  along its base, 4 halfway up the far side, 5, 6, 7 back along its top, 8 halfway down the near side) and 9 in its middle; a
+  spline through each of its three rows (p1–p2–p3, p8–p9–p4, p7–p6–p5) and the surface lofted through them, smooth both ways.
+  On nodes (u, v), (u+1, v), (u+2, v), (u+2, v+1), (u+2, v+2), (u+1, v+2), (u, v+2), (u, v+1), (u+1, v+1) it bends through all
+  nine. Repeat steps it two each way.
+- **A framed panel of lofts** (`frame_panel_loft`), four points, 1200 by 900 mm, with a frame 60 mm wide and 100 mm deep made of
+  points offset from the placement points. At each corner a section of the frame is a closed polyline round four points: its
+  outer edge at the corner and its inner edge 60 mm in each way, on the corner's diagonal, each 50 mm above and below the panel,
+  square to the surface under the corner. Each member is lofted between its two corners' sections, so the members meet mitred. The
+  glass, 24 mm thick and 50 mm in, is lofted between a polyline round four points above the panel and one round four below.
+- **A framed panel with a swept frame** (`frame_panel_sweep`), the same four points: the frame is the loaded profile
+  `Frame 60x100` (`frame_profile`: 60 mm in from the path, 100 mm deep about it) swept round the closed polyline through the
+  placement points, mitred at the corners ([sweeps](#sweeps)); the glass is a polyline round four points 50 mm inside, extruded
+  24 mm through the frame's middle.
+
+The six- and nine-point panels' points orient to their host; the framed panels' to Host (z) then Instance (xy), so each corner
+stands square to the surface under it while the frame's X runs along the panel ([Orients to](#frame-convention)). The
+four-point panel's orient to the instance. `adaptive/curved_tests.rs` places them on a twelve-sided tower (one surface the whole
+way round), a twisted tower and a box, and repeats them; `adaptive/frame_tests.rs` checks the frames.
 
 ## Status and next steps
 
@@ -263,7 +330,11 @@ point types with shape handles, Revit's numbering, Orients to as measured in Rev
 options. Each is covered by tests in `adaptive/tests.rs`, `adaptive/edit_tests.rs`, `adaptive/revit_tests.rs` (Revit's rules)
 and the desktop's `tests/adaptive_modelling.rs`. Done since: warped four-point panels as smooth surfaces and extrusions that
 keep their side of the points' loop (`adaptive/smooth_tests.rs`), and, of step 6, divided surfaces on the side faces of
-masses, points on their nodes and Repeat (`adaptive/divided_tests.rs`).
+masses, points on their nodes and Repeat (`adaptive/divided_tests.rs`). Then, on 2026-12-13: splines through points
+(`adaptive/spline_tests.rs`), smooth lofts and surfaces of more than four points, sweeps of loaded profiles
+(`adaptive/frame_tests.rs`), divided surfaces across a run of faces, curved ones included, and the six-point, nine-point and
+framed panels (`adaptive/curved_tests.rs`), new adaptive points oriented to their host, and three Orients to options of our own
+(`adaptive/orients_tests.rs`).
 
 Next: the order of work in [adaptive-revit-parity.md](../adaptive-revit-parity.md), the study of how Revit does it (with its
 defaults, observed in Revit 2025) and where each tool here differs. What is left of step 1: Mirrored and Flipped, and dragging shape handles in a project;
@@ -281,7 +352,24 @@ family's placement points onto the placed ones (`frame::best_fit`, Horn's quater
 turn the shortest way), so they flip when the points are placed in the other order. Instance (xyz), Revit's default for a new
 point, takes the point's family axes through the instance's; Instance (z) then Host (xy) takes Z so and X from the host; Host
 (xyz) takes the host's; Host and Loop System (xyz) the host's, flipped (Z reversed, X and Y swapped) when the placed points wind
-against the family's (`frame::newell`); Global (xyz) the project's; Global (z) then Host (xy) Z up and X from the host. A file
+against the family's (`frame::newell`); Global (xyz) the project's; Global (z) then Host (xy) Z up and X from the host. The
+project's axes are the project's on a turned or mirrored instance too: its placement is held in its own axes, and its evaluation
+carries the project's turned back into them (`Evaluation::project`, `Definition::evaluate_in`, `Model::component_project`).
+What is drawn of it is built on the same axes (`Family::pieces_at` takes them with its placement), so plans, sections, the 3D
+view, IFC and its box put a form through such a point where `adaptive_evaluate` reports it. Such a form turns in the instance's
+own axes as the instance turns, so copies of a family with a Global (xyz) or Host (z) then Global (xy) point share a shape only
+at one angle (`Model::shape_key` holds the angle for them, `Definition::reads_global_xy`); copies of any other family turned
+apart still share one. A plan finds each adaptive copy's heights from its own build, never another copy's
+(`Components::heights_of`).
+
+Three more are ours, not Revit's, for a panel whose points stand square to the surface under each yet turn together: **Host
+(z) then Instance (xy)** (`host_z_then_instance`) takes Z from the host and X from the instance, laid on the host's XY (its Y
+where its X stands square to the host); **Host (z) then Global (xy)** (`host_z_then_global`) takes Z from the host and X the
+project's east, laid on it (north where east stands square to it); **Host (z), Y up its slope** (`host_z_then_up`) takes Z from the host and Y
+straight up laid on its XY, so X is level, as a facade panel's along the facade; on a level host it takes the host's axes.
+Properties lists Revit's six in Revit's order, then these three. A new adaptive point here orients to its host, Host (xyz),
+where Revit orients a new one to the instance: the points of a panel on a curved surface then stand square to it each where it is
+(`make_adaptive`; a shape handle made a placement point keeps its own). The Four-Point Panel's points keep Instance (xyz). A file
 from before Orients to reads its points as Host (xyz), which is what they did. A **shape handle** (`Host::Handle`) has no number
 and is not clicked: it is where the family has it carried by the instance's axes, or where the instance's `Placement::handles`
 puts it (by the point's id), and its `Constrained` is kept for dragging it.
@@ -290,7 +378,7 @@ A definition supplies default frames for numbered adaptive points and a separate
 
 ## Reference curves and orientation
 
-Line, ordered open/closed Polyline and cubic Bezier refer to actual point IDs, including references across branches. The measurement types are Revit's: NonNormalizedCurveParameter (mm along a straight line, 0 to the number of segments along a polyline, 0..1 on a Bezier), NormalizedCurveParameter (that as a fraction, uniform by segment for polylines), SegmentLength (mm along the line), NormalizedSegmentLength (the arc length fraction), ChordLength (mm in a straight line from the end measured from: the first place that far), and Angle, refused since no line here is an arc; files read the old names `parameter`, `normalized_length` and `distance` as these. From-end reverses measurement without reversing the curve tangent. Polyline arc lengths are exact. Bezier arc length uses a deterministic 256-interval chord table; it is an approximation, not a promised absolute tolerance. Bezier preview uses 64 intervals.
+Line, ordered open/closed Polyline and Spline ([splines](#splines)), and cubic Bezier refer to actual point IDs, including references across branches. The measurement types are Revit's: NonNormalizedCurveParameter (mm along a straight line, 0 to the number of segments along a polyline or a spline, 0..1 on a Bezier), NormalizedCurveParameter (that as a fraction, uniform by segment for polylines), SegmentLength (mm along the line), NormalizedSegmentLength (the arc length fraction), ChordLength (mm in a straight line from the end measured from: the first place that far), and Angle, refused since no line here is an arc; files read the old names `parameter`, `normalized_length` and `distance` as these. From-end reverses measurement without reversing the curve tangent. Polyline arc lengths are exact. Bezier arc length uses a deterministic 256-interval chord table; it is an approximation, not a promised absolute tolerance. Bezier preview uses 64 intervals.
 
 Curve-hosted points choose their orientation explicitly:
 
@@ -301,15 +389,71 @@ Curve-hosted points choose their orientation explicitly:
 
 Antipodal normals follow a deterministic great circle. A degenerate projected direction uses the world axis least parallel to the surviving axis (ties X then Y then Z). Additional RotX/Y/Z apply after the base orientation. Polyline joints use the following segment's tangent (the final endpoint uses the last segment); this is a deliberate corner discontinuity, not smooth interpolation.
 
+## Splines
+
+A spline (`Operation::Spline {points, closed}`, `adaptive/spline.rs`) is Revit's Spline Through Points: a smooth curve through
+2 to 256 of the family's points in turn, open or, with three or more, closed back to the first. Each span between two points is
+the cubic that leaves one and reaches the next heading along the line between their neighbours (a uniform Catmull–Rom spline).
+Past an open spline's ends its points go on as the parabola through its first three or last three would, so a spline through
+three points is that parabola and one through two the straight line between them. Points a few degrees apart on a circle give a
+curve within a hair of the arc. It is drawn and built with 8 straight pieces a span (`SPLINE_STEPS`). A zero-length span, or a
+closed spline that repeats its first point, is refused.
+
+A point is hosted on a spline as on any line (`add_hosted_point`): its parameter runs from 0 to the number of spans, as a
+polyline's does, and its lengths are measured along 32 pieces a span; its tangent turns smoothly through the points. It is
+drawn and built from 8 pieces a span (`SPLINE_STEPS`), fewer on a long one, so no spline is drawn with more than 256 points,
+an open one's last point counted (`spline::steps`, `MAX_SAMPLES`): a closed spline of 256 points capped by Patch or Extrude is a
+loop of 256 points, not 2048, and an open one through 33 points is cut into 7 pieces a span, 225 points. Create Form
+takes splines as profiles, and a loft through three or more runs smoothly from one to the next ([geometry](#geometry-and-topology));
+a sweep may run along one ([sweeps](#sweeps)). In JSON a spline is `{"kind": "spline", "points": ["p1", "p2", "p3"], "closed":
+false}`; `Definition::add_spline` makes one, named Spline or Closed spline, as Spline Through Points does in the window.
+
 ## Geometry and topology
 
-Patch triangulates a closed simple chain. Extrude translates the original 3D boundary and its cap: it does **not** flatten a warped boundary. A four-point chain whose corners lie more than 0.01 mm off the plane that best fits them (`WARP_TOL`), and that is convex seen square to that plane, is a warped panel: Patch, and each cap of Extrude, is the surface its corners span straight both ways (a bilinear patch, a hyperbolic paraboloid), cut into 8 by 8 cells (`WARP_STEPS`), so a twisted panel shows no crease along a diagonal. Its corners stay the placed points, its first vertices in their order, and Extrude's sides follow its edges. Any other chain, a flat or barely warped four-point one too, keeps the triangles it had. Default extrusion direction is the smallest-eigenvalue covariance normal of the boundary, with deterministic positive Z/Y/X sign, turned to the side of the profile's loop that the family's own points give it (`geometry::sense`, `Evaluation::senses`): if the family's extrusion goes the way its points wind (to the side from which they run counter-clockwise), a placed one goes the way the placed points wind, and if not, against it. So the sample panel, whose points run counter-clockwise seen from above and which thickens upward, thickens out of a mass when its points are clicked counter-clockwise seen from outside, on any face, and into it when they are clicked the other way round. An instance saved before this rule keeps its points, and may now extrude to the other side of them. Callers can supply an explicit direction, which is kept. Clockwise and counterclockwise rings produce consistent directed edges. Loft connects an ordered series of open or closed profiles; all must agree on closure. The union of profile corner parameters preserves unequal profile corners; correspondence is parameter-based, not geometric matching. Closed lofts are capped.
+Patch triangulates a closed simple chain. Extrude translates the original 3D boundary and its cap: it does **not** flatten a warped boundary. A four-point chain whose corners lie more than 0.01 mm off the plane that best fits them (`WARP_TOL`), and that is convex seen square to that plane, is a warped panel: Patch, and each cap of Extrude, is the surface its corners span straight both ways (a bilinear patch, a hyperbolic paraboloid), cut into 8 by 8 cells (`WARP_STEPS`), so a twisted panel shows no crease along a diagonal. Its corners stay the placed points, its first vertices in their order, and Extrude's sides follow its edges. Any other chain, a flat or barely warped four-point one too, keeps the triangles it had. Default extrusion direction is the smallest-eigenvalue covariance normal of the boundary, with deterministic positive Z/Y/X sign, turned to the side of the profile's loop that the family's own points give it (`geometry::sense`, `Evaluation::senses`): if the family's extrusion goes the way its points wind (to the side from which they run counter-clockwise), a placed one goes the way the placed points wind, and if not, against it. So the sample panel, whose points run counter-clockwise seen from above and which thickens upward, thickens out of a mass when its points are clicked counter-clockwise seen from outside, on any face, and into it when they are clicked the other way round. An instance saved before this rule keeps its points, and may now extrude to the other side of them. Callers can supply an explicit direction, which is kept. Clockwise and counterclockwise rings produce consistent directed edges.
+
+A closed polyline of more than four points that doesn't lie in one plane, and has four corners that stand out (each turning at least 20 degrees and twice as much as any other point) whose opposite sides have as many points, as the border of a six- or a nine-point panel has, is the curved surface its four sides span (a Coons patch, each segment cut into 8, fewer on a loop of more than 8 points so the rim has about 64: `warped_loop`, `coons`), for Patch and for each cap of Extrude; a loop without such corners keeps its flat triangulation, and so does one whose surface would pass the per-mesh budget (for Extrude, half of it, since it has two caps).
+
+Loft connects an ordered series of 2 to 64 open or closed profiles; all must agree on closure. Every profile is sampled at the union of their parameters (a polyline's corners, a spline's 8 pieces a span or fewer, a Bezier's 64), so unequal profile corners are kept; correspondence is parameter-based, not geometric matching. The union holds at most 256 parameters (`MAX_SAMPLES`): two splines through the same number of points always fit, but splines through different numbers can pass it together (through 18 and 17 points, 257), and such a loft is refused. Between profiles that are all splines, three or more, the rows run along the spline through the profiles, so the loft is smooth both ways; between others they run straight. Where a cell between two profiles is twisted (its middle more than `WARP_TOL` off the diagonal its two triangles fold along) or a closed loft's end loop isn't flat, the loft is cut finer, 8 pieces each way (`WARP_STEPS`): a loft between two straight lines of a warped cell is then the curved surface a four-point panel spans, with no crease, and a closed loft's ends are the surfaces their four corners span (`loop_corners`, `coons`). A loft that can't be built so (an end loop without four corners) is built as before, ruled, its ends flat. A flat loft between two straight lines stays two triangles, and a closed loft is capped either way.
 
 The actual kernel is BIMCraft's polygonal triangulation and BSP subtraction, not analytic B-rep. A closed profile must be simple and have nonzero area in its best-fit projection; folds or crossings in that projection are rejected with a diagnostic. Warped boundaries passing that check are supported. Closed meshes validate nonzero volume and two opposite directed uses per edge. Arbitrary global 3D self-intersection of a loft or swept form is not certified; split complicated profiles into simpler explicit forms and inspect them. There are no analytic NURBS faces here.
 
 A host reference is owner node ID + mesh connectivity token + native triangle/edge/vertex index. The token survives coordinate flex and rejects connectivity changes. A four-point profile flexed from flat to warped, or back, changes connectivity (its two triangles become the 8 by 8 cells), so a host on its mesh is rejected there. Face coordinates are barycentric on a triangle; edges include triangulation diagonals, in sorted vertex-pair order. Vertex and edge normals average incident triangle area normals. Their auxiliary triangles never become independent model elements. Topology tokens and counts are shown under Evaluation and host references; `adaptive_evaluate` returns full indexed meshes. Hidden forms retain geometry for hosts. Appearance affects rendering; voids require closed solids and use the native CSG kernel. A failed cut is diagnosed and preceding geometry is retained atomically. As in traditional families, plan outlines retain their uncut footprint after CSG.
 
 Direction Intersection takes two explicit frame axes, tests a unique intersection and optionally forward rays, and reports parallel or skew directions. It never infers relationships from proximity.
+
+## Sweeps
+
+A sweep (`Operation::Sweep {path, profile}`, `adaptive/sweep.rs`) is Revit's Sweep with a loaded profile: a profile carried
+along a path, square to it. The path is a line, a polyline, a Bezier or a spline of the family; the profile is one loaded into
+the family, by its name. The profile's x runs across the path, to the path's left seen from the side its up points to (so into
+a loop that runs counter-clockwise seen from there), and its y up it. The path's up is the Z of the points it runs through, so a frame swept round a panel whose
+points stand on a divided surface's nodes, oriented to their host, stands square to the surface under each. A polyline's points
+are where the profile stands; along a spline or a Bezier, its samples, the up turned from one point's Z to the next's. The up
+doesn't turn the profile over along a piece of the path (`sweep::ups`): a point's Z, laid square to the path, is turned over
+where it faces away from the up carried from the point before. Round a closed path one piece may have to: when the up carried
+once round comes back facing away from the first point's, turning Zs over only moves that turn-over to another piece, so it
+goes on the piece into the point whose Z is furthest from the up carried into it, rather than always on the piece back to the
+first point. Where a point's Z runs with the path (within about six degrees, `SQUARE_ENOUGH`), as up a post whose points stand
+upright, the up is carried along the path by the least turn at each bend, then turned about it toward the next point that
+gives one, by what the carried up is off there times the share of the way the profile has come: the twist between two points
+that give an up is spread along the path, and round a closed path whose points give none, so is the turn the up comes back
+with. Before an open path's first point that gives one and after its last, the up is only carried. At a turn
+the profile stands halfway round it, stretched across it so the two pieces meet as a mitre; a turn sharper than about 157
+degrees is refused. An open path's ends are capped; a profile with holes needs a closed path, for now. A sweep that would pass
+the per-mesh budget (4096 vertices) is refused before it is built.
+
+**Loaded profiles** (`Definition::profiles`, `LoadedProfile`), as Revit loads a profile family into a family: at most 32 in a
+family, each a name, 1 to 128 characters and unique in the family, and its loops in its own plane, in mm: its outline, then any
+holes. A profile has 1 to 16 loops of 3 to 256 points, 512 in all, each point within 1,000,000 mm, each loop enclosing an area,
+no two loops crossing or touching, and every loop but its outline (the loop of the most area) a hole inside it and inside no
+other hole: a loop beside the outline, or an island in a hole, would be swept inside out. A command gives one as `{"name", "rings": [[[x, y], …], …]}`, or as `{"name", "section": "IPE 100"}`,
+a section of the steel catalogue (IPE, HEA, HEB: `section_profile`), whose outline it takes, its middle at the origin; a file
+holds the outline either way, as a family holds a copy of a profile loaded into it. The edits are `load_profile` (one of the
+same name is replaced, as reloading one does), `unload_profile` (refused while a sweep carries it) and
+`add_sweep(path, profile, void)`. `Definition::check` refuses a sweep whose profile isn't loaded, saying to load it first. In
+the window, All elements and the test placement makes a sweep (Add sweep) and lists the profiles under Loaded profiles; a typed
+outline comes in with the family's JSON (`family`'s `adaptive`).
 
 ## Context capture and propagation
 
@@ -323,6 +467,6 @@ An adaptive component (frames of its own, or its family's test placement) is pla
 
 `adaptive_evaluate {id}` returns the containing family, definition, exact placement, raw instance parameter overrides, selected type and evaluation with fully resolved parameters. `Evaluation::replay` uses the saved resolved parameters and frames for standalone reproduction. The ordered results and diagnostics identify node, error code, dependency path and cause; valid independent and upstream results survive missing dependencies, cycles and geometric failures. Structural invalidity is previewable while editing, but a committed definition must have unique IDs/numbers, existing dependencies and no cycles. Failed geometric instance placements remain saveable and reopenable.
 
-Limits: 1024 nodes, dependency depth 128, polyline up to 256 points, 64 loft sections, 256 correspondence samples, per-mesh 4096 vertices/20000 triangles and per-evaluation 400000 triangles. Frames must be finite, orthonormal and within the coordinate budget. New projects use file format 19 so older builds cannot silently discard adaptive definitions; existing projects migrate with empty adaptive fields.
+Limits: 1024 nodes, dependency depth 128, polyline and spline up to 256 points, 64 loft sections, 32 loaded profiles of 16 loops of 256 points and 512 in all, 256 correspondence samples, per-mesh 4096 vertices/20000 triangles and per-evaluation 400000 triangles. Frames must be finite, orthonormal and within the coordinate budget. New projects use file format 19 so older builds cannot silently discard adaptive definitions; existing projects migrate with empty adaptive fields.
 
 The initial scope deliberately has no graph editor, nested adaptive families, live cross-instance constraints or analytic host surfaces. Future editing must continue using this canonical definition rather than adding a disconnected geometry recipe.

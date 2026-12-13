@@ -844,15 +844,18 @@ pub static ALL: &[Command] = &[
         "divide_surface",
         ui_msg!("Divide Surface"),
         &[],
-        "{mass, faces?: [face, …], u?, v?, nodes?} a divided surface on each side face of the mass given (numbered as \
-         `wall_by_face` numbers them), or on all of them: a grid of u lines, which run up the face and are spaced along it \
-         from its first corner, and v lines, which run across it and are spaced up it from its base. Each of `u` and `v` is \
+        "{mass, faces?: [face, …], as_one?, u?, v?, nodes?} a divided surface on each side face of the mass given (numbered \
+         as `wall_by_face` numbers them), or on all of them; `as_one: true`, one surface across them all (they must follow \
+         one another round the mass; all of them, the whole way round), stored as its first `face` and the `span` of faces \
+         it runs across: a curved surface of a mass whose footprint follows a curve. A grid of u lines, which run up the face \
+         and are spaced along it from its first corner, and v lines, which run across it and are spaced up it from its base. Each of `u` and `v` is \
          {\"number\": n} (n equal divisions, 1 to 200; 10 by default) or {\"distance\": mm} (lines that far apart, measured \
          across the face's middle, the rest split between its ends; 1000 by default), stored as {layout: number|distance, \
          number, distance}. Its nodes, where the lines cross, borders included (node [i, j] on u line i and v line j), are \
          where adaptive points stand (`adaptive_place` `hosts`), square to the face and out of the mass; `nodes: true` shows \
-         them, to place points on. A face is divided once; `modify` changes its `u`, `v` (one field of them at a time too) \
-         and `nodes`. It goes with its mass. Returns ids",
+         them, to place points on; on the edge between two faces of a run, square to both on average. A face is divided \
+         once; `modify` changes its `u`, `v` (one field of them at a time too), `span` and `nodes`. It goes with its mass. \
+         Returns ids",
         crate::adaptive::divided::divide,
     ),
     edit(
@@ -5899,11 +5902,13 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
         Element::DividedSurface(d) => {
             if let Some(g) = crate::adaptive::divided::Grid::of(m, d) {
                 extra.insert("grid".into(), json!(g.size()));
-                extra.insert("corners".into(), json!(g.corners));
+                extra.insert("faces".into(), json!(g.faces));
                 extra.insert("u_lines".into(), json!(g.u));
                 extra.insert("v_lines".into(), json!(g.v));
             }
             extra.insert("mass_id".into(), json!(m.elements.id(d.mass)));
+            // The faces it runs across, said when it is one too.
+            extra.insert("span".into(), json!(d.span));
             let guid = m.guid(id);
             let on: Vec<Id> = m.lookup().referrers(&guid).collect();
             extra.insert("hosting".into(), json!(on));
@@ -27134,7 +27139,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
                         _ => 0,
                     };
                     if d.face < n {
-                        d.face = (2 * n - 2 - d.face) % n;
+                        d.face = crate::adaptive::divided::mirrored_face(d, n);
                     }
                 }
                 // On a mirrored copy, which runs back the other way: from its other end, on the other jamb.

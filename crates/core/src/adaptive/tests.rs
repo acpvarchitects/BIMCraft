@@ -143,6 +143,7 @@ fn distance_and_normalized_parameter_are_not_confused() {
         controls: vec![Frame::at([0., 0., 0.]), Frame::at([10., 0., 0.]), Frame::at([10., 90., 0.])],
         closed: false,
         bezier: false,
+        spline: false,
     };
     let values = BTreeMap::new();
     let mut location = CurveLocation { measurement: Measurement::NormalizedCurveParameter, value: scalar(0.5), from_end: false };

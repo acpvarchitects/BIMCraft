@@ -12,8 +12,7 @@ fn tower() -> (Harness<'static, BimApp>, Id) {
     let mass = s.execute("mass", &json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "height": 9000})).unwrap()["id"]
         .as_u64()
         .unwrap();
-    s.execute("family", &json!({"name": "Panel", "types": {"A": {}}, "adaptive": bimcraft_core::adaptive::four_point_panel()}))
-        .unwrap();
+    s.execute("family", &json!({"name": "Panel", "types": {"A": {}}, "adaptive": bimcraft_core::adaptive::four_point_panel()})).unwrap();
     h.run();
     (h, mass)
 }
@@ -31,10 +30,10 @@ fn surfaces(h: &Harness<BimApp>) -> Vec<(Id, DividedSurface)> {
 
 /// The south face divided six along and nine up, its nodes shown.
 fn south(h: &mut Harness<BimApp>, mass: Id) -> Id {
-    let made = h.state_mut().session.execute(
-        "divide_surface",
-        &json!({"mass": mass, "faces": [0], "u": {"number": 6}, "v": {"number": 9}, "nodes": true}),
-    );
+    let made = h
+        .state_mut()
+        .session
+        .execute("divide_surface", &json!({"mass": mass, "faces": [0], "u": {"number": 6}, "v": {"number": 9}, "nodes": true}));
     h.run();
     made.unwrap()["ids"][0].as_u64().unwrap()
 }
@@ -64,6 +63,22 @@ fn divide_surface_divides_the_side_faces_of_the_mass_selected_once() {
     press(&mut h, "Divide Surface");
     assert_eq!(surfaces(&h).len(), 4);
     assert!(h.state().status.text.contains("divided already"), "{}", h.state().status.text);
+}
+
+#[test]
+fn divide_surface_is_one_undo_step_that_takes_back_every_face() {
+    let (mut h, mass) = tower();
+    h.state_mut().selection = vec![mass];
+    let steps = h.state().session.history().len();
+    press(&mut h, "Massing");
+    press(&mut h, "Divide Surface");
+    // A box's four faces are four surfaces, made by one click: one step.
+    assert_eq!(surfaces(&h).len(), 4, "{}", h.state().status.text);
+    assert_eq!(h.state().session.history().len(), steps + 1, "{:?}", h.state().session.history());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    let left: Vec<usize> = surfaces(&h).iter().map(|(_, d)| d.face).collect();
+    assert!(left.is_empty(), "one undo takes back all four faces, not just the last: {left:?} left");
 }
 
 #[test]
@@ -117,6 +132,55 @@ fn a_panels_points_clicked_on_nodes_in_3d_stand_on_them_out_of_the_mass() {
     let ys: Vec<f64> = m.component_pieces(c).iter().flat_map(|p| p.tris.iter().flatten().map(|q| q[1]).collect::<Vec<_>>()).collect();
     assert!(ys.iter().all(|y| *y <= 1e-6) && ys.iter().any(|y| *y < -30.0), "{ys:?}");
     assert!(h.state().adaptive_hosts.is_empty() && h.state().adaptive_clicks.is_empty());
+}
+
+#[test]
+fn in_hidden_line_a_panels_points_go_on_the_nodes_a_twisted_faces_strips_stand_in_front_of() {
+    let mut h = app("");
+    h.set_size(vec2(1800., 1000.));
+    let s = &mut h.state_mut().session;
+    // Its top turned an eighth of a turn clockwise: the 3D view draws its sides in flat strips, which stand up to 86 mm in front
+    // of the nodes on its south face, and Hidden Line draws them opaque.
+    let top = json!([[-536, 2707], [3707, -1536], [6536, 1293], [2293, 5536]]);
+    let made = s.execute("mass", &json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "top": top, "height": 9000}));
+    let mass = made.unwrap()["id"].as_u64().unwrap();
+    s.execute("family", &json!({"name": "Panel", "types": {"A": {}}, "adaptive": bimcraft_core::adaptive::four_point_panel()})).unwrap();
+    let made = s.execute("divide_surface", &json!({"mass": mass, "faces": [0], "u": {"number": 10}, "v": {"number": 10}, "nodes": true}));
+    let surface = made.unwrap()["ids"][0].as_u64().unwrap();
+    s.execute("visual_style", &json!({"style": "hidden_line"})).unwrap();
+    h.run();
+    press(&mut h, "Default 3D View");
+    // Looking north at the face, near enough that at those nodes' pixels the picture shows the strips, not the grid's lines.
+    let c = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera = Some(bimcraft_core::view3d::Camera {
+        azimuth: -90.,
+        elevation: 0.,
+        target: [3000., 0., 4500.],
+        scale: f64::from(c.height) / 11_000.,
+        lens: None,
+        ..c
+    });
+    h.state_mut().component = Some(("Panel".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    let g = grid(&h, surface);
+    // Four nodes whose strip stands 71 to 86 mm in front of them: each click is on the node, not on the strip.
+    let nodes = [(4, 4), (6, 6), (5, 9), (4, 9)];
+    for (k, (u, v)) in nodes.iter().enumerate() {
+        let at = h.state().screen3(g.point(*u, *v).unwrap());
+        click_at(&mut h, at);
+        if k < 3 {
+            assert_eq!(h.state().adaptive_hosts.len(), k + 1, "point {} on its node: {}", k + 1, h.state().status.text);
+        }
+    }
+    let placed = panels(&h);
+    assert_eq!(placed.len(), 1, "the fourth click places it: {}", h.state().status.text);
+    let m = &h.state().session.model;
+    let Some(Element::Component(c)) = m.elements.get(placed[0]) else { panic!("a component") };
+    let guid = m.guid(surface);
+    for (n, (u, v)) in (1..).zip(nodes) {
+        assert_eq!(c.adaptive.as_ref().unwrap().hosts.get(&n), Some(&PointHost::Node { surface: guid, u, v }), "point {n}");
+    }
 }
 
 #[test]

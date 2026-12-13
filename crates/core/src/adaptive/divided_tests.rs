@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::divided::{Grid, Layout, MAX_DIVISIONS, PointHost, Spacing, stations};
+use super::divided::{DividedSurface, Grid, Layout, MAX_DIVISIONS, PointHost, Spacing, stations};
 use super::four_point_panel;
 use crate::engine::Session;
 use crate::model::{Element, Id, Model};
-use crate::view3d::{P3, dot, sub};
+use crate::view3d::{Camera, P3, dot, sub};
 
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
     s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"))
@@ -385,8 +385,7 @@ fn panels_repeated_over_a_twisted_towers_faces_stand_on_their_nodes_smooth() {
         let r = run(&mut s, "repeat", json!({"id": first}));
         assert_eq!(r["ids"].as_array().unwrap().len(), 4 * 8 - 1, "{r}");
     }
-    let panels: Vec<Id> =
-        s.model.elements.iter().filter(|(_, e)| matches!(e, Element::Component(_))).map(|(id, _)| *id).collect();
+    let panels: Vec<Id> = s.model.elements.iter().filter(|(_, e)| matches!(e, Element::Component(_))).map(|(id, _)| *id).collect();
     assert_eq!(panels.len(), 4 * 4 * 8, "a panel on every cell of the four faces");
     for &p in &panels {
         let Some(Element::Component(c)) = s.model.elements.get(p) else { panic!("{p}") };
@@ -410,6 +409,79 @@ fn panels_repeated_over_a_twisted_towers_faces_stand_on_their_nodes_smooth() {
             std::fs::write(format!("{dir}/twisted-tower-{name}.png"), picture(&s, &cam).png().unwrap()).unwrap();
         }
         std::fs::write(format!("{dir}/twisted-tower.json"), serde_json::to_string(&*s.model).unwrap()).unwrap();
+    }
+}
+
+/// How far point `p` stands in front of point `q` seen through camera `cam`, mm: along the line of sight from `q`.
+fn in_front(cam: &Camera, p: P3, q: P3) -> f64 {
+    let toward = cam.toward(q);
+    dot(sub(p, q), toward) / dot(toward, toward).sqrt()
+}
+
+#[test]
+fn a_node_is_hidden_by_what_stands_in_front_of_it_and_never_by_its_own_twisted_face_as_drawn() {
+    use crate::graphics::Look;
+    use crate::view3d::Scene;
+    let mut s = Session::new();
+    // Its top turned an eighth of a turn clockwise over its base: the 3D view draws each side in flat strips, which stand in
+    // front of the ruled surface its nodes are on, up to 86 mm here seen square to the face's foot.
+    let mass = id(&run(
+        &mut s,
+        "mass",
+        json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "top": [[-536, 2707], [3707, -1536], [6536, 1293], [2293, 5536]], "height": 9000}),
+    )["id"]);
+    let made = run(&mut s, "divide_surface", json!({"mass": mass, "faces": [0], "u": {"number": 10}, "v": {"number": 10}}));
+    let g = grid(&s, id(&made["ids"][0]));
+    // Hidden Line draws the mass opaque, so at a node a strip more than a pixel's worth in front of it shows, not the grid's lines.
+    run(&mut s, "visual_style", json!({"style": "hidden_line"}));
+    // The nodes whose pixel, in a picture through `cam`, shows an element at a point more than 50 mm (the window's slack) in
+    // front of them: each node's numbers and place, the element and the point.
+    let behind = |s: &Session, cam: &Camera| -> Vec<(u32, u32, P3, Id, P3)> {
+        let scene = Scene::new(&s.model);
+        let shown = scene.render_in(cam, &[], &Look::of_3d(&s.model));
+        g.points()
+            .into_iter()
+            .filter_map(|(i, j, q)| {
+                let (x, y, _) = cam.project(q);
+                let hit = scene.surface_in(&shown, cam, (x, y))?;
+                (in_front(cam, hit.at, q) > 50.0).then_some((i, j, q, hit.id, hit.at))
+            })
+            .collect()
+    };
+    // From the south, square to the face's foot: what stands in front of a node is its own face's strip, no more.
+    let south = Camera { azimuth: -90.0, elevation: 0.0, scale: 0.08, target: [3000.0, 0.0, 4500.0], width: 640, height: 800, lens: None };
+    let own = behind(&s, &south);
+    assert!(own.len() >= 10, "{} nodes behind their face's strips", own.len());
+    for &(i, j, _, owner, at) in &own {
+        assert!(owner == mass && g.shows_face(i, j, &south, at), "node ({i}, {j}): {at:?} is its own face as drawn");
+    }
+    // From high in the east, another face of the mass, or its top, stands metres in front of most of the face's nodes; and at
+    // the face's foot a pixel may show its own bottom strip aslant, which a pick puts on the plane of the triangle at the
+    // pixel's middle: some 200 mm in front of node (3, 0) here.
+    let east =
+        Camera { azimuth: -20.0, elevation: 60.0, scale: 0.05, target: [3000.0, 1500.0, 4500.0], width: 900, height: 900, lens: None };
+    let (mut others, mut foot) = (0, 0);
+    for (i, j, q, owner, at) in behind(&s, &east) {
+        // A node where the face turns away from the camera isn't shown.
+        if owner != mass || !g.node(i, j).is_some_and(|f| dot(f.z, east.toward(q)) > 0.0) {
+            continue;
+        }
+        if in_front(&east, at, q) > 500.0 {
+            others += 1;
+            assert!(!g.shows_face(i, j, &east, at), "node ({i}, {j}): {at:?} is on another face of the mass, in front of it");
+        } else if j == 0 && (1..10).contains(&i) {
+            foot += 1;
+            assert!(g.shows_face(i, j, &east, at), "node ({i}, {j}): {at:?} is its own bottom strip, aslant");
+        }
+    }
+    assert!(others >= 20 && foot >= 1, "{others} nodes behind another face of the mass, {foot} at its foot behind its own strip");
+    // A block in front of the face's foot hides the nodes behind it.
+    let block =
+        id(&run(&mut s, "mass", json!({"boundary": [[2000, -3000], [4000, -3000], [4000, -2500], [2000, -2500]], "height": 3000}))["id"]);
+    let blocked: Vec<_> = behind(&s, &south).into_iter().filter(|n| n.3 == block).collect();
+    assert!(blocked.len() >= 5, "{} nodes behind the block", blocked.len());
+    for (i, j, _, _, at) in blocked {
+        assert!(!g.shows_face(i, j, &south, at), "node ({i}, {j}): the block at {at:?} stands in front of it");
     }
 }
 
@@ -467,7 +539,10 @@ fn a_mass_copied_mirrored_or_pasted_takes_its_divided_surfaces_and_a_face_is_div
     assert_eq!(surfaces_of(&s, new_mass).keys().copied().collect::<Vec<_>>(), vec![0, 1], "{pasted}");
     let new_panel = new.iter().copied().find(|c| matches!(s.model.elements.get(*c), Some(Element::Component(_))));
     let new_panel = new_panel.unwrap_or_else(|| panic!("no panel pasted: {pasted}"));
-    assert_eq!(hosts(&s, new_panel).values().map(|h| h.surface()).collect::<BTreeSet<_>>(), BTreeSet::from([s.model.guid(surfaces_of(&s, new_mass)[&0])]));
+    assert_eq!(
+        hosts(&s, new_panel).values().map(|h| h.surface()).collect::<BTreeSet<_>>(),
+        BTreeSet::from([s.model.guid(surfaces_of(&s, new_mass)[&0])])
+    );
     near(points(&s, new_panel)[2], [2000., 20000., 2000.]);
     // Pasted without its mass, a surface is left out.
     let lone = s
@@ -477,6 +552,81 @@ fn a_mass_copied_mirrored_or_pasted_takes_its_divided_surfaces_and_a_face_is_div
         Ok(v) => assert!(v["ids"] == json!([]) && v["left_out"].to_string().contains("mass"), "{v}"),
         Err(e) => assert!(e.contains("mass"), "{e}"),
     }
+    // A panel pasted with its surface but not the mass: the surface is left out, so the panel lets go of the nodes where it is
+    // pasted, never back onto the original's.
+    run(&mut s, "copy_to_clipboard", json!({"ids": [south, panel], "view": 100000}));
+    let pasted = run(&mut s, "paste", json!({"view": 100000, "by": [0, 40000]}));
+    let lone_panel =
+        pasted["ids"].as_array().into_iter().flatten().map(id).find(|c| matches!(s.model.elements.get(*c), Some(Element::Component(_))));
+    let lone_panel = lone_panel.unwrap_or_else(|| panic!("no panel pasted: {pasted}"));
+    assert!(hosts(&s, lone_panel).is_empty(), "{pasted}");
+    near(points(&s, lone_panel)[2], [2000., 40000., 2000.]);
+}
+
+#[test]
+fn a_face_or_a_span_out_of_any_mass_is_refused_and_breaks_nothing() {
+    let (mut s, mass) = tower();
+    let south = divided(&mut s, mass, 0);
+    let panel = on_nodes(&mut s, south, [(1, 1), (2, 1), (2, 2), (1, 2)]);
+    // A span past the mass's four faces, one too many or the most a count may be, lays out no grid, so nothing follows one.
+    let Some(Element::DividedSurface(d)) = s.model.elements.get(south) else { panic!("{south} is no divided surface") };
+    for span in [5, u32::MAX as usize] {
+        assert!(Grid::of(&s.model, &DividedSurface { span, ..d.clone() }).is_none(), "span {span}");
+    }
+    for change in [
+        json!({"face": u64::MAX}),
+        json!({"span": u64::MAX}),
+        json!({"face": u64::MAX, "span": u64::MAX}),
+        json!({"face": 4}),
+        json!({"span": 5}),
+        json!({"span": u32::MAX}),
+    ] {
+        let mut p = change.clone();
+        p["ids"] = json!([south]);
+        assert!(s.execute("modify", &p).is_err(), "{change}");
+    }
+    near(points(&s, panel)[2], [2000., 0., 2000.]);
+    assert_eq!(hosts(&s, panel).len(), 4);
+}
+
+#[test]
+fn a_surface_given_a_face_or_a_span_out_of_range_is_named_for_it_not_the_one_beside_it() {
+    let (mut s, mass) = tower();
+    divided(&mut s, mass, 0);
+    let east = divided(&mut s, mass, 1);
+    // The east surface (the second made) given a face its mass hasn't, or a span past its four faces: the error is its own,
+    // and says what to fix, not that the south face (the first) is divided already.
+    for (change, says) in [(json!({"face": 4}), "no face 4"), (json!({"span": 5}), "across 5 faces")] {
+        let mut p = change.clone();
+        p["ids"] = json!([east]);
+        let Err(e) = s.execute("modify", &p) else { panic!("{change} was taken") };
+        assert!(e.contains(&format!("dividedsurface {east}")) && e.contains(says), "{change}: {e}");
+        assert!(!e.contains("divided already"), "{change}: {e}");
+    }
+}
+
+#[test]
+fn points_on_nodes_stay_on_them_when_their_panels_own_level_moves_or_a_group_moves_the_mass() {
+    let (mut s, mass) = tower();
+    let south = divided(&mut s, mass, 0);
+    let upper = id(&run(&mut s, "level", json!({"name": "Upper", "elevation": 3000}))["id"]);
+    // The panel on a level of its own: its points stand where the nodes are, not where its level would carry them.
+    let hosts_on: serde_json::Map<String, Value> = (1..=4)
+        .zip([(1, 1), (2, 1), (2, 2), (1, 2)])
+        .map(|(n, (u, v))| (n.to_string(), json!({"on": "node", "surface": south, "u": u, "v": v})))
+        .collect();
+    let placed =
+        run(&mut s, "adaptive_place", json!({"family": "Panel", "placements": [{"adaptive": {"hosts": hosts_on}, "level": upper}]}));
+    let panel = id(&placed["ids"][0]);
+    near(points(&s, panel)[2], [2000., 0., 2000.]);
+    run(&mut s, "modify", json!({"id": upper, "elevation": 5000}));
+    near(points(&s, panel)[2], [2000., 0., 2000.]);
+    assert_eq!(hosts(&s, panel).len(), 4);
+    // The mass in a group moved to the upper level: the group places it again there, and the panel follows its nodes up.
+    let group = id(&run(&mut s, "create_group", json!({"ids": [mass]}))["id"]);
+    run(&mut s, "modify", json!({"id": group, "level": upper}));
+    near(grid(&s, south).point(2, 2).unwrap(), [2000., 0., 7000.]);
+    near(points(&s, panel)[2], [2000., 0., 7000.]);
 }
 
 #[test]

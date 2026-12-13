@@ -136,6 +136,10 @@ offset on each adaptive point's plane.
 X and Y were not measured (only Z shows in this family). The help says they come from the host's tangents in the "then Host
 (xy)" options.
 
+BIMCraft differs here in two ways (§2.2): a new adaptive point orients to its host, Host (xyz), where Revit's default is the
+instance; and three options are added after Revit's six, Host (z) then Instance (xy), Host (z) then Global (xy) and Host (z),
+Y up its slope, which are ours, not Revit's.
+
 When a form could not be built, Revit resolved the error by deleting the instance, with a warning and nothing to undo it
 [observed].
 
@@ -279,7 +283,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Draw on Work Plane / Draw on Face | Point on the plane, or on a line | differs |
 | 3D Snapping, Chain | Line clicks points | differs |
 | Model / Reference lines, Is Reference Line | one kind of line | missing |
-| Spline Through Points | Line, Polyline, Bezier (Bezier is ours) | differs |
+| Spline Through Points | Spline Through Points on the points selected, beside Line, Polyline and Bezier (Bezier is ours) | differs: not yet in the Draw gallery |
 
 ### 2.2 Points
 
@@ -289,7 +293,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Make Adaptive as a toggle | the same | same |
 | Next number on Make Adaptive; gaps closed; typing a number swaps | the same, the number typed in Properties | differs: not yet typed on its label in the view |
 | Show Placement Number, Show Reference Planes, Visible | the same, with Revit's defaults | same |
-| Orients to, six options, default Instance (xyz) | the same, by the rules measured (§1.4) | same; X and Y of the "then Host" options follow the help, unmeasured |
+| Orients to, six options, default Instance (xyz) | the six, by the rules measured (§1.4), then three of ours: Host (z) then Instance (xy), Host (z) then Global (xy), and Host (z), Y up its slope (Z the host's; X the instance's, the project's east, or level). Global's axes are the project's on a turned or mirrored instance too. A new adaptive point orients to its host, Host (xyz), so a panel's points on a curved surface stand square to it each where it is | differs: the default, and the three Host (z) options are additions, not Revit's; X and Y of the "then Host" options follow the help, unmeasured |
 | Offset along the normal, Rotation Angle | OffsetZ and RotZ, beside OffsetX/Y and RotX/Y (a superset), each with its "=" | differs: three of each |
 | Mirrored, Flipped | none | missing |
 | Six measurement types and Measure From | the same | same; Angle is refused, since there are no arcs yet |
@@ -302,7 +306,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Revit | BIMCraft today | Status |
 |---|---|---|
 | Create Form works out the form from the selection | Create Solid/Void Form: one loop extruded by Depth, two or more lofted | differs |
-| Surface from an open line, sweep, swept blend, revolve | no | missing |
+| Surface from an open line, sweep, swept blend, revolve | a sweep of a loaded profile (typed, or a steel section) along a line, polyline, Bezier or spline, mitred at turns; no surface from an open line, swept blend or revolve | differs: the sweep is set in the element list, not by Create Form; the rest missing |
 | Extrusion height dragged with the 3D control | Depth in Properties | differs |
 | X-Ray, Add Edge, Add Profile, Dissolve, Lock Profiles, Edit Profile | no | missing |
 | A void cuts solids | yes | same |
@@ -328,7 +332,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Points dragged in plan and 3D | numbered grips in plan | differs: no 3D |
 | Pick New Host, Flipped, Ctrl-drag copy | no | missing |
 | Shape handles dragged after placing | no | missing |
-| Divide Surface: U and V grids on a face, nodes where the lines cross [unverified] | `divide_surface` on the side faces of masses: u and v lines by number (10 by default) or distance, nodes at their crossings, borders included; `modify` changes them | differs: side faces of masses only; no rotation, justification or offsets, no grid from levels or planes |
+| Divide Surface: U and V grids on a face, nodes where the lines cross [unverified] | `divide_surface` on the side faces of masses, one or a run of them as one surface (`as_one`; a curved surface where the footprint follows a curve, its nodes square to it; the window's Divide Surface takes the facets of a curved side as one, `smooth_runs`): u and v lines by number (10 by default) or distance, nodes at their crossings, borders included; `modify` changes them | differs: side faces of masses only; no rotation, justification or offsets, no grid from levels or planes |
 | Surface patterns and tiles | no | missing |
 | Divide Path | no | missing |
 | A point placed on a node is hosted on it (§1.9) | `adaptive_place`'s `hosts`, a node by its numbers: the point follows the mass and the grid, and lets go where it stands when its node goes or it is dragged | same, to try in Revit |
@@ -357,7 +361,8 @@ The data comes first: every interface step stands on it.
    Flipped, and dragging a shape handle in a project.
    - The point type with shape handles.
    - Numbering: the next number, gaps closed, a typed number swaps.
-   - Orients to, with its six options and its default.
+   - Orients to, with its six options and its default. Since 2026-12-13 a new point orients to its host instead, and three
+     options of our own follow Revit's six (§2.2).
    - Show Placement Number, Show Reference Planes and Visible.
    - The measurement types and Measure From; a single Offset and a Rotation Angle.
    - Our offsets and rotations on three axes stay in the engine as a superset, behind the same fields. A file needs a migrate
@@ -381,8 +386,10 @@ The data comes first: every interface step stands on it.
    - Clicks host on faces, edges and points.
    - Flipped, Pick New Host, shape handles dragged.
 6. **Divided path and surface, and Repeat.** Done on 2026-12-12 for the side faces of masses: Divide Surface, points on its
-   nodes, and Repeat as separate components ([the write-up](areas/adaptive-families.md#divided-surfaces)). Left: Divide Path,
-   other faces and forms, surface patterns, and the grid's rotation, justification, offsets and levels; all of it to try in Revit.
+   nodes, and Repeat as separate components ([the write-up](areas/adaptive-families.md#divided-surfaces)). On 2026-12-13, a
+   surface across a run of faces as one, curved where the mass's footprint follows a curve, and panels of six and nine points
+   that bend with it. Left: Divide Path, other faces and forms, surface patterns, and the grid's rotation, justification,
+   offsets and levels; all of it to try in Revit.
 
 How the instance's axes follow from its points, and what each Orients to option gives on a sloped, a vertical and a curved host,
 were measured (§1.4). Still to try by hand in Revit, since the API cannot press Esc:

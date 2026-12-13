@@ -3566,6 +3566,18 @@ fn hostile_params_never_panic_or_break_the_model() {
     ]);
     // A face of the plain mass (7) divided and a panel on four of its nodes, last too, and the payloads aimed at them.
     let _ = base.execute("family", &json!({"name": "Sweep Panel", "types": {"A": {}}, "adaptive": crate::adaptive::four_point_panel()}));
+    // And families of splines, lofts and a swept frame, with a profile loaded from the steel catalogue and hostile ones.
+    let _ = base.execute("family", &json!({"name": "Sweep Frame", "types": {"A": {}}, "adaptive": crate::adaptive::frame_panel_sweep()}));
+    let _ = base.execute("family", &json!({"name": "Sweep Nine", "types": {"A": {}}, "adaptive": crate::adaptive::nine_point_panel()}));
+    let mut ipe = serde_json::to_value(crate::adaptive::frame_panel_sweep()).unwrap_or_default();
+    ipe["profiles"] = json!([{"name": "Frame 60x100", "section": "HEB 1000"}]);
+    targeted.extend([
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": ipe})),
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": {"nodes": [], "profiles": [{"name": "x", "section": "IPE 0"}]}})),
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": {"nodes": [], "profiles": [{"name": "x", "rings": [[[0, 0], [1e300, 0], [0, 1]]]}]}})),
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": {"nodes": [{"id": "s", "name": "s", "operation": {"kind": "sweep", "path": "s", "profile": "none"}}]}})),
+        ("family", json!({"name": "Hostile Spline", "types": {"A": {}}, "adaptive": {"nodes": [{"id": "s", "name": "s", "operation": {"kind": "spline", "points": [], "closed": true}}]}})),
+    ]);
     let surface = base
         .execute("divide_surface", &json!({"mass": 100007, "faces": [0], "u": {"number": 4}, "v": {"number": 3}}))
         .map_or(Value::Null, |r| r["ids"][0].clone());
@@ -3579,6 +3591,15 @@ fn hostile_params_never_panic_or_break_the_model() {
         ("divide_surface", json!({"mass": 100008, "faces": [3], "u": {"distance": f64::MAX}, "nodes": true})),
         ("divide_surface", json!({"mass": 100007, "faces": [0]})),
         ("divide_surface", json!({"mass": 100008, "u": {"distance": 1}, "v": {"number": 200}})),
+        ("divide_surface", json!({"mass": 100008, "faces": [0, 2], "as_one": true})),
+        ("divide_surface", json!({"mass": 100008, "faces": [3, 0, 1], "as_one": true, "u": {"number": 200}})),
+        ("divide_surface", json!({"mass": 100008, "as_one": "yes"})),
+        ("modify", json!({"id": surface, "span": 0})),
+        ("modify", json!({"id": surface, "span": u64::MAX})),
+        // Spans that read but run past the mass's four faces: one too many, and the most a count may be.
+        ("modify", json!({"id": surface, "span": 5})),
+        ("modify", json!({"id": surface, "span": u32::MAX})),
+        ("modify", json!({"id": surface, "span": 4, "face": 3})),
         ("modify", json!({"id": surface, "face": 99})),
         ("modify", json!({"id": surface, "u": {"number": 1}, "v": {"distance": 1e300}})),
         ("modify", json!({"id": surface, "mass": 100002})),

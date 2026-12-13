@@ -778,8 +778,11 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
                 if let Some(p) = &mut c.panel {
                     p.supply_from = p.supply_from.filter(|g| copied(g) || here(g));
                 }
+                // A divided surface comes only with its mass: a point stays on one pasted with it, and lets go of any other.
                 if let Some(a) = &mut c.adaptive {
-                    a.hosts.retain(|_, h| copied(&h.surface()));
+                    let pasted =
+                        |g: Guid| copied(&g) && matches!(from.elements.get(g), Some(Element::DividedSurface(d)) if copied(&d.mass));
+                    a.hosts.retain(|_, h| pasted(h.surface()));
                 }
                 if let Some(h) = c.host
                     && !copied(&h.host.guid())

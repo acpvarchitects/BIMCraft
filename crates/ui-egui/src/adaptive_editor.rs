@@ -131,6 +131,8 @@ fn operation(kind: &str) -> Value {
         "line" => json!({"kind":"line","a":"p1","b":"p2"}),
         "polyline" => json!({"kind":"polyline","points":["p1","p2","p3","p4"],"closed":true}),
         "bezier" => json!({"kind":"bezier","points":["p1","p2","p3","p4"]}),
+        "spline" => json!({"kind":"spline","points":["p1","p2","p3"],"closed":false}),
+        "sweep" => json!({"kind":"sweep","path":"outline","profile":"profile"}),
         "patch" => json!({"kind":"patch","chain":"outline"}),
         "extrude" => json!({"kind":"extrude","chain":"outline","distance":100,"direction":null}),
         "loft" => json!({"kind":"loft","profiles":["outline","profile2"]}),
@@ -140,8 +142,8 @@ fn operation(kind: &str) -> Value {
 fn host(kind: &str) -> Value {
     match kind {
         "world" => json!({"type":"world","frame":Frame::default()}),
-        "adaptive" => json!({"type":"adaptive","number":1,"frame":Frame::default(),"orients":"instance"}),
-        "handle" => json!({"type":"handle","frame":Frame::default(),"orients":"instance","constrained":"none"}),
+        "adaptive" => json!({"type":"adaptive","number":1,"frame":Frame::default(),"orients":"host"}),
+        "handle" => json!({"type":"handle","frame":Frame::default(),"orients":"host","constrained":"none"}),
         "plane" => json!({"type":"plane","point":"p1","plane":"xy"}),
         "curve" => {
             json!({"type":"curve","curve":"reference","location":{"measurement":"parameter","value":0.5,"from_end":false},"orientation":"project_interpolated_normals"})
@@ -189,6 +191,7 @@ pub(crate) fn show(
             d.preview = Placement::default();
         }
     });
+    profiles(ui, d);
     let mut remove = None;
     for (i, node) in d.nodes.iter_mut().enumerate() {
         ui.push_id(node.id.clone(), |ui| {
@@ -207,7 +210,7 @@ pub(crate) fn show(
         d.nodes.remove(i);
     }
     ui.horizontal(|ui| {
-        for kind in ["point", "line", "polyline", "patch", "extrude", "loft", "intersection"] {
+        for kind in ["point", "line", "polyline", "spline", "patch", "extrude", "loft", "sweep", "intersection"] {
             if ui.button(tf("Add {}", &[kind])).clicked() {
                 let mut index = d.nodes.len() + 1;
                 while d.nodes.iter().any(|n| n.id == format!("entity{index}")) {
@@ -246,6 +249,50 @@ pub(crate) fn show(
     asked
 }
 
+/// The profiles loaded into the family, for its sweeps, as Revit's Load Family of a profile: each by its name, unloaded unless a
+/// sweep carries it; and a section of the steel catalogue loaded by its name.
+fn profiles(ui: &mut Ui, d: &mut Definition) {
+    ui.collapsing(t("Loaded profiles"), |ui| {
+        let id = ui.id().with("section");
+        // What went wrong is this family's: kept under what it holds, so another family's document doesn't show it.
+        let holds: Vec<&str> = d.nodes.iter().map(|n| n.id.as_str()).chain(d.profiles.iter().map(|p| p.name.as_str())).collect();
+        let error_id = id.with(("error", holds));
+        let mut unload = None;
+        for p in &d.profiles {
+            ui.horizontal(|ui| {
+                ui.label(tf("{} ({} loops)", &[&p.name, &p.rings.len().to_string()]));
+                if ui.small_button(t("Unload")).clicked() {
+                    unload = Some(p.name.clone());
+                }
+            });
+        }
+        let mut section: String = ui.data_mut(|m| m.get_temp(id)).unwrap_or_else(|| "IPE 100".into());
+        let mut load = false;
+        ui.horizontal(|ui| {
+            ComboBox::from_id_salt(id).selected_text(section.as_str()).show_ui(ui, |ui| {
+                for name in bimcraft_core::profiles::catalogue_names() {
+                    ui.selectable_value(&mut section, name.clone(), name);
+                }
+            });
+            load = ui.button(t("Load section")).clicked();
+        });
+        // What went wrong stays in sight until the next try.
+        let outcome = match (unload, load) {
+            (Some(name), _) => Some(d.unload_profile(&name)),
+            (None, true) => Some(adaptive::section_profile(&section, &section).and_then(|p| d.load_profile(p))),
+            (None, false) => None,
+        };
+        if let Some(outcome) = outcome {
+            ui.data_mut(|m| m.insert_temp(error_id, outcome.err().unwrap_or_default()));
+        }
+        let error: String = ui.data_mut(|m| m.get_temp(error_id)).unwrap_or_default();
+        if !error.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        ui.data_mut(|m| m.insert_temp(id, section));
+    });
+}
+
 /// What the evaluation says went wrong, or warns of.
 pub(crate) fn diagnostics(ui: &mut Ui, report: &adaptive::Evaluation) {
     for diagnostic in &report.diagnostics {
@@ -256,14 +303,18 @@ pub(crate) fn diagnostics(ui: &mut Ui, report: &adaptive::Evaluation) {
     }
 }
 
-/// Revit's labels for Orients to, in the order its list has them.
-pub(crate) const ORIENTS: [(OrientsTo, &str); 6] = [
+/// Revit's labels for Orients to, in the order its list has them, then the three that aren't Revit's: square to the host, with
+/// the instance's X, the project's east, or Y up the host's slope.
+pub(crate) const ORIENTS: [(OrientsTo, &str); 9] = [
     (OrientsTo::Instance, msg!("Instance (xyz)")),
     (OrientsTo::InstanceZThenHost, msg!("Instance (z) then Host (xy)")),
     (OrientsTo::Host, msg!("Host (xyz)")),
     (OrientsTo::HostAndLoopSystem, msg!("Host and Loop System (xyz)")),
     (OrientsTo::Global, msg!("Global (xyz)")),
     (OrientsTo::GlobalZThenHost, msg!("Global (z) then Host (xy)")),
+    (OrientsTo::HostZThenInstance, msg!("Host (z) then Instance (xy)")),
+    (OrientsTo::HostZThenGlobal, msg!("Host (z) then Global (xy)")),
+    (OrientsTo::HostZThenUp, msg!("Host (z), Y up its slope")),
 ];
 const SHOWS: [(Show, &str); 3] =
     [(Show::Never, msg!("Never")), (Show::WhenSelected, msg!("When Selected")), (Show::Always, msg!("Always"))];
@@ -813,7 +864,12 @@ pub(crate) fn node_properties(
     let mut v = serde_json::to_value(&node.operation).unwrap_or(Value::Null);
     let mut kind = v["kind"].as_str().unwrap_or("point").to_string();
     let before = kind.clone();
-    choice(ui, "Operation", &mut kind, &["point", "line", "polyline", "bezier", "intersection", "patch", "extrude", "loft"]);
+    choice(
+        ui,
+        "Operation",
+        &mut kind,
+        &["point", "line", "polyline", "bezier", "spline", "intersection", "patch", "extrude", "loft", "sweep"],
+    );
     if kind != before {
         v = operation(&kind);
     }

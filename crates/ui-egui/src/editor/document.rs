@@ -1094,6 +1094,47 @@ impl BimApp {
                         if big_button(ui, Icon::MakeAdaptive, msg!("Four-Point Panel"), false, tip).clicked() {
                             ed.adaptive = Some(bimcraft_core::adaptive::four_point_panel());
                         }
+                        // The other ready-made panels (`adaptive/sample.rs`), each lying flat as one models it in Revit.
+                        type Make = fn() -> bimcraft_core::adaptive::Definition;
+                        let made: [(&str, &str, Make); 4] = [
+                            (
+                                msg!("Six-Point Panel"),
+                                msg!(
+                                    "Six-Point Panel: two cells along and one up, a spline through each row of three points and the surface lofted between them"
+                                ),
+                                bimcraft_core::adaptive::six_point_panel,
+                            ),
+                            (
+                                msg!("Nine-Point Panel"),
+                                msg!(
+                                    "Nine-Point Panel: two cells each way, a spline through each row of three points and the surface lofted through the three"
+                                ),
+                                bimcraft_core::adaptive::nine_point_panel,
+                            ),
+                            (
+                                msg!("Framed Panel (Lofts)"),
+                                msg!(
+                                    "Framed Panel (Lofts): on four placement points, a frame lofted from a section at each corner, square to the surface, and its glass"
+                                ),
+                                bimcraft_core::adaptive::frame_panel_loft,
+                            ),
+                            (
+                                msg!("Framed Panel (Sweep)"),
+                                msg!(
+                                    "Framed Panel (Sweep): on four placement points, a loaded profile swept round them as the frame, and its glass extruded"
+                                ),
+                                bimcraft_core::adaptive::frame_panel_sweep,
+                            ),
+                        ];
+                        for pair in made.chunks(2) {
+                            ui.vertical(|ui| {
+                                for &(label, tip, make) in pair {
+                                    if crate::stacked_button(ui, Icon::MakeAdaptive, label, false, tip).clicked() {
+                                        ed.adaptive = Some(make());
+                                    }
+                                }
+                            });
+                        }
                     });
                 }
             }
@@ -1379,6 +1420,19 @@ impl BimApp {
                                 adaptive_view::make_adaptive(d, &points);
                             }
                         });
+                    }
+                    if points.len() >= 2 {
+                        let mut spline = false;
+                        ribbon::panel(ui, msg!("Draw"), |ui| {
+                            let tip = msg!("Spline Through Points: a smooth curve through the points selected, in the order selected");
+                            spline = big_button(ui, Icon::Spline, msg!("Spline Through Points"), false, tip).clicked();
+                        });
+                        if spline && let Some(d) = ed.adaptive.as_mut() {
+                            match d.add_spline(&points, false) {
+                                Ok(id) => ed.modeller.selection = vec![id],
+                                Err(e) => self.status = Status { text: e, error: true },
+                            }
+                        }
                     }
                 }
             }

@@ -311,7 +311,7 @@ fn rows(category: &str) -> &'static [Row] {
             ("Other", "end", "End", Point),
         ],
         "dividedsurface" => &[
-            (msg!("U Grid"), "u.layout", msg!("Layout"), Choice(&[("number", "Number"), ("distance", "Distance")])),
+            (msg!("U Grid"), "u.layout", msg!("Layout"), Choice(&[("number", "Number"), ("distance", msg!("Distance"))])),
             ("U Grid", "u.number", "Number", Number),
             ("U Grid", "u.distance", "Distance", Length),
             (msg!("V Grid"), "v.layout", "Layout", Choice(&[("number", "Number"), ("distance", "Distance")])),
@@ -320,6 +320,7 @@ fn rows(category: &str) -> &'static [Row] {
             (msg!("Surface Representation"), "nodes", msg!("Nodes"), Flag),
             ("Other", "grid", msg!("Nodes Each Way"), Shown),
             ("Other", "face", msg!("Face"), Shown),
+            ("Other", "span", msg!("Faces Spanned"), Number),
             ("Other", "mass_id", "Mass", Shown),
         ],
         "scopebox" => &[

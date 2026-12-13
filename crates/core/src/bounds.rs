@@ -223,14 +223,18 @@ pub(crate) fn primitive(m: &Model, id: Id) -> Bounds {
     if let crate::model::Element::Component(c) = e {
         let Some(family) = m.families.get(&c.family) else { return Bounds::Unknown };
         let Ok(values) = family.values(&c.type_name, &c.params) else { return Bounds::Unknown };
-        // An adaptive family's geometry is where its instance's points put it: the box of what it builds there.
-        let local = match family.adaptive {
-            Some(_) => family.pieces_at(&values, c.adaptive.as_ref()).ok().and_then(|pieces| {
-                match padded(pieces.iter().flat_map(|p| p.tris.iter().flatten().copied())) {
-                    Bounds::Box(b) => Some(b),
-                    _ => None,
-                }
-            }),
+        // An adaptive family's geometry is where its instance's points put it: the box of what it builds there, built as it is
+        // drawn, on the project's axes in its own (`Model::component_family_pieces`).
+        let local = match &family.adaptive {
+            Some(d) => {
+                let Ok(project) = m.component_project(c) else { return Bounds::Unknown };
+                family.pieces_at(&values, Some((c.adaptive.as_ref().unwrap_or(&d.preview), project))).ok().and_then(|pieces| {
+                    match padded(pieces.iter().flat_map(|p| p.tris.iter().flatten().copied())) {
+                        Bounds::Box(b) => Some(b),
+                        _ => None,
+                    }
+                })
+            }
             None => family.conservative_bounds(&values),
         };
         let Some(bounds) = local else { return Bounds::Unknown };

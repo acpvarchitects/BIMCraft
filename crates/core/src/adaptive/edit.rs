@@ -4,8 +4,8 @@
 //! canonical [`Definition`]; nothing here keeps state of its own.
 use super::frame::norm;
 use super::{
-    Appearance, CurveLocation, Definition, Evaluated, Evaluation, Frame, Host, Measurement, Node, Operation, OrientsTo, Placement, Plane,
-    PointType, Transform, WorkPlane, plane_of,
+    Appearance, CurveLocation, Definition, Evaluated, Evaluation, Frame, Host, LoadedProfile, Measurement, Node, Operation, OrientsTo,
+    Placement, Plane, PointType, Transform, WorkPlane, plane_of,
 };
 use crate::family::{Expr, PlaneRef, Planes, REF_LEVEL};
 use crate::geom::{P2, SelectBox};
@@ -278,11 +278,13 @@ impl Definition {
 
     /// A reference point hosted on curve `curve` at normalized parameter `t`, oriented along it; its id.
     pub fn add_hosted_point(&mut self, curve: &str, t: f64) -> Result<String, String> {
-        if !self
-            .nodes
-            .iter()
-            .any(|n| n.id == curve && matches!(n.operation, Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. }))
-        {
+        if !self.nodes.iter().any(|n| {
+            n.id == curve
+                && matches!(
+                    n.operation,
+                    Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. }
+                )
+        }) {
             return Err(format!("`{curve}` is not a line"));
         }
         let location =
@@ -304,9 +306,10 @@ impl Definition {
             + 1
     }
 
-    /// Point `id` made a placement point, numbered next as Revit numbers them: in the order they are made adaptive, and
-    /// oriented to the instance, Revit's default. A point on the work plane or a shape handle keeps where it is; one already a
-    /// placement point keeps its number. Its number.
+    /// Point `id` made a placement point, numbered next as Revit numbers them: in the order they are made adaptive. It is
+    /// oriented to its host (where Revit orients a new one to the instance), so a panel's points on a surface stand square to
+    /// it each where it is; a shape handle keeps its orientation. A point on the work plane or a shape handle keeps where it
+    /// is; one already a placement point keeps its number. Its number.
     pub fn make_adaptive(&mut self, id: &str) -> Result<u32, String> {
         let number = self.next_number();
         let node = self.nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| format!("No element `{id}`"))?;
@@ -316,7 +319,7 @@ impl Definition {
             Host::World { frame, .. } | Host::Handle { frame, .. } => {
                 let orients = match *host {
                     Host::Handle { orients, .. } => orients,
-                    _ => OrientsTo::Instance,
+                    _ => OrientsTo::Host,
                 };
                 *host = Host::Adaptive { number, frame, orients };
                 node.name = format!("Adaptive point {number}");
@@ -352,7 +355,7 @@ impl Definition {
             Host::World { frame, .. } | Host::Adaptive { frame, .. } => {
                 let orients = match *host {
                     Host::Adaptive { orients, .. } => orients,
-                    _ => OrientsTo::Instance,
+                    _ => OrientsTo::Host,
                 };
                 *host = Host::Handle { frame, orients, constrained: Default::default() };
                 node.name = "Shape handle point".into();
@@ -453,12 +456,70 @@ impl Definition {
         }
     }
 
+    /// Revit's Spline Through Points: a smooth curve through `points` in order (`closed`, back to the first); its id.
+    pub fn add_spline(&mut self, points: &[String], closed: bool) -> Result<String, String> {
+        for p in points {
+            if !self.nodes.iter().any(|n| &n.id == p && matches!(n.operation, Operation::Point { .. })) {
+                return Err(format!("`{p}` is not a point"));
+            }
+        }
+        if points.len() < 2 || (closed && points.len() < 3) {
+            return Err("A spline needs two points, a closed one three".into());
+        }
+        Ok(self.push("spline", if closed { "Closed spline" } else { "Spline" }, Operation::Spline { points: points.to_vec(), closed }))
+    }
+
+    /// `profile` loaded into the family, for its sweeps; one of the same name is replaced, as Revit reloads a profile family.
+    pub fn load_profile(&mut self, profile: LoadedProfile) -> Result<(), String> {
+        profile.check()?;
+        match self.profiles.iter().position(|p| p.name == profile.name) {
+            Some(i) => self.profiles[i] = profile,
+            None if self.profiles.len() >= super::sweep::MAX_PROFILES => {
+                return Err(format!("A family has at most {} loaded profiles", super::sweep::MAX_PROFILES));
+            }
+            None => self.profiles.push(profile),
+        }
+        Ok(())
+    }
+
+    /// Loaded profile `name` taken out of the family; refused while a sweep carries it.
+    pub fn unload_profile(&mut self, name: &str) -> Result<(), String> {
+        if let Some(n) = self.nodes.iter().find(|n| matches!(&n.operation, Operation::Sweep { profile, .. } if profile == name)) {
+            return Err(format!("Sweep `{}` carries profile `{name}`: delete it first", n.id));
+        }
+        self.profiles.retain(|p| p.name != name);
+        Ok(())
+    }
+
+    /// Revit's Sweep with a loaded profile: profile `profile` carried along line `path`; its id.
+    pub fn add_sweep(&mut self, path: &str, profile: &str, void: bool) -> Result<String, String> {
+        let line = |n: &&Node| {
+            n.id == path
+                && matches!(
+                    n.operation,
+                    Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. }
+                )
+        };
+        if !self.nodes.iter().any(|n| line(&n)) {
+            return Err(format!("`{path}` is not a line, for the sweep's path"));
+        }
+        if !self.profiles.iter().any(|p| p.name == profile) {
+            return Err(format!("Profile `{profile}` isn't loaded into the family"));
+        }
+        let id =
+            self.push("form", if void { "Void sweep" } else { "Sweep" }, Operation::Sweep { path: path.into(), profile: profile.into() });
+        if let Some(n) = self.nodes.last_mut() {
+            n.appearance.void = void;
+        }
+        Ok(id)
+    }
+
     /// Revit's Create Form from the profiles selected: one closed profile extruded `depth` mm along its normal, two or more
     /// lofted in the order selected. Its id.
     pub fn create_form(&mut self, profiles: &[String], depth: f64, void: bool) -> Result<String, String> {
         let closed = |id: &String| {
             self.nodes.iter().find(|n| &n.id == id).map(|n| match &n.operation {
-                Operation::Polyline { closed, .. } => Some(*closed),
+                Operation::Polyline { closed, .. } | Operation::Spline { closed, .. } => Some(*closed),
                 Operation::Line { .. } | Operation::Bezier { .. } => Some(false),
                 _ => None,
             })
@@ -636,10 +697,11 @@ impl Definition {
                     rename(a);
                     rename(b);
                 }
-                Operation::Polyline { points, .. } => points.iter_mut().for_each(rename),
+                Operation::Polyline { points, .. } | Operation::Spline { points, .. } => points.iter_mut().for_each(rename),
                 Operation::Bezier { points } => points.iter_mut().for_each(rename),
                 Operation::Patch { chain } | Operation::Extrude { chain, .. } => rename(chain),
                 Operation::Loft { profiles } => profiles.iter_mut().for_each(rename),
+                Operation::Sweep { path, .. } => rename(path),
             }
             if let Operation::Point { host: Host::Adaptive { number, .. }, .. } = &mut copy.operation {
                 *number = 0;

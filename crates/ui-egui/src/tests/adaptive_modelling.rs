@@ -251,12 +251,13 @@ fn a_point_selected_shows_revits_adaptive_fields_and_make_adaptive_toggles_it() 
         click_model(&mut h, CORNERS[k], mods);
     }
     tool(&mut h, "Make Adaptive");
-    // Point 1 alone: Properties shows what Revit's palette does, with Revit's defaults.
+    // Point 1 alone: Properties shows what Revit's palette does, with Revit's defaults but one: a new placement point
+    // orients to its host (Revit's, to the instance), square to the surface it is put on.
     click_model(&mut h, CORNERS[0], Modifiers::NONE);
     assert!(h.query_by_label("Adaptive Component").is_some());
     for (field, value) in [
         ("Point", "Placement Point (Adaptive)"),
-        ("Orients to", "Instance (xyz)"),
+        ("Orients to", "Host (xyz)"),
         ("Show Placement Number", "Always"),
         ("Show Reference Planes", "Always"),
     ] {
@@ -1111,4 +1112,75 @@ fn adaptive_tab_screenshots() {
             }
         }
     }
+}
+
+#[test]
+fn spline_through_points_draws_a_smooth_curve_through_the_points_selected_in_the_order_selected() {
+    let mut h = modelling();
+    tool(&mut h, "Point");
+    for p in &CORNERS[..3] {
+        click_model(&mut h, *p, Modifiers::NONE);
+    }
+    tool(&mut h, "Modify");
+    // Picked the other way round: the curve runs in the order picked.
+    for (k, mods) in [(2, Modifiers::NONE), (1, Modifiers::CTRL), (0, Modifiers::CTRL)] {
+        click_model(&mut h, CORNERS[k], mods);
+    }
+    let picked = selected(&h).to_vec();
+    tool(&mut h, "Spline Through Points");
+    let d = definition(&h);
+    let spline = d.nodes.iter().find(|n| matches!(n.operation, Operation::Spline { .. })).expect("a spline");
+    assert!(matches!(&spline.operation, Operation::Spline { points, closed: false } if *points == picked), "{:?}", spline.operation);
+    assert_eq!(selected(&h), std::slice::from_ref(&spline.id), "the spline made is selected");
+    assert!(!d.evaluate(&Default::default(), &d.preview).failed());
+}
+
+/// A click on the control named `label` of the family's Properties, scrolled into sight first as a user would.
+fn press_seen(h: &mut Harness<BimApp>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    press(h, label);
+}
+
+#[test]
+fn each_ready_made_panel_is_made_from_the_manage_tab_while_the_family_is_not_adaptive() {
+    for (label, made) in [
+        ("Four-Point Panel", bimcraft_core::adaptive::four_point_panel()),
+        ("Six-Point Panel", bimcraft_core::adaptive::six_point_panel()),
+        ("Nine-Point Panel", bimcraft_core::adaptive::nine_point_panel()),
+        ("Framed Panel (Lofts)", bimcraft_core::adaptive::frame_panel_loft()),
+        ("Framed Panel (Sweep)", bimcraft_core::adaptive::frame_panel_sweep()),
+    ] {
+        let mut h = modelling();
+        if let Some(ed) = h.state_mut().active_family_mut() {
+            ed.adaptive = None;
+        }
+        h.run();
+        tool(&mut h, "Manage");
+        tool(&mut h, label);
+        assert_eq!(definition(&h), made, "{label}");
+    }
+}
+
+#[test]
+fn a_section_of_the_catalogue_is_loaded_into_the_family_and_unloaded_unless_a_sweep_carries_it() {
+    let mut h = modelling();
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.adaptive = Some(bimcraft_core::adaptive::frame_panel_sweep());
+    }
+    h.run();
+    press_seen(&mut h, "All elements and the test placement");
+    press_seen(&mut h, "Loaded profiles");
+    let names = |h: &Harness<BimApp>| definition(h).profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    press_seen(&mut h, "Load section");
+    assert_eq!(names(&h), ["Frame 60x100", "IPE 100"], "the catalogue's IPE 100, the list's first choice");
+    // The section no sweep carries goes; the frame's profile, which the frame's sweep carries, stays, and the panel says why.
+    h.get_all_by_label("Unload").nth(1).expect("an Unload for each profile").scroll_to_me();
+    h.run();
+    h.get_all_by_label("Unload").nth(1).expect("an Unload for each profile").click();
+    h.run();
+    assert_eq!(names(&h), ["Frame 60x100"]);
+    press_seen(&mut h, "Unload");
+    assert_eq!(names(&h), ["Frame 60x100"]);
+    assert!(h.query_by_label_contains("carries profile `Frame 60x100`").is_some(), "the refusal is shown");
 }

@@ -3265,10 +3265,12 @@ impl BimApp {
             let f = snap3d(&model, &cam, px(at), ppp, q, plane, &from, shift, &snaps);
             Some(([f.at.0, f.at.1, plane.z], plane, f))
         };
-        // Over a node an adaptive point would go on, the node shows it (`divided::paint_nodes`), not a point on a face.
-        let on_node = |at: &Pos2| adaptive3d && crate::divided::node_at(&model, &cam, &screen, *at).is_some();
-        if let Some((q, plane, found)) =
-            hover.filter(|at| drawing && o.drag.is_none() && !on_node(at)).and_then(|at| aimed(&o.picker, at))
+        // Over a node an adaptive point would go on, the node shows it (`divided::paint_nodes`), not a point on a face: one the
+        // view draws, and nothing it shows stands in front of.
+        let drawn = |at: Pos2| surface(&o.picker, &cam, at).map(|u| (u.id, u.at));
+        let nodes = crate::divided::Nodes::new(&model, &cam, &look3, &screen, &drawn);
+        let on_node = |at: &Pos2| adaptive3d && nodes.at(&model, &cam, *at).is_some();
+        if let Some((q, plane, found)) = hover.filter(|at| drawing && o.drag.is_none() && !on_node(at)).and_then(|at| aimed(&o.picker, at))
             && let at = screen(q)
             && at.is_finite()
         {
@@ -3296,7 +3298,7 @@ impl BimApp {
             crate::canvas::tag(&p, at + vec2(12.0, 14.0), egui::Align2::LEFT_TOP, name);
         }
         // The nodes divided surfaces show, the one an adaptive point would go on ringed, and the adaptive points clicked so far.
-        crate::divided::paint_nodes(&p, &model, &cam, &screen, hover, adaptive3d);
+        crate::divided::paint_nodes(&p, &model, &cam, &nodes, hover, adaptive3d);
         for (k, q) in adaptive_clicked.iter().enumerate() {
             let s = screen(*q);
             if s.is_finite() {
@@ -3481,7 +3483,7 @@ impl BimApp {
         // An adaptive component's next point: the node shown under the click, else another instance's point within reach,
         // else where a drawing tool's point goes, else the point of the face under the click.
         let adaptive_pick = click.filter(|_| adaptive3d).and_then(|at| {
-            if let Some((q, node)) = crate::divided::node_at(&model, &cam, &screen, at) {
+            if let Some((q, node)) = nodes.at(&model, &cam, at) {
                 return Some((q, Some(node), crate::divided::node_level(&model, node.0)));
             }
             let near = BimApp::adaptive_snaps(&model)

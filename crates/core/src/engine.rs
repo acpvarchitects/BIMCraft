@@ -961,10 +961,6 @@ impl Session {
                 if cmd.undoable {
                     crate::scope_box::keep(self, &before, verified);
                 }
-                // Adaptive points on a divided surface's nodes stand on them, wherever the command moved them.
-                if cmd.undoable {
-                    crate::adaptive::divided::keep(self, &before, verified);
-                }
                 // An elevation that looks at a reference looks at it from wherever the command left its mark.
                 if cmd.undoable {
                     crate::elevation::keep(self, &before, verified);
@@ -990,6 +986,11 @@ impl Session {
                     if crate::groups::keep(self, &before, first_new)? && !self.model.library_in_step() {
                         self.model_mut().sync_library();
                     }
+                }
+                // Adaptive points on a divided surface's nodes stand on them, wherever the command moved them: after the groups,
+                // which may have placed a mass anew on another level, or a panel.
+                if cmd.undoable {
+                    crate::adaptive::divided::keep(self, &before, verified);
                 }
                 // Paint on a face a family's form no longer has (its line or cutter gone) goes with the edit that took the face
                 // away, in its step (FE-16c-1): a file never holds a key that names nothing.
