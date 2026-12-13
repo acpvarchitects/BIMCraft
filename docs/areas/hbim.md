@@ -244,8 +244,9 @@ grips or redraw curves, or delete it. Cancel leaves the saved drawing intact. Ea
 
 Use **Import CAD** to bring the DXF into a plan. In a **Face Linework** sketch, choose **Place DXF** on the
 Options Bar and pick the imported instance by name and ID. Check **Scale** (millimetres per drawing unit,
-so 1000 for metres) and **Rotation** (degrees counter-clockwise) in the preview. Both start at the values
-used by the import. Click to place the drawing at its insertion point. A centred import uses its centre,
+so 1000 for metres) and **Rotation** (degrees counter-clockwise) in the preview. Scale starts at the
+import's value. Rotation starts at the import's plan angle on a top or bottom face and at 0° on other
+faces, so an elevation starts upright. Click to place the drawing at its insertion point. A centred import uses its centre,
 and an origin-based import uses its file origin. The plan position has no effect on the face.
 
 On an elevation, positive drawing X points right as you look at the face from outside, and Y points up.
@@ -254,7 +255,10 @@ to take back the whole group of strokes or edit them in the sketch. Finish saves
 using the sketch's line style. Moving, deleting or reloading the source leaves these strokes in place.
 
 The drawing contributes lines, polylines, arcs and circles from layers visible in the selected import.
-The CAD reader may already have converted some curves into polylines. Text, points and fills are skipped.
+The CAD reader may already have converted some curves into polylines. Placement removes neighbouring
+polyline vertices within 1 mm of each other and skips strokes that are too small at the chosen scale.
+The count includes those omitted strokes along with visible text, points and fills. Hidden layers are
+excluded. If no usable strokes remain, change the scale or choose a different drawing.
 The sketch limits are 10,000 curve points and 20,000 drawn points. For a larger file, show only the
 layers you need or split it into smaller drawings. Geometry extending beyond the face is retained with a warning.
 
@@ -269,7 +273,7 @@ face_linework {"host":100002,"face":"exterior","style":"Wide Lines","from_cad":1
 ```
 
 The last command returns the new ID, whether any linework lies outside the face (`outside`) and
-the number of visible non-stroke entities skipped (`skipped`). Omit `scale` and `angle` to use the instance settings.
+the count of visible entities omitted at this scale (`skipped`). Omit `scale` and `angle` to use the defaults above.
 
 ### Face coordinates and commands
 

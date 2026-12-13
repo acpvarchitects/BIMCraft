@@ -353,7 +353,7 @@ impl BimApp {
             }
         }
         if let (Tool::PlaceFaceDxf(placement), Surface::Survey(chart), Some(anchor)) = (&self.tool, &plane.surface, cursor)
-            && let Ok(curves) = placement.curves(chart, anchor)
+            && let Ok((curves, _)) = placement.place(chart, anchor)
         {
             let stroke = Stroke::new(2.0, pal().accent);
             for curve in curves {
@@ -488,12 +488,12 @@ impl BimApp {
                 if self.passive {
                     return;
                 }
-                let anchor = self.snap3(m, plane, raw, &[], mods.shift);
-                let curves = placement.curves(chart, anchor);
+                let anchor = self.snap3(m, plane, raw, &self.sketch_from(), mods.shift);
+                let placed = placement.place(chart, anchor);
                 let Some(sk) = &mut self.sketch else { return };
-                match curves.and_then(|curves| sk.add_dxf(curves)) {
-                    Ok(()) => {
-                        self.status = Status { text: placement.notice().unwrap_or_default(), error: false };
+                match placed.and_then(|(curves, skipped)| sk.add_dxf(curves).map(|()| skipped)) {
+                    Ok(skipped) => {
+                        self.status = Status { text: crate::cad::FaceDxfPlacement::notice(skipped).unwrap_or_default(), error: false };
                         self.tool = Tool::Modify;
                     }
                     Err(text) => self.status = Status { text, error: true },

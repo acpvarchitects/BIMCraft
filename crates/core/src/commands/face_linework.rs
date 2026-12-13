@@ -65,20 +65,20 @@ pub(super) fn run(s: &mut Session, p: &Value) -> R {
         let at = point_req(c, p, "at")?;
         let drawing = DxfPlacement::new(m, element_id(c, m, source)?).map_err(|e| bad(c, e))?;
         let scale = num(c, p, "scale")?.unwrap_or(drawing.scale);
-        let angle = num(c, p, "angle")?.unwrap_or(drawing.angle);
         let chart = m.face_chart(host, face).ok_or_else(|| bad(c, "the host has no such face"))?;
+        let angle = num(c, p, "angle")?.unwrap_or_else(|| drawing.default_angle(&chart));
         // The script anchor uses stored stations. Like the desktop, lay out the strokes in
         // millimetres on the developed face, and store their points back at wall stations.
         let k = chart.station_scale();
         let chart = chart.developed();
-        let curves = drawing.curves(&chart, P2(at.0 * k, at.1), scale, angle).map_err(|e| bad(c, e))?;
+        let (curves, skipped) = drawing.place(&chart, P2(at.0 * k, at.1), scale, angle).map_err(|e| bad(c, e))?;
         let mut a = FaceLinework { host, face, curves, style, fill, detail };
         let outside = a.outside_on(&chart);
         if k != 1.0 {
             a.map(|q| P2(q.0 / k, q.1));
         }
         let id = s.model_mut().insert(Element::FaceLinework(a));
-        return Ok(json!({"id": id, "skipped": drawing.skipped, "outside": outside}));
+        return Ok(json!({"id": id, "skipped": skipped, "outside": outside}));
     }
     if ["at", "scale", "angle"].iter().any(|k| p.get(k).is_some()) {
         return Err(bad(c, "`at`, `scale` and `angle` need an imported drawing in `from_cad`"));

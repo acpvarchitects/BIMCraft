@@ -57,22 +57,28 @@ pub struct FaceDxfPlacement {
     drawing: Arc<DxfPlacement>,
     scale: String,
     rotation: String,
+    // Omission depends on scale alone. Moving the cursor doesn't require a second pass over the DXF.
+    skipped: Option<(f64, usize)>,
 }
 
 impl FaceDxfPlacement {
-    fn new(drawing: DxfPlacement) -> Self {
-        Self { scale: drawing.scale.to_string(), rotation: drawing.angle.to_string(), drawing: Arc::new(drawing) }
+    fn new(drawing: DxfPlacement, chart: &Chart) -> Self {
+        Self {
+            scale: drawing.scale.to_string(),
+            rotation: drawing.default_angle(chart).to_string(),
+            drawing: Arc::new(drawing),
+            skipped: None,
+        }
     }
 
-    pub(crate) fn curves(&self, chart: &Chart, at: P2) -> Result<Vec<Curve>, String> {
+    pub(crate) fn place(&self, chart: &Chart, at: P2) -> Result<(Vec<Curve>, usize), String> {
         let scale = crate::properties::number(&self.scale).ok_or_else(|| tf("`{}` is not a number", &[&self.scale]))?;
         let angle = crate::canvas::parse_angle(&self.rotation).ok_or_else(|| tf("`{}` is not a number", &[&self.rotation]))?;
-        self.drawing.curves(chart, at, scale, angle)
+        self.drawing.place(chart, at, scale, angle)
     }
 
-    pub(crate) fn notice(&self) -> Option<String> {
-        (self.drawing.skipped != 0)
-            .then(|| format!("{} ({})", t("Only visible lines, polylines, arcs and circles are placed."), self.drawing.skipped))
+    pub(crate) fn notice(skipped: usize) -> Option<String> {
+        (skipped != 0).then(|| format!("{} ({skipped})", t("Only visible lines, polylines, arcs and circles are placed.")))
     }
 }
 
@@ -98,7 +104,12 @@ impl BimApp {
             if let Some(id) = picked {
                 match DxfPlacement::new(model, id) {
                     Ok(drawing) => {
-                        self.set_tool(Tool::PlaceFaceDxf(FaceDxfPlacement::new(drawing)));
+                        let Some(crate::sketch3d::Surface::Survey(chart)) =
+                            self.sketch.as_ref().and_then(|sk| self.sketch_face_in(sk.plan))
+                        else {
+                            return;
+                        };
+                        self.set_tool(Tool::PlaceFaceDxf(FaceDxfPlacement::new(drawing, &chart)));
                         self.status = Status::default();
                     }
                     Err(text) => self.status = Status { text, error: true },
@@ -113,8 +124,18 @@ impl BimApp {
                     ui.label(unit);
                 });
             }
-            if let Some(notice) = placement.notice() {
-                ui.label(notice);
+            if let Some(scale) = crate::properties::number(&placement.scale) {
+                let count = match placement.skipped {
+                    Some((at, count)) if at == scale => count,
+                    _ => {
+                        let count = placement.drawing.skipped_at_scale(scale);
+                        placement.skipped = Some((scale, count));
+                        count
+                    }
+                };
+                if let Some(notice) = FaceDxfPlacement::notice(count) {
+                    ui.label(notice);
+                }
             }
         }
     }

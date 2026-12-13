@@ -27,6 +27,7 @@ fn masonry_dxf(folder: &std::path::Path) -> std::path::PathBuf {
     dxf.push_str(
         "0\nARC\n8\nMASONRY\n10\n142\n20\n49\n40\n20\n50\n0\n51\n180\n\
          0\nCIRCLE\n8\nMASONRY\n10\n36\n20\n73\n40\n11\n\
+         0\nLINE\n8\nMASONRY\n10\n20\n20\n20\n11\n20.05\n21\n20\n\
          0\nTEXT\n8\nMASONRY\n10\n0\n20\n95\n40\n10\n1\nNorth\n0\nENDSEC\n0\nEOF\n",
     );
     std::fs::write(&path, dxf).unwrap();
@@ -93,9 +94,12 @@ fn place_dxf_on_a_face_previews_then_records_visible_curves_in_one_undo_step() {
     let anchor = P2(4200.0, 1000.0);
 
     start_placement(&mut h, cad);
-    assert!(h.query_by_label("Only visible lines, polylines, arcs and circles are placed. (1)").is_some());
     assert_eq!(field_number(&h, "Scale"), import.scale);
-    assert_eq!(field_number(&h, "Rotation"), import.angle);
+    assert_eq!(field_number(&h, "Rotation"), 0.);
+    assert!(h.query_by_label("Only visible lines, polylines, arcs and circles are placed. (2)").is_some());
+    type_role(&mut h, Role::TextInput, "Scale", "40");
+    h.run();
+    assert!(h.query_by_label("Only visible lines, polylines, arcs and circles are placed. (1)").is_some());
     set_transform(&mut h);
     let a = point(&h, anchor);
     let b = point(&h, anchor + P2(-1900.0, 0.0));

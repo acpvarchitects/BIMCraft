@@ -1159,8 +1159,9 @@ other_files(
          including on a curved wall. Curves use the shapes `detail_line` takes. For a new element give `host`, `face`, `curves` \
          and a project's line `style`. Alternatively, replace `curves` with `from_cad` (an imported drawing's instance id or GUID) \
          and `at` (its anchor in face coordinates) to copy its visible strokes. Optional `scale` (mm per drawing unit) and \
-         `angle` (degrees counter-clockwise looking at the face) override the instance settings. Returns `id`, `outside` and \
-         `skipped` (visible non-stroke entities omitted). With a `fill` pattern the curves form one closed boundary with optional holes. Use \
+         `angle` (degrees counter-clockwise looking at the face) override the defaults. Scale starts at the instance scale. \
+         Rotation starts at the instance angle on top and bottom faces, otherwise zero. Returns `id`, `outside` and \
+         `skipped` (visible non-strokes and strokes too small at this scale). With a `fill` pattern the curves form one closed boundary with optional holes. Use \
          null for strokes only. The minimum view detail defaults to coarse. Give an `id` to \
          change only the supplied fields, or alone to query the element and whether it extends outside the face. Deleting its \
          host also deletes its face linework. Give `id` and `delete: true` to delete only the face linework",
