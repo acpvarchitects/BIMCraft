@@ -4679,6 +4679,34 @@ fn the_stone_schedule_menu_keeps_an_unrelated_schedule_with_the_same_title() {
 }
 
 #[test]
+fn the_stone_schedule_menu_reuses_the_preset_with_a_different_project_language() {
+    let mut h = wide(r#"language {"code": "fr"}"#);
+    let made = h.state_mut().session.execute("schedule", &json!({"template": "stone_schedule"})).unwrap();
+    let id = made["id"].as_u64().unwrap();
+    // Exercise a saved translated title even while the catalog entry falls back to English.
+    let title = h.state().session.model.language.translated("Stone Schedule").unwrap_or("Nomenclature des pierres");
+    if made["name"] != title {
+        h.state_mut().session.execute("modify", &json!({"id": id, "name": title})).unwrap();
+    }
+    h.state_mut().lang = crate::lang::Lang::Italian;
+    h.run();
+    let view = crate::lang::t("View");
+    let schedules = crate::lang::t("Schedules");
+    let preset = crate::lang::t("Stone Schedule");
+    assert_ne!(title, preset);
+    press(&mut h, view);
+    let elsewhere = h.query_all_by_label(title).count();
+    press(&mut h, schedules);
+    assert_eq!(h.query_all_by_label(title).count(), elsewhere, "the menu shows the preset again by its saved title");
+
+    let history = h.state().session.history().len();
+    press_near(&mut h, preset, schedules);
+    assert_eq!(h.state().sheet, Sheet::Table(id));
+    assert_eq!(ids(&h, "schedule"), [id]);
+    assert_eq!(h.state().session.history().len(), history);
+}
+
+#[test]
 fn a_schedule_of_the_projects_own_is_deleted_from_the_browser_and_its_tab_closes() {
     let mut h = app(&format!("{SAMPLE}\nschedule {{\"name\": \"Extras\", \"category\": \"multicategory\"}}"));
     let sc = find(&h, |e| matches!(e, Element::Schedule(s) if s.name == "Extras"));

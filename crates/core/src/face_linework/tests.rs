@@ -394,7 +394,6 @@ fn stone_records_require_only_closed_loops_and_never_partly_record_a_sketch() {
         json!({"holes":[]}),
         json!({"item":null}),
         json!({"item":" "}),
-        json!({"source_linework":host}),
         json!({"from_linework":host}),
         json!({"severity":7}),
         json!({"survey":"Missing"}),
@@ -469,4 +468,71 @@ fn stone_records_bound_the_total_size_of_repeated_survey_data() {
         .unwrap_err();
     assert!(error.contains("survey data"), "{error}");
     assert_eq!(s.model, before);
+}
+
+#[test]
+fn stone_records_on_an_interior_face_keep_the_island_inside_a_hole() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let square = |a, b| json!({"points":[[a,a],[b,a],[b,b],[a,b]],"closed":true});
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host":host,"face":"interior","style":"Thin Lines",
+        "curves":[square(900,1100),square(200,1800),square(600,1400)]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let out = run(&mut s, "survey_area", json!({"from_linework":source,"item":"Stone"}));
+    let mut sizes = Vec::new();
+    for id in out["ids"].as_array().unwrap() {
+        let Some(Element::SurveyArea(area)) = s.model.elements.get(id.as_u64().unwrap()) else { panic!("missing item") };
+        assert_eq!(area.face, FaceId::Interior);
+        assert_eq!(area.source_linework, Some(s.model.guid(source)));
+        sizes.push((area.holes.len(), s.model.survey_resolved(area).net));
+    }
+    sizes.sort_by_key(|s| s.0);
+    assert_eq!(sizes, [(0, 40_000.), (1, 1_920_000.)]);
+}
+
+fn stone_source(m: &Model, item: Id) -> Option<Guid> {
+    let Some(Element::SurveyArea(a)) = m.elements.get(item) else { panic!("missing item") };
+    a.source_linework
+}
+
+#[test]
+fn stone_records_copied_with_the_drawing_follow_its_copy_but_never_require_it() {
+    let mut s = Session::new();
+    let host = wall(&mut s);
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host":host,"face":"exterior","style":"Thin Lines",
+        "curves":[{"centre":[1000,1000],"radius":200}]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let item = run(&mut s, "survey_area", json!({"from_linework":source,"item":"Stone"}))["ids"][0].as_u64().unwrap();
+    let original = s.model.guid(source);
+    // The survey item's GUID is read-only. Check the actual stored reference type as well.
+    let mut invalid = (*s.model).clone();
+    let Some(Element::SurveyArea(a)) = invalid.elements.get_mut(item) else { panic!("missing item") };
+    a.source_linework = Some(s.model.guid(host));
+    assert!(invalid.check().unwrap_err().contains("source drawing"));
+    let mut pasted = (*s.model).clone();
+    let inserted = crate::insert::insert(&mut pasted, &s.model, &[item, source]).unwrap();
+    let new_source = pasted.guid(inserted.ids[&source]);
+    assert_ne!(new_source, original);
+    assert_eq!(stone_source(&pasted, inserted.ids[&item]), Some(new_source));
+    pasted.check().unwrap();
+    // List the item first so the drawing's copy is only known at the end of the command.
+    let copied = run(&mut s, "copy", json!({"ids":[host,item,source],"by":[0,6000]}));
+    let copied_id = |index: usize| copied["ids"][index].as_u64().unwrap();
+    let (new_item, new_drawing) = (copied_id(1), copied_id(2));
+    let copied_guid = s.model.guid(new_drawing);
+    assert_eq!(stone_source(&s.model, new_item), Some(copied_guid));
+    assert_eq!(stone_source(&s.model, item), Some(original));
+    run(&mut s, "delete", json!({"ids":[new_drawing]}));
+    assert_eq!(stone_source(&s.model, new_item), Some(copied_guid));
+    assert!(s.model.check().is_ok());
 }

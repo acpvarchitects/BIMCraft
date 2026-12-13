@@ -10,6 +10,8 @@ use crate::model::{Guid, MAX_COORD, MAX_POINTS, MAX_TEXT, Model, TOL};
 use crate::sketch::{self, SketchLine};
 
 #[cfg(test)]
+mod record_errors;
+#[cfg(test)]
 mod tests;
 
 /// The total number of chart-space points a set of curves can be drawn with.
@@ -149,9 +151,17 @@ impl FaceLinework {
         let chart = m.face_chart(self.host, self.face).ok_or("the drawing's host face is missing")?;
         let k = chart.station_scale();
         let lines = self.at_scale(k).lines();
-        let mut profile = sketch::solve_lines(&lines, true).map_err(|why| {
+        let mut profile = sketch::solve_lines(&lines, Some(k)).map_err(|why| {
+            // Overlapping copies also produce branches at their welded vertices. Use the
+            // solver's first diagnostic, which ranks the overlap ahead of those branches.
+            let guidance = match why.first() {
+                Some(sketch::Problem::Cross { .. } | sketch::Problem::Branch { .. }) => {
+                    "This tool cannot record shared joint networks yet. "
+                }
+                _ => "",
+            };
             let detail = sketch::say(&why, &sketch::namer(&lines));
-            format!("Use separate closed loops with optional holes. This tool cannot record shared joint networks yet. {detail}")
+            format!("Use separate closed loops with optional holes. {guidance}{detail}")
         })?;
         for r in &mut profile.regions {
             for p in r.outer.iter_mut().chain(r.holes.iter_mut().flatten()) {

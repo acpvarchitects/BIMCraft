@@ -5819,7 +5819,7 @@ impl BimApp {
                     self.schedules().into_iter().chain(self.panel_schedules()).map(|(id, n)| (id, n.to_string())).collect();
                 let stone_schedule = schedule::stone_schedule_id(&self.session.model);
                 for (id, name) in made {
-                    if name == stone_label && stone_schedule == Some(id) {
+                    if stone_schedule == Some(id) {
                         continue;
                     }
                     let label = if name == stone_label { tf("Schedule: {}", &[&name]) } else { name };

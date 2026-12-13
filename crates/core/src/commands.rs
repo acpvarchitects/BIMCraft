@@ -22361,9 +22361,10 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
         hosts.insert(m.guid(from), m.guid(id));
         made.push(id);
     }
-    // Copied walls attached to roofs or floors copied with them attach to the copies.
+    // Redirect attachments and stone provenance once all the copies are known.
     for id in &made {
         let ties = match m.elements.get_mut(id) {
+            Some(Element::SurveyArea(a)) => vec![&mut a.source_linework],
             Some(Element::Wall(w)) => vec![&mut w.attach_top, &mut w.attach_base],
             Some(Element::Column(col) | Element::StructuralColumn(col)) => vec![&mut col.attach_top, &mut col.attach_base],
             _ => Vec::new(),

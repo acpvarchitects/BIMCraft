@@ -270,14 +270,15 @@ project format 21. IFC export omits face linework and reports the number of draw
 
 Select a face drawing and choose **Record Stones** in Properties. Each separate closed outline becomes one
 drawn item in the **Stone** category. An inner loop cuts a hole in the enclosing item. A fill is optional.
-Strokes can run in either direction. Leave a gap between adjacent outlines. Shared joint networks, open
+Strokes can run in either direction. Leave more than 1 mm between adjacent outlines so their endpoints stay separate. Shared joint networks, open
 strokes and crossings prevent the whole operation, so you can correct the drawing and try again. One Undo
 removes all the records created in that step.
 
 The new items are selected. Select an individual stone to enter its condition, severity, campaign, treatment,
 depth or photos in **Properties**. The original drawing remains available. The item remembers the drawing's
 GUID in `source_linework` and follows its host. Editing or deleting the drawing leaves the recorded outline
-unchanged. Recording the drawing again creates additional items. The stored outlines use the sketch's straight
+unchanged. Copying an item with its drawing links it to the copied drawing. An item copied alone keeps its
+original source GUID. Recording the drawing again creates additional items. The stored outlines use the sketch's straight
 segments and chords, with curves resolved on the developed face. Quantities, openings and IFC annotations
 work as for any other survey item.
 

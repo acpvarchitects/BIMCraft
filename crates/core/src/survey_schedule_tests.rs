@@ -416,3 +416,48 @@ fn the_stone_schedule_reopens_after_a_name_collision_without_resetting_edits() {
     assert_eq!(named["name"], "North facade stones");
     assert_eq!(named["columns"], json!(["Survey", "Area (m²)"]));
 }
+
+#[test]
+fn the_stone_schedule_reopens_after_the_project_language_changes() {
+    let mut s = Session::new();
+    run(&mut s, "language", json!({"code": "it"}));
+    let request = json!({"template": "stone_schedule"});
+    let made = run(&mut s, "schedule", request.clone());
+    let id = first(&made);
+    // The catalog entry can fall back to English. Seed the title a translated project would have saved.
+    let title = s.model.language.translated("Stone Schedule").unwrap_or("Abaco delle pietre");
+    if made["name"] != title {
+        run(&mut s, "modify", json!({"id": id, "name": title}));
+    }
+    run(&mut s, "schedule", json!({"name": title, "fields": ["Kind", "Host"]}));
+    run(&mut s, "language", json!({"code": "en"}));
+    let history = s.history().len();
+
+    let reopened = run(&mut s, "schedule", request);
+    assert_eq!(first(&reopened), id);
+    assert_eq!(reopened["name"], title);
+    assert_eq!(reopened["columns"], json!(["Kind", "Host"]));
+    assert_eq!(s.model.lookup().rare("schedule").count(), 1);
+    assert_eq!(s.history().len(), history);
+}
+
+#[test]
+fn the_stone_schedule_leaves_multiple_named_stone_schedules_separate() {
+    let mut s = Session::new();
+    let mut named = |name: &str, survey: &str| {
+        run(
+            &mut s,
+            "schedule",
+            json!({"template": "stone_schedule", "name": name, "filters": [{"field": "Survey", "op": "equals", "value": survey}]}),
+        )
+    };
+    let north = named("North stones", "North elevation");
+    let south = named("South stones", "South elevation");
+    let preset = run(&mut s, "schedule", json!({"template": "stone_schedule"}));
+    assert_eq!(preset["name"], "Stone Schedule");
+    assert_eq!(s.model.lookup().rare("schedule").count(), 3);
+    for saved in [north, south] {
+        let reopened = run(&mut s, "schedule", json!({"template": "stone_schedule", "name": saved["name"]}));
+        assert_eq!(reopened, saved);
+    }
+}
