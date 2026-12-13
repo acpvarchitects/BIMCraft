@@ -367,6 +367,8 @@ pub enum Tool {
     SurveyArea,
     /// Choose a visible face for curves or a filled region.
     FaceLinework,
+    /// Place one imported drawing in the current face linework sketch.
+    PlaceFaceDxf(cad::FaceDxfPlacement),
     /// Sketch mode's Draw panel: the points clicked so far of the shape it draws (Line: since the last loop closed).
     SketchLine(Vec<P2>),
     /// Sketch mode's Pick Walls: a line along each wall clicked.
@@ -2392,6 +2394,7 @@ impl BimApp {
             | Tool::AddPoint
             | Tool::AddSplitLine(_)
             | Tool::WallFaceShape(..)
+            | Tool::PlaceFaceDxf(_)
             | Tool::SketchLine(_)
             | Tool::SketchPick
             | Tool::PatternCorner(_)
@@ -2978,6 +2981,11 @@ impl BimApp {
             return;
         }
         let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        // Leave the placement even when one of its numbers has the keyboard.
+        if matches!(self.tool, Tool::PlaceFaceDxf(_)) && pressed(Modifiers::NONE, Key::Escape) {
+            self.escape();
+            return;
+        }
         // Space in Walls' Outline's Offset field turns a centre-line offset from the inside to the outside, instead of
         // typing a space.
         if self.outline_pending
@@ -7498,6 +7506,7 @@ impl BimApp {
             Tool::RepeatingDetail(None) => msg!("Click where the repeating detail starts."),
             Tool::RepeatingDetail(Some(_)) => msg!("Click where it ends: the group repeats along the line every spacing."),
             Tool::FaceLinework => msg!("Pick a wall, floor, roof, ceiling or column face to draw linework."),
+            Tool::PlaceFaceDxf(_) => cad::FACE_DXF_PROMPT,
             Tool::SurveyArea => msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area."),
             Tool::Paint => msg!("Click a face to paint it with the material in the Options Bar; the 3D view orbits as ever."),
             Tool::Unpaint => msg!("Click a painted face to take its paint off."),

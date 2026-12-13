@@ -536,3 +536,5 @@ fn stone_records_copied_with_the_drawing_follow_its_copy_but_never_require_it() 
     assert_eq!(stone_source(&s.model, new_item), Some(copied_guid));
     assert!(s.model.check().is_ok());
 }
+
+mod dxf_on_face;
