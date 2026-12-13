@@ -280,3 +280,5 @@ fn mirroring_an_unmatched_column_face_is_refused_atomically() {
         assert_ne!(s.model, before);
     }
 }
+
+mod dxf_on_face;

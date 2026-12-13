@@ -5,6 +5,8 @@ use bimcraft_core::curves::Curve;
 use bimcraft_core::face_linework::FaceLinework;
 use bimcraft_core::graphics::Detail;
 
+mod dxf;
+
 fn start(h: &mut Harness<BimApp>) {
     press(h, "Annotate");
     press(h, "Face Linework");

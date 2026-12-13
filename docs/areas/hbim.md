@@ -240,6 +240,39 @@ With **None** for the fill, the strokes can be open or disconnected. With a fill
 Finish the sketch to create one element. Select it to change these settings in Properties, use **Edit Sketch** to move
 grips or redraw curves, or delete it. Cancel leaves the saved drawing intact. Each completed change takes one Undo.
 
+### Place an imported DXF
+
+Use **Import CAD** to bring the DXF into a plan. In a **Face Linework** sketch, choose **Place DXF** on the
+Options Bar and pick the imported instance by name and ID. Check **Scale** (millimetres per drawing unit,
+so 1000 for metres) and **Rotation** (degrees counter-clockwise) in the preview. Both start at the values
+used by the import. Click to place the drawing at its insertion point. A centred import uses its centre,
+and an origin-based import uses its file origin. The plan position has no effect on the face.
+
+On an elevation, positive drawing X points right as you look at the face from outside, and Y points up.
+On a floor or roof top the axes follow plan X and Y. Escape cancels the preview. After placing, use Undo
+to take back the whole group of strokes or edit them in the sketch. Finish saves ordinary face linework
+using the sketch's line style. Moving, deleting or reloading the source leaves these strokes in place.
+
+The drawing contributes lines, polylines, arcs and circles from layers visible in the selected import.
+The CAD reader may already have converted some curves into polylines. Text, points and fills are skipped.
+The sketch limits are 10,000 curve points and 20,000 drawn points. For a larger file, show only the
+layers you need or split it into smaller drawings. Geometry extending beyond the face is retained with a warning.
+
+From a new project with English styles, the following commands put a metre-based drawing on a wall.
+Use the instance ID from `import_cad` for `from_cad`. The placement uses the same face coordinates
+as hand drawing, including wall stations on a curved wall.
+
+```text
+wall {"points":[[0,0],[4200,0]],"height":2500}
+import_cad {"path":"masonry.dxf","position":"origin","units":"m"}
+face_linework {"host":100002,"face":"exterior","style":"Wide Lines","from_cad":100003,"at":[3500,300],"scale":1000,"angle":0}
+```
+
+The last command returns the new ID, whether any linework lies outside the face (`outside`) and
+the number of visible non-stroke entities skipped (`skipped`). Omit `scale` and `angle` to use the instance settings.
+
+### Face coordinates and commands
+
 A `FaceLinework` element (category `facelinework`) stores its host GUID, face and curves in the face's own
 `(u, v)` coordinates in millimetres. An arc remains an arc when reopened. On a curved wall, anchor points use the wall's
 location-line stations. The sketch and renderer use distances along the face itself for radii, pen widths and pattern

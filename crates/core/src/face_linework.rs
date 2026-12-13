@@ -9,6 +9,9 @@ use crate::graphics::Detail;
 use crate::model::{Guid, MAX_COORD, MAX_POINTS, MAX_TEXT, Model, TOL};
 use crate::sketch::{self, SketchLine};
 
+mod dxf;
+pub use dxf::DxfPlacement;
+
 #[cfg(test)]
 mod tests;
 
@@ -141,7 +144,7 @@ impl FaceLinework {
     }
 
     /// The off-face warning on a face chart already obtained from the model.
-    fn outside_on(&self, chart: &Chart) -> bool {
+    pub(crate) fn outside_on(&self, chart: &Chart) -> bool {
         let outside_stroke = self.curves.iter().any(|curve| {
             curve.points().windows(2).any(|w| {
                 let a = w[0];
@@ -321,30 +324,7 @@ pub(crate) fn check(m: &Model, who: &str, a: &FaceLinework) -> Result<(), String
     if let Some(name) = &a.fill {
         check_name(name, "fill pattern", m.fill_patterns.contains_key(name))?;
     }
-    if a.curves.is_empty() {
-        return Err(format!("{who}: draw at least one curve"));
-    }
-    let count = a.curves.iter().fold(0usize, |n, c| n.saturating_add(c.count().max(1)));
-    if count > MAX_POINTS {
-        return Err(format!("{who}: up to {MAX_POINTS} curve points in all"));
-    }
-    let mut drawn = 0;
-    for (i, curve) in a.curves.iter().enumerate() {
-        curve.sound(&format!("{who} curve {}", i + 1))?;
-        drawn += curve.drawn_len();
-        if drawn > MAX_DRAWN_POINTS {
-            return Err(format!("{who}: up to {MAX_DRAWN_POINTS} drawn points in all"));
-        }
-    }
-    for (i, curve) in a.curves.iter().enumerate() {
-        let points = curve.points();
-        if points.iter().any(|q| !q.is_finite() || q.0.abs().max(q.1.abs()) > MAX_COORD + EPS) {
-            return Err(format!("{who} curve {}: it reaches beyond {MAX_COORD} mm", i + 1));
-        }
-        if points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() <= TOL {
-            return Err(format!("{who} curve {}: it is {TOL} mm long or less", i + 1));
-        }
-    }
+    check_curves(who, &a.curves)?;
     if a.fill.is_some() {
         let developed =
             if matches!(host, crate::model::Element::Wall(w) if w.arc != 0.0) { a.developed(m).map(|(_, drawing)| drawing) } else { None };
@@ -353,6 +333,34 @@ pub(crate) fn check(m: &Model, who: &str, a: &FaceLinework) -> Result<(), String
             .unwrap_or(a)
             .solve()
             .map_err(|e| format!("{who}: its filled curves must form one boundary with any holes. {e}"))?;
+    }
+    Ok(())
+}
+
+fn check_curves(who: &str, curves: &[Curve]) -> Result<(), String> {
+    if curves.is_empty() {
+        return Err(format!("{who}: draw at least one curve"));
+    }
+    let count = curves.iter().fold(0usize, |n, c| n.saturating_add(c.count().max(1)));
+    if count > MAX_POINTS {
+        return Err(format!("{who}: up to {MAX_POINTS} curve points in all"));
+    }
+    let mut drawn = 0;
+    for (i, curve) in curves.iter().enumerate() {
+        curve.sound(&format!("{who} curve {}", i + 1))?;
+        drawn += curve.drawn_len();
+        if drawn > MAX_DRAWN_POINTS {
+            return Err(format!("{who}: up to {MAX_DRAWN_POINTS} drawn points in all"));
+        }
+    }
+    for (i, curve) in curves.iter().enumerate() {
+        let points = curve.points();
+        if points.iter().any(|q| !q.is_finite() || q.0.abs().max(q.1.abs()) > MAX_COORD + EPS) {
+            return Err(format!("{who} curve {}: it reaches beyond {MAX_COORD} mm", i + 1));
+        }
+        if points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() <= TOL {
+            return Err(format!("{who} curve {}: it is {TOL} mm long or less", i + 1));
+        }
     }
     Ok(())
 }

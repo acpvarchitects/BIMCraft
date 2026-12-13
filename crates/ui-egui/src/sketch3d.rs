@@ -294,7 +294,9 @@ impl BimApp {
         let wanted = match sk.drag {
             Some(Drag::Grip(from)) => plane.grip(from).1,
             Some(Drag::Box(_)) => true,
-            None => matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick),
+            None => {
+                matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick) || !self.passive && matches!(self.tool, Tool::PlaceFaceDxf(_))
+            }
         };
         let cursor = hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| match sk.drag {
             Some(Drag::Grip(from)) => self.snapped_grip(&m, &plane, raw, from),
@@ -349,6 +351,15 @@ impl BimApp {
                 let text = m.with_unit(last.dist(c));
                 crate::canvas::tag(p, plane.screen(c) + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, text);
             }
+        }
+        if let (Tool::PlaceFaceDxf(placement), Surface::Survey(chart), Some(anchor)) = (&self.tool, &plane.surface, cursor)
+            && let Ok(curves) = placement.curves(chart, anchor)
+        {
+            let stroke = Stroke::new(2.0, pal().accent);
+            for curve in curves {
+                p.add(Shape::line(plane.path(curve.points()), stroke));
+            }
+            p.circle_stroke(plane.screen(anchor), 4.0, Stroke::new(1.5, pal().accent));
         }
     }
 
@@ -471,6 +482,22 @@ impl BimApp {
             Tool::SketchLine(_) | Tool::SketchPick => {
                 let p = self.snap3(m, plane, raw, &self.sketch_from(), mods.shift);
                 self.sketch_click(m, p, raw, reach, under, mods);
+            }
+            Tool::PlaceFaceDxf(placement) => {
+                let Surface::Survey(chart) = &plane.surface else { return };
+                if self.passive {
+                    return;
+                }
+                let anchor = self.snap3(m, plane, raw, &[], mods.shift);
+                let curves = placement.curves(chart, anchor);
+                let Some(sk) = &mut self.sketch else { return };
+                match curves.and_then(|curves| sk.add_dxf(curves)) {
+                    Ok(()) => {
+                        self.status = Status { text: placement.notice().unwrap_or_default(), error: false };
+                        self.tool = Tool::Modify;
+                    }
+                    Err(text) => self.status = Status { text, error: true },
+                }
             }
             &Tool::Vertex { delete } => self.vertex_click(None, raw, reach, delete),
             Tool::Split | Tool::Trim(_) | Tool::TrimTo { .. } | Tool::Offset => {

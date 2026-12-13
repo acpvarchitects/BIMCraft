@@ -529,7 +529,9 @@ impl BimApp {
         let clicked = self.clicked_at(&response).filter(|_| !picking).map(|at| (at.x - rect.min.x, at.y - rect.min.y));
         if let Some(plane) = profile {
             // A completed grip or selection box already handled the release. A second click would clear the picked lines.
-            let dragged = self.tool == Tool::Modify && response.drag_stopped_by(egui::PointerButton::Primary) && !self.canvas.quick();
+            let dragged = matches!(self.tool, Tool::Modify | Tool::PlaceFaceDxf(_))
+                && response.drag_stopped_by(egui::PointerButton::Primary)
+                && !self.canvas.quick();
             let click = clicked.filter(|_| !dragged).map(|q| rect.min + egui::vec2(q.0, q.1));
             self.sketch3d(ui, &response, &p, plane, click, None);
             self.context_menu(&response);
