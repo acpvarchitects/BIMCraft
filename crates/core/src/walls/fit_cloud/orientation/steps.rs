@@ -12,7 +12,16 @@ struct Support {
     area: usize,
     largest_piece: usize,
     full_height: bool,
+    wide: bool,
     at_edge: bool,
+}
+
+/// Compare the largest separation across the chart. Two leaning planes can
+/// agree at the centre but diverge toward the corners.
+fn same_plane(left: Surface, right: Surface, centre: P2) -> bool {
+    let delta = left.slope - right.slope;
+    let drift = (delta.0 * centre.0).abs() + (delta.1 * centre.1).abs();
+    left.depth_gap(&right, centre) + drift <= 0.2 * MAX_WALL_RELIEF
 }
 
 /// Only bridge missing measurements and detected crossings. A measured
@@ -55,14 +64,7 @@ fn combine_across_gaps(
             if a == b {
                 continue;
             }
-            // Small changes of lean or finish can exceed the scan noise.
-            // Compare the largest difference across the chart with a fifth
-            // of the relief limit. Planes intersecting only along a line
-            // can agree at the centre but diverge toward the corners.
-            let (left, right) = (pieces[a].plane, pieces[b].plane);
-            let delta = left.slope - right.slope;
-            let drift = (delta.0 * centre.0).abs() + (delta.1 * centre.1).abs();
-            if left.depth_gap(&right, centre) + drift > 0.2 * MAX_WALL_RELIEF {
+            if !same_plane(pieces[a].plane, pieces[b].plane, centre) {
                 continue;
             }
             if pieces[a].area < pieces[b].area {
@@ -77,16 +79,102 @@ fn combine_across_gaps(
             }
             pieces[a].area += pieces[b].area;
             pieces[a].full_height |= pieces[b].full_height;
+            pieces[a].wide |= pieces[b].wide;
             pieces[a].at_edge |= pieces[b].at_edge;
             pieces[b].area = 0;
         }
     }
 }
 
+/// Measure along u, before joining support across occlusions. The chart bins can be
+/// 62.5 mm wide and the step can be anywhere inside one. Revisit the projected
+/// returns for a contested full-height face, including its side of a mixed bin.
+fn measure_strips(chart: &Orientation, labels: &[usize], pieces: &mut [Support], points: impl Iterator<Item = (P2, f64)>) {
+    const MIN_WIDTH: f64 = 400.0;
+    if pieces.len() < 2 || !pieces.iter().any(|s| s.full_height) {
+        return;
+    }
+    let mut bounds = vec![(f64::INFINITY, f64::NEG_INFINITY); labels.len()];
+    let cols = chart.columns;
+    for (at, depth) in points {
+        let (col, row) = chart.cell(at);
+        let i = row * cols + col;
+        let mut observe = |j: usize| {
+            let Some(s) = pieces.get(labels[j]).filter(|s| s.full_height) else { return };
+            let tolerance = (3.0 * s.plane.variance.sqrt()).max(4.0);
+            if (s.plane.depth_at(at) - depth).abs() <= tolerance {
+                let (lo, hi) = &mut bounds[j];
+                *lo = lo.min(at.0);
+                *hi = hi.max(at.0);
+            }
+        };
+        if labels[i] != usize::MAX {
+            observe(i);
+        } else {
+            if col > 0 {
+                observe(i - 1);
+            }
+            if col + 1 < cols {
+                observe(i + 1);
+            }
+        }
+    }
+    // A diagonal strip does not gain width by changing station as it climbs.
+    // Count each row once, without spanning any gap between two runs.
+    let centre = P2(0.5 * chart.pitch.0 * cols as f64, 0.5 * chart.pitch.1 * chart.rows as f64);
+    let mut votes = vec![(0usize, 0usize); pieces.len()];
+    let mut widths = vec![0.0_f64; pieces.len()];
+    let mut seen = Vec::new();
+    for (row, cells) in labels.chunks(cols).enumerate() {
+        let mut start = 0;
+        for run in cells.chunk_by(|a, b| a == b) {
+            let id = run[0];
+            if pieces.get(id).is_some_and(|s| s.full_height) {
+                let first = row * cols + start;
+                let (lo, hi) = bounds[first..first + run.len()]
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &(a, b)| (lo.min(a), hi.max(b)));
+                widths[id] = widths[id].max(hi - lo);
+                seen.push(id);
+            }
+            start += run.len();
+        }
+        // Masonry exposed at both ends of a projecting pier or plinth is
+        // the surrounding wall. Its plane spans the feature even when
+        // little of it is visible on each side. Do not combine their areas.
+        let (left, right) = (cells[0], cells[cols - 1]);
+        if let (Some(a), Some(b)) = (pieces.get(left), pieces.get(right))
+            && a.full_height
+            && b.full_height
+            && same_plane(a.plane, b.plane, centre)
+            && cells.iter().any(|&id| id != left && id != right && id != usize::MAX)
+        {
+            let span = bounds[row * cols + cols - 1].1 - bounds[row * cols].0;
+            widths[left] = widths[left].max(span);
+            widths[right] = widths[right].max(span);
+        }
+        for id in seen.drain(..) {
+            let width = std::mem::take(&mut widths[id]);
+            if width > 0.0 {
+                votes[id].0 += 1;
+                votes[id].1 += usize::from(width + 1e-6 >= MIN_WIDTH);
+            }
+        }
+    }
+    for (piece, (rows, wide)) in pieces.iter_mut().zip(votes) {
+        piece.wide = rows > 0 && 2 * wide >= rows;
+    }
+}
+
 /// Fit each contiguous patch in the wall chart independently. Voting across
 /// absolute depths would split a leaning wall, and a single riser can have
 /// more returns than either of the surfaces it separates.
-fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Crossing>]) -> Plateaus {
+fn plateaus(
+    chart: &Orientation,
+    evidence: &[Evidence],
+    detected: &[Option<Crossing>],
+    points: impl Iterator<Item = (P2, f64)>,
+) -> Plateaus {
     let mut remaining: Vec<_> = evidence
         .iter()
         .zip(detected)
@@ -160,10 +248,11 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
             }
         }
         if area > 0 {
-            candidates.push(Support { plane, area, largest_piece: area, full_height: meets_base && meets_top, at_edge });
+            candidates.push(Support { plane, area, largest_piece: area, full_height: meets_base && meets_top, wide: false, at_edge });
         }
     }
     let planes = labels.iter().map(|&label| candidates.get(label).map(|s| s.plane)).collect();
+    measure_strips(chart, &labels, &mut candidates, points);
     combine_across_gaps(chart, evidence, detected, &labels, &mut candidates);
     candidates.retain(|s| s.area > 0);
     let largest = candidates.iter().max_by_key(|s| s.area);
@@ -171,11 +260,11 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
     let largest = largest.map_or(0, |s| s.area);
     // An inset surrounded by a larger face stays relief even if it is
     // nearer the nominal wall. A join can divide the chart unequally:
-    // compare full-height sides at any width, and shorter boundary patches
+    // compare full-height sides at least 400 mm wide, and shorter boundary patches
     // when they have more than half the support of the largest face.
     let references = candidates
         .into_iter()
-        .filter(|s| s.full_height || s.area == largest || (s.at_edge && s.area * 2 > largest))
+        .filter(|s| if s.full_height { s.wide } else { s.area == largest || (s.at_edge && s.area * 2 > largest) })
         .map(|s| s.plane)
         .collect();
     Plateaus { planes, dominant, references }
@@ -219,9 +308,10 @@ pub(super) fn classify(
     projecting: &[bool],
     buffer: &mut [bool],
     surfaces: &mut [Option<Surface>],
+    points: impl Iterator<Item = (P2, f64)>,
 ) -> Vec<bool> {
     let mut hidden = vec![false; evidence.len()];
-    let Plateaus { mut planes, dominant, references } = plateaus(chart, evidence, detected);
+    let Plateaus { mut planes, dominant, references } = plateaus(chart, evidence, detected, points);
     let band = bands::select(chart, evidence, detected, &mut planes);
     let Some(axis) = band.or(dominant) else { return hidden };
     // A sloping shoulder can extrapolate through the nominal origin, despite

@@ -51,6 +51,15 @@ A wall's sides end square at the ends of its location line. A mitre or a join do
 When a column is mirrored, drawings follow the corresponding reflected edge. If a survey area or face drawing
 would have no matching edge on an asymmetric profile, the mirror is refused and the model stays unchanged.
 
+### Wall-face fit reference
+
+A full-height strip needs at least 400 mm of measured width along wall `u` to compete as the nearer reference.
+See [Fit a wall face to a point cloud](levels-walls-roofs.md#fit-a-wall-face-to-a-point-cloud) for the selection rules.
+
+When fitted wall pieces are more than 20 mm out of line, the fit counts them separately. A recess with more
+measured area than half of one piece can then become the reference and exclude the wall from the fit. The fit
+preview shows the excluded wall returns in grey.
+
 ## Survey areas (`survey_area.rs`, `commands/survey.rs`)
 
 A `SurveyArea` (category `surveyarea`) is a survey area or, with `kind: {"item": category}`, a drawn item (a stone, a

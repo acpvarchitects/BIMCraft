@@ -1631,14 +1631,14 @@ impl Orientation {
         (u.min(self.columns - 1), v.min(self.rows - 1))
     }
 
-    pub(super) fn measure(size: P2, points: impl Iterator<Item = (P2, f64)>) -> Self {
+    pub(super) fn measure(size: P2, points: impl Iterator<Item = (P2, f64)> + Clone) -> Self {
         let (columns, rows) = grid_size(size);
         let pitch = P2(size.0 / columns as f64, size.1 / rows as f64);
         let mut orientation = Self { columns, rows, pitch, filters: Vec::new(), steps: Vec::new() };
         let mut accumulators: Vec<_> = (0..columns * rows).map(|_| Accumulator::default()).collect();
         let band_width = (0.2 * pitch.0.min(pitch.1)).clamp(5.0, 15.0);
         let subcells_per_mm = P2(4.0 / pitch.0, 4.0 / pitch.1);
-        for (at, offset) in points {
+        for (at, offset) in points.clone() {
             let (u, v) = orientation.cell(at);
             let col = (((at.0 - u as f64 * pitch.0) * subcells_per_mm.0) as usize).min(3);
             let row = (((at.1 - v as f64 * pitch.1) * subcells_per_mm.1) as usize).min(3);
@@ -1650,7 +1650,7 @@ impl Orientation {
         let crossing: Vec<_> = evidence.iter().zip(&detected).map(|(e, c)| c.is_some() && e.lateral_support()).collect();
         let DenseCrossings { buffer: mut dense_buffer, mut wall_surface, projecting } =
             orientation.dense_crossing_buffers(&evidence, &detected, &crossing, band_width);
-        let hidden = steps::classify(&orientation, &evidence, &detected, &projecting, &mut dense_buffer, &mut wall_surface);
+        let hidden = steps::classify(&orientation, &evidence, &detected, &projecting, &mut dense_buffer, &mut wall_surface, points);
         let roughness: Vec<_> = evidence
             .iter()
             .enumerate()

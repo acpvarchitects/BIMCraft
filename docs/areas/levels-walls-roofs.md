@@ -187,13 +187,19 @@ measured area sets the reference face. Each band counts separately, so a band co
 bands covering 30% each. A denser scan adds detail without increasing the measured area. If the areas are
 indistinguishable at the survey resolution, the plane nearest the modelled face wins.
 
-At a vertical join, the fit uses the wall plane nearest the modelled face. Even a narrow, full-height
-slot or reveal can set this reference. A smaller recess surrounded by masonry stays part of the relief.
+At a vertical join, the fit uses the eligible wall plane nearest the modelled face. A full-height strip
+must measure at least 400 mm along wall `u` to compete as the nearer reference. The fit checks the span
+between measured returns in each row. At least half the measured rows must reach the minimum. Include
+both edges of a strip in the scan when its width is close to the threshold. Matching planes visible at both
+ends of a projecting pier or plinth can still establish the surrounding wall. A 250 mm wide chase
+at +10 mm beside a wall at +120 mm leaves the wall as the reference. The fit treats the chase as
+relief from that plane. A 450 mm wide pilaster can still set the reference if its plane is nearer.
+A smaller recess surrounded by masonry stays part of the relief.
 A shorter patch touching the edge of the scan can supply the reference if its measured area is more
 than half that of the largest wall plane. If a scaffold hides a strip of wall or a joining wall crosses
 the scan, the fit can count the measured pieces on either side together. Their fitted planes must stay
 within 20 mm of each other across the wall. The gap adds no area. A measured face between two strips
-keeps them separate even when they have the same depth.
+keeps them separate even when they have the same depth. See the [wall-face fit reference limitation](hbim.md#wall-face-fit-reference).
 
 The fit measures a stepped projection from that same plane across every ledge. For example, on a
 pier with two 60 mm steps, the first 60 mm ledge lies within the 100 mm relief limit. The front at 120 mm
