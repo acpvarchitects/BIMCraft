@@ -218,6 +218,43 @@ fn a_curved_side_develops_to_its_join_with_the_same_uv_origin() {
 }
 
 #[test]
+fn developed_inner_arc_unwraps_the_start_on_the_original_turn() {
+    // At 330 degrees the location-line midpoint is more than half a turn along the inner face.
+    let chord = 1000.0 * 15.0_f64.to_radians().sin();
+    for (arc, face) in [(330, FaceId::Exterior), (-330, FaceId::Interior)] {
+        let mut s = Session::new();
+        let w = first(&run(&mut s, "wall", json!({"points":[[0,0],[chord,0]],"arc":arc,"height":3000})));
+        let original = chart(&s, w, face);
+        assert!(near(original.station_scale(), 0.8, 1e-6));
+        let developed = original.developed();
+        let len = 400.0 * 330.0_f64.to_radians();
+        round_trips(&developed, &[P2(0.0, 1200.0), P2(1.0, 1200.0), P2(len / 2.0, 1200.0), P2(len, 1200.0)]);
+    }
+}
+
+#[test]
+fn developed_joined_arc_scales_chord_stations_and_preserves_heights() {
+    let mut s = Session::new();
+    let arc = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 3000})));
+    run(&mut s, "wall", json!({"points": [[0, 0], [3000, 0]], "height": 3000}));
+    for face in [FaceId::Exterior, FaceId::Interior] {
+        let c = chart(&s, arc, face);
+        let k = c.station_scale();
+        let cuts = c.chord_cuts();
+        assert!(cuts.iter().any(|(axis, value)| axis.0 == 1.0 && value.abs() > 1e-6));
+        let developed = c.developed().chord_cuts();
+        assert_eq!(cuts.len(), developed.len());
+        for (axis, value) in cuts {
+            let expected = if axis.0 == 1.0 { value * k } else { value };
+            assert!(
+                developed.iter().any(|(a, v)| *a == axis && near(*v, expected, 1e-6)),
+                "missing {axis:?} cut at {expected} in {developed:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn batched_arc_points_and_normals_match_curved_wall_charts() {
     let mut s = Session::new();
     for arc in [95, -75] {

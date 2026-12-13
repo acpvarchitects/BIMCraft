@@ -443,12 +443,17 @@ impl Chart {
     /// The chart with horizontal distances measured along the actual face. Sketches use this
     /// chart for radii, angles, pen widths and patterns. Stored anchors remain wall stations.
     pub fn developed(mut self) -> Self {
-        if let Surface::Side { axis, off, k, .. } = &mut self.surface
+        if let Surface::Side { axis, off, k, mid, chords, .. } = &mut self.surface
             && let Some((_, _, _, sweep)) = axis.arc()
             && *k != 1.0
         {
             *axis = Axis::new(axis.at(0.0, *off), axis.at(axis.length(), *off), sweep.to_degrees());
             *off = 0.0;
+            // The new axis measures face length. Unwrap and split at stations in the same units.
+            *mid *= *k;
+            for chord in chords {
+                chord.station *= *k;
+            }
             for p in self.outline.iter_mut().chain(&mut self.openings).flatten() {
                 p.0 *= *k;
             }
