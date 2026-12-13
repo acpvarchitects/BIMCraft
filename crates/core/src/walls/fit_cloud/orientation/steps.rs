@@ -27,8 +27,7 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
         .collect();
     let mut largest = 0;
     let mut dominant = None;
-    let mut references = Vec::new();
-    let measured = evidence.iter().filter(|e| e.count > 0).count();
+    let mut candidates = Vec::new();
     let mut fitted = vec![None; evidence.len()];
     let mut cells = Vec::new();
     for seed in 0..remaining.len() {
@@ -73,28 +72,36 @@ fn plateaus(chart: &Orientation, evidence: &[Evidence], detected: &[Option<Cross
             continue;
         }
         let mut area = 0;
-        let (mut bottom, mut top) = (chart.rows, 0);
+        let (mut meets_base, mut meets_top, mut at_edge) = (false, false, false);
         for &i in &cells {
             if Orientation::on_step_plane(plane, &evidence[i]) {
                 fitted[i] = Some(plane);
                 area += 1;
-                bottom = bottom.min(i / chart.columns);
-                top = top.max(i / chart.columns);
+                let (column, row) = (i % chart.columns, i / chart.columns);
+                // A floor or soffit can mask one boundary row. A clear row
+                // of surrounding masonry still closes an inset there.
+                meets_base |= row == 0 || row == 1 && detected[i - chart.columns].is_some();
+                meets_top |= row + 1 == chart.rows || row + 2 == chart.rows && detected[i + chart.columns].is_some();
+                at_edge |= column == 0 || column + 1 == chart.columns || row == 0 || row + 1 == chart.rows;
             }
         }
-        // A small inset can be slightly nearer the nominal face than the
-        // wall around it. Require a patch to cover at least a sixteenth of
-        // the measured chart before it can set the wall reference. A narrow
-        // vertical join can still span the height, allowing one mixed row
-        // beside the floor and soffit. All patches remain eligible as relief.
-        if area * 16 >= measured || (bottom <= 1 && top + 2 >= chart.rows) {
-            references.push(plane);
+        if area > 0 {
+            candidates.push((plane, area, meets_base && meets_top, at_edge));
         }
         if area > largest {
             dominant = Some(plane);
             largest = area;
         }
     }
+    // An inset surrounded by a larger face stays relief even if it is
+    // nearer the nominal wall. A join can divide the chart unequally:
+    // compare full-height sides at any width, and shorter boundary patches
+    // when they have more than half the support of the largest face.
+    let references = candidates
+        .into_iter()
+        .filter(|&(_, area, full_height, at_edge)| full_height || area == largest || (at_edge && area * 2 > largest))
+        .map(|(plane, ..)| plane)
+        .collect();
     Plateaus { planes: fitted, dominant, references }
 }
 

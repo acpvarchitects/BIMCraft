@@ -504,25 +504,32 @@ fn the_nearer_face_wins_at_a_sparse_vertical_step() {
 
 #[test]
 fn the_nearer_face_wins_at_a_narrow_full_height_vertical_step() {
-    // The nearer strip occupies only 5% of the chart but spans its height.
-    let size = P2(5000.0, 500.0);
-    for sign in [-1.0, 1.0] {
-        let near = -55.0 * sign;
-        let far = 60.0 * sign;
-        let points = planar_returns(0..250, 0..500, near, 10).chain(planar_returns(250..5000, 0..500, far, 10));
+    // The edge strips occupy only 5% of the chart. The centre strip has wall on both sides.
+    for (width, height, start, near, far) in [(5000, 500, 0, -55.0, 60.0), (5000, 500, 0, 55.0, -60.0), (4000, 3000, 1500, 60.0, 180.0)] {
+        let size = P2(f64::from(width), f64::from(height));
+        let strip = f64::from(start)..f64::from(start + 250);
+        let points = planar_returns(0..width, 0..height, far, 10).map(|(at, depth)| (at, if strip.contains(&at.0) { near } else { depth }));
         let fit = orientation::Orientation::measure(size, points.clone());
         for (at, depth) in points {
-            assert_eq!(fit.accepts(at, depth), depth == near, "{depth} mm depth at {at:?}");
+            assert_eq!(fit.accepts(at, depth), depth == near, "strip at {start} mm, {depth} mm depth at {at:?}");
         }
     }
 }
 
 #[test]
-fn a_small_isolated_patch_keeps_the_surrounding_wall_as_reference() {
+fn an_enclosed_patch_keeps_the_surrounding_wall_as_reference() {
     let size = P2(4000.0, 3000.0);
-    for (depth, alternate_depth, width) in [(60.0, -55.0, 500.0), (-60.0, 55.0, 250.0), (60.0, -55.0, 190.0), (60.0, 175.0, 250.0)] {
+    for (depth, alternate_depth, start, width) in [
+        (60.0, -55.0, 1000.0, 500.0),
+        (-60.0, 55.0, 1000.0, 250.0),
+        (60.0, -55.0, 1000.0, 190.0),
+        (60.0, 175.0, 1000.0, 250.0),
+        (60.0, -55.0, 1000.0, 900.0),
+        (60.0, -55.0, 1000.0, 1000.0),
+        (60.0, -55.0, 500.0, 2000.0),
+    ] {
         let inside = |at: P2, inset: f64| {
-            let span = 1000.0 + inset..1000.0 + width - inset;
+            let span = start + inset..start + width - inset;
             span.contains(&at.0) && span.contains(&at.1)
         };
         let points =
@@ -534,6 +541,26 @@ fn a_small_isolated_patch_keeps_the_surrounding_wall_as_reference() {
             } else if !inside(at, -75.0) {
                 assert!(fit.accepts(at, measured), "{width} mm patch at {alternate_depth} mm hid the {depth} mm wall at {at:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_recess_and_an_edge_patch_with_the_same_area_have_different_references() {
+    let size = P2(2000.0, 2000.0);
+    // Both patches have more than half the area of the surrounding wall.
+    // The second reaches an edge. A single clear row above and below
+    // the final, taller recess distinguishes it from a full-height slot.
+    for (left, bottom, width, height, reference) in
+        [(375.0, 375.0, 1250.0, 1250.0, 60.0), (0.0, 375.0, 1250.0, 1250.0, -55.0), (875.0, 62.5, 250.0, 1875.0, 60.0)]
+    {
+        let points = planar_returns(0..2000, 0..2000, 60.0, 10).map(|(at, wall)| {
+            let inside = (left..left + width).contains(&at.0) && (bottom..bottom + height).contains(&at.1);
+            (at, if inside { -55.0 } else { wall })
+        });
+        let fit = orientation::Orientation::measure(size, points.clone());
+        for (at, depth) in points {
+            assert_eq!(fit.accepts(at, depth), depth == reference, "patch at ({left}, {bottom}), {depth} mm depth at {at:?}");
         }
     }
 }

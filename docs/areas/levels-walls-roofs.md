@@ -187,9 +187,11 @@ measured area sets the reference face. Each band counts separately, so a band co
 bands covering 30% each. A denser scan adds detail without increasing the measured area. If the areas are
 indistinguishable at the survey resolution, the plane nearest the modelled face wins.
 
-At a pier, a joining wall or a step that stops short of an end, the fit uses the wall plane nearest the
-modelled face. A small isolated patch can lie closer to the model than the surrounding wall. To serve as
-a reference, a patch must cover at least one sixteenth of the measured area or span the wall height.
+At a vertical join, the fit uses the wall plane nearest the modelled face. Even a narrow, full-height
+slot or reveal can set this reference. A smaller recess surrounded by masonry stays part of the relief.
+A shorter patch touching the edge of the scan can supply the reference if its measured area is more
+than half that of the largest continuous face.
+
 The fit measures a stepped projection from that same plane across every ledge. For example, on a
 pier with two 60 mm steps, the first 60 mm ledge lies within the 100 mm relief limit. The front at 120 mm
 lies outside it. Model deeper features with flat angled or square sides separately. Increasing the search
