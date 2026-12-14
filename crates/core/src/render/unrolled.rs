@@ -8,18 +8,21 @@ use crate::graphics::{Detail, SCALES, colour_fill::NOT_SET};
 use crate::model::{Element, Id, Model};
 use crate::pen::Pen;
 use crate::sheet::DENSITY;
-use crate::unrolled::{MarkClip, seam_segments};
+use crate::unrolled::{Facing, MarkClip, seam_segments};
 
 const MARGIN: f64 = 20.0;
 const MAX_AREA_EDGES: usize = 131_072;
 
 /// Draw the face at 1 : `scale` with the original chart's station mapped to the true
-/// length along the surface. The drawing's view converts between developed millimetres
+/// length along the surface. The drawing's view converts between face-on millimetres
 /// and paper pixels. `skip` hides an element while it is being edited.
 pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<Id>) -> Drawing {
     let scale = if SCALES.contains(&scale) { scale } else { m.units.default_scale() };
     let station_scale = chart.station_scale();
     let chart = chart.clone().developed();
+    let facing = Facing::of(&chart);
+    let project = |p| facing.map(p);
+    let triangle = |t: [P2; 3]| t.map(project).to_vec();
     let pixels = DENSITY / scale;
     let [lo, hi] = if chart.outline.iter().all(Vec::is_empty) {
         [P2(0.0, 0.0); 2]
@@ -28,7 +31,8 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
     };
     let side = |length: f64| length.mul_add(pixels, 2.0 * MARGIN).ceil() as u32;
     let (width, height) = (side(hi.0 - lo.0), side(hi.1 - lo.1));
-    let view = View { scale: pixels, cx: (lo.0 + hi.0) * 0.5, cy: (lo.1 + hi.1) * 0.5, width, height, angle: 0.0 };
+    let center = project((lo + hi) * 0.5);
+    let view = View { scale: pixels, cx: center.0, cy: center.1, width, height, angle: 0.0 };
     let mut d = Drawing::new(view);
     d.weights = m.line_weights().at(scale);
     d.detail = detail;
@@ -47,7 +51,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
         incomplete |= patch.incomplete;
         let [r, g, b] = NOT_SET;
         d.own(Some(id));
-        d.fill(&patch.triangles.into_iter().map(|tri| tri.to_vec()).collect::<Vec<_>>(), Rgb(r, g, b));
+        d.fill(&patch.triangles.into_iter().map(triangle).collect::<Vec<_>>(), Rgb(r, g, b));
         let pen = m.object_style("surveyarea").projection;
         let edges = std::iter::once(&region.outer)
             .chain(&region.holes)
@@ -58,7 +62,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
                 incomplete = true;
                 break;
             }
-            d.line(&edge, pen, INK, false);
+            d.line(&edge.map(project), pen, INK, false);
         }
     }
 
@@ -67,10 +71,10 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
         let pen = m.elements.get(chart.element).map_or(Pen::PROJECTION, |e| m.object_style_of(e).projection);
         d.own(host);
         for &(a, b) in markings.edges() {
-            d.line(&[a, b], pen, INK, false);
+            d.line(&[project(a), project(b)], pen, INK, false);
         }
         for (a, b) in seam_segments(&chart) {
-            d.dashed(&[a, b], pen, INK, false);
+            d.dashed(&[project(a), project(b)], pen, INK, false);
         }
     }
 
@@ -81,7 +85,10 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
         }
         let drawing = linework.at_scale(station_scale);
         let (strokes, clipped) = drawing.clipped_strokes(&chart);
-        let strokes = markings.paths(strokes);
+        let mut strokes = markings.paths(strokes);
+        for p in strokes.iter_mut().flatten() {
+            *p = project(*p);
+        }
         incomplete |= clipped;
         let mut fill = Vec::new();
         let mut hatch = Vec::new();
@@ -89,9 +96,11 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
             if pattern.is_solid() {
                 let patch = clip.region(&region);
                 incomplete |= patch.incomplete;
-                fill = patch.triangles.into_iter().map(|tri| tri.to_vec()).collect();
+                fill = patch.triangles.into_iter().map(triangle).collect();
             } else if let Some(lines) = face_linework::hatch(pattern, region, scale) {
-                hatch.extend(lines.into_iter().flat_map(|line| markings.segment(line)).take(MAX_AREA_EDGES + 1));
+                hatch.extend(
+                    lines.into_iter().flat_map(|line| markings.segment(line)).map(|edge| edge.map(project)).take(MAX_AREA_EDGES + 1),
+                );
                 if hatch.len() > MAX_AREA_EDGES {
                     incomplete = true;
                     hatch.truncate(MAX_AREA_EDGES);
@@ -140,7 +149,7 @@ mod tests {
         let chart = s.model.face_chart(s.model.guid(host), FaceId::Exterior).unwrap();
         let d = draw(&s.model, &chart, 50.0, Detail::Fine, None);
         let k = chart.station_scale();
-        let px = |u, v| d.view.px(P2(u * k, v));
+        let px = |u: f64, v| d.view.px(P2(-u * k, v));
         assert_eq!(d.view.scale, DENSITY / 50.0);
         assert_eq!(d.pick(px(1000.0, 700.0), 0.0), Some(id));
         assert_eq!(d.pick(px(2000.0, 1200.0), 0.0), None);
@@ -160,7 +169,7 @@ mod tests {
         separated.outline = vec![ring(0.0, 1100.0), ring(1400.0, u_max)];
         let separated = draw(&s.model, &separated, 50.0, Detail::Fine, None);
         assert_eq!(d.pick(px(1250.0, 800.0), 0.0), Some(id));
-        assert_eq!(separated.pick(separated.view.px(P2(1250.0 * k, 800.0)), 0.0), None);
+        assert_eq!(separated.pick(separated.view.px(P2(-1250.0 * k, 800.0)), 0.0), None);
     }
 
     #[test]
@@ -171,7 +180,7 @@ mod tests {
         run(&mut s, "door", json!({"wall": host, "offset": 2000, "type": "Door opening"}));
         let mut chart = s.model.face_chart(s.model.guid(host), FaceId::Exterior).unwrap();
         let k = chart.station_scale();
-        let at = |d: &Drawing, u, v| d.view.px(P2(u * k, v));
+        let at = |d: &Drawing, u: f64, v| d.view.px(P2(-u * k, v));
         let d = draw(&s.model, &chart, 50.0, Detail::Fine, None);
         assert_eq!(d.pick(at(&d, 1000.0, 0.0), 0.5), Some(host));
         assert_eq!(d.pick(at(&d, 2000.0, 0.0), 0.5), None);
@@ -205,7 +214,7 @@ mod tests {
         let chart = s.model.face_chart(s.model.guid(host), FaceId::Exterior).unwrap();
         let d = draw(&s.model, &chart, 50.0, Detail::Fine, None);
         let at = |u, v| P2(u * chart.station_scale(), v);
-        let ids = |p| d.pick_all(d.view.px(p), 0.5);
+        let ids = |p| d.pick_all(d.view.px(Facing::of(&chart).map(p)), 0.5);
         let snaps = snap_segments(&s.model, &chart, None, Detail::Fine);
         let nearest = Snaps::only(Kind::Nearest);
         for id in [strokes, survey] {

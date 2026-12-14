@@ -16,10 +16,15 @@ pub struct Unrolled {
 
 impl Unrolled {
     pub fn new(m: &Model, host: Guid, face: FaceId) -> Option<Self> {
+        Self::with_chart(m, host, face).map(|(view, _)| view)
+    }
+
+    /// Keep the validated geometry for a tab that will track changes to the host.
+    pub fn with_chart(m: &Model, host: Guid, face: FaceId) -> Option<(Self, Chart)> {
         let host = m.elements.guid(host)?;
         let view = Self { faces: vec![(host, face)] };
-        view.chart(m)?;
-        Some(view)
+        let chart = view.chart(m)?;
+        Some((view, chart))
     }
 
     /// The original face chart, worked out again after model changes. Its wall coordinates are location-line stations.
@@ -47,6 +52,22 @@ pub fn width(chart: &Chart) -> f64 {
         Surface::Side { axis, k, .. } if axis.arc().is_some() => axis.length() * k,
         Surface::Round { .. } => chart.period().unwrap_or(0.0),
         _ => 0.0,
+    }
+}
+
+/// The view looks directly at the face. Its horizontal axis points against increasing
+/// wall stations when the outward normal points left of the location line.
+#[derive(Clone, Copy, Debug)]
+pub struct Facing(f64);
+
+impl Facing {
+    pub fn of(chart: &Chart) -> Self {
+        Self(if matches!(chart.surface, Surface::Side { out, .. } if out > 0.0) { -1.0 } else { 1.0 })
+    }
+
+    /// Convert developed UV to view millimetres or back. Reflection is its own inverse.
+    pub fn map(self, point: P2) -> P2 {
+        P2(self.0 * point.0, point.1)
     }
 }
 
@@ -455,7 +476,7 @@ mod tests {
 
 #[cfg(test)]
 mod joined_arc_integration_tests {
-    use super::{Unrolled, boundary_segments, developed_uv, snap, snap_segments};
+    use super::{Facing, Unrolled, boundary_segments, developed_uv, snap, snap_segments};
     use crate::engine::Session;
     use crate::face::{Chart, FaceId};
     use crate::geom::{self, P2};
@@ -518,8 +539,8 @@ mod joined_arc_integration_tests {
         assert!(snap(&marks, dev(u, 4000.0), 2.0, &nearest).is_some());
 
         let drawing = draw(&s.model, &chart, 20.0, Detail::Fine, None);
-        let pick = |u, v| drawing.pick(drawing.view.px(dev(u, v)), 0.5);
-        assert!(drawing.pick_all(drawing.view.px(dev(u, 4000.0)), 0.5).contains(&line));
+        let pick = |u, v| drawing.pick(drawing.view.px(Facing::of(&chart).map(dev(u, v))), 0.5);
+        assert!(drawing.pick_all(drawing.view.px(Facing::of(&chart).map(dev(u, 4000.0))), 0.5).contains(&line));
         assert_eq!(pick(u + delta * 0.75, 4000.0), Some(area));
         assert_eq!(pick(u, 2000.0), None);
         assert_eq!(pick(u + delta * 0.75, 2000.0), None);
@@ -566,9 +587,9 @@ mod joined_arc_integration_tests {
         assert!(snap(&marks, dev(75.0, 3000.0), 2.0, &nearest).is_none());
 
         let drawing = draw(&s.model, &chart, 20.0, Detail::Fine, None);
-        let pick = |u, v| drawing.pick(drawing.view.px(dev(u, v)), 0.5);
+        let pick = |u, v| drawing.pick(drawing.view.px(Facing::of(&chart).map(dev(u, v))), 0.5);
         for v in [1500.0, 4500.0] {
-            assert!(drawing.pick_all(drawing.view.px(dev(75.0, v)), 0.5).contains(&line));
+            assert!(drawing.pick_all(drawing.view.px(Facing::of(&chart).map(dev(75.0, v))), 0.5).contains(&line));
             assert_eq!(pick(55.0, v), Some(area));
         }
         assert_eq!(pick(20.0, 2000.0), Some(wall));

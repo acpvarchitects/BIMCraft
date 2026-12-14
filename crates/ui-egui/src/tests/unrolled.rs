@@ -31,7 +31,9 @@ fn enter_from_3d(h: &mut Harness<BimApp>, id: Id, face: FaceId, aim: P2) -> Char
 
 fn screen(h: &Harness<BimApp>, uv: P2) -> Pos2 {
     let app = h.state();
-    let (x, y) = app.canvas.view(0).expect("the unrolled camera").px(uv);
+    let (host, face) = app.unrolled_face().unwrap();
+    let chart = app.session.model.face_chart(host, face).unwrap();
+    let (x, y) = app.canvas.view(0).expect("the unrolled camera").px(bimcraft_core::unrolled::Facing::of(&chart).map(uv));
     let at = app.view_rect.min + vec2(x, y);
     assert!(app.view_rect.contains(at), "{uv:?} maps outside the canvas to {at:?}");
     at
@@ -73,12 +75,13 @@ fn near(got: P2, expected: P2) {
 }
 
 #[test]
-fn unrolled_pick_prefers_a_stroke_over_a_survey_fill_but_keeps_both_available() {
+fn unrolled_pick_prefers_a_stroke_and_cycles_over_the_fill_and_host() {
     let mut h = app(ARC_WALL);
     let host = ids(&h, "wall")[0];
     let face = FaceId::Exterior;
-    let chart = h.state().session.model.face_chart(gid(&h, host), face).unwrap();
+    h.state_mut().session.execute("type", &json!({"category":"door","name":"Opening","width":1000,"height":2100})).unwrap();
     let mut add = |command, params| h.state_mut().session.execute(command, &params).unwrap()["id"].as_u64().unwrap();
+    add("door", json!({"wall":host,"offset":3000,"type":"Opening"}));
     let line = add(
         "face_linework",
         json!({"host":host,"face":"exterior","style":"Thin Lines",
@@ -89,12 +92,24 @@ fn unrolled_pick_prefers_a_stroke_over_a_survey_fill_but_keeps_both_available() 
         json!({"host":host,"face":"exterior",
         "outline":[[500,500],[4000,500],[4000,2500],[500,2500]]}),
     );
+    let chart = h.state().session.model.face_chart(gid(&h, host), face).unwrap();
     h.state_mut().open_unrolled(host, face);
     h.run();
-    draw(&mut h, &[developed_uv(&chart, P2(2300.0, 1500.0))]);
-    assert_eq!(h.state().selection, [line, area]);
-    draw(&mut h, &[developed_uv(&chart, P2(2300.0, 900.0))]);
+    let overlap = developed_uv(&chart, P2(2495.0, 1500.0));
+    draw(&mut h, &[overlap]);
+    assert_eq!(h.state().selection, [line]);
+    key(&mut h, Key::Tab);
+    draw(&mut h, &[overlap]);
     assert_eq!(h.state().selection, [area]);
+    key(&mut h, Key::Tab);
+    draw(&mut h, &[overlap]);
+    assert_eq!(h.state().selection, [host]);
+
+    draw(&mut h, &[developed_uv(&chart, P2(2495.0, 900.0))]);
+    assert_eq!(h.state().selection, [area]);
+    key(&mut h, Key::Delete);
+    assert!(h.state().session.model.elements.get(area).is_none());
+    assert!(h.state().session.model.wall(host).is_some());
 }
 
 #[test]
@@ -204,6 +219,50 @@ fn unrolled_round_column_edits_the_half_behind_the_original_camera() {
     let corners = [a, P2(760.0, 850.0), P2(760.0, 1580.0), P2(480.0, 1580.0)];
     survey_edit(&mut h, &chart, corners, P2(600.0, 1080.0));
     picture(&mut h, "unrolled-round-column-1280");
+}
+
+#[test]
+fn unrolled_round_column_draws_and_moves_a_short_stroke_across_the_seam() {
+    let mut h = app(r#"column {"type":"Round 300","at":[0,0],"height":2500}"#);
+    let host = ids(&h, "column")[0];
+    let face = FaceId::Side(0);
+    let chart = h.state().session.model.face_chart(gid(&h, host), face).unwrap();
+    let period = width(&chart);
+    let a = P2(840.0, 950.0);
+    let b = P2(50.0, 950.0);
+    h.state_mut().open_unrolled(host, face);
+    h.run();
+    h.state_mut().set_tool(Tool::FaceLinework);
+    h.run();
+    draw(&mut h, &[a, b]);
+    let id = finish(&mut h);
+    let endpoints = |h: &Harness<BimApp>| {
+        let Some(Element::FaceLinework(mark)) = h.state().session.model.elements.get(id) else { panic!("face linework") };
+        let [curve] = mark.curves.as_slice() else { panic!("one stroke") };
+        [curve.start(), curve.end()]
+    };
+    near(endpoints(&h)[0], a);
+    near(endpoints(&h)[1], b + P2(period, 0.0));
+
+    let blank = P2(period * 0.5, 950.0);
+    let wrapped = P2(25.0, 950.0);
+    draw(&mut h, &[blank]);
+    assert!(!h.state().selection.contains(&id));
+    for point in [P2(period - 50.0, 950.0), wrapped] {
+        draw(&mut h, &[point]);
+        assert_eq!(h.state().selection, [id]);
+    }
+    edit(&mut h, "Edit Sketch");
+    draw(&mut h, &[blank]);
+    assert!(h.state().sketch.as_ref().unwrap().picked.is_empty());
+    draw(&mut h, &[wrapped]);
+    assert!(h.state().sketch.as_ref().unwrap().picked.contains(&0));
+
+    let moved = P2(890.0, 1100.0);
+    move_grip(&mut h, b, moved);
+    assert_eq!(finish(&mut h), id);
+    near(endpoints(&h)[0], a);
+    near(endpoints(&h)[1], moved);
 }
 
 #[test]
@@ -410,6 +469,55 @@ fn unrolled_measure_and_dimension_snap_to_developed_endpoints_without_changing_t
 }
 
 #[test]
+fn unrolled_dimensions_follow_the_host_chart_through_model_edits_and_undo() {
+    let mut h = app(ARC_WALL);
+    let host = ids(&h, "wall")[0];
+    let chart = h.state().session.model.face_chart(gid(&h, host), FaceId::Exterior).unwrap();
+    let w = width(&chart);
+    h.state_mut().open_unrolled(host, FaceId::Exterior);
+    h.run();
+    h.state_mut().set_tool(Tool::Dimension(DimMode::Aligned, vec![]));
+    h.run();
+    draw(&mut h, &[P2(12.0, 12.0), P2(w - 10.0, 10.0), P2(3200.0, 900.0)]);
+    assert_eq!(h.state().unrolled.as_ref().unwrap().dimension_points().len(), 1);
+    h.state_mut().unrolled.as_mut().unwrap().pending.push(P2(100.0, 100.0));
+
+    h.state_mut().session.execute("wall", &json!({"points": [[0, 10000], [4000, 10000]]})).unwrap();
+    h.run();
+    let view = h.state().unrolled.as_ref().unwrap();
+    assert_eq!(view.dimension_points().len(), 1);
+    assert_eq!(view.pending, vec![P2(100.0, 100.0)]);
+
+    h.state_mut().session.execute("modify", &json!({"id": host, "height": 4200})).unwrap();
+    h.run();
+    let view = h.state().unrolled.as_ref().unwrap();
+    assert!(view.dimension_points().is_empty());
+    assert!(view.pending.is_empty());
+
+    draw(&mut h, &[P2(12.0, 12.0), P2(w - 10.0, 10.0), P2(3200.0, 900.0)]);
+    assert_eq!(h.state().unrolled.as_ref().unwrap().dimension_points().len(), 1);
+    h.state_mut().unrolled.as_mut().unwrap().pending.push(P2(100.0, 100.0));
+    h.state_mut().session.execute("undo", &json!({})).unwrap();
+    h.run();
+    let view = h.state().unrolled.as_ref().unwrap();
+    assert!(view.dimension_points().is_empty());
+    assert!(view.pending.is_empty());
+}
+
+#[test]
+fn close_inactive_removes_the_unrolled_view_state_with_its_tab() {
+    let mut h = app(ARC_WALL);
+    let host = ids(&h, "wall")[0];
+    h.state_mut().open_unrolled(host, FaceId::Exterior);
+    h.state_mut().open_sheet(Sheet::View3D);
+    h.run();
+    press(&mut h, "View");
+    from_list(&mut h, "Windows", "Close Inactive");
+    assert!(!h.state().views.contains(&Sheet::Unrolled));
+    assert!(h.state().unrolled.is_none());
+}
+
+#[test]
 fn unrolled_view_command_rejects_flat_faces_and_opens_selected_linework() {
     let mut h = app(ARC_WALL);
     let id = ids(&h, "wall")[0];
@@ -442,6 +550,43 @@ fn unrolled_view_command_rejects_flat_faces_and_opens_selected_linework() {
     h.state_mut().open_sheet(Sheet::Unrolled);
     h.run();
     assert!(!h.state_mut().unrolled_owners().contains(&mark));
+}
+
+#[test]
+fn unrolled_exterior_puts_the_start_on_the_right_as_in_a_front_elevation() {
+    let mut h = app(ARC_WALL);
+    let host = ids(&h, "wall")[0];
+    let face = FaceId::Exterior;
+    let s = &mut h.state_mut().session;
+    let view = s.execute("elevation", &json!({"start":[7800,3000],"end":[-1000,3000]})).unwrap()["id"].as_u64().unwrap();
+    let mark = s
+        .execute(
+            "face_linework",
+            &json!({"host":host,"face":"exterior","style":"Thin Lines",
+        "curves":[{"start":[500,1000],"end":[500,2000]}]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let chart = s.model.face_chart(s.model.guid(host), face).unwrap();
+    let a = P2(500.0, 1500.0);
+    let b = P2(6900.0, 1500.0);
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    let regular = h.state().canvas.view(view).unwrap();
+    let (cam, _) = bimcraft_core::render::section_camera(&h.state().session.model, view, regular).unwrap();
+    assert!(cam.project(chart.point(a)).0 > cam.project(chart.point(b)).0);
+
+    h.state_mut().open_unrolled(host, face);
+    h.run();
+    let start = screen(&h, developed_uv(&chart, a));
+    let end = screen(&h, developed_uv(&chart, b));
+    let center = h.state().view_rect.center().x;
+    assert!(start.x > center && end.x < center);
+    click_at(&mut h, start);
+    assert_eq!(h.state().selection, [mark]);
+    click_at(&mut h, end);
+    assert!(h.state().selection.is_empty());
 }
 
 #[test]

@@ -12,7 +12,9 @@ use bimcraft_i18n::msg;
 use bimcraft_core::face::Chart;
 use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model};
+use bimcraft_core::render::View;
 use bimcraft_core::snap::{self, Reach};
+use bimcraft_core::unrolled::{Facing, stored_uv_near};
 use bimcraft_core::view3d::Camera;
 use bimcraft_core::walls;
 use bimcraft_core::workplane::{self, Frame};
@@ -64,28 +66,36 @@ pub(crate) struct Plane {
 #[derive(Clone, Debug)]
 pub(crate) enum Surface {
     Survey(Arc<Chart>),
-    Unrolled { chart: Arc<Chart>, center: P2, segments: Arc<[(P2, P2)]> },
+    Unrolled { chart: Arc<Chart>, view: View, segments: Arc<[(P2, P2)]> },
     Plan(walls::Plane),
     Profile(Frame),
 }
 
 impl Plane {
-    /// A flat view of an original face chart. `center` is developed UV in mm and `zoom` is points per mm.
-    pub(crate) fn unrolled(chart: Chart, rect: Rect, ppp: f32, center: P2, zoom: f64) -> Self {
+    /// Share the drawing's exact viewport and invert its face-on projection when picking.
+    pub(crate) fn unrolled(chart: Chart, rect: Rect, ppp: f32, view: View) -> Self {
         Self {
             // The flat projection shares the pixel scale used for snap and pick distances.
-            cam: Camera { azimuth: 0.0, elevation: 0.0, scale: zoom * f64::from(ppp), target: [0.0; 3], width: 1, height: 1, lens: None },
+            cam: Camera {
+                azimuth: 0.0,
+                elevation: 0.0,
+                scale: view.scale * f64::from(ppp),
+                target: [0.0; 3],
+                width: 1,
+                height: 1,
+                lens: None,
+            },
             rect,
             ppp,
-            surface: Surface::Unrolled { chart: chart.developed().into(), center, segments: Arc::from([]) },
+            surface: Surface::Unrolled { chart: chart.developed().into(), view, segments: Arc::from([]) },
         }
     }
 
     /// Where point `q` of the plane shows on screen.
     pub fn screen(&self, q: P2) -> Pos2 {
-        if let Surface::Unrolled { center, .. } = self.surface {
-            let d = (q - center) * self.mm(1.0).recip();
-            return self.rect.center() + vec2(d.0 as f32, -d.1 as f32);
+        if let Surface::Unrolled { chart, view, .. } = &self.surface {
+            let (x, y) = view.px(Facing::of(chart).map(q));
+            return self.rect.min + vec2(x, y);
         }
         self.project(self.surface.world(q))
     }
@@ -212,10 +222,7 @@ impl Plane {
         let px = (f64::from((at.x - self.rect.min.x) * self.ppp), f64::from((at.y - self.rect.min.y) * self.ppp));
         match self.surface {
             Surface::Survey(ref chart) => crate::survey_face::at(chart, &self.cam, px),
-            Surface::Unrolled { center, .. } => {
-                let d = at - self.rect.center();
-                Some(center + P2(self.mm(f64::from(d.x)), -self.mm(f64::from(d.y))))
-            }
+            Surface::Unrolled { ref chart, view, .. } => Some(Facing::of(chart).map(view.mm((at - self.rect.min).into()))),
             Surface::Plan(p) => self.cam.on_slope(px, p).map(|p| P2(p[0], p[1])),
             Surface::Profile(frame) => self.cam.on(px, frame.origin, frame.normal).map(|p| frame.coordinates(p)),
         }
@@ -295,14 +302,14 @@ impl BimApp {
         self.sketch_face_in(Sheet::View3D)
     }
 
-    pub(crate) fn unrolled_sketch_plane(&self, rect: Rect, ppp: f32, center: P2, zoom: f64, segments: Arc<[(P2, P2)]>) -> Option<Plane> {
+    pub(crate) fn unrolled_sketch_plane(&self, rect: Rect, ppp: f32, view: View, segments: Arc<[(P2, P2)]>) -> Option<Plane> {
         let sk = self.sketch.as_ref().filter(|sk| sk.plan == Sheet::Unrolled)?;
         let (host, face, _) = sk.of.face_target()?;
         if self.unrolled_face()? != (host, face) {
             return None;
         }
         let chart = self.session.model.face_chart(host, face)?;
-        let mut plane = Plane::unrolled(chart, rect, ppp, center, zoom);
+        let mut plane = Plane::unrolled(chart, rect, ppp, view);
         if let Surface::Unrolled { segments: on_face, .. } = &mut plane.surface {
             *on_face = segments;
         }
@@ -350,7 +357,7 @@ impl BimApp {
         if let Of::Profile(id) = sk.of {
             return on_lines(&crate::profile::traces(m, id), &[]);
         }
-        if let Surface::Unrolled { segments, .. } = &plane.surface {
+        if let Surface::Unrolled { chart, segments, .. } = &plane.surface {
             if let Some(period) = plane.unrolled_period() {
                 let window = reach.point.max(reach.line);
                 let curves: Vec<_> = sk
@@ -363,7 +370,15 @@ impl BimApp {
                             .map(move |turn| l.curve.map(|q| q - P2(turn as f64 * period, 0.0)))
                     })
                     .collect();
-                return snap::among(&[], segments, &curves, raw, reach, from, square, &self.snaps_now()).at;
+                let previous = match &self.tool {
+                    Tool::SketchLine(chain) => chain.last().copied(),
+                    _ => None,
+                };
+                // Snap on the displayed strip, including directions inferred from earlier picks.
+                let shift = previous.map_or(P2(0.0, 0.0), |p| stored_uv_near(chart, raw, p) - raw);
+                let shifted: Vec<_> = from.iter().map(|p| *p - shift).collect();
+                let snapped = snap::among(&[], segments, &curves, raw, reach, &shifted, square, &self.snaps_now()).at;
+                return previous.map_or(snapped, |p| stored_uv_near(chart, snapped, p));
             }
             return on_lines(&[], segments);
         }
@@ -393,8 +408,13 @@ impl BimApp {
             Surface::Survey(chart) if chart.period().is_some() => std::slice::from_ref(&from),
             _ => &[],
         };
-        // Snap to what the cursor sees, then take that point back to the turn of the grip it took.
-        self.snap3(m, plane, raw, anchor, false) + P2(shift, 0.0)
+        let snapped = self.snap3(m, plane, raw, anchor, false);
+        if let Surface::Unrolled { chart, .. } = &plane.surface
+            && chart.period().is_some()
+        {
+            return stored_uv_near(chart, snapped, from);
+        }
+        snapped + P2(shift, 0.0)
     }
 
     /// The points the shape in hand has picked, that the next one snaps from.
@@ -508,16 +528,27 @@ impl BimApp {
             }
         }
         // The walls picked for Walls' Outline are lit under the sketch's lines above.
-        if let (Tool::SketchLine(chain), Some(c)) = (&self.tool, cursor) {
+        if let (Tool::SketchLine(chain), Some(c), Some(hover)) = (&self.tool, cursor, hover) {
             let stroke = Stroke::new(2.0, pal().accent);
             for path in self.sketch3d_preview(c).into_iter().flat_map(|line| plane.paths(line)) {
                 p.add(Shape::line(path, stroke));
             }
-            p.circle_stroke(plane.screen(c), 4.0, Stroke::new(1.5, pal().accent));
+            let marker = if plane.unrolled_period().is_some() {
+                plane
+                    .grips(c)
+                    .into_iter()
+                    .flatten()
+                    .map(|(at, _)| at)
+                    .min_by(|a, b| a.distance(hover).total_cmp(&b.distance(hover)))
+                    .unwrap_or_else(|| plane.screen(c))
+            } else {
+                plane.screen(c)
+            };
+            p.circle_stroke(marker, 4.0, Stroke::new(1.5, pal().accent));
             // How long the line to come is, as the plan says it.
             if let (Some(last), draw::Shape::Line | draw::Shape::Polyline) = (chain.last(), self.shape()) {
                 let text = m.with_unit(last.dist(c));
-                crate::canvas::tag(p, plane.screen(c) + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, text);
+                crate::canvas::tag(p, marker + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, text);
             }
         }
         if let (Tool::PlaceFaceDxf(placement), Some(chart), Some(anchor)) = (&self.tool, plane.surface.chart(), cursor)
@@ -721,13 +752,15 @@ mod tests {
         assert_ne!(chart.station_scale(), 1.0);
         let center = P2(1200.0, 1500.0);
         let q = center + P2(200.0, 100.0);
-        let rect = Rect::from_min_size(egui::pos2(40.0, 80.0), vec2(400.0, 300.0));
-        let expected = rect.center() + vec2(50.0, -25.0);
+        let rect = Rect::from_min_size(egui::pos2(40.0, 80.0), vec2(401.25, 303.25));
+        let view = View { width: 401, height: 303, cx: -center.0, cy: center.1, scale: 0.25, angle: 0.0 };
+        let middle = rect.min + vec2(200.5, 151.5);
+        let expected = middle + vec2(-50.0, -25.0);
         for ppp in [1.0, 2.0] {
-            let plane = Plane::unrolled(chart.clone(), rect, ppp, center, 0.25);
+            let plane = Plane::unrolled(chart.clone(), rect, ppp, view);
             assert_eq!(plane.grip(q), (expected, true));
             assert_eq!(plane.at(expected), Some(q));
-            assert_eq!(plane.path(vec![center, q]), vec![rect.center(), expected]);
+            assert_eq!(plane.path(vec![center, q]), vec![middle, expected]);
             assert_eq!(plane.surface.world(q), chart.clone().developed().point(q));
         }
     }

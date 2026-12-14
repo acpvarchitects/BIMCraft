@@ -5950,6 +5950,9 @@ impl BimApp {
                 let active = self.sheet;
                 self.views.retain(|v| *v == active);
                 self.floating.retain(|f| f.sheet == active);
+                if active != Sheet::Unrolled {
+                    self.unrolled = None;
+                }
                 self.arrange = dock::Arrange::Tabs;
             }
             let tiled = self.arrange == dock::Arrange::Tile;

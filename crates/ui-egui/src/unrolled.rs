@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
 
-use bimcraft_core::face::FaceId;
+use bimcraft_core::face::{Chart, FaceId};
 use bimcraft_core::geom::P2;
 use bimcraft_core::graphics::Detail;
 use bimcraft_core::model::{Element, Guid, Id, Model};
@@ -26,11 +26,14 @@ pub(super) const PICK_FACE: &str = msg!("Pick a curved wall side or a round colu
 pub(super) struct Elevation {
     pub(super) spec: Unrolled,
     validated: Weak<Model>,
+    chart: Chart,
     pub(super) scale: f64,
     pub(super) detail: Detail,
     pub(super) pending: Vec<P2>,
     dimensions: Vec<Dimension>,
     cache: Option<Arc<Picture>>,
+    under: Vec<Id>,
+    cycle: usize,
 }
 
 struct Picture {
@@ -39,17 +42,21 @@ struct Picture {
     scale: f64,
     detail: Detail,
     drawing: Drawing,
+    facing: unrolled::Facing,
     segments: Arc<[(P2, P2)]>,
     bounds: [P2; 2],
 }
 
 impl Elevation {
-    /// An existing host can lose its curved side. Check once per model, even with the tab in the background.
+    /// An existing host can lose its curved side or change shape. Check once per model, even with the tab in the background.
     pub(super) fn available(&mut self, model: &Arc<Model>) -> bool {
         let current = Arc::downgrade(model);
         if !self.validated.ptr_eq(&current) {
-            if self.spec.chart(model).is_none() {
-                return false;
+            let Some(chart) = self.spec.chart(model) else { return false };
+            if self.chart != chart {
+                self.dimensions.clear();
+                self.pending.clear();
+                self.chart = chart;
             }
             self.validated = current;
         }
@@ -68,14 +75,25 @@ impl Elevation {
         {
             return Some(Arc::clone(pic));
         }
-        let chart = self.spec.chart(model)?;
-        let mut points = chart.outline.iter().flatten().map(|q| unrolled::developed_uv(&chart, *q));
+        if !self.available(model) {
+            return None;
+        }
+        let chart = &self.chart;
+        let mut points = chart.outline.iter().flatten().map(|q| unrolled::developed_uv(chart, *q));
         let first = points.next()?;
         let bounds = points.fold([first; 2], |[a, b], p| [P2(a.0.min(p.0), a.1.min(p.1)), P2(b.0.max(p.0), b.1.max(p.1))]);
-        let segments = unrolled::snap_segments(model, &chart, skip, self.detail).into();
-        let drawing = render::unrolled::draw(model, &chart, self.scale, self.detail, skip);
-        let pic =
-            Arc::new(Picture { source: Arc::downgrade(model), skip, detail: self.detail, scale: self.scale, drawing, segments, bounds });
+        let segments = unrolled::snap_segments(model, chart, skip, self.detail).into();
+        let drawing = render::unrolled::draw(model, chart, self.scale, self.detail, skip);
+        let pic = Arc::new(Picture {
+            source: Arc::downgrade(model),
+            skip,
+            detail: self.detail,
+            scale: self.scale,
+            drawing,
+            facing: unrolled::Facing::of(chart),
+            segments,
+            bounds,
+        });
         self.cache = Some(Arc::clone(&pic));
         Some(pic)
     }
@@ -83,9 +101,11 @@ impl Elevation {
 
 impl Picture {
     fn fit(&self, width: u32, height: u32) -> View {
+        const HORIZONTAL_MARGIN: f64 = 154.0;
+        const VERTICAL_MARGIN: f64 = 108.0;
         let [a, b] = self.bounds;
-        let x = (f64::from(width) - 154.0).max(1.0) / (b.0 - a.0).max(1.0);
-        let y = (f64::from(height) - 108.0).max(1.0) / (b.1 - a.1).max(1.0);
+        let x = (f64::from(width) - HORIZONTAL_MARGIN).max(1.0) / (b.0 - a.0).max(1.0);
+        let y = (f64::from(height) - VERTICAL_MARGIN).max(1.0) / (b.1 - a.1).max(1.0);
         View { width, height, scale: x.min(y), ..self.drawing.view }
     }
 }
@@ -127,7 +147,7 @@ impl BimApp {
 
     pub(crate) fn open_unrolled(&mut self, host: Id, face: FaceId) {
         let m = &self.session.model;
-        let Some(spec) = Unrolled::new(m, m.guid(host), face) else {
+        let Some((spec, chart)) = Unrolled::with_chart(m, m.guid(host), face) else {
             self.status = Status { text: t(PICK_FACE).into(), error: true };
             return;
         };
@@ -138,11 +158,14 @@ impl BimApp {
             self.unrolled = Some(Elevation {
                 spec,
                 validated: Arc::downgrade(m),
+                chart,
                 scale,
                 detail,
                 pending: Vec::new(),
                 dimensions: Vec::new(),
                 cache: None,
+                under: Vec::new(),
+                cycle: 0,
             });
             self.canvas.fit(CAMERA);
         }
@@ -209,7 +232,7 @@ impl BimApp {
         let unproject = |(x, y): (f32, f32)| ((x - offset.0) / k, (y - offset.1) / k);
         let pick = |q| {
             let mut ids = d.pick_all(unproject(q), PICK / k);
-            // Double-click the stroke over a filled survey area, or the area over the host.
+            // Start with the stroke over a filled survey area, or the area over the host.
             ids.sort_by_key(|id| match m.elements.get(id) {
                 Some(Element::FaceLinework(_)) => 0,
                 Some(Element::SurveyArea(_)) => 1,
@@ -218,7 +241,27 @@ impl BimApp {
             ids
         };
         let selecting = self.tool == Tool::Modify && self.sketch.is_none() && !self.passive;
-        let under = local.filter(|_| selecting).and_then(|q| pick(q).first().copied());
+        let under = if let Some(elevation) = self.unrolled.as_mut().filter(|_| !self.passive) {
+            let found = local.filter(|_| selecting).map(pick).unwrap_or_default();
+            if found != elevation.under {
+                (elevation.under, elevation.cycle) = (found, 0);
+            }
+            let tab = selecting && local.is_some() && ui.input(|i| i.key_pressed(egui::Key::Tab));
+            if tab {
+                ui.ctx().memory_mut(|m| {
+                    if let Some(f) = m.focused() {
+                        m.surrender_focus(f);
+                    }
+                });
+            }
+            let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) | tab;
+            if tabbed && !elevation.under.is_empty() {
+                elevation.cycle = (elevation.cycle + 1) % elevation.under.len();
+            }
+            elevation.under.get(elevation.cycle).copied()
+        } else {
+            None
+        };
         paint(&painter, place, d, &self.lit_selection(), under, self.thin, &[]);
         if !d.notes.is_empty() {
             let at = rect.left_top() + vec2(12.0, self.canvas.room * 0.5 + 6.0);
@@ -229,7 +272,7 @@ impl BimApp {
                 t("Some face linework is too complex to show in full. Split the drawing or hide layers."),
             );
         }
-        let screen = Screen { painter: &painter, rect, view, model: &m };
+        let screen = Screen { painter: &painter, rect, view, facing: pic.facing, model: &m };
         if let Some(elevation) = &self.unrolled {
             screen.extents(pic.bounds);
             for dimension in &elevation.dimensions {
@@ -237,7 +280,7 @@ impl BimApp {
             }
         }
 
-        let plane = self.unrolled_sketch_plane(rect, 1.0, P2(view.cx, view.cy), view.scale, Arc::clone(&pic.segments));
+        let plane = self.unrolled_sketch_plane(rect, 1.0, view, Arc::clone(&pic.segments));
         if !self.sketch3d_grab(ui, &response, plane.clone()) {
             painter.extend(
                 self.drag_box(ui, &response, rect, plane.as_ref(), |a, b, crossing| d.in_box(unproject(a), unproject(b), crossing)),
@@ -250,17 +293,20 @@ impl BimApp {
         if let Some(plane) = plane {
             self.sketch3d(ui, &response, &painter, plane, click, None);
         } else if matches!(self.tool, Tool::Measure(_) | Tool::Dimension(..)) && !self.passive {
-            let cursor = click.map(|at| (at - rect.min).into()).or(local).map(|pos| view.mm(pos));
+            let cursor = click.map(|at| (at - rect.min).into()).or(local).map(|pos| pic.facing.map(view.mm(pos)));
             self.unrolled_ruler(&screen, &pic, cursor, click.is_some());
         } else if selecting && let Some(at) = click {
             let found = pick((at - rect.min).into());
+            let index = self.unrolled.as_ref().filter(|e| e.under == found).map_or(0, |e| e.cycle);
+            let chosen = found.get(index).copied();
             if response.double_clicked()
-                && let Some(&id) = found.first()
+                && let Some(id) = chosen
                 && m.elements.get(id).and_then(crate::survey_face::support).is_some()
             {
                 self.edit_face_sketch(id);
             } else {
-                self.pick_up(found, click_modifiers(ui));
+                let picked = self.group_picks(&m, chosen.as_slice(), true);
+                self.pick_up(picked, click_modifiers(ui));
             }
         }
         self.context_menu(&response);
@@ -333,11 +379,12 @@ struct Screen<'a> {
     model: &'a Model,
     rect: Rect,
     view: View,
+    facing: unrolled::Facing,
 }
 
 impl Screen<'_> {
     fn pos(&self, uv: P2) -> Pos2 {
-        let (x, y) = self.view.px(uv);
+        let (x, y) = self.view.px(self.facing.map(uv));
         self.rect.min + vec2(x, y)
     }
 
@@ -345,7 +392,10 @@ impl Screen<'_> {
         let top = P2(lo.0, hi.1);
         let offset = 26.0 / self.view.scale;
         self.dimension(Dimension { a: top, b: hi, at: P2(lo.0, hi.1 + offset), mode: DimMode::Horizontal });
-        self.dimension(Dimension { a: lo, b: top, at: P2(lo.0 - offset, lo.1), mode: DimMode::Vertical });
+        let left = self.facing.map(lo).0.min(self.facing.map(hi).0);
+        let bottom = self.facing.map(P2(left, lo.1));
+        let at = self.facing.map(P2(left - offset, lo.1));
+        self.dimension(Dimension { a: bottom, b: P2(bottom.0, hi.1), at, mode: DimMode::Vertical });
     }
 
     /// The number is computed in the face plane before transforming to floating-point screen pixels.
