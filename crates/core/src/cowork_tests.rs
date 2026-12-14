@@ -10,7 +10,7 @@ use crate::cowork::{
     script_for_guest, whole,
 };
 use crate::engine::{MadeIn, Session};
-use crate::model::{Id, Model};
+use crate::model::{Element, Id, Model};
 
 /// The sample house, as a host opens it.
 fn house() -> Session {
@@ -119,6 +119,36 @@ fn step(host: &mut Session, copy: &mut Model, cmd: &str, params: Value) -> Value
     *copy = apply(copy, &d).unwrap_or_else(|e| panic!("{cmd}: {e}"));
     assert_eq!(json_of(copy), json_of(&host.model), "after {cmd}, the copy is the host's model");
     got
+}
+
+#[test]
+fn a_family_edit_updates_shared_nested_plan_marks_on_the_guest() {
+    let mut host = Session::new();
+    host.script(
+        r#"family {"name": "Cabinet", "category": "furniture", "types": {"Small": {}}, "forms": [{"profile": [[0, 0], [600, 0], [600, 400], [0, 400]], "to": 800}]}
+family {"name": "Cabinet", "nest": {"name": "Handle", "definition": {"category": "generic", "shared": true, "types": {"Lever": {}}, "symbols": [{"line": [[0, 0], [40, 0]]}]}}}
+family {"name": "Cabinet", "nested_instance": {"family": "Handle", "type": "Lever", "at": [100, 50]}}
+component {"family": "Cabinet", "type": "Small", "at": [5000, 0]}"#,
+    )
+    .unwrap();
+    let (id, before) = host
+        .model
+        .elements
+        .iter()
+        .find_map(|(&id, e)| match e {
+            Element::Nested(n) => Some((id, n.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!before.marks.is_empty());
+    let guid = host.model.elements.guid(id);
+    let mut copy = (*host.model).clone();
+    step(&mut host, &mut copy, "family", json!({"name": "Cabinet", "nested_instance": {"guid": before.path[0], "at": [200, 50]}}));
+
+    let Some(Element::Nested(after)) = host.model.elements.get(id) else { panic!("the shared handle survives the edit") };
+    assert_ne!(after.marks, before.marks);
+    assert_eq!(copy.elements.guid(id), guid);
+    assert_eq!(copy.elements.get(id), host.model.elements.get(id));
 }
 
 #[test]

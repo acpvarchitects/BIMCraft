@@ -35,7 +35,7 @@ fn clipboard_can_copy_and_paste_the_host_when_its_nested_part_is_selected_too() 
     let (mut session, host) = cabinet(true);
     let (part, _) = nested(&session.model).pop().unwrap();
     let clip = run(&mut session, "copy_to_clipboard", json!({"ids": [host, part]}));
-    let pasted = run(&mut session, "paste", json!({"clipboard": clip["clipboard"], "by": [1000, 0]}));
+    let pasted = run(&mut session, "paste", json!({"clipboard": clip["clipboard"], "view": 100000, "by": [1000, 0]}));
     let ids = pasted["ids"].as_array().unwrap();
     assert_eq!(ids.len(), 1, "one component pasted: {pasted}");
     let copy = ids[0].as_u64().unwrap();
@@ -143,10 +143,29 @@ fn a_pin_on_a_nested_occurrence_survives_project_reload() {
     let (mut session, _) = cabinet(true);
     let (part, _) = nested(&session.model).pop().unwrap();
     let guid = session.model.guid(part);
-    run(&mut session, "pin", json!({"ids": [part]}));
+    // Older builds let a user pin the occurrence. A new pin belongs on the host instead.
+    session.model_mut().pinned.insert(guid);
     assert!(session.model.is_pinned(part));
     let (reopened, _) = Model::read(&session.model.to_json().unwrap()).unwrap();
-    assert!(reopened.is_pinned(reopened.elements.id(guid).unwrap()));
+    let restored = reopened.elements.id(guid).unwrap();
+    assert!(reopened.is_pinned(restored));
+    session.model = reopened.into();
+    run(&mut session, "unpin", json!({"ids": [restored]}));
+    assert!(!session.model.is_pinned(restored));
+}
+
+#[test]
+fn pin_the_host_instead_of_the_derived_part() {
+    let (mut session, host) = cabinet(true);
+    let (part, _) = nested(&session.model).pop().unwrap();
+    let guid = session.model.guid(host);
+    let steps = session.steps(false).len();
+    let error = session.execute("pin", &json!({"ids": [part]})).unwrap_err();
+    assert!(error.contains("host"), "{error}");
+    assert_eq!(session.steps(false).len(), steps);
+    run(&mut session, "pin", json!({"ids": [host]}));
+    let (reopened, _) = Model::read(&session.model.to_json().unwrap()).unwrap();
+    assert!(reopened.is_pinned(guid));
 }
 
 #[test]
