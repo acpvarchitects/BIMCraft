@@ -25,6 +25,11 @@ use crate::view3d::NestedProjection;
 
 type P3 = [f64; 3];
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What [`Model::sync_nested`] changes: the nested elements to make, to bring up to date and to take away, and the tags on
 /// those taken away.
 #[derive(Debug, Default)]
@@ -77,6 +82,8 @@ impl Model {
         if !f.nested.iter().any(|n| n.family.shared) {
             return Vec::new();
         }
+        #[cfg(test)]
+        DERIVATIONS.set(DERIVATIONS.get() + 1);
         let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
         let placed = self.component_placement(c);
         let flip = |p: P3| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
