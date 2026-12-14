@@ -17544,7 +17544,7 @@ msgid "Solve Stair"
 msgstr "Calcola la scala"
 
 #: crates/ui-egui/src/orbit.rs:2057
-#: crates/ui-egui/src/unrolled.rs:225
+#: crates/ui-egui/src/unrolled.rs:229
 msgid "Some face linework is too complex to show in full. Split the drawing or hide layers."
 msgstr ""
 
