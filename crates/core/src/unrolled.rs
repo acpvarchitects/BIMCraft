@@ -452,3 +452,129 @@ mod tests {
         assert!(snap(&segments, jamb, 5.0, &nearest).is_some_and(|(p, k)| p.dist(jamb) < 0.001 && k == Kind::Nearest));
     }
 }
+
+#[cfg(test)]
+mod joined_arc_integration_tests {
+    use super::{Unrolled, boundary_segments, developed_uv, snap, snap_segments};
+    use crate::engine::Session;
+    use crate::face::{Chart, FaceId};
+    use crate::geom::{self, P2};
+    use crate::graphics::Detail;
+    use crate::model::Id;
+    use crate::render::unrolled::draw;
+    use crate::snap::{Kind, Snaps};
+    use serde_json::{Value, json};
+
+    fn add(s: &mut Session, command: &str, params: Value) -> Id {
+        let reply = s.execute(command, &params).unwrap_or_else(|err| panic!("{command}: {err}"));
+        reply["id"].as_u64().or_else(|| reply["ids"][0].as_u64()).unwrap()
+    }
+
+    fn left_at(chart: &Chart, height: f64) -> f64 {
+        chart
+            .outline
+            .iter()
+            .flat_map(|ring| geom::ring_edges(ring))
+            .filter(|(a, b)| a.1.min(b.1) <= height && height < a.1.max(b.1))
+            .map(|(a, b)| a.0 + (b.0 - a.0) * (height - a.1) / (b.1 - a.1))
+            .min_by(f64::total_cmp)
+            .unwrap()
+    }
+
+    #[test]
+    fn curved_join_ledge_is_a_real_boundary_and_clips_marks_under_the_return() {
+        let mut s = Session::new();
+        // The tall semicircle and short return of the terminal-chord regression in survey_area_tests.
+        let wall = add(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"arc":180,"height":6000}));
+        add(&mut s, "wall", json!({"points":[[0,0],[3000,0]],"height":3000}));
+        let view = Unrolled::new(&s.model, s.model.guid(wall), FaceId::Exterior).unwrap();
+        let chart = view.chart(&s.model).unwrap();
+        let lower = left_at(&chart, 2000.0);
+        let upper = left_at(&chart, 4000.0);
+        assert!(lower - upper > 50.0, "upper cap {upper}, lower mitre {lower}");
+
+        let u = (lower + upper) * 0.5;
+        let delta = (lower - upper) * 0.25;
+        let line = add(
+            &mut s,
+            "face_linework",
+            json!({"host":wall,"face":"exterior","style":"Thin Lines",
+                   "curves":[{"start":[u,1500],"end":[u,4500]}]}),
+        );
+        let area = add(
+            &mut s,
+            "survey_area",
+            json!({"host":wall,"face":"exterior",
+                   "outline":[[u-delta,1500],[u+delta,1500],[u+delta,4500],[u-delta,4500]]}),
+        );
+        let dev = |u, v| developed_uv(&chart, P2(u, v));
+        let nearest = Snaps::only(Kind::Nearest);
+        let boundary = boundary_segments(&chart);
+        let ledge = dev(u, 3000.0);
+        assert!(snap(&boundary, ledge, 2.0, &nearest).is_some_and(|(p, k)| p.dist(ledge) <= 0.001 && k == Kind::Nearest));
+        assert!(snap(&boundary, dev(u, 2000.0), 2.0, &nearest).is_none());
+        let marks = snap_segments(&s.model, &chart, Some(area), Detail::Fine);
+        assert!(snap(&marks, dev(u, 2000.0), 2.0, &nearest).is_none());
+        assert!(snap(&marks, dev(u, 4000.0), 2.0, &nearest).is_some());
+
+        let drawing = draw(&s.model, &chart, 20.0, Detail::Fine, None);
+        let pick = |u, v| drawing.pick(drawing.view.px(dev(u, v)), 0.5);
+        assert!(drawing.pick_all(drawing.view.px(dev(u, 4000.0)), 0.5).contains(&line));
+        assert_eq!(pick(u + delta * 0.75, 4000.0), Some(area));
+        assert_eq!(pick(u, 2000.0), None);
+        assert_eq!(pick(u + delta * 0.75, 2000.0), None);
+        assert_eq!(pick(u - delta * 1.5, 3000.0), Some(wall));
+    }
+
+    #[test]
+    fn short_arc_with_two_returns_leaves_both_visible_bands_and_never_bridges_the_gap() {
+        let mut s = Session::new();
+        // Give the short wall from the disjoint-band survey regression a shallow arc.
+        let wall = add(&mut s, "wall", json!({"points":[[0,0],[150,0]],"arc":5,"height":6000}));
+        for points in [[[0, 3000], [0, 0]], [[150, 0], [150, 3000]]] {
+            add(&mut s, "wall", json!({"points":points,"base_offset":2000,"height":2000}));
+        }
+        let view = Unrolled::new(&s.model, s.model.guid(wall), FaceId::Exterior).unwrap();
+        let chart = view.chart(&s.model).unwrap();
+        assert_eq!(chart.outline.len(), 2, "{:?}", chart.outline);
+        for (lo, hi) in [(0.0, 2000.0), (4000.0, 6000.0)] {
+            assert!(
+                chart.outline.iter().any(|ring| ring.iter().all(|p| (lo - 1e-6..=hi + 1e-6).contains(&p.1))),
+                "missing the {lo}–{hi} band in {:?}",
+                chart.outline
+            );
+        }
+
+        let line = add(
+            &mut s,
+            "face_linework",
+            json!({"host":wall,"face":"exterior","style":"Thin Lines",
+                   "curves":[{"start":[75,1000],"end":[75,5000]}]}),
+        );
+        let area = add(&mut s, "survey_area", json!({"host":wall,"face":"exterior","outline":[[40,800],[110,800],[110,5200],[40,5200]]}));
+        let dev = |u, v| developed_uv(&chart, P2(u, v));
+        let boundary = boundary_segments(&chart);
+        let marks = snap_segments(&s.model, &chart, Some(area), Detail::Fine);
+        let nearest = Snaps::only(Kind::Nearest);
+        for v in [2000.0, 4000.0] {
+            assert!(snap(&boundary, dev(20.0, v), 2.0, &nearest).is_some());
+        }
+        for v in [1500.0, 4500.0] {
+            assert!(snap(&marks, dev(75.0, v), 2.0, &nearest).is_some());
+        }
+        assert!(snap(&boundary, dev(20.0, 3000.0), 2.0, &nearest).is_none());
+        assert!(snap(&marks, dev(75.0, 3000.0), 2.0, &nearest).is_none());
+
+        let drawing = draw(&s.model, &chart, 20.0, Detail::Fine, None);
+        let pick = |u, v| drawing.pick(drawing.view.px(dev(u, v)), 0.5);
+        for v in [1500.0, 4500.0] {
+            assert!(drawing.pick_all(drawing.view.px(dev(75.0, v)), 0.5).contains(&line));
+            assert_eq!(pick(55.0, v), Some(area));
+        }
+        assert_eq!(pick(20.0, 2000.0), Some(wall));
+        assert_eq!(pick(20.0, 4000.0), Some(wall));
+        for u in [20.0, 55.0, 75.0] {
+            assert_eq!(pick(u, 3000.0), None);
+        }
+    }
+}
