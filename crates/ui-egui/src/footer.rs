@@ -101,7 +101,7 @@ fn shadowed(base: &Arc<Model>, sheet: Sheet, three_d: Option<Id>, temp: &Temp) -
         }
         Sheet::Section(s) => (json!(s), Some(s)),
         Sheet::View3D => (three_d.map_or_else(|| json!("{3D}"), |id| json!(id)), three_d.or_else(|| base.default_3d())),
-        Sheet::Paper(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) => return Ok(Arc::clone(base)),
+        Sheet::Unrolled | Sheet::Paper(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) => return Ok(Arc::clone(base)),
     };
     let drawn = |id: &Id| base.elements.get(id).is_some_and(|e| graphics::drawn(e.category()));
     let mut p = json!({
@@ -342,7 +342,7 @@ impl BimApp {
     /// The bar, when the view has one: a plan, a ceiling plan, a section or an elevation, the 3D view.
     pub(crate) fn view_control_bar(&mut self, ui: &mut Ui) {
         self.follow_plan(ui);
-        if self.graphic_view().is_none() {
+        if self.sheet != Sheet::Unrolled && self.graphic_view().is_none() {
             return;
         }
         let temp = self.temporary().cloned().unwrap_or_default();
@@ -361,6 +361,10 @@ impl BimApp {
                 // Onto a second row where the view is narrower than the bar, never under the palettes beside it.
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    if self.sheet == Sheet::Unrolled {
+                        self.unrolled_controls(ui);
+                        return;
+                    }
                     match (self.graphic_view(), self.sheet == Sheet::View3D) {
                         (Some(view), false) => self.scale_and_detail(ui, &view),
                         (_, true) => {

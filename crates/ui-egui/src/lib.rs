@@ -127,6 +127,7 @@ mod titleblocks;
 mod triad;
 mod typeprops;
 mod underlay;
+mod unrolled;
 mod updates;
 mod view_worker;
 mod wall_face_shape;
@@ -173,6 +174,8 @@ pub enum Sheet {
     View3D,
     /// A section's or an elevation's view.
     Section(Id),
+    /// A temporary view of one curved face in developed millimetres.
+    Unrolled,
     /// A sheet: paper with a title block, and views placed on it.
     Paper(Id),
     /// One of the schedules every project has, by its category (`schedule::VIEWS`): the project's
@@ -365,6 +368,8 @@ pub enum Tool {
     WallFaceShape(Id, wall_face_shape::Mode),
     /// Choose a visible face for a survey boundary.
     SurveyArea,
+    /// Choose a curved wall side or a cylindrical column from a model view.
+    Unroll,
     /// Choose a visible face for curves or a filled region.
     FaceLinework,
     /// Place one imported drawing in the current face linework sketch.
@@ -1117,6 +1122,7 @@ pub struct BimApp {
     /// The graphics card the 3D view may be drawn on (Settings > Performance).
     card: gpu::Card,
     cut: section::Cut,
+    unrolled: Option<unrolled::Elevation>,
     minimap: minimap::Minimap,
     paper: paper::Papers,
     /// The model as last opened or saved: any other is unsaved.
@@ -2133,6 +2139,7 @@ impl BimApp {
             active_3d: None,
             card: gpu::Card::default(),
             cut: section::Cut::default(),
+            unrolled: None,
             minimap: minimap::Minimap::default(),
             paper: paper::Papers::default(),
             new_level: (String::new(), String::new()),
@@ -2411,6 +2418,7 @@ impl BimApp {
             Tool::Wall(_) => Some(msg!("Place Wall")),
             Tool::SurveyArea => Some(msg!("Survey Area")),
             Tool::FaceLinework => Some(msg!("Face Linework")),
+            Tool::Unroll => Some(msg!("Unrolled Elevation")),
             Tool::Paint => Some("Paint"),
             Tool::Unpaint => Some("Remove Paint"),
             Tool::Door => Some(msg!("Place Door")),
@@ -2491,6 +2499,7 @@ impl BimApp {
                 self.active_3d().and_then(|id| self.session.model.view_name(id).map(String::from)).unwrap_or_else(|| "{3D}".into())
             }
             Sheet::Section(id) => self.session.model.view_name(id).map_or_else(|| "Section".into(), String::from),
+            Sheet::Unrolled => t(msg!("Unrolled Elevation")).into(),
             Sheet::Paper(id) => self.session.model.sheet(id).map_or_else(|| "Sheet".into(), |s| format!("{} - {}", s.number, s.name)),
             Sheet::Schedule(cat) => match schedule::standard(&self.session.model, cat) {
                 (Some(_), sc) => sc.name,
@@ -2516,6 +2525,7 @@ impl BimApp {
             Sheet::Section(id) if matches!(self.session.model.elements.get(id), Some(Element::Elevation(_))) => "Elevation",
             Sheet::Section(id) if matches!(self.session.model.elements.get(id), Some(Element::DetailView(_))) => msg!("Callout"),
             Sheet::Section(_) => "Section",
+            Sheet::Unrolled => return self.view_name(sheet),
             Sheet::Paper(_) => "Sheet",
             Sheet::Table(id) if matches!(self.session.model.elements.get(id), Some(Element::PanelSchedule(_))) => "Panel Schedule",
             Sheet::Table(id) if matches!(self.session.model.elements.get(id), Some(Element::RebarDetail(_))) => "Reinforcement Detail",
@@ -2807,6 +2817,7 @@ impl BimApp {
             }
             Sheet::View3D => self.view3d(ui),
             Sheet::Section(id) => self.section_view(ui, id),
+            Sheet::Unrolled => self.unrolled_view(ui),
             Sheet::Paper(id) => self.paper_view(ui, id),
             Sheet::Schedule(_) | Sheet::Table(_) => self.schedule(ui),
             // A family document's views are its own (`family_central`).
@@ -2859,6 +2870,15 @@ impl BimApp {
             }
             self.units = to;
         }
+        let unrolled_exists = self.unrolled.as_mut().is_some_and(|view| view.available(&self.session.model));
+        if !unrolled_exists && self.unrolled.is_some() {
+            if self.sketch.as_ref().is_some_and(|s| s.plan == Sheet::Unrolled) {
+                self.cancel_sketch();
+            } else if self.sheet == Sheet::Unrolled && matches!(self.tool, Tool::Measure(_) | Tool::Dimension(..)) {
+                self.set_tool(Tool::Modify);
+            }
+            self.unrolled = None;
+        }
         let m = &self.session.model;
         // What's selected is the model's elements, and Site's points (by their library ids).
         self.selection.retain(|id| m.elements.contains_key(id) || bimcraft_core::coordinates::Point::of(m, *id).is_some());
@@ -2879,6 +2899,7 @@ impl BimApp {
             Sheet::Section(id) => m.section_geometry(*id).is_some(),
             Sheet::Paper(id) => m.sheet(*id).is_some(),
             Sheet::View3D | Sheet::Schedule(_) => true,
+            Sheet::Unrolled => unrolled_exists,
             Sheet::Table(id) => {
                 matches!(m.elements.get(id), Some(Element::Schedule(_) | Element::PanelSchedule(_) | Element::RebarDetail(_)))
             }
@@ -3614,6 +3635,7 @@ impl BimApp {
         let (w, h) = (1600, 1000);
         match self.sheet {
             Sheet::Plan(level) => owners(render::plan(&m, level, w, h)),
+            Sheet::Unrolled => self.unrolled_owners(),
             Sheet::Ceiling(level) => owners(render::ceiling_plan(&m, level, w, h)),
             Sheet::Section(id) => {
                 let view = render::section_fit(&m, id, w, h);
@@ -3658,7 +3680,12 @@ impl BimApp {
         if matches!(tool, Tool::Paint | Tool::Unpaint) && self.sheet != Sheet::View3D {
             self.open_sheet(Sheet::View3D);
         }
-        if matches!(tool, Tool::SurveyArea | Tool::FaceLinework) && !matches!(self.sheet, Sheet::Section(_) | Sheet::View3D) {
+        if tool == Tool::Unroll && self.unroll_selection() {
+            return;
+        }
+        if (tool == Tool::Unroll || (matches!(tool, Tool::SurveyArea | Tool::FaceLinework) && self.sheet != Sheet::Unrolled))
+            && !matches!(self.sheet, Sheet::Section(_) | Sheet::View3D)
+        {
             self.open_sheet(Sheet::View3D);
         }
         if let Tool::WallFaceShape(id, _) = tool {
@@ -3759,6 +3786,16 @@ impl BimApp {
         self.window_flip_facing = false;
         self.orbit.cancel_wall_grip();
         self.tool = tool;
+        if self.sheet == Sheet::Unrolled
+            && let Some(view) = &mut self.unrolled
+        {
+            view.pending.clear();
+            if self.sketch.is_none() && matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework) && view.available(&self.session.model) {
+                let (host, face) = view.spec.face();
+                self.host_face_click(self.session.model.elements.id(host).map(|id| (id, face)));
+                return;
+            }
+        }
         // Floor sketches its outline at once, as Revit's does (Walls' Outline puts the walls' in the sketch).
         if self.tool == Tool::Floor
             && self.sketch.is_none()
@@ -4098,6 +4135,14 @@ impl BimApp {
     /// Escape: dismiss the error, drop the chain being drawn, else leave the tool, else clear the
     /// selection.
     fn escape(&mut self) {
+        if self.sheet == Sheet::Unrolled
+            && matches!(self.tool, Tool::Dimension(..))
+            && let Some(view) = &mut self.unrolled
+            && !view.pending.is_empty()
+        {
+            view.pending.clear();
+            return;
+        }
         // A number being typed, or a field armed with Tab, goes first, and the field back to Length: the point it is for
         // is still wanted, and a stale locked length must not linger. The next Esc drops the chain.
         if !self.typed_length.trim().is_empty() || !self.drawing.other.trim().is_empty() || self.drawing.armed {
@@ -4253,6 +4298,7 @@ impl BimApp {
     fn zoom_view(&mut self, factor: f64) {
         match self.sheet {
             Sheet::Plan(id) | Sheet::Ceiling(id) | Sheet::Section(id) | Sheet::Paper(id) => self.canvas.zoom(id, factor),
+            Sheet::Unrolled => self.canvas.zoom(unrolled::CAMERA, factor),
             Sheet::View3D => {
                 if let Some(c) = self.orbit.camera {
                     self.orbit.camera = Some(c.zoom(factor, (f64::from(c.width) / 2.0, f64::from(c.height) / 2.0)));
@@ -4272,6 +4318,7 @@ impl BimApp {
     fn fit(&mut self) {
         match self.sheet {
             Sheet::Plan(id) | Sheet::Ceiling(id) | Sheet::Section(id) | Sheet::Paper(id) => self.canvas.fit(id),
+            Sheet::Unrolled => self.canvas.fit(unrolled::CAMERA),
             Sheet::View3D => self.fit3d(),
             // A family's view, whichever is shown (`editor/zoom.rs`).
             Sheet::Family(..) => {
@@ -4314,7 +4361,8 @@ impl BimApp {
     /// Open a view in a tab, or bring its tab forward.
     fn open_sheet(&mut self, sheet: Sheet) {
         self.orbit.cancel_wall_grip();
-        let changed_vertical_plane = self.sheet != sheet && (matches!(self.sheet, Sheet::Section(_)) || matches!(sheet, Sheet::Section(_)));
+        let changed_vertical_plane = self.sheet != sheet
+            && (matches!(self.sheet, Sheet::Section(_) | Sheet::Unrolled) || matches!(sheet, Sheet::Section(_) | Sheet::Unrolled));
         // A family document's view: its tab after the document's others (after the project's and the documents' before it),
         // and the document showing it. The project's tool, selection and views are left as they are.
         if let Sheet::Family(id, view) = sheet {
@@ -4366,7 +4414,8 @@ impl BimApp {
         // The tools that pick points work in plans (Text in sections and on sheets too, Spot
         // Elevation in sections, Demolish in sections and 3D); any other view takes clicks to select.
         let works = match sheet {
-            Sheet::Plan(_) | Sheet::Ceiling(_) => !matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework),
+            Sheet::Plan(_) | Sheet::Ceiling(_) => !matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll),
+            Sheet::Unrolled => matches!(self.tool, Tool::Measure(_) | Tool::Dimension(..)),
             Sheet::Section(_) => {
                 matches!(
                     self.tool,
@@ -4375,6 +4424,7 @@ impl BimApp {
                         | Tool::Demolish
                         | Tool::SurveyArea
                         | Tool::FaceLinework
+                        | Tool::Unroll
                         | Tool::CurtainGrid { .. }
                         | Tool::CurtainSegment { .. }
                 )
@@ -4387,6 +4437,7 @@ impl BimApp {
                         | Tool::Unpaint
                         | Tool::SurveyArea
                         | Tool::FaceLinework
+                        | Tool::Unroll
                         | Tool::CurtainGrid { .. }
                         | Tool::CurtainSegment { .. }
                 )
@@ -4473,11 +4524,19 @@ impl BimApp {
 
     /// Close a view's tab; the last one stays open.
     fn close_view(&mut self, sheet: Sheet) {
+        // Keep the draft and its coordinate system together, including floating tabs.
+        if sheet == Sheet::Unrolled && self.sketch.as_ref().is_some_and(|s| s.plan == Sheet::Unrolled) {
+            self.status = Status { text: t("Finish or cancel the sketch before closing this view.").into(), error: true };
+            return;
+        }
         if matches!(sheet, Sheet::Family(..)) {
             self.close_family_tab(sheet);
             return;
         }
         if self.floats(sheet) {
+            if sheet == Sheet::Unrolled {
+                self.unrolled = None;
+            }
             self.floating.retain(|f| f.sheet != sheet);
             if self.sheet == sheet {
                 self.open_sheet(self.front);
@@ -4490,6 +4549,9 @@ impl BimApp {
             return;
         }
         self.views.retain(|v| *v != sheet);
+        if sheet == Sheet::Unrolled {
+            self.unrolled = None;
+        }
         if self.sheet == sheet
             && let Some(&last) = self.views.last()
         {
@@ -4509,6 +4571,10 @@ impl BimApp {
         if matches!(ext.as_str(), "png" | "svg") {
             let mut p = json!({"path": file, "width": 1600, "height": 1000});
             match (self.sheet, self.orbit.camera) {
+                (Sheet::Unrolled, _) => {
+                    self.status = Status { text: t("This temporary view is unavailable in the Export dialog.").into(), error: true };
+                    return false;
+                }
                 (Sheet::Plan(id) | Sheet::Section(id) | Sheet::Paper(id), _) => p["view"] = json!(id),
                 (Sheet::Ceiling(id), _) => (p["view"], p["ceiling"]) = (json!(id), json!(true)),
                 (Sheet::View3D, camera) => {
@@ -5806,6 +5872,9 @@ impl BimApp {
             if big_button(ui, Icon::Elevation, "Elevation", self.tool == Tool::Elevation, tip).clicked() {
                 self.set_tool(Tool::Elevation);
             }
+            if big_button(ui, Icon::Elevation, msg!("Unrolled Elevation"), self.tool == Tool::Unroll, unrolled::PICK_FACE).clicked() {
+                self.set_tool(Tool::Unroll);
+            }
             let tip = msg!("Camera: click where its eye stands, then what it looks at: a 3D view in perspective from there");
             if big_button(ui, Icon::Camera, "Camera", matches!(self.tool, Tool::Camera(_)), tip).clicked() {
                 self.set_tool(Tool::Camera(None));
@@ -5881,6 +5950,9 @@ impl BimApp {
                 let active = self.sheet;
                 self.views.retain(|v| *v == active);
                 self.floating.retain(|f| f.sheet == active);
+                if active != Sheet::Unrolled {
+                    self.unrolled = None;
+                }
                 self.arrange = dock::Arrange::Tabs;
             }
             let tiled = self.arrange == dock::Arrange::Tile;
@@ -7387,7 +7459,11 @@ impl BimApp {
             }
             (Sheet::Section(_), Tool::DetailLine(_) | Tool::Trim(_) | Tool::TrimTo { .. }) => {}
             // Demolish picks in these views as it does in a plan; Paint in the 3D view alone.
-            (Sheet::View3D | Sheet::Section(_), Tool::Demolish | Tool::SurveyArea | Tool::FaceLinework)
+            (Sheet::Unrolled, Tool::Modify) => return msg!("Double-click linework or a survey area to edit it on this face."),
+            (Sheet::Unrolled, Tool::Dimension(..)) => {
+                return msg!("Pick two points, then place the dimension. Dimensions stay in this tab only.");
+            }
+            (Sheet::View3D | Sheet::Section(_), Tool::Demolish | Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll)
             | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
             // Shape Editing works on the floor's top in the 3D view too.
             (Sheet::View3D, Tool::ModifySubElements) => {
@@ -7509,6 +7585,7 @@ impl BimApp {
             Tool::DetailGroup | Tool::ModelGroup => msg!("Click where the group's origin goes."),
             Tool::RepeatingDetail(None) => msg!("Click where the repeating detail starts."),
             Tool::RepeatingDetail(Some(_)) => msg!("Click where it ends: the group repeats along the line every spacing."),
+            Tool::Unroll => unrolled::PICK_FACE,
             Tool::FaceLinework => msg!("Pick a wall, floor, roof, ceiling or column face to draw linework."),
             Tool::PlaceFaceDxf(_) => cad::FACE_DXF_PROMPT,
             Tool::SurveyArea => msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area."),

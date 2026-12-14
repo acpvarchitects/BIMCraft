@@ -44,6 +44,7 @@ pub(crate) mod face_linework;
 mod regions;
 mod spots;
 mod survey;
+pub mod unrolled;
 pub(crate) use face_linework::plan::Cache as PlanFaceLineworkCache;
 pub use spots::leader_end;
 pub(crate) use survey::plan::Cache as PlanSurveyCache;

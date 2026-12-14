@@ -130,11 +130,11 @@ fn strokes_on(a: &FaceLinework, chart: &Chart) -> (Vec<Vec<P2>>, bool) {
     (joined, incomplete)
 }
 
-fn fill_region<'a>(m: &'a Model, a: &FaceLinework) -> Option<(&'a fills::FillPattern, Region)> {
+pub(super) fn fill_region<'a>(m: &'a Model, a: &FaceLinework) -> Option<(&'a fills::FillPattern, Region)> {
     Some((m.fill_patterns.get(a.fill.as_ref()?)?, a.region()?))
 }
 
-fn hatch(p: &fills::FillPattern, r: Region, scale: f64) -> Option<Vec<[P2; 2]>> {
+pub(super) fn hatch(p: &fills::FillPattern, r: Region, scale: f64) -> Option<Vec<[P2; 2]>> {
     let [lo, hi] = bounds(r.outer.iter().copied());
     let rings: Vec<_> = std::iter::once(r.outer).chain(r.holes).collect();
     let k = if p.target == Target::Drafting { scale } else { 1.0 };
@@ -192,10 +192,10 @@ fn within(ring: &[P2], convex: &[P2]) -> Vec<P2> {
     out
 }
 
-struct TriangleBudget {
-    triangles: Vec<[P2; 3]>,
+pub(super) struct TriangleBudget {
+    pub(super) triangles: Vec<[P2; 3]>,
     limit: usize,
-    incomplete: bool,
+    pub(super) incomplete: bool,
 }
 
 impl TriangleBudget {
@@ -223,11 +223,12 @@ impl TriangleBudget {
     }
 }
 
-struct PatchClip<'a> {
+pub(super) struct PatchClip<'a> {
     chart: &'a Chart,
     rect: Option<FaceRect>,
     faces: Vec<([P2; 2], Vec<P2>)>,
     openings: Vec<([P2; 2], Vec<P2>)>,
+    step: f64,
 }
 
 impl<'a> PatchClip<'a> {
@@ -236,10 +237,15 @@ impl<'a> PatchClip<'a> {
             |rings: &[Vec<P2>]| rings.iter().flat_map(|r| crate::walls::convex_pieces(r)).map(|r| (bounds(r.iter().copied()), r)).collect();
         // On a faceted side the indexed facet polygons partition the chart themselves.
         let faces = if chart.facet_index.is_some() { Vec::new() } else { pieces(&chart.outline) };
-        Self { chart, rect: FaceRect::new(chart), faces, openings: pieces(&chart.openings) }
+        Self { chart, rect: FaceRect::new(chart), faces, openings: pieces(&chart.openings), step: step(chart) }
     }
 
-    fn region(&self, r: &Region) -> TriangleBudget {
+    /// An unrolled view clips the same patch without subdividing it to follow the curvature in 3D.
+    pub(super) fn unrolled(chart: &'a Chart) -> Self {
+        Self { step: f64::INFINITY, ..Self::new(chart) }
+    }
+
+    pub(super) fn region(&self, r: &Region) -> TriangleBudget {
         let Ok(mesh) = crate::triangulation::constrained(&r.outer, &r.holes, &[], &[]) else {
             return TriangleBudget { incomplete: true, ..TriangleBudget::new(MAX_PATCH) };
         };
@@ -308,7 +314,7 @@ impl<'a> PatchClip<'a> {
     }
 
     fn triangulate_piece(&self, ring: &[P2], out: &mut TriangleBudget) -> bool {
-        let step = step(self.chart);
+        let step = self.step;
         let [lo, hi] = bounds(ring.iter().copied());
         let first = (lo.0 / step).floor();
         let n = (((hi.0 / step).ceil() - first) as usize).clamp(1, 4096);

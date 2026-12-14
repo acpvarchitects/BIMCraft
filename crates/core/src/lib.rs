@@ -346,6 +346,7 @@ mod underlay_tests;
 pub mod units;
 #[cfg(test)]
 mod units_tests;
+pub mod unrolled;
 #[cfg(test)]
 mod vertical_tools_tests;
 pub mod view3d;

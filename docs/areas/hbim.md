@@ -264,6 +264,31 @@ With **None** for the fill, the strokes can be open or disconnected. With a fill
 Finish the sketch to create one element. Select it to change these settings in Properties, use **Edit Sketch** to move
 grips or redraw curves, or delete it. Cancel leaves the saved drawing intact. Each completed change takes one Undo.
 
+### Unroll a curved face
+
+Choose **View → Unrolled Elevation** and pick the inside or outside of an arc wall, or the side of a round column,
+in 3D or in a section or elevation. From a plan the tool opens 3D for the pick. With one survey area or face
+drawing selected, it opens the supporting curved face directly.
+
+The view looks at the selected face from outside it, just as a regular elevation does. On an exterior wall face,
+the start of the wall is on the right. The horizontal axis measures millimetres along the actual face.
+The vertical axis uses the face's own height
+coordinate. For instance, an outer wall face measures longer than its location arc. **Measure** reads the distance
+between two points in this plane. **Aligned** asks for two points and a third click to place the dimension.
+The overall dimensions follow the face. Changing its geometry clears additional dimensions in the tab.
+
+Use **Face Linework** or **Survey Area** to start a sketch on this face. Double-click an existing mark to edit it.
+Where several marks overlap, press **Tab** to cycle through them before clicking. On a column, picking points
+on opposite sides of the dashed seam draws the shorter path across it.
+**Finish Edit Mode** updates the same project element shown in 3D, elevations and sections. The editor converts
+developed distances back to the original wall stations on Finish. Openings and gaps in the host chart clip the
+displayed marks. The two dashed edges of a round column represent the same seam. The scale and detail controls
+set the paper weights, pattern scale and minimum detail visibility for this view.
+
+The project keeps the drawings and survey areas. The tab, its camera and its dimensions last only for this
+session and are replaced when you open a different face. This view cannot be placed on a sheet or exported.
+The view definition in `unrolled.rs` holds an ordered list with one face. Joined runs are outside this first version.
+
 ### Place an imported DXF
 
 Use **Import CAD** to bring the DXF into a plan. In a **Face Linework** sketch, choose **Place DXF** on the

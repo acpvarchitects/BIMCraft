@@ -90,8 +90,8 @@ pub struct Drawing {
     pub detail_scale: String,
     pub detail_name: String,
     pub detail_number: String,
-    /// While sketching, Trim/Extend's first line (or boundary) picked, and where.
-    pub trim: Option<(usize, P2)>,
+    /// While sketching, Trim/Extend's first line (or boundary), its pick in stored coordinates and the shift to its stored turn.
+    pub trim: Option<(usize, P2, P2)>,
     /// Align's reference owner: a model element or a line of the active sketch.
     pub align_reference: Option<Picked>,
     /// What Align last lined up, while its padlock is offered: a click on it locks the two lines together.
@@ -1004,12 +1004,19 @@ impl BimApp {
     /// Modify's Split, Trim/Extend to Corner, Trim/Extend Single and Multiple Elements and Offset on the sketch's lines: a
     /// click at `p` (snapped), picking the line nearest `raw` within `reach`.
     pub(crate) fn sketch_modify(&mut self, p: P2, raw: P2, reach: f64) {
+        if let Some(i) = self.sketch.as_ref().and_then(|sk| sk.line_at(raw, reach)) {
+            self.sketch_modify_line(i, p, raw, P2::default());
+        }
+    }
+
+    /// Modify the picked line in its stored coordinates, with the shift from its visible copy on a round face.
+    pub(crate) fn sketch_modify_line(&mut self, i: usize, p: P2, raw: P2, shift: P2) {
         let offset = self.session.model.units.parse(&self.offset).filter(|d| *d > 0.0);
         let copy = self.offset_copy;
         let tool = self.tool.clone();
         let Some(sk) = &mut self.sketch else { return };
-        let Some(i) = sk.line_at(raw, reach) else { return };
         let Some(l) = sk.lines.get(i).cloned() else { return };
+        let translate = |curve: Curve, by: P2| if by == P2::default() { curve } else { curve.map(|q| q + by) };
         let mut status = None;
         match tool {
             Tool::Split => match l.curve.split_at(p) {
@@ -1025,26 +1032,34 @@ impl BimApp {
                 None => status = Some(msg!("Split between the line's ends.")),
             },
             Tool::Trim(_) => match self.drawing.trim {
-                Some((first, keep)) if first != i => match sk.lines.get(first).and_then(|f| draw::corner(&f.curve, keep, &l.curve, raw)) {
-                    Some((a, b)) => {
-                        if let Some(line) = sk.lines.get_mut(first) {
-                            line.curve = a;
+                Some((first, keep, first_shift)) if first != i => {
+                    // Perform the trim with both curves aligned as their selected copies appear.
+                    let to_current_turn = shift - first_shift;
+                    let corner = sk
+                        .lines
+                        .get(first)
+                        .and_then(|f| draw::corner(&translate(f.curve.clone(), to_current_turn), keep + to_current_turn, &l.curve, raw));
+                    match corner {
+                        Some((a, b)) => {
+                            if let Some(line) = sk.lines.get_mut(first) {
+                                line.curve = translate(a, to_current_turn * -1.0);
+                            }
+                            if let Some(line) = sk.lines.get_mut(i) {
+                                line.curve = b;
+                            }
+                            sk.changed();
+                            self.drawing.trim = None;
+                            self.status = Status::default();
                         }
-                        if let Some(line) = sk.lines.get_mut(i) {
-                            line.curve = b;
-                        }
-                        sk.changed();
-                        self.drawing.trim = None;
-                        self.status = Status::default();
+                        None => status = Some("The lines don't meet: they're parallel, or an arc's circle misses the other."),
                     }
-                    None => status = Some("The lines don't meet: they're parallel, or an arc's circle misses the other."),
-                },
-                _ => self.drawing.trim = Some((i, raw)),
+                }
+                _ => self.drawing.trim = Some((i, raw, shift)),
             },
             Tool::TrimTo { many, .. } => match self.drawing.trim {
-                None => self.drawing.trim = Some((i, raw)),
-                Some((b, _)) if b != i => {
-                    let edge = sk.lines.get(b).map(|e| e.curve.clone());
+                None => self.drawing.trim = Some((i, raw, shift)),
+                Some((b, _, boundary_shift)) if b != i => {
+                    let edge = sk.lines.get(b).map(|e| translate(e.curve.clone(), shift - boundary_shift));
                     match edge.and_then(|e| draw::meet(&l.curve, &e, raw)).and_then(|x| draw::trim_to(&l.curve, raw, x)) {
                         Some(c) => {
                             if let Some(line) = sk.lines.get_mut(i) {
@@ -1172,28 +1187,27 @@ impl BimApp {
 
     /// Add or Delete Vertex's click at `at` on detail line `id`, or while sketching on the sketch line nearest `at`.
     pub(crate) fn vertex_click(&mut self, id: Option<Id>, at: P2, reach: f64, delete: bool) {
-        if let Some(sk) = &mut self.sketch {
-            if let Some(i) = sk.line_at(at, reach)
-                && let Some(l) = sk.lines.get_mut(i)
-            {
-                let c = if delete { l.curve.without_vertex(at) } else { l.curve.with_vertex(at) };
-                match c {
-                    Some(c) => {
-                        l.curve = c;
-                        sk.wrong.clear();
-                    }
-                    None => {
-                        self.status = Status {
-                            text: t("Only a polyline or a spline takes a vertex, and a line keeps its two ends.").into(),
-                            error: true,
-                        }
-                    }
-                }
+        if let Some(sk) = &self.sketch {
+            if let Some(i) = sk.line_at(at, reach) {
+                self.sketch_vertex(i, at, delete);
             }
             return;
         }
         if let Some(id) = id {
             self.run("vertex", json!({"id": id, "at": [at.0, at.1], "delete": delete}));
+        }
+    }
+
+    pub(crate) fn sketch_vertex(&mut self, i: usize, at: P2, delete: bool) {
+        let Some(sk) = &mut self.sketch else { return };
+        let Some(l) = sk.lines.get_mut(i) else { return };
+        let c = if delete { l.curve.without_vertex(at) } else { l.curve.with_vertex(at) };
+        if let Some(c) = c {
+            l.curve = c;
+            sk.wrong.clear();
+        } else {
+            self.status =
+                Status { text: t("Only a polyline or a spline takes a vertex, and a line keeps its two ends.").into(), error: true };
         }
     }
 

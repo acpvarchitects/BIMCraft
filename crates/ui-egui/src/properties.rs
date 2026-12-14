@@ -976,6 +976,7 @@ pub(crate) enum Subject {
     Plan(Id),
     CeilingPlan,
     View3D,
+    Unrolled,
     Schedule,
 }
 
@@ -1704,6 +1705,7 @@ impl BimApp {
             ([], _, Sheet::Plan(level)) => Subject::Plan(level),
             ([], _, Sheet::Ceiling(_)) => Subject::CeilingPlan,
             ([], _, Sheet::View3D) => Subject::View3D,
+            ([], _, Sheet::Unrolled) => Subject::Unrolled,
             // A family document's Properties are its own (`family_properties`).
             ([], _, Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..)) => Subject::Schedule,
         }
@@ -1751,7 +1753,9 @@ impl BimApp {
         let category = match self.subject() {
             Subject::Element(id) => m.elements.get(id)?.category(),
             Subject::Elements(category) | Subject::New(category) => category,
-            Subject::Mixed(_) | Subject::Plan(_) | Subject::CeilingPlan | Subject::View3D | Subject::Schedule => return None,
+            Subject::Mixed(_) | Subject::Plan(_) | Subject::CeilingPlan | Subject::View3D | Subject::Unrolled | Subject::Schedule => {
+                return None;
+            }
         };
         let ids = self.palette_ids();
         if category == "component" {
@@ -1896,7 +1900,9 @@ impl BimApp {
                 };
                 (self.view_title(Sheet::Plan(level)), vec![level], rows)
             }
-            Subject::CeilingPlan | Subject::View3D | Subject::Schedule => (self.view_title(self.sheet), Vec::new(), &[][..]),
+            Subject::CeilingPlan | Subject::View3D | Subject::Unrolled | Subject::Schedule => {
+                (self.view_title(self.sheet), Vec::new(), &[][..])
+            }
         };
         let categories = self.selection_categories();
         ui.horizontal(|ui| {
@@ -1975,6 +1981,9 @@ impl BimApp {
         }
         if subject == Subject::Schedule {
             self.schedule_parameters(ui);
+        }
+        if subject == Subject::Unrolled {
+            self.unrolled_graphics_properties(ui);
         }
         // A camera view picked on a plan: its camera's properties, bound to it rather than to the 3D tab's view.
         if camera_view && let Subject::Element(id) = subject {
@@ -2389,6 +2398,7 @@ impl BimApp {
             Subject::Plan(_) => ("floor plan", None),
             Subject::CeilingPlan => ("ceiling plan", None),
             Subject::View3D => ("3d view", None),
+            Subject::Unrolled => return,
             Subject::Schedule => ("schedule", None),
         };
         // A region being sketched has the type its sketch will make; one selected has its own.

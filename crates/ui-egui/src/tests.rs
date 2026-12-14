@@ -7173,6 +7173,7 @@ mod trim;
 mod typed;
 mod typeprops;
 mod underlay;
+mod unrolled;
 mod vertical_tools;
 mod view_controls;
 mod wall_shapes;

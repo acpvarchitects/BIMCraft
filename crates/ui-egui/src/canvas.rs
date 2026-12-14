@@ -3712,7 +3712,13 @@ impl BimApp {
                 }
             }
             // Paint and wall face shaping open the 3D view and take no picks in plan.
-            Tool::Paint | Tool::Unpaint | Tool::WallFaceShape(..) | Tool::SurveyArea | Tool::FaceLinework | Tool::PlaceFaceDxf(_) => {}
+            Tool::Paint
+            | Tool::Unpaint
+            | Tool::WallFaceShape(..)
+            | Tool::SurveyArea
+            | Tool::FaceLinework
+            | Tool::Unroll
+            | Tool::PlaceFaceDxf(_) => {}
             // An endpoint or a reference under the cursor joins the dimension; a click away from them places it, laid as
             // its mode says.
             Tool::Dimension(mode, refs) => {
