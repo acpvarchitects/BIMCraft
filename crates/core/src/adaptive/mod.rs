@@ -501,7 +501,8 @@ impl Placement {
 pub struct Definition {
     #[serde(default)]
     pub nodes: Vec<Node>,
-    /// Editable test placement, independent from every placed component.
+    /// Editable test placement: what a component placed without frames of its own stands on (`Component::adaptive` None);
+    /// one with frames of its own never reads it.
     #[serde(default)]
     pub preview: Placement,
     /// The profiles loaded into the family, for its sweeps (Revit's loaded profile families), each by its name.

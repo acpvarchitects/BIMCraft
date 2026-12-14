@@ -137,6 +137,10 @@ pub(super) struct Draft {
     connectors: Vec<super::connectors::ConnectorText>,
     adaptive: Option<Definition>,
     picked: usize,
+    /// The instance replayed and its axes, with its instance parameters: undone past Replay Instance, the document no longer
+    /// replays it, so Apply to Instance never gives it the test placement that undo brought back.
+    replay: Option<(bimcraft_core::model::Id, bimcraft_core::adaptive::Frame, bimcraft_core::ids::Guid)>,
+    preview_params: BTreeMap<String, serde_json::Value>,
     /// Its reference planes: drawn and moved in its plans and elevations.
     planes: Vec<RefPlane>,
     /// Its reference lines: drawn, pivoted and deleted in its plans and elevations.
@@ -166,6 +170,8 @@ impl Draft {
             connectors: ed.connectors.clone(),
             adaptive: ed.adaptive.clone(),
             picked: ed.picked,
+            replay: ed.replay,
+            preview_params: ed.preview_params.clone(),
             planes: ed.planes.clone(),
             lines: ed.lines.clone(),
             model_lines: ed.model_lines.clone(),
@@ -194,6 +200,8 @@ impl Draft {
         ed.connectors = self.connectors;
         ed.adaptive = self.adaptive;
         ed.picked = self.picked;
+        ed.replay = self.replay;
+        ed.preview_params = self.preview_params;
         ed.planes = self.planes;
         ed.lines = self.lines;
         ed.model_lines = self.model_lines;
@@ -1733,10 +1741,15 @@ impl BimApp {
         let project = ed.project();
         if let Some(d) = ed.adaptive.as_mut() {
             let mut delete = Vec::new();
-            for id in &selected {
+            // Several selected, as Revit's palette: the first's rows, what is changed in them going to every one selected
+            // that has the same row (`adaptive_editor::Shared`); Delete deletes them all.
+            let shared = crate::adaptive_editor::Shared::of(d, &selected);
+            let others = shared.as_ref().map(|s| s.others().to_vec()).unwrap_or_default();
+            for id in selected.iter().take(1) {
                 ui.push_id(id, |ui| {
                     let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
-                    if let Some(a) = crate::adaptive_editor::point_properties(ui, d, planes, id, &values, &params, project) {
+                    if let Some(mut a) = crate::adaptive_editor::point_properties(ui, d, planes, id, &values, &params, project) {
+                        a.others = others.clone();
                         ed.associating = Some(a);
                     }
                     if let Some(node) = d.nodes.iter_mut().find(|n| &n.id == id) {
@@ -1749,14 +1762,19 @@ impl BimApp {
                                 let (deleted, asked) = crate::adaptive_editor::node_properties(ui, node, &values, &params);
                                 if deleted {
                                     delete.push(id.clone());
+                                    delete.extend(others.iter().cloned());
                                 }
-                                if asked.is_some() {
-                                    ed.associating = asked;
+                                if let Some(mut a) = asked {
+                                    a.others = others.clone();
+                                    ed.associating = Some(a);
                                 }
                             });
                         }
                     }
                 });
+            }
+            if let Some(e) = shared.and_then(|s| s.apply(d)) {
+                ed.problem = Some(e);
             }
             if !delete.is_empty() {
                 d.remove(&delete);
@@ -1995,7 +2013,7 @@ impl BimApp {
             ui.painter().rect_filled(pane.with_max_y(drawn.top()), 0.0, paper);
             ui.painter().rect_filled(pane.with_min_y(drawn.bottom()), 0.0, paper);
         }
-        let (values, project) = (ed.values(), ed.project());
+        let (values, project, replaying) = (ed.values(), ed.project(), ed.replaying().is_some());
         let hidden = ed.adaptive.as_ref().map(|d| ed.temp_hidden(d)).unwrap_or_default();
         let tabs = self.active_doc().map(|id| self.doc_tabs(id)).unwrap_or_default();
         // Down to one view, there is nothing to tile: the next view opened comes as a tab, as Tab Windows would have it.
@@ -2044,7 +2062,7 @@ impl BimApp {
                 } else if let Some(d) = ed.adaptive.as_mut() {
                     draw_ui.scope_builder(UiBuilder::new().max_rect(tile), |ui| {
                         let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
-                        adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, project, tile.size(), &hidden);
+                        adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, project, replaying, tile.size(), &hidden);
                     });
                     if let Some(e) = draw_ui.ctx().data_mut(|w| w.remove_temp::<String>(UiId::new("adaptive-view-problem"))) {
                         self.status = Status { text: e, error: true };

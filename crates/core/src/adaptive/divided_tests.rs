@@ -432,7 +432,8 @@ fn a_node_is_hidden_by_what_stands_in_front_of_it_and_never_by_its_own_twisted_f
     )["id"]);
     // Eleven rows up: a row of nodes on a strip's edge stands on the ruled surface the strips are cut from, so the rows are
     // counted so as to fall between edges for any likely number of strips (`massing::STRIPS`, 16 now; ten rows would all fall
-    // on edges at 20), and these counts hold if it changes.
+    // on edges at 20). The strips stand off that surface as 1/STRIPS, so the counts below are for 16 and shrink if it is
+    // raised (at 24 the view from the south finds 2 nodes, at 32 none, and the aslant one 12): lower them with it.
     let made = run(&mut s, "divide_surface", json!({"mass": mass, "faces": [0], "u": {"number": 10}, "v": {"number": 11}}));
     let g = grid(&s, id(&made["ids"][0]));
     // Hidden Line draws the mass opaque, so at a node a strip more than a pixel's worth in front of it shows, not the grid's lines.

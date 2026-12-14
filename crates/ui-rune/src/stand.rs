@@ -83,7 +83,6 @@ pub fn element(m: &Model, s: &Settings, tool: &str, level: Id, at: P2, near: f64
                 params: Default::default(),
                 host: None,
                 panel: None,
-                project_turn: 0.0,
             }))
         }
     }

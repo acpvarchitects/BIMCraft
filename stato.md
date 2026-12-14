@@ -16,28 +16,72 @@ Aggiornato: 2026-12-14. PR [acpvarchitects/BIMCraft#159](https://github.com/acpv
    usano Host. Prova: `orients_tests.rs`.
 5. **Telaio + pannello**, due modi: loft tra sezioni agli angoli e sweep di profilo caricato (anche IPE 100). Prova: `frame_tests.rs`.
 6. Pannelli pronti nella scheda Manage della famiglia (Six-Point, Nine-Point, Framed Panel Lofts/Sweep).
-7. Tre revisioni a contesto pulito, ogni problema confermato da un verificatore: 21, poi 7 (+1 trovato da un controllo), poi
-   10. Tutti corretti; 2 del primo giro sono costi ridotti, non tolti.
-8. Su `b1b81a0b3`: `cargo fmt --check`, clippy con `-D warnings`, `cargo i18n check` e tutti i test passati: 5488 fuori dalla
-   finestra, 2813 nella finestra, 90 `gpu::`/`retained::` a una thread; 0 falliti. Immagini demo rigenerate e guardate.
-9. Build release: `Documents\BIMCraft-test\bimcraft.exe` (2026-12-14), aperto; poi `cargo clean`: circa 100 GB liberati
-   (cargo: 44.020 file, 103 GiB), cartella `target` sparita.
-10. `crates/ui-rune` (fuori dal workspace): aggiunto in `stand.rs` il campo nuovo del componente (`project_turn`). Non compilato
-    qui (vuole la toolchain 1.99.1): lo compila la CI «Rune UI» della PR.
+6b. **Proprietà con più elementi selezionati** (richiesta del 2026-12-14): si vedono le righe del primo, e un valore
+    cambiato va a tutti quelli che hanno la stessa riga, come in Revit (tipo di punto, offset e rotazioni, Orients to,
+    Constrained, posizione lungo la linea, visibilità, materiale, «=», Delete). Nome, numero, host e posizione restano di
+    ciascuno; una riga legata a un parametro su un altro punto resta legata. Prova: `tests/adaptive_modelling.rs`
+    (`a_value_typed_with_several_points_selected…` e altri quattro).
+6c. **Niente pannello Tools del progetto nell'editor di famiglie** (richiesta del 2026-12-14): i suoi pulsanti agivano sul
+    progetto nascosto dietro la famiglia (strumenti, selezione, comandi; un Delete poteva cancellare elementi del progetto).
+    Ora non viene montato, né agganciato né flottante, e torna chiudendo la famiglia. Prova:
+    `tests/family_document.rs` (`a_family_document_has_no_tools_palette…`, fallisce senza la modifica).
+    Con la vista più larga sono venuti fuori due difetti più vecchi della PR, ora corretti: cancellando una forma lontana la
+    pianta si ri-inquadrava da sola (ora si controlla l'ingombro vero della famiglia e dei simboli di prospetto,
+    `Staged::shows`, non un nuovo adattamento); in un prospetto il disegno saltava di lato quando la famiglia cambiava sul
+    lato sinistro (ora l'inquadratura segue l'origine del prospetto, non durante un trascinamento, e Previous Pan/Zoom
+    ricorda dov'era l'origine; un ultimo controllo ha trovato un salto al rilascio se la finestra si ridimensiona durante
+    un trascinamento, corretto con un test); una fine trascinata e allineata a un'altra si fermava
+    a 450,000001 invece di 450 (ora si scrive dal valore di partenza, non a passi arrotondati). Prova: `family_drag_move.rs`,
+    `family_handle_snap.rs`, `family/views.rs` (i test di finestra falliscono senza le correzioni).
+7. Quattro revisioni a contesto pulito, ogni problema confermato da un verificatore: 21, poi 7 (+1 trovato da un controllo),
+   poi 10, poi 6. Tutti corretti; 2 del primo giro sono costi ridotti, non tolti. Il quarto giro ha corretto anche due errori
+   più vecchi della PR: Replay Instance su un'istanza senza punti propri (ora la mostra come il progetto) e le quote in pianta
+   di una famiglia con l'origine rialzata o di un componente inclinato (ora non spariscono dalla pianta). Un controllo delle
+   correzioni del quarto giro (2 verificatori) ne ha trovati altri 5, corretti: il più importante, anche questo più vecchio
+   della PR, è Apply to Instance dopo un Replay, che spostava tutte le altre copie della famiglia senza punti propri.
+   Altri tre controlli (2 revisori + 2 verificatori ciascuno) su Replay e Apply to Instance: 5, 9 e 6 problemi confermati,
+   corretti con un test ciascuno: Apply dopo che l'istanza è stata cancellata; punti rinumerati durante un Replay; punti e
+   maniglie trascinati, spostati, ruotati o copiati durante un Replay (ora cambiano solo l'istanza); un punto spostato via
+   da un nodo ora si stacca dal nodo (prima ci tornava). Tolto un tentativo di far seguire i punti alle copie con punti
+   propri quando la famiglia li rinumera: non c'è un modo sicuro di riconoscere «gli stessi punti».
+   Controllo finale: 4 problemi (copia su istanza ruotata, nodo perso ruotando, Copy durante un Replay, annulla dopo
+   Replay), corretti. Revisione delle Proprietà multiple: 6 + 3 problemi confermati, poi un ricontrollo con 2 nuovi
+   (offset applicato due volte alla copia di una maniglia, Orients to tra punto e maniglia), tutti corretti con test.
+   Apply to Instance ora riconosce l'istanza dal GUID, non dal numero.
+8. Sul commit finale (sha nella PR): `cargo fmt --check`, clippy con `-D warnings`, `cargo i18n check` e tutti i test
+   passati: 5501 fuori dalla finestra, 2832 nella finestra, 90 `gpu::`/`retained::` a una thread; 0 falliti. Una volta
+   la suite della finestra si è fermata con un accesso di memoria non valido (0xc0000005) mentre giravano test 3D che la
+   PR non tocca: rifatti da soli e poi tutta la suite, passano. Dopo l'ultima correzione rifatti i 740 test `family_`.
+9. Build release: `Documents\BIMCraft-test\bimcraft.exe` (2026-12-14, rifatta dopo le ultime correzioni), aperto; poi
+   `cargo clean`: 60,1 GB liberati, cartella `target` sparita. L'antivirus ha bloccato un programmino di compilazione
+   (`crossbeam-epoch`, «Access is denied»): con `CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG=true` la build passa.
+10. `crates/ui-rune` (fuori dal workspace, non distribuito) non compila già sul branch di partenza: la CI «Rune UI» su
+    `afe311b9f` ha trovato 31 errori, dalle modifiche dell'editor di famiglie (`pinned`, nuovi tipi di parametro, linee di
+    modello, `face_paint`/`void_cuts`). Questa PR non tocca più Rune (tolta la riga aggiunta a `stand.rs`), così la sua
+    CI non gira sulla PR.
 
 ## Aperto (prossimo passo, in ordine)
 
-0. Quarta revisione a contesto pulito sulle correzioni del terzo giro (3 revisori, ognuno con un verificatore): in corso.
 1. Provare nel programma e confrontare con Revit (persona): superfici suddivise, Repeat, pannelli a 6 e 9 punti, Orients, telai.
 2. Guardare la CI della PR #159, compresa «Rune UI». La PR non si collega all'app (il fork non è l'origin di questa cartella).
 3. Review e merge su `followups/family-editor`: solo con ok esplicito di Cristiano.
 4. Traduzioni delle nuove etichette: msgstr vuoti finché Emiliano non approva.
+5. Rimettere `crates/ui-rune` in pari con il core di `followups/family-editor`: lavoro a parte, fuori da questa PR.
+6. Altri pannelli del progetto nell'editor di famiglie (Scripts, Renovation, Assistant): controllare se anche loro agiscono
+   sul progetto nascosto.
 
 Limiti noti: solo facce laterali; niente pattern, rotazione o giustificazione della griglia; punti solo sui nodi; profili con
 fori solo su percorsi chiusi; un loft tra spline con numeri di punti diversi può superare 256 campioni ed è rifiutato; durante
-il replay di un'istanza, Place Instance mette la copia non ruotata.
+il replay di un'istanza, Place Instance mette la copia non ruotata; rinumerare i punti di una famiglia cambia la forma delle
+copie con punti propri (restano per numero, come in Revit); un punto disegnato dopo averne cancellato un altro nella stessa
+sessione può prenderne il nome e, con Apply to Instance, la posizione di prova.
 
 ## Domande in attesa (Cristiano)
+
+- Agorà, chat Heritage Parts: c'è una richiesta del 2026-11-30 (#960fc917) di rivedere tutto il piano Heritage Parts dal
+  tuo punto di vista. Per ora non risposto («per ora non fare nulla»). Vuoi che la faccia?
+
+- Rinumerare i punti di una famiglia: le copie con punti propri restano per numero, come Revit (la forma può cambiare). Va bene?
 
 - Griglia 10×10 e nodi spenti all'inizio vanno bene?
 - Repeat fa componenti separati (Revit ne fa uno solo): va bene così?

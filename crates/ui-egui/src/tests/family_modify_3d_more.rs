@@ -66,9 +66,10 @@ fn rotate_in_3d_turns_a_plane_alone() {
         h.run();
     }
     ed(&mut h).views.modify_options.rotate_copy = false;
-    // (East of the plane the clicks fell off the pane: from west of its middle, turned towards the south-west.)
+    // (East of the plane the clicks fell off the pane: from west of its middle, turned towards the north-west:
+    // south of it the second click fell off the pane too.)
     click3(&mut h, [400.0, 0.0, 0.0]);
-    click3(&mut h, [400.0, -300.0, 0.0]);
+    click3(&mut h, [400.0, 300.0, 0.0]);
     let p = family(&h).planes.iter().find(|p| p.guid == g(EDGE)).unwrap().clone();
     assert!((p.start[0] - 1000.0).abs() > 1.0 || (p.end[0] - 1000.0).abs() > 1.0, "the plane turned: {}", status(&h));
 }

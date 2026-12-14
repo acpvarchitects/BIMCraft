@@ -193,6 +193,54 @@ fn a_sweep_round_a_closed_path_turns_its_profile_over_where_it_turns_most_anyway
     }
     let volume = solid.signed_volume();
     assert!((volume - 24.3773e6).abs() < 1e3, "the solid holds {volume} mm³");
+    // Each stretch here is one piece and the turn over goes on the one into the last point, so ups carried straight from
+    // one point's way to the next give this same solid: the two tests after this one tell them apart.
+}
+
+#[test]
+fn a_sweep_round_a_closed_path_moves_its_turn_over_onto_a_stretch_of_several_pieces_where_it_costs_least() {
+    use super::sweep::sweep;
+    // Every point's Z up, round a path out of any plane. At the third point the path runs about 4 degrees off up, so its Z
+    // gives no up and the stretch from the second point to the fourth is two pieces. The ups come round an odd number of
+    // times, so one stretch turns the profile over: left on the piece back to the first point, it would twist it 160 degrees;
+    // it goes on the stretch of two pieces, each taking its share, and every up from the fourth point round is turned over
+    // with it, so no piece twists more than a quarter turn. Turning over only the fourth point's up would leave the piece
+    // back to the first point twisting 160 degrees; weighing each stretch's cost without its longest piece's share of it
+    // would put the turn over on the piece into the fifth point, 123 degrees.
+    let path: [P3; 5] = [[-1394., -1461., 771.], [61., 1134., 308.], [1420., 529., 980.], [4., 1076., 1869.], [-1209., 1672., -109.]];
+    let solid = sweep(&path.map(|p| (p, [0., 0., 1.])), true, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &path, true);
+    for (t, want) in twists.iter().zip([4.0338, 82.7416, 89.1699, -57.4482, 19.6233]) {
+        assert!((t - want).abs() < 0.001, "{twists:?}");
+    }
+}
+
+#[test]
+fn a_sweep_round_a_closed_path_counts_its_stretches_from_the_first_point_that_gives_an_up() {
+    use super::sweep::sweep;
+    // The first point's Z runs with the path there, so it gives no up: the ups start from the second point, and the stretches,
+    // and the points turned over with the turn over, are counted round from it. Every other Z is up. Left on the stretch back
+    // to the second point, the turn over would twist that stretch's longer piece 136 degrees; it goes on the piece into the
+    // sixth point, which twists 107, and every up from there round to the second point is turned over with it, the first
+    // point's included, which it comes to last. Counted from the first point instead, the piece into the fifth point would
+    // twist 177 degrees.
+    let path: [P3; 6] = [
+        [-1315., 1166., -645.],
+        [-1160., 1947., -1328.],
+        [-933., -1957., -1010.],
+        [63., -774., 437.],
+        [846., -553., -1970.],
+        [1694., 1143., 1617.],
+    ];
+    let n = path.len();
+    let way = |a: P3, b: P3| unit(sub(b, a)).unwrap();
+    let along = unit(add(way(path[n - 1], path[0]), way(path[0], path[1]))).unwrap();
+    let stations: Vec<(P3, P3)> = path.iter().enumerate().map(|(k, p)| (*p, if k == 0 { along } else { [0., 0., 1.] })).collect();
+    let solid = sweep(&stations, true, &[SQUARE.to_vec()]).unwrap();
+    let twists = twists_of(&solid, &path, true);
+    for (t, want) in twists.iter().zip([1.3905, 44.0065, 67.7753, -2.6504, -106.6092, 4.9897]) {
+        assert!((t - want).abs() < 0.001, "{twists:?}");
+    }
 }
 
 #[test]

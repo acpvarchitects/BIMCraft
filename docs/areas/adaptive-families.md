@@ -181,7 +181,15 @@ RotZ: Revit's single Offset and Rotation Angle are OffsetZ and RotZ, so they are
 Parameter** lists the family's parameters holding the same (a length for an offset, an angle for a rotation) and <None>; OK ties the row to the one chosen (its expression becomes the parameter's name, and the row
 shows its value, greyed), <None> unties it keeping the value it had. **New Parameter** there asks Revit's Parameter
 Properties (a name, Type or Instance; the kind is the row's) and adds it to the family at once, with the row's value
-(`adaptive_editor::associate`, held open in `FamilyEditor::associating`). Then come its relationship (host) and a form's depth and void. Below it, **All elements and the test placement**
+(`adaptive_editor::associate`, held open in `FamilyEditor::associating`). Then come its relationship (host) and a form's depth and void.
+With several selected, as Revit's palette has them, Properties shows the first's rows, and what is changed there goes to every
+one selected that has the same row (`adaptive_editor::Shared`): Point (all made placement points are numbered in the order
+selected; one that cannot be, hosted on something, is told and the rest still are), the offsets and rotations, Orients to,
+Constrained, where it is along its line (only on one hosted alike and measured the same way: a length is no normalized
+parameter), Show Placement Number, Show Reference Planes, Visible and a form's material; an **=** ties the same row of each, and
+Delete deletes them all. A row another one selected ties to a family parameter stays tied when a value is typed, and a host or
+operation changed in the first's relationship is its own. A name, a number, a host and where each stands stay each one's own.
+Below it, **All elements and the test placement**
 lists every element with the same fields, the test placement's frames, and what the evaluation says; that is where a relationship
 the tools don't make yet (a point on a form's face by index, an intersection, a Bezier, a sweep) is set, and where **Loaded
 profiles** lists the profiles loaded for sweeps, each with Unload, and loads a section of the steel catalogue by its name
@@ -191,8 +199,17 @@ core's to say. `Evaluation::pick_all` returns the points, lines and forms in Tab
 
 On the Create tab's Test Placement panel, with adaptive instances selected in the project, **Capture Placement** takes their
 points as the test placement (see Context capture). Selecting an adaptive instance and choosing Edit Family opens it with that
-instance remembered; **Replay Instance** takes its own placement, type and instance parameters, **Apply to Instance** gives it the
-frames edited (`modify`, in its own axes, as they are), **Place Instance** places another on them (`adaptive_place`, the frames
+instance remembered; **Replay Instance** takes its placement as the project evaluates it, with a frame for every placement point
+(`Model::adaptive_placement`: its own frames, or, for an instance placed without frames of its own, the project's test placement
+of the family; and the family's frame of each point they leave out; numbered as the document numbers its points), and its type
+and instance parameters. While it replays, a point or shape handle dragged, moved or rotated in the modelling view is held in
+the test placement first (`Definition::hold_in_placement`), so it moves the instance's frame and never the family's own; a copy
+stands where it is seen, the family's frame of it taken back through the instance's axes; a point moved off a divided
+surface's node lets go of it, as `adaptive_move` has it, and a point renumbered takes its frame and node along. The replay is
+a step of the document's history: undone, the document no longer replays. **Apply to Instance** gives it the frames edited (`modify`, in its own axes, as they are; the document's other
+edits load with the test placement the family has in the project, renumbered as the document numbers its points, and nothing
+loads when there are none; once the instance is gone, the replay is dropped and the document keeps the family's test
+placement), **Place Instance** places another on them (`adaptive_place`, the frames
 taken as the project's, each adaptive point without a test frame of its own getting the definition's: `Definition::completed`).
 While it replays an instance, the document evaluates the test placement on the project's axes as that instance has them in its
 own (`FamilyEditor::project`, from `Model::component_project` when Replay Instance is pressed): its modelling view, Properties,
@@ -200,8 +217,12 @@ the contextual tab and Move, Copy and Rotate see the instance as the project eva
 a point on the project's axes included. Its plan and elevation views still draw the test placement on the family's own axes, as
 a copy standing unturned in a scratch project, and Place Instance places its copy unturned: for a family with a point on the
 project's axes, that copy is built on the project's axes as they are, not as the replayed instance has them. Without a replay, and once Capture Placement ends one, the document takes the
-family's own axes. The test placement and each instance's placement are independent snapshots; saving a family keeps its test
-placement and never changes an instance's.
+family's own axes. An instance placed with frames of its own keeps them, by number, whatever the family's test placement
+becomes, as Revit's reload does: when a family loaded numbers its points otherwise (Number, Make Adaptive, a point deleted), each
+frame places the point that has its number now, which may change the instance's shape. Within the family's document, the test
+placement goes with its points (`set_number`, `unnumber`, `Definition::renumbered`); one
+placed without stands on that test placement, and moves with it when Load into Project or Place Instance loads the document's.
+Saving a family keeps its test placement and never changes an instance's.
 
 ## Placing and reshaping instances
 
@@ -279,7 +300,7 @@ middle from its mirror image. All of it is still to try against Revit by hand.
 
 **In the window** (`crates/ui-egui/src/divided.rs`). Massing > Divide > Divide Surface divides each side face of the masses selected
 that no surface divides yet (a run's faces are divided), ten by ten. Faces in a row that turn gently from one to the next (45
-degrees or less each, three faces or more: the facets of a curved side) are divided as one surface across the run
+degrees or less each, two faces or more: the facets of a curved side) are divided as one surface across the run
 (`divided::smooth_runs`), as Revit divides a curved face whole; a box's faces, which turn square, one each. However many
 surfaces one click makes, they are one undo step, all or nothing (`BimApp::run_all`). A surface is picked by its lines in the 3D view: Properties
 gives its U Grid and V Grid (Layout, Number, Distance), Faces Spanned (`span`) and Nodes, and Modify > Surface Representation >

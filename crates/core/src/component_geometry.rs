@@ -540,9 +540,10 @@ pub(crate) struct Components<'a> {
     keeps: bool,
     /// What it found of each component of the model's, by where the component is: each looked up once a drawing.
     seen: HashMap<usize, Seen>,
-    /// The heights of the model's components with no values of their own, over their base, by family, type and mirroring:
-    /// most of a project's, found without a key made for each. Not those of an adaptive family's, which their points shape.
-    plain: HashMap<(&'a str, &'a str, bool), (f64, f64)>,
+    /// The heights of the model's upright components with no values of their own over their family's zero, and the height of
+    /// the family's origin, by family, type and mirroring: most of a project's, found without a key made for each. Not those
+    /// of an adaptive family's, which their points shape, nor of a tilted one's.
+    plain: HashMap<(&'a str, &'a str, bool), (f64, f64, f64)>,
     /// The points of each geometry's triangles that may be its farthest any way across or up ([`Components::extremes`]).
     extremes: BTreeMap<Key, Vec<[f64; 3]>>,
     envelopes: HashMap<Arc<Key>, Option<[[f64; 3]; 2]>>,
@@ -1085,20 +1086,25 @@ impl<'a> Components<'a> {
         // A component of an adaptive family is shaped by its points, its own or its family's test placement (and, a point
         // taking the project's axes, by its turn), so copies of one family and type with no values of their own may still
         // stand apart: its heights are its own build's, kept by its shape's key (`Model::placed_by_points`).
-        if !c.params.is_empty() || c.host.is_some() || self.model.placed_by_points(c) {
+        // A tilted one (`tilt`, as IFC import places a proxy) reaches as far up and down as its corners where it is placed.
+        if !c.params.is_empty() || c.host.is_some() || c.tilt.is_some() || self.model.placed_by_points(c) {
             return self.heights(c);
         }
-        let base = self.model.elevation(c.level) + c.offset;
+        // Upright, its family's zero stands under its insertion point by the height of the family's origin, which a reference
+        // plane square to z may raise: worked out as `Model::component_placement` puts it (`Placement::by_origin`), to the
+        // bit, so a copy whose bottom is on a plan's cut plane is in or out of the plan as its build is.
         let key = (c.family.as_str(), c.type_name.as_str(), c.mirrored);
-        let (lo, hi) = match self.plain.get(&key) {
-            Some(span) => *span,
+        let (lo, hi, raised) = match self.plain.get(&key) {
+            Some(kept) => *kept,
             None => {
-                let span = self.default_of(c).heights;
-                self.plain.insert(key, span);
-                span
+                let (lo, hi) = self.default_of(c).heights;
+                let kept = (lo, hi, self.model.families.get(&c.family).map_or(0.0, |f| f.origin()[2]));
+                self.plain.insert(key, kept);
+                kept
             }
         };
-        (base + lo, base + hi)
+        let zero = self.model.elevation(c.level) + c.offset - raised;
+        (zero + lo, zero + hi)
     }
 
     /// `c`'s build at the default, for what doesn't come from the model's components.

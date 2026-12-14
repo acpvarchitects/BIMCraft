@@ -345,8 +345,10 @@ fn snap(picked: Option<Picked>, on_plane: Option<P3>, m: &Modeller, r: &Evaluati
 }
 
 /// A click of Move, Copy or Rotate at `p`: the first sets where it moves from (or where the angle starts), the second does it
-/// (Rotate about the work plane's normal `normal`, to the whole degree), and the tool goes back to Modify, as Revit's.
-fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, normal: P3) -> Result<(), String> {
+/// (Rotate about the work plane's normal `normal`, to the whole degree), and the tool goes back to Modify, as Revit's. While an
+/// instance replays (`replaying`), what Move and Rotate move is held in the test placement first, as what a drag moves is; Copy
+/// leaves the originals as they are (`Definition::copy_elements` puts the copies where they are seen).
+fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, normal: P3, replaying: bool) -> Result<(), String> {
     let sub = |a: P3, b: P3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cross = |a: P3, b: P3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -359,12 +361,22 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
         }
         Draw::Move { from: Some(from), copy } => {
             let by = sub(p, *from);
-            if *copy { d.copy_elements(&selection, by, r).map(Some) } else { d.move_elements(&selection, by, r).map(|_| None) }
+            if *copy {
+                d.copy_elements(&selection, by, r).map(Some)
+            } else {
+                if replaying {
+                    d.hold_in_placement(&selection, r);
+                }
+                d.move_elements(&selection, by, r).map(|_| None)
+            }
         }
         Draw::Rotate { centre, start: Some(start) } => {
             let flat = |v: P3| sub(v, [normal[0] * dot(v, normal), normal[1] * dot(v, normal), normal[2] * dot(v, normal)]);
             let (u, v) = (flat(sub(*start, *centre)), flat(sub(p, *centre)));
             let degrees = dot(cross(u, v), normal).atan2(dot(u, v)).to_degrees().round();
+            if replaying {
+                d.hold_in_placement(&selection, r);
+            }
             d.rotate_elements(&selection, *centre, normal, degrees, r).map(|_| None)
         }
         _ => return Ok(()),
@@ -388,7 +400,8 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
 
 /// The modelling view, `size` points, over definition `d` evaluated with `values` on `project`, the axes it takes for the
 /// project's (the family's own, or a replayed instance's: `FamilyEditor::project`), what is `hidden` for now neither drawn
-/// nor picked.
+/// nor picked. While it replays an instance (`replaying`), a point or a shape handle moved is held in the test placement first
+/// (`Definition::hold_in_placement`), so it moves the instance's frame and never the family's own.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show(
     ui: &mut Ui,
@@ -397,6 +410,7 @@ pub(crate) fn show(
     m: &mut Modeller,
     values: &BTreeMap<String, Val>,
     project: Frame,
+    replaying: bool,
     size: egui::Vec2,
     hidden: &Hidden,
 ) {
@@ -480,12 +494,18 @@ pub(crate) fn show(
                         );
                         to = frame.point([p.0, p.1, from[2]]);
                     }
+                    if replaying {
+                        d.hold_in_placement(std::slice::from_ref(&id), &r);
+                    }
                     let _ = d.move_point(&id, &r, to);
                 }
             }
             Drag::Axis(id, k, from, start) => {
                 if let Some(by) = cam.along(k, start, px(from), px(now)) {
                     let to = gizmo_end(start, k, by);
+                    if replaying {
+                        d.hold_in_placement(std::slice::from_ref(&id), &r);
+                    }
                     let _ = d.move_point(&id, &r, to);
                 }
             }
@@ -566,7 +586,7 @@ pub(crate) fn show(
         let work_plane = m.work_plane.clone();
         if let Draw::Move { .. } | Draw::Rotate { .. } = m.tool {
             if let Some(p) = target.position
-                && let Err(e) = transform_click(d, m, &r, p, plane.z)
+                && let Err(e) = transform_click(d, m, &r, p, plane.z, replaying)
             {
                 ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
             }

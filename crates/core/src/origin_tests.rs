@@ -187,6 +187,72 @@ fn a_family_is_placed_by_where_the_planes_that_define_its_origin_cross() {
 }
 
 #[test]
+fn a_plan_finds_the_heights_of_a_copy_with_no_values_of_its_own_where_it_stands() {
+    // A board whose family's origin is raised 1500 by a plane square to z, its one form from 1500 to 1530: a copy placed on
+    // level 1 stands from 0 to 30, under the plan's cut plane at 1200, and the plan draws it, as it does a copy with a value of
+    // its own. By the family's heights over the insertion point, 1500 to 1530, it would stand over the cut plane, left out.
+    // So with a cabinet 900 tall turned upside down at 1500 (as IFC import tilts a proxy, with no values of its own): it hangs
+    // from 1500 down to 600, through the cut plane, and is drawn; upright, it would stand from 1500 to 2400.
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Board", "category": "furniture", "types": {"A": {}},
+               "forms": [{"profile": [[0, 0], [600, 0], [600, 400], [0, 400]], "from": 1500, "to": 1530}]}),
+    );
+    run(&mut s, "family", json!({"name": "Board", "ref_planes": origin_planes([0.0, 0.0, 1500.0])}));
+    assert_eq!(s.model.families["Board"].origin(), [0.0, 0.0, 1500.0]);
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Cabinet", "category": "furniture", "types": {"A": {}},
+               "forms": [{"profile": [[0, 0], [600, 0], [600, 400], [0, 400]], "to": 900}]}),
+    );
+    let board = id_of(&run(&mut s, "component", json!({"family": "Board", "at": [1000, 1000]})));
+    let cabinet = id_of(&run(&mut s, "component", json!({"family": "Cabinet", "at": [3000, 1000], "offset": 1500})));
+    let mut m = (*s.model).clone();
+    if let Some(Element::Component(c)) = m.elements.get_mut(cabinet) {
+        c.tilt = Some([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0]]);
+    }
+    s.model = std::sync::Arc::new(m);
+    let span = |id: Id| {
+        let zs: Vec<f64> =
+            s.model.component_pieces(component(&s.model, id)).iter().flat_map(|p| p.tris.iter().flatten()).map(|q| q[2]).collect();
+        (zs.iter().copied().fold(f64::INFINITY, f64::min), zs.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+    };
+    let near = |(lo, hi): (f64, f64), want: (f64, f64)| (lo - want.0).abs() < 1e-6 && (hi - want.1).abs() < 1e-6;
+    assert!(near(span(board), (0.0, 30.0)), "the board stands where its origin puts it: {:?}", span(board));
+    assert!(near(span(cabinet), (600.0, 1500.0)), "the cabinet hangs upside down: {:?}", span(cabinet));
+    let level = s.model.levels()[0].0;
+    let view = crate::render::View { angle: 0.0, scale: 0.1, cx: 2000.0, cy: 1000.0, width: 1000, height: 600 };
+    let drawn: Vec<Id> = crate::render::draw(&s.model, level, view).owners.into_iter().flatten().collect();
+    assert!(drawn.contains(&board), "the board, under the cut plane, is drawn: {drawn:?}");
+    assert!(drawn.contains(&cabinet), "the cabinet, through the cut plane, is drawn: {drawn:?}");
+}
+
+#[test]
+fn a_copy_with_no_values_of_its_own_on_the_cut_plane_is_in_the_plan_as_its_build_is() {
+    // A plate from 29.6 to 59.6 in a family whose origin a plane raises to 29.7, placed 1200.1 over level 1: its bottom is on
+    // the plan's cut plane at 1200, where in floats its build puts it a hair under (1200.1 - 29.7 is 1170.3999999999999, and
+    // 29.6 over that 1199.9999999999998), so the plan cuts it. The heights a plan finds it by are worked out as its build's,
+    // to the bit: by heights over its insertion point (1200.1 + (29.6 - 29.7) is 1200) the plan drawn among what may show in
+    // it would leave it out while the plan drawn among every element cuts it, which a test build holds equal.
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Plate", "category": "furniture", "types": {"A": {}},
+               "forms": [{"profile": [[0, 0], [600, 0], [600, 400], [0, 400]], "from": 29.6, "to": 59.6}]}),
+    );
+    run(&mut s, "family", json!({"name": "Plate", "ref_planes": origin_planes([0.0, 0.0, 29.7])}));
+    let plate = id_of(&run(&mut s, "component", json!({"family": "Plate", "at": [1000, 1000], "offset": 1200.1})));
+    let level = s.model.levels()[0].0;
+    let view = crate::render::View { angle: 0.0, scale: 0.1, cx: 1300.0, cy: 1200.0, width: 600, height: 400 };
+    let drawn: Vec<Id> = crate::render::draw(&s.model, level, view).owners.into_iter().flatten().collect();
+    assert!(drawn.contains(&plate), "the plate, a hair under the cut plane as built, is cut: {drawn:?}");
+}
+
+#[test]
 fn an_adaptive_family_has_no_insertion_point_to_move() {
     let mut f = crate::family::Family { adaptive: Some(crate::adaptive::four_point_panel()), ..Default::default() };
     f.planes.extend(origin_planes([100.0, 0.0, 0.0]).into_iter().map(|p| serde_json::from_value::<crate::family::RefPlane>(p).unwrap()));

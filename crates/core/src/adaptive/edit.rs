@@ -10,7 +10,18 @@ use super::{
 use crate::family::{Expr, PlaneRef, Planes, REF_LEVEL};
 use crate::geom::{P2, SelectBox};
 use crate::view3d::{P3, add, dot, mul, sub};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// `placement` with each frame, binding and point host under the number `to` gives its number, those it gives none left out.
+fn renumber(placement: &Placement, to: impl Fn(u32) -> Option<u32>) -> Placement {
+    Placement {
+        frames: placement.frames.iter().filter_map(|(k, f)| Some((to(*k)?, *f))).collect(),
+        context: placement.context.clone(),
+        bindings: placement.bindings.iter().filter_map(|(k, b)| Some((to(*k)?, b.clone()))).collect(),
+        handles: placement.handles.clone(),
+        hosts: placement.hosts.iter().filter_map(|(k, h)| Some((to(*k)?, *h))).collect(),
+    }
+}
 
 /// What the pointer is over in a picture of an evaluation.
 #[derive(Clone, Debug, PartialEq)]
@@ -366,7 +377,7 @@ impl Definition {
     }
 
     /// Takes point `id`'s number away, if it is a placement point, closing up the numbers after it and the test placement's
-    /// frames; the number it had.
+    /// frames, bindings and point hosts; the number it had.
     fn unnumber(&mut self, id: &str) -> Result<Option<u32>, String> {
         let node = self.nodes.iter().find(|n| n.id == id).ok_or_else(|| format!("No element `{id}`"))?;
         let Operation::Point { host: Host::Adaptive { number, .. }, .. } = node.operation else { return Ok(None) };
@@ -377,11 +388,11 @@ impl Definition {
                 *k -= 1;
             }
         }
-        self.preview.frames = std::mem::take(&mut self.preview.frames)
-            .into_iter()
-            .filter(|(k, _)| *k != number)
-            .map(|(k, f)| (if k > number { k - 1 } else { k }, f))
-            .collect();
+        self.preview = renumber(&self.preview, |k| match k.cmp(&number) {
+            std::cmp::Ordering::Less => Some(k),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(k - 1),
+        });
         Ok(Some(number))
     }
 
@@ -413,7 +424,8 @@ impl Definition {
     }
 
     /// Placement point `id` numbered `number`, as typing it in Revit does: the point that had it takes `id`'s, the two
-    /// swapping (with their frames in the test placement). Numbers run 1 to the number of placement points.
+    /// swapping (with their frames, bindings and point hosts in the test placement). Numbers run 1 to the number of placement
+    /// points.
     pub fn set_number(&mut self, id: &str, number: u32) -> Result<(), String> {
         let from = self.number(id).ok_or_else(|| format!("`{id}` is not a placement point"))?;
         let count = self.next_number() - 1;
@@ -429,14 +441,60 @@ impl Definition {
                 }
             }
         }
-        let (a, b) = (self.preview.frames.remove(&from), self.preview.frames.remove(&number));
-        if let Some(f) = a {
-            self.preview.frames.insert(number, f);
-        }
-        if let Some(f) = b {
-            self.preview.frames.insert(from, f);
-        }
+        self.preview = renumber(&self.preview, |k| {
+            Some(if k == from {
+                number
+            } else if k == number {
+                from
+            } else {
+                k
+            })
+        });
         Ok(())
+    }
+
+    /// Its placement points' ids and numbers.
+    fn numbers(&self) -> impl Iterator<Item = (&str, u32)> + '_ {
+        self.nodes.iter().filter_map(|n| match &n.operation {
+            Operation::Point { host: Host::Adaptive { number, .. }, .. } => Some((n.id.as_str(), *number)),
+            _ => None,
+        })
+    }
+
+    /// `placement`, a test placement of `old` (this definition before its points were renumbered or made something else),
+    /// numbered as this definition numbers its points: each frame, binding and point host goes to the number its point has
+    /// here, and those of points that are no longer placement points are left out, as are the shape handles of points that are
+    /// no longer shape handles.
+    pub fn renumbered(&self, old: &Definition, placement: &Placement) -> Placement {
+        let was: BTreeMap<u32, &str> = old.numbers().map(|(id, k)| (k, id)).collect();
+        let here: BTreeMap<&str, u32> = self.numbers().collect();
+        let mut out = renumber(placement, |k| was.get(&k).and_then(|id| here.get(id)).copied());
+        out.handles.retain(|id, _| self.point_type(id) == Some(PointType::ShapeHandle));
+        out
+    }
+
+    /// While an instance is replayed in the family's document: the placement points and shape handles among `ids` and what
+    /// moves with them (as [`Definition::move_elements`] takes them) that the test placement holds no frame of, held in it
+    /// where they stand in `evaluation`, so that moving them moves the instance's frames and never the family's own.
+    pub fn hold_in_placement(&mut self, ids: &[String], evaluation: &Evaluation) {
+        let taken = self.closure(ids);
+        let moving: BTreeSet<String> = self.free_points(&taken).map(|n| n.id.clone()).collect();
+        let i = evaluation.instance;
+        let Definition { nodes, preview, .. } = self;
+        for n in nodes.iter().filter(|n| moving.contains(&n.id)) {
+            match &n.operation {
+                // Where the evaluation has it without a frame of its own: the family's.
+                Operation::Point { host: Host::Adaptive { number, frame, .. }, .. } => {
+                    preview.frames.entry(*number).or_insert(*frame);
+                }
+                // Where the family has it in the instance's axes.
+                Operation::Point { host: Host::Handle { frame, .. }, .. } => {
+                    let at = Frame { origin: i.point(frame.origin), x: i.vector(frame.x), y: i.vector(frame.y), z: i.vector(frame.z) };
+                    preview.handles.entry(n.id.clone()).or_insert(at);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// A line through `points` in order (two make a line, more a polyline, `closed` back to the first); its id.
@@ -553,13 +611,22 @@ impl Definition {
         let Operation::Point { host, transform } = &mut node.operation else { return Err(format!("`{id}` is not a point")) };
         match host {
             Host::World { frame, .. } => frame.origin = add(frame.origin, by),
-            Host::Adaptive { number, frame, .. } => match self.preview.frames.get_mut(number) {
-                Some(f) => f.origin = add(f.origin, by),
-                None => frame.origin = add(frame.origin, by),
-            },
+            Host::Adaptive { number, frame, .. } => {
+                // Moved off the divided surface's node it stood on, it lets go of it, as `adaptive_move` has it in the project; one
+                // that stays where it is (the centre of a Rotate, a Move by nothing) keeps it.
+                if norm(by) > 1e-6 {
+                    self.preview.hosts.remove(number);
+                }
+                match self.preview.frames.get_mut(number) {
+                    Some(f) => f.origin = add(f.origin, by),
+                    None => frame.origin = add(frame.origin, by),
+                }
+            }
+            // A shape handle the test placement holds no frame of stands where the instance's axes put its own: moved by `by`
+            // in the placement, its own frame moves by `by` taken back through them.
             Host::Handle { frame, .. } => match self.preview.handles.get_mut(&node.id) {
                 Some(f) => f.origin = add(f.origin, by),
-                None => frame.origin = add(frame.origin, by),
+                None => frame.origin = add(frame.origin, evaluation.instance.inverse_vector(by)),
             },
             Host::Frame { point } | Host::Plane { point, .. } => {
                 let host = evaluation.values.get(point.as_str()).and_then(|v| match v {
@@ -722,9 +789,51 @@ impl Definition {
                 *name = format!("Adaptive point {next}");
             }
         }
+        // A copy of a point the test placement holds a frame of (a shape handle one it was dragged to) takes it, under its own
+        // number or id, so it starts where the original is seen.
+        for (was, id) in &names {
+            let number_was = self.number(was);
+            let Some(Node { operation: Operation::Point { host, .. }, .. }) = self.nodes.iter().find(|n| &n.id == id) else { continue };
+            match host {
+                Host::Adaptive { number, .. } => {
+                    if let Some(f) = number_was.and_then(|k| self.preview.frames.get(&k)).copied() {
+                        self.preview.frames.insert(*number, f);
+                    }
+                }
+                Host::Handle { .. } => {
+                    if let Some(f) = self.preview.handles.get(was).copied() {
+                        self.preview.handles.insert(id.clone(), f);
+                    }
+                }
+                _ => {}
+            }
+        }
         // Evaluated again on the axes `evaluation` takes for the project's, so the copies move as they were seen.
         let moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
         self.move_elements(&made, by, &moved)?;
+        // The family's frame of a copied placement point that took a test frame, and of a copied shape handle: the original's
+        // own frame moved by `by` taken back through the instance's axes as `evaluation` has them, so the family has it beside
+        // the original as it was seen (its offsets applied once, on top) and the placement points' best fit, the instance's axes,
+        // stays as it was. A placement point with no test frame stands on its own frame, which `move_point` moved.
+        let step = evaluation.instance.inverse_vector(by);
+        let own = |nodes: &[Node], was: &str| {
+            nodes.iter().find(|n| n.id == was).and_then(|n| match &n.operation {
+                Operation::Point { host: Host::Adaptive { frame, .. } | Host::Handle { frame, .. }, .. } => Some(frame.origin),
+                _ => None,
+            })
+        };
+        let framed = &self.preview.frames;
+        for (was, id) in &names {
+            let Some(from) = own(&self.nodes, was) else { continue };
+            let back = add(from, step);
+            match self.nodes.iter_mut().find(|n| &n.id == id).map(|n| &mut n.operation) {
+                Some(Operation::Point { host: Host::Adaptive { number, frame, .. }, .. }) if framed.contains_key(number) => {
+                    frame.origin = back
+                }
+                Some(Operation::Point { host: Host::Handle { frame, .. }, .. }) => frame.origin = back,
+                _ => {}
+            }
+        }
         Ok(made)
     }
 

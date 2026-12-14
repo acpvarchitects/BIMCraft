@@ -748,6 +748,47 @@ fn each_view_keeps_its_frame_while_another_is_shown() {
     assert_ne!(at(&h), before, "Zoom to Fit fits it to the family as it is now");
 }
 
+/// An elevation measures across from where the room begins: far box B, west, deleted in the Front elevation moves where the
+/// room begins, and the frame kept moves with it, so what stays stands still on screen.
+#[test]
+fn what_stays_stands_still_in_an_elevation_when_the_room_shrinks_on_its_side() {
+    let mut h = far_b();
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    let at = |h: &Harness<BimApp>| editor(h).views.screen_of([300.0, 300.0, 0.0]).unwrap();
+    let before = at(&h);
+    pick(&mut h, &[Picked::Form(1)]);
+    assert!(h.state_mut().family_find_action("Delete"));
+    h.run();
+    h.run();
+    assert_eq!(family(&h).forms.len(), 1, "{}", status(&h));
+    let now = at(&h);
+    assert!((now.x - before.x).abs() < 0.5 && (now.y - before.y).abs() < 0.5, "box A stays where it was: {before:?} then {now:?}");
+}
+
+/// Previous Pan/Zoom in an elevation whose room has shrunk on its side since the step: what stays comes back where it stood
+/// before the zoom, not as far off as the room's start moved.
+#[test]
+fn previous_pan_zoom_in_an_elevation_comes_back_where_it_was_after_the_room_shrank_on_its_side() {
+    let mut h = far_b();
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    let at = |h: &Harness<BimApp>| editor(h).views.screen_of([300.0, 300.0, 0.0]).unwrap();
+    let before = at(&h);
+    ed(&mut h).zoom_out();
+    h.run();
+    h.run();
+    assert_ne!(at(&h), before, "Zoom Out moves it");
+    pick(&mut h, &[Picked::Form(1)]);
+    assert!(h.state_mut().family_find_action("Delete"));
+    h.run();
+    h.run();
+    assert_eq!(family(&h).forms.len(), 1, "{}", status(&h));
+    ed(&mut h).previous_zoom();
+    h.run();
+    h.run();
+    let now = at(&h);
+    assert!((now.x - before.x).abs() < 0.5 && (now.y - before.y).abs() < 0.5, "back where it was: {before:?} then {now:?}");
+}
+
 /// A family grown past the frame while nothing is dragged (here far box B brought back by Undo, as a file reloaded or a form
 /// sketched far off in a family that began empty would) is fitted again, so what it takes up is in sight.
 #[test]

@@ -198,6 +198,60 @@ fn a_model_lines_end_grip_in_an_elevation_keeps_it_on_its_plane() {
     assert!(now.start[1].abs() < 1e-6, "still on Center (Front/Back): {now:?}");
 }
 
+/// An end that sets where an elevation's room begins (far west, past the room's own start) dragged further west: it goes as
+/// far as the hand, not to and fro, though the room's start moves with it under the frame the drag reads the hand through;
+/// let go, the frame catches up with the room's start, so what the drag left alone stands where it stood.
+#[test]
+fn an_end_that_sets_where_an_elevations_room_begins_follows_the_hand() {
+    let (mut h, _) = open(BOX, "Box");
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    draw(&mut h, [-1400.0, 0.0, 200.0], [300.0, 0.0, 900.0]);
+    let was = editor(&h).model_lines[0].clone();
+    let (a, b) = (editor(&h).views.screen_of([0.0, 0.0, 0.0]).unwrap(), editor(&h).views.screen_of([1000.0, 0.0, 0.0]).unwrap());
+    let mm_per_px = 1000.0 / f64::from(b.x - a.x);
+    let grip = grip_at(&h, was.start).expect("its start's grip");
+    let end = editor(&h).views.screen_of(was.end).unwrap();
+    drag_screen(&mut h, grip, grip + vec2(-40.0, 0.0), PointerButton::Primary);
+    h.run();
+    let now = editor(&h).model_lines[0].clone();
+    let there = editor(&h).views.screen_of(now.end).unwrap();
+    assert!(end.distance(there) < 0.5, "let go, its end stands where it stood: {end:?} then {there:?}");
+    let moved = was.start[0] - now.start[0];
+    assert!((moved - 40.0 * mm_per_px).abs() < 0.1 * 40.0 * mm_per_px, "west as far as the hand: {moved} mm, {mm_per_px} mm a point");
+    assert_eq!(now.end, was.end, "its end stays");
+}
+
+#[test]
+fn a_view_fitted_afresh_while_an_end_is_held_stays_put_when_it_is_let_go() {
+    let (mut h, _) = open(BOX, "Box");
+    view(&mut h, Some(Which::Elevation(Side::Front)));
+    draw(&mut h, [-1400.0, 0.0, 200.0], [300.0, 0.0, 900.0]);
+    let was = editor(&h).model_lines[0].clone();
+    let grip = grip_at(&h, was.start).expect("its start's grip");
+    h.hover_at(grip);
+    h.run();
+    h.event(Event::PointerButton { pos: grip, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run();
+    let to = grip + vec2(-40.0, 0.0);
+    for t in [0.25, 0.5, 0.75, 1.0] {
+        h.hover_at(grip + (to - grip) * t);
+        h.run();
+    }
+    // The window resized under the held end: the view is fitted afresh, to where the family's origin stands now. Held, the
+    // frame then stays as it is, and the end that does not move may stand off it until the drag is let go.
+    h.set_size(egui::vec2(1700.0, 1200.0));
+    h.run();
+    let end = editor(&h).views.screen_of(was.end).unwrap();
+    h.run();
+    h.run();
+    h.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run();
+    h.run();
+    assert_ne!(editor(&h).model_lines[0].start, was.start, "the start moved");
+    let there = editor(&h).views.screen_of(was.end).unwrap();
+    assert!(end.distance(there) < 0.5, "let go, the view is as it was fitted: its end at {end:?} then {there:?}");
+}
+
 #[test]
 fn a_pinned_model_line_shows_no_grips() {
     let (mut h, _) = open(BOX, "Box");
