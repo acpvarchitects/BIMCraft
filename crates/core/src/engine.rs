@@ -1016,6 +1016,12 @@ impl Session {
                 if let Some(c) = self.model.nested_changes_since(Some(&before)) {
                     self.model_mut().apply_nested(c);
                 }
+                #[cfg(test)]
+                assert!(
+                    self.model.nested_changes().is_none(),
+                    "updating the shared nested elements affected by `{}` disagrees with a full update",
+                    cmd.id
+                );
                 // What was made or changed must be as a sketch of it solves too (an outline that is simple), which a file
                 // from before may break; Insert from File brings in what it finds.
                 // (Before the check, which would name a bow tie of no area by that, not by what to redraw.)
@@ -1103,6 +1109,12 @@ impl Session {
                 if let Some(c) = self.model.nested_changes_since(Some(&before)) {
                     self.model_mut().apply_nested(c);
                 }
+                #[cfg(test)]
+                assert!(
+                    self.model.nested_changes().is_none(),
+                    "updating the shared nested elements affected by `{}` disagrees with a full update",
+                    name
+                );
                 self.model.check().and_then(|()| crate::cowork::leased(self, &before)).map(|()| v)
             });
         match result {

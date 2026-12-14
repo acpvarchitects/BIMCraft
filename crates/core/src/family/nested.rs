@@ -1066,28 +1066,42 @@ impl Family {
     /// family that isn't shared keeps what it nests to itself), as Revit makes elements of them in a project. One whose
     /// `visible` leaves it out, or that doesn't work out, isn't there.
     pub fn shared_instances(&self, values: &BTreeMap<String, Val>) -> Vec<SharedInstance> {
-        self.shared_instances_whole(values).unwrap_or_else(|partial| partial)
+        self.shared_instances_whole(values).0
     }
 
-    /// The shared instances, returning the partial result as an error if values, placement or the build budget fail.
-    pub(crate) fn shared_instances_whole(&self, values: &BTreeMap<String, Val>) -> Result<Vec<SharedInstance>, Vec<SharedInstance>> {
-        let mut out = Vec::new();
-        if self.shared_into(values, &mut out, &mut Meter::default(), MAX_NESTING + 1) { Ok(out) } else { Err(out) }
+    /// The shared instances and the paths whose values or placement could not be evaluated or whose build budget ran out.
+    /// An empty path represents a flexing failure for the whole family. A project keeps existing elements under failed paths.
+    pub(crate) fn shared_instances_whole(&self, values: &BTreeMap<String, Val>) -> (Vec<SharedInstance>, Vec<Vec<Guid>>) {
+        let (mut out, mut failed) = (Vec::new(), Vec::new());
+        self.shared_into(values, &mut out, &mut failed, &mut Meter::default(), MAX_NESTING + 1);
+        (out, failed)
     }
 
-    /// Add the shared instances to `out` and report whether every instance could be evaluated.
-    fn shared_into(&self, values: &BTreeMap<String, Val>, out: &mut Vec<SharedInstance>, meter: &mut Meter, depth: usize) -> bool {
+    /// Add the shared instances to `out` and the paths that could not be evaluated to `failed`.
+    fn shared_into(
+        &self,
+        values: &BTreeMap<String, Val>,
+        out: &mut Vec<SharedInstance>,
+        failed: &mut Vec<Vec<Guid>>,
+        meter: &mut Meter,
+        depth: usize,
+    ) {
         if depth == 0 || self.nested_instances.is_empty() {
-            return true;
+            return;
         }
-        let Ok(flexed) = self.flexed(values) else { return false };
-        let mut whole = true;
+        let Ok(flexed) = self.flexed(values) else {
+            failed.push(Vec::new());
+            return;
+        };
         for (i, inst) in flexed.nested_instances.iter().enumerate() {
             let (nested, own, placed) = match flexed.placed_instance(i, values) {
                 Ok(Some(placed)) => placed,
                 Ok(None) => continue,
                 Err(_) => {
-                    whole = false;
+                    let (family, _) = flexed.chosen(inst, values);
+                    if flexed.nested_family(family).is_none_or(|n| n.family.shared) {
+                        failed.push(vec![inst.guid]);
+                    }
                     continue;
                 }
             };
@@ -1096,7 +1110,8 @@ impl Family {
                 continue;
             }
             if meter.spend().is_err() {
-                return false;
+                failed.extend(flexed.nested_instances[i..].iter().map(|n| vec![n.guid]));
+                return;
             }
             let to = |p: P2| {
                 let q = placed.point([p.0, p.1, 0.0]);
@@ -1112,8 +1127,9 @@ impl Family {
                 axes: [placed.x, placed.y, placed.z],
                 marks,
             });
-            let mut inner = Vec::new();
-            whole &= nested.shared_into(&own, &mut inner, meter, depth - 1);
+            let (mut inner, mut inner_failed) = (Vec::new(), Vec::new());
+            nested.shared_into(&own, &mut inner, &mut inner_failed, meter, depth - 1);
+            failed.extend(inner_failed.into_iter().map(|f| std::iter::once(inst.guid).chain(f).collect()));
             out.extend(inner.into_iter().map(|s| SharedInstance {
                 path: std::iter::once(inst.guid).chain(s.path).collect(),
                 origin: placed.point(s.origin),
@@ -1122,7 +1138,6 @@ impl Family {
                 ..s
             }));
         }
-        whole
     }
 
     /// Its nested instances' plan marks, sized by `values`, for those that stand upright on a level plane.

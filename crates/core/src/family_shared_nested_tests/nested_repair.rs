@@ -1,4 +1,4 @@
-use super::{cabinet, nested, run};
+use super::{cabinet, cabinet_with, handle, nested, run};
 use crate::central::{Batch, Central};
 use crate::cowork::{self, Delta};
 use crate::engine::Session;
@@ -220,4 +220,72 @@ fn central_does_not_conflict_on_the_derived_part_of_independent_edits() {
     let Some(Element::Nested(after)) = head.elements.get(part_guid) else { panic!("the shared handle survives both edits") };
     // The host is rotated 90 degrees. Both its +30 world x move and the child's +50 local y move survive.
     assert!((after.origin[0] - (before.origin[0] - 20.)).abs() < 1e-6, "{:?}", after.origin);
+}
+
+#[test]
+fn nested_review_modify_applies_to_the_host_once_in_a_mixed_selection() {
+    let (mut s, host) = cabinet(true);
+    let (part, before) = nested(&s.model).pop().unwrap();
+    let steps = s.steps(false).len();
+    run(&mut s, "modify", json!({"ids": [part, host], "offset": 350}));
+    assert_eq!(s.steps(false).len(), steps + 1);
+    let (now, after) = nested(&s.model).pop().unwrap();
+    assert_eq!(part, now);
+    assert_eq!(after.origin[2], before.origin[2] + 350.0);
+    run(&mut s, "undo", json!({}));
+    assert_eq!(nested(&s.model), [(part, before)]);
+}
+
+#[test]
+fn nested_review_mixed_pin_survives_reload_on_the_host_only() {
+    let (mut s, host) = cabinet(true);
+    let (part, _) = nested(&s.model).pop().unwrap();
+    let (h, p) = (s.model.guid(host), s.model.guid(part));
+    run(&mut s, "pin", json!({"ids": [part, host]}));
+    let (read, left) = Model::read(&s.model.to_json().unwrap()).unwrap();
+    assert!(left.is_empty());
+    assert!(read.pinned.contains(&h));
+    assert!(!read.pinned.contains(&p));
+}
+
+#[test]
+fn nested_review_an_occurrence_lease_does_not_block_its_host_but_a_host_lease_does() {
+    let (mut s, host) = cabinet(true);
+    let (part, _) = nested(&s.model).pop().unwrap();
+    s.author = Some("Bo".into());
+    s.held.insert(s.model.guid(part), "Ana".into());
+    let by = json!({"ids": [host], "by": [20, 0]});
+    run(&mut s, "move", by.clone());
+    s.held.insert(s.model.guid(host), "Ana".into());
+    let error = s.execute("move", &by).unwrap_err();
+    assert!(error.contains("Ana") && error.contains(&host.to_string()), "{error}");
+}
+
+#[test]
+fn nested_review_the_embedded_omniclass_survives_a_same_named_project_override() {
+    let mut definition = handle(true);
+    definition["omniclass"] = json!({"number": "23.40.20", "title": "Hardware"});
+    let (mut s, _) = cabinet_with(definition);
+    let (part, _) = nested(&s.model).pop().unwrap();
+    s.model_mut().families.get_mut("Handle").unwrap().omniclass = None;
+    let direct = run(&mut s, "component", json!({"family": "Handle", "type": "Lever", "at": [8000, 0]}))["id"].as_u64().unwrap();
+    let info = |id| crate::commands::element_json(&s.model, id);
+    assert!(info(direct).get("omniclass").is_none());
+    assert_eq!(info(part)["omniclass"]["number"], "23.40.20");
+}
+
+#[test]
+fn nested_review_a_failed_handle_does_not_hide_its_valid_sibling_after_reload() {
+    let (mut s, host) = cabinet(true);
+    let (first, _) = nested(&s.model).pop().unwrap();
+    run(&mut s, "family", json!({"name": "Cabinet", "nested_instance": {"family": "Handle", "type": "Lever", "at": [200, 80]}}));
+    let (sibling, expected) = nested(&s.model).into_iter().find(|(id, _)| *id != first).unwrap();
+    let guid = s.model.guid(sibling);
+    let tag = run(&mut s, "tag", json!({"ids": [sibling]}))["ids"][0].as_u64().unwrap();
+    let tag_guid = s.model.guid(tag);
+    s.model_mut().families.get_mut("Cabinet").unwrap().nested_instances[0].at[0] = serde_json::from_value(json!("1 / 0")).unwrap();
+    let (read, _) = Model::read(&s.model.to_json().unwrap()).unwrap();
+    assert_eq!(read.guid(host), s.model.guid(host));
+    assert_eq!(read.elements.get(guid), Some(&Element::Nested(expected)));
+    assert!(matches!(read.elements.get(tag_guid), Some(Element::Tag(t)) if t.host == guid));
 }

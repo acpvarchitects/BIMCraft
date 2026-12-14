@@ -283,7 +283,7 @@ msgstr "Instalacja elektryczna – zasilanie"
 
 #: crates/core/src/commands.rs:20888
 #: crates/core/src/commands.rs:20916
-#: crates/core/src/commands.rs:27124
+#: crates/core/src/commands.rs:27127
 msgid "Elevation"
 msgstr "Widok elewacji"
 
@@ -739,7 +739,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:6098
 #: crates/core/src/commands.rs:6133
-#: crates/core/src/engine.rs:1543
+#: crates/core/src/engine.rs:1555
 #: crates/core/src/title_starters.rs:35
 #: crates/core/src/title_starters.rs:55
 #: crates/core/src/title_starters.rs:75
@@ -848,7 +848,7 @@ msgid "Seat Height"
 msgstr "Wysokość siedziska"
 
 #: crates/core/src/commands.rs:20776
-#: crates/core/src/commands.rs:27123
+#: crates/core/src/commands.rs:27126
 #: crates/core/src/schedule.rs:721
 #: crates/core/src/schedule.rs:740
 msgid "Section"

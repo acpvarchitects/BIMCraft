@@ -2137,25 +2137,27 @@ view, as it does over a form. FORMAT 18 says an older build would leave both fie
 T6b (`nested_elements.rs`, `Family::shared_instances` in `family/nested.rs`). As in Revit, each component whose family places
 an instance of a shared nested family exposes that instance as an element of its own (`Element::Nested`, a `NestedElement`),
 and so does each shared instance placed inside a shared nested family, reached through shared ones only; an instance of a
-family that isn't shared stays part of its host and nothing more. It is derived from its host and never written to a file:
-`Model::sync_nested` (after every command, in the engine beside the library's sync, and when `Model::read` opens a file)
-makes one for each such instance, brings what it says of its host up to date (its family and type, the host's level, its
-family's axes in the model, left-handed under a mirrored host) and takes away those whose instance is gone, with the tags on
-them. It is named by `host` (the component's GUID) and `path` (the GUIDs of the nested instances from the host's family down
-to it); its GUID is worked out from those (`nested_elements::guid_of`), so a tag or anything else that holds it finds it
-after the file is saved and opened again, and FORMAT is unchanged; its id is given anew each time, as an element from
-another file's may be. Its geometry is its host's: each piece says which shared instance it is part of (`Piece::nested`),
-and `Model::nested_pieces` reads the host's pieces that are its own. Its values and its class are its family's as its host's
-family nests it, with what each host on the way binds (`Model::nested_definition`, `Family::nested_values`), never a family of
-the project's that has the same name: schedules, the element's reply and IFC read them there.
+family that isn't shared stays part of its host and nothing more. The project file stores the host and its family definition. When a project opens, `Model::sync_nested` derives a
+separate element for each shared occurrence. It has a family, a type, the host's level and its own axes in the model.
+Mirroring the host makes those axes left-handed.
 
-After a command that changed elements only, only the components it touched, and those pointing at what it touched (their level,
-the plane or face they stand on), are worked out again (`Model::nested_changes_since`); a family or a setting changed, every
-component is. With 401 cabinets each with a shared handle, a debug build took 0.9 ms for a whole pass; a move of one cabinet,
-which now works out that one, took 10.6 ms in all, about what placing a note took (10.3 ms), which works out none. Where a host's shared instances can't be worked out for now (its
-family's values or a nested instance's place fail, or the nested builds run out: `Family::shared_instances_whole`), its
-elements and the tags on them are kept as they were; only an instance that is really gone, or its `visible` off, takes its
-element away.
+The element's GUID comes from the component's GUID and the path of instance GUIDs down through the nested families
+(`nested_elements::guid_of`). Its numeric ID can change on reload. Tags use the GUID to find the same part again.
+The part draws its share of the host's geometry through `Piece::nested` and `Model::nested_pieces`. Element queries,
+schedules and IFC follow the path through the host's definition and parameter bindings (`Model::nested_definition`
+and `Family::nested_values`). A project family with the same name can have different values and classification.
+
+After an element edit, `Model::nested_changes_since` updates the changed components, the hosts of changed shared parts
+and the components that refer directly to the changed level, plane or face. Family and project setting changes can
+affect all components. In tests, the engine compares this update with a full pass after each command. A separate
+regression test counts how many components the scoped update visits during an unrelated wall edit and a host move.
+
+If a shared instance fails to evaluate, its last valid elements and tags remain in place while its siblings update.
+`Family::shared_instances_whole` records the affected paths. If the host's own values fail, its remaining instances
+keep their elements. Removing an instance or hiding it still removes its elements once the family evaluates.
+The file reader keeps the tag GUID while a part cannot be built. If the part is restored in memory, the tag
+reconnects to it. Opening a project and applying a Co-Work snapshot also check the whole model. Those checks can
+still refuse a project with an invalid family or a missing tag target.
 
 - **Selection.** A plan draws it as part of its host, which owns the primitives; the drawing lists it beside them
   (`render::NestedPick`: the outlines of its solids, and the lines of its plan symbols, so a family of symbols alone is
@@ -2190,15 +2192,14 @@ element away.
   Multiline Text carries its line breaks and whitespace in `IfcText`. Currency travels as an exact signed four-place
   decimal in `IfcText`. Embedded Image values are portable in native families. Generic IFC reimport stores scalar
   family properties as project parameters, whose text fields hold up to 256 characters.
-- **Edits.** It goes with its host: a move, a rotation or a mirror of the host takes it along, and deleting the host deletes
-  it and its tags. Moved, turned, mirrored, deleted, changed (`modify`), pinned or copied apart from its host, it is
-  refused, saying it is part of it; named with its host, deleting or copying the host takes it along, and a copy of the host
-  has its own worked out. Copy to Clipboard leaves it and the tags on it out, saying why. Pin the host to keep it
-  in place. A pin saved on a shared occurrence by an older build survives reload and can be removed with Unpin.
-- **Co-Work and Central.** A host sending a guest the whole model sends these elements too, by its ids
-  (`Model::to_json_with_derived`), so the guest's copy holds the host's ids and the next delta fits; a guest works out only
-  their plan marks, which never travel (`cowork::apply`). Central leaves them out of what a batch conflicts by: they follow
-  from their host and its family, which conflict on their own.
+- **Edits.** Move, rotate, mirror or delete the host to take its shared parts with it. An independent edit of a part
+  explains which host to use. When a selection includes both, Modify and Pin act on the host once. A pin saved on a
+  shared part by an older build survives reload and can be removed with Unpin. Copying a host creates new shared
+  parts. Copy to Clipboard omits the derived parts and their tags. Tag the new parts after pasting.
+- **Co-Work and Central.** A whole-project snapshot includes the host's numeric IDs for the shared parts
+  (`Model::to_json_with_derived`). The guest can apply subsequent changes to those IDs and rebuild local plan marks.
+  Leases and Central conflicts apply to the component and the family that define its parts. A shared part by itself
+  does not prevent an edit to its host.
 
 - **Three levels and deeper.** A shared family nested in a shared nested family (a knob on a cabinet's handle) is an
   element too, its path the handle's instance's GUID then the knob's. So each instance inside a nested definition holds a
