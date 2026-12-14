@@ -40,6 +40,8 @@ use crate::view3d::{P3, dot, sub, unit};
 use crate::walls::shape::FacetIndex;
 use crate::walls::{self, Axis, Plane};
 
+mod wall_side;
+
 /// Which face of its element: see the module's notes. In commands and files a word (`"exterior"`) or, for a side,
 /// `{"side": i}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -111,6 +113,26 @@ impl From<FaceRole> for FaceId {
     }
 }
 
+/// The first or last chord of a curved wall at a join. Its corner lies on the tangent, so the
+/// rendered solid can be several millimetres from the cylinder used for developed measurements.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EndChord {
+    pub corner: P2,
+    pub next: P2,
+    pub bottom: f64,
+    pub top: f64,
+    pub(crate) station: f64,
+}
+
+impl EndChord {
+    /// Whether a picked point lies on this span of the wall body.
+    pub fn contains(&self, p: P3, tolerance: f64) -> bool {
+        p[2] >= self.bottom - tolerance
+            && p[2] <= self.top + tolerance
+            && geom::dist_to_segment(P2(p[0], p[1]), self.corner, self.next) <= tolerance
+    }
+}
+
 /// The surface a face lies on, and how `(u, v)` is laid on it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Surface {
@@ -118,10 +140,10 @@ pub enum Surface {
     Plane { origin: P3, u: P3, v: P3, normal: P3 },
     /// A wall's side: `u` along the location line `axis`, the side `off` mm to its left of it, `v` up from `z0`; the way it
     /// faces, left of the line (`out` +1) or right of it (-1); `k`, how much longer the side is than the line (1 on a
-    /// straight wall, the side's radius over the line's on a curved one).
-    Side { axis: Axis, off: f64, z0: f64, out: f64, k: f64 },
+    /// straight wall, the side's radius over the line's on a curved one). `mid` unwraps a curved side about its joined extent.
+    Side { axis: Axis, off: f64, z0: f64, out: f64, k: f64, mid: f64, chords: Vec<EndChord> },
     /// A straight wall side, triangulated in (station, height). Each local plane gives outward displacement.
-    FacetedSide { axis: Axis, off: f64, z0: f64, out: f64, size: P2, facets: Vec<([P2; 3], Plane)> },
+    FacetedSide { axis: Axis, off: f64, z0: f64, out: f64, size: P2, facets: Vec<([P2; 3], Plane)>, authored: Vec<([P2; 3], Plane)> },
     /// A plumb cylinder: its axis in plan, its radius, the angle `u = 0` lies at from the centre, the height of `v = 0`; `u`
     /// is the arc length counter-clockwise, round and round.
     Round { centre: P2, radius: f64, a0: f64, z0: f64 },
@@ -136,20 +158,37 @@ impl Surface {
         piece_at(pieces, |p| &p.0, holes, q).map_or(Plane::flat(0.0), |(p, _)| p.1)
     }
 
-    /// The point at `uv`.
-    pub fn point(&self, uv: P2) -> P3 {
-        self.point_with(uv, walls::shape::facet_plane)
+    /// Joined facets cover exactly the current face. Keep the original displacement outside it so a
+    /// survey in conflict can still be lifted, even after its end has been cut back by a mitre.
+    fn side_plane(&self, uv: P2, index: Option<&FacetIndex>) -> Plane {
+        let Surface::FacetedSide { facets, size, authored, .. } = self else { return Plane::flat(0.0) };
+        if authored.is_empty() {
+            return index.map_or_else(|| walls::shape::facet_plane(facets, *size, uv), |i| i.plane(facets, *size, uv));
+        }
+        let plane = match index {
+            Some(i) => {
+                let hits = i.overlapping([uv.0, uv.1, uv.0, uv.1]);
+                walls::shape::covering_plane(hits.into_iter().filter_map(|j| facets.get(j)), uv)
+            }
+            None => walls::shape::covering_plane(facets.iter(), uv),
+        };
+        plane.unwrap_or_else(|| walls::shape::facet_plane(authored, *size, uv))
     }
 
-    fn point_with(&self, uv: P2, plane: impl FnOnce(&[([P2; 3], Plane)], P2, P2) -> Plane) -> P3 {
+    /// The point at `uv`.
+    pub fn point(&self, uv: P2) -> P3 {
+        self.point_with(uv, None)
+    }
+
+    fn point_with(&self, uv: P2, index: Option<&FacetIndex>) -> P3 {
         match self {
             Surface::Plane { origin, u, v, .. } => std::array::from_fn(|i| origin[i] + u[i] * uv.0 + v[i] * uv.1),
             Surface::Side { axis, off, z0, .. } => {
                 let q = along(axis, uv.0, *off);
                 [q.0, q.1, z0 + uv.1]
             }
-            Surface::FacetedSide { axis, off, z0, out, facets, size } => {
-                let d = plane(facets, *size, uv).at(uv);
+            Surface::FacetedSide { axis, off, z0, out, .. } => {
+                let d = self.side_plane(uv, index).at(uv);
                 let q = along(axis, uv.0, off + out * d);
                 [q.0, q.1, z0 + uv.1]
             }
@@ -163,19 +202,19 @@ impl Surface {
 
     /// The way the face looks at `uv`: a unit vector, out of the element.
     pub fn normal(&self, uv: P2) -> P3 {
-        self.normal_with(uv, walls::shape::facet_plane)
+        self.normal_with(uv, None)
     }
 
-    fn normal_with(&self, uv: P2, plane: impl FnOnce(&[([P2; 3], Plane)], P2, P2) -> Plane) -> P3 {
+    fn normal_with(&self, uv: P2, index: Option<&FacetIndex>) -> P3 {
         match self {
             Surface::Plane { normal, .. } => *normal,
             Surface::Side { axis, out, .. } => {
                 let n = tangent(axis, uv.0).perp() * *out;
                 [n.0, n.1, 0.0]
             }
-            Surface::FacetedSide { axis, out, facets, size, .. } => {
+            Surface::FacetedSide { axis, out, .. } => {
                 let tangent = axis.tangent(0.0);
-                let gradient = plane(facets, *size, uv).g;
+                let gradient = self.side_plane(uv, index).g;
                 let n = tangent.perp() * *out - tangent * gradient.0;
                 unit([n.0, n.1, -gradient.1])
             }
@@ -200,7 +239,8 @@ impl Surface {
                 let d = sub(p, *origin);
                 P2(dot(d, *u), dot(d, *v))
             }
-            Surface::Side { axis, z0, .. } | Surface::FacetedSide { axis, z0, .. } => P2(station(axis, P2(p[0], p[1])), p[2] - z0),
+            Surface::Side { axis, z0, mid, .. } => P2(station(axis, P2(p[0], p[1]), *mid), p[2] - z0),
+            Surface::FacetedSide { axis, z0, .. } => P2(station(axis, P2(p[0], p[1]), 0.0), p[2] - z0),
             Surface::Round { centre, radius, a0, z0 } => {
                 let a = (p[1] - centre.1).atan2(p[0] - centre.0);
                 P2((a - a0).rem_euclid(TAU) * radius, p[2] - z0)
@@ -238,11 +278,11 @@ fn tangent(axis: &Axis, s: f64) -> P2 {
 }
 
 /// How far along `axis` the point square to `q` is: on a straight one carried on past its ends; on an arc, round from its
-/// start the way it turns, counted from its middle so a point past either end goes to the nearer.
-fn station(axis: &Axis, q: P2) -> f64 {
+/// start the way it turns, unwrapped about the given station.
+fn station(axis: &Axis, q: P2, near: f64) -> f64 {
     match axis.arc() {
         Some((c, r, a0, sweep)) => {
-            let mid = sweep.abs() / 2.0;
+            let mid = near / r;
             let t = (sweep.signum() * ((q.1 - c.1).atan2(q.0 - c.0) - a0) - mid + PI).rem_euclid(TAU) - PI + mid;
             t * r
         }
@@ -403,12 +443,17 @@ impl Chart {
     /// The chart with horizontal distances measured along the actual face. Sketches use this
     /// chart for radii, angles, pen widths and patterns. Stored anchors remain wall stations.
     pub fn developed(mut self) -> Self {
-        if let Surface::Side { axis, off, k, .. } = &mut self.surface
+        if let Surface::Side { axis, off, k, mid, chords, .. } = &mut self.surface
             && let Some((_, _, _, sweep)) = axis.arc()
             && *k != 1.0
         {
             *axis = Axis::new(axis.at(0.0, *off), axis.at(axis.length(), *off), sweep.to_degrees());
             *off = 0.0;
+            // The new axis measures face length. Unwrap and split at stations in the same units.
+            *mid *= *k;
+            for chord in chords {
+                chord.station *= *k;
+            }
             for p in self.outline.iter_mut().chain(&mut self.openings).flatten() {
                 p.0 *= *k;
             }
@@ -424,15 +469,86 @@ impl Chart {
     }
 
     pub fn point(&self, uv: P2) -> P3 {
-        self.surface.point_with(uv, |facets, size, q| self.plane_at(facets, size, q))
+        self.surface.point_with(uv, self.facet_index.as_ref())
+    }
+
+    /// On a joined arc, project a survey patch radially to the solid's terminal chord. Its stored
+    /// coordinates and the developed area still refer to the original cylinder. At a ledge two
+    /// chords share a height. Pick the one inside this piece, whose height is given by `within_v`.
+    pub(crate) fn patch_point(&self, uv: P2, within_v: f64) -> P3 {
+        let p = self.point(uv);
+        if let Surface::Side { axis, chords, z0, .. } = &self.surface
+            && let Some(centre) = axis.centre()
+        {
+            let q = P2(p[0], p[1]);
+            for chord in chords {
+                if let Some(hit) = geom::line_intersection(centre, q, chord.corner, chord.next)
+                    && (hit - centre).dot(q - centre) > 0.0
+                    && chord.contains([hit.0, hit.1, z0 + within_v], 1e-6)
+                {
+                    return [hit.0, hit.1, p[2]];
+                }
+            }
+        }
+        p
+    }
+
+    /// Lines in face coordinates where a survey can cross onto another end chord. Use the same
+    /// cuts for the filled patch and its boundary.
+    pub(crate) fn chord_cuts(&self) -> Vec<(P2, f64)> {
+        let Surface::Side { chords, z0, .. } = &self.surface else { return Vec::new() };
+        let mut cuts = Vec::new();
+        for chord in chords {
+            let u = P2(1.0, 0.0);
+            let v = P2(0.0, 1.0);
+            for cut in [(u, chord.station), (v, chord.bottom - z0), (v, chord.top - z0)] {
+                if !cuts.contains(&cut) {
+                    cuts.push(cut);
+                }
+            }
+        }
+        cuts
+    }
+
+    /// The rendered survey follows each chord right up to a change in the join. Keep both
+    /// positions at that height so a vertical edge steps across the ledge without a diagonal.
+    pub(crate) fn lift_patch(&self, ring: &[P2], step: f64) -> Vec<P3> {
+        let cuts = self.chord_cuts();
+        if cuts.is_empty() {
+            return self.lift(ring, step);
+        }
+        let mut out = Vec::new();
+        for (a, b) in geom::ring_edges(ring) {
+            let mut ts = vec![0.0, 1.0];
+            // Match lift_edges' subdivisions, then split again where the end chord changes.
+            if step > 0.0 && step.is_finite() {
+                let n = ((a.dist(b) / step).ceil() as usize).clamp(1, 256);
+                ts.extend((1..n).map(|i| i as f64 / n as f64));
+            }
+            for &(n, d) in &cuts {
+                let (x, y) = (a.dot(n) - d, b.dot(n) - d);
+                if x * y < 0.0 {
+                    ts.push(x / (x - y));
+                }
+            }
+            ts.sort_by(f64::total_cmp);
+            ts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+            let at = |t| if t == 1.0 { b } else { a + (b - a) * t };
+            for pair in ts.windows(2) {
+                let (p, q) = (at(pair[0]), at(pair[1]));
+                let v = (p.1 + q.1) / 2.0;
+                out.extend([self.patch_point(p, v), self.patch_point(q, v)]);
+            }
+        }
+        out.dedup();
+        if out.first() == out.last() {
+            out.pop();
+        }
+        out
     }
 
     pub fn normal(&self, uv: P2) -> P3 {
-        self.surface.normal_with(uv, |facets, size, q| self.plane_at(facets, size, q))
-    }
-
-    fn plane_at(&self, facets: &[([P2; 3], Plane)], size: P2, q: P2) -> Plane {
-        self.facet_index.as_ref().map_or_else(|| walls::shape::facet_plane(facets, size, q), |index| index.plane(facets, size, q))
+        self.surface.normal_with(uv, self.facet_index.as_ref())
     }
 
     pub fn uv(&self, p: P3) -> P2 {
@@ -445,8 +561,8 @@ impl Chart {
         let p = self.point(uv);
         let n = self.normal(uv);
         let flat = |d: P3| unit(sub(d, n.map(|c| c * dot(d, n))));
-        let (x, y) = if let Surface::FacetedSide { axis, out, facets, size, .. } = &self.surface {
-            let g = self.plane_at(facets, *size, uv).g;
+        let (x, y) = if let Surface::FacetedSide { axis, out, .. } = &self.surface {
+            let g = self.surface.side_plane(uv, self.facet_index.as_ref()).g;
             let t = axis.tangent(0.0);
             let across = t.perp() * *out;
             let u = t + across * g.0;
@@ -777,19 +893,19 @@ impl Model {
                 };
                 let out = if exterior { 1.0 } else { -1.0 };
                 let side = if exterior { walls::shape::Face::Exterior } else { walls::shape::Face::Interior };
-                let facets = walls::shape::face_triangles(self, w, side);
-                let surface = if facets.is_empty() {
-                    Surface::Side { axis, off, z0, out, k }
-                } else {
-                    Surface::FacetedSide { axis, off, z0, out, size: P2(len, self.own_top(w) - z0), facets }
-                };
-                let at = stations(0.0, len);
-                let mut ring: Vec<P2> = at.iter().map(|s| P2(*s, walls::base_at_offset(self, w, *s, off) - z0)).collect();
-                ring.extend(at.iter().rev().map(|s| P2(*s, walls::top_at_offset(self, w, *s, off) - z0)));
                 let (voids, holes) = self.cutters(id, element);
+                let jambs = holes.iter().flat_map(|&(s0, s1, _, _)| [s0, s1]);
+                let wall_side::Side { outline, facets, authored, chords } = wall_side::lay(self, id, w, side, off, jambs)?;
+                let surface = if facets.is_empty() {
+                    let (lo, hi) =
+                        outline.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.0), hi.max(q.0)));
+                    Surface::Side { axis, off, z0, out, k, mid: (lo + hi) / 2.0, chords }
+                } else {
+                    Surface::FacetedSide { axis, off, z0, out, size: P2(len, self.own_top(w) - z0), facets, authored }
+                };
                 let mut openings: Vec<Vec<P2>> = holes.into_iter().map(|(s0, s1, b, t)| rect(s0, s1, b - z0, t - z0)).collect();
                 openings.extend(voids.iter().filter_map(|v| void_on(&surface, v)));
-                Some(Laid::new(surface, vec![ring], openings))
+                Some(Laid::new(surface, outline, openings))
             }
             FaceId::Start | FaceId::End => {
                 let at_end = face == FaceId::End;
