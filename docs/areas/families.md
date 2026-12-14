@@ -2152,7 +2152,8 @@ and the components that refer directly to the changed level, plane or face. Fami
 affect all components. In tests, the engine compares this update with a full pass after each command. A separate
 regression test counts how many components the scoped update visits during an unrelated wall edit and a host move.
 
-If a shared instance fails to evaluate, its last valid elements and tags remain in place while its siblings update.
+If an instance cannot place its children, its own element still follows the host. It keeps its ID. Only the children
+that could not be evaluated retain their last valid positions and tags while the other instances update.
 `Family::shared_instances_whole` records the affected paths. If the host's own values fail, its remaining instances
 keep their elements. Removing an instance or hiding it still removes its elements once the family evaluates.
 The file reader keeps the tag GUID while a part cannot be built. If the part is restored in memory, the tag
