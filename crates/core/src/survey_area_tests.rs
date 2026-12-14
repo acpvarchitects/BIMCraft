@@ -206,6 +206,106 @@ fn an_outline_off_its_face_keeps_its_data_and_is_in_conflict() {
 }
 
 #[test]
+fn a_wall_side_survey_uses_its_joined_extent_and_keeps_its_uv_when_the_join_goes() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+    // A perpendicular return makes a 90 degree corner at the wall's end.
+    let neighbour = first(&run(&mut s, "wall", json!({"points": [[4000, 0], [4000, 3000]], "height": 3000})));
+    let short = crate::face::FaceId::Exterior;
+    let extended = crate::face::FaceId::Interior;
+
+    // The survey straddles the location-line end. It fits on the extended side, while lying beyond the short side.
+    let a = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": extended, "outline": [[3950, 500], [4050, 500], [4050, 1500], [3950, 1500]], "condition": "crack"}),
+    ));
+    let stored_uv = area_of(&s, a).outline.clone();
+    let joined = s.model.survey_resolved(area_of(&s, a));
+    assert!(near(joined.area, 100_000.0, 1e-3) && near(joined.net, 100_000.0, 1e-3), "{joined:?}");
+    assert!(joined.conflict.is_none(), "{joined:?}");
+    let b = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": short, "outline": [[3950, 500], [4050, 500], [4050, 1500], [3950, 1500]], "condition": "crack"}),
+    ));
+    let short_side = s.model.survey_resolved(area_of(&s, b));
+    assert_eq!(short_side.area, 0.0);
+    // Half lies in the mitre, half beyond both the joined side and the square end.
+    assert!(near(short_side.outside, 50_000.0, 1e-3), "{short_side:?}");
+    assert!(short_side.conflict.as_deref().is_some_and(|c| c.contains("off")), "{short_side:?}");
+
+    // Removing the return leaves half the survey on the host. Undo restores the join.
+    run(&mut s, "delete", json!({"ids": [neighbour]}));
+    let deleted = s.model.survey_resolved(area_of(&s, a));
+    assert!(near(deleted.area, 50_000.0, 1e-3) && near(deleted.net, 50_000.0, 1e-3), "{deleted:?}");
+    assert!(near(deleted.outside, 50_000.0, 1e-3) && deleted.conflict.as_deref().is_some_and(|c| c.contains("off")), "{deleted:?}");
+    assert_eq!(area_of(&s, a).outline, stored_uv);
+    run(&mut s, "undo", json!({}));
+    let restored = s.model.survey_resolved(area_of(&s, a));
+    assert!(near(restored.net, 100_000.0, 1e-3) && restored.conflict.is_none(), "{restored:?}");
+    assert_eq!(area_of(&s, a).outline, stored_uv);
+}
+
+#[test]
+fn survey_conflicts_ignore_only_what_the_joins_trim_from_the_square_side() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+    let id =
+        first(&run(&mut s, "survey_area", json!({"host": w, "face": "exterior", "outline": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]})));
+    let stored = area_of(&s, id).outline.clone();
+    for points in [[[0, 3000], [0, 0]], [[4000, 0], [4000, 3000]]] {
+        run(&mut s, "wall", json!({"points": points, "height": 3000}));
+    }
+    let full = s.model.survey_resolved(area_of(&s, id));
+    assert!(near(full.net, 11_400_000.0, 1e-3) && near(full.outside, 0.0, 1e-3) && full.conflict.is_none(), "{full:?}");
+    assert_eq!(area_of(&s, id).outline, stored);
+
+    // A hole straddles the square end. The 100 mm above the wall is outside even over the mitre.
+    let id = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": "exterior", "outline": [[3800, 2800], [4100, 2800], [4100, 3100], [3800, 3100]],
+          "holes": [[[3950, 2850], [4050, 2850], [4050, 2950], [3950, 2950]]]}),
+    ));
+    let partial = s.model.survey_resolved(area_of(&s, id));
+    assert!(near(partial.net, 20_000.0, 1e-3) && near(partial.outside, 45_000.0, 1e-3), "{partial:?}");
+    assert!(partial.conflict.as_deref().is_some_and(|c| c.contains("45000")), "{partial:?}");
+}
+
+#[test]
+fn a_wall_return_trims_the_survey_in_elevation_3d_and_ifc_without_losing_its_outline() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+    run(&mut s, "wall", json!({"points": [[4000, 0], [4000, 3000]], "height": 3000}));
+    let view = first(&run(&mut s, "elevation", json!({"on": w, "at": [2000, 3000]})));
+    let a = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": "exterior",
+            "outline": [[3800, 500], [4000, 500], [4000, 1500], [3800, 1500]],
+            "holes": [[[3820, 700], [3860, 700], [3860, 800], [3820, 800]]]
+        }),
+    ));
+    let survey = area_of(&s, a);
+    let chart = s.model.face_chart(survey.host, survey.face).unwrap();
+    let resolved = s.model.survey_resolved(survey);
+    // The last 100 mm are past the inside corner. The 40 by 100 mm hole stays in the visible half.
+    assert!(near(resolved.net, 96_000.0, 1e-3) && near(resolved.outside, 0.0, 1e-3), "{resolved:?}");
+    assert!(resolved.conflict.is_none(), "{resolved:?}");
+    assert!(survey.outline.iter().any(|q| q.0 == 4000.0));
+    for triangles in [crate::survey_area::ifc_patch(survey, &chart), s.model.survey_decal(survey)] {
+        let area: f64 = triangles.iter().map(|t| crate::geom::area(&t.map(|[x, _, z]| crate::geom::P2(x, z))).abs()).sum();
+        assert!(near(area, resolved.net, 1e-3), "{area}");
+        assert!(triangles.iter().flatten().all(|p| p[0] <= 3900.0 + 1e-6));
+    }
+    let elevation = s.model.section_geometry(view).unwrap();
+    let rings = s.model.survey_in_section(survey, &elevation);
+    let area: f64 = rings.iter().map(|r| crate::geom::area(r)).sum();
+    assert!(near(area.abs(), resolved.net, 1e-3), "{rings:?}");
+}
+
+#[test]
 fn an_area_is_refused_what_doesnt_make_sense_and_goes_with_its_host() {
     let (mut s, w, a) = crusted();
     let square = json!([[0, 0], [100, 0], [100, 100], [0, 100]]);
@@ -506,4 +606,192 @@ fn an_outline_of_many_points_crossing_itself_and_holes_that_overlap_or_leave_it_
     // Holes apart, inside it: fine.
     let c = json!([[1200, 1200], [1500, 1200], [1500, 1500], [1200, 1500]]);
     run(&mut s, "survey_area", json!({"host": w, "face": "exterior", "outline": outline, "holes": [a, c]}));
+}
+
+#[test]
+fn the_survey_patch_reaches_the_physical_chord_at_a_curved_mitre() {
+    use crate::{geom, walls};
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 3000})));
+    run(&mut s, "wall", json!({"points": [[0, 0], [3000, 0]], "height": 3000}));
+    let patch = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": "interior",
+        "outline": [[-92, 500], [-70, 500], [-70, 1500], [-92, 1500]]}),
+    ));
+    let survey = area_of(&s, patch);
+    let chart = s.model.face_chart(survey.host, survey.face).unwrap();
+    // Areas develop on the cylinder. The physical triangles meet the tangent corner of the first chord.
+    assert!(near(s.model.survey_resolved(survey).net, 22_000.0 * 1.05, 1e-4));
+    let outline = walls::outline_at(&s.model, w, 1000.0);
+    let (a, b) = (outline[0], *outline.last().unwrap());
+    for (triangles, lift) in
+        [(crate::survey_area::ifc_patch(survey, &chart), 0.0), (s.model.survey_decal(survey), crate::survey_area::LIFT)]
+    {
+        assert!(!triangles.is_empty());
+        for p in triangles.iter().flatten() {
+            let gap = geom::dist_to_segment(geom::P2(p[0], p[1]), a, b);
+            assert!(near(gap, lift, 0.02), "{p:?} is {gap} mm from the chord, expected {lift}");
+        }
+    }
+
+    // Look obliquely at the chord so the radial displacement shows along the elevation line.
+    let view = first(&run(&mut s, "elevation", json!({"start": [-1500, 1000], "end": [-500, -1000]})));
+    let elevation = s.model.section_geometry(view).unwrap();
+    let survey = area_of(&s, patch);
+    let rings = s.model.survey_in_section(survey, &elevation);
+    let frame = crate::survey_area::Frame::of(&elevation);
+    let centre = geom::P2(2000.0, 0.0);
+    for &uv in &survey.outline {
+        let [x, y, z] = chart.point(uv);
+        let on_chord = geom::line_intersection(centre, geom::P2(x, y), a, b).unwrap();
+        let expected = frame.seen([on_chord.0, on_chord.1, z]);
+        assert!(rings.iter().flatten().any(|q| q.dist(expected) < 1e-6), "expected {expected:?} on the chord in {rings:?}");
+    }
+}
+
+#[test]
+fn a_survey_aligned_with_the_join_ledges_stops_at_the_notch_in_elevation() {
+    let mut s = Session::new();
+    run(&mut s, "wall", json!({"points": [[4000, 0], [0, 0]], "base_offset": 1000, "height": 2000}));
+    let wall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [0, 4000]], "height": 4000})));
+    let view = first(&run(&mut s, "elevation", json!({"on": wall, "at": [3000, 2000]})));
+    let id = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": wall, "face": "interior", "outline": [[-100, 500], [400, 500], [400, 3500], [-100, 3500]]}),
+    ));
+    let survey = area_of(&s, id);
+    let resolved = s.model.survey_resolved(survey);
+    // The survey touches the outer end of both ledges. Between them the face starts at u = 100.
+    // Only the 100 mm beyond the original start of the middle band lies off both faces.
+    assert!(near(resolved.net, 1_100_000.0, 1e-3) && near(resolved.outside, 200_000.0, 1e-3), "{resolved:?}");
+    assert!(resolved.conflict.is_some());
+    let elevation = s.model.section_geometry(view).unwrap();
+    let rings = s.model.survey_in_section(survey, &elevation);
+    let area: f64 = rings.iter().map(|r| crate::geom::area(r)).sum();
+    assert!(near(area.abs(), resolved.net, 1e-3), "{rings:?}");
+}
+
+#[test]
+fn a_short_walls_inner_face_opens_above_two_lower_returns() {
+    use crate::{face::FaceId, geom::P2};
+    let mut s = Session::new();
+    run(&mut s, "wall", json!({"points": [[0, 3000], [0, 0]], "height": 3000}));
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [150, 0]], "height": 6000})));
+    run(&mut s, "wall", json!({"points": [[150, 0], [150, 3000]], "height": 3000}));
+
+    // The returns consume 100 mm each at the bottom. Only the 350 mm wide face above them remains.
+    let side = s.model.face_chart(s.model.guid(w), FaceId::Exterior).unwrap();
+    assert_eq!(side.outline.len(), 1);
+    assert!(side.outline[0].iter().all(|q| q.1 >= 3000.0), "{:?}", side.outline);
+    assert!(near(side.area(), 350.0 * 3000.0, 1e-3), "{}", side.area());
+    let patch = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": "exterior",
+        "outline": [[0, 3500], [100, 3500], [100, 3600], [0, 3600]]}),
+    ));
+    let resolved = s.model.survey_resolved(area_of(&s, patch));
+    assert!(near(resolved.net, 10_000.0, 1e-3) && resolved.conflict.is_none(), "{resolved:?}");
+    let lower = side.measure(&[P2(0., 500.), P2(100., 500.), P2(100., 600.), P2(0., 600.)], &[]);
+    assert!(near(lower.area, 0.0, 1e-3) && near(lower.outside, 10_000.0, 1e-3), "{lower:?}");
+}
+
+#[test]
+fn a_survey_on_a_short_wall_spans_two_disjoint_visible_bands() {
+    use crate::face::FaceId;
+    use crate::geom::{self, P2};
+
+    let mut s = Session::new();
+    let wall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [150, 0]], "height": 6000})));
+    for points in [[[0, 3000], [0, 0]], [[150, 0], [150, 3000]]] {
+        run(&mut s, "wall", json!({"points": points, "base_offset": 2000, "height": 2000}));
+    }
+    let guid = s.model.guid(wall);
+    let exterior = s.model.face_chart(guid, FaceId::Exterior).unwrap();
+    let interior = s.model.face_chart(guid, FaceId::Interior).unwrap();
+    let assert_bands = |rings: &[Vec<P2>], bands: [(f64, f64); 2], width: f64| {
+        assert_eq!(rings.len(), bands.len(), "{rings:?}");
+        for (lo, hi) in bands {
+            assert!(
+                rings.iter().any(|r| r.iter().all(|q| (lo - 1e-6..=hi + 1e-6).contains(&q.1))
+                    && near(geom::area(r).abs(), width * (hi - lo), 1e-3)),
+                "expected a band from {lo} to {hi}, got {rings:?}"
+            );
+        }
+    };
+    // Both inner mitres take 100 mm in the middle band. The square caps above and below reach 100 mm past each end.
+    assert_bands(&exterior.outline, [(0.0, 2000.0), (4000.0, 6000.0)], 350.0);
+    assert!(near(exterior.area(), 1_400_000.0, 1e-3));
+    assert_eq!(interior.outline.len(), 1, "{:?}", interior.outline);
+    assert!(near(interior.area(), 2_100_000.0, 1e-3));
+
+    let outline = [[0.0, 1000.0], [150.0, 1000.0], [150.0, 5000.0], [0.0, 5000.0]];
+    let uv = outline.map(|[u, v]| P2(u, v));
+    for (chart, area, outside) in [(&exterior, 300_000.0, 300_000.0), (&interior, 600_000.0, 0.0)] {
+        let m = chart.measure(&uv, &[]);
+        assert!(near(m.area, area, 1e-3) && near(m.outside, outside, 1e-3), "{:?}: {m:?}", chart.face);
+    }
+
+    let view = first(&run(&mut s, "elevation", json!({"on": wall, "at": [75, 4000]})));
+    let id = first(&run(&mut s, "survey_area", json!({"host": wall, "face": "exterior", "outline": outline})));
+    let elevation = s.model.section_geometry(view).unwrap();
+    let rings = s.model.survey_in_section(area_of(&s, id), &elevation);
+    assert_bands(&rings, [(1000.0, 2000.0), (4000.0, 5000.0)], 150.0);
+}
+
+#[test]
+fn a_survey_follows_both_terminal_chords_where_a_curved_join_steps() {
+    use crate::{geom, walls};
+
+    let mut s = Session::new();
+    let wall = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 180, "height": 6000})));
+    run(&mut s, "wall", json!({"points": [[0, 0], [3000, 0]], "height": 3000}));
+    let step = 3000.0;
+    let (lo, hi) = (2400.0, 3700.0);
+    let patch = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": wall, "face": "exterior", "outline": [[110, lo], [120, lo], [120, hi], [110, hi]]}),
+    ));
+    let view = first(&run(&mut s, "elevation", json!({"start": [1500, -1200], "end": [500, 800]})));
+    let survey = area_of(&s, patch);
+    let chart = s.model.face_chart(survey.host, survey.face).unwrap();
+    let elevation = s.model.section_geometry(view).unwrap();
+    let frame = crate::survey_area::Frame::of(&elevation);
+    let rings = s.model.survey_in_section(survey, &elevation);
+
+    // Below the step the arc ends at the mitre. Above, its square cap reaches the return's far side.
+    let chords = [1000.0, 5000.0].map(|z| {
+        let corner = *walls::cap_at(&s.model, wall, false, z).last().unwrap();
+        let outline = walls::outline_at(&s.model, wall, z);
+        let i = outline.iter().position(|p| p.dist(corner) < 1e-6).unwrap();
+        (corner, outline[i + 1])
+    });
+    assert!(chords[0].0.dist(chords[1].0) > 100.0, "{chords:?}");
+    let centre = geom::P2(2000.0, 0.0);
+    for ((a, b), height) in chords.into_iter().zip([lo, hi]) {
+        for (u, z) in [(110.0, height), (120.0, height), (110.0, step), (120.0, step)] {
+            let [x, y, _] = chart.point(geom::P2(u, z));
+            let p = geom::line_intersection(centre, geom::P2(x, y), a, b).unwrap();
+            assert!(geom::dist_to_segment(p, a, b) < 1e-6, "{p:?} lies beyond {a:?} to {b:?}");
+            let expected = frame.seen([p.0, p.1, z]);
+            assert!(rings.iter().flatten().any(|q| q.dist(expected) < 1e-6), "missing {expected:?} in {rings:?}");
+        }
+    }
+
+    let mut seen = [false; 2];
+    for triangle in crate::survey_area::ifc_patch(survey, &chart) {
+        let upper = triangle.iter().any(|p| p[2] > step + 1e-6);
+        let band = usize::from(upper);
+        let (a, b) = chords[band];
+        for [x, y, z] in triangle {
+            assert!(if upper { z >= step - 1e-6 } else { z <= step + 1e-6 }, "{triangle:?} crosses the step");
+            assert!(geom::dist_to_segment(geom::P2(x, y), a, b) < 1e-6, "{triangle:?} leaves the chord of band {band}");
+        }
+        seen[band] = true;
+    }
+    assert_eq!(seen, [true; 2]);
 }

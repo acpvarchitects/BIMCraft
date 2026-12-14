@@ -47,7 +47,21 @@ the face, where it reaches the face. They are found through the model's lookup o
 schedule works each face out once (`rooms::Rooms::chart`). `Model::faces_of` leaves out a wall's end where another wall
 is joined to it. Site toposolids, when they come, are a top of this kind.
 
-A wall's sides end square at the ends of its location line. A mitre or a join does not lengthen them.
+Each wall side reaches the corner where it meets the next wall. At a mitre, one side can start at negative `u` or
+run past the length of the wall while the other ends short. A wall that ends against another stops at that wall's
+face. The outline steps where a neighbour starts or stops partway up, and follows a leaning neighbour with height.
+If two returns meet or cross on a short wall, the side disappears only at those heights. A survey spanning the
+gap can have two visible parts. On an arc the corner's angle sets the end of the developed side. At a mitre,
+the survey cursor, 3D patch and elevation outline follow the end chord of the wall body. A door jamb can
+shorten that chord. Survey coordinates keep their original reference when a join changes. The measured area,
+visible fill and IFC patch follow the joined outline.
+
+A survey can still reach the square ends of the wall at `u = 0` and `u = length`. A strip trimmed away by a
+join contributes no measured area and no off-face area or conflict. For example, on a 4 m by 3 m wall with
+100 mm trimmed at each end, a survey of the full side measures 11.4 m² without a warning. A portion outside
+both the joined side and the square-ended side still counts as off the face. The survey keeps its full outline
+for editing. If the entire face disappears, the missing face remains a conflict.
+
 When a column is mirrored, drawings follow the corresponding reflected edge. If a survey area or face drawing
 would have no matching edge on an asymmetric profile, the mirror is refused and the model stays unchanged.
 
@@ -174,7 +188,7 @@ the host assignment. The annotation carries its own shape and quantities separat
 
 The 3D annotation represents the net patch on the current face. The face chart lifts the triangulated outline
 with its holes and deducts openings through the face. Where a patch lies partly off the face, its representation
-stops at the face boundary and its conflict is recorded. For an area with no remaining surface, export the
+stops at the face boundary and any conflict is recorded. For an area with no remaining surface, export the
 annotation and its data without a shape. Export uses the chart's surface with zero display lift. It follows
 the same faceted or smoothed wall surface as the survey area in BIMCraft and uses chords on cylindrical faces.
 IFC4 and IFC4.3 use an open `IfcTriangulatedFaceSet` (representation identifier `Annotation`, type
