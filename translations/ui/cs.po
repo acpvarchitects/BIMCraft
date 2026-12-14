@@ -28,7 +28,7 @@ msgid "(Default)"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:340
-#: crates/ui-rune/src/family/dialogs/types.rs:207
+#: crates/ui-rune/src/family/dialogs/types.rs:208
 msgid "(default)"
 msgstr "(výchozí)"
 
@@ -54,8 +54,8 @@ msgstr ""
 #: crates/ui-egui/src/properties.rs:5495
 #: crates/ui-rune/src/discipline/subset.rs:22
 #: crates/ui-rune/src/family/dialogs/category.rs:326
-#: crates/ui-rune/src/family/dialogs/types.rs:213
-#: crates/ui-rune/src/family/dialogs/types.rs:613
+#: crates/ui-rune/src/family/dialogs/types.rs:214
+#: crates/ui-rune/src/family/dialogs/types.rs:614
 #: crates/ui-rune/src/family/props/connector.rs:86
 #: crates/ui-rune/src/family/props/form.rs:118
 msgid "(none)"
@@ -397,7 +397,7 @@ msgid "A distance round the project's origin"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:217
-#: crates/ui-rune/src/family/dialogs/types.rs:250
+#: crates/ui-rune/src/family/dialogs/types.rs:251
 msgid "A door or a window needs lengths named Width and Height; its formulas can read Wall Thickness, the wall's."
 msgstr "Dveře nebo okno vyžadují délky s názvy Šířka a Výška; jejich vzorce mohou číst Tloušťku stěny dané stěny."
 
@@ -773,7 +773,7 @@ msgid "A type needs a name"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:594
-#: crates/ui-rune/src/family/dialogs/types.rs:412
+#: crates/ui-rune/src/family/dialogs/types.rs:413
 msgid "A type needs a name."
 msgstr "Typ musí mít název."
 
@@ -2020,7 +2020,7 @@ msgstr "Platí pro všechny pohledy; přichytává se k zapnuté hlavní mříž
 #: crates/ui-rune/src/discipline/underlayset.rs:149
 #: crates/ui-rune/src/discipline/viewrange.rs:270
 #: crates/ui-rune/src/family/dialogs/category.rs:399
-#: crates/ui-rune/src/family/dialogs/types.rs:692
+#: crates/ui-rune/src/family/dialogs/types.rs:693
 #: crates/ui-rune/src/ui/library.rs:120
 #: crates/ui-rune/src/ui/types.rs:69
 msgid "Apply"
@@ -2233,7 +2233,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:550
 #: crates/ui-egui/src/properties.rs:6429
-#: crates/ui-rune/src/family/dialogs/types.rs:294
+#: crates/ui-rune/src/family/dialogs/types.rs:295
 msgid "Ascending"
 msgstr "Vzestupně"
 
@@ -2344,11 +2344,11 @@ msgstr ""
 msgid "At the start and end"
 msgstr ""
 
-#: crates/core/src/model.rs:5718
+#: crates/core/src/model.rs:5719
 msgid "At wall centre line"
 msgstr "V ose stěny"
 
-#: crates/core/src/model.rs:5719
+#: crates/core/src/model.rs:5720
 msgid "At wall finish"
 msgstr "Na povrchové úpravě stěny"
 
@@ -3033,7 +3033,7 @@ msgstr ""
 msgid "Branch Panel"
 msgstr ""
 
-#: crates/core/src/model.rs:6636
+#: crates/core/src/model.rs:6637
 msgid "Brick"
 msgstr "Cihla"
 
@@ -3049,7 +3049,7 @@ msgstr ""
 msgid "Bring in renamed"
 msgstr ""
 
-#: crates/core/src/model.rs:7532
+#: crates/core/src/model.rs:7533
 msgid "Bringing the project up to date"
 msgstr ""
 
@@ -3471,8 +3471,8 @@ msgstr "Kamera: klikněte na místo, kde stojí její oko, a potom na to, na co 
 #: crates/ui-rune/src/family/dialogs/purge.rs:137
 #: crates/ui-rune/src/family/dialogs/selection.rs:108
 #: crates/ui-rune/src/family/dialogs/selection.rs:197
-#: crates/ui-rune/src/family/dialogs/types.rs:690
-#: crates/ui-rune/src/family/dialogs/types.rs:692
+#: crates/ui-rune/src/family/dialogs/types.rs:691
+#: crates/ui-rune/src/family/dialogs/types.rs:693
 #: crates/ui-rune/src/family/dialogs/visibility.rs:140
 #: crates/ui-rune/src/family/dialogs/workplane.rs:110
 #: crates/ui-rune/src/ui/choose.rs:45
@@ -3774,7 +3774,7 @@ msgstr ""
 msgid "Centreline"
 msgstr ""
 
-#: crates/core/src/model.rs:6644
+#: crates/core/src/model.rs:6645
 msgid "Ceramic tile"
 msgstr "Keramická dlažba"
 
@@ -5522,7 +5522,7 @@ msgstr "Koncepční objem"
 msgid "Concrete"
 msgstr "Beton"
 
-#: crates/core/src/model.rs:6638
+#: crates/core/src/model.rs:6639
 msgid "Concrete block"
 msgstr "Betonová tvárnice"
 
@@ -5844,7 +5844,7 @@ msgstr ""
 msgid "Copies the file into the same folder, so each project has its own. It takes {} more on the disk."
 msgstr ""
 
-#: crates/core/src/model.rs:6652
+#: crates/core/src/model.rs:6653
 msgid "Copper"
 msgstr "Měď"
 
@@ -5981,15 +5981,15 @@ msgstr ""
 msgid "Core"
 msgstr ""
 
-#: crates/core/src/model.rs:703
+#: crates/core/src/model.rs:704
 msgid "Core Centreline"
 msgstr "Osa nosné části"
 
-#: crates/core/src/model.rs:706
+#: crates/core/src/model.rs:707
 msgid "Core Face: Exterior"
 msgstr "Nosná vrstva: vnější"
 
-#: crates/core/src/model.rs:707
+#: crates/core/src/model.rs:708
 msgid "Core Face: Interior"
 msgstr "Nosná vrstva: vnitřní"
 
@@ -6955,7 +6955,7 @@ msgid "Delete Option"
 msgstr "Odstranit variantu"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:532
-#: crates/ui-rune/src/family/dialogs/types.rs:291
+#: crates/ui-rune/src/family/dialogs/types.rs:292
 msgid "Delete Parameter"
 msgstr "Odstranit parametr"
 
@@ -6988,7 +6988,7 @@ msgstr ""
 #: crates/core/src/commands.rs:3417
 #: crates/ui-egui/src/browser.rs:216
 #: crates/ui-egui/src/editor/types_dialog.rs:254
-#: crates/ui-rune/src/family/dialogs/types.rs:245
+#: crates/ui-rune/src/family/dialogs/types.rs:246
 msgid "Delete Type"
 msgstr "Odstranit typ"
 
@@ -7153,7 +7153,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:553
 #: crates/ui-egui/src/properties.rs:6429
-#: crates/ui-rune/src/family/dialogs/types.rs:295
+#: crates/ui-rune/src/family/dialogs/types.rs:296
 msgid "Descending"
 msgstr "Sestupně"
 
@@ -7720,11 +7720,11 @@ msgstr "Tečkovaná"
 msgid "Double Door"
 msgstr "Dvoukřídlé dveře"
 
-#: crates/core/src/model.rs:5385
+#: crates/core/src/model.rs:5386
 msgid "Double Sliding"
 msgstr "Dvoukřídlé posuvné"
 
-#: crates/core/src/model.rs:5383
+#: crates/core/src/model.rs:5384
 msgid "Double Swing"
 msgstr "Dvoukřídlé otočné"
 
@@ -8102,7 +8102,7 @@ msgstr "Zemnič (EG): zemnicí tyč zaražená pod úroveň v místě kliknutí;
 msgid "Earthing Electrodes"
 msgstr "Zemniče"
 
-#: crates/core/src/model.rs:3155
+#: crates/core/src/model.rs:3156
 #: crates/ui-egui/src/coordinates.rs:576
 #: crates/ui-egui/src/coordinates.rs:793
 #: crates/ui-rune/src/discipline/underlayset.rs:145
@@ -8265,7 +8265,7 @@ msgid "Edit Option: new elements are made in this option, and the view on screen
 msgstr "Upravit variantu: nové prvky se vytvářejí v této variantě a pohled na obrazovce ji zobrazuje"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:511
-#: crates/ui-rune/src/family/dialogs/types.rs:290
+#: crates/ui-rune/src/family/dialogs/types.rs:291
 msgid "Edit Parameter"
 msgstr "Upravit parametr"
 
@@ -9250,7 +9250,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:1442
 #: crates/ui-egui/src/editor/document.rs:2876
-#: crates/ui-rune/src/family/dialogs/types.rs:574
+#: crates/ui-rune/src/family/dialogs/types.rs:575
 msgid "Family Types"
 msgstr "Typy rodiny"
 
@@ -9709,11 +9709,11 @@ msgstr ""
 msgid "Finish Edit Mode: the profile, closed into loops, back to the sweep"
 msgstr ""
 
-#: crates/core/src/model.rs:704
+#: crates/core/src/model.rs:705
 msgid "Finish Face: Exterior"
 msgstr "Líc povrchové úpravy: Exteriér"
 
-#: crates/core/src/model.rs:705
+#: crates/core/src/model.rs:706
 msgid "Finish Face: Interior"
 msgstr "Líc povrchové úpravy: Interiér"
 
@@ -9812,7 +9812,7 @@ msgstr ""
 msgid "Fit to page"
 msgstr ""
 
-#: crates/core/src/model.rs:5387
+#: crates/core/src/model.rs:5388
 msgid "Fixed"
 msgstr "Pevné"
 
@@ -10099,7 +10099,7 @@ msgstr ""
 msgid "Folder: open the scripts folder in your file manager"
 msgstr ""
 
-#: crates/core/src/model.rs:5386
+#: crates/core/src/model.rs:5387
 msgid "Folding"
 msgstr "Skládací"
 
@@ -10211,7 +10211,7 @@ msgstr ""
 #: crates/ui-egui/src/parameters.rs:1783
 #: crates/ui-egui/src/properties.rs:6356
 #: crates/ui-egui/src/properties.rs:6383
-#: crates/ui-rune/src/family/dialogs/types.rs:256
+#: crates/ui-rune/src/family/dialogs/types.rs:257
 msgid "Formula"
 msgstr "Vzorec"
 
@@ -10670,11 +10670,11 @@ msgstr "Grafická karta"
 msgid "Graphics follow parent view {}"
 msgstr "Grafika se řídí nadřazeným pohledem {}"
 
-#: crates/core/src/model.rs:6675
+#: crates/core/src/model.rs:6676
 msgid "Grass"
 msgstr ""
 
-#: crates/core/src/model.rs:6677
+#: crates/core/src/model.rs:6678
 msgid "Gravel"
 msgstr ""
 
@@ -10860,10 +10860,10 @@ msgstr ""
 msgid "Guides from the whole model"
 msgstr ""
 
-#: crates/core/src/model.rs:6643
-#: crates/core/src/model.rs:6762
-#: crates/core/src/model.rs:6764
-#: crates/core/src/model.rs:6775
+#: crates/core/src/model.rs:6644
+#: crates/core/src/model.rs:6763
+#: crates/core/src/model.rs:6765
+#: crates/core/src/model.rs:6776
 msgid "Gypsum board"
 msgstr "Sádrokarton"
 
@@ -13350,7 +13350,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/sketch.rs:1895
 #: crates/ui-egui/src/editor/types_dialog.rs:271
 #: crates/ui-egui/src/editor/types_dialog.rs:432
-#: crates/ui-rune/src/family/dialogs/types.rs:257
+#: crates/ui-rune/src/family/dialogs/types.rs:258
 msgid "Lock"
 msgstr "Zamknout"
 
@@ -13426,7 +13426,7 @@ msgstr "Hledání relací v této síti…"
 msgid "Low"
 msgstr ""
 
-#: crates/core/src/model.rs:6697
+#: crates/core/src/model.rs:6698
 msgid "MDF"
 msgstr ""
 
@@ -13672,7 +13672,7 @@ msgstr ""
 msgid "Map {}"
 msgstr ""
 
-#: crates/core/src/model.rs:6708
+#: crates/core/src/model.rs:6709
 msgid "Marble"
 msgstr ""
 
@@ -13681,7 +13681,7 @@ msgid "Margin"
 msgstr ""
 
 #: crates/core/src/materials.rs:21
-#: crates/core/src/model.rs:2363
+#: crates/core/src/model.rs:2364
 #: crates/ui-egui/src/steel.rs:188
 msgid "Mark"
 msgstr "Označení"
@@ -14613,7 +14613,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/types_dialog.rs:547
 #: crates/ui-egui/src/project_templates.rs:321
 #: crates/ui-egui/src/properties.rs:6321
-#: crates/ui-rune/src/family/dialogs/types.rs:293
+#: crates/ui-rune/src/family/dialogs/types.rs:294
 #: crates/ui-rune/src/ui/family/panel/browser.rs:64
 msgid "Move Down"
 msgstr "Posunout dolů"
@@ -14630,7 +14630,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/types_dialog.rs:544
 #: crates/ui-egui/src/project_templates.rs:321
 #: crates/ui-egui/src/properties.rs:6314
-#: crates/ui-rune/src/family/dialogs/types.rs:292
+#: crates/ui-rune/src/family/dialogs/types.rs:293
 #: crates/ui-rune/src/ui/family/panel/browser.rs:59
 msgid "Move Up"
 msgstr "Posunout nahoru"
@@ -14778,7 +14778,7 @@ msgstr ""
 msgid "NOT ENCLOSED"
 msgstr "NEUZAVŘENÝ OBVOD"
 
-#: crates/core/src/model.rs:2364
+#: crates/core/src/model.rs:2365
 #: crates/ui-egui/src/adaptive_editor.rs:667
 #: crates/ui-egui/src/adaptive_editor.rs:806
 #: crates/ui-egui/src/cad.rs:89
@@ -14815,7 +14815,7 @@ msgstr "NEUZAVŘENÝ OBVOD"
 #: crates/ui-rune/src/discipline/pluginpanel.rs:505
 #: crates/ui-rune/src/discipline/pyaddins.rs:464
 #: crates/ui-rune/src/family/dialogs/selection.rs:271
-#: crates/ui-rune/src/family/dialogs/types.rs:303
+#: crates/ui-rune/src/family/dialogs/types.rs:304
 #: crates/ui-rune/src/family/dialogs/workplane.rs:60
 #: crates/ui-rune/src/ui/family/dims.rs:337
 #: crates/ui-rune/src/ui/workplane.rs:27
@@ -14861,7 +14861,7 @@ msgstr ""
 #: crates/ui-rune/src/discipline/pyaddins.rs:464
 #: crates/ui-rune/src/family/dialogs/param.rs:194
 #: crates/ui-rune/src/family/dialogs/param.rs:195
-#: crates/ui-rune/src/family/dialogs/types.rs:303
+#: crates/ui-rune/src/family/dialogs/types.rs:304
 #: crates/ui-rune/src/family/dialogs/workplane.rs:59
 #: crates/ui-rune/src/ui/family/panel/associate.rs:70
 #: crates/ui-rune/src/ui/family/panel/associate.rs:73
@@ -14975,7 +14975,7 @@ msgstr ""
 #: crates/ui-egui/src/parameters.rs:976
 #: crates/ui-egui/src/parameters.rs:1540
 #: crates/ui-egui/src/parameters.rs:2008
-#: crates/ui-rune/src/family/dialogs/types.rs:289
+#: crates/ui-rune/src/family/dialogs/types.rs:290
 #: crates/ui-rune/src/ui/family/panel/associate.rs:52
 msgid "New Parameter"
 msgstr "Nový parametr"
@@ -15020,7 +15020,7 @@ msgstr "Nový styl"
 
 #: crates/ui-egui/src/browser.rs:1765
 #: crates/ui-egui/src/editor/types_dialog.rs:247
-#: crates/ui-rune/src/family/dialogs/types.rs:243
+#: crates/ui-rune/src/family/dialogs/types.rs:244
 msgid "New Type"
 msgstr "Nový typ"
 
@@ -15133,7 +15133,7 @@ msgstr ""
 msgid "Next Unclassified"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1647
+#: crates/core/src/schedule.rs:1645
 #: crates/ui-egui/src/properties.rs:1412
 #: crates/ui-rune/src/props/panel.rs:458
 msgid "No"
@@ -15468,7 +15468,7 @@ msgstr ""
 msgid "Normalized Segment Length"
 msgstr ""
 
-#: crates/core/src/model.rs:3153
+#: crates/core/src/model.rs:3154
 #: crates/ui-egui/src/coordinates.rs:576
 #: crates/ui-egui/src/coordinates.rs:793
 #: crates/ui-rune/src/discipline/underlayset.rs:145
@@ -15697,7 +15697,7 @@ msgstr "Vše se používá."
 #: crates/ui-egui/src/editor/document.rs:3026
 #: crates/ui-egui/src/editor/types_dialog.rs:303
 #: crates/ui-rune/src/family/dialogs/category.rs:264
-#: crates/ui-rune/src/family/dialogs/types.rs:283
+#: crates/ui-rune/src/family/dialogs/types.rs:284
 msgid "Nothing matches the search."
 msgstr "Hledání neodpovídá žádný výsledek."
 
@@ -15876,8 +15876,8 @@ msgstr ""
 #: crates/ui-rune/src/family/dialogs/purge.rs:137
 #: crates/ui-rune/src/family/dialogs/selection.rs:108
 #: crates/ui-rune/src/family/dialogs/selection.rs:195
-#: crates/ui-rune/src/family/dialogs/types.rs:690
-#: crates/ui-rune/src/family/dialogs/types.rs:692
+#: crates/ui-rune/src/family/dialogs/types.rs:691
+#: crates/ui-rune/src/family/dialogs/types.rs:693
 #: crates/ui-rune/src/family/dialogs/visibility.rs:140
 #: crates/ui-rune/src/family/dialogs/workplane.rs:110
 #: crates/ui-rune/src/ui/family/dims.rs:385
@@ -15886,8 +15886,8 @@ msgstr ""
 msgid "OK"
 msgstr "OK"
 
-#: crates/core/src/model.rs:6696
-#: crates/core/src/model.rs:6773
+#: crates/core/src/model.rs:6697
+#: crates/core/src/model.rs:6774
 msgid "OSB"
 msgstr ""
 
@@ -16737,7 +16737,7 @@ msgstr "Rovnoběžné čáry v zadaném úhlu a rozteči, křížené nebo ne"
 #: crates/ui-egui/src/parameters.rs:2011
 #: crates/ui-egui/src/templates.rs:567
 #: crates/ui-egui/src/typeprops.rs:166
-#: crates/ui-rune/src/family/dialogs/types.rs:254
+#: crates/ui-rune/src/family/dialogs/types.rs:255
 msgid "Parameter"
 msgstr "Parametr"
 
@@ -16750,7 +16750,7 @@ msgid "Parameter Dictionary"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:425
-#: crates/ui-rune/src/family/dialogs/types.rs:225
+#: crates/ui-rune/src/family/dialogs/types.rs:226
 msgid "Parameter Formula"
 msgstr "Vzorec parametru"
 
@@ -16785,8 +16785,8 @@ msgid "Parameter Properties"
 msgstr "Vlastnosti parametru"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:343
-#: crates/ui-rune/src/family/dialogs/types.rs:218
-#: crates/ui-rune/src/family/dialogs/types.rs:617
+#: crates/ui-rune/src/family/dialogs/types.rs:219
+#: crates/ui-rune/src/family/dialogs/types.rs:618
 msgid "Parameter Value"
 msgstr "Hodnota parametru"
 
@@ -16996,7 +16996,7 @@ msgstr "Vzory se zobrazují v půdorysech, půdorysech podhledů, řezech a vypl
 msgid "Patterns from a PAT file, AutoCAD's and Revit's"
 msgstr "Vzory ze souboru PAT, z AutoCADu a Revitu"
 
-#: crates/core/src/model.rs:6686
+#: crates/core/src/model.rs:6687
 msgid "Paving"
 msgstr ""
 
@@ -17652,10 +17652,10 @@ msgstr ""
 msgid "Pin can't hold it there: {}"
 msgstr ""
 
-#: crates/core/src/model.rs:6695
-#: crates/core/src/model.rs:6756
-#: crates/core/src/model.rs:6763
-#: crates/core/src/model.rs:6774
+#: crates/core/src/model.rs:6696
+#: crates/core/src/model.rs:6757
+#: crates/core/src/model.rs:6764
+#: crates/core/src/model.rs:6775
 msgid "Pine"
 msgstr ""
 
@@ -19089,7 +19089,7 @@ msgstr ""
 msgid "Reading doors and windows"
 msgstr ""
 
-#: crates/core/src/model.rs:7500
+#: crates/core/src/model.rs:7501
 msgid "Reading elements"
 msgstr ""
 
@@ -19139,7 +19139,7 @@ msgstr ""
 msgid "Reading the points"
 msgstr ""
 
-#: crates/core/src/model.rs:7544
+#: crates/core/src/model.rs:7545
 msgid "Reading the project"
 msgstr ""
 
@@ -19780,7 +19780,7 @@ msgstr "Přejmenovat sadu"
 
 #: crates/core/src/commands.rs:3427
 #: crates/ui-egui/src/editor/types_dialog.rs:251
-#: crates/ui-rune/src/family/dialogs/types.rs:244
+#: crates/ui-rune/src/family/dialogs/types.rs:245
 msgid "Rename Type"
 msgstr "Přejmenovat typ"
 
@@ -20315,7 +20315,7 @@ msgstr ""
 msgid "Roll back"
 msgstr ""
 
-#: crates/core/src/model.rs:5389
+#: crates/core/src/model.rs:5390
 msgid "Roller"
 msgstr ""
 
@@ -20359,7 +20359,7 @@ msgstr ""
 msgid "Roof slope change"
 msgstr ""
 
-#: crates/core/src/model.rs:6645
+#: crates/core/src/model.rs:6646
 msgid "Roof tiles"
 msgstr "Střešní tašky"
 
@@ -21078,7 +21078,7 @@ msgstr ""
 msgid "Scope Box: click two opposite corners in a plan; put grids, levels and views on it in Properties, and they follow it"
 msgstr ""
 
-#: crates/core/src/model.rs:6641
+#: crates/core/src/model.rs:6642
 msgid "Screed"
 msgstr "Potěr"
 
@@ -21144,7 +21144,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:212
 #: crates/ui-egui/src/parameters.rs:1626
-#: crates/ui-rune/src/family/dialogs/types.rs:247
+#: crates/ui-rune/src/family/dialogs/types.rs:248
 msgid "Search parameters"
 msgstr "Hledat parametry"
 
@@ -21168,7 +21168,7 @@ msgstr ""
 #: crates/ui-egui/src/publisher.rs:884
 #: crates/ui-egui/src/shortcuts.rs:3187
 #: crates/ui-rune/src/family/dialogs/category.rs:260
-#: crates/ui-rune/src/family/dialogs/types.rs:247
+#: crates/ui-rune/src/family/dialogs/types.rs:248
 #: crates/ui-rune/src/ui/browser.rs:39
 msgid "Search…"
 msgstr "Hledat…"
@@ -21237,7 +21237,7 @@ msgstr ""
 msgid "Section: {}"
 msgstr "Řez: {}"
 
-#: crates/core/src/model.rs:5388
+#: crates/core/src/model.rs:5389
 msgid "Sectional"
 msgstr ""
 
@@ -22102,9 +22102,9 @@ msgstr "Strany"
 msgid "Sides:"
 msgstr "Strany:"
 
-#: crates/core/src/model.rs:6700
-#: crates/core/src/model.rs:6761
-#: crates/core/src/model.rs:6771
+#: crates/core/src/model.rs:6701
+#: crates/core/src/model.rs:6762
+#: crates/core/src/model.rs:6772
 msgid "Siding"
 msgstr ""
 
@@ -22316,7 +22316,7 @@ msgstr ""
 msgid "Slanted with Wall"
 msgstr ""
 
-#: crates/core/src/model.rs:5384
+#: crates/core/src/model.rs:5385
 msgid "Sliding"
 msgstr "Posuvné"
 
@@ -22602,7 +22602,7 @@ msgstr ""
 msgid "Source: {}"
 msgstr ""
 
-#: crates/core/src/model.rs:3154
+#: crates/core/src/model.rs:3155
 msgid "South"
 msgstr "Jih"
 
@@ -23422,7 +23422,7 @@ msgstr "Tažení s přechodem: cesta z jedné čáry nebo oblouku a profil na ka
 msgid "Swept Blends"
 msgstr ""
 
-#: crates/core/src/model.rs:5382
+#: crates/core/src/model.rs:5383
 msgid "Swing"
 msgstr "Otočné"
 
@@ -24402,7 +24402,7 @@ msgid "The family has a parameter named {} already."
 msgstr "Rodina již má parametr s názvem {}."
 
 #: crates/ui-egui/src/editor/types_dialog.rs:596
-#: crates/ui-rune/src/family/dialogs/types.rs:415
+#: crates/ui-rune/src/family/dialogs/types.rs:416
 msgid "The family has a type named {} already."
 msgstr "Rodina již má typ s názvem {}."
 
@@ -24533,7 +24533,7 @@ msgid "The kinds of wire, by material and insulation, and the current each size 
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:256
-#: crates/ui-rune/src/family/dialogs/types.rs:489
+#: crates/ui-rune/src/family/dialogs/types.rs:490
 msgid "The last type can't be deleted: a family needs a type to place."
 msgstr "Poslední typ nelze odstranit: rodina potřebuje typ, který lze umístit."
 
@@ -26239,7 +26239,7 @@ msgstr "Dvě položky ({}) mají stejný název: {}."
 msgid "Two- and three-key shortcuts are typed plainly, W then A for Wall. A combination runs only as it is assigned here: Ctrl+D does nothing until it is."
 msgstr ""
 
-#: crates/core/src/model.rs:2365
+#: crates/core/src/model.rs:2366
 #: crates/core/src/takeoff.rs:318
 #: crates/ui-egui/src/adaptive_editor.rs:726
 #: crates/ui-egui/src/editor/dimensions.rs:1173
@@ -26263,7 +26263,7 @@ msgid "Type Category from"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:241
-#: crates/ui-rune/src/family/dialogs/types.rs:606
+#: crates/ui-rune/src/family/dialogs/types.rs:607
 msgid "Type Name"
 msgstr "Název typu"
 
@@ -26318,7 +26318,7 @@ msgid "Type name"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:238
-#: crates/ui-rune/src/family/dialogs/types.rs:241
+#: crates/ui-rune/src/family/dialogs/types.rs:242
 msgid "Type name:"
 msgstr "Název typu:"
 
@@ -26898,7 +26898,7 @@ msgstr ""
 #: crates/ui-egui/src/templates.rs:567
 #: crates/ui-egui/src/titleblocks.rs:155
 #: crates/ui-egui/src/typeprops.rs:166
-#: crates/ui-rune/src/family/dialogs/types.rs:255
+#: crates/ui-rune/src/family/dialogs/types.rs:256
 msgid "Value"
 msgstr "Hodnota"
 
@@ -27396,7 +27396,7 @@ msgstr "Stěna (WA): každé kliknutí vytvoří stěnu; klávesa Enter nebo Esc
 msgid "Wall Centre Line"
 msgstr ""
 
-#: crates/core/src/model.rs:702
+#: crates/core/src/model.rs:703
 msgid "Wall Centreline"
 msgstr "Osa stěny"
 
@@ -27500,7 +27500,7 @@ msgstr ""
 msgid "Waste:"
 msgstr ""
 
-#: crates/core/src/model.rs:6693
+#: crates/core/src/model.rs:6694
 msgid "Water"
 msgstr ""
 
@@ -27521,7 +27521,7 @@ msgstr "Hmotnost"
 msgid "Weight per Metre"
 msgstr ""
 
-#: crates/core/src/model.rs:3156
+#: crates/core/src/model.rs:3157
 msgid "West"
 msgstr "Západ"
 
@@ -27945,7 +27945,7 @@ msgstr "Mezera vynášecí čáry od prvku"
 msgid "Witness Line Length"
 msgstr "Délka vynášecí čáry"
 
-#: crates/core/src/model.rs:6684
+#: crates/core/src/model.rs:6685
 msgid "Wood"
 msgstr ""
 
@@ -28083,7 +28083,7 @@ msgstr ""
 msgid "Y axis"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1647
+#: crates/core/src/schedule.rs:1645
 #: crates/ui-egui/src/properties.rs:1411
 #: crates/ui-rune/src/discipline/codecheck.rs:520
 msgid "Yes"
@@ -28415,7 +28415,7 @@ msgid "`{}` is required"
 msgstr ""
 
 #: crates/ui-rune/src/family/props/connector.rs:136
-#: crates/ui-rune/src/family/props/nested.rs:166
+#: crates/ui-rune/src/family/props/nested.rs:167
 #: crates/ui-rune/src/family/props/num.rs:80
 #: crates/ui-rune/src/family/props/num.rs:96
 #: crates/ui-rune/src/family/props/own.rs:70
@@ -29554,10 +29554,10 @@ msgstr ""
 msgid "{} (primary)"
 msgstr "{} (hlavní)"
 
-#: crates/core/src/schedule.rs:1593
-#: crates/core/src/schedule.rs:1594
-#: crates/core/src/schedule.rs:1605
-#: crates/core/src/schedule.rs:1606
+#: crates/core/src/schedule.rs:1591
+#: crates/core/src/schedule.rs:1592
+#: crates/core/src/schedule.rs:1603
+#: crates/core/src/schedule.rs:1604
 #: crates/ui-egui/src/chain.rs:73
 #: crates/ui-egui/src/steel.rs:338
 #: crates/ui-rune/src/discipline/quantities.rs:282
@@ -29664,7 +29664,7 @@ msgid "{} came back to the session"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:540
-#: crates/ui-rune/src/family/dialogs/types.rs:525
+#: crates/ui-rune/src/family/dialogs/types.rs:526
 msgid "{} can't be deleted: {}"
 msgstr "{} nelze odstranit: {}"
 

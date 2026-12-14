@@ -2137,15 +2137,28 @@ view, as it does over a form. FORMAT 18 says an older build would leave both fie
 T6b (`nested_elements.rs`, `Family::shared_instances` in `family/nested.rs`). As in Revit, each component whose family places
 an instance of a shared nested family exposes that instance as an element of its own (`Element::Nested`, a `NestedElement`),
 and so does each shared instance placed inside a shared nested family, reached through shared ones only; an instance of a
-family that isn't shared stays part of its host and nothing more. It is derived from its host and never written to a file:
-`Model::sync_nested` (after every command, in the engine beside the library's sync, and when `Model::read` opens a file)
-makes one for each such instance, brings what it says of its host up to date (its family and type, the host's level, its
-family's axes in the model, left-handed under a mirrored host) and takes away those whose instance is gone, with the tags on
-them. It is named by `host` (the component's GUID) and `path` (the GUIDs of the nested instances from the host's family down
-to it); its GUID is worked out from those (`nested_elements::guid_of`), so a tag or anything else that holds it finds it
-after the file is saved and opened again, and FORMAT is unchanged; its id is given anew each time, as an element from
-another file's may be. Its geometry is its host's: each piece says which shared instance it is part of (`Piece::nested`),
-and `Model::nested_pieces` reads the host's pieces that are its own.
+family that isn't shared stays part of its host and nothing more. The project file stores the host and its family definition. When a project opens, `Model::sync_nested` derives a
+separate element for each shared occurrence. It has a family, a type, the host's level and its own axes in the model.
+Mirroring the host makes those axes left-handed.
+
+The element's GUID comes from the component's GUID and the path of instance GUIDs down through the nested families
+(`nested_elements::guid_of`). Its numeric ID can change on reload. Tags use the GUID to find the same part again.
+The part draws its share of the host's geometry through `Piece::nested` and `Model::nested_pieces`. Element queries,
+schedules and IFC follow the path through the host's definition and parameter bindings (`Model::nested_definition`
+and `Family::nested_values`). A project family with the same name can have different values and classification.
+
+After an element edit, `Model::nested_changes_since` updates the changed components, the hosts of changed shared parts
+and the components that refer directly to the changed level, plane or face. Family and project setting changes can
+affect all components. In tests, the engine compares this update with a full pass after each command. A separate
+regression test counts how many components the scoped update visits during an unrelated wall edit and a host move.
+
+If an instance cannot place its children, its own element still follows the host. It keeps its ID. Only the children
+that could not be evaluated retain their last valid positions and tags while the other instances update.
+`Family::shared_instances_whole` records the affected paths. If the host's own values fail, its remaining instances
+keep their elements. Removing an instance or hiding it still removes its elements once the family evaluates.
+The file reader keeps the tag GUID while a part cannot be built. If the part is restored in memory, the tag
+reconnects to it. Opening a project and applying a Co-Work snapshot also check the whole model. Those checks can
+still refuse a project with an invalid family or a missing tag target.
 
 - **Selection.** A plan draws it as part of its host, which owns the primitives; the drawing lists it beside them
   (`render::NestedPick`: the outlines of its solids, and the lines of its plan symbols, so a family of symbols alone is
@@ -2180,8 +2193,14 @@ and `Model::nested_pieces` reads the host's pieces that are its own.
   Multiline Text carries its line breaks and whitespace in `IfcText`. Currency travels as an exact signed four-place
   decimal in `IfcText`. Embedded Image values are portable in native families. Generic IFC reimport stores scalar
   family properties as project parameters, whose text fields hold up to 256 characters.
-- **Edits.** It goes with its host: a move, a rotation or a mirror of the host takes it along, and deleting the host deletes
-  it and its tags. Moved, turned, mirrored or deleted apart from its host, it is refused, saying it is part of it.
+- **Edits.** Move, rotate, mirror or delete the host to take its shared parts with it. An independent edit of a part
+  explains which host to use. When a selection includes both, Modify and Pin act on the host once. A pin saved on a
+  shared part by an older build survives reload and can be removed with Unpin. Copying a host creates new shared
+  parts. Copy to Clipboard omits the derived parts and their tags. Tag the new parts after pasting.
+- **Co-Work and Central.** A whole-project snapshot includes the host's numeric IDs for the shared parts
+  (`Model::to_json_with_derived`). The guest can apply subsequent changes to those IDs and rebuild local plan marks.
+  Leases and Central conflicts apply to the component and the family that define its parts. A shared part by itself
+  does not prevent an edit to its host.
 
 - **Three levels and deeper.** A shared family nested in a shared nested family (a knob on a cabinet's handle) is an
   element too, its path the handle's instance's GUID then the knob's. So each instance inside a nested definition holds a
@@ -2229,8 +2248,9 @@ the cabinet's type picks what stands on its shared plate. The element of a share
 (its path is instance GUIDs, `guid_of`), with its tags, which show its new type; one shared inside it that the new family
 hasn't goes, with its tags; a swap to a family that isn't shared takes its element and tags away. Renaming the parameter renames
 labels and formulas (`Family::rename_parameter`); deleting it while it labels, or a nested family a value holds, is refused.
-FORMAT 21 holds `label` and these values (0.12 reads up to 20, so it refuses the file rather than leave the label out and
-refuse every command over the values); a file of 20 holds neither. Select All Instances in the family document takes the
+FORMAT 21 holds `label` and these values. 0.12, which reads up to 20, refuses the file as newer; a build of 21 from before
+them refuses to open a file in which a family type parameter holds a value or a formula (labelling fills its values, so a
+labelled file holds one). A file of 20 holds neither. Select All Instances in the family document takes the
 instances showing the same family and type for the type previewed (`select::instances`). Tests: `family_type_param_tests.rs`.
 In the family document: Parameter Properties' Category for a family type says which nested families of it are loaded;
 Family Types picks a family type's value in a drop-down (`<None>`, then each `Family : Type` of its category) and takes its
