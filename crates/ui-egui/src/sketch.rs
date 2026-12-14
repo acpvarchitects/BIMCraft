@@ -81,8 +81,19 @@ struct LineworkOptions {
 /// A drag with Modify while sketching: a grip at a line's end, or a selection box from a pixel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
-    Grip { from: P2, shift: f64 },
+    Grip(P2),
+    WrappedGrip { from: P2, shift: f64 },
     Box((f32, f32)),
+}
+
+impl Drag {
+    pub(crate) fn grip(self) -> Option<(P2, f64)> {
+        match self {
+            Self::Grip(from) => Some((from, 0.0)),
+            Self::WrappedGrip { from, shift } => Some((from, shift)),
+            Self::Box(_) => None,
+        }
+    }
 }
 
 /// A line Pick Walls placed: the wall it was taken from, the face of that wall and how far out from it the line lies.
@@ -542,8 +553,9 @@ impl Sketch {
         cursor: Option<P2>,
         lit: &[usize],
     ) {
-        let moved = |q: P2| match (self.drag, cursor) {
-            (Some(Drag::Grip { from, .. }), Some(to)) if q.dist(from) <= TOL => to,
+        let moving = self.drag.and_then(Drag::grip).zip(cursor);
+        let moved = |q: P2| match moving {
+            Some(((from, _), to)) if q.dist(from) <= TOL => to,
             _ => q,
         };
         for (i, l) in self.lines.iter().enumerate() {
@@ -554,8 +566,8 @@ impl Sketch {
                 () if l.style.as_deref() == Some(bimcraft_core::model::RAMP_RUN) => (2.0, RUN_LINE),
                 () => (2.0, SKETCH),
             };
-            let shown = match (self.drag, cursor) {
-                (Some(Drag::Grip { from, .. }), Some(to)) => SketchLine { curve: l.curve.moved(from, to), ..l.clone() },
+            let shown = match moving {
+                Some(((from, _), to)) => SketchLine { curve: l.curve.moved(from, to), ..l.clone() },
                 _ => l.clone(),
             };
             for path in paths(shown.points()) {
@@ -1171,7 +1183,7 @@ impl BimApp {
         // Multiple Trim keeps an unchanged boundary while successive targets change. Other edits
         // can remove or renumber that line, so never carry an unverified index into the next frame.
         let keep_trim = matches!(self.tool, Tool::TrimTo { many: true, .. })
-            && self.drawing.trim.is_some_and(|(i, _)| sk.lines.get(i).is_some() && sk.lines.get(i) == sk.seen.get(i));
+            && self.drawing.trim.is_some_and(|(i, ..)| sk.lines.get(i).is_some() && sk.lines.get(i) == sk.seen.get(i));
         if sk.track() {
             let m = std::sync::Arc::clone(&self.session.model);
             sk.forget_moved_picks(&m);
@@ -1212,7 +1224,7 @@ impl BimApp {
     pub(crate) fn sketch_lit(&self) -> Vec<usize> {
         self.drawing
             .trim
-            .map(|(i, _)| i)
+            .map(|(i, ..)| i)
             .into_iter()
             .chain(self.drawing.fillet.iter().filter_map(|(l, _)| match l {
                 draw::Picked::Sketch(i) => Some(*i),
@@ -1421,7 +1433,7 @@ impl BimApp {
             }
             let q = local(o);
             sk.drag = Some(match sk.grip_at(view.mm(q), f64::from(GRIP) / view.scale) {
-                Some(from) => Drag::Grip { from, shift: 0.0 },
+                Some(g) => Drag::Grip(g),
                 None => Drag::Box(q),
             });
         }
@@ -1435,7 +1447,7 @@ impl BimApp {
         let mods = ui.input(|i| i.modifiers);
         let Some(sk) = &mut self.sketch else { return true };
         match drag {
-            Drag::Grip { from, .. } => sk.move_end(from, to),
+            Drag::Grip(from) | Drag::WrappedGrip { from, .. } => sk.move_end(from, to),
             Drag::Box(from) if (from.0 - at.0).abs().max((from.1 - at.1).abs()) < crate::canvas::STILL => {
                 let reach = f64::from(crate::canvas::PICK) / view.scale;
                 let hit = sk.line_at(view.mm(from), reach);

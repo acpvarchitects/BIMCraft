@@ -95,6 +95,16 @@ pub(crate) fn seam_segments(chart: &Chart) -> impl Iterator<Item = (P2, P2)> + '
 
 /// The host's outline and the edges of its openings in developed coordinates.
 pub fn boundary_segments(chart: &Chart) -> Vec<(P2, P2)> {
+    boundary(chart).edges
+}
+
+#[derive(Default)]
+struct Boundary {
+    edges: Vec<(P2, P2)>,
+    gaps: Vec<(P2, P2)>,
+}
+
+fn boundary(chart: &Chart) -> Boundary {
     let developed_rings = |rings: &[Vec<P2>]| -> Vec<Vec<P2>> {
         rings
             .iter()
@@ -110,13 +120,13 @@ pub fn boundary_segments(chart: &Chart) -> Vec<(P2, P2)> {
         outlines.iter().chain(&openings).flat_map(|r| geom::ring_edges(r)).filter(|(a, b)| a.dist(*b) > EDGE_EPS).collect();
     let is_seam = |(a, b)| on_seam(chart.period(), a, b);
     if openings.is_empty() {
-        return edges.into_iter().filter(|&edge| !is_seam(edge)).collect();
+        return Boundary { edges: edges.into_iter().filter(|&edge| !is_seam(edge)).collect(), gaps: Vec::new() };
     }
 
     // At a door threshold both the opening and the wall outline can share an edge. Split at the opening's ends
     // and keep only edges with material on one side, so the gap cannot attract a snap.
     let material = |p| outlines.iter().any(|r| geom::contains(r, p)) && !openings.iter().any(|r| geom::contains(r, p));
-    let mut boundary = Vec::new();
+    let mut boundary = Boundary::default();
     for &(a, b) in &edges {
         if is_seam((a, b)) {
             continue;
@@ -146,38 +156,154 @@ pub fn boundary_segments(chart: &Chart) -> Vec<(P2, P2)> {
         cuts.dedup_by(|x, y| (*x - *y).abs() * length <= EDGE_EPS);
         for t in cuts.windows(2) {
             let mid = a + d * ((t[0] + t[1]) * 0.5);
-            if material(mid + n) != material(mid - n) {
-                boundary.push((a + d * t[0], a + d * t[1]));
+            let edge = (a + d * t[0], a + d * t[1]);
+            match (material(mid + n), material(mid - n)) {
+                (true, false) | (false, true) => boundary.edges.push(edge),
+                (false, false) => boundary.gaps.push(edge),
+                (true, true) => {}
             }
         }
     }
     boundary
 }
 
+/// Clip saved markings for the developed view and its snap geometry.
+pub(crate) struct MarkClip<'a> {
+    chart: &'a Chart,
+    rect: Option<FaceRect>,
+    boundary: Boundary,
+}
+
+impl<'a> MarkClip<'a> {
+    pub(crate) fn new(chart: &'a Chart) -> Self {
+        Self { chart, rect: FaceRect::new(chart), boundary: boundary(chart) }
+    }
+
+    pub(crate) fn edges(&self) -> &[(P2, P2)] {
+        &self.boundary.edges
+    }
+
+    pub(crate) fn segment(&self, edge: [P2; 2]) -> Vec<[P2; 2]> {
+        if self.rect.is_some_and(|rect| rect.contains(&edge)) {
+            return vec![edge];
+        }
+        let clipped = clip_segment(self.chart, edge);
+        if self.boundary.gaps.is_empty() && self.chart.period().is_none() {
+            return clipped;
+        }
+        let mut visible = Vec::new();
+        for chord in clipped {
+            self.material_segments(chord, |piece| {
+                visible.push(piece);
+                visible.extend(self.seam_copy(piece));
+            });
+        }
+        visible
+    }
+
+    /// Keep adjacent stroke parts joined so line patterns do not restart at a tessellation vertex.
+    pub(crate) fn paths(&self, paths: Vec<Vec<P2>>) -> Vec<Vec<P2>> {
+        if self.boundary.gaps.is_empty() && self.chart.period().is_none() {
+            return paths;
+        }
+        fn append(paths: &mut Vec<Vec<P2>>, first: usize, [a, b]: [P2; 2]) {
+            if paths.len() > first
+                && let Some(path) = paths.last_mut()
+                && path.last().is_some_and(|end| end.dist(a) <= EDGE_EPS)
+            {
+                path.push(b);
+            } else {
+                paths.push(vec![a, b]);
+            }
+        }
+        let mut visible = Vec::new();
+        let mut opposite = Vec::new();
+        for path in paths {
+            let (first, other) = (visible.len(), opposite.len());
+            for window in path.windows(2) {
+                let edge = [window[0], window[1]];
+                self.material_segments(edge, |piece| {
+                    append(&mut visible, first, piece);
+                    if let Some(copy) = self.seam_copy(piece) {
+                        append(&mut opposite, other, copy);
+                    }
+                });
+            }
+        }
+        visible.append(&mut opposite);
+        visible
+    }
+
+    fn seam_copy(&self, [a, b]: [P2; 2]) -> Option<[P2; 2]> {
+        let period = self.chart.period()?;
+        on_seam(Some(period), a, b).then(|| {
+            let u = if a.0.abs() <= EDGE_EPS { period } else { 0.0 };
+            [P2(u, a.1), P2(u, b.1)]
+        })
+    }
+
+    fn material_segments(&self, edge @ [a, b]: [P2; 2], mut add: impl FnMut([P2; 2])) {
+        // The regular face clip keeps an opening's rim. At a threshold there is no wall on either side of that rim.
+        let gaps = &self.boundary.gaps;
+        if gaps.is_empty() {
+            add(edge);
+            return;
+        }
+        let d = b - a;
+        let length = d.length();
+        if length <= EDGE_EPS {
+            return;
+        }
+        let direction = d * length.recip();
+        let mut cuts = Vec::new();
+        for &(c, e) in gaps {
+            let (c, e) = (c - a, e - a);
+            if direction.cross(c).abs() <= EDGE_EPS && direction.cross(e).abs() <= EDGE_EPS {
+                let (s, t) = (direction.dot(c), direction.dot(e));
+                let (lo, hi) = (s.min(t).max(0.0), s.max(t).min(length));
+                if hi - lo > EDGE_EPS {
+                    cuts.push([lo, hi]);
+                }
+            }
+        }
+        if cuts.is_empty() {
+            add(edge);
+            return;
+        }
+        cuts.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut start = 0.0;
+        for [lo, hi] in cuts {
+            if lo - start > EDGE_EPS {
+                add([a + direction * start, a + direction * lo]);
+            }
+            start = start.max(hi);
+        }
+        if length - start > EDGE_EPS {
+            add([a + direction * start, b]);
+        }
+    }
+}
+
 /// Snap geometry from the original chart and its host's visible clipped markings. Omit the marking being edited.
 pub fn snap_segments(m: &Model, chart: &Chart, skip: Option<Id>, detail: Detail) -> Vec<(P2, P2)> {
-    let mut segments = boundary_segments(chart);
     let k = chart.station_scale();
     let developed = chart.clone().developed();
-    let rect = FaceRect::new(&developed);
+    let clip = MarkClip::new(&developed);
+    let mut segments = clip.edges().to_vec();
     for id in m.lookup().referrers(&chart.element).filter(|id| Some(*id) != skip) {
         match m.elements.get(id) {
             Some(Element::SurveyArea(area)) if area.host == chart.element && area.face == chart.face => {
                 for ring in std::iter::once(&area.outline).chain(&area.holes) {
                     for (a, b) in geom::ring_edges(ring) {
                         let edge = [developed_uv(chart, a), developed_uv(chart, b)];
-                        if rect.is_some_and(|r| r.contains(&edge)) {
-                            segments.push((edge[0], edge[1]));
-                        } else {
-                            segments.extend(clip_segment(&developed, edge).into_iter().map(|[a, b]| (a, b)));
-                        }
+                        segments.extend(clip.segment(edge).into_iter().map(|[a, b]| (a, b)));
                     }
                 }
             }
             Some(Element::FaceLinework(drawing))
                 if drawing.host == chart.element && drawing.face == chart.face && detail >= drawing.detail =>
             {
-                for path in drawing.at_scale(k).clipped_paths(&developed) {
+                for path in clip.paths(drawing.at_scale(k).clipped_paths(&developed)) {
                     segments.extend(path.windows(2).map(|p| (p[0], p[1])));
                 }
             }

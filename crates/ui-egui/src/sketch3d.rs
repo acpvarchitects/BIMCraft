@@ -119,10 +119,15 @@ impl Plane {
     }
 
     /// The visible parts of a draft path, split at the two edges of the round face's developed strip.
-    fn paths(&self, points: Vec<P2>) -> Vec<Vec<Pos2>> {
-        let Some(period) = self.unrolled_period() else { return vec![self.path(points)] };
-        let mut paths: Vec<Vec<Pos2>> = Vec::new();
-        let mut end: Option<(P2, f64)> = None;
+    fn paths(&self, points: Vec<P2>) -> impl Iterator<Item = Vec<Pos2>> {
+        self.path_copies(points).into_iter().map(|(path, _)| path)
+    }
+
+    /// Each visible path and the station shift from that copy back to its stored turn.
+    fn path_copies(&self, points: Vec<P2>) -> Vec<(Vec<Pos2>, f64)> {
+        let Some(period) = self.unrolled_period() else { return vec![(self.path(points), 0.0)] };
+        let mut paths: Vec<(Vec<Pos2>, f64)> = Vec::new();
+        let mut end: Option<P2> = None;
         for w in points.windows(2) {
             let (a, b) = (w[0], w[1]);
             let Some(turns) = visible_turns(w, period, 0.0, period) else {
@@ -148,14 +153,15 @@ impl Plane {
                     }
                     (a + d * start, a + d * end)
                 };
-                if end.is_some_and(|(q, old_shift)| old_shift == shift && q.dist(a) <= 1e-8)
-                    && let Some(path) = paths.last_mut()
+                if end.is_some_and(|q| q.dist(a) <= 1e-8)
+                    && let Some((path, old_shift)) = paths.last_mut()
+                    && *old_shift == shift
                 {
                     path.push(self.screen(b));
                 } else {
-                    paths.push(vec![self.screen(a), self.screen(b)]);
+                    paths.push((vec![self.screen(a), self.screen(b)], shift));
                 }
-                end = Some((b, shift));
+                end = Some(b);
             }
         }
         paths
@@ -221,18 +227,20 @@ impl Plane {
         points * f64::from(self.ppp) / self.cam.scale.max(1e-12)
     }
 
-    /// The line of `sk` that shows nearest `at`, within `PICK` points of it.
-    fn line_at(&self, sk: &Sketch, at: Pos2) -> Option<usize> {
+    /// The line nearest `at` within `PICK` points, and the station shift of its visible copy.
+    fn line_at(&self, sk: &Sketch, at: Pos2) -> Option<(usize, f64)> {
         sk.lines
             .iter()
             .enumerate()
-            .map(|(i, l)| {
-                let shown = self.paths(l.points());
-                (i, shown.iter().flat_map(|p| p.windows(2)).map(|w| to_segment(at, w[0], w[1])).fold(f32::INFINITY, f32::min))
+            .flat_map(|(i, l)| {
+                self.path_copies(l.points()).into_iter().map(move |(path, shift)| {
+                    let distance = path.windows(2).map(|w| to_segment(at, w[0], w[1])).fold(f32::INFINITY, f32::min);
+                    (i, shift, distance)
+                })
             })
-            .filter(|(_, d)| *d <= PICK)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
+            .filter(|(_, _, distance)| *distance <= PICK)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(i, shift, _)| (i, shift))
     }
 
     /// The end of a picked line of `sk` that shows within `GRIP` points of `at`: a grip.
@@ -248,7 +256,7 @@ impl Plane {
             })
             .filter(|(from, _, d)| *d <= GRIP && (periodic || self.grip(*from).1))
             .min_by(|a, b| a.2.total_cmp(&b.2))
-            .map(|(from, shift, _)| Drag::Grip { from, shift })
+            .map(|(from, shift, _)| if shift == 0.0 { Drag::Grip(from) } else { Drag::WrappedGrip { from, shift } })
     }
 }
 
@@ -430,7 +438,7 @@ impl BimApp {
             ui.input(|i| (i.pointer.hover_pos().filter(|_| response.hovered()), i.pointer.latest_pos(), i.modifiers.shift));
         // A held grip let go: every end there moves to where it went, snapped; a quick one was a click, and moves nothing.
         if response.drag_stopped()
-            && let Some(Drag::Grip { from, shift }) = self.sketch.as_mut().and_then(|sk| sk.drag.take())
+            && let Some((from, shift)) = self.sketch.as_mut().and_then(|sk| sk.drag.take()).and_then(Drag::grip)
             && !self.canvas.quick()
             && plane.grip(from).1
             && let Some(raw) = latest.and_then(|at| plane.at(at))
@@ -446,21 +454,21 @@ impl BimApp {
         let Some(sk) = &self.sketch else { return };
         let picking = matches!(self.tool, Tool::Modify | Tool::Trim(_) | Tool::TrimTo { .. }) && sk.drag.is_none();
         let over = hover.filter(|_| picking).and_then(|at| {
-            let i = plane.line_at(sk, at)?;
+            let (i, _) = plane.line_at(sk, at)?;
             let label = if plane.unrolled_period().is_some() { at } else { plane.grip(sk.lines.get(i)?.middle()).0 };
             Some((i, label))
         });
         // The snapped cursor is for a grip being dragged and for what a sketch tool shows.
         let wanted = match sk.drag {
-            Some(Drag::Grip { from, .. }) => plane.grip(from).1,
+            Some(Drag::Grip(from) | Drag::WrappedGrip { from, .. }) => plane.grip(from).1,
             Some(Drag::Box(_)) => true,
             None => {
                 matches!(self.tool, Tool::SketchLine(_) | Tool::SketchPick) || !self.passive && matches!(self.tool, Tool::PlaceFaceDxf(_))
             }
         };
-        let cursor = hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| match sk.drag {
-            Some(Drag::Grip { from, shift }) => self.snapped_grip(&m, &plane, raw, from, shift),
-            _ => self.snap3(&m, &plane, raw, &self.sketch_from(), shift),
+        let cursor = hover.filter(|_| wanted).and_then(|at| plane.at(at)).map(|raw| match sk.drag.and_then(Drag::grip) {
+            Some((from, shift)) => self.snapped_grip(&m, &plane, raw, from, shift),
+            None => self.snap3(&m, &plane, raw, &self.sketch_from(), shift),
         });
         // The walls picked for Walls' Outline, under the sketch's lines: the contour must stay over a wall's face.
         if self.outline_pending {
@@ -569,10 +577,13 @@ impl BimApp {
             .iter()
             .enumerate()
             .filter(|(_, l)| {
-                let shown = plane.paths(l.points());
+                let shown = plane.path_copies(l.points());
                 match crossing {
-                    false => !shown.is_empty() && shown.iter().flatten().all(|q| r.contains(*q)),
-                    true => shown.iter().flatten().any(|q| r.contains(*q)) || shown.iter().flat_map(|p| p.windows(2)).any(|w| crosses(r, w[0], w[1])),
+                    false => !shown.is_empty() && shown.iter().flat_map(|(path, _)| path).all(|q| r.contains(*q)),
+                    true => {
+                        shown.iter().flat_map(|(path, _)| path).any(|q| r.contains(*q))
+                            || shown.iter().flat_map(|(path, _)| path.windows(2)).any(|w| crosses(r, w[0], w[1]))
+                    }
                 }
             })
             .map(|(i, _)| i)
@@ -637,7 +648,7 @@ impl BimApp {
                 if !(mods.shift || mods.command || mods.ctrl) {
                     sk.picked.clear();
                 }
-                if let Some(i) = hit
+                if let Some((i, _)) = hit
                     && !sk.picked.remove(&i)
                 {
                     sk.picked.insert(i);
@@ -663,10 +674,25 @@ impl BimApp {
                     Err(text) => self.status = Status { text, error: true },
                 }
             }
-            &Tool::Vertex { delete } => self.vertex_click(None, raw, reach, delete),
+            &Tool::Vertex { delete } => {
+                if plane.unrolled_period().is_some() {
+                    if let Some((i, shift)) = self.sketch.as_ref().and_then(|sk| plane.line_at(sk, at)) {
+                        self.sketch_vertex(i, raw + P2(shift, 0.0), delete);
+                    }
+                } else {
+                    self.vertex_click(None, raw, reach, delete);
+                }
+            }
             Tool::Split | Tool::Trim(_) | Tool::TrimTo { .. } | Tool::Offset => {
                 let p = self.snap3(m, plane, raw, &[], false);
-                self.sketch_modify(p, raw, reach);
+                if plane.unrolled_period().is_some() {
+                    if let Some((i, shift)) = self.sketch.as_ref().and_then(|sk| plane.line_at(sk, at)) {
+                        let shift = P2(shift, 0.0);
+                        self.sketch_modify_line(i, p + shift, raw + shift, shift);
+                    }
+                } else {
+                    self.sketch_modify(p, raw, reach);
+                }
             }
             Tool::Align(_) => {
                 self.status = Status { text: crate::lang::t(ALIGN).into(), error: true };
@@ -725,11 +751,11 @@ mod tests {
         let cam = Camera { azimuth: 0.0, elevation: 0.0, scale: 0.2, target: [0.0, 0.0, 1250.0], width: 800, height: 600, lens: None };
         let rect = Rect::from_min_size(egui::pos2(40.0, 80.0), vec2(400.0, 300.0));
         let mut plane = Plane { cam, rect, ppp: 2.0, surface: Surface::Survey(chart.into()) };
-        assert_eq!(plane.grip_at(sketch, plane.screen(east)), Some(Drag::Grip { from: east, shift: 0.0 }));
+        assert_eq!(plane.grip_at(sketch, plane.screen(east)), Some(Drag::Grip(east)));
         assert_eq!(plane.grip_at(sketch, plane.screen(west)), None);
 
         plane.cam.azimuth = 180.0;
         assert_eq!(plane.grip_at(sketch, plane.screen(east)), None);
-        assert_eq!(plane.grip_at(sketch, plane.screen(west)), Some(Drag::Grip { from: west, shift: 0.0 }));
+        assert_eq!(plane.grip_at(sketch, plane.screen(west)), Some(Drag::Grip(west)));
     }
 }

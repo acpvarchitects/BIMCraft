@@ -73,6 +73,31 @@ fn near(got: P2, expected: P2) {
 }
 
 #[test]
+fn unrolled_pick_prefers_a_stroke_over_a_survey_fill_but_keeps_both_available() {
+    let mut h = app(ARC_WALL);
+    let host = ids(&h, "wall")[0];
+    let face = FaceId::Exterior;
+    let chart = h.state().session.model.face_chart(gid(&h, host), face).unwrap();
+    let mut add = |command, params| h.state_mut().session.execute(command, &params).unwrap()["id"].as_u64().unwrap();
+    let line = add(
+        "face_linework",
+        json!({"host":host,"face":"exterior","style":"Thin Lines",
+        "curves":[{"start":[1000,1500],"end":[3500,1500]}]}),
+    );
+    let area = add(
+        "survey_area",
+        json!({"host":host,"face":"exterior",
+        "outline":[[500,500],[4000,500],[4000,2500],[500,2500]]}),
+    );
+    h.state_mut().open_unrolled(host, face);
+    h.run();
+    draw(&mut h, &[developed_uv(&chart, P2(2300.0, 1500.0))]);
+    assert_eq!(h.state().selection, [line, area]);
+    draw(&mut h, &[developed_uv(&chart, P2(2300.0, 900.0))]);
+    assert_eq!(h.state().selection, [area]);
+}
+
+#[test]
 fn unrolled_arc_linework_edits_in_developed_mm_and_refreshes_the_3d_face() {
     let mut h = app(ARC_WALL);
     let host = ids(&h, "wall")[0];
@@ -191,10 +216,25 @@ fn unrolled_seam_linework_can_be_picked_and_snapped_on_the_wrapped_side() {
     let a = P2(period - 140.0, 950.0);
     let b = P2(period + 120.0, 950.0);
     let end = P2(230.0, 1320.0);
-    let id = h.state_mut().session.execute("face_linework", &json!({"host":host,"face":face,"style":"Thin Lines",
-        "curves":[{"start":a,"end":b}]})).unwrap()["id"].as_u64().unwrap();
-    h.state_mut().session.execute("face_linework", &json!({"host":host,"face":face,"style":"Thin Lines",
-        "curves":[{"start":end,"end":[410,1320]}]})).unwrap();
+    let id = h
+        .state_mut()
+        .session
+        .execute(
+            "face_linework",
+            &json!({"host":host,"face":face,"style":"Thin Lines",
+        "curves":[{"start":a,"end":b}]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    h.state_mut()
+        .session
+        .execute(
+            "face_linework",
+            &json!({"host":host,"face":face,"style":"Thin Lines",
+        "curves":[{"start":end,"end":[410,1320]}]}),
+        )
+        .unwrap();
     h.state_mut().open_unrolled(host, face);
     h.run();
     draw(&mut h, &[P2(60.0, 950.0)]);
@@ -219,16 +259,26 @@ fn unrolled_seam_survey_grip_stays_on_its_original_turn() {
     let face = FaceId::Side(0);
     let chart = h.state().session.model.face_chart(gid(&h, host), face).unwrap();
     let period = width(&chart);
-    let id = h.state_mut().session.execute("survey_area", &json!({"host":host,"face":face,
-        "outline":[[-210,700],[170,700],[170,1500],[-210,1500]]})).unwrap()["id"].as_u64().unwrap();
+    let id = h
+        .state_mut()
+        .session
+        .execute(
+            "survey_area",
+            &json!({"host":host,"face":face,
+        "outline":[[-210,700],[170,700],[170,1500],[-210,1500]]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
     h.state_mut().open_unrolled(host, face);
     h.run();
     draw(&mut h, &[P2(period - 90.0, 1040.0)]);
     assert_eq!(h.state().selection, [id]);
     edit(&mut h, "Edit Boundary");
 
-    let moved = P2(-315.0, 1000.0);
-    move_grip(&mut h, P2(period - 210.0, 700.0), moved + P2(period, 0.0));
+    let target = P2(630.0, 1000.0);
+    let moved = target - P2(period, 0.0);
+    move_grip(&mut h, P2(period - 210.0, 700.0), target);
     assert_eq!(finish(&mut h), id);
     let Some(Element::SurveyArea(area)) = h.state().session.model.elements.get(id) else { panic!("survey area") };
     assert!(area.outline.iter().any(|q| q.dist(moved) < 1.0), "{:?}", area.outline);
@@ -252,6 +302,24 @@ fn unrolled_view_stays_open_until_its_sketch_is_finished_or_canceled() {
     h.state_mut().close_view(Sheet::Unrolled);
     assert!(h.state().unrolled.is_none());
     assert!(!h.state().views.contains(&Sheet::Unrolled));
+}
+
+#[test]
+fn unrolled_view_closes_if_the_host_straightens_during_a_sketch() {
+    let mut h = app(ARC_WALL);
+    let host = ids(&h, "wall")[0];
+    h.state_mut().open_unrolled(host, FaceId::Exterior);
+    h.run();
+    h.state_mut().set_tool(Tool::FaceLinework);
+    h.run();
+    assert!(h.state().sketch.is_some());
+    h.state_mut().session.execute("modify", &json!({"id":host, "arc":0})).unwrap();
+    h.run();
+    assert!(h.state().session.model.elements.get(host).is_some());
+    assert!(h.state().sketch.is_none());
+    assert!(h.state().unrolled.is_none());
+    assert!(!h.state().views.contains(&Sheet::Unrolled));
+    assert_ne!(h.state().sheet, Sheet::Unrolled);
 }
 
 #[test]
@@ -328,6 +396,13 @@ fn unrolled_measure_and_dimension_snap_to_developed_endpoints_without_changing_t
     assert_eq!(dims.len(), 1);
     near(dims[0].0, a);
     near(dims[0].1, b);
+    h.state_mut().set_tool(Tool::Dimension(DimMode::Auto, vec![]));
+    h.run();
+    draw(&mut h, &[P2(12.0, 12.0), P2(10.0, 3890.0), P2(1200.0, 3900.0)]);
+    let dims = h.state().unrolled.as_ref().unwrap().dimension_points();
+    assert_eq!(dims.len(), 2);
+    near(dims[1].0, a);
+    near(dims[1].1, P2(0.0, 3900.0));
     h.state_mut().close_view(Sheet::Unrolled);
     h.run();
     assert!(h.state().unrolled.is_none());
@@ -367,4 +442,116 @@ fn unrolled_view_command_rejects_flat_faces_and_opens_selected_linework() {
     h.state_mut().open_sheet(Sheet::Unrolled);
     h.run();
     assert!(!h.state_mut().unrolled_owners().contains(&mark));
+}
+
+#[test]
+fn unrolled_linework_is_pickable_and_editable_in_a_regular_elevation() {
+    let mut h = wide(r#"wall {"points":[[0,0],[12000,0]],"arc":-140,"height":3000}"#);
+    let host = ids(&h, "wall")[0];
+    let face = FaceId::Interior;
+    let view =
+        h.state_mut().session.execute("elevation", &json!({"start":[-1000,-1000],"end":[13000,-1000]})).unwrap()["id"].as_u64().unwrap();
+    let chart = h.state().session.model.face_chart(gid(&h, host), face).unwrap();
+    // Use exact 10 mm grid points in both editors so the round trip can be checked to 1 mm.
+    let a = P2(4900.0, 850.0);
+    let b = P2(10400.0, 850.0);
+    let moved = P2(a.0, 2250.0);
+    let before = (a + b) * 0.5;
+    let after = (moved + b) * 0.5;
+    let elevation_point = |h: &Harness<BimApp>, q: P2| {
+        let app = h.state();
+        let camera_view = app.canvas.view(view).unwrap();
+        let (cam, _) = bimcraft_core::render::section_camera(&app.session.model, view, camera_view).unwrap();
+        let (x, y, _) = cam.project(chart.point(stored_uv(&chart, q)));
+        app.canvas.rect.min + vec2(x as f32, y as f32)
+    };
+
+    h.state_mut().open_unrolled(host, face);
+    h.run();
+    h.state_mut().set_tool(Tool::FaceLinework);
+    h.run();
+    draw(&mut h, &[a, b]);
+    let mark = finish(&mut h);
+    h.state_mut().selection.clear();
+    draw(&mut h, &[before]);
+    assert_eq!(h.state().selection, [mark]);
+
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.state_mut().selection.clear();
+    h.run();
+    let at = elevation_point(&h, before);
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, [mark]);
+    h.get_by_label("Edit Sketch").scroll_to_me();
+    h.run();
+    press(&mut h, "Edit Sketch");
+    assert_eq!(h.state().sheet, Sheet::Section(view));
+    assert!(h.state().sketch.is_some(), "{:?}", h.state().status);
+    let from = elevation_point(&h, a);
+    let to = elevation_point(&h, moved);
+    drag_screen(&mut h, from, to, PointerButton::Primary);
+    h.get_by_label("Finish Edit Mode").scroll_to_me();
+    h.run();
+    press(&mut h, "Finish Edit Mode");
+    assert!(h.state().sketch.is_none(), "{:?}", h.state().status);
+    assert_eq!(h.state().selection, [mark]);
+    let Some(Element::FaceLinework(linework)) = h.state().session.model.elements.get(mark) else { panic!("face linework") };
+    near(linework.curves[0].start(), stored_uv(&chart, moved));
+
+    h.state_mut().open_sheet(Sheet::Unrolled);
+    h.state_mut().selection.clear();
+    h.run();
+    draw(&mut h, &[before]);
+    assert!(!h.state().selection.contains(&mark), "the old stroke is still pickable");
+    draw(&mut h, &[after]);
+    assert_eq!(h.state().selection, [mark]);
+}
+
+#[test]
+fn unrolled_seam_split_and_trim_keep_curves_on_their_stored_turns() {
+    let mut h = app(r#"column {"type":"Round 300","at":[0,0],"height":2500}"#);
+    let host = ids(&h, "column")[0];
+    let face = FaceId::Side(0);
+    let chart = h.state().session.model.face_chart(gid(&h, host), face).unwrap();
+    let period = width(&chart);
+    let a = P2(period - 140.0, 950.0);
+    let b = P2(period + 300.0, 950.0);
+    let id = h
+        .state_mut()
+        .session
+        .execute(
+            "face_linework",
+            &json!({"host":host,"face":face,"style":"Thin Lines","curves":[
+                {"start":a,"end":b}, {"start":[180,650],"end":[180,1250]}
+            ]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    h.state_mut().open_unrolled(host, face);
+    h.run();
+    draw(&mut h, &[P2(90.0, 950.0)]);
+    assert_eq!(h.state().selection, [id]);
+    edit(&mut h, "Edit Sketch");
+
+    h.state_mut().set_tool(Tool::Split);
+    h.run();
+    draw(&mut h, &[P2(90.0, 950.0)]);
+    let sk = h.state().sketch.as_ref().unwrap();
+    assert_eq!(sk.lines.len(), 3);
+    let split = sk.lines[0].curve.end();
+    assert!(split.0 > period);
+    near(sk.lines[2].curve.start(), split);
+    near(sk.lines[2].curve.end(), b);
+
+    h.state_mut().set_tool(Tool::Trim(None));
+    h.run();
+    draw(&mut h, &[P2(135.0, 950.0), P2(180.0, 1080.0)]);
+    assert_eq!(finish(&mut h), id);
+    let Some(Element::FaceLinework(mark)) = h.state().session.model.elements.get(id) else { panic!("face linework") };
+    near(mark.curves[0].start(), a);
+    near(mark.curves[0].end(), split);
+    near(mark.curves[1].start(), P2(180.0, 950.0));
+    near(mark.curves[2].start(), split);
+    near(mark.curves[2].end(), P2(period + 180.0, 950.0));
 }

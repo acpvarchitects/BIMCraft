@@ -2870,10 +2870,12 @@ impl BimApp {
             }
             self.units = to;
         }
-        let unrolled_exists = self.unrolled_face().is_some_and(|(host, _)| self.session.model.elements.get(host).is_some());
+        let unrolled_exists = self.unrolled.as_mut().is_some_and(|view| view.available(&self.session.model));
         if !unrolled_exists && self.unrolled.is_some() {
             if self.sketch.as_ref().is_some_and(|s| s.plan == Sheet::Unrolled) {
                 self.cancel_sketch();
+            } else if self.sheet == Sheet::Unrolled && matches!(self.tool, Tool::Measure(_) | Tool::Dimension(..)) {
+                self.set_tool(Tool::Modify);
             }
             self.unrolled = None;
         }
@@ -3788,7 +3790,7 @@ impl BimApp {
             && let Some(view) = &mut self.unrolled
         {
             view.pending.clear();
-            if self.sketch.is_none() && matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework) {
+            if self.sketch.is_none() && matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework) && view.available(&self.session.model) {
                 let (host, face) = view.spec.face();
                 self.host_face_click(self.session.model.elements.id(host).map(|id| (id, face)));
                 return;

@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use bimcraft_core::face::FaceId;
 use bimcraft_core::geom::P2;
 use bimcraft_core::graphics::Detail;
-use bimcraft_core::model::{Guid, Id, Model};
+use bimcraft_core::model::{Element, Guid, Id, Model};
 use bimcraft_core::render::{self, Drawing, View};
 use bimcraft_core::unrolled::{self, Unrolled};
 use bimcraft_i18n::msg;
@@ -25,6 +25,7 @@ pub(super) const PICK_FACE: &str = msg!("Pick a curved wall side or a round colu
 
 pub(super) struct Elevation {
     pub(super) spec: Unrolled,
+    validated: Weak<Model>,
     pub(super) scale: f64,
     pub(super) detail: Detail,
     pub(super) pending: Vec<P2>,
@@ -43,6 +44,18 @@ struct Picture {
 }
 
 impl Elevation {
+    /// An existing host can lose its curved side. Check once per model, even with the tab in the background.
+    pub(super) fn available(&mut self, model: &Arc<Model>) -> bool {
+        let current = Arc::downgrade(model);
+        if !self.validated.ptr_eq(&current) {
+            if self.spec.chart(model).is_none() {
+                return false;
+            }
+            self.validated = current;
+        }
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn dimension_points(&self) -> Vec<(P2, P2)> {
         self.dimensions.iter().map(|d| (d.a, d.b)).collect()
@@ -122,7 +135,15 @@ impl BimApp {
             let g = self.graphics_shown();
             let scale = g.scale_n(m.units);
             let detail = if matches!(self.sheet, Sheet::Section(_)) { g.detail } else { Detail::Fine };
-            self.unrolled = Some(Elevation { spec, scale, detail, pending: Vec::new(), dimensions: Vec::new(), cache: None });
+            self.unrolled = Some(Elevation {
+                spec,
+                validated: Arc::downgrade(m),
+                scale,
+                detail,
+                pending: Vec::new(),
+                dimensions: Vec::new(),
+                cache: None,
+            });
             self.canvas.fit(CAMERA);
         }
         self.selection.clear();
@@ -188,8 +209,12 @@ impl BimApp {
         let unproject = |(x, y): (f32, f32)| ((x - offset.0) / k, (y - offset.1) / k);
         let pick = |q| {
             let mut ids = d.pick_all(unproject(q), PICK / k);
-            // A line or patch at the boundary can be picked before the host behind it.
-            ids.sort_by_key(|id| m.elements.get(id).and_then(crate::survey_face::support).is_none());
+            // Double-click the stroke over a filled survey area, or the area over the host.
+            ids.sort_by_key(|id| match m.elements.get(id) {
+                Some(Element::FaceLinework(_)) => 0,
+                Some(Element::SurveyArea(_)) => 1,
+                _ => 2,
+            });
             ids
         };
         let selecting = self.tool == Tool::Modify && self.sketch.is_none() && !self.passive;
@@ -271,16 +296,18 @@ impl BimApp {
             }
             Tool::Dimension(mode, _) => {
                 let Some(point) = q else { return };
-                match elevation.pending.as_slice() {
-                    &[a, b] => {
+                match *elevation.pending.as_slice() {
+                    [a, b] => {
                         let dimension = Dimension { a, b, at: point, mode: *mode };
                         if screen.dimension(dimension) && click {
                             elevation.dimensions.push(dimension);
                             elevation.pending.clear();
                         }
                     }
-                    &[a] => {
-                        if screen.dimension(Dimension { a, b: point, at: point, mode: *mode }) && click {
+                    [a] => {
+                        // Auto chooses its projection at the third click. Accept any distinct second point.
+                        let preview = if *mode == DimMode::Auto { DimMode::Aligned } else { *mode };
+                        if screen.dimension(Dimension { a, b: point, at: point, mode: preview }) && click {
                             elevation.pending.push(point);
                         }
                     }
@@ -324,7 +351,7 @@ impl Screen<'_> {
     /// The number is computed in the face plane before transforming to floating-point screen pixels.
     fn dimension(&self, Dimension { a, b, at, mode }: Dimension) -> bool {
         let mode = if mode == DimMode::Auto {
-            if (at.1 - a.1) * (at.1 - b.1) >= 0.0 { DimMode::Horizontal } else { DimMode::Vertical }
+            if (b.0 - a.0).abs() < 1e-6 || (at.1 - a.1) * (at.1 - b.1) < 0.0 { DimMode::Vertical } else { DimMode::Horizontal }
         } else {
             mode
         };

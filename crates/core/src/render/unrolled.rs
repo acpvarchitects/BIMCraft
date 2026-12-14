@@ -3,13 +3,12 @@
 use super::face_linework::{self, PatchClip};
 use super::{Drawing, INK, Rgb, View};
 use crate::face::Chart;
-use crate::face_linework::clip_segment;
 use crate::geom::{self, P2, Region};
 use crate::graphics::{Detail, SCALES, colour_fill::NOT_SET};
 use crate::model::{Element, Id, Model};
 use crate::pen::Pen;
 use crate::sheet::DENSITY;
-use crate::unrolled::{boundary_segments, seam_segments};
+use crate::unrolled::{MarkClip, seam_segments};
 
 const MARGIN: f64 = 20.0;
 const MAX_AREA_EDGES: usize = 131_072;
@@ -34,6 +33,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
     d.weights = m.line_weights().at(scale);
     d.detail = detail;
     let clip = PatchClip::unrolled(&chart);
+    let markings = MarkClip::new(&chart);
     let mut incomplete = false;
 
     for id in m.rare("surveyarea") {
@@ -52,7 +52,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
         let edges = std::iter::once(&region.outer)
             .chain(&region.holes)
             .flat_map(|r| geom::ring_edges(r))
-            .flat_map(|(a, b)| clip_segment(&chart, [a, b]));
+            .flat_map(|(a, b)| markings.segment([a, b]));
         for (i, edge) in edges.take(MAX_AREA_EDGES + 1).enumerate() {
             if i == MAX_AREA_EDGES {
                 incomplete = true;
@@ -66,7 +66,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
     if host != skip {
         let pen = m.elements.get(chart.element).map_or(Pen::PROJECTION, |e| m.object_style_of(e).projection);
         d.own(host);
-        for (a, b) in boundary_segments(&chart) {
+        for &(a, b) in markings.edges() {
             d.line(&[a, b], pen, INK, false);
         }
         for (a, b) in seam_segments(&chart) {
@@ -81,6 +81,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
         }
         let drawing = linework.at_scale(station_scale);
         let (strokes, clipped) = drawing.clipped_strokes(&chart);
+        let strokes = markings.paths(strokes);
         incomplete |= clipped;
         let mut fill = Vec::new();
         let mut hatch = Vec::new();
@@ -90,7 +91,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
                 incomplete |= patch.incomplete;
                 fill = patch.triangles.into_iter().map(|tri| tri.to_vec()).collect();
             } else if let Some(lines) = face_linework::hatch(pattern, region, scale) {
-                hatch.extend(lines.into_iter().flat_map(|line| clip_segment(&chart, line)).take(MAX_AREA_EDGES + 1));
+                hatch.extend(lines.into_iter().flat_map(|line| markings.segment(line)).take(MAX_AREA_EDGES + 1));
                 if hatch.len() > MAX_AREA_EDGES {
                     incomplete = true;
                     hatch.truncate(MAX_AREA_EDGES);
@@ -115,6 +116,8 @@ mod tests {
     use crate::engine::Session;
     use crate::face::FaceId;
     use crate::render::Prim;
+    use crate::snap::{Kind, Snaps};
+    use crate::unrolled::{snap, snap_segments};
     use serde_json::{Value, json};
 
     fn run(s: &mut Session, command: &str, params: Value) -> Id {
@@ -186,6 +189,35 @@ mod tests {
     }
 
     #[test]
+    fn arc_elevation_clips_markings_at_a_door_threshold_and_keeps_the_jamb() {
+        let mut s = Session::new();
+        let host = run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "arc": 30, "height": 3000}));
+        s.execute("type", &json!({"category": "door", "name": "Door opening", "width": 1000, "height": 2100})).unwrap();
+        run(&mut s, "door", json!({"wall": host, "offset": 2000, "type": "Door opening"}));
+        let strokes = run(
+            &mut s,
+            "face_linework",
+            json!({"host":host,"face":"exterior","style":"Thin Lines",
+                "curves":[{"start":[1000,0],"end":[3000,0]},{"start":[1500,200],"end":[1500,900]}]}),
+        );
+        let survey =
+            run(&mut s, "survey_area", json!({"host":host,"face":"exterior","outline":[[1000,0],[3000,0],[3000,1000],[1000,1000]]}));
+        let chart = s.model.face_chart(s.model.guid(host), FaceId::Exterior).unwrap();
+        let d = draw(&s.model, &chart, 50.0, Detail::Fine, None);
+        let at = |u, v| P2(u * chart.station_scale(), v);
+        let ids = |p| d.pick_all(d.view.px(p), 0.5);
+        let snaps = snap_segments(&s.model, &chart, None, Detail::Fine);
+        let nearest = Snaps::only(Kind::Nearest);
+        for id in [strokes, survey] {
+            assert!(ids(at(1200.0, 0.0)).contains(&id));
+            assert!(!ids(at(2000.0, 0.0)).contains(&id));
+        }
+        assert!(ids(at(1500.0, 500.0)).contains(&strokes));
+        assert!(snap(&snaps, at(2000.0, 0.0), 5.0, &nearest).is_none());
+        assert!(snap(&snaps, at(1500.0, 500.0), 5.0, &nearest).is_some());
+    }
+
+    #[test]
     fn round_elevation_wraps_marks_and_draws_the_seam_dashed() {
         let mut s = Session::new();
         s.execute("type", &json!({"category": "column", "name": "Round shaft", "width": 1000, "round": true})).unwrap();
@@ -219,5 +251,32 @@ mod tests {
             owner == Some(host) && matches!(prim, Prim::Line { pts, dash: Some(_), .. } if pts.iter().all(|p| p.0 == x))
         }));
         assert!(super::super::svg(&d).contains("stroke-dasharray"));
+    }
+
+    #[test]
+    fn round_elevation_draws_and_snaps_markings_along_both_copies_of_the_seam() {
+        let mut s = Session::new();
+        s.execute("type", &json!({"category": "column", "name": "Round shaft", "width": 1000, "round": true})).unwrap();
+        let host = run(&mut s, "column", json!({"at": [0, 0], "height": 3000, "type": "Round shaft"}));
+        let face = s.model.face_chart(s.model.guid(host), FaceId::Side(0)).unwrap();
+        let period = face.period().unwrap();
+        let line = run(
+            &mut s,
+            "face_linework",
+            json!({"host":host,"face":{"side":0},"style":"Thin Lines",
+                "curves":[{"start":[period,1300],"end":[period,1800]}]}),
+        );
+        let area = run(&mut s, "survey_area", json!({"host":host,"face":{"side":0},"outline":[[0,500],[200,500],[200,900],[0,900]]}));
+        let d = draw(&s.model, &face, 20.0, Detail::Fine, None);
+        let snaps = snap_segments(&s.model, &face, None, Detail::Fine);
+        let nearest = Snaps::only(Kind::Nearest);
+        for u in [0.0, period] {
+            for (height, id) in [(700.0, area), (1500.0, line)] {
+                let at = P2(u, height);
+                assert!(d.pick_all(d.view.px(at), 0.5).contains(&id));
+                assert!(snap(&snaps, at, 5.0, &nearest).is_some());
+            }
+            assert!(snap(&snaps, P2(u, 2100.0), 5.0, &nearest).is_none());
+        }
     }
 }
