@@ -16,7 +16,9 @@ where its line cuts it and never fills it in poché (`section` leaves masses out
 `view3d::crossings`, a lofted one's lines from `massing::section_lines`, the cut of its skin of triangles, joined end to end); 3D draws
 a straight one as a slab and a lofted one as `massing::tris`, a closed skin turned out (two triangles on a side whose twin
 edges are parallel, which makes it flat; a side that twists is cut into `massing::STRIPS` strips up its height, so a twisted loft's volume
-in 3D and IFC is a percent or two under the exact one, while the areas and volumes the model reports are exact),
+in 3D and IFC is off the exact one, the more the further its top turns and the longer and narrower its footprint: about 2% for a 6 by 4 m
+footprint turned 45°, 3.4% turned 90°, some 16% for a slab ten times as long as it is wide turned 90° (over it where the top turns
+clockwise, under it where it turns the other way), while the areas and volumes the model reports are exact),
 see-through by `graphics::MASS_TRANSPARENCY` unless the view's graphics say otherwise (`Look::with` starts a mass's override there, so a
 project with masses never takes its plain shortcut). Show Mass (`show_mass`, MH) is `graphics {hide|show: [mass]}` on one view.
 `Model::mass_slices` is the levels it crosses, from its base up to, not including, its top, each with how far the mass goes up from
@@ -44,6 +46,13 @@ outline changes from base to top with no such set is left out and listed. The de
 corners clicked, Enter or the first corner again finishes, `finish_mass`), Show Mass (the button is pressed while the view shows
 masses) and, for each selected mass, the Model by Face buttons, which run the face commands, and Update to Face; a mass's Properties
 hold its levels and offsets and `Top Outline`, its corners as `x, y` parted by `;`, blank for none.
+
+A side face of a mass can be divided (`divide_surface`, `adaptive/divided.rs`): a grid of lines, by number or distance each way,
+whose nodes adaptive components' points stand on. A divided surface holds its mass's GUID and its face's number, as `wall_by_face`
+numbers it; it goes when its mass is deleted, a copy of the mass (copied, mirrored or pasted) takes it along, and its face is
+renumbered when the mass is mirrored in place (`massing::mirrored`) or copied mirrored,
+and the points on its nodes follow the mass, its levels and the grid after every command. The rest, Repeat among it, is in
+[adaptive families](adaptive-families.md#divided-surfaces).
 
 ## Building shell
 

@@ -3928,7 +3928,7 @@ pub(crate) struct Stroke {
     pub sub: Option<&'static str>,
 }
 
-/// Every component's model lines, in the elements' order.
+/// Every component's model lines, in the elements' order, then every divided surface's lines.
 pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
     let mut out = Vec::new();
     for (&owner, e) in m.elements.iter() {
@@ -3940,6 +3940,12 @@ pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
         for (ends, vis, sub) in m.component_model_line_parts(c) {
             out.push(Stroke { owner, ends, vis: crate::family::visibility::packed(vis, P2(x[0], x[1])), sub });
         }
+    }
+    // And each divided surface's lines, on its mass's face.
+    for owner in m.rare(crate::adaptive::divided::CATEGORY) {
+        let Some(Element::DividedSurface(d)) = m.elements.get(owner) else { continue };
+        let Some(grid) = crate::adaptive::divided::Grid::of(m, d) else { continue };
+        out.extend(grid.lines().into_iter().map(|ends| Stroke { owner, ends, vis: 0, sub: None }));
     }
     out
 }
@@ -7309,7 +7315,7 @@ impl Projector {
     /// The pixel `p` shows at, and how near the camera it is (larger is nearer): mm toward the camera from the target in a
     /// parallel view; in perspective, `d² / a - d` for a point `a` in front of an eye `d` from the target, which is as near as
     /// that is at the target and, as `1 / a` is, runs straight across the picture of a plane. Behind the eye, not a number.
-    fn at(&self, p: P3) -> (f64, f64, f64) {
+    pub(crate) fn at(&self, p: P3) -> (f64, f64, f64) {
         let d = sub(p, self.target);
         let (x, y, z) = (dot(d, self.right), dot(d, self.up), dot(d, self.back));
         match self.eye {
@@ -7353,7 +7359,7 @@ impl Projector {
 
     /// The parts of triangle `p` at least [`NEAR`] in front of the eye, each as the weights of its corners on `p`'s: the
     /// triangle itself where it all is, none where none of it is.
-    fn in_front(&self, p: &[P3; 3]) -> ([[P3; 3]; 2], usize) {
+    pub(crate) fn in_front(&self, p: &[P3; 3]) -> ([[P3; 3]; 2], usize) {
         const ONE: [P3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let ahead = p.map(|q| self.ahead(q) - NEAR);
         if ahead.iter().all(|a| *a >= 0.0) {

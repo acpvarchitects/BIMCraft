@@ -251,6 +251,15 @@ impl BimApp {
     /// what follows, and which document it finishes in.
     pub(super) fn load_draft(&mut self, ed: &mut FamilyEditor, after: After) {
         let base = Arc::clone(&self.session.model);
+        // Apply to Instance gives the test placement to the instance replayed alone: the family loads with the test placement
+        // it has in the project, which its copies placed without frames of their own stand on, so none of them moves, and a
+        // replay applied as it was loads nothing. Once that instance is gone, with nothing to give the placement to, the replay is
+        // dropped and the document's other edits, if any, load with the family's test placement.
+        // Load into Project and Place Instance load the document's.
+        let applying = matches!(after, After::Document { apply_placement: true, .. }) && ed.replaying().is_some();
+        // Gone: no element there, or another one that came to have its id (a project undo hands ids out again).
+        let stale = |ed: &FamilyEditor| ed.replay.is_some_and(|(id, _, guid)| base.elements.guid(id) != Some(guid));
+        let gone = applying && stale(ed);
         // The project may have changed under the open document (an agent, Purge, a project undo): a family it no longer has
         // loads as new, and an instance it was opened from that is gone no longer replays.
         if ed.original.as_ref().is_some_and(|was| !base.families.contains_key(was)) {
@@ -259,11 +268,30 @@ impl BimApp {
         if ed.source.is_some_and(|id| !base.elements.contains_key(id)) {
             (ed.source, ed.replay) = (None, None);
         }
+        if stale(ed) {
+            ed.replay = None;
+        }
+        let kept = ed.original.as_ref().and_then(|was| base.families.get(was)).and_then(|f| f.adaptive.as_ref()).filter(|_| applying);
+        let replayed = match (kept, ed.adaptive.as_mut()) {
+            (Some(kept), Some(d)) => {
+                // Numbered as the document numbers its points, which its edits may have changed.
+                let held = d.renumbered(kept, &kept.preview);
+                Some(std::mem::replace(&mut d.preview, held))
+            }
+            _ => None,
+        };
         let prepared = ed.command(&base).and_then(|legacy| {
             let family = ed.family()?;
             let definition = serde_json::to_value(&family).map_err(|e| e.to_string())?;
             Ok((legacy, family, definition))
         });
+        // The document keeps the placement it replays, which the instance then takes (`finish_family_load`); with the instance
+        // gone it keeps the family's, which it shows as the family has it.
+        if let (Some(replayed), Some(d)) = (replayed, ed.adaptive.as_mut())
+            && !gone
+        {
+            d.preview = replayed;
+        }
         let (legacy, family, definition) = match prepared {
             Ok(p) => p,
             Err(e) => {
@@ -349,7 +377,9 @@ impl BimApp {
         ed.document.refused = None;
         ed.saved_as(ed.draft());
         if let Some(d) = &ed.adaptive {
-            if apply_placement && let Some(id) = ed.replay {
+            // Its frames as they are: the document evaluated them on the instance's axes (`FamilyEditor::project`), as the
+            // project evaluates the instance.
+            if apply_placement && let Some(id) = ed.replaying() {
                 self.run("modify", json!({"id":id,"adaptive":d.preview}));
             }
             // The test frames are taken as the project's, so a captured context builds where it was captured.

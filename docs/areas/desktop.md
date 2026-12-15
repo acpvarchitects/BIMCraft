@@ -580,7 +580,9 @@ profile; the window's own **Reset Palette Layout** is a separate action: the sta
 shown again, the project's scale untouched. A settings file's presets are read as hostile: unnamed, over-long
 or repeated ones are left out, 32 at most; a preset from before profiles were kept in them leaves the window's profile alone when applied.
 Rev's ribbon never draws the Tools palette, but the palette stays in the layout as the user's intent: switching profiles no longer
-rewrites the saved palettes or the presets.
+rewrites the saved palettes or the presets. A family document never draws it either, docked or floating (`BimApp::drawn_stack`): its buttons are
+the project's and would act on the project behind the family (its tools, its selection, its commands), and the family has a ribbon of its own.
+It comes back with the project.
 
 Themes, the same in both profiles. The window follows the system's light or dark until the user picks (Settings > User Interface >
 Theme, or View > Dark Mode); beside the profile's own light, dark and dark-with-a-light-canvas are three presets, dark ones (`style::Scheme`:

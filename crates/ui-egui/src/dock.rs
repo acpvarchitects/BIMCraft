@@ -747,9 +747,11 @@ enum Land {
 
 impl BimApp {
     /// A stack as this frame draws it: in Rev the ribbon is the tools, so the Tools palette is left out of the drawing and takes no
-    /// room, though it stays in the layout as the user's intent (`Docking::show`). None when nothing of it is left to draw.
+    /// room, though it stays in the layout as the user's intent (`Docking::show`). A family document has a ribbon of its own, and
+    /// the Tools palette's are the project's (they act on the project behind it), so there it is never drawn either. None when
+    /// nothing of it is left to draw.
     fn drawn_stack(&self, stack: &Stack) -> Option<Stack> {
-        if !crate::style::rev() || !stack.tabs.contains(&Palette::Tools) {
+        if !(crate::style::rev() || self.family_doc()) || !stack.tabs.contains(&Palette::Tools) {
             return Some(stack.clone());
         }
         let tabs: Vec<Palette> = stack.tabs.iter().copied().filter(|p| *p != Palette::Tools).collect();
@@ -845,7 +847,8 @@ impl BimApp {
     pub(crate) fn palette_windows(&mut self, ctx: &Context) {
         for f in self.docking.floats.clone() {
             let Some(origin) = f.stack.tabs.first().copied() else { continue };
-            // In Rev the Tools palette is left out of the drawing, but its window (with others in it) stays as it is in the layout.
+            // In Rev and in a family document the Tools palette is left out of the drawing, but its window (with others in it)
+            // stays as it is in the layout.
             let Some(stack) = self.drawn_stack(&f.stack) else { continue };
             let Some(first) = stack.tabs.first().copied() else { continue };
             // Where the system lets the app open windows, one of its own, which goes to any screen.

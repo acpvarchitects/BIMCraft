@@ -7471,6 +7471,7 @@ mod dialog;
 mod dimensions;
 mod dims3d;
 mod display;
+mod divided_surfaces;
 mod dock;
 mod dock_policy;
 mod draw;

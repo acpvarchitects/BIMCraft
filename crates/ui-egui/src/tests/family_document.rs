@@ -32,6 +32,30 @@ fn conventional_family_opens_as_a_document_in_both_profiles() {
 }
 
 #[test]
+fn a_family_document_has_no_tools_palette_of_the_project_floating_or_docked() {
+    // BIMCraft's look keeps the Tools palette (the project's tools) on the left; a family document has its own ribbon, and the
+    // project's tools there would act on the project behind it, so it is not there at all, docked or floating, and comes back
+    // with the project.
+    for floating in [false, true] {
+        let mut h = harness("", 0.25, crate::style::Profile::BimCraft);
+        h.set_size(vec2(1600.0, 800.0));
+        if floating {
+            h.state_mut().docking.put(crate::dock::Palette::Tools, crate::dock::Target::Float(egui::pos2(200.0, 200.0)));
+        }
+        h.run();
+        assert!(h.query_by_label("Edit Tools").is_some(), "the project shows its tools");
+        h.state_mut().new_family(bimcraft_core::family::Category::Generic);
+        h.run();
+        h.run();
+        assert!(h.query_by_label("Edit Tools").is_none(), "no project tools in the family document");
+        assert!(h.query_by_label("Curtain Wall").is_none());
+        press(&mut h, "Close Family");
+        h.run();
+        assert!(h.query_by_label("Edit Tools").is_some(), "back in the project, its tools are");
+    }
+}
+
+#[test]
 fn closing_a_new_family_document_does_not_change_the_project() {
     let mut h = app("");
     let before = h.state().session.model.to_json().unwrap();

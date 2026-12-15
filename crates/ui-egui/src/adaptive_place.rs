@@ -1,7 +1,9 @@
 //! An adaptive component in a plan, as Revit places and edits one: with Component and an adaptive family, each click places
 //! the next adaptive point (on the level, or on another adaptive instance's point within reach) and the last places the
-//! instance (`adaptive_place`, its frames the project's); Escape forgets the points clicked. An adaptive instance selected
-//! alone has a grip on each adaptive point, which a drag moves over the plan (`adaptive_move`, one undo step).
+//! instance (`adaptive_place`, its frames the project's); Escape forgets the points clicked. In the 3D view a click also
+//! puts a point on a divided surface's node shown (`divided.rs`), where it stands square to the face and which it follows.
+//! An adaptive instance selected alone has a grip on each adaptive point, which a drag moves over the plan (`adaptive_move`,
+//! one undo step).
 use bimcraft_core::adaptive::Frame;
 use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model};
@@ -28,7 +30,7 @@ impl BimApp {
     }
 
     /// Every adaptive instance's adaptive points in the project: what a click snaps to.
-    fn adaptive_snaps(m: &Model) -> Vec<[f64; 3]> {
+    pub(crate) fn adaptive_snaps(m: &Model) -> Vec<[f64; 3]> {
         m.elements
             .values()
             .filter_map(|e| match e {
@@ -43,8 +45,9 @@ impl BimApp {
     /// The next adaptive point at pixel `at` of plan `v` on `level`: another instance's point within reach, else where the
     /// plan's snaps put it, at the level's height. The last of the family's points places the instance.
     pub(crate) fn adaptive_click(&mut self, m: &Model, level: Id, v: &View, at: (f32, f32)) {
-        let Some(n) = self.adaptive_count() else { return };
-        let Some((family, ty)) = self.placing() else { return };
+        if self.adaptive_count().is_none() {
+            return;
+        }
         let near = Self::adaptive_snaps(m)
             .into_iter()
             .map(|p| (p, v.px(P2(p[0], p[1]))))
@@ -56,8 +59,20 @@ impl BimApp {
             let q = self.snap_point(m, level, v, at, &[], false);
             [q.0, q.1, m.elevation(level)]
         });
+        self.adaptive_point(p, None, Some(level));
+    }
+
+    /// Adaptive point `p` clicked, on `node` (a divided surface, its u and v) if it is on one: the next point of the instance
+    /// the Component tool places; the last places it (`adaptive_place`, on `level` when one is given), each point on a node
+    /// standing on it.
+    pub(crate) fn adaptive_point(&mut self, p: [f64; 3], node: Option<(Id, u32, u32)>, level: Option<Id>) {
+        let Some(n) = self.adaptive_count() else { return };
+        let Some((family, ty)) = self.placing() else { return };
         self.adaptive_clicks.push(p);
         let done = self.adaptive_clicks.len() as u32;
+        if let Some(node) = node {
+            self.adaptive_hosts.insert(done, node);
+        }
         if done < n {
             self.status = Status {
                 text: tf("Adaptive point {} placed: click point {} of {}.", &[&done.to_string(), &(done + 1).to_string(), &n.to_string()]),
@@ -70,7 +85,18 @@ impl BimApp {
             .enumerate()
             .map(|(k, p)| ((k + 1).to_string(), json!(Frame::at(p))))
             .collect();
-        self.run("adaptive_place", json!({"family": family, "type": ty, "placements": [{"level": level, "adaptive": {"frames": frames}}]}));
+        let hosts: serde_json::Map<String, serde_json::Value> = std::mem::take(&mut self.adaptive_hosts)
+            .into_iter()
+            .map(|(k, (surface, u, v))| (k.to_string(), json!({"on": "node", "surface": surface, "u": u, "v": v})))
+            .collect();
+        let mut placement = json!({"adaptive": {"frames": frames}});
+        if !hosts.is_empty() {
+            placement["adaptive"]["hosts"] = serde_json::Value::Object(hosts);
+        }
+        if let Some(level) = level {
+            placement["level"] = json!(level);
+        }
+        self.run("adaptive_place", json!({"family": family, "type": ty, "placements": [placement]}));
     }
 
     /// The adaptive instance selected alone, with Modify: the one whose adaptive points are grips.

@@ -131,6 +131,8 @@ fn operation(kind: &str) -> Value {
         "line" => json!({"kind":"line","a":"p1","b":"p2"}),
         "polyline" => json!({"kind":"polyline","points":["p1","p2","p3","p4"],"closed":true}),
         "bezier" => json!({"kind":"bezier","points":["p1","p2","p3","p4"]}),
+        "spline" => json!({"kind":"spline","points":["p1","p2","p3"],"closed":false}),
+        "sweep" => json!({"kind":"sweep","path":"outline","profile":"profile"}),
         "patch" => json!({"kind":"patch","chain":"outline"}),
         "extrude" => json!({"kind":"extrude","chain":"outline","distance":100,"direction":null}),
         "loft" => json!({"kind":"loft","profiles":["outline","profile2"]}),
@@ -140,8 +142,8 @@ fn operation(kind: &str) -> Value {
 fn host(kind: &str) -> Value {
     match kind {
         "world" => json!({"type":"world","frame":Frame::default()}),
-        "adaptive" => json!({"type":"adaptive","number":1,"frame":Frame::default(),"orients":"instance"}),
-        "handle" => json!({"type":"handle","frame":Frame::default(),"orients":"instance","constrained":"none"}),
+        "adaptive" => json!({"type":"adaptive","number":1,"frame":Frame::default(),"orients":"host"}),
+        "handle" => json!({"type":"handle","frame":Frame::default(),"orients":"host","constrained":"none"}),
         "plane" => json!({"type":"plane","point":"p1","plane":"xy"}),
         "curve" => {
             json!({"type":"curve","curve":"reference","location":{"measurement":"parameter","value":0.5,"from_end":false},"orientation":"project_interpolated_normals"})
@@ -152,13 +154,14 @@ fn host(kind: &str) -> Value {
         _ => json!({"type":"frame","point":"p1"}),
     }
 }
-/// Every element of the family, with its properties, and the test placement; Associate Family Parameter, when an "=" of one
-/// of them was pressed.
+/// Every element of the family, with its properties, and the test placement evaluated on `project`, the axes the document
+/// takes for the project's (`FamilyEditor::project`); Associate Family Parameter, when an "=" of one of them was pressed.
 pub(crate) fn show(
     ui: &mut Ui,
     definition: &mut Option<Definition>,
     values: &BTreeMap<String, Val>,
     params: &[(String, Holds)],
+    project: Frame,
 ) -> Option<Associating> {
     if definition.is_none() {
         ui.label(t("An adaptive family's points are placed where each instance is clicked, as Revit's Generic Model Adaptive."));
@@ -180,7 +183,12 @@ pub(crate) fn show(
                 ui.push_id(number, |ui| {
                     ui.collapsing(tf("Placement {} - {}", &[&number.to_string(), &node.name]), |ui| {
                         let f = d.preview.frames.entry(*number).or_insert(*default);
+                        let was = *f;
                         frame(ui, f);
+                        // Typed off the divided surface's node it stood on, it lets go of it, as a drag does.
+                        if *f != was {
+                            d.preview.hosts.remove(number);
+                        }
                     });
                 });
             }
@@ -189,6 +197,7 @@ pub(crate) fn show(
             d.preview = Placement::default();
         }
     });
+    profiles(ui, d);
     let mut remove = None;
     for (i, node) in d.nodes.iter_mut().enumerate() {
         ui.push_id(node.id.clone(), |ui| {
@@ -207,7 +216,7 @@ pub(crate) fn show(
         d.nodes.remove(i);
     }
     ui.horizontal(|ui| {
-        for kind in ["point", "line", "polyline", "patch", "extrude", "loft", "intersection"] {
+        for kind in ["point", "line", "polyline", "spline", "patch", "extrude", "loft", "sweep", "intersection"] {
             if ui.button(tf("Add {}", &[kind])).clicked() {
                 let mut index = d.nodes.len() + 1;
                 while d.nodes.iter().any(|n| n.id == format!("entity{index}")) {
@@ -224,7 +233,7 @@ pub(crate) fn show(
             }
         }
     });
-    let report = d.evaluate(values, &d.preview);
+    let report = d.evaluate_in(values, &d.preview, project);
     ui.separator();
     ui.label(RichText::new(t("Evaluation and host references")).strong());
     for id in &report.order {
@@ -246,6 +255,50 @@ pub(crate) fn show(
     asked
 }
 
+/// The profiles loaded into the family, for its sweeps, as Revit's Load Family of a profile: each by its name, unloaded unless a
+/// sweep carries it; and a section of the steel catalogue loaded by its name.
+fn profiles(ui: &mut Ui, d: &mut Definition) {
+    ui.collapsing(t("Loaded profiles"), |ui| {
+        let id = ui.id().with("section");
+        // What went wrong is this family's: kept under what it holds, so another family's document doesn't show it.
+        let holds: Vec<&str> = d.nodes.iter().map(|n| n.id.as_str()).chain(d.profiles.iter().map(|p| p.name.as_str())).collect();
+        let error_id = id.with(("error", holds));
+        let mut unload = None;
+        for p in &d.profiles {
+            ui.horizontal(|ui| {
+                ui.label(tf("{} ({} loops)", &[&p.name, &p.rings.len().to_string()]));
+                if ui.small_button(t("Unload")).clicked() {
+                    unload = Some(p.name.clone());
+                }
+            });
+        }
+        let mut section: String = ui.data_mut(|m| m.get_temp(id)).unwrap_or_else(|| "IPE 100".into());
+        let mut load = false;
+        ui.horizontal(|ui| {
+            ComboBox::from_id_salt(id).selected_text(section.as_str()).show_ui(ui, |ui| {
+                for name in bimcraft_core::profiles::catalogue_names() {
+                    ui.selectable_value(&mut section, name.clone(), name);
+                }
+            });
+            load = ui.button(t("Load section")).clicked();
+        });
+        // What went wrong stays in sight until the next try.
+        let outcome = match (unload, load) {
+            (Some(name), _) => Some(d.unload_profile(&name)),
+            (None, true) => Some(adaptive::section_profile(&section, &section).and_then(|p| d.load_profile(p))),
+            (None, false) => None,
+        };
+        if let Some(outcome) = outcome {
+            ui.data_mut(|m| m.insert_temp(error_id, outcome.err().unwrap_or_default()));
+        }
+        let error: String = ui.data_mut(|m| m.get_temp(error_id)).unwrap_or_default();
+        if !error.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        ui.data_mut(|m| m.insert_temp(id, section));
+    });
+}
+
 /// What the evaluation says went wrong, or warns of.
 pub(crate) fn diagnostics(ui: &mut Ui, report: &adaptive::Evaluation) {
     for diagnostic in &report.diagnostics {
@@ -256,14 +309,18 @@ pub(crate) fn diagnostics(ui: &mut Ui, report: &adaptive::Evaluation) {
     }
 }
 
-/// Revit's labels for Orients to, in the order its list has them.
-pub(crate) const ORIENTS: [(OrientsTo, &str); 6] = [
+/// Revit's labels for Orients to, in the order its list has them, then the three that aren't Revit's: square to the host, with
+/// the instance's X, the project's east, or Y up the host's slope.
+pub(crate) const ORIENTS: [(OrientsTo, &str); 9] = [
     (OrientsTo::Instance, msg!("Instance (xyz)")),
     (OrientsTo::InstanceZThenHost, msg!("Instance (z) then Host (xy)")),
     (OrientsTo::Host, msg!("Host (xyz)")),
     (OrientsTo::HostAndLoopSystem, msg!("Host and Loop System (xyz)")),
     (OrientsTo::Global, msg!("Global (xyz)")),
     (OrientsTo::GlobalZThenHost, msg!("Global (z) then Host (xy)")),
+    (OrientsTo::HostZThenInstance, msg!("Host (z) then Instance (xy)")),
+    (OrientsTo::HostZThenGlobal, msg!("Host (z) then Global (xy)")),
+    (OrientsTo::HostZThenUp, msg!("Host (z), Y up its slope")),
 ];
 const SHOWS: [(Show, &str); 3] =
     [(Show::Never, msg!("Never")), (Show::WhenSelected, msg!("When Selected")), (Show::Always, msg!("Always"))];
@@ -374,6 +431,8 @@ pub(crate) struct Associating {
     pub(crate) new: Option<(String, bool)>,
     /// A family type's category (T24): only the family's family type parameters of it are offered.
     pub(crate) of: Option<bimcraft_core::family::Category>,
+    /// The other elements selected with `id`, whose same row is tied with it, as Revit's palette ties every one selected.
+    pub(crate) others: Vec<String>,
 }
 
 /// A parameter New Parameter adds to the family: its name, what it holds, whether each instance has its own, and its value
@@ -518,7 +577,7 @@ fn material_row(ui: &mut Ui, material: &mut String, values: &BTreeMap<String, Va
 /// Associate Family Parameter, opening on `field` of `id`: tied already to one of `params`, that one is chosen.
 pub(crate) fn associating(id: &str, field: Field, kind: Holds, label: &str, now: Option<&str>, params: &[(String, Holds)]) -> Associating {
     let chosen = now.filter(|n| params.iter().any(|(p, k)| p == n && *k == kind)).map(String::from);
-    Associating { id: id.to_string(), field, kind, label: label.to_string(), chosen, new: None, of: None }
+    Associating { id: id.to_string(), field, kind, label: label.to_string(), chosen, new: None, of: None, others: Vec::new() }
 }
 
 /// The name a measurement's value goes by in Properties, as Revit's.
@@ -536,8 +595,9 @@ fn measured(m: adaptive::Measurement) -> (&'static str, Holds) {
 
 /// An element's properties as Revit's palette groups them, each number, Yes/No and material with Revit's "=" to tie it to one
 /// of the family's `params`. A point: Constraints (its Work Plane, where it is along its line, and how it is turned as `values`
-/// evaluate it; its offsets and rotations are in its relationship, `node_properties`), Adaptive Component (Point, Number, Show Placement Number, Orients to, Constrained),
-/// Graphics (Show Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data.
+/// evaluate it on `project`, the axes the document takes for the project's; its offsets and rotations are in its relationship,
+/// `node_properties`), Adaptive Component (Point, Number, Show Placement Number, Orients to, Constrained), Graphics (Show
+/// Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data.
 /// Associate Family Parameter, when an "=" was pressed.
 pub(crate) fn point_properties(
     ui: &mut Ui,
@@ -546,6 +606,7 @@ pub(crate) fn point_properties(
     id: &str,
     values: &BTreeMap<String, Val>,
     params: &[(String, Holds)],
+    project: Frame,
 ) -> Option<Associating> {
     use crate::editor::document::group;
     let mut asked = None;
@@ -576,7 +637,7 @@ pub(crate) fn point_properties(
     }
     let kind = d.point_type(id)?;
     // Its axes where it is now (an instance replayed may turn them): the angles about X, then Y, then Z from the family's.
-    let angles = match d.evaluate(values, &d.preview).values.get(id) {
+    let angles = match d.evaluate_in(values, &d.preview, project).values.get(id) {
         Some(Evaluated::Point { frame }) => Some(frame.rotations()),
         _ => None,
     };
@@ -674,8 +735,173 @@ pub(crate) fn point_properties(
     asked
 }
 
-/// `a`'s choice made: the row tied to the parameter chosen or, with <None>, untied, keeping what it came to.
+/// Several elements selected, as Revit's palette has them: the first's rows are shown, and what Properties changes in them goes
+/// to every other one selected that has the same row: a point's kind (Point), its offsets and rotations, Orients to,
+/// Constrained, where it is along its line, and Graphics and Materials. Its name, number, host and where it stands stay each
+/// one's own.
+pub(crate) struct Shared {
+    lead: String,
+    others: Vec<String>,
+    before: Value,
+    kind: Option<PointType>,
+}
+
+/// The rows of an element several selected share, as paths into its JSON.
+const SHARED: [&[&str]; 6] = [
+    &["operation", "transform"],
+    &["operation", "host", "orients"],
+    &["operation", "host", "constrained"],
+    &["operation", "host", "location"],
+    &["operation", "host", "parameter"],
+    &["appearance"],
+];
+
+/// What `v`, an element as JSON, holds at `path`; null where it holds nothing.
+fn at<'a>(v: &'a Value, path: &[String]) -> &'a Value {
+    path.iter().fold(v, |v, key| match v {
+        Value::Array(a) => key.parse::<usize>().ok().and_then(|i| a.get(i)).unwrap_or(&Value::Null),
+        _ => &v[key.as_str()],
+    })
+}
+
+/// Whether two elements, as JSON, hold a host's row alike: the same host, and where one is along its line measured the same
+/// way (a length is not a normalized parameter, as Revit has them as different parameters).
+fn alike(a: &Value, b: &Value) -> bool {
+    let host = |v: &Value| (v["operation"]["kind"].clone(), v["operation"]["host"]["type"].clone());
+    let measured = |v: &Value| v["operation"]["host"]["location"]["measurement"].clone();
+    host(a) == host(b) && measured(a) == measured(b)
+}
+
+impl Shared {
+    /// `selected` as Properties is about to show it: none for one element or none.
+    pub(crate) fn of(d: &Definition, selected: &[String]) -> Option<Shared> {
+        let (lead, others) = selected.split_first()?;
+        if others.is_empty() {
+            return None;
+        }
+        let node = d.nodes.iter().find(|n| &n.id == lead)?;
+        Some(Shared { lead: lead.clone(), others: others.to_vec(), before: serde_json::to_value(node).ok()?, kind: d.point_type(lead) })
+    }
+
+    /// The others selected besides the first, whose rows follow its.
+    pub(crate) fn others(&self) -> &[String] {
+        &self.others
+    }
+
+    /// What Properties changed of the first, given to the others; a problem, if one could not take it.
+    pub(crate) fn apply(self, d: &mut Definition) -> Option<String> {
+        let kind = d.point_type(&self.lead);
+        if kind != self.kind {
+            // Every one that can take it does; the first refusal is told.
+            let kind = kind?;
+            let mut problem = None;
+            for id in &self.others {
+                if d.point_type(id).is_some_and(|k| k != kind)
+                    && let Err(e) = d.set_point_type(id, kind)
+                {
+                    problem.get_or_insert(e);
+                }
+            }
+            return problem;
+        }
+        let after = d.nodes.iter().find(|n| n.id == self.lead).and_then(|n| serde_json::to_value(n).ok())?;
+        // Its operation or host changed (in its relationship below): a row the others may not have, never given to them.
+        let shape = |v: &Value| (v["operation"]["kind"].clone(), v["operation"]["host"]["type"].clone());
+        if shape(&self.before) != shape(&after) {
+            return None;
+        }
+        let mut changed = Vec::new();
+        differences(&self.before, &after, &mut Vec::new(), &mut changed);
+        changed.retain(|(path, _)| SHARED.iter().any(|p| p.len() <= path.len() && p.iter().zip(path).all(|(a, b)| a == b)));
+        for id in &self.others {
+            let Some(node) = d.nodes.iter_mut().find(|n| &n.id == id) else { continue };
+            let Ok(mut v) = serde_json::to_value(&*node) else { continue };
+            // Each change on its own, kept where the element has that row: a host's row only on one hosted alike, and never
+            // over a row tied to a family parameter (its formula), which stays tied, as Revit keeps it.
+            for (path, value) in &changed {
+                let hosted = path.get(1).is_some_and(|k| k == "host") && path.get(2).is_some_and(|k| k == "location" || k == "parameter");
+                let tied = !path.iter().any(|k| k == "material") && at(&v, path).is_string();
+                if (hosted && !alike(&after, &v)) || (tied && !value.is_string()) {
+                    continue;
+                }
+                let mut tried = v.clone();
+                if put(&mut tried, path, value.clone()) && serde_json::from_value::<adaptive::Node>(tried.clone()).is_ok() {
+                    v = tried;
+                }
+            }
+            if let Ok(n) = serde_json::from_value(v) {
+                *node = n;
+            }
+        }
+        None
+    }
+}
+
+/// Where `a` and `b` differ, each place as a path of keys (an array's indices as numbers written out) and what `b` has there
+/// (null where it has nothing).
+fn differences(a: &Value, b: &Value, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Value)>) {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for key in x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))) {
+                path.push(key.clone());
+                differences(x.get(key).unwrap_or(&Value::Null), y.get(key).unwrap_or(&Value::Null), path, out);
+                path.pop();
+            }
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                path.push(i.to_string());
+                differences(p, q, path, out);
+                path.pop();
+            }
+        }
+        _ if a != b => out.push((path.clone(), b.clone())),
+        _ => {}
+    }
+}
+
+/// `value` put at `path` in `v`, whose parent there must be an object or an array long enough; whether it was.
+fn put(v: &mut Value, path: &[String], value: Value) -> bool {
+    let Some((last, parents)) = path.split_last() else { return false };
+    let mut at = v;
+    for key in parents {
+        let next = match at {
+            Value::Object(m) => m.get_mut(key),
+            Value::Array(a) => key.parse::<usize>().ok().and_then(|i| a.get_mut(i)),
+            _ => None,
+        };
+        let Some(next) = next else { return false };
+        at = next;
+    }
+    match at {
+        Value::Object(m) => {
+            m.insert(last.clone(), value);
+            true
+        }
+        Value::Array(a) => match last.parse::<usize>().ok().and_then(|i| a.get_mut(i)) {
+            Some(slot) => {
+                *slot = value;
+                true
+            }
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// `a`'s choice made: the row tied to the parameter chosen or, with <None>, untied, keeping what it came to; the same row of
+/// the others selected with it (`Associating::others`) too.
 fn tie(d: &mut Definition, a: &Associating, values: &BTreeMap<String, Val>) {
+    let json = |d: &Definition, id: &str| d.nodes.iter().find(|n| n.id == id).and_then(|n| serde_json::to_value(n).ok());
+    let lead = json(d, &a.id);
+    for id in a.others.iter().filter(|id| **id != a.id) {
+        // Where one is along its line only on one hosted and measured alike: a length is no normalized parameter.
+        if a.field == Field::Along && !lead.as_ref().zip(json(d, id)).is_some_and(|(l, o)| alike(l, &o)) {
+            continue;
+        }
+        let one = Associating { id: id.clone(), others: Vec::new(), ..a.clone() };
+        tie(d, &one, values);
+    }
     let Some(node) = d.nodes.iter_mut().find(|n| n.id == a.id) else { return };
     if a.field == Field::Material {
         let now = &node.appearance.material;
@@ -813,7 +1039,12 @@ pub(crate) fn node_properties(
     let mut v = serde_json::to_value(&node.operation).unwrap_or(Value::Null);
     let mut kind = v["kind"].as_str().unwrap_or("point").to_string();
     let before = kind.clone();
-    choice(ui, "Operation", &mut kind, &["point", "line", "polyline", "bezier", "intersection", "patch", "extrude", "loft"]);
+    choice(
+        ui,
+        "Operation",
+        &mut kind,
+        &["point", "line", "polyline", "bezier", "spline", "intersection", "patch", "extrude", "loft", "sweep"],
+    );
     if kind != before {
         v = operation(&kind);
     }

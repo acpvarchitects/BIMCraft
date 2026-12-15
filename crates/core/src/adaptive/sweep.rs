@@ -1,0 +1,405 @@
+//! Sweeps, as Revit's Sweep with a loaded profile: a profile carried along a path, square to it, mitred where the path turns.
+//! The profile's x runs across the path and its y up it, the path's up being the Z of the points it runs through: points
+//! oriented to their host (a node of a divided surface) have the surface's normal there, so a frame swept round a panel stands
+//! square to the surface under it. Profiles are loaded into the family ([`LoadedProfile`], `Definition::profiles`): typed as
+//! outlines, or taken from the steel sections' catalogue (`profiles.rs`), as Revit loads a profile family into a family.
+//! Detail: [adaptive families](../../../../docs/areas/adaptive-families.md#sweeps).
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use serde::{Deserialize, Serialize};
+
+use super::frame::{EPS, fallback, norm, unit};
+use super::geometry::{BUDGET, MAX_VERTICES, Mesh, cap};
+use crate::geom::{self, P2};
+use crate::view3d::{P3, add, cross, dot, mul, sub};
+
+/// The most profiles a family has loaded.
+pub const MAX_PROFILES: usize = 32;
+
+/// The most points a profile has, all its loops together: its check compares each of their edges with every other.
+const MAX_PROFILE_POINTS: usize = 512;
+
+/// How far from the path's own way a point's Z must be to say which way is up there: the length of the part of it square
+/// to the path, as a share of its own (about six degrees off the path and nearer don't say).
+const SQUARE_ENOUGH: f64 = 0.1;
+
+/// The most loops a profile has: its outline and its holes.
+const MAX_RINGS: usize = 16;
+
+/// The most points a profile's loop has.
+const MAX_RING_POINTS: usize = 256;
+
+/// How far out a profile's points may be, mm.
+const MAX_SIZE: f64 = 1.0e6;
+
+/// The sharpest turn a path is mitred at: the cosine of half of it, so a turn of up to about 157 degrees.
+const MITRE_MIN: f64 = 0.2;
+
+/// A profile loaded into an adaptive family, for its sweeps: its loops in its own plane, mm, x across the path and y up it,
+/// the path running through its origin square to it. In a command it is `{"name", "rings"}`, its outline (and any holes after
+/// it) as lists of [x, y], or `{"name", "section"}`, a section of the steel catalogue by its name (`IPE 100`), whose
+/// outline it takes; a file holds the outline either way, as a family holds a copy of a profile loaded into it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "ProfileIn")]
+pub struct LoadedProfile {
+    pub name: String,
+    pub rings: Vec<Vec<[f64; 2]>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileIn {
+    name: String,
+    #[serde(default)]
+    rings: Option<Vec<Vec<[f64; 2]>>>,
+    #[serde(default)]
+    section: Option<String>,
+}
+
+impl TryFrom<ProfileIn> for LoadedProfile {
+    type Error = String;
+    fn try_from(p: ProfileIn) -> Result<Self, String> {
+        match (p.rings, p.section) {
+            (Some(rings), None) => Ok(LoadedProfile { name: p.name, rings }),
+            (None, Some(section)) => section_profile(&p.name, &section),
+            _ => Err(format!(
+                "profile `{}` has `rings` (its outline, then any holes, as lists of [x, y] in mm) or `section` (a section of the \
+                 steel catalogue, as IPE 100), one of the two",
+                p.name
+            )),
+        }
+    }
+}
+
+/// Section `section` of the steel catalogue (IPE, HEA, HEB) as a profile named `name`: its outline as the catalogue draws it,
+/// its middle at the origin, x across its width and y up its depth.
+pub fn section_profile(name: &str, section: &str) -> Result<LoadedProfile, String> {
+    let (width, depth, profile) = crate::profiles::catalogue(section)
+        .ok_or_else(|| format!("`{section}` is no section of the steel catalogue (IPE, HEA, HEB, as IPE 100)"))?;
+    let rings = profile.rings(width, depth).into_iter().map(|r| r.into_iter().map(|q| [q.0, q.1]).collect()).collect();
+    Ok(LoadedProfile { name: name.into(), rings })
+}
+
+impl LoadedProfile {
+    /// Its loops as plan points.
+    fn loops(&self) -> Vec<Vec<P2>> {
+        self.rings.iter().map(|r| r.iter().map(|q| P2(q[0], q[1])).collect()).collect()
+    }
+
+    /// The rules for a profile: a name, and one to [`MAX_RINGS`] loops of three to [`MAX_RING_POINTS`] points each and
+    /// [`MAX_PROFILE_POINTS`] in all, in range, each enclosing an area and crossing neither itself nor another, the loop of the
+    /// most area its outline and the others holes inside it, none inside another.
+    pub fn check(&self) -> Result<(), String> {
+        let who = format!("Profile `{}`", self.name);
+        if self.name.trim().is_empty() || self.name.chars().count() > 128 {
+            return Err("A loaded profile needs a name, of at most 128 characters".into());
+        }
+        if self.rings.is_empty() || self.rings.len() > MAX_RINGS {
+            return Err(format!("{who} has {} loops: give it its outline, and at most {} holes", self.rings.len(), MAX_RINGS - 1));
+        }
+        for ring in &self.rings {
+            if ring.len() < 3 || ring.len() > MAX_RING_POINTS {
+                return Err(format!("{who} has a loop of {} points: give each loop 3 to {MAX_RING_POINTS}", ring.len()));
+            }
+            if ring.iter().flatten().any(|v| !v.is_finite() || v.abs() > MAX_SIZE) {
+                return Err(format!("{who} has a point that is not a number or is more than {MAX_SIZE} mm out"));
+            }
+        }
+        let points: usize = self.rings.iter().map(Vec::len).sum();
+        if points > MAX_PROFILE_POINTS {
+            return Err(format!("{who} has {points} points in its loops: give it at most {MAX_PROFILE_POINTS}"));
+        }
+        let loops = self.loops();
+        for l in &loops {
+            if geom::area(l).abs() < 1e-6 {
+                return Err(format!("{who} has a loop that encloses no area"));
+            }
+        }
+        let edges: Vec<(usize, usize, P2, P2)> =
+            loops.iter().enumerate().flat_map(|(r, l)| (0..l.len()).map(move |i| (r, i, l[i], l[(i + 1) % l.len()]))).collect();
+        for (k, &(r, i, a, b)) in edges.iter().enumerate() {
+            for &(s, j, c, d) in &edges[k + 1..] {
+                let n = loops[r].len();
+                let neighbours = r == s && (j == (i + 1) % n || i == (j + 1) % n);
+                if !neighbours && segments_meet(a, b, c, d) {
+                    return Err(format!("{who}'s loops cross or touch: give it an outline and holes that stay apart"));
+                }
+            }
+        }
+        // Apart, a loop is inside another where any of its points is: each must be inside the outline and no other.
+        let outer = (0..loops.len()).max_by(|a, b| geom::area(&loops[*a]).abs().total_cmp(&geom::area(&loops[*b]).abs()));
+        for (k, l) in loops.iter().enumerate() {
+            let (Some(o), Some(&p)) = (outer, l.first()) else { continue };
+            if k != o && (!geom::contains(&loops[o], p) || loops.iter().enumerate().any(|(j, h)| j != o && j != k && geom::contains(h, p)))
+            {
+                return Err(format!(
+                    "{who} has a loop that is no hole in its outline: give it one outline, its loop of the most area, and holes \
+                     inside it, none inside another"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether segments a–b and c–d share a point.
+fn segments_meet(a: P2, b: P2, c: P2, d: P2) -> bool {
+    let side = |p: P2, q: P2, r: P2| (q - p).cross(r - p);
+    let (d1, d2, d3, d4) = (side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b));
+    if ((d1 > 0. && d2 < 0.) || (d1 < 0. && d2 > 0.)) && ((d3 > 0. && d4 < 0.) || (d3 < 0. && d4 > 0.)) {
+        return true;
+    }
+    let tol = 1e-9;
+    geom::dist_to_segment(c, a, b) < tol
+        || geom::dist_to_segment(d, a, b) < tol
+        || geom::dist_to_segment(a, c, d) < tol
+        || geom::dist_to_segment(b, c, d) < tol
+}
+
+/// The solid profile `rings` (an outline, then holes) makes carried along a path through `stations` (each a point and the up
+/// there), round to the first again when `closed`. At each station the profile stands square to the path (halfway round a
+/// turn, widened across the turn so the two pieces meet as a mitre), its y along the up laid square to the path and its x
+/// across, x = y × along; an open path's ends are capped. Its vertices are each loop's points station by station.
+pub fn sweep(stations: &[(P3, P3)], closed: bool, rings: &[Vec<[f64; 2]>]) -> Result<Mesh, String> {
+    let n = stations.len();
+    if n < 2 || (closed && n < 3) {
+        return Err("A sweep's path needs two points, or three when it is closed".into());
+    }
+    if n * rings.iter().map(Vec::len).sum::<usize>() > MAX_VERTICES {
+        return Err(BUDGET.into());
+    }
+    let mut loops: Vec<Vec<P2>> = rings.iter().map(|r| r.iter().map(|q| P2(q[0], q[1])).collect()).collect();
+    let Some(outer) = (0..loops.len()).max_by(|a, b| geom::area(&loops[*a]).abs().total_cmp(&geom::area(&loops[*b]).abs())) else {
+        return Err("A sweep's profile has no outline".into());
+    };
+    // The outline counter-clockwise and its holes clockwise, so every face looks out of the solid.
+    for (k, l) in loops.iter_mut().enumerate() {
+        if (geom::area(l) > 0.) != (k == outer) {
+            l.reverse();
+        }
+    }
+    if !closed && loops.len() > 1 {
+        return Err("An open path can't carry a profile with holes yet: close the path, or load a profile without holes".into());
+    }
+    // Each station's origin, the way the path runs there (halfway round a turn), the way across the turn and how much wider
+    // the profile is there.
+    let mut runs: Vec<(P3, P3, Option<P3>, f64)> = Vec::with_capacity(n);
+    for k in 0..n {
+        let p = stations[k].0;
+        let prev = if k > 0 { Some(k - 1) } else { closed.then_some(n - 1) };
+        let next = if k + 1 < n { Some(k + 1) } else { closed.then_some(0) };
+        let towards = |q: usize| unit(sub(p, stations[q].0)).map_err(|_| "A sweep's path has a zero-length segment".to_string());
+        let d0 = prev.map(&towards).transpose()?;
+        let d1 = next.map(|q| towards(q).map(|d| mul(d, -1.))).transpose()?;
+        let (along, across_turn, wider) = match (d0, d1) {
+            (Some(a), Some(b)) => {
+                let along = unit(add(a, b)).map_err(|_| "A sweep's path turns back on itself".to_string())?;
+                let c = dot(a, along);
+                if c < MITRE_MIN {
+                    return Err("A sweep's path turns too sharply to be mitred: keep each turn under about 157 degrees".into());
+                }
+                (along, unit(sub(b, a)).ok(), 1. / c)
+            }
+            (Some(a), None) | (None, Some(a)) => (a, None, 1.),
+            (None, None) => return Err("A sweep's path needs two points".into()),
+        };
+        runs.push((p, along, across_turn, wider));
+    }
+    let points: Vec<P3> = runs.iter().map(|r| r.0).collect();
+    let alongs: Vec<P3> = runs.iter().map(|r| r.1).collect();
+    // The up each station's point gives, laid square to the path there, where its Z isn't too near the path's own way to say.
+    let given: Vec<Option<P3>> = (0..n)
+        .map(|k| {
+            let (z, along) = (stations[k].1, alongs[k]);
+            let up = sub(z, mul(along, dot(z, along)));
+            if norm(up) > SQUARE_ENOUGH * norm(z) { unit(up).ok() } else { None }
+        })
+        .collect();
+    let ups = ups(&points, &alongs, &given, closed);
+    // Each station's axes: its origin, across, up, the way across the turn and how much wider it is there.
+    let axes: Vec<(P3, P3, P3, Option<P3>, f64)> =
+        runs.iter().zip(&ups).map(|(&(p, along, turn, wider), &up)| (p, cross(up, along), up, turn, wider)).collect();
+    let place = |k: usize, q: P2| {
+        let (o, x, y, turn, wider) = axes[k];
+        let p = add(add(o, mul(x, q.0)), mul(y, q.1));
+        match turn {
+            Some(b) => add(p, mul(b, dot(sub(p, o), b) * (wider - 1.))),
+            None => p,
+        }
+    };
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    for l in &loops {
+        let (base, m) = (vertices.len(), l.len());
+        for k in 0..n {
+            vertices.extend(l.iter().map(|q| place(k, *q)));
+        }
+        let at = |k: usize, j: usize| base + k * m + j;
+        for k in 0..if closed { n } else { n - 1 } {
+            let k2 = (k + 1) % n;
+            for j in 0..m {
+                let j2 = (j + 1) % m;
+                faces.push([at(k, j), at(k, j2), at(k2, j2)]);
+                faces.push([at(k, j), at(k2, j2), at(k2, j)]);
+            }
+        }
+        if !closed {
+            // Each end capped, looking back along the path at its start and on along it at its end.
+            for (k, out) in [(0, -1.), (n - 1, 1.)] {
+                let ring: Vec<P3> = (0..m).map(|j| vertices[at(k, j)]).collect();
+                let mut tris = cap(&ring)?;
+                let along = if k == 0 { sub(stations[1].0, stations[0].0) } else { sub(stations[n - 1].0, stations[n - 2].0) };
+                let normal = tris.iter().fold([0.; 3], |s, [a, b, c]| add(s, cross(sub(ring[*b], ring[*a]), sub(ring[*c], ring[*a]))));
+                if dot(normal, along) * out < 0. {
+                    tris.iter_mut().for_each(|t| t.swap(1, 2));
+                }
+                faces.extend(tris.into_iter().map(|t| t.map(|j| at(k, j))));
+            }
+        }
+    }
+    Mesh { vertices, faces, closed: true }.checked()
+}
+
+/// Each station's up, for a path through `points` running `alongs` (of unit length) there: the up its point gives (`given`)
+/// where it gives one, turned over where it faces away from the up carried from the station before, so the profile doesn't turn
+/// over along a piece of the path. An up is carried as the piece between two stations sees its ends, to the way the piece runs
+/// and on to the way the path runs at the other station: seen along the piece, each end section is the profile turned to the up
+/// carried so, so the turn from the up carried into a station to its own is the twist that piece of the solid has. Round a
+/// closed path one stretch may have to turn the profile over: carrying is odd, so whether an odd or an even number of pieces
+/// turn it over doesn't depend on which given ups are turned, and when it's odd the turn over goes on the stretch between two
+/// stations whose up is fixed where its pieces twist least once the twist is spread, every up from its end round to the first
+/// station that gives one turned over. Where a point's Z runs with the path, the up is carried, then turned about the path
+/// towards the next station that gives one: by what the carried up is off there, times the share of the way between the two
+/// that the station has come, so a twist is spread along the path, each piece taking its share of it by its length, rather than
+/// taken in the piece into that station; so is the turn the up comes back with round a closed path that gives none. Before an
+/// open path's first station that gives one and after its last, the up is only carried. With none given, the first station's up
+/// is the one [`fallback`] picks.
+pub(super) fn ups(points: &[P3], alongs: &[P3], given: &[Option<P3>], closed: bool) -> Vec<P3> {
+    let n = alongs.len().min(points.len()).min(given.len());
+    let given = &given[..n];
+    let (anchor, first) = match given.iter().enumerate().find_map(|(k, g)| g.map(|g| (k, g))) {
+        Some(found) => found,
+        None => (0, unit(fallback(alongs.first().copied().unwrap_or([0., 0., 1.]))).unwrap_or([1., 0., 0.])),
+    };
+    let mut ups = vec![first; n];
+    if n < 2 {
+        return ups;
+    }
+    // The way piece `k` runs, from station `k` on to the next (round from the last to the first when closed), whichever way it
+    // is walked; none where it has no length.
+    let pieces: Vec<Option<P3>> = (0..n).map(|k| unit(sub(points[(k + 1) % n], points[k])).ok()).collect();
+    // `up` at station `from` carried to station `to` by piece `k` between them, as the piece sees its two ends: by the least
+    // turn from the way the path runs at `from` to the way the piece runs, then by the least turn on to the way it runs at
+    // `to`. A least turn takes the way it starts from to the way it ends at, so an up turned about the first way comes out
+    // turned as much about the second: carrying keeps a twist about the path, which the spread below relies on. Where the
+    // piece has no length, straight from the one way to the other.
+    let across = |up: P3, from: usize, to: usize, k: usize| match pieces[k] {
+        Some(d) => carry(carry(up, alongs[from], d), d, alongs[to]),
+        None => carry(up, alongs[from], alongs[to]),
+    };
+    // The station `w` steps on from the anchor, and how many steps there are: round to the anchor again when closed, else to
+    // the path's end.
+    let at = |w: usize| (anchor + w) % n;
+    let end = if closed { n } else { n - anchor };
+    // The up carried into the station `w` steps on, from the one before it; and the turn about the path from that up to the
+    // station's own, the twist the piece between them has.
+    let carried = |ups: &[P3], w: usize| across(ups[at(w - 1)], at(w - 1), at(w), at(w - 1));
+    let off = |ups: &[P3], w: usize| turn(carried(ups, w), ups[at(w)], alongs[at(w)]);
+    let next = |up: P3, to: usize| match given[to] {
+        Some(g) if dot(g, up) < 0. => mul(g, -1.),
+        Some(g) => g,
+        None => up,
+    };
+    // On from the anchor (round to the station before it when closed), then back from it to the start of an open path, each
+    // piece walked back still seen running on along the path.
+    for w in 1..end {
+        ups[at(w)] = next(carried(&ups, w), at(w));
+    }
+    if !closed {
+        for k in (0..anchor).rev() {
+            ups[k] = next(across(ups[k + 1], k + 1, k, k), k);
+        }
+    }
+    // The stretches between two stations whose up is fixed (the anchor, each that gives one, and the anchor again round a
+    // closed path), each as the steps to its two ends, its length and its longest piece's. The stations between take the up
+    // carried to them, so a stretch twists as much as its last piece does.
+    let fixed = |w: usize| if w < end { given[at(w)].is_some() } else { closed };
+    let length = |w: usize| norm(sub(points[at(w)], points[at(w - 1)]));
+    let mut stretches = Vec::new();
+    let mut start = (closed || fixed(0)).then_some(0);
+    for w in (1..=end).filter(|w| fixed(*w)) {
+        if let Some(a) = start {
+            let (whole, longest) = (a + 1..=w).fold((0., 0.), |(whole, longest): (f64, f64), k| {
+                let l = length(k);
+                (whole + l, longest.max(l))
+            });
+            stretches.push((a, w, whole, longest));
+        }
+        start = Some(w);
+    }
+    if closed {
+        // Every stretch but the last, back into the anchor, twists at most a quarter turn; when the last twists more, the ups go
+        // round an odd number of times and one stretch has to turn the profile over. The spread below shares a stretch's twist
+        // T between its pieces by their length, so its longest piece, l of its length L, twists |T| l / L: what leaving the
+        // turn over on the last stretch costs. Moved onto a stretch that ends at a station giving an up, every up from there on
+        // turned over, it costs that stretch (pi - |T|) l / L, and leaves the last stretch less than a quarter turn. It goes
+        // where it costs least, which is also where the worst piece round the loop twists least, since every stretch twists
+        // less without the turn over than with it.
+        let costs: Vec<(usize, f64, f64)> = stretches
+            .iter()
+            .map(|&(_, w, whole, longest)| (w, off(&ups, w).abs(), if whole > EPS { longest / whole } else { 1. }))
+            .collect();
+        if let Some(&(_, back, share)) = costs.last().filter(|c| c.1 > FRAC_PI_2) {
+            let (mut over, mut least) = (n, back * share);
+            for &(w, twisted, part) in &costs {
+                if w < n && (PI - twisted) * part < least {
+                    (over, least) = (w, (PI - twisted) * part);
+                }
+            }
+            for w in over..n {
+                ups[at(w)] = mul(ups[at(w)], -1.);
+            }
+        }
+    }
+    // Between two stations whose up is fixed, the up carried into the second is off its own by a turn about the path: each
+    // station between takes the share of it that it has come of the way between the two, so, since carrying keeps a twist,
+    // each piece twists by its share of the stretch's length.
+    for &(a, w, whole, _) in &stretches {
+        if w > a + 1 && whole > EPS {
+            let twisted = off(&ups, w);
+            let mut come = 0.;
+            for k in a + 1..w {
+                come += length(k);
+                ups[at(k)] = twist(ups[at(k)], alongs[at(k)], twisted * come / whole);
+            }
+        }
+    }
+    ups
+}
+
+/// The turn about `about` (of unit length) that takes `from` to `to`, both square to it, by the right hand: radians, at most a
+/// half turn either way.
+fn turn(from: P3, to: P3, about: P3) -> f64 {
+    dot(cross(from, to), about).atan2(dot(from, to))
+}
+
+/// `v` (of unit length, square to `about`) turned `angle` radians about `about`, by the right hand.
+fn twist(v: P3, about: P3, angle: f64) -> P3 {
+    let (s, c) = angle.sin_cos();
+    add(mul(v, c), mul(cross(about, v), s))
+}
+
+/// `v` turned by the least turn that takes direction `from` to `to` (both of unit length), laid square to `to`, of unit length.
+fn carry(v: P3, from: P3, to: P3) -> P3 {
+    let axis = cross(from, to);
+    let (s, c) = (norm(axis), dot(from, to));
+    let turned = if s < EPS {
+        v
+    } else {
+        // Rodrigues's rotation about the axis square to both, by the angle between them.
+        let k = mul(axis, 1. / s);
+        add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1. - c)))
+    };
+    unit(sub(turned, mul(to, dot(turned, to)))).unwrap_or_else(|_| fallback(to))
+}

@@ -1,4 +1,5 @@
 use super::frame::{EPS, norm, unit};
+use super::spline::{self, SPLINE_STEPS};
 use super::{Curve, Frame};
 use crate::family::Piece;
 use crate::geom::{self, P2};
@@ -128,9 +129,9 @@ impl Mesh {
             .fold([0.; 3], add);
         Frame::from_z(p, normal, [1., 0., 0.])
     }
-    fn checked(mut self) -> Result<Self, String> {
-        if self.vertices.len() > 4096 || self.faces.len() > 20000 {
-            return Err("Adaptive form exceeds the geometry budget".into());
+    pub(super) fn checked(mut self) -> Result<Self, String> {
+        if self.vertices.len() > MAX_VERTICES || self.faces.len() > MAX_FACES {
+            return Err(BUDGET.into());
         }
         if self.vertices.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e9) {
             return Err("Form has unusable coordinates".into());
@@ -234,7 +235,7 @@ pub fn profile_normal(points: &[P3]) -> Result<P3, String> {
     }
     Ok(normal)
 }
-fn cap(points: &[P3]) -> Result<Vec<[usize; 3]>, String> {
+pub(super) fn cap(points: &[P3]) -> Result<Vec<[usize; 3]>, String> {
     let normal = profile_normal(points)?;
     let frame = Frame::from_z(points[0], normal, [1., 0., 0.])?;
     let ring = points
@@ -275,15 +276,237 @@ fn cap(points: &[P3]) -> Result<Vec<[usize; 3]>, String> {
     // Ear clipping returns CCW triangles in the projection; lift their original 3D vertices unchanged.
     Ok(triangles)
 }
+/// How many cells a warped four-point profile's surface is cut into each way. Its sixty-four cells turn a few degrees each
+/// where a twisted panel's two triangles would fold along a diagonal; each cell's two triangles lie within a sixty-fourth of
+/// the twist off the true surface.
+pub const WARP_STEPS: usize = 8;
+/// The most vertices and triangles a form has; a builder that would make more says so before it starts.
+pub(super) const MAX_VERTICES: usize = 4096;
+pub(super) const MAX_FACES: usize = 20000;
+pub(super) const BUDGET: &str = "Adaptive form exceeds the geometry budget";
+/// How far, in mm, a four-point profile's corners may lie off the plane that best fits them and it still be flat: two
+/// triangles, as before. A hundredth of a millimetre is below anything a drawing shows and above what rounding leaves.
+const WARP_TOL: f64 = 0.01;
+/// A closed profile's face: the profile's points first, in their order, then any points inside it or along its edges; its
+/// triangles, wound as the profile runs; and its border as a loop through those points, from the first.
+struct Surface {
+    vertices: Vec<P3>,
+    triangles: Vec<[usize; 3]>,
+    rim: Vec<usize>,
+}
+/// The face a closed profile spans: flat, the triangles `cap` cuts it into; a four-point profile whose corners don't lie in one
+/// plane, the curved surface they span ([`warped_quad`]); a longer one with four corners, the surface its sides span
+/// ([`warped_loop`]) when it has `budget` vertices or fewer, else flat.
+fn surface(points: &[P3], budget: usize) -> Result<Surface, String> {
+    let triangles = cap(points)?;
+    Ok(warped_quad(points).or_else(|| warped_loop(points, budget)).unwrap_or_else(|| Surface {
+        vertices: points.to_vec(),
+        triangles,
+        rim: (0..points.len()).collect(),
+    }))
+}
+fn lerp(a: P3, b: P3, t: f64) -> P3 {
+    add(a, mul(sub(b, a), t))
+}
+/// Whether `points` lie in one plane, within [`WARP_TOL`] of the plane that best fits them.
+fn flat(points: &[P3]) -> bool {
+    let Ok(normal) = profile_normal(points) else { return true };
+    let centre = mul(points.iter().copied().fold([0.; 3], add), 1. / points.len() as f64);
+    points.iter().all(|p| dot(sub(*p, centre), normal).abs() <= WARP_TOL)
+}
+/// The four points of a closed loop it turns at most sharply, in its order, when they stand out as its corners: each turns at
+/// least 20 degrees and twice as much as any other point. A loop of four points has those four.
+fn corners(points: &[P3]) -> Option<[usize; 4]> {
+    let n = points.len();
+    if n == 4 {
+        return Some([0, 1, 2, 3]);
+    }
+    if n < 4 {
+        return None;
+    }
+    let turn = |k: usize| match (unit(sub(points[k], points[(k + n - 1) % n])), unit(sub(points[(k + 1) % n], points[k]))) {
+        (Ok(u), Ok(v)) => dot(u, v).clamp(-1., 1.).acos(),
+        _ => 0.,
+    };
+    let turns: Vec<f64> = (0..n).map(turn).collect();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|a, b| turns[*b].total_cmp(&turns[*a]).then(a.cmp(b)));
+    let least = turns[order[3]];
+    let most_else = order.get(4).map_or(0., |k| turns[*k]);
+    if least < 20f64.to_radians() || least < 2. * most_else {
+        return None;
+    }
+    let mut c = [order[0], order[1], order[2], order[3]];
+    c.sort_unstable();
+    Some(c)
+}
+/// The face a closed loop of points (`rim`) spans when four of them are its corners and opposite sides have as many points:
+/// the surface each side runs across to the side opposite (Coons's patch of the four sides, a bilinear patch when they are
+/// straight), its points inside in the grid the sides make. Those points, and the triangles over the loop's points (numbered
+/// as in it) and then them, wound as the loop runs. None when the sides don't pair up, the loop and its inside would be more
+/// than `budget` vertices, or the patch folds over itself seen square to the loop.
+fn coons(rim: &[P3], [c0, c1, c2, c3]: [usize; 4], budget: usize) -> Option<(Vec<P3>, Vec<[usize; 3]>)> {
+    let n = rim.len();
+    if !(c0 < c1 && c1 < c2 && c2 < c3 && c3 < n) {
+        return None;
+    }
+    let (a, b) = (c1 - c0, c2 - c1);
+    if c3 - c2 != a || n - (c3 - c0) != b || n + a.saturating_sub(1) * b.saturating_sub(1) > budget {
+        return None;
+    }
+    // Grid place (i, j), 0..=a along its first side and 0..=b up its second, on the loop: its place in it.
+    let border = |i: usize, j: usize| -> Option<usize> {
+        if j == 0 {
+            Some((c0 + i) % n)
+        } else if i == a {
+            Some((c1 + j) % n)
+        } else if j == b {
+            Some((c2 + a - i) % n)
+        } else if i == 0 {
+            Some((c3 + b - j) % n)
+        } else {
+            None
+        }
+    };
+    let p = |i: usize, j: usize| border(i, j).map_or([0.; 3], |k| rim[k]);
+    let (p00, p10, p11, p01) = (rim[c0], rim[c1], rim[c2], rim[c3]);
+    let mut inside = Vec::with_capacity(a.saturating_sub(1) * b.saturating_sub(1));
+    for i in 1..a {
+        for j in 1..b {
+            let (u, v) = (i as f64 / a as f64, j as f64 / b as f64);
+            let ruled = add(add(mul(p(i, 0), 1. - v), mul(p(i, b), v)), add(mul(p(0, j), 1. - u), mul(p(a, j), u)));
+            let bilinear = add(add(mul(p00, (1. - u) * (1. - v)), mul(p10, u * (1. - v))), add(mul(p11, u * v), mul(p01, (1. - u) * v)));
+            inside.push(sub(ruled, bilinear));
+        }
+    }
+    let index = |i: usize, j: usize| border(i, j).unwrap_or_else(|| n + (i - 1) * (b - 1) + (j - 1));
+    let mut triangles = Vec::with_capacity(2 * a * b);
+    for i in 0..a {
+        for j in 0..b {
+            let (q0, q1, q2, q3) = (index(i, j), index(i + 1, j), index(i + 1, j + 1), index(i, j + 1));
+            triangles.push([q0, q1, q2]);
+            triangles.push([q0, q2, q3]);
+        }
+    }
+    // Seen square to the loop, every triangle turns the way the loop does.
+    let frame = Frame::from_z(rim[0], profile_normal(rim).ok()?, [1., 0., 0.]).ok()?;
+    let seen: Vec<P2> = rim
+        .iter()
+        .chain(&inside)
+        .map(|q| {
+            let l = frame.inverse_point(*q);
+            P2(l[0], l[1])
+        })
+        .collect();
+    let sign = geom::area(&seen[..n]).signum();
+    let folds = triangles.iter().any(|[x, y, z]| (seen[*y] - seen[*x]).cross(seen[*z] - seen[*x]) * sign <= EPS);
+    (!folds).then_some((inside, triangles))
+}
+/// A closed polyline of more than four points that doesn't lie in one plane and has four corners ([`corners`]) whose opposite
+/// sides have as many points, as the border of a six- or a nine-point panel does: the curved surface its sides span
+/// ([`coons`]), each of its segments cut into [`WARP_STEPS`] (fewer on a loop of more than eight points, so it is cut into
+/// about 64 round), of at most `budget` vertices. None for any other.
+fn warped_loop(points: &[P3], budget: usize) -> Option<Surface> {
+    let n = points.len();
+    if n <= 4 || flat(points) {
+        return None;
+    }
+    let found = corners(points)?;
+    let m = (64 / n).clamp(1, WARP_STEPS);
+    let mut vertices = points.to_vec();
+    let mut rim = Vec::with_capacity(n * m);
+    for k in 0..n {
+        rim.push(k);
+        for s in 1..m {
+            vertices.push(lerp(points[k], points[(k + 1) % n], s as f64 / m as f64));
+            rim.push(vertices.len() - 1);
+        }
+    }
+    let ring: Vec<P3> = rim.iter().map(|i| vertices[*i]).collect();
+    let (inside, triangles) = coons(&ring, found.map(|k| k * m), budget)?;
+    let base = vertices.len();
+    vertices.extend(inside);
+    let triangles = triangles.into_iter().map(|t| t.map(|q| if q < rim.len() { rim[q] } else { base + q - rim.len() })).collect();
+    Some(Surface { vertices, triangles, rim })
+}
+/// A four-point profile whose corners don't lie in one plane, as the surface that spans them straight along both ways (the
+/// bilinear patch, a hyperbolic paraboloid: what a twisted panel is), cut into [`WARP_STEPS`] by [`WARP_STEPS`] cells. None
+/// for a flat one (within [`WARP_TOL`]), any other number of points, or one that isn't convex seen square to its best-fit
+/// plane, whose patch would fold over itself: two triangles are what that one has.
+fn warped_quad(points: &[P3]) -> Option<Surface> {
+    let [p0, p1, p2, p3] = <[P3; 4]>::try_from(points).ok()?;
+    let normal = profile_normal(points).ok()?;
+    let centre = mul(points.iter().copied().fold([0.; 3], add), 0.25);
+    if points.iter().all(|p| dot(sub(*p, centre), normal).abs() <= WARP_TOL) {
+        return None;
+    }
+    let frame = Frame::from_z(p0, normal, [1., 0., 0.]).ok()?;
+    let ring: Vec<P2> = points
+        .iter()
+        .map(|p| {
+            let q = frame.inverse_point(*p);
+            P2(q[0], q[1])
+        })
+        .collect();
+    let turns: Vec<f64> = (0..4).map(|i| (ring[(i + 1) % 4] - ring[i]).cross(ring[(i + 2) % 4] - ring[(i + 1) % 4])).collect();
+    if !(turns.iter().all(|t| *t > EPS) || turns.iter().all(|t| *t < -EPS)) {
+        return None;
+    }
+    let m = WARP_STEPS;
+    // The patch's point a fraction `s` of the way from p0 to p1 and `t` from p0 to p3: straight along both.
+    let at = |i: usize, j: usize| {
+        let (s, t) = (i as f64 / m as f64, j as f64 / m as f64);
+        add(add(mul(p0, (1. - s) * (1. - t)), mul(p1, s * (1. - t))), add(mul(p2, s * t), mul(p3, (1. - s) * t)))
+    };
+    let mut vertices = points.to_vec();
+    let mut index = vec![vec![0; m + 1]; m + 1];
+    for (i, column) in index.iter_mut().enumerate() {
+        for (j, slot) in column.iter_mut().enumerate() {
+            *slot = match (i, j) {
+                (0, 0) => 0,
+                (i, 0) if i == m => 1,
+                (i, j) if i == m && j == m => 2,
+                (0, j) if j == m => 3,
+                _ => {
+                    vertices.push(at(i, j));
+                    vertices.len() - 1
+                }
+            };
+        }
+    }
+    // Counter-clockwise in (s, t) as the profile p0, p1, p2, p3 is, so each triangle winds as it does.
+    let mut triangles = Vec::with_capacity(2 * m * m);
+    for i in 0..m {
+        for j in 0..m {
+            let (a, b, c, d) = (index[i][j], index[i + 1][j], index[i + 1][j + 1], index[i][j + 1]);
+            triangles.push([a, b, c]);
+            triangles.push([a, c, d]);
+        }
+    }
+    // From p0 along to p1, up to p2, back to p3 and down to p0.
+    let mut rim = Vec::with_capacity(4 * m);
+    rim.extend((0..m).map(|i| index[i][0]));
+    rim.extend((0..m).map(|j| index[m][j]));
+    rim.extend((0..m).map(|k| index[m - k][m]));
+    rim.extend((0..m).map(|k| index[0][m - k]));
+    Some(Surface { vertices, triangles, rim })
+}
+/// Whether the way a profile extrudes when it is given none (square to it, turned to point up, else north, else east) runs
+/// the way its points wind (their right-hand normal); none when they don't wind, being in a line.
+pub fn sense(points: &[P3]) -> Option<bool> {
+    Some(dot(profile_normal(points).ok()?, super::frame::newell(points)?) > 0.)
+}
 pub fn patch(curve: &Curve) -> Result<Mesh, String> {
     if !curve.closed {
         return Err("Patch requires a closed curve chain".into());
     }
-    let vertices = curve.samples();
-    let faces = cap(&vertices)?;
-    Mesh { vertices, faces, closed: false }.checked()
+    let face = surface(&curve.samples(), MAX_VERTICES)?;
+    Mesh { vertices: face.vertices, faces: face.triangles, closed: false }.checked()
 }
-pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>) -> Result<Mesh, String> {
+/// The solid a closed profile sweeps `distance` mm along `direction`, or, given none, square to the profile: up, else north,
+/// else east, unless `sense` says which way round its points' loop the family's goes (true: the way they wind), which a placed
+/// instance keeps. Its vertices are the profile's points, then their copies, then the points inside its faces.
+pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Mesh, String> {
     if !curve.closed {
         return Err("Extrude requires a closed curve chain".into());
     }
@@ -292,40 +515,52 @@ pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>) -> Result<Me
     }
     let base = curve.samples();
     let n = base.len();
-    let direction = unit(direction.unwrap_or(profile_normal(&base)?))?;
+    let direction = match direction {
+        Some(d) => unit(d)?,
+        None => {
+            let normal = profile_normal(&base)?;
+            match (sense, super::frame::newell(&base)) {
+                (Some(along), Some(winds)) if (dot(normal, winds) > 0.) != along => mul(normal, -1.),
+                _ => normal,
+            }
+        }
+    };
     let offset = mul(direction, distance);
+    // Its face twice, at its base and its top.
+    let face = surface(&base, MAX_VERTICES / 2)?;
+    let inside = face.vertices.len() - n;
+    // A flat profile's: its points, then their copies. A curved face's points inside it come after, the base's then the top's.
+    let bottom = |q: usize| if q < n { q } else { n + q };
+    let top = |q: usize| if q < n { n + q } else { n + inside + q };
     let mut vertices = base.clone();
     vertices.extend(base.iter().map(|p| add(*p, offset)));
-    let caps = cap(&base)?;
+    vertices.extend(face.vertices[n..].iter().copied());
+    vertices.extend(face.vertices[n..].iter().map(|p| add(*p, offset)));
     let mut faces = Vec::new();
-    for [a, b, c] in caps {
-        faces.push([a, c, b]);
-        faces.push([a + n, b + n, c + n]);
+    for [a, b, c] in &face.triangles {
+        faces.push([bottom(*a), bottom(*c), bottom(*b)]);
+        faces.push([top(*a), top(*b), top(*c)]);
     }
-    for i in 0..n {
-        let j = (i + 1) % n;
-        faces.push([i, j, j + n]);
-        faces.push([i, j + n, i + n]);
+    for (k, i) in face.rim.iter().enumerate() {
+        let j = face.rim[(k + 1) % face.rim.len()];
+        faces.push([bottom(*i), bottom(j), top(j)]);
+        faces.push([bottom(*i), top(j), top(*i)]);
     }
     Mesh { vertices, faces, closed: true }.checked()
 }
-pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
-    if profiles.len() < 2 || profiles.len() > 64 {
-        return Err("Loft needs 2 to 64 ordered profile chains".into());
-    }
-    let closed = profiles[0].closed;
-    if profiles.iter().any(|c| c.closed != closed) {
-        return Err("Loft profiles must all be open or all closed".into());
-    }
-    // Union of each polyline's native corner parameters retains every corner, even with unequal profile sizes.
+/// The parameters every profile of a loft is sampled at: the union of each one's own (a polyline's corners, each of its spans
+/// cut into `cut`; a spline's [`spline::steps`] a span; a Bezier's 64), so every corner is kept even where the profiles have
+/// different numbers of points; a closed loft's without its last, which is its first.
+fn correspondence(profiles: &[Curve], closed: bool, cut: usize) -> Result<Vec<f64>, String> {
     let mut parameters = vec![0.];
     for c in profiles {
+        let spans = spline::spans(c.controls.len(), c.closed);
         let n = if c.bezier {
             64
-        } else if c.closed {
-            c.controls.len()
+        } else if c.spline {
+            spans * spline::steps(spans, c.closed)
         } else {
-            c.controls.len() - 1
+            spans * cut
         };
         parameters.extend((1..=n).map(|i| i as f64 / n as f64));
     }
@@ -337,10 +572,103 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
     if parameters.len() > 256 {
         return Err("Loft correspondence exceeds 256 samples per profile".into());
     }
-    let n = parameters.len();
-    let vertices = profiles.iter().flat_map(|c| parameters.iter().map(|t| c.point(*t))).collect::<Vec<_>>();
+    Ok(parameters)
+}
+/// Whether two rows of a loft, point for point, bound a cell whose corners don't lie in one plane (its middle more than
+/// [`WARP_TOL`] off the diagonal its two triangles fold along).
+fn twisted(rows: &[Vec<P3>], closed: bool) -> bool {
+    rows.windows(2).any(|w| {
+        let n = w[0].len().min(w[1].len());
+        (0..if closed { n } else { n.saturating_sub(1) }).any(|i| {
+            let j = (i + 1) % n;
+            let (a, b, c, d) = (w[0][i], w[0][j], w[1][j], w[1][i]);
+            unit(cross(sub(c, a), sub(d, b))).is_ok_and(|normal| dot(sub(add(a, c), add(b, d)), normal).abs() / 4. > WARP_TOL)
+        })
+    })
+}
+/// A loft's rows: its profiles' (`rows`), and `cut` - 1 more in each gap between two of them: straight from one profile's point
+/// to the next's, or, `smooth`, along the spline through all the profiles' points at that place.
+fn across(rows: &[Vec<P3>], cut: usize, smooth: bool) -> Vec<Vec<P3>> {
+    if cut <= 1 || rows.len() < 2 {
+        return rows.to_vec();
+    }
+    let n = rows[0].len();
+    let columns: Vec<Vec<P3>> = (0..n).map(|i| rows.iter().map(|r| r[i]).collect()).collect();
+    let mut out = Vec::with_capacity((rows.len() - 1) * cut + 1);
+    for g in 0..rows.len() - 1 {
+        for s in 0..cut {
+            let f = s as f64 / cut as f64;
+            out.push(
+                (0..n)
+                    .map(|i| if smooth { spline::span(&columns[i], false, g, f).0 } else { lerp(rows[g][i], rows[g + 1][i], f) })
+                    .collect(),
+            );
+        }
+    }
+    out.push(rows[rows.len() - 1].clone());
+    out
+}
+/// Where in a loft's rim, sampled at `parameters`, closed polyline `c`'s four corners ([`corners`]) are; none for a spline, a
+/// Bezier or a loop without four.
+fn loop_corners(c: &Curve, parameters: &[f64]) -> Option<[usize; 4]> {
+    if c.bezier || c.spline || !c.closed {
+        return None;
+    }
+    let points: Vec<P3> = c.controls.iter().map(|f| f.origin).collect();
+    let segments = points.len() as f64;
+    let found = corners(&points)?;
+    let mut out = [0; 4];
+    for (slot, k) in out.iter_mut().zip(found) {
+        let t = k as f64 / segments;
+        *slot = parameters.iter().position(|p| (p - t).abs() < 1e-9)?;
+    }
+    Some(out)
+}
+/// The surface or solid through `profiles` in order: each point of one joined to the point at the same place along the next
+/// (by the fraction of its spans, every profile's corners kept). Between profiles that are all splines, three or more, it runs
+/// along the spline through them, so a loft through splines is smooth both ways; between others, straight. Where a cell between
+/// two profiles is twisted or a closed loft's end loop isn't flat, it is cut finer ([`WARP_STEPS`] each way, a loft through
+/// two straight lines then being the curved surface a four-point panel spans), its ends' faces the surfaces their four corners
+/// span ([`coons`]); a loft that can't be (an end loop without four corners) is built as before, its ends flat.
+pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
+    if profiles.len() < 2 || profiles.len() > 64 {
+        return Err("Loft needs 2 to 64 ordered profile chains".into());
+    }
+    let closed = profiles[0].closed;
+    if profiles.iter().any(|c| c.closed != closed) {
+        return Err("Loft profiles must all be open or all closed".into());
+    }
+    let sample =
+        |parameters: &[f64]| -> Vec<Vec<P3>> { profiles.iter().map(|c| parameters.iter().map(|t| c.point(*t)).collect()).collect() };
+    let plain = correspondence(profiles, closed, 1)?;
+    let rows = sample(&plain);
+    let ends = [&profiles[0], &profiles[profiles.len() - 1]];
+    let warped = twisted(&rows, closed) || (closed && ends.iter().any(|c| !flat(&c.samples())));
+    if warped
+        && let Ok(parameters) = correspondence(profiles, closed, WARP_STEPS)
+        && let Ok(mesh) = lofted(profiles, &sample(&parameters), &parameters, closed, WARP_STEPS)
+    {
+        return Ok(mesh);
+    }
+    lofted(profiles, &rows, &plain, closed, 1)
+}
+/// A loft's mesh from its profiles sampled at `parameters` (`rows`, one a profile), with `cut` rows a gap between them
+/// ([`SPLINE_STEPS`] where they are all splines); a closed one's ends are the faces its end loops span: cut finer, the
+/// surfaces their four corners span ([`coons`]); else flat.
+fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool, cut: usize) -> Result<Mesh, String> {
+    let smooth = profiles.len() >= 3 && profiles.iter().all(|c| c.spline);
+    let gaps = rows.len().saturating_sub(1) * if smooth { SPLINE_STEPS } else { cut.max(1) };
+    if parameters.len() * (gaps + 1) > MAX_VERTICES {
+        return Err(BUDGET.into());
+    }
+    let rows = across(rows, if smooth { SPLINE_STEPS } else { cut }, smooth);
+    let (n, count) = (parameters.len(), rows.len());
+    if n < 2 || count < 2 {
+        return Err("A loft needs two profiles of two points each".into());
+    }
+    let mut vertices: Vec<P3> = rows.concat();
     let mut faces = Vec::new();
-    for p in 0..profiles.len() - 1 {
+    for p in 0..count - 1 {
         for i in 0..if closed { n } else { n - 1 } {
             let j = (i + 1) % n;
             let (a, b, c, d) = (p * n + i, p * n + j, (p + 1) * n + j, (p + 1) * n + i);
@@ -349,12 +677,23 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
         }
     }
     if closed {
-        for [a, b, c] in cap(&vertices[..n])? {
-            faces.push([a, c, b]);
-        }
-        let offset = (profiles.len() - 1) * n;
-        for [a, b, c] in cap(&vertices[offset..])? {
-            faces.push([a + offset, b + offset, c + offset]);
+        let last = profiles.len() - 1;
+        for (first, row, profile) in [(true, 0, &profiles[0]), (false, count - 1, &profiles[last])] {
+            let offset = row * n;
+            let rim = vertices[offset..offset + n].to_vec();
+            let (inside, triangles) = if cut > 1 {
+                // What the sides and the end before left of the budget, with this end's loop, already counted.
+                let room = (MAX_VERTICES + n).saturating_sub(vertices.len());
+                loop_corners(profile, parameters).and_then(|c| coons(&rim, c, room)).ok_or("A finer loft's end has no four corners")?
+            } else {
+                (Vec::new(), cap(&rim)?)
+            };
+            let base = vertices.len();
+            vertices.extend(inside);
+            let at = |q: usize| if q < n { offset + q } else { base + q - n };
+            for [a, b, c] in triangles {
+                faces.push(if first { [at(a), at(c), at(b)] } else { [at(a), at(b), at(c)] });
+            }
         }
     }
     Mesh { vertices, faces, closed }.checked()
