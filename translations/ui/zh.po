@@ -29,7 +29,7 @@ msgid "(Default)"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:340
-#: crates/ui-rune/src/family/dialogs/types.rs:207
+#: crates/ui-rune/src/family/dialogs/types.rs:208
 msgid "(default)"
 msgstr "（默认）"
 
@@ -55,8 +55,8 @@ msgstr ""
 #: crates/ui-egui/src/properties.rs:5509
 #: crates/ui-rune/src/discipline/subset.rs:22
 #: crates/ui-rune/src/family/dialogs/category.rs:326
-#: crates/ui-rune/src/family/dialogs/types.rs:213
-#: crates/ui-rune/src/family/dialogs/types.rs:613
+#: crates/ui-rune/src/family/dialogs/types.rs:214
+#: crates/ui-rune/src/family/dialogs/types.rs:614
 #: crates/ui-rune/src/family/props/connector.rs:86
 #: crates/ui-rune/src/family/props/form.rs:118
 msgid "(none)"
@@ -334,7 +334,7 @@ msgstr ""
 msgid "A conductor's material, insulation and working temperature, and the ampacity of each section, in mm²."
 msgstr "导线的材质、绝缘层和工作温度，以及每种截面积的载流量，截面积单位为 mm²。"
 
-#: crates/ui-egui/src/editor/views.rs:2916
+#: crates/ui-egui/src/editor/views.rs:2917
 msgid "A connector with no place of its own stays where it is: give it one in Properties to move it."
 msgstr ""
 
@@ -356,7 +356,7 @@ msgid "A datum is pinned: it can't be changed"
 msgstr ""
 
 #: crates/ui-egui/src/editor/modify.rs:865
-#: crates/ui-egui/src/editor/views.rs:2203
+#: crates/ui-egui/src/editor/views.rs:2204
 #: crates/ui-rune/src/family/tools/reading.rs:112
 msgid "A datum stays where it is: offset a reference plane of the family's own."
 msgstr ""
@@ -398,7 +398,7 @@ msgid "A distance round the project's origin"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:217
-#: crates/ui-rune/src/family/dialogs/types.rs:250
+#: crates/ui-rune/src/family/dialogs/types.rs:251
 msgid "A door or a window needs lengths named Width and Height; its formulas can read Wall Thickness, the wall's."
 msgstr "门或窗需要名为 Width 和 Height 的长度参数；其公式可以读取 Wall Thickness（墙的厚度）。"
 
@@ -455,7 +455,7 @@ msgstr ""
 msgid "A foreground and a background pattern"
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:2709
+#: crates/ui-egui/src/editor/views.rs:2710
 #: crates/ui-rune/src/app/family/dims.rs:130
 msgid "A form made of a mesh has no faces Align can take: pick a reference plane, an extrusion's end or a line of a form."
 msgstr ""
@@ -774,7 +774,7 @@ msgid "A type needs a name"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:594
-#: crates/ui-rune/src/family/dialogs/types.rs:412
+#: crates/ui-rune/src/family/dialogs/types.rs:413
 msgid "A type needs a name."
 msgstr "类型需要名称。"
 
@@ -1441,7 +1441,7 @@ msgstr ""
 msgid "Align lines up with what a plan shows: in the 3D view, drag a line's end or draw it again."
 msgstr "对齐依据平面视图中显示的内容：在三维视图中，请拖动线的端点或重新绘制。"
 
-#: crates/ui-egui/src/editor/views.rs:2711
+#: crates/ui-egui/src/editor/views.rs:2712
 #: crates/ui-rune/src/app/family/dims.rs:132
 msgid "Align takes a form's straight edge, a side the view sees edge on, or its end: click on its outline."
 msgstr ""
@@ -1530,7 +1530,7 @@ msgstr ""
 msgid "Aligned."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:3062
+#: crates/ui-egui/src/editor/views.rs:3063
 msgid "Aligned: let go, then click the padlock to lock it there."
 msgstr ""
 
@@ -2021,7 +2021,7 @@ msgstr "适用于所有视图；捕捉到当前视图中已启用的主网格或
 #: crates/ui-rune/src/discipline/underlayset.rs:149
 #: crates/ui-rune/src/discipline/viewrange.rs:270
 #: crates/ui-rune/src/family/dialogs/category.rs:399
-#: crates/ui-rune/src/family/dialogs/types.rs:692
+#: crates/ui-rune/src/family/dialogs/types.rs:693
 #: crates/ui-rune/src/ui/library.rs:120
 #: crates/ui-rune/src/ui/types.rs:69
 msgid "Apply"
@@ -2123,7 +2123,7 @@ msgstr "弧长："
 msgid "Arc: click its start and its end, then a point the arc passes through"
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:1254
+#: crates/ui-egui/src/editor/views.rs:1255
 msgid "Arc: click the third point off the line through the first two"
 msgstr ""
 
@@ -2234,7 +2234,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:550
 #: crates/ui-egui/src/properties.rs:6443
-#: crates/ui-rune/src/family/dialogs/types.rs:294
+#: crates/ui-rune/src/family/dialogs/types.rs:295
 msgid "Ascending"
 msgstr "升序"
 
@@ -2345,11 +2345,11 @@ msgstr ""
 msgid "At the start and end"
 msgstr ""
 
-#: crates/core/src/model.rs:5741
+#: crates/core/src/model.rs:5742
 msgid "At wall centre line"
 msgstr "在墙中心线"
 
-#: crates/core/src/model.rs:5742
+#: crates/core/src/model.rs:5743
 msgid "At wall finish"
 msgstr "在墙面层"
 
@@ -3034,7 +3034,7 @@ msgstr ""
 msgid "Branch Panel"
 msgstr ""
 
-#: crates/core/src/model.rs:6659
+#: crates/core/src/model.rs:6660
 msgid "Brick"
 msgstr "砖"
 
@@ -3050,7 +3050,7 @@ msgstr ""
 msgid "Bring in renamed"
 msgstr ""
 
-#: crates/core/src/model.rs:7584
+#: crates/core/src/model.rs:7585
 msgid "Bringing the project up to date"
 msgstr ""
 
@@ -3472,8 +3472,8 @@ msgstr "相机：单击视点所在位置，再单击其观察的目标：创建
 #: crates/ui-rune/src/family/dialogs/purge.rs:137
 #: crates/ui-rune/src/family/dialogs/selection.rs:108
 #: crates/ui-rune/src/family/dialogs/selection.rs:197
-#: crates/ui-rune/src/family/dialogs/types.rs:690
-#: crates/ui-rune/src/family/dialogs/types.rs:692
+#: crates/ui-rune/src/family/dialogs/types.rs:691
+#: crates/ui-rune/src/family/dialogs/types.rs:693
 #: crates/ui-rune/src/family/dialogs/visibility.rs:140
 #: crates/ui-rune/src/family/dialogs/workplane.rs:110
 #: crates/ui-rune/src/ui/choose.rs:45
@@ -3775,7 +3775,7 @@ msgstr ""
 msgid "Centreline"
 msgstr ""
 
-#: crates/core/src/model.rs:6667
+#: crates/core/src/model.rs:6668
 msgid "Ceramic tile"
 msgstr "瓷砖"
 
@@ -5527,7 +5527,7 @@ msgstr "概念体量"
 msgid "Concrete"
 msgstr "混凝土"
 
-#: crates/core/src/model.rs:6661
+#: crates/core/src/model.rs:6662
 msgid "Concrete block"
 msgstr "混凝土砌块"
 
@@ -5849,7 +5849,7 @@ msgstr ""
 msgid "Copies the file into the same folder, so each project has its own. It takes {} more on the disk."
 msgstr ""
 
-#: crates/core/src/model.rs:6675
+#: crates/core/src/model.rs:6676
 msgid "Copper"
 msgstr "铜"
 
@@ -5986,15 +5986,15 @@ msgstr ""
 msgid "Core"
 msgstr ""
 
-#: crates/core/src/model.rs:710
+#: crates/core/src/model.rs:711
 msgid "Core Centreline"
 msgstr "核心层中心线"
 
-#: crates/core/src/model.rs:713
+#: crates/core/src/model.rs:714
 msgid "Core Face: Exterior"
 msgstr "核心面：外部"
 
-#: crates/core/src/model.rs:714
+#: crates/core/src/model.rs:715
 msgid "Core Face: Interior"
 msgstr "核心面：内部"
 
@@ -6960,7 +6960,7 @@ msgid "Delete Option"
 msgstr "删除选项"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:532
-#: crates/ui-rune/src/family/dialogs/types.rs:291
+#: crates/ui-rune/src/family/dialogs/types.rs:292
 msgid "Delete Parameter"
 msgstr "删除参数"
 
@@ -6993,7 +6993,7 @@ msgstr ""
 #: crates/core/src/commands.rs:3448
 #: crates/ui-egui/src/browser.rs:216
 #: crates/ui-egui/src/editor/types_dialog.rs:254
-#: crates/ui-rune/src/family/dialogs/types.rs:245
+#: crates/ui-rune/src/family/dialogs/types.rs:246
 msgid "Delete Type"
 msgstr "删除类型"
 
@@ -7158,7 +7158,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:553
 #: crates/ui-egui/src/properties.rs:6443
-#: crates/ui-rune/src/family/dialogs/types.rs:295
+#: crates/ui-rune/src/family/dialogs/types.rs:296
 msgid "Descending"
 msgstr "降序"
 
@@ -7746,11 +7746,11 @@ msgstr "点线"
 msgid "Double Door"
 msgstr "双扇门"
 
-#: crates/core/src/model.rs:5408
+#: crates/core/src/model.rs:5409
 msgid "Double Sliding"
 msgstr "双扇推拉"
 
-#: crates/core/src/model.rs:5406
+#: crates/core/src/model.rs:5407
 msgid "Double Swing"
 msgstr "双扇平开"
 
@@ -8129,7 +8129,7 @@ msgstr "接地极 (EG)：在单击处自标高向下打入接地棒；按空格�
 msgid "Earthing Electrodes"
 msgstr "接地极"
 
-#: crates/core/src/model.rs:3168
+#: crates/core/src/model.rs:3169
 #: crates/ui-egui/src/coordinates.rs:576
 #: crates/ui-egui/src/coordinates.rs:793
 #: crates/ui-rune/src/discipline/underlayset.rs:145
@@ -8292,7 +8292,7 @@ msgid "Edit Option: new elements are made in this option, and the view on screen
 msgstr "编辑选项：新图元将创建于此选项中，当前屏幕上的视图也显示该选项"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:511
-#: crates/ui-rune/src/family/dialogs/types.rs:290
+#: crates/ui-rune/src/family/dialogs/types.rs:291
 msgid "Edit Parameter"
 msgstr "编辑参数"
 
@@ -9289,7 +9289,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:1504
 #: crates/ui-egui/src/editor/document.rs:2952
-#: crates/ui-rune/src/family/dialogs/types.rs:574
+#: crates/ui-rune/src/family/dialogs/types.rs:575
 msgid "Family Types"
 msgstr "族类型"
 
@@ -9748,11 +9748,11 @@ msgstr ""
 msgid "Finish Edit Mode: the profile, closed into loops, back to the sweep"
 msgstr ""
 
-#: crates/core/src/model.rs:711
+#: crates/core/src/model.rs:712
 msgid "Finish Face: Exterior"
 msgstr "面层面：外部"
 
-#: crates/core/src/model.rs:712
+#: crates/core/src/model.rs:713
 msgid "Finish Face: Interior"
 msgstr "面层面：内部"
 
@@ -9851,7 +9851,7 @@ msgstr ""
 msgid "Fit to page"
 msgstr ""
 
-#: crates/core/src/model.rs:5410
+#: crates/core/src/model.rs:5411
 msgid "Fixed"
 msgstr "固定"
 
@@ -10138,7 +10138,7 @@ msgstr ""
 msgid "Folder: open the scripts folder in your file manager"
 msgstr ""
 
-#: crates/core/src/model.rs:5409
+#: crates/core/src/model.rs:5410
 msgid "Folding"
 msgstr "折叠"
 
@@ -10250,7 +10250,7 @@ msgstr ""
 #: crates/ui-egui/src/parameters.rs:1783
 #: crates/ui-egui/src/properties.rs:6370
 #: crates/ui-egui/src/properties.rs:6397
-#: crates/ui-rune/src/family/dialogs/types.rs:256
+#: crates/ui-rune/src/family/dialogs/types.rs:257
 msgid "Formula"
 msgstr "公式"
 
@@ -10725,11 +10725,11 @@ msgstr "显卡"
 msgid "Graphics follow parent view {}"
 msgstr "图形跟随父视图 {}"
 
-#: crates/core/src/model.rs:6698
+#: crates/core/src/model.rs:6699
 msgid "Grass"
 msgstr ""
 
-#: crates/core/src/model.rs:6700
+#: crates/core/src/model.rs:6701
 msgid "Gravel"
 msgstr ""
 
@@ -10915,10 +10915,10 @@ msgstr ""
 msgid "Guides from the whole model"
 msgstr ""
 
-#: crates/core/src/model.rs:6666
-#: crates/core/src/model.rs:6785
-#: crates/core/src/model.rs:6787
-#: crates/core/src/model.rs:6798
+#: crates/core/src/model.rs:6667
+#: crates/core/src/model.rs:6786
+#: crates/core/src/model.rs:6788
+#: crates/core/src/model.rs:6799
 msgid "Gypsum board"
 msgstr "石膏板"
 
@@ -13426,7 +13426,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/sketch.rs:1895
 #: crates/ui-egui/src/editor/types_dialog.rs:271
 #: crates/ui-egui/src/editor/types_dialog.rs:432
-#: crates/ui-rune/src/family/dialogs/types.rs:257
+#: crates/ui-rune/src/family/dialogs/types.rs:258
 msgid "Lock"
 msgstr "锁定"
 
@@ -13502,7 +13502,7 @@ msgstr "正在此网络中查找会话…"
 msgid "Low"
 msgstr ""
 
-#: crates/core/src/model.rs:6720
+#: crates/core/src/model.rs:6721
 msgid "MDF"
 msgstr ""
 
@@ -13748,7 +13748,7 @@ msgstr ""
 msgid "Map {}"
 msgstr ""
 
-#: crates/core/src/model.rs:6731
+#: crates/core/src/model.rs:6732
 msgid "Marble"
 msgstr ""
 
@@ -13757,7 +13757,7 @@ msgid "Margin"
 msgstr ""
 
 #: crates/core/src/materials.rs:21
-#: crates/core/src/model.rs:2370
+#: crates/core/src/model.rs:2371
 #: crates/ui-egui/src/steel.rs:188
 msgid "Mark"
 msgstr "标记"
@@ -14689,7 +14689,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/types_dialog.rs:547
 #: crates/ui-egui/src/project_templates.rs:321
 #: crates/ui-egui/src/properties.rs:6335
-#: crates/ui-rune/src/family/dialogs/types.rs:293
+#: crates/ui-rune/src/family/dialogs/types.rs:294
 #: crates/ui-rune/src/ui/family/panel/browser.rs:64
 msgid "Move Down"
 msgstr "下移"
@@ -14706,7 +14706,7 @@ msgstr ""
 #: crates/ui-egui/src/editor/types_dialog.rs:544
 #: crates/ui-egui/src/project_templates.rs:321
 #: crates/ui-egui/src/properties.rs:6328
-#: crates/ui-rune/src/family/dialogs/types.rs:292
+#: crates/ui-rune/src/family/dialogs/types.rs:293
 #: crates/ui-rune/src/ui/family/panel/browser.rs:59
 msgid "Move Up"
 msgstr "上移"
@@ -14854,7 +14854,7 @@ msgstr ""
 msgid "NOT ENCLOSED"
 msgstr "未封闭"
 
-#: crates/core/src/model.rs:2371
+#: crates/core/src/model.rs:2372
 #: crates/ui-egui/src/adaptive_editor.rs:728
 #: crates/ui-egui/src/adaptive_editor.rs:1032
 #: crates/ui-egui/src/cad.rs:89
@@ -14891,7 +14891,7 @@ msgstr "未封闭"
 #: crates/ui-rune/src/discipline/pluginpanel.rs:505
 #: crates/ui-rune/src/discipline/pyaddins.rs:464
 #: crates/ui-rune/src/family/dialogs/selection.rs:271
-#: crates/ui-rune/src/family/dialogs/types.rs:303
+#: crates/ui-rune/src/family/dialogs/types.rs:304
 #: crates/ui-rune/src/family/dialogs/workplane.rs:60
 #: crates/ui-rune/src/ui/family/dims.rs:337
 #: crates/ui-rune/src/ui/workplane.rs:27
@@ -14937,7 +14937,7 @@ msgstr ""
 #: crates/ui-rune/src/discipline/pyaddins.rs:464
 #: crates/ui-rune/src/family/dialogs/param.rs:194
 #: crates/ui-rune/src/family/dialogs/param.rs:195
-#: crates/ui-rune/src/family/dialogs/types.rs:303
+#: crates/ui-rune/src/family/dialogs/types.rs:304
 #: crates/ui-rune/src/family/dialogs/workplane.rs:59
 #: crates/ui-rune/src/ui/family/panel/associate.rs:70
 #: crates/ui-rune/src/ui/family/panel/associate.rs:73
@@ -15051,7 +15051,7 @@ msgstr ""
 #: crates/ui-egui/src/parameters.rs:976
 #: crates/ui-egui/src/parameters.rs:1540
 #: crates/ui-egui/src/parameters.rs:2008
-#: crates/ui-rune/src/family/dialogs/types.rs:289
+#: crates/ui-rune/src/family/dialogs/types.rs:290
 #: crates/ui-rune/src/ui/family/panel/associate.rs:52
 msgid "New Parameter"
 msgstr "新建参数"
@@ -15096,7 +15096,7 @@ msgstr "新建样式"
 
 #: crates/ui-egui/src/browser.rs:1765
 #: crates/ui-egui/src/editor/types_dialog.rs:247
-#: crates/ui-rune/src/family/dialogs/types.rs:243
+#: crates/ui-rune/src/family/dialogs/types.rs:244
 msgid "New Type"
 msgstr "新建类型"
 
@@ -15217,7 +15217,7 @@ msgstr ""
 msgid "Nine-Point Panel: two cells each way, a spline through each row of three points and the surface lofted through the three"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1647
+#: crates/core/src/schedule.rs:1645
 #: crates/ui-egui/src/properties.rs:1426
 #: crates/ui-rune/src/props/panel.rs:458
 msgid "No"
@@ -15565,7 +15565,7 @@ msgstr ""
 msgid "Normalized Segment Length"
 msgstr ""
 
-#: crates/core/src/model.rs:3166
+#: crates/core/src/model.rs:3167
 #: crates/ui-egui/src/coordinates.rs:576
 #: crates/ui-egui/src/coordinates.rs:793
 #: crates/ui-rune/src/discipline/underlayset.rs:145
@@ -15794,7 +15794,7 @@ msgstr "没有未使用的内容。"
 #: crates/ui-egui/src/editor/document.rs:3102
 #: crates/ui-egui/src/editor/types_dialog.rs:303
 #: crates/ui-rune/src/family/dialogs/category.rs:264
-#: crates/ui-rune/src/family/dialogs/types.rs:283
+#: crates/ui-rune/src/family/dialogs/types.rs:284
 msgid "Nothing matches the search."
 msgstr "没有与搜索匹配的内容。"
 
@@ -15973,8 +15973,8 @@ msgstr ""
 #: crates/ui-rune/src/family/dialogs/purge.rs:137
 #: crates/ui-rune/src/family/dialogs/selection.rs:108
 #: crates/ui-rune/src/family/dialogs/selection.rs:195
-#: crates/ui-rune/src/family/dialogs/types.rs:690
-#: crates/ui-rune/src/family/dialogs/types.rs:692
+#: crates/ui-rune/src/family/dialogs/types.rs:691
+#: crates/ui-rune/src/family/dialogs/types.rs:693
 #: crates/ui-rune/src/family/dialogs/visibility.rs:140
 #: crates/ui-rune/src/family/dialogs/workplane.rs:110
 #: crates/ui-rune/src/ui/family/dims.rs:385
@@ -15983,8 +15983,8 @@ msgstr ""
 msgid "OK"
 msgstr "确定"
 
-#: crates/core/src/model.rs:6719
-#: crates/core/src/model.rs:6796
+#: crates/core/src/model.rs:6720
+#: crates/core/src/model.rs:6797
 msgid "OSB"
 msgstr ""
 
@@ -16095,7 +16095,7 @@ msgstr "主体中的偏移"
 msgid "Offset from Surface:"
 msgstr "距表面偏移："
 
-#: crates/ui-egui/src/editor/views.rs:2208
+#: crates/ui-egui/src/editor/views.rs:2209
 #: crates/ui-rune/src/family/tools/reading.rs:117
 msgid "Offset takes reference planes and reference lines: edit a form's sketch to offset its lines."
 msgstr ""
@@ -16834,7 +16834,7 @@ msgstr "按角度和间距排列的平行线，可交叉或不交叉"
 #: crates/ui-egui/src/parameters.rs:2011
 #: crates/ui-egui/src/templates.rs:567
 #: crates/ui-egui/src/typeprops.rs:166
-#: crates/ui-rune/src/family/dialogs/types.rs:254
+#: crates/ui-rune/src/family/dialogs/types.rs:255
 msgid "Parameter"
 msgstr "参数"
 
@@ -16847,7 +16847,7 @@ msgid "Parameter Dictionary"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:425
-#: crates/ui-rune/src/family/dialogs/types.rs:225
+#: crates/ui-rune/src/family/dialogs/types.rs:226
 msgid "Parameter Formula"
 msgstr "参数公式"
 
@@ -16882,8 +16882,8 @@ msgid "Parameter Properties"
 msgstr "参数属性"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:343
-#: crates/ui-rune/src/family/dialogs/types.rs:218
-#: crates/ui-rune/src/family/dialogs/types.rs:617
+#: crates/ui-rune/src/family/dialogs/types.rs:219
+#: crates/ui-rune/src/family/dialogs/types.rs:618
 msgid "Parameter Value"
 msgstr "参数值"
 
@@ -17093,7 +17093,7 @@ msgstr "图案显示在平面图、天花板平面图、剖面切割和填充区
 msgid "Patterns from a PAT file, AutoCAD's and Revit's"
 msgstr "来自 PAT 文件的图案（AutoCAD 与 Revit 的）"
 
-#: crates/core/src/model.rs:6709
+#: crates/core/src/model.rs:6710
 msgid "Paving"
 msgstr ""
 
@@ -17446,7 +17446,7 @@ msgstr "拾取参照平面、参照线或线，再拾取一条草图线。"
 msgid "Pick a reference plane, a reference line, a model line or a form's edge."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:2712
+#: crates/ui-egui/src/editor/views.rs:2713
 #: crates/ui-rune/src/app/family/dims.rs:133
 msgid "Pick a reference plane, an extrusion's end or a line of a form."
 msgstr "拾取参照平面、拉伸的端面或形状的线。"
@@ -17699,7 +17699,7 @@ msgid "Pick three points: after OK, click three points on the model, each snappi
 msgstr "拾取三个点：单击“确定”后，在模型上单击三个点，每个点捕捉到指针附近的角点"
 
 #: crates/ui-egui/src/editor/dimensions.rs:1594
-#: crates/ui-egui/src/editor/views.rs:2691
+#: crates/ui-egui/src/editor/views.rs:2692
 #: crates/ui-rune/src/family/dims/pick.rs:284
 msgid "Pick two references or more, then click where the dimension goes."
 msgstr "拾取两个或更多参照，然后单击尺寸标注的放置位置。"
@@ -17749,10 +17749,10 @@ msgstr ""
 msgid "Pin can't hold it there: {}"
 msgstr ""
 
-#: crates/core/src/model.rs:6718
-#: crates/core/src/model.rs:6779
-#: crates/core/src/model.rs:6786
-#: crates/core/src/model.rs:6797
+#: crates/core/src/model.rs:6719
+#: crates/core/src/model.rs:6780
+#: crates/core/src/model.rs:6787
+#: crates/core/src/model.rs:6798
 msgid "Pine"
 msgstr ""
 
@@ -19186,7 +19186,7 @@ msgstr ""
 msgid "Reading doors and windows"
 msgstr ""
 
-#: crates/core/src/model.rs:7552
+#: crates/core/src/model.rs:7553
 msgid "Reading elements"
 msgstr ""
 
@@ -19236,7 +19236,7 @@ msgstr ""
 msgid "Reading the points"
 msgstr ""
 
-#: crates/core/src/model.rs:7596
+#: crates/core/src/model.rs:7597
 msgid "Reading the project"
 msgstr ""
 
@@ -19877,7 +19877,7 @@ msgstr "重命名选项集"
 
 #: crates/core/src/commands.rs:3458
 #: crates/ui-egui/src/editor/types_dialog.rs:251
-#: crates/ui-rune/src/family/dialogs/types.rs:244
+#: crates/ui-rune/src/family/dialogs/types.rs:245
 msgid "Rename Type"
 msgstr "重命名类型"
 
@@ -20425,7 +20425,7 @@ msgstr ""
 msgid "Roll back"
 msgstr ""
 
-#: crates/core/src/model.rs:5412
+#: crates/core/src/model.rs:5413
 msgid "Roller"
 msgstr ""
 
@@ -20469,7 +20469,7 @@ msgstr ""
 msgid "Roof slope change"
 msgstr ""
 
-#: crates/core/src/model.rs:6668
+#: crates/core/src/model.rs:6669
 msgid "Roof tiles"
 msgstr "屋面瓦"
 
@@ -21188,7 +21188,7 @@ msgstr ""
 msgid "Scope Box: click two opposite corners in a plan; put grids, levels and views on it in Properties, and they follow it"
 msgstr ""
 
-#: crates/core/src/model.rs:6664
+#: crates/core/src/model.rs:6665
 msgid "Screed"
 msgstr "找平层"
 
@@ -21254,7 +21254,7 @@ msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:212
 #: crates/ui-egui/src/parameters.rs:1626
-#: crates/ui-rune/src/family/dialogs/types.rs:247
+#: crates/ui-rune/src/family/dialogs/types.rs:248
 msgid "Search parameters"
 msgstr "搜索参数"
 
@@ -21278,7 +21278,7 @@ msgstr ""
 #: crates/ui-egui/src/publisher.rs:884
 #: crates/ui-egui/src/shortcuts.rs:3187
 #: crates/ui-rune/src/family/dialogs/category.rs:260
-#: crates/ui-rune/src/family/dialogs/types.rs:247
+#: crates/ui-rune/src/family/dialogs/types.rs:248
 #: crates/ui-rune/src/ui/browser.rs:39
 msgid "Search…"
 msgstr "搜索…"
@@ -21347,7 +21347,7 @@ msgstr ""
 msgid "Section: {}"
 msgstr "剖面：{}"
 
-#: crates/core/src/model.rs:5411
+#: crates/core/src/model.rs:5412
 msgid "Sectional"
 msgstr ""
 
@@ -22213,9 +22213,9 @@ msgstr "侧面"
 msgid "Sides:"
 msgstr "边数："
 
-#: crates/core/src/model.rs:6723
-#: crates/core/src/model.rs:6784
-#: crates/core/src/model.rs:6794
+#: crates/core/src/model.rs:6724
+#: crates/core/src/model.rs:6785
+#: crates/core/src/model.rs:6795
 msgid "Siding"
 msgstr ""
 
@@ -22435,7 +22435,7 @@ msgstr ""
 msgid "Slanted with Wall"
 msgstr ""
 
-#: crates/core/src/model.rs:5407
+#: crates/core/src/model.rs:5408
 msgid "Sliding"
 msgstr "推拉"
 
@@ -22721,7 +22721,7 @@ msgstr ""
 msgid "Source: {}"
 msgstr ""
 
-#: crates/core/src/model.rs:3167
+#: crates/core/src/model.rs:3168
 msgid "South"
 msgstr "南"
 
@@ -23551,7 +23551,7 @@ msgstr "放样融合：一条线或一段弧构成的路径，两端各有一个
 msgid "Swept Blends"
 msgstr ""
 
-#: crates/core/src/model.rs:5405
+#: crates/core/src/model.rs:5406
 msgid "Swing"
 msgstr "平开"
 
@@ -24155,7 +24155,7 @@ msgid "That is the first form: pick another one."
 msgstr ""
 
 #: crates/ui-egui/src/editor/modify.rs:1059
-#: crates/ui-egui/src/editor/views.rs:2702
+#: crates/ui-egui/src/editor/views.rs:2703
 #: crates/ui-rune/src/app/family/dims.rs:123
 msgid "That is the reference: pick what moves onto it."
 msgstr ""
@@ -24531,7 +24531,7 @@ msgid "The family has a parameter named {} already."
 msgstr "该族已有名为 {} 的参数。"
 
 #: crates/ui-egui/src/editor/types_dialog.rs:596
-#: crates/ui-rune/src/family/dialogs/types.rs:415
+#: crates/ui-rune/src/family/dialogs/types.rs:416
 msgid "The family has a type named {} already."
 msgstr "该族已有名为 {} 的类型。"
 
@@ -24662,7 +24662,7 @@ msgid "The kinds of wire, by material and insulation, and the current each size 
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:256
-#: crates/ui-rune/src/family/dialogs/types.rs:489
+#: crates/ui-rune/src/family/dialogs/types.rs:490
 msgid "The last type can't be deleted: a family needs a type to place."
 msgstr "无法删除最后一个类型：族需要一个类型才能放置。"
 
@@ -25234,7 +25234,7 @@ msgstr ""
 msgid "The two lines aren't parallel; a dimension measures between parallel ones."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:2648
+#: crates/ui-egui/src/editor/views.rs:2649
 msgid "The two points are the same: pick the second elsewhere."
 msgstr ""
 
@@ -25263,7 +25263,7 @@ msgstr "视图与尺寸标注方向一致：请先旋转视图，再放置尺寸
 msgid "The view sees it end-on: offset it in a view that sees its trace."
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:2655
+#: crates/ui-egui/src/editor/views.rs:2656
 #: crates/ui-rune/src/family/tools/create.rs:43
 msgid "The view sees its work plane edge on: set a work plane it sees flat (Work Plane > Set)."
 msgstr ""
@@ -26368,7 +26368,7 @@ msgstr "有两个{}的名称都是“{}”。"
 msgid "Two- and three-key shortcuts are typed plainly, W then A for Wall. A combination runs only as it is assigned here: Ctrl+D does nothing until it is."
 msgstr ""
 
-#: crates/core/src/model.rs:2372
+#: crates/core/src/model.rs:2373
 #: crates/core/src/takeoff.rs:318
 #: crates/ui-egui/src/adaptive_editor.rs:952
 #: crates/ui-egui/src/editor/dimensions.rs:1173
@@ -26392,7 +26392,7 @@ msgid "Type Category from"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:241
-#: crates/ui-rune/src/family/dialogs/types.rs:606
+#: crates/ui-rune/src/family/dialogs/types.rs:607
 msgid "Type Name"
 msgstr "类型名称"
 
@@ -26447,7 +26447,7 @@ msgid "Type name"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:238
-#: crates/ui-rune/src/family/dialogs/types.rs:241
+#: crates/ui-rune/src/family/dialogs/types.rs:242
 msgid "Type name:"
 msgstr "类型名称："
 
@@ -27036,7 +27036,7 @@ msgstr ""
 #: crates/ui-egui/src/templates.rs:567
 #: crates/ui-egui/src/titleblocks.rs:155
 #: crates/ui-egui/src/typeprops.rs:166
-#: crates/ui-rune/src/family/dialogs/types.rs:255
+#: crates/ui-rune/src/family/dialogs/types.rs:256
 msgid "Value"
 msgstr "值"
 
@@ -27534,7 +27534,7 @@ msgstr "墙 (WA)：每次单击创建一段墙；按 Enter 或 Esc 结束连续�
 msgid "Wall Centre Line"
 msgstr ""
 
-#: crates/core/src/model.rs:709
+#: crates/core/src/model.rs:710
 msgid "Wall Centreline"
 msgstr "墙中心线"
 
@@ -27638,7 +27638,7 @@ msgstr ""
 msgid "Waste:"
 msgstr ""
 
-#: crates/core/src/model.rs:6716
+#: crates/core/src/model.rs:6717
 msgid "Water"
 msgstr ""
 
@@ -27659,7 +27659,7 @@ msgstr "重量"
 msgid "Weight per Metre"
 msgstr ""
 
-#: crates/core/src/model.rs:3169
+#: crates/core/src/model.rs:3170
 msgid "West"
 msgstr "西"
 
@@ -28083,7 +28083,7 @@ msgstr "尺寸界线与图元的间隙"
 msgid "Witness Line Length"
 msgstr "尺寸界线长度"
 
-#: crates/core/src/model.rs:6707
+#: crates/core/src/model.rs:6708
 msgid "Wood"
 msgstr ""
 
@@ -28221,7 +28221,7 @@ msgstr ""
 msgid "Y axis"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1647
+#: crates/core/src/schedule.rs:1645
 #: crates/ui-egui/src/properties.rs:1425
 #: crates/ui-rune/src/discipline/codecheck.rs:520
 msgid "Yes"
@@ -28553,7 +28553,7 @@ msgid "`{}` is required"
 msgstr ""
 
 #: crates/ui-rune/src/family/props/connector.rs:136
-#: crates/ui-rune/src/family/props/nested.rs:166
+#: crates/ui-rune/src/family/props/nested.rs:167
 #: crates/ui-rune/src/family/props/num.rs:80
 #: crates/ui-rune/src/family/props/num.rs:96
 #: crates/ui-rune/src/family/props/own.rs:70
@@ -28710,7 +28710,7 @@ msgstr ""
 msgid "and {} more not written"
 msgstr ""
 
-#: crates/ui-egui/src/editor/views.rs:1110
+#: crates/ui-egui/src/editor/views.rs:1111
 msgid "annotation symbols are drawn in the plan"
 msgstr ""
 
@@ -29696,10 +29696,10 @@ msgstr "{}（主选项）"
 msgid "{} ({} loops)"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1593
-#: crates/core/src/schedule.rs:1594
-#: crates/core/src/schedule.rs:1605
-#: crates/core/src/schedule.rs:1606
+#: crates/core/src/schedule.rs:1591
+#: crates/core/src/schedule.rs:1592
+#: crates/core/src/schedule.rs:1603
+#: crates/core/src/schedule.rs:1604
 #: crates/ui-egui/src/chain.rs:73
 #: crates/ui-egui/src/steel.rs:338
 #: crates/ui-rune/src/discipline/quantities.rs:282
@@ -29806,7 +29806,7 @@ msgid "{} came back to the session"
 msgstr ""
 
 #: crates/ui-egui/src/editor/types_dialog.rs:540
-#: crates/ui-rune/src/family/dialogs/types.rs:525
+#: crates/ui-rune/src/family/dialogs/types.rs:526
 msgid "{} can't be deleted: {}"
 msgstr "无法删除 {}：{}"
 

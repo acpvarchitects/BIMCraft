@@ -252,8 +252,9 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// A build that reads up to 20 (0.12) would leave both fields out and open the affected elements whole. A file of 20 needs
 /// no step: 0.12's hold neither, and a Family Editor file saved at 18 to 20 with wall `void_cuts` keeps them. 21 also
 /// holds a nested family chosen by a family type parameter (T24): a nested instance's `label` and family type values
-/// `{"family", "type"}`, which a build that reads up to 20 would leave out (the label) or refuse every command over (the
-/// values); a file of 20 holds neither, null values and no labels. And a family's dimension may measure to one of its model
+/// `{"family", "type"}`. Builds up to 20 refuse a file of 21 as newer. Earlier readers of 21 refuse a project with a
+/// family type value or formula, including a labelled instance, which requires a value. A file of 20 has neither.
+/// And a family's dimension may measure to one of its model
 /// lines (`{"model_line": guid}`, with a `point` for an end; FE-15), a reference a build that reads up to 20 would refuse as a
 /// key its references don't have. And a solid form of a family may name the forms that cut it beyond the list's order
 /// (`cut_by`, `uncut_by` and `joined_by`, lists of form GUIDs; FE-16), which a build that reads up to 20 would refuse as keys a
@@ -7753,8 +7754,6 @@ impl Model {
         // A component's face paint naming a face its family hasn't, a material the file doesn't hold, or that this version
         // couldn't read (FE-16c-2): left out, each by its place in the list as the file had it.
         left_out.extend(m.drop_dead_face_paint_read());
-        // A pin of an element this build left out (a newer one's kind) is dropped, and the rest of the file opens.
-        m.pinned.retain(|g| m.elements.id(*g).is_some());
         // A join or a cut (T23) of a curtain wall, or of a wall in a curtain panel's place, which a build before they were
         // refused could save: left out, and the rest of the file opens ([`Model::curtain_refusal`]).
         left_out.extend(m.drop_curtain_joins());
@@ -7763,6 +7762,8 @@ impl Model {
         m.settle_origins(None);
         // Each component's shared nested instances as elements of their own, which no file holds (T6b).
         m.sync_nested();
+        // Older files could pin a shared occurrence. Its GUID exists only after the nested elements are restored.
+        m.pinned.retain(|g| m.elements.id(*g).is_some());
         Ok((m, left_out))
     }
 

@@ -1066,21 +1066,52 @@ impl Family {
     /// family that isn't shared keeps what it nests to itself), as Revit makes elements of them in a project. One whose
     /// `visible` leaves it out, or that doesn't work out, isn't there.
     pub fn shared_instances(&self, values: &BTreeMap<String, Val>) -> Vec<SharedInstance> {
-        let mut out = Vec::new();
-        self.shared_into(values, &mut out, &mut Meter::default(), MAX_NESTING + 1);
-        out
+        self.shared_instances_whole(values).0
     }
 
-    fn shared_into(&self, values: &BTreeMap<String, Val>, out: &mut Vec<SharedInstance>, meter: &mut Meter, depth: usize) {
+    /// The shared instances and the paths whose values or placement could not be evaluated or whose build budget ran out.
+    /// An empty path represents a flexing failure for the whole family. A project keeps existing elements under failed paths.
+    pub(crate) fn shared_instances_whole(&self, values: &BTreeMap<String, Val>) -> (Vec<SharedInstance>, Vec<Vec<Guid>>) {
+        let (mut out, mut failed) = (Vec::new(), Vec::new());
+        self.shared_into(values, &mut out, &mut failed, &mut Meter::default(), MAX_NESTING + 1);
+        (out, failed)
+    }
+
+    /// Add the shared instances to `out` and the paths that could not be evaluated to `failed`.
+    fn shared_into(
+        &self,
+        values: &BTreeMap<String, Val>,
+        out: &mut Vec<SharedInstance>,
+        failed: &mut Vec<Vec<Guid>>,
+        meter: &mut Meter,
+        depth: usize,
+    ) {
         if depth == 0 || self.nested_instances.is_empty() {
             return;
         }
-        let Ok(flexed) = self.flexed(values) else { return };
+        let Ok(flexed) = self.flexed(values) else {
+            failed.push(Vec::new());
+            return;
+        };
         for (i, inst) in flexed.nested_instances.iter().enumerate() {
-            let Ok(Some((nested, own, placed))) = flexed.placed_instance(i, values) else { continue };
+            let (nested, own, placed) = match flexed.placed_instance(i, values) {
+                Ok(Some(placed)) => placed,
+                Ok(None) => continue,
+                Err(_) => {
+                    let (family, _) = flexed.chosen(inst, values);
+                    if flexed.nested_family(family).is_none_or(|n| n.family.shared) {
+                        failed.push(vec![inst.guid]);
+                    }
+                    continue;
+                }
+            };
             let nested = &nested.family;
-            if !nested.shared || meter.spend().is_err() {
+            if !nested.shared {
                 continue;
+            }
+            if meter.spend().is_err() {
+                failed.extend(flexed.nested_instances[i..].iter().map(|n| vec![n.guid]));
+                return;
             }
             let to = |p: P2| {
                 let q = placed.point([p.0, p.1, 0.0]);
@@ -1096,8 +1127,9 @@ impl Family {
                 axes: [placed.x, placed.y, placed.z],
                 marks,
             });
-            let mut inner = Vec::new();
-            nested.shared_into(&own, &mut inner, meter, depth - 1);
+            let (mut inner, mut inner_failed) = (Vec::new(), Vec::new());
+            nested.shared_into(&own, &mut inner, &mut inner_failed, meter, depth - 1);
+            failed.extend(inner_failed.into_iter().map(|f| std::iter::once(inst.guid).chain(f).collect()));
             out.extend(inner.into_iter().map(|s| SharedInstance {
                 path: std::iter::once(inst.guid).chain(s.path).collect(),
                 origin: placed.point(s.origin),
