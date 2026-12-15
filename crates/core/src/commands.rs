@@ -1225,6 +1225,7 @@ other_files(
          looks north): it cuts the model at the line and sees `depth` mm past it, or everything",
         section,
     ),
+    edit("section_campaign", "Select Survey Scan in Section", &[], "{view, placement} show this point-cloud placement and hide the other local point clouds in this section", section_campaign),
     edit(
         "elevation",
         "Elevation",
@@ -13095,6 +13096,27 @@ pub fn roof_footprint(m: &Model, level: impl Key, overhang: f64) -> Result<(Vec<
         })
         .collect();
     Ok((tidy(&geom::grow(&outline, d)), courtyards))
+}
+
+/// Select a single local point-cloud placement while preserving the section and its other graphics.
+fn section_campaign(s: &mut Session, p: &Value) -> R {
+    let c = "section_campaign";
+    only(c, p, &["view", "placement"])?;
+    let view = view_param(c, &s.model, p, false)?;
+    if s.model.section(view).is_none() {
+        return Err(bad(c, "choose a section or an elevation"));
+    }
+    let placement = element_id(c, &s.model, &p["placement"])?;
+    if !matches!(s.model.elements.get(placement), Some(Element::PointCloud(_))) {
+        return Err(bad(c, "placement must be a point-cloud element"));
+    }
+    let hidden: Vec<Id> =
+        s.model.elements.iter().filter_map(|(&id, e)| (id != placement && matches!(e, Element::PointCloud(_))).then_some(id)).collect();
+    view_graphics(s, &json!({"view": view, "hide_elements": hidden, "show_elements": [placement]}))?;
+    if !graphics::Look::of(&s.model, view).shows(placement) {
+        return Err(bad(c, "the section's graphics hide the selected point cloud"));
+    }
+    Ok(json!({"view": s.model.guid(view), "placement": s.model.guid(placement)}))
 }
 
 fn section(s: &mut Session, p: &Value) -> R {
