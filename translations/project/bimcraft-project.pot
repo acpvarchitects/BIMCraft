@@ -40,7 +40,7 @@ msgstr ""
 msgid "Brick 225 x 75"
 msgstr ""
 
-#: crates/core/src/commands.rs:5619
+#: crates/core/src/commands.rs:5620
 msgid "Camera"
 msgstr ""
 
@@ -99,7 +99,7 @@ msgstr ""
 msgid "Copper"
 msgstr ""
 
-#: crates/core/src/commands.rs:1903
+#: crates/core/src/commands.rs:1904
 msgid "Copy"
 msgstr ""
 
@@ -132,7 +132,7 @@ msgstr ""
 msgid "Demand Factor"
 msgstr ""
 
-#: crates/core/src/commands.rs:13423
+#: crates/core/src/commands.rs:13445
 msgid "Dependent"
 msgstr ""
 
@@ -217,9 +217,9 @@ msgstr ""
 msgid "Electrical Power"
 msgstr ""
 
-#: crates/core/src/commands.rs:13170
-#: crates/core/src/commands.rs:13185
-#: crates/core/src/commands.rs:17655
+#: crates/core/src/commands.rs:13192
+#: crates/core/src/commands.rs:13207
+#: crates/core/src/commands.rs:17677
 msgid "Elevation"
 msgstr ""
 
@@ -349,7 +349,7 @@ msgstr ""
 msgid "Length"
 msgstr ""
 
-#: crates/core/src/commands.rs:8247
+#: crates/core/src/commands.rs:8248
 #: crates/core/src/model.rs:3760
 msgid "Level"
 msgstr ""
@@ -390,7 +390,7 @@ msgstr ""
 msgid "Masking"
 msgstr ""
 
-#: crates/core/src/commands.rs:10705
+#: crates/core/src/commands.rs:10706
 msgid "Mass"
 msgstr ""
 
@@ -407,8 +407,8 @@ msgstr ""
 msgid "Membrane"
 msgstr ""
 
-#: crates/core/src/commands.rs:3661
-#: crates/core/src/commands.rs:16226
+#: crates/core/src/commands.rs:3662
+#: crates/core/src/commands.rs:16248
 #: crates/core/src/family.rs:3429
 #: crates/core/src/model.rs:5231
 msgid "Metal"
@@ -504,11 +504,11 @@ msgstr ""
 msgid "Profile"
 msgstr ""
 
-#: crates/core/src/commands.rs:3927
+#: crates/core/src/commands.rs:3928
 msgid "Project"
 msgstr ""
 
-#: crates/core/src/commands.rs:8974
+#: crates/core/src/commands.rs:8975
 msgid "Property Line"
 msgstr ""
 
@@ -544,7 +544,7 @@ msgstr ""
 msgid "Roof tiles"
 msgstr ""
 
-#: crates/core/src/commands.rs:10930
+#: crates/core/src/commands.rs:10931
 msgid "Room"
 msgstr ""
 
@@ -580,8 +580,8 @@ msgstr ""
 msgid "Seat Height"
 msgstr ""
 
-#: crates/core/src/commands.rs:13105
-#: crates/core/src/commands.rs:17654
+#: crates/core/src/commands.rs:13127
+#: crates/core/src/commands.rs:17676
 msgid "Section"
 msgstr ""
 
@@ -751,7 +751,7 @@ msgstr ""
 msgid "Unclassified"
 msgstr ""
 
-#: crates/core/src/commands.rs:13594
+#: crates/core/src/commands.rs:13616
 msgid "Unnamed"
 msgstr ""
 
@@ -837,7 +837,7 @@ msgstr ""
 msgid "bwc"
 msgstr ""
 
-#: crates/core/src/commands.rs:5918
+#: crates/core/src/commands.rs:5919
 #: crates/core/src/render/parts.rs:212
 msgid "not set"
 msgstr ""

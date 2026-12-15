@@ -417,3 +417,101 @@ fn a_scan_with_a_colour_of_its_own_keeps_it_and_the_buttons_tip_says_so() {
     let said = painted_text(&h).into_iter().find(|t| t.starts_with("High Contrast Point Clouds:")).unwrap_or_default();
     assert!(said.contains("a colour of its own in Visibility/Graphics keeps it"), "{said:?}");
 }
+
+#[test]
+fn section_campaign_keeps_mouse_pan_and_zoom_in_two_sections_until_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app("");
+    h.set_size(vec2(2200.0, 900.0));
+    let mut place = |name: &str, xyz: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, xyz).unwrap();
+        let reply = h.state_mut().exec("point_cloud", &json!({"path":path,"units":"mm","origin":"file"})).unwrap();
+        std::fs::remove_file(path).unwrap();
+        gid(&h, reply["id"].as_u64().unwrap())
+    };
+    let a = place("A.xyz", "500 60 500\n420 80 500\n650 220 500\n");
+    let b = place("B.xyz", "500 160 500\n580 120 500\n650 220 500\n");
+    assert_ne!(a, b);
+    let mut section = |name: &str, y, depth, scale| {
+        let r = h.state_mut().exec("section", &json!({"name":name,"start":[0,y],"end":[1000,y],"depth":depth})).unwrap();
+        let id = r["id"].as_u64().unwrap();
+        h.state_mut().exec("scale", &json!({"view":id,"scale":scale})).unwrap();
+        id
+    };
+    let main = section("Survey One", 0, 200, 50);
+    let other = section("Survey Two", 20, 180, 200);
+    let (one, two) = (gid(&h, main), gid(&h, other));
+    h.run();
+    let camera = |h: &Harness<BimApp>, id| {
+        let v = h.state().canvas.view(id).unwrap();
+        (v.cx, v.cy, v.scale)
+    };
+    let navigate = |h: &mut Harness<BimApp>, name: &str, id, wheel: f32, delta: egui::Vec2| {
+        browse(h, name);
+        assert_eq!(h.state().sheet, Sheet::Section(id));
+        let initial = camera(h, id);
+        let at = pos2(1100.0, 450.0);
+        h.hover_at(at);
+        h.run();
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, wheel),
+            phase: TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+        h.run();
+        let zoomed = camera(h, id);
+        assert!((zoomed.2 / initial.2 - 1.0) * f64::from(wheel.signum()) > 0.1);
+        drag_screen(h, at, at + delta, PointerButton::Middle);
+        let panned = camera(h, id);
+        assert_eq!(panned.2, zoomed.2);
+        assert!(((zoomed.0 - panned.0) * panned.2 - f64::from(delta.x)).abs() < 1.0);
+        assert!(((panned.1 - zoomed.1) * panned.2 - f64::from(delta.y)).abs() < 1.0);
+        eprintln!("{name} fit={initial:?} wheel={zoomed:?} drag={panned:?}");
+        panned
+    };
+    let right = navigate(&mut h, "Survey Two", other, -120.0, vec2(-80.0, 48.0));
+    let left = navigate(&mut h, "Survey One", main, 120.0, vec2(96.0, -56.0));
+    assert_ne!(left, right);
+    let visibility = |h: &Harness<BimApp>, view: Guid, shown: Guid| {
+        let m = &h.state().session.model;
+        let look = bimcraft_core::graphics::Look::of(m, view);
+        for cloud in [a, b] {
+            assert_eq!(look.shows(m.elements.id(cloud).unwrap()), cloud == shown);
+        }
+    };
+    for (step, (view, placement)) in [(two, a), (one, a), (one, b), (two, b), (two, a)].into_iter().enumerate() {
+        press(&mut h, "Manage");
+        press(&mut h, "Run Script");
+        let text = format!("section_campaign {}", json!({"view":view, "placement":placement}));
+        type_into(&mut h, "Commands, one a line (id {json params}; # starts a comment):", &text);
+        press(&mut h, "Run");
+        assert!(h.state().run_script.is_none());
+        assert!(!h.state().status.error, "{}", h.state().status.text);
+        visibility(&h, view, placement);
+        if view == one {
+            visibility(&h, two, a);
+        } else if step >= 3 {
+            visibility(&h, one, b);
+        }
+        assert_eq!(camera(&h, main), left);
+        assert_eq!(camera(&h, other), right);
+    }
+    let file = dir.path().join("two.bimcraft");
+    assert!(h.state_mut().save_to(&file));
+    assert!(h.state_mut().open_path(&file));
+    assert!(matches!(h.state().sheet, Sheet::Plan(_)));
+    visibility(&h, one, b);
+    visibility(&h, two, a);
+    h.run();
+    for (name, view, previous, scale) in [("Survey One", one, left, 50.0), ("Survey Two", two, right, 200.0)] {
+        let id = h.state().session.model.elements.id(view).unwrap();
+        assert_eq!(h.state().session.model.section(id).unwrap().graphics.scale, Some(scale));
+        assert!(!h.state().canvas.has_view(id));
+        browse(&mut h, name);
+        assert_eq!(h.state().sheet, Sheet::Section(id));
+        eprintln!("{name} reopened={:?}", camera(&h, id));
+        assert_ne!(camera(&h, id), previous);
+    }
+}

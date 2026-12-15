@@ -463,6 +463,43 @@ fn a_section_shows_a_scan_between_its_line_and_its_far_clip() {
     assert_eq!((pixels(&img, red), pixels(&img, blue)), (0, 0));
 }
 
+#[test]
+fn section_campaign_picks_the_same_pixel_a_b_a_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    let mut bring = |name: &str, points: &str| {
+        let file = dir.path().join(name);
+        std::fs::write(&file, points).unwrap();
+        let id = run(&mut s, "point_cloud", json!({"path": file, "units": "mm", "origin": "file"}))["id"].as_u64().unwrap();
+        std::fs::remove_file(file).unwrap();
+        s.model.guid(id)
+    };
+    let a = bring("A.xyz", "500 60 500\n420 80 500\n650 220 500\n");
+    let b = bring("B.xyz", "500 160 500\n580 120 500\n650 220 500\n");
+    assert_ne!(a, b);
+    let id = run(&mut s, "section", json!({"start": [0, 0], "end": [1000, 0], "depth": 200}))["id"].as_u64().unwrap();
+    let section = s.model.guid(id);
+    let view = render::View { scale: 1.0, cx: 500.0, cy: 500.0, width: 640, height: 400, angle: 0.0 };
+    let verify = |s: &mut Session| {
+        for selected in [a, b, a] {
+            let reply = run(s, "section_campaign", json!({"view": section, "placement": selected}));
+            assert_eq!(reply["placement"], json!(selected));
+            let img = render::section_image(&s.model, &Scene::new(&s.model), section, view, &[]).unwrap();
+            let picked = |x| img.pick(x, 200.0).and_then(|id| s.model.elements.guid(id));
+            assert_eq!(picked(320.0), Some(selected), "same pixel, different placement");
+            assert_eq!(picked(240.0), (selected == a).then_some(a), "only A has this point");
+            assert_eq!(picked(400.0), (selected == b).then_some(b), "only B has this point");
+            assert_eq!(picked(470.0), None, "both points at y=220 lie beyond the far clip");
+        }
+    };
+    verify(&mut s);
+    let project = dir.path().join("campaigns.bimc");
+    run(&mut s, "save", json!({"path": project, "compress": true}));
+    let mut reopened = Session::new();
+    run(&mut reopened, "open", json!({"path": project}));
+    verify(&mut reopened);
+}
+
 // ---------- snaps ----------
 
 use crate::snap::{Kind, Reach, Snaps, snap};
@@ -562,4 +599,75 @@ fn a_project_file_with_too_many_scans_is_refused_before_the_extra_one_is_unpacke
         let e = e.unwrap_err();
         assert!(e.contains("scans") && e.contains(&MAX_CLOUDS.to_string()), "{e}");
     }
+}
+
+#[test]
+fn section_campaign_reopens_on_b_without_reselecting_and_leaves_the_other_section_on_a() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    let mut bring = |name: &str, points: &str| {
+        let file = dir.path().join(name);
+        std::fs::write(&file, points).unwrap();
+        let id = run(&mut s, "point_cloud", json!({"path": file, "units": "mm", "origin": "file"}))["id"].as_u64().unwrap();
+        std::fs::remove_file(file).unwrap();
+        s.model.guid(id)
+    };
+    let a = bring("A.xyz", "500 60 500\n420 80 500\n650 220 500\n");
+    let b = bring("B.xyz", "500 160 500\n580 120 500\n650 220 500\n");
+    assert_ne!(a, b);
+    let mut make = |y, depth, scale| {
+        let v = run(&mut s, "section", json!({"start":[0,y], "end":[1000,y], "depth":depth}));
+        let id = s.model.guid(v["id"].as_u64().unwrap());
+        run(&mut s, "crop", json!({"view":id, "region":[[0,100],[1000,900]]}));
+        run(&mut s, "scale", json!({"view":id, "scale":scale}));
+        run(&mut s, "detail", json!({"view":id, "detail":"medium"}));
+        id
+    };
+    let main = make(0, 200, 50);
+    let other = make(20, 180, 200);
+    assert_ne!(main, other);
+    let first = s.model.section(main).unwrap().clone();
+    let second = s.model.section(other).unwrap().clone();
+    assert_eq!(first.depth, Some(200.0));
+    assert_eq!(second.depth, Some(180.0));
+    assert_eq!(first.crop, Some([100.0, 900.0]));
+    assert_eq!(first.graphics.scale, Some(50.0));
+    assert_eq!(second.graphics.scale, Some(200.0));
+    assert_eq!(first.graphics.detail, crate::graphics::Detail::Medium);
+
+    // Supply identical render coordinates ourselves. Only the drawing scale belongs to Section.
+    let camera = render::View { scale: 1.0, cx: 500.0, cy: 500.0, width: 640, height: 400, angle: 0.0 };
+    let check = |s: &Session, active| {
+        for (id, original, shown) in [(main, &first, active), (other, &second, a)] {
+            let hidden = if shown == a { b } else { a };
+            let mut expected = original.clone();
+            expected.graphics.elements.entry(hidden).or_default().hidden = true;
+            assert_eq!(s.model.section(id).unwrap(), &expected);
+            let look = Look::of(&s.model, id);
+            assert!(look.shows(s.model.elements.id(shown).unwrap()));
+            assert!(!look.shows(s.model.elements.id(hidden).unwrap()));
+            let img = render::section_image(&s.model, &Scene::new(&s.model), id, camera, &[]).unwrap();
+            let pick = |x| img.pick(x, 200.0).and_then(|i| s.model.elements.guid(i));
+            assert_eq!(pick(320.0), Some(shown));
+            assert_eq!(pick(240.0), (shown == a).then_some(a));
+            assert_eq!(pick(400.0), (shown == b).then_some(b));
+            assert_eq!(pick(470.0), None);
+        }
+    };
+    for id in [other, main] {
+        run(&mut s, "section_campaign", json!({"view":id, "placement":a}));
+    }
+    check(&s, a);
+    run(&mut s, "section_campaign", json!({"view":main, "placement":b}));
+    check(&s, b);
+    run(&mut s, "undo", json!({}));
+    check(&s, a);
+    run(&mut s, "redo", json!({}));
+    check(&s, b);
+    let project = dir.path().join("two-sections.bimc");
+    run(&mut s, "save", json!({"path":project, "compress":true}));
+    drop(s);
+    let mut reopened = Session::new();
+    run(&mut reopened, "open", json!({"path":project}));
+    check(&reopened, b);
 }
