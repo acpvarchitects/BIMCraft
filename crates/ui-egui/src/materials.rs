@@ -29,7 +29,7 @@ use crate::{BimApp, Status};
 
 /// The widths of the window and of its outer columns, points.
 const WIDTH: f32 = 1032.0;
-const LIST: f32 = 218.0;
+const LIST: f32 = 272.0;
 const SIDE: f32 = 326.0;
 /// The cube's side, pixels.
 const CUBE: usize = 150;
@@ -476,11 +476,12 @@ fn tabs(ui: &mut Ui, d: &mut MaterialsDialog) {
 
 /// New (a custom material or a standard colour), Duplicate and Delete.
 fn actions(ui: &mut Ui, d: &mut MaterialsDialog, model: &Model, asked: &mut Asked) {
-    // Three buttons in the 190 the bar has: tighter than the dialog's others, so the last ends inside the column.
+    // Three buttons in the bar's 244: tighter than the dialog's others, so the last ends inside the column.
     ui.spacing_mut().item_spacing.x = 5.0;
-    ui.spacing_mut().button_padding.x = 6.0;
-    ui.spacing_mut().interact_size.y = 30.0;
-    ui.menu_button(t("New"), |ui| {
+    ui.spacing_mut().button_padding.x = 8.0;
+    let there = model.materials.contains_key(&d.picked);
+    let new = crate::popup::icon_button(ui, crate::icons::Icon::NewFile, t("New"), true);
+    egui::Popup::menu(&new).show(|ui| {
         if ui.button(t("Custom")).clicked() {
             let fresh = (1..).map(|n| format!("{} {n}", t("Material"))).find(|n| !model.materials.contains_key(n)).unwrap_or_default();
             asked.run = Some(json!({"name": fresh}));
@@ -492,13 +493,12 @@ fn actions(ui: &mut Ui, d: &mut MaterialsDialog, model: &Model, asked: &mut Aske
             ui.close();
         }
     });
-    let there = model.materials.contains_key(&d.picked);
-    if ui.add_enabled(there, Button::new(t("Duplicate"))).clicked() {
+    if crate::popup::icon_button(ui, crate::icons::Icon::Copy, t("Duplicate"), there).clicked() {
         let copy = (2..).map(|n| format!("{} {n}", d.picked)).find(|n| !model.materials.contains_key(n)).unwrap_or_default();
         asked.run = Some(json!({"name": d.picked, "duplicate": copy}));
         asked.picked = Some(copy);
     }
-    if ui.add_enabled(there, Button::new(t("Delete"))).clicked() {
+    if crate::popup::icon_button(ui, crate::icons::Icon::Delete, t("Delete"), there).clicked() {
         asked.run = Some(json!({"name": d.picked, "delete": true}));
         asked.picked = model.materials.keys().find(|n| **n != d.picked).cloned();
     }
@@ -1271,13 +1271,9 @@ impl BimApp {
                     out.vline(aside.left(), aside.y_range(), Stroke::new(1.0, crate::popup::soft_line()));
                     library(ui, lib, &mut d, &model, &mut asked);
                     let picked = model.materials.get(&d.picked);
-                    let middle = Rect::from_min_max(
-                        pos2(lib.right() + 1.0 + 23.0, whole.top() + 16.0),
-                        pos2(aside.left() - 23.0, whole.bottom() - 16.0),
-                    );
-                    let mut form = ui.new_child(egui::UiBuilder::new().max_rect(middle));
-                    form.set_clip_rect(clip);
-                    ScrollArea::vertical().id_salt("material-settings").auto_shrink([false, false]).show(&mut form, |ui| {
+                    // Each column's bar stands at the column's edge, with air between it and what scrolls.
+                    let middle = Rect::from_min_max(pos2(lib.right() + 1.0, whole.top() + 16.0), pos2(aside.left(), whole.bottom() - 16.0));
+                    crate::popup::column_scroll(ui, middle, clip, "material-settings", (23.0, 30.0), |ui| {
                         if let Some(m) = picked {
                             settings(ui, &mut d, &model, m, &mut asked, released);
                         }
@@ -1291,14 +1287,15 @@ impl BimApp {
                     if let Some(m) = picked {
                         preview(&mut right, &mut d, &model, m);
                         heading(&mut right, t("Parameters"));
-                        ScrollArea::vertical().id_salt("material-values").auto_shrink([false, false]).show(&mut right, |ui| {
+                        let rest = Rect::from_min_max(pos2(aside.left() + 1.0, right.cursor().top()), pos2(aside.right(), inner.bottom()));
+                        crate::popup::column_scroll(ui, rest, clip, "material-values", (18.0, 26.0), |ui| {
                             parameters(ui, &mut d, &model, m, &mut asked, self.show_units);
                         });
                     }
                 }
                 crate::popup::footer(ui, |ui| {
                     ui.horizontal(|ui| {
-                        asked.favorites = ui.button(t("Favorites…")).clicked();
+                        asked.favorites = ui.button(t("Favorites")).clicked();
                         if let Some(e) = &d.error {
                             ui.colored_label(pal().error, e);
                         }

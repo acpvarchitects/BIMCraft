@@ -58,6 +58,8 @@ const HEIGHT_CAP: &str = "popup-height-cap";
 const MIN_HEIGHT: &str = "popup-min-height";
 /// Where the dialog on top leaves the y of its title's hairline, for a form that runs from it.
 const TITLE_LINE: &str = "popup-title-line";
+/// Whether the dialog being laid out is in a window of its own (square), which `footer` reads for its band's corners.
+const OWN_FRAME: &str = "popup-own-frame";
 
 /// The y of the title's hairline of the dialog on top, when it is known.
 pub(crate) fn title_line(ctx: &Context) -> Option<f32> {
@@ -81,7 +83,7 @@ pub(crate) struct Modal {
 
 impl Modal {
     pub(crate) fn new(id: Id, title: impl Into<String>) -> Self {
-        Self { id, title: title.into(), icon: None, width: 580.0, min_height: 0.0, closable: true, resizable: false }
+        Self { id, title: title.into(), icon: None, width: 580.0, min_height: 0.0, closable: true, resizable: true }
     }
 
     /// The icon in the tinted square before the title, as the Studio dialogs have it.
@@ -132,7 +134,7 @@ impl Modal {
         }
         let (mut close, mut delta) = (false, egui::Vec2::ZERO);
         let room = room(ctx);
-        let response = egui::Modal::new(self.id).area(area).frame(studio_frame(ctx)).show(ctx, |ui| {
+        let response = egui::Modal::new(self.id).area(area).frame(studio_frame(ctx, false)).show(ctx, |ui| {
             self.fit(ui, room);
             let (shut, drag) = self.title_bar(ui);
             close = shut;
@@ -223,14 +225,15 @@ impl Modal {
         });
         // The × drawn as two strokes across most of its square, as big as a window's own close button.
         let sense = if self.closable { Sense::click() } else { Sense::hover() };
-        let r = ui.interact(close_rect, self.id.with("close"), sense);
+        // The library's icon button at its default density: a 32 circle, tinted with the lettering's colour at 8% under the pointer.
+        let r = ui.interact(Rect::from_center_size(close_rect.center(), Vec2::splat(32.0)), self.id.with("close"), sense);
         let ink = match (self.closable, r.hovered()) {
             (false, _) => pal().muted.gamma_multiply(0.5),
             (true, true) => pal().text,
             (true, false) => pal().muted,
         };
         if self.closable && r.hovered() {
-            ui.painter().rect_filled(r.rect, 4.0, pal().hover_fill);
+            ui.painter().circle_filled(r.rect.center(), 16.0, pal().text.gamma_multiply(0.08));
         }
         let (c, arm) = (r.rect.center(), 6.5);
         for (a, b) in [(vec2(-arm, -arm), vec2(arm, arm)), (vec2(-arm, arm), vec2(arm, -arm))] {
@@ -256,11 +259,14 @@ impl Modal {
         // Under an id of its own, the same for the unseen measuring and the window itself: what the form's scroll areas learned
         // while it was measured (that one needs its bar) is what they know when the window opens.
         let shown = ui.scope_builder(UiBuilder::new().id(self.id.with("own-dialog")).max_rect(open), |ui| {
-            studio_frame(ui.ctx()).show(ui, |ui| {
+            studio_frame(ui.ctx(), true).show(ui, |ui| {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new(OWN_FRAME), true));
                 self.fit(ui, room);
                 let (shut, _) = self.title_bar(ui);
                 close = shut;
                 content(ui);
+                self.grip(ui, room.y);
+                ui.data_mut(|d| d.insert_temp(egui::Id::new(OWN_FRAME), false));
             })
         });
         (close, shown.inner.response.rect)
@@ -370,13 +376,20 @@ fn holding(window: Rect, dialog: Rect, popups: &[Rect]) -> Vec2 {
 }
 
 /// The dialog's own frame in the surface's colour, as the Studio dialogs are: its sides padded and its bars set to its edges.
-fn studio_frame(ctx: &Context) -> Frame {
-    Frame::popup(&ctx.global_style()).fill(pal().surface).inner_margin(egui::Margin {
+fn studio_frame(ctx: &Context, own: bool) -> Frame {
+    let frame = Frame::popup(&ctx.global_style()).fill(pal().surface).inner_margin(egui::Margin {
         left: PAD as i8,
         right: PAD as i8,
         top: 0,
         bottom: 0,
-    })
+    });
+    if !own {
+        frame
+    } else {
+        // In a window of its own the window is the frame: its square edge, hairline and shadow are the system's and the
+        // viewport's, so a rounded corner here would only show the grey behind it as a second curve.
+        frame.corner_radius(0).shadow(egui::Shadow::NONE).stroke(Stroke::NONE)
+    }
 }
 
 /// The room a dialog has: the main window's, also for a dialog in a window of its own, whose window is only as big as what it
@@ -426,17 +439,59 @@ pub(crate) fn body_salted<R>(ui: &mut Ui, salt: impl Hash + std::fmt::Debug, add
     let max_height = body_room(ui);
     let least = ui.data(|d| d.get_temp::<f32>(ui.id().with(MIN_HEIGHT))).unwrap_or(0.0);
     let min_height = (ui.max_rect().top() + least - ui.cursor().top() - footer).clamp(0.0, max_height);
-    ScrollArea::vertical()
+    // The bar stands in the window's margin, beside the form, not in the form's own width: what it holds keeps the same width
+    // with or without a bar, and has air between it and the bar.
+    let width = ui.available_width();
+    let outer = Rect::from_min_size(ui.cursor().min, vec2(width + SCROLL_GUTTER, ui.available_height().max(0.0)));
+    let mut child = ui.new_child(UiBuilder::new().max_rect(outer).layout(*ui.layout()));
+    let out = ScrollArea::vertical()
         .id_salt(salt)
         .max_height(max_height)
         .min_scrolled_height(0.0)
         .auto_shrink([false, true])
-        .show(ui, |ui| {
+        .show(&mut child, |ui| {
+            ui.set_width(width);
             ui.set_min_height(min_height);
             add(ui)
         })
+        .inner;
+    ui.advance_cursor_after_rect(Rect::from_min_size(outer.min, vec2(width, child.min_rect().height())));
+    out
+}
+
+/// A column's scroll area, as the Studio dialogs set a column of their own: it spans the whole of `column`, so its bar stands at the
+/// column's edge, and what it scrolls keeps `left` and `right` of air from the edges, the same with or without the bar. `clip` is
+/// where it may draw.
+pub(crate) fn column_scroll<R>(
+    ui: &mut Ui,
+    column: Rect,
+    clip: Rect,
+    salt: impl Hash + std::fmt::Debug,
+    (left, right): (f32, f32),
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let mut child = ui.new_child(UiBuilder::new().max_rect(column));
+    child.set_clip_rect(clip);
+    let width = (column.width() - left - right).max(40.0);
+    ScrollArea::vertical()
+        .id_salt(salt)
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            Frame::NONE
+                // (Only the left margin is the frame's: the right one is the room left over, where the bar stands. A scroll area
+                // grows to the width of what it holds, so the content and its margins stay within what the bar leaves.)
+                .inner_margin(egui::Margin { left: left as i8, right: 0, top: 0, bottom: 0 })
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    add(ui)
+                })
+                .inner
+        })
         .inner
 }
+
+/// The room a body's scroll bar takes beside the form, in the dialog's side margin: the bar's inner margin, width and outer margin.
+const SCROLL_GUTTER: f32 = 22.0;
 
 /// The tallest a dialog's body stands before it scrolls: the window less the dialog's frame, its title and its footer. A
 /// dialog that fills the window, as Materials does, lays its columns out this tall.
@@ -457,6 +512,38 @@ pub(crate) fn primary<'a>(text: impl Into<String>) -> egui::Button<'a> {
     egui::Button::new(RichText::new(text.into()).color(crate::style::on_accent()).strong()).fill(pal().accent)
 }
 
+/// The corner of the dialogs' buttons: a rectangle with rounded corners, as the library's status chips have it (its small corner, 8).
+pub(crate) const BUTTON_RADIUS: u8 = 8;
+
+/// Buttons laid out in `ui` get the dialogs' corner.
+pub(crate) fn rounded(ui: &mut Ui) {
+    let w = &mut ui.visuals_mut().widgets;
+    for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.corner_radius = egui::CornerRadius::same(BUTTON_RADIUS);
+    }
+}
+
+/// A button with its icon before its label, as the Studio dialogs' toolbars have them: rounded as the dialogs' buttons are, 32 high, the icon 15
+/// and 7 from the label, and the sides padded as the `ui`'s buttons are.
+pub(crate) fn icon_button(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> egui::Response {
+    let side = ui.spacing().button_padding.x;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, pal().text);
+    let size = vec2(galley.size().x + 15.0 + 7.0 + 2.0 * side, 32.0);
+    let (rect, r) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    let (fill, stroke, ink) = match (enabled, r.hovered()) {
+        (false, _) => (egui::Color32::TRANSPARENT, Stroke::new(1.0, pal().border.gamma_multiply(0.5)), pal().muted.gamma_multiply(0.6)),
+        (true, true) => (pal().hover_fill, Stroke::new(1.0, pal().hover), pal().text),
+        (true, false) => (pal().surface, Stroke::new(1.0, pal().border), pal().text),
+    };
+    let p = ui.painter();
+    p.rect(rect, egui::CornerRadius::same(BUTTON_RADIUS), fill, stroke, egui::StrokeKind::Inside);
+    crate::icons::paint(p, icon, Rect::from_center_size(rect.left_center() + vec2(side + 7.5, 0.0), vec2(15.0, 15.0)), ink);
+    p.galley(egui::pos2(rect.left() + side + 15.0 + 7.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    r
+}
+
 /// A footer remains outside the body's scroll area, at the bottom of the dialog.
 pub(crate) fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.add_space(gap(ui.ctx()));
@@ -474,13 +561,18 @@ pub(crate) fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         // The footer's buttons are 34 high and at least 82 wide, 8 apart.
         ui.spacing_mut().interact_size = vec2(82.0, 34.0);
         ui.spacing_mut().item_spacing.x = 8.0;
+        // Rectangles with rounded corners, with 24 of padding at each side of the label.
+        rounded(ui);
+        ui.spacing_mut().button_padding.x = 24.0;
         // The buttons stand in a row of their own height, centred in the footer: a row that took the footer's whole height would
         // put those laid out from the top against its hairline.
         ui.add_space(((footer_height(ui.ctx()) - 34.0) / 2.0).max(0.0));
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), layout, |ui| add(ui)).inner
     });
     let (left, right) = (ui.max_rect().left() - PAD, ui.max_rect().right() + PAD);
-    let edge = egui::CornerRadius { nw: 0, ne: 0, sw: crate::style::WINDOW_RADIUS - 1, se: crate::style::WINDOW_RADIUS - 1 };
+    let round =
+        if ui.data(|d| d.get_temp::<bool>(egui::Id::new(OWN_FRAME))).unwrap_or(false) { 0 } else { crate::style::WINDOW_RADIUS - 1 };
+    let edge = egui::CornerRadius { nw: 0, ne: 0, sw: round, se: round };
     let rect = egui::Rect::from_min_max(egui::pos2(left, y), egui::pos2(right, out.response.rect.bottom()));
     ui.painter().set(band, egui::epaint::RectShape::filled(rect, edge, pal().surface));
     ui.painter().hline(rect.x_range(), y, Stroke::new(1.0, soft_line()));

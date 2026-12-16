@@ -132,6 +132,34 @@ fn edit_type_opens_in_a_window_of_its_own_and_escape_there_closes_it() {
     assert!(h.state().type_dialog.is_none(), "Escape in its window closes it");
 }
 
+/// A dialog in a window of its own is made shorter by dragging its bottom edge, as one in the main window is.
+#[test]
+fn a_dialog_of_its_own_is_made_shorter_by_dragging_its_bottom_edge() {
+    let mut h = app(BOX);
+    h.set_size(vec2(1500.0, 1000.0));
+    own_windows(&mut h);
+    press(&mut h, "Manage");
+    press(&mut h, "Materials");
+    for _ in 0..6 {
+        h.step();
+    }
+    let dialog = window("Materials");
+    let tall = window_rect(dialog).height();
+    let at = pos2(window_rect(dialog).width() / 2.0, tall - 3.0);
+    hover(&mut h, dialog, at);
+    let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    send(&mut h, dialog, [button(true)]);
+    for k in 1..=10 {
+        hover(&mut h, dialog, at - vec2(0.0, 20.0 * k as f32));
+    }
+    send(&mut h, dialog, [button(false)]);
+    for _ in 0..4 {
+        h.step();
+    }
+    let short = window_rect(dialog).height();
+    assert!(short < tall - 100.0, "narrowed by its bottom edge: {tall} then {short}");
+}
+
 #[test]
 fn a_floating_view_in_its_own_window_takes_the_first_wheel_over_it() {
     let (mut h, one, two, w) = level_two_in_its_own_window();

@@ -713,8 +713,8 @@ pub(crate) fn dialog_scrollbars(ui: &mut egui::Ui) {
     style.spacing.scroll = egui::style::ScrollStyle {
         floating: false,
         bar_width: 6.0,
-        bar_inner_margin: 6.0,
-        bar_outer_margin: 4.0,
+        bar_inner_margin: 10.0,
+        bar_outer_margin: 6.0,
         handle_min_length: 24.0,
         foreground_color: false,
         dormant_background_opacity: 0.0,

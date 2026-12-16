@@ -223,7 +223,12 @@ fn the_columns_fill_the_window_down_to_its_footer() {
     h.run();
     // Both image fills and the texture: the dialog is as the Studio sets it, its body 528 tall at most however tall the screen,
     // the form in the middle column scrolling in it: its last field scrolls into view, above the footer.
-    let footer = h.get_by_role_and_label(Role::Button, "Favorites…").rect();
+    // (The ribbon has a Favorites button too: the dialog's is the lowest.)
+    let footer = h
+        .get_all_by_role_and_label(Role::Button, "Favorites")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.bottom().total_cmp(&b.bottom()))
+        .expect("the footer's Favorites");
     assert!(footer.bottom() < 1500.0, "the dialog stands in the window: {footer:?}");
     h.get_by_label("Texture Offset Up").scroll_to_me();
     h.run();

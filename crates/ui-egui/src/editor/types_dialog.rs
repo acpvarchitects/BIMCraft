@@ -231,7 +231,8 @@ pub(super) fn body(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>, materi
         })
         .response
         .rect;
-    let bottom = left.bottom() + 18.0;
+    // Down to the footer's hairline: what lies between the body and it is the layout's spacing and the dialog's gap.
+    let bottom = left.bottom() + ui.spacing().item_spacing.y + crate::popup::gap(ui.ctx());
     let aside = Rect::from_min_max(pos2(aside_x, line.top() + 1.0), pos2(edge_right, bottom));
     out.set(ground, egui::epaint::RectShape::filled(aside, 0.0, pal().panel));
     out.vline(aside.left(), aside.y_range(), Stroke::new(1.0, crate::popup::soft_line()));
@@ -441,7 +442,7 @@ fn icon_square(ui: &mut Ui, label: &str, tip: &str, enabled: bool, glyph: Glyph)
         (true, false) => (egui::Color32::TRANSPARENT, pal().muted),
     };
     let p = ui.painter();
-    p.rect(rect, 4.0, fill, Stroke::new(1.0, pal().border), egui::StrokeKind::Inside);
+    p.rect(rect, egui::CornerRadius::same(crate::popup::BUTTON_RADIUS), fill, Stroke::new(1.0, pal().border), egui::StrokeKind::Inside);
     // The 24 box is drawn 17 px wide, the stroke 1.65 of it.
     let box_ = Rect::from_center_size(rect.center(), vec2(17.0, 17.0));
     let k = box_.width() / 24.0;
@@ -468,21 +469,7 @@ fn divider(ui: &mut Ui) {
 
 /// A button with its icon before its label, as the Studio dialogs' toolbars have them.
 fn with_icon(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> egui::Response {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font, pal().text);
-    let size = vec2(galley.size().x + 15.0 + 7.0 + 2.0 * 11.0, 32.0);
-    let (rect, r) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
-    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
-    let (fill, stroke, ink) = match (enabled, r.hovered()) {
-        (false, _) => (egui::Color32::TRANSPARENT, Stroke::new(1.0, pal().border.gamma_multiply(0.5)), pal().muted.gamma_multiply(0.6)),
-        (true, true) => (pal().hover_fill, Stroke::new(1.0, pal().hover), pal().text),
-        (true, false) => (pal().surface, Stroke::new(1.0, pal().border), pal().text),
-    };
-    let p = ui.painter();
-    p.rect(rect, 4.0, fill, stroke, egui::StrokeKind::Inside);
-    crate::icons::paint(p, icon, Rect::from_center_size(rect.left_center() + vec2(11.0 + 7.5, 0.0), vec2(15.0, 15.0)), ink);
-    p.galley(pos2(rect.left() + 11.0 + 15.0 + 7.0, rect.center().y - galley.size().y / 2.0), galley, ink);
-    r
+    crate::popup::icon_button(ui, icon, label, enabled)
 }
 
 /// The table: a heading per group with rows, in the palette's order, each heading folding its rows.
