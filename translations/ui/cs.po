@@ -6308,7 +6308,7 @@ msgstr ""
 
 #: crates/ui-egui/src/properties.rs:554
 msgid "Crop Region Visible"
-msgstr "Oblast oříznutí viditelná"
+msgstr "Zobrazit ořezovou oblast"
 
 #: crates/core/src/commands.rs:2052
 #: crates/ui-egui/src/lib.rs:6311
