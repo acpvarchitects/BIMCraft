@@ -225,15 +225,16 @@ impl Modal {
         });
         // The × drawn as two strokes across most of its square, as big as a window's own close button.
         let sense = if self.closable { Sense::click() } else { Sense::hover() };
-        // The library's icon button at its default density: a 32 circle, tinted with the lettering's colour at 8% under the pointer.
-        let r = ui.interact(Rect::from_center_size(close_rect.center(), Vec2::splat(32.0)), self.id.with("close"), sense);
+        // As the palettes' own close buttons (Project Browser, Properties) are: a small square with rounded corners, tinted under the
+        // pointer, not the whole corner of the bar.
+        let r = ui.interact(Rect::from_center_size(close_rect.center(), Vec2::splat(28.0)), self.id.with("close"), sense);
         let ink = match (self.closable, r.hovered()) {
             (false, _) => pal().muted.gamma_multiply(0.5),
             (true, true) => pal().text,
             (true, false) => pal().muted,
         };
         if self.closable && r.hovered() {
-            ui.painter().circle_filled(r.rect.center(), 16.0, pal().text.gamma_multiply(0.08));
+            ui.painter().rect_filled(r.rect, 6.0, crate::style::icon_inks().1);
         }
         let (c, arm) = (r.rect.center(), 6.5);
         for (a, b) in [(vec2(-arm, -arm), vec2(arm, arm)), (vec2(-arm, arm), vec2(arm, -arm))] {
