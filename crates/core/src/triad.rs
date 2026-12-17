@@ -177,6 +177,114 @@ pub fn turned(cam: Camera, end: End) -> Camera {
     Camera { azimuth, elevation, ..cam }
 }
 
+/// A face of the navigation cube as the camera shows it: its side, its outward normal, its four corners in the cube's own units
+/// (every coordinate -1 or 1), and how squarely it faces the viewer (`depth`, 1 straight at it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CubeFace {
+    pub side: Side,
+    pub normal: P3,
+    pub corners: [P3; 4],
+    pub depth: f64,
+}
+
+/// Where `p`, a point of the cube (its half edge is 1), shows on screen: `x` to the right and `y` down, in the same units.
+pub fn cube_project(cam: &Camera, p: P3) -> (f64, f64) {
+    let (_, right, up) = cam.axes();
+    (dot(p, right) + 0.0, -dot(p, up) + 0.0)
+}
+
+/// The faces of the navigation cube the camera sees (the three or fewer that turn toward it).
+pub fn cube_faces(cam: &Camera) -> Vec<CubeFace> {
+    let (back, ..) = cam.axes();
+    ENDS.iter()
+        .filter_map(|&end| {
+            let normal = end.direction();
+            let depth = dot(normal, back);
+            if depth <= 0.001 {
+                return None;
+            }
+            // The two other axes span the face; walking round them in order makes its corners a loop.
+            let (a, b) = match end.axis() {
+                0 => (1, 2),
+                1 => (0, 2),
+                _ => (0, 1),
+            };
+            let corner = |u: f64, v: f64| {
+                let mut c = normal;
+                c[a] = u;
+                c[b] = v;
+                c
+            };
+            Some(CubeFace {
+                side: end.side(),
+                normal,
+                corners: [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)],
+                depth,
+            })
+        })
+        .collect()
+}
+
+/// What `at` (in the cube's units, as [`cube_project`] gives them) is on, as the direction from the cube's middle that a click turns
+/// the camera to: a corner (all three coordinates -1 or 1) within `corner` of it, else an edge (one coordinate 0) within `edge`, else
+/// a face (its normal). Only what the camera sees counts, and the outline before the inside, so the edge of a cube seen head on
+/// still picks.
+pub fn cube_pick(cam: &Camera, at: (f64, f64), corner: f64, edge: f64) -> Option<P3> {
+    let faces = cube_faces(cam);
+    let shown = |p: P3| cube_project(cam, p);
+    let mut best = (corner, None);
+    for c in faces.iter().flat_map(|f| f.corners) {
+        let (x, y) = shown(c);
+        let d = (x - at.0).hypot(y - at.1);
+        if d <= best.0 {
+            best = (d, Some(c));
+        }
+    }
+    if best.1.is_some() {
+        return best.1;
+    }
+    let mut best = (edge, None);
+    for f in &faces {
+        for i in 0..4 {
+            let (p, q) = (f.corners[i], f.corners[(i + 1) % 4]);
+            let (a, b) = (shown(p), shown(q));
+            let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+            let t = (((at.0 - a.0) * ex + (at.1 - a.1) * ey) / (ex * ex + ey * ey).max(1e-12)).clamp(0.0, 1.0);
+            let d = (at.0 - (a.0 + ex * t)).hypot(at.1 - (a.1 + ey * t));
+            if d <= best.0 {
+                best = (d, Some([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, (p[2] + q[2]) / 2.0]));
+            }
+        }
+    }
+    if best.1.is_some() {
+        return best.1;
+    }
+    faces.iter().find(|f| inside(f.corners.map(shown), at)).map(|f| f.normal)
+}
+
+/// Whether `at` lies in the convex quadrilateral `quad`.
+fn inside(quad: [(f64, f64); 4], at: (f64, f64)) -> bool {
+    let sides: Vec<f64> = (0..4)
+        .map(|i| {
+            let (a, b) = (quad[i], quad[(i + 1) % 4]);
+            (b.0 - a.0) * (at.1 - a.1) - (b.1 - a.1) * (at.0 - a.0)
+        })
+        .collect();
+    sides.iter().all(|v| *v >= 0.0) || sides.iter().all(|v| *v <= 0.0)
+}
+
+/// `cam` turned to look from `direction` (from the cube's middle toward the eye: a face's normal, an edge's middle or a corner):
+/// the same target, closeness, picture and lens. Straight above or below it stands a degree short, as the top and bottom views do.
+pub fn cube_turned(cam: Camera, direction: P3) -> Camera {
+    let length = dot(direction, direction).sqrt();
+    if !length.is_finite() || length < 1e-9 {
+        return cam;
+    }
+    let elevation = (direction[2] / length).asin().to_degrees().clamp(-POLE, POLE);
+    let azimuth = if direction[0].hypot(direction[1]) < 1e-9 { -90.0 } else { direction[1].atan2(direction[0]).to_degrees() };
+    Camera { azimuth, elevation, ..cam }
+}
+
 /// The work plane square to `end`'s axis (facing the way the end points, but a plane square to z always faces up): through the
 /// point of the plane `current` that lies nearest `target`, so it crosses the plane the view was on there (through the target
 /// itself with none), to the millimetre as a surface picked on the model is.
@@ -224,6 +332,41 @@ mod tests {
             assert!(p.x.hypot(p.y) <= 1.0 + 1e-9 && p.depth.abs() <= 1.0 + 1e-9, "{p:?}");
         }
         assert!(home.windows(2).all(|w| w[0].depth <= w[1].depth), "far to near");
+    }
+
+    #[test]
+    fn the_cube_shows_the_faces_turned_to_the_camera_and_picks_a_face_an_edge_or_a_corner() {
+        // From the south, level: the front face alone, x to the right, z up.
+        let front = cam(-90.0, 0.0);
+        let faces = cube_faces(&front);
+        assert_eq!(faces.len(), 1, "{faces:?}");
+        assert_eq!((faces[0].side, faces[0].normal), (Side::Front, [0.0, -1.0, 0.0]));
+        let (x, y) = cube_project(&front, [1.0, -1.0, 1.0]);
+        assert!(near(x, 1.0) && near(y, -1.0), "up the screen is negative y: {x} {y}");
+        assert_eq!(cube_pick(&front, (0.0, 0.0), 0.3, 0.2), Some([0.0, -1.0, 0.0]), "the face");
+        assert_eq!(cube_pick(&front, (0.95, 0.0), 0.3, 0.2), Some([1.0, -1.0, 0.0]), "the edge, on the cube's outline");
+        assert_eq!(cube_pick(&front, (0.9, -0.9), 0.3, 0.2), Some([1.0, -1.0, 1.0]), "the corner");
+        assert_eq!(cube_pick(&front, (1.5, 0.0), 0.3, 0.2), None, "beyond it");
+        // From the home view three faces show, and the top one is picked above the front's.
+        let home = cam(AZIMUTH, ELEVATION);
+        assert_eq!(cube_faces(&home).len(), 3);
+    }
+
+    #[test]
+    fn a_click_on_the_cube_turns_the_camera_to_look_from_that_face_edge_or_corner() {
+        let home = cam(AZIMUTH, ELEVATION);
+        let looking = |c: Camera| (c.azimuth, c.elevation);
+        assert_eq!(looking(cube_turned(home, [0.0, -1.0, 0.0])), (-90.0, 0.0), "front");
+        assert_eq!(looking(cube_turned(home, [0.0, 0.0, 1.0])), (-90.0, 89.0), "top");
+        assert_eq!(looking(cube_turned(home, [0.0, 0.0, -1.0])), (-90.0, -89.0), "bottom");
+        assert_eq!(looking(cube_turned(home, [1.0, 0.0, 0.0])), (0.0, 0.0), "right");
+        let (a, e) = looking(cube_turned(home, [1.0, -1.0, 0.0]));
+        assert!(near(a, -45.0) && near(e, 0.0), "the edge between right and front: {a} {e}");
+        let corner = cube_turned(home, [1.0, -1.0, 1.0]);
+        assert!(near(corner.azimuth, -45.0) && (corner.elevation - 35.264_389_682_754_654).abs() < 1e-9, "{corner:?}");
+        assert_eq!((corner.target, corner.scale, corner.width, corner.height, corner.lens), (home.target, 0.1, 640, 480, None));
+        assert_eq!(cube_turned(home, [0.0; 3]), home, "nowhere to look from");
+        assert_eq!(cube_turned(home, [f64::NAN, 0.0, 1.0]), home);
     }
 
     #[test]

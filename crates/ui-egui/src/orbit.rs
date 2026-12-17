@@ -553,6 +553,8 @@ pub struct Orbit {
     pub(crate) wall_base: Option<f64>,
     /// Where the pointer was over the navigation triad in the last frame (`triad.rs`).
     pub(crate) triad: crate::triad::Over,
+    /// Whether the corner shows the navigation cube in place of the triad (the nav bar's button turns it).
+    pub(crate) cube: bool,
     /// What the Aligned Dimension tool has picked in the 3D view so far: its references, before a click places its line.
     pub(crate) dim3: Vec<Ref3>,
     placement_drag: Option<PlacementDrag>,
@@ -648,6 +650,7 @@ impl Default for Orbit {
             plane: None,
             wall_base: None,
             triad: Default::default(),
+            cube: false,
             dim3: Vec::new(),
             placement_drag: None,
             opening: None,
@@ -1657,8 +1660,11 @@ impl Orbit {
             }
         }
         // A click on one of the triad's ends turns the camera to look from that side (or from the opposite one, if it does already).
-        if let Some(Ask::Turn(end)) = input.asked {
-            cam = bimcraft_core::triad::turned(cam, end);
+        match input.asked {
+            Some(Ask::Turn(end)) => cam = bimcraft_core::triad::turned(cam, end),
+            // A click on the cube's face, edge or corner turns it to look from there.
+            Some(Ask::Orient(direction)) => cam = bimcraft_core::triad::cube_turned(cam, direction),
+            _ => {}
         }
         self.camera = Some(cam);
         // The hand, the wheel and the 3D mouse have let the camera be.
@@ -3404,7 +3410,7 @@ impl BimApp {
 
     /// The navigation bar, at the view's top right: Home (Revit's default orientation), fit, zoom.
     fn nav_bar3d(&mut self, ui: &mut Ui, p: &egui::Painter, rect: Rect) {
-        let bar = Rect::from_min_size(self.nav_corner(rect), vec2(32.0, 104.0));
+        let bar = Rect::from_min_size(self.nav_corner(rect), vec2(32.0, 132.0));
         p.rect(bar, 6.0, pal().surface, Stroke::new(1.0, pal().border), StrokeKind::Inside);
         ui.scope_builder(UiBuilder::new().max_rect(bar.shrink(3.0)).layout(Layout::top_down(Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -3413,6 +3419,11 @@ impl BimApp {
             }
             if icon_button(ui, Icon::Fit, "Zoom to Fit").clicked() {
                 self.fit3d();
+            }
+            // The corner's orientation widget: the triad, or the cube that turns the view to a face, an edge or a corner.
+            let label = if self.orbit.cube { bimcraft_i18n::msg!("Navigation Triad") } else { bimcraft_i18n::msg!("Navigation Cube") };
+            if icon_button(ui, Icon::NavCube, label).clicked() {
+                self.orbit.cube = !self.orbit.cube;
             }
             for (icon, label, factor) in [(Icon::ZoomIn, "Zoom In", 1.25), (Icon::ZoomOut, "Zoom Out", 0.8)] {
                 if icon_button(ui, icon, label).clicked()

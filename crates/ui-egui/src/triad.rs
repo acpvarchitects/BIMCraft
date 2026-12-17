@@ -6,7 +6,10 @@
 //!
 //! It is drawn over the 3D view's picture, whichever painter made it, and picks from the camera alone, so it picks the same on the
 //! processor and on the graphics card. Its widget lies over the view's, so a click or a drag on it never reaches the model behind
-//! it, and the view under it is not hovered. It is a triad, not a cube.
+//! it, and the view under it is not hovered.
+//!
+//! The nav bar's button swaps it for the navigation cube (`Orbit::cube`), in the same place: its faces, edges and corners turn the
+//! camera to look from there (`bimcraft_core::triad::cube_turned`), and hovering a face names the view. Alt does nothing on it.
 
 use bimcraft_core::triad::{self, End, Placed};
 use bimcraft_core::view3d::{Camera, P3};
@@ -29,6 +32,10 @@ const NEGATIVE: f32 = 6.0;
 const REACH: f32 = 10.0;
 /// How far the triad stands clear of the navigation bar, and of the view's edge.
 const GAP: f32 = 8.0;
+/// The cube's half edge, in points, and how near a corner or an edge of it a click is taken for it.
+const HALF: f32 = 24.0;
+const CORNER_REACH: f32 = 8.0;
+const EDGE_REACH: f32 = 5.0;
 
 /// What the triad was asked for in a frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +46,8 @@ pub(crate) enum Ask {
     Plane(End),
     /// Set the work plane back to the level.
     Level,
+    /// The cube: turn the camera to look from this direction (a face's normal, an edge's middle or a corner).
+    Orient([f64; 3]),
 }
 
 /// Where the pointer was over the triad in the last frame it was shown.
@@ -48,6 +57,8 @@ pub(crate) struct Over {
     pub inside: bool,
     /// On one of its ends.
     pub end: Option<End>,
+    /// On the cube: the direction a click there turns to.
+    pub cube: Option<[f64; 3]>,
     /// Alt was held.
     pub alt: bool,
 }
@@ -73,6 +84,25 @@ impl Orbit {
         let rect = Self::triad_rect(view, nav)?;
         // Over the view's widget, which senses clicks and drags: both are the triad's here and not the view's.
         let response = ui.interact(rect, ui.id().with("triad"), Sense::click_and_drag());
+        if self.cube {
+            let cube_at = |at: Pos2| {
+                let d = (at - rect.center()) / HALF;
+                triad::cube_pick(&cam, (f64::from(d.x), f64::from(d.y)), f64::from(CORNER_REACH / HALF), f64::from(EDGE_REACH / HALF))
+            };
+            if let Some(at) = response.hover_pos() {
+                let cube = cube_at(at);
+                self.triad = Over { inside: true, cube, ..Over::default() };
+                if cube.is_some() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+            }
+            if response.clicked()
+                && let Some(at) = response.interact_pointer_pos()
+            {
+                return cube_at(at).map(Ask::Orient);
+            }
+            return None;
+        }
         let placed = triad::layout(&cam);
         let end_at = |at: Pos2| {
             let d = (at - rect.center()) / RADIUS;
@@ -80,7 +110,7 @@ impl Orbit {
         };
         if let Some(at) = response.hover_pos() {
             let end = end_at(at);
-            self.triad = Over { inside: true, end, alt: ui.input(|i| i.modifiers.alt) };
+            self.triad = Over { inside: true, end, alt: ui.input(|i| i.modifiers.alt), cube: None };
             if end.is_some() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
@@ -102,6 +132,14 @@ impl Orbit {
     /// Alt that it goes back to the level.
     pub(crate) fn triad_label(&self) -> Option<String> {
         let (over, cam) = (self.triad, self.camera?);
+        // On the cube, a face names the view a click turns to; an edge or a corner has no name.
+        if let Some(direction) = over.cube {
+            let normal = direction.iter().filter(|v| v.abs() > 0.5).count() == 1;
+            return normal.then(|| {
+                let end = triad::ENDS.into_iter().find(|e| e.direction() == direction)?;
+                Some(tc("side", end.side().name()).to_string())
+            })?;
+        }
         match (over.end, over.alt) {
             (Some(end), false) => Some(tc("side", triad::side_after(&cam, end).name()).to_string()),
             (Some(end), true) => Some(tf("Work plane square to the {} axis", &[end.axis_name()])),
@@ -117,6 +155,10 @@ impl Orbit {
         let over = self.triad;
         let ink = canvas_pal();
         let middle = rect.center();
+        if self.cube {
+            self.cube_draw(p, rect, &cam);
+            return;
+        }
         // A faint ground under it, firmer while the pointer is over it, so the axes read on any model behind.
         let ground = if over.inside { 0.82 } else { 0.5 };
         p.circle_filled(middle, RADIUS + POSITIVE + 3.0, ink.panel.gamma_multiply(ground));
@@ -149,12 +191,83 @@ impl Orbit {
         }
     }
 
+    /// The navigation cube drawn on `p` in `rect`, as the camera `cam` shows it: the faces turned toward the viewer with their names
+    /// on them, the edges stroked once, and what the pointer is on lit (a face filled, an edge stroked, a corner ringed).
+    fn cube_draw(&self, p: &Painter, rect: Rect, cam: &Camera) {
+        let (over, ink, middle) = (self.triad, canvas_pal(), rect.center());
+        let at = |c: [f64; 3]| {
+            let (x, y) = triad::cube_project(cam, c);
+            middle + vec2(x as f32, y as f32) * HALF
+        };
+        let faces = triad::cube_faces(cam);
+        for face in &faces {
+            let points: Vec<Pos2> = face.corners.iter().map(|&c| at(c)).collect();
+            if points.iter().any(|q| !q.is_finite()) {
+                continue;
+            }
+            let lit = over.cube == Some(face.normal);
+            let fill = if lit {
+                ink.accent.gamma_multiply(0.45)
+            } else if face.normal[2] > 0.5 {
+                ink.surface
+            } else {
+                ink.panel
+            };
+            p.add(egui::Shape::convex_polygon(points.clone(), fill, Stroke::NONE));
+            // The name stands upright in the middle of the face, where it faces the viewer squarely enough to read: text turned with the
+            // face is resampled and comes out blurred, upright it is drawn sharp.
+            if face.depth > 0.3 {
+                let name = tc("side", face.side.name()).to_uppercase();
+                p.text(at(face.normal).round(), Align2::CENTER_CENTER, name, FontId::proportional(10.0), ink.text);
+            }
+        }
+        // Each edge once, so two faces' shared one is not doubled.
+        let outline = Stroke::new(1.0, ink.muted);
+        let mut done: Vec<([f64; 3], [f64; 3])> = Vec::new();
+        for face in &faces {
+            for i in 0..4 {
+                let (a, b) = (face.corners[i], face.corners[(i + 1) % 4]);
+                if done.contains(&(b, a)) || done.contains(&(a, b)) {
+                    continue;
+                }
+                done.push((a, b));
+                p.line_segment([at(a), at(b)], outline);
+            }
+        }
+        if let Some(hot) = over.cube {
+            let lit = Stroke::new(3.0, ink.accent);
+            let ones = hot.iter().filter(|v| v.abs() > 0.5).count();
+            if ones == 3 {
+                p.circle(at(hot), 4.0, ink.accent.gamma_multiply(0.5), lit);
+            } else if ones == 2 {
+                for (a, b) in done {
+                    let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0];
+                    if middle.iter().zip(hot).all(|(m, h)| (m - h).abs() < 1e-9) {
+                        p.line_segment([at(a), at(b)], lit);
+                    }
+                }
+            }
+        }
+        if let Some(label) = self.triad_label() {
+            tag(p, rect.right_bottom() + vec2(0.0, 4.0), Align2::RIGHT_TOP, label);
+        }
+    }
+
     /// Where `end` shows on screen in the 3D view as last drawn (its navigation bar's corner at `nav`).
     #[cfg(test)]
     pub(crate) fn triad_at(&self, end: End, nav: Pos2) -> Option<Pos2> {
         let (cam, rect) = (self.camera?, Self::triad_rect(self.rect, nav)?);
         let p = triad::layout(&cam).into_iter().find(|p| p.end == end)?;
         Some(rect.center() + vec2(p.x as f32, p.y as f32) * RADIUS)
+    }
+
+    /// Where `point` of the cube (every coordinate -1, 0 or 1) shows on screen in the view as last drawn (its navigation bar's corner
+    /// at `nav`).
+    #[cfg(test)]
+    pub(crate) fn cube_at(&self, point: [f64; 3], nav: Pos2) -> Option<Pos2> {
+        let (cam, rect) = (self.camera?, Self::triad_rect(self.rect, nav)?);
+        let (x, y) = triad::cube_project(&cam, point);
+        Some(rect.center() + vec2(x as f32, y as f32) * HALF)
     }
 
     /// A point on the triad's square that no end is near, for a click on its empty space.

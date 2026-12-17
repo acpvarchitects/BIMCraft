@@ -2892,12 +2892,14 @@ impl BimApp {
         }
         let response = ui.interact(pane, UiId::new("family-preview"), Sense::click_and_drag());
         self.canvas.track(ui, &response);
-        // The triad stands left of the ViewCube, which is in the top right corner; both are laid over the view, so a click on
-        // either is theirs.
-        let cube_at = crate::orbit::Orbit::cube_rect(pane);
+        // As the project's 3D view has it: the navigation bar (Home, and the switch between the triad and the cube) at the top right
+        // and the triad or the cube left of it; all are laid over the view, so a click on either is theirs.
+        let corner = pane.right_top() + vec2(-46.0, 14.0);
+        let bar = Rect::from_min_size(corner, vec2(32.0, 56.0));
         let device = self.space_mouse.as_ref().and_then(crate::spacemouse::SpaceMouse::motion);
-        let input = ed.orbit.input(ui, pane, &response, cube_at.left_top(), device);
-        let cube = ui.interact(cube_at.union(crate::orbit::Orbit::home_rect(pane)), UiId::new("family-viewcube"), Sense::click());
+        let input = ed.orbit.input(ui, pane, &response, corner, device);
+        let on_bar = |at: egui::Pos2| bar.contains(at);
+        let over_bar = ui.input(|i| i.pointer.hover_pos()).is_some_and(on_bar);
         let base = Arc::clone(&self.session.model);
         ed.stage_3d(&base);
         let p = ui.painter_at(pane);
@@ -2924,20 +2926,6 @@ impl BimApp {
         let (Some((_, scene)), Some(camera)) = (ed.orbit.scene.clone(), ed.orbit.camera) else { return };
         let fresh = ed.orbit.shows(&model);
         let cam = ed.orbit.zoom(ui.ctx(), &input, camera.sized(w, h, None), fresh.then_some(&*scene));
-        // A face of the ViewCube looks at the family from its side; the house, Revit's default 3D view.
-        let cam = match cube
-            .clicked()
-            .then(|| cube.interact_pointer_pos())
-            .flatten()
-            .and_then(|at| crate::orbit::Orbit::cube_click(&cam, pane, at))
-        {
-            Some(crate::orbit::Cube::Look(azimuth, elevation)) => bimcraft_core::view3d::Camera { azimuth, elevation, ..cam },
-            Some(crate::orbit::Cube::Home) => {
-                ed.orbit.home(None);
-                cam
-            }
-            None => cam,
-        };
         // Tab's chain of reference lines in {3D}: their real 3D ends, projected as the picture shows them.
         if ed.views.chain_view.is_some() {
             ed.views.chain_clear();
@@ -3016,7 +3004,7 @@ impl BimApp {
         };
         if response.drag_started_by(egui::PointerButton::Primary)
             && !ed.sketching()
-            && let Some(press) = ui.input(|i| i.pointer.press_origin()).filter(|p| !crate::orbit::Orbit::on_cube(pane, *p))
+            && let Some(press) = ui.input(|i| i.pointer.press_origin()).filter(|p| !on_bar(*p))
             && let Some((from, per_mm, h)) = on_handle(press)
             && let Err(e) = ed.grab_3d(h, (press, *from), *per_mm, ui.ctx().cumulative_pass_nr())
             && !e.is_empty()
@@ -3048,15 +3036,15 @@ impl BimApp {
             ed.views.hover3d = None;
             ed.connector_hover = None;
             let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
-            tool_click = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p) && !cube.hovered());
+            tool_click = click.filter(|p| !on_bar(*p) && !over_bar);
         } else {
             let still = !response.dragged() && ui.input(|i| !i.pointer.any_down());
-            let at = input.hover.filter(|_| still && !cube.hovered());
+            let at = input.hover.filter(|_| still && !over_bar);
             ed.connector_hover = at.and_then(|p| super::connector_marks::pick(&marks, &project, p));
             ed.views.hover3d = at.filter(|_| ed.connector_hover.is_none()).map(|p| (p, cam, part_at(ed, p)));
             let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
             // A click on a handle, with no drag: the selection stays.
-            if let Some(p) = click.filter(|p| !crate::orbit::Orbit::on_cube(pane, *p) && on_handle(*p).is_none()) {
+            if let Some(p) = click.filter(|p| !on_bar(*p) && on_handle(*p).is_none()) {
                 match super::connector_marks::pick(&marks, &project, p) {
                     Some(i) => ed.select_connector(i),
                     None => {
@@ -3189,7 +3177,17 @@ impl BimApp {
         {
             self.status = Status { text: e, error: true };
         }
-        crate::orbit::Orbit::draw_cube(&p, &cam, pane, input.hover.or_else(|| cube.hover_pos()));
-        ed.orbit.triad_draw(&p, pane, cube_at.left_top(), &cam);
+        p.rect(bar, 6.0, crate::style::pal().surface, egui::Stroke::new(1.0, crate::style::pal().border), egui::StrokeKind::Inside);
+        ui.scope_builder(UiBuilder::new().max_rect(bar.shrink(3.0)).layout(egui::Layout::top_down(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if icon_button(ui, Icon::View3D, "Home View").clicked() {
+                ed.orbit.home(None);
+            }
+            let label = if ed.orbit.cube { bimcraft_i18n::msg!("Navigation Triad") } else { bimcraft_i18n::msg!("Navigation Cube") };
+            if icon_button(ui, Icon::NavCube, label).clicked() {
+                ed.orbit.cube = !ed.orbit.cube;
+            }
+        });
+        ed.orbit.triad_draw(&p, pane, corner, &cam);
     }
 }

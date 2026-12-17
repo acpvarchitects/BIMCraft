@@ -89,31 +89,31 @@ fn a_primary_drag_orbits_about_the_point_under_the_pointer_where_it_began() {
 }
 
 #[test]
-fn the_triad_and_the_viewcube_turn_the_family_s_3d() {
+fn the_triad_the_cube_and_home_turn_the_family_s_3d() {
     let (mut h, _) = opened();
     let pane = h.state().view_rect;
-    let corner = Orbit::cube_rect(pane).left_top();
-    let top = h.state().active_family().unwrap().orbit.triad_at(End::PlusZ, corner).expect("the triad shows");
-    assert!(pane.contains(top) && !Orbit::cube_rect(pane).contains(top), "beside the ViewCube: {top:?}");
+    // The navigation bar's corner, with Home and the switch between the triad and the cube in it, and the widget left of it.
+    let nav = pane.right_top() + vec2(-46.0, 14.0);
+    let (home, switch) = (nav + vec2(16.0, 15.0), nav + vec2(16.0, 41.0));
+    let top = h.state().active_family().unwrap().orbit.triad_at(End::PlusZ, nav).expect("the triad shows");
+    assert!(pane.contains(top) && top.x < nav.x, "left of the bar: {top:?}");
     click_at(&mut h, top);
     assert!(triad::looks_from(&camera(&h), End::PlusZ), "seen from the top: {:?}", camera(&h));
-    let faces = Orbit::cube_faces(&camera(&h), pane);
-    let front = faces.iter().find(|(_, label, ..)| *label == "FRONT").map(|(poly, ..)| poly.clone());
-    // From the top the front face is seen edge on: turn back to the default view first, with the house.
-    let home = Orbit::home_rect(pane).center();
-    if front.is_none() {
-        click_at(&mut h, home);
-    }
-    let faces = Orbit::cube_faces(&camera(&h), pane);
-    let front = faces.iter().find(|(_, label, ..)| *label == "FRONT").expect("the front face shows");
-    let centre = front.0.iter().fold(Pos2::ZERO, |a, q| a + q.to_vec2() / 4.0);
-    click_at(&mut h, centre);
-    let now = camera(&h);
-    assert_eq!((now.azimuth, now.elevation), (-90.0, 0.0), "seen from the front");
-    assert_eq!(h.state().active_family().unwrap().selected_form(), None, "the cube's clicks select nothing");
     click_at(&mut h, home);
     let now = camera(&h);
-    assert_eq!((now.azimuth, now.elevation), (bimcraft_core::view3d::AZIMUTH, bimcraft_core::view3d::ELEVATION), "home again");
+    assert_eq!((now.azimuth, now.elevation), (bimcraft_core::view3d::AZIMUTH, bimcraft_core::view3d::ELEVATION), "home");
+    // The switch puts the cube in the triad's place; a click on a face looks from that side, and selects nothing.
+    assert!(!h.state().active_family().unwrap().orbit.cube, "the triad first");
+    click_at(&mut h, switch);
+    assert!(h.state().active_family().unwrap().orbit.cube, "the cube now");
+    let face = triad::cube_faces(&camera(&h)).into_iter().max_by(|a, b| a.depth.total_cmp(&b.depth)).expect("a face shows");
+    let at = h.state().active_family().unwrap().orbit.cube_at(face.normal, nav).expect("the cube shows");
+    click_at(&mut h, at);
+    let end = triad::ENDS.into_iter().find(|e| e.direction() == face.normal).expect("a face is an end's");
+    assert!(triad::looks_from(&camera(&h), end), "seen from {:?}: {:?}", face.side, camera(&h));
+    assert_eq!(h.state().active_family().unwrap().selected_form(), None, "the cube's clicks select nothing");
+    click_at(&mut h, switch);
+    assert!(!h.state().active_family().unwrap().orbit.cube, "the triad again");
 }
 
 #[test]
@@ -211,43 +211,39 @@ fn viewcube_zones_screenshots() {
 }
 
 #[test]
-fn the_viewcube_s_edges_and_corners_look_from_between_its_faces() {
+fn the_cube_s_edges_and_corners_look_from_between_its_faces() {
     let (mut h, _) = opened();
     let pane = h.state().view_rect;
-    let home = Orbit::home_rect(pane).center();
+    let nav = pane.right_top() + vec2(-46.0, 14.0);
+    let (home, switch) = (nav + vec2(16.0, 15.0), nav + vec2(16.0, 41.0));
+    click_at(&mut h, switch);
+    assert!(h.state().active_family().unwrap().orbit.cube, "the cube");
+    let at = |h: &Harness<BimApp>, p: [f64; 3]| h.state().active_family().unwrap().orbit.cube_at(p, nav).expect("the cube shows");
     // From the default view the top, the front and the right show: the edges between them, and the corner of the three.
+    for (zone, azimuth, elevation) in [
+        ([1.0, -1.0, 0.0], -45.0, 0.0),
+        ([0.0, -1.0, 1.0], -90.0, 45.0),
+        ([1.0, 0.0, 1.0], 0.0, 45.0),
+        ([1.0, -1.0, 1.0], -45.0, 35.264_389_682_754_654),
+    ] {
+        click_at(&mut h, home);
+        let point = at(&h, zone);
+        click_at(&mut h, point);
+        let now = camera(&h);
+        assert!((now.azimuth - azimuth).abs() < 1e-9 && (now.elevation - elevation).abs() < 1e-9, "{zone:?}: {now:?}");
+        assert_eq!(h.state().active_family().unwrap().selected_form(), None, "the cube's clicks select nothing");
+    }
+    // Seen from the front only that face shows, and its rim is the edges and the corners round it.
     for (zone, azimuth, elevation) in
-        [([1, -1, 0], -45.0, 0.0), ([0, -1, 1], -90.0, 45.0), ([1, 0, 1], 0.0, 45.0), ([1, -1, 1], -45.0, 35.264_389_682_754_654)]
+        [([1.0, -1.0, 0.0], -45.0, 0.0), ([1.0, -1.0, 1.0], -45.0, 35.264_389_682_754_654), ([0.0, -1.0, -1.0], -90.0, -45.0)]
     {
         click_at(&mut h, home);
-        let cam = camera(&h);
-        let shown = Orbit::cube_zone_at(&cam, pane, zone);
-        // An edge shows on the two faces it joins, a corner on three: a click on any of its parts is the same zone's.
-        assert_eq!(shown.len(), zone.iter().filter(|c| **c != 0).count(), "{zone:?}");
-        for at in shown {
-            click_at(&mut h, home);
-            assert_eq!(Orbit::cube_zone(&camera(&h), pane, at), Some(zone));
-            click_at(&mut h, at);
-            let now = camera(&h);
-            assert!((now.azimuth - azimuth).abs() < 1e-9 && (now.elevation - elevation).abs() < 1e-9, "{zone:?}: {now:?}");
-            assert_eq!(h.state().active_family().unwrap().selected_form(), None, "the cube's clicks select nothing");
-        }
-    }
-    // A face's middle is still the face's.
-    click_at(&mut h, home);
-    let front = Orbit::cube_zone_at(&camera(&h), pane, [0, -1, 0]);
-    assert_eq!(front.len(), 1);
-    click_at(&mut h, front[0]);
-    let now = camera(&h);
-    assert_eq!((now.azimuth, now.elevation), (-90.0, 0.0), "seen from the front");
-    // Seen from the front only that face shows, and its rim is the edges and the corners round it: its right strip is the
-    // edge it shares with the right, its top right square the corner over it.
-    for (zone, azimuth, elevation) in [([1, -1, 0], -45.0, 0.0), ([1, -1, 1], -45.0, 35.264_389_682_754_654), ([0, -1, -1], -90.0, -45.0)] {
-        click_at(&mut h, home);
-        click_at(&mut h, front[0]);
-        let shown = Orbit::cube_zone_at(&camera(&h), pane, zone);
-        assert_eq!(shown.len(), 1, "{zone:?}: on the front alone");
-        click_at(&mut h, shown[0]);
+        let front = at(&h, [0.0, -1.0, 0.0]);
+        click_at(&mut h, front);
+        let now = camera(&h);
+        assert_eq!((now.azimuth, now.elevation), (-90.0, 0.0), "seen from the front");
+        let point = at(&h, zone);
+        click_at(&mut h, point);
         let now = camera(&h);
         assert!((now.azimuth - azimuth).abs() < 1e-9 && (now.elevation - elevation).abs() < 1e-9, "{zone:?}: {now:?}");
     }

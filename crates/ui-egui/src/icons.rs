@@ -47,6 +47,7 @@ icon_names! {
     Open,
     Save,
     Fit,
+    NavCube,
     ZoomIn,
     ZoomOut,
     ZoomRegion,
@@ -412,6 +413,12 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.line(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]);
             g.line(&[(21.0, 15.0), (21.0, 21.0), (15.0, 21.0)]);
             g.line(&[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]);
+        }
+        Icon::NavCube => {
+            // A cube seen from a corner: its outline, and the three edges that meet at the near corner.
+            g.closed(&[(12.0, 3.0), (20.0, 7.5), (20.0, 16.5), (12.0, 21.0), (4.0, 16.5), (4.0, 7.5)]);
+            g.line(&[(4.0, 7.5), (12.0, 12.0), (20.0, 7.5)]);
+            g.line(&[(12.0, 12.0), (12.0, 21.0)]);
         }
         Icon::ZoomIn => {
             g.line(&[(15.0, 15.0), (21.0, 21.0)]);
