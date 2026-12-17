@@ -14707,12 +14707,12 @@ msgstr "Illuminazione naturale"
 #: crates/ui-egui/src/editor/document.rs:3192
 #: crates/ui-egui/src/orbit.rs:3427
 msgid "Navigation Cube"
-msgstr ""
+msgstr "Cubo di navigazione"
 
 #: crates/ui-egui/src/editor/document.rs:3192
 #: crates/ui-egui/src/orbit.rs:3427
 msgid "Navigation Triad"
-msgstr ""
+msgstr "Triade di navigazione"
 
 #: crates/ui-egui/src/dock.rs:195
 msgid "Navigator"
