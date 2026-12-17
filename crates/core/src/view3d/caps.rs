@@ -6,7 +6,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::{
-    Camera, EDGE, Image, P3, Solid, VisualStyle, add, cross, dot, layered_with, mix, mul, outline, solids_cancellable, sub, unit, weighed,
+    Camera, EDGE, Finer, Image, P3, Scene, Solid, VisualStyle, add, cross, dot, layered_with, mix, mul, outline, solids_among_at, sub,
+    unit, weighed,
 };
 use crate::geom::{self, P2};
 use crate::graphics::{Detail, Look};
@@ -136,8 +137,17 @@ impl CapSource {
 
     /// [`CapSource::new`], given up when `cancelled` says so.
     pub fn new_cancellable(m: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<CapSource> {
+        Self::at_cancellable(m, &Finer::new(), cancelled)
+    }
+
+    /// The solids of the same builds an interactive scene uses.
+    pub fn from_scene_cancellable(scene: &Scene, m: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<CapSource> {
+        Self::at_cancellable(m, &scene.finer, cancelled)
+    }
+
+    fn at_cancellable(m: &Model, finer: &Finer, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<CapSource> {
         let mut pieces = Vec::new();
-        for solid in solids_cancellable(m, cancelled)? {
+        for solid in solids_among_at(m, None, finer, cancelled)? {
             if cancelled() {
                 return None;
             }

@@ -468,6 +468,9 @@ mod caps;
 mod fragments;
 mod picking;
 pub use picking::PickCandidate;
+mod refine;
+#[cfg(test)]
+mod refine_tests;
 mod screen;
 mod tris;
 mod update;
@@ -1206,8 +1209,12 @@ pub(crate) fn solids_among_cancellable(
     among: Option<&BTreeSet<Id>>,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<Vec<Solid>> {
+    solids_among_at(m, among, &Finer::new(), cancelled)
+}
+
+fn solids_among_at(m: &Model, among: Option<&BTreeSet<Id>>, finer: &Finer, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Solid>> {
     let mut out = Vec::new();
-    solids_by_batch(m, among, cancelled, |batch| out.extend(batch))?;
+    solids_by_batch(m, among, finer, cancelled, |batch| out.extend(batch))?;
     Some(out)
 }
 
@@ -1220,6 +1227,7 @@ const SOLID_BATCH: usize = 128 * 64;
 fn solids_by_batch(
     m: &Model,
     among: Option<&BTreeSet<Id>>,
+    finer: &Finer,
     cancelled: &(dyn Fn() -> bool + Sync),
     mut put: impl FnMut(Vec<Solid>),
 ) -> Option<()> {
@@ -1234,15 +1242,16 @@ fn solids_by_batch(
         return None;
     }
     let Some(pool) = (elements.len() >= 1000).then(render_pool).flatten() else {
-        put(solids_in(m, &elements, Some(&index)));
+        put(solids_at(m, &elements, Some(&index), finer));
         return Some(());
     };
     use rayon::prelude::*;
     for batch in elements.chunks(SOLID_BATCH) {
         // Collect indexed chunks before flattening: triangle order, depth ties and
         // picking are identical to the serial path. Each job owns its family cache.
-        let parts = pool
-            .install(|| batch.par_chunks(128).map(|chunk| (!cancelled()).then(|| solids_in(m, chunk, Some(&index)))).collect::<Vec<_>>());
+        let parts = pool.install(|| {
+            batch.par_chunks(128).map(|chunk| (!cancelled()).then(|| solids_at(m, chunk, Some(&index), finer))).collect::<Vec<_>>()
+        });
         put(parts.into_iter().collect::<Option<Vec<_>>>()?.into_iter().flatten().collect());
     }
     Some(())
@@ -1328,7 +1337,7 @@ fn solids_and_extremes_among(m: &Model, among: Option<&BTreeSet<Id>>, cancelled:
             match e {
                 Element::Component(c) => placed.push((id, components.extremes(c))),
                 _ => {
-                    let own = solids_in_with(m, &[(id, e)], Some(&index), &mut components);
+                    let own = solids_in_with(m, &[(id, e)], Some(&index), &mut components, &Finer::new());
                     if !own.is_empty() {
                         placed.push((id, extremes(own.iter().flat_map(Solid::corners))));
                     }
@@ -1369,7 +1378,7 @@ pub(crate) fn element_solids(m: &Model, elements: &[(Id, &Element)], index: &wal
             match e {
                 Element::Component(c) => out.push((id, (Vec::new(), Some(components.extremes(c))))),
                 _ => {
-                    let own = solids_in_with(m, &[(id, e)], Some(index), &mut components);
+                    let own = solids_in_with(m, &[(id, e)], Some(index), &mut components, &Finer::new());
                     let points = (!own.is_empty()).then(|| extremes(own.iter().flat_map(Solid::corners)));
                     out.push((id, (own, points)));
                 }
@@ -1430,7 +1439,7 @@ pub(crate) fn solids_and_extremes_deferred(m: &Model, cancelled: &(dyn Fn() -> b
                 boxes.push(Some(reach));
                 deferred.push(true);
             } else {
-                let own = solids_in_with(m, &[(id, e)], Some(&index), &mut components);
+                let own = solids_in_with(m, &[(id, e)], Some(&index), &mut components, &Finer::new());
                 if !own.is_empty() {
                     let points = extremes(own.iter().flat_map(Solid::corners));
                     boxes.push(bounds(points.iter().copied()));
@@ -1483,7 +1492,7 @@ fn lazy_run_box(m: &Model, id: Id, e: &Element) -> Option<[P3; 2]> {
 
 /// The solids of an element whose preparation was deferred: a round run reads no wall, and a component no wall index.
 pub(crate) fn lazy_solids(m: &Model, id: Id, e: &Element, components: &mut crate::component_geometry::Components) -> Vec<Solid> {
-    solids_in_with(m, &[(id, e)], None, components)
+    solids_in_with(m, &[(id, e)], None, components, &Finer::new())
 }
 
 /// The points that may be farthest of an element whose preparation was deferred, as preparing it would have found them.
@@ -2116,7 +2125,7 @@ fn curtain_copies(
     id: Id,
     w: &crate::model::Wall,
     keys: &mut HashMap<ShapeKey, usize>,
-    shapes: &mut Vec<Vec<[P3; 3]>>,
+    shapes: &mut Vec<Shape>,
 ) -> Vec<(usize, crate::component_geometry::ComponentInstance)> {
     use crate::curtain;
     let l = curtain::layout(m, w);
@@ -2151,16 +2160,17 @@ fn curtain_copies(
     out
 }
 
-fn solids_in(m: &Model, elements: &[(Id, &Element)], index: Option<&walls::Index>) -> Vec<Solid> {
-    solids_in_with(m, elements, index, &mut crate::component_geometry::Components::new(m))
+fn solids_at(m: &Model, elements: &[(Id, &Element)], index: Option<&walls::Index>, finer: &Finer) -> Vec<Solid> {
+    solids_in_with(m, elements, index, &mut crate::component_geometry::Components::new(m), finer)
 }
 
-/// [`solids_in`], its families' geometry from `components`.
+/// Solids with the local family geometry reused by `components`.
 fn solids_in_with(
     m: &Model,
     elements: &[(Id, &Element)],
     index: Option<&walls::Index>,
     components: &mut crate::component_geometry::Components,
+    finer: &Finer,
 ) -> Vec<Solid> {
     let mut out = Vec::new();
     for &(id, e) in elements {
@@ -2308,7 +2318,7 @@ fn solids_in_with(
             Element::Component(c) => {
                 let cut = m.families.get(&c.family).is_some_and(crate::family::Family::cuts_in_views);
                 let x = m.component_placement(c).axes[0];
-                for piece in components.solids(c) {
+                for piece in components.solids_at(c, finer.get(&id).copied().unwrap_or_default()) {
                     let color = m.materials.get(&piece.material).map_or(COMPONENT, |x| Rgb(x.color[0], x.color[1], x.color[2]));
                     out.push(Solid::Mesh {
                         owner: id,
@@ -3176,7 +3186,7 @@ struct Making {
     skins: Vec<Option<Sampler>>,
     table: PlaneTable,
     keys: HashMap<ShapeKey, usize>,
-    shapes: Vec<Vec<[P3; 3]>>,
+    shapes: Vec<Shape>,
 }
 
 impl Making {
@@ -3193,7 +3203,7 @@ impl Making {
     /// An element's triangles made [`ready`], put after those put before: their textures found, their planes numbered and
     /// their corner normals shared as the whole scene's are, and each copy of a shape among them held once. What it does
     /// depends on what was put before, so elements are put one at a time, in their order.
-    fn one(&mut self, m: &Model, ready: Ready) {
+    fn one(&mut self, m: &Model, ready: Ready, at: crate::family::Fineness) {
         let Ready { id, tris: own, faces, normals, bounds, textures } = ready;
         skins_of(m, &mut self.skins, &textures);
         tris::room_for(&mut self.planes, own.len());
@@ -3204,7 +3214,8 @@ impl Making {
         self.smooth.extend(normals.into_iter().map(|n| shared.normal_values(n)));
         self.faces.extend_codes(&faces);
         let start = self.tris.len();
-        let copies = m.elements.get(id).map(|e| update::copies_in(m, id, e, &own, &mut self.keys, &mut self.shapes)).unwrap_or_default();
+        let copies =
+            m.elements.get(id).map(|e| update::copies_in(m, id, e, &own, (&mut self.keys, &mut self.shapes), at)).unwrap_or_default();
         let len = own.len();
         self.tris.extend_from(&tris::Tris::compact(own, &copies, &self.shapes, &mut self.shared), 0..len);
         self.placements.extend(copies.into_iter().map(|(first, copy)| (start + first, copy)));
@@ -3283,6 +3294,10 @@ fn by_elements(solids: Vec<Solid>, n: usize) -> Vec<Vec<Solid>> {
 /// The model as triangles, each with its plane, and its corner normals where it's a curve's: what
 /// every picture of it is drawn from.
 pub struct Scene {
+    /// Requested chord bands for the scene's components.
+    finer: Finer,
+    /// Full-coordinate model scenes can be refined.
+    refinable: bool,
     tris: tris::Tris,
     planes: Vec<u32>,
     smooth: Vec<Option<Arc<[P3; 3]>>>,
@@ -3310,7 +3325,7 @@ pub struct Scene {
     /// how it is placed. A card draws each shape once and places it for each copy.
     placements: Vec<(usize, crate::component_geometry::ComponentInstance)>,
     /// Each component shape's triangles in its family's own axes, in the order a copy's are in `tris`.
-    shapes: Vec<Vec<[P3; 3]>>,
+    shapes: Vec<Shape>,
     /// What each shape is the shape of, so a copy an edit makes finds its own.
     shape_keys: HashMap<ShapeKey, usize>,
     /// Each element's run of triangles and the box round them, in the elements' order: what an edit replaces.
@@ -3318,6 +3333,10 @@ pub struct Scene {
     /// What numbered the planes, so an edit numbers its triangles' among them.
     table: PlaneTable,
 }
+
+type Shape = Arc<[[P3; 3]]>;
+
+type Finer = BTreeMap<Id, crate::family::Fineness>;
 
 /// An element's triangles in a scene: where they are in its `tris`, and the box round them.
 #[derive(Clone, Debug, PartialEq)]
@@ -3331,7 +3350,7 @@ struct Span {
 /// tube the round runs of a material are.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ShapeKey {
-    Family(crate::component_geometry::Key),
+    Family(crate::component_geometry::Key, crate::family::Fineness),
     Tube(String),
     /// A curtain wall's box part: its material, and its size to the last bit.
     Part(String, [u64; 3]),
@@ -3779,6 +3798,8 @@ impl Scene {
             placements: Vec::new(),
             shapes: Vec::new(),
             shape_keys: HashMap::new(),
+            finer: Finer::new(),
+            refinable: false,
             spans: Vec::new(),
             table: PlaneTable::default(),
         })
@@ -3792,7 +3813,7 @@ impl Scene {
     /// The scene of the elements `among` names (none: every one), each as the whole scene has it: what a 3D view of a model too
     /// big for the memory there is holds ([`stream`]).
     pub fn new_among_cancellable(m: &Model, among: Option<&BTreeSet<Id>>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
-        Self::new_among_on(m, among, cancelled, render_pool())
+        Self::new_among_on(m, among, Finer::new(), cancelled, render_pool())
     }
 
     /// [`Scene::new_among_cancellable`], each batch's triangles made on `pool`'s threads, or on this one: the same scene, to
@@ -3800,6 +3821,7 @@ impl Scene {
     fn new_among_on(
         m: &Model,
         among: Option<&BTreeSet<Id>>,
+        mut finer: Finer,
         cancelled: &(dyn Fn() -> bool + Sync),
         pool: Option<&rayon::ThreadPool>,
     ) -> Option<Scene> {
@@ -3838,10 +3860,11 @@ impl Scene {
         };
         let put = |made: &mut Making, ready: Vec<Vec<Ready>>| {
             for r in ready.into_iter().flatten() {
-                made.one(m, r);
+                let at = finer.get(&r.id).copied().unwrap_or_default();
+                made.one(m, r, at);
             }
         };
-        solids_by_batch(m, among, cancelled, |batch| {
+        solids_by_batch(m, among, &finer, cancelled, |batch| {
             let mut solids = std::mem::take(&mut carried);
             solids.extend(batch);
             let last = solids.last().map(Solid::owner);
@@ -3869,7 +3892,10 @@ impl Scene {
             return None;
         }
         let (masses, levels, scans) = whole_model(m, &made.spans);
+        finer.retain(|id, _| made.spans.binary_search_by_key(id, |s| s.id).is_ok());
         Some(Scene {
+            finer,
+            refinable: among.is_none(),
             tris: made.tris,
             planes: made.planes,
             smooth: made.smooth,
@@ -4118,6 +4144,8 @@ impl Scene {
         for (_, _, corners) in &mut self.levels {
             *corners = corners.map(turn);
         }
+        self.finer.clear();
+        self.refinable = false;
         self.placements.clear();
         self.shapes.clear();
         self.shape_keys.clear();
@@ -4146,6 +4174,8 @@ impl Scene {
             placements: Vec::new(),
             shapes: Vec::new(),
             shape_keys: HashMap::new(),
+            finer: Finer::new(),
+            refinable: false,
             spans: Vec::new(),
             table: PlaneTable::default(),
         }
@@ -7650,7 +7680,7 @@ mod tests {
             }
             tris
         };
-        assert_eq!(triangles(solids(&m)), triangles(solids_in(&m, &elements, None)));
+        assert_eq!(triangles(solids(&m)), triangles(solids_at(&m, &elements, None, &Finer::new())));
     }
 
     #[test]
@@ -9190,8 +9220,8 @@ mod tests {
         }
         let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
         for (what, s) in [("tower", &tower), ("painted", &painted)] {
-            let one = Scene::new_among_on(&s.model, None, &|| false, None).unwrap();
-            let many = Scene::new_among_on(&s.model, None, &|| false, Some(&pool)).unwrap();
+            let one = Scene::new_among_on(&s.model, None, Finer::new(), &|| false, None).unwrap();
+            let many = Scene::new_among_on(&s.model, None, Finer::new(), &|| false, Some(&pool)).unwrap();
             assert!(one.tris.len() > 1000, "{what}: {} triangles", one.tris.len());
             assert!(one.tris == many.tris, "{what}: triangles");
             assert_eq!(one.planes, many.planes, "{what}: planes");
@@ -9206,7 +9236,7 @@ mod tests {
             let skins = |x: &Scene| x.skins.iter().map(Option::is_some).collect::<Vec<_>>();
             assert_eq!(skins(&one), skins(&many), "{what}: textures");
             assert_eq!(one.table.next, many.table.next, "{what}: planes numbered");
-            assert!(Scene::new_among_on(&s.model, None, &|| true, Some(&pool)).is_none(), "{what}: abandoned");
+            assert!(Scene::new_among_on(&s.model, None, Finer::new(), &|| true, Some(&pool)).is_none(), "{what}: abandoned");
         }
     }
 }

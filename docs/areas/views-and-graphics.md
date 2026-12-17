@@ -629,6 +629,16 @@ The card is made the first time it is wanted (`Card::ready`: compiling its shade
 A device error is caught
 in the card's own error scopes, never left to wgpu's handler (which ends the program), and hands the view to the processor for good.
 
+After the camera settles, the project and family 3D views refine visible component curves on a worker.
+The worker uses the picture scale in a parallel view and the scale at each component's nearest bounds
+in perspective. Chord tolerances use power-of-two bands with hysteresis at their boundaries. A triangle
+budget prioritizes nearby components. Copies of a family share geometry at the same tolerance.
+
+The new scene and its picker take over together. When card memory allows it, the replacement mesh uploads
+while the current picture remains available. Section-box fills use the same component geometry as the
+scene. Edits carry the bands of surviving components forward. Scenes built for exports and sheets use the
+default chord tolerance.
+
 A 3D view's **Graphic Display Options** (Revit's GD) are `View3D::display`, a `view3d::DisplayOptions`: `edges` (on unless turned
 off; only Shaded leaves them out, as Hidden Line and Wireframe always draw them), `silhouette` (an outline that many px wide, 0 to
 `MAX_SILHOUETTE`, 10, checked in `Model::check`; 0 for none) and `ambient_shadows` (off unless turned on), set by the

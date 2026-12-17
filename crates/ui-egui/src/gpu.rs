@@ -1638,10 +1638,14 @@ impl Gpu {
         true
     }
 
+    pub(crate) fn holds_mesh(&self, mesh: &Arc<Mesh>) -> bool {
+        self.mesh.as_ref().is_some_and(|u| Arc::ptr_eq(&u.mesh, mesh))
+    }
+
     /// Starts the large first upload away from the interface thread. A result belongs to its exact mesh snapshot.
     /// Tests that call `draw` directly retain the synchronous path there.
     pub(crate) fn prepare_upload(&mut self, ctx: &egui::Context, mesh: &Arc<Mesh>) -> Result<bool, String> {
-        if self.mesh.as_ref().is_some_and(|u| Arc::ptr_eq(&u.mesh, mesh)) || self.unpark(mesh) {
+        if self.holds_mesh(mesh) || self.unpark(mesh) {
             return Ok(true);
         }
         if let Some(done) = self.upload_worker.as_ref().and_then(crate::view_worker::Latest::take)
@@ -1654,12 +1658,60 @@ impl Gpu {
         }
         if !self.upload_requested.as_ref().is_some_and(|m| Arc::ptr_eq(m, mesh)) {
             self.mesh = None;
+        }
+        self.request_upload(ctx, mesh, self.room())
+    }
+
+    /// Prepare a replacement while the current mesh stays available to draw.
+    pub(crate) fn prepare_upload_beside(&mut self, ctx: &egui::Context, mesh: &Arc<Mesh>) -> Result<bool, String> {
+        let Some(old) = &self.mesh else { return self.prepare_upload(ctx, mesh) };
+        if Arc::ptr_eq(&old.mesh, mesh) {
+            return Ok(true);
+        }
+        let fixed = |m: &Mesh| {
+            m.shape_vertices.len() as u64 * STRIDE
+                + m.instances.len() as u64 * INSTANCE
+                + m.instance_planes.len() as u64 * 4
+                + m.texels.len() as u64 * 4
+                + m.owners.len() as u64 * OWNER
+                + m.skins.len() as u64 * SKIN
+        };
+        let held = old.held.saturating_add(fixed(&old.mesh));
+        let room = self.room();
+        let beside = Room { bytes: room.bytes.saturating_sub(held), full_at: room.full_at.map(|full| full.saturating_sub(held)) };
+        let needs = fixed(mesh) + mesh.vertices.len() as u64 * STRIDE + mesh.wires.len() as u64 * WIRE + mesh.dots.len() as u64 * DOT;
+        if needs > beside.bytes {
+            return Err(TOO_LITTLE.into());
+        }
+        if let Some(done) = self.upload_worker.as_ref().and_then(crate::view_worker::Latest::take)
+            && Arc::ptr_eq(&done.mesh, mesh)
+        {
+            let mut up = done.uploaded?;
+            if up.room < beside.bytes {
+                self.card_bytes = self.card_bytes.min(up.room.saturating_add(held).saturating_add(self.parked_bytes()));
+            }
+            up.room = self.room().bytes;
+            self.mesh = Some(up);
+            return Ok(true);
+        }
+        self.request_upload(ctx, mesh, beside)
+    }
+
+    /// Discard an upload that belongs to a superseded refinement without touching the displayed mesh.
+    pub(crate) fn cancel_upload_for(&mut self, mesh: &Arc<Mesh>) {
+        if self.upload_requested.as_ref().is_some_and(|asked| Arc::ptr_eq(asked, mesh)) {
+            self.suspend_upload();
+        }
+    }
+
+    fn request_upload(&mut self, ctx: &egui::Context, mesh: &Arc<Mesh>, room: Room) -> Result<bool, String> {
+        if !self.upload_requested.as_ref().is_some_and(|m| Arc::ptr_eq(m, mesh)) {
             let job = UploadJob {
                 device: self.device.clone(),
                 queue: self.queue.clone(),
                 vertex_bytes: self.vertex_bytes,
                 share_corners: self.share_corners,
-                room: self.room(),
+                room,
                 mesh: Arc::clone(mesh),
             };
             let wake = ctx.clone();
@@ -2578,7 +2630,7 @@ fn mark(marking: &wgpu::RenderPipeline, targets: &Targets, encoder: &mut wgpu::C
 impl Gpu {
     /// Puts `mesh` on the card, unless it's there already.
     fn upload(&mut self, mesh: &Arc<Mesh>) -> Result<(), String> {
-        if self.mesh.as_ref().is_some_and(|u| Arc::ptr_eq(&u.mesh, mesh)) || self.unpark(mesh) {
+        if self.holds_mesh(mesh) || self.unpark(mesh) {
             return Ok(());
         }
         self.mesh = None;
@@ -4484,6 +4536,32 @@ floor {}"#,
         // Past what 32 bits count, each buffer's own stay small.
         let far = 9_000_000_000 / 300 * 300;
         assert_eq!(spans(300, far..far + 600), vec![((far / 300) as usize, 0..300), ((far / 300 + 1) as usize, 0..300)]);
+    }
+
+    #[test]
+    fn refine3d_upload_keeps_the_current_mesh_until_the_replacement_is_ready() {
+        let Some(mut gpu) = headless() else { return };
+        let s = sample();
+        let (scene, look) = (Scene::new(&s.model), Look::of_3d(&s.model));
+        let cam = scene.fit_in(AZIMUTH, ELEVATION, 640, 480, &look);
+        let drawn = Arc::new(Mesh::new(&scene, &look).unwrap());
+        // Another mesh of the picture, standing in for a refined scene's.
+        let finer = Arc::new(Mesh::new(&scene, &look).unwrap());
+        gpu.draw(&drawn, &cam, &[], PAPER).unwrap();
+        let pixels = read(&gpu);
+        let ctx = egui::Context::default();
+        assert!(!gpu.prepare_upload_beside(&ctx, &finer).unwrap(), "on its way up");
+        assert!(gpu.mesh.as_ref().is_some_and(|up| Arc::ptr_eq(&up.mesh, &drawn)), "the mesh drawn still on the card");
+        gpu.draw(&drawn, &cam, &[], PAPER).unwrap();
+        assert_eq!(read(&gpu), pixels, "and drawn meanwhile");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !gpu.prepare_upload_beside(&ctx, &finer).unwrap() {
+            assert!(std::time::Instant::now() < deadline, "the upload beside did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(gpu.mesh.as_ref().is_some_and(|up| Arc::ptr_eq(&up.mesh, &finer)), "in its place");
+        gpu.draw(&finer, &cam, &[], PAPER).unwrap();
+        assert_eq!(read(&gpu), pixels);
     }
 
     /// Draws until the picture is exact, the card never holding more than `room` bytes of vertices; how many frames it took.

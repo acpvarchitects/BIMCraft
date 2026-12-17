@@ -22,6 +22,7 @@ pub mod annotation;
 mod bounds;
 pub mod clipboard;
 pub mod constraints;
+pub(crate) mod fineness;
 pub mod forms;
 pub mod handles;
 mod kernel;
@@ -48,6 +49,7 @@ pub use constraints::{
     DimKind, DimRef, DimView, Extent, FamilyDimension, MAX_DIMENSIONS, MAX_SWING, Pivot, PivotAt, PivotFrom, PivotMark, PivotPoint,
     Pivoted, Spot, Unsat,
 };
+pub(crate) use fineness::Fineness;
 pub use nested::{Keep, NestedFamily, NestedInstance};
 pub use options::{MAX_OMNICLASS, OPTION_KEYS, OmniClass};
 pub use origin::PlacedOrigin;
@@ -3687,7 +3689,7 @@ fn revolve(
     let w = cross(u, n);
     let turn = to - from;
     let full = turn > 360.0 - 1e-9;
-    let steps = (turn / 360.0 * SEGMENTS as f64 - 1e-9).ceil().max(1.0) as usize;
+    let steps = fineness::steps(turn, most.max(-least));
     let angle = |k: usize| (from + turn * (if full { k % steps } else { k }) as f64 / steps as f64).to_radians().sin_cos();
     let at = |c: P2, k: usize| -> P3 {
         let (t, r) = reach_of(c);

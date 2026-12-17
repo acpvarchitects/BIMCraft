@@ -717,22 +717,73 @@ pub struct Derived {
     parent_looks: Vec<KeptLook>,
     /// Each component shape's pieces in its own axes, with the families they were made of: shared by the model's copies, so a
     /// plan drawn again (a pan, an edit) makes no family's geometry again.
-    shapes: Arc<Mutex<KeptShapes>>,
+    shapes: Arc<Mutex<DefaultShapes>>,
+    /// Refined 3D geometry has its own budget, so camera motion cannot evict the default builds.
+    fine_shapes: Arc<Mutex<FineShapes>>,
     /// Each framed wall's members ([`crate::framing::wall`]), with the token and version of the elements and the types they were
     /// worked out from: a plan redrawn as it pans asks every framed wall on its level again.
     framing: Mutex<Option<KeptFraming>>,
 }
 
+type DefaultShapes = KeptShapes<crate::component_geometry::Key, crate::component_geometry::DefaultShape>;
+type FineShapeKey = (crate::component_geometry::Key, crate::family::Fineness);
+type FineShapes = KeptShapes<FineShapeKey, Vec<crate::family::Piece>>;
+
 /// Component shapes' pieces kept ([`Derived::shape`]), of one state of the families, within [`SHAPES_BYTES`].
-#[derive(Default)]
-struct KeptShapes {
+struct KeptShapes<K, V> {
     families: Option<crate::shared::Identity<BTreeMap<String, crate::family::Family>>>,
-    pieces: HashMap<crate::component_geometry::Key, Arc<Vec<crate::family::Piece>>>,
+    pieces: HashMap<K, Arc<V>>,
     bytes: usize,
 }
 
 /// The most bytes of shapes' pieces kept with a model's copies; past that the oldest are let go, all at once.
 const SHAPES_BYTES: usize = 512 << 20;
+pub(crate) const FINE_SHAPES_BYTES: usize = 256 << 20;
+
+impl<K, V> Default for KeptShapes<K, V> {
+    fn default() -> Self {
+        Self { families: None, pieces: HashMap::new(), bytes: 0 }
+    }
+}
+
+impl<K: Eq + std::hash::Hash, V> KeptShapes<K, V> {
+    fn get_or_make(
+        cache: &Mutex<Self>,
+        families: &crate::shared::Shared<BTreeMap<String, crate::family::Family>>,
+        key: K,
+        budget: usize,
+        make: impl FnOnce() -> (Arc<V>, usize),
+    ) -> Arc<V> {
+        if let Ok(kept) = cache.lock()
+            && kept.families.as_ref().is_some_and(|f| f.is_of(families))
+            && let Some(pieces) = kept.pieces.get(&key)
+        {
+            return Arc::clone(pieces);
+        }
+        let (made, bytes) = make();
+        if let Ok(mut kept) = cache.lock() {
+            if !kept.families.as_ref().is_some_and(|f| f.is_of(families)) {
+                *kept = Self { families: Some(families.identity()), ..Self::default() };
+            }
+            if let Some(already_made) = kept.pieces.get(&key) {
+                return Arc::clone(already_made);
+            }
+            if kept.bytes + bytes > budget {
+                kept.pieces.clear();
+                kept.bytes = 0;
+            }
+            if bytes <= budget {
+                kept.bytes += bytes;
+                kept.pieces.insert(key, Arc::clone(&made));
+            }
+        }
+        made
+    }
+}
+
+fn shape_bytes(pieces: &[crate::family::Piece]) -> usize {
+    pieces.iter().map(|p| 72 * p.tris.len() + 16 * (p.outline.len() + p.holes.iter().map(Vec::len).sum::<usize>()) + 160).sum()
+}
 
 /// A look kept: the elements' token and version, what else it is of, whether it looked at each element, and the look.
 type KeptLook = (u64, u64, Arc<crate::graphics::LookOf>, bool, crate::graphics::Look);
@@ -1068,32 +1119,25 @@ impl Derived {
         families: &crate::shared::Shared<BTreeMap<String, crate::family::Family>>,
         key: &crate::component_geometry::Key,
         make: impl FnOnce() -> Vec<crate::family::Piece>,
+    ) -> Arc<crate::component_geometry::DefaultShape> {
+        KeptShapes::get_or_make(&self.shapes, families, key.clone(), SHAPES_BYTES, || {
+            let made = crate::component_geometry::DefaultShape::build(make);
+            let bytes = 96 + shape_bytes(&made.pieces);
+            (Arc::new(made), bytes)
+        })
+    }
+
+    pub(crate) fn fine_shape(
+        &self,
+        families: &crate::shared::Shared<BTreeMap<String, crate::family::Family>>,
+        key: FineShapeKey,
+        make: impl FnOnce() -> Arc<Vec<crate::family::Piece>>,
     ) -> Arc<Vec<crate::family::Piece>> {
-        if let Ok(kept) = self.shapes.lock()
-            && kept.families.as_ref().is_some_and(|f| f.is_of(families))
-            && let Some(pieces) = kept.pieces.get(key)
-        {
-            return Arc::clone(pieces);
-        }
-        let made = Arc::new(make());
-        if let Ok(mut kept) = self.shapes.lock() {
-            if !kept.families.as_ref().is_some_and(|f| f.is_of(families)) {
-                *kept = KeptShapes { families: Some(families.identity()), ..KeptShapes::default() };
-            }
-            let bytes = made
-                .iter()
-                .map(|p| 72 * p.tris.len() + 16 * (p.outline.len() + p.holes.iter().map(Vec::len).sum::<usize>()) + 160)
-                .sum::<usize>();
-            if kept.bytes + bytes > SHAPES_BYTES {
-                kept.pieces.clear();
-                kept.bytes = 0;
-            }
-            if bytes <= SHAPES_BYTES {
-                kept.bytes += bytes;
-                kept.pieces.insert(key.clone(), Arc::clone(&made));
-            }
-        }
-        made
+        KeptShapes::get_or_make(&self.fine_shapes, families, key, FINE_SHAPES_BYTES, || {
+            let made = make();
+            let bytes = 64 + shape_bytes(&made);
+            (made, bytes)
+        })
     }
 
     /// The look of model `m` (whose derived results these are) through graphics `own`: kept, brought up to date from the
@@ -1170,6 +1214,7 @@ impl Clone for Derived {
             looks: Mutex::new(Vec::new()),
             parent_looks: self.looks.lock().map(|l| l.clone()).unwrap_or_default(),
             shapes: Arc::clone(&self.shapes),
+            fine_shapes: Arc::clone(&self.fine_shapes),
             framing: Mutex::new(None),
         }
     }

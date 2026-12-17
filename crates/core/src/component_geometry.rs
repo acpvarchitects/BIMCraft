@@ -1,12 +1,42 @@
 //! Per-operation reuse of family geometry, bound to an immutable model snapshot.
 use std::collections::BTreeMap;
 
-use crate::family::Piece;
+use std::sync::Arc;
+
+use crate::family::{Fineness, Piece};
 use crate::geom::P2;
 use crate::model::{Component, Id, Model};
 
 /// What a shape is the shape of: its family, its type, whether it is mirrored, and the values its family evaluates.
 pub(crate) type Key = (String, String, bool, String);
+
+/// A default build and the tolerances at which its curves need additional chords.
+pub(crate) struct DefaultShape {
+    pub(crate) pieces: Arc<Vec<Piece>>,
+    pub(crate) bounds: Option<[[f64; 3]; 2]>,
+    pub(crate) needs: crate::family::fineness::Needs,
+}
+
+impl DefaultShape {
+    pub(crate) fn build(make: impl FnOnce() -> Vec<Piece>) -> Self {
+        let (pieces, needs) = crate::family::fineness::recording(|| Fineness::DEFAULT.scoped(make));
+        let bounds = crate::view3d::bounds(pieces.iter().flat_map(|p| p.tris.iter().flatten().copied()));
+        Self { pieces: Arc::new(pieces), bounds, needs }
+    }
+}
+
+/// A component's default build, shared with the model's other geometry consumers.
+pub(crate) fn default_shape(m: &Model, key: &Key, c: &Component) -> Arc<DefaultShape> {
+    m.derived.shape(&m.families, key, || m.component_local_pieces(c))
+}
+
+/// The requested build, with the default as a fallback if the cutting budget is exceeded.
+pub(crate) fn fine_shape(m: &Model, key: &Key, c: &Component, at: Fineness) -> Arc<Vec<Piece>> {
+    m.derived.fine_shape(&m.families, (key.clone(), at), || {
+        let pieces = at.scoped(|| m.component_local_pieces(c));
+        if pieces.is_empty() { Arc::clone(&default_shape(m, key, c).pieces) } else { Arc::new(pieces) }
+    })
+}
 
 /// One local family shape and every component that places it. Mirroring and instance parameters
 /// are part of the shape key; rotation and translation belong to the placement. The scene finds its copies an element at a
@@ -149,7 +179,8 @@ fn local_envelope(m: &Model, c: &Component) -> Option<[[f64; 3]; 2]> {
 
 pub(crate) struct Components<'a> {
     model: &'a Model,
-    local: BTreeMap<Key, std::sync::Arc<Vec<Piece>>>,
+    local: BTreeMap<Key, Arc<DefaultShape>>,
+    fine: BTreeMap<(Key, Fineness), Arc<Vec<Piece>>>,
     /// The heights of the model's components with no values of their own, over their base, by family, type and mirroring:
     /// most of a project's, found without a key made for each.
     plain: std::collections::HashMap<(&'a str, &'a str, bool), (f64, f64)>,
@@ -165,6 +196,7 @@ impl<'a> Components<'a> {
         Self {
             model,
             local: BTreeMap::new(),
+            fine: BTreeMap::new(),
             plain: Default::default(),
             extremes: BTreeMap::new(),
             envelopes: BTreeMap::new(),
@@ -210,9 +242,7 @@ impl<'a> Components<'a> {
     /// Its pieces in its own axes: kept with the model's copies ([`crate::derived::Derived::shape`]), made once.
     fn local(&mut self, c: &Component) -> &[Piece] {
         let model = self.model;
-        self.local
-            .entry(self.key(c))
-            .or_insert_with_key(|key| model.derived.shape(&model.families, key, || model.component_local_pieces(c)))
+        self.local.entry(self.key(c)).or_insert_with_key(|key| default_shape(model, key, c)).pieces.as_slice()
     }
 
     /// The points of its pieces' triangles, where it is placed, that may be the farthest any way: across (along any line
@@ -362,6 +392,20 @@ impl<'a> Components<'a> {
     pub(crate) fn solids(&mut self, c: &Component) -> Vec<Piece> {
         let placed = self.model.component_placement(c);
         self.local(c).iter().map(|pc| placed.solid(pc)).collect()
+    }
+
+    pub(crate) fn solids_at(&mut self, c: &Component, at: Fineness) -> Vec<Piece> {
+        if at == Fineness::DEFAULT {
+            return self.solids(c);
+        }
+        let m = self.model;
+        let placement = m.component_placement(c);
+        self.fine
+            .entry((self.key(c), at))
+            .or_insert_with_key(|(key, at)| fine_shape(m, key, c, *at))
+            .iter()
+            .map(|piece| placement.solid(piece))
+            .collect()
     }
 
     pub(crate) fn pieces(&mut self, c: &Component) -> Vec<Piece> {

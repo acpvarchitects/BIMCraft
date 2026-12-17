@@ -27,7 +27,7 @@ mod placement;
 mod tools3d;
 use placement::PlacementDrag;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use bimcraft_i18n::msg;
 
@@ -192,18 +192,89 @@ fn build_scene(job: SceneJob, cancel: &crate::view_worker::Cancel) -> Option<Sce
     Some(SceneDone { heavy, model: job.model, view: job.view, scene: Ok(scene), fitted, mesh })
 }
 
+/// Seconds a camera remains still before chord refinement starts.
+const SETTLE: f64 = 0.2;
+
+#[derive(Clone, Copy, PartialEq)]
+struct RefineAt {
+    cam: Camera,
+    cut: Option<(P3, P3)>,
+    card: bool,
+}
+
+#[derive(Clone)]
+struct RefineJob {
+    model: Arc<Model>,
+    scene: Arc<Scene>,
+    view: Option<Id>,
+    at: RefineAt,
+}
+
+impl RefineJob {
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.model, &other.model) && Arc::ptr_eq(&self.scene, &other.scene) && self.view == other.view && self.at == other.at
+    }
+}
+
+struct RefineDone {
+    source: RefineJob,
+    scene: Arc<Scene>,
+    mesh: Option<Result<Arc<Mesh>, String>>,
+}
+
+fn refine_scene(job: RefineJob, cancel: &crate::view_worker::Cancel) -> Option<RefineDone> {
+    let look = Look::of_3d_view(&job.model, job.view).with_section_box(job.at.cut);
+    let scene = job.scene.refined_cancellable(&job.model, &job.at.cam, &look, &|| cancel.cancelled())?;
+    if cancel.cancelled() {
+        return None;
+    }
+    let mesh = if job.at.card {
+        match Mesh::new_cancellable(&scene, &look, &|| cancel.cancelled()) {
+            Ok(Some(mesh)) => Some(Ok(Arc::new(mesh))),
+            Ok(None) => return None,
+            Err(error) => Some(Err(error)),
+        }
+    } else {
+        None
+    };
+    if let Some(Ok(mesh)) = &mesh
+        && !mesh.prepare_picking_cancellable(&|| cancel.cancelled())
+    {
+        return None;
+    }
+    scene.ready_for_picks();
+    (!cancel.cancelled()).then(|| RefineDone { source: job, scene: Arc::new(scene), mesh })
+}
+
 /// How many of their points the 3D view draws at most, unless the user said (Settings > Graphics): on the card, and on the processor.
 /// The same since the processor draws points side by side on every thread (`view3d::raster_points`): ten million took 24 ms there
 /// on 32 threads, three million 21.
 pub(crate) const DETAIL_CARD: usize = 10_000_000;
 pub(crate) const DETAIL_PROCESSOR: usize = 10_000_000;
 
-/// Caps made: of which model, for which box.
-type Capped = (Arc<Model>, (P3, P3), Arc<CapPicker>);
+/// A cap source follows the model and, when its geometry is refined, the scene that supplies its chord bands.
+#[derive(Clone)]
+struct CapOf {
+    model: Arc<Model>,
+    refined: Option<Weak<Scene>>,
+}
+
+impl CapOf {
+    fn same_scene(&self, other: &Self) -> bool {
+        match (&self.refined, &other.refined) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Weak::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+type Capped = (CapOf, (P3, P3), Arc<CapPicker>);
 
 /// The caps of a section box: of which model, cut from the solids found before where they are still the model's, and the box.
 struct CapJob {
-    model: Arc<Model>,
+    of: CapOf,
+    refined: Option<Arc<Scene>>,
     /// The 3D view whose box it is (none: the default `{3D}`).
     view: Option<Id>,
     source: Option<Arc<CapSource>>,
@@ -211,7 +282,7 @@ struct CapJob {
 }
 
 struct CapDone {
-    model: Arc<Model>,
+    of: CapOf,
     view: Option<Id>,
     source: Arc<CapSource>,
     cut: (P3, P3),
@@ -222,15 +293,18 @@ struct CapDone {
 fn build_caps(job: CapJob, cancel: &crate::view_worker::Cancel) -> Option<CapDone> {
     let source = match job.source {
         Some(source) => source,
-        None => Arc::new(CapSource::new_cancellable(&job.model, &|| cancel.cancelled())?),
+        None => Arc::new(match &job.refined {
+            Some(scene) => CapSource::from_scene_cancellable(scene, &job.of.model, &|| cancel.cancelled())?,
+            None => CapSource::new_cancellable(&job.of.model, &|| cancel.cancelled())?,
+        }),
     };
     if cancel.cancelled() {
         return None;
     }
-    let look = Look::of_3d_view(&job.model, job.view).with_section_box(Some(job.cut));
-    let caps = Arc::new(source.caps_in(&job.model, job.view.or_else(|| job.model.default_3d()), &look));
+    let look = Look::of_3d_view(&job.of.model, job.view).with_section_box(Some(job.cut));
+    let caps = Arc::new(source.caps_in(&job.of.model, job.view.or_else(|| job.of.model.default_3d()), &look));
     let caps = Arc::new(CapPicker::new(caps, &|| cancel.cancelled())?);
-    (!cancel.cancelled()).then_some(CapDone { model: job.model, view: job.view, source, cut: job.cut, caps })
+    (!cancel.cancelled()).then_some(CapDone { of: job.of, view: job.view, source, cut: job.cut, caps })
 }
 
 struct FitJob {
@@ -597,10 +671,10 @@ pub struct Orbit {
     pub(crate) chain_done: Option<bool>,
     /// What the section box's caps are cut from, and for which model; the caps last made, of which model and box; the worker
     /// that makes them, and what was asked of it.
-    cap_source: Option<(Arc<Model>, Arc<CapSource>)>,
+    cap_source: Option<(CapOf, Arc<CapSource>)>,
     caps: Option<Capped>,
     cap_worker: Option<crate::view_worker::Latest<CapJob, CapDone>>,
-    caps_requested: Option<(Arc<Model>, (P3, P3))>,
+    caps_requested: Option<(CapOf, (P3, P3))>,
     /// Fly mode, while the view flies (`fly.rs`); and whether the window holds the pointer for it.
     pub(crate) fly: Option<crate::fly::Fly>,
     pub(crate) fly_held: bool,
@@ -610,6 +684,11 @@ pub struct Orbit {
     painted_nodes: Option<(bool, u64)>,
     /// How many of those points it draws at most (Settings > Graphics): none for [`DETAIL_CARD`] or [`DETAIL_PROCESSOR`].
     pub(crate) detail_most: Option<u32>,
+    pub(crate) refines: bool,
+    still: Option<(RefineAt, f64)>,
+    refine_asked: Option<RefineJob>,
+    refine_worker: Option<crate::view_worker::Latest<RefineJob, RefineDone>>,
+    staged_refinement: Option<RefineDone>,
 }
 
 /// The next view's slot on the card.
@@ -691,6 +770,11 @@ impl Default for Orbit {
             stream: crate::stream::Stream::default(),
             painted_nodes: None,
             detail_most: None,
+            refines: !cfg!(test),
+            still: None,
+            refine_asked: None,
+            refine_worker: None,
+            staged_refinement: None,
         }
     }
 }
@@ -1073,6 +1157,8 @@ impl Orbit {
         self.worker.as_ref().is_some_and(Latest::busy)
             || self.fit_worker.as_ref().is_some_and(Latest::busy)
             || self.cap_worker.as_ref().is_some_and(Latest::busy)
+            || self.refine_worker.as_ref().is_some_and(Latest::busy)
+            || self.staged_refinement.is_some()
     }
 
     /// The picture background `b` names, as a texture, made once for each picture.
@@ -1128,6 +1214,10 @@ impl Orbit {
     pub(crate) fn suspend(&mut self) {
         self.pending_tab = None;
         self.cancel_placement_drag();
+        self.refine_worker = None;
+        self.refine_asked = None;
+        self.staged_refinement = None;
+        self.still = None;
         self.worker = None;
         self.requested = None;
         self.fit_worker = None;
@@ -1157,29 +1247,33 @@ impl Orbit {
     /// The caps of section box `cut` on `model`: those made already, else asked of the worker (with the solids found for a model
     /// they are still the solids of, so a box moved only cuts its faces again); none until they come back.
     pub(crate) fn caps_for(&mut self, ctx: &egui::Context, model: &Arc<Model>, cut: (P3, P3)) -> Option<Arc<CapPicker>> {
-        if let Some(done) = self.cap_worker.as_ref().and_then(crate::view_worker::Latest::take)
-            && done.view == self.view
-        {
-            self.cap_source = Some((Arc::clone(&done.model), done.source));
-            self.caps = Some((done.model, done.cut, done.caps));
-        }
+        let refined = self.scene.as_ref().filter(|(m, scene)| Arc::ptr_eq(m, model) && scene.refined_count() > 0).map(|(_, scene)| scene);
+        let of = CapOf { model: Arc::clone(model), refined: refined.map(Arc::downgrade) };
         let view = self.view;
-        let same = |m: &Arc<Model>| Arc::ptr_eq(m, model) || bimcraft_core::view3d::scene_kept_in(m, model, view);
-        if let Some((m, c, caps)) = &mut self.caps
-            && *c == cut
-            && same(m)
+        let same =
+            |other: &CapOf| other.same_scene(&of) && (Arc::ptr_eq(&other.model, model) || view3d::scene_kept_in(&other.model, model, view));
+        if let Some(done) = self.cap_worker.as_ref().and_then(crate::view_worker::Latest::take)
+            && done.view == view
+            && same(&done.of)
         {
-            *m = Arc::clone(model);
+            self.cap_source = Some((done.of.clone(), done.source));
+            self.caps = Some((done.of, done.cut, done.caps));
+        }
+        if let Some((held, c, caps)) = &mut self.caps
+            && *c == cut
+            && same(held)
+        {
+            *held = of;
             return Some(Arc::clone(caps));
         }
-        if !self.caps_requested.as_ref().is_some_and(|(m, c)| Arc::ptr_eq(m, model) && *c == cut) {
-            let source = self.cap_source.as_ref().filter(|(m, _)| same(m)).map(|(_, s)| Arc::clone(s));
-            let job = CapJob { model: Arc::clone(model), view: self.view, source, cut };
-            self.caps_requested = Some((Arc::clone(model), cut));
+        if !self.caps_requested.as_ref().is_some_and(|(held, c)| held.same_scene(&of) && Arc::ptr_eq(&held.model, model) && *c == cut) {
+            let source = self.cap_source.as_ref().filter(|(held, _)| same(held)).map(|(_, s)| Arc::clone(s));
+            let job = CapJob { of: of.clone(), view, source, refined: refined.cloned(), cut };
+            self.caps_requested = Some((of, cut));
             if cfg!(test) {
                 let done = build_caps(job, &crate::view_worker::Cancel::default())?;
-                self.cap_source = Some((Arc::clone(&done.model), done.source));
-                self.caps = Some((done.model, done.cut, Arc::clone(&done.caps)));
+                self.cap_source = Some((done.of.clone(), done.source));
+                self.caps = Some((done.of, done.cut, Arc::clone(&done.caps)));
                 return Some(done.caps);
             }
             let wake = ctx.clone();
@@ -1246,6 +1340,9 @@ impl Orbit {
                     fit: self.camera.is_none(),
                 };
                 if !current {
+                    self.refine_worker = None;
+                    self.refine_asked = None;
+                    self.still = None;
                     self.last = self.scene.take().or_else(|| self.last.take());
                     self.mesh = None;
                     self.picker = None;
@@ -1550,6 +1647,99 @@ impl Orbit {
         // The hand, the wheel and the 3D mouse have let the camera be.
         let settled = self.drag.is_none() && self.glide.is_none() && input.wheel == 0.0 && input.pinch == 1.0 && input.motion.is_none();
         Nav { cam, settled, selected_box }
+    }
+
+    /// Update the refinement for the settled camera before taking the snapshot used to draw.
+    pub(crate) fn refine(
+        &mut self,
+        ctx: &egui::Context,
+        model: &Arc<Model>,
+        settled: Option<(Camera, Option<(P3, P3)>)>,
+        may_swap: bool,
+        card: &mut crate::gpu::Card,
+        card_ready: bool,
+    ) {
+        let job = settled.filter(|_| self.refines).and_then(|(cam, cut)| {
+            let (current, scene) = self.scene.as_ref().filter(|(m, _)| Arc::ptr_eq(m, model))?;
+            Some(RefineJob {
+                model: Arc::clone(current),
+                scene: Arc::clone(scene),
+                view: self.view,
+                at: RefineAt { cam, cut, card: card_ready },
+            })
+        });
+        if self.refine_asked.as_ref().is_some_and(|asked| job.as_ref().is_none_or(|job| !asked.same(job))) {
+            self.refine_worker = None;
+            self.refine_asked = None;
+        }
+        if self.staged_refinement.as_ref().is_some_and(|done| job.as_ref().is_none_or(|job| !done.source.same(job)))
+            && let Some(done) = self.staged_refinement.take()
+            && let (Some(Ok(mesh)), Some(gpu)) = (done.mesh, &mut card.gpu)
+        {
+            gpu.cancel_upload_for(&mesh);
+        }
+        let Some(job) = job else {
+            self.still = None;
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        if self.still.is_none_or(|(at, _)| at != job.at) {
+            self.still = Some((job.at, now));
+        }
+        let elapsed = now - self.still.map_or(now, |(_, since)| since);
+        if elapsed < SETTLE {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(SETTLE - elapsed));
+            return;
+        }
+        if self.refine_asked.is_none() {
+            let wake = ctx.clone();
+            let worker =
+                self.refine_worker.get_or_insert_with(|| crate::view_worker::Latest::new(refine_scene, move || wake.request_repaint()));
+            worker.request(job.clone());
+            self.refine_asked = Some(job.clone());
+        }
+        if let Some(worker) = &self.refine_worker {
+            let _ = worker.start();
+            let _ = worker.take_error();
+            if worker.busy() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            if let Some(done) = worker.take().filter(|done| done.source.same(&job)) {
+                self.staged_refinement = Some(done);
+            }
+        }
+        if !may_swap {
+            return;
+        }
+        let Some(done) = self.staged_refinement.take() else { return };
+        if !cfg!(test)
+            && let (Some(Ok(mesh)), Some(gpu)) = (&done.mesh, card.gpu.as_mut().filter(|_| card_ready))
+        {
+            if gpu.hold_for(self.slot) {
+                self.shown = None;
+            }
+            let beside = self.mesh.as_ref().and_then(|(_, mesh)| mesh.as_ref().ok()).is_some_and(|old| gpu.holds_mesh(old));
+            match beside.then(|| gpu.prepare_upload_beside(ctx, mesh)) {
+                Some(Ok(true)) | None => {}
+                Some(Ok(false)) => {
+                    self.staged_refinement = Some(done);
+                    return;
+                }
+                // Retry alone through the regular upload path.
+                Some(Err(_)) => gpu.cancel_upload_for(mesh),
+            }
+        }
+        self.extent = done.scene.bounds();
+        self.mesh = done.mesh.map(|mesh| (Arc::clone(model), mesh));
+        if self.mesh.is_none() {
+            self.requested = None;
+        }
+        self.refine_asked = Some(RefineJob { scene: Arc::clone(&done.scene), ..job });
+        self.scene_generation = self.scene_generation.wrapping_add(1);
+        self.scene = Some((Arc::clone(model), done.scene));
+        self.shown = None;
+        self.picker = None;
+        ctx.request_repaint();
     }
 
     /// The mesh the card draws the picture from, where the card is `ready` and the mesh is made: put on the card off the
@@ -2393,6 +2583,16 @@ impl BimApp {
         let boxed_ids = selected_box
             .filter(|_| sketch_z.is_none() && self.roof_edge_edit.is_none())
             .map(|(from, to)| scene.in_box(&cam, px(from), px(to), to.x < from.x, &o.look(&model)));
+        let section_box = reboxed.or(boxed);
+        let moving = !settled || o.select.is_some() || reboxed.is_some();
+        let may_swap =
+            !response.clicked() && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.key_pressed(egui::Key::Tab));
+        o.refine(ui.ctx(), &model, (!moving).then_some((cam, section_box)), may_swap, &mut self.card, card_ready);
+        let Some((_, scene)) = &o.scene else { return };
+        let drawn = Arc::clone(scene);
+        let scene = &*drawn;
+        let fresh = o.shows(&model);
+        let surface = |picker: &Option<Picker>, cam: &Camera, at: Pos2| picker.as_ref()?.surface(fresh.then_some(scene), cam, px(at));
         // On the card when the user asked for it and it can draw what the view shows; else on the processor.
         let mesh = match o.card_mesh(ui.ctx(), &mut self.card, card_ready) {
             OnCard::Loading => {
@@ -2406,12 +2606,10 @@ impl BimApp {
                 mesh
             }
         };
-        let section_box = reboxed.or(boxed);
         let look3 = o.look(&model).with_section_box(section_box);
         let cut_now = section_box.filter(|_| self.cut_fills_3d && look3.style() != VisualStyle::Wireframe);
         let caps = cut_now.and_then(|cut| o.caps_for(ui.ctx(), &model, cut));
         // The processor's temporary half-resolution picture leaves the caps hollow while a grip moves.
-        let moving = !settled || o.select.is_some() || reboxed.is_some();
         let scale = if moving { PictureScale::Half } else { PictureScale::Full };
         let shown_caps = caps.as_deref().filter(|_| scale.is_full() || mesh.is_some() && self.card.gpu.is_some());
         let reach = f64::from(PICK) * f64::from(ppp);
@@ -3453,6 +3651,48 @@ mod edits {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn refine3d_discards_a_worker_result_for_a_camera_that_moved() {
+        let mut s = bimcraft_core::engine::Session::new();
+        s.script(
+            r#"family {"name":"Drum", "types":{"T":{}}, "forms":[{"sketch":[{"centre":[0,0],"radius":800}],"to":2000}]}
+               component {"family":"Drum","type":"T","at":[0,0]}"#,
+        )
+        .unwrap();
+        let model = s.model;
+        let scene = Arc::new(Scene::new(&model));
+        let near = Camera { target: [0.0, 0.0, 1000.0], azimuth: -90.0, elevation: 0.0, scale: 2.0, width: 400, height: 300, lens: None };
+        let far = Camera { target: [50_000.0, 0.0, 1000.0], ..near };
+        let mut orbit = Orbit { refines: true, scene: Some((Arc::clone(&model), Arc::clone(&scene))), ..Orbit::default() };
+        let ctx = egui::Context::default();
+        let mut card = crate::gpu::Card::default();
+        let (entered, enter) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        orbit.refine_worker = Some(crate::view_worker::Latest::new(
+            move |job, cancel| {
+                // Hold a completed result to exercise the generation check on arrival.
+                let made = refine_scene(job, cancel);
+                entered.send(made.is_some()).ok()?;
+                wait.recv_timeout(Duration::from_secs(20)).ok()?;
+                made
+            },
+            || {},
+        ));
+        let mut frame = |time, cam| {
+            let mut output = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                orbit.refine(ui.ctx(), &model, Some((cam, None)), true, &mut card, false);
+            });
+            output.textures_delta.clear();
+        };
+        frame(0.0, near);
+        frame(0.5, near);
+        assert!(enter.recv_timeout(Duration::from_secs(20)).unwrap(), "the close camera made a refinement");
+        frame(0.6, far);
+        release.send(()).unwrap();
+        frame(1.0, far);
+        assert!(Arc::ptr_eq(&orbit.scene.unwrap().1, &scene));
+    }
 
     #[test]
     fn after_an_edit_the_worker_brings_the_last_scene_up_to_date_and_draws_the_whole_scene_s_picture() {
