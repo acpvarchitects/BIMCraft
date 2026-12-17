@@ -91,12 +91,11 @@ fn a_primary_drag_orbits_about_the_point_under_the_pointer_where_it_began() {
 #[test]
 fn the_triad_the_cube_and_home_turn_the_family_s_3d() {
     let (mut h, _) = opened();
-    let pane = h.state().view_rect;
     // The navigation bar's corner, with Home and the switch between the triad and the cube in it, and the widget left of it.
-    let nav = pane.right_top() + vec2(-46.0, 14.0);
+    let nav = h.state().nav_corner(h.state().pane);
     let (home, switch) = (nav + vec2(16.0, 15.0), nav + vec2(16.0, 41.0));
     let top = h.state().active_family().unwrap().orbit.triad_at(End::PlusZ, nav).expect("the triad shows");
-    assert!(pane.contains(top) && top.x < nav.x, "left of the bar: {top:?}");
+    assert!(h.state().pane.contains(top) && top.x < nav.x, "left of the bar: {top:?}");
     click_at(&mut h, top);
     assert!(triad::looks_from(&camera(&h), End::PlusZ), "seen from the top: {:?}", camera(&h));
     click_at(&mut h, home);
@@ -213,8 +212,7 @@ fn viewcube_zones_screenshots() {
 #[test]
 fn the_cube_s_edges_and_corners_look_from_between_its_faces() {
     let (mut h, _) = opened();
-    let pane = h.state().view_rect;
-    let nav = pane.right_top() + vec2(-46.0, 14.0);
+    let nav = h.state().nav_corner(h.state().pane);
     let (home, switch) = (nav + vec2(16.0, 15.0), nav + vec2(16.0, 41.0));
     click_at(&mut h, switch);
     assert!(h.state().active_family().unwrap().orbit.cube, "the cube");

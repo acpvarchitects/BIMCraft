@@ -555,6 +555,8 @@ pub struct Orbit {
     pub(crate) triad: crate::triad::Over,
     /// Whether the corner shows the navigation cube in place of the triad (the nav bar's button turns it).
     pub(crate) cube: bool,
+    /// How far above its view the corner's widgets may stand (a family's view has its tabs' strip over its top, and the bar rises into it).
+    pub(crate) up: f32,
     /// What the Aligned Dimension tool has picked in the 3D view so far: its references, before a click places its line.
     pub(crate) dim3: Vec<Ref3>,
     placement_drag: Option<PlacementDrag>,
@@ -651,6 +653,7 @@ impl Default for Orbit {
             wall_base: None,
             triad: Default::default(),
             cube: false,
+            up: 0.0,
             dim3: Vec::new(),
             placement_drag: None,
             opening: None,

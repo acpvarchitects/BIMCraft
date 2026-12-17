@@ -146,7 +146,7 @@ pub mod fills;
 mod fixtures;
 #[cfg(test)]
 mod flip_tests;
-mod font;
+pub mod font;
 #[cfg(test)]
 mod formula_visibility_tests;
 pub mod framing;

@@ -2894,7 +2894,12 @@ impl BimApp {
         self.canvas.track(ui, &response);
         // As the project's 3D view has it: the navigation bar (Home, and the switch between the triad and the cube) at the top right
         // and the triad or the cube left of it; all are laid over the view, so a click on either is theirs.
-        let corner = pane.right_top() + vec2(-46.0, 14.0);
+        // The strip of tabs and the Options Bar's row sit over the top of the view's own rectangle, which is drawn below them: the bar
+        // stands at the top of the whole pane, as the project's 3D view's does.
+        let top = if (pane.top() - self.view_rect.top()).abs() < 1.0 { self.pane.top().min(pane.top()) } else { pane.top() };
+        let whole = pane.with_min_y(top);
+        ed.orbit.up = pane.top() - top;
+        let corner = self.nav_corner(whole);
         let bar = Rect::from_min_size(corner, vec2(32.0, 56.0));
         let device = self.space_mouse.as_ref().and_then(crate::spacemouse::SpaceMouse::motion);
         let input = ed.orbit.input(ui, pane, &response, corner, device);
@@ -2903,6 +2908,7 @@ impl BimApp {
         let base = Arc::clone(&self.session.model);
         ed.stage_3d(&base);
         let p = ui.painter_at(pane);
+        let nav_p = ui.painter_at(whole);
         let Some(model) = ed.scene3d.as_ref().map(|s| Arc::clone(&s.model)) else {
             p.rect_filled(pane, 0.0, crate::canvas::color(bimcraft_core::render::PAPER));
             return;
@@ -3177,7 +3183,7 @@ impl BimApp {
         {
             self.status = Status { text: e, error: true };
         }
-        p.rect(bar, 6.0, crate::style::pal().surface, egui::Stroke::new(1.0, crate::style::pal().border), egui::StrokeKind::Inside);
+        nav_p.rect(bar, 6.0, crate::style::pal().surface, egui::Stroke::new(1.0, crate::style::pal().border), egui::StrokeKind::Inside);
         ui.scope_builder(UiBuilder::new().max_rect(bar.shrink(3.0)).layout(egui::Layout::top_down(egui::Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             if icon_button(ui, Icon::View3D, "Home View").clicked() {
@@ -3188,6 +3194,6 @@ impl BimApp {
                 ed.orbit.cube = !ed.orbit.cube;
             }
         });
-        ed.orbit.triad_draw(&p, pane, corner, &cam);
+        ed.orbit.triad_draw(&nav_p, pane, corner, &cam);
     }
 }

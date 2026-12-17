@@ -1688,7 +1688,7 @@ fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, 
         _ => vec![label.to_string()],
     };
     let width = lines.iter().map(|l| wide(l)).fold(0.0, f32::max) + 12.0;
-    let (rect, r) = ui.allocate_exact_size(vec2(width.max(54.0), 60.0), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(width.max(54.0), 64.0), Sense::click());
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(WidgetType::Button, enabled, active, &label));
     let (fill, stroke, mut ink) = match (active, r.hovered() && enabled) {
@@ -1703,7 +1703,7 @@ fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, 
     let stroke = if r.has_focus() { style::focus_ring() } else { stroke };
     let p = ui.painter();
     p.rect(rect, 6.0, fill, stroke, StrokeKind::Inside);
-    icons::paint(p, icon, Rect::from_center_size(rect.center_top() + vec2(0.0, 18.0), vec2(32.0, 32.0)), ink);
+    icons::paint(p, icon, Rect::from_center_size(rect.center_top() + vec2(0.0, 17.0), vec2(32.0, 32.0)), ink);
     let text = match (active, enabled) {
         (true, _) => style::on_accent(),
         (false, true) => pal().text,
@@ -1711,7 +1711,7 @@ fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, 
     };
     let text = own.filter(|_| enabled).unwrap_or(text);
     for (i, line) in lines.iter().enumerate() {
-        p.text(rect.center_top() + vec2(0.0, 40.0 + 13.0 * i as f32), Align2::CENTER_CENTER, line, font.clone(), text);
+        p.text(rect.center_top() + vec2(0.0, 39.0 + 12.5 * i as f32), Align2::CENTER_CENTER, line, font.clone(), text);
     }
     if ribbon::editing_tools() {
         return edit_tool(ui, r, rect, name);

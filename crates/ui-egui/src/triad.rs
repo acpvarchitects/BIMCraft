@@ -81,7 +81,7 @@ impl Orbit {
     pub(crate) fn triad_input(&mut self, ui: &Ui, view: Rect, nav: Pos2) -> Option<Ask> {
         self.triad = Over::default();
         let cam = self.camera?;
-        let rect = Self::triad_rect(view, nav)?;
+        let rect = Self::triad_rect(view.with_min_y(view.top() - self.up), nav)?;
         // Over the view's widget, which senses clicks and drags: both are the triad's here and not the view's.
         let response = ui.interact(rect, ui.id().with("triad"), Sense::click_and_drag());
         if self.cube {
@@ -151,12 +151,12 @@ impl Orbit {
     /// The triad drawn on `p` over the 3D view in `view` (its navigation bar's corner at `nav`), as the camera `cam` shows it, the
     /// farthest end first, and what hovering it names.
     pub(crate) fn triad_draw(&self, p: &Painter, view: Rect, nav: Pos2, cam: &Camera) {
-        let Some(rect) = Self::triad_rect(view, nav) else { return };
+        let Some(rect) = Self::triad_rect(view.with_min_y(view.top() - self.up), nav) else { return };
         let over = self.triad;
         let ink = canvas_pal();
         let middle = rect.center();
         if self.cube {
-            self.cube_draw(p, rect, &cam);
+            self.cube_draw(p, rect, cam);
             return;
         }
         // A faint ground under it, firmer while the pointer is over it, so the axes read on any model behind.
@@ -214,11 +214,34 @@ impl Orbit {
                 ink.panel
             };
             p.add(egui::Shape::convex_polygon(points.clone(), fill, Stroke::NONE));
-            // The name stands upright in the middle of the face, where it faces the viewer squarely enough to read: text turned with the
-            // face is resampled and comes out blurred, upright it is drawn sharp.
-            if face.depth > 0.3 {
+            // The name lies on the face as Vibri's cube shows it: its glyphs' corners are carried to where the face's plane puts
+            // them, so it turns and shortens with the face.
+            if face.depth > 0.2 {
                 let name = tc("side", face.side.name()).to_uppercase();
-                p.text(at(face.normal).round(), Align2::CENTER_CENTER, name, FontId::proportional(10.0), ink.text);
+                let n = face.normal;
+                let right = if n[2].abs() > 0.5 { [1.0, 0.0, 0.0] } else { [-n[1], n[0], 0.0] };
+                let down = if n[2] > 0.5 {
+                    [0.0, -1.0, 0.0]
+                } else if n[2] < -0.5 {
+                    [0.0, 1.0, 0.0]
+                } else {
+                    [0.0, 0.0, -1.0]
+                };
+                // Drawn as strokes (the lettering of drawings, `font.rs`) and not as a bitmap: lines carried onto the face's plane
+                // stay sharp where glyphs from an atlas, shrunk or skewed, smear.
+                let height = 7.0;
+                let (w, y0) = (bimcraft_core::font::width(&name, height), height / 2.0);
+                let stroke = Stroke::new(1.1, ink.text);
+                for line in bimcraft_core::font::strokes(&name, -w / 2.0, y0, height) {
+                    let points: Vec<Pos2> = line
+                        .iter()
+                        .map(|&(x, y)| {
+                            let (x, y) = (f64::from(x / HALF), f64::from(y / HALF));
+                            at([n[0] + right[0] * x + down[0] * y, n[1] + right[1] * x + down[1] * y, n[2] + right[2] * x + down[2] * y])
+                        })
+                        .collect();
+                    p.add(egui::Shape::line(points, stroke));
+                }
             }
         }
         // Each edge once, so two faces' shared one is not doubled.
@@ -256,7 +279,7 @@ impl Orbit {
     /// Where `end` shows on screen in the 3D view as last drawn (its navigation bar's corner at `nav`).
     #[cfg(test)]
     pub(crate) fn triad_at(&self, end: End, nav: Pos2) -> Option<Pos2> {
-        let (cam, rect) = (self.camera?, Self::triad_rect(self.rect, nav)?);
+        let (cam, rect) = (self.camera?, Self::triad_rect(self.rect.with_min_y(self.rect.top() - self.up), nav)?);
         let p = triad::layout(&cam).into_iter().find(|p| p.end == end)?;
         Some(rect.center() + vec2(p.x as f32, p.y as f32) * RADIUS)
     }
@@ -265,7 +288,7 @@ impl Orbit {
     /// at `nav`).
     #[cfg(test)]
     pub(crate) fn cube_at(&self, point: [f64; 3], nav: Pos2) -> Option<Pos2> {
-        let (cam, rect) = (self.camera?, Self::triad_rect(self.rect, nav)?);
+        let (cam, rect) = (self.camera?, Self::triad_rect(self.rect.with_min_y(self.rect.top() - self.up), nav)?);
         let (x, y) = triad::cube_project(&cam, point);
         Some(rect.center() + vec2(x as f32, y as f32) * HALF)
     }
@@ -273,7 +296,7 @@ impl Orbit {
     /// A point on the triad's square that no end is near, for a click on its empty space.
     #[cfg(test)]
     pub(crate) fn triad_empty(&self, nav: Pos2) -> Option<Pos2> {
-        let (cam, rect) = (self.camera?, Self::triad_rect(self.rect, nav)?);
+        let (cam, rect) = (self.camera?, Self::triad_rect(self.rect.with_min_y(self.rect.top() - self.up), nav)?);
         let placed = triad::layout(&cam);
         // The square's corners, which the circle of the axes leaves clear.
         let (far, d) = (f64::from(REACH * 2.0 / RADIUS), SIZE / 2.0 - 4.0);
