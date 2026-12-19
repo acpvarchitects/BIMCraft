@@ -53,7 +53,13 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
         return Some(Hiding::default());
     }
     let Some((cam, clip)) = section_camera(m, id, view) else { return Some(Hiding::default()) };
-    let scene = Scene::section_cancellable(m, (&w.solids, &w.ranges, &w.placed, &w.boxes), &cam, &clip, &look, cancelled)?;
+    let scene = Scene::section_cancellable(
+        m,
+        (&w.solids, &w.ranges, &w.placed, &w.boxes),
+        (&cam, &clip, super::section_fine_of(m, id, view)),
+        &look,
+        cancelled,
+    )?;
     let frame = Frame::of(&v);
     let solids = scene
         .opaque_in_section(&look)

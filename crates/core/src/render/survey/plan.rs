@@ -18,7 +18,7 @@ use crate::view_range::PlanRange;
 use crate::view3d::P3;
 use crate::walls::{Plane, convex_pieces};
 
-use super::super::Drawing;
+use super::super::{Crop, Drawing};
 
 pub(in crate::render) type Bounds = [P2; 2];
 
@@ -33,16 +33,16 @@ impl Surface {
         (ring.len() >= 3 && geom::area(&ring).abs() > 1e-6).then(|| Self { bounds: bounds(&ring), ring, plane })
     }
 
-    pub(in crate::render) fn from_triangle(triangle: [P3; 3], heights: RangeInclusive<f64>, crop: Option<Bounds>) -> Option<Self> {
+    pub(in crate::render) fn from_triangle(triangle: [P3; 3], heights: RangeInclusive<f64>, crop: Option<Crop>) -> Option<Self> {
         let plane = Plane::of(&triangle)?;
         let ring = triangle.map(|p| P2(p[0], p[1]));
         let ring = geom::clip(&ring, |p| plane.at(p) - heights.start());
         let ring = geom::clip(&ring, |p| heights.end() - plane.at(p));
-        let ring = if let Some([a, b]) = crop {
-            let ring = geom::clip(&ring, |p| p.0 - a.0);
-            let ring = geom::clip(&ring, |p| b.0 - p.0);
-            let ring = geom::clip(&ring, |p| p.1 - a.1);
-            geom::clip(&ring, |p| b.1 - p.1)
+        let ring = if let Some(crop) = crop {
+            let ring = geom::clip(&ring, |p| crop.framed(p).0 - crop.lo.0);
+            let ring = geom::clip(&ring, |p| crop.hi.0 - crop.framed(p).0);
+            let ring = geom::clip(&ring, |p| crop.framed(p).1 - crop.lo.1);
+            geom::clip(&ring, |p| crop.hi.1 - crop.framed(p).1)
         } else {
             ring
         };
@@ -65,6 +65,10 @@ pub(in crate::render) struct Areas {
 }
 
 impl Areas {
+    pub(in crate::render) fn is_empty(&self) -> bool {
+        self.visible.is_empty()
+    }
+
     pub(in crate::render) fn ids(&self) -> BTreeSet<Id> {
         self.visible.iter().map(|(id, ..)| *id).collect()
     }
@@ -176,7 +180,7 @@ fn can_cover(m: &Model, e: &Element, level: Guid, range: &PlanRange) -> bool {
 pub(in crate::render) struct Projection<'a> {
     pub(in crate::render) level: Guid,
     pub(in crate::render) range: PlanRange,
-    pub(in crate::render) crop: Option<Bounds>,
+    pub(in crate::render) crop: Option<Crop>,
     pub(in crate::render) look: &'a Look,
     pub(in crate::render) detail: Detail,
     pub(in crate::render) up: bool,
@@ -350,7 +354,7 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
     }
     let look = Look::of(m, key);
     let range = m.shown_range(key);
-    let crop = m.shown_crop(key);
+    let crop = Crop::of(m, key);
     let projection = Projection { level, range, crop, look: &look, detail: super::super::detail_of(m, key), up: false };
     let rooms = Rooms::new(m);
     let mut patches = Vec::new();

@@ -13,14 +13,15 @@ use bimcraft_core::model::{
     Clearance, Column, Component, DEFAULT_HEIGHT, DimKind, Dimension, Element, Extrusion, Face, Floor, Id, Landing, Line, MAX_COORD, Mass,
     Model, Ramp, Reference, Roof, Section, Spot, Stair, TOL, Tag, Wall,
 };
+use bimcraft_core::project_geometry::{self, Candidate};
 use bimcraft_core::render::{self, Drawing, Prim, Rgb, View};
 use bimcraft_core::snap::{self, Found, Kind, Reach, Snaps};
 use bimcraft_core::view3d::shape_snap_plan;
 use bimcraft_core::walls::{self, Axis};
-use bimcraft_core::{floor_outline_faces, opening_of, roof_footprint};
+use bimcraft_core::{floor_outline_faces, opening_of};
 use egui::{
-    Align, Align2, Color32, ColorImage, Event, FontId, Key, Layout, Mesh, Modifiers, Painter, PointerButton, Pos2, Rect, Response, Sense,
-    Shape, Stroke, StrokeKind, TextEdit, TextureHandle, TextureId, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Align2, Color32, ColorImage, Event, FontId, Key, Layout, Mesh, Modifiers, Painter, PointerButton, Pos2, Rect, Response, Role,
+    Sense, Shape, Stroke, StrokeKind, TextEdit, TextureHandle, TextureId, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use serde_json::{Value, json};
 
@@ -28,8 +29,8 @@ use crate::draw;
 use crate::icons::Icon;
 use crate::lang::{t, tf};
 use crate::properties::number;
-use crate::style::{GuideInk, GuideStyle, canvas_pal, guide_ink, pal};
-use crate::{BimApp, Sheet, Status, Tool, icon_button, top_params};
+use crate::style::{GuideInk, GuideStyle, canvas_pal, guide_ink, lit_pal, pal};
+use crate::{BimApp, JoinMode, Sheet, Status, Tool, icon_button, top_params};
 
 /// How near the cursor an element is picked, in px.
 pub(crate) const PICK: f32 = 6.0;
@@ -56,8 +57,8 @@ struct Camera {
 /// A drag with the primary button.
 #[derive(Clone, Copy, Debug)]
 enum Drag {
-    /// Moving the selection, from the model point first pressed.
-    Move(P2),
+    /// Moving the selection, from where the press snapped.
+    Move { base: P2 },
     /// A selection box, from the pixel first pressed.
     Box((f32, f32)),
 }
@@ -90,6 +91,22 @@ pub(crate) struct PlanCache {
     work: PlanWork,
     /// What each room lit so far covers, of the model it was found in.
     outlines: Option<(Weak<Model>, HashMap<Id, RoomOutline>)>,
+    /// What the drawing shown was drawn of, for the next of the same view after an edit to draw again only what it changed.
+    kept: Kept,
+    /// The drawing shown left out points of scans' indexes not read yet (`render::from_cache`), and the drawing asked of the
+    /// worker to draw it whole, reading them: asked once for each.
+    partial: bool,
+    completing: Option<(Weak<Model>, Id, View, bool)>,
+}
+
+/// What a drawing was drawn of. A copy of a canvas draws its own whole first.
+#[derive(Default)]
+struct Kept(Option<render::PlanKept>);
+
+impl Clone for Kept {
+    fn clone(&self) -> Self {
+        Kept(None)
+    }
 }
 
 /// What a room covers in plan, and whether it is bounded.
@@ -101,7 +118,8 @@ struct PlanJob {
     level: Id,
     view: View,
     ceiling: bool,
-    pipeline: Arc<crate::retained::Pipeline>,
+    /// The card's pipeline, to make the drawing's triangles for; none in the window drawn on the processor.
+    pipeline: Option<Arc<crate::retained::Pipeline>>,
     look: crate::retained::Look,
     selected: Vec<Id>,
     hovered: Option<Id>,
@@ -112,25 +130,34 @@ struct PlanDone {
     level: Id,
     view: View,
     ceiling: bool,
+    attached: usize,
     drawing: Arc<Drawing>,
+    kept: render::PlanKept,
     made: Option<crate::retained::Made>,
 }
 
 fn plan_job(job: PlanJob, cancel: &crate::view_worker::Cancel) -> Option<PlanDone> {
     let PlanJob { model, level, view, ceiling, pipeline, look, selected, hovered } = job;
-    let drawing = Arc::new(if ceiling {
-        render::draw_ceiling_cancellable(&model, level, view, &|| cancel.cancelled())?
-    } else {
-        render::draw_cancellable(&model, level, view, &|| cancel.cancelled())?
-    });
+    let attached = attached(&model);
+    // A view moved is drawn whole; what it is drawn of is kept for an edit to draw again from.
+    let (drawing, kept) = render::draw_near_kept_cancellable(&model, level, view, ceiling, None, &|| cancel.cancelled())?;
+    let drawing = Arc::new(drawing);
     if cancel.cancelled() {
         return None;
     }
-    let made = crate::retained::make(&pipeline, Arc::clone(&drawing), look, &selected, hovered, &|| cancel.cancelled());
+    let made = match &pipeline {
+        Some(pipeline) => crate::retained::make(pipeline, Arc::clone(&drawing), look, &selected, hovered, &|| cancel.cancelled()),
+        None => None,
+    };
     if cancel.cancelled() {
         return None;
     }
-    Some(PlanDone { model: Arc::downgrade(&model), level, view, ceiling, drawing, made })
+    Some(PlanDone { model: Arc::downgrade(&model), level, view, ceiling, attached, drawing, kept, made })
+}
+
+/// How many of the model's scans have their index open: a drawing made before one was opened is made again.
+fn attached(model: &Model) -> usize {
+    model.clouds.values().filter(|c| c.indexed().is_some()).count()
 }
 
 /// A copy of a canvas asks for its own.
@@ -143,25 +170,101 @@ impl Clone for PlanWork {
     }
 }
 
-type PlanShot = (Weak<Model>, Id, View, bool, Arc<Drawing>);
+/// A drawing shown: of which model, level, view, plan or ceiling, with how many scans' indexes open.
+type PlanShot = (Weak<Model>, Id, View, bool, usize, Arc<Drawing>);
 
 impl PlanCache {
+    /// The drawing of a view at `view`: the one shown, or made now of the points of scans' indexes read already, the rest asked
+    /// of a worker ([`PlanCache::complete`]).
     pub(crate) fn drawing(&mut self, model: &Arc<Model>, level: Id, view: View, ceiling: bool) -> Arc<Drawing> {
-        if let Some((m, id, v, up, drawing)) = &self.shown
+        let open = attached(model);
+        if let Some((m, id, v, up, n, drawing)) = &self.shown
             && m.ptr_eq(&Arc::downgrade(model))
             && *id == level
             && *v == view
             && *up == ceiling
+            && *n == open
         {
             return Arc::clone(drawing);
         }
-        let drawing = Arc::new(if ceiling { render::draw_ceiling(model, level, view) } else { render::draw(model, level, view) });
-        self.shown = Some((Arc::downgrade(model), level, view, ceiling, Arc::clone(&drawing)));
+        // Drawn again from the drawing shown where it is of the same view: what an edit changed, and what is near it. Not from one
+        // that left points of scans' indexes out, or was made with other indexes open: its scans would be kept as they were.
+        let from = !self.partial && self.shown.as_ref().is_some_and(|(.., n, _)| *n == open);
+        let before = self.kept.0.take().filter(|_| from);
+        let ((drawing, kept), missing) = render::from_cache(|| render::draw_near_kept(model, level, view, ceiling, before));
+        let drawing = Arc::new(drawing);
+        self.kept = Kept(Some(kept));
+        self.partial = missing > 0;
+        self.shown = Some((Arc::downgrade(model), level, view, ceiling, open, Arc::clone(&drawing)));
         drawing
     }
 
+    /// Where the drawing shown of a view at `view` left out points of scans' indexes not read yet, the same drawing asked of the
+    /// worker, which reads them, and shown once it comes: the cache is then warm, and the next drawings are whole at once.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn complete(
+        &mut self,
+        ctx: &egui::Context,
+        model: &Arc<Model>,
+        level: Id,
+        view: View,
+        ceiling: bool,
+        pipeline: Option<&Arc<crate::retained::Pipeline>>,
+        look: crate::retained::Look,
+    ) -> Option<Arc<Drawing>> {
+        if !self.partial {
+            return None;
+        }
+        let weak = Arc::downgrade(model);
+        if let Some(done) = self.work.0.as_ref().and_then(crate::view_worker::Latest::take)
+            && done.model.ptr_eq(&weak)
+            && (done.level, done.view, done.ceiling) == (level, view, ceiling)
+        {
+            self.shown = Some((done.model, level, view, ceiling, done.attached, Arc::clone(&done.drawing)));
+            self.kept = Kept(Some(done.kept));
+            self.completing = None;
+            match done.made {
+                Some(made) => self.retained.adopt(made),
+                None => self.retained = Default::default(),
+            }
+            self.partial = false;
+            ctx.request_repaint();
+            return Some(done.drawing);
+        }
+        // Only a view that stands still: one that moves asks for its drawings anyway.
+        let still = self.shown.as_ref().is_some_and(|(m, id, v, up, ..)| m.ptr_eq(&weak) && *id == level && *v == view && *up == ceiling);
+        if !still {
+            return None;
+        }
+        let asked = self.completing.as_ref().is_some_and(|(m, id, v, up)| m.ptr_eq(&weak) && *id == level && *v == view && *up == ceiling);
+        let wake = ctx.clone();
+        let worker = self.work.0.get_or_insert_with(|| crate::view_worker::Latest::new(plan_job, move || wake.request_repaint()));
+        if !asked {
+            let (selected, hovered) = self.retained.tints();
+            worker.request(PlanJob {
+                model: Arc::clone(model),
+                level,
+                view,
+                ceiling,
+                pipeline: pipeline.cloned(),
+                look,
+                selected,
+                hovered,
+            });
+            self.completing = Some((weak, level, view, ceiling));
+        }
+        // A worker that fails leaves the drawing as it is, its points read on the next one.
+        let _ = worker.start();
+        let _ = worker.take_error();
+        if worker.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        None
+    }
+
     /// The drawing to show of a view at `view` on a card: the last whole one, while a worker makes the one for `view`, so that moving never
-    /// waits for a plan. Only what the view moved over waits: another level, or an edit, is made here, and shows at once.
+    /// waits for a plan. Only what the view moved over waits: another level, or an edit, is made here, and shows at once. Without a
+    /// `pipeline` (the window drawn on the processor) the worker makes the drawing alone.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn moving(
         &mut self,
@@ -170,7 +273,7 @@ impl PlanCache {
         level: Id,
         view: View,
         ceiling: bool,
-        pipeline: &Arc<crate::retained::Pipeline>,
+        pipeline: Option<&Arc<crate::retained::Pipeline>>,
         look: crate::retained::Look,
     ) -> Arc<Drawing> {
         // Whether it was idle first: then what it finished is all there is, and nothing can come after asking.
@@ -179,16 +282,19 @@ impl PlanCache {
             && done.model.ptr_eq(&Arc::downgrade(model))
             && (done.level, done.ceiling) == (level, ceiling)
         {
-            self.shown = Some((done.model, level, done.view, ceiling, done.drawing));
+            self.shown = Some((done.model, level, done.view, ceiling, done.attached, done.drawing));
+            self.kept = Kept(Some(done.kept));
             match done.made {
                 Some(made) => self.retained.adopt(made),
                 None => self.retained = Default::default(),
             }
+            self.partial = false;
         }
+        let open = attached(model);
         let Some(drawing) = self
             .shown
             .as_ref()
-            .filter(|(m, id, _, up, _)| m.ptr_eq(&Arc::downgrade(model)) && *id == level && *up == ceiling)
+            .filter(|(m, id, _, up, n, _)| m.ptr_eq(&Arc::downgrade(model)) && *id == level && *up == ceiling && *n == open)
             .map(|(.., drawing)| Arc::clone(drawing))
         else {
             return self.drawing(model, level, view, ceiling);
@@ -209,7 +315,7 @@ impl PlanCache {
                 level,
                 view,
                 ceiling,
-                pipeline: Arc::clone(pipeline),
+                pipeline: pipeline.map(Arc::clone),
                 look,
                 selected,
                 hovered,
@@ -240,11 +346,14 @@ impl PlanCache {
             self.outlines = Some((Arc::downgrade(model), HashMap::new()));
         }
         let known = &mut self.outlines.get_or_insert_with(Default::default).1;
-        let rooms = bimcraft_core::rooms::Rooms::new(model);
+        // The level's lines are found only for a room whose outline isn't kept: with a wall selected or hovered, a tower's
+        // storey found them at every frame, 46 ms.
+        let mut rooms = None;
         for id in ids {
             if !known.contains_key(id)
                 && let Some(Element::Room(r)) = model.elements.get(*id)
             {
+                let rooms = rooms.get_or_insert_with(|| bimcraft_core::rooms::Rooms::new(model));
                 known.insert(*id, rooms.outline(r));
             }
         }
@@ -254,6 +363,8 @@ impl PlanCache {
     /// Leaving the plans: nothing more is made, and what was is let go.
     pub(crate) fn suspend(&mut self) {
         self.work = PlanWork::default();
+        self.kept = Kept(None);
+        self.completing = None;
     }
 
     /// The pictures drawing `d` holds, in order, loaded once for as long as it is the one shown.
@@ -302,7 +413,7 @@ impl Shown {
     }
 
     fn pick(&self, at: (f32, f32), tol: f32) -> Option<Id> {
-        self.drawing.pick(self.own(at), tol / self.place.k)
+        self.drawing.pick_all_kept(self.own(at), tol / self.place.k).first().copied()
     }
 
     /// The drawing shown.
@@ -311,12 +422,17 @@ impl Shown {
     }
 
     pub(crate) fn pick_all(&self, at: (f32, f32), tol: f32) -> Vec<Id> {
-        self.drawing.pick_all(self.own(at), tol / self.place.k)
+        self.drawing.pick_all_kept(self.own(at), tol / self.place.k)
+    }
+
+    /// [`Shown::pick_all`] with each element's distance from the pointer, in the drawing's pixels.
+    fn pick_all_ranked(&self, at: (f32, f32), tol: f32) -> Vec<(Id, f64)> {
+        self.drawing.pick_all_ranked_kept(self.own(at), tol / self.place.k)
     }
 
     /// [`Shown::pick_all`] with what links build too: what a dimension may measure to.
     pub(crate) fn pick_all_measured(&self, at: (f32, f32), tol: f32) -> Vec<Id> {
-        self.drawing.pick_all_measured(self.own(at), tol / self.place.k)
+        self.drawing.pick_all_measured_kept(self.own(at), tol / self.place.k)
     }
 
     fn in_box(&self, a: (f32, f32), b: (f32, f32), crossing: bool) -> Vec<Id> {
@@ -340,6 +456,13 @@ struct AlignmentCache {
     service: bimcraft_core::alignment::AlignmentGuideService,
 }
 
+struct CutCandidates {
+    model: Weak<Model>,
+    target: Id,
+    uncut: bool,
+    candidates: Arc<Vec<Candidate>>,
+}
+
 pub struct Canvas {
     pub(crate) drawing: PlanCache,
     cams: BTreeMap<Id, Camera>,
@@ -355,6 +478,8 @@ pub struct Canvas {
     level: Option<Id>,
     /// The model point under the cursor.
     pub cursor: Option<P2>,
+    /// Whether the pointer was over a view that takes Tab itself (the plan, a section or the 3D view) last frame.
+    pub(crate) over_view: bool,
     /// The pointer this frame, in points on the screen, and the typed angle last seen with the base it was typed from
     /// and the pointer it was typed at: a typed angle is the direction until the pointer moves off that spot, and mirrors
     /// into its other quadrants after.
@@ -366,6 +491,15 @@ pub struct Canvas {
     /// What's under the cursor, as `Drawing::pick_all` orders it, and how far Tab has gone.
     pub(crate) under: Vec<Id>,
     cycle: usize,
+    /// The plan of the first Cut or Join pick, with its plan direction.
+    geometry_first_in: Option<(Id, bool)>,
+    cut_candidates: Option<CutCandidates>,
+    /// Tab's candidates for the lines under the cursor, and the one it has come to (`chain_active`): a chain of tangent
+    /// lines or a single line. Kept apart from `cycle`, which indexes `under` for the other Tab branches.
+    pub(crate) chain_candidates: Vec<crate::chain::Candidate<Id>>,
+    pub(crate) chain_index: usize,
+    pub(crate) chain_active: bool,
+    chain_view: Option<Id>,
     /// A crop region's grip being dragged: the view, and which edge (see [`grips`]).
     crop_drag: Option<(Id, usize)>,
     /// A callout's boundary grip being dragged: the callout, and which edge.
@@ -387,11 +521,17 @@ pub struct Canvas {
     /// A selected level's end being dragged in a section or an elevation: the level, and whether
     /// it's its far end.
     level_grip: Option<(Id, bool)>,
+    /// A selected framing system's box grip being dragged: the system, and which grip (4 corners, then 4 sides).
+    framing_grip: Option<(Id, usize)>,
     /// Where the primary button last went down on a view, and when.
     press: Option<(Pos2, f64)>,
     /// The primary button's release this frame: where it went down, and whether it came up within
     /// [`QUICK`] of that, so it was a click whatever the hand did between.
     lifted: Option<(Pos2, bool)>,
+    /// The frame (its input's time) in which a floating view was made the active one by a press or the wheel over it
+    /// ([`BimApp::wake_floating`]): that press and that wheel are the view's, though its widget is a frame too new to have
+    /// been hit by them.
+    woke: Option<f64>,
     /// The selection a drag from an element replaced, for a drag that turns out a click.
     prior: Option<Vec<Id>>,
     /// What the last point a tool previewed snapped to this frame, if one did.
@@ -439,12 +579,19 @@ impl Default for Canvas {
             room: 0.0,
             level: None,
             cursor: None,
+            over_view: false,
             pointer: Cell::new(None),
             typed_angle: RefCell::new(None),
             grab: None,
             drag: None,
             under: Vec::new(),
             cycle: 0,
+            geometry_first_in: None,
+            cut_candidates: None,
+            chain_candidates: Vec::new(),
+            chain_index: 0,
+            chain_active: false,
+            chain_view: None,
             crop_drag: None,
             callout_drag: None,
             callout_mark_drag: None,
@@ -454,8 +601,10 @@ impl Default for Canvas {
             stair_part: None,
             ramp_part: None,
             level_grip: None,
+            framing_grip: None,
             press: None,
             lifted: None,
+            woke: None,
             prior: None,
             found: Cell::new(None),
             badge: Cell::new(None),
@@ -484,6 +633,77 @@ impl Canvas {
         self.wall_face = None;
         self.last_align.set(None);
         self.dwell.set(None);
+    }
+
+    /// The lines Tab is lighting: the candidate's chain, or none when Tab has not chosen one.
+    pub(crate) fn chain_members(&self) -> Vec<Id> {
+        if !self.chain_active {
+            return Vec::new();
+        }
+        self.chain_candidates.get(self.chain_index).map(|c| c.members()).unwrap_or_default()
+    }
+
+    /// The one element under the pointer when Tab has no chain: what an ordinary click or Enter takes.
+    pub(crate) fn hover_candidate(&self) -> Option<Id> {
+        self.under.get(self.cycle % self.under.len().max(1)).copied()
+    }
+
+    /// The line Tab's candidate hangs from: what the plan lights as hovered, the chain's other lines being lit too.
+    pub(crate) fn chain_seed(&self) -> Option<Id> {
+        if !self.chain_active {
+            return None;
+        }
+        self.chain_candidates.get(self.chain_index).map(|c| c.seed())
+    }
+
+    /// Whether the chain Tab lit was cut at [`bimcraft_core::chain::CHAIN_MAX`].
+    pub(crate) fn chain_truncated(&self) -> bool {
+        self.chain_active && self.chain_candidates.get(self.chain_index).is_some_and(|c| c.truncated())
+    }
+
+    /// Let the chain go, saying whether one was lit: Escape and a click do this without touching the selection.
+    pub(crate) fn chain_clear(&mut self) -> bool {
+        let was = self.chain_active || !self.chain_candidates.is_empty();
+        self.chain_candidates.clear();
+        self.chain_index = 0;
+        self.chain_active = false;
+        self.chain_view = None;
+        was
+    }
+
+    /// The first Tab lights the first candidate; each after it steps on, Shift back.
+    pub(crate) fn chain_start(&mut self, candidates: Vec<crate::chain::Candidate<Id>>, view: Id, shift: bool) {
+        self.chain_view = Some(view);
+        self.chain_candidates = candidates;
+        self.chain_index = if shift { self.chain_candidates.len().saturating_sub(1) } else { 0 };
+        self.chain_active = !self.chain_candidates.is_empty();
+    }
+
+    /// Whether stepping the active chain would return to the start of its list.
+    pub(crate) fn chain_wraps(&self, reverse: bool) -> bool {
+        self.chain_active && if reverse { self.chain_index == 0 } else { self.chain_index + 1 == self.chain_candidates.len() }
+    }
+
+    pub(crate) fn chain_advance(&mut self, shift: bool) {
+        let n = self.chain_candidates.len();
+        if n == 0 {
+            self.chain_clear();
+            return;
+        }
+        self.chain_index = if shift { (self.chain_index + n - 1) % n } else { (self.chain_index + 1) % n };
+        self.chain_active = true;
+    }
+
+    /// A pointer that left the chain, or the view, lets it go; one that moved along the same chain keeps it.
+    fn chain_track(&mut self, under: &[Id], view: Id) {
+        if !self.chain_active {
+            return;
+        }
+        let members = self.chain_members();
+        let kept = self.chain_view == Some(view) && under.iter().any(|id| members.contains(id));
+        if !kept {
+            self.chain_clear();
+        }
     }
 
     /// The typed angle's place is forgotten: the same number typed again later is the direction until its own pointer is
@@ -525,13 +745,13 @@ impl Canvas {
 
     /// Whether the cursor was over the plan last frame.
     pub fn hovering(&self) -> bool {
-        self.cursor.is_some()
+        self.cursor.is_some() || self.over_view
     }
 
     /// The model point the selection was taken by, while it is being dragged to move it.
     pub(crate) fn moving_from(&self) -> Option<P2> {
         match self.drag {
-            Some(Drag::Move(from)) => Some(from),
+            Some(Drag::Move { base, .. }) => Some(base),
             _ => None,
         }
     }
@@ -565,11 +785,25 @@ impl Canvas {
     /// Note this frame's primary press or release over a view's `response`: where it went down and
     /// when, and on a release, whether it came up within [`QUICK`].
     pub(crate) fn track(&mut self, ui: &Ui, response: &Response) {
+        self.over_view = response.hovered();
         let (pressed, released, now) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released(), i.time));
         if pressed && response.is_pointer_button_down_on() {
             self.press = ui.input(|i| i.pointer.press_origin()).map(|at| (at, now));
+        } else if pressed && self.woken(ui) {
+            // A press and its release in one frame leave egui no origin: where the pointer pressed is.
+            self.press = ui.input(|i| i.pointer.press_origin().or_else(|| i.pointer.interact_pos())).map(|at| (at, now));
         }
         self.lifted = if released { self.press.take().map(|(at, began)| (at, now - began <= QUICK)) } else { None };
+    }
+
+    /// A floating view was made the active one this frame by the hand over it: what it did there is the view's.
+    pub(crate) fn wake(&mut self, ui: &Ui) {
+        self.woke = Some(ui.input(|i| i.time));
+    }
+
+    /// Whether this frame is the one a floating view was made the active one in, by a press or the wheel over it.
+    pub(crate) fn woken(&self, ui: &Ui) -> bool {
+        self.woke.is_some_and(|t| t == ui.input(|i| i.time))
     }
 
     /// Show the rectangle `lo` to `hi` (mm) of view `level`, with room round it, zoomed no closer than a 2 m square fills it.
@@ -621,9 +855,10 @@ impl Canvas {
             let v = fit(rect.width().max(1.0) as u32, (rect.height() - self.room).max(1.0) as u32);
             Camera { scale: v.scale, cx: v.cx, cy: v.cy }
         });
+        let woken = self.woken(ui);
         let (hover, wheel, pinch, middle) = ui.input(|i| {
             (
-                i.pointer.hover_pos().filter(|_| response.hovered()),
+                i.pointer.hover_pos().filter(|at| response.hovered() || (woken && rect.contains(*at))),
                 i.smooth_scroll_delta.y,
                 i.zoom_delta(),
                 (i.pointer.button_pressed(PointerButton::Middle), i.pointer.button_down(PointerButton::Middle)),
@@ -846,8 +1081,8 @@ pub(crate) fn paint_prim(
     let accent = match owner {
         // A picture keeps its colours, a tint over it lighting it (`image_frames`): lit line by line, a page would read as ink.
         _ if part == render::Part::Picture => None,
-        Some(id) if selected.contains(&id) => Some((canvas_pal().accent, canvas_pal().select_fill)),
-        Some(id) if Some(id) == hovered => Some((canvas_pal().hover, canvas_pal().hover_fill)),
+        Some(id) if selected.contains(&id) => Some((lit_pal(at.paper).accent, lit_pal(at.paper).select_fill)),
+        Some(id) if Some(id) == hovered => Some((lit_pal(at.paper).hover, lit_pal(at.paper).hover_fill)),
         _ => None,
     };
     match prim {
@@ -907,14 +1142,29 @@ pub(crate) fn paint_prim(
                 }
             }
         }
-        Prim::Image { at: corner, width, height, ink, .. } => {
+        Prim::Image { at: corner, width, height, ink, angle, .. } => {
             if let Some(texture) = pictures.next() {
-                let rect = Rect::from_min_size(at.pos(*corner), vec2(*width as f32, *height as f32) * at.k);
                 // On a dark canvas a plan's picture (a scan's) is dimmed, so the ink lightened over it still reads; a sheet's
                 // paper stays white, and so does a scan the view fills with a colour of its own, which is ink itself.
                 let plain = if !at.paper && !*ink && crate::style::canvas_dark() { Color32::from_gray(120) } else { Color32::WHITE };
                 let tint = accent.map_or(plain, |a| a.1);
-                out(Shape::image(*texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint));
+                let (w, h) = (*width as f32, *height as f32);
+                let (sin, cos) = if angle.is_finite() { angle.sin_cos() } else { (0.0, 1.0) };
+                let middle = (corner.0 + w / 2.0, corner.1 + h / 2.0);
+                let turn = |(x, y): (f32, f32)| {
+                    let (dx, dy) = (x - middle.0, y - middle.1);
+                    (middle.0 + dx * cos - dy * sin, middle.1 + dx * sin + dy * cos)
+                };
+                let local = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)];
+                let uv = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+                let mut mesh = Mesh { texture_id: *texture, ..Default::default() };
+                for ((x, y), (u, v)) in local.iter().zip(uv) {
+                    let (x, y) = turn((corner.0 + x, corner.1 + y));
+                    mesh.vertices.push(egui::epaint::Vertex { pos: at.pos((x, y)), uv: pos2(u, v), color: tint });
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(2, 1, 3);
+                out(Shape::mesh(mesh));
             }
         }
         Prim::Line { pts, width, color: c, dash, closed } => {
@@ -1079,7 +1329,7 @@ fn group_frames(p: &Painter, m: &Model, d: &Shown, lit: &[Id], hovered: usize) {
 
 /// The selected elements' outlines taken by `f` (on screen): where a move, a turn or a mirror
 /// puts them.
-fn ghost(p: &Painter, place: Place, d: &Drawing, selected: &[Id], f: &dyn Fn(Pos2) -> Pos2) {
+pub(crate) fn ghost(p: &Painter, place: Place, d: &Drawing, selected: &[Id], f: &dyn Fn(Pos2) -> Pos2) {
     let stroke = Stroke::new(1.0, pal().accent);
     let at = |q: &(f32, f32)| f(place.pos(*q));
     let selected: HashSet<Id> = selected.iter().copied().collect();
@@ -1544,7 +1794,7 @@ impl Scene<'_> {
 
 /// Of the lines Align, Mirror and dimensions use on an element (a grid's, a wall's centre line,
 /// faces and ends, a door's or a window's centre and jambs), the one nearest `p`.
-fn nearest_line(m: &Model, id: Id, p: P2) -> Option<(P2, P2)> {
+pub(crate) fn nearest_line(m: &Model, id: Id, p: P2) -> Option<(P2, P2)> {
     m.reference_at(id, p, |_| true).and_then(|(r, _)| m.reference_line(&r).ok())
 }
 
@@ -1693,14 +1943,55 @@ fn start_of(tool: &Tool) -> &[P2] {
         | Tool::Copy(start)
         | Tool::Section(start)
         | Tool::DetailView(start)
+        | Tool::ScopeBox(start)
         | Tool::Measure(start)
         | Tool::Run(_, start) => start.as_slice(),
+        Tool::Member(pl) => pl.start.as_slice(),
         _ => &[],
     }
 }
 
 /// Every point a drawing tool has picked, for the snaps its next one takes from them: a chain's own points, or the one
 /// point a tool began at. `Q` reads the same list the click's own snap does, whatever tool is drawing.
+/// How near a framing system's grip a press must be, px.
+const FRAMING_GRIP: f32 = 8.0;
+
+/// A framing system box's grips in plan: its four corners, then its left, right, bottom and top side midpoints.
+fn framing_grip_points(lo: [f64; 3], hi: [f64; 3]) -> [P2; 8] {
+    let (x0, y0, x1, y1) = (lo[0], lo[1], hi[0], hi[1]);
+    let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    [P2(x0, y0), P2(x1, y0), P2(x1, y1), P2(x0, y1), P2(x0, my), P2(x1, my), P2(mx, y0), P2(mx, y1)]
+}
+
+/// The box a drag from grip `k` to `p` leaves: a corner moves both its sides, a side midpoint one; its z stays.
+fn framing_dragged_box(lo: [f64; 3], hi: [f64; 3], k: usize, p: P2) -> ([f64; 3], [f64; 3]) {
+    let (mut x0, mut y0, mut x1, mut y1) = (lo[0], lo[1], hi[0], hi[1]);
+    let (x, y) = (p.0, p.1);
+    match k {
+        0 => {
+            x0 = x.min(x1 - 100.0);
+            y0 = y.min(y1 - 100.0);
+        }
+        1 => {
+            x1 = x.max(x0 + 100.0);
+            y0 = y.min(y1 - 100.0);
+        }
+        2 => {
+            x1 = x.max(x0 + 100.0);
+            y1 = y.max(y0 + 100.0);
+        }
+        3 => {
+            x0 = x.min(x1 - 100.0);
+            y1 = y.max(y0 + 100.0);
+        }
+        4 => x0 = x.min(x1 - 100.0),
+        5 => x1 = x.max(x0 + 100.0),
+        6 => y0 = y.min(y1 - 100.0),
+        _ => y1 = y.max(y0 + 100.0),
+    }
+    ([x0, y0, lo[2]], [x1, y1, hi[2]])
+}
+
 fn picked(tool: &Tool) -> Vec<P2> {
     match tool {
         Tool::Wall(p) | Tool::Railing(p) | Tool::Mass(p) | Tool::DetailLine(p) | Tool::SketchLine(p) | Tool::Stair(p) | Tool::Ramp(p) => {
@@ -1717,10 +2008,12 @@ fn picked(tool: &Tool) -> Vec<P2> {
         | Tool::AddSplitLine(p)
         | Tool::Measure(p)
         | Tool::Run(_, p) => p.iter().copied().collect(),
+        Tool::Member(pl) => pl.start.iter().copied().collect(),
         Tool::Mirror { start, .. }
         | Tool::PatternCorner(start)
         | Tool::Shaft(start)
         | Tool::DetailView(start)
+        | Tool::ScopeBox(start)
         | Tool::RepeatingDetail(start) => start.iter().copied().collect(),
         _ => Vec::new(),
     }
@@ -1855,9 +2148,9 @@ impl BimApp {
         let reach = Reach { point: SNAP / v.scale, line: f64::from(PICK) / v.scale };
         // Drafting a stair, the stairs there offer only their location lines' corners; Tab's wall face holds while the pointer is on it.
         let snaps = Snaps { stair_corners: matches!(self.tool, Tool::Stair(_)), preferred_face: self.canvas.wall_face, ..self.snaps_now() };
-        // A camera's mark is a symbol, not a set of snap points: anywhere on it lands on its eye.
+        // A camera's mark is a symbol, not a set of snap points: anywhere on it lands on its eye, where the plan draws it.
         if snaps.endpoint
-            && let Some((id, eye)) = render::camera_at(m, level, v, at)
+            && let Some((id, eye)) = render::camera_at(m, self.plan_key().unwrap_or(level), v, at)
         {
             return Found { at: eye, kind: Kind::Endpoint, guide: None, source: Some(id), face: None };
         }
@@ -1884,6 +2177,50 @@ impl BimApp {
             return Found { at, kind: Kind::Free, guide: None, source: None, face: None };
         }
         found
+    }
+
+    /// [`snap`](Self::snap), but what `avoid` names lends nothing: the end of a drag snaps to the rest of the plan, never to
+    /// the element it is moving, which still stands where it began.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn snap_without(&self, m: &Model, level: Id, v: &View, at: (f32, f32), from: &[P2], square: bool, avoid: &[Id]) -> Found {
+        let reach = Reach { point: SNAP / v.scale, line: f64::from(PICK) / v.scale };
+        let snaps = Snaps { stair_corners: matches!(self.tool, Tool::Stair(_)), preferred_face: self.canvas.wall_face, ..self.snaps_now() };
+        if snaps.endpoint
+            && let Some((id, eye)) = render::camera_at(m, self.plan_key().unwrap_or(level), v, at)
+            && !avoid.contains(&id)
+        {
+            return Found { at: eye, kind: Kind::Endpoint, guide: None, source: Some(id), face: None };
+        }
+        let view = self.plan_key().unwrap_or(level);
+        let avoid: std::collections::BTreeSet<Id> = avoid.iter().copied().collect();
+        let found = match &self.sketch {
+            Some(sk) => {
+                let editing = match sk.of {
+                    crate::sketch::Of::Edit(id) => Some(id),
+                    _ => None,
+                };
+                snap::in_sketch(m, snap::Sketch { view, lines: &sk.lines, editing }, v.mm(at), reach, from, square, &snaps)
+            }
+            None => snap::snap_without(m, view, v.mm(at), reach, from, square, &snaps, self.underlay.segments(view), &avoid),
+        };
+        if matches!(found.kind, Kind::Free | Kind::Angle)
+            && !square
+            && self.snap_once.is_none()
+            && self.grid_snapping
+            && self.drawing_fixed_curtain().is_none()
+            && let Some(at) = self.background_grid().nearest(v.mm(at))
+        {
+            return Found { at, kind: Kind::Free, guide: None, source: None, face: None };
+        }
+        found
+    }
+
+    /// Where a point picked at pixel `at` lands with temporary alignment guides, but what `avoid` names lending nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn snap_point_without(&self, m: &Model, level: Id, v: &View, at: (f32, f32), from: &[P2], square: bool, avoid: &[Id]) -> P2 {
+        let f = self.snap_without(m, level, v, at, from, square, avoid);
+        let alignments = self.alignments_for(m, level, v, &f, from, GuideAt { at: v.mm(at), square });
+        Self::on_guide(f, &alignments)
     }
 
     /// Finds alignment guides (smart snapping) for the point at `cursor`: in the drawing's own context (the chain, the
@@ -2206,6 +2543,33 @@ impl BimApp {
         let model = self.view_model();
         let level = model.plan_level(key).unwrap_or(key);
         let up = matches!(self.sheet, Sheet::Ceiling(_));
+        let held = |id: Id| model.elements.contains_key(id) && self.canvas.geometry_first_in == Some((key, up));
+        match self.tool {
+            Tool::CutGeometry { uncut, target: Some(target) } if !held(target) => self.tool = Tool::CutGeometry { uncut, target: None },
+            Tool::JoinGeometry { mode, first: Some(first) } if !held(first) => self.tool = Tool::JoinGeometry { mode, first: None },
+            _ => {}
+        }
+        // Cutters can be absent from the drawing. Keep their outlines until the model or the target changes.
+        let cut_candidates = match self.tool {
+            Tool::CutGeometry { uncut, target: Some(target) } => {
+                let base = &self.session.model;
+                let cache = &mut self.canvas.cut_candidates;
+                if cache.as_ref().is_none_or(|c| c.target != target || c.uncut != uncut || c.model.as_ptr() != Arc::as_ptr(base)) {
+                    *cache = Some(CutCandidates {
+                        model: Arc::downgrade(base),
+                        target,
+                        uncut,
+                        candidates: Arc::new(project_geometry::cutters(base, target, uncut)),
+                    });
+                }
+                cache.as_ref().map(|c| Arc::clone(&c.candidates))
+            }
+            _ => {
+                self.canvas.cut_candidates = None;
+                None
+            }
+        };
+        let cut_candidates = cut_candidates.as_deref().map_or(&[][..], Vec::as_slice);
         // Only where the view stands: drawing the whole plan to read its view cost a tower's storey a drawing more.
         let fit = |w, h| render::plan_fit(&model, key, w, h, up);
         // Oriented to true north, the plan turns on screen.
@@ -2227,6 +2591,9 @@ impl BimApp {
         let mods = click_modifiers(ui);
         let shape = self.shape();
         let pipeline = self.card.canvas();
+        // The window drawn on the processor moves the last drawing too, while a worker makes the next: making one each frame cost
+        // a pan most of its frame.
+        let processor = self.drawn_on_processor.is_some();
         let look = crate::retained::Look::now(ui.ctx(), &ui.painter_at(rect), rect.min, self.writing(), self.thin);
         let c = &mut self.canvas;
         c.cursor = local.map(|q| view.mm(q));
@@ -2234,9 +2601,12 @@ impl BimApp {
         // must not read as swept.
         c.pointer.set(local.map(|q| rect.min + vec2(q.0, q.1)));
         let d = match &pipeline {
-            Some(pipeline) => c.drawing.moving(ui.ctx(), &model, key, view, up, pipeline, look),
+            Some(pipeline) => c.drawing.moving(ui.ctx(), &model, key, view, up, Some(pipeline), look),
+            None if processor => c.drawing.moving(ui.ctx(), &model, key, view, up, None, look),
             None => c.drawing.drawing(&model, key, view, up),
         };
+        // What a drawing left out of scans' indexes, read on the worker and shown when it comes.
+        let d = c.drawing.complete(ui.ctx(), &model, key, view, up, pipeline.as_ref(), look).unwrap_or(d);
         let d = Shown::new(d, view, rect.min);
         // What the pointer is over, for a snap reference to mark: the plan's picking, whichever tool is drawing.
         let picked = local.map(|q| d.pick_all(q, PICK)).unwrap_or_default();
@@ -2245,13 +2615,54 @@ impl BimApp {
         // What's under the cursor; Tab steps through it. (Without the app's input hook, as in
         // tests, egui moved the keyboard to a widget on that Tab: give it back.)
         let sketching = self.sketch.is_some();
+        let join_under = |q: (f32, f32), mode: JoinMode, first: Option<Id>| -> Vec<Id> {
+            let category = |id: Id| model.elements.get(id).map(Element::category);
+            let first_category = first.and_then(category);
+            let mut found: Vec<Id> = d
+                .pick_all(q, PICK)
+                .into_iter()
+                .filter(|id| {
+                    Some(*id) != first && !bimcraft_core::link::is_linked(*id) && model.elements.get(*id).is_some_and(Element::joinable)
+                })
+                .collect();
+            // Reach an eligible wall behind a curtain wall and a floor under a previously picked wall.
+            found.sort_by_key(|id| {
+                (mode != JoinMode::Unjoin && !model.joins_geometry(*id), first_category.is_some() && category(*id) == first_category)
+            });
+            found
+        };
+        let cut_targets = |q, uncut: bool| {
+            let mut found: Vec<Id> = d
+                .pick_all(q, PICK)
+                .into_iter()
+                .filter(|id| !bimcraft_core::link::is_linked(*id) && model.elements.get(*id).and_then(Element::void_cuts).is_some())
+                .collect();
+            found.sort_by_key(|id| !uncut && model.curtain_refusal(*id).is_some());
+            found
+        };
         // A member of a group is picked as its group first; Tab steps on to the member (Revit's groups).
         // In Edit Group only the group's own pick (and with Add, only what may join it).
         let scope = self.session.group_scope();
         let pick_mode = self.group_pick.filter(|_| scope.is_some());
         let picks = |ids: &[Id], boxed: bool| crate::groups::picks(&model, ids, scope.as_ref(), pick_mode, boxed);
         let under = match (&self.tool, local) {
-            (Tool::Modify, Some(q)) if !sketching => picks(&d.pick_all(q, PICK), false),
+            (Tool::Modify, Some(q)) if !sketching => {
+                let ranked = d.pick_all_ranked(q, PICK);
+                let picked = picks(&ranked.iter().map(|(id, _)| *id).collect::<Vec<_>>(), false);
+                // Shared nested instances (T6b) keep the drawing's order among themselves: the shallower first, then the nearest.
+                let nested: Vec<Id> =
+                    ranked.iter().map(|(id, _)| *id).filter(|id| matches!(model.elements.get(*id), Some(Element::Nested(_)))).collect();
+                let ranked: BTreeMap<Id, f64> = ranked.into_iter().collect();
+                let mut under = crate::chain::order_under(&model, key, view.mm(q), picked, &ranked);
+                let slots: Vec<usize> = (0..under.len()).filter(|i| nested.contains(&under[*i])).collect();
+                let kept: Vec<Id> = nested.into_iter().filter(|id| under.contains(id)).collect();
+                for (slot, id) in slots.into_iter().zip(kept) {
+                    under[slot] = id;
+                }
+                under
+            }
+            (Tool::CutGeometry { uncut, target: None }, Some(q)) => cut_targets(q, *uncut),
+            (Tool::JoinGeometry { mode, first }, Some(q)) => join_under(q, *mode, *first),
             _ => Vec::new(),
         };
         // A dimension under the cursor: Tab steps through its segments before its element.
@@ -2260,8 +2671,10 @@ impl BimApp {
                 if matches!(d.kind, DimKind::Aligned | DimKind::Linear) && !d.alignment)
         });
         if under != c.under {
-            (c.under, c.cycle) = (under, 0);
+            (c.under, c.cycle) = (under.clone(), 0);
         }
+        // Tab's chain stays while the pointer moves along it, and goes when it leaves or the view changes.
+        c.chain_track(&under, key);
         // Without the app's input hook, as in a test, this frame's events still hold the Tab, so round it up here too.
         let (tab, face) = ui.input(|i| {
             let mut found = (false, false);
@@ -2300,6 +2713,8 @@ impl BimApp {
                 | Tool::Run(..)
         );
         let face = std::mem::take(&mut self.face_cycle) || face;
+        // Shift+Tab is the backwards step, whichever way the key reached the canvas.
+        let shift_tab = face;
         let tabbed = std::mem::take(&mut self.tab_cycle) || tab || (face && !chain);
         // Drawing a stair outside the rules, Tab takes the nearest stair that fits: its riser, tread and width. That Tab is the
         // stair's, not a wall face's.
@@ -2368,6 +2783,25 @@ impl BimApp {
                 segment_tabbed = true;
             }
         }
+        // In a sketch, Tab lights the tangent chain of the lines under the pointer, then each line on its own.
+        let mut sketch_tabbed = false;
+        if sketching
+            && self.tool == Tool::Modify
+            && tabbed
+            && !reference_tabbed
+            && !segment_tabbed
+            && !self.outline_pending
+            && let Some(sk) = self.sketch.as_mut()
+        {
+            sk.chain_tab(local.map(|q| view.mm(q)), f64::from(PICK) / view.scale, shift_tab);
+            let n = sk.chain_length();
+            if n > 1 {
+                self.status = Status { text: crate::chain::status(n, sk.chain_truncated()), error: false, folders: Vec::new() };
+            } else if !self.status.error {
+                self.status = Status::default();
+            }
+            sketch_tabbed = sk.chain_active;
+        }
         // A ramp selected alone: Tab steps through its flights and landings, each picked on its own for Properties.
         if tabbed
             && !reference_tabbed
@@ -2389,18 +2823,61 @@ impl BimApp {
         // On a curtain wall that's selected and under the cursor, Tab goes through its parts there; else through what's under it.
         let free = self.tool == Tool::Modify;
         let on_cursor = c.under.get(c.cycle % c.under.len().max(1)).copied();
-        let parts = local.filter(|_| tabbed && !reference_tabbed && !segment_tabbed).and_then(|q| {
+        let parts = local.filter(|_| tabbed && !reference_tabbed && !segment_tabbed && !sketch_tabbed).and_then(|q| {
             let id = crate::curtain::tab_wall(&model, &self.selection, &c.under, on_cursor, free)?;
             crate::curtain::parts_under(&model, &self.curtain_laid.of(&model, id), key, id, view.mm(q), view.scale)
         });
-        if let Some((id, list)) = parts {
+        // On a framed wall, Tab goes through its members the cut plane crosses there, nearest first.
+        let members = local.filter(|_| parts.is_none() && tabbed && !reference_tabbed && !segment_tabbed && !sketch_tabbed).and_then(|q| {
+            let id = crate::framing_members::tab_wall(&model, &self.selection, on_cursor, free)?;
+            let reach = f64::from(PICK) / view.scale;
+            let list = crate::framing_members::in_plan(&model, id, view.mm(q), model.plan_range(key).cut, reach);
+            (!list.is_empty()).then_some((id, list))
+        });
+        // On the railing that's selected and under the cursor, Tab goes through its rails, posts, balusters and panels there.
+        let railing_parts = local.filter(|_| tabbed && !reference_tabbed && !segment_tabbed && !sketch_tabbed).and_then(|q| {
+            let id = crate::railingtype::railing_alone(&model, &self.selection).filter(|id| c.under.contains(id))?;
+            let Some(Element::Railing(rl)) = model.elements.get(id) else { return None };
+            let list = bimcraft_core::railings::parts_near(&model, rl, view.mm(q), f64::from(PICK) / view.scale);
+            (!list.is_empty()).then_some((id, list))
+        });
+        if let Some((id, list)) = railing_parts {
+            self.railing_tab(id, &list);
+        } else if let Some((id, list)) = parts {
             self.curtain_part = crate::curtain::next_part(self.curtain_part, id, &list);
             self.curtain_more.clear();
             if self.curtain_part.is_some() {
                 self.selection = vec![id];
             }
+        } else if let Some((id, list)) = members {
+            self.framing_member = crate::framing_members::next_member(self.framing_member.as_ref(), id, &list);
+            if self.framing_member.is_some() {
+                self.selection = vec![id];
+            }
         } else if tabbed && !reference_tabbed && !segment_tabbed && !c.under.is_empty() {
-            c.cycle = (c.cycle + 1) % c.under.len();
+            // In Modify, Tab lights a line's tangent chain first, then the line, then the next line's, and so on: the
+            // category of each line keeps its chain to itself (a detail line never joins a wall). Elements under a line
+            // (a door, a window, a group) stay candidates too, so Tab reaches both the chain and what lies beneath it.
+            if self.tool == Tool::Modify && !self.outline_pending && !sketching && self.roof_edge_edit.is_none() {
+                let drawn: std::collections::BTreeSet<Id> = d.owners.iter().flatten().copied().collect();
+                if !c.chain_active {
+                    let list = crate::chain::plan_candidates(&model, key, &under, &drawn, 64);
+                    c.chain_start(list, key, shift_tab);
+                } else {
+                    c.chain_advance(shift_tab);
+                }
+                if let Some(candidate) = c.chain_candidates.get(c.chain_index) {
+                    if candidate.is_chain() {
+                        let n = candidate.members().len();
+                        self.status = Status { text: crate::chain::status(n, candidate.truncated()), error: false, folders: Vec::new() };
+                    } else {
+                        self.status =
+                            Status { text: crate::chain::element_status(&model, candidate.seed()), error: false, folders: Vec::new() };
+                    }
+                }
+            } else {
+                c.cycle = (c.cycle + 1) % c.under.len();
+            }
         }
         // Tab steps the reading's fields; before the first point there are none, so it steps the wall's three references
         // under the pointer — its exterior face, its centre line and its interior face. Shift+Tab steps those three
@@ -2441,7 +2918,7 @@ impl BimApp {
         // While a rectangle is drawn, Tab moves between its width and its height; a line's or a wall's, its length and its angle.
         // From Idle the first Tab arms the length (nothing is typed yet, so there is nothing to move away from); after
         // that it swaps, and the field it moves onto is selected, so the first digit replaces rather than appends.
-        if tabbed && !wall_tabbed && !stair_tabbed && (self.typed_fields() == 2 || self.line_angle_field()) {
+        if tabbed && !wall_tabbed && !stair_tabbed && !sketch_tabbed && (self.typed_fields() == 2 || self.line_angle_field()) {
             if self.drawing.armed {
                 std::mem::swap(&mut self.typed_length, &mut self.drawing.other);
                 self.drawing.field = 1 - self.drawing.field.min(1);
@@ -2481,6 +2958,11 @@ impl BimApp {
                     .pick_all(q, PICK)
                     .into_iter()
                     .find(|id| matches!(model.elements.get(id), Some(Element::Wall(_) | Element::DetailLine(_)))),
+                Tool::CutGeometry { uncut, target: None } => cut_targets(q, *uncut).first().copied(),
+                Tool::CutGeometry { target: Some(_), .. } => {
+                    project_geometry::pick(cut_candidates, view.mm(q), f64::from(PICK) / view.scale)
+                }
+                Tool::JoinGeometry { mode, first } => join_under(q, *mode, *first).first().copied(),
                 Tool::Trim(_) | Tool::Offset => d
                     .pick_all(q, PICK)
                     .into_iter()
@@ -2494,6 +2976,7 @@ impl BimApp {
                 Tool::TrimTo { .. } => {
                     d.pick_all(q, PICK).into_iter().find(|id| matches!(model.elements.get(id), Some(Element::DetailLine(_))))
                 }
+                Tool::PickNewHost => d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some()),
                 Tool::Door | Tool::Window => d.pick(q, PICK).filter(|id| model.wall(*id).is_some()),
                 Tool::Demolish | Tool::Linework => d.pick(q, PICK),
                 // Search all candidates: a non-alignable annotation must not hide a model edge.
@@ -2550,10 +3033,13 @@ impl BimApp {
             }
         };
         let hovered = match (&tool, local) {
-            (Tool::Modify, Some(_)) if !self.outline_pending => c.under.get(c.cycle).copied(),
+            (Tool::Modify, Some(_)) if !self.outline_pending => c.chain_seed().or_else(|| c.under.get(c.cycle).copied()),
+            (Tool::JoinGeometry { .. } | Tool::CutGeometry { target: None, .. }, Some(_)) => c.under.get(c.cycle).copied(),
             (_, Some(q)) => under_at(q),
             _ => None,
-        };
+        }
+        .filter(|_| self.roof_edge_edit.is_none());
+        let chain_members = c.chain_members();
 
         // While a note is written here, the pointer is its editor's.
         let writing = self.writing_in(key);
@@ -2568,6 +3054,8 @@ impl BimApp {
         self.view_grip_drag(ui, &response, rect, &view);
         self.spot_grip_drag(ui, &response, rect, &view, level);
         self.image_grip_drag(ui, &response, rect, &view);
+        self.scope_box_grip_drag(ui, &response, rect, &view, level);
+        let dragged = self.framing_grip_drag(ui, &response, rect, &view) || dragged;
         let dragged = self.shape_grip_drag(ui, &response, rect, &view, level) || dragged;
         // A drag from a colour fill's legend moves it, where no grip took the press and Underlay Settings isn't picking (a
         // ceiling plan draws none).
@@ -2580,7 +3068,8 @@ impl BimApp {
             && self.drawing.grip.is_none()
             && self.adaptive_grip.is_none()
             && self.spot_grip.is_none()
-            && self.image_grip.is_none();
+            && self.image_grip.is_none()
+            && self.scope_box_grip.is_none();
         let legend_held = self.legend_drag(
             ui,
             &response,
@@ -2595,6 +3084,8 @@ impl BimApp {
         let picking = self.underlay_edit.is_some();
         if response.drag_started_by(PointerButton::Primary)
             && self.tool == Tool::Modify
+            && self.canvas.framing_grip.is_none()
+            && self.roof_edge_edit.is_none()
             && (!sketching || outline_walls)
             && !writing
             && !picking
@@ -2610,7 +3101,8 @@ impl BimApp {
                 match d.pick(o, PICK) {
                     Some(id) => {
                         self.grab(id);
-                        Drag::Move(view.mm(o))
+                        let base = self.snap_point(&model, level, &view, o, &[], false);
+                        Drag::Move { base }
                     }
                     None => Drag::Box(o),
                 }
@@ -2643,8 +3135,8 @@ impl BimApp {
                 }
             } else if self.finish_drag() {
                 match drag {
-                    Drag::Move(from) => {
-                        let by = self.dragged(&model, &view, from, view.mm(q));
+                    Drag::Move { base, .. } => {
+                        let by = self.dragged(&model, level, &view, base, q, &self.selection, mods.shift || self.constrain);
                         if by.length() > 0.0 && !self.move_point(by) {
                             // An elevation taken alone is taken by its mark, which goes apart from its line.
                             match self.selection.as_slice() {
@@ -2721,7 +3213,10 @@ impl BimApp {
             // What lay under the press, which the hand may have left by the time the button came up. Walls' Outline's
             // Ctrl click always looks again: its hover was taken without Ctrl, when a wall was not what it sought.
             let found = if Some(q) == local && !outline_walls { hovered } else { under_at(q) };
-            if self.outline_pending && (mods.ctrl || mods.command) {
+            if self.roof_edge_edit.is_some() {
+                let hit = self.roof_edge_edit.as_ref().and_then(|edit| edit.hit(at, |q| pos(rect.min, view.px(P2(q[0], q[1])))));
+                self.roof_edge_pick(hit, click_modifiers(ui));
+            } else if self.outline_pending && (mods.ctrl || mods.command) {
                 if !outline_boxed {
                     match found.filter(|id| model.wall(*id).is_some()) {
                         Some(id) => {
@@ -2800,11 +3295,17 @@ impl BimApp {
             .into_iter()
             .filter(|id| Some(*id) != shaped)
             .collect();
+        // A railing's hosts, while they are edited.
+        marked.extend(self.railing_hosts_lit());
         // Walls picked for Walls' Outline are lit as the selection is.
         if self.outline_pending {
             marked.extend(self.outline_walls.iter().copied());
         }
-        if let Tool::Trim(Some((first, _))) | Tool::TrimTo { boundary: Some(first), .. } = self.tool {
+        if let Tool::Trim(Some((first, _)))
+        | Tool::TrimTo { boundary: Some(first), .. }
+        | Tool::CutGeometry { target: Some(first), .. }
+        | Tool::JoinGeometry { first: Some(first), .. } = self.tool
+        {
             marked.push(first);
         }
         let pictures = self.canvas.drawing.pictures(ui.ctx(), &d.drawing);
@@ -2839,6 +3340,11 @@ impl BimApp {
         if let Some(g) = painted_hover.filter(|g| model.elements.get(*g).and_then(bimcraft_core::groups::instance).is_some()) {
             let members: HashSet<Id> = bimcraft_core::groups::members(&model, g).into_iter().filter(|id| !marked.contains(id)).collect();
             paint_hovered(&p, place, &d, &members, self.thin);
+        }
+        // The rest of Tab's chain, in the hover colour under the line it hangs from; what is selected keeps the accent.
+        let chain: HashSet<Id> = chain_members.into_iter().filter(|id| !marked.contains(id) && Some(*id) != painted_hover).collect();
+        if !chain.is_empty() {
+            paint_hovered(&p, place, &d, &chain, self.thin);
         }
         // The guides' marks and the dwell ring are aids over the plan, not part of it: the retained plan is painted
         // after the preview pass, so they are drawn again here, on top.
@@ -2889,6 +3395,25 @@ impl BimApp {
                 plan_mark(&p, id, at, true);
             }
         }
+        // The framing member Tab would go to under the cursor, and the one it has picked.
+        let cut = model.plan_range(key).cut;
+        self.framing_aim = crate::framing_members::tab_wall(&model, &self.selection, hovered, self.tool == Tool::Modify)
+            .zip(self.canvas.cursor)
+            .and_then(|(id, q)| {
+                let list = crate::framing_members::in_plan(&model, id, q, cut, f64::from(PICK) / view.scale);
+                crate::framing_members::next_member(self.framing_member.as_ref(), id, &list)
+            });
+        for (member, picked) in [(self.framing_aim.clone(), false), (self.framing_member.clone(), true)] {
+            if let Some((id, k)) = member
+                && let Some(ring) = crate::framing_members::plan_ring(&model, id, &k, cut)
+            {
+                crate::framing_members::mark_ring(&p, ring.iter().map(|q| pos(rect.min, view.px(*q))).collect(), picked);
+            }
+        }
+        // The part of a railing Tab has picked.
+        crate::railingtype::mark_part(&p, &model, self.railing_part.as_ref(), &self.selection, |q| {
+            Some(pos(rect.min, view.px(P2(q[0], q[1]))))
+        });
         // The Curtain Grid tool: where the cursor would place a line.
         if let Tool::CurtainGrid { wall, way } = self.tool {
             let aim = self.canvas.cursor.zip(model.wall(wall)).and_then(|(q, w)| {
@@ -2916,13 +3441,29 @@ impl BimApp {
         if writing {
             self.note_canvas(ui, &response, &p, d.place, &d);
         }
+        if let Some(edit) = &self.roof_edge_edit {
+            edit.paint(&p, |q| pos(rect.min, view.px(P2(q[0], q[1]))), local.map(|q| pos(rect.min, q)));
+        }
+        // A Tab chain stays while the pointer moves along it, and goes when it leaves it or a tool takes over.
+        if let Some(sk) = self.sketch.as_mut() {
+            if matches!(self.tool, Tool::Modify) {
+                sk.chain_track(local.map(|q| view.mm(q)), f64::from(PICK) / view.scale);
+            } else {
+                sk.chain_clear();
+            }
+        }
         if let Some(sk) = &self.sketch {
             let over = local
                 .filter(|_| matches!(self.tool, Tool::Modify | Tool::Trim(_) | Tool::TrimTo { .. }) && sk.drag.is_none())
                 .and_then(|q| sk.line_at(view.mm(q), f64::from(PICK) / view.scale));
+            // A grip dragged is measured from the far end of its line, as a line drawn is from its last point.
+            let anchor = match sk.drag {
+                Some(crate::sketch::Drag::Grip(g)) => sk.grip_anchor(g),
+                _ => Vec::new(),
+            };
             let from: &[P2] = match &self.tool {
                 Tool::SketchLine(chain) if self.shape() == draw::Shape::Line || chain.len() < 2 => chain,
-                _ => &[],
+                _ => &anchor,
             };
             let shift = ui.input(|i| i.modifiers.shift);
             // The snapped cursor is for a grip being dragged and for what a sketch tool shows; Modify's idle frames need none.
@@ -2937,7 +3478,8 @@ impl BimApp {
                     }
                 }
             }
-            sk.paint(&p, |q| pos(rect.min, view.px(q)), over, cursor, &self.sketch_lit());
+            let chain = sk.chain_members();
+            sk.paint(&p, |q| pos(rect.min, view.px(q)), over, cursor, &self.sketch_lit(), &chain);
             if let (Some(q), Some(c)) = (local, cursor) {
                 self.sketch_preview(&p, &view, rect.min, q, c, hovered);
             }
@@ -2960,12 +3502,26 @@ impl BimApp {
                 }
             }
         }
+        // A shared nested instance (T6b), selected or under the cursor: its outlines, which its host's lines draw.
+        for (i, id) in lit.iter().enumerate() {
+            for n in d.nested.iter().filter(|n| n.id == *id) {
+                let accent = if i < hover_lit { canvas_pal().hover } else { canvas_pal().accent };
+                for ring in &n.rings {
+                    p.add(Shape::closed_line(ring.iter().map(|q| d.place.pos(*q)).collect(), Stroke::new(2.0, accent)));
+                }
+                for line in &n.lines {
+                    p.add(Shape::line(line.iter().map(|q| d.place.pos(*q)).collect(), Stroke::new(2.0, accent)));
+                }
+            }
+        }
         // A group hovered or selected: a dashed frame round its members and a cross at its origin, as Revit draws one.
         group_frames(&p, &model, &d, &lit, hover_lit);
+        p.extend(self.framing_grip_shapes(&model, &view, rect));
         match (self.canvas.drag, local) {
-            (Some(Drag::Move(from)), Some(q)) => {
-                let by = self.dragged(&model, &view, from, view.mm(q));
-                let (a, b) = (view.px(from), view.px(from + by));
+            (Some(Drag::Move { base, .. }), Some(q)) => {
+                let square = ui.input(|i| i.modifiers.shift) || self.constrain;
+                let by = self.dragged(&model, level, &view, base, q, &self.selection, square);
+                let (a, b) = (view.px(base), view.px(base + by));
                 // An elevation dragged alone: its mark as it will stand, turned round past the line it looks at.
                 let turned = match self.selection.as_slice() {
                     &[id] => match model.elements.get(id) {
@@ -3015,6 +3571,19 @@ impl BimApp {
                 p.rect_stroke(Rect::from_center_size(q, vec2(8.0, 8.0)), 0.0, Stroke::new(2.0, pal().accent), StrokeKind::Middle);
             }
         }
+        // Show candidate outlines and placement points, including components made entirely of voids.
+        if matches!(self.tool, Tool::CutGeometry { target: Some(_), .. }) {
+            let scene = Scene { p: &p, m: &model, d: &d, place: d.place, level, key, v: &view };
+            for cand in cut_candidates {
+                let stroke = Stroke::new(if hovered == Some(cand.id) { 2.5 } else { 1.25 }, pal().accent);
+                for [a, b] in &cand.edges {
+                    p.line_segment([scene.screen(*a), scene.screen(*b)], stroke);
+                }
+                let q = scene.screen(cand.anchor);
+                p.line_segment([q - vec2(5.0, 5.0), q + vec2(5.0, 5.0)], stroke);
+                p.line_segment([q + vec2(-5.0, 5.0), q + vec2(5.0, -5.0)], stroke);
+            }
+        }
         self.grip_overlay(ui, &model, &view, rect, level, &d, d.place);
         self.adaptive_overlay(ui, rect, &view);
         self.view_extent_overlay(ui, &model, &view, rect);
@@ -3043,10 +3612,19 @@ impl BimApp {
         self.image_frames(&ui.painter_at(rect), rect, &view, hovered);
         self.image_grip_overlay(ui, &ui.painter_at(rect), rect, &view);
         self.legend_drag_overlay(ui, &ui.painter_at(rect), key, d.drawing(), d.place);
+        self.scope_box_grip_overlay(ui, &ui.painter_at(rect), rect, &view, level);
         self.shape_overlay(ui, &model, &view, rect, level);
         self.temporary_dimension(ui, &model, &view, rect);
         self.dimension_overlays(ui, &model, &view, rect, key);
         self.locks(ui, &model, &view, rect, key);
+        // A right click on Tab's chain takes it before the menu opens, as a click does.
+        if response.secondary_clicked() {
+            let chain = self.canvas.chain_members();
+            if !chain.is_empty() {
+                self.pick_up(chain, Modifiers::NONE);
+                self.canvas.chain_clear();
+            }
+        }
         self.context_menu(&response);
         self.nav_bar(ui, rect, key);
         // A ring that is filling needs the next frame, even when the pointer is still.
@@ -3124,6 +3702,28 @@ impl BimApp {
         }
         let Some(region) = render::crop_region(&self.session.model, id) else { return Vec::new() };
         let at = |p: P2| pos(rect.min, view.px(p));
+        // Crop Region Visible off: neither the region nor its grips.
+        let m = &self.session.model;
+        let (visible, boxed) = match m.elements.get(id) {
+            Some(Element::Level(l)) => (l.crop_visible, l.view_scope_box.is_some()),
+            Some(Element::PlanView(v)) => (v.crop_visible, v.scope_box.is_some()),
+            Some(Element::Section(v) | Element::Elevation(v)) => (v.crop_visible, v.scope_box.is_some()),
+            _ => (true, false),
+        };
+        if !visible {
+            return Vec::new();
+        }
+        // On a scope box, the crop is the box's: its region shows (a plan's turned with the box), with no grips to move it.
+        if boxed {
+            let ring = match render::Crop::of(m, id).filter(|_| m.section(id).is_none()) {
+                Some(c) => c.corners().map(at).to_vec(),
+                None => {
+                    let [lo, hi] = region;
+                    [lo, P2(hi.0, lo.1), hi, P2(lo.0, hi.1)].map(at).to_vec()
+                }
+            };
+            return vec![Shape::closed_line(ring, Stroke::new(1.0, canvas_pal().muted))];
+        }
         let modify = self.tool == Tool::Modify;
         if modify
             && response.drag_started_by(PointerButton::Primary)
@@ -3327,6 +3927,76 @@ impl BimApp {
         shapes
     }
 
+    /// The framing system selected alone, with Modify: eight grips on its box in plan, four corners (nodes) and four side
+    /// midpoints (edges). Dragging one writes the box to `envelope` through `framing_system`; the model's contour, its 3D
+    /// wire box and the grips follow it.
+    pub(crate) fn framing_grip_drag(&mut self, ui: &Ui, response: &Response, rect: Rect, view: &View) -> bool {
+        let m = Arc::clone(&self.session.model);
+        let system = match self.selection.as_slice() {
+            &[id] if self.tool == Tool::Modify => match m.elements.get(id) {
+                Some(Element::FramingSystem(sys)) => Some((id, sys)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((id, sys)) = system else {
+            self.canvas.framing_grip = None;
+            return false;
+        };
+        let Some((lo, hi)) = m.framing_system_box(sys) else {
+            self.canvas.framing_grip = None;
+            return false;
+        };
+        let grips = framing_grip_points(lo, hi);
+        let screen = |q: P2| pos(rect.min, view.px(q));
+        if response.drag_started_by(PointerButton::Primary)
+            && let Some(o) = ui.input(|i| i.pointer.press_origin())
+            && let Some(k) = grips.iter().position(|q| screen(*q).distance(o) <= FRAMING_GRIP)
+        {
+            self.canvas.framing_grip = Some((id, k));
+        }
+        let held = self.canvas.framing_grip.filter(|(held, _)| *held == id).map(|(_, k)| k);
+        if response.drag_stopped()
+            && let (Some(k), Some(q)) = (held, ui.input(|i| i.pointer.latest_pos()))
+        {
+            let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+            let (lo, hi) = framing_dragged_box(lo, hi, k, p);
+            self.canvas.framing_grip = None;
+            self.run("framing_system", json!({"id": id, "envelope": [lo, hi]}));
+            return true;
+        }
+        held.is_some()
+    }
+
+    /// The grips [`BimApp::framing_grip_drag`] holds, and the box a drag would leave: what to paint over the plan.
+    pub(crate) fn framing_grip_shapes(&self, m: &Model, view: &View, rect: Rect) -> Vec<Shape> {
+        let [id] = self.selection.as_slice() else { return Vec::new() };
+        if self.tool != Tool::Modify {
+            return Vec::new();
+        }
+        let id = *id;
+        let Some(Element::FramingSystem(sys)) = m.elements.get(id) else { return Vec::new() };
+        let Some((lo, hi)) = m.framing_system_box(sys) else { return Vec::new() };
+        let held = self.canvas.framing_grip.filter(|(held, _)| *held == id);
+        let (lo, hi) = match (held, self.canvas.cursor) {
+            (Some((_, k)), Some(p)) => framing_dragged_box(lo, hi, k, p),
+            _ => (lo, hi),
+        };
+        let at = |q: P2| pos(rect.min, view.px(q));
+        let mut shapes = Vec::new();
+        let corners = framing_grip_points(lo, hi);
+        if held.is_some() {
+            let ring: Vec<Pos2> = [corners[0], corners[1], corners[2], corners[3]].into_iter().map(at).collect();
+            shapes.push(Shape::closed_line(ring, Stroke::new(1.5, pal().accent)));
+        }
+        for q in corners {
+            let r = Rect::from_center_size(at(q), vec2(9.0, 9.0));
+            shapes.push(Shape::rect_filled(r, 1.0, pal().surface));
+            shapes.push(Shape::rect_stroke(r, 1.0, Stroke::new(1.5, pal().accent), StrokeKind::Middle));
+        }
+        shapes
+    }
+
     /// Add `found` to the selection with Ctrl, take it away with Shift, else select just it.
     /// The walls whose outlines a box from `a` to `b` takes, in screen points: wholly inside it from the left, touching it
     /// too from the right, as Modify's box does.
@@ -3356,6 +4026,12 @@ impl BimApp {
     }
 
     pub(crate) fn pick_up(&mut self, found: Vec<Id>, mods: Modifiers) {
+        // A wall sweep is picked only in the 3D view, after this (`orbit/sweep_edit.rs`).
+        self.sweep_sel = None;
+        // Edit Hosts' Add or Remove: the stair, ramp or floor picked joins the railing's hosts or leaves them.
+        if self.railing_host_pick_up(&found) {
+            return;
+        }
         // Edit Group's Add or Remove: what is picked joins the group or leaves it, and isn't selected.
         if self.group_pick_up(&found) {
             return;
@@ -3418,10 +4094,13 @@ impl BimApp {
         params
     }
 
-    /// How far dragging the selection from `from` to `to` moves it: a lone door or window slides to the middle of its
-    /// stretch of wall when it comes within `SNAP` px of it.
-    fn dragged(&self, m: &Model, v: &View, from: P2, to: P2) -> P2 {
-        let by = round(to - from);
+    /// How far dragging the selection from `base` to the pointer at `at` moves it: the pointer snaps as the Move tool's
+    /// second point does, against the rest of the plan but never what moves (`avoid`); a lone door or window then slides to
+    /// the middle of its stretch of wall when it comes within `SNAP` px of it.
+    #[allow(clippy::too_many_arguments)]
+    fn dragged(&self, m: &Model, level: Id, v: &View, base: P2, at: (f32, f32), avoid: &[Id], square: bool) -> P2 {
+        let to = self.snap_point_without(m, level, v, at, &[base], square, avoid);
+        let by = to - base;
         let &[id] = self.selection.as_slice() else { return by };
         // A dimension's line moves only square to itself, as far as the drag goes that way: along it, it stays put.
         if let Some(Element::Dimension(d)) = m.elements.get(id) {
@@ -3443,13 +4122,20 @@ impl BimApp {
             return;
         }
         if let Tool::CurtainSegment { .. } = self.tool {
-            self.status = Status { text: t("a segment is picked in a section, an elevation or the 3D view").into(), error: true };
+            self.status = Status {
+                text: t("a segment is picked in a section, an elevation or the 3D view").into(),
+                error: true,
+                folders: Vec::new(),
+            };
             return;
         }
         if let Tool::CurtainGrid { way, .. } = self.tool {
             if way == bimcraft_core::curtain::GridWay::Horizontal {
-                self.status =
-                    Status { text: t("a horizontal grid is placed in a section, an elevation or the 3D view").into(), error: true };
+                self.status = Status {
+                    text: t("a horizontal grid is placed in a section, an elevation or the 3D view").into(),
+                    error: true,
+                    folders: Vec::new(),
+                };
             } else {
                 self.curtain_grid_click();
             }
@@ -3457,6 +4143,18 @@ impl BimApp {
         }
         // Walls' Outline's panel is open: its clicks pick walls before this (`canvas.rs`), so nothing reaches the tool.
         match &self.tool {
+            Tool::Table | Tool::Legend | Tool::NoteBlock => {}
+            Tool::WallSweep => {
+                self.status = Status {
+                    text: t("Wall: Sweep places in a 3D view, a section or an elevation: open one and click a wall.").into(),
+                    error: true,
+                    folders: Vec::new(),
+                };
+            }
+            Tool::SweepReturns { .. } | Tool::SweepWalls { .. } => {
+                self.status =
+                    Status { text: t("Modify Returns and Add/Remove Walls work in a 3D view.").into(), error: true, folders: Vec::new() };
+            }
             &Tool::Vertex { delete } if self.sketch.is_some() => self.vertex_click(None, v.mm(at), f64::from(PICK) / v.scale, delete),
             Tool::Split | Tool::Trim(_) | Tool::TrimTo { .. } | Tool::Offset if self.sketch.is_some() => {
                 let p = self.snap(m, level, v, at, &[], false).at;
@@ -3500,7 +4198,26 @@ impl BimApp {
             Tool::Modify => {
                 self.canvas.stair_part = None;
                 self.canvas.ramp_part = None;
-                self.pick_up(hovered.into_iter().collect(), mods);
+                // A chain Tab lit is taken whole; a plain click still takes the one line under the pointer.
+                let chain = self.canvas.chain_members();
+                let picked = if chain.is_empty() { hovered.into_iter().collect() } else { chain };
+                self.pick_up(picked, mods);
+                self.canvas.chain_clear();
+            }
+            Tool::PickNewHost => self.rehost_click(hovered, v.mm(at), SNAP / v.scale),
+            Tool::Door | Tool::Window
+                if hovered.is_some_and(|id| m.wall(id).is_some_and(|w| bimcraft_core::curtain::pattern(m, w).is_some())) =>
+            {
+                let door = matches!(self.tool, Tool::Door);
+                let host = hovered.unwrap_or_default();
+                let up = if door { 1.0 } else { 900.0 };
+                if !self.place_opening_in_panel(host, v.mm(at), up, door) {
+                    self.status = Status {
+                        text: t("Click a panel of the curtain wall to put the opening in.").into(),
+                        error: true,
+                        folders: Vec::new(),
+                    };
+                }
             }
             Tool::Door | Tool::Window => {
                 let door = matches!(self.tool, Tool::Door);
@@ -3525,6 +4242,7 @@ impl BimApp {
                     self.status = Status {
                         text: t("Click a straight wall, a line or a slab's edge for the elevation to look at.").into(),
                         error: false,
+                        folders: Vec::new(),
                     }
                 }
             },
@@ -3546,7 +4264,7 @@ impl BimApp {
                         }
                         self.run("wall_by_face", p);
                     }
-                    None => self.status = Status { text: t("Pick Faces: click a face of a mass").into(), error: true },
+                    None => self.status = Status { text: t("Pick Faces: click a face of a mass").into(), error: true, folders: Vec::new() },
                 }
             }
             Tool::Wall(_)
@@ -3557,7 +4275,8 @@ impl BimApp {
             | Tool::Copy(_)
             | Tool::Section(_)
             | Tool::Camera(_)
-            | Tool::Run(..) => {
+            | Tool::Run(..)
+            | Tool::Member(_) => {
                 let chain: Vec<P2> = match &self.tool {
                     Tool::Wall(chain) => chain.clone(),
                     Tool::Grid(start)
@@ -3568,6 +4287,7 @@ impl BimApp {
                     | Tool::Section(start)
                     | Tool::Camera(start)
                     | Tool::Run(_, start) => start.iter().copied().collect(),
+                    Tool::Member(pl) => pl.start.iter().copied().collect(),
                     _ => Vec::new(),
                 };
                 // A shape's points past its second follow no guide from the points before.
@@ -3671,6 +4391,54 @@ impl BimApp {
                 _ => {}
             },
             Tool::Trim(_) | Tool::TrimTo { .. } => self.trim_click(hovered, v.mm(at)),
+            &Tool::CutGeometry { uncut, target } => match (target, hovered) {
+                // A curtain wall, or a wall in a curtain panel's place, is refused as the command would refuse it.
+                (None, Some(target)) if !uncut && m.curtain_refusal(target).is_some() => {
+                    self.status = Status { text: curtain_refusal(m, target), error: true, folders: Vec::new() };
+                }
+                (None, Some(target)) => {
+                    self.canvas.geometry_first_in = Some((key, matches!(self.sheet, Sheet::Ceiling(_))));
+                    self.tool = Tool::CutGeometry { uncut, target: Some(target) };
+                }
+                (Some(target), Some(cutter)) => {
+                    let params = json!({"target": m.guid(target), "cutter": m.guid(cutter)});
+                    let family = match m.elements.get(cutter) {
+                        Some(Element::Component(x)) => x.family.clone(),
+                        _ => String::new(),
+                    };
+                    if self.run(if uncut { "uncut_geometry" } else { "cut_geometry" }, params).is_none() && m.wall(target).is_some() {
+                        self.status.text = cut_refusal(&self.status.text, &family);
+                    }
+                    self.tool = Tool::CutGeometry { uncut, target: None };
+                }
+                _ => {}
+            },
+            &Tool::JoinGeometry { mode, first } => match (first, hovered) {
+                (_, Some(a)) if mode != JoinMode::Unjoin && m.curtain_refusal(a).is_some() => {
+                    self.status = Status { text: curtain_refusal(m, a), error: true, folders: Vec::new() };
+                }
+                (None, Some(a)) => {
+                    self.canvas.geometry_first_in = Some((key, matches!(self.sheet, Sheet::Ceiling(_))));
+                    self.tool = Tool::JoinGeometry { mode, first: Some(a) };
+                }
+                (Some(a), Some(b)) => {
+                    match self.run(mode.command(), json!({"first": m.guid(a), "second": m.guid(b)})) {
+                        // Report the result in the plan, where the joined solids have no visible change.
+                        Some(reply) => {
+                            let now = |key: &str, or: Id| named(m, reply[key].as_u64().unwrap_or(or));
+                            let text = match mode {
+                                JoinMode::Join => tf("Joined: {} cuts {}.", &[&named(m, a), &named(m, b)]),
+                                JoinMode::Switch => tf("Switched: {} now cuts {}.", &[&now("first", a), &now("second", b)]),
+                                JoinMode::Unjoin => tf("Unjoined: {} and {}.", &[&named(m, a), &named(m, b)]),
+                            };
+                            self.status = Status { text, error: false, folders: Vec::new() };
+                        }
+                        None => self.status.text = join_refusal(&self.status.text, m),
+                    }
+                    self.tool = Tool::JoinGeometry { mode, first: None };
+                }
+                _ => {}
+            },
             Tool::Split => {
                 if let Some(id) = hovered {
                     let at = self.snap_point(m, level, v, at, &[], false);
@@ -3683,7 +4451,10 @@ impl BimApp {
                         Some(d) => {
                             self.run("offset", json!({"id": id, "distance": d, "toward": point(v.mm(at)), "copy": self.offset_copy}));
                         }
-                        None => self.status = Status { text: tf("offset: `{}` is not a distance", &[&self.offset]), error: true },
+                        None => {
+                            self.status =
+                                Status { text: tf("offset: `{}` is not a distance", &[&self.offset]), error: true, folders: Vec::new() }
+                        }
                     }
                 } else if let Some(id) = hovered
                     && let Some(by) = self.offset_by(m, id, v.mm(at))
@@ -3818,7 +4589,8 @@ impl BimApp {
                 self.paste_at(key, p)
             }
             Tool::PickLevel => {
-                self.status = Status { text: t("click a level line in a section or an elevation").into(), error: true };
+                self.status =
+                    Status { text: t("click a level line in a section or an elevation").into(), error: true, folders: Vec::new() };
             }
             &Tool::RepeatingDetail(start) => {
                 let p = self.snap_point(m, level, v, at, start.as_slice(), mods.shift);
@@ -3833,6 +4605,9 @@ impl BimApp {
             }
             Tool::Spot => {
                 self.run("spot", json!({"at": point(round(v.mm(at))), "view": key}));
+            }
+            Tool::NorthArrow => {
+                self.run("north_arrow", json!({"at": point(round(v.mm(at))), "view": key}));
             }
             Tool::SpotSlope => {
                 self.run("spot_slope", json!({"at": point(round(v.mm(at))), "view": key}));
@@ -3851,7 +4626,8 @@ impl BimApp {
             Tool::Tag => {
                 if let Some(id) = hovered {
                     let label = self.tag_label.trim();
-                    self.run("tag", json!({"ids": [id], "leader": self.tag_leader, "label": (!label.is_empty()).then_some(label)}));
+                    let p = json!({"ids": [id], "level": key, "leader": self.tag_leader, "label": (!label.is_empty()).then_some(label)});
+                    self.run("tag", p);
                 }
             }
             // The selected walls, onto the roof or floor picked; then Modify, the walls still selected.
@@ -3863,6 +4639,18 @@ impl BimApp {
             Tool::Component | Tool::Fixture(_) => {
                 if self.adaptive_count().is_some() {
                     self.adaptive_click(m, level, v, at);
+                } else if let Some((family, ty)) = self.placing_annotation() {
+                    let at = self.snap_point(m, level, v, at, &[], false);
+                    if let Some(made) = self.run(
+                        "annotation",
+                        json!({"family": family, "type": ty, "view": key, "at": point(at), "angle": self.component_angle}),
+                    ) {
+                        // It is placed: show it selected, as a component placed is, and leave the tool.
+                        if let Some(id) = made["id"].as_u64() {
+                            self.selection = vec![id];
+                        }
+                        self.set_tool(Tool::Modify);
+                    }
                 } else if let Some((family, ty)) = self.placing() {
                     let at = self.snap_point(m, level, v, at, &[], false);
                     let z = m.elevation(level);
@@ -3922,7 +4710,7 @@ impl BimApp {
                         Vec::new()
                     }
                     (_, Err(e)) => {
-                        self.status = Status { text: e, error: true };
+                        self.status = Status { text: e, error: true, folders: Vec::new() };
                         pts.truncate(1);
                         pts
                     }
@@ -3970,35 +4758,22 @@ impl BimApp {
                     }
                     draw::Shape::PickLines => {
                         if let Some(c) = hovered.and_then(|id| self.picked_curve(id, v.mm(at))) {
-                            self.make_detail_lines(level, &[c]);
+                            self.make_detail_lines(key, &[c]);
                         }
                     }
                     _ => {
                         // A click places what the preview shows: the reading's numbers lock the point as `Enter` does.
                         let points = self.points().cloned().unwrap_or_default();
                         let p = self.typed_end(&points, p);
-                        self.place_detail_line(level, p);
+                        self.place_detail_line(key, p);
                         if self.drawing.armed {
                             self.clear_typed();
                         }
                     }
                 }
             }
-            // On the level above, over this plan's walls; once made, selected, as a finished sketch is.
-            Tool::Roof => match (number(&self.roof_slope), m.units.parse(&self.roof_overhang)) {
-                (Some(slope), Some(overhang)) => {
-                    let on = m.level_above(level).unwrap_or(m.guid(level));
-                    let p = self.typed("roof", json!({"level": on, "slope": slope, "overhang": overhang, "gable": self.roof_gable}));
-                    if let Some(made) = self.run("roof", p) {
-                        self.selection = made["id"].as_u64().into_iter().collect();
-                        self.tool = Tool::Modify;
-                    }
-                }
-                _ => {
-                    let text = tf("roof: the slope `{}` and the overhang `{}` must be numbers", &[&self.roof_slope, &self.roof_overhang]);
-                    self.status = Status { text, error: true };
-                }
-            },
+            // The Roof tool opens a contour from nothing, as the Floor's does: nothing is made until Finish Edit Mode.
+            Tool::Roof => self.begin_contour(crate::contour::ContourTarget::Roof { level }),
             // Its line's start and end, then how far across it's swept; once made, selected.
             Tool::ExtrusionRoof(pts) => {
                 let mut pts = pts.clone();
@@ -4020,7 +4795,7 @@ impl BimApp {
                         }
                     }
                     Err(e) => {
-                        self.status = Status { text: e, error: true };
+                        self.status = Status { text: e, error: true, folders: Vec::new() };
                         self.tool = Tool::ExtrusionRoof(Vec::new());
                     }
                 }
@@ -4045,6 +4820,7 @@ impl BimApp {
                         self.status = Status {
                             text: tf("dormer: the width `{}`, the height `{}` and the slope `{}` must be numbers", &what),
                             error: true,
+                            folders: Vec::new(),
                         };
                     }
                 }
@@ -4062,31 +4838,43 @@ impl BimApp {
                             let gables: Vec<usize> = up.iter().enumerate().filter(|(_, u)| **u).map(|(i, _)| i).collect();
                             self.run("modify", json!({"id": id, "gables": gables, "gable": false}));
                         }
-                        Err(e) => self.status = Status { text: e, error: true },
+                        Err(e) => self.status = Status { text: e, error: true, folders: Vec::new() },
                     }
                 }
             }
-            // Under the walls of this plan's level; once made, selected, as a finished sketch is.
-            Tool::Floor => {
-                let p = self.typed("floor", json!({"level": level, "structural": self.floor_structural}));
-                if let Some(made) = self.run("floor", p) {
-                    self.selection = made["id"].as_u64().into_iter().collect();
-                    self.tool = Tool::Modify;
-                }
-            }
-            Tool::Ceiling => match m.units.parse(&self.ceiling_height) {
-                Some(offset) => {
-                    let p = self.typed("ceiling", json!({"point": point(round(v.mm(at))), "level": level, "offset": offset}));
-                    self.run("ceiling", p);
-                }
-                None => self.status = Status { text: tf("ceiling: `{}` is not a height", &[&self.ceiling_height]), error: true },
-            },
+            // The floor, ceiling and shaft tools open a contour from nothing; nothing is made until Finish Edit Mode.
+            Tool::Floor => self.begin_contour(crate::contour::ContourTarget::Floor { level }),
+            Tool::Ceiling => self.begin_contour(crate::contour::ContourTarget::Ceiling { level }),
+            Tool::Shaft(_) => self.begin_contour(crate::contour::ContourTarget::Shaft { level }),
             // A custom fill pattern's tile: two opposite corners, the pattern made of the lines picked on the second.
             &Tool::PatternCorner(first) => {
                 let p = self.snap_point(m, level, v, at, first.as_slice(), false);
                 match first {
                     None => self.tool = Tool::PatternCorner(Some(p)),
                     Some(a) => self.pattern_corners(a, p),
+                }
+            }
+            // A scope box: two opposite corners; then it is selected, to put what follows it on it in Properties.
+            &Tool::ScopeBox(first) => {
+                let p = self.snap_point(m, level, v, at, first.as_slice(), false);
+                // Upright on screen: in a turned plan (on a turned box, or to true north) the corners are taken in its turned terms,
+                // and the box turned back as far.
+                let (sin, cos) = v.angle.to_radians().sin_cos();
+                let turn = |q: P2, s: f64| P2(q.0 * cos - q.1 * s, q.0 * s + q.1 * cos);
+                let (into, out) = (|q: P2| turn(q, sin), |q: P2| turn(q, -sin));
+                match first.map(|a| (a, into(a), into(p))) {
+                    None => self.tool = Tool::ScopeBox(Some(p)),
+                    Some((_, a, b)) if (a.0 - b.0).abs() > TOL && (a.1 - b.1).abs() > TOL => {
+                        let (lo, hi) = (P2(a.0.min(b.0), a.1.min(b.1)), P2(a.0.max(b.0), a.1.max(b.1)));
+                        let (mid, half) = (out((lo + hi) * 0.5), (hi - lo) * 0.5);
+                        let rotation = if v.angle == 0.0 { 0.0 } else { -v.angle };
+                        let params = json!({"min": point(mid - half), "max": point(mid + half), "rotation": rotation});
+                        if let Some(made) = self.run("scope_box", params) {
+                            self.tool = Tool::Modify;
+                            self.selection = made["id"].as_u64().into_iter().collect();
+                        }
+                    }
+                    Some(_) => {}
                 }
             }
             // A callout's fragment: two opposite corners, on a plan, a section or an elevation.
@@ -4097,26 +4885,6 @@ impl BimApp {
                     Some(a) if a.dist(p) > TOL => {
                         if self.make_callout(key, a, p) {
                             self.tool = Tool::DetailView(None);
-                        }
-                    }
-                    Some(_) => {}
-                }
-            }
-            // Two opposite corners of a rectangle.
-            &Tool::Shaft(start) => {
-                let p = self.snap_point(m, level, v, at, start.as_slice(), false);
-                match start {
-                    None => self.tool = Tool::Shaft(Some(p)),
-                    Some(a) if (a.0 - p.0).abs() > TOL && (a.1 - p.1).abs() > TOL => {
-                        match top_params(m, level, self.shaft_top, &self.shaft_height) {
-                            Ok(mut q) => {
-                                q["boundary"] = json!([point(a), point(P2(p.0, a.1)), point(p), point(P2(a.0, p.1))]);
-                                q["level"] = json!(level);
-                                if self.run("shaft", q).is_some() {
-                                    self.tool = Tool::Shaft(None);
-                                }
-                            }
-                            Err(e) => self.status = Status { text: tf("shaft: {}", &[&e]), error: true },
                         }
                     }
                     Some(_) => {}
@@ -4134,7 +4902,8 @@ impl BimApp {
                         }
                     }
                     (Some(_), _, None) => {
-                        self.status = Status { text: tf("slope arrow: `{}` is not a slope", &[&self.floor_slope]), error: true };
+                        self.status =
+                            Status { text: tf("slope arrow: `{}` is not a slope", &[&self.floor_slope]), error: true, folders: Vec::new() };
                     }
                     _ => {}
                 }
@@ -4484,7 +5253,7 @@ impl BimApp {
                 params["railings"] = json!(self.railings);
                 self.run("ramp", params);
             }
-            Err(e) => self.status = Status { text: e, error: true },
+            Err(e) => self.status = Status { text: e, error: true, folders: Vec::new() },
         }
         self.ramp_kinds.clear();
     }
@@ -4504,7 +5273,7 @@ impl BimApp {
                 params["railings"] = json!(self.railings);
                 self.run("stair", params);
             }
-            Err(e) => self.status = Status { text: e, error: true },
+            Err(e) => self.status = Status { text: e, error: true, folders: Vec::new() },
         }
         self.stair_kinds.clear();
     }
@@ -4520,7 +5289,7 @@ impl BimApp {
                 params["railings"] = json!(false);
                 self.run("stair", params);
             }
-            Err(e) => self.status = Status { text: e, error: true },
+            Err(e) => self.status = Status { text: e, error: true, folders: Vec::new() },
         }
     }
 
@@ -4541,10 +5310,10 @@ impl BimApp {
     /// The Detail Line tool's next point. A line a click, as walls are: each click after the first makes a line from the
     /// one before, and with Chain goes on from there until back on the first point. With Polyline, the points gather into
     /// one line, closed when back on the first, else finished with Enter.
-    pub(crate) fn place_detail_line(&mut self, level: Id, p: P2) {
+    pub(crate) fn place_detail_line(&mut self, view: Id, p: P2) {
         if !matches!(self.shape(), draw::Shape::Line | draw::Shape::Polyline) {
             if let Some(made) = self.shape_click(p) {
-                self.make_detail_lines(level, &made);
+                self.make_detail_lines(view, &made);
             }
             return;
         }
@@ -4557,7 +5326,7 @@ impl BimApp {
         // The last point clicked again ends the chain, or makes the polyline, as Enter does.
         if last.dist(p) <= TOL {
             if path.len() >= 2 {
-                self.finish_detail_line(level);
+                self.finish_detail_line(view);
             } else {
                 path.clear();
                 self.canvas.guides_reset();
@@ -4566,7 +5335,7 @@ impl BimApp {
         }
         if polyline {
             if path.len() >= 2 && first.dist(p) <= TOL {
-                self.finish_detail_line_closed(level, true);
+                self.finish_detail_line_closed(view, true);
             } else {
                 path.push(p);
             }
@@ -4577,7 +5346,7 @@ impl BimApp {
         }
         // Beside the points clicked, by the Options Bar's Offset.
         let line = draw::offset_line(last, p, self.draw_options().offset);
-        let mut params = json!({"start": point(line[0]), "end": point(line[1]), "view": level});
+        let mut params = json!({"start": point(line[0]), "end": point(line[1]), "view": view});
         self.line_extras(&mut params);
         if self.run("detail_line", params).is_some() {
             let Tool::DetailLine(path) = &mut self.tool else { return };
@@ -4633,14 +5402,14 @@ impl BimApp {
         true
     }
 
-    /// The Detail Line tool's Enter: with Polyline, a detail line through the points clicked, in the plan of `level`;
+    /// The Detail Line tool's Enter: with Polyline, a detail line through the points clicked, in the plan of `view`;
     /// else the chain ends, its lines made as it went.
-    pub(crate) fn finish_detail_line(&mut self, level: Id) {
+    pub(crate) fn finish_detail_line(&mut self, view: Id) {
         if self.one_line() {
-            self.finish_detail_line_closed(level, false);
+            self.finish_detail_line_closed(view, false);
         } else if self.shape().open_ended() {
             if let Some(made) = self.finish_shape() {
-                self.make_detail_lines(level, &made);
+                self.make_detail_lines(view, &made);
             }
         } else if let Tool::DetailLine(path) = &mut self.tool {
             path.clear();
@@ -4650,13 +5419,13 @@ impl BimApp {
 
     /// A detail line through the points clicked, round to the first again where `closed`, in the Options Bar's line
     /// style; fewer than two points make none.
-    fn finish_detail_line_closed(&mut self, level: Id, closed: bool) {
+    fn finish_detail_line_closed(&mut self, view: Id, closed: bool) {
         let Tool::DetailLine(path) = &mut self.tool else { return };
         let path = std::mem::take(path);
         if path.len() < 2 {
             return;
         }
-        let mut p = json!({"points": path.iter().map(|q| point(*q)).collect::<Vec<_>>(), "view": level, "closed": closed});
+        let mut p = json!({"points": path.iter().map(|q| point(*q)).collect::<Vec<_>>(), "view": view, "closed": closed});
         self.line_extras(&mut p);
         self.run("detail_line", p);
     }
@@ -4675,7 +5444,7 @@ impl BimApp {
                 q["level"] = json!(level);
                 self.run("mass", q);
             }
-            Err(e) => self.status = Status { text: tf("mass: {}", &[&e]), error: true },
+            Err(e) => self.status = Status { text: tf("mass: {}", &[&e]), error: true, folders: Vec::new() },
         }
         self.canvas.guides_reset();
     }
@@ -4688,7 +5457,8 @@ impl BimApp {
             Some((v, arrow)) if self.note_leader && v == view => Some(arrow),
             _ if self.note_leader => {
                 self.note_arrow = Some((view, at));
-                self.status = Status { text: t("Click where the note goes: its top left corner.").into(), error: false };
+                self.status =
+                    Status { text: t("Click where the note goes: its top left corner.").into(), error: false, folders: Vec::new() };
                 return;
             }
             _ => None,
@@ -4719,9 +5489,15 @@ impl BimApp {
         self.edited(made, self.rotate_copy);
     }
 
+    /// Turn the selection about `centre` and stay in Rotate, as Space stepping a viewport on its sheet does.
+    pub(crate) fn turn_keep(&mut self, centre: P2, angle: f64) {
+        let p = json!({"ids": self.selection, "about": point(centre), "angle": angle});
+        let _ = self.run("rotate", p);
+    }
+
     /// Mirror the selection across the line through `a` and `b`; with Copy (Revit's default), a
     /// mirrored copy.
-    fn reflect(&mut self, (a, b): (P2, P2)) {
+    pub(crate) fn reflect(&mut self, (a, b): (P2, P2)) {
         if a.dist(b) > TOL {
             let made = self.run("mirror", json!({"ids": self.selection, "axis": [point(a), point(b)], "copy": self.mirror_copy}));
             self.edited(made, self.mirror_copy);
@@ -4764,7 +5540,7 @@ impl BimApp {
                     self.drawing.align_reference = None;
                 }
             }
-            Err(e) => self.status = Status { text: t(&e).into(), error: true },
+            Err(e) => self.status = Status { text: t(&e).into(), error: true, folders: Vec::new() },
         }
     }
 
@@ -4773,11 +5549,11 @@ impl BimApp {
     fn offset_by(&mut self, m: &Model, id: Id, p: P2) -> Option<P2> {
         let w = m.wall(id)?;
         if w.arc != 0.0 {
-            self.status = Status { text: t("offset: it offsets straight walls").into(), error: true };
+            self.status = Status { text: t("offset: it offsets straight walls").into(), error: true, folders: Vec::new() };
             return None;
         }
         let Some(d) = m.units.parse(&self.offset).filter(|d| *d > 0.0) else {
-            self.status = Status { text: tf("offset: `{}` is not a distance", &[&self.offset]), error: true };
+            self.status = Status { text: tf("offset: `{}` is not a distance", &[&self.offset]), error: true, folders: Vec::new() };
             return None;
         };
         let n = (w.end - w.start).unit().perp();
@@ -4800,8 +5576,12 @@ impl BimApp {
         if matches!(self.tool, Tool::Run(..)) {
             return self.place_run(level, p);
         }
+        if matches!(self.tool, Tool::Member(_)) {
+            return self.place_member(p);
+        }
+        // In the plan on screen, a plan view's own rather than its level's.
         if matches!(self.tool, Tool::DetailLine(_)) {
-            return self.place_detail_line(level, p);
+            return self.place_detail_line(self.plan_key().unwrap_or(level), p);
         }
         match &mut self.tool {
             // A line: each click after the first builds the wall from the one before it.
@@ -4899,7 +5679,7 @@ impl BimApp {
 
     /// The Move and Copy tools' second point: the selection moved or copied by `to - from`. A copy
     /// is selected afterwards; with Multiple, the tool goes on copying from the same base point.
-    fn shift_selection(&mut self, from: P2, to: P2) {
+    pub(crate) fn shift_selection(&mut self, from: P2, to: P2) {
         if self.curtain_grid_moving().is_some() {
             self.move_grid_on_plan(from, to);
             return;
@@ -4947,11 +5727,11 @@ impl BimApp {
         let end = self.typed_end(&points, at);
         self.clear_typed();
         if !len.is_empty() && self.session.model.units.parse(&len).is_none_or(|l| !(l.is_finite() && l > 0.0 && l <= MAX_COORD)) {
-            self.status = Status { text: tf("`{}` is not a length", &[&len]), error: true };
+            self.status = Status { text: tf("`{}` is not a length", &[&len]), error: true, folders: Vec::new() };
             return;
         }
         if !ang.is_empty() && parse_angle(&ang).is_none() {
-            self.status = Status { text: tf("`{}` is not an angle", &[&ang]), error: true };
+            self.status = Status { text: tf("`{}` is not an angle", &[&ang]), error: true, folders: Vec::new() };
             return;
         }
         self.put(level, micron(end));
@@ -5089,7 +5869,7 @@ impl BimApp {
             Ok(Value::Object(top)) => p.as_object_mut().into_iter().for_each(|p| p.extend(top.clone())),
             Ok(_) => {}
             Err(e) => {
-                self.status = Status { text: tf("wall: {}", &[&e]), error: true };
+                self.status = Status { text: tf("wall: {}", &[&e]), error: true, folders: Vec::new() };
                 return None;
             }
         }
@@ -5184,6 +5964,11 @@ impl BimApp {
         if let Some((fa, fb)) = elevation::far(&v) {
             let faint = Stroke::new(1.0, blue.gamma_multiply(0.7));
             p.extend(Shape::dashed_line(&[a, at(fa), at(fb), b], faint, 5.0, 4.0));
+        }
+        // The near clip, when it is past the line: the band the view sees starts there.
+        if let Some((na, nb)) = elevation::near(&v) {
+            let fainter = Stroke::new(1.0, blue.gamma_multiply(0.45));
+            p.extend(Shape::dashed_line(&[a, at(na), at(nb), b], fainter, 3.0, 4.0));
         }
         for (part, g) in elevation::grips(&v) {
             let c = at(g);
@@ -5380,10 +6165,10 @@ impl BimApp {
             let anchor = if start { a - u * 32.0 } else { b + u * 32.0 };
             let size = p.layout_no_wrap(text.clone(), font.clone(), pal().accent).size() + vec2(10.0, 4.0);
             let at = Rect::from_center_size(anchor, size);
-            let field = ui.id().with(("wall angle", id, start));
+            let field = ui.scope_id().with(("wall angle", id, start));
             match &mut self.angle_edit {
                 Some((wall, which, typed)) if *wall == id && *which == start => {
-                    let edit = ui.put(at.expand2(vec2(18.0, 2.0)), TextEdit::singleline(typed).id(field).horizontal_align(Align::Center));
+                    let edit = ui.put(at.expand2(vec2(18.0, 2.0)), TextEdit::singleline(typed).id(field).align(Align2::CENTER_CENTER));
                     if edit.lost_focus() {
                         done = Some((start, ui.input(|i| !i.key_pressed(Key::Escape)).then(|| typed.clone())));
                     } else if !edit.has_focus() {
@@ -5393,7 +6178,7 @@ impl BimApp {
                 _ => {
                     let r = ui.interact(at, field, Sense::click());
                     let which = t(if start { "start" } else { "end" });
-                    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, tf("Turn the wall about its {}: {}", &[which, &text])));
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf("Turn the wall about its {}: {}", &[which, &text])));
                     p.rect_filled(at, 2.0, pal().surface);
                     p.text(at.center(), Align2::CENTER_CENTER, &text, font.clone(), if r.hovered() { pal().hover } else { pal().accent });
                     if r.clicked() {
@@ -5420,7 +6205,7 @@ impl BimApp {
                         self.run("rotate", json!({"ids": [id], "about": point(about), "angle": by}));
                     }
                 }
-                None => self.status = Status { text: tf("`{}` is not an angle", &[typed.trim()]), error: true },
+                None => self.status = Status { text: tf("`{}` is not an angle", &[typed.trim()]), error: true, folders: Vec::new() },
             }
         }
     }
@@ -5437,12 +6222,12 @@ impl BimApp {
     /// click elsewhere), and a null for a number left empty.
     fn number_field(&mut self, ui: &mut Ui, at: Rect, key: (Id, usize), text: &str, name: &str, look: NumberInk) -> Option<Option<String>> {
         let font = FontId::proportional(look.size);
-        let field = ui.id().with(("temporary dimension", key));
+        let field = ui.scope_id().with(("temporary dimension", key));
         let (mut done, mut start, mut escaped) = (None, false, false);
         match &mut self.dim_edit {
             Some((id, n, typed)) if (*id, *n) == key => {
                 self.over_dimension_control = true;
-                let edit = ui.put(at.expand2(vec2(18.0, 2.0)), TextEdit::singleline(typed).id(field).horizontal_align(Align::Center));
+                let edit = ui.put(at.expand2(vec2(18.0, 2.0)), TextEdit::singleline(typed).id(field).align(Align2::CENTER_CENTER));
                 if edit.lost_focus() {
                     escaped = ui.input(|i| i.key_pressed(Key::Escape));
                     let typed = typed.trim().to_string();
@@ -5456,7 +6241,7 @@ impl BimApp {
                 if r.hovered() {
                     self.over_dimension_control = true;
                 }
-                r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, tf(name, &[text])));
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf(name, &[text])));
                 ui.painter().rect_filled(at, 2.0, pal().surface);
                 let ink = if r.hovered() { pal().hover } else { look.color };
                 ui.painter().text(at.center(), Align2::CENTER_CENTER, text, font, ink);
@@ -5495,12 +6280,13 @@ impl BimApp {
             let [(s0, _), (s1, _)] = pair else { continue };
             let at = on((s0 + s1) / 2.0) + side * 14.0;
             let locked = d.locked.iter().any(|l| l.segment == i);
-            let r = ui.interact(Rect::from_center_size(at, vec2(16.0, 18.0)), ui.id().with(("dimension lock", id, i)), Sense::click());
+            let r =
+                ui.interact(Rect::from_center_size(at, vec2(16.0, 18.0)), ui.scope_id().with(("dimension lock", id, i)), Sense::click());
             if r.hovered() {
                 self.over_dimension_control = true;
             }
             let name = tf("Lock segment {}", &[&(i + 1).to_string()]);
-            r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, locked, name.clone()));
+            r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, locked, name.clone()));
             let ink = if r.hovered() {
                 pal().hover
             } else if locked {
@@ -5531,11 +6317,11 @@ impl BimApp {
                 let at = Rect::from_center_size(on((s0 + s1) / 2.0) - side * 12.0, size);
                 // A larger button over the number, which opens the same Dimension Text the double click does.
                 let icon = Rect::from_center_size(at.center() - vec2(0.0, at.height() / 2.0 + 12.0), vec2(24.0, 20.0));
-                let r = ui.interact(icon, ui.id().with(("dimension text", id, i)), Sense::click());
+                let r = ui.interact(icon, ui.scope_id().with(("dimension text", id, i)), Sense::click());
                 if r.hovered() {
                     self.over_dimension_control = true;
                 }
-                r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t("Dimension text")));
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("Dimension text")));
                 let ink = if r.hovered() { pal().hover } else { pal().accent_ink };
                 p.rect_filled(icon, 3.0, pal().surface);
                 p.rect_stroke(icon, 3.0, Stroke::new(1.0, ink), StrokeKind::Inside);
@@ -5551,7 +6337,7 @@ impl BimApp {
                     Some(value) => {
                         self.run("dimension_value", json!({"id": id, "segment": i, "value": value}));
                     }
-                    None => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true },
+                    None => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true, folders: Vec::new() },
                 }
             }
         }
@@ -5581,7 +6367,7 @@ impl BimApp {
                 Element::Dimension(d)
                     if matches!(d.kind, DimKind::Aligned | DimKind::Linear)
                         && !d.alignment
-                        && m.annotation_in(e, key)
+                        && m.annotation_in(e, key, matches!(self.sheet, Sheet::Ceiling(_)))
                         && d.refs.iter().any(|r| r.id == sel_guid) =>
                 {
                     Some((id, d.clone()))
@@ -5610,7 +6396,7 @@ impl BimApp {
                     continue;
                 };
                 let Some(value) = m.units.parse(&typed) else {
-                    self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true };
+                    self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true, folders: Vec::new() };
                     continue;
                 };
                 // The far reference stays: the clicked segment's other station, or an equal dimension's opposite end.
@@ -5677,7 +6463,7 @@ impl BimApp {
                 continue;
             }
             let selected = matches!(self.selection.as_slice(), [one] if *one == id) && self.tool == Tool::Modify;
-            if !(selected || d.equal && cursor.is_some()) || !m.annotation_in(e, key) {
+            if !(selected || d.equal && cursor.is_some()) || !m.annotation_in(e, key, matches!(self.sheet, Sheet::Ceiling(_))) {
                 continue;
             }
             let (n, st) = m.stations(d);
@@ -5696,11 +6482,11 @@ impl BimApp {
             let text = m.dimension_type(d).equality_text;
             let size = p.layout_no_wrap(text.clone(), FontId::proportional(12.0), pal().accent_ink).size() + vec2(10.0, 4.0);
             let chip = Rect::from_center_size(at, size);
-            let r = ui.interact(chip, ui.id().with(("dimension eq", id)), Sense::click());
+            let r = ui.interact(chip, ui.scope_id().with(("dimension eq", id)), Sense::click());
             if r.hovered() {
                 self.over_dimension_control = true;
             }
-            r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, d.equal, t("Equal")));
+            r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, d.equal, t("Equal")));
             let ink = if r.hovered() {
                 pal().hover
             } else if d.equal {
@@ -5769,7 +6555,11 @@ impl BimApp {
         let Some(edit) = self.dimension_refs_edit.take() else { return };
         self.dimension_reference_hover = None;
         if edit.refs.len() < 2 {
-            self.status = Status { text: bimcraft_i18n::msg!("A dimension has two references at least.").to_string(), error: true };
+            self.status = Status {
+                text: bimcraft_i18n::msg!("A dimension has two references at least.").to_string(),
+                error: true,
+                folders: Vec::new(),
+            };
             return;
         }
         // The line may have been dragged while its references were picked: commit where the dimension is now.
@@ -5829,16 +6619,17 @@ impl BimApp {
         let lookup = m.lookup();
         for id in lookup.dimensions() {
             let Some(e @ Element::Dimension(d)) = m.elements.get(id) else { continue };
-            if d.locked.is_empty() || Some(id) == alone || !m.annotation_in(e, key) {
+            if d.locked.is_empty() || Some(id) == alone || !m.annotation_in(e, key, matches!(self.sheet, Sheet::Ceiling(_))) {
                 continue;
             }
             if d.alignment {
                 let at = screen(d.at) + vec2(12.0, -12.0);
-                let r = ui.interact(Rect::from_center_size(at, vec2(16.0, 18.0)), ui.id().with(("alignment lock", id)), Sense::click());
+                let r =
+                    ui.interact(Rect::from_center_size(at, vec2(16.0, 18.0)), ui.scope_id().with(("alignment lock", id)), Sense::click());
                 if r.hovered() {
                     self.over_dimension_control = true;
                 }
-                r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, true, t("Unlock alignment")));
+                r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, true, t("Unlock alignment")));
                 padlock(&p, at, true, if r.hovered() { pal().hover } else { pal().accent });
                 if r.clicked() {
                     unlock = Some(id);
@@ -5852,12 +6643,16 @@ impl BimApp {
                 let [(s0, _), (s1, _)] = pair else { continue };
                 if d.locked.iter().any(|l| l.segment == i) {
                     let at = on((s0 + s1) / 2.0) + side * 14.0;
-                    let r = ui.interact(Rect::from_center_size(at, vec2(18.0, 20.0)), ui.id().with(("shown lock", id, i)), Sense::click());
+                    let r = ui.interact(
+                        Rect::from_center_size(at, vec2(18.0, 20.0)),
+                        ui.scope_id().with(("shown lock", id, i)),
+                        Sense::click(),
+                    );
                     if r.hovered() {
                         self.over_dimension_control = true;
                     }
                     let name = tf("Locked segment {}", &[&(i + 1).to_string()]);
-                    r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, true, name.clone()));
+                    r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, true, name.clone()));
                     padlock(&p, at, true, if r.hovered() { pal().hover } else { pal().muted });
                     if r.clicked() {
                         unlocked.push((id, i));
@@ -5876,8 +6671,8 @@ impl BimApp {
         // Align's offer, while its tool is on.
         let Some(lock) = self.drawing.align_lock.filter(|_| matches!(self.tool, Tool::Align(_))) else { return };
         let at = screen((lock.line.0 + lock.line.1) * 0.5) + vec2(12.0, -12.0);
-        let r = ui.interact(Rect::from_center_size(at, vec2(16.0, 18.0)), ui.id().with("align lock"), Sense::click());
-        r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, false, t("Lock alignment")));
+        let r = ui.interact(Rect::from_center_size(at, vec2(16.0, 18.0)), ui.scope_id().with("align lock"), Sense::click());
+        r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, false, t("Lock alignment")));
         padlock(&p, at, false, if r.hovered() { pal().hover } else { pal().accent });
         if r.clicked() {
             let (a, b) = (lock.reference, lock.line);
@@ -5947,11 +6742,11 @@ impl BimApp {
         // the wall's ends, where the temporary line is. A curved wall's length along its arc is no aligned dimension's.
         if w.arc == 0.0 {
             let icon = Rect::from_center_size(middle + vec2(0.0, size.y / 2.0 + 10.0), vec2(22.0, 16.0));
-            let r = ui.interact(icon, ui.id().with(("permanent dimension", id)), Sense::click());
+            let r = ui.interact(icon, ui.scope_id().with(("permanent dimension", id)), Sense::click());
             if r.hovered() {
                 self.over_dimension_control = true;
             }
-            r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t("Make Dimension Permanent")));
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("Make Dimension Permanent")));
             let ink = if r.hovered() { pal().hover } else { pal().accent_ink };
             p.rect_filled(icon, 3.0, pal().surface);
             p.rect_stroke(icon, 3.0, Stroke::new(1.0, ink), StrokeKind::Inside);
@@ -5981,7 +6776,9 @@ impl BimApp {
                 Some((Some(len), _)) if len > 0.0 => {
                     self.run("wall_length", json!({"id": id, "value": len}));
                 }
-                Some((_, typed)) => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true },
+                Some((_, typed)) => {
+                    self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true, folders: Vec::new() }
+                }
                 None => {}
             }
         }
@@ -5996,7 +6793,9 @@ impl BimApp {
                         self.run("move", json!({"ids": [id], "by": point(by)}));
                     }
                 }
-                Some((_, typed)) => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true },
+                Some((_, typed)) => {
+                    self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true, folders: Vec::new() }
+                }
                 None => {}
             }
         }
@@ -6108,8 +6907,12 @@ impl BimApp {
                         self.run("modify", json!({"id": id, "offset": offset}));
                     }
                 }
-                Some((Some(_), _)) => self.status = Status { text: t("the opening has to stay on its wall").into(), error: true },
-                Some((None, typed)) => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true },
+                Some((Some(_), _)) => {
+                    self.status = Status { text: t("the opening has to stay on its wall").into(), error: true, folders: Vec::new() }
+                }
+                Some((None, typed)) => {
+                    self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true, folders: Vec::new() }
+                }
                 None => {}
             }
         }
@@ -6129,7 +6932,9 @@ impl BimApp {
                         self.run("move", json!({"ids": [id], "by": point(by)}));
                     }
                 }
-                Some((_, typed)) => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true },
+                Some((_, typed)) => {
+                    self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true, folders: Vec::new() }
+                }
                 None => {}
             }
         }
@@ -6151,8 +6956,28 @@ impl BimApp {
         let in_view = || m.plan_view(key).map(|_| m.guid(key));
         let sketched = |e: &Element| ghost(p, Place::at(origin), &render::sketch(m, *v, m.next_id, e), &[m.next_id], &|pt| pt);
         let ghost_of = |ids: &[Id], f: &dyn Fn(Pos2) -> Pos2| ghost(p, sc.place, sc.d, ids, f);
-        let ghost = |f: &dyn Fn(Pos2) -> Pos2| ghost_of(&self.selection, f);
+        // A group selected is shown by its members, which own its lines.
+        let moving = self.moving();
+        let ghost = |f: &dyn Fn(Pos2) -> Pos2| ghost_of(&moving, f);
         let chain = match &self.tool {
+            Tool::PickNewHost => {
+                match self.rehost_params(hovered, v.mm(q), SNAP / v.scale).and_then(|params| self.rehost_preview(&params)) {
+                    Ok(scratch) => {
+                        if let Some(&id) = self.selection.first()
+                            && let Some(e) = scratch.elements.get(id)
+                        {
+                            sketched(e);
+                            if let Element::Door(o) | Element::Window(o) = e {
+                                for (at, text, _) in opening_dimensions(p, &scratch, v, o) {
+                                    tag(p, at, Align2::CENTER_CENTER, text);
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => label(cursor, error),
+                }
+                return;
+            }
             Tool::Wall(chain) | Tool::Railing(chain) | Tool::Mass(chain) | Tool::DetailLine(chain) | Tool::SketchLine(chain) => {
                 chain.as_slice()
             }
@@ -6285,10 +7110,13 @@ impl BimApp {
             | Tool::Copy(_)
             | Tool::Section(None)
             | Tool::DetailView(None)
+            | Tool::ScopeBox(None)
             | Tool::Shaft(None)
             | Tool::PatternCorner(None)
             | Tool::SlopeArrow(None)
             | Tool::Measure(_) => start_of(&self.tool),
+            // A member with no start shows none; with one, the member itself, below.
+            Tool::Member(pl) if pl.start.is_none() => start_of(&self.tool),
             // The point a click would add, and its elevation.
             // The point a click would add, and how high above the level it would be.
             Tool::AddPoint => {
@@ -6322,14 +7150,19 @@ impl BimApp {
                 let end = self.found(sc, q, &[start], shift);
                 sketched(&Element::Section(Section {
                     name: m.free_view_name("Section", true),
+                    type_name: None,
+                    number: None,
                     start,
                     end,
+                    near: None,
                     depth: None,
                     crop: None,
+                    crop_visible: true,
                     reference: None,
                     mark: None,
                     graphics: Default::default(),
                     underlay: None,
+                    scope_box: None,
                 }));
                 return;
             }
@@ -6344,14 +7177,19 @@ impl BimApp {
                     p.line_segment([sc.screen(line.0), sc.screen(line.1)], stroke);
                     sketched(&Element::Elevation(Section {
                         name,
+                        type_name: None,
+                        number: None,
                         start,
                         end,
+                        near: None,
                         depth: None,
                         crop: None,
+                        crop_visible: true,
                         reference,
                         mark: None,
                         graphics: Default::default(),
                         underlay: None,
+                        scope_box: None,
                     }));
                 }
                 return;
@@ -6359,7 +7197,7 @@ impl BimApp {
             Tool::Room => {
                 if let Some(g) = geom::region_at(&m.room_lines(level, m.room_area), v.mm(q), TOL) {
                     p.add(Shape::closed_line(g.outer.iter().map(|pt| sc.screen(*pt)).collect(), stroke));
-                    let (area, unit) = m.units.area(g.area());
+                    let (area, unit) = m.area(g.area());
                     label(cursor, format!("{area:.2} {unit}"));
                 }
                 return;
@@ -6584,6 +7422,7 @@ impl BimApp {
                     sketched(&Element::Tag(Tag {
                         host: m.guid(id),
                         view: in_view(),
+                        ceiling: matches!(self.sheet, Sheet::Ceiling(_)),
                         offset: m.tag_offset(id),
                         leader: self.tag_leader,
                         label,
@@ -6653,6 +7492,10 @@ impl BimApp {
                 }));
                 return;
             }
+            Tool::NorthArrow => {
+                sketched(&Element::NorthArrow(bimcraft_core::model::NorthArrow { view: m.guid(key), at: round(v.mm(q)) }));
+                return;
+            }
             // The spot coordinate as it would be: on the cursor, then from its point to the cursor.
             Tool::SpotCoordinate(first) => {
                 let from: Vec<P2> = first.iter().copied().collect();
@@ -6706,6 +7549,8 @@ impl BimApp {
                         params: Default::default(),
                         host: None,
                         panel: None,
+                        void_cuts: Vec::new(),
+                        face_paint: Vec::new(),
                     };
                     let e = Element::Component(c);
                     sketched(&e);
@@ -6724,6 +7569,15 @@ impl BimApp {
                 label(cursor, m.length(start.dist(end)));
                 return;
             }
+            // The framing member a second click would make, from its start to the cursor.
+            Tool::Member(pl) => {
+                if let Some(start) = pl.start {
+                    let end = self.found(sc, q, &[start], shift);
+                    dashed(sc.screen(start), sc.screen(end));
+                    label(cursor, m.length(start.dist(end)));
+                }
+                return;
+            }
             // The structural column or footing a click would put down, and how far it stands from the walls.
             &Tool::Stand(category) => {
                 let at = self.found(sc, q, &[], false);
@@ -6740,6 +7594,7 @@ impl BimApp {
                 let type_name =
                     self.types.get("column").cloned().or_else(|| m.default_type("column").map(String::from)).unwrap_or_default();
                 let e = Element::Column(Column {
+                    imported: None,
                     room_bounding: true,
                     params: Default::default(),
                     type_name,
@@ -6776,18 +7631,6 @@ impl BimApp {
                 }
                 return;
             }
-            // The ceiling a click would make: the room's outline, out to its walls' faces, round the
-            // walls standing inside it.
-            Tool::Ceiling => {
-                if let Some(g) = geom::region_at(&m.face_lines(level), v.mm(q), TOL) {
-                    for r in std::iter::once(&g.outer).chain(&g.holes) {
-                        p.add(Shape::closed_line(r.iter().map(|pt| sc.screen(*pt)).collect(), stroke));
-                    }
-                    let (area, unit) = m.units.area(g.area().abs());
-                    label(cursor, format!("{area:.2} {unit}"));
-                }
-                return;
-            }
             // The tile a click would close: the rectangle to the cursor.
             &Tool::PatternCorner(Some(a)) => {
                 let b = self.found(sc, q, &[a], false);
@@ -6795,20 +7638,17 @@ impl BimApp {
                 p.add(Shape::closed_line(c.to_vec(), stroke));
                 return;
             }
-            // The fragment a callout would take: the rectangle to the cursor.
+            // The fragment a callout would take, or a scope box: the rectangle to the cursor.
             &Tool::DetailView(Some(a)) => {
                 let b = self.found(sc, q, &[a], false);
                 let c = [a, P2(b.0, a.1), b, P2(a.0, b.1)].map(|pt| sc.screen(pt));
                 p.add(Shape::closed_line(c.to_vec(), stroke));
                 return;
             }
-            // The shaft a click would make: the rectangle to the cursor, crossed.
-            &Tool::Shaft(Some(a)) => {
-                let b = self.found(sc, q, &[a], false);
-                let c = [a, P2(b.0, a.1), b, P2(a.0, b.1)].map(|pt| sc.screen(pt));
-                p.add(Shape::closed_line(c.to_vec(), stroke));
-                p.line_segment([c[0], c[2]], thin);
-                p.line_segment([c[1], c[3]], thin);
+            // A scope box stands upright on screen, however the plan is turned.
+            &Tool::ScopeBox(Some(a)) => {
+                let (a, b) = (sc.screen(a), sc.screen(self.found(sc, q, &[a], false)));
+                p.add(Shape::closed_line(vec![a, egui::pos2(b.x, a.y), b, egui::pos2(a.x, b.y)], stroke));
                 return;
             }
             // The slope arrow a click would make, and its slope.
@@ -6820,27 +7660,6 @@ impl BimApp {
                     p.add(Shape::convex_polygon(vec![b, b - u + n, b - u - n], pal().accent, Stroke::NONE));
                 }
                 label(cursor, format!("{}°", self.floor_slope.trim()));
-                return;
-            }
-            // The roof a click would make, with its ridge and hips.
-            Tool::Roof => {
-                let on = m.level_above(level).unwrap_or(m.guid(level));
-                if let (Some(slope), Some(overhang)) = (number(&self.roof_slope), m.units.parse(&self.roof_overhang))
-                    && let Ok((boundary, courtyards)) = roof_footprint(m, on, overhang)
-                {
-                    let type_name =
-                        self.types.get("roof").cloned().or_else(|| m.default_type("roof").map(String::from)).unwrap_or_default();
-                    sketched(&Element::Roof(Roof {
-                        type_name,
-                        level: on,
-                        boundary,
-                        courtyards,
-                        slope,
-                        overhang,
-                        gable: self.roof_gable,
-                        ..Roof::default()
-                    }));
-                }
                 return;
             }
             _ => return,
@@ -6902,7 +7721,7 @@ impl BimApp {
                 base_offset: 0.0,
                 params: Default::default(),
             }));
-            let (area, unit) = m.units.area(geom::area(&ring).abs());
+            let (area, unit) = m.area(geom::area(&ring).abs());
             let middle = ring.iter().fold(P2(0.0, 0.0), |a, q| a + *q * (1.0 / ring.len() as f64));
             label(sc.screen(middle), format!("{area:.2} {unit}"));
         }
@@ -7083,7 +7902,7 @@ impl BimApp {
             crate::guide_refs::Marked::Cleared => t("Snap reference cleared"),
             crate::guide_refs::Marked::Moved => t("Snap reference moved"),
         };
-        self.status = Status { text: text.to_string(), error: false };
+        self.status = Status { text: text.to_string(), error: false, folders: Vec::new() };
     }
 
     /// Under Modify Sub Elements, a drag from one of the selected floor's shape points moves it in plan, snapped, at its
@@ -7370,5 +8189,90 @@ mod text_carrier_tests {
             assert!(!actual.is_empty());
             assert_eq!(actual, shapes(fallback));
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_plan_tests {
+    use super::*;
+
+    /// A plan drawn again after an edit keeps its scans as they were drawn: not from a drawing that left their index's points out.
+    #[test]
+    fn a_plan_edited_before_its_scans_points_are_read_still_asks_for_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = bimcraft_core::engine::Session::new();
+        crate::stream::testing::indexed_scan(&mut s, dir.path(), [0.0, 0.0]);
+        let level = s.model.levels()[0].0;
+        // The scan's middle on screen, near enough to want the nodes below the few points the project holds.
+        let view = View { scale: 0.2, cx: 0.0, cy: 0.0, width: 600, height: 400, angle: 0.0 };
+        let mut cache = PlanCache::default();
+        cache.drawing(&s.model, level, view, false);
+        assert!(cache.partial, "the index's nodes are not read yet");
+        s.execute("wall", &json!({"points": [[0, 2000], [3000, 2000]]})).unwrap();
+        cache.drawing(&s.model, level, view, false);
+        assert!(cache.partial, "still not read");
+    }
+}
+
+/// Element `id` as the window names it: what it is, then its id ("Wall 100002").
+fn named(m: &Model, id: Id) -> String {
+    match m.elements.get(id) {
+        Some(e) => format!("{} {id}", crate::lang::category(e.category(), false)),
+        None => id.to_string(),
+    }
+}
+
+/// What the status bar says when Join Geometry or Cut Geometry is given curtain wall `id`, or a wall in a curtain panel's
+/// place ([`Model::curtain_refusal`]).
+fn curtain_refusal(m: &Model, id: Id) -> String {
+    match m.wall(id).is_some_and(|w| w.panel_of.is_some()) {
+        true => tf("{} stands in a curtain wall's panel: it can't be joined or cut.", &[&named(m, id)]),
+        false => tf("{} is a curtain wall: its panels and mullions can't be joined or cut.", &[&named(m, id)]),
+    }
+}
+
+/// What Join Geometry's, Switch Join Order's or Unjoin Geometry's refusal `error` (the core's, written for agents) says to
+/// someone at the window, about the model `m`; any other error as it is.
+fn join_refusal(error: &str, m: &Model) -> String {
+    if error.contains("don't meet") {
+        t("These two don't meet. Move one so they overlap or share a face, then join them.").to_string()
+    } else if error.contains("already joined") {
+        t("These two are joined already. Switch Join Order changes which cuts which.").to_string()
+    } else if error.contains("aren't joined") {
+        t("These two aren't joined.").to_string()
+    } else if let Some((chain, _)) = error.split_once("would close a loop of joins (").and_then(|(_, rest)| rest.split_once(')')) {
+        // The loop as the core names it, each cutting the next round to the first, with what each is before its id.
+        let loop_: Vec<String> = chain.split(" cuts ").map(|s| s.parse::<Id>().map_or_else(|_| s.to_string(), |id| named(m, id))).collect();
+        tf(
+            "That would close a loop of joins, each cutting the next: {}. Join these two the other way round, or unjoin one of the loop first.",
+            &[&loop_.join(" → ")],
+        )
+    } else if error.contains("joined elements already") {
+        tf(
+            "The one to cut is joined to {} that cut it already, the most there may be. Unjoin one of them first.",
+            &[&bimcraft_core::model::MAX_JOINS.to_string()],
+        )
+    } else {
+        error.to_string()
+    }
+}
+
+/// What Cut Geometry's or Uncut Geometry's refusal `error` (the core's, written for agents) says to someone at the window: what
+/// to do there, of family `family`; any other error as it is.
+fn cut_refusal(error: &str, family: &str) -> String {
+    if error.contains("isn't set to Cut with Voids When Loaded") {
+        tf("{} isn't set to Cut with Voids When Loaded. Turn it on in the family's Family Category and Parameters, then cut.", &[family])
+    } else if error.contains("has no void to cut with") {
+        tf("{} has no void that cuts a host. Give it one in the Family Editor (a void that cuts the host, or both), then cut.", &[family])
+    } else if error.contains("don't pass into") {
+        t("The component's voids don't reach the wall. Move it so they pass into the wall, then cut.").to_string()
+    } else if error.contains("already cuts it as its host") {
+        t("The component stands on a face of this wall and cuts it already.").to_string()
+    } else if error.contains("already cuts") {
+        t("The component cuts this wall already.").to_string()
+    } else if error.contains("nothing to uncut") {
+        t("The component doesn't cut this wall: there is nothing to uncut.").to_string()
+    } else {
+        error.to_string()
     }
 }

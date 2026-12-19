@@ -34,6 +34,7 @@ pub(super) struct Kept {
     forms: Vec<FormText>,
     planes: Vec<RefPlane>,
     lines: Vec<RefLine>,
+    model_lines: Vec<bimcraft_core::family::ModelLine>,
     dimensions: Vec<FamilyDimension>,
     symbols: Vec<SymbolText>,
     connectors: Vec<connectors::ConnectorText>,
@@ -49,6 +50,7 @@ impl Kept {
             forms: ed.forms.clone(),
             planes: ed.planes.clone(),
             lines: ed.lines.clone(),
+            model_lines: ed.model_lines.clone(),
             dimensions: ed.dimensions.clone(),
             symbols: ed.symbols.clone(),
             connectors: ed.connectors.clone(),
@@ -62,6 +64,7 @@ impl Kept {
         ed.forms.clone_from(&self.forms);
         ed.planes.clone_from(&self.planes);
         ed.lines.clone_from(&self.lines);
+        ed.model_lines.clone_from(&self.model_lines);
         ed.dimensions.clone_from(&self.dimensions);
         ed.symbols.clone_from(&self.symbols);
         ed.connectors.clone_from(&self.connectors);
@@ -71,17 +74,19 @@ impl Kept {
     }
 }
 
-/// The selection being dragged: the view it is dragged in and the last pass that view was drawn in (shown no longer, the
-/// drag is given up), where the button went down (the view's millimetres) and the view as it was then (the pointer is read
-/// through it), what moves, the draft as it was, the types that didn't build before it, and how far it has gone.
+/// The selection being dragged: its view and the last pass that drew it (shown no longer, the drag is given up), where the
+/// button went down (the view's mm) and the view then (the pointer is read through it), what moves, and how it all was.
 #[derive(Clone)]
 pub(crate) struct MoveDrag {
     pub(super) which: Which,
     pub(super) seen: u64,
-    pub(super) from: P2,
+    /// Where the press snapped: the point the move is measured from.
+    pub(super) base: P2,
     pub(super) view: bimcraft_core::render::View,
-    items: Vec<Picked>,
+    pub(super) items: Vec<Picked>,
     before: Kept,
+    /// The family as it was: what a copy's points snap to (`snap_in_view`).
+    pub(super) began: Result<Family, String>,
     broken: Vec<String>,
     /// Whether the family passed its checks (`Family::check`) as it was: then a move that fails them is refused.
     sound: bool,
@@ -89,9 +94,8 @@ pub(crate) struct MoveDrag {
     /// What was selected as it began: what a copy's preview, a refusal and Escape put back.
     selected: Vec<Picked>,
     /// Whether it copies (Ctrl held) rather than moves: Ctrl as the button comes up decides.
-    copy: bool,
-    /// A lone plane of the family's own, pressed with Ctrl: moved, it goes as its own drag takes it, square to itself
-    /// through its constraints.
+    pub(super) copy: bool,
+    /// A lone plane of the family's own, pressed with Ctrl: moved, it goes by its own drag, square to itself through its constraints.
     lone: Option<Guid>,
 }
 
@@ -179,6 +183,7 @@ fn stays_said(s: &Stays, names: &Names) -> String {
     let said = |n: &Named| names.said(*n);
     match s {
         Stays::Datum(n) => tf("{} is a datum: it stays where it is.", &[&said(n)]),
+        Stays::Pinned(n) => super::pin::pinned_said(&said(n)),
         Stays::Origin(n) => tf("{} defines the origin: it stays where it is.", &[&said(n)]),
         Stays::Pivot(n) => tf("{} turns about its pivot: turn it by its rotate grip.", &[&said(n)]),
         Stays::Formula(n) => tf("A number of {} the move would change is worked out by a formula: change it in Family Types.", &[&said(n)]),
@@ -211,13 +216,13 @@ impl FamilyEditor {
         })
     }
 
-    /// A move of the selection begun at `from` (the view's millimetres, `view` as it was then) in view `which`, drawn in pass
-    /// `seen`.
+    /// A move of the selection begun at `base` (where the press snapped, the view's millimetres, `view` as it was then) in
+    /// view `which`, drawn in pass `seen`.
     /// `shown`: what of the selection the view shows, which alone moves.
     /// `copy`: Ctrl held as it begins, a copy.
     pub(super) fn move_drag(
         &self,
-        (from, view, which, seen): (P2, bimcraft_core::render::View, Which, u64),
+        (base, view, which, seen): (P2, bimcraft_core::render::View, Which, u64),
         shown: &[Picked],
         copy: bool,
         lone: Option<Guid>,
@@ -225,18 +230,18 @@ impl FamilyEditor {
         // The types that don't solve or build as it is: a move isn't refused for them.
         let broken = self.broken_types();
         let items = self.selection.items().iter().copied().filter(|p| self.holds(*p) && shown.contains(p)).collect();
-        let selected = self.selection.items().to_vec();
         MoveDrag {
             which,
             seen,
-            from,
+            base,
             view,
             items,
             before: Kept::of(self),
+            began: self.family(),
             broken,
             sound: self.sound(),
             last: [0.0; 3],
-            selected,
+            selected: self.selection.items().to_vec(),
             copy,
             lone,
         }
@@ -369,7 +374,11 @@ impl FamilyEditor {
                 && let Some(form) = copies.forms.get(k)
             {
                 moved.push(Picked::Form(forms.len()));
-                forms.push(ft.copied(form));
+                let mut copy = ft.copied(form);
+                // Both voids still follow the copied solid when the copies go beside their originals.
+                copy.original.uncut_by =
+                    ft.original.uncut_by.iter().flat_map(|g| std::iter::once(*g).chain(copies.guids.get(g).copied())).collect();
+                forms.push(copy);
                 was.push(i);
             }
         }
@@ -416,7 +425,18 @@ impl FamilyEditor {
             }
             self.dimensions.push(m);
         }
+        // Where the copies landed, some of what they were told is stale (FE-16).
+        self.tidy_cutting();
         (moved, selected, origin)
+    }
+
+    pub(super) fn pinned_plane_drag(&self, f: &Family, g: Guid, d: [f64; 3]) -> Option<String> {
+        let p = f.planes.iter().find(|p| p.guid == g)?;
+        let n = p.frame().z;
+        if n.iter().zip(d).map(|(n, d)| n * d).sum::<f64>().abs() <= 1e-9 {
+            return None;
+        }
+        self.pinned_refusal(&[Picked::Plane(g)]).or_else(|| f.pinned_hosted_on(g).next().and_then(|p| self.pinned_refusal(&[p])))
     }
 
     /// Plane `g` moved by `d` (the family's axes) as the plane's own drag moves it: along its normal, through the constraints where
@@ -425,6 +445,9 @@ impl FamilyEditor {
     #[allow(clippy::type_complexity)]
     fn plane_dragged(&mut self, g: Guid, d: [f64; 3]) -> Result<(), Result<(Unsat, f64), String>> {
         let f = self.family().map_err(Err)?;
+        if let Some(e) = self.pinned_plane_drag(&f, g, d) {
+            return Err(Err(e));
+        }
         let Some(p) = f.planes.iter().find(|p| p.guid == g) else { return Ok(()) };
         let n = p.frame().z;
         let dot = |a: [f64; 3]| a[0] * n[0] + a[1] * n[1] + a[2] * n[2];
@@ -432,14 +455,20 @@ impl FamilyEditor {
         let held = f.constrained() && f.dimensions.iter().any(|m| m.refs.contains(&DimRef::Plane(g)));
         if held {
             let at = dot(p.start) + along;
-            let edits = f.drag_plane(&self.values(), g, at).map_err(|e| Ok((e, at)))?;
+            let edits = f.drag_plane(&self.values(), g, at).map_err(|e| {
+                if e.dims.is_empty() && !e.message.starts_with(bimcraft_core::family::constraints::NOT_SATISFIED) {
+                    Err(e.message)
+                } else {
+                    Ok((e, at))
+                }
+            })?;
             self.apply_edits(edits);
         } else if let Some(p) = self.planes.iter_mut().find(|p| p.guid == g) {
             for (i, k) in n.iter().enumerate() {
                 p.start[i] += k * along;
                 p.end[i] += k * along;
             }
-            carry_lines(&mut self.lines, g, std::array::from_fn(|i| n[i] * along));
+            carry_lines(&mut self.lines, &mut self.model_lines, g, std::array::from_fn(|i| n[i] * along));
         }
         Ok(())
     }
@@ -464,6 +493,10 @@ impl FamilyEditor {
     /// then each type solved and built. Refused, why; the caller puts the draft back.
     /// A refusal names what it is about as `names` does.
     pub(super) fn move_picked(&mut self, items: &[Picked], d: [f64; 3], broken: &[String], names: &Names) -> Result<(), String> {
+        // What is pinned keeps its place (FE-17): a copy, made unpinned, moves.
+        if let Some(e) = self.pinned_refusal(items) {
+            return Err(e);
+        }
         let f = self.family()?;
         let values = self.values();
         let mut moving = Moving::default();
@@ -474,6 +507,14 @@ impl FamilyEditor {
                 Picked::Form(i) => moving.forms.push(i),
                 _ => {}
             }
+        }
+        if let Some((i, _)) = f
+            .nested_instances
+            .iter()
+            .enumerate()
+            .find(|(_, n)| n.pinned && moving.host_shift(&f, &n.host, d).iter().any(|d| d.abs() > 1e-9))
+        {
+            return Err(super::pin::pinned_said(&bimcraft_core::family::select::said(&f, Picked::Nested(i))));
         }
         if !moving.is_empty() {
             let edits = f.move_by(&values, &moving, d).map_err(|e| match e {
@@ -529,6 +570,10 @@ impl FamilyEditor {
                     }
                     if let Some(c) = y.dot.as_mut() {
                         ok &= by(&mut c.centre);
+                    }
+                    // A filled area goes with it: every point of every ring.
+                    if let Some(f) = y.fill.as_mut() {
+                        ok &= f.rings.iter_mut().flatten().all(by);
                     }
                     if !ok {
                         let was = Origin::back(&names.origin.symbols, i);
@@ -621,7 +666,7 @@ impl FamilyEditor {
 }
 
 /// The reference lines drawn on plane `plane`, and on them, moved `by` (the family's axes) with it.
-pub(super) fn carry_lines(lines: &mut [RefLine], plane: Guid, by: [f64; 3]) {
+pub(super) fn carry_lines(lines: &mut [RefLine], model_lines: &mut [bimcraft_core::family::ModelLine], plane: Guid, by: [f64; 3]) {
     let mut moved: Vec<Guid> = Vec::new();
     for l in lines.iter_mut() {
         let on = match l.host {
@@ -634,6 +679,18 @@ pub(super) fn carry_lines(lines: &mut [RefLine], plane: Guid, by: [f64; 3]) {
                 l.end[k] += by;
             }
             moved.push(l.guid);
+        }
+    }
+    for l in model_lines {
+        let on = match l.host {
+            PlaneRef::Plane(h) => h == plane,
+            PlaneRef::Line(h, _) => moved.contains(&h),
+        };
+        if on {
+            for (k, delta) in by.iter().enumerate() {
+                l.start[k] += delta;
+                l.end[k] += delta;
+            }
         }
     }
 }

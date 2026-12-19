@@ -215,6 +215,15 @@ impl BimApp {
             self.status = crate::Status {
                 text: crate::lang::t("An extrusion roof profile supports straight lines and polylines").into(),
                 error: true,
+                folders: Vec::new(),
+            };
+            return;
+        }
+        if target == Target::Sketch && self.editing_curtain_profile() && !crate::profile::straight(shape) {
+            self.status = crate::Status {
+                text: crate::lang::t("A curtain wall's profile takes straight lines only: its grid is cut along them").into(),
+                error: true,
+                folders: Vec::new(),
             };
             return;
         }
@@ -280,7 +289,7 @@ impl BimApp {
         if offsets && !d.offset.trim().is_empty() && units.parse(&d.offset).is_none_or(|o| !o.is_finite()) {
             return Some((Field::Offset, &d.offset));
         }
-        if self.target() == Some(Target::Detail) {
+        if d.insulation.is_some() || d.cloud.is_some() {
             match (&d.insulation, &d.cloud) {
                 (Some(w), _) if length(w) => return Some((Field::Width, w)),
                 (_, Some((arc, _))) if length(arc) => return Some((Field::ArcLength, arc)),
@@ -308,7 +317,7 @@ impl BimApp {
     pub(crate) fn options_refused(&mut self) -> bool {
         match self.options_error() {
             Some(text) => {
-                self.status = Status { text, error: true };
+                self.status = Status { text, error: true, folders: Vec::new() };
                 true
             }
             None => false,
@@ -319,10 +328,13 @@ impl BimApp {
     pub(crate) fn draw_panel(&mut self, ui: &mut Ui, target: Target) {
         let profile = target == Target::Sketch && self.editing_roof_profile();
         let surveying = self.sketch.as_ref().is_some_and(|sk| sk.of.on_face());
+        // A curtain wall's profile: straight lines only, as its grid is cut along them.
+        let curtain = target == Target::Sketch && self.editing_curtain_profile();
         let shapes: Vec<Shape> = Shape::ALL
             .into_iter()
             .filter(|s| !profile || matches!(s, Shape::Line | Shape::Polyline))
             .filter(|s| !surveying || *s != Shape::PickLines)
+            .filter(|s| !curtain || crate::profile::straight(*s))
             .filter(|s| match target {
                 Target::Wall => s.for_walls(),
                 Target::Detail | Target::Sketch => s.for_lines(),
@@ -334,13 +346,20 @@ impl BimApp {
             Target::Wall => self.drawing.wall,
         };
         let picking_walls = matches!(self.tool, Tool::SketchPick);
-        let drawing = matches!(self.tool, Tool::SketchLine(_));
+        // The shape in hand shows pressed while its tool draws: Wall and Detail Line show their panel only while they are in
+        // hand, and a sketch's lines are drawn while Sketch Line is (Pick Walls and Modify draw none).
+        let drawing = match target {
+            Target::Sketch => matches!(self.tool, Tool::SketchLine(_)),
+            Target::Wall => matches!(self.tool, Tool::Wall(_)),
+            Target::Detail => matches!(self.tool, Tool::DetailLine(_)),
+        };
         panel(ui, msg!("Draw"), |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let half = shapes.len().div_ceil(2).max(1);
                 for (k, row) in shapes.chunks(half).enumerate() {
-                    ui.horizontal(|ui| {
+                    // In BIMCraft's Tools palette each button is a row of the column, so a row side by side is one under another.
+                    crate::clipboard::row(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 1.0;
                         for &s in row {
                             let on = s == now && !picking_walls && drawing;
@@ -348,7 +367,7 @@ impl BimApp {
                                 self.set_shape(target, s);
                             }
                         }
-                        if target == Target::Sketch && k == 1 && !profile && !surveying {
+                        if target == Target::Sketch && k == 1 && !profile && !curtain && !surveying {
                             let tip = msg!("Pick Walls: a boundary line along each wall clicked");
                             if small_button(ui, Icon::Wall, "Pick Walls", picking_walls, tip).clicked() {
                                 // Pick Walls is a tool of its own: Walls' Outline's Options Bar closes.
@@ -374,7 +393,7 @@ impl BimApp {
         if matches!(shape, Shape::Inscribed | Shape::Circumscribed | Shape::Circle | Shape::Fillet) {
             ui.checkbox(&mut self.drawing.radius_on, t("Radius:"));
             let r = ui.add_enabled(self.drawing.radius_on, field(&mut self.drawing.radius, 70.0, bad == Some(Field::Radius)));
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, t("Radius")));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, t("Radius")));
         }
         // A detail arc or circle can mark its centre, as Revit's Center Mark Visible.
         let round = matches!(shape, Shape::Circle | Shape::Arc | Shape::CentreArc | Shape::TangentArc);
@@ -383,7 +402,7 @@ impl BimApp {
         }
         if shape.takes_offset() {
             let l = ui.label(t("Offset:"));
-            let edit = field(&mut self.drawing.offset, 70.0, bad == Some(Field::Offset)).id(egui::Id::new("draw-offset"));
+            let edit = field(&mut self.drawing.offset, 70.0, bad == Some(Field::Offset)).id(egui::Id::unique("draw-offset"));
             ui.add(edit).labelled_by(l.id);
         }
     }
@@ -428,7 +447,8 @@ impl BimApp {
         let (shape, o) = (self.shape(), self.draw_options());
         let tangent = self.points().and_then(|pts| pts.first().copied()).or(Some(p)).and_then(|start| self.tangent_at(start));
         if shape == Shape::TangentArc && self.points().is_some_and(Vec::is_empty) && self.tangent_at(p).is_none() {
-            self.status = Status { text: t("Tangent End Arc starts at the end of a line: click one.").into(), error: true };
+            self.status =
+                Status { text: t("Tangent End Arc starts at the end of a line: click one.").into(), error: true, folders: Vec::new() };
             return None;
         }
         let chain = match self.target() {
@@ -496,8 +516,8 @@ impl BimApp {
     pub(crate) fn finish_open_shape(&mut self) {
         match self.tool {
             Tool::DetailLine(_) => {
-                if let Some(level) = self.plan_level() {
-                    self.finish_detail_line(level);
+                if let Some(key) = self.plan_key() {
+                    self.finish_detail_line(key);
                 }
             }
             Tool::SketchLine(_) => {
@@ -569,7 +589,7 @@ impl BimApp {
                 Some(v) => values[i] = Some(v),
                 None => {
                     let what = if *name == "Angle" { "`{}` is not an angle" } else { "`{}` is not a length" };
-                    self.status = Status { text: tf(what, &[text.trim()]), error: true };
+                    self.status = Status { text: tf(what, &[text.trim()]), error: true, folders: Vec::new() };
                     return true;
                 }
             }
@@ -581,7 +601,7 @@ impl BimApp {
                 self.status = Status {
                     text: t("That can't be drawn: an arc's radius is at least half the distance between its ends, and a centre-ends arc turns less than 180°.").into(),
                     error: true,
-                }
+                 folders: Vec::new(),}
             }
         }
         true
@@ -713,6 +733,9 @@ impl BimApp {
                 self.set_tool(Tool::DetailLine(Vec::new()));
                 (self.drawing.insulation, self.drawing.cloud) = (None, Some(("500".into(), String::new())));
                 self.drawing.detail = Shape::Rectangle;
+                if let Some(view) = self.plan_key() {
+                    self.begin_contour(crate::contour::ContourTarget::RevisionCloud { view });
+                }
             }
             // Groups, stacked three high as Revit's small buttons are.
             crate::stacked(ui, |ui| {
@@ -821,7 +844,7 @@ impl BimApp {
                 v
             }
             Err(e) => {
-                self.status = Status { text: e, error: true };
+                self.status = Status { text: e, error: true, folders: Vec::new() };
                 Vec::new()
             }
         }
@@ -846,7 +869,7 @@ impl BimApp {
         self.drawing.other.clear();
         match radius {
             Some(r) => self.fillet_now(r),
-            None => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true },
+            None => self.status = Status { text: tf("`{}` is not a length", &[typed.trim()]), error: true, folders: Vec::new() },
         }
     }
 
@@ -917,6 +940,7 @@ impl BimApp {
                         self.status = Status {
                             text: t("The arc doesn't fit: pick two straight lines that meet at an angle, long enough for it.").into(),
                             error: true,
+                            folders: Vec::new(),
                         };
                         false
                     }
@@ -1090,7 +1114,7 @@ impl BimApp {
             _ => {}
         }
         if let Some(text) = status {
-            self.status = Status { text: t(text).into(), error: true };
+            self.status = Status { text: t(text).into(), error: true, folders: Vec::new() };
         }
     }
 
@@ -1115,6 +1139,7 @@ impl BimApp {
                     self.status = Status {
                         text: t("The lines don't meet: they're parallel, or an arc's circle misses the other.").into(),
                         error: true,
+                        folders: Vec::new(),
                     }
                 }
             }
@@ -1206,8 +1231,11 @@ impl BimApp {
             l.curve = c;
             sk.wrong.clear();
         } else {
-            self.status =
-                Status { text: t("Only a polyline or a spline takes a vertex, and a line keeps its two ends.").into(), error: true };
+            self.status = Status {
+                text: t("Only a polyline or a spline takes a vertex, and a line keeps its two ends.").into(),
+                error: true,
+                folders: Vec::new(),
+            };
         }
     }
 

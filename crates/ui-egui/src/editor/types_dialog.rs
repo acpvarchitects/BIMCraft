@@ -10,8 +10,9 @@ use super::*;
 use crate::properties::group_header;
 use bimcraft_core::family::{Group, Under, Val};
 use bimcraft_core::ids::Guid;
+use bimcraft_core::model::Scope;
+use bimcraft_core::parameters::{family_kind, table};
 use bimcraft_core::shared_parameters::SharedFile;
-use bimcraft_core::units::Units;
 use std::collections::BTreeSet;
 
 /// The widths of the table's columns: a parameter's name, its value, its formula and its lock.
@@ -47,8 +48,9 @@ struct Naming {
     error: Option<String>,
 }
 
-/// A shared parameters file's parameter: its GUID, name, kind and, for a family type, its category.
-type Listed = (Guid, String, Holds, Option<Category>);
+/// A dictionary's (or a shared parameters file's) parameter: its GUID, name, kind, for a family type its category, and
+/// whether the dictionary makes it an instance's (none: it doesn't say).
+pub(super) type Listed = (Guid, String, Holds, Option<Category>, Option<bool>);
 
 /// Parameter Properties, for New Parameter (`was` none) or Edit Parameter.
 struct Editing {
@@ -61,12 +63,15 @@ struct Editing {
     own: String,
     reporting: bool,
     of: Option<Category>,
-    /// A shared parameter's GUID: one picked from the shared parameters file, or the one it had.
+    /// A shared parameter's GUID: one picked from a dictionary, or the one it had.
     shared: Option<Guid>,
     /// Family parameter or shared parameter.
     is_shared: bool,
-    /// The shared parameters file's path, and what was read from it: each parameter's GUID, name and kind, or why not.
+    /// The dictionary's file (a `.bimparams`, or a table or shared parameters file), and what was read from it: each
+    /// parameter's GUID, name and kind, or why not. A dictionary the project has loaded fills it in.
     file: String,
+    /// Whether the project's loaded dictionaries have been searched for the shared parameter being edited.
+    looked: bool,
     read: Option<(String, Result<Vec<Listed>, String>)>,
     error: Option<String>,
 }
@@ -139,9 +144,12 @@ impl FamilyEditor {
     }
 
     /// Why Apply or OK can't take the draft: what T9 says of a parameter's formula that doesn't read or names what isn't
-    /// there, as the `family` command would refuse it.
+    /// there, or a title block's paper a sheet can't take, as the `family` command would refuse it.
     pub(super) fn formula_refusal(&self) -> Option<String> {
         let f = self.family().ok()?;
+        if let Err(why) = f.check_title_block() {
+            return Some(why);
+        }
         let named: Vec<String> =
             self.params.iter().filter(|p| !p.formula.trim().is_empty()).map(|p| format!("parameter `{}`", p.name.trim())).collect();
         let (errors, _) = f.problems(&|_| true);
@@ -196,7 +204,7 @@ impl FamilyEditor {
 }
 
 /// Family Types' body: the Type name row, the search, the table and the buttons under it, and what was refused.
-pub(super) fn body(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>, materials: &[String]) {
+pub(super) fn body(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>, materials: &[String], show_units: bool) {
     ed.picked = ed.picked.min(ed.types.len().saturating_sub(1));
     type_row(ed, ui);
     ui.add_space(4.0);
@@ -210,7 +218,8 @@ pub(super) fn body(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>, materi
         ui.label(RichText::new(note).color(pal().muted));
     }
     ui.separator();
-    table(ed, ui, base.units, materials);
+    let f = crate::properties::Format::of(base, show_units);
+    table(ed, ui, materials, &f);
     ui.add_space(6.0);
     buttons(ed, ui, base);
     // Said in the dialog: the view's would be under it. One line, the most pressing.
@@ -255,7 +264,7 @@ fn type_row(ed: &mut FamilyEditor, ui: &mut Ui) {
 }
 
 /// The table: a heading per group with rows, in the palette's order, each heading folding its rows.
-fn table(ed: &mut FamilyEditor, ui: &mut Ui, units: Units, materials: &[String]) {
+fn table(ed: &mut FamilyEditor, ui: &mut Ui, materials: &[String], f: &crate::properties::Format) {
     let values = ed.values();
     let h = ui.spacing().interact_size.y;
     Grid::new("family-types-head").num_columns(4).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
@@ -283,7 +292,7 @@ fn table(ed: &mut FamilyEditor, ui: &mut Ui, units: Units, materials: &[String])
         }
         Grid::new(("family-types-group", g.label())).num_columns(4).striped(true).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
             for i in rows {
-                if row(ed, ui, i, &values, units, materials) {
+                if row(ed, ui, i, &values, materials, f) {
                     select = Some(ed.params[i].name.trim().to_string());
                 }
                 ui.end_row();
@@ -299,7 +308,15 @@ fn table(ed: &mut FamilyEditor, ui: &mut Ui, units: Units, materials: &[String])
 }
 
 /// Row `i` of the table: its name (selecting it), its value, its formula and its lock. Whether its name was clicked.
-fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, Val>, units: Units, materials: &[String]) -> bool {
+fn row(
+    ed: &mut FamilyEditor,
+    ui: &mut Ui,
+    i: usize,
+    values: &BTreeMap<String, Val>,
+    materials: &[String],
+    f: &crate::properties::Format,
+) -> bool {
+    let (units, show_units, display) = (f.units, f.show_units, &f.display);
     let h = ui.spacing().interact_size.y;
     let FamilyEditor { params, types, picked, types_dialog, dimensions, .. } = ed;
     let p = &mut params[i];
@@ -307,10 +324,7 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
     if p.derived {
         ui.label(name.clone());
         let mut text = match values.get(&name) {
-            Some(Val::Number(mm2)) => {
-                let (area, unit) = units.area(*mm2);
-                format!("{area:.2} {unit}")
-            }
+            Some(Val::Number(mm2)) => crate::properties::family_shown(Holds::Area, &format!("{mm2}"), units, show_units, display),
             _ => String::new(),
         };
         ui.add_enabled_ui(false, |ui| ui.add_sized([VALUE_W, h], TextEdit::singleline(&mut text).id_salt(&name)));
@@ -325,24 +339,25 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
     let value_label = format!("{} {name}", t("Parameter Value"));
     let own = (!p.instance && !p.original.reporting).then(|| types.get_mut(*picked)).flatten();
     match p.kind {
-        _ if !p.formula.trim().is_empty() => computed(ui, value_label, p.kind, values.get(&name), VALUE_W),
+        _ if !p.formula.trim().is_empty() => computed(ui, value_label, p.kind, values.get(&name), VALUE_W, f),
         Holds::FamilyType => {
             let mut none = t("(none)").to_string();
             let r = ui.add_enabled_ui(false, |ui| ui.add_sized([VALUE_W, h], TextEdit::singleline(&mut none)));
-            r.inner.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, false, value_label.as_str()));
+            r.inner.widget_info(|| WidgetInfo::labeled(Role::TextInput, false, value_label.as_str()));
         }
         kind => {
             // A type parameter's value is the type's own, else the family's; an instance's, a reporting one's (no type sets
             // it) or one of a family with no type is the family's.
             let typed = own.as_ref().and_then(|(_, set)| set.get(&name).cloned());
-            let mut text = typed.clone().unwrap_or_else(|| p.value.clone());
+            let raw = typed.unwrap_or_else(|| p.value.clone());
+            let mut text = crate::properties::family_shown(kind, &raw, units, show_units, display);
             let before = text.clone();
             match kind {
                 Holds::YesNo => {
                     let mut on = text == "1";
                     cell(ui, VALUE_W, |ui| {
                         let r = ui.checkbox(&mut on, "");
-                        r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, value_label.as_str()));
+                        r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, value_label.as_str()));
                     });
                     text = (if on { "1" } else { "0" }).into();
                 }
@@ -356,11 +371,13 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
                 _ => field(ui, value_label, &mut text, VALUE_W),
             }
             if text != before {
+                // The field reads in the project's units; the family stores mm, mm² or mm³.
+                let raw = crate::properties::family_typed(kind, &text, units).unwrap_or(text);
                 match own {
                     Some((_, set)) => {
-                        set.insert(name.clone(), text);
+                        set.insert(name.clone(), raw);
                     }
-                    None => p.value = text,
+                    None => p.value = raw,
                 }
             }
         }
@@ -369,7 +386,7 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
     let formula_label = format!("{} {name}", t("Parameter Formula"));
     if p.kind.text() || p.original.reporting {
         let r = ui.add_enabled_ui(false, |ui| ui.add_sized([FORMULA_W, h], TextEdit::singleline(&mut p.formula.clone())));
-        r.inner.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, false, formula_label.as_str()));
+        r.inner.widget_info(|| WidgetInfo::labeled(Role::TextInput, false, formula_label.as_str()));
     } else {
         field(ui, formula_label, &mut p.formula, FORMULA_W);
     }
@@ -383,7 +400,7 @@ fn row(ed: &mut FamilyEditor, ui: &mut Ui, i: usize, values: &BTreeMap<String, V
     cell(ui, LOCK_W, |ui| {
         let r = ui.add_enabled(can, egui::Checkbox::without_text(&mut on));
         let r = if can { r.on_hover_text(t(LOCK_TIP)) } else { r.on_disabled_hover_text(t(LOCK_NONE)) };
-        r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, can, on, lock_label.as_str()));
+        r.widget_info(|| WidgetInfo::selected(Role::CheckBox, can, on, lock_label.as_str()));
     });
     if on != was {
         let length = match values.get(&name) {
@@ -428,6 +445,7 @@ fn buttons(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>) {
                 shared: None,
                 is_shared: false,
                 file: String::new(),
+                looked: false,
                 read: None,
                 error: None,
             };
@@ -448,6 +466,7 @@ fn buttons(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>) {
                 shared: p.original.shared,
                 is_shared: p.original.shared.is_some(),
                 file: String::new(),
+                looked: false,
                 read: None,
                 error: None,
             };
@@ -481,16 +500,16 @@ fn buttons(ed: &mut FamilyEditor, ui: &mut Ui, base: &Arc<Model>) {
 }
 
 /// The dialogs Family Types opens over itself: Name (New Type, Rename Type) and Parameter Properties (New and Edit Parameter).
-pub(super) fn over(ctx: &Context, ed: &mut FamilyEditor) {
+pub(super) fn over(ctx: &Context, ed: &mut FamilyEditor, base: &Model) {
     naming(ctx, ed);
-    editing(ctx, ed);
+    editing(ctx, ed, base);
 }
 
 /// Name: a new type's name (a copy of the type shown) or the type's new name. OK refuses a blank or a name taken.
 fn naming(ctx: &Context, ed: &mut FamilyEditor) {
     let Some(mut n) = ed.types_dialog.naming.take() else { return };
     let (mut ok, mut cancel) = (false, false);
-    let r = Modal::new(UiId::new("family-type-name"), t("Name")).width(360.0).show(ctx, |ui| {
+    let r = Modal::new(UiId::unique("family-type-name"), t("Name")).width(360.0).show(ctx, |ui| {
         crate::popup::body(ui, |ui| {
             ui.horizontal(|ui| {
                 let l = ui.label(t("Name:"));
@@ -535,39 +554,69 @@ fn naming(ctx: &Context, ed: &mut FamilyEditor) {
     ed.types_dialog.naming = Some(n);
 }
 
-/// Parameter Properties, as T2 describes a parameter: family or shared (picked from a shared parameters file, its name and
+/// Parameter Properties, as T2 describes a parameter: family or shared (picked from a loaded dictionary or a file, its name and
 /// kind the file's), its name, Type or Instance, reporting, what it holds, and the group it is listed under.
-fn editing(ctx: &Context, ed: &mut FamilyEditor) {
+fn editing(ctx: &Context, ed: &mut FamilyEditor, base: &Model) {
     let Some(mut e) = ed.types_dialog.editing.take() else { return };
     let (mut ok, mut cancel) = (false, false);
-    // The shared parameters file read again when its path changes.
+    // A shared parameter being edited opens on the loaded dictionary that holds it, looked for once.
+    if e.is_shared && !e.looked && e.file.trim().is_empty() {
+        e.looked = true;
+        if let Some(g) = e.shared
+            && let Some((path, list)) = base
+                .dictionaries
+                .values()
+                .map(|r| (r.path.clone(), read_parameters(&r.path)))
+                .find(|(_, read)| read.as_ref().is_ok_and(|l| l.iter().any(|q| q.0 == g)))
+        {
+            (e.file, e.read) = (path.clone(), Some((path, list)));
+        }
+    }
+    // The dictionary read again when its file changes.
     if e.is_shared && e.read.as_ref().is_none_or(|(path, _)| *path != e.file) && !e.file.trim().is_empty() {
-        let read = SharedFile::read(std::path::Path::new(e.file.trim()))
-            .map(|f| f.parameters.iter().filter_map(|d| d.kind().ok().map(|(k, of)| (d.guid, d.name.clone(), k, of))).collect());
-        e.read = Some((e.file.clone(), read));
+        e.read = Some((e.file.clone(), read_parameters(e.file.trim())));
     }
     let title = t("Parameter Properties");
-    let r = Modal::new(UiId::new("family-parameter-properties"), title).width(520.0).show(ctx, |ui| {
+    let r = Modal::new(UiId::unique("family-parameter-properties"), title).width(520.0).show(ctx, |ui| {
         crate::popup::body(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.radio_value(&mut e.is_shared, false, t("Family parameter"));
                 ui.radio_value(&mut e.is_shared, true, t("Shared parameter"));
             });
             if e.is_shared {
+                // The project's loaded dictionaries by name, or any other file by its path.
+                let loaded: Vec<(&String, &String)> = base.dictionaries.iter().map(|(n, r)| (n, &r.path)).collect();
+                if !loaded.is_empty() {
+                    ui.horizontal(|ui| {
+                        let l = ui.label(t("Dictionary:"));
+                        let now = loaded.iter().find(|(_, p)| **p == e.file).map_or_else(|| t("(none)").to_string(), |(n, _)| (*n).clone());
+                        let c = ComboBox::from_id_salt("family-parameter-dictionary").selected_text(now).width(300.0).show_ui(ui, |ui| {
+                            for (name, path) in &loaded {
+                                if ui.selectable_label(e.file == **path, name.as_str()).clicked() {
+                                    e.file = (*path).clone();
+                                }
+                            }
+                        });
+                        c.response.labelled_by(l.id);
+                    });
+                }
                 ui.horizontal(|ui| {
-                    let l = ui.label(t("Shared parameters file:"));
+                    let l = ui.label(t("Path"));
                     ui.add_sized([300.0, ui.spacing().interact_size.y], TextEdit::singleline(&mut e.file)).labelled_by(l.id);
                 });
                 match &e.read {
                     Some((_, Ok(list))) => {
-                        let names: Vec<String> = list.iter().map(|(_, n, _, _)| n.clone()).collect();
+                        let names: Vec<String> = list.iter().map(|(_, n, ..)| n.clone()).collect();
                         let now = list.iter().find(|(g, ..)| Some(*g) == e.shared).map(|(_, n, ..)| n.clone()).unwrap_or_default();
                         ui.horizontal(|ui| {
                             ui.label(t("Parameter:"));
                             if let Some(n) = pick(ui, t("Shared parameter").to_string(), &now, &names)
-                                && let Some((g, name, kind, of)) = list.iter().find(|(_, x, ..)| *x == n)
+                                && let Some((g, name, kind, of, instance)) = list.iter().find(|(_, x, ..)| *x == n)
                             {
                                 (e.shared, e.name, e.kind, e.of) = (Some(*g), name.clone(), *kind, *of);
+                                if let Some(instance) = instance {
+                                    e.instance = *instance;
+                                }
                             }
                         });
                     }
@@ -666,6 +715,22 @@ fn editing(ctx: &Context, ed: &mut FamilyEditor) {
         }
     }
     ed.types_dialog.editing = Some(e);
+}
+
+/// The parameters a shared parameter can be picked from in the file at `path`: a shared parameters file
+/// (`.txt`), whose family type parameters keep their category, or a dictionary (`.bimparams`) or table (`.xlsx`, `.csv`),
+/// whose definitions bring their kind and scope. A definition without a GUID can't be shared, and is left out.
+pub(super) fn read_parameters(path: &str) -> Result<Vec<Listed>, String> {
+    if path.to_lowercase().ends_with(".txt") {
+        let file = SharedFile::read(std::path::Path::new(path))?;
+        return Ok(file.parameters.iter().filter_map(|d| d.kind().ok().map(|(k, of)| (d.guid, d.name.clone(), k, of, None))).collect());
+    }
+    let read = table::read_file(path)?;
+    Ok(read
+        .definitions
+        .iter()
+        .filter_map(|q| Some((q.guid?, q.name.clone(), family_kind(q.kind), None, q.scope.map(|s| s == Scope::Instance))))
+        .collect())
 }
 
 /// Parameter Properties' OK: the parameter added to the draft, or the one edited changed (renamed wherever it is named).

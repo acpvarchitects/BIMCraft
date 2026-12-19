@@ -141,14 +141,14 @@ impl BimApp {
         } else if let Some((id, face)) = picked {
             self.open_unrolled(id, face);
         } else {
-            self.status = Status { text: t(PICK_FACE).into(), error: true };
+            self.status = Status { text: t(PICK_FACE).into(), error: true, folders: Vec::new() };
         }
     }
 
     pub(crate) fn open_unrolled(&mut self, host: Id, face: FaceId) {
         let m = &self.session.model;
         let Some((spec, chart)) = Unrolled::with_chart(m, m.guid(host), face) else {
-            self.status = Status { text: t(PICK_FACE).into(), error: true };
+            self.status = Status { text: t(PICK_FACE).into(), error: true, folders: Vec::new() };
             return;
         };
         if self.unrolled_face() != Some(spec.face()) {
@@ -241,21 +241,22 @@ impl BimApp {
             ids
         };
         let selecting = self.tool == Tool::Modify && self.sketch.is_none() && !self.passive;
+        let tab = !self.passive
+            && local.is_some()
+            && (std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) | ui.input(|i| i.key_pressed(egui::Key::Tab)));
+        if tab {
+            ui.ctx().memory_mut(|m| {
+                if let Some(f) = m.focused() {
+                    m.surrender_focus(f);
+                }
+            });
+        }
         let under = if let Some(elevation) = self.unrolled.as_mut().filter(|_| !self.passive) {
             let found = local.filter(|_| selecting).map(pick).unwrap_or_default();
             if found != elevation.under {
                 (elevation.under, elevation.cycle) = (found, 0);
             }
-            let tab = selecting && local.is_some() && ui.input(|i| i.key_pressed(egui::Key::Tab));
-            if tab {
-                ui.ctx().memory_mut(|m| {
-                    if let Some(f) = m.focused() {
-                        m.surrender_focus(f);
-                    }
-                });
-            }
-            let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) | tab;
-            if tabbed && !elevation.under.is_empty() {
+            if tab && selecting && !elevation.under.is_empty() {
                 elevation.cycle = (elevation.cycle + 1) % elevation.under.len();
             }
             elevation.under.get(elevation.cycle).copied()
@@ -291,7 +292,7 @@ impl BimApp {
             && !self.canvas.quick();
         let click = self.clicked_at(&response).filter(|_| !dragged);
         if let Some(plane) = plane {
-            self.sketch3d(ui, &response, &painter, plane, click, None);
+            self.sketch3d(ui, &response, &painter, plane, click, None, tab);
         } else if matches!(self.tool, Tool::Measure(_) | Tool::Dimension(..)) && !self.passive {
             let cursor = click.map(|at| (at - rect.min).into()).or(local).map(|pos| pic.facing.map(view.mm(pos)));
             self.unrolled_ruler(&screen, &pic, cursor, click.is_some());

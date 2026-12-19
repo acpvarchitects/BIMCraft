@@ -254,6 +254,64 @@ fn a_shared_nested_family_the_project_has_otherwise_is_kept_or_overwritten_as_an
 }
 
 #[test]
+fn reload_of_a_shared_child_keeps_the_hosts_parameter_association() {
+    let shared = "a7224f17-112c-43b3-a5ea-991c60d8ca26";
+    let child = |name: &str| {
+        let mut definition = box_definition(50.0);
+        definition["shared"] = json!(true);
+        definition["parameters"][0]["shared"] = json!(shared);
+        definition["parameters"][0]["name"] = json!(name);
+        definition["forms"][0]["profile"] = json!([[0, 0], [name, 0], [name, "D"], [0, "D"]]);
+        definition
+    };
+    let host = cabinet();
+    let mut definition = serde_json::to_value(&host.model.families["Cabinet"]).unwrap();
+    definition["nested"][0]["family"] = child("W");
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Cabinet", "definition": definition}));
+    let before = extent(&s.model, "Cabinet", "Large");
+    for from_project in [false, true] {
+        let mut reloaded = copy(&s);
+        let params = if from_project {
+            json!({"name": "Box", "definition": child("Span"), "overwrite": "version"})
+        } else {
+            json!({"name": "Cabinet", "nest": {"name": "Box", "definition": child("Span"), "overwrite": "version"},
+                   "shared_nested": {"Box": "family"}})
+        };
+        run(&mut reloaded, "family", params);
+        let bindings = &reloaded.model.families["Cabinet"].nested_instances[0].params;
+        assert_eq!(bindings.get("Span"), Some(&crate::family::Expr::Formula("Width".into())));
+        assert!(!bindings.contains_key("W"));
+        assert_eq!(extent(&reloaded.model, "Cabinet", "Large"), before);
+    }
+}
+
+#[test]
+fn reload_of_a_shared_child_refuses_a_conflicting_project_override_even_in_preview() {
+    let mut s = Session::new();
+    let guid = "a7224f17-112c-43b3-a5ea-991c60d8ca26";
+    run(&mut s, "family", json!({"name":"Host","types":{"A":{}}}));
+    run(
+        &mut s,
+        "family",
+        json!({"name":"Box","shared":true,"parameters":[
+        {"name":"W","shared":guid,"instance":true,"value":40},
+        {"name":"Span","instance":true,"value":10}],"types":{"A":{}}}),
+    );
+    run(&mut s, "component", json!({"family":"Box","type":"A","at":[0,0],"params":{"W":65,"Span":15}}));
+    let before = s.model.to_json().unwrap();
+    let mut load = json!({"name":"Host","nest":{"name":"Box","definition":{"shared":true,
+        "parameters":[{"name":"Span","shared":guid,"instance":true,"value":80}],"types":{"A":{}}},"overwrite":"version"},
+        "shared_nested":{"Box":"family"},"dry_run":true});
+    let preview = err(&mut s, "family", load.clone());
+    assert!(preview.contains("Span"), "{preview}");
+    assert_eq!(s.model.to_json().unwrap(), before);
+    load["dry_run"] = json!(false);
+    assert_eq!(err(&mut s, "family", load), preview);
+    assert_eq!(s.model.to_json().unwrap(), before);
+}
+
+#[test]
 fn a_nested_material_follows_a_rename_and_counts_as_used() {
     let mut s = cabinet();
     run(&mut s, "material", json!({"name": "Oak", "color": [180, 140, 90]}));
@@ -321,10 +379,13 @@ fn a_shared_family_nested_twice_otherwise_loads_as_one_definition_the_first_met(
     }
 }
 
-/// The cabinet saved to `file` in a directory of its own, its saved definition edited by `edit` before it is written back.
+/// The cabinet saved to `file` in a directory of its own, its saved definition edited by `edit` before it is written back. Each call
+/// gets a new directory, so tests running at once that save the same file name don't write over or delete each other's.
 fn cabinet_file(file: &str, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) -> (Session, std::path::PathBuf) {
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut s = cabinet();
-    let dir = std::env::temp_dir().join(format!("bimcraft-family-keys-{}-{file}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bimcraft-family-keys-{}-{call}-{file}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(file);
     run(&mut s, "family", json!({"name": "Cabinet", "save": path.to_string_lossy()}));
@@ -390,4 +451,29 @@ fn every_key_a_family_file_may_hold_loads_with_no_warning() {
     let r = run(&mut Session::new(), "family", json!({"path": path.to_string_lossy()}));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     assert_eq!(r["warnings"], read["warnings"]);
+}
+
+#[test]
+fn a_definition_whose_parts_only_have_other_id_numbers_loads_unchanged() {
+    /// The same family as a family document may hold it: its parts numbered afresh, their GUIDs the same.
+    fn renumber(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                if let Some(id) = map.get("id").and_then(Value::as_u64).filter(|_| map.contains_key("guid")) {
+                    map.insert("id".into(), json!(id - 1000));
+                }
+                map.values_mut().for_each(renumber);
+            }
+            Value::Array(list) => list.iter_mut().for_each(renumber),
+            _ => {}
+        }
+    }
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Box", "definition": box_definition(100.0)}));
+    let mut definition = serde_json::to_value(s.model.families.get("Box").unwrap()).unwrap();
+    let before = definition.clone();
+    renumber(&mut definition);
+    assert_ne!(definition, before, "its forms carry ids to renumber");
+    let reply = run(&mut s, "family", json!({"name": "Box", "definition": definition, "overwrite": "version", "dry_run": true}));
+    assert_eq!(reply["overwritten"], json!(false), "{reply}");
 }

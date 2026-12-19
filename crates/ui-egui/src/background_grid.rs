@@ -95,7 +95,7 @@ impl BimApp {
             Target::Template(name) => (tf("View template {}", &[name]), None),
         };
         let (mut ok, mut apply, mut cancel) = (false, false, false);
-        let r = Modal::new(egui::Id::new("background-grid-settings"), t("Background Grids")).width(480.0).show(ctx, |ui| {
+        let r = Modal::new(egui::Id::unique("background-grid-settings"), t("Background Grids")).width(480.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 ui.label(&title);
                 if let Some(note) = &controlled {
@@ -176,7 +176,7 @@ fn grid_fields(ui: &mut Ui, units: Units, grid: &mut BackgroundGrid) {
 fn style(ui: &mut Ui, style: &mut GridStyle, colour: &str, pen: &str) {
     ui.horizontal(|ui| {
         let l = ui.label(t(colour));
-        ui.color_edit_button_srgb(&mut style.color).labelled_by(l.id);
+        crate::colour::srgb(ui, &mut style.color).labelled_by(l.id);
         let l = ui.label(t(pen));
         ui.add(DragValue::new(&mut style.pen.0).range(0..=MAX_PEN)).labelled_by(l.id);
     });

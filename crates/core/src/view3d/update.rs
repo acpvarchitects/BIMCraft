@@ -12,9 +12,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use super::tris::Tris;
 use super::{
-    P3, Scene, ShapeKey, Span, Tri, bounds, corner_normals, layered, local_surfaces, painted, pattern_frames, rules_of, skins_for,
-    solids_in, whole_model,
+    Faces, P3, Scene, ShapeKey, Span, Tri, bounds, corner_normals, layered, local_surfaces, painted, pattern_frames, plane_number,
+    rules_of, skins_for, solids_in, whole_model,
 };
 use crate::component_geometry::ComponentInstance;
 use crate::ids::Changed;
@@ -38,149 +39,70 @@ impl Scene {
     /// [`Scene::update`], none when `cancelled`.
     pub fn update_cancellable(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
         match self.made_again(before, after, cancelled) {
-            Made::Some(made, incomplete) => self.spliced(after, made, incomplete, cancelled),
+            Made::Some(made) => self.spliced(after, made, cancelled),
             Made::Whole => Scene::new_cancellable(after, cancelled),
             Made::Cancelled => None,
         }
     }
 
     /// The elements of `after` whose triangles an edit from `before` changed, each made again.
-    fn made_again(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Made {
-        let Changed::Ids(changed) = after.changed_since(before) else { return Made::Whole };
+    fn made_again(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Made<SceneElement> {
         // Numbers past a card's planes and copies would need the whole scene numbered again.
         if self.table.next > u32::MAX as usize / 4 {
             return Made::Whole;
         }
-        let (old, new) = (before.lookup(), after.lookup());
-        let index = crate::walls::Index::new(after);
-        let thickest =
-            [before, after].iter().flat_map(|m| m.types.wall.values().map(|t| t.thickness)).filter(|t| t.is_finite()).fold(0.0, f64::max);
-        // What the scene draws that has no triangles yet: what touches it may give it some.
-        let empty: Vec<Id> = after.elements.iter().filter(|(id, e)| draws(e) && self.span(**id).is_none()).map(|(id, _)| *id).collect();
-        let mut made: HashMap<Id, Vec<Tri>> = HashMap::new();
-        let mut incomplete = self.incomplete_face_linework.clone();
-        // What is to be made next: what the edit touched, then what touches what came out otherwise.
-        let mut pending: BTreeSet<Id> = changed.clone();
-        // What came out otherwise in the round before, whose pointers either way are made in this one.
-        let mut moved: Vec<Id> = Vec::new();
-        for _ in 0..ROUNDS {
-            if pending.is_empty() && moved.is_empty() {
-                return Made::Some(made, incomplete);
-            }
-            if cancelled() {
-                return Made::Cancelled;
-            }
-            // With what points at it, either way.
-            let mut wanted: BTreeSet<Id> = BTreeSet::new();
-            wanted.extend(pending.iter().copied());
-            for &id in pending.iter().chain(&moved) {
-                for (m, lookup) in [(before, &old), (after, &new)] {
-                    let Some(e) = m.elements.get(id) else { continue };
-                    if let Some(g) = m.elements.guid(id) {
-                        wanted.extend(lookup.referrers(&g));
-                    }
-                    wanted.extend(e.refs().iter().filter_map(|g| after.elements.id(*g)));
-                }
-            }
-            let fresh: Vec<(Id, &Element)> =
-                wanted.iter().filter(|id| !made.contains_key(id)).filter_map(|id| Some((*id, after.elements.get(*id)?))).collect();
-            if (made.len() + fresh.len()) * MOST > after.elements.len().max(1) {
-                return Made::Whole;
-            }
-            let (tris, newly_incomplete) = element_tris(after, &fresh, &index);
-            // Where what came out otherwise was and is: what the edit touched (gone, too) and what was made unlike before.
-            let mut regions: Vec<[P3; 2]> = Vec::new();
-            moved = Vec::new();
-            for id in wanted.iter().filter(|id| !made.contains_key(id)) {
-                incomplete.remove(id);
-                let own = tris.get(id).map(Vec::as_slice).unwrap_or_default();
-                let was = self.span(*id).and_then(|s| self.tris.get(s.at.clone())).unwrap_or_default();
-                if changed.contains(id) || own != was {
-                    regions.extend(self.span(*id).map(|s| s.bounds));
-                    regions.extend(bounds(own.iter().flat_map(|t| t.p)));
-                    regions.extend(shaft_reach(before, *id));
-                    regions.extend(shaft_reach(after, *id));
-                    moved.push(*id);
-                }
-            }
-            incomplete.extend(newly_incomplete);
-            for (id, _) in &fresh {
-                made.insert(*id, tris.get(id).cloned().unwrap_or_default());
-            }
-            // Gone, it was made as nothing.
-            for id in &wanted {
-                made.entry(*id).or_default();
-            }
-            let grown: Vec<[P3; 2]> = regions.iter().map(|[lo, hi]| [lo.map(|v| v - REACH), hi.map(|v| v + REACH)]).collect();
-            let reach = Reach::of(&grown);
-            pending = self.spans.iter().filter(|s| reach.touches(&s.bounds)).map(|s| s.id).collect();
-            // A wall joins another whose location line comes within the thickest wall's thickness of its end, which its own
-            // box, cut back at a join, may be farther from.
-            let near: Vec<([f64; 4], f64, f64)> = regions.iter().map(|[lo, hi]| ([lo[0], lo[1], hi[0], hi[1]], lo[2], hi[2])).collect();
-            if !near.is_empty() {
-                pending.extend(old.walls_near_at(&near, thickest + REACH));
-                pending.extend(new.walls_near_at(&near, thickest + REACH));
-            }
-            if !grown.is_empty() {
-                pending.extend(empty.iter().copied());
-            }
-            pending.retain(|id| !made.contains_key(id));
-        }
-        Made::Whole
+        made_again(self, before, after, cancelled)
     }
 
     /// This scene with `made`'s elements' triangles in place of theirs, and every element of `after` that isn't any more taken
     /// out.
-    fn spliced(
-        &self,
-        after: &Model,
-        mut made: HashMap<Id, Vec<Tri>>,
-        incomplete_face_linework: BTreeSet<Id>,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Option<Scene> {
+    fn spliced(&self, after: &Model, mut made: HashMap<Id, SceneElement>, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
+        let strokes = self.strokes_spliced(after, &made);
         let mut skins = self.skins.clone();
-        for own in made.values() {
-            skins_for(after, &mut skins, own);
+        let mut incomplete_face_linework = self.incomplete_face_linework.clone();
+        for (&id, own) in &made {
+            if own.incomplete {
+                incomplete_face_linework.insert(id);
+            } else {
+                incomplete_face_linework.remove(&id);
+            }
+            skins_for(after, &mut skins, &own.tris);
         }
         let rules = rules_of(after, made.keys().copied());
         let mut table = self.table.clone();
-        let n = self.tris.len() + made.values().map(Vec::len).sum::<usize>();
+        let n = self.tris.len() + made.values().map(|own| own.tris.len()).sum::<usize>();
         let mut out = Parts {
-            tris: Vec::with_capacity(n),
+            tris: Tris::default(),
             planes: Vec::with_capacity(n),
             smooth: Vec::with_capacity(n),
-            faces: Vec::with_capacity(n),
+            faces: Faces(Vec::with_capacity(n)),
             placements: Vec::with_capacity(self.placements.len()),
             spans: Vec::with_capacity(self.spans.len()),
         };
         let mut keys = self.shape_keys.clone();
         let mut shapes = self.shapes.clone();
+        let mut shared = self.shared.clone();
         for (n, (id, e)) in after.elements.iter().enumerate() {
             if n % 4096 == 0 && cancelled() {
                 return None;
             }
             let start = out.tris.len();
-            if let Some(own) = made.remove(id) {
+            if let Some(SceneElement { tris: own, .. }) = made.remove(id) {
                 let faces: Vec<&'static str> = own.iter().map(|t| rules.get(&t.owner).map_or("", |r| r.face(&t.p))).collect();
-                out.smooth.extend(corner_normals(&own));
-                out.planes.extend(own.iter().map(|t| table.assign(t)));
+                out.smooth.extend(corner_normals(&own).into_iter().map(|n| shared.normals(n)));
+                out.planes.extend(own.iter().map(|t| plane_number(table.assign(t))));
                 out.faces.extend(faces);
-                out.tris.extend(own);
-                let own = out.tris.get(start..).unwrap_or_default();
-                for (first, copy) in copies_of(after, *id, e, &mut keys, &mut shapes) {
-                    let len = shapes.get(copy.shape).map_or(0, Vec::len);
-                    if let (Some(local), Some(own)) = (shapes.get(copy.shape), own.get(first..first + len))
-                        && placed(local, &copy, own)
-                    {
-                        out.placements.push((start + first, copy));
-                    }
-                }
+                let copies = copies_in(after, *id, e, &own, &mut keys, &mut shapes);
+                // Its copies held once, as a whole scene holds them.
+                let len = own.len();
+                out.tris.extend_from(&Tris::compact(own, &copies, &shapes, &mut shared), 0..len);
+                out.placements.extend(copies.into_iter().map(|(first, copy)| (start + first, copy)));
             } else if let Some(span) = self.span(*id) {
                 let at = span.at.clone();
-                out.tris.extend_from_slice(self.tris.get(at.clone())?);
+                out.tris.extend_from(&self.tris, at.clone());
                 out.planes.extend_from_slice(self.planes.get(at.clone())?);
                 out.smooth.extend_from_slice(self.smooth.get(at.clone())?);
-                out.faces.extend_from_slice(self.faces.get(at.clone())?);
+                out.faces.extend_codes(self.faces.codes(at.clone())?);
                 // In the scene's order, so an element's copies are together however many it has.
                 let from = self.placements.partition_point(|(first, _)| *first < at.start);
                 for (first, copy) in self.placements.get(from..).unwrap_or_default().iter().take_while(|(first, _)| *first < at.end) {
@@ -191,10 +113,11 @@ impl Scene {
             }
             let end = out.tris.len();
             if end > start {
-                let bounds = bounds(out.tris[start..end].iter().flat_map(|t| t.p)).unwrap_or_default();
+                let bounds = bounds(out.tris.get(start..end).unwrap_or_default().iter().flat_map(|t| t.p)).unwrap_or_default();
                 out.spans.push(Span { id: *id, at: start..end, bounds });
             }
         }
+        out.tris.shrink_to_fit();
         let (masses, levels, scans) = whole_model(after, &out.spans);
         Some(Scene {
             tris: out.tris,
@@ -202,19 +125,44 @@ impl Scene {
             planes: out.planes,
             smooth: out.smooth,
             faces: Arc::new(out.faces),
+            shared,
             skins,
             frames: pattern_frames(after),
             edges: std::sync::OnceLock::new(),
             ink_planes: std::sync::OnceLock::new(),
+            near: std::sync::OnceLock::new(),
             masses,
             levels,
+            boxes: super::scope_boxes(after),
             scans,
+            strokes,
             placements: out.placements,
             shapes,
             shape_keys: keys,
             spans: out.spans,
             table,
         })
+    }
+
+    /// The model lines of `after`: those of the elements made again (`made`) made again too, every other's kept, in the
+    /// elements' order as [`super::strokes_of`] has them.
+    fn strokes_spliced(&self, after: &Model, made: &HashMap<Id, SceneElement>) -> Vec<super::Stroke> {
+        let mut kept: HashMap<Id, Vec<super::Stroke>> = HashMap::new();
+        for st in &self.strokes {
+            kept.entry(st.owner).or_default().push(st.clone());
+        }
+        if kept.is_empty() && after.families.values().all(|f| f.model_lines.is_empty()) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (id, e) in after.elements.iter() {
+            if made.contains_key(id) {
+                super::strokes_of_element(after, *id, e, &mut out);
+            } else if let Some(own) = kept.remove(id) {
+                out.extend(own);
+            }
+        }
+        out
     }
 
     /// Where element `id`'s triangles are.
@@ -224,8 +172,171 @@ impl Scene {
     }
 }
 
+/// What a view keeps of each element, made of the model and brought up to date by [`made_again`]: a scene's triangles, a
+/// section's solids.
+pub(crate) trait Kept {
+    /// What it holds of one element.
+    type Of: Default;
+    /// Where what it holds of `id` is, if anything.
+    fn bounds(&self, id: Id) -> Option<[P3; 2]>;
+    /// The elements it holds something of that touch one of `boxes`.
+    fn touching(&self, boxes: &[[P3; 2]]) -> BTreeSet<Id>;
+    /// The elements of `after` that it holds nothing of though they could have something: what touches one may give it some.
+    fn empty(&self, after: &Model) -> Vec<Id> {
+        after.elements.iter().filter(|(id, e)| draws(e) && self.bounds(**id).is_none()).map(|(id, _)| *id).collect()
+    }
+    /// What it would hold of `elements`, of `m`, each as the whole computation makes it.
+    fn make(&self, m: &Model, elements: &[(Id, &Element)], index: &crate::walls::Index) -> HashMap<Id, Self::Of>;
+    /// Whether `made` (none: nothing) isn't what it holds of `id`.
+    fn differs(&self, id: Id, made: Option<&Self::Of>) -> bool;
+    /// Where `made` is.
+    fn bounds_of(made: &Self::Of) -> Option<[P3; 2]>;
+}
+
+/// The elements of `after` an edit from `before` reaches in what `kept` holds, each made again: what the edit touched, with what
+/// points at it and what it points at, and what touches (grown by [`REACH`]) one that came out otherwise, until none does.
+pub(crate) fn made_again<K: Kept>(kept: &K, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Made<K::Of> {
+    let Changed::Ids(changed) = after.changed_since(before) else { return Made::Whole };
+    let (old, new) = (before.lookup(), after.lookup());
+    // The walls' and runs' index kept with the model, brought up to date from the one before by what changed.
+    let index = after.wall_index();
+    let thickest =
+        [before, after].iter().flat_map(|m| m.types.wall.values().map(|t| t.thickness)).filter(|t| t.is_finite()).fold(0.0, f64::max);
+    // What it holds nothing of yet that could have something: what touches it may give it some.
+    let empty = kept.empty(after);
+    let mut made: HashMap<Id, K::Of> = HashMap::new();
+    // What is to be made next: what the edit touched, then what touches what came out otherwise.
+    let mut pending: BTreeSet<Id> = changed.clone();
+    // What came out otherwise in the round before, whose pointers either way are made in this one.
+    let mut moved: Vec<Id> = Vec::new();
+    for _ in 0..ROUNDS {
+        if pending.is_empty() && moved.is_empty() {
+            return Made::Some(made);
+        }
+        if cancelled() {
+            return Made::Cancelled;
+        }
+        // With what points at it, either way.
+        let mut wanted: BTreeSet<Id> = BTreeSet::new();
+        wanted.extend(pending.iter().copied());
+        for &id in pending.iter().chain(&moved) {
+            for (m, lookup) in [(before, &old), (after, &new)] {
+                let Some(e) = m.elements.get(id) else { continue };
+                if let Some(g) = m.elements.guid(id) {
+                    wanted.extend(lookup.referrers(&g));
+                }
+                wanted.extend(e.refs().iter().filter_map(|g| after.elements.id(*g)));
+            }
+        }
+        let fresh: Vec<(Id, &Element)> =
+            wanted.iter().filter(|id| !made.contains_key(id)).filter_map(|id| Some((*id, after.elements.get(*id)?))).collect();
+        if (made.len() + fresh.len()) * MOST > after.elements.len().max(1) {
+            return Made::Whole;
+        }
+        let mut own = kept.make(after, &fresh, &index);
+        // Where what came out otherwise was and is: what the edit touched (gone, too) and what was made unlike before.
+        let mut regions: Vec<[P3; 2]> = Vec::new();
+        let mut cut_targets = Vec::new();
+        moved = Vec::new();
+        for id in wanted.iter().filter(|id| !made.contains_key(id)) {
+            let now = own.get(id);
+            if changed.contains(id) || kept.differs(*id, now) {
+                regions.extend(kept.bounds(*id));
+                regions.extend(now.and_then(K::bounds_of));
+                regions.extend(shaft_reach(before, *id));
+                regions.extend(shaft_reach(after, *id));
+                moved.push(*id);
+            } else if cut_tool_moved(before, after, *id)
+                && let Some(g) = after.elements.guid(*id)
+            {
+                // A level or work plane can move a void without changing the cutter's own triangles or stored element.
+                cut_targets.extend(
+                    new.referrers(&g)
+                        .filter(|target| after.elements.get(*target).and_then(Element::void_cuts).is_some_and(|cuts| cuts.contains(&g))),
+                );
+            } else if after.elements.get(*id).is_some_and(Element::joinable)
+                && let Some(g) = after.elements.guid(*id)
+            {
+                // A join cuts with the original solid. It can move even if another cut hides the
+                // entire solid. Compare those meshes only for joins we have not reached already.
+                let mut targets = new
+                    .referrers(&g)
+                    .filter(|target| {
+                        !made.contains_key(target)
+                            && !wanted.contains(target)
+                            && after.elements.get(*target).is_some_and(|e| e.joined_by().contains(&g))
+                    })
+                    .peekable();
+                if targets.peek().is_some()
+                    && super::own_meshes(before, *id, Some(&before.wall_index())) != super::own_meshes(after, *id, Some(&index))
+                {
+                    cut_targets.extend(targets);
+                }
+            }
+        }
+        // Gone, it was made as nothing.
+        for id in &wanted {
+            if !made.contains_key(id) {
+                made.insert(*id, own.remove(id).unwrap_or_default());
+            }
+        }
+        let grown: Vec<[P3; 2]> = regions.iter().map(|[lo, hi]| [lo.map(|v| v - REACH), hi.map(|v| v + REACH)]).collect();
+        pending = kept.touching(&grown);
+        pending.extend(cut_targets);
+        // A wall joins another whose location line comes within the thickest wall's thickness of its end, which its own
+        // box, cut back at a join, may be farther from.
+        let near: Vec<([f64; 4], f64, f64)> = regions.iter().map(|[lo, hi]| ([lo[0], lo[1], hi[0], hi[1]], lo[2], hi[2])).collect();
+        if !near.is_empty() {
+            pending.extend(old.walls_near_at(&near, thickest + REACH));
+            pending.extend(new.walls_near_at(&near, thickest + REACH));
+        }
+        if !grown.is_empty() {
+            pending.extend(empty.iter().copied());
+        }
+        pending.retain(|id| !made.contains_key(id));
+    }
+    Made::Whole
+}
+
+/// A project cutting component's authored voids follow its placement even when the component draws no solid.
+fn cut_tool_moved(before: &Model, after: &Model, id: Id) -> bool {
+    let (Some(Element::Component(was)), Some(Element::Component(now))) = (before.elements.get(id), after.elements.get(id)) else {
+        return false;
+    };
+    after.families.get(&now.family).is_some_and(|f| f.cut_with_voids_when_loaded)
+        && before.component_placement(was) != after.component_placement(now)
+}
+
+#[derive(Default)]
+pub(crate) struct SceneElement {
+    pub(crate) tris: Vec<Tri>,
+    pub(crate) incomplete: bool,
+}
+
+impl Kept for Scene {
+    type Of = SceneElement;
+    fn bounds(&self, id: Id) -> Option<[P3; 2]> {
+        self.span(id).map(|s| s.bounds)
+    }
+    fn touching(&self, boxes: &[[P3; 2]]) -> BTreeSet<Id> {
+        let reach = Reach::of(boxes);
+        self.spans.iter().filter(|s| reach.touches(&s.bounds)).map(|s| s.id).collect()
+    }
+    fn make(&self, m: &Model, elements: &[(Id, &Element)], index: &crate::walls::Index) -> HashMap<Id, SceneElement> {
+        element_tris(m, elements, index)
+    }
+    fn differs(&self, id: Id, made: Option<&SceneElement>) -> bool {
+        let was = self.span(id).and_then(|s| self.tris.get(s.at.clone())).unwrap_or_default();
+        was.as_ref() != made.map(|own| own.tris.as_slice()).unwrap_or_default()
+            || self.incomplete_face_linework.contains(&id) != made.is_some_and(|own| own.incomplete)
+    }
+    fn bounds_of(made: &SceneElement) -> Option<[P3; 2]> {
+        bounds(made.tris.iter().flat_map(|t| t.p))
+    }
+}
+
 /// Boxes, in a coarse grid of cells, so whether a box touches one of them asks only those in the cells it is in.
-struct Reach<'a> {
+pub(crate) struct Reach<'a> {
     boxes: &'a [[P3; 2]],
     cells: HashMap<[i64; 3], Vec<usize>>,
     /// Those over too many cells to list in each: asked of every box.
@@ -239,7 +350,7 @@ impl<'a> Reach<'a> {
     const MOST: i64 = 4096;
 
     /// The cells a box is in, or none where they are too many (or it isn't finite).
-    fn cells([lo, hi]: &[P3; 2]) -> Option<[std::ops::RangeInclusive<i64>; 3]> {
+    pub(crate) fn cells([lo, hi]: &[P3; 2]) -> Option<[std::ops::RangeInclusive<i64>; 3]> {
         let at = |v: f64| (v / Self::CELL).floor();
         let (a, b) = (lo.map(at), hi.map(at));
         if !a.iter().chain(&b).all(|v| v.is_finite() && v.abs() < 1e12) {
@@ -285,8 +396,8 @@ impl<'a> Reach<'a> {
 }
 
 /// What making again found.
-enum Made {
-    Some(HashMap<Id, Vec<Tri>>, BTreeSet<Id>),
+pub(crate) enum Made<T> {
+    Some(HashMap<Id, T>),
     Whole,
     Cancelled,
 }
@@ -294,16 +405,16 @@ enum Made {
 /// A scene's lists, gathered element by element.
 #[derive(Default)]
 struct Parts {
-    tris: Vec<Tri>,
-    planes: Vec<usize>,
+    tris: Tris,
+    planes: Vec<u32>,
     smooth: Vec<Option<Arc<[P3; 3]>>>,
-    faces: Vec<&'static str>,
+    faces: Faces,
     placements: Vec<(usize, ComponentInstance)>,
     spans: Vec<Span>,
 }
 
 /// Whether the scene makes triangles of an element of this kind.
-fn draws(e: &Element) -> bool {
+pub(crate) fn draws(e: &Element) -> bool {
     e.run().is_some()
         || matches!(
             e,
@@ -314,6 +425,8 @@ fn draws(e: &Element) -> bool {
                 | Element::Column(_)
                 | Element::StructuralColumn(_)
                 | Element::Footing(_)
+                | Element::FramingMember(_)
+                | Element::FramingSystem(_)
                 | Element::Rebar(_)
                 | Element::Mass(_)
                 | Element::Toposolid(_)
@@ -339,7 +452,7 @@ fn shaft_reach(m: &Model, id: Id) -> Option<[P3; 2]> {
 }
 
 /// The triangles of `elements`, each element's as the whole scene makes them: painted, its curves numbered its own.
-fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::Index) -> (HashMap<Id, Vec<Tri>>, Vec<Id>) {
+fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::Index) -> HashMap<Id, SceneElement> {
     let made = |chunk: &[(Id, &Element)]| {
         let (solids, incomplete) = solids_in(m, chunk, Some(index));
         let mut tris = Vec::new();
@@ -365,14 +478,17 @@ fn element_tris(m: &Model, elements: &[(Id, &Element)], index: &crate::walls::In
     let rules = rules_of(m, elements.iter().map(|(id, _)| *id));
     let faces: Vec<&'static str> = tris.iter().map(|t| rules.get(&t.owner).map_or("", |r| r.face(&t.p))).collect();
     painted(m, &mut tris, &faces);
-    let mut out: HashMap<Id, Vec<Tri>> = HashMap::new();
+    let mut out: HashMap<Id, SceneElement> = HashMap::new();
     for t in tris {
-        out.entry(t.owner).or_default().push(t);
+        out.entry(t.owner).or_default().tris.push(t);
+    }
+    for id in incomplete {
+        out.entry(id).or_default().incomplete = true;
     }
     for own in out.values_mut() {
-        local_surfaces(own);
+        local_surfaces(&mut own.tris);
     }
-    (out, incomplete)
+    out
 }
 
 /// The copies of shapes element `id` is, as the whole scene finds them, each with where it starts among the element's
@@ -400,6 +516,8 @@ fn copy_of(
     shapes: &mut Vec<Vec<[P3; 3]>>,
 ) -> Option<ComponentInstance> {
     match e {
+        // A placed cut depends on the cutter as well as the component. Keep the actual triangles on an edit.
+        Element::Component(c) if !c.void_cuts.is_empty() => None,
         Element::Component(c) => {
             let key = ShapeKey::Family(crate::component_geometry::SharedComponents::key(m, c));
             let shape = match keys.get(&key) {
@@ -431,6 +549,28 @@ fn copy_of(
     }
 }
 
+/// The copies of shapes element `id`'s triangles `own` are, to the last bit ([`copies_of`]), each with where it starts among
+/// them.
+pub(super) fn copies_in(
+    m: &Model,
+    id: Id,
+    e: &Element,
+    own: &[Tri],
+    keys: &mut HashMap<ShapeKey, usize>,
+    shapes: &mut Vec<Vec<[P3; 3]>>,
+) -> Vec<(usize, ComponentInstance)> {
+    let mut out = Vec::new();
+    for (first, copy) in copies_of(m, id, e, keys, shapes) {
+        let len = shapes.get(copy.shape).map_or(0, Vec::len);
+        if let (Some(local), Some(made)) = (shapes.get(copy.shape), own.get(first..first + len))
+            && placed(local, &copy, made)
+        {
+            out.push((first, copy));
+        }
+    }
+    out
+}
+
 /// Whether `own` is `local` placed by `copy`, to the last bit.
 pub(super) fn placed(local: &[[P3; 3]], copy: &ComponentInstance, own: &[Tri]) -> bool {
     !local.is_empty() && local.len() == own.len() && local.iter().zip(own).all(|(l, t)| l.map(|q| copy.place(q)) == t.p)
@@ -453,8 +593,8 @@ mod tests {
         assert_eq!(a.incomplete_face_linework(), b.incomplete_face_linework(), "{what}");
         let differ: Vec<(Id, usize, usize)> = {
             let ids: BTreeSet<Id> = a.spans.iter().chain(&b.spans).map(|s| s.id).collect();
-            fn own(x: &Scene, id: Id) -> &[Tri] {
-                x.span(id).and_then(|s| x.tris.get(s.at.clone())).unwrap_or_default()
+            fn own(x: &Scene, id: Id) -> Vec<Tri> {
+                x.span(id).and_then(|s| x.tris.get(s.at.clone())).unwrap_or_default().into_owned()
             }
             ids.into_iter().filter(|id| own(a, *id) != own(b, *id)).map(|id| (id, own(a, id).len(), own(b, id).len())).collect()
         };
@@ -463,7 +603,9 @@ mod tests {
                 let (x, y) = (a.span(*id), b.span(*id));
                 eprintln!("{id}: {x:?} {y:?}");
                 if let (Some(x), Some(y)) = (x, y) {
-                    for (p, q) in a.tris[x.at.clone()].iter().zip(&b.tris[y.at.clone()]) {
+                    for (p, q) in
+                        a.tris.get(x.at.clone()).unwrap_or_default().iter().zip(b.tris.get(y.at.clone()).unwrap_or_default().iter())
+                    {
                         if p != q {
                             eprintln!("  {p:?}\n  {q:?}");
                             break;
@@ -473,11 +615,13 @@ mod tests {
             }
         }
         assert!(differ.is_empty(), "{what}: the triangles of (element, brought up to date, made whole) {differ:?}");
-        assert!(a.tris == b.tris, "{what}: triangles");
+        assert!(a.tris.iter().eq(b.tris.iter()), "{what}: triangles");
+        assert_eq!(a.tris.copied(), b.tris.copied(), "{what}: the triangles held once, as copies");
         assert!(a.faces == b.faces, "{what}: faces");
         assert!(a.smooth == b.smooth, "{what}: smooth normals");
         assert_eq!(a.spans, b.spans, "{what}: spans");
         assert_eq!((&a.masses, &a.levels), (&b.masses, &b.levels), "{what}: masses and levels");
+        assert_eq!(a.strokes, b.strokes, "{what}: model lines");
         let (mut there, mut back) = (HashMap::new(), HashMap::new());
         for (k, (p, q)) in a.planes.iter().zip(&b.planes).enumerate() {
             assert_eq!(*there.entry(*p).or_insert(*q), *q, "{what}: triangle {k}'s plane is another's");
@@ -488,7 +632,7 @@ mod tests {
             assert_eq!((i, c.owner, c.at, c.axes), (j, d.owner, d.at, d.axes), "{what}: a copy");
             assert_eq!(a.shapes.get(c.shape), b.shapes.get(d.shape), "{what}: a copy's shape");
         }
-        for t in &b.tris {
+        for t in b.tris.iter() {
             let k = t.texture() as usize;
             assert_eq!(a.skins.get(k).is_some_and(Option::is_some), b.skins.get(k).is_some_and(Option::is_some), "{what}: texture {k}");
         }
@@ -552,6 +696,72 @@ mod tests {
             let up = scene.update(&before, &s.model);
             same(&up, &Scene::new(&s.model), step);
             scene = up;
+        }
+    }
+
+    #[test]
+    fn a_guest_scene_updates_a_project_cut_when_only_the_cutters_level_changes() {
+        use crate::face_void_tests::{id_of, run};
+
+        let mut host = Session::new();
+        let target = id_of(&run(&mut host, "floor", json!({"boundary": [[0, 0], [4000, 0], [4000, 4000], [0, 4000]], "offset": 300})));
+        let level = id_of(&run(&mut host, "level", json!({"name": "Sleeve level", "elevation": 100})));
+        run(
+            &mut host,
+            "family",
+            json!({"name": "Sleeve void", "types": {"A": {}}, "options": {"cut_with_voids_when_loaded": true},
+                "forms": [{"void": true, "cuts": "host", "profile": [[-250, -250], [250, -250], [250, 250], [-250, 250]],
+                    "from": -500, "to": 700}]}),
+        );
+        let cutter = id_of(&run(&mut host, "component", json!({"family": "Sleeve void", "at": [2000, 2000], "level": level})));
+        run(&mut host, "cut_geometry", json!({"target": target, "cutter": cutter}));
+        check_indirect_cut(host, level, target, cutter, 4000);
+    }
+
+    #[test]
+    fn a_guest_scene_updates_a_project_cut_when_a_join_cutter_is_itself_entirely_cut_away() {
+        use crate::face_void_tests::{id_of, run};
+
+        let mut host = Session::new();
+        let target = id_of(&run(&mut host, "floor", json!({"boundary": [[0, 0], [4000, 0], [4000, 4000], [0, 4000]], "offset": 700})));
+        let wall = run(&mut host, "wall", json!({"points": [[0, 2000], [4000, 2000]], "height": 3000}))["ids"][0].as_u64().unwrap();
+        let level = id_of(&run(&mut host, "level", json!({"name": "Cutter level", "elevation": 700})));
+        let cutter =
+            id_of(&run(&mut host, "floor", json!({"level": level, "boundary": [[1000, 1950], [3000, 1950], [3000, 2050], [1000, 2050]]})));
+        // The small floor stays inside the wall at either elevation. Its original volume cuts the large
+        // floor at only the first elevation, even though its own visible geometry is empty both times.
+        run(&mut host, "join_geometry", json!({"first": wall, "second": cutter}));
+        run(&mut host, "join_geometry", json!({"first": cutter, "second": target}));
+        check_indirect_cut(host, level, target, cutter, 1500);
+    }
+
+    fn check_indirect_cut(mut host: Session, level: Id, target: Id, cutter: Id, elevation: i64) {
+        use crate::cowork::{Delta, apply, delta, whole};
+        use crate::face_void_tests::run;
+
+        // Keep the edit under the threshold at which the whole scene is rebuilt.
+        for i in 0..24 {
+            let x = 20_000 + i * 5_000;
+            run(&mut host, "wall", json!({"points": [[x, 0], [x, 2000]], "height": 3000}));
+        }
+
+        let mut guest = apply(&Model::new("Guest"), &whole(&host.model).unwrap()).unwrap();
+        let mut scene = Scene::new(&guest);
+        assert!(scene.span(cutter).is_none());
+        for (command, params) in [("modify", json!({"id": level, "elevation": elevation})), ("undo", json!({}))] {
+            let before = Arc::clone(&host.model);
+            run(&mut host, command, params);
+            let change = delta(&before, &host.model).unwrap();
+            let Delta::Elements { put, .. } = &change else { panic!("expected an element delta: {change:?}") };
+            assert!(put.iter().all(|p| p.id != target && p.id != cutter));
+            let next = apply(&guest, &change).unwrap();
+            let fresh = Scene::new(&next);
+            assert!(!scene.tris.iter().eq(fresh.tris.iter()), "{command} must change the cut");
+            let Made::Some(made) = scene.made_again(&guest, &next, &|| false) else { panic!("the whole scene was made again") };
+            assert!(made.contains_key(&target), "{command} must rebuild the cut target");
+            scene = scene.update(&guest, &next);
+            same(&scene, &fresh, command);
+            guest = next;
         }
     }
 
@@ -811,9 +1021,9 @@ mod tests {
         scene.incomplete_face_linework.insert(drawing);
         assert!(scene.update(&before, &before).incomplete_face_linework().contains(&drawing));
         s.execute("face_linework", &json!({"id": drawing, "curves": [{"start": [500, 400], "end": [1500, 400]}]})).unwrap();
-        let Made::Some(made, incomplete) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
+        let Made::Some(made) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
         assert!(made.contains_key(&drawing));
-        assert!(!incomplete.contains(&drawing));
+        assert!(!made[&drawing].incomplete);
         same(&scene.update(&before, &s.model), &Scene::new(&s.model), "drawing remade");
     }
 
@@ -825,7 +1035,7 @@ mod tests {
         let scene = Scene::new(&s.model);
         let before = Arc::clone(&s.model);
         let wall = of(&s, "wall").into_iter().find(|w| s.execute("move", &json!({"ids": [w], "by": [0, 200]})).is_ok()).unwrap();
-        let Made::Some(made, _) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
+        let Made::Some(made) = scene.made_again(&before, &s.model, &|| false) else { panic!("the whole scene made again") };
         let all = s.model.elements.len();
         assert!(made.contains_key(&wall));
         assert!(made.len() * 20 < all, "{} of {all} made again", made.len());
@@ -863,7 +1073,7 @@ fn update_speed() {
         s.model.lookup();
         let t = Instant::now();
         let made = match scene.made_again(&before, &s.model, &|| false) {
-            Made::Some(m, _) => m.len(),
+            Made::Some(m) => m.len(),
             _ => usize::MAX,
         };
         let found = t.elapsed().as_secs_f64();

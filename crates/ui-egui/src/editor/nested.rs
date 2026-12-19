@@ -42,7 +42,8 @@ impl FamilyEditor {
         if self.placing.is_some() {
             self.views.modify = None;
             self.views.pasting = None;
-            self.views.measuring = None;
+            self.last_tool = Some("Component");
+            self.last_component = self.placing.clone();
         }
         if self.placing.is_some() && self.views.shown.is_none() {
             self.views.show(Some(bimcraft_core::family::views::Which::Plan));
@@ -53,6 +54,7 @@ impl FamilyEditor {
     /// is done, and the instance's Properties show (Component again places another).
     pub(crate) fn place_nested(&mut self, host: PlaneRef, at: (f64, f64), offset: f64) {
         let Some((family, type_name)) = self.placing.take() else { return };
+        self.last_component = Some((family.clone(), type_name.clone()));
         let round = |x: f64| (x * 1000.0).round() / 1000.0;
         self.nested_instances.push(NestedInstance {
             family,
@@ -83,7 +85,7 @@ impl FamilyEditor {
         if name.trim() == self.name.trim() || incoming.nests(self.name.trim()) {
             return Err(tf("{} can't be loaded into itself, nor into a family it nests", &[name]));
         }
-        nested::nest_into(&mut self.nested, name, incoming, overwrite, answers)
+        nested::nest_with_instances(&mut self.nested, &mut self.nested_instances, name, incoming, overwrite, answers)
     }
 
     /// Nested family `name` taken away, refused while an instance places it.
@@ -155,7 +157,7 @@ impl Tied for NestedRows<'_> {
 
 /// How wide a row's field is beside its "=".
 fn width(ui: &Ui) -> f32 {
-    let column = ui.ctx().data(|w| w.get_temp::<f32>(UiId::new("family-group-column"))).unwrap_or(160.0);
+    let column = ui.ctx().data(|w| w.get_temp::<f32>(UiId::unique("family-group-column"))).unwrap_or(160.0);
     (column - 34.0).max(40.0)
 }
 
@@ -343,6 +345,7 @@ impl BimApp {
                         let mut value = e.take().unwrap_or_else(|| match own.get(&p.name) {
                             Some(Val::Number(x)) => Expr::Number(*x),
                             Some(Val::Text(s)) => Expr::Formula(s.clone()),
+                            Some(v @ Val::Choice { .. }) => Expr::Formula(bimcraft_core::family::said_choice(v)),
                             None => Expr::Number(0.0),
                         });
                         let before = value.clone();
@@ -407,7 +410,7 @@ impl BimApp {
             Some((name, true)) => ed.open_nested = Some(name),
             Some((name, false)) => {
                 if let Err(text) = ed.delete_nested_family(&name) {
-                    self.status = Status { text, error: true };
+                    self.status = Status { text, error: true, folders: Vec::new() };
                 }
             }
             None => {}
@@ -446,7 +449,7 @@ impl BimApp {
         }
         match read_family_file(path) {
             Ok((name, family)) => self.nest_family(name, family, exists::After::Nest { doc }),
-            Err(text) => self.status = Status { text, error: true },
+            Err(text) => self.status = Status { text, error: true, folders: Vec::new() },
         }
     }
 }
@@ -462,7 +465,8 @@ pub(super) fn placing_options(ui: &mut Ui, ed: &mut FamilyEditor) {
             let on = f == family && ty == type_name;
             let shown = format!("{f} : {ty}");
             if ui.selectable_label(on, shown).clicked() {
-                ed.placing = Some((f, ty));
+                ed.placing = Some((f.clone(), ty.clone()));
+                ed.last_component = Some((f, ty));
             }
         }
     });

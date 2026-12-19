@@ -350,8 +350,9 @@ face_linework {"id":100003}
 
 With only `id`, the command returns the drawing and its `outside` flag. Supply just the fields to change for an edit.
 Set `fill` to an existing fill pattern name on a closed sketch, or to `null` to remove it. Use `{"id":100003,"delete":true}`
-to delete the drawing alone. A drawing has no survey quantities or campaign of its own. Face linework uses
-project format 21. IFC export omits face linework and reports the number of drawings left out.
+to delete the drawing alone. A drawing has no survey quantities or campaign of its own. The survey fork introduced face linework in format 21.
+The current reader retains those survey fields and the writer uses the existing format 22 from main. Keep the original file
+when sharing with a format 21 installation. IFC export omits face linework and reports the number of drawings left out.
 
 ### Recording stones from face linework
 

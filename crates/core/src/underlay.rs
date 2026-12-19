@@ -228,7 +228,7 @@ impl Underlaid {
         let Underlaid { drawing, picture, .. } = self;
         let Some((at, image)) = picture else { return drawing };
         let mut d = Drawing::new(drawing.view);
-        d.prims.push(Prim::Image { at, width: image.width, height: image.height, rgba: image.rgba, ink: true });
+        d.prims.push(Prim::Image { at, width: image.width, height: image.height, rgba: image.rgba, ink: true, angle: 0.0 });
         d.owners.push(None);
         d.parts.push(Part::Projection);
         d.pens.push(None);
@@ -372,7 +372,7 @@ fn restyle(m: &Model, u: &Underlay, raw: Drawing, view: View) -> Drawing {
     let fill = Rgb(wash(ink.0), wash(ink.1), wash(ink.2));
     let annotation = |id: Option<Id>| {
         id.and_then(|id| m.elements.get(id)).is_some_and(|e| {
-            let c = e.category();
+            let c = graphics::category_of(m, e);
             graphics::ANNOTATION.contains(&c) || matches!(c, "detailgroup" | "repeatingdetail" | "viewport")
         })
     };

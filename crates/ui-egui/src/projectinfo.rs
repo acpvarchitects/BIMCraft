@@ -4,7 +4,7 @@
 
 use bimcraft_core::model::{Model, ParameterKind, Scope};
 use bimcraft_core::project_info::{CATEGORY, FIELDS};
-use egui::{Align, Context, Grid, Id as UiId, Layout, RichText, TextEdit, WidgetInfo, WidgetType};
+use egui::{Align, Context, Grid, Id as UiId, Layout, RichText, Role, TextEdit, WidgetInfo};
 use serde_json::{Map, Value, json};
 
 use crate::lang::t;
@@ -33,7 +33,7 @@ pub(crate) struct ProjectInfoDialog {
 }
 
 impl ProjectInfoDialog {
-    pub(crate) fn new(m: &Model) -> Self {
+    pub(crate) fn new(m: &Model, show_units: bool) -> Self {
         let info = m.project_info().map(|(_, i)| i.clone()).unwrap_or_default();
         let fields = FIELDS.iter().map(|(key, label)| (*key, *label, info.get(key).unwrap_or("").to_string())).collect();
         let params = m
@@ -47,7 +47,7 @@ impl ProjectInfoDialog {
                     kind: p.kind,
                     description: p.description.clone(),
                     read_only: p.read_only,
-                    typed: parameter_shown(p.kind, &v, m),
+                    typed: parameter_shown(p.kind, &v, m, show_units),
                     on: v.as_bool().unwrap_or(false),
                 }
             })
@@ -102,13 +102,13 @@ fn changes(was: &Value, now: &Value) -> Value {
 
 impl BimApp {
     pub(crate) fn open_project_info(&mut self) {
-        self.project_info_dialog = Some(ProjectInfoDialog::new(&self.session.model));
+        self.project_info_dialog = Some(ProjectInfoDialog::new(&self.session.model, self.show_units));
     }
 
     pub(crate) fn project_info_window(&mut self, ctx: &Context) {
         let Some(d) = self.project_info_dialog.as_mut() else { return };
         let (mut ok, mut close) = (false, false);
-        let r = Modal::new(UiId::new("project-information"), t("Project Information")).width(520.0).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("project-information"), t("Project Information")).width(520.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 ui.add_space(4.0);
                 ui.label(RichText::new(t("Identity Data")).strong());
@@ -136,7 +136,7 @@ impl BimApp {
                                 ParameterKind::YesNo => {
                                     let r = ui.checkbox(&mut q.on, "");
                                     let (on, name) = (q.on, q.name.clone());
-                                    r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name.as_str()));
+                                    r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name.as_str()));
                                     r.labelled_by(l.id);
                                 }
                                 _ => {

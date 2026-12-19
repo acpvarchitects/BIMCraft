@@ -14,12 +14,19 @@ const WINDOW: egui::Rect = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1280.0,
 pub(super) fn own(script: &str) -> Harness<'static, BimApp> {
     let mut session = Session::new();
     session.script(script).unwrap();
+    // The model a test starts on is what the window has open, not an unsaved change of the empty project before it.
+    session.mark_saved();
     let show = |ui: &mut egui::Ui, app: &mut BimApp| {
         let screen = ui.ctx().content_rect();
         app.show(&mut ui.new_child(egui::UiBuilder::new().max_rect(screen)));
     };
-    let mut h =
-        Harness::builder().with_size(WINDOW.size()).with_max_steps(32).with_step_dt(0.05).build_ui_state(show, BimApp::new(session));
+    let mut h = Harness::builder()
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .with_size(WINDOW.size())
+        .with_max_steps(32)
+        .with_step_dt(0.05)
+        .build_ui_state(show, BimApp::new(session));
     h.state_mut().own_title_bar = true;
     h.run();
     h

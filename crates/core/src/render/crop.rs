@@ -108,6 +108,17 @@ impl Drawing {
     pub fn cropped(&self, lo: (f32, f32), hi: (f32, f32)) -> (Drawing, Vec<usize>) {
         let mut d = Drawing::new(self.view.cropped(lo, hi));
         d.notes = self.notes.clone();
+        // A shared nested instance's outlines, moved as the primitives are; what lies outside is left for the pick to miss.
+        let moved = |pts: &[(f32, f32)]| pts.iter().map(|p| (p.0 - lo.0, p.1 - lo.1)).collect::<Vec<_>>();
+        d.nested = self
+            .nested
+            .iter()
+            .map(|n| crate::render::NestedPick {
+                rings: n.rings.iter().map(|r| moved(r)).collect(),
+                lines: n.lines.iter().map(|l| moved(l)).collect(),
+                ..n.clone()
+            })
+            .collect();
         d.weights = self.weights;
         d.k = self.k;
         let mut from = Vec::new();
@@ -153,7 +164,7 @@ impl Drawing {
                         keep(&mut d, i, Prim::Fill { rings, color: *color });
                     }
                 }
-                Prim::Image { at, width, height, rgba, ink } => {
+                Prim::Image { at, width, height, rgba, ink, angle } => {
                     // The picture's pixels inside, whole ones.
                     let x0 = (lo.0 - at.0).floor().max(0.0) as u32;
                     let y0 = (lo.1 - at.1).floor().max(0.0) as u32;
@@ -169,7 +180,7 @@ impl Drawing {
                         px.extend_from_slice(rgba.get(start..start + (w * 4) as usize).unwrap_or_default());
                     }
                     let at = shift((at.0 + x0 as f32, at.1 + y0 as f32));
-                    keep(&mut d, i, Prim::Image { at, width: w, height: h, rgba: px, ink: *ink });
+                    keep(&mut d, i, Prim::Image { at, width: w, height: h, rgba: px, ink: *ink, angle: *angle });
                 }
             }
         }

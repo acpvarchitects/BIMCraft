@@ -108,7 +108,16 @@ fn unselected_wall_picture(h: &mut Harness<BimApp>) -> (image::RgbaImage, Camera
 }
 
 fn wall_surface_in_picture(scene: &Scene, id: Id, q: P2) -> f64 {
-    let camera = Camera { azimuth: 90.0, elevation: 0.0, scale: 0.06, target: [3000.0, 0.0, 1600.0], width: 420, height: 240, lens: None };
+    let camera = Camera {
+        azimuth: 90.0,
+        elevation: 0.0,
+        scale: 0.06,
+        target: [3000.0, 0.0, 1600.0],
+        width: 420,
+        height: 240,
+        lens: None,
+        oblique: None,
+    };
     let (x, y, _) = camera.project([q.0, 0.0, q.1]);
     let picture = scene.render(&camera, &[]);
     let hit = scene.surface_in(&picture, &camera, (x, y)).expect("the wall face drawn here");

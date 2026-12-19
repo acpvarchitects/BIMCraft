@@ -209,7 +209,8 @@ impl BimApp {
     /// Opens File > Export… on what the window shows, with `format` picked (none, the last one, else PDF).
     pub(crate) fn open_export(&mut self, format: Option<&str>) {
         if self.sheet == Sheet::Unrolled {
-            self.status = Status { text: t("This temporary view is unavailable in the Export dialog.").into(), error: true };
+            self.status =
+                Status { text: t("This temporary view is unavailable in the Export dialog.").into(), error: true, folders: Vec::new() };
             return;
         }
         let source = self.export_source();
@@ -270,7 +271,11 @@ impl BimApp {
                 d.custom = true;
                 d.options.page.region = Some(region);
             } else {
-                self.status = Status { text: t("The region was drawn in another view than the one exported.").into(), error: true };
+                self.status = Status {
+                    text: t("The region was drawn in another view than the one exported.").into(),
+                    error: true,
+                    folders: Vec::new(),
+                };
             }
             d.picking = false;
         }
@@ -333,7 +338,7 @@ impl BimApp {
         let waiting = d.custom && d.options.page.region.is_none() && has_region(kind) && !all_sheets;
         let empty = many.as_ref().is_some_and(Vec::is_empty);
         let (mut close, mut go) = (false, false);
-        let r = Modal::new(egui::Id::new("export-dialog"), t("Export")).width(780.0).show(ctx, |ui| {
+        let r = Modal::new(egui::Id::unique("export-dialog"), t("Export")).width(780.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
@@ -382,7 +387,7 @@ impl BimApp {
         });
         if d.pdf_open {
             let mut done = false;
-            let r = Modal::new(egui::Id::new("export-pdf-settings"), t("PDF Settings")).width(380.0).show(ctx, |ui| {
+            let r = Modal::new(egui::Id::unique("export-pdf-settings"), t("PDF Settings")).width(380.0).show(ctx, |ui| {
                 crate::popup::body(ui, |ui| pdf_settings(ui, &mut d.options.pdf));
                 crate::popup::footer(ui, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| done = ui.button(t("OK")).clicked());
@@ -643,7 +648,9 @@ impl BimApp {
         d.preview.show(ui, &d.options.page);
         ui.add_space(4.0);
         let laid = d.preview.layout(&d.options.page);
-        match (&d.preview.made, laid) {
+        // One line, whatever the preview's state: when it comes the line changes its words, not the dialog's height, so the
+        // buttons under the form stay where a hand aiming at them found them.
+        let (text, colour) = match (&d.preview.made, laid) {
             (Some(Ok(_)), Some(Ok(l))) => {
                 let pages = l.pages.len();
                 let mut text = if l.cols * l.rows > 1 {
@@ -655,16 +662,13 @@ impl BimApp {
                     t("1 page").to_string()
                 };
                 text.push_str(&format!(" · {} × {} mm · 1 : {}", l.paper.0.round(), l.paper.1.round(), ratio_text(l.ratio)));
-                ui.label(RichText::new(text).color(pal().muted));
+                (text, pal().muted)
             }
-            (Some(Ok(_)), Some(Err(e))) => {
-                ui.label(RichText::new(e).color(pal().error));
-            }
-            (Some(Err(e)), _) => {
-                ui.label(RichText::new(e.as_str()).color(pal().error));
-            }
-            _ => {}
-        }
+            (Some(Ok(_)), Some(Err(e))) => (e, pal().error),
+            (Some(Err(e)), _) => (e.as_str().to_string(), pal().error),
+            _ => (t("Drawing the preview…").to_string(), pal().muted),
+        };
+        ui.add(egui::Label::new(RichText::new(text).color(colour)).truncate());
         if format.id() == "pdf" {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -716,7 +720,7 @@ pub(crate) fn format_options(
         });
         o.quality = Some(quality);
     }
-    if format.id() == "bcf" {
+    if matches!(format.id(), "bcf" | "bcf3") {
         ui.label(
             RichText::new(tf(msg!("The topic is about the {} elements selected."), &[&o.selected.len().to_string()])).color(pal().muted),
         );
@@ -887,7 +891,7 @@ fn page_setup(
                     let edit = egui::TextEdit::singleline(text).hint_text("1, 3, 5-7").char_limit(page::MAX_PAGE_LIST).desired_width(150.0);
                     ui.add(edit)
                         .on_hover_text(t("Page numbers and runs of them, by commas: 1, 3, 5-7"))
-                        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, t("Pages to print")));
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, t("Pages to print")));
                     list.clone_from(text);
                 }
             });
@@ -968,10 +972,10 @@ fn anchor_picker(ui: &mut Ui, anchor: &mut Anchor) {
         let (c, r) = a.cell();
         let min = rect.min + vec2(f32::from(c) * (size + 2.0), f32::from(r) * (size + 2.0));
         let cell = Rect::from_min_size(min, vec2(size, size));
-        let id = ui.id().with(("anchor", c, r));
+        let id = ui.scope_id().with(("anchor", c, r));
         let response = ui.interact(cell, id, Sense::click());
         let response = response.on_hover_text(t(anchor_name(a)));
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, *anchor == a, t(anchor_name(a))));
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, *anchor == a, t(anchor_name(a))));
         if response.clicked() {
             *anchor = a;
         }
@@ -1124,13 +1128,6 @@ impl Preview {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 4.0, pal().surface);
         if self.made.is_none() {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                t("Drawing the preview…"),
-                egui::FontId::proportional(14.0),
-                pal().muted,
-            );
             return;
         }
         let Some(Ok((paged, styled))) = self.shown(setup) else { return };

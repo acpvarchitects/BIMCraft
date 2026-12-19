@@ -10,6 +10,7 @@
 use bimcraft_i18n::{msg, ui_msg};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +30,7 @@ mod fill_tests;
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 50] = [
+pub const MODEL: [&str; 52] = [
     "wall",
     "floor",
     "ceiling",
@@ -43,6 +44,8 @@ pub const MODEL: [&str; 50] = [
     "propertyline",
     "column",
     "structuralcolumn",
+    "structuralframing",
+    "framingsystem",
     "footing",
     "beam",
     "stripfooting",
@@ -107,8 +110,26 @@ pub const COMPONENTS: [&str; 18] = [
     "patchpanel",
     "rack",
 ];
-pub const ANNOTATION: [&str; 12] =
-    ["dimension", "tag", "text", "line", "region", "spot", "spotcoordinate", "grid", "level", "section", "elevation", "circuit"];
+/// The categories of annotation a plan, a section or a 3D view draws. `camera` is a camera view's mark on its level's plan
+/// (Revit's Cameras), though the view itself is of category `view3d` ([`category_of`] tells them apart).
+pub const ANNOTATION: [&str; 16] = [
+    "dimension",
+    "tag",
+    "text",
+    "line",
+    "region",
+    "spot",
+    "spotcoordinate",
+    "grid",
+    "level",
+    "section",
+    "elevation",
+    "camera",
+    "circuit",
+    "annotation",
+    "northarrow",
+    "scopebox",
+];
 /// The point clouds, which views hide and override as Revit's Visibility/Graphics does on a tab of their own: not a model
 /// category, so Object Styles has no row for them.
 pub const SCANS: [&str; 1] = ["pointcloud"];
@@ -144,15 +165,14 @@ pub const SUBCATEGORIES: &[Sub] = &[
     Sub { key: "framing", parent: "wall", name: ui_msg!("Framing"), off: false },
     // A framed floor's joists, rims, trimmers, headers and blocking (`crate::framing::floor`) in 3D and sections: hidden, its
     // structure layer is drawn as an unframed floor's. In a plan they lie under its top: their outlines, hidden lines, are
-    // `floorframingline` (singular, as every key: a trailing s is read as a plural), off unless a plan shows them, as the
-    // framing plan a framer builds the floor from does.
+    // `floorframingline` (singular, as every key: a trailing s is read as a plural), shown unless a view hides them.
     Sub { key: "floorframing", parent: "floor", name: ui_msg!("Framing"), off: false },
-    Sub { key: "floorframingline", parent: "floor", name: ui_msg!("Framing Lines"), off: true },
+    Sub { key: "floorframingline", parent: "floor", name: ui_msg!("Framing Lines"), off: false },
     // A framed roof's rafters, ridge boards, rims, trimmers, headers and blocking (`crate::framing::roof`) in 3D and sections:
     // hidden, its structure layer is drawn as an unframed roof's. In a plan of its level, their outlines, dashed, are
-    // `roofframingline`, off unless a plan shows them, as a roof framing plan does.
+    // `roofframingline`, shown unless a view hides them.
     Sub { key: "roofframing", parent: "roof", name: ui_msg!("Framing"), off: false },
-    Sub { key: "roofframingline", parent: "roof", name: ui_msg!("Framing Lines"), off: true },
+    Sub { key: "roofframingline", parent: "roof", name: ui_msg!("Framing Lines"), off: false },
     // The three origins, as Revit's Site has them: hidden unless a view shows them.
     Sub { key: "internalorigin", parent: "site", name: ui_msg!("Internal Origin"), off: true },
     Sub { key: "projectbasepoint", parent: "site", name: ui_msg!("Project Base Point"), off: true },
@@ -166,13 +186,41 @@ pub const SUBCATEGORIES: &[Sub] = &[
     Sub { key: "staircutmark", parent: "stair", name: ui_msg!("Cut Marks"), off: false },
     Sub { key: "stairnumber", parent: "stair", name: ui_msg!("Tread Numbers"), off: false },
     Sub { key: "stairheadroom", parent: "stair", name: ui_msg!("Headroom"), off: true },
+    // A compound wall's layers of each function ([`WALL_LAYERS`]): hidden, in plans, sections, elevations and 3D the wall is
+    // its other layers, so a framing plan can show a wall's studs without its finishes.
+    Sub { key: "wallstructure", parent: "wall", name: ui_msg!("Structure"), off: false },
+    Sub { key: "wallsubstrate", parent: "wall", name: ui_msg!("Substrate"), off: false },
+    Sub { key: "wallthermal", parent: "wall", name: ui_msg!("Thermal"), off: false },
+    Sub { key: "wallmembrane", parent: "wall", name: ui_msg!("Membrane"), off: false },
+    Sub { key: "wallfinish", parent: "wall", name: ui_msg!("Finish"), off: false },
+    Sub { key: "railingrail", parent: "railing", name: ui_msg!("Rails"), off: false },
+    Sub { key: "railingpost", parent: "railing", name: ui_msg!("Posts"), off: false },
+    Sub { key: "railingbaluster", parent: "railing", name: ui_msg!("Balusters"), off: false },
+    Sub { key: "railingpanel", parent: "railing", name: ui_msg!("Panels"), off: false },
     Sub { key: "curtainpanel", parent: "wall", name: ui_msg!("Curtain Panels"), off: false },
     Sub { key: "mullion", parent: "wall", name: ui_msg!("Mullions"), off: false },
+];
+
+/// Walls' subcategories of their layers' functions, each function's.
+pub const WALL_LAYERS: [(crate::model::Function, &str); 5] = [
+    (crate::model::Function::Structure, "wallstructure"),
+    (crate::model::Function::Substrate, "wallsubstrate"),
+    (crate::model::Function::Thermal, "wallthermal"),
+    (crate::model::Function::Membrane, "wallmembrane"),
+    (crate::model::Function::Finish, "wallfinish"),
 ];
 
 /// A stair's subcategories, in the order a part of a stair's solid or its plan names one by (`StairPart as usize`).
 pub const STAIR_SUBS: [&str; 9] =
     ["stairrun", "stairriser", "stairlanding", "stairsupport", "stairfinish", "stairpath", "staircutmark", "stairnumber", "stairheadroom"];
+
+/// A railing's subcategories, in the order of its parts' kinds (`RailingPartKind as usize`).
+pub const RAILING_SUBS: [&str; 4] = ["railingrail", "railingpost", "railingbaluster", "railingpanel"];
+
+/// The tag a solid of a railing's part of `kind` carries: after a stair's parts' ([`StairPart::tag`]).
+pub fn railing_tag(kind: crate::model::RailingPartKind) -> u8 {
+    STAIR_SUBS.len() as u8 + 1 + kind as u8
+}
 
 /// What a part of a stair is, for its subcategory: the index into [`STAIR_SUBS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,7 +296,9 @@ pub fn component_category(category: crate::family::Category) -> Option<&'static 
         C::VoiceOutlet => "voiceoutlet",
         C::PatchPanel => "patchpanel",
         C::Rack => "rack",
-        C::Door | C::Window => return None,
+        C::Annotation | C::TitleBlock => "annotation",
+        // A profile is never placed or drawn by itself.
+        C::Door | C::Window | C::Profile => return None,
     })
 }
 
@@ -259,8 +309,15 @@ pub fn category_of(m: &Model, e: &Element) -> &'static str {
         Element::Component(c) => m.families.get(&c.family).and_then(|f| component_category(f.category)).unwrap_or(COMPONENT),
         // A 3D view's dimensions are Dimensions to its Visibility/Graphics.
         Element::Dimension3D(_) => "dimension",
+        // A camera view is drawn as its mark on a plan, one of the Cameras; a 3D view with no camera is drawn nowhere.
+        Element::View3D(v) if v.camera.is_some() => "camera",
         other => other.category(),
     }
+}
+
+/// Whether views draw element `e`, and so may hide it and override it: whether they draw its category ([`category_of`]).
+pub fn draws(m: &Model, e: &Element) -> bool {
+    drawn(category_of(m, e))
 }
 
 /// Whether `category` is one of the model's: a row of [`MODEL`], or `component`, which names the family categories.
@@ -419,6 +476,9 @@ pub struct Style {
     pub foreground: Option<PatternFill>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<PatternFill>,
+    /// In plans, suppress this style's interior paint; false explicitly restores it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_fill: Option<bool>,
 }
 
 impl Style {
@@ -435,6 +495,7 @@ impl Style {
             fill: self.fill.or(base.fill),
             foreground: self.foreground.clone().or_else(|| base.foreground.clone()),
             background: self.background.clone().or_else(|| base.background.clone()),
+            no_fill: self.no_fill.or(base.no_fill),
         }
     }
 
@@ -483,6 +544,68 @@ pub struct Override {
     /// Shown, a subcategory hidden unless a view shows it ([`Sub::off`]).
     #[serde(skip_serializing_if = "is_false")]
     pub shown: bool,
+    /// How a point cloud's points are coloured: by their own colours, their height or their intensity (Revit's Color Mode).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scan: Option<ScanColour>,
+}
+
+/// What a view colours a point cloud's points by: their own colours (`normal`), their height (`elevation`, through
+/// [`RAMP`] from `low` to `high`, mm in the model, or the scan's own foot and head where they aren't given), or their
+/// intensity (`intensity`, grey from the least to the most in the file; a scan with none keeps its own colours).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanColour {
+    pub by: ScanBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high: Option<f64>,
+}
+
+/// What [`ScanColour`] colours by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanBy {
+    #[default]
+    Normal,
+    Elevation,
+    /// By intensity, through the colours of [`RAMP`] from the weakest return to the strongest, as a surveyor's viewer shows it.
+    Intensity,
+}
+
+/// The colours a height runs through, from the foot to the head: blue, cyan, green, yellow, red.
+pub const RAMP: [Rgb; 5] = [Rgb(0, 0, 255), Rgb(0, 255, 255), Rgb(0, 255, 0), Rgb(255, 255, 0), Rgb(255, 0, 0)];
+
+/// The colour `t` of the way along [`RAMP`], clamped to its ends.
+pub fn ramp(t: f64) -> Rgb {
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 } * (RAMP.len() - 1) as f64;
+    let i = (t.floor() as usize).min(RAMP.len() - 2);
+    let f = t - i as f64;
+    let (a, b) = (RAMP[i], RAMP[i + 1]);
+    let mix = |x: u8, y: u8| (f64::from(x) + (f64::from(y) - f64::from(x)) * f).round().clamp(0.0, 255.0) as u8;
+    Rgb(mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
+}
+
+/// The colour of intensity `v` (0 to 255 over its file's range) of a scan whose intensities rank as `levels` says
+/// ([`crate::cloud::Cloud::intensity_levels`]): along [`RAMP`] by its rank, so what's weak is blue and what's strong is red.
+pub fn intensity_colour(v: u8, levels: &[u8; 256]) -> Rgb {
+    ramp(f64::from(levels[usize::from(v)]) / 255.0)
+}
+
+impl ScanColour {
+    fn check(&self, who: &str) -> Result<(), String> {
+        for (k, v) in [("low", self.low), ("high", self.high)] {
+            if v.is_some_and(|v| !(v.is_finite() && v.abs() <= crate::model::MAX_COORD)) {
+                return Err(format!("{who}: the scan's colours' {k} is a height in mm, not {v:?}"));
+            }
+        }
+        if let (Some(lo), Some(hi)) = (self.low, self.high)
+            && lo >= hi
+        {
+            return Err(format!("{who}: the scan's colours run from a low ({lo}) below their high ({hi})"));
+        }
+        Ok(())
+    }
 }
 
 impl Override {
@@ -518,6 +641,7 @@ impl Override {
             halftone: self.halftone || base.halftone,
             transparency: if self.transparency > 0 { self.transparency } else { base.transparency },
             shown: self.shown || base.shown,
+            scan: self.scan.or(base.scan),
         }
     }
 
@@ -526,6 +650,9 @@ impl Override {
         self.cut.check(&format!("{who} cut"))?;
         if self.transparency > 100 {
             return Err(format!("{who}: transparency is a percent, 0 to 100, not {}", self.transparency));
+        }
+        if let Some(c) = &self.scan {
+            c.check(who)?;
         }
         Ok(())
     }
@@ -555,6 +682,8 @@ struct AppliedJson {
     halftone: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     transparency: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan: Option<ScanColour>,
 }
 
 impl From<AppliedJson> for Applied {
@@ -566,6 +695,7 @@ impl From<AppliedJson> for Applied {
             halftone: a.halftone,
             transparency: a.transparency,
             shown: false,
+            scan: a.scan,
         };
         Applied { filter: a.filter, over }
     }
@@ -573,8 +703,8 @@ impl From<AppliedJson> for Applied {
 
 impl From<Applied> for AppliedJson {
     fn from(a: Applied) -> AppliedJson {
-        let Override { hidden, projection, cut, halftone, transparency, .. } = a.over;
-        AppliedJson { filter: a.filter, hidden, projection, cut, halftone, transparency }
+        let Override { hidden, projection, cut, halftone, transparency, scan, .. } = a.over;
+        AppliedJson { filter: a.filter, hidden, projection, cut, halftone, transparency, scan }
     }
 }
 
@@ -678,6 +808,8 @@ impl Graphics {
         let mut g = self.clone();
         if t.controls.contains(&Group::Categories) {
             g.categories = t.graphics.categories.clone();
+        }
+        if t.controls.contains(&Group::Stairs) {
             g.stairs = t.graphics.stairs;
         }
         if t.controls.contains(&Group::Filters) {
@@ -711,6 +843,12 @@ impl Graphics {
     pub fn controlled_by(&self, m: &Model, group: Group) -> Option<&str> {
         let name = self.template.as_deref()?;
         m.view_templates.get(name)?.controls.contains(&group).then_some(name)
+    }
+
+    /// Whether the view colours elements by value, including any scheme from its template.
+    pub(crate) fn has_colour_fills(&self, m: &Model) -> bool {
+        self.controlled_by(m, Group::ColourFills)
+            .map_or_else(|| !self.colour_fills.is_empty(), |name| !m.view_templates[name].graphics.colour_fills.is_empty())
     }
 
     /// Whether it hides and overrides nothing: its scale and detail level change what the drawing code draws, not what a
@@ -942,6 +1080,8 @@ pub enum Group {
     /// The canvas background grid display settings.
     #[serde(rename = "background_grid")]
     BackgroundGrid,
+    /// How a plan shows stairs, on the level below them, their own and the level above.
+    Stairs,
     /// What it colours by value, by which field and in which colours, and whether each legend shows (where it stands is
     /// the view's own).
     #[serde(rename = "colour_fills")]
@@ -949,7 +1089,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 10] = [
+    pub const ALL: [Group; 11] = [
         Group::Categories,
         Group::Filters,
         Group::Range,
@@ -959,6 +1099,7 @@ impl Group {
         Group::Detail,
         Group::Style,
         Group::BackgroundGrid,
+        Group::Stairs,
         Group::ColourFills,
     ];
 }
@@ -987,8 +1128,8 @@ impl ViewKind {
         }
     }
 
-    /// The groups a template for this kind of view holds: a plan's view range, a 3D view's visual style, the scale, detail
-    /// level and background grids of the others.
+    /// The groups a template for this kind of view holds: a plan's view range and stair display, a 3D view's visual style,
+    /// the scale, detail level and background grids of the others.
     pub fn groups(self) -> Vec<Group> {
         Group::ALL
             .into_iter()
@@ -996,8 +1137,8 @@ impl ViewKind {
                 !matches!(
                     (self, g),
                     (ViewKind::Plan, Group::Style)
-                        | (ViewKind::Section, Group::Range | Group::Style)
-                        | (ViewKind::ThreeD, Group::Range | Group::Scale | Group::Detail | Group::BackgroundGrid)
+                        | (ViewKind::Section, Group::Range | Group::Style | Group::Stairs)
+                        | (ViewKind::ThreeD, Group::Range | Group::Scale | Group::Detail | Group::BackgroundGrid | Group::Stairs)
                 )
             })
             .collect()
@@ -1089,7 +1230,7 @@ pub(crate) fn check_project(m: &Model) -> Result<(), String> {
 }
 
 /// Whether changing view `old` into `new` leaves be what the view template `new` follows controls:
-/// its categories, its filters, phase, design options, scale, detail level, visual style, a plan's view range.
+/// its categories, its filters, phase, design options, scale, detail level, visual style, a plan's view range and stair display.
 /// (Unfollowing and changing in one go is fine.)
 pub fn check_followed(m: &Model, old: &Element, new: &Element) -> Result<(), String> {
     let (Some(a), Some(b)) = (graphics_of_element(old), graphics_of_element(new)) else { return Ok(()) };
@@ -1108,6 +1249,7 @@ pub fn check_followed(m: &Model, old: &Element, new: &Element) -> Result<(), Str
     follows(Group::Detail, a.detail == b.detail, "detail level")?;
     follows(Group::Style, a.style == b.style, "visual style")?;
     follows(Group::BackgroundGrid, a.background_grid == b.background_grid, "background grids")?;
+    follows(Group::Stairs, a.stairs == b.stairs, "stair display")?;
     follows(Group::ColourFills, only_legends_moved(&t.graphics.colour_fills, &a.colour_fills, &b.colour_fills), "colour fills")?;
     if let (Element::Level(x), Element::Level(y)) = (old, new) {
         follows(Group::Range, x.view_range == y.view_range, "view range")?;
@@ -1193,16 +1335,21 @@ pub fn graphics_of(m: &Model, view: impl Key) -> Option<&Graphics> {
     graphics_of_element(m.elements.get(m.plan_source(view))?)
 }
 
-/// What a view's graphics come to for each element of the model.
-#[derive(Default, PartialEq)]
+/// What a view's graphics come to for each element of the model. Its maps are shared by its copies: a look is kept with the
+/// model ([`crate::derived::Derived::look`]) and brought up to date by what an edit changed.
+#[derive(Clone, Default, PartialEq)]
 pub struct Look {
-    hidden: BTreeSet<Id>,
+    hidden: Arc<BTreeSet<Id>>,
     /// The layers of each CAD drawing it hides, by the drawing's name.
     layers: BTreeMap<String, BTreeSet<String>>,
-    paint: BTreeMap<Id, Override>,
+    paint: Arc<BTreeMap<Id, Override>>,
     /// How element `id`'s lines in subcategory `key` are drawn where the view says so of that subcategory: its row's override
     /// over its category's, under the filters and the element's own.
-    sub_paint: BTreeMap<(Id, &'static str), Override>,
+    sub_paint: Arc<BTreeMap<(Id, &'static str), Override>>,
+    /// Whether what a link builds is drawn in halftone where nothing else is said of it ([`LINKED`]): each of a link's
+    /// elements but those in `plain`, which the view's graphics leave as they are (what it doesn't draw).
+    linked: bool,
+    plain: Arc<BTreeSet<Id>>,
     style: VisualStyle,
     /// The section box a 3D view is cut to, its min and max corners, while it's on.
     section: Option<([f64; 3], [f64; 3])>,
@@ -1218,6 +1365,8 @@ pub struct Look {
     fade: Fade,
     /// Walls > Framing hidden: a framed wall's structure layer is drawn in place of its members.
     unframed: bool,
+    /// The functions of walls' layers it hides, a bit each by [`WALL_LAYERS`]' order.
+    hidden_functions: u8,
     /// Floors > Framing hidden: a framed floor's structure layer is drawn in place of its members.
     unframed_floors: bool,
     /// Roofs > Framing hidden: a framed roof's structure layer is drawn in place of its members.
@@ -1228,7 +1377,7 @@ pub struct Look {
 
 /// The bits of the stair parts graphics `g` hides; with none, those off unless shown.
 fn parts_mask(g: Option<&Graphics>) -> u16 {
-    STAIR_SUBS.iter().enumerate().fold(0u16, |mask, (i, key)| {
+    STAIR_SUBS.iter().chain(RAILING_SUBS.iter()).enumerate().fold(0u16, |mask, (i, key)| {
         let hidden = g.map_or_else(|| off_unless_shown(key), |g| g.hides(key));
         if hidden { mask | (1 << (i + 1)) } else { mask }
     })
@@ -1277,10 +1426,73 @@ impl Fade {
     }
 }
 
+/// What the view says of an element a link builds where it says nothing else: halftone, a reference.
+static LINKED: std::sync::LazyLock<Override> = std::sync::LazyLock::new(|| Override { halftone: true, ..Override::default() });
+
+/// What [`Look::with`] reads of the model besides its elements, and what it was given: a look kept with the model is of these.
+#[derive(Clone)]
+pub(crate) struct LookOf {
+    own: Graphics,
+    phases: Vec<String>,
+    phase_filters: BTreeMap<String, crate::phasing::PhaseFilter>,
+    phase_overrides: BTreeMap<crate::phasing::Status, Override>,
+    option_sets: BTreeMap<String, crate::phasing::OptionSet>,
+    view_filters: BTreeMap<String, ViewFilter>,
+    view_templates: BTreeMap<String, ViewTemplate>,
+    halftone: u8,
+    families: crate::shared::Identity<BTreeMap<String, crate::family::Family>>,
+    types: crate::shared::Identity<crate::model::Types>,
+}
+
+impl LookOf {
+    pub(crate) fn of(m: &Model, own: &Graphics) -> LookOf {
+        LookOf {
+            own: own.clone(),
+            phases: m.phases.clone(),
+            phase_filters: m.phase_filters.clone(),
+            phase_overrides: m.phase_overrides.clone(),
+            option_sets: m.option_sets.clone(),
+            view_filters: m.view_filters.clone(),
+            view_templates: m.view_templates.clone(),
+            halftone: m.halftone,
+            families: m.families.identity(),
+            types: m.types.identity(),
+        }
+    }
+
+    /// Whether a look made of these is `m`'s, through `own`.
+    pub(crate) fn is(&self, m: &Model, own: &Graphics) -> bool {
+        self.families.is_of(&m.families)
+            && self.types.is_of(&m.types)
+            && self.own == *own
+            && self.halftone == m.halftone
+            && self.phases == m.phases
+            && self.phase_filters == m.phase_filters
+            && self.phase_overrides == m.phase_overrides
+            && self.option_sets == m.option_sets
+            && self.view_filters == m.view_filters
+            && self.view_templates == m.view_templates
+    }
+}
+
 impl Look {
+    /// What the view says of element `id`: its own override, or for what a link builds, halftone.
+    fn over(&self, id: Id) -> Option<&Override> {
+        match self.paint.get(&id) {
+            Some(o) => Some(o),
+            None if self.linked && crate::link::is_linked(id) && !self.plain.contains(&id) && !self.hidden.contains(&id) => Some(&LINKED),
+            None => None,
+        }
+    }
+
+    /// Whether a plan draws only the outline of this cut or projected surface.
+    pub(crate) fn no_fill(&self, id: Id, cut: bool) -> bool {
+        self.paint.get(&id).and_then(|o| if cut { o.cut.no_fill } else { o.projection.no_fill }) == Some(true)
+    }
+
     /// The resolved fill layers for the renderer, after category, filter and element precedence.
     pub(crate) fn pattern_style(&self, id: Id, cut: bool) -> Option<&Style> {
-        let o = self.paint.get(&id)?;
+        let o = self.over(id)?;
         let s = if cut { &o.cut } else { &o.projection };
         (s.foreground.is_some() || s.background.is_some()).then_some(s)
     }
@@ -1327,12 +1539,25 @@ impl Look {
     /// Whether it draws a triangle or a solid whose Visibility Settings are packed as `vis`
     /// ([`crate::family::visibility::packed`]): in projection, or (`cut`) as a section's poché.
     pub fn forms_show(&self, vis: u32, cut: bool) -> bool {
+        if crate::family::visibility::layer(vis).is_some_and(|f| self.hides_layer(f)) {
+            return false;
+        }
         match crate::family::visibility::framing(vis) {
             Some(member) if vis & crate::family::visibility::FLOOR != 0 => member != self.unframed_floors,
             Some(member) if vis & crate::family::visibility::ROOF != 0 => member != self.unframed_roofs,
             Some(member) => member != self.unframed,
             None => vis == 0 || self.forms.shows(vis, cut),
         }
+    }
+
+    /// Whether it hides walls' layers of function `f`: Walls > Finish, say, hidden.
+    pub fn hides_layer(&self, f: crate::model::Function) -> bool {
+        WALL_LAYERS.iter().position(|(g, _)| *g == f).is_some_and(|k| self.hidden_functions & (1 << k) != 0)
+    }
+
+    /// Whether it hides any wall layers' function: then a wall is drawn as its other layers.
+    pub fn hides_layers(&self) -> bool {
+        self.hidden_functions != 0
     }
 
     /// Whether it draws a framed wall's structure layer in place of its members: Walls > Framing hidden.
@@ -1389,141 +1614,122 @@ impl Look {
     /// ponytail: worked out on every draw; cache it per model and view if a filter on a slow field
     /// (a room's area) makes redraws slow.
     pub fn with(m: &Model, own: &Graphics) -> Look {
-        let g = own.resolved(m);
+        let look = m.derived.look(m, own);
+        // Its twin, which tests hold it to: the look made of every element.
+        #[cfg(test)]
+        assert!(look == Look::made(m, own), "the look kept with the model isn't the one made of every element");
+        look
+    }
+
+    /// Whether [`Look::with`] of `m` through `own` looks at each element: not when the view has no graphics of its own and
+    /// nothing in the project is phased, in an option, a mass or a link's.
+    pub(crate) fn looks_at_each(m: &Model, own: &Graphics) -> bool {
+        let linked = m.elements.keys().next_back().is_some_and(|id| crate::link::is_linked(*id));
+        !(own.draws_as_is() && !linked && !crate::phasing::any(m) && m.rare("mass").is_empty())
+    }
+
+    /// What [`Look::with`] starts from: the view's own, before any element.
+    fn bare(m: &Model, own: &Graphics, g: &Graphics) -> Look {
         let forms = crate::family::visibility::FormView { detail: g.detail, ..Default::default() };
         let mut look = Look {
             style: g.style,
             layers: own.layers.clone(),
             forms,
-            parts_hidden: Some(parts_mask(Some(&g))),
+            parts_hidden: Some(parts_mask(Some(g))),
             fade: Fade::of(m),
             unframed: g.hides("framing"),
+            hidden_functions: WALL_LAYERS.iter().enumerate().filter(|(_, (_, key))| g.hides(key)).fold(0, |bits, (k, _)| bits | 1 << k),
             unframed_floors: g.hides("floorframing"),
             unframed_roofs: g.hides("roofframing"),
             ..Look::default()
         };
         look.parts = CURTAIN_PARTS.map(|c| g.categories.get(c).cloned().unwrap_or_default());
-        let linework = m.rare("facelinework");
-        for &id in &linework {
-            if let Some(Element::FaceLinework(a)) = m.elements.get(id)
-                && (g.detail < a.detail || m.elements.id(a.host).is_none())
-            {
-                look.hidden.insert(id);
-            }
-        }
-        // Nothing to look for: no graphics of its own, and nothing in the project phased or in an option.
-        let linked = m.elements.keys().next_back().is_some_and(|id| crate::link::is_linked(*id));
-        if own.draws_as_is() && !linked && !crate::phasing::any(m) && m.rare("mass").is_empty() {
+        look
+    }
+
+    /// [`Look::with`] made of every element.
+    pub(crate) fn made(m: &Model, own: &Graphics) -> Look {
+        let g = own.resolved(m);
+        let mut look = Look::bare(m, own, &g);
+        // The full element pass can be skipped if there are no graphics overrides, phases or options.
+        if !Look::looks_at_each(m, own) {
+            hide_face_drawings(m, g.detail, face_drawing_ids(m), Arc::make_mut(&mut look.hidden));
             return look;
         }
-        // The phase it shows, as where it stands in the project's order, and how its phase filter shows each status.
-        let at = g.phase.as_deref().and_then(|n| crate::phasing::index(m, n)).unwrap_or(m.phases.len().saturating_sub(1));
-        let filter = g.phase_filter.as_deref().and_then(|n| m.phase_filters.get(n));
-        // Each applied filter, and the elements it picks out.
-        let applied: Vec<(&Applied, BTreeSet<Id>)> =
-            g.filters.iter().filter_map(|a| Some((a, m.view_filters.get(&a.filter)?.matching(m)))).collect();
-        // The colour of each element a colour fill colours, by what it holds.
         let filled: BTreeMap<Id, [u8; 3]> = g
             .colour_fills
             .iter()
             .flat_map(|(c, fill)| colour_fill::coloured(m, c, fill).into_iter().map(|(id, (_, colour))| (id, colour)))
             .collect();
+        let each = Each::of(m, &g);
+        let (mut hidden, mut paint, mut sub_paint, mut plain) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new(), BTreeSet::new());
+        let mut into = Into { hidden: &mut hidden, paint: &mut paint, sub_paint: &mut sub_paint, plain: &mut plain };
         for (&id, e) in &m.elements {
-            let cat = category_of(m, e);
-            if !drawn(cat) {
-                continue;
-            }
-            // What isn't in its phase isn't there; what its phase filter doesn't display is hidden; what it
-            // overrides is drawn as the project's override says, under whatever else the view says.
-            let mut base = Override::default();
-            if let Some(status) = crate::phasing::status(m, e, at) {
-                match filter.map_or(crate::phasing::Presentation::ByCategory, |f| f.of(status)) {
-                    crate::phasing::Presentation::NotDisplayed => {
-                        look.hidden.insert(id);
-                        continue;
-                    }
-                    crate::phasing::Presentation::Overridden => base = m.phase_overrides.get(&status).cloned().unwrap_or_default(),
-                    crate::phasing::Presentation::ByCategory => {}
-                }
-            } else if e.params().is_some() {
-                look.hidden.insert(id);
-                continue;
-            }
-            // What a link builds is a reference: halftone, under whatever the view says.
-            if crate::link::is_linked(id) {
-                base.halftone = true;
-            }
-            // A mass is seen through in 3D unless the view says otherwise.
-            if matches!(e, Element::Mass(_)) && base.transparency == 0 {
-                base.transparency = MASS_TRANSPARENCY;
-            }
-            // In a design option the view doesn't show, it isn't shown either.
-            if !crate::phasing::option_shown(m, &g, e) {
-                look.hidden.insert(id);
-                continue;
-            }
-            // The category's, then each filter's from the last to the first, then the element's own.
-            // A component takes what `component` says of all of them, under what its own category does.
-            let all = if COMPONENTS.contains(&cat) {
-                g.categories.get(COMPONENT).map_or_else(|| base.clone(), |c| c.over(&base))
-            } else {
-                base.clone()
-            };
-            let own = m.elements.guid(id).and_then(|k| g.elements.get(&k));
-            // Each filter's from the last to the first, then the element's own, over `under`.
-            let layered = |under: Override| {
-                let mut over = under;
-                for (a, _) in applied.iter().rev().filter(|(_, picked)| picked.contains(&id)) {
-                    over = a.over.over(&over);
-                }
-                if let Some(own) = own {
-                    over = own.over(&over);
-                }
-                over
-            };
-            let mut category = g.categories.get(cat).map_or(all.clone(), |c| c.over(&all));
-            // Its colour fill's colour, over its category's, under the filters and its own override.
-            if let Some(c) = filled.get(&id) {
-                (category.projection.fill, category.cut.fill) = (Some(*c), Some(*c));
-            }
-            // A subcategory's row, over its category's: what its lines are drawn with where it says something.
-            for s in subcategories(cat) {
-                if let Some(row) = g.categories.get(s.key) {
-                    let o = layered(row.over(&category));
-                    if !o.is_empty() {
-                        look.sub_paint.insert((id, s.key), o);
-                    }
-                }
-            }
-            let over = layered(category);
-            // A subcategory's elements go with their category, hidden.
-            if over.hidden || sub(cat).is_some_and(|s| g.hides(s.parent)) {
-                look.hidden.insert(id);
-            } else if !over.is_empty() {
-                look.paint.insert(id, over);
-            }
+            each.put(m, &g, id, e, filled.get(&id).copied(), &mut into);
         }
-        // What is drawn on a face goes with its host: a survey area is hidden where the view hides its host.
-        for (&id, e) in &m.elements {
-            if let Element::SurveyArea(a) = e
-                && m.elements.id(a.host).is_none_or(|h| look.hidden.contains(&h))
-            {
-                look.hidden.insert(id);
-            }
-        }
-        for id in linework {
-            if let Some(Element::FaceLinework(a)) = m.elements.get(id)
-                && m.elements.id(a.host).is_some_and(|host| look.hidden.contains(&host))
-            {
-                look.hidden.insert(id);
-            }
-        }
+        look.linked = m.elements.keys().next_back().is_some_and(|id| crate::link::is_linked(*id));
+        hide_face_drawings(m, g.detail, face_drawing_ids(m), &mut hidden);
+        (look.hidden, look.paint, look.sub_paint, look.plain) = (hidden.into(), paint.into(), sub_paint.into(), plain.into());
         look
+    }
+
+    /// `self`, a look through `own` of the elements `m`'s were copied from, brought up to `m`'s where `ids` changed; `looked`,
+    /// whether it looked at each element. None where it can't be: it looks at each element in one and not the other, or the
+    /// view applies filters, which may pick an element by what another says.
+    pub(crate) fn updated(&self, m: &Model, own: &Graphics, ids: &BTreeSet<Id>, looked: bool) -> Option<Look> {
+        if looked != Look::looks_at_each(m, own) {
+            return None;
+        }
+        let g = own.resolved(m);
+        let drawings: BTreeSet<Id> = face_drawing_ids(m).collect();
+        let changed = ids.union(&drawings);
+        if !looked {
+            let mut look = self.clone();
+            let hidden = Arc::make_mut(&mut look.hidden);
+            for id in changed {
+                hidden.remove(id);
+            }
+            hide_face_drawings(m, g.detail, drawings.iter().copied(), hidden);
+            return Some(look);
+        }
+        if !g.filters.is_empty() || !g.colour_fills.is_empty() {
+            return None;
+        }
+        let each = Each::of(m, &g);
+        let mut look = self.clone();
+        let (hidden, paint, sub_paint, plain) = (
+            Arc::make_mut(&mut look.hidden),
+            Arc::make_mut(&mut look.paint),
+            Arc::make_mut(&mut look.sub_paint),
+            Arc::make_mut(&mut look.plain),
+        );
+        for &id in changed.clone() {
+            hidden.remove(&id);
+            paint.remove(&id);
+            plain.remove(&id);
+        }
+        if !sub_paint.is_empty() {
+            sub_paint.retain(|(owner, _), _| !ids.contains(owner) && !drawings.contains(owner));
+        }
+        let mut into = Into { hidden, paint, sub_paint, plain };
+        for &id in changed {
+            if let Some(e) = m.elements.get(id) {
+                each.put(m, &g, id, e, None, &mut into);
+            }
+        }
+        hide_face_drawings(m, g.detail, drawings.iter().copied(), hidden);
+        look.linked = m.elements.keys().next_back().is_some_and(|id| crate::link::is_linked(*id));
+        Some(look)
     }
 
     /// How the view draws surfaces in 3D.
     pub fn style(&self) -> VisualStyle {
         self.style
+    }
+
+    /// The same look in hidden line, as a section's or an elevation's picture always is, whatever its view says.
+    pub fn in_hidden_line(&self) -> Look {
+        Look { style: VisualStyle::HiddenLine, ..self.clone() }
     }
 
     /// The layers of the CAD drawing `cad` the view hides.
@@ -1532,6 +1738,11 @@ impl Look {
     }
 
     /// Whether the view draws element `id`.
+    /// Whether element `id` is drawn in halftone.
+    pub fn halftone(&self, id: Id) -> bool {
+        self.over(id).is_some_and(|o| o.halftone)
+    }
+
     pub fn shows(&self, id: Id) -> bool {
         !self.hidden.contains(&id)
     }
@@ -1544,7 +1755,7 @@ impl Look {
     /// The colour of element `id`'s fill where the view cuts it, which is `default` unless it says
     /// otherwise: what the drawing code fills the union of cut walls with.
     pub fn cut_fill(&self, id: Id, default: Rgb) -> Rgb {
-        let Some(o) = self.paint.get(&id) else { return default };
+        let Some(o) = self.over(id) else { return default };
         let base = if self.pattern_style(id, true).is_some() { crate::render::PAPER } else { default };
         let c = o.cut.fill.map_or(base, |[r, g, b]| Rgb(r, g, b));
         if o.halftone { self.fade.apply(c) } else { c }
@@ -1552,27 +1763,49 @@ impl Look {
 
     /// The colour a 3D view shades element `id` in, `base` unless it says otherwise.
     pub fn surface(&self, id: Id, base: Rgb) -> Rgb {
-        let Some(o) = self.paint.get(&id) else { return base };
+        let Some(o) = self.over(id) else { return base };
         let c = o.projection.fill.map_or(base, |[r, g, b]| Rgb(r, g, b));
         if o.halftone { self.fade.apply(c) } else { c }
     }
 
+    /// What the view colours point cloud `id`'s points by ([`ScanColour`]): their own colours unless it says otherwise.
+    pub fn scan_colour(&self, id: Id) -> ScanColour {
+        self.paint.get(&id).and_then(|o| o.scan).unwrap_or_default()
+    }
+
     /// Whether the view fills element `id`'s surfaces with a colour of its own (its projection's fill), whatever theirs are.
     pub fn filled(&self, id: Id) -> bool {
-        self.paint.get(&id).is_some_and(|o| o.projection.fill.is_some())
+        self.over(id).is_some_and(|o| o.projection.fill.is_some())
     }
 
     /// The colour of the edges of element `id`'s surfaces in a 3D view, and of what a section sees
     /// beyond its line: `base` unless a projection's line colour says otherwise, lighter in halftone.
     pub fn edge(&self, id: Id, base: Rgb) -> Rgb {
-        let Some(o) = self.paint.get(&id) else { return base };
+        let Some(o) = self.over(id) else { return base };
         let c = o.projection.color.map_or(base, |[r, g, b]| Rgb(r, g, b));
         if o.halftone { self.fade.apply(c) } else { c }
     }
 
+    /// The colour element `id`'s line in subcategory `sub` is drawn in, in a 3D view or past a section's line (a family's
+    /// model line): its subcategory's row's projection colour where the view gives one, else as [`Look::edge`] says, `base`
+    /// unless something does; none where that row hides it.
+    pub fn line_edge(&self, id: Id, sub: Option<&'static str>, base: Rgb) -> Option<Rgb> {
+        let Some(o) = sub.and_then(|k| self.sub_paint.get(&(id, k))) else { return Some(self.edge(id, base)) };
+        if o.hidden {
+            return None;
+        }
+        let c = o.projection.color.map_or(base, |[r, g, b]| Rgb(r, g, b));
+        Some(if o.halftone { self.fade.apply(c) } else { c })
+    }
+
+    /// The weight and the pattern the view gives element `id`'s projection lines, where it gives them.
+    pub fn projection_line(&self, id: Id) -> (Option<crate::pen::Pen>, Option<Dash>) {
+        self.over(id).map_or((None, None), |o| (o.projection.weight, o.projection.dash))
+    }
+
     /// How much of element `id`'s surface a 3D view sees through, percent.
     pub fn transparency(&self, id: Id) -> u8 {
-        self.paint.get(&id).map_or(0, |o| o.transparency)
+        self.over(id).map_or(0, |o| o.transparency)
     }
 
     /// How far its halftone lies toward the paper.
@@ -1584,6 +1817,7 @@ impl Look {
     pub fn is_plain(&self) -> bool {
         self.hidden.is_empty()
             && self.paint.is_empty()
+            && !self.linked
             && self.parts_hidden.unwrap_or_else(|| parts_mask(None)) == 0
             && self.parts.iter().all(Override::is_empty)
     }
@@ -1601,7 +1835,7 @@ impl Look {
     /// `base`, or the colour `pick` finds in what the view says of a part (`kind`) or else of its element, lighter if either is
     /// in halftone. A part's row goes over its wall's.
     fn coloured(&self, kind: Option<crate::curtain::PartKind>, id: Id, base: Rgb, pick: impl Fn(&Override) -> Option<[u8; 3]>) -> Rgb {
-        let (part, own) = (kind.map(|k| self.part(k)), self.paint.get(&id));
+        let (part, own) = (kind.map(|k| self.part(k)), self.over(id));
         let c = part.and_then(&pick).or_else(|| own.and_then(&pick)).map_or(base, |[r, g, b]| Rgb(r, g, b));
         if part.is_some_and(|o| o.halftone) || own.is_some_and(|o| o.halftone) { self.fade.apply(c) } else { c }
     }
@@ -1624,7 +1858,7 @@ impl Look {
     /// `d` with its primitives drawn as the view says: the colours, weights and dashes of each
     /// element's lines in projection and cut, its fills, lighter in halftone.
     pub fn dress(&self, d: &mut Drawing) {
-        if self.paint.is_empty() && self.sub_paint.is_empty() {
+        if self.paint.is_empty() && self.sub_paint.is_empty() && !self.linked {
             return;
         }
         let paper = d.paper();
@@ -1632,7 +1866,7 @@ impl Look {
         for (i, (((prim, owner), part), pen)) in d.prims.iter_mut().zip(&d.owners).zip(&d.parts).zip(d.pens.iter_mut()).enumerate() {
             let sub = subs.get(i).copied().flatten();
             let of_sub = owner.zip(sub).and_then(|k| self.sub_paint.get(&k));
-            let Some(over) = of_sub.or_else(|| owner.and_then(|id| self.paint.get(&id))) else { continue };
+            let Some(over) = of_sub.or_else(|| owner.and_then(|id| self.over(id))) else { continue };
             let style = if *part == Part::Cut { &over.cut } else { &over.projection };
             for prim in prim.paint_mut() {
                 match prim {
@@ -1676,6 +1910,141 @@ impl Look {
                     Prim::Image { .. } | Prim::Text { .. } => {}
                 }
             }
+        }
+    }
+}
+
+fn face_drawing_ids(m: &Model) -> impl Iterator<Item = Id> {
+    m.rare("surveyarea").into_iter().chain(m.rare("facelinework"))
+}
+
+/// Face drawings follow their host's visibility, and linework has its own minimum detail.
+fn hide_face_drawings(m: &Model, detail: Detail, drawings: impl Iterator<Item = Id>, hidden: &mut BTreeSet<Id>) {
+    for id in drawings {
+        let host = match m.elements.get(id) {
+            Some(Element::FaceLinework(a)) if detail < a.detail => {
+                hidden.insert(id);
+                continue;
+            }
+            Some(Element::FaceLinework(a)) => a.host,
+            Some(Element::SurveyArea(a)) => a.host,
+            _ => continue,
+        };
+        if m.elements.id(host).is_none_or(|id| hidden.contains(&id)) {
+            hidden.insert(id);
+        }
+    }
+}
+
+/// What a look writes of each element into.
+struct Into<'a> {
+    hidden: &'a mut BTreeSet<Id>,
+    paint: &'a mut BTreeMap<Id, Override>,
+    sub_paint: &'a mut BTreeMap<(Id, &'static str), Override>,
+    plain: &'a mut BTreeSet<Id>,
+}
+
+/// What a look of a model through resolved graphics `g` asks of every element alike: the phase it shows, its phase filter,
+/// and each applied filter with the elements it picks out.
+struct Each<'a> {
+    at: usize,
+    filter: Option<&'a crate::phasing::PhaseFilter>,
+    applied: Vec<(&'a Applied, BTreeSet<Id>)>,
+}
+
+impl<'a> Each<'a> {
+    fn of(m: &'a Model, g: &'a Graphics) -> Each<'a> {
+        // The phase it shows, as where it stands in the project's order, and how its phase filter shows each status.
+        let at = g.phase.as_deref().and_then(|n| crate::phasing::index(m, n)).unwrap_or(m.phases.len().saturating_sub(1));
+        let filter = g.phase_filter.as_deref().and_then(|n| m.phase_filters.get(n));
+        // Each applied filter, and the elements it picks out.
+        let applied: Vec<(&Applied, BTreeSet<Id>)> =
+            g.filters.iter().filter_map(|a| Some((a, m.view_filters.get(&a.filter)?.matching(m)))).collect();
+        Each { at, filter, applied }
+    }
+
+    /// What graphics `g` say of element `id`, `e`, written into `look`.
+    fn put(&self, m: &Model, g: &Graphics, id: Id, e: &Element, fill: Option<[u8; 3]>, look: &mut Into) {
+        let linked = crate::link::is_linked(id);
+        let cat = category_of(m, e);
+        if !drawn(cat) {
+            if linked {
+                look.plain.insert(id);
+            }
+            return;
+        }
+        // What isn't in its phase isn't there; what its phase filter doesn't display is hidden; what it
+        // overrides is drawn as the project's override says, under whatever else the view says.
+        let mut base = Override::default();
+        if let Some(status) = crate::phasing::status(m, e, self.at) {
+            match self.filter.map_or(crate::phasing::Presentation::ByCategory, |f| f.of(status)) {
+                crate::phasing::Presentation::NotDisplayed => {
+                    look.hidden.insert(id);
+                    return;
+                }
+                crate::phasing::Presentation::Overridden => base = m.phase_overrides.get(&status).cloned().unwrap_or_default(),
+                crate::phasing::Presentation::ByCategory => {}
+            }
+        } else if e.params().is_some() {
+            look.hidden.insert(id);
+            return;
+        }
+        // What a link builds is a reference: halftone, under whatever the view says.
+        if linked {
+            base.halftone = true;
+        }
+        // A mass is seen through in 3D unless the view says otherwise.
+        if matches!(e, Element::Mass(_)) && base.transparency == 0 {
+            base.transparency = MASS_TRANSPARENCY;
+        }
+        // In a design option the view doesn't show, it isn't shown either.
+        if !crate::phasing::option_shown(m, g, e) {
+            look.hidden.insert(id);
+            return;
+        }
+        // The category's, then each filter's from the last to the first, then the element's own.
+        // A component takes what `component` says of all of them, under what its own category does.
+        let all = if COMPONENTS.contains(&cat) {
+            g.categories.get(COMPONENT).map_or_else(|| base.clone(), |c| c.over(&base))
+        } else {
+            base.clone()
+        };
+        let own = m.elements.guid(id).and_then(|k| g.elements.get(&k));
+        // Each filter's from the last to the first, then the element's own, over `under`.
+        let layered = |under: Override| {
+            let mut over = under;
+            for (a, _) in self.applied.iter().rev().filter(|(_, picked)| picked.contains(&id)) {
+                over = a.over.over(&over);
+            }
+            if let Some(own) = own {
+                over = own.over(&over);
+            }
+            over
+        };
+        let mut category = g.categories.get(cat).map_or(all.clone(), |c| c.over(&all));
+        // A colour fill sits over the category's fills, under the filters and element override.
+        if let Some(colour) = fill {
+            (category.projection.fill, category.cut.fill) = (Some(colour), Some(colour));
+        }
+        // A subcategory's row, over its category's: what its lines are drawn with where it says something.
+        for s in subcategories(cat) {
+            if let Some(row) = g.categories.get(s.key) {
+                let o = layered(row.over(&category));
+                if !o.is_empty() {
+                    look.sub_paint.insert((id, s.key), o);
+                }
+            }
+        }
+        let over = layered(category);
+        // A subcategory's elements go with their category, hidden.
+        if over.hidden || sub(cat).is_some_and(|s| g.hides(s.parent)) {
+            look.hidden.insert(id);
+        } else if linked && over == *LINKED {
+            // What the look says of a link's element where nothing else says otherwise: kept as a rule, not for each.
+        } else if !over.is_empty() {
+            look.paint.insert(id, over);
+        } else if linked {
+            look.plain.insert(id);
         }
     }
 }
@@ -1920,6 +2289,8 @@ mod tests {
                 .unwrap()
                 .iter()
                 .map(|e| e["id"].as_u64().unwrap())
+                // A sheet's title block is on its sheet, in none of the model's views.
+                .filter(|id| s.model.elements.get(*id).is_none_or(|e| s.model.parameter_category(e) != "titleblock"))
                 .collect()
         };
         let section = ids(&mut s, "sections")[0];
@@ -1959,6 +2330,68 @@ mod tests {
             // Nothing in the setup is left undrawn, or the test would prove nothing.
             assert!(drawn(&s, &of) > 0, "{category} isn't drawn in any of them");
         }
+    }
+
+    /// Cameras are an annotation category, as Revit's: hidden in one plan, they are gone from it, picks and snaps included,
+    /// and every other plan of the level still draws them.
+    #[test]
+    fn hiding_cameras_leaves_them_out_of_that_plan_alone() {
+        let mut s = Session::new();
+        house(&mut s);
+        let camera = |s: &mut Session, eye: [f64; 2]| {
+            run(s, "camera", json!({"eye": [eye[0], eye[1], 1600.0], "target": [4000.0, 3000.0, 1200.0]}))["id"].as_u64().unwrap()
+        };
+        let one = camera(&mut s, [12000.0, 3000.0]);
+        let two = camera(&mut s, [-4000.0, 3000.0]);
+        let copy = run(&mut s, "duplicate_view", json!({"view": 100000}))["id"].as_u64().unwrap();
+        assert!(crate::graphics::ANNOTATION.contains(&"camera"));
+        let d = plan(&s, 100000);
+        assert!(!owned(&d, one).is_empty() && !owned(&d, two).is_empty(), "both are drawn before");
+        let eye = d.view.px(P2(12000.0, 3000.0));
+        assert_eq!(render::camera_at(&s.model, 100000, &d.view, eye).map(|(id, _)| id), Some(one), "and snapped to");
+        run(&mut s, "graphics", json!({"view": 100000, "hide": ["cameras"]}));
+        let d = plan(&s, 100000);
+        assert!(owned(&d, one).is_empty() && owned(&d, two).is_empty(), "Cameras hidden: neither is drawn");
+        assert_eq!(d.pick(eye, 8.0), None, "nor picked");
+        assert_eq!(render::camera_at(&s.model, 100000, &d.view, eye), None, "nor snapped to");
+        let other = plan(&s, copy);
+        assert!(!owned(&other, one).is_empty() && !owned(&other, two).is_empty(), "another plan of the level still draws them");
+    }
+
+    #[test]
+    fn hiding_one_camera_hides_that_one_alone() {
+        let mut s = Session::new();
+        house(&mut s);
+        let one =
+            run(&mut s, "camera", json!({"eye": [12000.0, 3000.0, 1600.0], "target": [4000.0, 3000.0, 1200.0]}))["id"].as_u64().unwrap();
+        let two =
+            run(&mut s, "camera", json!({"eye": [-4000.0, 3000.0, 1600.0], "target": [4000.0, 3000.0, 1200.0]}))["id"].as_u64().unwrap();
+        run(&mut s, "graphics", json!({"view": "Level 1", "hide_elements": [one]}));
+        let d = plan(&s, 100000);
+        assert!(owned(&d, one).is_empty(), "the one hidden is gone");
+        assert!(!owned(&d, two).is_empty(), "the other stays");
+        assert_eq!(render::camera_at(&s.model, 100000, &d.view, d.view.px(P2(12000.0, 3000.0))), None);
+        // And it can be overridden as an element, as a section can.
+        run(&mut s, "graphics", json!({"view": "Level 1", "show_elements": [one], "elements": {one.to_string(): {"halftone": true}}}));
+        assert!(!owned(&plan(&s, 100000), one).is_empty(), "shown again");
+    }
+
+    #[test]
+    fn the_graphics_command_takes_cameras_and_a_camera() {
+        let mut s = Session::new();
+        house(&mut s);
+        let one =
+            run(&mut s, "camera", json!({"eye": [12000.0, 3000.0, 1600.0], "target": [4000.0, 3000.0, 1200.0]}))["id"].as_u64().unwrap();
+        for name in ["camera", "cameras", "Cameras"] {
+            s.execute("graphics", &json!({"view": "Level 1", "hide": [name]})).unwrap_or_else(|e| panic!("{name}: {e}"));
+            s.execute("graphics", &json!({"view": "Level 1", "show": [name]})).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        s.execute("graphics", &json!({"view": "Level 1", "hide_elements": [one]})).unwrap();
+        s.execute("graphics", &json!({"view": "Level 1", "categories": {"camera": {"halftone": true}}})).unwrap();
+        // A 3D view with no camera of its own is no mark on any plan: still nothing views draw.
+        run(&mut s, "graphics", json!({"view": "{3D}", "hide": ["walls"]}));
+        let default = s.model.default_3d().unwrap();
+        assert!(s.execute("graphics", &json!({"view": "Level 1", "hide_elements": [default]})).is_err());
     }
 
     #[test]
@@ -2224,7 +2657,8 @@ mod tests {
         house(&mut s);
         run(&mut s, "sheet", json!({"name": "Views"}));
         run(&mut s, "place", json!({"sheet": "A101", "view": "{3D}", "scale": 200}));
-        let (sheet, vp) = (100006, 100008);
+        // The sheet, its title block, the 3D view and its viewport.
+        let (sheet, vp) = (100006, 100009);
         let shaded = |s: &Session| {
             let d = crate::sheet::draw(&s.model, sheet).unwrap();
             let pm = tiny_skia::Pixmap::decode_png(&render::png(&d).unwrap()).unwrap();
@@ -2236,7 +2670,8 @@ mod tests {
                 .count()
         };
         assert!(shaded(&s) > 100);
-        run(&mut s, "graphics", json!({"view": "{3D}", "hide": ["walls"]}));
+        // Levels still show in a 3D view; hide them too so nothing is drawn, while the fit falls back to the whole model.
+        run(&mut s, "graphics", json!({"view": "{3D}", "hide": ["walls", "levels"]}));
         assert_eq!(shaded(&s), 0);
     }
 
@@ -2360,7 +2795,8 @@ mod tests {
         let walls = house(&mut s);
         run(&mut s, "sheet", json!({"name": "Plans"}));
         run(&mut s, "place", json!({"sheet": "A101", "view": "Level 1"}));
-        let (sheet, vp) = (100006, 100007);
+        // The sheet, its title block and the viewport.
+        let (sheet, vp) = (100006, 100008);
         let at = |s: &Session, p: P2| {
             let (v, (ox, oy)) = crate::sheet::frame(&s.model, vp).unwrap();
             let (x, y) = v.px(p);
@@ -2579,7 +3015,19 @@ mod tests {
         let r = run(&mut s, "template", json!({"name": "Presentation", "from": "Level 1"}));
         assert_eq!(
             r["controls"],
-            json!(["categories", "filters", "range", "phase", "options", "scale", "detail", "style", "background_grid", "colour_fills"])
+            json!([
+                "categories",
+                "filters",
+                "range",
+                "phase",
+                "options",
+                "scale",
+                "detail",
+                "style",
+                "background_grid",
+                "stairs",
+                "colour_fills"
+            ])
         );
         assert_eq!((r["hidden"].clone(), r["categories"]["wall"]["cut"]["color"].clone()), (json!(["grid"]), json!([200, 0, 0])));
         assert!(!owned(&plan(&s, 100001), grid).is_empty() && lines(&plan(&s, 100001), up).iter().all(|l| l.1 != RED));
@@ -2603,6 +3051,7 @@ mod tests {
                     "detail",
                     "style",
                     "background_grid",
+                    "stairs",
                     "colour_fills"
                 ])
             )

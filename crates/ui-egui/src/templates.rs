@@ -16,8 +16,8 @@ use bimcraft_core::model::Model;
 use bimcraft_i18n::msg;
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align, Button, Checkbox, ComboBox, Context, Frame, Id as UiId, Key, Label, Layout, Popup, Rect, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Button, Checkbox, ComboBox, Context, Frame, Id as UiId, Key, Label, Layout, Popup, Rect, RichText, Role, ScrollArea, Sense,
+    Stroke, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use serde_json::{Value, json};
 
@@ -81,7 +81,7 @@ fn listed(t: &ViewTemplate, kind: ViewKind) -> bool {
 const SET: [Group; 3] = [Group::Categories, Group::Filters, Group::Phase];
 
 /// The settings of a template, Revit's order: how it draws, what it shows, then its range and phase.
-const ORDER: [Group; 10] = [
+const ORDER: [Group; 11] = [
     Group::Scale,
     Group::Detail,
     Group::Style,
@@ -92,6 +92,7 @@ const ORDER: [Group; 10] = [
     Group::Phase,
     Group::BackgroundGrid,
     Group::ColourFills,
+    Group::Stairs,
 ];
 
 /// The `template` command's parameters that turn `was` into `now`: none for no difference.
@@ -144,6 +145,9 @@ fn patch(was: &ViewTemplate, now: &ViewTemplate) -> Option<serde_json::Map<Strin
         };
         p.insert("colour_fill".into(), fill);
     }
+    if a.stairs != b.stairs {
+        p.insert("stairs".into(), json!(b.stairs));
+    }
     (!p.is_empty()).then_some(p)
 }
 
@@ -167,6 +171,8 @@ enum Ask {
     Range,
     /// Background Grids for it.
     Grid,
+    /// Stair Display for it.
+    Stairs,
 }
 
 impl TemplatesDialog {
@@ -237,7 +243,7 @@ impl BimApp {
                 ui.visuals_mut().extreme_bg_color = pal().surface;
                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, pal().border);
                 // The name being typed, the menu's own: egui keeps it between frames.
-                let id = ui.id().with("set-name");
+                let id = ui.scope_id().with("set-name");
                 let mut name: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
                 let l = ui.label(t("Save as"));
                 let edit = ui.add(TextEdit::singleline(&mut name).desired_width(120.0)).labelled_by(l.id);
@@ -262,7 +268,7 @@ impl BimApp {
     fn save_visibility_set(&mut self, view: &Value, name: &str) {
         if self.session.model.view_templates.contains_key(name) {
             let text = tf("A view template is named {} already: give the set another name", &[name]);
-            self.status = Status { text, error: true };
+            self.status = Status { text, error: true, folders: Vec::new() };
             return;
         }
         let done = self.exec_batch(
@@ -271,7 +277,7 @@ impl BimApp {
         );
         self.status = match done {
             Ok(_) => Status::default(),
-            Err(text) => Status { text, error: true },
+            Err(text) => Status { text, error: true, folders: Vec::new() },
         };
     }
 
@@ -305,7 +311,7 @@ impl BimApp {
     /// The View Templates dialog, while it's open. Visibility/Graphics, opened on one of its templates, stands in its place
     /// until it closes.
     pub(crate) fn templates_window(&mut self, ctx: &Context) {
-        if self.vg_dialog.as_ref().is_some_and(VgDialog::of_template) || self.template_grid_open() {
+        if self.vg_dialog.as_ref().is_some_and(VgDialog::of_template) || self.template_grid_open() || self.template_stairs_open() {
             return;
         }
         let Some(mut d) = self.templates_dialog.take() else { return };
@@ -315,7 +321,7 @@ impl BimApp {
         let title = if d.assign.is_some() { t("Assign View Template") } else { t("View Templates") };
         let (mut ok, mut cancel, mut apply, mut ask) = (false, false, false, None::<Ask>);
         let over = d.range.is_some();
-        let r = Modal::new(UiId::new("view-templates"), title).width(WIDTH).closable(!over).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("view-templates"), title).width(WIDTH).closable(!over).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 ui.add_space(4.0);
                 ui.horizontal_top(|ui| {
@@ -391,6 +397,13 @@ impl BimApp {
                     && let Some(t) = d.current(&model)
                 {
                     self.vg_dialog = Some(VgDialog::for_template(name, t.graphics, tab));
+                }
+            }
+            Some(Ask::Stairs) => {
+                if let Some(name) = d.picked.clone()
+                    && let Some(t) = d.current(&model)
+                {
+                    self.open_template_stair_display(name, t.graphics.stairs);
                 }
             }
             None => {}
@@ -479,12 +492,12 @@ fn list(ui: &mut Ui, d: &mut TemplatesDialog, m: &Model, here: Option<ViewKind>,
         let duplicating = on(&d.naming, |n| matches!(n, Naming::Duplicate(_)));
         if ui.add_enabled(can, Button::new(t("Duplicate…")).selected(duplicating).min_size(size)).clicked() {
             d.naming = (!duplicating).then(|| Naming::Duplicate(fresh(m, picked.as_deref().unwrap_or_default())));
-            ui.data_mut(|w| w.insert_temp(UiId::new("view-template-focus"), true));
+            ui.data_mut(|w| w.insert_temp(UiId::unique("view-template-focus"), true));
         }
         let renaming = on(&d.naming, |n| matches!(n, Naming::Rename(_)));
         if ui.add_enabled(can, Button::new(t("Rename…")).selected(renaming).min_size(size)).clicked() {
             d.naming = (!renaming).then(|| Naming::Rename(picked.clone().unwrap_or_default()));
-            ui.data_mut(|w| w.insert_temp(UiId::new("view-template-focus"), true));
+            ui.data_mut(|w| w.insert_temp(UiId::unique("view-template-focus"), true));
         }
         if ui.add_enabled(can, Button::new(t("Delete")).min_size(size)).clicked() {
             d.naming = None;
@@ -502,7 +515,7 @@ fn list(ui: &mut Ui, d: &mut TemplatesDialog, m: &Model, here: Option<ViewKind>,
     };
     if r.clicked() {
         d.naming = (!making).then(|| Naming::New(fresh(m, &tf("{} Template", &[t(kind_name(d.kind))]))));
-        ui.data_mut(|w| w.insert_temp(UiId::new("view-template-focus"), true));
+        ui.data_mut(|w| w.insert_temp(UiId::unique("view-template-focus"), true));
     }
     if let Some(naming) = &mut d.naming {
         let (verb, typed) = match naming {
@@ -513,9 +526,9 @@ fn list(ui: &mut Ui, d: &mut TemplatesDialog, m: &Model, here: Option<ViewKind>,
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             let l = ui.label(t("Name:"));
-            let id = UiId::new("view-template-naming");
+            let id = UiId::unique("view-template-naming");
             let r = ui.add(TextEdit::singleline(typed).id(id).desired_width(LIST - 130.0)).labelled_by(l.id);
-            if ui.data_mut(|w| w.remove_temp::<bool>(UiId::new("view-template-focus"))).is_some() {
+            if ui.data_mut(|w| w.remove_temp::<bool>(UiId::unique("view-template-focus"))).is_some() {
                 r.request_focus();
                 if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
                     let all = CCursorRange::two(CCursor::new(0), CCursor::new(typed.chars().count()));
@@ -657,7 +670,7 @@ impl Rows<'_> {
             let was = *on;
             let r = cell.add(Checkbox::without_text(on));
             let name = t(group_name(group)).to_string();
-            r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, was, name.clone()));
+            r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, was, name.clone()));
         }
         out
     }
@@ -667,7 +680,7 @@ impl Rows<'_> {
         let named = tf("Edit {}", &[label]);
         self.row(label, include, |ui, _| {
             let r = crate::properties::wide_button(ui, t("Edit…"));
-            r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, named.clone()));
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, named.clone()));
             r.clicked().then_some(edit)
         })
     }
@@ -749,6 +762,7 @@ fn group_rows(rows: &mut Rows, g: Group, now: &mut ViewTemplate, m: &Model) -> O
             }
             None
         }
+        Group::Stairs => rows.edit(t("Stair Display"), include, Ask::Stairs),
         Group::Phase => {
             let none = t("<None>").to_string();
             rows.row(t("Phase Filter"), include, |ui, l| {
@@ -787,7 +801,7 @@ fn group_rows(rows: &mut Rows, g: Group, now: &mut ViewTemplate, m: &Model) -> O
 fn range_window(ctx: &Context, d: &mut TemplatesDialog, m: &Model) {
     let Some(mut form) = d.range.take() else { return };
     let (mut ok, mut cancel) = (false, false);
-    let r = Modal::new(UiId::new("view-template-range"), t("View Range")).width(600.0).show(ctx, |ui| {
+    let r = Modal::new(UiId::unique("view-template-range"), t("View Range")).width(600.0).show(ctx, |ui| {
         crate::popup::body(ui, |ui| {
             form.show(ui, m);
             if let Some(e) = &d.error {

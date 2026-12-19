@@ -646,7 +646,7 @@ impl BimApp {
         }
 
         let (mut preview, mut apply, mut cancel) = (false, false, false);
-        let r = Modal::new(egui::Id::new("wall-face-fit"), t(FIT_FACE)).width(420.0).show(ctx, |ui| {
+        let r = Modal::new(egui::Id::unique("wall-face-fit"), t(FIT_FACE)).width(420.0).show(ctx, |ui| {
             popup::body(ui, |ui| {
                 let before = (fit.face, fit.cloud);
                 let mut edited = false;
@@ -655,7 +655,7 @@ impl BimApp {
                     ComboBox::from_id_salt("fit-face")
                         .selected_text(t(face_label(fit.face)))
                         .show_ui(ui, |ui| {
-                            for face in faces {
+                            for &face in &faces {
                                 ui.selectable_value(&mut fit.face, face, t(face_label(face)));
                             }
                         })
@@ -669,7 +669,7 @@ impl BimApp {
                         .truncate()
                         .selected_text(format!("{selected} · {}", fit.cloud))
                         .show_ui(ui, |ui| {
-                            for (id, name) in clouds {
+                            for &(id, name) in &clouds {
                                 ui.selectable_value(&mut fit.cloud, id, format!("{name} · {id}"));
                             }
                         })
@@ -754,7 +754,7 @@ impl BimApp {
         let units = self.session.model.units;
         let value = units.parse(typed);
         if value.is_none() {
-            self.status = Status { text: tf("Offset: a number in {}", &[units.name()]), error: true };
+            self.status = Status { text: tf("Offset: a number in {}", &[units.name()]), error: true, folders: Vec::new() };
         }
         value
     }
@@ -769,7 +769,7 @@ impl BimApp {
             return;
         }
         if let Some(error) = preview.error {
-            self.status = Status { text: error, error: true };
+            self.status = Status { text: error, error: true, folders: Vec::new() };
             return;
         }
         let face = preview.grip.face;
@@ -869,7 +869,7 @@ impl BimApp {
             return;
         }
         let Some((face, q)) = landed else {
-            self.status = Status { text: t("Click on the selected wall face.").into(), error: true };
+            self.status = Status { text: t("Click on the selected wall face.").into(), error: true, folders: Vec::new() };
             return;
         };
         match mode {
@@ -887,7 +887,7 @@ impl BimApp {
             }
             Mode::Split(Some((first, a))) => {
                 if face != first {
-                    self.status = Status { text: t(mode.prompt()).into(), error: true };
+                    self.status = Status { text: t(mode.prompt()).into(), error: true, folders: Vec::new() };
                     return;
                 }
                 if self.run("add_wall_face_split_line", json!({"id": id, "face": face, "a": a, "b": q})).is_some() {
@@ -905,7 +905,16 @@ mod tests {
 
     #[test]
     fn head_on_offset_uses_the_point_depth_in_perspective() {
-        let cam = Camera { azimuth: 90.0, elevation: 0.0, scale: 1.0, target: [0.0; 3], width: 800, height: 600, lens: Some(50.0) };
+        let cam = Camera {
+            azimuth: 90.0,
+            elevation: 0.0,
+            scale: 1.0,
+            target: [0.0; 3],
+            width: 800,
+            height: 600,
+            lens: Some(50.0),
+            oblique: None,
+        };
         let anchor = (360.0, 320.0);
         // At this nearness the point is half as far from the eye as the camera target.
         let point = cam.point_at(anchor, cam.eye_distance().unwrap());

@@ -87,7 +87,16 @@ fn touching_face_ink_strokes_do_not_add_a_pickable_wireframe_seam() {
     assert!(!incomplete);
     assert_eq!(scene.tris.iter().filter(|t| t.owner == id).map(|t| t.p).collect::<Vec<_>>(), triangles);
 
-    let cam = Camera { azimuth: 90.0, elevation: 0.0, scale: 2.0, target: [530.0, 100.0, 1200.0], width: 320, height: 240, lens: None };
+    let cam = Camera {
+        azimuth: 90.0,
+        elevation: 0.0,
+        scale: 2.0,
+        target: [530.0, 100.0, 1200.0],
+        width: 320,
+        height: 240,
+        lens: None,
+        oblique: None,
+    };
     let at = (160.5, 120.5);
     let shaded = Look::of_3d(&s.model);
     assert_eq!(scene.render_in(&cam, &[], &shaded).pick(at.0, at.1), Some(id));

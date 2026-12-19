@@ -156,13 +156,14 @@ impl BimApp {
         if let Err(e) = self.templates.save(path)
             && self.status.text.is_empty()
         {
-            self.status = Status { text: tf("Couldn't save the setting: {}", &[&e]), error: true };
+            self.status = Status { text: tf("Couldn't save the setting: {}", &[&e]), error: true, folders: Vec::new() };
         }
     }
 
     /// New Project (File > New > Project, Ctrl+N, the start page): the popup that asks what to start from.
     pub fn new_project(&mut self) {
         self.new_project_popup = true;
+        self.new_project_focus = true;
     }
 
     /// A new project from the template at `path`: its content, with no file. One that isn't there any more is said and taken off
@@ -172,7 +173,11 @@ impl BimApp {
             let name = path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
             self.templates.remove(path);
             self.keep_templates();
-            self.status = Status { text: tf("The template {} isn't there any more; it was taken off the list.", &[&name]), error: true };
+            self.status = Status {
+                text: tf("The template {} isn't there any more; it was taken off the list.", &[&name]),
+                error: true,
+                folders: Vec::new(),
+            };
             return false;
         }
         self.open_project_file(path, true)
@@ -191,10 +196,15 @@ impl BimApp {
             return;
         }
         let mut choice = None;
+        // Empty Project is focused once, on the popup's first visible frame: Tab and clicks own the focus after that.
+        // A dialog in a window of its own is measured first in an invisible pass (see `Modal::show`), which must take
+        // neither the focus nor the keys.
+        let mut focus_empty = self.new_project_focus;
         let shown: Vec<(String, PathBuf)> =
             self.templates.labels().into_iter().zip(self.templates.paths().iter().cloned()).take(MAX_SHOWN).collect();
         let more = self.templates.paths().len().saturating_sub(MAX_SHOWN);
-        let r = Modal::new(UiId::new("new-project"), t("New Project")).width(360.0).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("new-project"), t("New Project")).width(360.0).show(ctx, |ui| {
+            let visible = ui.is_visible();
             crate::popup::body(ui, |ui| {
                 ui.label(RichText::new(t("Start from a template")).strong());
                 ui.add_space(4.0);
@@ -216,7 +226,12 @@ impl BimApp {
                 ui.add_space(6.0);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button(t("Empty Project")).on_hover_text(t("An empty project to model in.")).clicked() {
+                    let empty = ui.button(t("Empty Project")).on_hover_text(t("An empty project to model in."));
+                    if focus_empty && visible {
+                        empty.request_focus();
+                        focus_empty = false;
+                    }
+                    if empty.clicked() {
                         choice = Some(Choice::Empty);
                     }
                     if ui.button(t("Browse…")).on_hover_text(t("Another template, which New lists from then on.")).clicked() {
@@ -231,10 +246,19 @@ impl BimApp {
                     }
                 });
             });
+            // Enter is the popup's default: Empty Project, unless a button with the keyboard focus has already chosen
+            // (a template, Browse… or Cancel) in this frame. The key is taken so it can't press the next dialog's
+            // buttons. Only the visible pass takes it: a dialog in a window of its own is measured first in an
+            // invisible pass, and the key belongs to the window that is shown.
+            let entered = visible && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            if choice.is_none() && entered {
+                choice = Some(Choice::Empty);
+            }
         });
         if choice.is_none() && r.should_close() {
             choice = Some(Choice::Cancel);
         }
+        self.new_project_focus = focus_empty && choice.is_none();
         let Some(choice) = choice else { return };
         self.new_project_popup = false;
         match choice {
