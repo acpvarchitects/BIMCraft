@@ -310,6 +310,7 @@ pub fn touches_files(cmd: &Command, params: &Value) -> Option<Files> {
         Files::None => None,
         Files::Read => Some(Files::Read),
         Files::Write => Some(Files::Write),
+        Files::Conditional if cmd.id == "face_image" => given("path").then_some(Files::Read),
         Files::Conditional => {
             // A texture's picture is a file of its own, nested in the material's parameters.
             let texture = params.get("texture").is_some_and(|t| t.get("path").is_some_and(|p| !p.is_null()));
@@ -488,6 +489,22 @@ impl Session {
     /// The model to change, copied first when an undo step still shares it.
     pub fn model_mut(&mut self) -> &mut Model {
         Arc::make_mut(&mut self.model)
+    }
+
+    /// Old models whose decoded photo data stays resident while this session can return to them.
+    pub(crate) fn face_image_history(&self) -> impl Iterator<Item = &Model> {
+        self.saved.iter().chain(self.undo.iter().chain(&self.redo).map(|(_, model)| model)).map(Arc::as_ref)
+    }
+
+    /// Resolve sidecars after open or a change of folder, while reading files is authorized.
+    pub(crate) fn reload_face_images(&mut self) -> Vec<Value> {
+        let Some(project) = &self.path else { return Vec::new() };
+        let mut files = crate::face_image_links::Resolved::default();
+        let failed = files.bind(&mut self.model, project, true);
+        for (_, model) in self.undo.iter_mut().rev().chain(self.redo.iter_mut().rev()) {
+            let _ = files.bind(model, project, false);
+        }
+        failed
     }
 
     /// Whether the model changed since it was last opened, created or saved to a project file. A new project is clean until it
@@ -1113,7 +1130,10 @@ impl Session {
                 self.verified = Some(Arc::clone(&self.model));
                 // A command that replaces the project leaves a fresh baseline: the engine's own tidying after it
                 // (resolve, sync_library, room floors) may have copied the model since the command marked it saved.
-                if REPLACES.contains(&cmd.id) {
+                // Save As can rebind linked photographs in a different folder. Those runtime
+                // buffers can also cause a copy of the model during the checks above.
+                let saved_project = cmd.id == "save" && self.read_only.is_none() && v.get("saved") == Some(&Value::Bool(true));
+                if REPLACES.contains(&cmd.id) || saved_project {
                     self.mark_saved();
                 }
                 if cmd.undoable && !Arc::ptr_eq(&before, &self.model) {

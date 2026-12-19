@@ -289,7 +289,10 @@ impl BimApp {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::CLICK | Sense::DRAG);
         let model = self.view_model();
         // The readback from the card identifies surfaces, but carries no depth for positioning a sketch on one.
+        let face_image_pick = self.picking_face_image();
+        let face_image_tool = self.tool == Tool::FaceImage && !self.passive;
         let picking_face = matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll) && !self.passive;
+        let face_tool = picking_face || face_image_tool;
         let ground = color(render::PAPER);
         // Under a background grid or an underlay drawn behind, the picture's paper is clear.
         let grid_background = self.background_grid().shown() || crate::underlay::Layer::behind(&model, id);
@@ -308,7 +311,7 @@ impl BimApp {
                         fit_height: (rect.height() - self.canvas.room).max(1.0) as u32,
                         ppp: f64::from(ui.ctx().pixels_per_point()),
                         tints: self.lit_selection().iter().map(|id| (*id, rgb(canvas_pal().accent))).collect(),
-                        card: (!picking_face).then(|| self.card.section_device()).flatten(),
+                        card: (!face_tool).then(|| self.card.section_device()).flatten(),
                     };
                     if let Err(error) = self.cut.request(ui.ctx(), request) {
                         self.status = Status { text: error, error: true, folders: Vec::new() };
@@ -381,6 +384,7 @@ impl BimApp {
             Tool::Modify
                 | Tool::SurveyArea
                 | Tool::FaceLinework
+                | Tool::FaceImage
                 | Tool::Unroll
                 | Tool::Demolish
                 | Tool::Dimension(..)
@@ -573,7 +577,7 @@ impl BimApp {
                 fit_height: (rect.height() - self.canvas.room).max(1.0) as u32,
                 ppp,
                 tints,
-                card: (!picking_face).then(|| self.card.section_device()).flatten(),
+                card: (!face_tool).then(|| self.card.section_device()).flatten(),
             };
             if let Err(error) = self.cut.request(ui.ctx(), request) {
                 self.status = Status { text: error, error: true, folders: Vec::new() };
@@ -634,6 +638,12 @@ impl BimApp {
                 let (x, y, _) = cam.project(c);
                 rect.min + egui::vec2(x as f32, y as f32)
             };
+            if let Some(draft) = self.face_image.as_ref().filter(|_| !self.passive) {
+                draft.markers(&model, &p, |chart, uv| {
+                    let world = chart.point(uv);
+                    crate::survey_face::facing(&cam, world, chart.normal(uv)).then(|| screen(world))
+                });
+            }
             // Wall: Sweep: the sweep a click would add to the face under the cursor, halftone.
             if self.tool == Tool::WallSweep {
                 let ray = local.map(|q| {
@@ -768,8 +778,8 @@ impl BimApp {
             self.nav_bar(ui, rect, id);
             return;
         }
-        if picking_face {
-            if let Some(q) = clicked
+        if face_tool {
+            if let Some(q) = clicked.filter(|_| picking_face || face_image_pick)
                 && (!self.cut.mode.0 || self.cut.shown_on_processor)
                 && let Some((shown, key, _, pixels)) = &self.cut.shown
                 && *key == id
@@ -785,9 +795,22 @@ impl BimApp {
                     }
                     let (x, y) = (f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1]);
                     let hit = image.point(&cam, x, y)?;
-                    crate::survey_face::pick(&model, &cam, (x.floor() + 0.5, y.floor() + 0.5), image.pick(x, y)?, hit, image.face(x, y))
+                    let px = (x.floor() + 0.5, y.floor() + 0.5);
+                    let picked = crate::survey_face::pick(&model, &cam, px, image.pick(x, y)?, hit, image.face(x, y))?;
+                    let uv = if face_image_pick {
+                        model
+                            .face_chart(model.guid(picked.0), picked.1)
+                            .and_then(|chart| crate::survey_face::at(&chart, &cam, px).filter(|q| crate::survey_face::on_face(&chart, *q)))
+                    } else {
+                        None
+                    };
+                    Some((picked, uv))
                 })();
-                self.model_face_click(picked);
+                if face_image_pick {
+                    self.face_image_click(picked.map(|(face, _)| face), picked.and_then(|(_, uv)| uv));
+                } else {
+                    self.model_face_click(picked.map(|(face, _)| face));
+                }
             }
             self.context_menu(&response);
             self.nav_bar(ui, rect, id);

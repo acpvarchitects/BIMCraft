@@ -263,6 +263,7 @@ fn taken(m: &Model, ids: &[Id]) -> Result<(BTreeSet<Id>, Vec<String>), String> {
             Element::Door(o) | Element::Window(o) => hosts.contains(&o.host),
             Element::Railing(r) => r.host.is_some_and(|h| hosts.contains(&h)),
             Element::FaceLinework(a) => hosts.contains(&a.host),
+            Element::FaceImage(a) => hosts.contains(&a.host),
             Element::Component(c) => c.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && hosts.contains(&h.host.guid())),
             _ => false,
         };

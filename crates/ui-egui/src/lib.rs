@@ -42,6 +42,7 @@ mod draw;
 mod editor;
 mod electrical;
 mod export;
+mod face_image;
 mod face_linework_properties;
 mod favorites;
 mod fillpatterns;
@@ -463,6 +464,8 @@ pub enum Tool {
     Unroll,
     /// Choose a visible face for curves or a filled region.
     FaceLinework,
+    /// Register image pixels to a host face.
+    FaceImage,
     /// Place one imported drawing in the current face linework sketch.
     PlaceFaceDxf(cad::FaceDxfPlacement),
     /// Sketch mode's Draw panel: the points clicked so far of the shape it draws (Line: since the last loop closed).
@@ -1326,6 +1329,8 @@ pub struct BimApp {
     card: gpu::Card,
     cut: section::Cut,
     unrolled: Option<unrolled::Elevation>,
+    face_image: Option<face_image::Draft>,
+    face_images_open: bool,
     minimap: minimap::Minimap,
     paper: paper::Papers,
     autosave: autosave::State,
@@ -2580,6 +2585,8 @@ impl BimApp {
             card: gpu::Card::default(),
             cut: section::Cut::default(),
             unrolled: None,
+            face_image: None,
+            face_images_open: false,
             minimap: minimap::Minimap::default(),
             paper: paper::Papers::default(),
             new_level: (String::new(), String::new()),
@@ -2949,6 +2956,7 @@ impl BimApp {
             Tool::Wall(_) => Some(msg!("Place Wall")),
             Tool::SurveyArea => Some(msg!("Survey Area")),
             Tool::FaceLinework => Some(msg!("Face Linework")),
+            Tool::FaceImage => Some(face_image::FACE_IMAGE),
             Tool::Unroll => Some(msg!("Unrolled Elevation")),
             Tool::Paint => Some("Paint"),
             Tool::Unpaint => Some("Remove Paint"),
@@ -4455,7 +4463,8 @@ impl BimApp {
         if tool == Tool::Unroll && self.unroll_selection() {
             return;
         }
-        if (tool == Tool::Unroll || (matches!(tool, Tool::SurveyArea | Tool::FaceLinework) && self.sheet != Sheet::Unrolled))
+        if (tool == Tool::Unroll
+            || (matches!(tool, Tool::SurveyArea | Tool::FaceLinework | Tool::FaceImage) && self.sheet != Sheet::Unrolled))
             && !matches!(self.sheet, Sheet::Section(_) | Sheet::View3D)
         {
             self.open_sheet(Sheet::View3D);
@@ -4555,7 +4564,7 @@ impl BimApp {
         if tool != Tool::Modify && tool != Tool::Attach && tool != Tool::GableEdge && !shaping && !edits && !placing_grid {
             self.selection.clear();
         }
-        if tool != Tool::Modify && !picks {
+        if !matches!(tool, Tool::Modify | Tool::FaceImage) && !picks {
             self.raise_context();
         }
         self.typed.clear();
@@ -4578,6 +4587,9 @@ impl BimApp {
         self.door_flip_hand = false;
         self.window_flip_facing = false;
         self.orbit.cancel_wall_grip();
+        if tool != Tool::FaceImage {
+            self.face_image = None;
+        }
         self.tool = tool;
         if self.sheet == Sheet::Unrolled
             && let Some(view) = &mut self.unrolled
@@ -4987,6 +4999,13 @@ impl BimApp {
     /// Escape: dismiss the error, drop the chain being drawn, else leave the tool, else clear the
     /// selection.
     fn escape(&mut self) {
+        if std::mem::take(&mut self.face_images_open) {
+            return;
+        }
+        if self.tool == Tool::FaceImage {
+            self.cancel_face_image();
+            return;
+        }
         if self.sheet == Sheet::Unrolled
             && matches!(self.tool, Tool::Dimension(..))
             && let Some(view) = &mut self.unrolled
@@ -5284,6 +5303,9 @@ impl BimApp {
         if sheet != self.sheet && self.tool == Tool::PickNewHost {
             self.set_tool(Tool::Modify);
         }
+        if self.tool == Tool::FaceImage && !matches!(sheet, Sheet::View3D | Sheet::Section(_) | Sheet::Unrolled) {
+            self.set_tool(Tool::Modify);
+        }
         if self.sheet != sheet && (matches!(self.sheet, Sheet::Family(..)) || matches!(sheet, Sheet::Family(..))) {
             self.snap_once = None;
             self.typed.clear();
@@ -5354,7 +5376,7 @@ impl BimApp {
         // Elevation in sections, Demolish in sections and 3D); any other view takes clicks to select.
         let works = match sheet {
             Sheet::Plan(_) | Sheet::Ceiling(_) => !matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll),
-            Sheet::Unrolled => matches!(self.tool, Tool::Measure(_) | Tool::Dimension(..)),
+            Sheet::Unrolled => matches!(self.tool, Tool::Measure(_) | Tool::Dimension(..) | Tool::FaceImage),
             Sheet::Section(_) => {
                 matches!(
                     self.tool,
@@ -5363,6 +5385,7 @@ impl BimApp {
                         | Tool::Demolish
                         | Tool::SurveyArea
                         | Tool::FaceLinework
+                        | Tool::FaceImage
                         | Tool::Unroll
                         | Tool::CurtainGrid { .. }
                         | Tool::CurtainSegment { .. }
@@ -5375,6 +5398,7 @@ impl BimApp {
                     | Tool::Unpaint
                     | Tool::SurveyArea
                     | Tool::FaceLinework
+                    | Tool::FaceImage
                     | Tool::Unroll
                     | Tool::CurtainGrid { .. }
                     | Tool::CurtainSegment { .. }
@@ -7302,6 +7326,12 @@ impl BimApp {
                 if ui.button(t("Link Image…")).clicked() {
                     self.image_dialog(ui.ctx(), true, false);
                 }
+                if ui.button(t(face_image::FACE_IMAGE)).clicked() {
+                    self.begin_face_image();
+                }
+                if ui.button(t(face_image::FACE_IMAGES)).clicked() {
+                    self.open_face_images();
+                }
             });
             let tip = msg!(
                 "PDF: a PDF's first page placed under the model in the plans of this plan's level, at its paper's size at the plan's scale, so a drawing printed at that scale lies true"
@@ -8813,6 +8843,7 @@ impl BimApp {
                 return msg!("Pick two points, then place the dimension. Dimensions stay in this tab only.");
             }
             (Sheet::View3D | Sheet::Section(_), Tool::Demolish | Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll)
+            | (Sheet::View3D | Sheet::Section(_) | Sheet::Unrolled, Tool::FaceImage)
             | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
             // Shape Editing works on the floor's top in the 3D view too.
             (Sheet::View3D, Tool::ModifySubElements) => {
@@ -9009,6 +9040,7 @@ impl BimApp {
             Tool::RepeatingDetail(Some(_)) => msg!("Click where it ends: the group repeats along the line every spacing."),
             Tool::Unroll => unrolled::PICK_FACE,
             Tool::FaceLinework => msg!("Pick a wall, floor, roof, ceiling or column face to draw linework."),
+            Tool::FaceImage => self.face_image_prompt(),
             Tool::PlaceFaceDxf(_) => cad::FACE_DXF_PROMPT,
             Tool::SurveyArea => msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area."),
             Tool::Paint => msg!("Click a face to paint it with the material in the Options Bar; the 3D view orbits as ever."),
@@ -9702,6 +9734,7 @@ impl BimApp {
     }
 
     fn dialogs(&mut self, ctx: &Context) {
+        self.face_image_window(ctx);
         self.roof_slope_window(ctx);
         self.check_roof_edge_edit();
         self.site_windows(ctx);

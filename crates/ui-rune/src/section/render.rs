@@ -105,6 +105,9 @@ impl Renderer {
         }
         let drawing = overlay.draw_cancellable(m, picture.as_deref(), cancelled)?;
         let levels = overlay.levels().clone();
+        if let Some(image) = picture {
+            overlay.paint_face_images(Arc::make_mut(image));
+        }
         Some(Frame { request, view, pixels, image: picture.clone(), drawing, levels })
     }
 }

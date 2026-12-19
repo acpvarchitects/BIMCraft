@@ -823,6 +823,15 @@ const OWN: &[(&str, usize, &[Own])] = &[
 const MORE: &[(&str, usize, &[Own])] = &[
     ("line", 0, &[("Line Style", Kind::Text, From::Key("style")), LENGTH]),
     (
+        "faceimage",
+        0,
+        &[
+            ("Host", Kind::Text, From::Key("host_id")),
+            ("Face", Kind::Text, From::Key("face")),
+            ("Opacity", Kind::Number, From::Key("opacity")),
+        ],
+    ),
+    (
         "facelinework",
         0,
         &[

@@ -30,7 +30,7 @@ mod fill_tests;
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 52] = [
+pub const MODEL: [&str; 53] = [
     "wall",
     "floor",
     "ceiling",
@@ -83,6 +83,7 @@ pub const MODEL: [&str; 52] = [
     "site",
     "surveyarea",
     "facelinework",
+    "faceimage",
 ];
 /// What every family component is, named as a whole: an override, a view filter, a view template or a schedule that names
 /// `component` means every one of [`COMPONENTS`], as it did when they were one row. It is no row of Visibility/Graphics or
@@ -1915,7 +1916,7 @@ impl Look {
 }
 
 fn face_drawing_ids(m: &Model) -> impl Iterator<Item = Id> {
-    m.rare("surveyarea").into_iter().chain(m.rare("facelinework"))
+    m.rare("surveyarea").into_iter().chain(m.rare("facelinework")).chain(m.rare("faceimage"))
 }
 
 /// Face drawings follow their host's visibility, and linework has its own minimum detail.
@@ -1927,6 +1928,7 @@ fn hide_face_drawings(m: &Model, detail: Detail, drawings: impl Iterator<Item = 
                 continue;
             }
             Some(Element::FaceLinework(a)) => a.host,
+            Some(Element::FaceImage(a)) => a.host,
             Some(Element::SurveyArea(a)) => a.host,
             _ => continue,
         };

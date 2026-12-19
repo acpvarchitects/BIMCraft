@@ -390,3 +390,37 @@ schedule {"template":"stone_schedule"}
 the host, face, outlines and holes. The reply contains `ids` in the order of the outer loops. Query or edit an
 individual record with `survey_area` and its id. The shared survey data copied across a batch is limited to 16 MiB.
 An older format 21 reader may drop the source GUID on saving. The survey items remain usable.
+
+## SL-4. Trace over a photo on a face
+
+Save the project and put a PNG or JPEG alongside it or in a subfolder. Open **Insert > Image > Face Image** and choose
+the photo. Pick the host face in a 3D view, section, elevation or unrolled elevation. Click a feature in the photo and
+the corresponding point on the face. Repeat for the other reference points, or enter their coordinates directly.
+The numbered marks show the pairs. Set opacity, then choose **Apply** to see the rectified photo beneath survey areas
+and face linework. Use **Insert > Image > Face Images** to edit or delete a placement.
+
+Choose the points to suit the photograph.
+
+- Two pairs position, rotate and scale a photo uniformly.
+- Three pairs also correct skew and unequal scales along the two axes.
+- Four pairs correct perspective on a planar surface. Use widely spaced points with no three on one line. The transform
+  must stay finite across the whole photo.
+
+The `face_image` command uses pixels measured right and down from the original photo's top left. The matching `uv`
+coordinates use the same millimetres as `face_linework`, including stations along a wall's location line. For example,
+after saving a project with an exterior wall whose ID is 100002, a photo can be placed with four reference pairs.
+
+```text
+face_image {"host":100002,"face":"exterior","path":"photos/north.png","opacity":0.55,"controls":[{"pixel":[100,75],"uv":[500,2500]},{"pixel":[900,60],"uv":[4500,2500]},{"pixel":[950,570],"uv":[4500,100]},{"pixel":[80,590],"uv":[500,100]}]}
+```
+
+With only `id`, the command reports the image and any conflict. Supply `opacity` (0 to 1), a new `path`, or replacement
+`controls` to edit it. Each placement follows its host. Removing a face by editing the host leaves the placement in conflict.
+Deleting the host removes its images. Splitting a wall keeps a photo on the part it covers. A photo that crosses
+the split stays on both parts, each with its own clipped placement. With a missing file both parts keep the link
+until the photo can be restored. The photo respects openings and occlusion, and picking through it in a section or 3D
+view still reaches the host. A 3D view displaying the photo uses software rendering.
+
+Only the link, face, reference pairs and opacity are saved. Keep the photo in the same relative location when moving or
+sharing the project. If the photo is missing, the project still opens and lists the unresolved image. Restore the file
+and reopen the project or choose a replacement. IFC export omits the photos and reports the number of placements omitted.

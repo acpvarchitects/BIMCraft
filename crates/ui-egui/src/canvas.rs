@@ -4488,6 +4488,7 @@ impl BimApp {
             | Tool::WallFaceShape(..)
             | Tool::SurveyArea
             | Tool::FaceLinework
+            | Tool::FaceImage
             | Tool::Unroll
             | Tool::PlaceFaceDxf(_) => {}
             // An endpoint or a reference under the cursor joins the dimension; a click away from them places it, laid as

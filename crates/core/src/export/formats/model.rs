@@ -42,8 +42,14 @@ impl Format for Ifc {
         &[Takes::Model]
     }
     fn omissions(&self, items: &[Prepared]) -> Vec<Omission> {
-        let count = model(items).map_or(0, |m| m.rare("facelinework").len());
-        if count == 0 { Vec::new() } else { vec![Omission { category: "facelinework".into(), format: self.label().into(), count }] }
+        let Ok(m) = model(items) else { return Vec::new() };
+        ["facelinework", "faceimage"]
+            .into_iter()
+            .filter_map(|category| {
+                let count = m.rare(category).len();
+                (count > 0).then(|| Omission { category: category.into(), format: self.label().into(), count })
+            })
+            .collect()
     }
     fn write(&self, items: &[Prepared], options: &Options, _: &Ctx) -> Result<Vec<Out>, String> {
         Ok(vec![Out { suffix: None, bytes: crate::ifc::export_as(model(items)?, options.ifc_origin, self.0).into_bytes() }])

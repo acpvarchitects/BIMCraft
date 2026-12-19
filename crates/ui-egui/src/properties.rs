@@ -2859,6 +2859,7 @@ impl BimApp {
                     match model.elements.get(id) {
                         Some(Element::SurveyArea(area)) => self.survey_properties(ui, &model, id, area),
                         Some(Element::FaceLinework(item)) => self.face_linework_properties(ui, &model, id, item),
+                        Some(Element::FaceImage(image)) => self.face_image_properties(ui, &model, id, image),
                         _ => {}
                     }
                     self.stair_turns(ui, &model, id);

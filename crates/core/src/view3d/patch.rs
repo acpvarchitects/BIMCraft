@@ -37,6 +37,9 @@ impl Scene {
         }
         // A patch has only opaque and translucent passes. Ink needs the whole scene's separate overlay pass.
         // Numbers past a card's planes and copies also require the whole scene numbered again.
+        if !self.face_images.is_empty() || after.rare("faceimage").into_iter().next().is_some() {
+            return Patched::Whole;
+        }
         if self.table.next > u32::MAX as usize / 4 || self.tris.par_any_unplaced(|t| t.face_ink()) {
             return Patched::Whole;
         }
@@ -99,6 +102,7 @@ impl Scene {
         let scene = Scene {
             tris,
             incomplete_face_linework: BTreeSet::new(),
+            face_images: BTreeMap::new(),
             planes,
             smooth,
             faces: Arc::new(faces),

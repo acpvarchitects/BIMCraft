@@ -3712,6 +3712,7 @@ macro_rules! visit_refs {
             // Its survey is a library entry, named: no element.
             Element::SurveyArea(a) => f(& $($m)? a.host),
             Element::FaceLinework(a) => f(& $($m)? a.host),
+            Element::FaceImage(a) => f(& $($m)? a.host),
         }
     }};
 }
@@ -4147,6 +4148,8 @@ pub enum Element {
     SurveyArea(crate::survey_area::SurveyArea),
     /// A set of curves drawn on a model face in that face's coordinates.
     FaceLinework(crate::face_linework::FaceLinework),
+    /// A photo beside the project, positioned by pairs of image pixels and points on a host face.
+    FaceImage(crate::face_image::FaceImage),
 }
 
 impl Element {
@@ -4430,6 +4433,7 @@ impl Element {
             Element::ProjectInfo(_) => crate::project_info::CATEGORY,
             Element::SurveyArea(_) => "surveyarea",
             Element::FaceLinework(_) => "facelinework",
+            Element::FaceImage(_) => "faceimage",
             Element::Schedule(_) => "schedule",
             Element::View3D(_) => "view3d",
             Element::PlanView(_) => "planview",
@@ -9719,6 +9723,9 @@ impl Model {
             Element::FaceLinework(a) => {
                 self.elements.get(a.host).filter(|h| crate::face::FaceId::HOSTS.contains(&h.category())).and_then(|h| self.level_of(h))
             }
+            Element::FaceImage(a) => {
+                self.elements.get(a.host).filter(|h| crate::face::FaceId::HOSTS.contains(&h.category())).and_then(|h| self.level_of(h))
+            }
             // Notes and spot elevations in a level's plan.
             // Notes, annotation symbols and spot elevations in a level's plan.
             Element::Text(Note { view, .. })
@@ -14525,6 +14532,7 @@ impl Model {
             }
             Element::SurveyArea(a) => crate::survey_area::check(self, &who, a)?,
             Element::FaceLinework(a) => crate::face_linework::check(self, &who, a)?,
+            Element::FaceImage(a) => crate::face_image::check(self, &who, a)?,
             Element::ProjectInfo(info) => {
                 info.check(&who)?;
                 if let Some(k) =
