@@ -323,6 +323,7 @@ fn a_georeference_needs_no_coordinate_reference_system() {
 
 #[test]
 fn coordinates_share_0_12s_format_20_and_a_file_of_19_needs_no_step() {
+    const { assert!(crate::model::FORMAT >= 20) };
     let mut s = Session::new();
     run(&mut s, "georeference", json!({"crs": "EPSG:31983", "eastings": 1000.0}));
     let mut v: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
@@ -645,9 +646,11 @@ fn rotate_project_north_turns_the_whole_sample_house() {
     let r = run(&mut s, "rotate_project_north", json!({"true_north": true}));
     let turned = r["rotated"].as_array().unwrap().len();
     assert_eq!(s.model.elements.len(), before);
-    // All but the levels, sheets, schedules and 3D views, which have no place in plan of their own.
+    // All but the levels, sheets and their title blocks, schedules and 3D views, which have no place in plan of their own.
     use crate::model::Element as E;
-    let fixed = s.model.elements.values().filter(|e| matches!(e, E::Level(_) | E::Sheet(_) | E::Schedule(_) | E::View3D(_))).count();
+    let paper =
+        |e: &E| matches!(e, E::Level(_) | E::Sheet(_) | E::Schedule(_) | E::View3D(_)) || s.model.parameter_category(e) == "titleblock";
+    let fixed = s.model.elements.values().filter(|e| paper(e)).count();
     assert_eq!(turned + fixed, before, "{turned} turned, {fixed} fixed");
     run(&mut s, "rotate_project_north", json!({"angle": -23.5}));
 }

@@ -108,7 +108,7 @@ impl BimApp {
         self.dividing = Some(Dividing { parts, face: None, levels: Vec::new(), gap: "0".into(), depth: String::new(), was, edit: false });
         self.tool = Tool::Modify;
         self.open_sheet(Sheet::View3D);
-        self.status = Status { text: t(PICK_FACE).into(), error: false };
+        self.status = Status { text: t(PICK_FACE).into(), error: false, folders: Vec::new() };
     }
 
     /// Edit Division on `part`: its sketch on the face it was drawn on, its Gap and Depth as they were; a division with no
@@ -126,7 +126,7 @@ impl BimApp {
         self.open_sheet(Sheet::View3D);
         match face {
             Some(f) => self.sketch_on(f, None, drawn.lines),
-            None => self.status = Status { text: t(PICK_FACE).into(), error: false },
+            None => self.status = Status { text: t(PICK_FACE).into(), error: false, folders: Vec::new() },
         }
     }
 
@@ -156,7 +156,7 @@ impl BimApp {
             })
         };
         let Some(face) = face.filter(theirs) else {
-            self.status = Status { text: t(NOT_THEIRS).into(), error: true };
+            self.status = Status { text: t(NOT_THEIRS).into(), error: true, folders: Vec::new() };
             return;
         };
         let level = bimcraft_core::workplane::Frame { origin: face.at.map(f64::round), normal: face.normal };
@@ -249,7 +249,7 @@ impl BimApp {
         };
         let (Some(gap), Some(depth)) = (gap, depth) else {
             let text = t("Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through.");
-            self.status = Status { text: text.into(), error: true };
+            self.status = Status { text: text.into(), error: true, folders: Vec::new() };
             return;
         };
         let lines: Vec<Curve> = sketch.into_iter().flat_map(|(_, sk)| sk.lines.iter().map(|l| l.curve.clone())).collect();
@@ -261,7 +261,7 @@ impl BimApp {
                 match drawn::redivided(&had, face, &lines, gap, depth) {
                     Ok(recipe) => recipe,
                     Err(e) => {
-                        self.status = Status { text: e, error: true };
+                        self.status = Status { text: e, error: true, folders: Vec::new() };
                         return;
                     }
                 }
@@ -294,7 +294,7 @@ impl BimApp {
                 self.forget_picks();
                 self.status = Status::default();
             }
-            Err(e) => self.status = Status { text: e, error: true },
+            Err(e) => self.status = Status { text: e, error: true, folders: Vec::new() },
         }
     }
 

@@ -40,7 +40,7 @@ ceiling's layer under its structure, its plaster, the underside, the face it sho
 has a volume and no area. `part_layer`, `part_material` (its own, else its layer's, else its host's structure's),
 `part_thickness`, `parts_of`, `part_divisions` and `part_state` (all of it at once) give the rest. A material may say how heavy
 it is and how it carries and holds heat (`Material::density`, kg/m³, `conductivity`, W/(m·K), `specific_heat`, J/(kg·K); the
-`material` command, each null for not said, written to a file only when said): a part made of it then shows them, its
+`material` command, null clears a value, and zero also clears density): a part made of it then shows them, its
 `mass_kg` (density by its net volume) and, one layer of one material, its `thermal_resistance` (its thickness in metres over
 the conductivity, m²·K/W).
 
@@ -152,7 +152,8 @@ by; a part divided by hand (`parent` without `piece`) comes back whole.
 
 ## The file
 
-Parts are elements (category `part`) since `FORMAT` 21. A BIMCraft that reads up to 20 refuses such a file as a newer one's,
+The heritage branch introduced Parts as elements (category `part`) in format 21. The merged editor reads those files
+and saves format 22. Keep the original file if you still need to open it in a format 21 editor. A BIMCraft that reads up to 20 refuses such a file as a newer one's,
 rather than leaving the parts out and dropping them when it saves. A project parameter for parts names the category `part`.
 Builds of the heritage fork kept parts under a top-level `parts` key in a file of 18; that key is one this BIMCraft doesn't
 know, so it leaves it out and names it (`left_out`).

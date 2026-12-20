@@ -30,6 +30,15 @@ pub(crate) fn problems(f: &Family, has_material: &dyn Fn(&str) -> bool) -> (Vec<
             .filter(|p| p.reporting && !f.dimensions.iter().any(|d| d.label.as_deref() == Some(p.name.as_str())))
             .map(|p| format!("parameter `{}` reports no dimension: it holds its value", p.name)),
     );
+    // One reported by more than one dimension (a file from before that was refused) reads the last.
+    warnings.extend(f.reported_twice().into_iter().map(|(name, dims)| {
+        let all: Vec<String> = dims.iter().map(|k| (k + 1).to_string()).collect();
+        format!(
+            "parameter `{name}` is reported by dimensions {}: it reads dimension {}, the last; a reporting parameter is one dimension's",
+            all.join(", "),
+            dims.last().map_or(0, |k| k + 1)
+        )
+    }));
     (errors, warnings)
 }
 
@@ -41,6 +50,13 @@ pub(crate) fn problems(f: &Family, has_material: &dyn Fn(&str) -> bool) -> (Vec<
 /// has no parameter of, and the ones that read words. `Wall Thickness`, the wall's own, counts as one of a door's or a
 /// window's; no other family's formulas may say it.
 fn formulas(f: &Family, out: &mut Vec<String>) {
+    // A family type parameter's formula reads others of its kind (T24): `Family::check` says what it may pick.
+    let choosing: BTreeSet<String> = f
+        .parameters
+        .iter()
+        .filter(|p| p.kind == Kind::FamilyType && p.formula.is_some())
+        .map(|p| format!("parameter `{}`", p.name))
+        .collect();
     for (who, formula) in every_formula(f) {
         // A formula longer than what it may be is `Family::check`'s to count, not read again here.
         if formula.chars().count() > MAX_FORMULA {
@@ -52,7 +68,12 @@ fn formulas(f: &Family, out: &mut Vec<String>) {
                 for n in found {
                     if !known(f, &n) {
                         out.push(format!("{who}: formula `{formula}`: {}", not_a_parameter(&n, &f.parameters)));
-                    } else if let Some(p) = f.parameters.iter().find(|p| p.name == n && p.kind.text() && p.kind != Kind::Material) {
+                    } else if let Some(p) = f
+                        .parameters
+                        .iter()
+                        .find(|p| p.name == n && p.kind.text() && p.kind != Kind::Material)
+                        .filter(|p| !(p.kind == Kind::FamilyType && choosing.contains(&who)))
+                    {
                         // Words a formula can't read; a material's name is refused where it is worked out, as it always was.
                         out.push(format!("{who}: formula `{formula}` reads `{n}`, which is {}: a formula reads numbers", p.kind.said()));
                     }
@@ -64,7 +85,7 @@ fn formulas(f: &Family, out: &mut Vec<String>) {
 
 /// Whether a formula of `f` may say `name`: one of its parameters, or a door's or a window's `Wall Thickness`.
 fn known(f: &Family, name: &str) -> bool {
-    f.parameters.iter().any(|p| p.name == name) || (f.category.hosted() && name == WALL)
+    f.reads(name)
 }
 
 /// Each name a formula of `f` says that isn't one of its parameters: the formula, the name, and what holds it.
@@ -130,8 +151,12 @@ pub(crate) fn every_formula(f: &Family) -> Vec<(String, &str)> {
             out.push((format!("parameter `{}`", p.name), formula.as_str()));
         }
     }
+    for e in f.profile.iter().flat_map(super::sketch::FormLine::exprs) {
+        add(&mut out, &|| "its profile".to_string(), e);
+    }
     for (i, form) in f.forms.iter().enumerate() {
-        let exprs = form.sketch_exprs().chain([&form.from, &form.to]).chain(&form.visible);
+        let used = form.sweep.iter().flat_map(|s| s.family.iter()).flat_map(super::profile::ProfileUse::exprs);
+        let exprs = form.sketch_exprs().chain([&form.from, &form.to]).chain(&form.visible).chain(used);
         for e in exprs {
             add(&mut out, &|| format!("form {}", i + 1), e);
         }
@@ -146,7 +171,8 @@ pub(crate) fn every_formula(f: &Family) -> Vec<(String, &str)> {
             .chain(&sym.visible)
             .chain(sym.arc.iter().flat_map(|c| c.centre.iter().chain([&c.radius, &c.from, &c.to])))
             .chain(label)
-            .chain(dot);
+            .chain(dot)
+            .chain(sym.fill.iter().flat_map(super::Fill::exprs));
         for e in exprs {
             add(&mut out, &|| format!("symbol {}", i + 1), e);
         }
@@ -180,7 +206,7 @@ pub(crate) fn every_formula(f: &Family) -> Vec<(String, &str)> {
     out
 }
 
-/// What the forms' boxes say, over every type: a void that reaches no solid before it (but a door's or a window's, which
+/// What the forms' boxes say, over every type: a void that reaches none of its targets (but a door's or a window's, which
 /// cuts its wall), a door's or
 /// a window's form wholly outside the opening it stands in, one thicker than the wall it's in, and
 /// a plan with nothing drawn on it. A fault every type has is one warning naming all of them.
@@ -197,6 +223,7 @@ fn geometry(f: &Family, out: &mut Vec<String>) {
     if f.check_pivots().is_err() {
         return;
     }
+    let cutters: Vec<_> = (0..f.forms.len()).map(|i| f.cutters(i)).collect();
     let mut faults: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for ty in f.types.keys() {
         // A type whose formulas don't work out has `Family::check`'s error to say so; its geometry is beyond telling.
@@ -207,7 +234,8 @@ fn geometry(f: &Family, out: &mut Vec<String>) {
         let wall = number(&values, WALL).unwrap_or(DEFAULT_WALL);
         for void in shapes.iter().filter(|s| s.void) {
             let cuts = f.forms.get(void.index).map(super::Form::cuts).unwrap_or_default();
-            let cut = cuts.forms() && shapes.iter().any(|solid| !solid.void && solid.index < void.index && void.over(solid));
+            let cut =
+                cuts.forms() && shapes.iter().any(|solid| !solid.void && cutters[solid.index].contains(&void.index) && void.over(solid));
             // A door's or a window's cuts its wall ([`Family::host_voids`]), where it reaches it, unless it cuts the forms alone.
             let host = f.category.hosted() && cuts.host();
             // A work plane-based family's cuts the face it is placed on ([`Family::face_voids`]), where it reaches it.

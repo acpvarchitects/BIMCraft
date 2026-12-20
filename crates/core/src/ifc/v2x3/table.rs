@@ -2,7 +2,7 @@
 
 use super::Row;
 
-pub(super) static ROWS: [Row; 299] = [
+pub(super) static ROWS: [Row; 307] = [
     Row { from: "IFCACTUATOR", to: "IFCDISTRIBUTIONCONTROLELEMENT", count: 9, kind: 'E', attributes: &[] },
     Row {
         from: "IFCACTUATORTYPE",
@@ -255,6 +255,20 @@ pub(super) static ROWS: [Row; 299] = [
             "CONTROLDAMPER FIREDAMPER SMOKEDAMPER FIRESMOKEDAMPER BACKDRAFTDAMPER RELIEFDAMPER BLASTDAMPER GRAVITYDAMPER GRAVITYRELIEFDAMPER BALANCINGDAMPER FUMEHOODEXHAUST USERDEFINED NOTDEFINED",
         )],
     },
+    Row {
+        from: "IFCDERIVEDUNIT",
+        to: "IFCDERIVEDUNIT",
+        count: 3,
+        kind: '-',
+        attributes: &[
+            (0, true, ""),
+            (
+                1,
+                true,
+                "ANGULARVELOCITYUNIT COMPOUNDPLANEANGLEUNIT DYNAMICVISCOSITYUNIT HEATFLUXDENSITYUNIT INTEGERCOUNTRATEUNIT ISOTHERMALMOISTURECAPACITYUNIT KINEMATICVISCOSITYUNIT LINEARVELOCITYUNIT MASSDENSITYUNIT MASSFLOWRATEUNIT MOISTUREDIFFUSIVITYUNIT MOLECULARWEIGHTUNIT SPECIFICHEATCAPACITYUNIT THERMALADMITTANCEUNIT THERMALCONDUCTANCEUNIT THERMALRESISTANCEUNIT THERMALTRANSMITTANCEUNIT VAPORPERMEABILITYUNIT VOLUMETRICFLOWRATEUNIT ROTATIONALFREQUENCYUNIT TORQUEUNIT MOMENTOFINERTIAUNIT LINEARMOMENTUNIT LINEARFORCEUNIT PLANARFORCEUNIT MODULUSOFELASTICITYUNIT SHEARMODULUSUNIT LINEARSTIFFNESSUNIT ROTATIONALSTIFFNESSUNIT MODULUSOFSUBGRADEREACTIONUNIT ACCELERATIONUNIT CURVATUREUNIT HEATINGVALUEUNIT IONCONCENTRATIONUNIT LUMINOUSINTENSITYDISTRIBUTIONUNIT MASSPERLENGTHUNIT MODULUSOFLINEARSUBGRADEREACTIONUNIT MODULUSOFROTATIONALSUBGRADEREACTIONUNIT PHUNIT ROTATIONALMASSUNIT SECTIONAREAINTEGRALUNIT SECTIONMODULUSUNIT SOUNDPOWERUNIT SOUNDPRESSUREUNIT TEMPERATUREGRADIENTUNIT THERMALEXPANSIONCOEFFICIENTUNIT WARPINGCONSTANTUNIT WARPINGMOMENTUNIT USERDEFINED",
+            ),
+        ],
+    },
     Row { from: "IFCDISCRETEACCESSORY", to: "IFCDISCRETEACCESSORY", count: 8, kind: 'E', attributes: &[] },
     Row { from: "IFCDISCRETEACCESSORYTYPE", to: "IFCDISCRETEACCESSORYTYPE", count: 9, kind: 'R', attributes: &[] },
     Row { from: "IFCDISTRIBUTIONCHAMBERELEMENT", to: "IFCDISTRIBUTIONCHAMBERELEMENT", count: 8, kind: 'E', attributes: &[] },
@@ -334,6 +348,17 @@ pub(super) static ROWS: [Row; 299] = [
     },
     Row { from: "IFCELECTRICDISTRIBUTIONBOARD", to: "IFCFLOWCONTROLLER", count: 8, kind: 'E', attributes: &[] },
     Row { from: "IFCELECTRICDISTRIBUTIONBOARDTYPE", to: "", count: 0, kind: '-', attributes: &[] },
+    Row {
+        from: "IFCELECTRICDISTRIBUTIONPOINT",
+        to: "IFCELECTRICDISTRIBUTIONPOINT",
+        count: 10,
+        kind: 'E',
+        attributes: &[(
+            8,
+            true,
+            "ALARMPANEL CONSUMERUNIT CONTROLPANEL DISTRIBUTIONBOARD GASDETECTORPANEL INDICATORPANEL MIMICPANEL MOTORCONTROLCENTRE SWITCHBOARD USERDEFINED NOTDEFINED",
+        )],
+    },
     Row { from: "IFCELECTRICFLOWSTORAGEDEVICE", to: "IFCFLOWSTORAGEDEVICE", count: 8, kind: 'E', attributes: &[] },
     Row {
         from: "IFCELECTRICFLOWSTORAGEDEVICETYPE",
@@ -493,6 +518,7 @@ pub(super) static ROWS: [Row; 299] = [
     Row { from: "IFCFURNISHINGELEMENTTYPE", to: "IFCFURNISHINGELEMENTTYPE", count: 9, kind: 'R', attributes: &[] },
     Row { from: "IFCFURNITURE", to: "IFCFURNISHINGELEMENT", count: 8, kind: 'E', attributes: &[] },
     Row { from: "IFCFURNITURETYPE", to: "IFCFURNITURETYPE", count: 10, kind: 'R', attributes: &[(9, true, "SITE FACTORY NOTDEFINED")] },
+    Row { from: "IFCGENERALMATERIALPROPERTIES", to: "IFCGENERALMATERIALPROPERTIES", count: 4, kind: '-', attributes: &[(0, true, "")] },
     Row {
         from: "IFCGEOGRAPHICELEMENT",
         to: "IFCBUILDINGELEMENTPROXY",
@@ -576,6 +602,7 @@ pub(super) static ROWS: [Row; 299] = [
     Row { from: "IFCMATERIALPROFILE", to: "", count: 0, kind: '-', attributes: &[] },
     Row { from: "IFCMATERIALPROFILESET", to: "", count: 0, kind: '-', attributes: &[] },
     Row { from: "IFCMATERIALPROFILESETUSAGE", to: "", count: 0, kind: '-', attributes: &[] },
+    Row { from: "IFCMATERIALPROPERTIES", to: "", count: 0, kind: '-', attributes: &[] },
     Row { from: "IFCMECHANICALFASTENER", to: "IFCMECHANICALFASTENER", count: 10, kind: 'E', attributes: &[] },
     Row { from: "IFCMECHANICALFASTENERTYPE", to: "IFCMECHANICALFASTENERTYPE", count: 9, kind: 'R', attributes: &[] },
     Row { from: "IFCMEDICALDEVICE", to: "IFCFLOWTERMINAL", count: 8, kind: 'E', attributes: &[] },
@@ -692,6 +719,8 @@ pub(super) static ROWS: [Row; 299] = [
         attributes: &[(9, true, "CIRCULATOR ENDSUCTION SPLITCASE VERTICALINLINE VERTICALTURBINE USERDEFINED NOTDEFINED")],
     },
     Row { from: "IFCQUANTITYAREA", to: "IFCQUANTITYAREA", count: 4, kind: '-', attributes: &[(0, true, ""), (3, true, "")] },
+    Row { from: "IFCQUANTITYLENGTH", to: "IFCQUANTITYLENGTH", count: 4, kind: '-', attributes: &[(0, true, ""), (3, true, "")] },
+    Row { from: "IFCQUANTITYVOLUME", to: "IFCQUANTITYVOLUME", count: 4, kind: '-', attributes: &[(0, true, ""), (3, true, "")] },
     Row {
         from: "IFCRAILING",
         to: "IFCRAILING",
@@ -783,6 +812,7 @@ pub(super) static ROWS: [Row; 299] = [
         kind: 'R',
         attributes: &[(4, true, ""), (5, true, "")],
     },
+    Row { from: "IFCRELCONNECTSELEMENTS", to: "IFCRELCONNECTSELEMENTS", count: 7, kind: 'R', attributes: &[(5, true, ""), (6, true, "")] },
     Row {
         from: "IFCRELCONTAINEDINSPATIALSTRUCTURE",
         to: "IFCRELCONTAINEDINSPATIALSTRUCTURE",
@@ -974,6 +1004,7 @@ pub(super) static ROWS: [Row; 299] = [
     Row { from: "IFCTENDONANCHOR", to: "IFCTENDONANCHOR", count: 9, kind: 'E', attributes: &[] },
     Row { from: "IFCTENDONANCHORTYPE", to: "", count: 0, kind: '-', attributes: &[] },
     Row { from: "IFCTENDONTYPE", to: "", count: 0, kind: '-', attributes: &[] },
+    Row { from: "IFCTHERMALMATERIALPROPERTIES", to: "IFCTHERMALMATERIALPROPERTIES", count: 5, kind: '-', attributes: &[(0, true, "")] },
     Row { from: "IFCTRANSFORMER", to: "IFCENERGYCONVERSIONDEVICE", count: 8, kind: 'E', attributes: &[] },
     Row {
         from: "IFCTRANSFORMERTYPE",

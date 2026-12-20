@@ -8,7 +8,7 @@ use bimcraft_i18n::msg;
 use bimcraft_core::model::{Element, Id, MAX_COORD, MIN_SECTION_BOX, Model, SectionBox};
 use bimcraft_core::render::View;
 use bimcraft_core::view3d::{Camera, P3, box_edges, box_grips};
-use egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Painter, Pos2, Rect, Role, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 use serde_json::json;
 
 use crate::dock::VIEW_SIZE;
@@ -32,10 +32,10 @@ pub(crate) enum Was {
 }
 
 impl BimApp {
-    /// The default 3D view's section box as the project holds it, on or off.
+    /// The section box of the 3D view on screen (a camera view's own, else the default's) as the project holds it, on or off.
     pub(crate) fn section_box(&self) -> Option<SectionBox> {
         let m = &self.session.model;
-        match m.default_3d().and_then(|v| m.elements.get(v)) {
+        match self.active_3d().and_then(|v| m.elements.get(v)) {
             Some(Element::View3D(v)) => v.section_box,
             _ => None,
         }
@@ -47,7 +47,11 @@ impl BimApp {
         if self.sheet != Sheet::View3D {
             self.open_sheet(Sheet::View3D);
         }
-        self.run("section_box", json!({"on": !on}));
+        let mut params = json!({"on": !on});
+        if let Some(v) = self.active_3d() {
+            params["view"] = json!(v);
+        }
+        self.run("section_box", params);
     }
 
     /// The 3D view's Extents in Properties: Section Box, and while it's on where each of its faces is.
@@ -62,7 +66,8 @@ impl BimApp {
         }
         let b = self.section_box();
         let units = self.session.model.units;
-        let view = self.session.model.default_3d().unwrap_or_default();
+        let active = self.active_3d();
+        let view = active.unwrap_or_default();
         let mut set = None;
         crate::properties::grid(ui, "section-box-properties", |ui| {
             let name = t("Section Box");
@@ -70,7 +75,7 @@ impl BimApp {
             let mut on = b.is_some_and(|b| b.on);
             let r = ui.checkbox(&mut on, "");
             // A checkbox without text names itself "" for screen readers: give it its row's name.
-            r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
+            r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
             if r.labelled_by(label.id).on_hover_text(t(TIP)).changed() {
                 set = Some(json!({"on": on}));
             }
@@ -91,13 +96,22 @@ impl BimApp {
                             }
                             set = Some(json!({"min": lo, "max": hi}));
                         }
-                        None => self.status = crate::Status { text: crate::lang::tf("`{}` is not a length", &[typed.trim()]), error: true },
+                        None => {
+                            self.status = crate::Status {
+                                text: crate::lang::tf("`{}` is not a length", &[typed.trim()]),
+                                error: true,
+                                folders: Vec::new(),
+                            }
+                        }
                     }
                 }
                 ui.end_row();
             }
         });
-        if let Some(p) = set {
+        if let Some(mut p) = set {
+            if let Some(v) = active {
+                p["view"] = json!(v);
+            }
             self.run("section_box", p);
         }
     }

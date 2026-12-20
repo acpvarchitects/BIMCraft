@@ -73,7 +73,7 @@ fn in_3d(h: &Harness<BimApp>, pictures: &Pictures, p: [f64; 3]) -> (Color32, egu
     let img = kept(h, pictures, "family-preview");
     let preview = editor(h).drawn_3d().expect("drawn");
     let (x, y, _) = preview.cam.project(p);
-    (img.pixels[y as usize * img.size[0] + x as usize], preview.screen(h.state().view_rect, p))
+    (img.pixels()[y as usize * img.resolution()[0] + x as usize], preview.screen(h.state().view_rect, p))
 }
 
 /// How much bluer than red a colour is: the selection's and the hover colours are blue.
@@ -145,13 +145,12 @@ fn a_reference_plane_or_line_selected_in_a_plan_is_drawn_in_3d_in_the_selection_
     let on_line = [0.0, -350.0, 0.0];
     let (plane, line) = (in_3d(&h, &pictures, on_plane).0, in_3d(&h, &pictures, on_line).0);
     let edge = editor(&h).planes.iter().find(|p| p.name == "Edge").unwrap().guid;
-    ed_mut(&mut h).views.plane = Some(edge);
+    ed_mut(&mut h).select_only(crate::editor::select_box::Picked::Plane(edge));
     h.run();
     assert!(blue(in_3d(&h, &pictures, on_plane).0) > blue(plane) + 20, "Edge drawn where it is");
     assert_eq!(in_3d(&h, &pictures, on_line).0, line);
     let guid = editor(&h).lines[0].guid;
-    ed_mut(&mut h).views.plane = None;
-    ed_mut(&mut h).views.line = Some(guid);
+    ed_mut(&mut h).select_only(crate::editor::select_box::Picked::Line(guid));
     h.run();
     assert!(blue(in_3d(&h, &pictures, on_line).0) > blue(line) + 20, "the line drawn where it is");
     assert_eq!(in_3d(&h, &pictures, on_plane).0, plane, "Edge let go");
@@ -162,7 +161,7 @@ fn in_project(h: &Harness<BimApp>, pictures: &Pictures, p: [f64; 3]) -> Color32 
     let img = kept(h, pictures, "view3d");
     let cam = h.state().orbit.camera.expect("the 3D view shown");
     let (x, y, _) = cam.project(p);
-    img.pixels[y as usize * img.size[0] + x as usize]
+    img.pixels()[y as usize * img.resolution()[0] + x as usize]
 }
 
 /// The project of `script` in its 3D view, its pictures kept.
@@ -171,6 +170,8 @@ fn project(script: &str) -> (Harness<'static, BimApp>, Pictures) {
     s.script(script).unwrap();
     let pictures = Pictures::default();
     let mut h = Harness::builder()
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
         .with_size([1600.0, 1000.0])
         .with_max_steps(32)
         .renderer(pictures.clone())
@@ -268,13 +269,12 @@ fn p1_pictures() {
     save(&mut h, "family-hover");
     h.hover_at(h.state().view_rect.min + vec2(5.0, 300.0));
     let edge = editor(&h).planes.iter().find(|p| p.name == "Edge").unwrap().guid;
-    ed_mut(&mut h).views.plane = Some(edge);
+    ed_mut(&mut h).select_only(crate::editor::select_box::Picked::Plane(edge));
     save(&mut h, "family-plane");
     let line = editor(&h).lines[0].guid;
-    ed_mut(&mut h).views.plane = None;
-    ed_mut(&mut h).views.line = Some(line);
+    ed_mut(&mut h).select_only(crate::editor::select_box::Picked::Line(line));
     save(&mut h, "family-line");
-    ed_mut(&mut h).views.line = None;
+    ed_mut(&mut h).let_everything_go();
     ed_mut(&mut h).select_nested(Some(0));
     dark(&mut h);
     save(&mut h, "family-nested-dark");
@@ -310,6 +310,8 @@ fn a_click_where_a_wall_hides_the_work_plane_s_patch_is_the_wall_s() {
 fn a_door_s_form_selected_in_3d_is_tinted_where_it_stands_in_the_wall_and_nothing_else_changes() {
     let pictures = Pictures::default();
     let mut h = Harness::builder()
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
         .with_size([1600.0, 1200.0])
         .with_max_steps(32)
         .renderer(pictures.clone())
@@ -321,8 +323,8 @@ fn a_door_s_form_selected_in_3d_is_tinted_where_it_stands_in_the_wall_and_nothin
     ed_mut(&mut h).select_form(1);
     h.run();
     let after = kept(&h, &pictures, "family-preview");
-    let changed: Vec<usize> = (0..before.pixels.len()).filter(|&i| before.pixels[i] != after.pixels[i]).collect();
+    let changed: Vec<usize> = (0..before.pixels().len()).filter(|&i| before.pixels()[i] != after.pixels()[i]).collect();
     assert!(changed.len() > 200, "the form tinted: {} pixels", changed.len());
-    let bluer = changed.iter().filter(|&&i| blue(after.pixels[i]) > blue(before.pixels[i])).count();
+    let bluer = changed.iter().filter(|&&i| blue(after.pixels()[i]) > blue(before.pixels()[i])).count();
     assert!(bluer * 100 >= changed.len() * 98, "all of it toward the selection's colour: {bluer} of {}", changed.len());
 }

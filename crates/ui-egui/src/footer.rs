@@ -13,8 +13,8 @@ use bimcraft_core::engine::Session;
 use bimcraft_core::graphics::{self, ANNOTATION, Detail, Group, MODEL, VisualStyle};
 use bimcraft_core::model::{Element, Id, Model};
 use egui::{
-    Color32, FontId, Frame, Key, Margin, Popup, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Color32, FontId, Frame, Key, Margin, Popup, Rect, Response, RichText, Role, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 use serde_json::{Value, json};
 
@@ -39,7 +39,7 @@ pub(crate) struct Temp {
 }
 
 impl Temp {
-    fn hides(&self) -> bool {
+    pub(crate) fn hides(&self) -> bool {
         !self.elements.is_empty() || !self.categories.is_empty()
     }
 }
@@ -60,10 +60,7 @@ pub(crate) fn menu_button(ui: &mut Ui, label: &str, shown: &str, tip: &str, set_
     ui.add_enabled_ui(set_by.is_none(), |ui| {
         let (rect, r) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, 25.0), Sense::click());
         let enabled = ui.is_enabled();
-        r.widget_info(|| WidgetInfo {
-            current_text_value: Some(shown.to_string()),
-            ..WidgetInfo::labeled(WidgetType::Button, enabled, label)
-        });
+        r.widget_info(|| WidgetInfo { current_text_value: Some(shown.to_string()), ..WidgetInfo::labeled(Role::Button, enabled, label) });
         let p = ui.painter();
         if r.hovered() {
             p.rect_filled(rect, 4.0, pal().hover_fill);
@@ -103,7 +100,7 @@ fn shadowed(base: &Arc<Model>, sheet: Sheet, three_d: Option<Id>, temp: &Temp) -
         Sheet::View3D => (three_d.map_or_else(|| json!("{3D}"), |id| json!(id)), three_d.or_else(|| base.default_3d())),
         Sheet::Paper(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) => return Ok(Arc::clone(base)),
     };
-    let drawn = |id: &Id| base.elements.get(id).is_some_and(|e| graphics::drawn(e.category()));
+    let drawn = |id: &Id| base.elements.get(id).is_some_and(|e| graphics::draws(base, e));
     let mut p = json!({
         "view": view,
         "hide_elements": temp.elements.iter().copied().filter(drawn).collect::<Vec<_>>(),
@@ -170,24 +167,16 @@ impl BimApp {
             }
             Err(e) => {
                 self.temporary.remove(&self.sheet);
-                self.status = Status { text: e, error: true };
+                self.status = Status { text: e, error: true, folders: Vec::new() };
                 base
             }
         }
     }
 
     /// The project with what its links build, which its views draw and snap to; the project itself where it links nothing.
-    /// Made again only when the project changes.
+    /// Kept by the session, and brought up to date by what an edit changed.
     fn linked_model(&mut self) -> Arc<Model> {
-        let model = Arc::clone(&self.session.model);
-        if let Some((from, seen)) = &self.seen
-            && Arc::ptr_eq(from, &model)
-        {
-            return Arc::clone(seen);
-        }
-        let seen = bimcraft_core::link::seen(&model);
-        self.seen = Some((model, Arc::clone(&seen)));
-        seen
+        self.session.seen()
     }
 
     /// Temporary Hide Element (HH), or with `category`, Hide Category (HC), of what is selected.
@@ -211,10 +200,7 @@ impl BimApp {
             true => {
                 (BTreeSet::new(), MODEL.iter().chain(&ANNOTATION).filter(|c| !categories.contains(**c)).map(|c| c.to_string()).collect())
             }
-            false => (
-                m.elements.iter().filter(|(id, e)| graphics::drawn(e.category()) && kept(id)).map(|(id, _)| *id).collect(),
-                BTreeSet::new(),
-            ),
+            false => (m.elements.iter().filter(|(id, e)| graphics::draws(m, e) && kept(id)).map(|(id, _)| *id).collect(), BTreeSet::new()),
         };
         self.selection.clear();
     }
@@ -223,13 +209,13 @@ impl BimApp {
     fn temp_picked(&mut self) -> Option<(BTreeSet<Id>, BTreeSet<&'static str>)> {
         let m = Arc::clone(&self.session.model);
         let elements: BTreeSet<Id> =
-            self.selection.iter().copied().filter(|id| m.elements.get(id).is_some_and(|e| graphics::drawn(e.category()))).collect();
+            self.selection.iter().copied().filter(|id| m.elements.get(id).is_some_and(|e| graphics::draws(&m, e))).collect();
         if self.graphic_view().is_none() {
-            self.status = Status { text: t("This view has no graphics to override.").to_string(), error: true };
+            self.status = Status { text: t("This view has no graphics to override.").to_string(), error: true, folders: Vec::new() };
             return None;
         }
         if elements.is_empty() {
-            self.status = Status { text: t("select what to hide or isolate first").into(), error: true };
+            self.status = Status { text: t("select what to hide or isolate first").into(), error: true, folders: Vec::new() };
             return None;
         }
         let categories = elements.iter().filter_map(|id| m.elements.get(id)).map(|e| graphics::category_of(&m, e)).collect();
@@ -272,6 +258,26 @@ impl BimApp {
         self.run("graphics", json!({"view": view, "categories": {graphics::SCANS[0]: {"projection": {"fill": fill}}}}));
     }
 
+    /// Point Cloud Colours: what the view colours its point clouds by (Revit's Color Mode), the category's override. Normal takes
+    /// the mode away; the heights an elevation's ramp runs between stay. One `graphics` command, one undo step.
+    fn scan_colour_menu(&mut self, ui: &mut Ui, set_by: Option<&str>) {
+        let Some(view) = self.graphic_view() else { return };
+        let now = self.graphics_shown().categories.get(graphics::SCANS[0]).and_then(|o| o.scan);
+        let tip = msg!("Point Cloud Colours: draw this view's scans in their own colours, by their height, or by their intensity");
+        let r = menu_button(ui, msg!("Point Cloud Colours"), crate::clouds::scan_mode_name(now), tip, set_by);
+        Popup::menu(&r).show(|ui| {
+            for (by, name) in crate::clouds::SCAN_MODES {
+                if ui.selectable_label(now.map(|c| c.by).unwrap_or_default() == by, t(name)).clicked() {
+                    let scan = match by {
+                        graphics::ScanBy::Normal => Value::Null,
+                        _ => json!({"by": by}),
+                    };
+                    self.run("graphics", json!({"view": view, "categories": {graphics::SCANS[0]: {"scan": scan}}}));
+                }
+            }
+        });
+    }
+
     /// Whether the view fills its point clouds with a colour, whoever set it. That is the category's override, which a scan's own
     /// (or a view filter's) comes after: a scan with its own colour is lit here and keeps it.
     fn scans_filled(&self) -> bool {
@@ -309,7 +315,10 @@ impl BimApp {
                         Some(n) => {
                             self.run("scale", json!({"view": view, "scale": n}));
                         }
-                        None => self.status = Status { text: tf("`{}` is not a scale", &[self.scale_text.trim()]), error: true },
+                        None => {
+                            self.status =
+                                Status { text: tf("`{}` is not a scale", &[self.scale_text.trim()]), error: true, folders: Vec::new() }
+                        }
                     }
                     ui.close();
                 }
@@ -335,7 +344,11 @@ impl BimApp {
             let view = self.active_3d().map_or_else(|| json!("{3D}"), |id| json!(id));
             self.run("visual_style", json!({"view": view, "style": style.name()}));
         } else {
-            self.status = Status { text: t("visual styles are for the 3D view: open it from the Project Browser").into(), error: true };
+            self.status = Status {
+                text: t("visual styles are for the 3D view: open it from the Project Browser").into(),
+                error: true,
+                folders: Vec::new(),
+            };
         }
     }
 
@@ -354,12 +367,22 @@ impl BimApp {
             true => (card.outer_margin(0), Frame::NONE),
             false => (Frame::NONE, card),
         };
-        let (id, over) = (egui::Id::new(("view-control", self.sheet)), self.view_rect);
+        let (id, over) = (egui::Id::unique(("view-control", self.sheet)), self.view_rect);
         // How tall the card is: a row, or more where the view is narrower than the bar.
+        let held = id.with("card");
         let mut controls = |ui: &mut Ui| {
-            card.show(ui, |ui| {
-                // Onto a second row where the view is narrower than the bar, never under the palettes beside it.
-                ui.horizontal_wrapped(|ui| {
+            // The card as it stood last frame takes the presses and drags over it before its buttons take their clicks: a
+            // button senses clicks only, so a press on it, or between them, would otherwise go to the view under the card as
+            // a drag, and its release be a click on the view, which clears the selection the bar's menus act on.
+            // Per layer: a view floated in a window of its own draws its bar there. Not a tab stop: it is no control.
+            let held = held.with(ui.layer_id());
+            if let Some(r) = ui.ctx().data(|d| d.get_temp::<Rect>(held)) {
+                let _ = ui.interact(r, held.with("over"), egui::Sense::CLICK | egui::Sense::DRAG);
+            }
+            let shown = card
+                .show(ui, |ui| {
+                    // Onto a second row where the view is narrower than the bar, never under the palettes beside it.
+                    ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     match (self.graphic_view(), self.sheet == Sheet::View3D) {
                         (Some(view), false) => self.scale_and_detail(ui, &view),
@@ -393,6 +416,7 @@ impl BimApp {
                                 }
                             });
                             self.work_plane_button(ui);
+                            self.fly_button(ui);
                             ui.separator();
                         }
                         _ => {}
@@ -488,13 +512,14 @@ impl BimApp {
                                 small_button(ui, Icon::PointCloud, "High Contrast Point Clouds", filled, tip)
                             })
                             .inner;
-                        let r = match set_by {
-                            Some(template) => r.on_disabled_hover_text(controlled_note(&template)),
+                        let r = match &set_by {
+                            Some(template) => r.on_disabled_hover_text(controlled_note(template)),
                             None => r,
                         };
                         if r.clicked() {
                             self.toggle_scan_contrast();
                         }
+                        self.scan_colour_menu(ui, set_by.as_deref());
                     }
                     if temp.hides() || temp.reveal {
                         ui.add_space(8.0);
@@ -506,10 +531,11 @@ impl BimApp {
                     self.agents_indicator(ui);
                     self.cowork_indicator(ui);
                 })
-            })
-            .response
-            .rect
-            .height()
+                })
+                .response
+                .rect;
+            ui.ctx().data_mut(|d| d.insert_temp(held, shown));
+            shown.height()
         };
         if compact {
             egui::Panel::bottom(id).frame(panel).show_separator_line(false).show(ui, controls);
@@ -529,7 +555,7 @@ impl BimApp {
         if crate::style::compact() || self.graphic_view().is_none() {
             return 0.0;
         }
-        let tall = ctx.data(|d| d.get_temp::<f32>(egui::Id::new(("view-control", self.sheet)).with("tall")));
+        let tall = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique(("view-control", self.sheet)).with("tall")));
         tall.unwrap_or(crate::FLOATING_CARD) + f32::from(crate::style::gap())
     }
 

@@ -613,7 +613,7 @@ pub(crate) fn json(m: &Model, id: Id, p: &BuildingPart, extra: &mut Map<String, 
                 extra.insert((*key).into(), json!(v));
             }
         }
-        if let Some(density) = x.density.filter(|_| divisions.is_empty() && state.conflict.is_none()) {
+        if let Some(density) = x.known_density().filter(|_| divisions.is_empty() && state.conflict.is_none()) {
             extra.insert("mass_kg".into(), json!(millionth(density * state.net_volume / 1e9)));
         }
         if let (Some(conductivity), Some(t), Some(_)) = (x.conductivity, state.thickness, state.layer) {

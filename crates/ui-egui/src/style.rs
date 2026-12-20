@@ -10,7 +10,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use egui::epaint::text::VariationCoords;
+use bimcraft_i18n::msg;
 use egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin, Shadow, Stroke, TextStyle, Theme,
     ThemePreference, Ui, vec2,
@@ -401,6 +401,105 @@ pub fn canvas_pal() -> &'static Palette {
     if canvas_dark() { &DARK } else { &CANVAS_LIGHT }
 }
 
+/// The colours what is selected or hovered is lit in where it is drawn: on a sheet the paper's, which is white whatever the
+/// canvas is (#568), so [`CANVAS_LIGHT`]; elsewhere [`canvas_pal`].
+pub fn lit_pal(paper: bool) -> &'static Palette {
+    if paper { &CANVAS_LIGHT } else { canvas_pal() }
+}
+
+/// The guide and live-drawing ink, which follows the drawing's ground rather than the interface's: plum on a light paper,
+/// lavender on a dark one, so a hairline reads without shouting over the walls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GuideInk {
+    /// The segment from a guide's source to the point it locks: the relation being made.
+    pub core: Color32,
+    /// The same guide running on to the edge of the view, quieter.
+    pub ray: Color32,
+    /// A guide's source: the dot, and its ring.
+    pub anchor: Color32,
+    /// The crosshair of a free cursor.
+    pub cursor: Color32,
+    /// A badge's ground, edge and lettering.
+    pub badge: Color32,
+    pub badge_edge: Color32,
+    pub badge_text: Color32,
+    /// The angle arc, and the live ruler's spine and graduations.
+    pub arc: Color32,
+    pub ruler: Color32,
+    pub tick: Color32,
+}
+
+/// [`GuideInk`] for the canvas drawn now.
+pub fn guide_ink() -> GuideInk {
+    let p = canvas_pal();
+    if canvas_dark() {
+        let lavender = Color32::from_rgb(0xC7, 0xA3, 0xEE);
+        GuideInk {
+            core: lavender.gamma_multiply(0.95),
+            ray: lavender.gamma_multiply(0.55),
+            anchor: lavender.gamma_multiply(0.9),
+            cursor: lavender.gamma_multiply(0.6),
+            badge: p.surface,
+            badge_edge: p.border.gamma_multiply(0.8),
+            badge_text: Color32::from_rgb(0xE7, 0xD6, 0xF7),
+            arc: p.muted.gamma_multiply(0.6),
+            ruler: p.accent.gamma_multiply(0.9),
+            tick: p.accent.gamma_multiply(0.55),
+        }
+    } else {
+        let plum = Color32::from_rgb(0x7B, 0x3F, 0xA0);
+        GuideInk {
+            core: plum.gamma_multiply(0.85),
+            ray: plum.gamma_multiply(0.42),
+            anchor: plum.gamma_multiply(0.9),
+            cursor: plum.gamma_multiply(0.55),
+            badge: p.surface.gamma_multiply(0.92),
+            badge_edge: p.border.gamma_multiply(0.55),
+            badge_text: plum,
+            arc: p.muted.gamma_multiply(0.55),
+            ruler: p.accent.gamma_multiply(0.70),
+            tick: p.accent.gamma_multiply(0.55),
+        }
+    }
+}
+
+/// How the guides and the live drawing's aids are drawn: the dashed magenta of old, or the thin plum of the refined look.
+/// A temporary choice while the two are compared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GuideStyle {
+    Classic,
+    #[default]
+    Refined,
+}
+
+impl GuideStyle {
+    pub const ALL: [GuideStyle; 2] = [GuideStyle::Refined, GuideStyle::Classic];
+
+    /// What the settings file keeps.
+    pub fn code(self) -> &'static str {
+        match self {
+            GuideStyle::Classic => "classic",
+            GuideStyle::Refined => "refined",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<GuideStyle> {
+        match code {
+            "classic" => Some(GuideStyle::Classic),
+            "refined" => Some(GuideStyle::Refined),
+            _ => None,
+        }
+    }
+
+    /// Its name, as the Snaps window shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            GuideStyle::Classic => msg!("Classic"),
+            GuideStyle::Refined => msg!("Refined"),
+        }
+    }
+}
+
 /// Which interface the window wears: BIMCraft's own (the default), its tools a palette, or Rev, the ribbon tool its users know:
 /// the ribbon in place of the palette, Revit's palette layout and names. One look: the same cards, colours and Layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -462,7 +561,7 @@ pub fn follow(ctx: &Context, look: Look) {
     REV.with(|r| r.set(look.profile == Profile::Rev));
     CURRENT.with(|c| c.set(palette(dark(), look)));
     // The widgets' look is the context's, set for both themes: again only when the look changes (the profile, the colours).
-    let styled = egui::Id::new("styled-look");
+    let styled = egui::Id::unique("styled-look");
     if ctx.data(|d| d.get_temp::<Look>(styled)) != Some(look) {
         visuals(ctx, look);
         ctx.data_mut(|d| d.insert_temp(styled, look));
@@ -507,10 +606,12 @@ pub const ERROR_HEIGHT: f32 = 40.0;
 
 /// The height a dialog gives a part of it that scrolls: the window's, less the dialog's frame, what `ui` has drawn so far, and
 /// `below`, what the dialog draws under that part (its notes, its row of buttons: [`dialog_row`] is one). Never under a few rows, so
-/// a window too small for a dialog scrolls it, and its buttons stay in reach.
+/// a window too small for a dialog scrolls it, and its buttons stay in reach. The window is the main one, also for a dialog in a
+/// window of its own ([`crate::popup::room`]): that window is only as tall as the dialog, so a part sized from it came out a
+/// little shorter each frame, the window was asked for that much less, and the dialog folded up row by row.
 pub fn dialog_room(ui: &Ui, below: f32) -> f32 {
     let used = ui.cursor().top() - ui.min_rect().top();
-    (ui.ctx().content_rect().height() - DIALOG_MARGIN - used - below).min(ui.available_height() - below).max(80.0)
+    (crate::popup::room(ui.ctx()).y - DIALOG_MARGIN - used - below).min(ui.available_height() - below).max(80.0)
 }
 
 /// The height of a row of buttons or fields in a dialog, with the gap above it.
@@ -534,6 +635,15 @@ pub fn semibold(size: f32) -> FontId {
     }
 }
 
+/// `semibold`, for a painter whose context may have none of the window's fonts (a test's bare one, say): its own fonts are asked.
+pub fn semibold_for(p: &egui::Painter, size: f32) -> FontId {
+    let family = FontFamily::Name(SEMIBOLD.into());
+    match p.fonts(|f| f.definitions().families.contains_key(&family)) {
+        true => FontId::new(size, family),
+        false => FontId::proportional(size),
+    }
+}
+
 const SEMIBOLD: &str = "plex-semibold";
 
 /// Every family the window's text is set in. A font meant for all the text (the Chinese one) joins each: egui does not fall back
@@ -542,17 +652,26 @@ pub fn families() -> [FontFamily; 3] {
     [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(SEMIBOLD.into())]
 }
 // The core's, which text types letter notes in: the window holds one copy.
-use bimcraft_core::text::{PLEX_MONO, PLEX_SANS};
+use bimcraft_core::text::PLEX_MONO;
+
+/// The UI's own two faces: **static** instances of IBM Plex Sans — the regular and the semibold — rather than the variable face the
+/// core draws its plans with. The renderer deforms the letters when it is asked for a varied instance of that font; a static face is
+/// drawn as it is.
+const PLEX_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
+const PLEX_SANS_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf");
 
 /// IBM Plex Sans (regular, and semibold as a family of its own) and Plex Mono first, egui's own faces behind them for the
 /// symbols Plex hasn't.
+///
+/// Two **static** instances of Plex Sans, not the variable face the core draws its plans with: the renderer draws a varied instance
+/// of this font with the letters deformed — the semibold one worst of all — and a static face is drawn as it is.
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let behind = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for (name, weight, family) in [("plex-sans", 400.0, FontFamily::Proportional), (SEMIBOLD, 600.0, FontFamily::Name(SEMIBOLD.into()))] {
-        let mut data = FontData::from_static(PLEX_SANS);
-        data.tweak.coords = VariationCoords::new([(b"wght", weight)]);
-        fonts.font_data.insert(name.to_owned(), Arc::new(data));
+    for (name, bytes, family) in
+        [("plex-sans", PLEX_SANS_REGULAR, FontFamily::Proportional), (SEMIBOLD, PLEX_SANS_SEMIBOLD, FontFamily::Name(SEMIBOLD.into()))]
+    {
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
         fonts.families.insert(family, std::iter::once(name.to_owned()).chain(behind.iter().cloned()).collect());
     }
     fonts.font_data.insert("plex-mono".to_owned(), Arc::new(FontData::from_static(PLEX_MONO)));
@@ -600,6 +719,9 @@ fn visuals(ctx: &Context, look: Look) {
             v.window_stroke = Stroke::new(1.0, pal.border);
             v.window_corner_radius = CornerRadius::same(WINDOW_RADIUS);
             v.menu_corner_radius = CornerRadius::same(WINDOW_RADIUS);
+            // egui 0.38 stripes grids and tables by default; the window's properties and schedules keep their plain rows.
+            v.grid.striped = false;
+            v.table.striped = false;
             v.window_shadow = Shadow { offset: [0, 10], blur: 32, spread: 0, color: pal.shadow };
             v.popup_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: pal.shadow };
             v.hyperlink_color = pal.accent;
@@ -633,12 +755,39 @@ fn visuals(ctx: &Context, look: Look) {
 mod tests {
     use super::*;
 
+    /// #568: on a sheet what is hovered or selected is lit as on a light canvas, the paper being white whatever the canvas
+    /// is: the dark palette's fills, multiplied over a viewport's picture, turned it dark.
+    #[test]
+    fn a_sheet_lights_what_is_hovered_as_its_white_paper_asks() {
+        set_canvas(true, None);
+        assert_eq!(lit_pal(true).hover_fill, CANVAS_LIGHT.hover_fill);
+        assert_eq!(lit_pal(true).select_fill, CANVAS_LIGHT.select_fill);
+        assert_eq!(lit_pal(false).hover_fill, DARK.hover_fill, "a plan on a dark canvas keeps the dark palette");
+        set_canvas(false, None);
+    }
+
     #[test]
     fn contrast_is_wcags_ratio() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 0.001);
         // What the Dark theme's open contextual tab once was, white on that green.
         assert!((contrast(Color32::WHITE, rgb(0x4ADE80)) - 1.74).abs() < 0.01);
+    }
+
+    /// The guides are plum on the light paper and lavender on the dark one, and the badge's lettering reads on its pill.
+    #[test]
+    fn the_guide_ink_follows_the_papers_ground() {
+        set_canvas(false, None);
+        let light = guide_ink();
+        assert_eq!(light.badge_text.to_srgba_unmultiplied(), [0x7B, 0x3F, 0xA0, 255]);
+        assert!(contrast(light.badge_text, Color32::WHITE) >= 4.5, "the badge's letters read on the paper");
+        assert!(contrast(light.badge_text, light.badge) >= 4.5, "and on their own ground");
+        // The ray is the guide at a lower alpha, so it stays out of the walls' way.
+        assert!(light.ray.to_srgba_unmultiplied()[3] < light.core.to_srgba_unmultiplied()[3]);
+        set_canvas(true, None);
+        let dark = guide_ink();
+        assert!(dark.core.to_srgba_unmultiplied()[0] > 0xB0, "{dark:?}: lavender on a dark paper");
+        set_canvas(false, None);
     }
 
     /// What the window draws one colour over another, in both themes. Text holds 4.5:1 (WCAG 1.4.3); an icon, a focus ring and

@@ -119,6 +119,8 @@ impl Look {
     pub(super) fn parts(&mut self, m: &Model, g: &Graphics, parts: &[(Id, &BuildingPart)], applied: &[(&Applied, BTreeSet<Id>)]) {
         let mode = g.parts_visibility.unwrap_or_default();
         let themed = g.theme.as_ref().filter(|_| mode.shows_parts()).map(|t| (t, t.colours(m, parts.iter().map(|(_, p)| *p))));
+        let hidden = std::sync::Arc::make_mut(&mut self.hidden);
+        let paint = std::sync::Arc::make_mut(&mut self.paint);
         let (mut stood_for, mut broken) = (BTreeSet::new(), BTreeSet::new());
         for &(id, p) in parts {
             let host = m.elements.id(p.host);
@@ -126,18 +128,17 @@ impl Look {
             if !holds && !p.excluded {
                 broken.extend(host);
             }
-            let Some(host) = host.filter(|h| mode.shows_parts() && holds && !p.excluded && !self.hidden.contains(h) && !divided(m, id))
-            else {
-                self.hidden.insert(id);
+            let Some(host) = host.filter(|h| mode.shows_parts() && holds && !p.excluded && !hidden.contains(h) && !divided(m, id)) else {
+                hidden.insert(id);
                 continue;
             };
             stood_for.insert(host);
-            let mut over = self.paint.get(&host).cloned().unwrap_or_default();
+            let mut over = paint.get(&host).cloned().unwrap_or_default();
             for (a, _) in applied.iter().rev().filter(|(_, picked)| picked.contains(&id)) {
                 over = a.over.over(&over);
             }
             if over.hidden {
-                self.hidden.insert(id);
+                hidden.insert(id);
                 continue;
             }
             // The view's theme, over all the rest: the colour of what the part holds, where it is cut and where it is seen.
@@ -146,13 +147,13 @@ impl Look {
                 (over.projection.fill, over.cut.fill) = (colour, colour);
             }
             if !over.is_empty() {
-                self.paint.insert(id, over);
+                paint.insert(id, over);
             }
         }
         if mode == PartsVisibility::Parts {
             for host in stood_for.difference(&broken) {
-                self.hidden.insert(*host);
-                self.paint.remove(host);
+                hidden.insert(*host);
+                paint.remove(host);
             }
         }
     }

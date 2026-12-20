@@ -8,7 +8,7 @@ use bimcraft_i18n::msg;
 use bimcraft_core::decay::Decay;
 use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::parts::{BuildingPart, HOSTS, Heritage, PartType};
-use egui::{RichText, Ui, WidgetInfo, WidgetType};
+use egui::{RichText, Role, Ui, WidgetInfo};
 use serde_json::{Map, Value, json};
 
 use crate::icons::Icon;
@@ -55,7 +55,10 @@ fn shared_json(all: &[std::sync::Arc<Value>], key: &str) -> Value {
 
 impl BimApp {
     /// The selection's elements that can be taken apart into parts.
-    fn selected_hosts(&self) -> Vec<Id> {
+    pub(crate) fn selected_part_hosts(&self) -> Vec<Id> {
+        if self.tool != Tool::Modify {
+            return Vec::new();
+        }
         let m = &self.session.model;
         self.selection.iter().copied().filter(|id| m.elements.get(*id).is_some_and(|e| HOSTS.contains(&e.category()))).collect()
     }
@@ -75,22 +78,22 @@ impl BimApp {
         (parts.into_iter().map(|(id, _)| id).collect(), some_in, some_out)
     }
 
-    /// The Modify tab's panels for parts, as Revit's: Create Parts while what can be taken apart is selected, Exclude Parts
-    /// and Restore Parts while parts are.
+    /// Create Parts shares the Modify tab's Create panel with Create Group.
+    pub(crate) fn create_parts_button(&mut self, ui: &mut Ui, hosts: &[Id]) {
+        if !hosts.is_empty() {
+            let tip = msg!(
+                "Create Parts: take the selected walls, floors, roofs, ceilings and components apart, a part for each layer of their types"
+            );
+            if big_button(ui, Icon::CreateParts, msg!("Create Parts"), false, tip).clicked() {
+                self.create_parts(hosts);
+            }
+        }
+    }
+
+    /// The Modify tab's Part panel while parts are selected.
     pub(crate) fn parts_panels(&mut self, ui: &mut Ui) {
         if self.tool != Tool::Modify {
             return;
-        }
-        let hosts = self.selected_hosts();
-        if !hosts.is_empty() {
-            panel(ui, msg!("Create"), |ui| {
-                let tip = msg!(
-                    "Create Parts: take the selected walls, floors, roofs, ceilings and components apart, a part for each layer of their types"
-                );
-                if big_button(ui, Icon::CreateParts, msg!("Create Parts"), false, tip).clicked() {
-                    self.create_parts(&hosts);
-                }
-            });
         }
         let (parts, some_in, some_out) = self.selected_parts();
         if !parts.is_empty() {
@@ -148,7 +151,7 @@ impl BimApp {
                 self.selection = made.map(|ids| ids.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
                 self.status = Status::default();
             }
-            Err(e) => self.status = Status { text: e, error: true },
+            Err(e) => self.status = Status { text: e, error: true, folders: Vec::new() },
         }
     }
 
@@ -221,7 +224,7 @@ impl BimApp {
                 let label = ui.label(t("Excluded"));
                 let mut on = shared(&parts, |p| p.excluded).unwrap_or(false);
                 let r = ui.checkbox(&mut on, "");
-                r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, t("Excluded")));
+                r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, t("Excluded")));
                 if r.labelled_by(label.id).changed() {
                     change = Some(("excluded", json!(on)));
                 }

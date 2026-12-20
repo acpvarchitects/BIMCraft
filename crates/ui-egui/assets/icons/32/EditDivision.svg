@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<title>EditDivision</title>
+<g transform="translate(0.4 0.4) scale(1.3000)">
+<g fill="none" stroke="#353535" stroke-width="0.99" stroke-linecap="round" stroke-linejoin="round">
+<rect x="3" y="4" width="11" height="11" fill="#f4f4f2"/>
+<path d="M12 19l7-7 2 2-7 7z" fill="#dededc"/>
+<path d="M12 19l-1.5 1.5"/>
+</g>
+</g>
+</svg>

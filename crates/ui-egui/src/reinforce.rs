@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 
 use bimcraft_i18n::msg;
 
-use bimcraft_core::model::{Element, Id};
+use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::units::Units;
-use egui::{Align, ComboBox, Context, Id as UiId, Layout, RichText, TextEdit, Ui, WidgetInfo, WidgetType};
+use egui::{Align, ComboBox, Context, Id as UiId, Layout, RichText, Role, TextEdit, Ui, WidgetInfo};
 use serde_json::{Value, json};
 
 use crate::lang::{category, t, tf};
@@ -178,6 +178,10 @@ const FLOOR: &[Group] = &[
 ];
 
 /// The cover's fields, and the steel's and the room between bars (blank is the command's usual).
+/// The standards the Check row offers: what `check` takes.
+const NBR6118: &str = "NBR 6118";
+const EN1992: &str = "EN 1992-1-1";
+
 const COVER: [(&str, &str); 4] =
     [("cover", msg!("Cover")), ("cover_top", msg!("Top")), ("cover_bottom", msg!("Bottom")), ("cover_sides", msg!("Sides"))];
 
@@ -280,7 +284,7 @@ impl ReinforceDialog {
     }
 
     /// The fields, filled as the parameters of a preset say.
-    fn load(&mut self, units: Units, params: &serde_json::Map<String, Value>) {
+    fn load(&mut self, m: &Model, params: &serde_json::Map<String, Value>) {
         self.values.clear();
         let p = Value::Object(params.clone());
         for g in self.form.groups() {
@@ -289,7 +293,7 @@ impl ReinforceDialog {
                     let text = match f.kind {
                         Kind::Count => format!("{}", v.round()),
                         Kind::Diameter | Kind::Number => format!("{v}"),
-                        Kind::Length => units.length(v),
+                        Kind::Length => m.field(v),
                     };
                     self.values.insert(f.path, text);
                 }
@@ -299,29 +303,29 @@ impl ReinforceDialog {
             Some(Value::Object(o)) => {
                 for (face, key) in [("top", "cover_top"), ("bottom", "cover_bottom"), ("sides", "cover_sides")] {
                     if let Some(v) = o.get(face).and_then(Value::as_f64) {
-                        self.values.insert(key, units.length(v));
+                        self.values.insert(key, m.field(v));
                     }
                 }
             }
             Some(v) => {
                 if let Some(x) = v.as_f64() {
-                    self.values.insert("cover", units.length(x));
+                    self.values.insert("cover", m.field(x));
                 }
             }
             None => {}
         }
-        for key in ["grade", "grade_stirrup", "check"] {
+        for key in ["grade", "grade_stirrup", "check", "exposure"] {
             if let Some(g) = p.get(key).and_then(Value::as_str) {
                 self.values.insert(key, g.to_string());
             }
         }
-        for key in ["aggressiveness", "fck"] {
+        for key in ["aggressiveness", "fck", "fyk"] {
             if let Some(v) = p.get(key).and_then(Value::as_f64) {
                 self.values.insert(key, format!("{v}"));
             }
         }
         if let Some(v) = p.get("clearance").and_then(Value::as_f64) {
-            self.values.insert("clearance", units.length(v));
+            self.values.insert("clearance", m.field(v));
         }
     }
 
@@ -365,8 +369,17 @@ impl ReinforceDialog {
         if !self.text("check").is_empty() {
             p["check"] = json!(self.text("check"));
         }
-        for (key, kind, label) in [("aggressiveness", Kind::Count, "Check: Aggressiveness class"), ("fck", Kind::Number, "Check: fck")] {
-            if let Some(v) = self.read(units, key, kind, t(label))? {
+        // Only what the standard takes: the other's fields may hold what was typed before it was changed.
+        let en = self.text("check") == EN1992;
+        if en && !self.text("exposure").trim().is_empty() {
+            p["exposure"] = json!(self.text("exposure").trim());
+        }
+        for (key, kind, label, own) in [
+            ("aggressiveness", Kind::Count, "Check: Aggressiveness class", !en),
+            ("fck", Kind::Number, "Check: fck", true),
+            ("fyk", Kind::Number, "Check: fyk", en),
+        ] {
+            if own && let Some(v) = self.read(units, key, kind, t(label))? {
                 p[key] = v;
             }
         }
@@ -376,7 +389,7 @@ impl ReinforceDialog {
 
 /// A label and its text field as one unit of a wrapping row: it goes to a new line when it would not fit the rest of this one (a
 /// nested layout does not wrap, and squeezes its field to nothing at the edge, as long Spanish or Portuguese labels showed).
-fn labelled(ui: &mut Ui, label: &str, text: &mut String, name: String, width: f32, hint: &str) {
+pub(crate) fn labelled(ui: &mut Ui, label: &str, text: &mut String, name: String, width: f32, hint: &str) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let wide = ui.painter().layout_no_wrap(label.to_string(), font, ui.visuals().text_color()).size().x;
     if ui.available_size_before_wrap().x < wide + width + 3.0 * ui.spacing().item_spacing.x + 12.0 {
@@ -389,9 +402,9 @@ fn labelled(ui: &mut Ui, label: &str, text: &mut String, name: String, width: f3
 }
 
 /// A text field named `name` for screen readers, `width` wide.
-fn edit(ui: &mut Ui, text: &mut String, name: String, width: f32, hint: &str) {
+pub(crate) fn edit(ui: &mut Ui, text: &mut String, name: String, width: f32, hint: &str) {
     let r = ui.add(TextEdit::singleline(text).desired_width(width).hint_text(hint));
-    r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, name.clone()));
+    r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, name.clone()));
 }
 
 impl BimApp {
@@ -404,12 +417,19 @@ impl BimApp {
             .filter_map(|id| m.elements.get(*id).and_then(|e| Form::of(m, e).map(|f| (*id, e.category(), f))))
             .collect();
         let Some(&(_, category, form)) = picked.first().filter(|_| picked.len() == self.selection.len()) else {
-            self.status = Status { text: t("Select a beam, a column, a footing or a floor to reinforce first.").into(), error: true };
+            self.status = Status {
+                text: t("Select a beam, a column, a footing or a floor to reinforce first.").into(),
+                error: true,
+                folders: Vec::new(),
+            };
             return;
         };
         if picked.iter().any(|(_, _, f)| *f != form) {
-            self.status =
-                Status { text: t("Select elements of one kind: all beams, all columns, all footings or all floors.").into(), error: true };
+            self.status = Status {
+                text: t("Select elements of one kind: all beams, all columns, all footings or all floors.").into(),
+                error: true,
+                folders: Vec::new(),
+            };
             return;
         }
         let guids: std::collections::BTreeSet<_> = picked.iter().map(|(id, _, _)| m.guid(*id)).collect();
@@ -447,7 +467,7 @@ impl BimApp {
             [one] => tf("Reinforce {} {}", &[&category(d.category, false), &one.to_string()]),
             many => tf("Reinforce {} {}", &[&many.len().to_string(), &category(d.category, true)]),
         };
-        let r = Modal::new(UiId::new("reinforce"), title).width(700.0).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("reinforce"), title).width(700.0).show(ctx, |ui| {
           popup::body(ui, |ui| {
             ui.add_space(4.0);
             ui.label(t("How many bars, how thick and how far apart is yours to say; a field left empty is not used. A spacing is the most between bars."));
@@ -506,13 +526,22 @@ impl BimApp {
                         if ui.selectable_label(now.is_empty(), t("None")).clicked() {
                             d.values.insert("check", String::new());
                         }
-                        if ui.selectable_label(now == "NBR 6118", "NBR 6118").clicked() {
-                            d.values.insert("check", "NBR 6118".into());
+                        for name in [NBR6118, EN1992] {
+                            if ui.selectable_label(now == name, name).clicked() {
+                                d.values.insert("check", name.into());
+                            }
                         }
                     });
                     c.response.labelled_by(l.id);
-                    labelled(ui, t("Aggressiveness class"), d.values.entry("aggressiveness").or_default(), t("Check: Aggressiveness class").to_string(), 40.0, "1 - 4");
+                    if now == EN1992 {
+                        labelled(ui, t("Exposure class"), d.values.entry("exposure").or_default(), t("Check: Exposure class").to_string(), 48.0, "XC1");
+                    } else {
+                        labelled(ui, t("Aggressiveness class"), d.values.entry("aggressiveness").or_default(), t("Check: Aggressiveness class").to_string(), 40.0, "1 - 4");
+                    }
                     labelled(ui, t("fck (MPa)"), d.values.entry("fck").or_default(), t("Check: fck").to_string(), 48.0, "");
+                    if now == EN1992 {
+                        labelled(ui, t("fyk (MPa)"), d.values.entry("fyk").or_default(), t("Check: fyk").to_string(), 48.0, "");
+                    }
                 });
             }
             if !d.notes.is_empty() {
@@ -544,7 +573,7 @@ impl BimApp {
         if let Some(n) = chosen
             && let Some(p) = self.session.model.reinforcement.get(&n).map(|p| p.params.clone())
         {
-            d.load(units, &p);
+            d.load(&self.session.model, &p);
             (d.preset, d.error) = (n, String::new());
         }
         if save {
@@ -584,6 +613,7 @@ impl BimApp {
                         self.status = Status {
                             text: tf("Reinforced: {} bars, {} kg of steel.", &[&count.to_string(), &kg.to_string()]),
                             error: false,
+                            folders: Vec::new(),
                         };
                         // What the check found stays in the dialog, with the bars made: change a field and OK again to remake them.
                         d.notes = reply["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
@@ -602,7 +632,7 @@ impl BimApp {
             }
         }
         if remove && self.run("delete", json!({"ids": d.made})).is_some() {
-            self.status = Status { text: tf("Removed {} bars.", &[&d.made.len().to_string()]), error: false };
+            self.status = Status { text: tf("Removed {} bars.", &[&d.made.len().to_string()]), error: false, folders: Vec::new() };
         }
         if keep {
             self.reinforce_dialog = Some(d);

@@ -37,9 +37,12 @@ fn a_schedule_of_parts_is_made_from_the_new_schedule_dialog_and_totals_its_net_v
     let s = schedule_of(&h, sc);
     assert!(s.fields.iter().any(|f| f.name == "Net Volume" && f.total), "{:?}", s.fields);
     // The tab says each quantity's unit, and a volume to the litre: 4 by 3 m of plaster 20 mm thick.
+    assert!(h.query_all_by_label("0.240 m³").count() >= 1, "the plaster's volume with its unit in the cell");
+    h.state_mut().show_units = false;
+    h.run();
     h.get_by_label("Net Volume (m³)");
     h.get_by_label("Net Area (m²)");
-    assert!(h.query_all_by_label("0.240").count() >= 1, "the plaster's volume, and with no other row over a litre short of it");
+    assert!(h.query_all_by_label("0.240").count() >= 1, "the plaster's volume with its unit in the heading");
 }
 
 #[test]

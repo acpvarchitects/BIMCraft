@@ -3,7 +3,7 @@
 
 use bimcraft_core::family::{Category, Connector, ConnectorKind, ConnectorSystem, Domain, Expr, Flow, Load};
 use bimcraft_i18n::msg;
-use egui::{ComboBox, TextEdit, Ui, WidgetInfo, WidgetType};
+use egui::{ComboBox, Role, TextEdit, Ui, WidgetInfo};
 use serde_json::{Value, json};
 
 use super::{FamilyEditor, document, expr_text, field, split_top, text_expr};
@@ -35,6 +35,11 @@ pub(crate) const KINDS: [(ConnectorKind, &str, &str); 5] = [
 ];
 
 impl ConnectorText {
+    /// Its GUID, which it keeps wherever it goes in the list: nil for one made since the family was last loaded.
+    pub(super) fn guid(&self) -> bimcraft_core::ids::Guid {
+        self.base.guid
+    }
+
     pub(crate) fn of(c: &Connector) -> ConnectorText {
         let xyz = |p: &Option<[Expr; 3]>| p.as_ref().map(|p| p.each_ref().map(expr_text)).unwrap_or_default();
         let load = match &c.load_va {
@@ -99,6 +104,15 @@ impl ConnectorText {
     pub(crate) fn kind(&self) -> ConnectorKind {
         self.base.kind
     }
+
+    /// Whether it is pinned where it is (FE-17).
+    pub(super) fn pinned(&self) -> bool {
+        self.base.pinned
+    }
+
+    pub(super) fn set_pinned(&mut self, on: bool) {
+        self.base.pinned = on;
+    }
 }
 
 /// A connector made of nothing but its defaults, as a file without its fields reads one: one pole, a power factor of one.
@@ -106,6 +120,7 @@ fn connector_default() -> Connector {
     Connector {
         id: Default::default(),
         guid: Default::default(),
+        pinned: false,
         name: String::new(),
         kind: ConnectorKind::Power,
         system: None,
@@ -162,19 +177,22 @@ pub(crate) fn kind_name(kind: ConnectorKind) -> &'static str {
 }
 
 impl FamilyEditor {
-    /// The connector selected, while it is there.
+    /// The connector selected, while it alone is and it is there.
     pub(crate) fn selected_connector(&self) -> Option<usize> {
-        self.connector.filter(|i| *i < self.connectors.len())
+        match self.only_selected() {
+            Some(super::select_box::Picked::Connector(i)) => Some(i),
+            _ => None,
+        }
     }
 
     /// Connector `i` alone selected, as the Project Browser selects it: whatever else was selected let go.
     pub(crate) fn select_connector(&mut self, i: usize) {
-        self.let_everything_go();
-        self.connector = Some(i);
+        self.select_only(super::select_box::Picked::Connector(i));
     }
 
     /// A connector of `kind` placed, as Create > Connectors places one, and selected so Properties show its rows.
     pub(crate) fn add_connector(&mut self, kind: ConnectorKind) {
+        self.last_tool = None;
         self.connectors.push(ConnectorText::blank(kind, self.category));
         self.select_connector(self.connectors.len() - 1);
     }
@@ -183,12 +201,8 @@ impl FamilyEditor {
     pub(crate) fn remove_connector(&mut self, i: usize) {
         if i < self.connectors.len() {
             self.connectors.remove(i);
+            self.selection.taken_out(super::select_box::Picked::Connector(i));
         }
-        self.connector = self.connector.and_then(|c| match c.cmp(&i) {
-            std::cmp::Ordering::Equal => None,
-            std::cmp::Ordering::Greater => Some(c - 1),
-            std::cmp::Ordering::Less => Some(c),
-        });
     }
 
     /// Connector `i`'s name, as the Project Browser lists it and Properties' selector names it.
@@ -209,7 +223,7 @@ fn choose<T: Copy + PartialEq>(ui: &mut Ui, label: String, now: T, options: &[T]
             }
         }
     });
-    c.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, label.as_str()));
+    c.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, label.as_str()));
     picked
 }
 
@@ -222,7 +236,7 @@ pub(crate) fn connector_properties(ed: &mut FamilyEditor, ui: &mut Ui, i: usize)
     document::group(ui, msg!("Identity Data"), |ui| {
         ui.label(t("Name"));
         let r = ui.add_sized([w, ui.spacing().interact_size.y], TextEdit::singleline(&mut c.base.name).id_salt(("fe-connector-name", i)));
-        r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, format!("{} {n}", t("Connector Name"))));
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, format!("{} {n}", t("Connector Name"))));
         ui.end_row();
     });
     // What it carries, as Revit's connector shows it: a pipe's Mechanical rows, another's its system.
@@ -264,7 +278,7 @@ pub(crate) fn connector_properties(ed: &mut FamilyEditor, ui: &mut Ui, i: usize)
                         }
                     }
                 });
-                r.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, label.as_str()));
+                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, label.as_str()));
                 ui.end_row();
             }
             _ => {}
@@ -300,7 +314,7 @@ pub(crate) fn connector_properties(ed: &mut FamilyEditor, ui: &mut Ui, i: usize)
             ui.label(t("Number of Poles"));
             let mut poles = u32::from(c.base.poles);
             let r = ui.add(egui::DragValue::new(&mut poles).range(1..=3));
-            r.widget_info(|| WidgetInfo::labeled(WidgetType::DragValue, true, format!("{} {n}", t("Connector Poles"))));
+            r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, format!("{} {n}", t("Connector Poles"))));
             c.base.poles = u8::try_from(poles).unwrap_or(1);
             ui.end_row();
             ui.label(t("Voltage"));
