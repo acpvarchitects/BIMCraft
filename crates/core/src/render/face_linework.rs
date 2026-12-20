@@ -252,7 +252,7 @@ impl<'a> PatchClip<'a> {
         self.triangles(mesh.triangles.into_iter().map(|t| t.map(|i| mesh.points[i])))
     }
 
-    fn triangles(&self, triangles: impl Iterator<Item = [P2; 3]>) -> TriangleBudget {
+    pub(super) fn triangles(&self, triangles: impl Iterator<Item = [P2; 3]>) -> TriangleBudget {
         self.triangles_with_limit(triangles, MAX_PATCH)
     }
 

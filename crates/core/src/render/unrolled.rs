@@ -38,7 +38,7 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
     d.detail = detail;
     let clip = PatchClip::unrolled(&chart);
     let markings = MarkClip::new(&chart);
-    let mut incomplete = false;
+    let mut incomplete = super::face_image::unrolled(&mut d, m, &chart, &clip, skip, station_scale, project);
 
     for id in m.rare("surveyarea") {
         let Some(Element::SurveyArea(area)) = m.elements.get(id) else { continue };

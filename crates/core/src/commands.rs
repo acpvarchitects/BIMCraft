@@ -50,6 +50,7 @@ mod carrier;
 mod catalogue;
 pub(crate) mod colour_fill;
 mod cut_geometry;
+mod face_image;
 mod face_linework;
 mod join_geometry;
 mod quantities;
@@ -1401,6 +1402,18 @@ pub static ALL: &[Command] = &[
          `perimeter` (its outline's and holes' length on the face, mm), `volume` (net area by `depth`), `outside` (mm² \
          off the face) and `conflict`: an outline off its face is kept and said so, never dropped. Deleted with `delete`, and with its host",
         survey::survey_area,
+    ),
+    edit_files(
+        "face_image",
+        ui_msg!("Face Image"),
+        &[],
+        "{id?, host?, face?, path?, controls?: [{pixel: [x,y], uv: [u,v]}, …], opacity?} a linked photo for tracing on a model face. \
+         Save the project first. Give a host, face, relative PNG or JPEG path and two to four pairs of image and face points. \
+         Pixels start at the top left. Face coordinates are in mm as in face_linework. Two pairs fit by rotation and uniform scale, \
+         three by an affine map and four by a projective map. Opacity ranges from 0 to 1 and defaults to 0.5. \
+         Give id to inspect or edit an existing image. Use delete to remove it.",
+        face_image::run,
+        Files::Conditional,
     ),
     edit(
         "face_linework",
@@ -6335,6 +6348,11 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
         | Element::View3D(_)
         | Element::PlanView(_)
         | Element::ProjectInfo(_) => {}
+        Element::FaceImage(a) => {
+            extra.insert("host_id".into(), json!(m.elements.id(a.host)));
+            extra.insert("level".into(), json!(m.level_of(e)));
+            extra.insert("conflict".into(), json!(a.conflict(m)));
+        }
         Element::FaceLinework(a) => {
             extra.insert("host_id".into(), json!(m.elements.id(a.host)));
             extra.insert("level".into(), json!(m.level_of(e)));
@@ -6527,6 +6545,10 @@ fn with_links(s: &mut Session, mut reply: Value) -> Value {
     let failed = relink(s);
     if !failed.is_empty() {
         reply["links_not_loaded"] = json!(failed);
+    }
+    let missing = s.reload_face_images();
+    if !missing.is_empty() {
+        reply["face_images_not_loaded"] = json!(missing);
     }
     let failed = relink_cads(s);
     if !failed.is_empty() {
@@ -7255,11 +7277,19 @@ pub(crate) fn save_at(s: &mut Session, file: Option<&Path>, p: &Value) -> R {
         return Ok(json!({"path": path, "format": "bimcraft", "compressed": compressed, "template": true}));
     }
     // A read-only session writes a copy: the file it writes is not the project's own, and its own stays unsaved.
+    let mut reply = json!({"path": path, "format": "bimcraft", "compressed": compressed, "saved": true});
     if s.read_only.is_none() {
+        let changed_folder = s.path.as_deref().and_then(Path::parent) != path.parent();
         s.path = Some(path.clone());
+        if changed_folder {
+            let missing = s.reload_face_images();
+            if !missing.is_empty() {
+                reply["face_images_not_loaded"] = json!(missing);
+            }
+        }
         s.mark_saved();
     }
-    Ok(json!({"path": path, "format": "bimcraft", "compressed": compressed, "saved": true}))
+    Ok(reply)
 }
 
 /// The project written to `path` as `save` and `autosave` write it: its JSON compact, zipped where `p` says `compress: true` and
@@ -15531,6 +15561,12 @@ fn flip(s: &mut Session, p: &Value) -> R {
                 if let Some((face, across)) = turned_face(a.host, a.face) {
                     a.face = face;
                     a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|p| p.0 = across - p.0);
+                }
+            }
+            Some(Element::FaceImage(a)) => {
+                if let Some((face, across)) = turned_face(a.host, a.face) {
+                    a.face = face;
+                    a.map(|p| P2(across - p.0, p.1));
                 }
             }
             Some(Element::FaceLinework(a)) => {
@@ -27068,6 +27104,14 @@ fn modify(s: &mut Session, p: &Value) -> R {
                         a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|q| q.0 *= k);
                         rescaled.push((*oid, Element::SurveyArea(a)));
                     }
+                    if let Element::FaceImage(a) = oe
+                        && m.same(a.host, id)
+                        && matches!(a.face, crate::face::FaceId::Exterior | crate::face::FaceId::Interior)
+                    {
+                        let mut a = a.clone();
+                        a.map(|q| P2(q.0 * k, q.1));
+                        rescaled.push((*oid, Element::FaceImage(a)));
+                    }
                 }
             }
         }
@@ -27255,6 +27299,12 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
                 c,
                 format!("survey area {id} is on its host's face: move its host, or give it another `outline` with `survey_area`"),
             ));
+        }
+        Element::FaceImage(a) if within(a.host) => {
+            a.face = move_face_drawing(m, a.host, a.face, mo, |map| a.map(map)).ok_or_else(|| unmatched_face(a.host))?;
+        }
+        Element::FaceImage(_) => {
+            return Err(bad(c, format!("face image {id} goes with its host. Select the host or edit its controls with `face_image`")));
         }
         Element::FaceLinework(a) if within(a.host) => {
             a.face = move_face_drawing(m, a.host, a.face, mo, |map| a.map(map)).ok_or_else(|| unmatched_face(a.host))?;
@@ -27780,6 +27830,7 @@ fn face_drawings(m: &Model, ids: &[Id]) -> Vec<Id> {
                 .filter(move |r| match m.elements.get(*r) {
                     Some(Element::SurveyArea(a)) => a.host == g,
                     Some(Element::FaceLinework(a)) => a.host == g,
+                    Some(Element::FaceImage(a)) => a.host == g,
                     _ => false,
                 })
                 .collect::<Vec<_>>()
@@ -28393,7 +28444,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
             Element::Component(cp)
                 if cp.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && copying_guids.contains(&h.host.guid())) => {}
             // A drawing copied with its host goes onto the host's copy.
-            e @ (Element::SurveyArea(_) | Element::FaceLinework(_)) => drawings.push((id, e)),
+            e @ (Element::SurveyArea(_) | Element::FaceLinework(_) | Element::FaceImage(_)) => drawings.push((id, e)),
             ref e if panel(e) => {}
             e @ (Element::Dimension(_) | Element::Tag(_) | Element::Spot(_)) => notes.push((id, e)),
             e => copies.push((id, e)),
@@ -28434,7 +28485,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
     }
     let copied_hosts: Vec<_> = copying.iter().copied().collect();
     for id in face_drawings(m, &copied_hosts) {
-        if !copying.contains(&id) && matches!(m.elements.get(id), Some(Element::FaceLinework(_))) {
+        if !copying.contains(&id) && matches!(m.elements.get(id), Some(Element::FaceLinework(_) | Element::FaceImage(_))) {
             drawings.push((id, transformed(c, m, id, mo, &copying)?));
         }
     }
@@ -28463,6 +28514,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
             }
             Element::SurveyArea(a) => a.host = hosts.get(&a.host).copied().unwrap_or(a.host),
             Element::FaceLinework(a) => a.host = hosts.get(&a.host).copied().unwrap_or(a.host),
+            Element::FaceImage(a) => a.host = hosts.get(&a.host).copied().unwrap_or(a.host),
             // On the copy of its host's face, where its place there puts it.
             Element::Component(cp)
                 if cp.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && hosts.contains_key(&h.host.guid())) =>
@@ -29698,6 +29750,7 @@ fn paste(s: &mut Session, p: &Value) -> R {
         }
     };
     let made = crate::clipboard::paste(s.model_mut(), &clip, &mode, view).map_err(|e| bad(c, e))?;
+    crate::face_image_links::bind_pasted(s, &made.ids);
     Ok(json!({"ids": made.ids, "left_out": made.left_out}))
 }
 
@@ -30009,6 +30062,8 @@ fn split(s: &mut Session, p: &Value) -> R {
             o.offset -= along;
         }
     }
+    let first_host = m.guid(id);
+    crate::face_image::split_wall(m, first_host, host, along);
     Ok(json!({"ids": [id, new]}))
 }
 
@@ -30898,6 +30953,7 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 // A survey area goes with what it is drawn on.
                 Some(Element::SurveyArea(a)) => gone.contains(&a.host),
                 Some(Element::FaceLinework(a)) => gone.contains(&a.host),
+                Some(Element::FaceImage(a)) => gone.contains(&a.host),
                 // A framing member goes with its system and its host; a system with its host.
                 Some(Element::FramingMember(mb)) => {
                     mb.host.is_some_and(|h| gone.contains(&h)) || mb.system.is_some_and(|s| gone.contains(&s))
@@ -31108,6 +31164,7 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
                         Element::RebarDetail(v) => gone.contains(&v.host),
                         Element::SurveyArea(a) => gone.contains(&a.host),
                         Element::FaceLinework(a) => gone.contains(&a.host),
+                        Element::FaceImage(a) => gone.contains(&a.host),
                         // A framing member hangs on its system and its host; a system on its host.
                         Element::FramingMember(mb) => {
                             mb.host.is_some_and(|h| gone.contains(&h)) || mb.system.is_some_and(|s| gone.contains(&s))

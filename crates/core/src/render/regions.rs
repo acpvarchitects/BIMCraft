@@ -96,6 +96,10 @@ impl Layers {
         Self { on: true, end, section, ..Self::default() }
     }
 
+    pub(super) fn prepend(&mut self, n: usize) {
+        self.end += n;
+    }
+
     /// The picture this drawing's section is over, drawn through `view` or at a multiple of it (a screen's pixels): its ink.
     pub(super) fn picture(&mut self, image: &Image, view: View) {
         self.runs = Some(runs(image, view));

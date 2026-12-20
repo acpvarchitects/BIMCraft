@@ -281,6 +281,26 @@ impl BimApp {
             }
         }
 
+        if self.tool == Tool::FaceImage
+            && !self.passive
+            && let Some(elevation) = &self.unrolled
+        {
+            let (host, face) = elevation.spec.face();
+            if let Some(draft) = &self.face_image {
+                draft.markers(&m, &painter, |target, uv| {
+                    (target.element == host && target.face == face).then(|| screen.pos(unrolled::developed_uv(target, uv)))
+                });
+            }
+            if self.picking_face_image()
+                && let Some(at) = self.clicked_at(&response)
+            {
+                let developed = pic.facing.map(view.mm((at - rect.min).into()));
+                let uv = unrolled::stored_uv(&elevation.chart, developed);
+                let picked = m.elements.id(host).filter(|_| crate::survey_face::on_face(&elevation.chart, uv)).map(|id| (id, face));
+                self.face_image_click(picked, Some(uv));
+            }
+        }
+
         let plane = self.unrolled_sketch_plane(rect, 1.0, view, Arc::clone(&pic.segments));
         if !self.sketch3d_grab(ui, &response, plane.clone()) {
             painter.extend(

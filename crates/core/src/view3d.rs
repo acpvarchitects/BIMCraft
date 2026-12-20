@@ -592,6 +592,8 @@ impl PreparedSolids {
 }
 
 mod caps;
+mod face_images;
+pub use face_images::has_face_images;
 mod fragments;
 mod patch;
 #[cfg(test)]
@@ -3970,6 +3972,7 @@ fn by_elements(solids: Vec<Solid>, n: usize) -> Vec<Vec<Solid>> {
 pub struct Scene {
     tris: tris::Tris,
     incomplete_face_linework: BTreeSet<Id>,
+    face_images: face_images::Photos,
     planes: Vec<u32>,
     smooth: Vec<Option<Arc<[P3; 3]>>>,
     faces: Arc<Faces>,
@@ -4520,6 +4523,7 @@ impl Scene {
         Self::new_cancellable(m, &|| false).unwrap_or_else(|| Scene {
             tris: Vec::new().into(),
             incomplete_face_linework: BTreeSet::new(),
+            face_images: BTreeMap::new(),
             planes: Vec::new(),
             smooth: Vec::new(),
             faces: Arc::default(),
@@ -4632,6 +4636,7 @@ impl Scene {
         Some(Scene {
             tris: made.tris,
             incomplete_face_linework,
+            face_images: face_images::all(m, cancelled)?,
             planes: made.planes,
             smooth: made.smooth,
             faces: Arc::new(made.faces),
@@ -4916,6 +4921,7 @@ impl Scene {
         Scene {
             tris: tris.into(),
             incomplete_face_linework: BTreeSet::new(),
+            face_images: BTreeMap::new(),
             planes: Vec::new(),
             smooth: Vec::new(),
             faces: Arc::default(),
@@ -6767,6 +6773,7 @@ impl Scene {
         // its plane, for a pixel's width of it. None for any other, or where the view colours it its own way, or in a section.
         let texturing = !flat && self.skins.iter().any(Option::is_some);
         let foot = 1.0 / cam.scale;
+        let point_at = cam.unprojection();
         let textured = |t: usize, k: usize, z: f32| -> Option<Rgb> {
             if !texturing {
                 return None;
@@ -6778,11 +6785,15 @@ impl Scene {
             }
             let [ox, oy, turn] = self.frames.get(&tri.owner).copied().unwrap_or([0.0, 0.0, 0.0]);
             let [across, up, n] = basis(&tri, turn);
-            let (x, y) = ((k % w) as f64 + 0.5, (k / w) as f64 + 0.5);
-            let at = cam.point_at((x, y), f64::from(z));
+            let at = point_at(face_images::pixel_centre(k, w), f64::from(z));
             // A ground's pattern starts where a plan's does; a wall's or a roof's is anchored to the world.
             let p = if n[2] > PAVED { [at[0] - ox, at[1] - oy, at[2]] } else { at };
             Some(sampler.at(dot(p, across), dot(p, up), foot))
+        };
+        let photos = if clip.is_none() {
+            face_images::ProjectedPhotos::in_scene(self, cam, look, cancelled)
+        } else {
+            face_images::ProjectedPhotos::default()
         };
         // What triangle `t` shows at pixel `k`, whose surface is `depths` there: a curve's, the blend of its corners' lighting; a
         // flat face's, its own shade; a texture's colour lit as the face is.
@@ -6793,12 +6804,13 @@ impl Scene {
             }
             let corners = curve.get(k).filter(|_| smooth.get(t).is_some_and(Option::is_some));
             let skin = textured(t, k, depths.get(k).copied().unwrap_or_default());
-            Some(match (skin, corners) {
+            let base = match (skin, corners) {
                 (Some(c), Some(l)) => paint(c, f64::from(*l)),
                 (Some(c), None) => paint(c, lit_of(&tri).0),
                 (None, Some(l)) => paint(colour(&tri), f64::from(*l)),
                 (None, None) => lit_of(&tri).1,
-            })
+            };
+            Some(photos.colour(t, || point_at(face_images::pixel_centre(k, w), f64::from(depths[k])), base))
         };
         let tints: BTreeMap<Id, Rgb> = tints.iter().copied().collect();
         let tri = |k: usize| hit.get(k).map(|&t| t as usize).filter(|t| *t < self.tris.len());
@@ -7967,17 +7979,26 @@ impl Camera {
     }
 
     /// The model point that pixel `(x, y)` shows at nearness `z`, as [`project`](Self::project) gives it.
-    pub fn point_at(&self, (x, y): (f64, f64), z: f64) -> P3 {
-        let (back, right, up) = self.axes();
-        let (i_right, i_up, i_back) = dual_axes(back, right, up);
-        let (sx, sy) =
-            ((x - f64::from(self.width) / 2.0) / self.scale.max(1e-12), (f64::from(self.height) / 2.0 - y) / self.scale.max(1e-12));
-        match (self.eye(), self.eye_distance()) {
-            (Some(eye), Some(d)) => {
-                let p = add(self.target, add(mul(i_right, sx), mul(i_up, sy)));
-                add(eye, mul(sub(p, eye), d / (z + d)))
+    pub fn point_at(&self, at: (f64, f64), z: f64) -> P3 {
+        self.unprojection()(at, z)
+    }
+
+    /// Reconstruct many points from raster depths using the same camera axes.
+    fn unprojection(&self) -> impl Fn((f64, f64), f64) -> P3 + use<> {
+        let (i_right, i_up, i_back) = self.ray_axes();
+        let target = self.target;
+        let scale = self.scale.max(1e-12);
+        let (cx, cy) = (f64::from(self.width) / 2.0, f64::from(self.height) / 2.0);
+        let eye = self.eye().zip(self.eye_distance());
+        move |(x, y), z| {
+            let (sx, sy) = ((x - cx) / scale, (cy - y) / scale);
+            match eye {
+                Some((eye, d)) => {
+                    let p = add(target, add(mul(i_right, sx), mul(i_up, sy)));
+                    add(eye, mul(sub(p, eye), d / (z + d)))
+                }
+                None => add(target, add(add(mul(i_right, sx), mul(i_up, sy)), mul(i_back, z))),
             }
-            _ => add(self.target, add(add(mul(i_right, sx), mul(i_up, sy)), mul(i_back, z))),
         }
     }
 

@@ -43,6 +43,7 @@ mod dimensions;
 mod joins;
 mod pick;
 use dimensions::dimension;
+pub(crate) mod face_image;
 pub(crate) mod face_linework;
 #[cfg(test)]
 pub(crate) use joins::{joint_work, joint_work_reset};
@@ -3633,6 +3634,25 @@ impl SectionOverlay {
         (!cancelled()).then_some(Self { id, base, hiding, levels })
     }
 
+    /// Composite photos into a section's base picture for front ends that draw the cut
+    /// and annotation as vector shapes. The picture's picking and depth buffers are kept.
+    pub fn paint_face_images(&self, image: &mut Image) {
+        if self.hiding.photos.is_empty() {
+            return;
+        }
+        let Some(mut pm) = picture(image.width, image.height, &image.rgba) else { return };
+        let scale = Transform::from_scale(
+            image.width as f32 / self.base.view.width.max(1) as f32,
+            image.height as f32 / self.base.view.height.max(1) as f32,
+        );
+        let mut d = Drawing::new(self.base.view);
+        for p in &self.hiding.photos {
+            d.push(p.clone());
+        }
+        paint(&mut pm, &d, scale, None);
+        image.rgba = pm.take();
+    }
+
     pub fn draw(&self, m: &Model, picture: Option<&Image>) -> Drawing {
         self.draw_cancellable(m, picture, &|| false).unwrap_or_else(|| Drawing::new(self.base.view))
     }
@@ -4621,6 +4641,15 @@ fn section_finish_cancellable(
     }
     let Some(v) = m.section_geometry(id) else { return Some(d) };
     let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
+    // Place photos directly over the base picture, beneath cut geometry, datums and face markings.
+    for photo in hiding.photos.iter().rev() {
+        d.prims.insert(0, photo.clone());
+        d.owners.insert(0, None);
+        d.parts.insert(0, Part::Projection);
+        d.pens.insert(0, None);
+        d.subs.insert(0, None);
+    }
+    d.regions.prepend(hiding.photos.len());
     // The survey areas on the faces it sees, over the model, under its regions and annotation; in its own coordinates.
     let surveyed = survey::areas(&mut d, m, &v, &look, hiding);
     face_linework::section(&mut d, m, &v, hiding, cancelled)?;

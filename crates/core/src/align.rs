@@ -127,7 +127,7 @@ pub(crate) fn element_lines(m: &Model, e: &Element) -> Vec<Line> {
         | Element::PlanView(_)
         | Element::DetailView(_) => Vec::new(),
         // Drawn on a face, in no plan yet.
-        Element::SurveyArea(_) | Element::FaceLinework(_) => Vec::new(),
+        Element::SurveyArea(_) | Element::FaceLinework(_) | Element::FaceImage(_) => Vec::new(),
         Element::Room(_)
         | Element::Spot(_)
         | Element::Tag(_)

@@ -28,6 +28,7 @@ use crate::view3d::{P3, Scene};
 pub(super) struct Hiding {
     pub(super) solids: Vec<(Id, [P3; 3])>,
     pub(super) drawings: Vec<super::face_linework::Prepared>,
+    pub(super) photos: Vec<Prim>,
 }
 
 /// The section or elevation's opaque triangles where they can hide a survey area or face linework. Each carries its owner;
@@ -49,7 +50,8 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
         .collect();
     let drawings = super::face_linework::prepare(m, &v, &look, crate::graphics::scale_of(m, id), cancelled)?;
     boxes.extend(drawings.iter().map(|drawing| drawing.bounds));
-    if boxes.is_empty() {
+    let has_photos = super::face_image::visible(m, &look).next().is_some();
+    if boxes.is_empty() && !has_photos {
         return Some(Hiding::default());
     }
     let Some((cam, clip)) = section_camera(m, id, view) else { return Some(Hiding::default()) };
@@ -60,6 +62,7 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
         &look,
         cancelled,
     )?;
+    let photos = if has_photos { scene.section_face_images(m, view, &cam, &clip, &look, cancelled)? } else { Vec::new() };
     let frame = Frame::of(&v);
     let solids = scene
         .opaque_in_section(&look)
@@ -74,7 +77,7 @@ pub(super) fn hiding(m: &Model, w: &SectionWork, id: Id, view: View, cancelled: 
             boxes.iter().any(|[a, b]| lo.0 <= b.0 && a.0 <= hi.0 && lo.1 <= b.1 && a.1 <= hi.1)
         })
         .collect();
-    (!cancelled()).then_some(Hiding { solids, drawings })
+    (!cancelled()).then_some(Hiding { solids, drawings, photos })
 }
 
 /// The survey areas section or elevation `v` sees, as `look` shows them, drawn into `d` (in `v`'s own millimetres): each

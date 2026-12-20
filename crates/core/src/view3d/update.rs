@@ -122,6 +122,7 @@ impl Scene {
         Some(Scene {
             tris: out.tris,
             incomplete_face_linework,
+            face_images: super::face_images::all(after, cancelled)?,
             planes: out.planes,
             smooth: out.smooth,
             faces: Arc::new(out.faces),

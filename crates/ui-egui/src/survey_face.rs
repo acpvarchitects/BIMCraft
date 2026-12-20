@@ -32,6 +32,12 @@ fn in_ring(ring: &[P2], q: P2) -> bool {
     geom::contains(ring, q) || edge_distance(ring, q) <= TOL
 }
 
+pub(crate) fn on_face(chart: &Chart, q: P2) -> bool {
+    q.is_finite()
+        && chart.outline.iter().any(|ring| in_ring(ring, q))
+        && chart.openings.iter().all(|ring| !geom::contains(ring, q) || edge_distance(ring, q) <= TOL)
+}
+
 fn painted_face(name: &str) -> Option<FaceId> {
     match name {
         "top" => Some(FaceId::Top),
@@ -97,11 +103,7 @@ pub(crate) fn pick(model: &Model, cam: &Camera, px: (f64, f64), id: Id, hit: P3,
     let score = |face| {
         let chart = model.face_chart(guid, face)?;
         let q = chart.uv(hit);
-        if !q.is_finite()
-            || !facing(cam, hit, chart.normal(q))
-            || !chart.outline.iter().any(|ring| in_ring(ring, q))
-            || chart.openings.iter().any(|ring| geom::contains(ring, q) && edge_distance(ring, q) > TOL)
-        {
+        if !on_face(&chart, q) || !facing(cam, hit, chart.normal(q)) {
             return None;
         }
         let (gap, tolerance) = match &chart.surface {

@@ -140,6 +140,7 @@ pub fn kind_of(e: &Element) -> Result<Kind, String> {
         E::ProjectInfo(_) => Err("the project's information is no group's".into()),
         E::SurveyArea(_) => Err("a survey area is drawn on a face of what it surveys, and goes with that, not in a group".into()),
         E::FaceLinework(_) => Err("face linework is drawn on its host and goes with it".into()),
+        E::FaceImage(_) => Err("a face image goes with its host".into()),
         E::Nested(_) => Err("a shared nested instance is part of its host: group the host".into()),
     }
 }

@@ -410,6 +410,7 @@ const NOT_EDITED_AT_RANDOM: &[&str] = &[
     "downconductor",
     "duct",
     "elevation",
+    "faceimage",
     "facelinework",
     "footing",
     "framingsystem",

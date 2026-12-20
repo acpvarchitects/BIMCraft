@@ -112,6 +112,10 @@ mod export_tests;
 pub mod face;
 #[cfg(test)]
 mod face_host_tests;
+pub mod face_image;
+mod face_image_links;
+#[cfg(test)]
+mod face_image_tests;
 pub mod face_linework;
 #[cfg(test)]
 mod face_tests;

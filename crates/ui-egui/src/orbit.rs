@@ -2655,7 +2655,8 @@ impl BimApp {
             Tool::WallFaceShape(id, mode) if !picking && !self.passive && self.wall_face_shape_target() == Some(id) => Some((id, mode)),
             _ => None,
         };
-        let surveying = matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll) && !self.passive;
+        let face_image_pick = self.picking_face_image();
+        let surveying = face_image_pick || matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll) && !self.passive;
         let (paint, unpaint) = (self.tool == Tool::Paint, self.tool == Tool::Unpaint);
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
@@ -2781,7 +2782,7 @@ impl BimApp {
         {
             gpu.forget_mesh();
         }
-        let card_ready = self.card.ready().is_some();
+        let card_ready = self.card.ready().is_some() && !view3d::has_face_images(&model, &o.look(&model));
         if !o.prepare(ui.ctx(), &model, (w, h), lens, card_ready) {
             if !self.passive {
                 self.project_tab.clear();
@@ -3984,6 +3985,25 @@ impl BimApp {
             let point = surface(&o.picker, &cam, at)?;
             crate::survey_face::pick(&model, &cam, px(at), hit.id, point.at, Some(hit.face)).filter(|(id, _)| look3.shows(*id))
         });
+        let survey_uv = if face_image_pick {
+            survey_face.zip(survey_click).and_then(|((id, face), at)| {
+                let chart = model.face_chart(model.guid(id), face)?;
+                crate::survey_face::at(&chart, &cam, px(at)).filter(|q| crate::survey_face::on_face(&chart, *q))
+            })
+        } else {
+            None
+        };
+        if let Some(draft) = self.face_image.as_ref().filter(|_| !self.passive) {
+            draft.markers(&model, &p, |chart, uv| {
+                let world = chart.point(uv);
+                let at = on_screen(&cam, rect, ppp, world);
+                let z = cam.project(world).2;
+                (rect.contains(at)
+                    && crate::survey_face::facing(&cam, world, chart.normal(uv))
+                    && surface(&o.picker, &cam, at).is_none_or(|hit| cam.project(hit.at).2 <= z + cam.slack(2.0, z)))
+                .then_some(at)
+            });
+        }
         let roof_edge_hit =
             click.and_then(|at| self.roof_edge_edit.as_ref().and_then(|edit| edit.hit(at, |q| on_screen(&cam, rect, ppp, q))));
         if let Some(edit) = &self.roof_edge_edit {
@@ -3994,9 +4014,15 @@ impl BimApp {
         match clicked {
             Some(_) if surveying => {
                 if survey_click.is_some() {
-                    self.model_face_click(survey_face);
+                    if face_image_pick {
+                        self.face_image_click(survey_face, survey_uv);
+                    } else {
+                        self.model_face_click(survey_face);
+                    }
                 }
             }
+            // Between pairs the registration window takes the next input.
+            Some(_) if self.tool == Tool::FaceImage => {}
             Some(_) if self.roof_edge_edit.is_some() => self.roof_edge_pick(roof_edge_hit, click_modifiers(ui)),
             Some(_) if self.curtain_face_tool() => {
                 let on = click.and_then(face_at);
