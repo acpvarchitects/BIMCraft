@@ -165,8 +165,9 @@ Early Heritage builds stored parts under a top-level `parts` key in format 18. T
 `left_out`.
 
 Two builds can write the same format and support different features. The upstream reader used for this sync refuses
-projects containing Part elements. It can open a project with thermal material values alone, but it reports conductivity
-and specific heat as omitted and drops them on save. Use the Heritage build to edit these projects.
+projects containing Part elements. In projects without those elements, it can report Parts Visibility, conductivity
+and specific heat as omitted and drop them on save. It can also restore the default density of Concrete without warning
+after someone has cleared it. Use the Heritage build to edit these projects.
 
 ## In views
 
