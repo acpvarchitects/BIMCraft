@@ -157,11 +157,16 @@ by; a part divided by hand (`parent` without `piece`) comes back whole.
 
 ## The file
 
-The heritage branch introduced Parts as elements (category `part`) in format 21. The merged editor reads those files
-and saves format 22. Keep the original file if you still need to open it in a format 21 editor. A BIMCraft that reads up to 20 refuses such a file as a newer one's,
-rather than leaving the parts out and dropping them when it saves. A project parameter for parts names the category `part`.
-Builds of the heritage fork kept parts under a top-level `parts` key in a file of 18; that key is one this BIMCraft doesn't
-know, so it leaves it out and names it (`left_out`).
+The Heritage branch first stored parts as elements (category `part`) in format 21. This branch reads those projects and
+writes format 22. Keep the original file to reopen it in a format 21 editor. Readers limited to format 20 refuse both
+versions. Project parameters for parts use the `part` category.
+
+Early Heritage builds stored parts under a top-level `parts` key in format 18. This branch skips that key and lists it in
+`left_out`.
+
+Two builds can write the same format and support different features. The upstream reader used for this sync refuses
+projects containing Part elements. It can open a project with thermal material values alone, but it reports conductivity
+and specific heat as omitted and drops them on save. Use the Heritage build to edit these projects.
 
 ## In views
 
