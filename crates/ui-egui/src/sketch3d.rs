@@ -36,6 +36,17 @@ impl Surface {
         (u.length() > 0.5).then(|| Surface::Profile(Frame { origin: [w.start.0, w.start.1, m.own_base(w)], normal: [u.1, -u.0, 0.0] }))
     }
 
+    /// Section or elevation `view`'s drawing plane, for a filled region sketched in it: along its line from its start (a
+    /// detail's, its parent's), and up from zero, the terms the view's annotation is in.
+    pub(crate) fn of_view(m: &Model, view: Id) -> Option<Surface> {
+        if m.plan_level(view).is_some() {
+            return None;
+        }
+        let plane = bimcraft_core::drawing_plane::DrawingPlane::of(m, view)?;
+        let u = plane.right;
+        Some(Surface::Profile(Frame { origin: [plane.origin[0], plane.origin[1], 0.0], normal: [u[1], -u[0], 0.0] }))
+    }
+
     /// The sketch's point `q` in the model.
     pub(crate) fn world(&self, q: P2) -> [f64; 3] {
         match self {
@@ -84,6 +95,7 @@ impl Plane {
                 width: 1,
                 height: 1,
                 lens: None,
+                oblique: None,
             },
             rect,
             ppp,
@@ -328,8 +340,10 @@ impl BimApp {
                 self.session.model.face_chart(host, face).map(|chart| Surface::Survey(chart.developed().into()))
             }
             Of::Profile(id) => Surface::of_wall(&self.session.model, id),
+            Of::Region { view, .. } if sheet == Sheet::Section(view) => Surface::of_view(&self.session.model, view),
             _ if sheet != Sheet::View3D => None,
             Of::Edit(id) => self.session.model.sketch_plane(id).map(Surface::Plan),
+            Of::RailingPath(id) => crate::railingtype::path_plane(&self.session.model, id).map(Surface::Plan),
             Of::RoofProfile(id) => workplane::roof_profile(&self.session.model, id).map(Surface::Profile),
             _ => sk.surface.map(Surface::Plan),
         }
@@ -389,9 +403,19 @@ impl BimApp {
         if matches!(sk.of, Of::RoofProfile(_)) {
             return on_lines(&[], &[]);
         }
+        // A region in a section or an elevation: on what the view draws of its own, its levels and grids, and the sketch's
+        // own lines, in the view's terms.
+        if let Of::Region { view, .. } = sk.of
+            && m.plan_level(view).is_none()
+        {
+            let mut under = bimcraft_core::drawing_plane::snap_lines(m, view, None);
+            under.extend(sk.lines.iter().flat_map(|l| l.curve.points().windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()));
+            return snap::snap_with(m, view, raw, reach, from, square, &self.snaps_now(), &under).at;
+        }
         let (level, editing) = match sk.of {
-            Of::Edit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
-            Of::Floor(level) | Of::Ceiling(level) | Of::Roof(level) | Of::Shaft(level) | Of::Ramp(level) => (Some(level), None),
+            Of::Edit(id) | Of::RailingPath(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
+            Of::Contour(draft) => (draft.target.level(), None),
+            Of::Ramp(level) | Of::PropertyLine(level) => (Some(level), None),
             Of::RampEdit(id) => (m.elements.get(id).and_then(|e| m.level_of(e)).and_then(|g| m.elements.id(g)), Some(id)),
             Of::Survey { .. } | Of::FaceLinework { .. } | Of::Region { .. } | Of::Form { .. } | Of::Profile(_) | Of::RoofProfile(_) => {
                 (None, None)
@@ -444,6 +468,7 @@ impl BimApp {
     /// The sketch over the 3D view's picture, and what the hand does to it: a held grip let go moves the ends there; a click
     /// (`click`, with the element `under` it, for Pick Walls and Pick Lines) picks a line in Modify, or is the next point of
     /// the tool in hand.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sketch3d(
         &mut self,
         ui: &Ui,
@@ -452,6 +477,7 @@ impl BimApp {
         plane: Plane,
         click: Option<Pos2>,
         under: Option<Id>,
+        tab: bool,
     ) {
         let m = std::sync::Arc::clone(&self.session.model);
         let (hover, latest, shift) =
@@ -470,6 +496,26 @@ impl BimApp {
         }
         if let Some(at) = click {
             self.sketch3d_click(&m, &plane, at, under, click_modifiers(ui));
+        }
+        // Tab's chain of sketch lines in {3D}, as in a plan; the view says whether Tab was pressed, the input hook having it.
+        if let Some(sk) = self.sketch.as_mut() {
+            let reach = plane.mm(f64::from(PICK));
+            if matches!(self.tool, Tool::Modify) {
+                let at = hover.and_then(|at| {
+                    let raw = plane.at(at)?;
+                    if plane.unrolled_period().is_some() {
+                        return plane.line_at(sk, at).map(|(_, shift)| raw + P2(shift, 0.0));
+                    }
+                    Some(raw)
+                });
+                if tab {
+                    sk.chain_tab(at, reach, shift);
+                } else {
+                    sk.chain_track(at, reach);
+                }
+            } else {
+                sk.chain_clear();
+            }
         }
         let Some(sk) = &self.sketch else { return };
         let picking = matches!(self.tool, Tool::Modify | Tool::Trim(_) | Tool::TrimTo { .. }) && sk.drag.is_none();
@@ -499,7 +545,14 @@ impl BimApp {
                 }
             }
         }
-        sk.paint_on(p, |q| plane.grips(q).map(|p| p.map(|(at, _)| at)), |path| plane.paths(path), over, cursor, &self.sketch_lit());
+        sk.paint_on(
+            p,
+            |q| plane.grips(q).map(|p| p.map(|(at, _)| at)),
+            |path| plane.paths(path),
+            over,
+            cursor,
+            (&self.sketch_lit(), &sk.chain_members()),
+        );
         // Pick Lines: the picked line beside the one under the pointer, by the Options Bar's Offset.
         if matches!(self.tool, Tool::SketchLine(_))
             && self.shape() == draw::Shape::PickLines
@@ -649,8 +702,11 @@ impl BimApp {
     /// A click at `at` on screen while sketching in the 3D view, as the plan takes one at the point of the plane under it.
     fn sketch3d_click(&mut self, m: &Model, plane: &Plane, at: Pos2, under: Option<Id>, mods: egui::Modifiers) {
         let Some(raw) = plane.at(at) else {
-            self.status =
-                Status { text: crate::lang::t("The view is edge-on to the sketch's plane: turn it to pick on it.").into(), error: true };
+            self.status = Status {
+                text: crate::lang::t("The view is edge-on to the sketch's plane: turn it to pick on it.").into(),
+                error: true,
+                folders: Vec::new(),
+            };
             return;
         };
         if self.outline_pending && (mods.ctrl || mods.command) {
@@ -676,6 +732,10 @@ impl BimApp {
             Tool::Modify => {
                 let Some(sk) = &mut self.sketch else { return };
                 let hit = plane.line_at(sk, at);
+                if sk.chain_click(hit.map(|(i, _)| i), mods) {
+                    return;
+                }
+                sk.chain_clear();
                 if !(mods.shift || mods.command || mods.ctrl) {
                     sk.picked.clear();
                 }
@@ -699,10 +759,14 @@ impl BimApp {
                 let Some(sk) = &mut self.sketch else { return };
                 match placed.and_then(|(curves, skipped)| sk.add_dxf(curves).map(|()| skipped)) {
                     Ok(skipped) => {
-                        self.status = Status { text: crate::cad::FaceDxfPlacement::notice(skipped).unwrap_or_default(), error: false };
+                        self.status = Status {
+                            text: crate::cad::FaceDxfPlacement::notice(skipped).unwrap_or_default(),
+                            error: false,
+                            folders: Vec::new(),
+                        };
                         self.tool = Tool::Modify;
                     }
-                    Err(text) => self.status = Status { text, error: true },
+                    Err(text) => self.status = Status { text, error: true, folders: Vec::new() },
                 }
             }
             &Tool::Vertex { delete } => {
@@ -726,7 +790,7 @@ impl BimApp {
                 }
             }
             Tool::Align(_) => {
-                self.status = Status { text: crate::lang::t(ALIGN).into(), error: true };
+                self.status = Status { text: crate::lang::t(ALIGN).into(), error: true, folders: Vec::new() };
             }
             _ => {}
         }
@@ -781,7 +845,16 @@ mod tests {
         let sketch = app.sketch.as_mut().unwrap();
         sketch.picked.extend([0, 1]);
 
-        let cam = Camera { azimuth: 0.0, elevation: 0.0, scale: 0.2, target: [0.0, 0.0, 1250.0], width: 800, height: 600, lens: None };
+        let cam = Camera {
+            azimuth: 0.0,
+            elevation: 0.0,
+            scale: 0.2,
+            target: [0.0, 0.0, 1250.0],
+            width: 800,
+            height: 600,
+            lens: None,
+            oblique: None,
+        };
         let rect = Rect::from_min_size(egui::pos2(40.0, 80.0), vec2(400.0, 300.0));
         let mut plane = Plane { cam, rect, ppp: 2.0, surface: Surface::Survey(chart.into()) };
         assert_eq!(plane.grip_at(sketch, plane.screen(east)), Some(Drag::Grip(east)));

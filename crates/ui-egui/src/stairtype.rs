@@ -285,8 +285,8 @@ impl StairDraft {
     pub(crate) fn show(&mut self, tb: &mut Table, m: &Model, fields: &mut [crate::properties::TypeField]) {
         let hint = m.units.name();
         let mut size = |tb: &mut Table, key: &str, label: &str, about: &str| {
-            if let Some((.., typed)) = fields.iter_mut().find(|f| f.1 == key) {
-                tb.text_about(t(label), typed, hint, t(about));
+            if let Some((_, _, _, typed, original)) = fields.iter_mut().find(|f| f.1 == key) {
+                original.edited |= tb.text_changed(t(label), typed, hint, t(about));
             }
         };
         tb.section(msg!("Model"), msg!("What the stair is built of, its sizes and the rules it is checked against."));
@@ -553,7 +553,7 @@ fn rules(ui: &mut Ui, rows: &mut [Rule], units: Units, code: &str) {
                 let word = if side == 0 { t("min.") } else { t("max.") };
                 let tick = ui.checkbox(&mut rule.on[side], word);
                 let name = format!("{} {}", t(rule.label), word);
-                tick.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, rule.on[side], name.clone()));
+                tick.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, rule.on[side], name.clone()));
                 let hint = match rule.holds {
                     Holds::Length => units.name(),
                     Holds::Degrees => "°",

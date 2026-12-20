@@ -27,6 +27,8 @@
 //! element is boxed by what it is drawn with on screen: a form's or a nested instance's edges as the view draws them (an L's
 //! inner corner, never the hull's chord across it, `views::outline_edges`), a plane's trace, a
 //! reference line, a dimension's line, a symbol's strokes (in the plans, where symbols are drawn), a connector's place.
+//! An annotation family's symbols are paper marks (`family::annotation::marks_indexed`), its fills included, so the scene
+//! boxes and hits those by the same paper geometry the plan draws.
 //! Select Elements by Face (FE-20, `selection.rs`) says what a face does: on, a click on a form's or a nested instance's
 //! face selects it and a crossing box takes one by its faces too, so one drawn wholly inside a face takes what the face
 //! is of; off, a crossing box wholly inside a face, meeting none of its edges, doesn't take it, and a
@@ -208,6 +210,7 @@ impl FamilyEditor {
 impl FamilyEditor {
     /// `p` alone selected, whatever was selected let go: as a click or the Project Browser selects one.
     pub(crate) fn select_only(&mut self, p: Picked) {
+        self.views.chain_clear();
         self.selection.apply(&[p], How::Replace);
     }
 
@@ -259,6 +262,7 @@ impl FamilyEditor {
     /// A click on `hit` in a plan or an elevation (none: on nothing), with the keys `mods` held: Ctrl adds it, Shift takes
     /// it away, else it alone is selected; a click on nothing lets the selection go, unless Ctrl or Shift is held.
     pub(crate) fn click_select(&mut self, hit: Option<Picked>, mods: Modifiers) {
+        self.views.chain_clear();
         match (hit, How::of(mods)) {
             (Some(p), how) => self.selection.apply(&[p], how),
             (None, How::Replace) => self.let_everything_go(),
@@ -280,6 +284,16 @@ impl FamilyEditor {
     /// its end, so the places of the rest hold. Where one can't go (a plane something not selected is drawn on), nothing does,
     /// and the error says why.
     pub(super) fn delete_picked(&mut self) -> Result<(), String> {
+        let items = self.selection.items().to_vec();
+        self.delete_items(&items)
+    }
+
+    /// Delete the given elements, with the same checks for the selection and the Project Browser.
+    pub(super) fn delete_items(&mut self, items: &[Picked]) -> Result<(), String> {
+        let items: Vec<Picked> = items.iter().copied().filter(|p| self.holds(*p)).collect();
+        if let Some(e) = self.deletion_refusal(&items) {
+            return Err(e);
+        }
         let kept = (
             self.forms.clone(),
             self.planes.clone(),
@@ -290,7 +304,6 @@ impl FamilyEditor {
             self.nested_instances.clone(),
             self.selection.clone(),
         );
-        let items: Vec<Picked> = self.selection.items().iter().copied().filter(|p| self.holds(*p)).collect();
         let places = |of: fn(Picked) -> Option<usize>| {
             let mut v: Vec<usize> = items.iter().filter_map(|p| of(*p)).collect();
             v.sort_unstable_by(|a, b| b.cmp(a));
@@ -361,6 +374,7 @@ pub(super) struct Scene<'a> {
     /// The forms the view leaves out, by place: Temporary Hide/Isolate's, and while Preview Visibility is on those their
     /// Visibility Settings hide there (F8). No box takes them, and no click or drag picks them.
     pub(super) hidden: &'a [bool],
+    pub(super) cutting_pieces: &'a std::cell::OnceCell<Vec<(usize, bimcraft_core::family::Piece)>>,
     /// Select Elements by Face (FE-20): a face selects what it is of, by a click and by a crossing box.
     pub(super) by_face: bool,
     /// Drag Elements on Selection: a drag from the face of a form or a nested instance not selected is the element's, as
@@ -434,6 +448,42 @@ impl Scene<'_> {
                 if !matches!(self.which, Which::Plan | Which::Ceiling) {
                     return Vec::new();
                 }
+                // An annotation family draws paper marks, its fills included; the plan marks serve the other families.
+                if self.family.is_paper()
+                    && let Ok(marks) = bimcraft_core::family::annotation::marks_indexed(self.family, self.values)
+                    && let Some((_, mark)) = marks.into_iter().find(|(j, _)| *j == i)
+                {
+                    use bimcraft_core::family::annotation::PaperMark;
+                    return match mark {
+                        PaperMark::Line { pts, .. } => open(&pts),
+                        PaperMark::Fill { rings, .. } => rings
+                            .iter()
+                            .flat_map(|ring| {
+                                let mut pts = ring.clone();
+                                if let Some(first) = pts.first().copied() {
+                                    pts.push(first);
+                                }
+                                open(&pts)
+                            })
+                            .collect(),
+                        PaperMark::Dot { centre, radius } => {
+                            let ring: Vec<P2> = (0..=12)
+                                .map(|k| {
+                                    let (s, c) = (std::f64::consts::TAU * f64::from(k) / 12.0).sin_cos();
+                                    P2(centre.0 + radius * c, centre.1 + radius * s)
+                                })
+                                .collect();
+                            open(&ring)
+                        }
+                        PaperMark::Label { .. } => {
+                            // What its lettering takes, in its text type: its frame's four sides.
+                            match bimcraft_core::render::annotation_label_corners(&self.staged.model, self.family, &mark) {
+                                Some(c) => open(&[c[0], c[1], c[2], c[3], c[0]]),
+                                None => Vec::new(),
+                            }
+                        }
+                    };
+                }
                 use bimcraft_core::family::Mark;
                 match self.family.symbol_mark(i, self.values, Some(self.detail)) {
                     Ok(Some(Mark::Line(pts))) => open(&pts),
@@ -449,6 +499,15 @@ impl Scene<'_> {
                     Ok(Some(Mark::Label { at, height, text, align })) => {
                         bimcraft_core::family::lettering(&text, at, height, align).iter().flat_map(|stroke| open(stroke)).collect()
                     }
+                    // A fill's rings, each closed: picked and boxed by its outline, as its lines would be.
+                    Ok(Some(Mark::Fill { rings, .. })) => rings
+                        .iter()
+                        .flat_map(|ring| {
+                            let mut closed = ring.clone();
+                            closed.extend(ring.first().copied());
+                            open(&closed)
+                        })
+                        .collect(),
                     _ => Vec::new(),
                 }
             }
@@ -534,6 +593,13 @@ impl Scene<'_> {
     pub(super) fn form_hit(&self, q: P2) -> Option<usize> {
         let face = if self.by_face { self.form_face(q) } else { None };
         face.or_else(|| self.form_edge(q, self.reach()))
+    }
+
+    /// The solid form a click at `q` takes with Cut or Join in hand (FE-16b): by its face or by an edge, whether faces select or
+    /// not, as the tool clicks a form rather than an element of any kind.
+    pub(super) fn form_pick(&self, q: P2) -> Option<usize> {
+        let pieces = self.cutting_pieces.get_or_init(|| fv::cutting_pieces(self.staged, self.which));
+        fv::cutting_form_at(pieces, self.staged, self.which, q, self.reach())
     }
 
     /// The nested instance whose face a click at `q` is on, while Select Elements by Face is on: what a click takes before
@@ -624,6 +690,19 @@ impl Scene<'_> {
                         painter.line_segment(s, Stroke::new(2.5, picked));
                     }
                 }
+                // An annotation family's symbols drawn again over the view, owned by one the canvas lights, as a project's
+                // canvas lights a selected element: a text in its own lettering in the selection's colour, a line at its weight.
+                Picked::Symbol(i) if self.family.is_paper() && matches!(self.which, Which::Plan | Which::Ceiling) => {
+                    let alone = bimcraft_core::render::annotation_symbols(
+                        self.drawing,
+                        &self.staged.model,
+                        self.family,
+                        self.values,
+                        &[*i],
+                        SELECTED_SYMBOL,
+                    );
+                    crate::canvas::paint(painter, crate::canvas::Place::at(self.min), &alone, &[SELECTED_SYMBOL], None, false, &[]);
+                }
                 Picked::Symbol(_) => {
                     for s in self.pieces(*p) {
                         painter.line_segment(s, Stroke::new(2.0, picked));
@@ -634,6 +713,10 @@ impl Scene<'_> {
         }
     }
 }
+
+/// The owner a selected symbol of an annotation family is drawn again as, which the canvas lights: no element's id
+/// (those count up from 100000, the library's down from 999999).
+const SELECTED_SYMBOL: bimcraft_core::model::Id = 1;
 
 /// Whether `at` is still where a box began at `from`: within the few pixels each way (`canvas::STILL`) the project's
 /// canvas lets a drag go and still be a click. A move of the selection and a plane's drag wait for the hand to leave it too.

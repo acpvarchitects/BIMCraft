@@ -2,7 +2,7 @@
 //! Offset on what is selected in a plan, by clicks and the Options Bar, each one step of the history; what can't be done says
 //! why (a form for Scale, a sketch's tool outside a sketch, a constraint asked about as "Constraints are not satisfied"). In
 //! sketch mode the same on the lines picked, with Trim/Extend Single Element and Split Element.
-use super::family_drag_move::{A, A_LINE, CENTER_LR, EDGE, ed, family, family_with, g, near, pick, plan, plan_of, points, status};
+use super::family_drag_move::{A, A_LINE, CENTER_LR, DIM, EDGE, ed, family, family_with, g, near, pick, plan, plan_of, points, status};
 use super::family_selection::command;
 use super::family_views::editor;
 use super::*;
@@ -257,6 +257,32 @@ fn rotate_mirror_and_scale_with_only_a_dimension_selected_say_why() {
 }
 
 #[test]
+fn rotate_refuses_to_drop_or_reposition_a_pinned_dimension_even_when_it_is_not_selected() {
+    let other = "fe700000-0000-4000-8000-000000000005";
+    let base = family_with("");
+    let two_planes = base.replace(CENTER_LR, other).replacen(
+        r#""ref_planes": ["#,
+        &format!(r#""ref_planes": [{{"guid": "{other}", "start": [100, -1500, 0], "end": [100, 1500, 0], "up": [0, 0, 1]}}, "#),
+        1,
+    );
+    for (script, items) in [(base, vec![Picked::Plane(g(EDGE))]), (two_planes, vec![Picked::Plane(g(EDGE)), Picked::Plane(g(other))])] {
+        let mut h = plan_of(&script);
+        let dim = Picked::Dimension(g(DIM));
+        pick(&mut h, &[dim]);
+        ed(&mut h).pin_selected(true);
+        h.run();
+        pick(&mut h, &items);
+        let before = family(&h).dimensions;
+        command(&mut h, "Rotate");
+        type_into(&mut h, "Angle:", "45");
+        key(&mut h, Key::Enter);
+        h.run();
+        assert!(status(&h).contains("dimension 1") && status(&h).contains("pinned"), "{}", status(&h));
+        assert_eq!(family(&h).dimensions, before);
+    }
+}
+
+#[test]
 fn rotating_in_plan_a_form_drawn_on_a_datum_says_the_datum_stays() {
     let fb = bimcraft_core::family::CENTER_FRONT_BACK;
     let script = family_with("").replacen(
@@ -331,10 +357,11 @@ fn trim_split_and_the_selection_tools_with_nothing_selected_say_why_outside_a_sk
         assert!(h.state().status.error);
         assert_eq!(tool(&h), None);
     }
-    // In {3D} Move works, on the work plane; Offset, which picks from the view, is a plan's or an elevation's still.
+    // In {3D} Move works, on the work plane; Scale, which leans on the view's depth, is a plan's or an elevation's
+    // still.
     super::family_views::view(&mut h, None);
     pick(&mut h, &[Picked::Form(0)]);
-    command(&mut h, "Offset");
+    command(&mut h, "Scale");
     assert!(status(&h).contains("plan or an elevation"), "{}", status(&h));
     assert_eq!(tool(&h), None);
     command(&mut h, "Move");

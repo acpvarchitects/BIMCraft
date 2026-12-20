@@ -3,6 +3,7 @@
 
 use super::*;
 use bimcraft_core::curves::Curve;
+use egui_kittest::kittest::NodeT;
 
 /// The plan of the box of walls with the Detail Line tool in hand.
 fn detailing() -> Harness<'static, BimApp> {
@@ -609,34 +610,65 @@ fn show_centre_marks_new_arcs_and_circles_and_properties_turns_it_off() {
 }
 
 #[test]
-fn a_revision_cloud_is_one_cloud_round_a_rectangle_or_the_points_clicked_of_the_revision_typed() {
+fn a_revision_cloud_is_sketched_round_a_rectangle_or_the_points_clicked_of_the_revision_typed() {
     let mut h = app(BOX);
     press(&mut h, "Annotate");
     press(&mut h, "Revision Cloud");
+    assert!(h.query_by_label("Modify | Place Revision Cloud").is_some(), "its contour sketch, not Properties");
     type_into(&mut h, "Revision:", "Rev 3");
+    press(&mut h, "Rectangle");
     click(&mut h, P2(1000.0, 1000.0));
     click(&mut h, P2(3000.0, 2500.0));
+    press(&mut h, "Finish Edit Mode");
     let c = ids(&h, "line");
     assert_eq!(c.len(), 1, "one cloud round the rectangle");
     assert_eq!(
         (field(&h, c[0], "cloud"), field(&h, c[0], "revision"), field(&h, c[0], "closed")),
         (json!(500.0), json!("Rev 3"), json!(true))
     );
-    // With Line, one cloud through the points, closed on the first.
+    // Another cloud, with Line through the points, closed on the first.
+    press(&mut h, "Annotate");
+    press(&mut h, "Revision Cloud");
     press(&mut h, "Line");
     for p in [P2(4000.0, 1000.0), P2(6000.0, 1000.0), P2(5000.0, 3000.0), P2(4000.0, 1000.0)] {
         click(&mut h, p);
     }
+    press(&mut h, "Finish Edit Mode");
     assert_eq!(ids(&h, "line").len(), 2);
     let second = curve(&h, ids(&h, "line")[1]);
     assert!(second.is_closed() && second.vertices().len() == 3, "{second:?}");
     // The Detail Line button draws plain lines again.
-    key(&mut h, Key::Escape);
+    h.state_mut().drawing.cloud = None;
+    h.state_mut().set_tool(Tool::DetailLine(Vec::new()));
+    h.run();
     press(&mut h, "Annotate");
     press(&mut h, "Detail Line");
+    press(&mut h, "Line");
     click(&mut h, P2(1000.0, 5000.0));
     click(&mut h, P2(2000.0, 5000.0));
     assert_eq!(field(&h, *ids(&h, "line").last().unwrap_or(&0), "cloud"), json!(null));
+}
+
+#[test]
+fn each_separate_contour_or_open_line_makes_its_own_revision_cloud() {
+    let mut h = app(BOX);
+    press(&mut h, "Annotate");
+    press(&mut h, "Revision Cloud");
+    press(&mut h, "Rectangle");
+    click(&mut h, P2(1000.0, 1000.0));
+    click(&mut h, P2(2000.0, 2000.0));
+    press(&mut h, "Rectangle");
+    click(&mut h, P2(3000.0, 1000.0));
+    click(&mut h, P2(4000.0, 2000.0));
+    press(&mut h, "Line");
+    click(&mut h, P2(5000.0, 1000.0));
+    click(&mut h, P2(6000.0, 1000.0));
+    press(&mut h, "Finish Edit Mode");
+    let clouds = ids(&h, "line");
+    assert_eq!(clouds.len(), 3, "two contours and the open line, each its own cloud");
+    let closed: Vec<bool> = clouds.iter().map(|id| field(&h, *id, "closed") == json!(true)).collect();
+    assert_eq!(closed.iter().filter(|c| **c).count(), 2, "{closed:?}");
+    assert_eq!(closed.iter().filter(|c| !**c).count(), 1, "{closed:?}");
 }
 
 #[test]
@@ -677,4 +709,57 @@ fn a_fillets_radius_is_typed_once_its_two_lines_are_picked() {
     assert!(curve(&h, lines[0]).end().dist(P2(4500.0, 1000.0)) < 1e-3, "{:?}", curve(&h, lines[0]));
     assert!(curve(&h, lines[1]).start().dist(P2(5000.0, 1500.0)) < 1e-3, "{:?}", curve(&h, lines[1]));
     assert!(h.state().drawing.fillet.is_empty() && h.state().typed_length.is_empty(), "ready for the next");
+}
+
+/// Whether the button labelled `label` shows as pressed.
+fn pressed(h: &Harness<BimApp>, label: &str) -> bool {
+    h.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+
+/// The Draw panel shows the shape it draws as pressed, for walls, detail lines and a sketch alike: a click on another
+/// moves the mark to it.
+#[test]
+fn the_draw_panel_shows_the_shape_in_hand_pressed() {
+    for start in ["Wall", "Detail Line", "Floor"] {
+        let mut h = app(BOX);
+        match start {
+            "Detail Line" => {
+                press(&mut h, "Annotate");
+                press(&mut h, "Detail Line");
+            }
+            _ => tool(&mut h, start),
+        }
+        assert!(pressed(&h, "Line"), "{start}: Line is the shape to begin with");
+        press(&mut h, "Rectangle");
+        assert!(pressed(&h, "Rectangle"), "{start}: Rectangle is pressed once clicked");
+        assert!(!pressed(&h, "Line"), "{start}: Line is not pressed any more");
+        if start != "Wall" {
+            press(&mut h, "Spline");
+            assert!(pressed(&h, "Spline"), "{start}: Spline is pressed once clicked");
+            assert!(!pressed(&h, "Rectangle"), "{start}: one shape is pressed at a time");
+        }
+    }
+}
+
+/// The Draw panel with Rectangle in hand, in a floor's sketch and for walls, in both profiles and the three looks, to look at:
+/// run with `BIMCRAFT_DRAW_UI_DUMP` a folder.
+#[test]
+fn the_draw_panel_in_three_looks() {
+    let Ok(folder) = std::env::var("BIMCRAFT_DRAW_UI_DUMP") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, dark, light_canvas) in [("light", false, false), ("dark", true, false), ("dark-ui-light-canvas", true, true)] {
+        for (profile, make) in [("rev", app as fn(&str) -> Harness<'static, BimApp>), ("bimcraft", bimcraft)] {
+            for start in ["Floor", "Wall"] {
+                let mut h = make(BOX);
+                h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+                h.state_mut().light_canvas = light_canvas;
+                h.set_size(vec2(1600., 1000.));
+                tool(&mut h, start);
+                press(&mut h, "Rectangle");
+                h.run();
+                let file = format!("draw-{start}-{profile}-{name}.png").to_lowercase();
+                h.render().unwrap().save(std::path::Path::new(&folder).join(file)).unwrap();
+            }
+        }
+    }
 }

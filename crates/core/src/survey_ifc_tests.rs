@@ -310,6 +310,7 @@ fn an_area_whose_host_didnt_come_in_is_left_out_and_said() {
 #[test]
 fn a_tops_area_comes_back_on_it_from_a_file_at_another_origin() {
     let (mut s, ids) = surveyed();
+    run(&mut s, "survey_area", json!({"id": ids[1], "holes": [[[700, 3700], [900, 3700], [900, 3900], [700, 3900]]]}));
     run(&mut s, "georeference", json!({"crs": "EPSG:31983"}));
     run(
         &mut s,
@@ -317,7 +318,7 @@ fn a_tops_area_comes_back_on_it_from_a_file_at_another_origin() {
         json!({"name": "Internal", "east": 333_317_911.294, "north": 7_394_644_036.688, "elevation": 760_000.0, "angle": 10.0}),
     );
     run(&mut s, "coordinates", json!({"base": [1000.0, 2000.0, 0.0], "survey": [3000.0, -1000.0, 0.0]}));
-    for at in [Origin::Base, Origin::Survey, Origin::Shared] {
+    for at in [Origin::Internal, Origin::Base, Origin::Survey, Origin::Shared] {
         for schema in SCHEMAS {
             let file = export_as(&s.model, at, schema);
             let back = ifc(file.as_bytes(), "back").unwrap();
@@ -326,6 +327,11 @@ fn a_tops_area_comes_back_on_it_from_a_file_at_another_origin() {
             for id in ids {
                 let Some(Element::SurveyArea(was)) = s.model.elements.get(id) else { panic!() };
                 let (_, now) = areas(m).into_iter().find(|(g, _)| *g == s.model.guid(id)).unwrap();
+                assert!(same_ring(&now.outline, &was.outline), "{at:?} {schema:?}: {:?} vs {:?}", now.outline, was.outline);
+                assert_eq!(now.holes.len(), was.holes.len(), "{at:?} {schema:?}");
+                for (got, want) in now.holes.iter().zip(&was.holes) {
+                    assert!(same_ring(got, want), "{at:?} {schema:?}: {got:?} vs {want:?}");
+                }
                 let (a, b) = (m.survey_resolved(now), s.model.survey_resolved(was));
                 assert!((a.area - b.area).abs() < 1.0 && (a.net - b.net).abs() < 1.0, "{at:?} {schema:?}: {a:?} vs {b:?}");
                 assert_eq!(a.conflict.is_some(), b.conflict.is_some(), "{at:?} {schema:?}: {:?}", a.conflict);

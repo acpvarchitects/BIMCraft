@@ -540,14 +540,16 @@ pub(super) fn settle(r: &Reader, m: &mut Model, areas: Vec<Read>, skipped: &mut 
             skipped.push(format!("{name}: {why}"));
             skipped.extend(notes.into_iter().map(|n| format!("{name}: {n}")));
         };
-        // A top's or a bottom's `Outline` is in the file's plan: in the model's, as its shape is, brought near the origin.
-        // Every top and bottom is charted in plan (`Surface::Plan`), whether its host has the face now or not.
+        // A top's or a bottom's `Outline` is in the file's world plan. As with its shape, undo the site's placement
+        // before shifting it near the origin. Side face coordinates are already local to the face.
         let plan = matches!(area.face, FaceId::Top | FaceId::Bottom);
-        let shift = |ring: Vec<P2>| if plan { ring.into_iter().map(|q| q - r.shift).collect() } else { ring };
+        let in_model = |ring: Vec<P2>| {
+            if plan { ring.into_iter().map(|q| r.flat(r.base.at([q.0, q.1, 0.0]))).collect() } else { ring }
+        };
         let drawn = match outline {
             Some(Ok((outline, holes))) => {
                 let mut candidate = area.clone();
-                (candidate.outline, candidate.holes) = (shift(outline), holes.into_iter().map(shift).collect());
+                (candidate.outline, candidate.holes) = (in_model(outline), holes.into_iter().map(in_model).collect());
                 match crate::survey_area::check(m, "it", &candidate) {
                     Ok(()) => Some(candidate),
                     Err(why) => {

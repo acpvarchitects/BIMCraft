@@ -831,7 +831,15 @@ fn wall_of_length(length: i32) -> (Session, Id, PointCloud) {
     let result =
         s.execute("wall", &serde_json::json!({"points": [[1200, 900], [1200 + length, 900]], "height": 1000, "base_offset": 75})).unwrap();
     let id = result["ids"][0].as_u64().unwrap();
-    let placement = PointCloud { cloud: "scan".into(), level: s.model.guid(100001), at: P2(1750.0, 1200.0), offset: 211.0, angle: 90.0 };
+    let placement = PointCloud {
+        cloud: "scan".into(),
+        level: s.model.guid(100001),
+        at: P2(1750.0, 1200.0),
+        offset: 211.0,
+        angle: 90.0,
+        transparency: 0,
+        visible: true,
+    };
     (s, id, placement)
 }
 
@@ -840,7 +848,7 @@ fn scan(s: &mut Session, placement: &PointCloud, world: &[[f64; 3]]) {
     let [x, y, z] = place([0.0; 3]);
     // The test placement is rotated 90 degrees about its origin.
     let points = world.iter().map(|[a, b, c]| [(b - y) as f32, (x - a) as f32, (c - z) as f32]).collect();
-    let scan = Scan { origin: [0.0; 3], points, colours: None, read: world.len() };
+    let scan = Scan { origin: [0.0; 3], points, colours: None, intensity: None, read: world.len() };
     let m = s.model_mut();
     if m.clouds.insert(placement.cloud.clone(), Cloud::new("scan", scan).unwrap()).is_none() {
         m.insert(Element::PointCloud(placement.clone()));

@@ -163,6 +163,15 @@ impl BimApp {
                 Happened::Joined(name) => (tf("{} joined the session", &[&name]), false),
                 Happened::Left(name, why) => (tf("{} left the session: {}", &[&name, &why]), false),
                 Happened::Failed(why) => (why, true),
+                Happened::Rejoined(name) if matches!(self.cowork, Some(Live::Host(_))) => {
+                    (tf("{} came back to the session", &[&name]), false)
+                }
+                Happened::Rejoined(host) => (tf("Back in {}'s session", &[&host]), false),
+                Happened::Receiving { done, total } => {
+                    let mb = |b: u64| format!("{:.1}", b as f64 / 1_048_576.0);
+                    (tf("Receiving from the host: {} of {} MB", &[&mb(done), &mb(total)]), false)
+                }
+                Happened::Rejoining(why) => (tf("The line to the host broke ({}): coming back…", &[&why]), true),
                 Happened::Edited(by, ids) => {
                     let colour = others_of(&self.cowork).and_then(|o| o.get(&by)).map_or(0, |o| o.colour);
                     self.cowork_seen.flashes.push((Instant::now(), colour, ids));
@@ -181,7 +190,7 @@ impl BimApp {
                 Happened::ChatStop(name) => {
                     if let Some(chat) = self.assistant.chat.as_mut().filter(|c| c.busy()) {
                         chat.stop(&mut self.session);
-                        self.status = crate::Status { text: tf("{} stopped the assistant", &[&name]), error: false };
+                        self.status = crate::Status { text: tf("{} stopped the assistant", &[&name]), error: false, folders: Vec::new() };
                     }
                     continue;
                 }
@@ -230,9 +239,10 @@ impl BimApp {
                     )
                 }
             };
-            self.status = crate::Status { text, error };
+            self.status = crate::Status { text, error, folders: Vec::new() };
         }
         self.pump_chat(ctx);
+        self.take_for_dialogs();
         let seen = &mut self.cowork_seen;
         seen.flashes.retain(|(at, ..)| at.elapsed() < FLASH);
         if !seen.flashes.is_empty() {
@@ -255,6 +265,45 @@ impl BimApp {
             self.cowork_seen.sent = Some(Instant::now());
         }
         self.follow();
+    }
+
+    /// A dialog that changes the whole project (Object Styles, Line Weights, Phasing, …) takes the project for a moment while it is
+    /// open, so the others' edits wait until it closes; the window says who has it when someone else does.
+    fn take_for_dialogs(&mut self) {
+        let open = self.project_wide_dialog();
+        let (taken, me) = match &self.cowork {
+            Some(Live::Host(h)) => (h.taken(), 0),
+            Some(Live::Guest(j)) => (j.taken(), j.you()),
+            None => return,
+        };
+        let mine = |t: &Option<(u32, String)>| t.as_ref().is_some_and(|(by, _)| *by == me);
+        match open {
+            Some(what) if self.cowork_seen.took != Some(what) => {
+                self.cowork_seen.took = Some(what);
+                let result = match &mut self.cowork {
+                    Some(Live::Host(h)) => h.take_project(&mut self.session, what),
+                    Some(Live::Guest(j)) => j.take_project(&mut self.session, what),
+                    None => Ok(()),
+                };
+                if let Err(why) = result {
+                    self.status = crate::Status { text: why, error: true, folders: Vec::new() };
+                }
+            }
+            None if self.cowork_seen.took.take().is_some() && mine(&taken) => match &mut self.cowork {
+                Some(Live::Host(h)) => h.release_project(&mut self.session),
+                Some(Live::Guest(j)) => j.release_project(),
+                None => {}
+            },
+            _ => {}
+        }
+        if taken != self.cowork_seen.taken {
+            if let Some((by, what)) = taken.as_ref().filter(|_| !mine(&taken)) {
+                let who = others_of(&self.cowork).and_then(|o| o.get(by)).map_or_else(String::new, |o| o.name.clone());
+                let text = tf("{} has the project for a moment, changing {}: your edits wait until they are done", &[&who, what]);
+                self.status = crate::Status { text, error: false, folders: Vec::new() };
+            }
+            self.cowork_seen.taken = taken;
+        }
     }
 
     /// The view on screen, as a presence names it.
@@ -324,7 +373,7 @@ impl BimApp {
         };
         if self.cowork_seen.followed.is_some_and(|f| f != self.followed_now()) {
             (self.cowork_seen.following, self.cowork_seen.followed) = (None, None);
-            self.status = crate::Status { text: tf("You stopped following {}", &[&o.name]), error: false };
+            self.status = crate::Status { text: tf("You stopped following {}", &[&o.name]), error: false, folders: Vec::new() };
             return;
         }
         let Some(sheet) = o.presence.view.as_ref().and_then(|on| self.sheet_of(on)) else { return };
@@ -354,6 +403,12 @@ impl BimApp {
         let Some(others) = others_of(&self.cowork) else { return };
         let m = &self.session.model;
         let mine: HashSet<_> = self.selection.iter().filter_map(|id| m.elements.guid(*id)).collect();
+        // Who is editing it for the moment, whose edit of it would be refused (a lease).
+        let editing: std::collections::BTreeSet<u32> =
+            leases_of(&self.cowork).into_iter().filter(|(g, _)| mine.contains(g)).map(|(_, peer)| peer).collect();
+        for o in editing.iter().filter_map(|peer| others.get(peer)) {
+            ui.label(RichText::new(tf("{} is editing this: it is theirs for the moment", &[&o.name])).color(colour(o.colour)));
+        }
         for o in others.values().filter(|o| o.presence.selection.iter().any(|g| mine.contains(g))) {
             ui.label(RichText::new(tf("{} has this selected", &[&o.name])).color(colour(o.colour)));
         }
@@ -388,7 +443,7 @@ impl BimApp {
             _ => return self.cowork_quit = None,
         };
         let (mut quit, mut stay, mut hand) = (false, false, false);
-        let r = Modal::new(UiId::new("cowork-quit"), t("End the Co-Work session?")).width(420.0).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("cowork-quit"), t("End the Co-Work session?")).width(420.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 ui.label(tf(
                     "{} are in your Co-Work session: closing BIMCraft ends it for them, and they keep a read-only copy.",
@@ -452,7 +507,7 @@ impl BimApp {
         for (id, o) in others {
             // An id of its own, by whose it is, so a click lands on it whatever stands before it on the bar.
             let (rect, _) = ui.allocate_exact_size(vec2(20.0, 25.0), Sense::hover());
-            let r = ui.interact(rect, UiId::new(("cowork-badge", id)), Sense::click());
+            let r = ui.interact(rect, UiId::unique(("cowork-badge", id)), Sense::click());
             let (c, at) = (colour(o.colour), rect.center());
             ui.painter().circle_filled(at, 8.0, c);
             if self.cowork_seen.following == Some(id) {
@@ -463,7 +518,7 @@ impl BimApp {
             let view = o.presence.view.as_ref().and_then(|on| self.sheet_of(on)).map_or_else(String::new, |s| self.view_title(s));
             let tip = tf("{}: {}, {} selected. Click to follow", &[&o.name, &view, &o.presence.selection.len().to_string()]);
             let r = r.on_hover_text(tip);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &o.name));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &o.name));
             if r.clicked() {
                 self.toggle_follow(id);
             }
@@ -561,7 +616,7 @@ impl BimApp {
                     self.session.reset(model, None);
                     self.session.read_only = Some(GUEST);
                     self.cowork = Some(Live::Guest(joined));
-                    self.status = crate::Status { text: tf("You joined {}'s session", &[&host]), error: false };
+                    self.status = crate::Status { text: tf("You joined {}'s session", &[&host]), error: false, folders: Vec::new() };
                     return;
                 }
                 Err(e) => d.error = Some(e),
@@ -586,7 +641,7 @@ impl BimApp {
         if let Some(digits) = d.digits.as_ref().and_then(|r| r.try_recv().ok()) {
             d.shown = Some(digits);
         }
-        let r = Modal::new(UiId::new("cowork"), t("Co-Work")).width(500.0).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("cowork"), t("Co-Work")).width(500.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 ui.add_space(4.0);
                 match &mut self.cowork {
@@ -712,13 +767,14 @@ impl BimApp {
                 Some(Live::Host(h)) => {
                     let why = tf("{} ended the session", &[h.name()]);
                     h.end(&mut self.session, &why);
-                    self.status = crate::Status { text: t("The Co-Work session is over").to_string(), error: false };
+                    self.status = crate::Status { text: t("The Co-Work session is over").to_string(), error: false, folders: Vec::new() };
                 }
                 Some(Live::Guest(_)) => {
                     self.status = crate::Status {
                         text: t("You left the session. The project stays read-only here: save it as a file of your own to go on")
                             .to_string(),
                         error: false,
+                        folders: Vec::new(),
                     };
                 }
                 None => {}
@@ -820,6 +876,10 @@ pub struct Seen {
     followed: Option<Shown>,
     /// Others' selections boxed in 3D: for which scene and which selections, and the boxes in their colours.
     pub(crate) boxes: Option<Boxes>,
+    /// The project-wide dialog this window asked to take the project for, so it asks once while it is open; and who had the
+    /// project when the window last said so.
+    took: Option<&'static str>,
+    taken: Option<(u32, String)>,
 }
 
 /// The others in a window's session.
@@ -828,6 +888,15 @@ pub(crate) fn others_of(live: &Option<Live>) -> Option<&BTreeMap<u32, Other>> {
         Some(Live::Host(h)) => Some(h.others()),
         Some(Live::Guest(j)) => Some(j.others()),
         None => None,
+    }
+}
+
+/// What each person in a window's session is editing for the moment: each element's GUID and whose it is (0, the host).
+pub(crate) fn leases_of(live: &Option<Live>) -> BTreeMap<bimcraft_core::ids::Guid, u32> {
+    match live {
+        Some(Live::Host(h)) => h.leases(),
+        Some(Live::Guest(j)) => j.leases().clone(),
+        None => BTreeMap::new(),
     }
 }
 

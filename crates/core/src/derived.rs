@@ -60,29 +60,45 @@ pub struct Lookup {
     /// What a plan finds no other way: the elements of the kinds it looks for among all of them (grids, floors, roofs,
     /// stairs, sections…), and the runs too steep to band.
     other: Arc<BTreeSet<Id>>,
+    /// Components by their level and the plan tile of the point they stand on (tile [`ANY`] for a point that isn't finite):
+    /// what a dimension's point asks of a storey's components, which was every element of the project.
+    placed: BTreeMap<Placed, Arc<BTreeSet<Id>>>,
+    /// Each component's key in [`Lookup::placed`], by chunk of ids.
+    placed_at: BTreeMap<Id, Arc<BTreeMap<Id, Placed>>>,
 }
 
 /// What a banded element's heights share with the others of its group beside its own values: a component's family, type,
 /// mirroring and values (its geometry), a run's category and type (its depth).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
-    Component { family: String, type_name: String, mirrored: bool, params: String },
-    Run { category: &'static str, type_name: String },
+    Component {
+        family: String,
+        type_name: String,
+        mirrored: bool,
+        params: String,
+    },
+    Run {
+        category: &'static str,
+        type_name: String,
+    },
+    /// The columns or the structural columns: their heights are their own (what they're attached to, band [`ANY`]).
+    Column {
+        category: &'static str,
+    },
 }
 
 /// How much steeper than its plan length a run may be and be banded: its section adds at most twice its depth over and
 /// under its ends (`runs::Geom::half`, and its justification).
 const STEEP: f64 = 2.0;
 
-/// The kinds a plan finds by height, by view, by level or by host, or never shows, not in [`Lookup::other`]. A component on a
-/// reference plane isn't banded (it may tilt), so it is among the others.
+/// The unbanded kinds a plan finds through another lookup or omits. Unbanded components use [`Lookup::other`]
+/// because their geometry can reach plans of other levels.
 fn found_otherwise(e: &Element) -> bool {
     matches!(
         e,
         Element::Wall(_)
             | Element::Door(_)
             | Element::Window(_)
-            | Element::Component(crate::model::Component { host: None, .. })
             | Element::Room(_)
             | Element::RoomSeparator(_)
             | Element::PropertyLine(_)
@@ -92,11 +108,13 @@ fn found_otherwise(e: &Element) -> bool {
             | Element::FilledRegion(_)
             | Element::Dimension(_)
             | Element::Spot(_)
+            | Element::NorthArrow(_)
             | Element::DetailGroup(_)
             | Element::ModelGroup(_)
             | Element::RepeatingDetail(_)
             | Element::Column(_)
             | Element::StructuralColumn(_)
+            | Element::FramingSystem(_)
             | Element::Tag(_)
             // A 3D view's own: no plan shows it.
             | Element::Dimension3D(_)
@@ -113,9 +131,25 @@ fn elevation_in(elements: &Elements, level: Guid) -> f64 {
 
 /// The group and own heights of an element banded by height; none for another, or a run too steep.
 fn banding(elements: &Elements, e: &Element) -> Option<(Group, f64, f64)> {
+    if let Some(col) = e.column() {
+        let group = Group::Column { category: e.category() };
+        // Attached to what's over or under it, its heights are that's: in band `ANY`.
+        if col.attach_base.is_some() || col.attach_top.is_some() {
+            return Some((group, f64::NAN, f64::NAN));
+        }
+        // As `Model::column_own_base` and `Model::column_own_top` find them.
+        let base = elevation_in(elements, col.level) + col.base_offset;
+        let top = col.top_level.map_or(base + col.height, |t| elevation_in(elements, t) + col.top_offset);
+        return Some((group, base, top));
+    }
+    if let Element::FramingMember(mb) = e {
+        // Members of every section and role share a group: their own heights are checked in plan.
+        let (lo, hi) = (mb.start[2].min(mb.end[2]), mb.start[2].max(mb.end[2]));
+        return Some((Group::Run { category: "structuralframing", type_name: String::new() }, lo, hi));
+    }
     if let Element::Component(c) = e {
-        // On a plane, it may tilt, and its family says whether it does: not banded, looked at wherever heights are asked.
-        if c.host.is_some() {
+        // Tilt and project cuts can change the heights of individual occurrences.
+        if c.host.is_some() || c.tilt.is_some() || !c.void_cuts.is_empty() {
             return None;
         }
         let params = serde_json::to_string(&(&c.params, &c.adaptive)).unwrap_or_default();
@@ -148,10 +182,12 @@ pub const RARE: &[&str] = &[
     "link",
     "column",
     "structuralcolumn",
+    "framingsystem",
     "shaft",
     "sheet",
     "viewport",
     "planview",
+    "scopebox",
     "section",
     "elevation",
     "detail",
@@ -164,6 +200,14 @@ pub const RARE: &[&str] = &[
     "ceiling",
     "modelgroup",
     "detailgroup",
+    // Footings under walls, which a command that moves a wall takes along (`glue::footings_of`): a few hundred at most.
+    "stripfooting",
+    // Circuits, held to each other after every command (`electrical::check_circuits`): a few hundred to a board's thousands.
+    "circuit",
+    // Legends, tables and note blocks, and framing members (a framed house's thousands): what the Project Browser lists on
+    // every frame.
+    "table",
+    "structuralframing",
     "surveyarea",
     "facelinework",
 ];
@@ -172,6 +216,9 @@ pub const RARE: &[&str] = &[
 /// apart, and a view goes on one sheet, so they are checked together ([`crate::model::Model::check_changed`]).
 pub const DRAWING_SET: &[&str] =
     &["sheet", "viewport", "planview", "section", "elevation", "detail", "schedule", "panelschedule", "rebardetail", "view3d"];
+
+/// A component's level and the plan tile it stands in ([`Lookup::components_near`]).
+type Placed = (Guid, i64, i64);
 
 /// Banded elements' groups and bands, by id.
 type Banded = BTreeMap<Id, (Arc<Group>, [i64; 2])>;
@@ -188,7 +235,7 @@ fn tile(v: f64) -> i64 {
 }
 
 /// Bands of height, mm, and the band of walls whose heights aren't known, which every height reaches.
-const BAND: f64 = 1000.0;
+pub(crate) const BAND: f64 = 1000.0;
 const ANY: i64 = i64::MIN;
 
 /// The bands from `lo` to `hi`, either way up: `[ANY, ANY]` where they aren't finite numbers, or when tiles × bands would
@@ -330,6 +377,14 @@ impl Lookup {
         if e.params().is_some_and(|p| p.keys().any(|k| crate::phasing::reserved(k))) {
             Arc::make_mut(&mut self.phased).insert(id);
         }
+        if let Element::Component(c) = e {
+            let key = match (c.at.0.is_finite() && c.at.0.abs() < 1e12, c.at.1.is_finite() && c.at.1.abs() < 1e12) {
+                (true, true) => (c.level, tile(c.at.0), tile(c.at.1)),
+                _ => (c.level, ANY, ANY),
+            };
+            Arc::make_mut(self.placed.entry(key).or_default()).insert(id);
+            Arc::make_mut(self.placed_at.entry(id >> SHIFT).or_default()).insert(id, key);
+        }
         if matches!(e, Element::Wall(w) if !w.shape.is_empty()) {
             Arc::make_mut(&mut self.shaped).insert(id);
         }
@@ -363,6 +418,21 @@ impl Lookup {
             }
             if chunk.is_empty() {
                 self.banded.remove(&(id >> SHIFT));
+            }
+        }
+        if let Some(chunk) = self.placed_at.get_mut(&(id >> SHIFT))
+            && chunk.contains_key(&id)
+        {
+            if let Some(key) = Arc::make_mut(chunk).remove(&id)
+                && let Some(set) = self.placed.get_mut(&key)
+            {
+                Arc::make_mut(set).remove(&id);
+                if set.is_empty() {
+                    self.placed.remove(&key);
+                }
+            }
+            if chunk.is_empty() {
+                self.placed_at.remove(&(id >> SHIFT));
             }
         }
         for set in [
@@ -548,6 +618,18 @@ impl Lookup {
         out
     }
 
+    /// The columns and structural columns whose heights may reach from `lo` to `hi` (mm, either way up), by id: every one
+    /// that does, and others near.
+    pub fn columns_between(&self, lo: f64, hi: f64) -> BTreeSet<Id> {
+        let mut out = BTreeSet::new();
+        for (group, _) in self.groups() {
+            if let Group::Column { .. } = group {
+                out.extend(self.group_between(group, lo, hi));
+            }
+        }
+        out
+    }
+
     /// The walls whose heights may reach from `lo` to `hi` (mm), wherever they are, by id: every one that does, and
     /// others near.
     pub fn walls_between(&self, lo: f64, hi: f64) -> BTreeSet<Id> {
@@ -566,6 +648,31 @@ impl Lookup {
     /// The elements a plan looks for among all of them ([`Lookup::other`]), by id.
     pub fn other(&self) -> impl Iterator<Item = Id> + '_ {
         self.other.iter().copied()
+    }
+
+    /// The components on `level` that may stand within `reach` mm of `p` in plan, by id: every one that does, and others
+    /// in the same plan tiles. Not finite, or too far to look tile by tile, every component of the level.
+    pub fn components_near(&self, level: Guid, p: crate::geom::P2, reach: f64) -> BTreeSet<Id> {
+        let mut out = BTreeSet::new();
+        let b = [p.0 - reach, p.1 - reach, p.0 + reach, p.1 + reach];
+        match tiles_of(b) {
+            Some([x0, y0, x1, y1]) if (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) <= MAX_TILES => {
+                for x in x0..=x1 {
+                    for (_, set) in self.placed.range((level, x, y0)..=(level, x, y1)) {
+                        out.extend(set.iter().copied());
+                    }
+                }
+                if let Some(set) = self.placed.get(&(level, ANY, ANY)) {
+                    out.extend(set.iter().copied());
+                }
+            }
+            _ => {
+                for (_, set) in self.placed.range((level, i64::MIN, i64::MIN)..=(level, i64::MAX, i64::MAX)) {
+                    out.extend(set.iter().copied());
+                }
+            }
+        }
+        out
     }
 
     /// The levels, by id.
@@ -600,6 +707,8 @@ pub struct Derived {
     /// The walls' and runs' tile index ([`crate::walls::Index`]), with the token and version of the elements and the types it
     /// was made of: what a run's joins ask of its neighbours, kept so a plan of thousands of runs never scans every element.
     index: Mutex<Option<KeptIndex>>,
+    /// The index of the model this was copied from, taken to bring up to date when this one's is first asked for.
+    parent_index: Mutex<Option<KeptIndex>>,
     /// The box round every solid ([`crate::model::Model::model_box`]), with what it was made of: making every solid again for it
     /// cost a tower's 3D view seconds a frame.
     model_box: Mutex<Option<KeptBox>>,
@@ -607,9 +716,55 @@ pub struct Derived {
     plans: Mutex<Option<KeptPlans>>,
     /// Each schedule's table, with the token and version of the elements it is of.
     tables: Mutex<Option<KeptTables>>,
+    /// Each dimension's direction and where its references stand along it ([`crate::model::Model::stations`]), with what they
+    /// were found from: a snap asks every dimension of the view at each move of the pointer.
+    anchors: Mutex<Option<KeptAnchors>>,
+    /// Each level's tags of no view ([`crate::render::tags_of_level`]), with the token and version of the elements they are
+    /// of: a plan and a snap ask them at each draw and each move of the pointer.
+    level_tags: Mutex<Option<KeptLevelTags>>,
+    /// Each view's snap candidates outside the tiles by their boxes ([`crate::snap::Far`]), with what they are of: a snap asked
+    /// a tower's storey's ten thousand of them at every move of the pointer. Shared by the model's copies, which find theirs
+    /// there (a copy of the same elements) or bring up to date their parent's (one an edit made).
+    snap_far: Arc<Mutex<Vec<KeptFar>>>,
+    /// Views' looks ([`crate::graphics::Look::with`]), each with the token and version of the elements and what else it is of:
+    /// a plan, a snap and the 3D view ask at each draw, and with a link's elements each look was every one of them.
+    looks: Mutex<Vec<KeptLook>>,
+    /// Those of the model this was copied from, brought up to date by what changed when one is first asked for.
+    parent_looks: Vec<KeptLook>,
     pub(crate) plan_surveys: crate::render::PlanSurveyCache,
     pub(crate) plan_face_linework: crate::render::PlanFaceLineworkCache,
     pub(crate) face_linework_batches: crate::render::face_linework::BatchCache,
+    /// Each component shape's pieces in its own axes, with the families they were made of: shared by the model's copies, so a
+    /// plan drawn again (a pan, an edit) makes no family's geometry again.
+    shapes: Arc<Mutex<KeptShapes>>,
+    /// Each framed wall's members ([`crate::framing::wall`]), with the token and version of the elements and the types they were
+    /// worked out from: a plan redrawn as it pans asks every framed wall on its level again.
+    framing: Mutex<Option<KeptFraming>>,
+}
+
+/// Component shapes' pieces kept ([`Derived::shape`]), of one state of the families, within [`SHAPES_BYTES`].
+#[derive(Default)]
+struct KeptShapes {
+    families: Option<crate::shared::Identity<BTreeMap<String, crate::family::Family>>>,
+    pieces: HashMap<crate::component_geometry::Key, Arc<crate::component_geometry::DefaultShape>>,
+    /// Each shape's model lines in its own axes ([`Derived::model_lines`]).
+    model_lines: HashMap<crate::component_geometry::Key, Arc<Vec<crate::family::ModelLinePart>>>,
+    bytes: usize,
+}
+
+/// The most bytes of shapes' pieces kept with a model's copies; past that the oldest are let go, all at once.
+const SHAPES_BYTES: usize = 512 << 20;
+
+/// A look kept: the elements' token and version, what else it is of, whether it looked at each element, and the look.
+type KeptLook = (u64, u64, Arc<crate::graphics::LookOf>, bool, crate::graphics::Look);
+
+/// The most looks kept with a model: a window's views, and the 3D view's.
+const LOOKS: usize = 16;
+
+#[cfg(test)]
+thread_local! {
+    /// How many looks were made of every element rather than kept or brought up to date: what tests count.
+    pub(crate) static LOOKS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A model's box, with the token and version of its elements and the types, families and materials it was made of.
@@ -624,8 +779,34 @@ type KeptBox = (
 
 type KeptShafts = (u64, u64, Arc<Vec<ShaftReach>>);
 type KeptIndex = (u64, u64, crate::shared::Identity<crate::model::Types>, Arc<crate::walls::Index>);
-type KeptPlans = (u64, u64, HashMap<(Guid, bool), Arc<crate::rooms::Plan>>);
+type KeptPlans = (u64, u64, HashMap<(Guid, crate::model::RoomArea, crate::model::WallArea), Arc<crate::rooms::Plan>>);
 type KeptTables = (u64, u64, HashMap<crate::schedule::TableKey, Arc<crate::schedule::Table>>);
+/// A dimension's direction and its references' places along it, from its line's point.
+pub(crate) type Anchors = Arc<(crate::geom::P2, Vec<f64>)>;
+type KeptAnchors = (
+    u64,
+    u64,
+    crate::shared::Identity<crate::model::Types>,
+    crate::shared::Identity<BTreeMap<String, crate::family::Family>>,
+    HashMap<Id, Anchors>,
+);
+type KeptLevelTags = (u64, u64, HashMap<Guid, Arc<BTreeSet<Id>>>);
+
+/// The views' [`crate::snap::Far`], by view and whether a stair lends only its line's corners, with the token and version of
+/// the elements and the types and families they were made with.
+/// The most states of the elements [`Derived`]'s snap candidates are kept for, among a model's copies.
+const FARS: usize = 4;
+
+type KeptFar = (
+    u64,
+    u64,
+    crate::shared::Identity<crate::model::Types>,
+    crate::shared::Identity<BTreeMap<String, crate::family::Family>>,
+    HashMap<(Id, bool), Arc<crate::snap::Far>>,
+);
+/// A wall's framing as [`crate::framing::wall`] answers it.
+type Framed = Result<Option<Arc<crate::framing::Framing>>, String>;
+type KeptFraming = (u64, u64, crate::shared::Identity<crate::model::Types>, HashMap<crate::model::Id, Framed>);
 
 /// A shaft as a slab asks of it: its span, its plan box [x0, y0, x1, y1] and its outline.
 #[derive(Debug)]
@@ -658,25 +839,31 @@ impl Derived {
         made
     }
 
-    /// The tile index of the walls and runs of `elements` with `types`, made by `make` and kept until either changes.
+    /// The tile index of the walls and runs of `elements` with `types`, kept until either changes: the index of the model
+    /// this was copied from brought up to date by `update` with what changed, when it was made with the same types; else
+    /// made by `make`.
     pub(crate) fn index(
         &self,
         elements: &Elements,
         types: &crate::shared::Shared<crate::model::Types>,
         make: impl FnOnce() -> crate::walls::Index,
+        update: impl FnOnce(&crate::walls::Index, &BTreeSet<Id>) -> crate::walls::Index,
     ) -> Arc<crate::walls::Index> {
         let (token, version) = elements.state();
-        if let Ok(now) = self.index.lock()
-            && let Some((t, v, of, index)) = now.as_ref()
+        // Made under the lock: threads drawing a plan side by side ask at once, and each made one of every element.
+        let Ok(mut now) = self.index.lock() else { return Arc::new(make()) };
+        if let Some((t, v, of, index)) = now.as_ref()
             && (*t, *v) == (token, version)
             && of.is_of(types)
         {
             return Arc::clone(index);
         }
-        let made = Arc::new(make());
-        if let Ok(mut now) = self.index.lock() {
-            *now = Some((token, version, types.identity(), Arc::clone(&made)));
-        }
+        let parent = self.parent_index.lock().ok().and_then(|mut p| p.take());
+        let made = match (parent, elements.touched()) {
+            (Some((t, v, of, parent)), Some(ids)) if (t, v) == elements.base() && of.is_of(types) => Arc::new(update(&parent, &ids)),
+            _ => Arc::new(make()),
+        };
+        *now = Some((token, version, types.identity(), Arc::clone(&made)));
         made
     }
 
@@ -684,7 +871,7 @@ impl Derived {
     pub(crate) fn room_plan(
         &self,
         elements: &Elements,
-        key: (Guid, bool),
+        key: (Guid, crate::model::RoomArea, crate::model::WallArea),
         make: impl FnOnce() -> crate::rooms::Plan,
     ) -> Arc<crate::rooms::Plan> {
         let (token, version) = elements.state();
@@ -757,7 +944,124 @@ impl Derived {
         Ok(made)
     }
 
-    /// Let go of the kept plans and tables: what a model on its way into the undo history need not carry.
+    /// Dimension `id`'s direction and its references' places along it in `m`, found by `make` and kept until the elements,
+    /// the types or the families change (a reference's line may be a wall's face or a family's plane).
+    pub(crate) fn anchors(&self, m: &crate::model::Model, id: Id, make: impl FnOnce() -> (crate::geom::P2, Vec<f64>)) -> Anchors {
+        let (token, version) = m.elements.state();
+        let kept = |t: &u64, v: &u64, types: &crate::shared::Identity<_>, families: &crate::shared::Identity<_>| {
+            (*t, *v) == (token, version) && types.is_of(&m.types) && families.is_of(&m.families)
+        };
+        if let Ok(now) = self.anchors.lock()
+            && let Some((t, v, types, families, all)) = now.as_ref()
+            && kept(t, v, types, families)
+            && let Some(a) = all.get(&id)
+        {
+            return Arc::clone(a);
+        }
+        let made = Arc::new(make());
+        if let Ok(mut now) = self.anchors.lock() {
+            if now.as_ref().is_none_or(|(t, v, types, families, _)| !kept(t, v, types, families)) {
+                *now = Some((token, version, m.types.identity(), m.families.identity(), HashMap::new()));
+            }
+            if let Some((.., all)) = now.as_mut() {
+                all.insert(id, Arc::clone(&made));
+            }
+        }
+        made
+    }
+
+    /// What `make` finds of `level`'s tags of no view, kept until the elements change.
+    pub(crate) fn level_tags(&self, elements: &Elements, level: Guid, make: impl FnOnce() -> BTreeSet<Id>) -> Arc<BTreeSet<Id>> {
+        let (token, version) = elements.state();
+        if let Ok(now) = self.level_tags.lock()
+            && let Some((t, v, all)) = now.as_ref()
+            && (*t, *v) == (token, version)
+            && let Some(tags) = all.get(&level)
+        {
+            return Arc::clone(tags);
+        }
+        let made = Arc::new(make());
+        if let Ok(mut now) = self.level_tags.lock() {
+            if now.as_ref().is_none_or(|(t, v, _)| (*t, *v) != (token, version)) {
+                *now = Some((token, version, HashMap::new()));
+            }
+            if let Some((_, _, all)) = now.as_mut() {
+                all.insert(level, Arc::clone(&made));
+            }
+        }
+        made
+    }
+
+    /// What `make` finds of the snap candidates of view `key.0` outside the tiles, kept until the elements, the types or the
+    /// families change.
+    pub(crate) fn snap_far(
+        &self,
+        elements: &Elements,
+        types: &crate::shared::Shared<crate::model::Types>,
+        families: &crate::shared::Shared<BTreeMap<String, crate::family::Family>>,
+        key: (Id, bool),
+        make: impl FnOnce() -> crate::snap::Far,
+        update: impl FnOnce(&crate::snap::Far, &BTreeSet<Id>) -> Option<crate::snap::Far>,
+    ) -> Arc<crate::snap::Far> {
+        let (token, version) = elements.state();
+        let of = |k: &KeptFar, state: (u64, u64)| (k.0, k.1) == state && k.2.is_of(types) && k.3.is_of(families);
+        let (kept, parent) = match self.snap_far.lock() {
+            Ok(all) => (
+                all.iter().find(|k| of(k, (token, version))).and_then(|k| k.4.get(&key)).cloned(),
+                all.iter().find(|k| of(k, elements.base())).and_then(|k| k.4.get(&key)).cloned(),
+            ),
+            Err(_) => (None, None),
+        };
+        if let Some(far) = kept {
+            return far;
+        }
+        let updated = parent.zip(elements.touched()).and_then(|(parent, ids)| update(&parent, &ids));
+        let made = Arc::new(updated.unwrap_or_else(make));
+        if let Ok(mut all) = self.snap_far.lock() {
+            match all.iter_mut().find(|k| of(k, (token, version))) {
+                Some(k) => {
+                    k.4.insert(key, Arc::clone(&made));
+                }
+                None => {
+                    if all.len() >= FARS {
+                        all.remove(0);
+                    }
+                    all.push((token, version, types.identity(), families.identity(), HashMap::from([(key, Arc::clone(&made))])));
+                }
+            }
+        }
+        made
+    }
+
+    /// Wall `id`'s framing in `m`, worked out by `make` and kept until the elements or the types change.
+    pub(crate) fn framing(
+        &self,
+        m: &crate::model::Model,
+        id: crate::model::Id,
+        make: impl FnOnce() -> Result<Option<crate::framing::Framing>, String>,
+    ) -> Framed {
+        let (token, version) = m.elements.state();
+        if let Ok(now) = self.framing.lock()
+            && let Some((t, v, types, kept)) = now.as_ref()
+            && (*t, *v) == (token, version)
+            && types.is_of(&m.types)
+            && let Some(f) = kept.get(&id)
+        {
+            return f.clone();
+        }
+        let made: Framed = make().map(|f| f.map(Arc::new));
+        if let Ok(mut now) = self.framing.lock() {
+            if now.as_ref().is_none_or(|(t, v, types, _)| (*t, *v) != (token, version) || !types.is_of(&m.types)) {
+                *now = Some((token, version, m.types.identity(), HashMap::new()));
+            }
+            if let Some((_, _, _, kept)) = now.as_mut() {
+                kept.insert(id, made.clone());
+            }
+        }
+        made
+    }
+
+    /// Let go of the kept plans, tables, anchors, tags and framing: what a model on its way into the undo history need not carry.
     pub(crate) fn forget(&self) {
         if let Ok(mut plans) = self.plans.lock() {
             *plans = None;
@@ -767,6 +1071,118 @@ impl Derived {
         }
         self.plan_surveys.clear();
         self.plan_face_linework.clear();
+        if let Ok(mut anchors) = self.anchors.lock() {
+            *anchors = None;
+        }
+        if let Ok(mut tags) = self.level_tags.lock() {
+            *tags = None;
+        }
+        if let Ok(mut looks) = self.looks.lock() {
+            looks.clear();
+        }
+        if let Ok(mut framing) = self.framing.lock() {
+            *framing = None;
+        }
+    }
+
+    /// The pieces of component shape `key` in its own axes, of families `families`: kept, or made by `make` and kept.
+    pub(crate) fn shape(
+        &self,
+        families: &crate::shared::Shared<BTreeMap<String, crate::family::Family>>,
+        key: &crate::component_geometry::Key,
+        make: impl FnOnce() -> Vec<crate::family::Piece>,
+    ) -> Arc<crate::component_geometry::DefaultShape> {
+        if let Ok(kept) = self.shapes.lock()
+            && kept.families.as_ref().is_some_and(|f| f.is_of(families))
+            && let Some(pieces) = kept.pieces.get(key)
+        {
+            return Arc::clone(pieces);
+        }
+        let made = Arc::new(crate::component_geometry::DefaultShape::build(make));
+        if let Ok(mut kept) = self.shapes.lock() {
+            if !kept.families.as_ref().is_some_and(|f| f.is_of(families)) {
+                *kept = KeptShapes { families: Some(families.identity()), ..KeptShapes::default() };
+            }
+            let bytes = made
+                .pieces()
+                .iter()
+                .map(|p| 72 * p.tris.len() + 16 * (p.outline.len() + p.holes.iter().map(Vec::len).sum::<usize>()) + 160)
+                .sum::<usize>();
+            if kept.bytes + bytes > SHAPES_BYTES {
+                kept.pieces.clear();
+                kept.model_lines.clear();
+                kept.bytes = 0;
+            }
+            if bytes <= SHAPES_BYTES {
+                kept.bytes += bytes;
+                kept.pieces.insert(key.clone(), Arc::clone(&made));
+            }
+        }
+        made
+    }
+
+    /// The model lines of shape `key` in its own axes, of families `families`: kept with the shapes' pieces, or made by `make`
+    /// (a solve of its family's constraints) and kept.
+    pub(crate) fn model_lines(
+        &self,
+        families: &crate::shared::Shared<BTreeMap<String, crate::family::Family>>,
+        key: &crate::component_geometry::Key,
+        make: impl FnOnce() -> Vec<crate::family::ModelLinePart>,
+    ) -> Arc<Vec<crate::family::ModelLinePart>> {
+        if let Ok(kept) = self.shapes.lock()
+            && kept.families.as_ref().is_some_and(|f| f.is_of(families))
+            && let Some(lines) = kept.model_lines.get(key)
+        {
+            return Arc::clone(lines);
+        }
+        let made = Arc::new(make());
+        if let Ok(mut kept) = self.shapes.lock() {
+            if !kept.families.as_ref().is_some_and(|f| f.is_of(families)) {
+                *kept = KeptShapes { families: Some(families.identity()), ..KeptShapes::default() };
+            }
+            let bytes = 80 * made.len() + 160;
+            if kept.bytes + bytes > SHAPES_BYTES {
+                kept.pieces.clear();
+                kept.model_lines.clear();
+                kept.bytes = 0;
+            }
+            kept.bytes += bytes;
+            kept.model_lines.insert(key.clone(), Arc::clone(&made));
+        }
+        made
+    }
+
+    /// The look of model `m` (whose derived results these are) through graphics `own`: kept, brought up to date from the
+    /// parent's by what changed, or made ([`crate::graphics::Look::made`]).
+    pub(crate) fn look(&self, m: &crate::model::Model, own: &crate::graphics::Graphics) -> crate::graphics::Look {
+        use crate::graphics::{Look, LookOf};
+        // A scheme can read schedule fields derived from project data beyond the element and look revisions.
+        if own.has_colour_fills(m) {
+            return Look::made(m, own);
+        }
+        let (token, version) = m.elements.state();
+        if let Ok(kept) = self.looks.lock()
+            && let Some((.., look)) = kept.iter().find(|(t, v, of, ..)| (*t, *v) == (token, version) && of.is(m, own))
+        {
+            return look.clone();
+        }
+        let from_parent = self
+            .parent_looks
+            .iter()
+            .find(|(t, v, of, ..)| (*t, *v) == m.elements.base() && of.is(m, own))
+            .and_then(|(.., looked, look)| look.updated(m, own, &m.elements.touched()?, *looked));
+        let made = from_parent.unwrap_or_else(|| {
+            #[cfg(test)]
+            LOOKS_MADE.with(|n| n.set(n.get() + 1));
+            Look::made(m, own)
+        });
+        if let Ok(mut kept) = self.looks.lock() {
+            if kept.len() >= LOOKS {
+                kept.remove(0);
+            }
+            kept.push((token, version, Arc::new(LookOf::of(m, own)), Look::looks_at_each(m, own), made.clone()));
+        }
+        made
     }
 
     /// The lookup of `elements` if it is made already: what asks only where it costs nothing.
@@ -778,19 +1194,19 @@ impl Derived {
     /// The lookup of `elements`: kept, brought up to date from the parent's, or made.
     pub fn lookup(&self, elements: &Elements) -> Arc<Lookup> {
         let (token, version) = elements.state();
-        if let Some((t, v, l)) = self.current()
-            && (t, v) == (token, version)
-        {
-            return l;
-        }
-        let made = match (&self.parent, elements.touched()) {
+        let make = || match (&self.parent, elements.touched()) {
             (Some((t, v, parent)), Some(ids)) if (*t, *v) == elements.base() => parent.updated(elements, &ids),
             _ => Lookup::of(elements),
         };
-        let made = Arc::new(made);
-        if let Ok(mut now) = self.now.lock() {
-            *now = Some((token, version, Arc::clone(&made)));
+        // Made under the lock, once, however many threads ask at once.
+        let Ok(mut now) = self.now.lock() else { return Arc::new(make()) };
+        if let Some((t, v, l)) = now.as_ref()
+            && (*t, *v) == (token, version)
+        {
+            return Arc::clone(l);
         }
+        let made = Arc::new(make());
+        *now = Some((token, version, Arc::clone(&made)));
         made
     }
 }
@@ -804,12 +1220,20 @@ impl Clone for Derived {
             parent: self.current(),
             shafts: Mutex::new(None),
             index: Mutex::new(None),
+            parent_index: Mutex::new(self.index.lock().ok().and_then(|i| i.clone())),
             model_box: Mutex::new(None),
             plans: Mutex::new(None),
             tables: Mutex::new(None),
             plan_surveys: Default::default(),
             plan_face_linework: Default::default(),
             face_linework_batches: self.face_linework_batches.clone(),
+            anchors: Mutex::new(None),
+            level_tags: Mutex::new(None),
+            snap_far: Arc::clone(&self.snap_far),
+            looks: Mutex::new(Vec::new()),
+            parent_looks: self.looks.lock().map(|l| l.clone()).unwrap_or_default(),
+            shapes: Arc::clone(&self.shapes),
+            framing: Mutex::new(None),
         }
     }
 }
@@ -888,6 +1312,38 @@ mod tests {
     }
 
     #[test]
+    fn the_components_near_a_point_of_a_level_are_every_one_within_reach_that_every_element_gives() {
+        let mut s = Session::new();
+        s.reset(tower_on(Plate::SMALL, 2).unwrap(), None);
+        let lookup = s.model.lookup();
+        let levels: Vec<Guid> = s.model.levels().iter().map(|(id, _)| s.model.guid(*id)).collect();
+        let mut found = 0;
+        for level in &levels {
+            for x in (-6000..=42_000).step_by(3700) {
+                for y in (-6000..=42_000).step_by(4100) {
+                    let p = crate::geom::P2(f64::from(x), f64::from(y));
+                    for reach in [0.0, 100.0, 5100.0, 20_000.0, f64::INFINITY] {
+                        let near = lookup.components_near(*level, p, reach);
+                        let every: BTreeSet<Id> = s
+                            .model
+                            .elements
+                            .iter()
+                            .filter(|(_, e)| matches!(e, Element::Component(c) if c.level == *level && c.at.dist(p) <= reach))
+                            .map(|(id, _)| *id)
+                            .collect();
+                        assert!(every.is_subset(&near), "{level:?} at {p:?} within {reach}");
+                        assert!(
+                            near.iter().all(|id| matches!(s.model.elements.get(*id), Some(Element::Component(c)) if c.level == *level))
+                        );
+                        found += every.len();
+                    }
+                }
+            }
+        }
+        assert!(found > 100, "{found}");
+    }
+
+    #[test]
     fn a_wall_raised_past_its_top_level_by_its_top_offset_is_near_at_the_heights_it_reaches() {
         let mut s = Session::new();
         let level = s.model.levels()[0].0;
@@ -955,5 +1411,35 @@ mod tests {
         let wa = m.wall(attached).unwrap();
         assert!(l.walls_near_at(&[(axis_box(wa), 1e6, 1e6 + 1.0)], 0.0).contains(&attached));
         assert!(!l.walls_near_at(&[(axis_box(wa), 1e6, 1e6 + 1.0)], 0.0).contains(&walls[1].0) || walls[1].0 == attached);
+    }
+
+    /// The Project Browser lists the legends, tables and note blocks, and the framing members, on every frame: the lookup keeps
+    /// them by category, as it keeps the other kinds a project has few of, so that a tower's million elements aren't walked for
+    /// them. Kept up to date as they come and go.
+    #[test]
+    fn the_lookup_keeps_a_projects_tables_and_framing_members_by_category() {
+        let mut s = Session::new();
+        let wall = s.execute("wall", &json!({"points": [[0, 0], [4000, 0]]})).unwrap()["ids"][0].as_u64().unwrap();
+        s.execute("sheet", &json!({"name": "KD"})).unwrap();
+        s.execute("legend", &json!({"sheet": "A101", "at": [20, 220], "category": "wall", "columns": ["Type"]})).unwrap();
+        let notes = s.execute("note_block", &json!({"sheet": "A101", "at": [20, 120], "items": ["Install as drawn"]})).unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("framing_system", &json!({"kind": "wall", "host": wall, "generate": true})).unwrap();
+        let kept = |s: &Session, cat: &str| -> Vec<Id> {
+            let look = s.model.lookup();
+            assert!(s.model.derived.made(&s.model.elements).is_some(), "the lookup is made");
+            look.rare(cat).collect()
+        };
+        let every = |s: &Session, cat: &str| -> Vec<Id> {
+            s.model.elements.iter().filter(|(_, e)| e.category() == cat).map(|(id, _)| *id).collect()
+        };
+        for cat in ["table", "structuralframing"] {
+            assert!(!every(&s, cat).is_empty(), "{cat}: some made");
+            assert_eq!(kept(&s, cat), every(&s, cat), "{cat}");
+            assert_eq!(s.model.rare(cat), every(&s, cat), "{cat}");
+        }
+        s.execute("delete", &json!({"ids": [notes]})).unwrap();
+        assert_eq!(kept(&s, "table"), every(&s, "table"), "a table deleted goes");
     }
 }

@@ -7,6 +7,7 @@
 //! over-constrained. The marks are the core's (`constraints::marks`), painted over the view's picture. Angular Dimension
 //! (F7c) picks lines that cross (reference lines, plane traces, lines of forms) and a click on nothing places its arc; its
 //! label is an Angle parameter.
+use super::select_box::Picked;
 use super::views::{PICKED, Views};
 use super::*;
 pub(super) use bimcraft_core::family::constraints::DimMark;
@@ -631,6 +632,7 @@ impl FamilyEditor {
         if self.editing_2d() {
             self.drop_tools();
             self.views.dimensioning = Some(Vec::new());
+            self.last_tool = Some("Aligned Dimension");
         }
     }
 
@@ -645,12 +647,25 @@ impl FamilyEditor {
             self.drop_tools();
             self.views.dimensioning = Some(Vec::new());
             self.views.dim_kind = kind;
+            self.last_tool = Some(match kind {
+                DimKind::Aligned => "Aligned Dimension",
+                DimKind::Radial => "Radial Dimension",
+                DimKind::Diameter => "Diameter Dimension",
+                DimKind::Angular => "Angular Dimension",
+            });
         }
     }
 
     /// Align (AL): the tool, as Aligned Dimension's. While a form is sketched, its lines are aligned (F7b): Modify's picks
     /// stay, the Draw panel's shape goes.
     pub(crate) fn align_tool(&mut self) {
+        // {3D}: on what the picture shows, as seen on the work plane.
+        if self.aligns_in_3d() {
+            self.drop_tools();
+            self.views.aligning = Some(None);
+            self.last_tool = Some("Align");
+            return;
+        }
         if self.editing_2d() {
             if let Some(s) = self.sketch.as_mut() {
                 s.tool = None;
@@ -660,11 +675,13 @@ impl FamilyEditor {
                 s.edit = None;
                 s.selected_dim = None;
                 self.views.dimensioning = None;
+                self.views.witnessing = None;
                 self.views.aligning = Some(None);
                 return;
             }
             self.drop_tools();
             self.views.aligning = Some(None);
+            self.last_tool = Some("Align");
         }
     }
 
@@ -672,8 +689,11 @@ impl FamilyEditor {
     pub(super) fn drop_tools(&mut self) {
         self.views.drawing = None;
         self.views.measuring = None;
+        self.views.cutting = None;
+        self.views.painting = None;
         self.views.picking = None;
         self.views.dimensioning = None;
+        self.views.witnessing = None;
         self.views.dim_kind = DimKind::Aligned;
         self.views.aligning = None;
         self.views.align_lock = None;
@@ -689,6 +709,40 @@ impl FamilyEditor {
             Some(super::select_box::Picked::Dimension(g)) => Some(g),
             _ => None,
         }
+    }
+
+    /// Edit Witness Lines: on the aligned dimension selected, in a plan or an elevation; clicks then add or take
+    /// off its references. Else a note of what it needs.
+    pub(crate) fn witness_tool(&mut self) {
+        let aligned = |g: &Guid| self.dimensions.iter().any(|d| d.guid == *g && d.kind == DimKind::Aligned && !d.alignment);
+        let Some(g) = self.selected_dimension().filter(|g| self.editing_2d() && self.sketch.is_none() && aligned(g)) else {
+            self.views.status = Some(t("Edit Witness Lines: select an aligned dimension in a plan or an elevation first.").to_string());
+            return;
+        };
+        self.drop_tools();
+        self.views.witnessing = Some(g);
+        self.selection.apply(&[super::select_box::Picked::Dimension(g)], super::select_box::How::Replace);
+        self.last_tool = Some("Edit Witness Lines");
+    }
+
+    /// Edit Witness Lines' click on reference `r`: dimension `g` with it added or taken off, if its constraints still solve; a
+    /// note of what that cost, or why not.
+    pub(super) fn witness(&mut self, g: Guid, r: DimRef) -> Result<Option<String>, String> {
+        let f = self.family()?;
+        let values = self.values();
+        let flexed = f.flexed(&values).map_err(|e| e.to_string())?;
+        let Some(d) = self.dimensions.iter().find(|d| d.guid == g) else {
+            self.views.witnessing = None;
+            return Err(t("The dimension is gone: Edit Witness Lines ends.").to_string());
+        };
+        let (changed, note) = witnessed(&flexed, &values, d, r)?;
+        self.try_dimensions(|dims| {
+            if let Some(d) = dims.iter_mut().find(|d| d.guid == g) {
+                *d = changed;
+            }
+        })
+        .map_err(said)?;
+        Ok(note)
     }
 
     /// The draft's family with `change` made to its dimensions, if its constraints still solve for the type previewed: else
@@ -813,8 +867,20 @@ impl FamilyEditor {
                             moving.push(l.guid);
                         }
                     }
+                    for line in &mut self.model_lines {
+                        if line.guid == g || matches!(line.host, PlaneRef::Line(host, _) if moving.contains(&host)) {
+                            for (k, delta) in by.iter().enumerate() {
+                                line.start[k] += delta;
+                                line.end[k] += delta;
+                            }
+                        }
+                    }
                 }
                 Edit::LineEnds(g, start, end) => {
+                    if let Some(l) = self.model_lines.iter_mut().find(|l| l.guid == g) {
+                        l.start = start;
+                        l.end = end;
+                    }
                     if let Some(l) = self.lines.iter_mut().find(|l| l.guid == g) {
                         l.start = start;
                         l.end = end;
@@ -886,6 +952,9 @@ impl FamilyEditor {
         let Ok(f) = self.family() else { return };
         match f.drag_plane(&self.values(), g, to) {
             Ok(edits) => self.apply_edits(edits),
+            Err(e) if e.dims.is_empty() && !e.message.starts_with(NOT_SATISFIED) => {
+                self.views.status = Some(e.message);
+            }
             Err(e) => {
                 self.views.drag = None;
                 self.unsatisfied(e, Retry::Drag(g, to));
@@ -896,17 +965,31 @@ impl FamilyEditor {
     /// Align: `target` moved onto `reference`, with its padlock left at `at` (the view's mm) in view `which`.
     pub(super) fn align_through(&mut self, reference: DimRef, target: DimRef, at: P2, which: Which) {
         let Ok(f) = self.family() else { return };
+        // What Align would move, pinned, keeps its place (FE-17).
+        let form = |g: Guid| f.forms.iter().position(|x| x.guid == g).map(Picked::Form);
+        let moved = match target {
+            DimRef::Plane(g) => Some(Picked::Plane(g)),
+            DimRef::Line(g, _) | DimRef::LinePoint(g, _) => Some(Picked::Line(g)),
+            DimRef::ModelLine(_) | DimRef::ModelLinePoint(..) => None,
+            DimRef::Form(g, _) | DimRef::Sketch(g, _) | DimRef::Point(g, _, _) => form(g),
+        };
+        if let Some(e) = moved.and_then(|p| self.pinned_refusal(&[p])) {
+            self.views.status = Some(e);
+            return;
+        }
         match constraints::align(&f, &self.values(), &reference, &target) {
             Ok(edits) => {
                 // What it turned or moved must still build: a draft sound before stays sound, else it is as it was.
                 let sound = |f: &Family| f.check(&|_| true).is_ok();
-                let was = sound(&f)
-                    .then(|| (self.forms.clone(), self.planes.clone(), self.lines.clone(), self.params.clone(), self.types.clone()));
+                let was = sound(&f).then(|| {
+                    let lines = (self.lines.clone(), self.model_lines.clone());
+                    (self.forms.clone(), self.planes.clone(), lines, self.params.clone(), self.types.clone())
+                });
                 self.apply_edits(edits);
                 if let Some(was) = was
                     && let Err(e) = self.family().and_then(|f| f.check(&|_| true))
                 {
-                    (self.forms, self.planes, self.lines, self.params, self.types) = was;
+                    (self.forms, self.planes, (self.lines, self.model_lines), self.params, self.types) = was;
                     self.views.status = Some(tf("Align can't put it there: {}", &[&e]));
                     return;
                 }
@@ -934,12 +1017,25 @@ impl FamilyEditor {
     pub(super) fn lock_alignment(&mut self) {
         let Some((reference, target, at, which)) = self.views.align_lock.take() else { return };
         let Some(st) = self.views.staged_for(which) else { return };
+        let at = st.from_view(which, at);
+        self.lock_aligned(reference, target, at, DimView::of(which));
+    }
+
+    /// Align's padlock clicked in {3D}: the lock is the view's that sees the work plane flat.
+    pub(super) fn lock_alignment_3d(&mut self) {
+        let Some((reference, target, at, view)) = self.views.align_lock_3d.take() else { return };
+        self.lock_aligned(reference, target, at, view);
+    }
+
+    /// The two references aligned locked together by a dimension of view `view` through `at` (the family's axes).
+    fn lock_aligned(&mut self, reference: DimRef, target: DimRef, at: [f64; 3], view: DimView) {
         let lock = FamilyDimension {
             id: 0,
             guid: Guid::new(),
-            view: DimView::of(which),
+            pinned: false,
+            view,
             refs: vec![reference, target],
-            at: st.from_view(which, at),
+            at,
             label: None,
             locked: vec![Lock { segment: 0, length: 0.0 }],
             equal: false,
@@ -990,7 +1086,7 @@ impl FamilyEditor {
     pub(crate) fn constraints_dialog(&mut self, ctx: &Context) {
         let Some(u) = self.views.unsatisfied.clone() else { return };
         let (mut remove, mut cancel) = (false, false);
-        let r = Modal::new(UiId::new("family-constraints"), t(UNSATISFIED)).width(480.0).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("family-constraints"), t(UNSATISFIED)).width(480.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 ui.label(&u.message);
             });
@@ -1038,7 +1134,7 @@ impl FamilyEditor {
     pub(crate) fn create_parameter_dialog(&mut self, ctx: &Context) {
         let Some(mut c) = self.views.creating.take() else { return };
         let (mut ok, mut cancel) = (false, false);
-        let r = Modal::new(UiId::new("family-dimension-parameter"), t("Parameter Properties")).width(420.0).show(ctx, |ui| {
+        let r = Modal::new(UiId::unique("family-dimension-parameter"), t("Parameter Properties")).width(420.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 Grid::new("family-dimension-parameter-grid").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
                     let l = ui.label(t("Name"));
@@ -1155,6 +1251,11 @@ impl FamilyEditor {
         if create {
             self.views.creating = Some(Creating { dim: g, ..Creating::default() });
         }
+        // Modify | Dimensions > Edit Witness Lines.
+        let aligned = d.kind == DimKind::Aligned && !d.alignment;
+        if ui.add_enabled(aligned, egui::Button::new(t("Edit Witness Lines"))).clicked() {
+            self.witness_tool();
+        }
         match picked {
             Some(label) if label != d.label => self.set_label(g, label).err(),
             _ => None,
@@ -1189,6 +1290,99 @@ pub(super) fn parallel(flexed: &Family, values: &BTreeMap<String, Val>, refs: &[
     })
 }
 
+/// Edit Witness Lines: dimension `d` of `flexed` with reference `r` added, in order along the way it measures, or,
+/// where it has it, taken off; and a note of what that cost (a lock gone, EQ ended). Why not where it can't: a dimension keeps
+/// two references, a labelled one measures one segment, a reference must be parallel to the others, and a reference a locked
+/// segment needs stays unless the segments it parts are both locked (they become one, locked at their sum).
+pub(super) fn witnessed(
+    flexed: &Family,
+    values: &BTreeMap<String, Val>,
+    d: &FamilyDimension,
+    r: DimRef,
+) -> Result<(FamilyDimension, Option<String>), String> {
+    if d.kind != DimKind::Aligned || d.alignment {
+        return Err(t("Edit Witness Lines works on an aligned dimension.").to_string());
+    }
+    let mut out = d.clone();
+    let mut note = None;
+    let locked_out = |seg: usize| tf("Segment {} is locked: unlock it to change its witness lines.", &[&(seg + 1).to_string()]);
+    if let Some(k) = d.refs.iter().position(|x| *x == r) {
+        if d.refs.len() <= 2 {
+            return Err(t("A dimension keeps two references at least: delete it to take it away.").to_string());
+        }
+        let last = d.refs.len() - 1;
+        // The segments either side of it: one at an end, two that become one in between.
+        let (gone, merged) = if k == 0 {
+            (0, None)
+        } else if k == last {
+            (last - 1, None)
+        } else {
+            (k - 1, Some(k))
+        };
+        let lock = |i: usize| d.locked.iter().find(|l| l.segment == i).map(|l| l.length);
+        let mut locked: Vec<Lock> = Vec::new();
+        match merged {
+            None if lock(gone).is_some() => return Err(locked_out(gone)),
+            Some(b) => match (lock(gone), lock(b)) {
+                (Some(x), Some(y)) => locked.push(Lock { segment: gone, length: x + y }),
+                (Some(_), None) => return Err(locked_out(gone)),
+                (None, Some(_)) => return Err(locked_out(b)),
+                (None, None) => {}
+            },
+            None => {}
+        }
+        let after = merged.unwrap_or(gone);
+        locked.extend(
+            d.locked
+                .iter()
+                .filter(|l| l.segment != gone && l.segment != after)
+                .map(|l| Lock { segment: if l.segment > after { l.segment - 1 } else { l.segment }, length: l.length }),
+        );
+        locked.sort_by_key(|l| l.segment);
+        out.locked = locked;
+        out.refs.remove(k);
+        if !has_way(flexed, values, &out.refs) {
+            return Err(t("What would be left are points alone, which face no way to measure along.").to_string());
+        }
+        if out.equal && out.segments() < 2 {
+            out.equal = false;
+            note = Some(t("EQ needs two segments: the dimension is no longer EQ.").to_string());
+        }
+        return Ok((out, note));
+    }
+    if d.label.is_some() {
+        return Err(t("A labelled dimension measures one segment: take its label off to add a witness line.").to_string());
+    }
+    if !parallel(flexed, values, &d.refs, &r) {
+        return Err(t("Pick a reference parallel to the dimension's.").to_string());
+    }
+    let Some(m) = d.refs.iter().chain([&r]).find_map(|x| constraints::direction(flexed, x, values).ok().flatten()) else {
+        return Err(t("Pick a plane or a line too: points alone face no way to measure along.").to_string());
+    };
+    let at = |x: &DimRef| constraints::place(flexed, x, values, m).unwrap_or(0.0);
+    let s = at(&r);
+    let along: Vec<f64> = d.refs.iter().map(at).collect();
+    if along.iter().any(|x| (x - s).abs() < 1e-6) {
+        return Err(t("That reference lies on one the dimension has: it would measure nothing.").to_string());
+    }
+    // Its slot: before the first reference past it, the way the dimension's run (either way along its line).
+    let rising = along.first() <= along.last();
+    let p = along.iter().position(|x| if rising { *x > s } else { *x < s }).unwrap_or(along.len());
+    out.refs.insert(p, r);
+    // Between two of its references it parts a segment: a lock on that one goes, said so; those after move up one.
+    let split = (p > 0 && p < d.refs.len()).then(|| p - 1);
+    if let Some(seg) = split.filter(|seg| d.is_locked(*seg)) {
+        note = Some(tf("The lock on segment {} went: it is two segments now.", &[&(seg + 1).to_string()]));
+    }
+    out.locked = d
+        .locked
+        .iter()
+        .filter(|l| Some(l.segment) != split)
+        .map(|l| Lock { segment: if l.segment >= p { l.segment + 1 } else { l.segment }, length: l.length })
+        .collect();
+    Ok((out, note))
+}
+
 /// Whether some of `refs` faces a way a dimension between them may measure along: points alone face none.
 pub(super) fn has_way(flexed: &Family, values: &BTreeMap<String, Val>, refs: &[DimRef]) -> bool {
     refs.iter().any(|r| matches!(constraints::direction(flexed, r, values), Ok(Some(_))))
@@ -1217,6 +1411,7 @@ pub(super) fn new_dimension(
     FamilyDimension {
         id: 0,
         guid: Guid::new(),
+        pinned: false,
         view: DimView::of(which),
         refs: placed.into_iter().map(|(_, r)| r).collect(),
         at: st.from_view(which, at),

@@ -10,7 +10,7 @@ use egui_kittest::kittest::NodeT;
 
 /// A door: two jambs, a head, a leaf (form 4) 760 wide and 40 thick on the wall's centre with `leaf` settings, and a
 /// symbolic swing in Opening.
-fn door(leaf: &str) -> String {
+pub(super) fn door(leaf: &str) -> String {
     let leaf = if leaf.is_empty() { String::new() } else { format!(r#", "visibility": {leaf}"#) };
     let block = |x0: i32, x1: i32, z0: i32, z1: i32| {
         format!(
@@ -33,6 +33,8 @@ fn leaf(h: &Harness<BimApp>) -> Option<Visibility> {
 #[test]
 fn visibility_settings_from_the_contextual_tab_and_from_properties_set_the_forms_settings() {
     let (mut h, _) = open(&door(""), "Test Door");
+    h.set_size(vec2(1280.0, 1200.0));
+    h.run();
     select_form(&mut h, 4);
     assert!(h.query_all_by_label("Modify | Extrusion").count() > 0);
     press(&mut h, "Visibility Settings");
@@ -49,14 +51,15 @@ fn visibility_settings_from_the_contextual_tab_and_from_properties_set_the_forms
     press(&mut h, "OK");
     assert!(h.query_by_label("Family Element Visibility Settings").is_none(), "OK closes it");
     assert_eq!(leaf(&h), Some(Visibility { plan: false, coarse: false, ..Default::default() }));
-    // From Properties: Visibility/Graphics Overrides' Edit…, ticked as set; Cancel changes nothing.
-    press(&mut h, "Edit…");
+    // From Properties: Visibility/Graphics Overrides' Edit…, ticked as set; Cancel changes nothing. egui 0.38 names
+    // the button by its row's label, as it names the fields beside it.
+    press(&mut h, "Visibility/Graphics Overrides");
     assert_eq!(h.get_by_role_and_label(Role::CheckBox, "Plan/RCP").accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
     pick(&mut h, Role::CheckBox, "Only shown when cut");
     press(&mut h, "Cancel");
     assert_eq!(leaf(&h), Some(Visibility { plan: false, coarse: false, ..Default::default() }), "Cancel");
     // Default ticks everything back; OK keeps it.
-    press(&mut h, "Edit…");
+    press(&mut h, "Visibility/Graphics Overrides");
     press(&mut h, "Default");
     press(&mut h, "OK");
     assert_eq!(leaf(&h), Some(Visibility::default()));
@@ -81,12 +84,14 @@ fn darkest_grey(cs: &[egui::Color32]) -> u32 {
 fn a_form_hidden_in_a_view_by_its_settings_is_halftone_there_and_gone_with_preview_visibility() {
     let (mut h, pictures) = open(&door(r#"{"plan": false}"#), "Test Door");
     view(&mut h, Some(Which::Plan));
-    // The leaf's face, away from the jambs and the swing: halftone, not ink.
-    let face = [0.0, -20.0, 0.0];
+    // The leaf's face, away from the jambs and the swing, and off Center (Left/Right), whose dashed trace runs along x 0: halftone,
+    // not ink.
+    let face = [150.0, -20.0, 0.0];
     let jamb = [-425.0, -100.0, 0.0];
     let ink = darkest_grey(&around(&h, &pictures, jamb, 2));
     let leaf = darkest_grey(&around(&h, &pictures, face, 2));
-    assert!(ink < 200, "the jamb, in ink: {ink}");
+    // Ink, however thin the pen the plan's fit draws it with, and the leaf plainly lighter.
+    assert!(ink < 300, "the jamb, in ink: {ink}");
     assert!(leaf > ink + 100 && leaf < 700, "the leaf, hidden in plan, halftone: {leaf} against {ink}");
     toggle(&mut h);
     assert!(darkest_grey(&around(&h, &pictures, face, 2)) > 740, "Preview Visibility: gone, as the project's plan draws it");

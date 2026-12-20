@@ -10,7 +10,7 @@ use crate::geom::{self, P2};
 use crate::graphics::Look;
 use crate::model::{Element, Guid, Id, Material, Model, Types};
 use crate::render::survey::plan::{Bounds, Projection, Surface, overlaps, own_roof};
-use crate::render::{Drawing, detail_of, plan_range_for};
+use crate::render::{Crop, Drawing, detail_of, plan_range_of};
 use crate::shared::Identity;
 use crate::view_range::PlanRange;
 use crate::view3d::P3;
@@ -58,7 +58,7 @@ impl Entry {
 struct CachedView {
     look: Arc<Look>,
     range: PlanRange,
-    crop: Option<Bounds>,
+    crop: Option<Crop>,
     fills: UsedFills,
     visible: Arc<Visible>,
 }
@@ -83,8 +83,8 @@ impl Cache {
             return None;
         }
         let level = m.plan_level(key).map_or(key, |id| m.guid(id));
-        let range = plan_range_for(m, key, level, up);
-        let crop = m.shown_crop(key).filter(|_| !up);
+        let range = plan_range_of(m, key, level, up);
+        let crop = Crop::of(m, key).filter(|_| !up);
         let view = (key, up, scale.to_bits());
         if let Ok(cache) = self.0.lock()
             && let Some(entry) = cache.as_ref().filter(|e| e.matches(m))
@@ -131,6 +131,10 @@ struct VisibleMark {
 }
 
 impl Visible {
+    pub(in crate::render) fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+    }
+
     pub(in crate::render) fn paint(&self, d: &mut Drawing, m: &Model, underlay: &mut BTreeSet<Id>) {
         for mark in &self.marks {
             let Some(Element::FaceLinework(item)) = m.elements.get(mark.id) else { continue };
@@ -182,7 +186,7 @@ fn make(m: &Model, projection: &Projection<'_>, scale: f64, cancelled: &(dyn Fn(
             continue;
         }
         let bounds = bounds(points.copied().map(xy));
-        if projection.crop.is_none_or(|crop| overlaps(crop, bounds)) {
+        if projection.crop.is_none_or(|crop| overlaps(super::super::survey::plan::bounds(&crop.corners()), bounds)) {
             marks.push(Mark { id, roof, geometry, bounds });
         }
     }
@@ -296,11 +300,12 @@ fn visible_segments(
         if heights.end().is_finite() {
             span = positive(span, heights.end() - a[2], heights.end() - b[2])?;
         }
-        if let Some([lo, hi]) = projection.crop {
-            span = positive(span, p.0 - lo.0, q.0 - lo.0)?;
-            span = positive(span, hi.0 - p.0, hi.0 - q.0)?;
-            span = positive(span, p.1 - lo.1, q.1 - lo.1)?;
-            span = positive(span, hi.1 - p.1, hi.1 - q.1)?;
+        if let Some(crop) = projection.crop {
+            let (p, q) = (crop.framed(p), crop.framed(q));
+            span = positive(span, p.0 - crop.lo.0, q.0 - crop.lo.0)?;
+            span = positive(span, crop.hi.0 - p.0, crop.hi.0 - q.0)?;
+            span = positive(span, p.1 - crop.lo.1, q.1 - crop.lo.1)?;
+            span = positive(span, crop.hi.1 - p.1, crop.hi.1 - q.1)?;
         }
         Some(span)
     };

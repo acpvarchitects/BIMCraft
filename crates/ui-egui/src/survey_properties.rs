@@ -67,7 +67,7 @@ impl BimApp {
                 } else if let Some(depth) = model.units.parse(&typed) {
                     fields.insert("depth".into(), json!(depth));
                 } else {
-                    self.status = Status { text: t("Enter a length in the project's units.").into(), error: true };
+                    self.status = Status { text: t("Enter a length in the project's units.").into(), error: true, folders: Vec::new() };
                 }
             }
             ui.end_row();
@@ -283,7 +283,7 @@ impl BimApp {
                     app.run("survey_area", json!({"id": id, "photos": photos}));
                 }
                 Ok(_) => {}
-                Err(text) => app.status = Status { text, error: true },
+                Err(text) => app.status = Status { text, error: true, folders: Vec::new() },
             }
         });
     }
@@ -351,7 +351,7 @@ mod tests {
         app.selection = vec![id];
         let harness = Harness::builder().with_size([420.0, 960.0]).build_ui_state(
             |ui, app: &mut BimApp| {
-                app.dialog_answered();
+                app.dialog_answered(ui.ctx());
                 app.properties(ui);
             },
             app,

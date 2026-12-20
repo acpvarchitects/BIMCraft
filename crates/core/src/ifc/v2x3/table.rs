@@ -2,7 +2,7 @@
 
 use super::Row;
 
-pub(super) static ROWS: [Row; 300] = [
+pub(super) static ROWS: [Row; 304] = [
     Row { from: "IFCACTUATOR", to: "IFCDISTRIBUTIONCONTROLELEMENT", count: 9, kind: 'E', attributes: &[] },
     Row {
         from: "IFCACTUATORTYPE",
@@ -334,6 +334,17 @@ pub(super) static ROWS: [Row; 300] = [
     },
     Row { from: "IFCELECTRICDISTRIBUTIONBOARD", to: "IFCFLOWCONTROLLER", count: 8, kind: 'E', attributes: &[] },
     Row { from: "IFCELECTRICDISTRIBUTIONBOARDTYPE", to: "", count: 0, kind: '-', attributes: &[] },
+    Row {
+        from: "IFCELECTRICDISTRIBUTIONPOINT",
+        to: "IFCELECTRICDISTRIBUTIONPOINT",
+        count: 10,
+        kind: 'E',
+        attributes: &[(
+            8,
+            true,
+            "ALARMPANEL CONSUMERUNIT CONTROLPANEL DISTRIBUTIONBOARD GASDETECTORPANEL INDICATORPANEL MIMICPANEL MOTORCONTROLCENTRE SWITCHBOARD USERDEFINED NOTDEFINED",
+        )],
+    },
     Row { from: "IFCELECTRICFLOWSTORAGEDEVICE", to: "IFCFLOWSTORAGEDEVICE", count: 8, kind: 'E', attributes: &[] },
     Row {
         from: "IFCELECTRICFLOWSTORAGEDEVICETYPE",
@@ -692,6 +703,8 @@ pub(super) static ROWS: [Row; 300] = [
         attributes: &[(9, true, "CIRCULATOR ENDSUCTION SPLITCASE VERTICALINLINE VERTICALTURBINE USERDEFINED NOTDEFINED")],
     },
     Row { from: "IFCQUANTITYAREA", to: "IFCQUANTITYAREA", count: 4, kind: '-', attributes: &[(0, true, ""), (3, true, "")] },
+    Row { from: "IFCQUANTITYLENGTH", to: "IFCQUANTITYLENGTH", count: 4, kind: '-', attributes: &[(0, true, ""), (3, true, "")] },
+    Row { from: "IFCQUANTITYVOLUME", to: "IFCQUANTITYVOLUME", count: 4, kind: '-', attributes: &[(0, true, ""), (3, true, "")] },
     Row {
         from: "IFCRAILING",
         to: "IFCRAILING",
@@ -790,6 +803,7 @@ pub(super) static ROWS: [Row; 300] = [
         kind: 'R',
         attributes: &[(4, true, ""), (5, true, "")],
     },
+    Row { from: "IFCRELCONNECTSELEMENTS", to: "IFCRELCONNECTSELEMENTS", count: 7, kind: 'R', attributes: &[(5, true, ""), (6, true, "")] },
     Row {
         from: "IFCRELCONTAINEDINSPATIALSTRUCTURE",
         to: "IFCRELCONTAINEDINSPATIALSTRUCTURE",

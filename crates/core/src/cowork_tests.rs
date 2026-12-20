@@ -52,6 +52,12 @@ fn a_copy_fed_only_deltas_stays_the_hosts_model() {
         ("redo", json!({}), true),
         ("delete", json!({"ids": [w]}), true),
         ("undo", json!({"count": 2}), true),
+        ("material", json!({"name": "Co-Work Brick", "color": "#aa3311"}), false),
+        ("line_style", json!({"name": "Co-Work Line", "pen": 3, "color": "#118833"}), false),
+        ("units", json!({"length": "m", "decimals": 2}), false),
+        ("phase", json!({"name": "Co-Work Phase"}), false),
+        ("undo", json!({}), false),
+        ("redo", json!({}), false),
     ];
     for (cmd, params, only_elements) in steps {
         let before = Arc::clone(&host.model);
@@ -60,12 +66,85 @@ fn a_copy_fed_only_deltas_stays_the_hosts_model() {
         if only_elements {
             assert!(matches!(d, Delta::Elements { .. }), "{cmd} changed only elements, so only they travel");
         } else {
-            assert!(matches!(d, Delta::Whole { .. }), "{cmd} changed a type, so the whole model travels");
+            // Only what changed of the settings travels with the elements, never the whole model.
+            assert!(matches!(d, Delta::Settings { .. }), "{cmd} changed a setting: it travels as what changed, not {d:?}");
         }
         // Over the wire, as JSON.
         let d: Delta = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
         copy = apply(&copy, &d).unwrap_or_else(|e| panic!("{cmd}: {e}"));
         assert_eq!(json_of(&copy), json_of(&host.model), "after {cmd} {params}, the copy is the host's model");
+    }
+}
+
+#[test]
+fn a_settings_change_carries_only_what_changed_never_the_heavy_rest() {
+    // A type's change sent the whole model again, a project's pictures, scans, PDFs and drawings with it, to every guest.
+    let mut host = house();
+    let mut copy = (*host.model).clone();
+    let before = Arc::clone(&host.model);
+    host.execute("type", &json!({"category": "wall", "name": "Co-Work 150", "thickness": 150})).unwrap();
+    let d = delta(&before, &host.model).unwrap();
+    let Delta::Settings { settings, links, .. } = &d else { panic!("a settings delta, not {d:?}") };
+    let mut sent: Vec<&str> = settings.keys().map(String::as_str).collect();
+    sent.sort_unstable();
+    assert_eq!(sent, ["library", "types"], "the types changed, and the library that names them: nothing else travels");
+    assert!(links.is_empty());
+    let wire = serde_json::to_string(&d).unwrap();
+    let all = serde_json::to_string(&whole(&host.model).unwrap()).unwrap();
+    assert!(wire.len() * 3 < all.len(), "{} bytes for a type, of {} for the whole model", wire.len(), all.len());
+    copy = apply(&copy, &serde_json::from_str(&wire).unwrap()).unwrap();
+    assert_eq!(json_of(&copy), json_of(&host.model));
+}
+
+#[test]
+fn a_group_edited_reaches_the_copy_as_its_settings_with_its_members_parts() {
+    // A group's members are parts of the library, which a settings delta's library didn't index: the copy refused it.
+    let mut host = house();
+    let mut copy = (*host.model).clone();
+    let w = host.model.next_id;
+    step(&mut host, &mut copy, "wall", json!({"points": [[0, 40000], [6000, 40000]]}));
+    let g = step(&mut host, &mut copy, "create_group", json!({"ids": [w]}))["id"].clone();
+    step(&mut host, &mut copy, "edit_group", json!({"id": g}));
+    step(&mut host, &mut copy, "move", json!({"ids": [w], "by": [0, 500]}));
+    step(&mut host, &mut copy, "finish_group", json!({}));
+    step(&mut host, &mut copy, "undo", json!({}));
+}
+
+/// `cmd` run on the host, and the copy fed its delta through JSON: the host's model after.
+fn step(host: &mut Session, copy: &mut Model, cmd: &str, params: Value) -> Value {
+    let before = Arc::clone(&host.model);
+    let got = host.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    let d = delta(&before, &host.model).unwrap();
+    let d: Delta = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+    *copy = apply(copy, &d).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    assert_eq!(json_of(copy), json_of(&host.model), "after {cmd}, the copy is the host's model");
+    got
+}
+
+#[test]
+fn a_settings_delta_that_does_not_fit_never_changes_the_copy() {
+    let host = house();
+    let copy = (*host.model).clone();
+    let bad = |settings: Value| -> Delta {
+        let settings = settings.as_object().unwrap().clone();
+        Delta::Settings {
+            next_id: copy.next_id,
+            put: vec![],
+            gone: vec![],
+            settings,
+            links: Default::default(),
+            entries: Default::default(),
+            dropped: Default::default(),
+        }
+    };
+    for (d, why) in [
+        (bad(json!({"nonsense": 1})), "nonsense"),
+        (bad(json!({"units": "furlongs"})), "units"),
+        (bad(json!({"elements": {}})), "elements"),
+        (bad(json!({"uid": 7})), "uid"),
+    ] {
+        let e = apply(&copy, &d).err().unwrap_or_else(|| panic!("{why} must be refused"));
+        assert!(!e.is_empty(), "{why}");
     }
 }
 
@@ -439,6 +518,9 @@ fn a_guest_imports_a_file_of_its_own_through_the_host_which_keeps_nothing_of_it(
     let top = s.steps(false)[0];
     assert_eq!(top.by.as_deref(), Some("Bo"));
     assert!(!s.no_files && s.author.as_deref() == Some("Ana"), "the session as it was");
+    let second = crate::commands::base64(b"*Extensionless, another pattern\n45, 0,0, 0,3.175\n");
+    import_for_guest(&mut s, "Bo", "import_fill_patterns", &params, "patterns", &second, none.clone(), true).unwrap();
+    assert!(s.model.fill_patterns.contains_key("Extensionless"));
     // A link would point at the host's temporary folder; a save, a file of the host's; neither is a guest's import.
     for (command, params) in [("import_cad", json!({"path": "/home/bo/a.dxf", "link": true})), ("save", json!({"path": "/tmp/x.bimc"}))] {
         assert!(guest_import(command, &params).is_none(), "{command}");
@@ -491,6 +573,7 @@ fn a_presence_goes_as_json_and_one_that_cant_be_drawn_is_refused() {
         width: 800,
         height: 600,
         lens: Some(35.0),
+        oblique: None,
     };
     let p = Presence {
         view: Some(On { kind: "plan".into(), of: s.model.elements.guid(wall) }),
@@ -544,4 +627,144 @@ fn a_scene_boxes_the_elements_asked_for_by_their_triangles() {
     let (lo, hi) = boxes[&w];
     assert!(lo[0] <= 0.0 && hi[0] >= 6000.0 && lo[2] <= 0.0 && hi[2] > 2000.0, "the wall, end to end and floor to top: {lo:?} {hi:?}");
     assert!(scene.boxes(&Default::default()).is_empty());
+}
+
+#[test]
+fn an_element_someone_is_editing_is_theirs_and_anothers_edit_of_it_is_refused() {
+    let mut s = house();
+    s.author = Some("Ana".into());
+    let (a, b) = (wall(&mut s, 40000), wall(&mut s, 50000));
+    let guid = s.model.elements.guid(a).unwrap();
+    s.held.insert(guid, "Ana".into());
+    let kept = Arc::clone(&s.model);
+    let e = by(&mut s, "Bo", "move", json!({"ids": [a, b], "by": [0, 500]})).unwrap_err();
+    assert!(e.contains("Ana") && e.contains(&a.to_string()), "{e}");
+    assert!(Arc::ptr_eq(&kept, &s.model), "nothing of it moved");
+    assert!(by(&mut s, "Bo", "delete", json!({"ids": [a]})).unwrap_err().contains("Ana"));
+    // What nobody holds is anyone's, and what Ana holds is hers to change.
+    by(&mut s, "Bo", "move", json!({"ids": [b], "by": [0, 500]})).unwrap();
+    by(&mut s, "Ana", "move", json!({"ids": [a], "by": [0, 500]})).unwrap();
+    // Bo's undo of his move is his, since nobody holds b; Ana's undo can't take her wall from under Bo once he holds it.
+    s.held.insert(s.model.elements.guid(b).unwrap(), "Bo".into());
+    assert!(by(&mut s, "Ana", "move", json!({"ids": [b], "by": [0, 500]})).unwrap_err().contains("Bo"));
+    by(&mut s, "Bo", "undo", json!({})).unwrap();
+    // A batch is all or nothing.
+    let kept = Arc::clone(&s.model);
+    let r = batch_for_guest(&mut s, "Cy", "Two", &[("move".into(), json!({"ids": [b], "by": [0, 1]}))], MadeIn::default(), true);
+    assert!(r.unwrap_err().contains("Bo") && Arc::ptr_eq(&kept, &s.model));
+    // Outside a session nobody holds anything.
+    s.author = None;
+    s.held.clear();
+    s.execute("move", &json!({"ids": [a, b], "by": [0, 1]})).unwrap();
+}
+
+/// A PNG of `w` px square at `path`, of noise, which no packing makes small.
+fn noise_png(path: &std::path::Path, w: u32) {
+    let mut x: u32 = 2_463_534_242;
+    let rgba: Vec<u8> = (0..w * w * 4)
+        .map(|i| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            if i % 4 == 3 { 255 } else { x as u8 }
+        })
+        .collect();
+    let png = tiny_skia::Pixmap::from_vec(rgba, tiny_skia::IntSize::from_wh(w, w).unwrap()).unwrap().encode_png().unwrap();
+    std::fs::write(path, png).unwrap();
+}
+
+#[test]
+fn a_heavy_setting_travels_by_entry_only_the_ones_that_changed() {
+    // A project's pictures, PDFs, scans, drawings and families went whole when one of them changed: a small picture placed sent
+    // every big one again.
+    let dir = tempfile::tempdir().unwrap();
+    let (big, small) = (dir.path().join("big.png"), dir.path().join("small.png"));
+    noise_png(&big, 300);
+    noise_png(&small, 4);
+    let mut host = house();
+    host.execute("image", &json!({"path": big.to_string_lossy(), "at": [40000, 0], "width": 4000})).unwrap();
+    let mut copy = (*host.model).clone();
+    let before = Arc::clone(&host.model);
+    let placed = host.execute("image", &json!({"path": small.to_string_lossy(), "at": [50000, 0], "width": 400})).unwrap();
+    let d = delta(&before, &host.model).unwrap();
+    let Delta::Settings { settings, entries, .. } = &d else { panic!("a settings delta, not {d:?}") };
+    assert!(!settings.contains_key("images"), "the pictures don't go whole");
+    assert_eq!(entries["images"].as_object().map(|o| o.len()), Some(1), "only the new picture goes");
+    let wire = serde_json::to_string(&d).unwrap();
+    assert!((wire.len() as u64) < std::fs::metadata(&big).unwrap().len(), "{} bytes", wire.len());
+    copy = apply(&copy, &serde_json::from_str(&wire).unwrap()).unwrap();
+    assert_eq!(json_of(&copy), json_of(&host.model));
+    // One gone goes by its name.
+    let before = Arc::clone(&host.model);
+    host.execute("delete", &json!({"ids": [placed["id"]]})).unwrap();
+    let pictures = |m: &Model| m.images.len();
+    if pictures(&host.model) < pictures(&before) {
+        let d = delta(&before, &host.model).unwrap();
+        let Delta::Settings { dropped, .. } = &d else { panic!("a settings delta, not {d:?}") };
+        assert_eq!(dropped["images"].len(), 1);
+    }
+    copy = apply(&copy, &delta(&before, &host.model).unwrap()).unwrap();
+    assert_eq!(json_of(&copy), json_of(&host.model));
+}
+
+/// A guest joins a project with shared nested instances (T6b): its copy takes the host's elements of them, by the host's ids,
+/// and keeps in step through a move of their host, a family edit, a tag on one and its host deleted, with their plan marks.
+#[test]
+fn shared_nested_elements_reach_a_guest_by_the_hosts_ids() {
+    let mut host = Session::new();
+    host.script(
+        r#"family {"name": "Cabinet", "category": "furniture", "parameters": [{"name": "Width", "value": 600}], "types": {"Small": {"Width": 600}}, "forms": [{"profile": [[0, 0], ["Width", 0], ["Width", 400], [0, 400]], "to": 800}]}
+family {"name": "Cabinet", "nest": {"name": "Handle", "definition": {"category": "generic", "shared": true, "types": {"Lever": {}}, "symbols": [{"line": [[0, 0], [40, 0]]}]}}}
+family {"name": "Cabinet", "nested_instance": {"family": "Handle", "type": "Lever", "at": [100, 50]}}
+component {"family": "Cabinet", "type": "Small", "at": [5000, 0]}
+component {"family": "Cabinet", "type": "Small", "at": [8000, 0]}"#,
+    )
+    .unwrap();
+    let same = |copy: &Model, host: &Model| {
+        assert_eq!(copy.next_id, host.next_id);
+        for (id, e) in &host.elements {
+            assert_eq!(copy.elements.get(*id), Some(e), "element {id}");
+            assert_eq!(copy.elements.guid(*id), host.elements.guid(*id), "element {id}'s GUID");
+        }
+        assert_eq!(copy.elements.len(), host.elements.len());
+    };
+    let nested = |m: &Model| -> Vec<Id> {
+        m.elements.iter().filter(|(_, e)| matches!(e, crate::model::Element::Nested(_))).map(|(id, _)| *id).collect()
+    };
+    assert_eq!(nested(&host.model).len(), 2);
+    let marked = |m: &Model| m.elements.values().all(|e| !matches!(e, crate::model::Element::Nested(n) if n.marks.is_empty()));
+    assert!(marked(&host.model), "the handles' plan marks");
+    let d: Delta = serde_json::from_str(&serde_json::to_string(&whole(&host.model).unwrap()).unwrap()).unwrap();
+    let mut copy = apply(&Model::new("Guest"), &d).unwrap();
+    same(&copy, &host.model);
+    let first = host.model.elements.iter().find(|(_, e)| matches!(e, crate::model::Element::Component(_))).map(|(id, _)| *id).unwrap();
+    step(&mut host, &mut copy, "move", json!({"ids": [first], "by": [0, 500]}));
+    same(&copy, &host.model);
+    let guid = host.model.families["Cabinet"].nested_instances[0].guid;
+    step(&mut host, &mut copy, "family", json!({"name": "Cabinet", "nested_instance": {"guid": guid, "at": [200, 50]}}));
+    same(&copy, &host.model);
+    let handle = nested(&host.model)[0];
+    step(&mut host, &mut copy, "tag", json!({"ids": [handle]}));
+    step(&mut host, &mut copy, "wall", json!({"points": [[0, 40000], [6000, 40000]]}));
+    step(&mut host, &mut copy, "delete", json!({"ids": [first]}));
+    same(&copy, &host.model);
+    assert_eq!(nested(&copy).len(), 1);
+    assert!(marked(&copy), "the guest's copy has their plan marks too");
+}
+
+/// A guest's lease on a shared nested instance's element doesn't hold up its host: the element follows from it.
+#[test]
+fn a_lease_on_a_shared_nested_element_doesnt_hold_its_host() {
+    let mut host = Session::new();
+    host.script(
+        r#"family {"name": "Cabinet", "category": "furniture", "parameters": [{"name": "Width", "value": 600}], "types": {"Small": {"Width": 600}}, "forms": [{"profile": [[0, 0], ["Width", 0], ["Width", 400], [0, 400]], "to": 800}]}
+family {"name": "Cabinet", "nest": {"name": "Handle", "definition": {"category": "generic", "shared": true, "types": {"Lever": {}}, "forms": [{"profile": [[0, 0], [40, 0], [40, 20], [0, 20]], "to": 30}]}}}
+family {"name": "Cabinet", "nested_instance": {"family": "Handle", "type": "Lever", "at": [100, 50]}}
+component {"family": "Cabinet", "type": "Small", "at": [5000, 0]}"#,
+    )
+    .unwrap();
+    let cabinet = host.model.elements.iter().find(|(_, e)| matches!(e, crate::model::Element::Component(_))).map(|(id, _)| *id).unwrap();
+    let handle = host.model.elements.iter().find(|(_, e)| matches!(e, crate::model::Element::Nested(_))).map(|(id, _)| *id).unwrap();
+    host.held.insert(host.model.guid(handle), "Ana".into());
+    by(&mut host, "Bo", "move", json!({"ids": [cabinet], "by": [1000, 0]})).unwrap();
 }
