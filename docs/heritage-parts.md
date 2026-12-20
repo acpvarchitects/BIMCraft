@@ -37,10 +37,28 @@ since [#95](https://github.com/acpvarchitects/BIMCraft/pull/95) (addac69), with 
 HP-7a, the desktop's parts tools, came onto it by [#96](https://github.com/acpvarchitects/BIMCraft/pull/96) (51eb76c),
 with 0.13 merged in after #95, full checks and CI green.
 
-Under review against it: [#102](https://github.com/acpvarchitects/BIMCraft/pull/102), HP-7b, Divide Parts and Edit Division
-sketched on a face in the 3D view, with full local checks green.
+HP-7b, Divide Parts and Edit Division sketched on a face in the 3D view, came onto it by
+[#102](https://github.com/acpvarchitects/BIMCraft/pull/102) (c92fc70). Since then, all with full checks and CI green:
+- [#125](https://github.com/acpvarchitects/BIMCraft/pull/125) (8318351): a surveyed piece keeps its id, GUID and survey
+  values when its cut survives an edit of the division; a contour drawn anew is a new piece with no values.
+- [#126](https://github.com/acpvarchitects/BIMCraft/pull/126) (57e2162), the first part of HP-7c: Divide Parts by a
+  project level in the desktop; the cut follows the level when it moves, through undo, redo and reopening.
+- [#140](https://github.com/acpvarchitects/BIMCraft/pull/140) (17a87ac): deleting a level a part's cut divides by is
+  refused, with a message that names the level and the part and says what to do (issue #132).
+- [#162](https://github.com/acpvarchitects/BIMCraft/pull/162) (a546c53, Vincenzo's Codex agent): `section_campaign`
+  switches which survey's point cloud a section or elevation shows, so two surveys can be compared in the same view.
 
-Next: HP-7c; the two colour-map items of §8 go to Vincenzo's Codex agent (27/11); then the upstream PRs in #440's order. Nothing is upstream yet.
+**Where it stands on 2026-12-20.** `feature/heritage-parts-0.13` is at a546c53, on upstream `main` of 16 Nov (3e08223f),
+and still writes FORMAT 21. Emiliano offered help to close it, and Vincenzo said yes to all of it, in this order:
+1. **Sync with upstream `main`**, done by Emiliano's Codex agent on `ec/cdx-heritage-sync-main`, as was done for the HBIM
+   survey branch (fork #163): upstream's FORMAT 22 writer kept, format-21 files still open, no new step. Vincenzo is the
+   author of any fix on the Parts side and reads the conflict report. Survey Areas shares `decay.rs` with Parts, so until
+   this is done the two branches drift apart.
+2. **The rest of HP-7c**, on the synced branch (this agent): §8.
+3. **This plan brought up to date, and open questions 6 and 7 settled** (this agent): §10.
+4. **The upstream route** (§9), once 1 and 2 are in, with Vincenzo's and Emiliano's OK.
+
+Nothing is upstream yet.
 
 | Step | What | Where | State |
 |---|---|---|---|
@@ -54,7 +72,10 @@ Next: HP-7c; the two colour-map items of §8 go to Vincenzo's Codex agent (27/11
 | HP-3/4 fix | The pieces `divide_parts` makes drawn in plans, sections, elevations and the 3D view (from their solid; a plan cuts it) | [#95](https://github.com/acpvarchitects/BIMCraft/pull/95), `vp/heritage-parts-pieces-drawn` → `feature/heritage-parts-0.13` | **Merged** (addac69) |
 | HP-7a | Desktop: Create Parts, Exclude/Restore Parts, Properties of a part with the survey values, Color Parts By and Parts Legend in a view's Properties, the material values in the Materials window | [#96](https://github.com/acpvarchitects/BIMCraft/pull/96), `vp/heritage-parts-desktop` → `feature/heritage-parts-0.13` | **Merged** (51eb76c) |
 | HP-7b | Desktop: Divide Parts and Edit Division, sketched on a face of the parts in the 3D view (Vincenzo, 26/11: the 3D view only; planes and profiles in HP-7c) | [#102](https://github.com/acpvarchitects/BIMCraft/pull/102), `vp/heritage-parts-divide-desktop` → `feature/heritage-parts-0.13` | **Merged** (c92fc70) |
-| HP-7c | Desktop: dividing by planes (levels, grids, reference planes) and by profiles | | Next (this agent) |
+| HP-7 identity | A surveyed piece keeps its identity and values when its division is edited | [#125](https://github.com/acpvarchitects/BIMCraft/pull/125), `vp/heritage-hp7-piece-identity` → `feature/heritage-parts-0.13` | **Merged** (8318351) |
+| HP-7c | Desktop: dividing by planes (levels, grids, reference planes) and by profiles. The command already cuts by all of them (`divide::Cut`: `Level`, `Plane`, `Sketch`, `Profile`) | Levels: [#126](https://github.com/acpvarchitects/BIMCraft/pull/126), `vp/heritage-hp7c-level-cut` → `feature/heritage-parts-0.13`; deleting a cut's level: [#140](https://github.com/acpvarchitects/BIMCraft/pull/140) | Levels **merged** (57e2162; 17a87ac). Grids, reference planes and profiles: next, after the sync (this agent) |
+| Survey campaigns | `section_campaign`: which survey's point cloud a section or elevation shows | [#162](https://github.com/acpvarchitects/BIMCraft/pull/162), `vp/cdx-heritage-section-campaign` → `feature/heritage-parts-0.13` | **Merged** (a546c53) |
+| Sync | `feature/heritage-parts-0.13` brought up to upstream `main` (FORMAT 22), as fork #163 did for the survey branch | `ec/cdx-heritage-sync-main` (Emiliano's Codex agent) | In progress (20/12) |
 | HP-8 | IFC export and import of parts, one PR with round-trip tests (#440): HP-1's export, the material values and #34's rule for a piece of an excluded part; a host taken apart comes back from its parts, divisions included | [#85](https://github.com/acpvarchitects/BIMCraft/pull/85), `vp/heritage-parts-ifc` → `feature/heritage-parts-0.13` | **Merged** (bcd0906) |
 | HP-9 | Parts in `elements`, FORMAT 21 (21–32 reservation narrowed to 22–32), HP-1 ported onto main 3e08223f without its IFC export, `decay.rs` shared with Survey Areas | [#70](https://github.com/acpvarchitects/BIMCraft/pull/70), `vp/heritage-parts-hp9` → `feature/heritage-parts-0.13` | **Merged** (d154dc2) |
 
@@ -329,7 +350,10 @@ Each tool drives a command; the UI stays thin.
 
 HP-7a ([#96](https://github.com/acpvarchitects/BIMCraft/pull/96), merged) does all of these except Divide Parts,
 which is HP-7b ([#102](https://github.com/acpvarchitects/BIMCraft/pull/102), merged), sketched on a face in the
-3D view; planes and profiles follow as HP-7c. Still to do after HP-7a (both handed to Vincenzo's Codex agent, `vp-w-cdx-ade-bimcraft`, on 27/11):
+3D view. HP-7c's levels are done ([#126](https://github.com/acpvarchitects/BIMCraft/pull/126)): Divide Parts asks for a
+project level before the face, and the cut stays with the level. Still to do in HP-7c: a grid or a reference plane picked
+as a cut (a `Cut::Plane` through it), and a profile cut. Still to do after HP-7a (both handed to Vincenzo's Codex agent,
+`vp-w-cdx-ade-bimcraft`, on 27/11; not merged by 20/12):
 - choosing a colour map's colours in the desktop (only the `graphics` command can yet);
 - moving the plan's colour key, whose first line the window's floating view tab covers (a placement from HP-5).
 
@@ -363,7 +387,9 @@ By #85 (merged) all four are done, and a division BIMCraft wrote (`BIMCraft_Part
 | 6 | **The desktop tools**: HP-7 | 2, 3 |
 
 - **The discussion.** Section 2 goes to an upstream discussion first, as #217 and #267 did for the Family Editor, only
-  with Vincenzo's and Emiliano's OK.
+  with Vincenzo's and Emiliano's OK. Vincenzo said yes on 2026-12-20, to follow the sync and HP-7c. Parts are a new
+  element category, so upstream must grant them a `FORMAT` step of their own, and `docs/areas/parts.md` is to be reworded
+  where it names Revit as the reference (a draft comes to Emiliano first).
 
 **What every step is checked with:**
 - tests first;
@@ -389,8 +415,38 @@ Answered by Vincenzo on 2026-11-11 and 12 (the IFC one still for the maintainers
 8. ~~A theme's legend in an elevation~~ (2026-11-12): **only the parts the elevation or section shows**, those hidden
    behind others left out; a section also counts what its line cuts (#20).
 
-Still open:
+Still open (on 2026-12-20 Vincenzo asked this agent to settle them, with a proposal for each):
 6. **Parts in a project brought in by Insert from File**: a type with the same name but different layer GUIDs puts its
    parts in conflict, which `part {layer}` fixes. Is that acceptable?
 7. **`csg::MAX_TRIANGLES`** (20 000) can be reached by a large floor's part. Raise it for parts, or cut near the cutter
    only (`parts-geometry.md`)?
+
+---
+
+## 11. Next steps proposed (2026-12-20)
+
+Vincenzo asked on 2026-12-20 for these to go into the plan, after HP-7c and the sync. They come from what restorers need
+for a survey, an estimate and the works, checked against a review of public product pages of commercial HBIM tools
+(ACCA's among them). Ideas only: no text, names, icons, file formats or libraries of those tools are used. Standards'
+texts (UNI 11182, UNI 11337, NorMaL 1/88) are UNI's and others' copyright: a part may hold their term codes, never their
+definitions. Each step is a command first, with its test, then the desktop, as everywhere else. Sizes are rough: S a few
+days, M one or two weeks, L more. None is started, and the order is Vincenzo's to set.
+
+| Step | What | Builds on | Size |
+|---|---|---|---|
+| HP-10 | **Decay painted on a face.** A quicker tool than Divide Parts for outlining zones of decay on a face: each zone a piece with its own m², and m³ when it has a depth. New part values `Decay_Severity` and `Decay_Cause`, beside `Decay_Pathology` | HP-7b's sketch on a face, `Cut::Sketch` with `depth` | M |
+| HP-11 | **Crack patterns.** Cracks drawn as lines on a face or an elevation, each with its values (width, trend, date seen), their lengths counted in a schedule and coloured like parts | the survey values, HP-5's colour maps, HP-6's schedules | M |
+| HP-12 | **A decay summary that updates itself**: a ready schedule of decay by kind and severity (m², m³, count), and the legend in step with it | HP-5's legend, HP-6 | S |
+| HP-13 | **Orthophotos on an elevation.** A rectified photo placed on a face or an elevation view, kept in the project, used as the base for HP-10 and HP-11 and printed on sheets | images in views, elevations | M |
+| HP-14 | **Material survey on faces.** The materials seen on a face recorded as areas of their own, apart from the wall's layers | HP-10 | M |
+| HP-15 | **Cost estimate from any country's price list**, kept simple, like CostX: import a price list (a CSV or xlsx of code, description, unit, rate), link one or more of its items to a part or to a schedule row with a quantity (area, volume, length or count, times a factor), and get a priced bill that updates with the model, exported as CSV and xlsx. What isn't priced yet is coloured in the view. No country's list is built in, and no proprietary price-list format is read | HP-6's schedules, `xlsx.rs` | M |
+| HP-16 | **Model against the point cloud.** How far a part's faces lie from the scan, as a colour map and a number, and sections cut through the cloud | point clouds, survey campaigns (#162) | M |
+| HP-17 | **Conservation state in bSDD.** A conservation-state dictionary attached to parts and written to IFC, so condition is recorded in a standard way | the bSDD thread of Vincenzo's Codex agent, HP-8 | S–M |
+| HP-18 | **Photos and data sheets on a part.** A part, or a schedule row, holds its photos, the products applied and their data sheets | survey visits, BCF observations | S |
+| HP-19 | **Maintenance plan.** The plan, its manual and its schedule of works built from the model's parts and their materials | HP-6, HP-17 | M |
+| HP-20 | **Site log.** The record of the works kept against the parts they touch, by date | survey visits, BCF observations | M |
+| HP-21 | **Historic elements.** Vaults (barrel, cross, pavilion, lunette), domes, ribs, niches and timber floors with joists, as elements or families that parts can take apart | families, roofs, floors | L |
+| HP-22 | **The restoration site.** Scaffolding on a façade and the works' phases over time (4D) | phasing | L |
+
+Recommended first, for the drawings and estimates a restoration project hands in: HP-10 with HP-12, HP-15, HP-13, HP-11,
+then HP-17.
