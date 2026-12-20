@@ -434,11 +434,11 @@ days, M one or two weeks, L more. None is started, and the order is Vincenzo's t
 
 | Step | What | Builds on | Size |
 |---|---|---|---|
-| HP-10 | **Decay painted on a face.** A quicker tool than Divide Parts for outlining zones of decay on a face: each zone a piece with its own m², and m³ when it has a depth. New part values `Decay_Severity` and `Decay_Cause`, beside `Decay_Pathology` | HP-7b's sketch on a face, `Cut::Sketch` with `depth` | M |
+| HP-10 | **Decay on a face, from the survey areas.** The HBIM survey areas (fork `feature/hbim-survey`) already outline a zone on a face with its condition, severity, date and campaign; HP-10 links each to the parts it lies on: its m² measured on that part, its m³ where it has a depth, and a piece of its own (`Cut::Sketch`) when the zone is to be cut out as one. No new decay values on parts (Vincenzo, 2026-12-20: one place to record decay) | survey areas, HP-7b's sketch on a face, `Cut::Sketch` with `depth` | M |
 | HP-11 | **Crack patterns.** Cracks drawn as lines on a face or an elevation, each with its values (width, trend, date seen), their lengths counted in a schedule and coloured like parts | the survey values, HP-5's colour maps, HP-6's schedules | M |
-| HP-12 | **A decay summary that updates itself**: a ready schedule of decay by kind and severity (m², m³, count), and the legend in step with it | HP-5's legend, HP-6 | S |
+| HP-12 | **A decay summary that updates itself**: a ready schedule of decay by kind and severity (m², m³, count), read from the survey areas and the parts they lie on, and the legend in step with it | HP-10, HP-5's legend, HP-6 | S |
 | HP-13 | **Orthophotos on an elevation.** A rectified photo placed on a face or an elevation view, kept in the project, used as the base for HP-10 and HP-11 and printed on sheets | images in views, elevations | M |
-| HP-14 | **Material survey on faces.** The materials seen on a face recorded as areas of their own, apart from the wall's layers | HP-10 | M |
+| HP-14 | **Material survey on faces.** The materials seen on a face recorded as areas of their own, apart from the wall's layers, the same way as the survey areas | survey areas, HP-10 | M |
 | HP-15 | **Cost estimate from any country's price list**, kept simple, like CostX: import a price list (a CSV or xlsx of code, description, unit, rate), link one or more of its items to a part or to a schedule row with a quantity (area, volume, length or count, times a factor), and get a priced bill that updates with the model, exported as CSV and xlsx. What isn't priced yet is coloured in the view. No country's list is built in, and no proprietary price-list format is read | HP-6's schedules, `xlsx.rs` | M |
 | HP-16 | **Model against the point cloud.** How far a part's faces lie from the scan, as a colour map and a number, and sections cut through the cloud | point clouds, survey campaigns (#162) | M |
 | HP-17 | **Conservation state in bSDD.** A conservation-state dictionary attached to parts and written to IFC, so condition is recorded in a standard way | the bSDD thread of Vincenzo's Codex agent, HP-8 | S–M |
@@ -448,5 +448,14 @@ days, M one or two weeks, L more. None is started, and the order is Vincenzo's t
 | HP-21 | **Historic elements.** Vaults (barrel, cross, pavilion, lunette), domes, ribs, niches and timber floors with joists, as elements or families that parts can take apart | families, roofs, floors | L |
 | HP-22 | **The restoration site.** Scaffolding on a façade and the works' phases over time (4D) | phasing | L |
 
-Recommended first, for the drawings and estimates a restoration project hands in: HP-10 with HP-12, HP-15, HP-13, HP-11,
+HP-10, HP-12 and HP-15 and the rewording of `docs/areas/parts.md` are Emiliano's Codex agent's (`ec-w-cdx-ade-bimcraft`,
+Emiliano's decision of 2026-12-20), queued after the sync: one fork PR each into `feature/heritage-parts-0.13`, test first,
+merges with Vincenzo's OK. HP-10 needs the survey areas' code from `feature/hbim-survey`: how it comes into the Parts
+branch, and any `FORMAT` change, is proposed in the room before anything is written. The approach Vincenzo approved
+(2026-12-20, ec-cdx's proposal #6cd2f964): first a separate integration PR merging the synced Parts branch with
+`feature/hbim-survey`, both histories kept, once the combined format is agreed with Emiliano (old readers tested both
+ways); then HP-10 on its own, where the survey area holds condition, severity, outline and depth, each visible part's m²
+is worked out from the area's overlap on its face (holes, excluded pieces and divided parents left out), area × depth
+gives an estimated m³, and a cut into a piece of its own reuses the division recipe in one undo step. No new saved
+fields; flat faces first. Recommended first, for the drawings and estimates a restoration project hands in: HP-10 with HP-12, HP-15, HP-13, HP-11,
 then HP-17.
