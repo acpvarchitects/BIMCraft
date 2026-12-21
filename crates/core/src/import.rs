@@ -40,6 +40,7 @@ use serde_json::json;
 
 mod parts;
 mod shapes;
+mod survey;
 
 /// What a product whose body builds nothing is left out with; where the reader knows why, the note says that too.
 const NO_BODY: &str = "it has no body BIMCraft can read";
@@ -1962,12 +1963,19 @@ fn highest(pts: &[P3]) -> P3 {
     pts.iter().copied().max_by(|a, b| a[2].total_cmp(&b[2])).unwrap_or_default()
 }
 
-/// The three authored wall fields, fixed-size even when a property set has many unknown values or targets.
-#[derive(Clone, Copy, Default)]
+/// Allow both faces at their point and split limits, including identifiers and full-precision coordinates.
+const MAX_SHAPE_TEXT: usize = 2 * (crate::model::MAX_SHAPE_POINTS + crate::model::MAX_SPLIT_LINES) * 256;
+
+/// The authored wall fields, bounded even when a property set has many unknown values or targets.
+#[derive(Clone, Default)]
 struct WallProps<'a> {
     location: Option<Location>,
     attach_top: Option<&'a str>,
     attach_base: Option<&'a str>,
+    nominal_width: Option<f64>,
+    variable_layer: Option<usize>,
+    /// A property set can be shared by many products. Keep one copy until each wall is read.
+    shape: Option<Arc<crate::walls::shape::WallShape>>,
 }
 
 /// A wall as the file has it, before walls that nearly meet are made to meet.
@@ -1984,6 +1992,8 @@ struct RawWall {
     type_name: String,
     /// With an authored location line, the axis endpoints stay where they were drawn.
     location: Option<Location>,
+    /// Its faces' batter, where they lean or curve up it.
+    shape: crate::walls::shape::WallShape,
 }
 
 /// Walls that nearly meet, made to meet: an end within a wall's thickness of another wall's centre
@@ -2713,19 +2723,38 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         // Fixed-size borrowed fields prevent unknown-property count from multiplying the target fan-out.
         let mut said = WallProps::default();
         for p in refs(set.args.get(4)).into_iter().filter_map(e).filter(|p| p.name == "IFCPROPERTYSINGLEVALUE") {
-            let Some(value) = text(p.args.get(2)) else { continue };
+            let value = p.args.get(2);
             match text(p.args.first()) {
-                Some("Location") => said.location = Location::from_name(value),
-                Some("AttachTop") => said.attach_top = Some(value),
-                Some("AttachBase") => said.attach_base = Some(value),
+                Some("Location") => said.location = text(value).and_then(Location::from_name),
+                Some("AttachTop") => said.attach_top = text(value),
+                Some("AttachBase") => said.attach_base = text(value),
+                Some("NominalWidth") => said.nominal_width = r.len(value).filter(|t| *t > 0.0 && *t <= MAX_COORD),
+                Some("VariableLayerIndex") => {
+                    said.variable_layer =
+                        real(value).filter(|i| i.fract() == 0.0 && (0.0..MAX_LAYERS as f64).contains(i)).map(|i| i as usize);
+                }
+                Some("Shape") => {
+                    let Some(json) = text(value).filter(|v| v.len() <= MAX_SHAPE_TEXT) else { continue };
+                    said.shape = serde_json::from_str::<crate::walls::shape::WallShape>(json)
+                        .ok()
+                        .filter(|sh| {
+                            [&sh.exterior, &sh.interior].into_iter().flatten().all(|f| match f {
+                                crate::walls::shape::FaceShape::Batter(b) => b.check().is_ok(),
+                                crate::walls::shape::FaceShape::Points(s) | crate::walls::shape::FaceShape::Smooth(s) => {
+                                    s.points.len() <= crate::model::MAX_SHAPE_POINTS && s.lines.len() <= crate::model::MAX_SPLIT_LINES
+                                }
+                            })
+                        })
+                        .map(Arc::new);
+                }
                 _ => {}
             }
         }
         for product in refs(rel.args.get(4)).into_iter().filter(|id| e(*id).is_some_and(|x| WALLS.contains(&x.name.as_str()))) {
-            wall_props.insert(product, said);
+            wall_props.insert(product, said.clone());
         }
     }
-    let located = |id: u64| wall_props.get(&id)?.location;
+    let located = |id: u64| wall_props.get(&id).and_then(|p| p.location);
 
     // What BIMCraft's property set on a run says: its justification and its category, by product.
     let mut run_props: HashMap<u64, (Option<Justify>, Option<String>)> = HashMap::new();
@@ -2882,6 +2911,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
                 peak: r.flat(highest(&pts)),
                 level: level_for(id, z0),
                 type_name,
+                shape: Default::default(),
             });
             continue;
         }
@@ -2911,19 +2941,34 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             leave(&mut skipped, &mut seen, id, "it has no length or thickness BIMCraft can read");
             continue;
         }
+        // Its faces where they lean or curve up it (a battered wall): as thick as its base, each face a profile.
+        let said = wall_props.get(&id);
+        let shape = said.and_then(|p| p.shape.as_deref()).cloned().unwrap_or_default();
+        let (c0, c1) = match shape.is_empty() {
+            true => (c0, c1),
+            false => span(pts.iter().filter(|p| (p[2] - z0).abs() <= 0.5).map(|p| (r.flat(*p) - a).dot(n))).unwrap_or((c0, c1)),
+        };
         // A location choice only describes the authored axis in its original direction. A reversed layer usage, or
         // an absent axis, keeps the generic centre-line reconstruction.
         let location = located(id).filter(|_| {
             axis.as_deref().is_some_and(|x| matches!(x, [p, .., q] if faced(r.flat(*p), r.flat(*q)) == (r.flat(*p), r.flat(*q))))
         });
         let mid = if location.is_some() { P2(0.0, 0.0) } else { n * ((c0 + c1) / 2.0) };
-        let t = (c1 - c0) * 100.0;
-        let t = t.round() / 100.0;
+        let measured = ((c1 - c0) * 100.0).round() / 100.0;
+        let t = if shape.has_points() { said.and_then(|p| p.nominal_width).unwrap_or(measured) } else { measured };
         let base = label(id).unwrap_or_else(|| format!("Imported - {}mm", num(t)));
-        let Some((t, layers)) = made_of(id, t) else {
+        let Some((t, mut layers)) = made_of(id, t) else {
             seen.remove(&id);
             continue;
         };
+        if shape.has_points()
+            && let Some(index) = said.and_then(|p| p.variable_layer)
+            && layers.get(index).is_some_and(|l| l.thickness > 0.0)
+        {
+            for (i, layer) in layers.iter_mut().enumerate() {
+                layer.variable = i == index;
+            }
+        }
         let type_name = kind(
             &mut m.types.wall,
             &base,
@@ -2941,6 +2986,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             peak: r.flat(highest(&pts)),
             level: level_for(id, z0),
             type_name,
+            shape,
         });
     }
     stage(ui_msg!("Joining walls"), 0);
@@ -2952,7 +2998,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
     for w in raw {
         step();
         let (top_level, height) = topped(w.level, w.z.0, w.z.1);
-        let wall = Wall {
+        let mut wall = Wall {
             params: Default::default(),
             void_cuts: Vec::new(),
             type_name: w.type_name,
@@ -2970,6 +3016,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             room_bounding: true,
             room_area: None,
             join: true,
+            shape: w.shape,
             joined_by: Vec::new(),
             curtain: None,
             panel_of: None,
@@ -2979,6 +3026,10 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             imported: None,
             sweeps: Vec::new(),
         };
+        // A shape the file says that this wall can't take (its core thinner than nothing) is left off: the wall stands plumb.
+        if crate::walls::shape::check(&m, "", &wall).is_err() {
+            wall.shape = Default::default();
+        }
         let id = m.insert(Element::Wall(wall));
         from.insert(id, who(w.ifc));
         origin.entry(w.ifc).or_insert(id);
@@ -5173,6 +5224,10 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         leave(&mut skipped, &mut seen, part, why);
     }
 
+    // Survey areas and drawn items, on what their hosts came in as, before the project's parameters, which they have values of
+    // as any element: their outlines once their hosts have their GUIDs (`survey::settle`).
+    let surveyed =
+        survey::read(&survey::Context { r: &r, ids: &ids }, &mut m, &mut skipped, &mut seen, &mut from, (&mut origin, &mut elements_from));
     // The project's parameters: a mark for what a structural program has named (its name, where that is no one's type), and
     // a parameter for each single value in the property sets, the project's own as BIMCraft writes them and any other
     // program's, named for the property (less what a formula can't say, as the brackets of "Cargas (G2)"). Each one's kind from
@@ -5649,6 +5704,9 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
     }
     m.elements = m.elements.regiven(&globals);
     m.resolve();
+    // Survey areas and drawn items: their outlines, on the faces of what their hosts came in as, now that those have their
+    // GUIDs and their openings.
+    survey::settle(&r, &mut m, surveyed, &mut skipped, &mut from);
     // The project's, its site's and its building's GlobalIds, where they are ones, so the export writes them back: the first
     // of each in the file, as the project's name and units are its first project's (a project writes one site and one
     // building). One an element already took, as a file that gives two things one GlobalId may, the export makes its own.
@@ -6108,6 +6166,7 @@ mod tests {
                     level: Guid::default(),
                     type_name: String::new(),
                     location: (next() < 0.05).then_some(Location::default()),
+                    shape: Default::default(),
                 }
             })
             .collect();

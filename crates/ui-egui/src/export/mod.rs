@@ -201,13 +201,18 @@ impl BimApp {
             Sheet::View3D => self.active_3d(),
             Sheet::Table(id) => Some(id),
             // A family document's own views are the family's, not the project's: nothing to export from them.
-            Sheet::Schedule(_) | Sheet::Family(..) => None,
+            Sheet::Schedule(_) | Sheet::Family(..) | Sheet::Unrolled => None,
         };
         id.filter(|id| export::kind_of(m, Some(*id)).is_some())
     }
 
     /// Opens File > Export… on what the window shows, with `format` picked (none, the last one, else PDF).
     pub(crate) fn open_export(&mut self, format: Option<&str>) {
+        if self.sheet == Sheet::Unrolled {
+            self.status =
+                Status { text: t("This temporary view is unavailable in the Export dialog.").into(), error: true, folders: Vec::new() };
+            return;
+        }
         let source = self.export_source();
         let kind = export::kind_of(&self.session.model, source);
         let registry = &self.session.exports;

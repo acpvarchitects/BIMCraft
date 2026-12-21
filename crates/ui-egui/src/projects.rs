@@ -39,6 +39,7 @@ pub(crate) struct OpenProject {
     pub(crate) selection: Vec<Id>,
     pub(crate) active_3d: Option<Id>,
     pub(crate) temporary: HashMap<Sheet, footer::Temp>,
+    pub(crate) unrolled: Option<crate::unrolled::Elevation>,
     pub(crate) autosave: autosave::State,
 }
 
@@ -330,6 +331,7 @@ impl BimApp {
                         Some(Element::RebarDetail(rd)) => rd.name.clone(),
                         _ => "Schedule".into(),
                     },
+                    Sheet::Unrolled => crate::lang::t("Unrolled Elevation").into(),
                     Sheet::Family(..) => String::new(),
                 }
             }
@@ -369,6 +371,7 @@ impl BimApp {
             selection: std::mem::take(&mut self.selection),
             active_3d: self.active_3d.take(),
             temporary: std::mem::take(&mut self.temporary),
+            unrolled: self.unrolled.take(),
             autosave: std::mem::take(&mut self.autosave),
         };
         // Keep the placeholder consistent for the frame or two the caller takes to put a real project in.
@@ -383,8 +386,21 @@ impl BimApp {
     /// Makes `target` the active project in a freshly built window state, carrying the window's globals over and putting
     /// `family_tabs` back beside the project's own view tabs. `self.projects` must already hold the remaining background list.
     pub(crate) fn activate_project(&mut self, target: OpenProject, shared: autosave::Shared, family_tabs: Vec<Sheet>) {
-        let OpenProject { uid: _, seq, session, views, front, sheet, floating, arrange, selection, active_3d, temporary, autosave } =
-            target;
+        let OpenProject {
+            uid: _,
+            seq,
+            session,
+            views,
+            front,
+            sheet,
+            floating,
+            arrange,
+            selection,
+            active_3d,
+            temporary,
+            unrolled,
+            autosave,
+        } = target;
         let mut fresh = self.carried(session);
         fresh.autosave = autosave;
         fresh.autosave.put_shared(shared);
@@ -407,6 +423,7 @@ impl BimApp {
         fresh.selection = selection;
         fresh.active_3d = active_3d;
         fresh.temporary = temporary;
+        fresh.unrolled = unrolled;
         if !fresh.views.contains(&front) {
             fresh.front = fresh.views.first().copied().unwrap_or(sheet);
         } else {

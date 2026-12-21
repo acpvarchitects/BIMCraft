@@ -8,6 +8,8 @@ use bimcraft_i18n::msg;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bimcraft_core::chain::{ChainEnds, ChainLine};
+use bimcraft_core::curves::Curve;
+use bimcraft_core::face_linework::{MAX_CURVE_POINTS, MAX_CURVES, MAX_DRAWN_POINTS};
 use bimcraft_core::geom::{self, P2};
 use bimcraft_core::model::{Element, Id, Line, Model, TOL, Wall};
 use bimcraft_core::render::View;
@@ -15,7 +17,7 @@ use bimcraft_core::sketch::{self as solver, Problem, SketchLine};
 use bimcraft_core::units::Units;
 use bimcraft_core::walls::{self, Axis, Face};
 use egui::{Align2, Color32, Modifiers, Painter, PointerButton, Pos2, Rect, Response, Shape, Stroke, StrokeKind, TextEdit, Ui, vec2};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::canvas::{box_shapes, tag};
 use crate::contour::{ContourDraft, ContourTarget};
@@ -39,6 +41,10 @@ pub enum Of {
     /// A wall's shape in elevation (Edit Profile), sketched on its face in a section, an elevation or the 3D view: its points
     /// `[along, up]` from its start at its base.
     Profile(Id),
+    /// A survey boundary on a host's face. On edit only the loops change.
+    Survey { host: bimcraft_core::model::Guid, face: bimcraft_core::face::FaceId, edit: Option<Id> },
+    /// Curves in the face chart. Only a filled sketch must close.
+    FaceLinework { host: bimcraft_core::model::Guid, face: bimcraft_core::face::FaceId, edit: Option<Id> },
     /// An existing extrusion roof's open profile, in its upright reference plane.
     RoofProfile(Id),
     /// A railing's path, redrawn in plan: lines joined end to end into one open line.
@@ -54,11 +60,42 @@ pub enum Of {
     Divide,
 }
 
+impl Of {
+    pub(crate) fn on_face(self) -> bool {
+        self.face_target().is_some()
+    }
+
+    pub(crate) fn face_target(self) -> Option<(bimcraft_core::model::Guid, bimcraft_core::face::FaceId, Option<Id>)> {
+        match self {
+            Self::Survey { host, face, edit } | Self::FaceLinework { host, face, edit } => Some((host, face, edit)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LineworkOptions {
+    style: String,
+    fill: Option<String>,
+    detail: bimcraft_core::graphics::Detail,
+}
+
 /// A drag with Modify while sketching: a grip at a line's end, or a selection box from a pixel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
     Grip(P2),
+    WrappedGrip { from: P2, shift: f64 },
     Box((f32, f32)),
+}
+
+impl Drag {
+    pub(crate) fn grip(self) -> Option<(P2, f64)> {
+        match self {
+            Self::Grip(from) => Some((from, 0.0)),
+            Self::WrappedGrip { from, shift } => Some((from, shift)),
+            Self::Box(_) => None,
+        }
+    }
 }
 
 /// A line Pick Walls placed: the wall it was taken from, the face of that wall and how far out from it the line lies.
@@ -133,6 +170,9 @@ pub struct Sketch {
     pub region: (String, Option<String>),
     /// A region's sketch: each line drawn takes the Options Bar's line style.
     pub styled: bool,
+    /// A category makes a new survey outline a drawn item.
+    pub survey_item: String,
+    linework: Option<LineworkOptions>,
     /// A ramp's sketch drawing its run lines (its start, its end, a landing's ends), not its sides.
     pub run: bool,
     /// The plan it began in: the sketch belongs to it, and Finish Edit Mode makes its element there.
@@ -176,7 +216,10 @@ impl Sketch {
             Of::RampEdit(_) => msg!("Edit Ramp Sketch"),
             Of::Region { masking: false, .. } => msg!("Create Filled Region Boundary"),
             Of::Region { masking: true, .. } => msg!("Create Masking Region Boundary"),
-            Of::Edit(_) => "Edit Boundary",
+            Of::Survey { edit: None, .. } => msg!("Survey Area"),
+            Of::FaceLinework { edit: None, .. } => msg!("Face Linework"),
+            Of::FaceLinework { edit: Some(_), .. } => msg!("Edit Sketch"),
+            Of::Edit(_) | Of::Survey { edit: Some(_), .. } => "Edit Boundary",
             Of::Profile(_) => msg!("Modify | Walls > Edit Profile"),
             Of::RoofProfile(_) => msg!("Edit Profile"),
             Of::RailingPath(_) => msg!("Edit Railing Path"),
@@ -208,6 +251,8 @@ impl Sketch {
             plan: Sheet::View3D,
             surface: None,
             history: Vec::new(),
+            survey_item: String::new(),
+            linework: None,
             seen_picks: BTreeMap::new(),
             seen_outlines: Vec::new(),
             chain_candidates: Vec::new(),
@@ -419,6 +464,23 @@ impl Sketch {
         None
     }
 
+    /// Add a prepared CAD placement as a single sketch change.
+    pub(crate) fn add_dxf(&mut self, curves: Vec<Curve>) -> Result<(), String> {
+        let all = || self.lines.iter().map(|line| &line.curve).chain(&curves);
+        if self.lines.len() + curves.len() > MAX_CURVES {
+            return Err(format!("up to {MAX_CURVES} curves in all"));
+        }
+        if all().map(|curve| curve.count().max(1)).sum::<usize>() > MAX_CURVE_POINTS {
+            return Err(format!("up to {MAX_CURVE_POINTS} curve points in all"));
+        }
+        if all().map(Curve::drawn_len).sum::<usize>() > MAX_DRAWN_POINTS {
+            return Err(format!("up to {MAX_DRAWN_POINTS} drawn points in all"));
+        }
+        self.lines.extend(curves.into_iter().map(SketchLine::from));
+        self.changed();
+        Ok(())
+    }
+
     pub(crate) fn changed(&mut self) {
         self.picked.clear();
         self.wrong.clear();
@@ -606,33 +668,54 @@ impl Sketch {
     /// line's grips at its ends; the line under the cursor named by its id. While a grip is dragged to `cursor`, the lines
     /// joined there follow it.
     pub fn paint(&self, p: &Painter, at: impl Fn(P2) -> Pos2, hovered: Option<usize>, cursor: Option<P2>, lit: &[usize], chain: &[usize]) {
-        let moved = |q: P2| match (self.drag, cursor) {
-            (Some(Drag::Grip(from)), Some(to)) if q.dist(from) <= TOL => to,
+        let hovered = hovered.and_then(|i| self.lines.get(i).map(|l| (i, at(l.middle()))));
+        self.paint_on(p, |q| [Some(at(q)), None], |path| [path.into_iter().map(&at).collect()], hovered, cursor, (lit, chain));
+    }
+
+    /// A face can bend a sketch path, hide a grip or show it at both edges of an unrolled seam.
+    pub(crate) fn paint_on<Paths: IntoIterator<Item = Vec<Pos2>>>(
+        &self,
+        p: &Painter,
+        grips: impl Fn(P2) -> [Option<Pos2>; 2],
+        paths: impl Fn(Vec<P2>) -> Paths,
+        hovered: Option<(usize, Pos2)>,
+        cursor: Option<P2>,
+        (lit, chain): (&[usize], &[usize]),
+    ) {
+        let moving = self.drag.and_then(Drag::grip).zip(cursor);
+        let moved = |q: P2| match moving {
+            Some(((from, _), to)) if q.dist(from) <= TOL => to,
             _ => q,
         };
         for (i, l) in self.lines.iter().enumerate() {
             let (width, colour) = match () {
                 () if self.picked.contains(&i) || lit.contains(&i) => (3.0, canvas_pal().accent),
-                () if chain.contains(&i) || hovered == Some(i) => (3.0, canvas_pal().hover),
+                () if chain.contains(&i) || hovered.is_some_and(|(index, _)| index == i) => (3.0, canvas_pal().hover),
                 () if self.wrong.contains(&i) => (3.0, canvas_pal().error),
                 () if l.style.as_deref() == Some(bimcraft_core::model::RAMP_RUN) => (2.0, RUN_LINE),
                 () => (2.0, SKETCH),
             };
-            let shown = match (self.drag, cursor) {
-                (Some(Drag::Grip(from)), Some(to)) => SketchLine { curve: l.curve.moved(from, to), ..l.clone() },
+            let shown = match moving {
+                Some(((from, _), to)) => SketchLine { curve: l.curve.moved(from, to), ..l.clone() },
                 _ => l.clone(),
             };
-            p.add(Shape::line(shown.points().into_iter().map(&at).collect(), Stroke::new(width, colour)));
+            for path in paths(shown.points()) {
+                p.add(Shape::line(path, Stroke::new(width, colour)));
+            }
         }
         for l in self.picked.iter().filter_map(|&i| self.lines.get(i)) {
             for q in l.curve.handles() {
-                let r = Rect::from_center_size(at(moved(q)), vec2(8.0, 8.0));
-                p.rect_filled(r, 0.0, canvas_pal().surface);
-                p.rect_stroke(r, 0.0, Stroke::new(1.5, pal().accent), StrokeKind::Middle);
+                for centre in grips(moved(q)).into_iter().flatten() {
+                    let r = Rect::from_center_size(centre, vec2(8.0, 8.0));
+                    p.rect_filled(r, 0.0, canvas_pal().surface);
+                    p.rect_stroke(r, 0.0, Stroke::new(1.5, pal().accent), StrokeKind::Middle);
+                }
             }
         }
-        if let Some(l) = hovered.and_then(|i| self.lines.get(i).map(|l| (i, l))).map(|(i, l)| (name(l, i), l)) {
-            tag(p, at(l.1.middle()) + vec2(10.0, -10.0), Align2::LEFT_BOTTOM, l.0);
+        if let Some((i, at)) = hovered
+            && let Some(l) = self.lines.get(i)
+        {
+            tag(p, at + vec2(10.0, -10.0), Align2::LEFT_BOTTOM, name(l, i));
         }
     }
 }
@@ -750,6 +833,18 @@ impl BimApp {
                 bimcraft_core::lines::default_style(&m.line_styles, m.language).cloned(),
             ),
         };
+        let linework = match of {
+            Of::FaceLinework { edit: Some(id), .. } => {
+                let Some(Element::FaceLinework(a)) = m.elements.get(id) else { return };
+                Some(LineworkOptions { style: a.style.clone(), fill: a.fill.clone(), detail: a.detail })
+            }
+            Of::FaceLinework { edit: None, .. } => Some(LineworkOptions {
+                style: region.1.clone().unwrap_or_default(),
+                fill: None,
+                detail: bimcraft_core::graphics::Detail::Coarse,
+            }),
+            _ => None,
+        };
         let styled = match of {
             Of::Region { .. } => true,
             Of::Edit(id) => matches!(m.elements.get(id), Some(Element::FilledRegion(_))),
@@ -793,6 +888,8 @@ impl BimApp {
             surface: None,
             history: Vec::new(),
             seen,
+            survey_item: String::new(),
+            linework,
             seen_picks: BTreeMap::new(),
             seen_outlines: Vec::new(),
             chain_candidates: Vec::new(),
@@ -804,6 +901,96 @@ impl BimApp {
         self.status = Status::default();
         self.tool = Tool::SketchLine(Vec::new());
         self.raise_context();
+    }
+
+    pub(crate) fn host_face_click(&mut self, picked: Option<(Id, bimcraft_core::face::FaceId)>) {
+        let Some((id, face)) = picked else {
+            self.status = Status { text: t(self.prompt()).into(), error: true, folders: Vec::new() };
+            return;
+        };
+        let host = self.session.model.guid(id);
+        let of = match self.tool {
+            Tool::SurveyArea => Of::Survey { host, face, edit: None },
+            Tool::FaceLinework => Of::FaceLinework { host, face, edit: None },
+            _ => return,
+        };
+        self.start_sketch(of, Vec::new());
+        self.drawing.sketch = draw::Shape::Line;
+    }
+
+    pub(crate) fn edit_face_sketch(&mut self, id: Id) {
+        let m = &self.session.model;
+        let Some(element) = m.elements.get(id) else { return };
+        let Some((host, face)) = crate::survey_face::support(element) else { return };
+        let Some(chart) = m.face_chart(host, face) else {
+            self.status = Status { text: t("The host face is unavailable.").into(), error: true, folders: Vec::new() };
+            return;
+        };
+        let unrolled = self.sheet == Sheet::Unrolled && self.unrolled_face() == Some((host, face));
+        let (of, lines, chart) = match element {
+            Element::SurveyArea(a) => {
+                let mut lines = solver::lines_of(&a.outline, &a.holes);
+                if unrolled && chart.station_scale() != 1.0 {
+                    for line in &mut lines {
+                        *line = line.map(|p| bimcraft_core::unrolled::developed_uv(&chart, p));
+                    }
+                }
+                (Of::Survey { host, face, edit: Some(id) }, lines, chart)
+            }
+            Element::FaceLinework(a) => {
+                let k = chart.station_scale();
+                let lines = a
+                    .curves
+                    .iter()
+                    .map(|curve| {
+                        let c = if k == 1.0 { curve.clone() } else { curve.map(|p| P2(p.0 * k, p.1)) };
+                        SketchLine::from(c)
+                    })
+                    .collect();
+                (Of::FaceLinework { host, face, edit: Some(id) }, lines, chart.developed())
+            }
+            _ => return,
+        };
+        let camera = match self.sheet {
+            Sheet::Section(view) => {
+                self.canvas.view(view).and_then(|v| bimcraft_core::render::section_camera(m, view, v)).map(|(cam, _)| cam)
+            }
+            Sheet::View3D => self.orbit.camera,
+            _ => None,
+        };
+        // A plan or an edge-on section gives the grips nowhere to move. Face the drawing in 3D.
+        let points = || lines.iter().flat_map(SketchLine::points);
+        if !unrolled && !camera.is_some_and(|cam| points().any(|q| crate::survey_face::facing(&cam, chart.point(q), chart.normal(q)))) {
+            let Some(first) = points().next() else { return };
+            let mut min = first;
+            let mut max = first;
+            for q in points() {
+                min = P2(min.0.min(q.0), min.1.min(q.1));
+                max = P2(max.0.max(q.0), max.1.max(q.1));
+            }
+            let mid = (min + max) * 0.5;
+            let normal = chart.normal(mid);
+            let target = chart.point(mid);
+            self.open_sheet(Sheet::View3D);
+            let width = (self.view_rect.width() * self.orbit.ppp).max(1.0) as u32;
+            let height = (self.view_rect.height() * self.orbit.ppp).max(1.0) as u32;
+            self.orbit.camera = Some(bimcraft_core::view3d::Camera {
+                azimuth: normal[1].atan2(normal[0]).to_degrees(),
+                elevation: normal[2].atan2(normal[0].hypot(normal[1])).to_degrees().clamp(-89.0, 89.0),
+                scale: 0.7 * f64::from(width.min(height)) / min.dist(max).max(500.0),
+                target,
+                width,
+                height,
+                lens: None,
+                oblique: None,
+            });
+        }
+        self.start_sketch(of, lines);
+        self.drawing.sketch = draw::Shape::Line;
+        self.tool = Tool::Modify;
+        if let Some(sk) = &mut self.sketch {
+            sk.picked.extend(0..sk.lines.len());
+        }
     }
 
     /// Revit's Edit Boundary on the floor, ceiling, roof or shaft selected: its outline and holes as lines to edit, those it
@@ -980,18 +1167,67 @@ impl BimApp {
             Of::Edit(id) => matches!(self.session.model.elements.get(id), Some(Element::FilledRegion(_))),
             _ => false,
         };
-        let solved = if many { solver::solve(&sk.lines).map(|_| ()) } else { solver::solve_one(&sk.lines).map(|_| ()) };
+        let solved = if sk.linework.as_ref().is_some_and(|a| a.fill.is_none()) {
+            Ok(())
+        } else if many {
+            solver::solve(&sk.lines).map(|_| ())
+        } else {
+            solver::solve_one(&sk.lines).map(|_| ())
+        };
         if let Err(problems) = solved {
             sk.wrong = problems.iter().flat_map(Problem::lines).collect();
             self.status = Status { text: friendly(&problems, &sk.lines, self.session.model.units), error: true, folders: Vec::new() };
             return;
         }
-        let lines = json!(sk.lines.iter().map(sent).collect::<Vec<_>>());
         let m = &self.session.model;
+        let lines = if let Of::FaceLinework { host, face, .. } = sk.of
+            && let Some(chart) = m.face_chart(host, face)
+            && chart.station_scale() != 1.0
+        {
+            let k = chart.station_scale();
+            Value::Array(sk.lines.iter().map(|l| sent(&l.map(|p| P2(p.0 / k, p.1)))).collect())
+        } else {
+            Value::Array(sk.lines.iter().map(sent).collect())
+        };
         let (id, p) = match sk.of {
             Of::PropertyLine(level) => ("property_line", json!({"level": level, "sketch": lines})),
             Of::Region { view, .. } => {
                 ("filled_region", json!({"view": view, "sketch": lines, "type": sk.region.0, "line_style": sk.region.1}))
+            }
+            Of::FaceLinework { host, face, edit } => {
+                let Some(options) = &sk.linework else { return };
+                let mut args = json!({"style": options.style, "fill": options.fill, "detail": options.detail});
+                args["curves"] = lines;
+                if let Some(id) = edit {
+                    args["id"] = json!(id);
+                } else {
+                    args["host"] = json!(host);
+                    args["face"] = json!(face);
+                }
+                ("face_linework", args)
+            }
+            Of::Survey { host, face, edit } => {
+                let Ok(mut region) = solver::solve_one(&sk.lines) else { return };
+                if sk.plan == Sheet::Unrolled {
+                    let Some(chart) = m.face_chart(host, face) else {
+                        self.status = Status { text: t("The host face is unavailable.").into(), error: true, folders: Vec::new() };
+                        return;
+                    };
+                    for q in region.outer.iter_mut().chain(region.holes.iter_mut().flatten()) {
+                        *q = bimcraft_core::unrolled::stored_uv(&chart, *q);
+                    }
+                }
+                let mut args = json!({"outline": region.outer, "holes": region.holes});
+                if let Some(id) = edit {
+                    args["id"] = json!(id);
+                } else {
+                    args["host"] = json!(host);
+                    args["face"] = json!(face);
+                    if !sk.survey_item.trim().is_empty() {
+                        args["item"] = json!(sk.survey_item.trim());
+                    }
+                }
+                ("survey_area", args)
             }
             Of::Edit(id) => ("edit_boundary", json!({"id": id, "sketch": lines})),
             // Its outline and holes as the wall's profile; the wall's own rectangle, none.
@@ -1031,7 +1267,15 @@ impl BimApp {
         let revision =
             matches!(self.sketch.as_ref().map(|sk| sk.of), Some(Of::Contour(ContourDraft { target: ContourTarget::RevisionCloud { .. } })));
         let edited = match self.sketch.take() {
-            Some(Sketch { of: Of::Edit(id) | Of::RoofProfile(id) | Of::RailingPath(id), .. }) => Some(id),
+            Some(Sketch {
+                of:
+                    Of::Edit(id)
+                    | Of::RoofProfile(id)
+                    | Of::RailingPath(id)
+                    | Of::Survey { edit: Some(id), .. }
+                    | Of::FaceLinework { edit: Some(id), .. },
+                ..
+            }) => Some(id),
             Some(Sketch { of: Of::Contour(ContourDraft { target: ContourTarget::FramingSystem { id: Some(id) } }), .. }) => Some(id),
             _ => None,
         };
@@ -1054,7 +1298,7 @@ impl BimApp {
         // Multiple Trim keeps an unchanged boundary while successive targets change. Other edits
         // can remove or renumber that line, so never carry an unverified index into the next frame.
         let keep_trim = matches!(self.tool, Tool::TrimTo { many: true, .. })
-            && self.drawing.trim.is_some_and(|(i, _)| sk.lines.get(i).is_some() && sk.lines.get(i) == sk.seen.get(i));
+            && self.drawing.trim.is_some_and(|(i, ..)| sk.lines.get(i).is_some() && sk.lines.get(i) == sk.seen.get(i));
         if sk.track() {
             let m = std::sync::Arc::clone(&self.session.model);
             sk.forget_moved_picks(&m);
@@ -1082,6 +1326,10 @@ impl BimApp {
         let plan = self.sketch.as_ref()?.plan;
         let there = match plan {
             Sheet::Plan(key) | Sheet::Ceiling(key) => self.session.model.plan_level(key).is_some(),
+            Sheet::Section(id) if self.sketch.as_ref()?.of.on_face() => self.session.model.elements.get(id).is_some(),
+            Sheet::Unrolled => {
+                self.sketch.as_ref()?.of.face_target().is_some_and(|(host, face, _)| self.unrolled_face() == Some((host, face)))
+            }
             Sheet::View3D => self.sketch_surface().is_some(),
             _ => false,
         };
@@ -1092,7 +1340,7 @@ impl BimApp {
     pub(crate) fn sketch_lit(&self) -> Vec<usize> {
         self.drawing
             .trim
-            .map(|(i, _)| i)
+            .map(|(i, ..)| i)
             .into_iter()
             .chain(self.drawing.fillet.iter().filter_map(|(l, _)| match l {
                 draw::Picked::Sketch(i) => Some(*i),
@@ -1335,7 +1583,7 @@ impl BimApp {
         let to = self.snap(&m, level, view, at, &anchor, mods.shift).at;
         let Some(sk) = &mut self.sketch else { return true };
         match drag {
-            Drag::Grip(from) => sk.move_end(from, to),
+            Drag::Grip(from) | Drag::WrappedGrip { from, .. } => sk.move_end(from, to),
             Drag::Box(from) if (from.0 - at.0).abs().max((from.1 - at.1).abs()) < crate::canvas::STILL => {
                 let reach = f64::from(crate::canvas::PICK) / view.scale;
                 let hit = sk.line_at(view.mm(from), reach);
@@ -1771,6 +2019,33 @@ impl BimApp {
     /// The Options Bar while sketching: a region's line style, and the face Pick Walls takes and its offset, which the
     /// lines picked from walls follow at once.
     pub(crate) fn sketch_options(&mut self, ui: &mut Ui) {
+        // Keep the placement controls together and clear of the view navigation buttons.
+        // The usual style and fill controls return as soon as the drawing is placed.
+        if matches!(self.tool, Tool::PlaceFaceDxf(_)) {
+            self.face_dxf_options(ui);
+            return;
+        }
+        if let Some(a) = self.sketch.as_mut().and_then(|sk| sk.linework.as_mut()) {
+            crate::face_linework_properties::face_linework_options(
+                ui,
+                &self.session.model,
+                &mut a.style,
+                &mut a.fill,
+                &mut a.detail,
+                false,
+            );
+            ui.separator();
+            self.face_dxf_options(ui);
+        }
+        if let Some(sk) = &mut self.sketch
+            && matches!(sk.of, Of::Survey { edit: None, .. })
+        {
+            let label = ui.label(t(msg!("Item Category")));
+            ui.add(TextEdit::singleline(&mut sk.survey_item).desired_width(140.0).hint_text(t(msg!("Survey Area"))))
+                .labelled_by(label.id)
+                .on_hover_text(t(msg!("Enter a category to draw an item, or leave it blank for a survey area.")));
+            ui.separator();
+        }
         if self.sketch.is_none() {
             return;
         }
@@ -1885,30 +2160,36 @@ impl BimApp {
         self.refit_picks();
     }
 
-    /// Annotate's Region panel: Filled Region, Masking Region, sketched in the plan on screen.
+    /// Keep a full-size Filled Region beside three named rows, leaving room for Tag All on the Annotate tab.
     pub(crate) fn region_panel(&mut self, ui: &mut Ui) {
         panel(ui, msg!("Region"), |ui| {
-            for (icon, label, tip, masking) in [
-                (
-                    Icon::FilledRegion,
-                    msg!("Filled Region"),
-                    msg!("Filled Region (FR): sketch an area filled with a pattern, in this view"),
-                    false,
-                ),
-                (
-                    Icon::MaskingRegion,
-                    msg!("Masking Region"),
-                    msg!("Masking Region: sketch an area that hides what's under it, in this view"),
-                    true,
-                ),
-            ] {
-                let on = matches!(self.sketch.as_ref().map(|s| s.of), Some(Of::Region { masking: m, .. }) if m == masking);
-                if big_button(ui, icon, label, on, tip).clicked()
-                    && let Some(view) = self.annotation_view()
-                {
-                    self.start_sketch(Of::Region { view, masking }, Vec::new());
+            let sketch = self.sketch.as_ref().map(|s| s.of);
+            let active = |masking| matches!(sketch, Some(Of::Region { masking: m, .. }) if m == masking);
+            let start = |app: &mut Self, masking| {
+                if let Some(view) = app.annotation_view() {
+                    app.start_sketch(Of::Region { view, masking }, Vec::new());
                 }
+            };
+            let tip = msg!("Filled Region (FR): sketch an area filled with a pattern, in this view");
+            if big_button(ui, Icon::FilledRegion, msg!("Filled Region"), active(false), tip).clicked() {
+                start(self, false);
             }
+            crate::stacked(ui, |ui| {
+                let tip = msg!("Masking Region: sketch an area that hides what's under it, in this view");
+                if crate::stacked_button(ui, Icon::MaskingRegion, msg!("Masking Region"), active(true), tip).clicked() {
+                    start(self, true);
+                }
+                ui.add_enabled_ui(self.sketch.is_none(), |ui| {
+                    let tip = msg!("Pick a wall, floor, roof, ceiling or column face to sketch a survey area.");
+                    if crate::stacked_button(ui, Icon::Line, msg!("Survey Area"), self.tool == Tool::SurveyArea, tip).clicked() {
+                        self.set_tool(Tool::SurveyArea);
+                    }
+                    let tip = msg!("Pick a wall, floor, roof, ceiling or column face to draw linework.");
+                    if crate::stacked_button(ui, Icon::Linework, msg!("Face Linework"), self.tool == Tool::FaceLinework, tip).clicked() {
+                        self.set_tool(Tool::FaceLinework);
+                    }
+                });
+            });
         });
     }
 
@@ -1922,6 +2203,7 @@ impl BimApp {
             Tool::Trim(_) => msg!("Pick the second sketch line, on the part to keep."),
             Tool::TrimTo { .. } if self.drawing.trim.is_none() => msg!("Pick a sketch line as the trim/extend boundary."),
             Tool::TrimTo { .. } => msg!("Pick a sketch line to trim or extend, on the part to keep. Esc clears the boundary."),
+            Tool::PlaceFaceDxf(_) => crate::cad::FACE_DXF_PROMPT,
             Tool::SketchLine(_) if self.shape() != draw::Shape::Line => return self.shape_prompt(),
             Tool::SketchLine(chain) if chain.is_empty() => "Click where the line starts.",
             Tool::SketchLine(_) if self.editing_roof_profile() => {

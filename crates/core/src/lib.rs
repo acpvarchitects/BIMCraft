@@ -110,8 +110,16 @@ pub mod entrance;
 pub mod export;
 #[cfg(test)]
 mod export_tests;
+pub mod face;
 #[cfg(test)]
 mod face_host_tests;
+pub mod face_image;
+mod face_image_links;
+#[cfg(test)]
+mod face_image_tests;
+pub mod face_linework;
+#[cfg(test)]
+mod face_tests;
 #[cfg(test)]
 mod face_void_tests;
 pub mod falls;
@@ -221,6 +229,8 @@ pub mod grids;
 pub mod groups;
 pub mod handles;
 pub mod headings;
+#[cfg(test)]
+mod heritage_format_tests;
 #[cfg(test)]
 mod host_void_tests;
 pub mod hosting;
@@ -410,6 +420,21 @@ mod starting_view_tests;
 pub mod step;
 pub mod storm;
 pub mod styles;
+pub mod survey_area;
+#[cfg(test)]
+mod survey_area_tests;
+#[cfg(test)]
+mod survey_drawn_tests;
+#[cfg(test)]
+mod survey_hidden_tests;
+#[cfg(test)]
+mod survey_ifc_tests;
+#[cfg(test)]
+mod survey_legend_tests;
+#[cfg(test)]
+mod survey_schedule_tests;
+#[cfg(test)]
+mod survey_template_tests;
 #[cfg(test)]
 mod symbol_region_tests;
 pub mod symbol_set;
@@ -434,12 +459,15 @@ mod underlay_tests;
 pub mod units;
 #[cfg(test)]
 mod units_tests;
+pub mod unrolled;
 #[cfg(test)]
 mod vertical_tools_tests;
 pub mod view3d;
 pub mod view_range;
 #[cfg(test)]
 mod view_range_tests;
+#[cfg(test)]
+mod wall_batter_tests;
 #[cfg(test)]
 mod wall_mitre_tests;
 #[cfg(test)]

@@ -20,7 +20,7 @@ use crate::ids::{Guid, Id};
 
 /// Where the library's ids start, counting down.
 pub const LAST_ID: Id = 999_999;
-use crate::model::{Element, Model, Wall};
+use crate::model::{Element, Model};
 use serde_json::Value;
 
 /// What a library entry is.
@@ -91,6 +91,8 @@ pub enum Kind {
     PublishSet,
     /// A classification table loaded into the project.
     Classification,
+    /// A survey: a campaign survey areas name, with its date and method.
+    Survey,
 }
 
 impl Kind {
@@ -138,6 +140,7 @@ impl Kind {
             Kind::PrintSet => ui_msg!("print set").into(),
             Kind::PublishSet => ui_msg!("publishing set").into(),
             Kind::Classification => "classification table".into(),
+            Kind::Survey => "survey".into(),
         }
     }
 
@@ -183,6 +186,7 @@ impl Kind {
             "coordinate-point" => Kind::CoordinatePoint,
             "print-set" => Kind::PrintSet,
             "publish-set" => Kind::PublishSet,
+            "survey" => Kind::Survey,
             _ => Kind::Type(s.strip_prefix("type:")?.to_string()),
         })
     }
@@ -232,6 +236,7 @@ impl fmt::Display for Kind {
             Kind::PrintSet => f.write_str("print-set"),
             Kind::PublishSet => f.write_str("publish-set"),
             Kind::Classification => f.write_str("classification"),
+            Kind::Survey => f.write_str("survey"),
         }
     }
 }
@@ -970,6 +975,7 @@ impl Model {
         add(Kind::CoordinatePoint, &mut points.iter());
         add(Kind::PrintSet, &mut self.print_sets.keys());
         add(Kind::PublishSet, &mut self.publish_sets.keys());
+        add(Kind::Survey, &mut self.surveys.keys());
         out
     }
 
@@ -1112,8 +1118,7 @@ impl Model {
             add(&mut out, "member", "model group", n, g.members.iter().map(|x| (x.id, x.guid)));
             owner_end(PartOwner::ModelGroup, out.len());
         }
-        // An element's sketch lines, then a floor's or a roof's shape's points and split lines, the element named by its GUID,
-        // which never changes.
+        // An element's sketch lines, shape points and split lines, and edited curtain parts. Its GUID names their owner.
         for (id, e) in self.elements.iter() {
             let parts = element_parts(e);
             if parts.is_empty() {
@@ -1463,24 +1468,7 @@ impl Model {
             g.members.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
         }
         for e in self.elements.values_mut() {
-            if let crate::model::Element::Wall(w) = e {
-                if let Some(c) = &mut w.curtain {
-                    c.parts.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-                    c.grids.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-                }
-                w.framing_edits.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-                w.sweeps.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-            }
-            if let crate::model::Element::Railing(rl) = e {
-                rl.parts.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-            }
-            if let Some(lines) = e.sketch_mut() {
-                lines.iter_mut().for_each(|l| (l.id, l.guid) = (0, Guid::default()));
-            }
-            if let Some(sh) = e.shape_mut() {
-                sh.points.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-                sh.lines.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
-            }
+            element_parts_mut(e, &mut |id, guid| (*id, *guid) = (0, Guid::default()));
         }
         self.library.parts = Parts::default();
     }
@@ -1746,6 +1734,17 @@ impl crate::model::Element {
             Element::Part(p) => {
                 if let Some(material) = &mut p.material {
                     f(&Kind::Material, material);
+                }
+            }
+            Element::FaceLinework(a) => {
+                f(&Kind::LineStyle, &mut a.style);
+                if let Some(fill) = &mut a.fill {
+                    f(&Kind::FillPattern, fill);
+                }
+            }
+            Element::SurveyArea(a) => {
+                if let Some(survey) = &mut a.survey {
+                    f(&Kind::Survey, survey);
                 }
             }
             _ => {}
@@ -2179,7 +2178,7 @@ fn assign_family_parts(f: &mut crate::family::Family, give: &mut dyn FnMut(&mut 
 const ELEMENT_PARTS: [&str; 8] =
     ["sketch line", "shape point", "split line", "curtain part", "curtain grid", "framing edit", "wall sweep", "railing part"];
 
-/// An element's own parts, in the order [`Model::parts_now`] walks them: its sketch lines, then a floor's or a roof's shape's
+/// An element's own parts, in the order [`Model::parts_now`] walks them: its sketch lines, then a floor's, roof's or wall's shape's
 /// points and its split lines, then a curtain wall's edited parts, then a wall's framing members' edits and its sweeps, then a railing's
 /// parts, each with what it is, its place in its list, its id and its GUID.
 fn element_parts(e: &Element) -> Vec<(&'static str, usize, Id, Guid)> {
@@ -2191,11 +2190,20 @@ fn element_parts(e: &Element) -> Vec<(&'static str, usize, Id, Guid)> {
         out.extend(sh.points.iter().enumerate().map(|(k, x)| ("shape point", k, x.id, x.guid)));
         out.extend(sh.lines.iter().enumerate().map(|(k, x)| ("split line", k, x.id, x.guid)));
     }
-    if let Element::Wall(Wall { curtain: Some(c), .. }) = e {
-        out.extend(c.parts.iter().enumerate().map(|(k, x)| ("curtain part", k, x.id, x.guid)));
-        out.extend(c.grids.iter().enumerate().map(|(k, x)| ("curtain grid", k, x.id, x.guid)));
-    }
     if let Element::Wall(w) = e {
+        let mut points = 0;
+        let mut lines = 0;
+        for shape in [&w.shape.exterior, &w.shape.interior].into_iter().flatten() {
+            let Some(s) = shape.points() else { continue };
+            out.extend(s.points.iter().enumerate().map(|(k, x)| ("shape point", points + k, x.id, x.guid)));
+            out.extend(s.lines.iter().enumerate().map(|(k, x)| ("split line", lines + k, x.id, x.guid)));
+            points += s.points.len();
+            lines += s.lines.len();
+        }
+        if let Some(c) = &w.curtain {
+            out.extend(c.parts.iter().enumerate().map(|(k, x)| ("curtain part", k, x.id, x.guid)));
+            out.extend(c.grids.iter().enumerate().map(|(k, x)| ("curtain grid", k, x.id, x.guid)));
+        }
         out.extend(w.framing_edits.iter().enumerate().map(|(k, x)| ("framing edit", k, x.id, x.guid)));
         out.extend(w.sweeps.iter().enumerate().map(|(k, x)| ("wall sweep", k, x.id, x.guid)));
     }
@@ -2214,11 +2222,16 @@ fn element_parts_mut(e: &mut Element, f: &mut dyn FnMut(&mut Id, &mut Guid)) {
         sh.points.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
         sh.lines.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
     }
-    if let Element::Wall(Wall { curtain: Some(c), .. }) = e {
-        c.parts.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
-        c.grids.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
-    }
     if let Element::Wall(w) = e {
+        for shape in [&mut w.shape.exterior, &mut w.shape.interior].into_iter().flatten() {
+            let Some(s) = shape.points_mut() else { continue };
+            s.points.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+            s.lines.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+        }
+        if let Some(c) = &mut w.curtain {
+            c.parts.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+            c.grids.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+        }
         w.framing_edits.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
         w.sweeps.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
     }

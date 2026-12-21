@@ -214,9 +214,8 @@ impl BrowserSel {
             | BrowserSel::View(Pick::View(Sheet::Paper(id)))
             | BrowserSel::View(Pick::View(Sheet::Table(id))) => Some(BrowserDelete::Element(*id)),
             BrowserSel::View(Pick::View3D(Some(id))) => Some(BrowserDelete::Element(*id)),
-            BrowserSel::View(Pick::View(Sheet::View3D | Sheet::Schedule(_) | Sheet::Family(..))) | BrowserSel::View(Pick::View3D(None)) => {
-                None
-            }
+            BrowserSel::View(Pick::View(Sheet::View3D | Sheet::Schedule(_) | Sheet::Family(..) | Sheet::Unrolled))
+            | BrowserSel::View(Pick::View3D(None)) => None,
             BrowserSel::Element(id) => Some(BrowserDelete::Element(*id)),
             BrowserSel::Type { category, name } => Some(BrowserDelete::Type { category: category.clone(), name: name.clone() }),
             BrowserSel::FamilyType { family, name } => Some(BrowserDelete::FamilyType { family: family.clone(), name: name.clone() }),
@@ -1115,7 +1114,7 @@ impl BimApp {
             Sheet::Plan(id) | Sheet::Ceiling(id) => m.level(id).is_none() && m.elements.get(id).is_none(),
             Sheet::Section(id) | Sheet::Table(id) => m.elements.get(id).is_none(),
             Sheet::Paper(id) => m.sheet(id).is_none(),
-            Sheet::View3D | Sheet::Schedule(_) | Sheet::Family(..) => false,
+            Sheet::View3D | Sheet::Schedule(_) | Sheet::Family(..) | Sheet::Unrolled => false,
         };
         if gone {
             if let Some((id, _)) = self.session.model.levels().first() {

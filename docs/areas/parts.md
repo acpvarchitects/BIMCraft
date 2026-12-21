@@ -63,6 +63,11 @@ Deleting a host also deletes its parts and their divisions. Copying a host copie
 values. A part moves with its host. It inherits the host's phase and design option unless it has its own assignments
 (`phasing::value`). `Session::stamp` leaves both unset on new parts.
 
+A survey shape on a wall can change its faces or the end of a wall that meets it. The straight prisms used by Parts
+cannot measure those surfaces. Affected parts stay in the project in conflict, with their recipes intact. The view
+shows the host, schedules leave area and volume blank, and IFC export omits the affected parts. If the deformation
+is removed, the existing recipes apply again.
+
 ## Commands
 
 **Create Parts** (`create_parts {ids}`) creates one part per layer with positive thickness. For a component or a host
@@ -157,17 +162,17 @@ by; a part divided by hand (`parent` without `piece`) comes back whole.
 
 ## The file
 
-The Heritage branch first stored parts as elements (category `part`) in format 21. This branch reads those projects and
-writes format 22. Keep the original file to reopen it in a format 21 editor. Readers limited to format 20 refuse both
-versions. Project parameters for parts use the `part` category.
+The combined Heritage fork saves projects as **10001**. It reads projects from both earlier branches in formats 21
+and 22, including their parts, survey areas and divisions. Project parameters for parts use the `part` category.
+Save a copy before upgrading if you need to work in the older editors.
 
-Early Heritage builds stored parts under a top-level `parts` key in format 18. This branch skips that key and lists it in
-`left_out`.
+Format 10001 belongs only to this fork. An editor limited to 22 refuses the new file before it can drop fields.
+The fork also refuses formats between 22 and 10001. Those numbers belong to independent upstream changes.
+Projects from before 21 still use the existing migrations. Early Heritage builds used a top-level `parts` key in
+format 18. This reader skips that key and reports it in `left_out`.
 
-Two builds can write the same format and support different features. The upstream reader used for this sync refuses
-projects containing Part elements. In projects without those elements, it can report Parts Visibility, conductivity
-and specific heat as omitted and drop them on save. It can also restore the default density of Concrete without warning
-after someone has cleared it. Use the Heritage build to edit these projects.
+Use the combined editor to open older Heritage projects. Other editors that write 22 can refuse Part elements or
+survey areas, omit Parts Visibility, wall shapes and thermal values on save, or restore a cleared default density.
 
 ## In views
 

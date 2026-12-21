@@ -440,6 +440,7 @@ impl BimApp {
             }
             // A family document's view: not the project's, so it has no id here.
             crate::Sheet::Family(..) => ("family", None, true),
+            crate::Sheet::Unrolled => ("unrolled", None, self.unrolled.is_some()),
         };
         let active_view = if exists {
             json!({"kind": kind, "name": self.view_name(self.sheet), "id": id, "guid": id.map(|id| m.guid(id))})

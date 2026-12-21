@@ -184,9 +184,26 @@ fn cutting_and_pasting_a_wall_preserves_its_layer_parts_and_survey() {
     run(&mut s, "part", json!({"id": piece, "su_code": "USR 17", "decay_pathology": "detachment", "decay_severity": 4}));
     run(&mut s, "parameter", json!({"name": "Surveyed By", "categories": ["part"]}));
     run(&mut s, "modify", json!({"id": piece, "params": {"Surveyed By": "Survey team"}}));
+    let campaign = "North elevation";
+    run(&mut s, "survey", json!({"name": campaign, "date": "2026-07-14", "method": "visual"}));
+    let survey = s.model.surveys[campaign].clone();
+    let source = run(
+        &mut s,
+        "face_linework",
+        json!({"host": wall, "face": "exterior", "style": "Thin Lines", "curves": [
+            {"points": [[100, 100], [1100, 100], [1100, 1100], [100, 1100]], "closed": true}
+        ]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let area = ids(&run(
+        &mut s,
+        "survey_area",
+        json!({"from_linework": source, "item": "Stone", "survey": campaign, "description": "Limestone", "severity": 3}),
+    ))[0];
 
     let copied = run(&mut s, "copy_to_clipboard", json!({"ids": [wall, piece]}));
-    assert_eq!(copied["count"], 5, "the explicitly selected piece is only included once");
+    assert_eq!(copied["count"], 6, "copy takes the linework but only copies a survey record when selected");
     assert_eq!(copied["left_out"], json!([]));
     let before = s.model.clone();
     let why = err(&mut s, "cut_to_clipboard", json!({"id": piece}));
@@ -194,11 +211,15 @@ fn cutting_and_pasting_a_wall_preserves_its_layer_parts_and_survey() {
     assert_eq!(s.model, before, "a piece cannot be cut by itself");
 
     let cut = run(&mut s, "cut_to_clipboard", json!({"id": wall}));
-    assert_eq!(cut["count"], 5);
+    assert_eq!(cut["count"], 7, "cut also takes the survey record the wall would delete");
     assert!(s.model.wall(wall).is_none());
+    assert!(s.model.elements.get(source).is_none());
+    assert!(s.model.elements.get(area).is_none());
     assert!(s.model.elements.values().all(|e| !matches!(e, Element::Part(_))));
+    // The clipboard carries the campaign definition even if it is absent from the paste destination.
+    run(&mut s, "survey", json!({"name": campaign, "delete": true}));
     let pasted = run(&mut s, "paste", json!({"mode": "same_place"}));
-    assert_eq!(ids(&pasted).len(), 5, "{pasted}");
+    assert_eq!(ids(&pasted).len(), 7, "{pasted}");
     assert_eq!(pasted["left_out"], json!([]));
     let new_wall = ids(&pasted).into_iter().find(|&id| s.model.wall(id).is_some()).unwrap();
     let parts = s.model.parts_of(new_wall);
@@ -219,6 +240,29 @@ fn cutting_and_pasting_a_wall_preserves_its_layer_parts_and_survey() {
     assert_eq!(surveyed.source, plaster.source);
     assert_eq!(json!(plaster.division)["cuts"][0]["cut"]["level"], json!(s.model.guid(level)));
     assert!(s.model.part_solid(surveyed).is_ok(), "the pasted division still resolves");
+    assert_eq!(s.model.surveys[campaign], survey);
+    let records: Vec<_> = ids(&pasted)
+        .into_iter()
+        .filter_map(|id| match s.model.elements.get(id) {
+            Some(Element::SurveyArea(area)) => Some((id, area)),
+            _ => None,
+        })
+        .collect();
+    let [(record_id, record)] = records.as_slice() else { panic!("expected one pasted survey record") };
+    assert_eq!(record.host, s.model.guid(new_wall));
+    assert_eq!(record.survey.as_deref(), Some(campaign));
+    assert_eq!((record.description.as_str(), record.severity), ("Limestone", Some(3)));
+    let Some(Element::FaceLinework(drawing)) = s.model.elements.get(record.source_linework.unwrap()) else {
+        panic!("expected the pasted survey record to refer to pasted linework");
+    };
+    assert_eq!(drawing.host, record.host);
+    let record_id = *record_id;
+    let before = s.model.clone();
+    let clipboard = s.clipboard.clone();
+    let why = err(&mut s, "cut_to_clipboard", json!({"id": record_id}));
+    assert!(why.contains(&format!("host {new_wall}")), "{why}");
+    assert_eq!(s.model, before);
+    assert_eq!(s.clipboard, clipboard);
 }
 
 #[test]
@@ -349,4 +393,26 @@ fn cutting_a_group_cannot_discard_the_survey_of_its_members() {
     let why = err(&mut s, "cut_to_clipboard", json!({"id":group}));
     assert!(why.contains("part"), "{why}");
     assert_eq!(*s.model, *before);
+}
+
+#[test]
+fn cutting_a_group_cannot_discard_a_survey_area_on_a_member() {
+    let mut s = Session::new();
+    let walls = ids(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0], [4000, 3000]]})));
+    let group = run(&mut s, "create_group", json!({"ids": walls}))["id"].as_u64().unwrap();
+    run(&mut s, "survey", json!({"name": "North elevation"}));
+    let area = run(
+        &mut s,
+        "survey_area",
+        json!({"host": walls[0], "face": "exterior", "survey": "North elevation", "outline": [[100, 100], [1100, 100], [1100, 1100], [100, 1100]]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let before = s.model.clone();
+    assert_eq!(run(&mut s, "copy_to_clipboard", json!({"id": group}))["count"], 1);
+    let clipboard = s.clipboard.clone();
+    let why = err(&mut s, "cut_to_clipboard", json!({"id": group}));
+    assert!(why.contains("ungroup") && why.contains(&format!("survey area {area}")), "{why}");
+    assert_eq!(*s.model, *before);
+    assert_eq!(s.clipboard, clipboard);
 }

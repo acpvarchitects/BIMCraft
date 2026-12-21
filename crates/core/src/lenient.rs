@@ -45,6 +45,8 @@ pub fn element(category: &str, v: &Value) -> Vec<String> {
         "annotation" => Annotation,
         "planview" => PlanView, "detail" => DetailView, "link" => Link, "pointcloud" => PointCloud, "cadimport" => CadImport, "image" => PlacedImage, "northarrow" => NorthArrow, "scopebox" => crate::scope_box::ScopeBox,
         "part" => crate::parts::BuildingPart,
+        "surveyarea" => crate::survey_area::SurveyArea, "facelinework" => crate::face_linework::FaceLinework,
+        "faceimage" => crate::face_image::FaceImage,
         "circuit" => crate::electrical::Circuit,
         "panelschedule" => crate::panel_schedule::PanelSchedule,
         "rebardetail" => crate::rebar_detail::RebarDetail,

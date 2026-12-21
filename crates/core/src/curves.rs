@@ -287,6 +287,19 @@ impl Curve {
 
     /// Its points as drawn: see [`Curve::samples`].
     pub fn points(&self) -> Vec<P2> {
+        // A traced stone has only straight edges. Its vertices already are the exact
+        // samples, including the first one again at the end of a closed loop.
+        if let Curve::Poly { points, arcs, closed } = self
+            && arcs.is_empty()
+            && points.len() >= 2
+        {
+            let mut out = Vec::with_capacity(points.len() + usize::from(*closed));
+            out.extend_from_slice(points);
+            if *closed {
+                out.push(points[0]);
+            }
+            return out;
+        }
         self.samples().into_iter().map(|(_, p)| p).collect()
     }
 
@@ -294,6 +307,7 @@ impl Curve {
     /// drawing are held to. A spline's or a fitted spline's is as many as it can be.
     pub fn drawn_len(&self) -> usize {
         match self {
+            Curve::Poly { points, arcs, closed } if arcs.is_empty() && points.len() >= 2 => points.len() + usize::from(*closed),
             Curve::Poly { .. } => 1 + self.poly_chords().iter().map(|(n, _)| n).sum::<usize>(),
             Curve::Circle { radius, .. } => round_steps(*radius, TAU) + 1,
             Curve::Ellipse { radii, .. } => {
@@ -935,7 +949,7 @@ impl Curve {
                         "{who}: an arc of it is part of a circle that reaches further than {MAX_COORD} mm from the origin: it turns almost nothing, or almost a whole circle, so its circle is huge"
                     ));
                 }
-                if self.poly_chords().iter().any(|(given, wanted)| given < wanted) {
+                if !arcs.is_empty() && self.poly_chords().iter().any(|(given, wanted)| given < wanted) {
                     return Err(format!(
                         "{who}: its arcs take more than {MAX_DRAWN} points to draw within {FLAT} mm; use fewer, or smaller ones"
                     ));

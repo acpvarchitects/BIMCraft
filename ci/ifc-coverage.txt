@@ -135,3 +135,10 @@ part {"id": "@pieces.pieces.1.id", "decay_pathology": "crust", "su_code": "USR 3
 # and thermal properties of it, and the units they are in): the wall's brick and its insulation.
 material {"name": "Brick", "density": 1800, "conductivity": 0.8, "specific_heat": 840}
 material {"name": "Insulation", "density": 30, "conductivity": 0.035}
+
+# A battered wall (HBIM shaped walls, option A): its exterior a scarp, its interior out of plumb, a window through it, joined to a
+# plumb one; a closed triangulated face set.
+@scarp = wall {"points": [[120000,0],[124000,0],[124000,3000]], "height": 3000}
+batter {"id": "@scarp.ids.0", "face": "exterior", "profile": [[1000,-60],[2000,-80]]}
+batter {"id": "@scarp.ids.0", "face": "interior", "angle": 1}
+window {"wall": "@scarp.ids.0", "offset": 2000, "sill": 900}
