@@ -34,6 +34,8 @@ pub(crate) struct Dividing {
     pub planes: Vec<Guid>,
     pub gap: String,
     pub depth: String,
+    /// How far in from the face an outline starts, as typed (blank: at the face); one that starts in is a profile.
+    pub from: String,
     pub was: Vec<Id>,
     /// Edit Division of a division the part has, not a new one: what the undo step is called.
     pub edit: bool,
@@ -52,6 +54,8 @@ fn division(m: &Model, part: &bimcraft_core::parts::BuildingPart) -> Option<Reci
 fn sketched_on(r: &Recipe) -> Option<Frame> {
     r.cuts.iter().find_map(|d| match &d.cut {
         Cut::Sketch { frame, .. } if d.of.is_none() => Some(*frame),
+        // An outline drawn starting in from the face (`parts::drawn`): a profile ending short of its plane.
+        Cut::Profile { frame, to: Some(to), .. } if d.of.is_none() && *to < 0.0 => Some(*frame),
         _ => None,
     })
 }
@@ -128,6 +132,7 @@ impl BimApp {
             planes: Vec::new(),
             gap: "0".into(),
             depth: String::new(),
+            from: String::new(),
             was,
             edit: false,
         });
@@ -153,6 +158,7 @@ impl BimApp {
             planes: Vec::new(),
             gap: mm(drawn.gap),
             depth,
+            from: if drawn.from > 0.0 { mm(drawn.from) } else { String::new() },
             was,
             edit: true,
         });
@@ -281,6 +287,15 @@ impl BimApp {
             "" => Some(None),
             g => units.parse(g).filter(|v| *v > 0.0).map(Some),
         };
+        let from = match d.from.trim() {
+            "" => Some(0.0),
+            g => units.parse(g).filter(|v| *v >= 0.0),
+        };
+        let Some(from) = from else {
+            let text = t("From is a distance of 0 or more, or blank to start at the face.");
+            self.status = Status { text: text.into(), error: true, folders: Vec::new() };
+            return;
+        };
         let (Some(gap), Some(depth)) = (gap, depth) else {
             let text = t("Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through.");
             self.status = Status { text: text.into(), error: true, folders: Vec::new() };
@@ -292,7 +307,7 @@ impl BimApp {
             let Some(Element::Part(p)) = m.elements.get(id) else { continue };
             let had = division(m, p).unwrap_or_default();
             let mut recipe = if let Some((face, _)) = sketch {
-                match drawn::redivided(&had, face, &lines, gap, depth) {
+                match drawn::redivided(&had, face, &lines, gap, depth, from) {
                     Ok(recipe) => recipe,
                     Err(e) => {
                         self.status = Status { text: e, error: true, folders: Vec::new() };
@@ -392,7 +407,8 @@ impl BimApp {
         }
     }
 
-    /// The Options Bar while sketching a division: the joint's width, and how deep an outline cuts (blank: through).
+    /// The Options Bar while sketching a division: the joint's width, how far in from the face an outline starts (blank: at
+    /// it) and how deep it cuts from there (blank: through).
     pub(crate) fn divide_options(&mut self, ui: &mut Ui) {
         if !self.sketching_division() {
             return;
@@ -400,6 +416,8 @@ impl BimApp {
         let Some(d) = &mut self.dividing else { return };
         let l = ui.label(t("Gap"));
         ui.add(egui::TextEdit::singleline(&mut d.gap).desired_width(60.0)).labelled_by(l.id);
+        let l = ui.label(t("From"));
+        ui.add(egui::TextEdit::singleline(&mut d.from).desired_width(60.0).hint_text("0")).labelled_by(l.id);
         let l = ui.label(t("Depth"));
         ui.add(egui::TextEdit::singleline(&mut d.depth).desired_width(60.0).hint_text(t("through"))).labelled_by(l.id);
     }

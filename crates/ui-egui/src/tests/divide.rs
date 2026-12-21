@@ -180,6 +180,39 @@ fn divide_parts_sketches_an_outline_on_the_face_picked_in_3d_and_finish_divides_
 }
 
 #[test]
+fn an_outline_drawn_from_a_distance_in_cuts_a_profile_inside_the_part_and_edit_division_shows_it_again() {
+    let mut h = surveyed();
+    let (plaster, _) = layers(&h);
+    dividing(&mut h, &[plaster]);
+    assert_eq!(h.state().sketch.as_ref().map(|s| s.of), Some(Of::Divide), "{}", h.state().status.text);
+    // A hollow in the plaster's 20 mm: from 5 mm in, 10 mm deep.
+    type_role(&mut h, Role::TextInput, "From", "5");
+    type_role(&mut h, Role::TextInput, "Depth", "10");
+    press(&mut h, "Rectangle");
+    let (a, b) = (on_face(&h, P2(-1000.0, -1000.0)), on_face(&h, P2(500.0, 500.0)));
+    click_at(&mut h, a);
+    click_at(&mut h, b);
+    press(&mut h, "Finish Edit Mode");
+    assert!(h.state().dividing.is_none(), "{}", h.state().status.text);
+    let division = part_of(&h, plaster).division.expect("divided");
+    assert!(
+        matches!(division.cuts[0].cut, Cut::Profile { from: Some(f), to: Some(t), .. } if f == -15.0 && t == -5.0),
+        "a profile from 5 to 15 mm in: {division:?}"
+    );
+    assert_eq!(pieces(&h, plaster).len(), 2, "the hollow and the rest");
+
+    select(&mut h, &[plaster]);
+    from_list(&mut h, "Part", "Edit Division");
+    let d = h.state().dividing.clone().expect("editing");
+    assert_eq!((d.from.as_str(), d.depth.as_str()), ("5", "10"), "{d:?}");
+
+    // From typed wrong: said, nothing changed.
+    h.state_mut().dividing.as_mut().expect("editing").from = "-3".into();
+    h.state_mut().finish_divide();
+    assert!(h.state().status.error && h.state().status.text.contains("From"), "{}", h.state().status.text);
+}
+
+#[test]
 fn edit_division_sketches_the_division_again_on_its_face_and_a_piece_left_as_it_was_keeps_its_values() {
     let mut h = surveyed();
     let (plaster, _) = layers(&h);

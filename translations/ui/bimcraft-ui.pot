@@ -4748,7 +4748,7 @@ msgstr ""
 msgid "Click the end of the run. Esc stops the chain."
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:42
+#: crates/ui-egui/src/divide.rs:44
 msgid "Click the face of the selected parts to sketch the division on. Esc stops."
 msgstr ""
 
@@ -7274,7 +7274,7 @@ msgid "Depends on: {}"
 msgstr ""
 
 #: crates/core/src/family.rs:4277
-#: crates/ui-egui/src/divide.rs:403
+#: crates/ui-egui/src/divide.rs:421
 #: crates/ui-egui/src/editor/extrusion.rs:334
 #: crates/ui-egui/src/editor/sketch.rs:1855
 #: crates/ui-egui/src/framing_diagram.rs:50
@@ -7751,7 +7751,7 @@ msgid "Distribution Systems"
 msgstr ""
 
 #: crates/core/src/commands.rs:4723
-#: crates/ui-egui/src/divide.rs:327
+#: crates/ui-egui/src/divide.rs:342
 #: crates/ui-egui/src/parts.rs:110
 #: crates/ui-egui/src/sketch.rs:189
 msgid "Divide Parts"
@@ -8401,7 +8401,7 @@ msgstr ""
 msgid "Edit Dimension References: click a picked reference to take it out, another element to add it; click away places the line. Enter confirms, Esc cancels"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:327
+#: crates/ui-egui/src/divide.rs:342
 #: crates/ui-egui/src/parts.rs:116
 msgid "Edit Division"
 msgstr ""
@@ -9920,7 +9920,7 @@ msgstr ""
 msgid "Finish Edit Group"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:390
+#: crates/ui-egui/src/divide.rs:405
 #: crates/ui-egui/src/editor/sketch.rs:1990
 #: crates/ui-rune/src/ui/family/sketch.rs:100
 msgid "Finish Edit Mode"
@@ -10656,6 +10656,7 @@ msgstr ""
 
 #: crates/ui-egui/src/codes.rs:1165
 #: crates/ui-egui/src/coordinates.rs:1182
+#: crates/ui-egui/src/divide.rs:419
 #: crates/ui-egui/src/export/mod.rs:871
 msgid "From"
 msgstr ""
@@ -10671,6 +10672,10 @@ msgstr ""
 
 #: crates/ui-egui/src/parameters.rs:1536
 msgid "From a Project Parameter"
+msgstr ""
+
+#: crates/ui-egui/src/divide.rs:295
+msgid "From is a distance of 0 or more, or blank to start at the face."
 msgstr ""
 
 #: crates/ui-egui/src/coordinates.rs:46
@@ -10756,7 +10761,7 @@ msgstr ""
 msgid "Gable Ends"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:401
+#: crates/ui-egui/src/divide.rs:417
 #: crates/ui-egui/src/linestyles/creator.rs:89
 msgid "Gap"
 msgstr ""
@@ -10769,7 +10774,7 @@ msgstr ""
 msgid "Gap at the top"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:285
+#: crates/ui-egui/src/divide.rs:300
 msgid "Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through."
 msgstr ""
 
@@ -10961,7 +10966,7 @@ msgid "Greyscale"
 msgstr ""
 
 #: crates/core/src/commands.rs:392
-#: crates/ui-egui/src/divide.rs:372
+#: crates/ui-egui/src/divide.rs:387
 #: crates/ui-egui/src/gridtypes.rs:74
 msgid "Grid"
 msgstr ""
@@ -13067,7 +13072,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:380
 #: crates/core/src/takeoff.rs:314
-#: crates/ui-egui/src/divide.rs:358
+#: crates/ui-egui/src/divide.rs:373
 #: crates/ui-egui/src/lib.rs:8402
 #: crates/ui-egui/src/orbit/tools3d.rs:126
 #: crates/ui-egui/src/shape.rs:101
@@ -19850,7 +19855,7 @@ msgid "Reference Lines"
 msgstr ""
 
 #: crates/core/src/commands.rs:401
-#: crates/ui-egui/src/divide.rs:372
+#: crates/ui-egui/src/divide.rs:387
 #: crates/ui-egui/src/editor/document.rs:849
 #: crates/ui-egui/src/editor/document.rs:1502
 #: crates/ui-egui/src/editor/extrusion.rs:90
@@ -24564,7 +24569,7 @@ msgstr ""
 msgid "That conversation is more than a request may carry"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:43
+#: crates/ui-egui/src/divide.rs:45
 msgid "That face is not of the parts being divided: click one of theirs."
 msgstr ""
 
@@ -30155,7 +30160,7 @@ msgstr ""
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:404
+#: crates/ui-egui/src/divide.rs:422
 msgid "through"
 msgstr ""
 
