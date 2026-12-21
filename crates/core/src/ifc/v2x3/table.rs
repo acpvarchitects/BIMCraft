@@ -2,7 +2,7 @@
 
 use super::Row;
 
-pub(super) static ROWS: [Row; 307] = [
+pub(super) static ROWS: [Row; 308] = [
     Row { from: "IFCACTUATOR", to: "IFCDISTRIBUTIONCONTROLELEMENT", count: 9, kind: 'E', attributes: &[] },
     Row {
         from: "IFCACTUATORTYPE",
@@ -794,6 +794,13 @@ pub(super) static ROWS: [Row; 307] = [
     Row {
         from: "IFCRELASSIGNSTOGROUP",
         to: "IFCRELASSIGNSTOGROUP",
+        count: 7,
+        kind: 'R',
+        attributes: &[(4, true, ""), (5, false, "PRODUCT PROCESS CONTROL RESOURCE ACTOR GROUP PROJECT NOTDEFINED"), (6, true, "")],
+    },
+    Row {
+        from: "IFCRELASSIGNSTOPRODUCT",
+        to: "IFCRELASSIGNSTOPRODUCT",
         count: 7,
         kind: 'R',
         attributes: &[(4, true, ""), (5, false, "PRODUCT PROCESS CONTROL RESOURCE ACTOR GROUP PROJECT NOTDEFINED"), (6, true, "")],

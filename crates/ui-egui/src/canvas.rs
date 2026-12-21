@@ -140,7 +140,7 @@ fn plan_job(job: PlanJob, cancel: &crate::view_worker::Cancel) -> Option<PlanDon
     let PlanJob { model, level, view, ceiling, pipeline, look, selected, hovered } = job;
     let attached = attached(&model);
     // A view moved is drawn whole; what it is drawn of is kept for an edit to draw again from.
-    let (drawing, kept) = render::draw_near_kept(&model, level, view, ceiling, None);
+    let (drawing, kept) = render::draw_near_kept_cancellable(&model, level, view, ceiling, None, &|| cancel.cancelled())?;
     let drawing = Arc::new(drawing);
     if cancel.cancelled() {
         return None;
@@ -414,6 +414,11 @@ impl Shown {
 
     fn pick(&self, at: (f32, f32), tol: f32) -> Option<Id> {
         self.drawing.pick_all_kept(self.own(at), tol / self.place.k).first().copied()
+    }
+
+    /// The drawing shown.
+    pub(crate) fn drawing(&self) -> &Drawing {
+        &self.drawing
     }
 
     pub(crate) fn pick_all(&self, at: (f32, f32), tol: f32) -> Vec<Id> {
@@ -731,6 +736,11 @@ impl Canvas {
             Some(v) => self.rect.min + Vec2::from(v.px(p)),
             None => self.rect.center(),
         }
+    }
+
+    /// Whether no grip of a section's or an elevation's (its crop's, a callout's, a level's) holds a drag.
+    pub(crate) fn section_grips_free(&self) -> bool {
+        self.crop_drag.is_none() && self.callout_drag.is_none() && self.callout_mark_drag.is_none() && self.level_grip.is_none()
     }
 
     /// Whether the cursor was over the plan last frame.
@@ -3047,6 +3057,27 @@ impl BimApp {
         self.scope_box_grip_drag(ui, &response, rect, &view, level);
         let dragged = self.framing_grip_drag(ui, &response, rect, &view) || dragged;
         let dragged = self.shape_grip_drag(ui, &response, rect, &view, level) || dragged;
+        // A drag from a colour fill's legend moves it, where no grip took the press and Underlay Settings isn't picking (a
+        // ceiling plan draws none).
+        let grips_free = self.canvas.crop_drag.is_none()
+            && self.canvas.callout_drag.is_none()
+            && self.canvas.callout_mark_drag.is_none()
+            && self.canvas.grip.is_none()
+            && self.canvas.view_grip.is_none()
+            && self.canvas.stair_grip.is_none()
+            && self.drawing.grip.is_none()
+            && self.adaptive_grip.is_none()
+            && self.spot_grip.is_none()
+            && self.image_grip.is_none()
+            && self.scope_box_grip.is_none();
+        let legend_held = self.legend_drag(
+            ui,
+            &response,
+            key,
+            d.drawing(),
+            d.place,
+            grips_free && !up && !sketching && !writing && self.underlay_edit.is_none(),
+        );
         // A drag from an element moves the selection; from empty floor, it draws a selection box. Walls' Outline's open
         // panel takes every drag as a box over the walls it picks.
         // Underlay Settings' Move or Rotate is picking here: the view's own clicks and drags wait.
@@ -3058,17 +3089,8 @@ impl BimApp {
             && (!sketching || outline_walls)
             && !writing
             && !picking
-            && self.canvas.crop_drag.is_none()
-            && self.canvas.callout_drag.is_none()
-            && self.canvas.callout_mark_drag.is_none()
-            && self.canvas.grip.is_none()
-            && self.canvas.view_grip.is_none()
-            && self.canvas.stair_grip.is_none()
-            && self.drawing.grip.is_none()
-            && self.adaptive_grip.is_none()
-            && self.spot_grip.is_none()
-            && self.image_grip.is_none()
-            && self.scope_box_grip.is_none()
+            && grips_free
+            && !legend_held
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
         {
             let o = (o.x - rect.min.x, o.y - rect.min.y);
@@ -3589,6 +3611,7 @@ impl BimApp {
         self.spot_grip_overlay(&ui.painter_at(rect), rect, &view, spot_cursor);
         self.image_frames(&ui.painter_at(rect), rect, &view, hovered);
         self.image_grip_overlay(ui, &ui.painter_at(rect), rect, &view);
+        self.legend_drag_overlay(ui, &ui.painter_at(rect), key, d.drawing(), d.place);
         self.scope_box_grip_overlay(ui, &ui.painter_at(rect), rect, &view, level);
         self.shape_overlay(ui, &model, &view, rect, level);
         self.temporary_dimension(ui, &model, &view, rect);
@@ -3619,6 +3642,7 @@ impl BimApp {
         ui: &Ui,
         response: &Response,
         rect: Rect,
+        sketch: Option<&crate::sketch3d::Plane>,
         inside: impl Fn((f32, f32), (f32, f32), bool) -> Vec<Id>,
     ) -> Vec<Shape> {
         let local = |p: Pos2| (p.x - rect.min.x, p.y - rect.min.y);
@@ -3638,7 +3662,11 @@ impl BimApp {
             && let (Some(Drag::Box(from)), Some(q)) = (self.canvas.drag.take(), at)
             && self.finish_drag()
         {
-            self.pick_up(inside(from, q, q.0 < from.0), click_modifiers(ui));
+            if let Some(plane) = sketch {
+                self.sketch3d_box(plane, rect.min + vec2(from.0, from.1), rect.min + vec2(q.0, q.1), click_modifiers(ui));
+            } else {
+                self.pick_up(inside(from, q, q.0 < from.0), click_modifiers(ui));
+            }
         }
         match (self.canvas.drag, at) {
             (Some(Drag::Box(from)), Some(q)) => box_shapes(rect, from, q),
@@ -4454,8 +4482,15 @@ impl BimApp {
                     self.run("linework", p);
                 }
             }
-            // Paint works in the 3D view, which it opens; a plan's tool goes back to Modify.
-            Tool::Paint | Tool::Unpaint => {}
+            // Paint and wall face shaping open the 3D view and take no picks in plan.
+            Tool::Paint
+            | Tool::Unpaint
+            | Tool::WallFaceShape(..)
+            | Tool::SurveyArea
+            | Tool::FaceLinework
+            | Tool::FaceImage
+            | Tool::Unroll
+            | Tool::PlaceFaceDxf(_) => {}
             // An endpoint or a reference under the cursor joins the dimension; a click away from them places it, laid as
             // its mode says.
             Tool::Dimension(mode, refs) => {

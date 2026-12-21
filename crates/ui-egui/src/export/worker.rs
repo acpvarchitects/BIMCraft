@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bimcraft_core::export::{self, Ctx, Job, Report};
+use bimcraft_core::export::{self, Ctx, Job, Omission, Report};
 use bimcraft_i18n::msg;
 use egui::{Context, ProgressBar, Ui};
 
@@ -256,6 +256,18 @@ fn said(report: &Report, folder: &Path) -> Status {
     if report.failed.len() > 5 {
         text.push_str(&format!("\n{}", tf(msg!("and {} more not written"), &[&(report.failed.len() - 5).to_string()])));
     }
+    append_omissions(&mut text, &report.warnings);
     Status { text, error: !report.failed.is_empty() || (n == 0 && !report.cancelled), folders: Vec::new() }
         .with_folder(folder.to_path_buf())
+}
+
+pub(crate) fn append_omissions(text: &mut String, omissions: &[Omission]) {
+    for omission in omissions {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        let category = crate::lang::category(&omission.category, omission.count != 1);
+        let what = format!("{} {category} ({})", omission.count, omission.format);
+        text.push_str(&tf("Left out: {}.", &[&what]));
+    }
 }

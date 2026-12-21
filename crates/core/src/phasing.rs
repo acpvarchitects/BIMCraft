@@ -937,7 +937,19 @@ mod tests {
         let r = run(&mut s, "template", json!({"name": "Survey", "from": 100000}));
         assert_eq!(
             r["controls"],
-            json!(["categories", "filters", "range", "phase", "options", "scale", "detail", "style", "background_grid", "stairs"])
+            json!([
+                "categories",
+                "filters",
+                "range",
+                "phase",
+                "options",
+                "scale",
+                "detail",
+                "style",
+                "background_grid",
+                "stairs",
+                "colour_fills"
+            ])
         );
         assert_eq!(
             (r["phase"].clone(), r["phase_filter"].clone(), r["options"].clone()),

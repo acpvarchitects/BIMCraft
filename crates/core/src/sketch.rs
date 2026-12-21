@@ -417,6 +417,13 @@ fn spent(n: usize) {
 /// The lines solved into loops, nested into regions; or every problem found (up to [`MAX_PROBLEMS`]), what to fix first
 /// first ([`Problem::rank`]).
 pub fn solve(lines: &[SketchLine]) -> Result<Profile, Vec<Problem>> {
+    solve_lines(lines, None)
+}
+
+/// A recording scale makes every stroke contribute to a loop and reports problems in the drawing's
+/// stored stations. Solving and the resulting geometry still use the developed dimensions.
+pub(crate) fn solve_lines(lines: &[SketchLine], recording_scale: Option<f64>) -> Result<Profile, Vec<Problem>> {
+    let drawing_point = |p: P2| P2(p.0 / recording_scale.unwrap_or(1.0), p.1);
     if lines.is_empty() {
         return Err(vec![Problem::Empty]);
     }
@@ -455,12 +462,16 @@ pub fn solve(lines: &[SketchLine]) -> Result<Profile, Vec<Problem>> {
                 .take(if *closed { corners.len() } else { corners.len().saturating_sub(1) })
                 .find(|(a, b)| a.dist(*b) <= TOL)
         {
+            let a = drawing_point(a);
             let why = format!("it has two points less than {TOL} mm apart, at [{}, {}]: draw them as one", a.0.round(), a.1.round());
             problems.push(Problem::Malformed { line: i, why });
             continue;
         }
         let pts = l.points();
         let nodes: Vec<usize> = pts.iter().map(|p| welder.weld(*p)).collect();
+        if recording_scale.is_some() && nodes.windows(2).all(|n| n[0] == n[1]) {
+            problems.push(Problem::TooShort { line: i });
+        }
         for (w, n) in pts.windows(2).zip(nodes.windows(2)) {
             // A chord of a small curve that welds to a point is no piece.
             if n[0] != n[1] {
@@ -502,7 +513,12 @@ pub fn solve(lines: &[SketchLine]) -> Result<Profile, Vec<Problem>> {
     #[cfg(test)]
     spent(pieces.len() + work);
     let Ok(walked) = walked else { return Err(vec![Problem::TooMany { count: work, what: "steps" }]) };
-    problems.extend(found.into_values().map(|(_, _, problem)| problem));
+    problems.extend(found.into_values().map(|(_, _, mut problem)| {
+        if let Problem::Cross { at, .. } = &mut problem {
+            *at = drawing_point(*at);
+        }
+        problem
+    }));
     if !walked {
         problems.sort_by_key(|p| (p.rank(), p.lines().first().copied().unwrap_or(0)));
         return Err(cap(problems));
@@ -531,14 +547,14 @@ pub fn solve(lines: &[SketchLine]) -> Result<Profile, Vec<Problem>> {
             [] | [_, _] => {}
             &[piece] if opens <= MAX_PROBLEMS => {
                 opens += 1;
-                problems.push(Problem::Open { line: pieces[piece].1, at: point });
+                problems.push(Problem::Open { line: pieces[piece].1, at: drawing_point(point) });
             }
             &[_] => {}
             ps if branches <= MAX_PROBLEMS => {
                 branches += 1;
                 let mut ls: Vec<usize> = ps.iter().map(|&p| pieces[p].1).collect();
                 ls.sort_unstable();
-                problems.push(Problem::Branch { lines: ls, at: point });
+                problems.push(Problem::Branch { lines: ls, at: drawing_point(point) });
             }
             _ => {}
         }

@@ -229,7 +229,7 @@ fn into_view(e: &mut Element, view: Guid, frame: &Frame) {
 
 /// The elements a copy of `ids` takes: those, with what is hosted in them (a wall's doors and windows, a stair's railings,
 /// what's on a floor's face), as Revit copies a host with what it hosts; and what can't be copied, and why.
-fn taken(m: &Model, ids: &[Id]) -> Result<(BTreeSet<Id>, Vec<String>), String> {
+fn taken(m: &Model, ids: &[Id], cutting: bool) -> Result<(BTreeSet<Id>, Vec<String>), String> {
     let mut take = BTreeSet::new();
     let mut left_out = Vec::new();
     for &id in ids {
@@ -262,6 +262,15 @@ fn taken(m: &Model, ids: &[Id]) -> Result<(BTreeSet<Id>, Vec<String>), String> {
         let hosted = match e {
             Element::Door(o) | Element::Window(o) => hosts.contains(&o.host),
             Element::Railing(r) => r.host.is_some_and(|h| hosts.contains(&h)),
+            Element::SurveyArea(a) if cutting => {
+                let host_is_held = hosts.contains(&a.host);
+                if !host_is_held && take.contains(&id) {
+                    return Err(format!("survey area {id} needs its host {} on the clipboard. Cut the host with it", m.shown(a.host)));
+                }
+                host_is_held
+            }
+            Element::FaceLinework(a) => hosts.contains(&a.host),
+            Element::FaceImage(a) => hosts.contains(&a.host),
             Element::Component(c) => c.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && hosts.contains(&h.host.guid())),
             _ => false,
         };
@@ -298,7 +307,12 @@ fn taken(m: &Model, ids: &[Id]) -> Result<(BTreeSet<Id>, Vec<String>), String> {
 
 /// Elements `ids` of `m` to the clipboard, copied in view `view` (or none: a plan of their lowest level).
 pub fn copy(m: &Model, ids: &[Id], view: Option<Id>) -> Result<Copied, String> {
-    let (take, left_out) = taken(m, ids)?;
+    copy_elements(m, ids, view, false)
+}
+
+/// A cut also keeps the survey records that deletion takes with their hosts.
+pub(crate) fn copy_elements(m: &Model, ids: &[Id], view: Option<Id>, cutting: bool) -> Result<Copied, String> {
+    let (take, left_out) = taken(m, ids, cutting)?;
     // What they point at goes too, so a paste knows where a door was in its wall, and the levels, so it knows their heights.
     let mut keep: BTreeSet<Id> = take.clone();
     for id in &take {

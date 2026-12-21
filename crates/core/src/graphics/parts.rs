@@ -78,6 +78,9 @@ pub fn any(m: &Model) -> bool {
 /// conflicts [`Model::part_conflict`] finds without making its solid (a host with no solid there is the one it leaves out,
 /// and then there is nothing to draw of the host either). What a view asks each time it is drawn.
 pub fn holds(m: &Model, p: &BuildingPart) -> bool {
+    if m.part_on_shaped_wall(p) {
+        return false;
+    }
     let mut up = p.parent;
     let mut depth = 0;
     while let Some(g) = up {
@@ -118,7 +121,11 @@ impl Look {
     /// missing.
     pub(super) fn parts(&mut self, m: &Model, g: &Graphics, parts: &[(Id, &BuildingPart)], applied: &[(&Applied, BTreeSet<Id>)]) {
         let mode = g.parts_visibility.unwrap_or_default();
-        let themed = g.theme.as_ref().filter(|_| mode.shows_parts()).map(|t| (t, t.colours(m, parts.iter().map(|(_, p)| *p))));
+        if !mode.shows_parts() {
+            std::sync::Arc::make_mut(&mut self.hidden).extend(parts.iter().map(|(id, _)| *id));
+            return;
+        }
+        let themed = g.theme.as_ref().map(|t| (t, t.colours(m, parts.iter().map(|(_, p)| *p))));
         let hidden = std::sync::Arc::make_mut(&mut self.hidden);
         let paint = std::sync::Arc::make_mut(&mut self.paint);
         let (mut stood_for, mut broken) = (BTreeSet::new(), BTreeSet::new());
@@ -128,7 +135,7 @@ impl Look {
             if !holds && !p.excluded {
                 broken.extend(host);
             }
-            let Some(host) = host.filter(|h| mode.shows_parts() && holds && !p.excluded && !hidden.contains(h) && !divided(m, id)) else {
+            let Some(host) = host.filter(|h| holds && !p.excluded && !hidden.contains(h) && !divided(m, id)) else {
                 hidden.insert(id);
                 continue;
             };

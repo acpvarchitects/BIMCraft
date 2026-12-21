@@ -9,7 +9,7 @@ use std::sync::Arc;
 use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::{self, Rgb, View};
-use bimcraft_core::view3d::{Image, MAX_SIDE};
+use bimcraft_core::view3d::Image;
 use egui::{Color32, ColorImage, Context, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2};
 use serde_json::json;
 
@@ -54,6 +54,7 @@ pub struct Cut {
     image: Option<Arc<Image>>,
     texture: Option<TextureHandle>,
     shown: Option<Shot>,
+    shown_on_processor: bool,
     grid_background: bool,
     pub(crate) tints: Vec<(Id, Rgb)>,
     ground: Color32,
@@ -178,6 +179,7 @@ impl Cut {
         self.generation = self.generation.saturating_add(1);
         self.drawn = Some((self.generation, Arc::clone(&request.model), request.id, view, Arc::new(drawing)));
         self.shown = Some((Arc::clone(&request.model), request.id, view, pixels));
+        self.shown_on_processor = request.card.is_none();
         self.tints = request.tints.clone();
         self.image = image;
         self.picking = picking;
@@ -286,6 +288,11 @@ impl BimApp {
     pub(crate) fn section_view(&mut self, ui: &mut Ui, id: Id) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::CLICK | Sense::DRAG);
         let model = self.view_model();
+        // The readback from the card identifies surfaces, but carries no depth for positioning a sketch on one.
+        let face_image_pick = self.picking_face_image();
+        let face_image_tool = self.tool == Tool::FaceImage && !self.passive;
+        let picking_face = matches!(self.tool, Tool::SurveyArea | Tool::FaceLinework | Tool::Unroll) && !self.passive;
+        let face_tool = picking_face || face_image_tool;
         let ground = color(render::PAPER);
         // Under a background grid or an underlay drawn behind, the picture's paper is clear.
         let grid_background = self.background_grid().shown() || crate::underlay::Layer::behind(&model, id);
@@ -304,7 +311,7 @@ impl BimApp {
                         fit_height: (rect.height() - self.canvas.room).max(1.0) as u32,
                         ppp: f64::from(ui.ctx().pixels_per_point()),
                         tints: self.lit_selection().iter().map(|id| (*id, rgb(canvas_pal().accent))).collect(),
-                        card: self.card.section_device(),
+                        card: (!face_tool).then(|| self.card.section_device()).flatten(),
                     };
                     if let Err(error) = self.cut.request(ui.ctx(), request) {
                         self.status = Status { text: error, error: true, folders: Vec::new() };
@@ -332,8 +339,7 @@ impl BimApp {
         let datum = self.level_grips(ui, &response, rect, &view, id, level_ends);
         // The picture at the screen's pixels, framed as the drawing is in points.
         let ppp = f64::from(ui.ctx().pixels_per_point());
-        let side = |v: u32| ((f64::from(v) * ppp).round().max(1.0) as u32).min(MAX_SIDE);
-        let pixels = View { scale: view.scale * ppp, width: side(view.width), height: side(view.height), ..view };
+        let pixels = crate::section_worker::raster_view(view, ppp);
         let ground = color(render::PAPER);
         // Framing/model changes rebuild visibility; interaction changes only paint.
         // Under a background grid or an underlay drawn behind, the picture's paper is clear.
@@ -376,6 +382,10 @@ impl BimApp {
         let picks = matches!(
             self.tool,
             Tool::Modify
+                | Tool::SurveyArea
+                | Tool::FaceLinework
+                | Tool::FaceImage
+                | Tool::Unroll
                 | Tool::Demolish
                 | Tool::Dimension(..)
                 | Tool::Move(_)
@@ -567,7 +577,7 @@ impl BimApp {
                 fit_height: (rect.height() - self.canvas.room).max(1.0) as u32,
                 ppp,
                 tints,
-                card: self.card.section_device(),
+                card: (!face_tool).then(|| self.card.section_device()).flatten(),
             };
             if let Err(error) = self.cut.request(ui.ctx(), request) {
                 self.status = Status { text: error, error: true, folders: Vec::new() };
@@ -628,6 +638,12 @@ impl BimApp {
                 let (x, y, _) = cam.project(c);
                 rect.min + egui::vec2(x as f32, y as f32)
             };
+            if let Some(draft) = self.face_image.as_ref().filter(|_| !self.passive) {
+                draft.markers(&model, &p, |chart, uv| {
+                    let world = chart.point(uv);
+                    crate::survey_face::facing(&cam, world, chart.normal(uv)).then(|| screen(world))
+                });
+            }
             // Wall: Sweep: the sweep a click would add to the face under the cursor, halftone.
             if self.tool == Tool::WallSweep {
                 let ray = local.map(|q| {
@@ -741,14 +757,61 @@ impl BimApp {
             .sketch_face_in(Sheet::Section(id))
             .zip(render::section_camera(&model, id, view))
             .map(|(surface, (cam, _))| crate::sketch3d::Plane { cam, rect, ppp: 1.0, surface });
-        let gripped = self.sketch3d_grab(ui, &response, profile);
-        let boxed = if gripped { Vec::new() } else { self.drag_box(ui, &response, rect, inside) };
+        let gripped = self.sketch3d_grab(ui, &response, profile.clone());
+        // A drag from a colour fill's legend moves it, where no grip took the press.
+        let free = !gripped && self.canvas.section_grips_free();
+        let legend_held = self.legend_drag(ui, &response, id, &d, place, free);
+        let boxed = if gripped || legend_held { Vec::new() } else { self.drag_box(ui, &response, rect, profile.as_ref(), inside) };
         self.cut.image = held;
         p.extend(boxed);
+        self.legend_drag_overlay(ui, &p, id, &d, place);
         p.extend(datum);
         let clicked = self.clicked_at(&response).filter(|_| !picking).map(|at| (at.x - rect.min.x, at.y - rect.min.y));
         if let Some(plane) = profile {
-            self.sketch3d(ui, &response, &p, plane, clicked.map(|q| rect.min + egui::vec2(q.0, q.1)), None, tab);
+            // A completed grip or selection box already handled the release. A second click would clear the picked lines.
+            let dragged = matches!(self.tool, Tool::Modify | Tool::PlaceFaceDxf(_))
+                && response.drag_stopped_by(egui::PointerButton::Primary)
+                && !self.canvas.quick();
+            let click = clicked.filter(|_| !dragged).map(|q| rect.min + egui::vec2(q.0, q.1));
+            self.sketch3d(ui, &response, &p, plane, click, None, tab);
+            self.context_menu(&response);
+            self.nav_bar(ui, rect, id);
+            return;
+        }
+        if face_tool {
+            if let Some(q) = clicked.filter(|_| picking_face || face_image_pick)
+                && (!self.cut.mode.0 || self.cut.shown_on_processor)
+                && let Some((shown, key, _, pixels)) = &self.cut.shown
+                && *key == id
+                && Arc::ptr_eq(shown, &model)
+            {
+                // Pick the displayed pixel in its original camera, including the scale of a retained picture.
+                let picked = (|| {
+                    let image = self.cut.image.as_ref()?;
+                    let (cam, _) = render::section_camera(&model, id, *pixels)?;
+                    let (x, y) = unproject(q);
+                    if crate::survey_face::over_cut(&d, (x, y)) {
+                        return None;
+                    }
+                    let (x, y) = (f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1]);
+                    let hit = image.point(&cam, x, y)?;
+                    let px = (x.floor() + 0.5, y.floor() + 0.5);
+                    let picked = crate::survey_face::pick(&model, &cam, px, image.pick(x, y)?, hit, image.face(x, y))?;
+                    let uv = if face_image_pick {
+                        model
+                            .face_chart(model.guid(picked.0), picked.1)
+                            .and_then(|chart| crate::survey_face::at(&chart, &cam, px).filter(|q| crate::survey_face::on_face(&chart, *q)))
+                    } else {
+                        None
+                    };
+                    Some((picked, uv))
+                })();
+                if face_image_pick {
+                    self.face_image_click(picked.map(|(face, _)| face), picked.and_then(|(_, uv)| uv));
+                } else {
+                    self.model_face_click(picked.map(|(face, _)| face));
+                }
+            }
             self.context_menu(&response);
             self.nav_bar(ui, rect, id);
             return;

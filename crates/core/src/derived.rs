@@ -50,6 +50,8 @@ pub struct Lookup {
     phased: Arc<BTreeSet<Id>>,
     /// The parts of building elements (`parts.rs`): a view hides them, or draws them for the elements they are parts of.
     parts: Arc<BTreeSet<Id>>,
+    /// The walls whose faces are shaped (battered).
+    shaped: Arc<BTreeSet<Id>>,
     /// The levels: walls' heights are of them, so when one changes the lookup is made again.
     levels: Arc<BTreeSet<Id>>,
     /// Components and runs by [`Group`], each group by band of the heights the elements' own values give: a component's
@@ -208,6 +210,9 @@ pub const RARE: &[&str] = &[
     // every frame.
     "table",
     "structuralframing",
+    "surveyarea",
+    "facelinework",
+    "faceimage",
 ];
 
 /// The categories of a drawing set: views, sheets and what places a view on a sheet. Their names and numbers are kept
@@ -386,6 +391,9 @@ impl Lookup {
             Arc::make_mut(self.placed.entry(key).or_default()).insert(id);
             Arc::make_mut(self.placed_at.entry(id >> SHIFT).or_default()).insert(id, key);
         }
+        if matches!(e, Element::Wall(w) if !w.shape.is_empty()) {
+            Arc::make_mut(&mut self.shaped).insert(id);
+        }
     }
 
     fn take(&mut self, id: Id) {
@@ -441,6 +449,7 @@ impl Lookup {
             &mut self.levels,
             &mut self.phased,
             &mut self.parts,
+            &mut self.shaped,
             &mut self.other,
         ] {
             if set.contains(&id) {
@@ -583,6 +592,11 @@ impl Lookup {
     /// The elements of category `cat`, one of [`RARE`], by id; none of another.
     pub fn rare(&self, cat: &str) -> impl Iterator<Item = Id> + '_ {
         self.rare.get(cat).into_iter().flat_map(|s| s.iter().copied())
+    }
+
+    /// Whether a wall's faces are shaped.
+    pub fn any_shaped(&self) -> bool {
+        !self.shaped.is_empty()
     }
 
     /// Whether an element is phased or in a design option.
@@ -729,6 +743,9 @@ pub struct Derived {
     looks: Mutex<Vec<KeptLook>>,
     /// Those of the model this was copied from, brought up to date by what changed when one is first asked for.
     parent_looks: Vec<KeptLook>,
+    pub(crate) plan_surveys: crate::render::PlanSurveyCache,
+    pub(crate) plan_face_linework: crate::render::PlanFaceLineworkCache,
+    pub(crate) face_linework_batches: crate::render::face_linework::BatchCache,
     /// Each component shape's pieces in its own axes, with the families they were made of: shared by the model's copies, so a
     /// plan drawn again (a pan, an edit) makes no family's geometry again.
     shapes: Arc<Mutex<KeptShapes>>,
@@ -1064,6 +1081,8 @@ impl Derived {
         if let Ok(mut tables) = self.tables.lock() {
             *tables = None;
         }
+        self.plan_surveys.clear();
+        self.plan_face_linework.clear();
         if let Ok(mut anchors) = self.anchors.lock() {
             *anchors = None;
         }
@@ -1149,6 +1168,10 @@ impl Derived {
     /// parent's by what changed, or made ([`crate::graphics::Look::made`]).
     pub(crate) fn look(&self, m: &crate::model::Model, own: &crate::graphics::Graphics) -> crate::graphics::Look {
         use crate::graphics::{Look, LookOf};
+        // A scheme can read schedule fields derived from project data beyond the element and look revisions.
+        if own.has_colour_fills(m) {
+            return Look::made(m, own);
+        }
         let (token, version) = m.elements.state();
         if let Ok(kept) = self.looks.lock()
             && let Some((.., look)) = kept.iter().find(|(t, v, of, ..)| (*t, *v) == (token, version) && of.is(m, own))
@@ -1213,6 +1236,9 @@ impl Clone for Derived {
             model_box: Mutex::new(None),
             plans: Mutex::new(None),
             tables: Mutex::new(None),
+            plan_surveys: Default::default(),
+            plan_face_linework: Default::default(),
+            face_linework_batches: self.face_linework_batches.clone(),
             anchors: Mutex::new(None),
             level_tags: Mutex::new(None),
             snap_far: Arc::clone(&self.snap_far),

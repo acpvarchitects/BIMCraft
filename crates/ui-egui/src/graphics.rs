@@ -125,6 +125,7 @@ pub(crate) fn group_name(g: Group) -> &'static str {
         Group::Detail => "Detail Level",
         Group::Style => "Visual Style",
         Group::BackgroundGrid => msg!("Background Grids"),
+        Group::ColourFills => msg!("Colour Fill"),
         Group::Stairs => msg!("Stair Display"),
     }
 }
@@ -213,7 +214,7 @@ impl BimApp {
             }
             Sheet::Section(id) => Some(json!(id)),
             Sheet::View3D => Some(self.active_3d().map_or_else(|| json!("{3D}"), |id| json!(id))),
-            Sheet::Paper(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) => None,
+            Sheet::Paper(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) | Sheet::Unrolled => None,
         }
     }
 
@@ -451,7 +452,13 @@ impl BimApp {
                             .filter(|g| {
                                 !matches!(
                                     g,
-                                    Group::Range | Group::Phase | Group::Scale | Group::Detail | Group::Style | Group::BackgroundGrid
+                                    Group::Range
+                                        | Group::Phase
+                                        | Group::Scale
+                                        | Group::Detail
+                                        | Group::Style
+                                        | Group::BackgroundGrid
+                                        | Group::ColourFills
                                 )
                             })
                             .map(|g| t(group_name(*g)))
@@ -660,6 +667,31 @@ impl BimApp {
         }
     }
 
+    pub(crate) fn unrolled_graphics_properties(&mut self, ui: &mut Ui) {
+        let Some(view) = self.unrolled.as_mut() else { return };
+        let group = msg!("Graphics");
+        let open = !self.collapsed.contains(group);
+        if crate::properties::group_header(ui, t(group), open) && !self.collapsed.remove(group) {
+            self.collapsed.insert(group);
+        }
+        if !open {
+            return;
+        }
+        let units = self.session.model.units;
+        crate::properties::grid(ui, "unrolled-graphics-properties", |ui| {
+            let label = ui.label(t("View Scale"));
+            if let Some(scale) = scale_combo(ui, "unrolled-view-scale", label.id, view.scale, units) {
+                view.scale = scale;
+            }
+            ui.end_row();
+            let label = ui.label(t("Detail Level"));
+            if let Some(detail) = detail_combo(ui, "unrolled-detail-level", label.id, view.detail) {
+                view.detail = detail;
+            }
+            ui.end_row();
+        });
+    }
+
     /// Properties' Graphics group for the active view: its view template, and Edit… for its
     /// Visibility/Graphics Overrides.
     pub(crate) fn graphics_properties(&mut self, ui: &mut Ui) {
@@ -814,6 +846,47 @@ impl BimApp {
                     }
                 });
                 ui.end_row();
+            }
+            // Survey areas coloured by one of their fields (`colour_fill`), and its legend shown or not: in a section, an
+            // elevation and the 3D view, which draw them.
+            if matches!(self.sheet, Sheet::Section(_) | Sheet::View3D) {
+                // As its template says, where it follows one that controls colour fills: then not its own to change here.
+                let note = controlled(Group::ColourFills);
+                let fill = shown.colour_fills.get("surveyarea");
+                let label = ui.label(t("Colour Fill"));
+                let label = if let Some(n) = &note { label.on_hover_text(n) } else { label };
+                let now = fill.map(|f| f.by.clone());
+                let mut chosen = now.clone();
+                ui.add_enabled_ui(note.is_none(), |ui| {
+                    egui::ComboBox::from_id_salt("colour-fill")
+                        .selected_text(chosen.as_deref().map_or_else(|| t("None"), t))
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut chosen, None, t("None"));
+                            for (name, _) in bimcraft_core::schedule::fields(&model, "surveyarea") {
+                                let shown = t(&name).to_string();
+                                ui.selectable_value(&mut chosen, Some(name), shown);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                });
+                if chosen != now {
+                    set = Some(match chosen {
+                        Some(by) => ("colour_fill", json!({"view": view, "by": by})),
+                        None => ("colour_fill", json!({"view": view, "off": true})),
+                    });
+                }
+                ui.end_row();
+                if let Some(f) = fill {
+                    let label = ui.label(t("Legend"));
+                    let mut on = f.legend.is_some();
+                    let changed = ui.add_enabled_ui(note.is_none(), |ui| ui.checkbox(&mut on, "").labelled_by(label.id).changed()).inner;
+                    if changed {
+                        set = Some(("colour_fill", json!({"view": view, "legend": on})));
+                    }
+                    ui.end_row();
+                }
             }
             if let Some(id) = own_id {
                 let note = self.grid_controlled(id);

@@ -409,6 +409,10 @@ pub trait Format: Send + Sync {
     fn paged(&self) -> bool {
         false
     }
+    /// What will be left out of `items` in this format's output.
+    fn omissions(&self, _items: &[Prepared]) -> Vec<Omission> {
+        Vec::new()
+    }
     /// The files of `items`, one or more (a picture a page). `items` is one, unless the format [`combines`](Format::combines).
     fn write(&self, items: &[Prepared], options: &Options, ctx: &Ctx) -> Result<Vec<Out>, String>;
 }
@@ -696,15 +700,35 @@ pub struct Failed {
     pub error: String,
 }
 
+/// Elements of one category omitted from an export that was written successfully.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Omission {
+    pub format: String,
+    pub category: String,
+    pub count: usize,
+}
+
 /// What a job did.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Report {
     pub written: Vec<Written>,
     pub failed: Vec<Failed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Omission>,
     /// Whether it was stopped before the end; what it wrote by then is whole and kept.
     pub cancelled: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub published: Vec<crate::publish::TimedEntry>,
+}
+
+impl Report {
+    pub(crate) fn note_omissions(&mut self, warnings: Vec<Omission>) {
+        for warning in warnings {
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+    }
 }
 
 /// The default file name template of a source of `kind`.
@@ -834,6 +858,7 @@ pub fn run(model: &Arc<Model>, registry: &Registry, job: &Job, ctx: &Ctx) -> Res
                     continue;
                 }
             };
+            let already_written = report.written.len();
             for out in outs {
                 let path = match &out.suffix {
                     Some(suffix) => {
@@ -853,6 +878,9 @@ pub fn run(model: &Arc<Model>, registry: &Registry, job: &Job, ctx: &Ctx) -> Res
                     Ok(()) => report.written.push(Written { path: full, format: format.id().to_string(), of: of.clone() }),
                     Err(error) => report.failed.push(Failed { of: of.join(", "), format: format.id().to_string(), error }),
                 }
+            }
+            if report.written.len() > already_written {
+                report.note_omissions(format.omissions(&batch));
             }
         }
         if report.cancelled {

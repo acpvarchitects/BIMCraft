@@ -5,6 +5,14 @@ use bimcraft_core::render::{self, Rgb, View};
 use bimcraft_core::view3d::{Image, MAX_SIDE};
 use std::sync::{Arc, Mutex};
 
+/// Keep the section image, overlay and face coordinates registered on a large high-DPI canvas.
+/// Both dimensions and the camera scale must use the same downsampling factor.
+pub(super) fn raster_view(view: View, ppp: f64) -> View {
+    let factor = ppp.min(f64::from(MAX_SIDE) / f64::from(view.width.max(view.height).max(1)));
+    let side = |v: u32| (f64::from(v) * factor).round().max(1.0) as u32;
+    View { scale: view.scale * factor, width: side(view.width), height: side(view.height), ..view }
+}
+
 #[derive(Clone)]
 pub(super) struct Request {
     pub model: Arc<Model>,
@@ -67,7 +75,7 @@ impl PickWork {
     }
 }
 
-type Base = (Id, View, View, render::SectionOverlay, Option<Arc<Image>>);
+type Base = (Id, View, View, bool, render::SectionOverlay, Option<Arc<Image>>);
 
 #[derive(Default)]
 pub(super) struct Renderer {
@@ -213,9 +221,12 @@ impl Renderer {
         if cancelled() {
             return None;
         }
-        let side = |v: u32| ((f64::from(v) * request.ppp).round().max(1.0) as u32).min(MAX_SIDE);
-        let pixels = View { scale: view.scale * request.ppp, width: side(view.width), height: side(view.height), ..view };
-        let rebuilt = !self.base.as_ref().is_some_and(|(id, old, p, ..)| *id == request.id && *old == view && *p == pixels);
+        let pixels = raster_view(view, request.ppp);
+        let card_requested = request.card.is_some();
+        let rebuilt = !self
+            .base
+            .as_ref()
+            .is_some_and(|(id, old, p, card, ..)| *id == request.id && *old == view && *p == pixels && *card == card_requested);
         if rebuilt {
             self.base = None;
             // The drawing over the picture beside the picture, which uses the render threads.
@@ -266,9 +277,9 @@ impl Renderer {
                 }
                 self.card = Making::start(m, &work_arc, request.id);
             }
-            self.base = Some((request.id, view, pixels, overlay, picture));
+            self.base = Some((request.id, view, pixels, card_requested, overlay, picture));
         }
-        let (_, _, _, overlay, picture) = self.base.as_mut()?;
+        let (_, _, _, _, overlay, picture) = self.base.as_mut()?;
         if let Some(image) = picture {
             Arc::make_mut(image).retint_section(&request.tints);
         }

@@ -153,6 +153,49 @@ fn the_project_exports_as_ifc_from_the_origin_asked_for() {
 }
 
 #[test]
+fn ifc_omission_warns_about_face_linework_without_changing_the_step_data() {
+    let mut clean = Session::new();
+    let host = run(&mut clean, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000}))["ids"][0].as_u64().unwrap();
+    let mut marked = clean.clone();
+    for face in ["exterior", "interior"] {
+        run(
+            &mut marked,
+            "face_linework",
+            json!({"host": host, "face": face, "curves": [{"start": [500, 1400], "end": [4500, 1400]}], "style": "Thin Lines"}),
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let data = |p: &std::path::Path| {
+        std::fs::read_to_string(p)
+            .unwrap()
+            .split_once("DATA;")
+            .unwrap()
+            .1
+            .lines()
+            .filter(|s| !s.contains("=IFCOWNERHISTORY("))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for (format, label) in [("ifc4", "IFC4"), ("ifc4x3", "IFC4.3"), ("ifc2x3", "IFC2x3")] {
+        let plain = dir.path().join("plain.ifc");
+        let drawn = dir.path().join("drawn.ifc");
+        let baseline = run(&mut clean, "export", json!({"format": format, "path": plain}));
+        let report = run(&mut marked, "export", json!({"format": format, "path": drawn}));
+        assert!(baseline.get("warnings").is_none());
+        assert_eq!(report["warnings"], json!([{"format": label, "category": "facelinework", "count": 2}]));
+        assert_eq!(report["failed"], json!([]));
+        assert_eq!(report["written"].as_array().unwrap().len(), 1);
+        assert_eq!(data(&plain), data(&drawn), "{format}");
+    }
+    let plain = dir.path().join("save-plain.ifc");
+    let drawn = dir.path().join("save-drawn.ifc");
+    assert!(run(&mut clean, "save", json!({"path": plain})).get("warnings").is_none());
+    let reply = run(&mut marked, "save", json!({"path": drawn}));
+    assert_eq!(reply["warnings"], json!([{"format": "IFC4", "category": "facelinework", "count": 2}]));
+    assert_eq!(data(&plain), data(&drawn));
+}
+
+#[test]
 fn the_project_exports_as_ifc4x3_with_the_attributes_it_added() {
     // The sample house, furnished: its families' shapes are meshes, each a point list.
     let mut s = Session::new();
