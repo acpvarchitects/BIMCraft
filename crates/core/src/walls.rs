@@ -8,8 +8,11 @@
 use std::f64::consts::{PI, TAU};
 
 mod compound;
+pub mod fit_cloud;
 mod index;
 pub(crate) mod profile;
+pub mod shape;
+mod shape_points;
 pub(crate) mod slant;
 pub mod sweep_ends;
 pub mod sweeps;
@@ -233,6 +236,79 @@ pub fn faces_at(m: &Model, w: &Wall, z: Option<f64>) -> (f64, f64) {
             (ext * wide + d, int * wide + d)
         }
         _ => (ext, int),
+    }
+}
+
+/// A wall's exterior and interior faces at height `z`: [`faces`], each moved by its shape there ([`shape`]).
+pub fn shaped_faces_at(m: &Model, w: &Wall, z: f64) -> (f64, f64) {
+    let (ext, int) = faces(m, w);
+    match shape::Shaper::of(m, w) {
+        Some(s) => (s.offset(ext, z), s.offset(int, z)),
+        None => (ext, int),
+    }
+}
+
+/// Whether any wall of `m` has a shaped face: if none does, every wall is as its prisms make it.
+pub(crate) fn any_shaped(m: &Model) -> bool {
+    match m.derived.made(&m.elements) {
+        Some(look) => look.any_shaped(),
+        None => m.elements.values().any(|e| matches!(e, Element::Wall(w) if !w.shape.is_empty())),
+    }
+}
+
+/// Wall `id`'s deformation, its caps joined to the walls `keep` keeps: if it is shaped, or ends on the face of one that is.
+pub(crate) fn shaper(m: &Model, id: Id, index: Option<&Index>, keep: &impl Fn(&Wall) -> bool) -> Option<shape::Shaper> {
+    if !any_shaped(m) {
+        return None;
+    }
+    shape::Shaper::of_id(m, id, index, keep)
+}
+
+/// `ring` (wall `id`'s outline or a layer's band, in plan) as it lies at height `z`: of a shaped wall, or one ending on a
+/// shaped wall's face, its faces, layers and ends where their shapes put them there; of any other, as it is.
+pub(crate) fn at_height(m: &Model, id: Id, ring: Vec<P2>, z: f64, index: Option<&Index>) -> Vec<P2> {
+    at_height_filtered(m, id, ring, z, index, &|_| true)
+}
+
+/// [`at_height`], the wall's caps joined only to the walls `keep` keeps (as `ring` was made).
+pub(crate) fn at_height_filtered(
+    m: &Model,
+    id: Id,
+    ring: Vec<P2>,
+    z: f64,
+    index: Option<&Index>,
+    keep: &impl Fn(&Wall) -> bool,
+) -> Vec<P2> {
+    match shaper(m, id, index, keep) {
+        Some(s) => s.ring(&ring, z),
+        None => ring,
+    }
+}
+
+/// Wall `id`'s `prisms` as closed triangles each, its faces (and ends) following their shapes; none for a wall neither shaped
+/// nor ending on one.
+pub(crate) fn shaped_meshes(m: &Model, id: Id, prisms: &[Prism], index: Option<&Index>) -> Option<Vec<Vec<[[f64; 3]; 3]>>> {
+    let s = shaper(m, id, index, &|_| true)?;
+    Some(prisms.iter().map(|p| s.mesh(&p.ring, p.bottom, p.top)).collect())
+}
+
+/// Wall `id`'s volume, mm³: its solid's, with or without its openings, shaped or not.
+pub fn volume(m: &Model, id: Id, openings: bool) -> f64 {
+    volume_in(m, id, openings, None)
+}
+
+/// [`volume`], the walls' joins and openings found through `index` when there is one.
+pub(crate) fn volume_in(m: &Model, id: Id, openings: bool, index: Option<&Index>) -> f64 {
+    if openings && m.wall(id).is_some_and(|w| w.shape.has_points()) {
+        let voids = host_voids_in(m, id, index);
+        if !voids.is_empty() {
+            return crate::view3d::net_wall_body_volume(m, id, index, &voids);
+        }
+    }
+    let ps = prisms_in(m, id, openings, index);
+    match shaped_meshes(m, id, &ps, index) {
+        Some(meshes) => meshes.iter().map(|t| shape::volume(t)).sum(),
+        None => ps.iter().map(prism_volume).sum(),
     }
 }
 
@@ -647,7 +723,7 @@ pub fn cap(m: &Model, id: Id, at_end: bool) -> Vec<P2> {
     cap_in(m, id, at_end, None)
 }
 
-fn cap_in(m: &Model, id: Id, at_end: bool, index: Option<&Index>) -> Vec<P2> {
+pub(crate) fn cap_in(m: &Model, id: Id, at_end: bool, index: Option<&Index>) -> Vec<P2> {
     end_geometry(m, id, at_end, index, &|_| true, None).outline
 }
 
@@ -655,12 +731,26 @@ fn cap_in(m: &Model, id: Id, at_end: bool, index: Option<&Index>) -> Vec<P2> {
 struct WallEnd {
     outline: Vec<P2>,
     butt: Option<compound::Butt>,
+    /// The neighbours' face lines its first and last corners lie on (a point and the way the line runs), where a neighbour's
+    /// face made the corner: a shaped face moved past the corner ends on that line.
+    lines: [Option<(P2, P2)>; 2],
+    /// The wall it ends on, through its face: that wall's id, and whether it meets its exterior face (the one to its left).
+    on: Option<(Id, bool)>,
 }
 
 impl WallEnd {
     fn plain(outline: Vec<P2>) -> Self {
-        Self { outline, butt: None }
+        Self { outline, butt: None, lines: [None, None], on: None }
     }
+}
+
+/// Wall `id`'s cap at its start (or end), joined only to walls `keep` keeps, with the neighbours' face lines its corners lie
+/// on and the wall it ends on, through its face, if it does: what a shaped wall's deformation slides along.
+pub(crate) type CapInfo = (Vec<P2>, [Option<(P2, P2)>; 2], Option<(Id, bool)>);
+
+pub(crate) fn cap_info(m: &Model, id: Id, at_end: bool, index: Option<&Index>, keep: &impl Fn(&Wall) -> bool) -> CapInfo {
+    let e = end_geometry(m, id, at_end, index, keep, None);
+    (e.outline, e.lines, e.on)
 }
 
 /// [`cap`] and how a compound corner shares it, joined only to walls `keep` keeps.
@@ -752,10 +842,21 @@ fn end_geometry(m: &Model, id: Id, at_end: bool, index: Option<&Index>, keep: &i
         geom::line_intersection(face, face + me.way, other, other + other_way)
             // A face crossing exactly at the thickness can round just past it.
             .filter(|c| (*c - hub).dot(me.way).abs() <= limit + 1e-6)
-            .unwrap_or(face)
     };
     let (cw, ccw) = (meet(me.cw, prev.ccw, prev.way), meet(me.ccw, next.cw, next.way));
-    WallEnd::plain(if through { vec![cw, ccw] } else { vec![cw, hub, ccw] })
+    let lines = [cw.map(|_| (prev.ccw, prev.way)), ccw.map(|_| (next.cw, next.way))];
+    let (cw, ccw) = (cw.unwrap_or(me.cw), ccw.unwrap_or(me.ccw));
+    if through {
+        // The wall it ends on, and which of its faces it meets: the one on the side it leaves toward.
+        let on = arms.iter().find(|a| a.id != id && arms.iter().filter(|b| b.id == a.id).count() == 2).and_then(|a| {
+            let o = m.wall(a.id)?;
+            let ax = Axis::of(o);
+            let (s, _) = ax.project(node);
+            Some((a.id, me.way.dot(ax.tangent(s).perp()) > 0.0))
+        });
+        return WallEnd { outline: vec![cw, ccw], butt: None, lines: [None, None], on };
+    }
+    WallEnd { outline: vec![cw, hub, ccw], butt: None, lines, on: None }
 }
 
 /// [`cap`] at height `z`: joined only to the walls standing there. Where a wall it mitres with stops below (or starts
@@ -1214,6 +1315,46 @@ pub fn top_at(m: &Model, w: &Wall, s: f64) -> f64 {
     bounds(m, w).1.at(Axis::of(w).at(s, centre(m, w)))
 }
 
+/// Sample both edges of a wall side, preparing any attached roof or floor planes just once for the whole outline.
+pub(crate) fn side_heights(m: &Model, w: &Wall, off: f64) -> impl Fn(f64) -> (f64, f64) + use<> {
+    let (base, top) = bounds(m, w);
+    let axis = Axis::of(w);
+    move |u| {
+        let p = axis.at(u, off);
+        (base.at(p), top.at(p))
+    }
+}
+
+/// A wall's base under the point `s` mm along its location line and `off` mm to its left: on a face, where that face's
+/// bottom edge is when what it stands on slopes.
+pub fn base_at_offset(m: &Model, w: &Wall, s: f64, off: f64) -> f64 {
+    bounds(m, w).0.at(Axis::of(w).at(s, off))
+}
+
+/// A wall's top over the point `s` mm along its location line and `off` mm to its left ([`base_at_offset`]).
+pub fn top_at_offset(m: &Model, w: &Wall, s: f64, off: f64) -> f64 {
+    bounds(m, w).1.at(Axis::of(w).at(s, off))
+}
+
+/// `ring`, in plan, under a wall's top (with `top`) or over its base: cut where what it is attached to changes plane, each
+/// part with the plane it lies in there.
+pub(crate) fn wall_cap(m: &Model, w: &Wall, ring: Vec<P2>, top: bool) -> Vec<(Vec<P2>, Plane)> {
+    let (base, up) = bounds(m, w);
+    if top { up.parts(ring) } else { base.parts(ring) }
+}
+
+/// [`wall_cap`] for a column: its top or its base over `ring`.
+pub(crate) fn column_cap(m: &Model, col: &crate::model::Column, ring: Vec<P2>, top: bool) -> Vec<(Vec<P2>, Plane)> {
+    let (base, up) = column_bounds(m, col);
+    if top { up.parts(ring) } else { base.parts(ring) }
+}
+
+/// A column's base and top over the point `q`, as what it is attached to puts them.
+pub(crate) fn column_base_top_at(m: &Model, col: &crate::model::Column, q: P2) -> (f64, f64) {
+    let (base, up) = column_bounds(m, col);
+    (base.at(q), up.at(q))
+}
+
 /// Along the line `off` mm to the left of straight wall `w`'s location line, from `s0` to `s1`: its base (with `top`, its
 /// top) as straight pieces `[from, to, height at from, height at to]`, in order, a new one wherever it changes plane.
 pub(crate) fn profile(m: &Model, w: &Wall, top: bool, off: f64, s0: f64, s1: f64) -> Vec<[f64; 4]> {
@@ -1367,12 +1508,18 @@ pub fn prisms(m: &Model, id: Id, openings: bool) -> Vec<Prism> {
 }
 
 pub(crate) fn prisms_in(m: &Model, id: Id, openings: bool, index: Option<&Index>) -> Vec<Prism> {
-    prisms_holed(m, id, openings, true, index)
+    prisms_holed(m, id, if openings { OpeningPrisms::Cut } else { OpeningPrisms::Gross }, index)
 }
 
 /// [`prisms_in`], every opening its rectangle, voids or none: what stands where cutting by the voids fails.
 pub(crate) fn prisms_rect_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Prism> {
-    prisms_holed(m, id, true, false, index)
+    prisms_holed(m, id, OpeningPrisms::CutRect, index)
+}
+
+/// The entire wall in closed pieces split at its openings. A consumer subtracting an opening can remove a whole
+/// piece rather than intersect a large tessellation.
+pub(crate) fn prisms_partitioned_at_openings(m: &Model, id: Id) -> Vec<Prism> {
+    prisms_holed(m, id, OpeningPrisms::Partition, None)
 }
 
 /// The doors and windows in wall `id`, in order of id: the openings `index` lists in it, or the wall's referrers in the
@@ -1402,7 +1549,28 @@ pub(crate) fn host_voids_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Vec
     out
 }
 
-fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&Index>) -> Vec<Prism> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpeningPrisms {
+    Gross,
+    Cut,
+    CutRect,
+    Partition,
+}
+
+/// Along-wall cuts shared by the wall body and the end chords of a surveyed arc.
+pub(crate) fn body_stations(w: &Wall, jambs: impl Iterator<Item = f64>) -> Vec<f64> {
+    let axis = Axis::of(w);
+    let len = axis.length();
+    let mut cuts = axis.stations(0.0, len);
+    cuts.extend(jambs.filter(|s| *s > 0.0 && *s < len));
+    // An edited profile turns at its corners: each stretch between two has its own bottom and top.
+    cuts.extend(profile::stations(w).into_iter().filter(|s| *s > 0.0 && *s < len));
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    cuts
+}
+
+fn prisms_holed(m: &Model, id: Id, openings: OpeningPrisms, index: Option<&Index>) -> Vec<Prism> {
     let Some(w) = m.wall(id) else { return Vec::new() };
     let guid = m.guid(id);
     let axis = Axis::of(w);
@@ -1410,11 +1578,11 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
     let len = axis.length();
     // The openings: along the wall, and up it; one whose voids cut the wall leaves its rectangle to them.
     let candidates: Box<dyn Iterator<Item = &Element> + '_> =
-        if !openings { Box::new(std::iter::empty()) } else { openings_of(m, id, index) };
+        if openings == OpeningPrisms::Gross { Box::new(std::iter::empty()) } else { openings_of(m, id, index) };
     let holes: Vec<Hole> = candidates
         .filter_map(|e| match e {
             Element::Door(o) | Element::Window(o) if o.host == guid => {
-                if voided && !m.opening_voids_local(e).is_empty() {
+                if openings == OpeningPrisms::Cut && !m.opening_voids_local(e).is_empty() {
                     return None;
                 }
                 hole(m, w, e, o)
@@ -1422,12 +1590,7 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
             _ => None,
         })
         .collect();
-    let mut cuts = axis.stations(0.0, len);
-    cuts.extend(holes.iter().flat_map(|h| [h.s0, h.s1]).filter(|s| *s > 0.0 && *s < len));
-    // An edited profile turns at its corners: each stretch between two has its own bottom and top.
-    cuts.extend(profile::stations(w).into_iter().filter(|s| *s > 0.0 && *s < len));
-    cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let cuts = body_stations(w, holes.iter().flat_map(|h| [h.s0, h.s1]));
     let (start, end) = (cap_in(m, id, false, index), cap_in(m, id, true, index));
     // Where a wall it joins stops within its height, its ends change there: each band of height its own caps.
     let bands = cap_heights(m, id, index);
@@ -1450,6 +1613,9 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
         // Up from its base to its top, past the openings over its middle.
         let mid = (a + b) / 2.0;
         let mut gaps: Vec<(f64, f64)> = holes.iter().filter(|h| h.s0 <= mid && mid <= h.s1).map(|h| (h.bottom, h.top)).collect();
+        if openings == OpeningPrisms::Partition {
+            gaps = gaps.into_iter().flat_map(|(lo, hi)| [(lo, lo), (hi, hi)]).collect();
+        }
         if ends {
             // A band's edge is a gap of no height, but for one within an opening, which is no wall at all.
             let open = |z: f64| gaps.iter().any(|(g0, g1)| *g0 <= z && z <= *g1);
@@ -1457,6 +1623,9 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
             gaps.extend(edges.into_iter().map(|z| (z, z)));
         }
         gaps.sort_by(|x, y| x.0.total_cmp(&y.0));
+        if openings == OpeningPrisms::Partition {
+            gaps.dedup();
+        }
         if !w.profile.is_empty() {
             // Each stretch the profile covers here, from its edge below to its edge above, less the openings. At its ends, each
             // band of height between where the walls it joins stop has its own caps: the band's limits are gaps too.
@@ -1523,7 +1692,10 @@ fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
                     for (part, bottom, top) in pieces {
                         // Only where it has some height.
                         let part = geom::clip(&part, |q| top.at(q) - bottom.at(q));
-                        if part.len() >= 3 && geom::area(&part).abs() > 1.0 {
+                        if part.len() >= 3
+                            && geom::area(&part).abs() > 1.0
+                            && (openings != OpeningPrisms::Partition || part.iter().any(|q| top.at(*q) - bottom.at(*q) > 1e-6))
+                        {
                             out.push(Prism { ring: part, bottom, top, curve });
                         }
                     }

@@ -44,23 +44,23 @@ pub struct PlanKept {
 }
 
 /// Plan `how` of `m`, and what is kept of it: drawn again from `kept` where that is a draw of the same plan, else whole.
-pub(crate) fn draw_kept(m: &Arc<Model>, how: How, kept: Option<PlanKept>) -> (Drawing, PlanKept) {
-    let found = kept.filter(|k| k.how == how && !k.raw.whole).and_then(|k| again(m, k));
+pub(super) fn draw_kept(m: &Arc<Model>, how: How, kept: Option<PlanKept>, overlays: PlanOverlays) -> (Drawing, PlanKept) {
+    let found = kept.filter(|k| k.how == how && !k.raw.whole && overlays.is_empty()).and_then(|k| again(m, k, &overlays));
     #[cfg(test)]
     let again = found.is_some();
     let (raw, boxes) = match found {
         Some(found) => found,
         None => {
-            let raw = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, None);
+            let raw = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, None, &overlays);
             let boxes = boxes_of(m, &raw, None);
             (raw, boxes)
         }
     };
-    let d = plan_finish(m, how.key, how.up, how.titled, raw.d.copy(), &raw.underlay);
+    let d = plan_finish(m, how.key, how.up, how.titled, raw.d.copy(), &raw.underlay, &overlays);
     // Its twin, which tests hold it to: the whole plan drawn again.
     #[cfg(test)]
     if again {
-        let whole = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, None);
+        let whole = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, None, &overlays);
         for ((a, x), (b, y)) in raw.outlines.iter().zip(&whole.outlines) {
             assert!(a == b && x == y, "a plan drawn again has another outline of {a} ({b}): {x:?} / {y:?}");
         }
@@ -70,7 +70,7 @@ pub(crate) fn draw_kept(m: &Arc<Model>, how: How, kept: Option<PlanKept>) -> (Dr
         assert_eq!(raw.elements, whole.elements, "a plan drawn again looks at other elements than the whole plan drawn again");
         assert_eq!(raw.underlay, whole.underlay, "a plan drawn again has another underlay");
         assert_eq!(boxes, whole_boxes, "a plan drawn again keeps other boxes than the whole plan's");
-        let whole = plan_finish(m, how.key, how.up, how.titled, whole.d, &whole.underlay);
+        let whole = plan_finish(m, how.key, how.up, how.titled, whole.d, &whole.underlay, &overlays);
         if let Some(i) = first_difference(&d, &whole) {
             let say = |d: &Drawing, raw: &Drawing| {
                 let kind = |p: Option<&Prim>| match p {
@@ -95,7 +95,7 @@ pub(crate) fn draw_kept(m: &Arc<Model>, how: How, kept: Option<PlanKept>) -> (Dr
                     raw.drawers.get(i)
                 )
             };
-            let whole_raw = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, None);
+            let whole_raw = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, None, &overlays);
             let mut wr = whole_raw.d;
             wr.mark();
             for j in i.saturating_sub(6)..i + 6 {
@@ -258,7 +258,7 @@ fn boxes_of(m: &Model, raw: &Raw, only: Option<&HashSet<Id>>) -> BTreeMap<Id, [f
 }
 
 /// `kept` drawn again for `m`, with the boxes of what it looks at; none where it must be drawn whole.
-fn again(m: &Arc<Model>, kept: PlanKept) -> Option<(Raw, BTreeMap<Id, [f64; 4]>)> {
+fn again(m: &Arc<Model>, kept: PlanKept, overlays: &PlanOverlays) -> Option<(Raw, BTreeMap<Id, [f64; 4]>)> {
     let PlanKept { model: before, how, raw: mut old, mut boxes, .. } = kept;
     let changed = match m.changed_since(&before) {
         crate::ids::Changed::Ids(ids) => ids,
@@ -330,7 +330,7 @@ fn again(m: &Arc<Model>, kept: PlanKept) -> Option<(Raw, BTreeMap<Id, [f64; 4]>)
         let only_set: HashSet<Id> = only.iter().copied().collect();
         base.only.clone_from(&only_set);
         let redraw = Redraw { elements, only: only_set, outlines, coloured, under: again_under, base: Some(&mut base) };
-        let new = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, Some(redraw));
+        let new = plan_raw(m, how.key, how.view, how.up, how.k, how.n, true, how.near, Some(redraw), overlays);
         if new.whole || (coloured || !new.coloured.is_empty()) != !old.coloured.is_empty() {
             return None;
         }

@@ -80,3 +80,9 @@ fn a_chord_names_the_action_it_runs() {
         }
     }
 }
+
+#[test]
+fn the_alternate_spelling_of_colour_fill_is_a_command_name_only() {
+    assert_eq!(engine::find("Color_Fill").map(|c| c.id), Some("colour_fill"));
+    assert!(target("color_fill").is_none());
+}

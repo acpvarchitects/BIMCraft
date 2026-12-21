@@ -132,6 +132,35 @@ fn the_format_list_offers_what_the_view_can_be_written_as_and_a_model_format_wri
 }
 
 #[test]
+fn ifc_omission_is_reported_by_the_export_dialog_and_save() {
+    let mut h = app(SAMPLE);
+    let model = &h.state().session.model;
+    let host = *model.elements.iter().find(|(_, e)| e.category() == "wall").unwrap().0;
+    h.state_mut()
+        .session
+        .execute(
+            "face_linework",
+            &json!({"host": host, "face": "exterior", "curves": [{"start": [50, 150], "end": [200, 150]}], "style": "Thin Lines"}),
+        )
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    h.state_mut().open_export(Some("ifc"));
+    h.run();
+    press(&mut h, "Export…");
+    let to = dir.path().join("export.ifc");
+    answer(&mut h, &to);
+    until(&mut h, |app| !app.exporting());
+    let says_what_was_left_out = |app: &BimApp| {
+        assert!(!app.status.error, "{}", app.status.text);
+        assert!(app.status.text.contains("Left out: 1 Face Linework (IFC4)."), "{}", app.status.text);
+    };
+    assert!(to.is_file());
+    says_what_was_left_out(h.state());
+    assert!(h.state_mut().save_to(&dir.path().join("save.ifc")));
+    says_what_was_left_out(h.state());
+}
+
+#[test]
 fn a_custom_region_is_drawn_in_the_plan_while_the_dialog_steps_aside_and_the_export_holds_only_it() {
     let mut h = app(SAMPLE);
     h.state_mut().open_export(Some("dxf"));

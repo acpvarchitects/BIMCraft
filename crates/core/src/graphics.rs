@@ -20,6 +20,8 @@ use crate::pen::{MAX_PEN, Pen};
 use crate::render::{Drawing, Part, Prim, Rgb};
 use crate::schedule;
 
+pub mod colour_fill;
+
 #[cfg(test)]
 mod category_tests;
 #[cfg(test)]
@@ -33,7 +35,7 @@ pub use parts::{PartsVisibility, Theme};
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 50] = [
+pub const MODEL: [&str; 53] = [
     "wall",
     "floor",
     "ceiling",
@@ -84,6 +86,9 @@ pub const MODEL: [&str; 50] = [
     "railing",
     "roof",
     "site",
+    "surveyarea",
+    "facelinework",
+    "faceimage",
 ];
 /// What every family component is, named as a whole: an override, a view filter, a view template or a schedule that names
 /// `component` means every one of [`COMPONENTS`], as it did when they were one row. It is no row of Visibility/Graphics or
@@ -765,6 +770,11 @@ pub struct Graphics {
     /// holds a Parts Visibility holds the theme of its views with it, one or none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<Theme>,
+    /// What it colours by value, by category: each element of the category filled in the colour of what it holds of one
+    /// field, with a legend ([`colour_fill::ColourFill`]). A view template that controls [`Group::ColourFills`] says which
+    /// fields and colours, and whether each legend shows; where a legend stands stays each view's own.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colour_fills: BTreeMap<String, colour_fill::ColourFill>,
 }
 
 /// Which north a plan has up, as Revit's view Orientation: Project North (the model's y), or True North (the active
@@ -842,6 +852,9 @@ impl Graphics {
             g.parts_visibility = t.graphics.parts_visibility;
             g.theme = t.graphics.theme.clone();
         }
+        if t.controls.contains(&Group::ColourFills) {
+            g.colour_fills = followed_fills(&t.graphics.colour_fills, &self.colour_fills);
+        }
         std::borrow::Cow::Owned(g)
     }
 
@@ -859,6 +872,12 @@ impl Graphics {
         m.view_templates.get(name)?.controls.contains(&group).then_some(name)
     }
 
+    /// Whether the view colours elements by value, including any scheme from its template.
+    pub(crate) fn has_colour_fills(&self, m: &Model) -> bool {
+        self.controlled_by(m, Group::ColourFills)
+            .map_or_else(|| !self.colour_fills.is_empty(), |name| !m.view_templates[name].graphics.colour_fills.is_empty())
+    }
+
     /// Whether it hides and overrides nothing: its scale and detail level change what the drawing code draws, not what a
     /// view's [`Look`] says to leave out.
     fn draws_as_is(&self) -> bool {
@@ -867,6 +886,7 @@ impl Graphics {
             && self.filters.is_empty()
             && self.elements.is_empty()
             && self.options.is_empty()
+            && self.colour_fills.is_empty()
     }
 
     /// Whether a 3D view with these graphics draws category `c`: as [`Graphics::hides`] says, and one of [`OFF_IN_3D`] only
@@ -957,6 +977,12 @@ impl Graphics {
         }
         for o in self.categories.values().chain(self.elements.values()).chain(self.filters.iter().map(|a| &a.over)) {
             o.check_patterns(m)?;
+        }
+        for (c, fill) in &self.colour_fills {
+            if !colour_fill::category(c) {
+                return Err(format!("`{c}` is no category a view colours by value; it colours {}", colour_fill::categories().join(", ")));
+            }
+            fill.check("the view", c)?;
         }
         if self.layers.len() > crate::cad::MAX_CADS || self.layers.values().any(|l| l.len() > crate::model::MAX_HIDDEN) {
             return Err(format!(
@@ -1096,10 +1122,14 @@ pub enum Group {
     BackgroundGrid,
     /// How a plan shows stairs, on the level below them, their own and the level above.
     Stairs,
+    /// What it colours by value, by which field and in which colours, and whether each legend shows (where it stands is
+    /// the view's own).
+    #[serde(rename = "colour_fills")]
+    ColourFills,
 }
 
 impl Group {
-    pub const ALL: [Group; 10] = [
+    pub const ALL: [Group; 11] = [
         Group::Categories,
         Group::Filters,
         Group::Range,
@@ -1110,6 +1140,7 @@ impl Group {
         Group::Style,
         Group::BackgroundGrid,
         Group::Stairs,
+        Group::ColourFills,
     ];
 }
 
@@ -1264,6 +1295,7 @@ pub fn check_followed(m: &Model, old: &Element, new: &Element) -> Result<(), Str
             "its parts visibility and theme follow view template `{name}`; change the template, or unfollow it (`template: null`)"
         ));
     }
+    follows(Group::ColourFills, only_legends_moved(&t.graphics.colour_fills, &a.colour_fills, &b.colour_fills), "colour fills")?;
     if let (Element::Level(x), Element::Level(y)) = (old, new) {
         follows(Group::Range, x.view_range == y.view_range, "view range")?;
     }
@@ -1271,6 +1303,37 @@ pub fn check_followed(m: &Model, old: &Element, new: &Element) -> Result<(), Str
         follows(Group::Range, x.view_range == y.view_range, "view range")?;
     }
     Ok(())
+}
+
+/// The colour fills a view draws while it follows a template's `followed`: the template's, each legend where the view's
+/// `own` fill of that category places it, or where the template's does when the view places none; and none where the
+/// template's is off.
+pub fn followed_fills(
+    followed: &BTreeMap<String, colour_fill::ColourFill>,
+    own: &BTreeMap<String, colour_fill::ColourFill>,
+) -> BTreeMap<String, colour_fill::ColourFill> {
+    followed
+        .iter()
+        .map(|(c, f)| {
+            let legend = f.legend.map(|at| own.get(c).and_then(|o| o.legend).unwrap_or(at));
+            (c.clone(), colour_fill::ColourFill { legend, ..f.clone() })
+        })
+        .collect()
+}
+
+/// Whether a following view's own colour fills going from `was` to `now` changed no more than it may while it follows
+/// `followed`: where its legends stand, and a category's scheme only to the template's (where a view keeps its legend's
+/// place).
+fn only_legends_moved(
+    followed: &BTreeMap<String, colour_fill::ColourFill>,
+    was: &BTreeMap<String, colour_fill::ColourFill>,
+    now: &BTreeMap<String, colour_fill::ColourFill>,
+) -> bool {
+    let scheme = |f: Option<&colour_fill::ColourFill>| f.map(|f| (f.by.clone(), f.colors.clone()));
+    was.keys().chain(now.keys()).all(|c| {
+        let after = scheme(now.get(c));
+        after == scheme(was.get(c)) || (after.is_some() && after == scheme(followed.get(c)))
+    })
 }
 
 /// The graphics element `e` holds, if it is a view.
@@ -1354,6 +1417,8 @@ pub struct Look {
     unframed_floors: bool,
     /// Roofs > Framing hidden: a framed roof's structure layer is drawn in place of its members.
     unframed_roofs: bool,
+    /// How far right and down from a 3D view's picture's top left corner its legends reach, px: what fitting it leaves free.
+    legend_room: (f64, f64),
 }
 
 /// The bits of the stair parts graphics `g` hides; with none, those off unless shown.
@@ -1500,7 +1565,11 @@ impl Look {
             _ => Seen::ThreeD,
         };
         let forms = crate::family::visibility::FormView { seen, ..look.forms };
-        Look { section: m.section_box(view), display, forms, fade: Fade::of(m), ..look }
+        let legend_room = match m.elements.get(view) {
+            Some(Element::View3D(_)) => m.elements.id(view).map_or((0.0, 0.0), |v| crate::render::legends_reach_3d(m, v)),
+            _ => (0.0, 0.0),
+        };
+        Look { section: m.section_box(view), display, forms, fade: Fade::of(m), legend_room, ..look }
     }
 
     /// How it looks at a family's forms, and at what detail (F8).
@@ -1550,6 +1619,11 @@ impl Look {
     /// Whether it draws a framed roof's structure layer in place of its members: Roofs > Framing hidden.
     pub fn unframed_roofs(&self) -> bool {
         self.unframed_roofs
+    }
+
+    /// How far right and down from a 3D view's picture's top left corner its colour fills' legends reach, px.
+    pub fn legend_room(&self) -> (f64, f64) {
+        self.legend_room
     }
 
     /// How a 3D view draws its edges and shadows: its Graphic Display Options.
@@ -1623,10 +1697,16 @@ impl Look {
     pub(crate) fn made(m: &Model, own: &Graphics) -> Look {
         let g = own.resolved(m);
         let mut look = Look::bare(m, own, &g);
-        // Nothing to look for: no graphics of its own, and nothing in the project phased or in an option.
+        // The full element pass can be skipped if there are no graphics overrides, phases or options.
         if !Look::looks_at_each(m, own) {
+            hide_face_drawings(m, g.detail, face_drawing_ids(m), Arc::make_mut(&mut look.hidden), &BTreeSet::new());
             return look;
         }
+        let filled: BTreeMap<Id, [u8; 3]> = g
+            .colour_fills
+            .iter()
+            .flat_map(|(c, fill)| colour_fill::coloured(m, c, fill).into_iter().map(|(id, (_, colour))| (id, colour)))
+            .collect();
         let each = Each::of(m, &g);
         let (mut hidden, mut paint, mut sub_paint, mut plain) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new(), BTreeSet::new());
         let mut into = Into { hidden: &mut hidden, paint: &mut paint, sub_paint: &mut sub_paint, plain: &mut plain };
@@ -1635,7 +1715,7 @@ impl Look {
             if let Element::Part(p) = e {
                 building_parts.push((id, p));
             } else {
-                each.put(m, &g, id, e, &mut into);
+                each.put(m, &g, id, e, filled.get(&id).copied(), &mut into);
             }
         }
         look.linked = m.elements.keys().next_back().is_some_and(|id| crate::link::is_linked(*id));
@@ -1643,6 +1723,16 @@ impl Look {
         look.building_parts = !building_parts.is_empty();
         if look.building_parts {
             look.parts(m, &g, &building_parts, &each.applied);
+        }
+        let mut drawings = face_drawing_ids(m).peekable();
+        if drawings.peek().is_some() {
+            // Show Parts can leave the host's face represented by visible parts alone.
+            let represented = if g.parts_visibility == Some(PartsVisibility::Parts) {
+                building_parts.iter().filter(|(id, _)| look.shows(*id)).map(|(_, p)| p.host).collect()
+            } else {
+                BTreeSet::new()
+            };
+            hide_face_drawings(m, g.detail, drawings, Arc::make_mut(&mut look.hidden), &represented);
         }
         look
     }
@@ -1654,12 +1744,20 @@ impl Look {
         if looked != Look::looks_at_each(m, own) {
             return None;
         }
-        if !looked {
-            return Some(self.clone());
-        }
         let g = own.resolved(m);
+        let drawings: BTreeSet<Id> = face_drawing_ids(m).collect();
+        let changed = ids.union(&drawings);
+        if !looked {
+            let mut look = self.clone();
+            let hidden = Arc::make_mut(&mut look.hidden);
+            for id in changed {
+                hidden.remove(id);
+            }
+            hide_face_drawings(m, g.detail, drawings.iter().copied(), hidden, &BTreeSet::new());
+            return Some(look);
+        }
         // An edited part can affect its host's visibility and the palette of every other part.
-        if self.building_parts || parts::any(m) || !g.filters.is_empty() {
+        if self.building_parts || parts::any(m) || !g.filters.is_empty() || !g.colour_fills.is_empty() {
             return None;
         }
         let each = Each::of(m, &g);
@@ -1670,20 +1768,21 @@ impl Look {
             Arc::make_mut(&mut look.sub_paint),
             Arc::make_mut(&mut look.plain),
         );
-        for &id in ids {
+        for &id in changed.clone() {
             hidden.remove(&id);
             paint.remove(&id);
             plain.remove(&id);
         }
         if !sub_paint.is_empty() {
-            sub_paint.retain(|(owner, _), _| !ids.contains(owner));
+            sub_paint.retain(|(owner, _), _| !ids.contains(owner) && !drawings.contains(owner));
         }
         let mut into = Into { hidden, paint, sub_paint, plain };
-        for &id in ids {
+        for &id in changed {
             if let Some(e) = m.elements.get(id) {
-                each.put(m, &g, id, e, &mut into);
+                each.put(m, &g, id, e, None, &mut into);
             }
         }
+        hide_face_drawings(m, g.detail, drawings.iter().copied(), hidden, &BTreeSet::new());
         look.linked = m.elements.keys().next_back().is_some_and(|id| crate::link::is_linked(*id));
         Some(look)
     }
@@ -1880,6 +1979,36 @@ impl Look {
     }
 }
 
+fn face_drawing_ids(m: &Model) -> impl Iterator<Item = Id> {
+    m.rare("surveyarea").into_iter().chain(m.rare("facelinework")).chain(m.rare("faceimage"))
+}
+
+/// Face drawings follow their host's visibility, including hosts represented by visible parts. Linework has its own
+/// minimum detail.
+fn hide_face_drawings(
+    m: &Model,
+    detail: Detail,
+    drawings: impl Iterator<Item = Id>,
+    hidden: &mut BTreeSet<Id>,
+    represented: &BTreeSet<Guid>,
+) {
+    for id in drawings {
+        let host = match m.elements.get(id) {
+            Some(Element::FaceLinework(a)) if detail < a.detail => {
+                hidden.insert(id);
+                continue;
+            }
+            Some(Element::FaceLinework(a)) => a.host,
+            Some(Element::FaceImage(a)) => a.host,
+            Some(Element::SurveyArea(a)) => a.host,
+            _ => continue,
+        };
+        if !represented.contains(&host) && m.elements.id(host).is_none_or(|id| hidden.contains(&id)) {
+            hidden.insert(id);
+        }
+    }
+}
+
 /// What a look writes of each element into.
 struct Into<'a> {
     hidden: &'a mut BTreeSet<Id>,
@@ -1908,7 +2037,7 @@ impl<'a> Each<'a> {
     }
 
     /// What graphics `g` say of element `id`, `e`, written into `look`.
-    fn put(&self, m: &Model, g: &Graphics, id: Id, e: &Element, look: &mut Into) {
+    fn put(&self, m: &Model, g: &Graphics, id: Id, e: &Element, fill: Option<[u8; 3]>, look: &mut Into) {
         let linked = crate::link::is_linked(id);
         let cat = category_of(m, e);
         if !drawn(cat) {
@@ -1965,7 +2094,11 @@ impl<'a> Each<'a> {
             }
             over
         };
-        let category = g.categories.get(cat).map_or(all.clone(), |c| c.over(&all));
+        let mut category = g.categories.get(cat).map_or(all.clone(), |c| c.over(&all));
+        // A colour fill sits over the category's fills, under the filters and element override.
+        if let Some(colour) = fill {
+            (category.projection.fill, category.cut.fill) = (Some(colour), Some(colour));
+        }
         // A subcategory's row, over its category's: what its lines are drawn with where it says something.
         for s in subcategories(cat) {
             if let Some(row) = g.categories.get(s.key) {
@@ -2955,7 +3088,19 @@ mod tests {
         let r = run(&mut s, "template", json!({"name": "Presentation", "from": "Level 1"}));
         assert_eq!(
             r["controls"],
-            json!(["categories", "filters", "range", "phase", "options", "scale", "detail", "style", "background_grid", "stairs"])
+            json!([
+                "categories",
+                "filters",
+                "range",
+                "phase",
+                "options",
+                "scale",
+                "detail",
+                "style",
+                "background_grid",
+                "stairs",
+                "colour_fills"
+            ])
         );
         assert_eq!((r["hidden"].clone(), r["categories"]["wall"]["cut"]["color"].clone()), (json!(["grid"]), json!([200, 0, 0])));
         assert!(!owned(&plan(&s, 100001), grid).is_empty() && lines(&plan(&s, 100001), up).iter().all(|l| l.1 != RED));
@@ -2969,7 +3114,19 @@ mod tests {
             (
                 json!("Presentation"),
                 json!(["grid"]),
-                json!(["categories", "filters", "range", "phase", "options", "scale", "detail", "style", "background_grid", "stairs"])
+                json!([
+                    "categories",
+                    "filters",
+                    "range",
+                    "phase",
+                    "options",
+                    "scale",
+                    "detail",
+                    "style",
+                    "background_grid",
+                    "stairs",
+                    "colour_fills"
+                ])
             )
         );
         // Change the template, and its views follow; the view it came from doesn't.

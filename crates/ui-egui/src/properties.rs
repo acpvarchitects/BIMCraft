@@ -167,6 +167,8 @@ fn relevant(e: &Value, key: &str) -> bool {
         (_, "slope") => e["extrusion"].is_null(),
         // A floor's joists run some way only once it's framed.
         (_, "framing_angle") => !e["framing"].is_null(),
+        // A wall's variable thickness and the layer that takes it up are relevant when a face is shaped.
+        (_, "thickness_min" | "thickness_max" | "thickness_avg" | "variable_layer") => e["shape"].is_object(),
         // A datum's offsets are from its scope box's boundary: none without one.
         // (A beam's and a run's offsets of the same names are from their levels.)
         (_, "start_offset" | "end_offset") if matches!(e["category"].as_str(), Some("grid" | "level")) => !e["scope_box"].is_null(),
@@ -211,6 +213,10 @@ fn rows(category: &str) -> &'static [Row] {
             ("Dimensions", "area_m2", "Area", AreaShown),
             ("Dimensions", "openings_area_m2", msg!("Openings Area"), AreaShown),
             ("Dimensions", "radius", "Radius", LengthShown),
+            ("Dimensions", "thickness_min", msg!("Thinnest"), LengthShown),
+            ("Dimensions", "thickness_max", msg!("Thickest"), LengthShown),
+            ("Dimensions", "thickness_avg", msg!("Average Thickness"), LengthShown),
+            ("Dimensions", "variable_layer", msg!("Variable Layer"), Shown),
             (msg!("Other"), "start", msg!("Start"), Point),
             ("Other", "end", msg!("End"), Point),
             ("Dimensions", "volume_m3", "Volume", VolumeShown),
@@ -1418,6 +1424,7 @@ pub(crate) enum Subject {
     Plan(Id),
     CeilingPlan,
     View3D,
+    Unrolled,
     Schedule,
 }
 
@@ -2530,6 +2537,7 @@ impl BimApp {
             ([], _, Sheet::Plan(level)) => Subject::Plan(self.session.model.primary_plan(level, false).unwrap_or(level)),
             ([], _, Sheet::Ceiling(_)) => Subject::CeilingPlan,
             ([], _, Sheet::View3D) => Subject::View3D,
+            ([], _, Sheet::Unrolled) => Subject::Unrolled,
             // A family document's Properties are its own (`family_properties`).
             ([], _, Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..)) => Subject::Schedule,
         }
@@ -2578,7 +2586,9 @@ impl BimApp {
         let category = match self.subject() {
             Subject::Element(id) => m.elements.get(id)?.category(),
             Subject::Elements(category) | Subject::New(category) => category,
-            Subject::Mixed(_) | Subject::Plan(_) | Subject::CeilingPlan | Subject::View3D | Subject::Schedule => return None,
+            Subject::Mixed(_) | Subject::Plan(_) | Subject::CeilingPlan | Subject::View3D | Subject::Unrolled | Subject::Schedule => {
+                return None;
+            }
         };
         let ids = self.palette_ids();
         if category == "component" {
@@ -2782,7 +2792,9 @@ impl BimApp {
                 };
                 (self.view_title(Sheet::Plan(level)), vec![level], rows)
             }
-            Subject::CeilingPlan | Subject::View3D | Subject::Schedule => (self.view_title(self.sheet), Vec::new(), &[][..]),
+            Subject::CeilingPlan | Subject::View3D | Subject::Unrolled | Subject::Schedule => {
+                (self.view_title(self.sheet), Vec::new(), &[][..])
+            }
         };
         let categories = self.selection_categories();
         ui.horizontal(|ui| {
@@ -2844,6 +2856,12 @@ impl BimApp {
                 let rows: Vec<Row> = rows.iter().copied().filter(|r| !(titled && matches!(r.3, PaperSize | PaperOrientation))).collect();
                 self.parameters(ui, &model, &ids, &rows);
                 if let Subject::Element(id) = subject {
+                    match model.elements.get(id) {
+                        Some(Element::SurveyArea(area)) => self.survey_properties(ui, &model, id, area),
+                        Some(Element::FaceLinework(item)) => self.face_linework_properties(ui, &model, id, item),
+                        Some(Element::FaceImage(image)) => self.face_image_properties(ui, &model, id, image),
+                        _ => {}
+                    }
                     self.stair_turns(ui, &model, id);
                     self.stair_flights(ui, &model, id);
                     self.ramp_flights(ui, &model, id);
@@ -2866,6 +2884,9 @@ impl BimApp {
         }
         if subject == Subject::Schedule {
             self.schedule_parameters(ui);
+        }
+        if subject == Subject::Unrolled {
+            self.unrolled_graphics_properties(ui);
         }
         // A camera view picked on a plan: its camera's properties, bound to it rather than to the 3D tab's view.
         if camera_view && let Subject::Element(id) = subject {
@@ -3324,6 +3345,7 @@ impl BimApp {
             Subject::Plan(_) => ("floor plan", None),
             Subject::CeilingPlan => ("ceiling plan", None),
             Subject::View3D => ("3d view", None),
+            Subject::Unrolled => return,
             Subject::Schedule => ("schedule", None),
         };
         // A region being sketched has the type its sketch will make; one selected has its own.
@@ -3572,6 +3594,9 @@ impl BimApp {
                     if !work_plane_row(label, based) {
                         continue;
                     }
+                    if key == "variable_layer" && ids.len() != 1 {
+                        continue;
+                    }
                     let val = &v[key];
                     // A length one element hasn't got (a straight wall's radius): no row.
                     if ids.len() == 1 && matches!(kind, LengthShown | LengthIf) && val.is_null() {
@@ -3601,6 +3626,21 @@ impl BimApp {
                         _ => name,
                     };
                     match kind {
+                        Shown if key == "variable_layer" => {
+                            let said = model.wall(id).map(|w| {
+                                let layers = model.type_layers("wall", &w.type_name);
+                                let layer = layers.get(bimcraft_core::walls::shape::variable_layer(layers));
+                                let (function, material, thickness) = layer.map_or((Function::Structure, "", model.thickness(w)), |l| {
+                                    (l.function, l.material.as_str(), l.thickness)
+                                });
+                                [t(function_name(function)), material, &units.with_unit(thickness)]
+                                    .into_iter()
+                                    .filter(|s| !s.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
+                            });
+                            ui.label(RichText::new(said.unwrap_or_default()).color(pal().muted));
+                        }
                         // A component's Work Plane, `Level : Level 1`: what it is on in the interface's words, its name as it is.
                         Shown if key == "work_plane" => {
                             let said = text(val);
@@ -4549,23 +4589,38 @@ impl BimApp {
         hint: &str,
         tip: &str,
     ) -> Option<String> {
+        self.field_editor(ui, id, key, current, |ui, text, wid| {
+            let r = ui.add(TextEdit::singleline(text).id(wid).desired_width(f32::INFINITY).hint_text(hint)).labelled_by(label);
+            if tip.is_empty() { r } else { r.on_hover_text(tip) }
+        })
+    }
+
+    /// Like the palette's single-line editor, with Enter available for adding lines.
+    pub(crate) fn note_field(&mut self, ui: &mut Ui, id: Id, key: &str, current: String, label: UiId, limit: usize) -> Option<String> {
+        self.field_editor(ui, id, key, current, |ui, text, wid| {
+            ui.add(TextEdit::multiline(text).id(wid).desired_width(f32::INFINITY).desired_rows(2).char_limit(limit)).labelled_by(label)
+        })
+    }
+
+    fn field_editor(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        key: &str,
+        current: String,
+        editor: impl FnOnce(&mut Ui, &mut String, UiId) -> egui::Response,
+    ) -> Option<String> {
         let wid = ui.make_persistent_id(("field", id, key));
-        let focused = ui.memory(|m| m.has_focus(wid));
-        let mut typed = match &self.edit {
-            Some((i, k, t)) if focused && *i == id && k == key => t.clone(),
-            _ => current.clone(),
-        };
-        let r = ui.add(TextEdit::singleline(&mut typed).id(wid).desired_width(f32::INFINITY).hint_text(hint)).labelled_by(label);
-        let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+        // When focus moves up the palette, the new editor can run before the previous one commits.
+        let mut typed = ui
+            .data_mut(|d| d.remove_temp::<String>(wid))
+            .filter(|_| ui.memory(|m| m.has_focus(wid) || m.had_focus_last_frame(wid)))
+            .unwrap_or_else(|| current.clone());
+        let r = editor(ui, &mut typed, wid);
         if r.has_focus() {
-            self.edit = Some((id, key.to_string(), typed));
-            return None;
-        }
-        if r.lost_focus() {
-            self.edit = None;
-            if typed != current && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                return Some(typed);
-            }
+            ui.data_mut(|d| d.insert_temp(wid, typed));
+        } else if r.lost_focus() && typed != current && !ui.input(|i| i.key_pressed(Key::Escape)) {
+            return Some(typed);
         }
         None
     }
@@ -5534,7 +5589,11 @@ impl BimApp {
                         }
                         if g == "Construction" && layered {
                             let (out, inward) = if d.category == "wall" { (msg!("Out"), msg!("In")) } else { ("Up", "Down") };
-                            let variable = matches!(d.category, "floor" | "roof");
+                            let variable = match d.category {
+                                "wall" => Some(msg!("Variable Layer")),
+                                "floor" | "roof" => Some(msg!("Takes up a shaped top's falls: one layer at most")),
+                                _ => None,
+                            };
                             let framed = matches!(d.category, "wall" | "floor" | "roof");
                             // A framed wall type's framed layer is as thick as its framing type's depth.
                             let lock = d
@@ -5748,7 +5807,7 @@ impl BimApp {
 }
 
 /// A type's layers, exterior or top first: what each does, what it's made of (from the library),
-/// how thick; with `variable` (a floor's or a roof's), which one takes up a shaped top's falls; with `framed` (a wall's, a floor's
+/// how thick; with `variable`, which layer takes up changes in the shaped element's thickness; with `framed` (a wall's, a floor's
 /// or a roof's), which structure layer the framing members stand in; a new one on the outside, or on top, and each moved, or
 /// taken away.
 fn layer_editor(
@@ -5757,19 +5816,19 @@ fn layer_editor(
     units: Units,
     materials: &[String],
     (out, inward): (&str, &str),
-    (variable, framed): (bool, bool),
+    (variable, framed): (Option<&str>, bool),
     lock: Option<&str>,
 ) {
     ui.label(RichText::new(t("Layers")).strong());
     let mut action: Option<(usize, i8)> = None;
     let mut varied: Option<usize> = None;
     let mut marked: Option<usize> = None;
-    let columns = 4 + usize::from(variable) + usize::from(framed);
+    let columns = 4 + usize::from(variable.is_some()) + usize::from(framed);
     Grid::new("type-layers").num_columns(columns).striped(true).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
         let function = ui.label(RichText::new(t("Function")).color(pal().muted));
         let material = ui.label(RichText::new(t("Material")).color(pal().muted));
         let thickness = ui.label(RichText::new(t("Thickness")).color(pal().muted));
-        if variable {
+        if variable.is_some() {
             ui.label(RichText::new(t("Variable")).color(pal().muted));
         }
         if framed {
@@ -5779,17 +5838,20 @@ fn layer_editor(
         ui.end_row();
         let last = layers.len().saturating_sub(1);
         for (k, (f, mat, typed, var, holds, original)) in layers.iter_mut().enumerate() {
-            let c = ComboBox::from_id_salt(("layer-function", k)).selected_text(t(function_name(*f))).width(110.0).show_ui(ui, |ui| {
-                for (g, n) in FUNCTIONS {
-                    if ui.selectable_label(*f == g, t(n)).clicked() {
-                        *f = g;
+            let c = ComboBox::from_id_salt(("layer-function", k)).selected_text(t(function_name(*f))).width(90.0).truncate().show_ui(
+                ui,
+                |ui| {
+                    for (g, n) in FUNCTIONS {
+                        if ui.selectable_label(*f == g, t(n)).clicked() {
+                            *f = g;
+                        }
                     }
-                }
-            });
+                },
+            );
             c.response.labelled_by(function.id);
             let none = t("(none)");
             let shown = if mat.is_empty() { none } else { mat.as_str() };
-            let c = ComboBox::from_id_salt(("layer-material", k)).selected_text(shown).width(150.0).show_ui(ui, |ui| {
+            let c = ComboBox::from_id_salt(("layer-material", k)).selected_text(shown).width(110.0).truncate().show_ui(ui, |ui| {
                 if ui.selectable_label(mat.is_empty(), none).clicked() {
                     mat.clear();
                 }
@@ -5813,11 +5875,13 @@ fn layer_editor(
                         ui.add_sized([70.0, 20.0], TextEdit::singleline(typed).hint_text(units.name())).labelled_by(thickness.id).changed();
                 }
             }
-            if variable
-                && ui.checkbox(var, t("Variable")).on_hover_text(t("Takes up a shaped top's falls: one layer at most")).changed()
-                && *var
-            {
-                varied = Some(k);
+            // The column headings name the checkboxes, leaving room for both in the dialog.
+            if let Some(tip) = variable {
+                let r = ui.checkbox(var, "").on_hover_text(t(tip));
+                r.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), *var, t("Variable")));
+                if r.changed() && *var {
+                    varied = Some(k);
+                }
             }
             // Which structure layer the framing members stand in: one at most, and only a structure layer.
             if framed {
@@ -5826,8 +5890,9 @@ fn layer_editor(
                     *holds = false;
                 }
                 let r = ui
-                    .add_enabled(structure, Checkbox::new(holds, t("Framed")))
+                    .add_enabled(structure, Checkbox::new(holds, ""))
                     .on_hover_text(t("The framing members stand in this structure layer: one layer at most"));
+                r.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled() && structure, *holds, t("Framed")));
                 if r.changed() && *holds {
                     marked = Some(k);
                 }

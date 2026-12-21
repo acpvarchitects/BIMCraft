@@ -386,9 +386,10 @@ pub struct Mesh {
     pub origin: P3,
     /// From [`origin`](Self::origin) to the furthest of it, mm.
     pub radius: f64,
-    /// The opaque surfaces' vertices, then from [`clear_from`](Self::clear_from) on those seen through: all but the copies of
-    /// [`shapes`](Self::shapes).
+    /// Opaque model vertices, the opaque face ink, and the vertices seen through. Copies of [`shapes`](Self::shapes) are stored separately.
     pub vertices: Vec<Vertex>,
+    /// The opaque face ink runs from here to [`clear_from`](Self::clear_from).
+    pub ink_from: usize,
     pub clear_from: usize,
     /// The components drawn as one shape placed many times, each opaque: the shapes, their vertices, their copies, and each
     /// copy's triangles' plane numbers (one more than the plane's, as a vertex holds it), which the scene numbers across the
@@ -580,17 +581,30 @@ impl Mesh {
         if wireframe {
             shown.clear();
         }
-        // What the view sees through is drawn after what it doesn't, each in the order the processor draws it.
+        // Draw opaque model surfaces before face ink, then what the view sees through.
         let clear = |i: usize| alphas.get(i).is_some_and(|a| *a > 0);
-        // The opaque kept where they are, the see-through put after them: no second list of every one.
-        let seen_through: Vec<u32> = shown.iter().copied().filter(|&i| clear(i as usize)).collect();
-        shown.retain(|&i| !clear(i as usize));
+        let ink = |i: usize| scene.tris.get(i).is_some_and(|t| t.face_ink());
+        let mut markings = Vec::new();
+        let mut seen_through = Vec::new();
+        shown.retain(|&i| {
+            if clear(i as usize) {
+                seen_through.push(i);
+            } else if ink(i as usize) {
+                markings.push(i);
+            } else {
+                return true;
+            }
+            false
+        });
+        let ink_start = shown.len();
+        shown.extend(markings);
+        let clear_start = shown.len();
         shown.extend(seen_through);
         let shown = shown;
         // A texture is looked up as the CPU does unless the view colours its surface another way.
         let colour = |t: &super::Tri| {
-            if lines {
-                // Paper, but a face the view fills, as the processor's hidden line draws it.
+            if lines && !t.face_ink() {
+                // Use the view's colour fill over paper, as in the processor's hidden-line drawing.
                 if plain { crate::render::PAPER } else { look.surface(t.owner, crate::render::PAPER) }
             } else if plain {
                 t.color
@@ -602,7 +616,7 @@ impl Mesh {
             |t: &super::Tri| !lines && scene.skins.get(t.texture() as usize).is_some_and(Option::is_some) && colour(t) == t.color;
         let packed = |t: &super::Tri| {
             let Rgb(r, g, b) = colour(t);
-            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
+            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16 | u32::from(t.face_ink()) << 24
         };
         let tex_of = |t: &super::Tri| if textured(t) { t.texture() } else { 0 };
         // The copies drawn from their shape: shown, opaque, and in every triangle coloured, textured, faced and curved as the
@@ -704,7 +718,8 @@ impl Mesh {
             }
         }
         let is_taken = |i: usize| taken.get(i).copied().unwrap_or(false);
-        let clear_from = shown.iter().filter(|&&i| !clear(i as usize) && !is_taken(i as usize)).count() * 3;
+        let before = |end: usize| shown[..end].iter().filter(|&&i| !is_taken(i as usize)).count() * 3;
+        let (ink_from, clear_from) = (before(ink_start), before(clear_start));
         let drawn = shown.iter().filter(|&&i| !is_taken(i as usize)).count();
         let levels: Vec<_> = scene.levels.iter().filter(|(id, ..)| !wireframe && (plain || look.shows(*id))).cloned().collect();
         // The model lines those Visibility Settings show in a 3D view, in their colours.
@@ -727,6 +742,7 @@ impl Mesh {
             origin,
             radius,
             vertices: Vec::new(),
+            ink_from,
             clear_from,
             shapes: Vec::new(),
             shape_vertices: Vec::new(),
@@ -820,7 +836,8 @@ impl Mesh {
             let color = packed(t);
             let face = unit(cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])));
             let smooth = scene.smooth.get(i).and_then(Option::as_deref);
-            let plane = scene.planes.get(i).map_or(super::plane_number(i), |p| *p).saturating_add(1);
+            let plane =
+                if t.face_ink() { u32::MAX - 1 } else { scene.planes.get(i).map_or(super::plane_number(i), |p| *p).saturating_add(1) };
             let tex = tex_of(t);
             std::array::from_fn(|k| {
                 let normal = smooth.map_or(face, |n| unit(n[k])).map(|v| v as f32);
@@ -1034,7 +1051,7 @@ impl Mesh {
             }),
             None => mesh.vertices.chunks(3).map(triangle).collect(),
         };
-        mesh.groups = grouped(triangles.into_iter(), |k| k * 3 == mesh.clear_from, GROUP_TRIANGLES, wide);
+        mesh.groups = grouped(triangles.into_iter(), |k| k * 3 == mesh.ink_from || k * 3 == mesh.clear_from, GROUP_TRIANGLES, wide);
         if cancelled() {
             return Ok(None);
         }

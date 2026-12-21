@@ -331,6 +331,12 @@ impl Picture {
         Ok(Picture { name: name.chars().take(MAX_TEXT).collect(), png: Arc::new(file), levels: Arc::new(chain(shrunk(base))) })
     }
 
+    /// A sidecar at its original resolution, since reference points use original image pixels.
+    pub(crate) fn from_link(name: &str, file: Vec<u8>) -> Result<Picture, String> {
+        let base = decode_with_budget(&file, true)?;
+        Ok(Picture { name: name.chars().take(MAX_TEXT).collect(), png: Arc::new(file), levels: Arc::new(chain(base)) })
+    }
+
     /// Its pixels at its full size: its width and height, px, and their red, green and blue, row by row from the top.
     pub fn pixels(&self) -> (usize, usize, &[u8]) {
         self.levels.first().map_or((0, 0, &[][..]), |l| (l.w, l.h, &l.rgb[..]))
@@ -436,6 +442,10 @@ fn too_big(w: u64, h: u64) -> Result<(), String> {
 
 /// The pixels of a PNG or a JPEG, as RGB.
 fn decode(bytes: &[u8]) -> Result<Level, String> {
+    decode_with_budget(bytes, false)
+}
+
+fn decode_with_budget(bytes: &[u8], check_budget: bool) -> Result<Level, String> {
     if bytes.len() > MAX_BYTES {
         return Err(format!("it's {} bytes; up to {MAX_BYTES}", bytes.len()));
     }
@@ -444,7 +454,7 @@ fn decode(bytes: &[u8]) -> Result<Level, String> {
         // the decoder makes room for it.
         let size = bytes.get(16..24).ok_or("it's cut short")?;
         let word = |i: usize| u64::from(u32::from_be_bytes([size[i], size[i + 1], size[i + 2], size[i + 3]]));
-        too_big(word(0), word(4))?;
+        check_size(word(0), word(4), check_budget)?;
         let pixmap = tiny_skia::Pixmap::decode_png(bytes).map_err(|e| format!("it isn't a PNG BIMCraft can read: {e}"))?;
         // Over white where it lets it through: its pixels are premultiplied.
         let rgb = pixmap
@@ -463,7 +473,7 @@ fn decode(bytes: &[u8]) -> Result<Level, String> {
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
         decoder.decode_headers().map_err(|e| format!("it isn't a JPEG BIMCraft can read: {e:?}"))?;
         let (w, h) = decoder.dimensions().ok_or("it has no size")?;
-        too_big(w as u64, h as u64)?;
+        check_size(w as u64, h as u64, check_budget)?;
         let rgb = decoder.decode().map_err(|e| format!("it isn't a JPEG BIMCraft can read: {e:?}"))?;
         if rgb.len() != w * h * 3 {
             return Err("it isn't a JPEG of colour BIMCraft can read".into());
@@ -472,6 +482,15 @@ fn decode(bytes: &[u8]) -> Result<Level, String> {
     } else {
         Err("it's neither a PNG nor a JPEG".into())
     }
+}
+
+fn check_size(w: u64, h: u64, check_budget: bool) -> Result<(), String> {
+    too_big(w, h)?;
+    if check_budget {
+        // The decoder's scratch space, decoded RGB and the picture's mip levels.
+        crate::memory::Budget::start(w * h, 16)?;
+    }
+    Ok(())
 }
 
 /// Bytes from standard base64, or none if it isn't.

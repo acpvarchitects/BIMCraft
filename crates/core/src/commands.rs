@@ -39,6 +39,8 @@ use crate::sketch::{self, SketchLine};
 use crate::table::{Cell, Column as TableColumn, Merge, Table as TableAnnotation, TableKind, TableStyle};
 use crate::texture::{self, Kind, Picture, Texture};
 use crate::units::Units;
+use crate::walls::fit_cloud;
+use crate::walls::shape::{self as wall_shape, Face as ShapeFace, FaceShape};
 use crate::walls::{self, Axis, Face as WallFace, stacked};
 use crate::workplane::{Surface, WorkPlane};
 use crate::{pdf, render, schedule, sheet, snap, stairs, view3d};
@@ -46,10 +48,14 @@ use crate::{pdf, render, schedule, sheet, snap, stairs, view3d};
 mod bars;
 mod carrier;
 mod catalogue;
+pub(crate) mod colour_fill;
 mod cut_geometry;
+mod face_image;
+mod face_linework;
 mod join_geometry;
 mod quantities;
 mod rebar_detail;
+mod survey;
 mod work_plane;
 mod writer;
 
@@ -316,7 +322,8 @@ pub static ALL: &[Command] = &[
          smaller, slower to save and open; a .json path is always plain; `open` reads either); .ifc exports IFC4, its \
          coordinates' origin at `ifc_origin`: internal (the default), base (the Project Base Point), survey (the Survey Point) or \
          shared (the map's coordinates themselves), with the active location's IfcMapConversion and IfcProjectedCRS, true north, \
-         and the site's latitude and longitude where the project has a CRS; .glb exports the default 3D view's scene as \
+         and the site's latitude and longitude where the project has a CRS. Face linework is omitted from IFC and reported in \
+         `warnings`; .glb exports the default 3D view's scene as \
          glTF 2.0 (metres, y up, a node for each element named by its id, GUID and category in `extras`; returns `elements` and \
          `triangles`); .svg or .png exports the lowest level's plan; .pdf prints every sheet, a page each",
         save,
@@ -340,7 +347,7 @@ pub static ALL: &[Command] = &[
          isn't written), version?: \"1.4\" to \"2.0\" (1.7), raster? (each page a picture at `page.dpi`), cut_marks? (the pages \
          of a tiled drawing get hairlines in the margin where they meet), title?, author?, subject?, keywords?: [..], creator?, producer? (omitted/null: defaults; blank: omit; otherwise as given)}. \
          `ifc_origin` is IFC's, as `save` takes it; `selected` (ids or GUIDs) the elements a BCF topic is about. Returns `written` ({path, format, of}) and `failed` ({of, format, \
-         error})",
+         error}), with `warnings` ({format, category, count}) for elements omitted from successful exports",
         export,
         Files::Write,
     ),
@@ -784,6 +791,71 @@ pub static ALL: &[Command] = &[
         &[],
         "{id} takes a floor's or roof's points and split lines all off: it's flat at its offset again",
         reset_shape,
+    ),
+    edit(
+        "batter",
+        ui_msg!("Batter"),
+        &[],
+        "{id, face: exterior|interior, angle?|top?|profile?} leans one face of a wall (a battered scarp, a tapering buttress, a \
+         wall out of plumb), by one of: `angle` degrees from plumb (positive leaning out as it rises, up to 80); `top`, mm the \
+         face stands out along its outward normal at the wall's top (negative: in), in proportion below (the top its \
+         constraint gives it: attached under a roof, the face leans on at that rate past it); or `profile`, \
+         [[height, offset], …] mm over the wall's base, straight between them from no offset at the base and plumb past the \
+         last (one point a scarp, several a curve). The wall keeps its location line, type, height, joins and openings. The \
+         variable layer (or its thickest structure layer or thickest layer by default) takes up the change. Plans cut it at \
+         their cut height. Refused where the chosen layer's thickness would be negative. Replies with its thinnest, \
+         thickest and average thickness",
+        batter,
+    ),
+    edit(
+        "edit_wall_face_shape",
+        ui_msg!("Modify Wall Face"),
+        &[],
+        "{id, face: exterior|interior, points?: [{at: [u,v], z, id?}, …], lines?: [{a: [u,v], b: [u,v], id?}, …], smooth?: bool} \
+         edits one side of a straight upright wall. Coordinates are mm along the wall from its start and above its base. `z` \
+         is mm along the outward normal (negative: in). The face is faceted by default. `smooth: true` blends between its \
+         points and keeps its split lines as creases. Smoothing requires at least one point or split line. Set `smooth` alone \
+         to switch modes in place, or omit it during edits to keep the current mode. Each line end at no point or corner \
+         becomes a point. Send existing parts with their `id` to keep them. Omit `points`, `lines` and `smooth` to read the \
+         points and lines with their ids, the corners, `smooth`, and `variable_layer` (zero-based layer index, or null for a \
+         homogeneous wall). Give two empty lists to clear the face",
+        edit_wall_face_shape,
+    ),
+    edit(
+        "add_wall_face_point",
+        ui_msg!("Add Wall Face Point"),
+        &[],
+        "{id, face: exterior|interior, at: [u,v], z?} adds a point at the wall face's current offset, or `z` mm along its \
+         outward normal from its flat face. Within a millimetre of a point it has, sets that one's offset",
+        add_wall_face_point,
+    ),
+    edit(
+        "add_wall_face_split_line",
+        ui_msg!("Add Wall Face Split Line"),
+        &[],
+        "{id, face: exterior|interior, a: [u,v], b: [u,v]} adds a split line on a wall's face. An end at no point or corner \
+         becomes a point at the offset the face has there",
+        add_wall_face_split_line,
+    ),
+    edit(
+        "fit_wall_face_to_cloud",
+        ui_msg!("Fit Face to Point Cloud"),
+        &[],
+        "{id, face: exterior|interior, cloud: id|GUID, spacing?: 500, reach?: 250, preview?: false} fits one face of a straight \
+         upright wall to points from a placed scan. `spacing` is the maximum grid step in mm. `reach` is the search distance \
+         in mm from the nominal face, limited to points on its side of the nominal mid-plane and outside door and window \
+         openings. A control within a millimetre of a supported grid node keeps its id and gets the fitted offset. Other \
+         controls and split lines stay in place. Reports matched_points, covered_cells, total_cells, coverage (0 to 1), \
+         rms_mm and max_mm of the fitted face's normal deviations on matched points, and whether the fit would change the \
+         face (changed). Set `preview: true` to calculate the fit without changing the model or undo history",
+        fit_wall_face_to_cloud,
+    ),
+    edit(
+        "reset_wall_shape",
+        ui_msg!("Reset Wall Shape"),
+        &[],
+        "{id, face?: exterior|interior} removes a batter or points and split lines from one wall face, or with no `face` from both",
+        reset_wall_shape,
     ),
     edit(
         "falls",
@@ -1300,6 +1372,99 @@ pub static ALL: &[Command] = &[
          sets. `timings` records completed entry exports, each with folder, print_set, format and time \
          {started_ms, ended_ms, duration_ms}. `publish` writes one",
         publish_set,
+    ),
+    edit(
+        "survey",
+        ui_msg!("Surveys"),
+        &[],
+        "{name?, date?: \"YYYY-MM-DD\", method?: visual|thermography|scan|{custom: text}, rename?, delete?: true} a survey \
+         (campaign) of the project, which survey areas name: when and how it was made. Without `name`, lists them. Renamed, its \
+         areas follow; one an area names cannot be deleted",
+        survey::survey,
+    ),
+    edit(
+        "survey_area",
+        ui_msg!("Survey Area"),
+        &[],
+        "{id?, from_linework?, host?, face?, outline?: [[u,v],…], holes?: [[[u,v],…],…], item?: category | null, condition?: word | {custom: text} \
+         | null, severity?: 1 to 5 | null, description?, intervention?, depth?: mm | null, survey?: name | null, photos?: [path]} a \
+         survey area (or, with `item`, a drawn item of that category: stone, brick, painting…) on face `face` of `host` (a wall, a \
+         floor, a ceiling, a roof or a column): exterior, interior, start, end, top, bottom or {side: i}. Its `outline` and \
+         `holes` are in the face's own coordinates, mm (`faces` lists them): on a wall's side u along it from its start (arc \
+         length on a curved wall), v up from its base; on a top or a bottom, in plan from the element's first point along its \
+         first edge. It follows its host moved, lengthened, thickened or retyped. `condition` is one of the 26 decay terms \
+         (alveolization, crust, efflorescence, graffiti…); `photos` are paths of files beside the project. Without `id` it makes \
+         one (`host`, `face` and `outline` required); with `id` it changes what is given; `id` alone shows it. Alternatively, \
+         give `from_linework` (face linework id or GUID) and `item` instead of geometry to record each closed outer loop \
+         and its holes as an independent item. The drawing stays in place. This form returns `ids` in sketch order. \
+         An individual record includes `source_linework` (the drawing GUID) where known. Single-area replies give its \
+         `area` on the true surface (developed on a curved wall), `cut` (what openings take out), `net_area`, `cut_share`, \
+         `perimeter` (its outline's and holes' length on the face, mm), `volume` (net area by `depth`), `outside` (mm² \
+         off the face) and `conflict`: an outline off its face is kept and said so, never dropped. Deleted with `delete`, and with its host",
+        survey::survey_area,
+    ),
+    edit_files(
+        "face_image",
+        ui_msg!("Face Image"),
+        &[],
+        "{id?, host?, face?, path?, controls?: [{pixel: [x,y], uv: [u,v]}, …], opacity?} a linked photo for tracing on a model face. \
+         Save the project first. Give a host, face, relative PNG or JPEG path and two to four pairs of image and face points. \
+         Pixels start at the top left. Face coordinates are in mm as in face_linework. Two pairs fit by rotation and uniform scale, \
+         three by an affine map and four by a projective map. Opacity ranges from 0 to 1 and defaults to 0.5. \
+         Give id to inspect or edit an existing image. Use delete to remove it.",
+        face_image::run,
+        Files::Conditional,
+    ),
+    edit(
+        "face_linework",
+        ui_msg!("Face Linework"),
+        &[],
+        "{id?, host?, face?, curves?: [curve, …], from_cad?: id, at?: [u,v], scale?, angle?, style?: name, fill?: name | null, detail?: coarse|medium|fine, delete?: true} \
+         strokes on a model face in its own coordinates (see `faces`). On a wall side, x is the station along the wall's \
+         location line from its start and y is height above its base, both in mm. Radii are in mm along the face itself, \
+         including on a curved wall. Curves use the shapes `detail_line` takes. For a new element give `host`, `face`, `curves` \
+         and a project's line `style`. Alternatively, replace `curves` with `from_cad` (an imported drawing's instance id or GUID) \
+         and `at` (its anchor in face coordinates) to copy its visible strokes. Optional `scale` (mm per drawing unit) and \
+         `angle` (degrees counter-clockwise looking at the face) override the defaults. Scale starts at the instance scale. \
+         Rotation starts at the instance angle on top and bottom faces, otherwise zero. Returns `id`, `outside` and \
+         `skipped` (visible non-strokes and strokes too small at this scale). With a `fill` pattern the curves form one closed boundary with optional holes. Use \
+         null for strokes only. The minimum view detail defaults to coarse. Give an `id` to \
+         change only the supplied fields, or alone to query the element and whether it extends outside the face. Deleting its \
+         host also deletes its face linework. Give `id` and `delete: true` to delete only the face linework",
+        face_linework::run,
+    ),
+    edit(
+        "colour_fill",
+        ui_msg!("Colour Fill"),
+        &[],
+        "{view?: a level's, section's or elevation's name or id, or {3D} (the lowest level's plan unless given), category?: \
+         surveyarea (the default) or another category schedules list, by?: a field of the category (Condition, Severity, \
+         Survey, Kind, a project parameter…), colors?: {value: colour | null, …} | null, legend?: [x, y] | true | false | null, off?: true} a \
+         view's colour fill: each element of the category filled in the colour of what it holds of field `by`, which makes a \
+         thematic drawing of the view (a decay map of survey areas by Condition), with a legend. Survey areas are drawn on \
+         their hosts' faces in sections, elevations and the 3D view; another category's surfaces and cuts take the colour \
+         wherever the view draws them, under its filters and each element's own override. The colours are the same in every \
+         view and run: each decay term has its own; a Severity runs from pale yellow (1) to dark red (5); any other value \
+         takes the colour its text comes to, so it keeps it as the survey grows; what holds no value is a neutral grey. \
+         `colors` chooses others, by value ([r, g, b] or \"#rrggbb\"; \"\" is what holds no value; null gives a value its \
+         own colour back, `colors: null` all of them); a new `by` forgets them. `legend` places the legend, its top left \
+         corner at [x, y] mm in the view (a plan's x and y; a section's or an elevation's along its line from its start, and \
+         up; a 3D view's, mm of paper from its picture's top left corner), `true` at the view's top left, null or false takes it away. `off: true` takes the colour \
+         fill away. A view following a view template that controls colour fills is coloured as the template says: only `legend: \
+         [x, y]` is its own then, where the template shows the legend. With `view` alone it reads. Replies with `colour_fill` (null for none), `available` (the fields it can go \
+         by) and the legend's `rows`: for each value among what the view draws of the category (a section's or an \
+         elevation's survey areas, those on faces it sees), its `value` (null: none), `label`, `color`, `count` and \
+         `area_m2` (survey areas' net area); and `count` and `area_m2`, their totals",
+        colour_fill::colour_fill,
+    ),
+    other(
+        "faces",
+        ui_msg!("Faces"),
+        "{id, face?, at?: [[u,v],…]} an element's faces (a wall's exterior, interior, start, end, top and bottom; a floor's, \
+         a ceiling's, a roof's or a column's top, bottom and {side: i}), each with its outline and openings in its own (u, v), \
+         mm, and its area, mm² on the true surface; with `face` one of them, and with `at` where those (u, v) lie in space and \
+         the way the face looks there",
+        survey::faces,
     ),
     edit(
         "voltage",
@@ -2265,8 +2430,10 @@ pub static ALL: &[Command] = &[
          removes the profile. Beam/structural-column creation auto-adds a catalogue type when its given name is absent. \
          Catalogue beams default to Metal. Schedules expose Profile, Section Area (cm²), Weight per Metre (kg/m), Weight (kg; \
          assumes steel at 7850 kg/m³). A wall type may have `layers` [{function?: structure|\
-         substrate|thermal|membrane|finish, material?, thickness}, …] from its exterior side in: it's as thick as they are, \
-         its core from its first structure layer to its last, and a new `thickness` goes to its structure. A ceiling type may \
+         substrate|thermal|membrane|finish, material?, thickness, variable?}, …] from its exterior side in: it's as thick as they are, \
+         its core from its first structure layer to its last, and a new `thickness` goes to its structure. On a shaped wall, \
+         the layer marked `variable: true` takes up the change in thickness. If none is marked, the thickest structure layer \
+         does, or the thickest layer if there is no structure. A ceiling type may \
          have `grid`: its square tiles' width, mm, which reflected ceiling plans draw (0, none); a railing type, `height` (its \
          rail over what it runs along) and `spacing` (its balusters' centres, 0 for none). Floor, roof, ceiling and toposolid \
          types may have `layers` too, from the top down; a layer's `material` is one of the library's (see `material`). A \
@@ -2393,7 +2560,7 @@ pub static ALL: &[Command] = &[
          edition?}|null, rename?, delete?: true, description?, group?, read_only?: bool, scope?: instance|type, dictionary?: null, \
          vary_by_group?: bool} a project parameter, as Revit's Manage > Project Parameters makes one: a value of its kind each element of its \
          categories may have of its own, set with `modify {id, params: {name: value}}`, or, `scope` type, each of their types, \
-         set with `type_parameter`. Rooms, stairs, ramps and masses have no types. Made a type parameter, its elements' values \
+         set with `type_parameter`. Stairs, ramps, masses and survey areas have no types. Made a type parameter, its elements' values \
          are wiped (answers `wiped`); made an instance parameter, each type's value is copied to its elements (`copied`). \
          (Lengths in mm, areas in m², volumes in m³, angles in degrees, yes or no as true or false.) Off a category, that \
          category's elements lose their values of it; deleted, every element does; renamed, they follow it, as schedules, their \
@@ -3029,8 +3196,8 @@ pub static ALL: &[Command] = &[
         "cut_to_clipboard",
         msg!("Cut to Clipboard"),
         &[],
-        "{ids: [id,…], view?} Revit's Cut (Ctrl+X): `copy_to_clipboard`, and the elements deleted, in one step. Returns \
-         {clipboard, count, left_out, deleted}",
+        "{ids: [id,…], view?} Cut (Ctrl+X) copies the selection to the clipboard and deletes it in one step. The clipboard \
+         includes survey areas on the selected hosts. Returns {clipboard, count, left_out, deleted}",
         cut_to_clipboard,
     ),
     edit(
@@ -4022,7 +4189,10 @@ pub static ALL: &[Command] = &[
          volume, formwork area and rebar weight, each totalled, as `quantities` works them out; it cannot split by a project parameter, \
          which `quantities` with `by` does. `starter: restoration-quantities` makes the schedule Restoration Quantities in one go (under `name`, \
          if given), or reads it once the project has it: the parts by Intervention_Type then Decay_Pathology, grouped, with \
-         SU_Code, Host Type, Material and the totals of Net Area, Net Volume and Count",
+         SU_Code, Host Type, Material and the totals of Net Area, Net Volume and Count. `template` \"stone_schedule\" makes a live \
+         schedule of Stone survey items with their campaign, host, face, condition, severity, area, perimeter and count. \
+         `name` gives it another name; custom `filters` \
+         narrow the stones shown. Calling the preset again opens the saved schedule with its current settings",
         schedule,
         Files::Write,
     ),
@@ -4265,19 +4435,21 @@ pub static ALL: &[Command] = &[
         &[],
         "{name, from?: a level's, section's, elevation's or 3D view's name or id, like?: another template's name, \
          kind?: plan | section | 3d | null, rename?, controls?: [categories, filters, range, \
-         phase, options, scale, detail, style, background_grid, stairs], stairs?: {below?, same?, above?} | null, view_range?: {top?, cut?, bottom?, depth?, top_from?, bottom_from?, depth_from?}, phase?, phase_filter?, options?, \
+         phase, options, scale, detail, style, background_grid, stairs, colour_fills], stairs?: {below?, same?, above?} | null, view_range?: {top?, cut?, bottom?, depth?, top_from?, bottom_from?, depth_from?}, phase?, phase_filter?, options?, \
          scale?: 1 | … | 100000, detail?: coarse | medium | fine, visual_style?: shaded | hidden_line | wireframe, \
          parts_visibility?: original | parts | both | null, theme?: {by, colors?, legend?} | null, \
-         background_grid?: grid settings as in graphics, hide?, show?, categories?, filters?, reset?, delete?: true} a view template, as Revit's: settings under a name for \
+         background_grid?: grid settings as in graphics, colour_fill?: {category?, by?, colors?, legend?: true | false, off?: true}, \
+         hide?, show?, categories?, filters?, reset?, delete?: true} a view template, as Revit's: settings under a name for \
          views to follow with `graphics {template}`. `kind` is the views it is for (plans, elevations and sections, or 3D \
          views; null, any), which `from` sets; `like` makes a new one a copy of another (Duplicate); `rename` names it anew, \
          and its views follow it under that name. `from` takes a view's categories (hidden and overridden), filters and, a \
-         plan's, view range and stair display, its phase and phase filter, its design options, its scale, detail level and visual style; \
-         `controls` is what views following it get from it (all ten unless it says) and cannot change for themselves: its \
+         plan's, view range and stair display, its phase and phase filter, its design options, its scale, detail level and visual style, and its colour fills; \
+         `controls` is what views following it get from it (all eleven unless it says) and cannot change for themselves: its \
          categories, its filters, a plan's view range, its phase with its phase filter, its design options, its scale (`scale` \
          command), its detail level (`detail`), its visual style (`visual_style`), a plan's stair display (`stair_display`). `stairs` merges \
-         into how its plans show stairs as `stair_display` takes them (null: as each type says). `hide`, `show`, `categories`, `filters`, \
-         `phase`, `phase_filter`, `options`, `scale`, `detail`, `visual_style`, `background_grid` and `reset` change it as they change a view; \
+         into how its plans show stairs as `stair_display` takes them (null: as each type says). Its colour fills set which field and colours it uses and whether the legend shows. \
+         Each view keeps its legend position (`colour_fill {legend: [x, y]}`). `colour_fill` edits the template's scheme. \
+         `hide`, `show`, `categories`, `filters`, `phase`, `phase_filter`, `options`, `scale`, `detail`, `visual_style`, `background_grid` and `reset` change it as they change a view; \
          `view_range` merges into its range, its planes measured from the level of each plan that follows it (associated, \
          above, below or unlimited; never a level named, as `modify` may give a plan's). `parts_visibility` (see `graphics`) is no group of `controls`: a template that \
          holds one sets it for the views that follow it, Show Original too, and with null it leaves it to each view (as a \
@@ -5818,6 +5990,15 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
             extra.insert("length".into(), json!(hundredth(axis.length() * 1e4) / 1e4));
             extra.insert("height".into(), json!(hundredth(m.top_z(w) - m.base_z(w))));
             extra.insert("thickness".into(), json!(m.thickness(w)));
+            // Up its height: a shaped wall's faces lean, an unshaped one's thickness is its type's throughout.
+            let (thin, thick, avg) = crate::walls::shape::thickness_range(m, w);
+            extra.insert("thickness_min".into(), json!(hundredth(thin)));
+            extra.insert("thickness_max".into(), json!(hundredth(thick)));
+            extra.insert("thickness_avg".into(), json!(hundredth(avg)));
+            // Its solid's, its openings out, as its shape makes it.
+            // (its joins and openings through the model's kept index of walls, not a search of every element)
+            let index = m.wall_index();
+            extra.insert("volume_m3".into(), json!((crate::walls::volume_in(m, id, true, Some(&index)) / 1e5).round() / 1e4));
             // Whether its type is a curtain wall's, worked out for agents and plugins: read, never saved, never modified.
             extra.insert("curtain_wall".into(), json!(m.types.wall.get(&w.type_name).is_some_and(|t| t.curtain.is_some())));
             if let Some(r) = axis.radius() {
@@ -6303,6 +6484,21 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
         | Element::View3D(_)
         | Element::PlanView(_)
         | Element::ProjectInfo(_) => {}
+        Element::FaceImage(a) => {
+            extra.insert("host_id".into(), json!(m.elements.id(a.host)));
+            extra.insert("level".into(), json!(m.level_of(e)));
+            extra.insert("conflict".into(), json!(a.conflict(m)));
+        }
+        Element::FaceLinework(a) => {
+            extra.insert("host_id".into(), json!(m.elements.id(a.host)));
+            extra.insert("level".into(), json!(m.level_of(e)));
+        }
+        // What it measures where its host stands now, and whether it is in conflict.
+        Element::SurveyArea(a) => {
+            for (k, v) in crate::survey_area::quantities_json(m, a, rooms.chart(a.host, a.face).as_deref()) {
+                extra.insert(k, v);
+            }
+        }
     }
     // What a member comes to in concrete and in formwork, where it has them (`quantities`).
     extra.extend(crate::quantities::fields(m, rooms, id, e).into_iter().map(|(k, v)| (k.to_string(), v)));
@@ -6485,6 +6681,10 @@ fn with_links(s: &mut Session, mut reply: Value) -> Value {
     let failed = relink(s);
     if !failed.is_empty() {
         reply["links_not_loaded"] = json!(failed);
+    }
+    let missing = s.reload_face_images();
+    if !missing.is_empty() {
+        reply["face_images_not_loaded"] = json!(missing);
     }
     let failed = relink_cads(s);
     if !failed.is_empty() {
@@ -7171,8 +7371,12 @@ pub(crate) fn save_at(s: &mut Session, file: Option<&Path>, p: &Value) -> R {
     let format = ext(&path);
     let options = crate::export::Options { ifc_origin: ifc_origin(c, p)?, ..Default::default() };
     if format == "ifc" {
-        save_through(s, c, "ifc4", &[None], &options, &path)?;
-        return Ok(json!({"path": path, "format": "IFC4"}));
+        let (_, warnings) = save_through(s, c, "ifc4", &[None], &options, &path)?;
+        let mut reply = json!({"path": path, "format": "IFC4"});
+        if !warnings.is_empty() {
+            reply["warnings"] = json!(warnings);
+        }
+        return Ok(reply);
     }
     if format == "glb" {
         let out = crate::gltf::export(&s.seen()).map_err(|e| bad(c, e))?;
@@ -7195,7 +7399,7 @@ pub(crate) fn save_at(s: &mut Session, file: Option<&Path>, p: &Value) -> R {
         }
         sheets.sort_by(|a, b| a.0.cmp(b.0));
         let ids: Vec<Option<Id>> = sheets.iter().map(|(_, id)| Some(*id)).collect();
-        let pages = save_through(s, c, "pdf", &ids, &options, &path)?;
+        let (pages, _) = save_through(s, c, "pdf", &ids, &options, &path)?;
         return Ok(json!({"path": path, "format": "PDF", "pages": pages}));
     }
     if matches!(format.as_str(), "svg" | "png") {
@@ -7209,11 +7413,19 @@ pub(crate) fn save_at(s: &mut Session, file: Option<&Path>, p: &Value) -> R {
         return Ok(json!({"path": path, "format": "bimcraft", "compressed": compressed, "template": true}));
     }
     // A read-only session writes a copy: the file it writes is not the project's own, and its own stays unsaved.
+    let mut reply = json!({"path": path, "format": "bimcraft", "compressed": compressed, "saved": true});
     if s.read_only.is_none() {
+        let changed_folder = s.path.as_deref().and_then(Path::parent) != path.parent();
         s.path = Some(path.clone());
+        if changed_folder {
+            let missing = s.reload_face_images();
+            if !missing.is_empty() {
+                reply["face_images_not_loaded"] = json!(missing);
+            }
+        }
         s.mark_saved();
     }
-    Ok(json!({"path": path, "format": "bimcraft", "compressed": compressed, "saved": true}))
+    Ok(reply)
 }
 
 /// The project written to `path` as `save` and `autosave` write it: its JSON compact, zipped where `p` says `compress: true` and
@@ -7245,7 +7457,7 @@ fn ifc_origin(c: &str, p: &Value) -> Result<crate::ifc::Origin, String> {
 }
 
 /// `ids` (none: the project) written as the registry's `format` to the one file at `path`, as `save` writes its exports: the
-/// number of sources written.
+/// number of sources written and omissions reported by its writer.
 fn save_through(
     s: &Session,
     c: &str,
@@ -7253,7 +7465,7 @@ fn save_through(
     ids: &[Option<Id>],
     options: &crate::export::Options,
     path: &Path,
-) -> Result<usize, String> {
+) -> Result<(usize, Vec<crate::export::Omission>), String> {
     let f = s.exports.find(format).map_err(|e| bad(c, e))?.clone();
     let seen = s.seen();
     let prepared = ids
@@ -7266,7 +7478,7 @@ fn save_through(
         return Err(bad(c, format!("{} made {} files where one was asked for", f.label(), out.len())));
     };
     std::fs::write(path, &out.bytes).map_err(|e| bad(c, format!("{}: {e}", path.display())))?;
-    Ok(prepared.len())
+    Ok((prepared.len(), f.omissions(&prepared)))
 }
 
 /// What `export` is asked to export: an element by id or GUID, a view by name, a sheet by number; none or `project`, the
@@ -7722,7 +7934,12 @@ fn render_view(s: &mut Session, p: &Value) -> R {
         if let Some(v) = three {
             crate::dims3d::paint(&mut image, &crate::dims3d::marks(m, v, &cam, &look, crate::dims3d::SCREEN));
         }
-        let png = image.png().map_err(|e| bad(c, e))?;
+        // The legends of its colour fills, over it.
+        let legends = three.and_then(|v| render::legends_3d(m, v, image.width, image.height));
+        let png = match legends {
+            Some(d) => render::rgba_png(image.width, image.height, &render::rgba(&d, Some(&image))?)?,
+            None => image.png().map_err(|e| bad(c, e))?,
+        };
         return png_reply(
             c,
             p,
@@ -7838,9 +8055,12 @@ fn with_notes(mut reply: Value, notes: &[String]) -> Value {
 fn schedule(s: &mut Session, p: &Value) -> R {
     let c = "schedule";
     // A steel template is this same call, a schedule of bars, with its fields, filters and sort filled in where the call gives none.
-    let template = choice(c, p, "template", &["steel_list", "steel_summary", "materials_summary"], "")?;
+    let template = choice(c, p, "template", &["steel_list", "steel_summary", "materials_summary", "stone_schedule"], "")?;
     if template == "materials_summary" {
         return quantities::materials_summary(s, p);
+    }
+    if template == "stone_schedule" {
+        return stone_schedule(s, p);
     }
     if !template.is_empty() {
         let m = &s.model;
@@ -7984,6 +8204,51 @@ fn schedule(s: &mut Session, p: &Value) -> R {
         out["totals"] = json!(totals);
     }
     Ok(with_notes(out, &t.notes))
+}
+
+fn stone_schedule(s: &mut Session, p: &Value) -> R {
+    let c = "schedule";
+    only(c, p, &["template", "name", "category", "fields", "filters", "sort", "grouped", "path"])?;
+    if string(c, p, "category")?.is_some_and(|k| category(&k) != "surveyarea") {
+        return Err(bad(c, "`stone_schedule` is a schedule of survey areas"));
+    }
+    let m = &s.model;
+    let name = name_param(c, p, "name")?;
+    let kept = match &name {
+        Some(name) => schedule::named(m, name),
+        None => schedule::stone_schedule_id(m),
+    };
+    if let Some(Element::Schedule(sc)) = kept.and_then(|id| m.elements.get(id))
+        && schedule::is_stone_schedule(sc)
+    {
+        return schedule(s, &json!({"name": sc.name, "path": p.get("path")}));
+    }
+    let name = match name {
+        Some(name) => {
+            if m.view_named(&name).is_some() || schedule::builtin(Some(&name), None).is_some() {
+                return Err(bad(c, format!("a view is already named `{name}`; give the stone schedule another name")));
+            }
+            name
+        }
+        None => m.free_view_name(m.language.word(schedule::STONE_SCHEDULE), false),
+    };
+    let mut q = p.as_object().cloned().unwrap_or_default();
+    q.remove("template");
+    q.insert("name".into(), json!(name));
+    q.insert("category".into(), json!("surveyarea"));
+    q.entry("fields").or_insert_with(|| {
+        json!(["Id", "Kind", "Survey", "Host", "Face", "Condition", "Severity", {"name": "Area", "total": true},
+               {"name": "Perimeter", "total": true}, {"name": "Count", "total": true}])
+    });
+    q.entry("sort").or_insert_with(|| json!(["Host", "Face", "Id"]));
+    let mut filters = match q.remove("filters") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(filters)) => filters,
+        Some(other) => return Err(bad(c, format!("`filters` is a list, not {other}"))),
+    };
+    filters.push(json!({"field": "Kind", "op": "equals", "value": schedule::STONE_KIND}));
+    q.insert("filters".into(), Value::Array(filters));
+    schedule(s, &Value::Object(q))
 }
 
 /// A takeoff's reply: what a `takeoff` or `refresh_takeoff` call returns.
@@ -8542,6 +8807,7 @@ fn graphics_reply(g: &Graphics) -> Value {
         "scale": g.scale, "detail": g.detail, "visual_style": g.style,
         "background_grid": g.background_grid, "orientation": g.orientation,
         "parts_visibility": g.parts_visibility, "theme": g.theme,
+        "colour_fills": g.colour_fills,
     })
 }
 
@@ -9358,6 +9624,7 @@ fn view_template(s: &mut Session, p: &Value) -> R {
         "parts_visibility",
         "theme",
         "stairs",
+        "colour_fill",
     ];
     let makes = keys.iter().any(|k| !absent(p.get(k))) || p.get("template").is_some();
     if was.is_none() && !makes {
@@ -9405,6 +9672,7 @@ fn view_template(s: &mut Session, p: &Value) -> R {
             parts_visibility: resolved.parts_visibility,
             theme: resolved.parts_visibility.and(resolved.theme.clone()),
             stairs: resolved.stairs,
+            colour_fills: resolved.colour_fills.clone(),
             ..Graphics::default()
         };
         t.view_range = match m.elements.get(view) {
@@ -9473,6 +9741,9 @@ fn view_template(s: &mut Session, p: &Value) -> R {
             })?);
         }
         Some(v) => return Err(bad(c, format!("`stairs` is {{below?, same?, above?}} or null, not {v}"))),
+    }
+    if let Some(fill) = p.get("colour_fill") {
+        colour_fill::edit_template(c, m, fill, &mut t.graphics.colour_fills)?;
     }
     if was.as_ref() != Some(&t) {
         s.model_mut().view_templates.insert(name.clone(), t.clone());
@@ -15353,6 +15624,7 @@ fn wall(s: &mut Session, p: &Value) -> R {
                 room_area,
                 join: true,
                 joined_by: Vec::new(),
+                shape: Default::default(),
                 curtain: None,
                 panel_of: None,
                 slant,
@@ -15486,6 +15758,8 @@ fn flip(s: &mut Session, p: &Value) -> R {
         })
         .collect();
     let lengths: BTreeMap<Guid, f64> = walls.iter().filter_map(|id| Some((m.guid(*id), Axis::of(m.wall(*id)?).length()))).collect();
+    let drawings = if walls.is_empty() { Vec::new() } else { face_drawings(m, &walls) };
+    let widths: BTreeMap<Guid, f64> = walls.iter().filter_map(|id| Some((m.guid(*id), m.thickness(m.wall(*id)?)))).collect();
     let opening_guids: BTreeSet<_> = carried.iter().map(|&id| m.guid(id)).collect();
     let mut dimensions = Vec::new();
     let mut sides = Vec::new();
@@ -15543,7 +15817,9 @@ fn flip(s: &mut Session, p: &Value) -> R {
     }
     for id in walls {
         if let Some(Element::Wall(w)) = m.elements.get_mut(id) {
+            reverse_wall_face_points(w);
             std::mem::swap(&mut w.start, &mut w.end);
+            std::mem::swap(&mut w.shape.exterior, &mut w.shape.interior);
             w.arc = -w.arc + 0.0;
             // Its sweeps stay where they were: on the same face, as far from the same end.
             let length = w.start.dist(w.end);
@@ -15561,6 +15837,36 @@ fn flip(s: &mut Session, p: &Value) -> R {
         {
             uv[0] = lengths[element] - uv[0];
             *face = face.other_side();
+        }
+    }
+    let turned_face = |host, face| match face {
+        crate::face::FaceId::Exterior => Some((crate::face::FaceId::Interior, lengths[&host])),
+        crate::face::FaceId::Interior => Some((crate::face::FaceId::Exterior, lengths[&host])),
+        crate::face::FaceId::Start => Some((crate::face::FaceId::End, widths[&host])),
+        crate::face::FaceId::End => Some((crate::face::FaceId::Start, widths[&host])),
+        _ => None,
+    };
+    for id in drawings {
+        match m.elements.get_mut(id) {
+            Some(Element::SurveyArea(a)) => {
+                if let Some((face, across)) = turned_face(a.host, a.face) {
+                    a.face = face;
+                    a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|p| p.0 = across - p.0);
+                }
+            }
+            Some(Element::FaceImage(a)) => {
+                if let Some((face, across)) = turned_face(a.host, a.face) {
+                    a.face = face;
+                    a.map(|p| P2(across - p.0, p.1));
+                }
+            }
+            Some(Element::FaceLinework(a)) => {
+                if let Some((face, across)) = turned_face(a.host, a.face) {
+                    a.face = face;
+                    a.map(|p| P2(across - p.0, p.1));
+                }
+            }
+            _ => {}
         }
     }
     for (id, refs) in dimensions {
@@ -21080,6 +21386,7 @@ fn dormer(s: &mut Session, p: &Value) -> R {
             room_area: None,
             join: true,
             joined_by: Vec::new(),
+            shape: Default::default(),
             curtain: None,
             panel_of: None,
             slant: 0.0,
@@ -21671,6 +21978,255 @@ fn reset_shape(s: &mut Session, p: &Value) -> R {
     f.shape = Default::default();
     put_shape(s, id, f.shape);
     Ok(json!({"id": id}))
+}
+
+/// The wall a shaped-wall command names, and which face (`face`), checking its keys.
+fn shaped_wall(c: &str, s: &Session, p: &Value, keys: &[&str], face_needed: bool) -> Result<(Id, Option<ShapeFace>), String> {
+    if let Some(key) = p.as_object().and_then(|o| o.keys().find(|k| !keys.contains(&k.as_str()))) {
+        return Err(bad(c, format!("unknown parameter `{key}`")));
+    }
+    let key = id_opt(c, p, "id")?.ok_or_else(|| bad(c, "`id`, the wall, is required"))?;
+    let id = s.model.elements.id(key).ok_or_else(|| bad(c, format!("no element {key}")))?;
+    if s.model.wall(id).is_none() {
+        return Err(bad(c, format!("{id} isn't a wall")));
+    }
+    let face = match p.get("face") {
+        v if absent(v) => None,
+        Some(v) => {
+            Some(serde_json::from_value::<ShapeFace>(v.clone()).map_err(|_| bad(c, format!("`face` is exterior or interior, not {v}")))?)
+        }
+        None => None,
+    };
+    if face_needed && face.is_none() {
+        return Err(bad(c, "`face`, exterior or interior, is required"));
+    }
+    Ok((id, face))
+}
+
+/// What a shaped-wall command replies: the wall, its faces' shapes and its thickness up its height.
+fn wall_shape_reply(m: &Model, id: Id) -> Value {
+    let Some(w) = m.wall(id) else { return json!({"id": id}) };
+    let (min, max, avg) = wall_shape::thickness_range(m, w);
+    json!({"id": id, "shape": w.shape, "thickness_min": hundredth(min), "thickness_max": hundredth(max), "thickness_avg": hundredth(avg)})
+}
+
+/// Batter: one face of a wall leaning or curving up its height.
+fn batter(s: &mut Session, p: &Value) -> R {
+    let c = "batter";
+    let (id, face) = shaped_wall(c, s, p, &["id", "face", "angle", "top", "profile"], true)?;
+    let mut given = serde_json::Map::new();
+    for key in ["angle", "top", "profile"] {
+        if let Some(v) = p.get(key).filter(|v| !absent(Some(v))) {
+            given.insert(key.into(), v.clone());
+        }
+    }
+    let b: crate::walls::shape::Batter = serde_json::from_value(Value::Object(given))
+        .map_err(|e| bad(c, format!("`angle` and `top` are numbers, `profile` [[height, offset], …]: {e}")))?;
+    b.check().map_err(|e| bad(c, e))?;
+    // A slanted wall, or one with an edited profile, has its own shape: a batter doesn't go on it yet.
+    if let Some(w) = s.model.wall(id)
+        && (w.slant != 0.0 || !w.profile.is_empty())
+    {
+        let what = if w.slant != 0.0 { "is slanted" } else { "has an edited profile" };
+        return Err(bad(
+            c,
+            format!(
+                "wall {id} {what}: a face can't be battered on it yet; make it upright with its plain profile first (`modify {{id, slant: 0, profile: []}}`)"
+            ),
+        ));
+    }
+    if let (Some(face), Some(w)) = (face, s.model.wall(id))
+        && w.shape.face(face).as_ref().and_then(FaceShape::points).is_some()
+    {
+        return Err(bad(c, format!("wall {id} has points or split lines on its {} face; reset that face first", face.name())));
+    }
+    if let (Some(face), Some(Element::Wall(w))) = (face, s.model_mut().elements.get_mut(id)) {
+        *w.shape.face_mut(face) = Some(FaceShape::Batter(b));
+    }
+    Ok(wall_shape_reply(&s.model, id))
+}
+
+fn editable_wall_face<'a>(c: &str, s: &'a Session, p: &Value, keys: &[&str]) -> Result<(Id, ShapeFace, &'a Wall), String> {
+    let (id, face) = shaped_wall(c, s, p, keys, true)?;
+    let (Some(w), Some(face)) = (s.model.wall(id), face) else { return Err(bad(c, "a wall and its face are required")) };
+    if let Some(why) = wall_shape::points_error(&s.model, w, face) {
+        return Err(bad(c, format!("wall {id}, {} face: {why}", face.name())));
+    }
+    Ok((id, face, w))
+}
+
+fn wall_face_subelements(w: &Wall, face: ShapeFace) -> crate::model::Shape {
+    w.shape.face(face).as_ref().and_then(FaceShape::points).cloned().unwrap_or_default()
+}
+
+fn keep_wall_face_points(c: &str, id: Id, w: &Wall) -> Result<(), String> {
+    if w.shape.has_points() {
+        return Err(bad(c, format!("wall {id} has points or split lines on its faces; use `reset_wall_shape` before {c}")));
+    }
+    Ok(())
+}
+
+/// A wall that runs the other way keeps its face points at the same stations measured from the other end.
+fn reverse_wall_face_points(w: &mut Wall) {
+    let length = Axis::of(w).length();
+    for face in [&mut w.shape.exterior, &mut w.shape.interior].into_iter().flatten() {
+        if let Some(shape) = face.points_mut() {
+            for at in shape.points.iter_mut().map(|x| &mut x.at).chain(shape.lines.iter_mut().flat_map(|l| [&mut l.a, &mut l.b])) {
+                at.0 = length - at.0;
+            }
+        }
+    }
+}
+
+/// Each end on neither a shape point nor a corner becomes a point sampled on the source face.
+fn wall_face_line_ends(
+    m: &Model,
+    source: &Wall,
+    face: ShapeFace,
+    points: &mut Vec<crate::model::ShapePoint>,
+    ends: impl Iterator<Item = P2>,
+) {
+    let corners = wall_shape::face_outline(m, source);
+    let mut offset = None;
+    for at in ends {
+        if corners.iter().all(|q| q.dist(at) > TOL) && points.iter().all(|x| x.at.dist(at) > TOL) {
+            let z = offset.get_or_insert_with(|| wall_shape::face_offsets(m, source, face))(at);
+            points.push(crate::model::ShapePoint { at, z, ..Default::default() });
+        }
+    }
+}
+
+fn put_wall_face_shape(s: &mut Session, id: Id, face: ShapeFace, shape: crate::model::Shape, smooth: Option<bool>) -> R {
+    if let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) {
+        let current = w.shape.face_mut(face);
+        let smooth = smooth.unwrap_or_else(|| current.as_ref().is_some_and(FaceShape::is_smooth));
+        *current = (!shape.is_empty()).then(|| FaceShape::from_points(shape, smooth));
+    }
+    Ok(json!({"id": id, "face": face}))
+}
+
+fn edit_wall_face_shape(s: &mut Session, p: &Value) -> R {
+    let c = "edit_wall_face_shape";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "points", "lines", "smooth"])?;
+    let m = &s.model;
+    let old = wall_face_subelements(w, face);
+    let smooth = optional_flag(c, p, "smooth")?;
+    let current_smooth = w.shape.face(face).as_ref().is_some_and(FaceShape::is_smooth);
+    if absent(p.get("points")) && absent(p.get("lines")) {
+        if let Some(smooth) = smooth {
+            if smooth && old.is_empty() {
+                return Err(bad(c, "add a point or split line before enabling smoothing"));
+            }
+            if smooth == current_smooth {
+                return Ok(json!({"id": id, "face": face}));
+            }
+            return put_wall_face_shape(s, id, face, old, Some(smooth));
+        }
+        let offset = wall_shape::face_offsets(m, w, face);
+        let corners: Vec<Value> =
+            wall_shape::face_outline(m, w).into_iter().map(|at| json!({"at": at, "z": hundredth(offset(at))})).collect();
+        let layers = m.type_layers("wall", &w.type_name);
+        let variable_layer = (!layers.is_empty()).then(|| wall_shape::variable_layer(layers));
+        return Ok(json!({"id": id, "face": face, "points": old.points, "lines": old.lines,
+            "corners": corners, "variable_layer": variable_layer, "smooth": current_smooth}));
+    }
+    let given: Vec<PointIn> = shaped(c, p, "points", "a list of {at: [u, v], z, id?}")?.unwrap_or_default();
+    let lines_in: Vec<LineIn> = shaped(c, p, "lines", "a list of {a: [u, v], b: [u, v], id?}")?.unwrap_or_default();
+    if given.len() > crate::model::MAX_SHAPE_POINTS || lines_in.len() > crate::model::MAX_SPLIT_LINES {
+        return Err(bad(c, "too many wall face points or split lines"));
+    }
+    let mut points = Vec::with_capacity(given.len());
+    for x in given {
+        let z = height(c, x.z.ok_or_else(|| bad(c, format!("the point at {:?} needs its offset `z`", x.at)))?)?;
+        let was = x.id.and_then(|i| old.points.iter().find(|o| o.id == i));
+        let (id, guid) = was.map_or((0, Guid::default()), |o| (o.id, o.guid));
+        points.push(crate::model::ShapePoint { id, guid, at: x.at, z });
+    }
+    let lines: Vec<crate::model::SplitLine> = lines_in
+        .into_iter()
+        .map(|l| {
+            let was = l.id.and_then(|i| old.lines.iter().find(|o| o.id == i));
+            let (id, guid) = was.map_or((0, Guid::default()), |o| (o.id, o.guid));
+            crate::model::SplitLine { id, guid, a: l.a, b: l.b }
+        })
+        .collect();
+    if smooth == Some(true) && points.is_empty() && lines.is_empty() {
+        return Err(bad(c, "add a point or split line before enabling smoothing"));
+    }
+    if !lines.is_empty() {
+        let mut source = w.clone();
+        let shape = crate::model::Shape { points: points.clone(), lines: Vec::new() };
+        *source.shape.face_mut(face) = Some(FaceShape::from_points(shape, smooth.unwrap_or(current_smooth)));
+        wall_face_line_ends(m, &source, face, &mut points, lines.iter().flat_map(|l| [l.a, l.b]));
+    }
+    put_wall_face_shape(s, id, face, crate::model::Shape { points, lines }, smooth)
+}
+
+fn add_wall_face_point(s: &mut Session, p: &Value) -> R {
+    let c = "add_wall_face_point";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "at", "z"])?;
+    let at = point_req(c, p, "at")?;
+    let mut shape = wall_face_subelements(w, face);
+    let z = num(c, p, "z")?;
+    match shape.points.iter_mut().find(|x| x.at.dist(at) <= TOL) {
+        Some(x) => x.z = z.unwrap_or(x.z),
+        None => {
+            let z = z.unwrap_or_else(|| wall_shape::face_offset_at(&s.model, w, face, at));
+            shape.points.push(crate::model::ShapePoint { at, z, ..Default::default() });
+        }
+    }
+    put_wall_face_shape(s, id, face, shape, None)
+}
+
+fn add_wall_face_split_line(s: &mut Session, p: &Value) -> R {
+    let c = "add_wall_face_split_line";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "a", "b"])?;
+    let (a, b) = (point_req(c, p, "a")?, point_req(c, p, "b")?);
+    let mut shape = wall_face_subelements(w, face);
+    wall_face_line_ends(&s.model, w, face, &mut shape.points, [a, b].into_iter());
+    shape.lines.push(crate::model::SplitLine { a, b, ..Default::default() });
+    put_wall_face_shape(s, id, face, shape, None)
+}
+
+fn fit_wall_face_to_cloud(s: &mut Session, p: &Value) -> R {
+    let c = "fit_wall_face_to_cloud";
+    let (id, face, w) = editable_wall_face(c, s, p, &["id", "face", "cloud", "spacing", "reach", "preview"])?;
+    let m = &s.model;
+    let cloud = id_opt(c, p, "cloud")?.ok_or_else(|| bad(c, "`cloud`, the placed point cloud, is required"))?;
+    let cloud_id = m.elements.id(cloud).ok_or_else(|| bad(c, format!("no element {cloud}")))?;
+    let Some(Element::PointCloud(cloud)) = m.elements.get(cloud_id) else {
+        return Err(bad(c, format!("{cloud_id} is not a placed point cloud")));
+    };
+    let spacing = num(c, p, "spacing")?.unwrap_or(fit_cloud::DEFAULT_SPACING);
+    let reach = num(c, p, "reach")?.unwrap_or(fit_cloud::DEFAULT_REACH);
+    let preview = flag(c, p, "preview")?;
+    let current = w.shape.face(face).as_ref();
+    let smooth = current.is_some_and(FaceShape::is_smooth);
+    let options = fit_cloud::Options { spacing, reach, smooth };
+    let fitted = fit_cloud::fit(m, &format!("wall {id}"), id, face, cloud, options).map_err(|e| bad(c, e))?;
+    let changed = current.and_then(FaceShape::points) != Some(&fitted.shape);
+    let points = fitted.shape.points.len();
+    if changed && !preview {
+        put_wall_face_shape(s, id, face, fitted.shape, None)?;
+    }
+    Ok(json!({
+        "id": id, "face": face, "cloud": cloud_id, "spacing": spacing, "reach": reach, "preview": preview, "changed": changed,
+        "points": points, "matched_points": fitted.matched_points, "covered_cells": fitted.covered_cells, "total_cells": fitted.total_cells,
+        "coverage": fitted.covered_cells as f64 / fitted.total_cells as f64, "rms_mm": fitted.rms_mm, "max_mm": fitted.max_mm,
+    }))
+}
+
+/// Reset Wall Shape: one face of a wall, or both, plumb again.
+fn reset_wall_shape(s: &mut Session, p: &Value) -> R {
+    let c = "reset_wall_shape";
+    let (id, face) = shaped_wall(c, s, p, &["id", "face"], false)?;
+    if let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) {
+        match face {
+            Some(face) => *w.shape.face_mut(face) = None,
+            None => w.shape = Default::default(),
+        }
+    }
+    Ok(wall_shape_reply(&s.model, id))
 }
 
 /// `key` as JSON shaped like `T` (a list of at most `MAX_POINTS`), or none.
@@ -26868,6 +27424,23 @@ fn modify(s: &mut Session, p: &Value) -> R {
                         o.offset *= k;
                         rescaled.push((*oid, if matches!(oe, Element::Door(_)) { Element::Door(o) } else { Element::Window(o) }));
                     }
+                    // And what is drawn on its sides, which is placed along it as they are.
+                    if let Element::SurveyArea(a) = oe
+                        && m.same(a.host, id)
+                        && matches!(a.face, crate::face::FaceId::Exterior | crate::face::FaceId::Interior)
+                    {
+                        let mut a = a.clone();
+                        a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|q| q.0 *= k);
+                        rescaled.push((*oid, Element::SurveyArea(a)));
+                    }
+                    if let Element::FaceImage(a) = oe
+                        && m.same(a.host, id)
+                        && matches!(a.face, crate::face::FaceId::Exterior | crate::face::FaceId::Interior)
+                    {
+                        let mut a = a.clone();
+                        a.map(|q| P2(q.0 * k, q.1));
+                        rescaled.push((*oid, Element::FaceImage(a)));
+                    }
                 }
             }
         }
@@ -27019,6 +27592,7 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
     let f = mo.map;
     let within = |g: Guid| m.elements.id(g).is_some_and(|i| with.contains(&i));
     let category = e.category();
+    let unmatched_face = |host| bad(c, format!("{category} {id} can't be mirrored because host {} has no matching face", m.shown(host)));
     // Its sketch goes with it, line for line.
     if let Some(lines) = e.sketch_mut() {
         lines.iter_mut().for_each(|l| *l = l.map(f));
@@ -27041,6 +27615,31 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         }
         Element::ProjectInfo(_) => {
             return Err(bad(c, format!("{id} is the project's information, which has no place in plan; a project has one")));
+        }
+        // Face drawings go with their host, in the coordinates of the resulting face.
+        Element::SurveyArea(a) if within(a.host) => {
+            a.face = move_face_drawing(m, a.host, a.face, mo, |map| {
+                a.outline.iter_mut().chain(a.holes.iter_mut().flatten()).for_each(|q| *q = map(*q));
+            })
+            .ok_or_else(|| unmatched_face(a.host))?;
+        }
+        Element::SurveyArea(_) => {
+            return Err(bad(
+                c,
+                format!("survey area {id} is on its host's face: move its host, or give it another `outline` with `survey_area`"),
+            ));
+        }
+        Element::FaceImage(a) if within(a.host) => {
+            a.face = move_face_drawing(m, a.host, a.face, mo, |map| a.map(map)).ok_or_else(|| unmatched_face(a.host))?;
+        }
+        Element::FaceImage(_) => {
+            return Err(bad(c, format!("face image {id} goes with its host. Select the host or edit its controls with `face_image`")));
+        }
+        Element::FaceLinework(a) if within(a.host) => {
+            a.face = move_face_drawing(m, a.host, a.face, mo, |map| a.map(map)).ok_or_else(|| unmatched_face(a.host))?;
+        }
+        Element::FaceLinework(_) => {
+            return Err(bad(c, format!("face linework {id} goes with its host; select the host or edit its curves with `face_linework`")));
         }
         // A camera view has a place in plan: its mark. The camera goes as a whole (the plan point of its eye and its
         // target, each keeping its height), so moving, copying, turning or mirroring it keeps it looking the same way.
@@ -27225,11 +27824,14 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         }
         // A mirror image runs back the other way, so its exterior side is the mirror image of the old one.
         Element::Wall(w) => {
-            (w.start, w.end) = if mo.mirror { (f(w.end), f(w.start)) } else { (f(w.start), f(w.end)) };
             // Its sweeps, the mirror image of where they were: from the other end, on the face that is the image of theirs.
             if mo.mirror {
+                reverse_wall_face_points(w);
+                (w.start, w.end) = (f(w.end), f(w.start));
                 let length = w.start.dist(w.end);
                 w.sweeps = w.sweeps.iter().map(|sw| sw.reversed(length, false)).collect();
+            } else {
+                (w.start, w.end) = (f(w.start), f(w.end));
             }
         }
         Element::Grid(g) => (g.start, g.end) = (f(g.start), f(g.end)),
@@ -27495,6 +28097,84 @@ fn face_hosted(m: &Model, ids: &[Id]) -> (Vec<Id>, Vec<Id>) {
     (slabs, sides)
 }
 
+/// Apply the host's motion to a drawing's chart coordinates, returning its face after the motion. Top and bottom charts
+/// use plan coordinates. Side charts follow the host. A reflection can change the chart's edge or direction, and a
+/// column's asymmetric profile may have no corresponding edge. In that case the drawing cannot go with the host.
+fn move_face_drawing(
+    m: &Model,
+    host: Guid,
+    face: crate::face::FaceId,
+    mo: &Motion,
+    map: impl FnOnce(&dyn Fn(P2) -> P2),
+) -> Option<crate::face::FaceId> {
+    use crate::face::FaceId;
+    if matches!(face, FaceId::Top | FaceId::Bottom) {
+        map(mo.map);
+        return Some(face);
+    }
+    let Some(host) = m.elements.get(host).filter(|_| mo.mirror) else { return Some(face) };
+    let (to, across) = match (face, host) {
+        // A mirrored wall runs from its other end, with its sides still named the same way.
+        (FaceId::Exterior | FaceId::Interior, Element::Wall(w)) => (face, Axis::of(w).length()),
+        (FaceId::Start, Element::Wall(_)) => return Some(FaceId::End),
+        (FaceId::End, Element::Wall(_)) => return Some(FaceId::Start),
+        // Floors and ceilings reverse their boundary to keep its winding. A roof keeps its edge indices and direction.
+        (FaceId::Side(i), Element::Floor(Floor { boundary, .. }) | Element::Ceiling(Ceiling { boundary, .. })) => {
+            let (i, n) = (i as usize, boundary.len());
+            let Some((a, b)) = geom::ring_edges(boundary).nth(i) else { return Some(face) };
+            let mirrored = if i + 1 == n { i } else { n - 2 - i };
+            (FaceId::Side(mirrored as u32), a.dist(b))
+        }
+        (FaceId::Side(i), _) if m.column_type(host).is_some_and(|t| t.round && t.profile.is_none()) => {
+            if i != 0 {
+                return Some(face);
+            }
+            (face, 0.0)
+        }
+        (FaceId::Side(i), _) => {
+            let Some(col) = host.column() else { return Some(face) };
+            let outline = m.column_outline(host);
+            let Some(edge) = geom::ring_edges(&outline).nth(i as usize) else { return Some(face) };
+            (FaceId::Side(mirrored_column_side(col, &outline, edge)?), edge.0.dist(edge.1))
+        }
+        _ => return Some(face),
+    };
+    map(&|q| P2(across - q.0, q.1));
+    Some(to)
+}
+
+/// The column's x direction is reflected by `turned`, while the section keeps its local shape. The reflected edge is
+/// therefore the face across its local x axis, going the other way. An asymmetric profile may have no matching face.
+fn mirrored_column_side(col: &Column, outline: &[P2], (a, b): Line) -> Option<u32> {
+    let y = heading(col.angle).perp();
+    let reflect = |q: P2| q - y * (2.0 * (q - col.at).dot(y));
+    let (ra, rb) = (reflect(a), reflect(b));
+    geom::ring_edges(outline).position(|(c, d)| c.dist(rb) < 1e-5 && d.dist(ra) < 1e-5).map(|side| side as u32)
+}
+
+/// The linework and survey areas drawn on these hosts, found through what points at them.
+fn face_drawings(m: &Model, ids: &[Id]) -> Vec<Id> {
+    let lookup = m.lookup();
+    let mut out: Vec<Id> = ids
+        .iter()
+        .flat_map(|id| {
+            let g = m.guid(*id);
+            lookup
+                .referrers(&g)
+                .filter(move |r| match m.elements.get(*r) {
+                    Some(Element::SurveyArea(a)) => a.host == g,
+                    Some(Element::FaceLinework(a)) => a.host == g,
+                    Some(Element::FaceImage(a)) => a.host == g,
+                    _ => false,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Component `e`, on a wall's side, as it is once its wall is mirrored, which runs back the other way: as far from the
 /// wall's other end, turned the other way on the face and mirrored.
 fn side_mirrored(m: &Model, e: &Element) -> Option<Element> {
@@ -27592,6 +28272,11 @@ fn relocate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion, end: Option<bool>
     } else {
         ids.to_vec()
     };
+    // What is drawn on an element taken whole goes with it (`transform` says how, by its face).
+    if end.is_none() {
+        let drawings = face_drawings(m, &ids);
+        ids.extend(drawings.into_iter().filter(|id| !ids.contains(id)).collect::<Vec<_>>());
+    }
     // A manual framing system carries its members: they are its own, not their host's.
     if end.is_none() {
         let systems: BTreeSet<Guid> = ids
@@ -28109,14 +28794,15 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
         return Err(bad(c, "a circuit is not copied: copy its devices, and make a circuit of the copies with `circuit`"));
     }
     let ids = kept.as_slice();
-    let copying: BTreeSet<Id> = ids.iter().copied().collect();
     let mut copying_guids: BTreeSet<Guid> = ids.iter().map(|id| m.guid(*id)).collect();
     // A copied curtain wall brings the walls in its cells, and those their doors.
     let hosts_copied = copying_guids.clone();
     let panel = |e: &Element| matches!(e, Element::Wall(Wall { panel_of: Some(q), .. }) if hosts_copied.contains(&q.host));
     copying_guids.extend(m.elements.iter().filter(|(_, e)| panel(e)).map(|(id, _)| m.guid(*id)));
+    let copying: BTreeSet<Id> = copying_guids.iter().filter_map(|g| m.elements.id(*g)).collect();
     let heads: BTreeMap<Id, P2> = tag_heads(m, ids, mo).into_iter().collect();
     let mut copies = Vec::new();
+    let mut drawings = Vec::new();
     // Dimensions and tags, copied last: they may refer to copies.
     let mut notes = Vec::new();
     for &id in ids {
@@ -28127,6 +28813,8 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
             Element::Component(cp)
                 if cp.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && copying_guids.contains(&h.host.guid())) => {}
             Element::Part(p) if copying_guids.contains(&p.host) => {}
+            // A drawing copied with its host goes onto the host's copy.
+            e @ (Element::SurveyArea(_) | Element::FaceLinework(_) | Element::FaceImage(_)) => drawings.push((id, e)),
             ref e if panel(e) => {}
             e @ (Element::Dimension(_) | Element::Tag(_) | Element::Spot(_)) => notes.push((id, e)),
             e => copies.push((id, e)),
@@ -28166,11 +28854,17 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
         let Some(e) = m.elements.get(id) else { continue };
         on_faces.push((id, if mo.mirror { side_mirrored(m, e).unwrap_or_else(|| e.clone()) } else { e.clone() }));
     }
+    let copied_hosts: Vec<_> = copying.iter().copied().collect();
+    for id in face_drawings(m, &copied_hosts) {
+        if !copying.contains(&id) && matches!(m.elements.get(id), Some(Element::FaceLinework(_) | Element::FaceImage(_))) {
+            drawings.push((id, transformed(c, m, id, mo, &copying)?));
+        }
+    }
     let m = s.model_mut();
     let mut made = Vec::new();
     // Each copied element's copy.
     let mut hosts = BTreeMap::new();
-    for (from, mut e) in copies.into_iter().chain(hosted).chain(on_faces) {
+    for (from, mut e) in copies.into_iter().chain(hosted).chain(on_faces).chain(drawings) {
         let door = matches!(e, Element::Door(_));
         match &mut e {
             Element::Grid(g) => g.name = next_grid_name(m),
@@ -28189,6 +28883,9 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
                     *h = hosts.get(h).copied().unwrap_or(*h);
                 }
             }
+            Element::SurveyArea(a) => a.host = hosts.get(&a.host).copied().unwrap_or(a.host),
+            Element::FaceLinework(a) => a.host = hosts.get(&a.host).copied().unwrap_or(a.host),
+            Element::FaceImage(a) => a.host = hosts.get(&a.host).copied().unwrap_or(a.host),
             // On the copy of its host's face, where its place there puts it.
             Element::Component(cp)
                 if cp.host.is_some_and(|h| matches!(h.host, HostRef::Face { .. }) && hosts.contains_key(&h.host.guid())) =>
@@ -28230,6 +28927,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
     }
     // Copied walls attached to roofs or floors copied with them attach to the copies, and are cut by the copies of the
     // components that cut them (Cut Geometry, T23).
+    // Copied survey items point to the copied source linework, when it came along.
     for id in &made {
         let wall = m.wall(*id).is_some();
         if let Some(cuts) = m.elements.get_mut(id).and_then(Element::void_cuts_mut) {
@@ -28246,6 +28944,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
             list.retain_mut(|g| hosts.get(g).map(|to| *g = *to).is_some());
         }
         let ties = match m.elements.get_mut(id) {
+            Some(Element::SurveyArea(a)) => vec![&mut a.source_linework],
             Some(Element::Wall(w)) => vec![&mut w.attach_top, &mut w.attach_base],
             Some(Element::Column(col) | Element::StructuralColumn(col)) => vec![&mut col.attach_top, &mut col.attach_base],
             _ => Vec::new(),
@@ -29326,12 +30025,12 @@ fn copy_to_clipboard(s: &mut Session, p: &Value) -> R {
     let c = "copy_to_clipboard";
     only(c, p, &["ids", "id", "view"])?;
     let (made, _) = clipboard_of(c, s, p)?;
+    s.clipboard = Some(Arc::from(made.text.as_str()));
     Ok(json!({"clipboard": &*made.text, "count": made.count, "left_out": made.left_out}))
 }
 
-/// What `copy_to_clipboard` and `cut_to_clipboard` keep: the clipboard of `ids` in `view`, kept by the session; and the ids
-/// it holds.
-fn clipboard_of(c: &str, s: &mut Session, p: &Value) -> Result<(crate::clipboard::Copied, Vec<Id>), String> {
+/// The clipboard of `ids` in `view` and the ids it holds.
+fn clipboard_of(c: &str, s: &Session, p: &Value) -> Result<(crate::clipboard::Copied, Vec<Id>), String> {
     let m = &s.model;
     let ids = ids_param(c, m, p)?;
     let view = match p.get("view") {
@@ -29339,9 +30038,10 @@ fn clipboard_of(c: &str, s: &mut Session, p: &Value) -> Result<(crate::clipboard
         Some(_) => Some(view_param(c, m, p, true)?),
         None => None,
     };
-    let made = crate::clipboard::copy(m, &ids, view).map_err(|e| bad(c, e))?;
+    let made =
+        if c == "cut_to_clipboard" { crate::clipboard::copy_elements(m, &ids, view, true) } else { crate::clipboard::copy(m, &ids, view) }
+            .map_err(|e| bad(c, e))?;
     let held = crate::clipboard::read(&made.text).map(|clip| clip.source.ids).map_err(|e| bad(c, e))?;
-    s.clipboard = Some(Arc::from(made.text.as_str()));
     Ok((made, held))
 }
 
@@ -29350,7 +30050,29 @@ fn cut_to_clipboard(s: &mut Session, p: &Value) -> R {
     only(c, p, &["ids", "id", "view"])?;
     let (made, held) = clipboard_of(c, s, p)?;
     refuse_pinned(c, &s.model, &held, "cut")?;
-    delete(s, &json!({"ids": held})).map_err(|e| bad(c, e.trim_start_matches("delete: ")))?;
+    let before = Arc::clone(&s.model);
+    let deleted = delete(s, &json!({"ids": held})).map_err(|e| bad(c, e.trim_start_matches("delete: ")))?;
+    // Delete may take a survey area with a group member or a room finish that the clipboard did not copy.
+    // A refused cut rolls back the deletion and leaves the previous clipboard available.
+    let omitted = deleted["deleted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .filter(|id| held.binary_search(id).is_err())
+        .find_map(|id| match before.elements.get(id) {
+            Some(Element::SurveyArea(area)) => Some((id, area.host)),
+            _ => None,
+        });
+    if let Some((id, host)) = omitted {
+        let host_id = before.shown(host);
+        let how = match before.elements.id(host).and_then(|host| crate::groups::group_of(&before, host)) {
+            Some(group) => format!("To keep it, ungroup {group} before cutting its host {host_id}"),
+            None => format!("Include its host {host_id} in the cut"),
+        };
+        return Err(bad(c, format!("survey area {id} would be deleted without going on the clipboard. {how}")));
+    }
+    s.clipboard = Some(Arc::from(made.text.as_str()));
     Ok(json!({"clipboard": &*made.text, "count": made.count, "left_out": made.left_out, "deleted": held}))
 }
 
@@ -29438,6 +30160,7 @@ fn paste(s: &mut Session, p: &Value) -> R {
         }
     };
     let made = crate::clipboard::paste(s.model_mut(), &clip, &mode, view).map_err(|e| bad(c, e))?;
+    crate::face_image_links::bind_pasted(s, &made.ids);
     Ok(json!({"ids": made.ids, "left_out": made.left_out}))
 }
 
@@ -29667,6 +30390,7 @@ fn corner(s: &mut Session, p: &Value) -> R {
         };
         let by = hit - if start { w.start } else { w.end };
         if by.length() > 1e-6 {
+            keep_wall_face_points(c, id, &w)?;
             relocate(c, s, &[id], &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, Some(start))?;
         }
     }
@@ -29688,6 +30412,7 @@ fn split(s: &mut Session, p: &Value) -> R {
     }
     let w = m.wall(id).cloned().ok_or_else(|| bad(c, format!("{id} is not a wall")))?;
     let id = m.elements.id(id).unwrap_or_default();
+    keep_wall_face_points(c, id, &w)?;
     let at = point_req(c, p, "at")?;
     if off_centre(m, &w, at) > m.thickness(&w) / 2.0 + 100.0 {
         return Err(bad(c, format!("[{}, {}] isn't on wall {id}", at.0, at.1)));
@@ -29747,6 +30472,8 @@ fn split(s: &mut Session, p: &Value) -> R {
             o.offset -= along;
         }
     }
+    let first_host = m.guid(id);
+    crate::face_image::split_wall(m, first_host, host, along);
     Ok(json!({"ids": [id, new]}))
 }
 
@@ -29919,6 +30646,8 @@ fn fillet(s: &mut Session, p: &Value) -> R {
     let &[a, b] = ids.as_slice() else { return Err(bad(c, "`ids` is two detail lines")) };
     // Two straight walls: cut back, and an arc wall like the first between them.
     if let (Some(wa), Some(wb)) = (m.wall(a).cloned(), m.wall(b).cloned()) {
+        keep_wall_face_points(c, a, &wa)?;
+        keep_wall_face_points(c, b, &wb)?;
         let radius = num(c, p, "radius")?.ok_or_else(|| bad(c, "`radius`, mm, is required"))?;
         if !(radius.is_finite() && radius > TOL && radius <= MAX_COORD) {
             return Err(bad(c, format!("`radius` is more than {TOL} mm, not {radius}")));
@@ -30632,6 +31361,10 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 Some(Element::PanelSchedule(v)) => gone.contains(&v.panel),
                 // A member takes its detail.
                 Some(Element::RebarDetail(v)) => gone.contains(&v.host),
+                // A survey area goes with what it is drawn on.
+                Some(Element::SurveyArea(a)) => gone.contains(&a.host),
+                Some(Element::FaceLinework(a)) => gone.contains(&a.host),
+                Some(Element::FaceImage(a)) => gone.contains(&a.host),
                 // A framing member goes with its system and its host; a system with its host.
                 Some(Element::FramingMember(mb)) => {
                     mb.host.is_some_and(|h| gone.contains(&h)) || mb.system.is_some_and(|s| gone.contains(&s))
@@ -30844,6 +31577,9 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
                         Element::Part(p) => gone.contains(&p.host) || p.parent.is_some_and(|g| gone.contains(&g)),
                         // A reinforced member's detail hangs on it.
                         Element::RebarDetail(v) => gone.contains(&v.host),
+                        Element::SurveyArea(a) => gone.contains(&a.host),
+                        Element::FaceLinework(a) => gone.contains(&a.host),
+                        Element::FaceImage(a) => gone.contains(&a.host),
                         // A framing member hangs on its system and its host; a system on its host.
                         Element::FramingMember(mb) => {
                             mb.host.is_some_and(|h| gone.contains(&h)) || mb.system.is_some_and(|s| gone.contains(&s))
@@ -32655,6 +33391,9 @@ fn line_style(s: &mut Session, p: &Value) -> R {
         if let Some((id, _)) = m.elements.iter().find(|(_, e)| matches!(e, Element::DetailLine(l) if l.style == name)) {
             return Err(bad(c, format!("detail line {id} is drawn in `{name}`; give it another style first")));
         }
+        if let Some((id, _)) = m.elements.iter().find(|(_, e)| matches!(e, Element::FaceLinework(a) if a.style == name)) {
+            return Err(bad(c, format!("face linework {id} is drawn in `{name}`; give it another style first")));
+        }
         let lineworked = |e: &Element| {
             graphics::graphics_of_element(e).is_some_and(|g| g.linework.iter().any(|l| l.style.as_deref() == Some(name.as_str())))
         };
@@ -32969,6 +33708,9 @@ fn fill_pattern(s: &mut Session, p: &Value) -> R {
         let uses = |t: &FilledRegionType| [&t.foreground, &t.background].into_iter().flatten().any(|n| *n == name);
         if let Some((user, _)) = m.region_types.iter().find(|(_, t)| uses(t)) {
             return Err(bad(c, format!("filled region type `{user}` fills with `{name}`; give it another first")));
+        }
+        if let Some((id, _)) = m.elements.iter().find(|(_, e)| matches!(e, Element::FaceLinework(a) if a.fill.as_ref() == Some(&name))) {
+            return Err(bad(c, format!("face linework {id} fills with `{name}`; change or clear its fill first")));
         }
         let shows = |x: &crate::model::Material| x.fills().any(|n| *n == name);
         if let Some((user, _)) = m.materials.iter().find(|(_, x)| shows(x)) {

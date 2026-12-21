@@ -33,7 +33,7 @@ impl BimApp {
     /// view is none of the project's: nothing is run. Says so in the status line, or why it was refused.
     pub(crate) fn make_starting_view(&mut self, pick: Pick) {
         let pick = match pick {
-            Pick::View(Sheet::Family(..)) => return,
+            Pick::View(Sheet::Family(..) | Sheet::Unrolled) => return,
             Pick::View(Sheet::View3D) => Pick::View3D(self.active_3d),
             pick => pick,
         };
@@ -44,7 +44,7 @@ impl BimApp {
             Pick::View(Sheet::Paper(id)) => drawn_params(&self.canvas, "sheet", id),
             Pick::View(Sheet::Table(id)) => drawn_params(&self.canvas, "table", id),
             Pick::View(Sheet::Schedule(cat)) => json!({"kind": "schedule", "category": cat}),
-            Pick::View(Sheet::Family(..) | Sheet::View3D) => return,
+            Pick::View(Sheet::Family(..) | Sheet::Unrolled | Sheet::View3D) => return,
             Pick::View3D(id) => {
                 let mut params = json!({"kind": "3d"});
                 if let Some(id) = id {
