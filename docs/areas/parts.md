@@ -105,6 +105,10 @@ it: listings and schedules count the pieces.
 What is approximate: each piece works its parent's division out again, so a part of n pieces is divided n times when all
 are drawn or listed; a mirrored component's frame doesn't mirror, so a division of one follows it turned, not mirrored.
 
+Select a survey area to [measure its overlap with exposed Parts](hbim.md#survey-quantities-by-part).
+`survey_parts` reads the current pieces. **Cut Part** (`cut_survey_part`) takes the survey outline as a closed
+sketch on one undivided Part. It leaves the survey record on its host.
+
 ## The heritage set
 
 Five values every part may have (`Heritage`), shown everywhere under `Heritage::NAMES`: `SU_Code` (the stratigraphic unit's

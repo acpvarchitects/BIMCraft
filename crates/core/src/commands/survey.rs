@@ -1,6 +1,6 @@
 //! The survey commands (HBIM): `survey`, a survey campaign of the project; `survey_area`, a survey area or a drawn item
-//! on a face, made, changed or shown; and `faces`, an element's faces in their own coordinates, which outlines are
-//! drawn in.
+//! on a face, made, changed or shown. `faces` gives face coordinates. `survey_parts` measures the area on
+//! exposed Parts and `cut_survey_part` divides a Part along its current outline.
 
 use super::*;
 use crate::decay::Decay;
@@ -297,6 +297,46 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
         }
     }
     Ok(out)
+}
+
+fn measured_area<'a>(c: &str, m: &'a Model, p: &Value) -> Result<(Id, &'a SurveyArea, crate::survey_area::parts::Breakdown), String> {
+    let id = element_id(c, m, p.get("id").ok_or_else(|| bad(c, "give the survey area's `id`"))?)?;
+    let Some(Element::SurveyArea(area)) = m.elements.get(id) else {
+        return Err(bad(c, format!("element {id} is not a survey area")));
+    };
+    let breakdown = crate::survey_area::parts::measure(m, area).map_err(|why| bad(c, why))?;
+    Ok((id, area, breakdown))
+}
+
+/// Quantities are derived for the current host and its current Parts. No relationship is saved.
+pub(super) fn survey_parts(s: &mut Session, p: &Value) -> R {
+    let c = "survey_parts";
+    only(c, p, &["id"])?;
+    let (id, area, breakdown) = measured_area(c, &s.model, p)?;
+    let parts: Vec<_> = breakdown
+        .shares
+        .iter()
+        .map(|share| {
+            json!({
+                "part": share.part, "area_m2": share.area_mm2 / 1e6,
+                "estimated_m3": share.volume_mm3.map(|volume| volume / 1e9)
+            })
+        })
+        .collect();
+    Ok(json!({
+        "id": id, "host": s.model.elements.id(area.host), "parts": parts,
+        "net_m2": breakdown.net_mm2 / 1e6, "uncovered_m2": breakdown.uncovered_mm2 / 1e6
+    }))
+}
+
+/// Recompute before committing. Use the same division and rollback path as a hand-drawn sketch.
+pub(super) fn cut_survey_part(s: &mut Session, p: &Value) -> R {
+    let c = "cut_survey_part";
+    only(c, p, &["id", "part"])?;
+    let part = element_id(c, &s.model, p.get("part").ok_or_else(|| bad(c, "give the `part` to cut"))?)?;
+    let (_, area, breakdown) = measured_area(c, &s.model, p)?;
+    let cut = crate::survey_area::parts::survey_cut(&s.model, area, &breakdown, part).map_err(|why| bad(c, why))?;
+    divide_parts(s, &json!({"id":part, "cuts":[crate::divide::Division::from(cut)]}))
 }
 
 /// An element's faces, each with its outline and openings in its own `(u, v)` and its area; or one of them, with `face`,

@@ -7870,6 +7870,7 @@ mod start;
 mod starting_view;
 mod status_links;
 mod steel;
+mod survey_parts;
 mod survey_sketch;
 mod templates;
 mod themes;
