@@ -10,6 +10,7 @@ use bimcraft_i18n::{msg, ui_msg};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -125,6 +126,15 @@ pub struct Table {
     pub notes: Vec<String>,
 }
 
+/// What a table is of: a schedule element, or one every project has, by its category.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum TableKey {
+    /// A schedule element, by its GUID.
+    Element(crate::ids::Guid),
+    /// One every project has, by its category ([`VIEWS`]), while it is not the project's own.
+    Builtin(String),
+}
+
 /// The schedules every project has, as views: each one's category, and its name. Each is the
 /// project's own once it's placed on a sheet or changed.
 pub const VIEWS: [(&str, &str); 7] = [
@@ -150,10 +160,26 @@ pub fn builtin(name: Option<&str>, cat: Option<&str>) -> Option<(&'static str, &
     }
 }
 
-/// The project's schedule named `name`: one every project has, whatever language or case names it;
-/// else the one of that name.
+/// The project's own schedule of category `cat` every project has, once it has been made the project's: flagged
+/// `standard`, or in a file from before the flag, named the built-in one.
+pub fn standard_id(m: &Model, cat: &str) -> Option<Id> {
+    m.lookup().rare("schedule").find(|id| match m.elements.get(*id) {
+        Some(Element::Schedule(sc)) => {
+            sc.category() == cat && (sc.standard || builtin(Some(&sc.name), None).is_some_and(|(of, _)| of == cat))
+        }
+        _ => false,
+    })
+}
+
+/// The project's schedule named `name`: one every project has, whatever language or case names it, or that category's
+/// standard schedule once it has a name of its own; else the one of that name.
 pub fn named(m: &Model, name: &str) -> Option<Id> {
     let twin = builtin(Some(name), None);
+    if let Some((cat, _)) = twin
+        && let Some(id) = standard_id(m, cat)
+    {
+        return Some(id);
+    }
     m.lookup().rare("schedule").find(|id| match m.elements.get(*id) {
         Some(Element::Schedule(sc)) if twin.is_some() => builtin(Some(&sc.name), None) == twin,
         Some(Element::Schedule(sc)) => sc.name == name,
@@ -165,7 +191,7 @@ pub fn named(m: &Model, name: &str) -> Option<Id> {
 /// as every project has it, named in its language.
 pub fn standard(m: &Model, cat: &str) -> (Option<Id>, Schedule) {
     let name = VIEWS.iter().find(|(c, _)| *c == cat).map_or("", |(_, n)| *n);
-    match named(m, name).and_then(|id| Some((id, m.elements.get(id)?))) {
+    match standard_id(m, cat).and_then(|id| Some((id, m.elements.get(id)?))) {
         Some((id, Element::Schedule(sc))) => (Some(id), sc.clone()),
         _ => (None, Schedule { name: m.language.word(name).to_string(), of: cat.to_string(), ..Schedule::default() }),
     }
@@ -224,6 +250,8 @@ enum From {
     Flag(&'static str),
     /// A value among the element's parameters, under the field's own name (its phases, its design option).
     Param,
+    /// A family's value, under a key of its `values`, mm²: an area shown in m².
+    FamilyArea(&'static str),
     /// How a door or a window opens, in the project's language.
     Operation,
     /// Its element's category, as elements name theirs: `wall`.
@@ -249,6 +277,9 @@ const TYPE: Own = ("Type", Kind::Text, From::Key("type"));
 const FAMILY: Own = (msg!("Family"), Kind::Text, From::Key("family"));
 const LEVEL: Own = ("Level", Kind::Text, From::Level);
 const AREA: Own = (msg!("Area"), Kind::Area, From::Key("area_m2"));
+const OPENINGS_AREA: Own = (msg!("Openings Area"), Kind::Area, From::Key("openings_area_m2"));
+const OPENING_AREA: Own = (msg!("Opening Area"), Kind::Area, From::FamilyArea(crate::family::OPENING_AREA));
+const PLAN_AREA: Own = (msg!("Plan Area"), Kind::Area, From::Key("plan_area_m2"));
 const WIDTH: Own = ("Width", Kind::Length, From::Key("width"));
 const HEIGHT: Own = ("Height", Kind::Length, From::Key("height"));
 const LENGTH: Own = ("Length", Kind::Length, From::Key("length"));
@@ -260,6 +291,7 @@ const MARK: Own = ("Mark", Kind::Text, From::Key("mark"));
 const OPERATION: Own = (msg!("Operation"), Kind::Text, From::Operation);
 const NAME: Own = ("Name", Kind::Text, From::Key("name"));
 const HOST: Own = ("Wall", Kind::Number, From::Ref("host"));
+const HOST_WALL: Own = ("Wall", Kind::Number, From::Key("host"));
 const COUNT: Own = (msg!("Count"), Kind::Number, From::Count);
 const PHASE_CREATED: Own = ("Phase Created", Kind::Text, From::Param);
 const PHASE_DEMOLISHED: Own = ("Phase Demolished", Kind::Text, From::Param);
@@ -273,7 +305,11 @@ const WEIGHT: Own = (msg!("Weight"), Kind::Number, From::Key("weight_kg"));
 /// The room a component stands in (`room_number`, `room_name` in its JSON), as Revit's Room: Number and Room: Name.
 const ROOM_NUMBER: Own = (msg!("Room Number"), Kind::Text, From::Key("room_number"));
 const ROOM_NAME: Own = (msg!("Room Name"), Kind::Text, From::Key("room_name"));
-const VOLUME: Own = (msg!("Volume"), Kind::Number, From::Key("volume_m3"));
+const VOLUME: Own = (msg!("Volume"), Kind::Volume, From::Key("volume_m3"));
+/// The formwork a member needs (`quantities`), in m², the weight of the bars it hosts, kg, and that over its volume, kg/m³.
+const FORMWORK: Own = (msg!("Formwork Area"), Kind::Area, From::Key("formwork_m2"));
+const REBAR_WEIGHT: Own = (msg!("Rebar Weight"), Kind::Number, From::Key("rebar_kg"));
+const REBAR_RATIO: Own = (msg!("Rebar Ratio"), Kind::Number, From::Key("rebar_ratio"));
 /// Where it stands in the active location's shared coordinates: its point, at its base.
 const SHARED_EAST: Own = (msg!("Shared East"), Kind::Length, From::Key("shared_east"));
 const SHARED_NORTH: Own = (msg!("Shared North"), Kind::Length, From::Key("shared_north"));
@@ -301,6 +337,7 @@ const SHARED: (&str, usize, &[Own]) = (
         ("Length", Kind::Length, From::Shared),
         ("Thickness", Kind::Length, From::Shared),
         (msg!("Area"), Kind::Area, From::Shared),
+        OPENINGS_AREA,
         (msg!("Material"), Kind::Text, From::Material),
         ID,
         MARK,
@@ -308,6 +345,10 @@ const SHARED: (&str, usize, &[Own]) = (
         PHASE_CREATED,
         PHASE_DEMOLISHED,
         DESIGN_OPTION,
+        VOLUME,
+        FORMWORK,
+        REBAR_WEIGHT,
+        REBAR_RATIO,
     ],
 );
 
@@ -332,7 +373,11 @@ const OWN: &[(&str, usize, &[Own])] = &[
             DESIGN_OPTION,
         ],
     ),
-    ("door", 6, &[MARK, TYPE, WIDTH, HEIGHT, LEVEL, HOST, FAMILY, OPERATION, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION]),
+    (
+        "door",
+        6,
+        &[MARK, TYPE, WIDTH, HEIGHT, LEVEL, HOST, OPENING_AREA, FAMILY, OPERATION, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION],
+    ),
     (
         "window",
         7,
@@ -344,6 +389,7 @@ const OWN: &[(&str, usize, &[Own])] = &[
             (msg!("Sill"), Kind::Length, From::Key("sill")),
             LEVEL,
             HOST,
+            OPENING_AREA,
             FAMILY,
             OPERATION,
             COUNT,
@@ -352,7 +398,14 @@ const OWN: &[(&str, usize, &[Own])] = &[
             DESIGN_OPTION,
         ],
     ),
-    ("wall", 6, &[ID, TYPE, LEVEL, LENGTH, HEIGHT, THICKNESS, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION]),
+    (
+        "wall",
+        6,
+        &[ID, TYPE, LEVEL, LENGTH, HEIGHT, THICKNESS, AREA, OPENINGS_AREA, VOLUME, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION],
+    ),
+    // A curtain wall's parts have no ids of their own: `host` is its wall, what picking a row selects.
+    ("curtainpanel", 5, &[TYPE, WIDTH, HEIGHT, AREA, HOST_WALL, THICKNESS, COUNT]),
+    ("mullion", 3, &[TYPE, LENGTH, HOST_WALL, COUNT]),
     (
         "floor",
         5,
@@ -362,15 +415,26 @@ const OWN: &[(&str, usize, &[Own])] = &[
             LEVEL,
             AREA,
             THICKNESS,
+            PLAN_AREA,
+            OPENINGS_AREA,
             OFFSET,
             COUNT,
             (ui_msg!("Structural"), Kind::YesNo, From::Flag("structural")),
             PHASE_CREATED,
             PHASE_DEMOLISHED,
             DESIGN_OPTION,
+            VOLUME,
+            FORMWORK,
+            REBAR_WEIGHT,
+            REBAR_RATIO,
         ],
     ),
-    ("ceiling", 5, &[ID, TYPE, LEVEL, OFFSET, AREA, THICKNESS, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION]),
+    (
+        "ceiling",
+        5,
+        &[ID, TYPE, LEVEL, OFFSET, AREA, THICKNESS, OPENINGS_AREA, VOLUME, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION],
+    ),
+    ("toposolid", 5, &[NAME, LEVEL, AREA, VOLUME, THICKNESS, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION]),
     (
         "roof",
         4,
@@ -379,7 +443,11 @@ const OWN: &[(&str, usize, &[Own])] = &[
             TYPE,
             LEVEL,
             (msg!("Slope"), Kind::Number, From::Key("slope")),
-            (msg!("Plan Area"), Kind::Area, From::Key("area_m2")),
+            THICKNESS,
+            PLAN_AREA,
+            AREA,
+            OPENINGS_AREA,
+            VOLUME,
             OFFSET,
             COUNT,
             PHASE_CREATED,
@@ -404,6 +472,10 @@ const OWN: &[(&str, usize, &[Own])] = &[
             SHARED_EAST,
             SHARED_NORTH,
             SHARED_ELEVATION,
+            VOLUME,
+            FORMWORK,
+            REBAR_WEIGHT,
+            REBAR_RATIO,
         ],
     ),
     (
@@ -427,6 +499,10 @@ const OWN: &[(&str, usize, &[Own])] = &[
             SHARED_EAST,
             SHARED_NORTH,
             SHARED_ELEVATION,
+            VOLUME,
+            FORMWORK,
+            REBAR_WEIGHT,
+            REBAR_RATIO,
         ],
     ),
     (
@@ -446,6 +522,10 @@ const OWN: &[(&str, usize, &[Own])] = &[
             SHARED_EAST,
             SHARED_NORTH,
             SHARED_ELEVATION,
+            VOLUME,
+            FORMWORK,
+            REBAR_WEIGHT,
+            REBAR_RATIO,
         ],
     ),
     (
@@ -467,6 +547,10 @@ const OWN: &[(&str, usize, &[Own])] = &[
             SECTION_AREA,
             WEIGHT_PER_METRE,
             WEIGHT,
+            VOLUME,
+            FORMWORK,
+            REBAR_WEIGHT,
+            REBAR_RATIO,
         ],
     ),
     (
@@ -480,11 +564,34 @@ const OWN: &[(&str, usize, &[Own])] = &[
             LENGTH,
             COUNT,
             (msg!("Weight"), Kind::Number, From::Key("weight_kg")),
-            ("Host", Kind::Number, From::Ref("host")),
+            (msg!("Host"), Kind::Number, From::Ref("host")),
             ("Layer", Kind::Text, From::Key("layer")),
+            MARK,
+            (msg!("Host Mark"), Kind::Text, From::Key("host_mark")),
+            (msg!("Shape"), Kind::Text, From::Key("shape_label")),
         ],
     ),
-    ("stripfooting", 6, &[ID, TYPE, LEVEL, LENGTH, WIDTH, DEPTH, SYSTEM, COUNT, PHASE_CREATED, PHASE_DEMOLISHED, DESIGN_OPTION]),
+    (
+        "stripfooting",
+        6,
+        &[
+            ID,
+            TYPE,
+            LEVEL,
+            LENGTH,
+            WIDTH,
+            DEPTH,
+            SYSTEM,
+            COUNT,
+            PHASE_CREATED,
+            PHASE_DEMOLISHED,
+            DESIGN_OPTION,
+            VOLUME,
+            FORMWORK,
+            REBAR_WEIGHT,
+            REBAR_RATIO,
+        ],
+    ),
     (
         "pipe",
         6,
@@ -659,6 +766,44 @@ const OWN: &[(&str, usize, &[Own])] = &[
         5,
         &[("Mass", Kind::Text, From::Key("mass")), LEVEL, AREA, ("Perimeter", Kind::Length, From::Metres("perimeter_m")), VOLUME, COUNT],
     ),
+    // A row for each member of each framed wall, floor and roof (`sources`): grouped by Role, Section and Length with Count,
+    // the cut list.
+    (
+        "framingmember",
+        10,
+        &[
+            (msg!("Host"), Kind::Number, From::Ref("host")),
+            (msg!("Host Type"), Kind::Text, From::Key("host_type")),
+            (msg!("Framing Type"), Kind::Text, From::Key("framing_type")),
+            (msg!("Role"), Kind::Text, From::Key("role")),
+            (msg!("Section"), Kind::Text, From::Key("section")),
+            LENGTH,
+            (msg!("Stock Length"), Kind::Length, From::Key("stock")),
+            LEVEL,
+            (msg!("Key"), Kind::Text, From::Key("key")),
+            COUNT,
+            PHASE_CREATED,
+            PHASE_DEMOLISHED,
+            DESIGN_OPTION,
+        ],
+    ),
+    (
+        "structuralframing",
+        10,
+        &[
+            (msg!("Host"), Kind::Number, From::Ref("host")),
+            (msg!("Host Type"), Kind::Text, From::Key("host_type")),
+            SYSTEM,
+            (msg!("Role"), Kind::Text, From::Key("role")),
+            (msg!("Section"), Kind::Text, From::Key("section")),
+            LENGTH,
+            (msg!("Volume"), Kind::Number, From::Key("volume_m3")),
+            (msg!("Mass"), Kind::Number, From::Key("mass_kg")),
+            (msg!("Key"), Kind::Text, From::Key("key")),
+            LEVEL,
+            COUNT,
+        ],
+    ),
     ("level", 2, &[("Elevation", Kind::Length, From::Key("elevation_shown")), NAME, COUNT]),
     ("sheet", 2, &[("Number", Kind::Text, From::Key("number")), NAME]),
     // A part of a building element (`parts.rs`), as Revit's Parts: what it is of its host now, what it measures, the
@@ -732,13 +877,13 @@ pub fn all_categories() -> Vec<&'static str> {
 pub fn built() -> Vec<&'static str> {
     categories()
         .into_iter()
-        .filter(|c| !matches!(*c, "room" | "level" | "mass" | "massfloor" | "propertyline" | "sheet" | "part"))
+        .filter(|c| !matches!(*c, "room" | "level" | "mass" | "massfloor" | "framingmember" | "propertyline" | "sheet" | "part"))
         .collect()
 }
 
 /// The categories a multi-category schedule doesn't list, though schedules are of them: rows that aren't elements of
 /// their own, sheets, and parts, which it would count beside what they are parts of.
-const NOT_LISTED: [&str; 3] = ["massfloor", "sheet", "part"];
+const NOT_LISTED: [&str; 4] = ["massfloor", "framingmember", "sheet", "part"];
 
 /// The categories multi-category schedule `sc` lists, as elements name theirs.
 pub fn listed(sc: &Schedule) -> Vec<String> {
@@ -773,7 +918,8 @@ pub fn fields(m: &Model, cat: &str) -> Vec<(String, Kind)> {
             n,
             match p.kind {
                 ParameterKind::Text => Kind::Text,
-                ParameterKind::Number | ParameterKind::Integer | ParameterKind::Volume | ParameterKind::Angle => Kind::Number,
+                ParameterKind::Number | ParameterKind::Integer | ParameterKind::Angle => Kind::Number,
+                ParameterKind::Volume => Kind::Volume,
                 ParameterKind::Length => Kind::Length,
                 ParameterKind::Area => Kind::Area,
                 ParameterKind::YesNo => Kind::YesNo,
@@ -786,13 +932,15 @@ pub fn fields(m: &Model, cat: &str) -> Vec<(String, Kind)> {
                 &p.name,
                 match p.kind {
                     family::Kind::Length => Kind::Length,
-                    family::Kind::Number | family::Kind::Angle | family::Kind::Integer | family::Kind::Volume => Kind::Number,
+                    family::Kind::Number | family::Kind::Angle | family::Kind::Integer => Kind::Number,
+                    family::Kind::Volume => Kind::Volume,
                     family::Kind::Area => Kind::Area,
                     family::Kind::YesNo => Kind::YesNo,
                     family::Kind::Material | family::Kind::Text | family::Kind::Url | family::Kind::FamilyType => Kind::Text,
                 },
             );
         }
+        add(family::OPENING_AREA, Kind::Area);
     }
     out
 }
@@ -823,7 +971,7 @@ pub(crate) fn field_value_with(m: &Model, id: impl crate::ids::Key, name: &str, 
 /// units, a yes or no as `Yes` or `No`): what a tag shows.
 pub fn field_text_with(m: &Model, id: impl crate::ids::Key, name: &str, rooms: &Rooms) -> Option<String> {
     let (kind, v) = field_value_with(m, id, name, rooms)?;
-    Some(shown(m.units, kind, &v))
+    Some(shown_to(m.units, m.decimals, kind, &v))
 }
 
 /// The fields a schedule of category `cat` shows unless it chooses.
@@ -853,6 +1001,15 @@ pub(crate) fn holding(k: Kind) -> &'static str {
 /// or calculated from them (each once, formulas reading numbers, none coming back to itself), its
 /// totals of numbers; filtering and sorting by its fields, filters comparing what the field holds.
 pub fn check(m: &Model, sc: &Schedule) -> Result<(), String> {
+    if let Some(t) = &sc.takeoff {
+        if category(&sc.of) != "takeoff" {
+            return Err(format!("a takeoff's `of` is `takeoff`, not `{}`", sc.of));
+        }
+        if !sc.fields.is_empty() || !sc.filters.is_empty() || !sc.sort.is_empty() || sc.grouped {
+            return Err("a takeoff has no fields, filters or sort of its own: it groups them by its `by`".to_string());
+        }
+        return crate::takeoff::check(m, t);
+    }
     let cat = category(&sc.of);
     if own(&cat).1.is_empty() {
         return Err(format!("there's no schedule of `{}`; there are schedules of: {}, {MULTI}", sc.of, categories().join(", ")));
@@ -1148,6 +1305,9 @@ impl Row<'_> {
                 },
                 From::Category => Value::String(self.e.category().to_string()),
                 From::Material => self.material(),
+                From::FamilyArea(k) => {
+                    j.get("values").and_then(|v| v.get(k)).and_then(Value::as_f64).map_or(Value::Null, |x| serde_json::json!(fine(x / 1e6)))
+                }
                 From::Shared => self.shared(name, *kind),
                 From::Measured(_) if j.get("conflict").is_some_and(|c| !c.is_null()) => Value::Null,
                 From::Held(k) | From::Measured(k) => match j.get(k) {
@@ -1158,18 +1318,28 @@ impl Row<'_> {
             };
         }
         // A family's own first: where a project parameter has the name too, the family's is tied to it, and is its value here.
-        if let Some((family, _)) = self.e.family()
-            && let Some(p) = m.families.get(family).and_then(|f| f.parameters.iter().find(|p| p.name == name))
-        {
+        if let Some(p) = m.family_of(self.e).and_then(|f| f.parameters.iter().find(|p| p.name == name)) {
             let v = j.get("values").and_then(|v| v.get(name)).cloned().unwrap_or(Value::Null);
             return match (p.kind, v.as_f64()) {
                 (family::Kind::YesNo, Some(x)) => Value::Bool(x != 0.0),
                 // A family's areas and volumes are in mm² and mm³; schedules show m² and m³.
                 (family::Kind::Area, Some(x)) => serde_json::json!(fine(x / 1e6)),
                 (family::Kind::Volume, Some(x)) => serde_json::json!(fine(x / 1e9)),
+                // A family type (T24) as `Family : Type`.
+                (family::Kind::FamilyType, _) => match (v.get("family").and_then(Value::as_str), v.get("type").and_then(Value::as_str)) {
+                    (Some(f), Some(t)) => Value::String(format!("{f} : {t}")),
+                    _ => Value::Null,
+                },
                 (k, _) if k.text() && v.as_str() == Some("") => Value::Null,
                 _ => v,
             };
+        }
+        // A host-cutting family's opening area is worked out with its values, not a parameter of its own.
+        if matches!(cat, "component" | "door" | "window")
+            && name == crate::family::OPENING_AREA
+            && let Some(x) = j.get("values").and_then(|v| v.get(name)).and_then(Value::as_f64)
+        {
+            return serde_json::json!(fine(x / 1e6));
         }
         let cat = self.cat;
         if let Some(p) = m.parameters.get(name).filter(|p| p.categories.iter().any(|c| c == cat)) {
@@ -1186,7 +1356,6 @@ impl Row<'_> {
     /// Field `name`, holding `kind`, as its element's own category has it; else an area worked out from its sizes.
     fn shared(&self, name: &str, kind: Kind) -> Value {
         let cat = self.e.category();
-        let name = if (cat, name) == ("roof", "Area") { "Plan Area" } else { name };
         if own(cat).1.iter().any(|(n, k, _)| *n == name && *k == kind) {
             return self.field_of(cat, name);
         }
@@ -1211,6 +1380,7 @@ impl Row<'_> {
             "floor" => m.types.floor.get(ty).map(|t| &t.layers),
             "roof" => m.types.roof.get(ty).map(|t| &t.layers),
             "ceiling" => m.types.ceiling.get(ty).map(|t| &t.layers),
+            "toposolid" => m.types.toposolid.get(ty).map(|t| &t.layers),
             _ => None,
         };
         let named = |l: &&crate::model::Layer| !l.material.trim().is_empty();
@@ -1223,7 +1393,7 @@ impl Row<'_> {
                 .map(|l| l.material.clone()),
             None => match (m.run_type(e), e.family()) {
                 (Some(t), _) => Some(t.material.clone()),
-                (None, Some((family, _))) => m.families.get(family).and_then(|f| {
+                (None, Some(_)) => m.family_of(e).and_then(|f| {
                     f.parameters
                         .iter()
                         .filter(|p| p.kind == family::Kind::Material)
@@ -1246,6 +1416,9 @@ fn fine(x: f64) -> f64 {
 /// a multi-category one lists. Of mass floors, a mass at each level it crosses, with its floor area there, its perimeter
 /// and the volume up to the next such level or its top.
 fn sources<'a>(m: &'a Model, sc: &Schedule, cat: &str) -> Vec<(Id, &'a Element, Value)> {
+    if matches!(cat, "curtainpanel" | "mullion") {
+        return curtain_parts(m, cat);
+    }
     if cat == MULTI {
         let cats = listed(sc);
         let rooms = Rooms::new(m);
@@ -1255,6 +1428,9 @@ fn sources<'a>(m: &'a Model, sc: &Schedule, cat: &str) -> Vec<(Id, &'a Element, 
             .filter(|(_, e)| cats.iter().any(|c| c == e.category()))
             .map(|(id, e)| (*id, e, element_json_with(m, *id, &rooms)))
             .collect();
+    }
+    if cat == "framingmember" {
+        return framing_members(m);
     }
     if cat != "massfloor" {
         let rooms = Rooms::new(m);
@@ -1288,10 +1464,94 @@ fn sources<'a>(m: &'a Model, sc: &Schedule, cat: &str) -> Vec<(Id, &'a Element, 
     out
 }
 
+/// A row for each panel or each mullion of the project's curtain walls.
+fn curtain_parts<'a>(m: &'a Model, cat: &str) -> Vec<(Id, &'a Element, Value)> {
+    use crate::curtain::{self, Address, PartKind};
+    let kind = if cat == "mullion" { PartKind::Mullion } else { PartKind::Panel };
+    let mut out = Vec::new();
+    for (&id, e) in &m.elements {
+        let Element::Wall(w) = e else { continue };
+        if curtain::pattern(m, w).is_none() {
+            continue;
+        }
+        let laid = curtain::layout(m, w);
+        for p in &laid.parts {
+            let Some(s) = laid.shapes.get(p.shape as usize).filter(|s| s.kind == kind) else { continue };
+            let [along, up, across] = s.size;
+            let json = match kind {
+                PartKind::Panel => serde_json::json!({
+                    "id": id, "host": id, "type": s.type_name, "width": along, "height": up, "thickness": across,
+                    "area_m2": crate::commands::m2(along * up),
+                }),
+                PartKind::Mullion => {
+                    let length = if matches!(p.address, Address::Vertical { .. } | Address::Corner { .. }) { up } else { along };
+                    serde_json::json!({"id": id, "host": id, "type": s.type_name, "length": length})
+                }
+            };
+            out.push((id, e, json));
+        }
+    }
+    out
+}
+
+/// [`table`], kept with the model for the state its elements are in: what a view asks of it on every repaint. `view` names
+/// the schedule `sc` is: the element's id, or `None` for a schedule every project has. A command's copy of the model makes
+/// the table again.
+pub fn table_kept(m: &Model, view: Option<Id>, sc: &Schedule) -> Result<Arc<Table>, String> {
+    // Both schedules read material and type definitions, whose edits may leave the element state unchanged.
+    if sc.takeoff.is_some() || category(&sc.of) == "part" {
+        return table(m, sc).map(Arc::new);
+    }
+    let key = match view {
+        Some(id) => TableKey::Element(m.guid(id)),
+        None => TableKey::Builtin(sc.of.clone()),
+    };
+    m.derived.kept_table(&m.elements, key, || table(m, sc))
+}
+
+/// A row for each member of each framed wall, floor and roof, each its host's: what the member is, its section as sawn (`38 x 89`,
+/// a header of two plies `2 x 38 x 184`, in mm whatever the project's units), its cut length to the millimetre and the stock
+/// length it is cut from (0 where it is longer than all of them).
+fn framing_members(m: &Model) -> Vec<(Id, &Element, Value)> {
+    // To the millimetre, as the cut list has them: a header cut to fit is 153.4567 deep.
+    let number = |x: f64| format!("{:.0}", x.round());
+    let mut out = Vec::new();
+    for (&id, e) in &m.elements {
+        let (type_name, level) = match e {
+            Element::Wall(w) if m.wall_framing(w).is_some() => (&w.type_name, w.level),
+            Element::Floor(f) if m.floor_framing(f).is_some() => (&f.type_name, f.level),
+            Element::Roof(r) if m.roof_framing(r).is_some() => (&r.type_name, r.level),
+            _ => continue,
+        };
+        let Ok(Some(f)) = crate::framing::of(m, id) else { continue };
+        for member in &f.members {
+            let [t, d] = member.section;
+            let section = match member.plies {
+                1 => format!("{} x {}", number(t), number(d)),
+                n => format!("{n} x {} x {}", number(t), number(d)),
+            };
+            let length = member.length.round();
+            out.push((
+                id,
+                e,
+                serde_json::json!({
+                    "id": id, "host": f.host, "host_type": type_name, "framing_type": f.type_name, "role": member.role.name(),
+                    "section": section, "length": length, "stock": crate::framing::stock(member.length, &f.stock), "level": level,
+                    "key": member.key,
+                }),
+            ));
+        }
+    }
+    out
+}
+
 /// Schedule `sc`'s table: a column for each of its fields, a row for each element its filters keep,
 /// sorted by its sort fields (by its first column unless it says; a phase field in the project's
 /// order of phases) or, grouped, a row for each set of their values; its totals under them.
 pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
+    if let Some(t) = &sc.takeoff {
+        return crate::takeoff::table(m, t);
+    }
     let cat = category(&sc.of);
     if own(&cat).1.is_empty() {
         return Err(format!("no schedule of `{}`; there are schedules of: {}, {MULTI}", sc.of, categories().join(", ")));
@@ -1312,6 +1572,10 @@ pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
         .collect();
     let kind_of = |n: &str| formulas.get(n).map(|(_, k)| *k).or_else(|| available.iter().find(|(a, _)| a == n).map(|(_, k)| *k));
     let sort: Vec<(&str, bool)> = match (sc.sort.is_empty(), sc.grouped, fields.first()) {
+        // A framing schedule grouped with no sort fields is the cut list: one row per role, section and length.
+        (true, true, Some(_)) if cat == "structuralframing" => {
+            vec![("Role", false), ("Section", false), ("Length", false)]
+        }
         (true, false, Some(first)) => vec![(first.name.as_str(), false)],
         _ => sc.sort.iter().map(|s| (s.field.as_str(), s.descending)).collect(),
     };
@@ -1411,7 +1675,7 @@ fn sorts_as(m: &Model, cat: &str, name: &str, v: Value) -> Value {
     serde_json::json!(v.as_str().and_then(|p| phasing::index(m, p)).unwrap_or(m.phases.len()))
 }
 
-/// The numbers among `values`, summed; no value where none of them is a number, since nothing isn't 0.
+/// Sum the numbers in a column. Leave a total blank when no row has a value.
 fn sum<'a>(values: impl Iterator<Item = &'a Value>) -> Value {
     let mut numbers = values.filter_map(Value::as_f64).peekable();
     if numbers.peek().is_none() { Value::Null } else { serde_json::json!(fine(numbers.sum::<f64>())) }
@@ -1462,19 +1726,72 @@ pub fn heading(units: Units, column: &Column) -> String {
     }
 }
 
-/// A cell as a schedule shows it in `units`: lengths as drawings show them; areas to two places and
-/// volumes to three (a litre: a patch of plaster holds little), so the column lines up; other numbers
-/// to the hundredth; yes or no as `Yes` or `No` (English, for the caller to say in its language); text
-/// as it is.
+/// A column's heading as a schedule shows it when its cells carry their units: no unit in the heading, so no unit twice.
+pub fn heading_shown(units: Units, display: &crate::units::DisplayUnits, show_units: bool, column: &Column) -> String {
+    if show_units {
+        column.heading.clone()
+    } else {
+        match column.kind {
+            Kind::Area => format!(ui_msg!("{} ({})"), column.heading, display.area(units, 0.0).1),
+            Kind::Volume => format!(ui_msg!("{} ({})"), column.heading, display.volume(units, 0.0).1),
+            _ => column.heading.clone(),
+        }
+    }
+}
+
+/// A cell as a schedule shows it in `units`: lengths as drawings show them; areas to two places,
+/// so the column lines up; volumes to three; other numbers to the hundredth; yes or no as `Yes`
+/// or `No` (English, for the caller to say in its language); text as it is.
 pub fn shown(units: Units, kind: Kind, v: &Value) -> String {
+    shown_to(units, None, kind, v)
+}
+
+/// [`shown`] with lengths to a project's `decimals` (`Model::decimals`).
+pub fn shown_to(units: Units, decimals: Option<u8>, kind: Kind, v: &Value) -> String {
+    let display = crate::units::DisplayUnits::default();
+    shown_style(Show { units, display: &display, decimals, show_units: false, signs: None, rounding: None }, kind, v)
+}
+
+/// The look a schedule's cells are shown in: the project's units and the user's settings.
+#[derive(Clone)]
+pub struct Show<'a> {
+    pub units: Units,
+    pub display: &'a crate::units::DisplayUnits,
+    pub decimals: Option<u8>,
+    pub show_units: bool,
+    pub signs: Option<crate::dims::Signs>,
+    pub rounding: Option<u8>,
+}
+
+/// [`shown_to`] as the user's setting and the project's signs have it: with the unit beside the number, and lengths signed.
+pub fn shown_style(show: Show<'_>, kind: Kind, v: &Value) -> String {
+    let Show { units, display, decimals, show_units, signs, rounding } = show;
+    let signed = |x: f64| {
+        let x = rounding.map_or(x, |digits| units.round_before(x, digits));
+        match &signs {
+            Some(signs) if show_units => crate::dims::signed(units, decimals, signs, x),
+            _ => units.length_to(x, decimals),
+        }
+    };
     match (v, kind) {
         (Value::Bool(b), _) => (if *b { msg!("Yes") } else { msg!("No") }).into(),
-        (v, Kind::Length) if v.is_number() => units.length(v.as_f64().unwrap_or(0.0)),
-        (v, Kind::Area) if v.is_number() => format!("{:.2}", units.area(v.as_f64().unwrap_or(0.0) * 1e6).0),
-        (v, Kind::Volume) if v.is_number() => format!("{:.3}", units.volume(v.as_f64().unwrap_or(0.0) * 1e9).0),
+        (v, Kind::Length) if v.is_number() => signed(v.as_f64().unwrap_or(0.0)),
+        (v, Kind::Area) if v.is_number() => {
+            let (area, unit) = display.area(units, v.as_f64().unwrap_or(0.0) * 1e6);
+            with_unit(format!("{area:.2}"), unit, show_units)
+        }
+        (v, Kind::Volume) if v.is_number() => {
+            let (volume, unit) = display.volume(units, v.as_f64().unwrap_or(0.0) * 1e9);
+            with_unit(format!("{volume:.3}"), unit, show_units)
+        }
         (Value::Number(x), _) => format!("{}", (x.as_f64().unwrap_or(0.0) * 100.0).round() / 100.0 + 0.0),
         (v, _) => cell(v),
     }
+}
+
+/// `number` with its unit, when the setting shows units in values.
+fn with_unit(number: String, unit: &str, show_units: bool) -> String {
+    if show_units { format!("{number} {unit}") } else { number }
 }
 
 /// Two texts in the order `natural` puts them.
@@ -1599,6 +1916,81 @@ mod tests {
     }
 
     #[test]
+    fn a_schedules_table_is_kept_for_the_model_and_made_again_after_an_edit() {
+        let mut s = house();
+        let sc = of("rooms");
+        let a = table_kept(&s.model, None, &sc).unwrap();
+        let b = table_kept(&s.model, None, &sc).unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "a second look at one model finds the table it found");
+        let t = table(&s.model, &sc).unwrap();
+        assert_eq!(
+            (&a.columns, &a.rows, &a.ids, &a.totals),
+            (&t.columns, &t.rows, &t.ids, &t.totals),
+            "the kept table is the one made again"
+        );
+        let wall = s.model.elements.iter().find_map(|(id, e)| matches!(e, Element::Wall(_)).then_some(*id)).unwrap();
+        s.execute("move", &json!({"ids": [wall], "by": [10.0, 0.0]})).unwrap();
+        let c = table_kept(&s.model, None, &sc).unwrap();
+        assert!(!Arc::ptr_eq(&a, &c), "an edit's model finds the table again");
+        let oracle = table(&s.model, &sc).unwrap();
+        assert_eq!(
+            (&c.columns, &c.rows, &c.ids, &c.totals),
+            (&oracle.columns, &oracle.rows, &oracle.ids, &oracle.totals),
+            "the table made again is the oracle's"
+        );
+    }
+
+    #[test]
+    fn a_kept_table_is_made_again_when_the_same_models_elements_change() {
+        let s = house();
+        let sc = of("rooms");
+        let mut m = (*s.model).clone();
+        let a = table_kept(&m, None, &sc).unwrap();
+        let wall = m.elements.iter().find_map(|(id, e)| matches!(e, Element::Wall(_)).then_some(*id)).unwrap();
+        if let Some(Element::Wall(w)) = m.elements.get_mut(wall) {
+            w.height += 10.0;
+        }
+        let b = table_kept(&m, None, &sc).unwrap();
+        assert!(!Arc::ptr_eq(&a, &b), "the same model's changed elements find the table again");
+        let oracle = table(&m, &sc).unwrap();
+        assert_eq!(
+            (&b.columns, &b.rows, &b.ids, &b.totals),
+            (&oracle.columns, &oracle.rows, &oracle.ids, &oracle.totals),
+            "the table made again is the oracle's"
+        );
+    }
+
+    #[test]
+    fn an_edit_lets_go_of_the_table_its_undo_step_kept() {
+        let mut s = house();
+        let sc = of("rooms");
+        let a = table_kept(&s.model, None, &sc).unwrap();
+        let weak = Arc::downgrade(&a);
+        drop(a);
+        let wall = s.model.elements.iter().find_map(|(id, e)| matches!(e, Element::Wall(_)).then_some(*id)).unwrap();
+        s.execute("move", &json!({"ids": [wall], "by": [10.0, 0.0]})).unwrap();
+        assert!(weak.upgrade().is_none(), "the model in the undo history lets go of its table");
+        let b = table_kept(&s.model, None, &sc).unwrap();
+        let weak = Arc::downgrade(&b);
+        drop(b);
+        s.execute("undo", &json!({})).unwrap();
+        assert!(weak.upgrade().is_none(), "the model a step back leaves lets go of its table");
+    }
+
+    #[test]
+    fn a_built_in_schedule_and_the_projects_own_are_kept_apart() {
+        let mut s = house();
+        s.execute("schedule", &json!({"name": "Rooms", "category": "rooms"})).unwrap();
+        let (id, sc) =
+            s.model.elements.iter().find_map(|(id, e)| if let Element::Schedule(sc) = e { Some((*id, sc.clone())) } else { None }).unwrap();
+        let a = table_kept(&s.model, None, &of("rooms")).unwrap();
+        let b = table_kept(&s.model, Some(id), &sc).unwrap();
+        assert!(!Arc::ptr_eq(&a, &b), "the built-in and the project's own are kept apart");
+        let again = table_kept(&s.model, Some(id), &sc).unwrap();
+        assert!(Arc::ptr_eq(&b, &again), "and each answer is kept");
+    }
+
+    #[test]
     fn door_schedules_read_sizes_from_the_type() {
         let t = table(&house().model, &of("Door")).unwrap();
         assert_eq!(headings(&t), ["Mark", "Type", "Width", "Height", "Level", "Wall"]);
@@ -1682,7 +2074,8 @@ mod tests {
             assert_eq!(wall[2], Value::Null, "a wall has a thickness, not a width");
             let (l, h) = (wall[4].as_f64().unwrap(), wall[3].as_f64().unwrap());
             assert!(l > 0.0 && h > 0.0, "{wall:?}");
-            assert_eq!(wall[5], json!(fine(l * h / 1e6)), "a wall's area is its length by its height");
+            let area = wall[5].as_f64().unwrap();
+            assert!(area > 0.0 && area <= fine(l * h / 1e6), "a wall's area is its length by its height, less its openings");
         }
     }
 

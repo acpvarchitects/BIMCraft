@@ -88,7 +88,7 @@ pub(super) fn extent(m: &Model, p: &BuildingPart, r: &PlanRange) -> Vec<P2> {
 /// bottom, faint, as a wall below is.
 pub(super) fn seen(d: &mut Drawing, shown: &Shown, r: &PlanRange, look: &Look) {
     let outlines: Vec<(Id, Vec<P2>)> = shown.seen.iter().map(|(id, ring, _)| (*id, ring.clone())).collect();
-    let edges = cut_edges(&outlines, 1.0 / d.view.scale, &|_| true);
+    let edges = cut_edges(&outlines, 1.0 / d.view.scale, &|_| true, &|_| true);
     for ((id, ring, z), (_, runs)) in shown.seen.iter().zip(edges) {
         d.owner = Some(*id);
         if look.filled(*id) {
@@ -122,7 +122,7 @@ pub(super) fn components<'a>(
         let (bottom, top) = geometry.heights(c);
         if bottom < r.cut && top > r.depth {
             d.owner = Some(id);
-            component(d, m, &geometry.pieces(c));
+            component(d, m, &geometry.pieces(c), false, |_, _, _| {});
         }
     }
 }
@@ -137,7 +137,7 @@ pub(super) fn cut(d: &mut Drawing, m: &Model, shown: &Shown) {
         d.fill(std::slice::from_ref(ring), POCHE);
         layer(d, m, *id, ring, None);
     }
-    for (id, runs) in cut_edges(&shown.cut, 1.0 / d.view.scale, &|_| true) {
+    for (id, runs) in cut_edges(&shown.cut, 1.0 / d.view.scale, &|_| true, &|_| true) {
         d.owner = Some(id);
         for run in runs {
             ink_cut(d, &run);

@@ -21,6 +21,8 @@ pub(super) fn open(script: &str, name: &str) -> (Harness<'static, BimApp>, Pictu
     s.script(script).unwrap();
     let pictures = Pictures::default();
     let mut h = Harness::builder()
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
         .with_size([1600.0, 1200.0])
         .with_max_steps(32)
         .renderer(pictures.clone())
@@ -69,8 +71,8 @@ pub(super) fn around(h: &Harness<BimApp>, pictures: &Pictures, p: [f64; 3], r: i
     for dx in -r..=r {
         for dy in -r..=r {
             let (px, py) = (x.round() as i32 + dx, y.round() as i32 + dy);
-            if px >= 0 && py >= 0 && (px as usize) < img.size[0] && (py as usize) < img.size[1] {
-                out.push(img.pixels[py as usize * img.size[0] + px as usize]);
+            if px >= 0 && py >= 0 && (px as usize) < img.resolution()[0] && (py as usize) < img.resolution()[1] {
+                out.push(img.pixels()[py as usize * img.resolution()[0] + px as usize]);
             }
         }
     }
@@ -115,6 +117,10 @@ fn plane<'a>(h: &'a Harness<'_, BimApp>, name: &str) -> &'a bimcraft_core::famil
 #[test]
 fn each_browser_entry_opens_its_view_and_the_tab_names_it() {
     let (mut h, pictures) = boxed();
+    // Wide enough for the project's tab and all six of the family's beside it in the window's one row: what doesn't fit goes
+    // behind the `•••` tab (its own test).
+    h.set_size(vec2(2200.0, 1000.0));
+    h.run();
     assert_eq!(editor(&h).views.shown, None, "{{3D}} first");
     let mut seen = Vec::new();
     for (which, title) in [
@@ -129,8 +135,8 @@ fn each_browser_entry_opens_its_view_and_the_tab_names_it() {
         assert_eq!(editor(&h).views.shown, which);
         assert!(h.query_all_by_label(&format!("Box - {title}")).count() > 0, "the tab names {title}");
         let p = picture(&h, &pictures);
-        assert!(!seen.contains(&p.pixels), "{title} is a picture of its own");
-        seen.push(p.pixels);
+        assert!(!seen.contains(&p.pixels().to_vec()), "{title} is a picture of its own");
+        seen.push(p.pixels().to_vec());
     }
     view(&mut h, None);
     assert_eq!(editor(&h).views.shown, None);
@@ -246,6 +252,48 @@ fn a_click_selects_a_form_or_a_plane_and_a_selected_plane_moves_by_a_drag() {
     assert!(editor(&h).planes.iter().all(|p| !p.datum() || p.as_datum()), "the datums as they are");
 }
 
+/// A drag from a plane that isn't selected selects it and moves it, as a drag from any element moves what it selects;
+/// selected, a drag moves it again.
+#[test]
+fn a_drag_from_a_plane_not_selected_selects_it_and_moves_it() {
+    let (mut h, _) = boxed();
+    view(&mut h, Some(Which::Plan));
+    let edge = plane(&h, "Edge").guid;
+    assert_eq!(editor(&h).selected_plane(), None);
+    let (a, b) = (editor(&h).views.screen_of([-400.0, 0.0, 0.0]).unwrap(), editor(&h).views.screen_of([-100.0, 200.0, 0.0]).unwrap());
+    drag_screen(&mut h, a, b, PointerButton::Primary);
+    assert_eq!(editor(&h).selected_plane(), Some(edge), "the drag selects Edge");
+    let p = plane(&h, "Edge").clone();
+    assert!((p.start[0] + 100.0).abs() < 15.0 && (p.end[0] + 100.0).abs() < 15.0, "and moves it: {p:?}");
+    let (a, b) = (editor(&h).views.screen_of([-100.0, 0.0, 0.0]).unwrap(), editor(&h).views.screen_of([-300.0, 0.0, 0.0]).unwrap());
+    drag_screen(&mut h, a, b, PointerButton::Primary);
+    let p = plane(&h, "Edge");
+    assert!((p.start[0] + 300.0).abs() < 15.0 && (p.end[0] + 300.0).abs() < 15.0, "selected, a drag moves it again: {p:?}");
+}
+
+/// A press on a plane that isn't selected, the hand wobbling 2 or 3 points before it lets go, is a click: within egui's drag
+/// threshold nothing moves, and nothing is a step of the history.
+#[test]
+fn a_press_on_a_plane_not_selected_wobbling_a_few_points_moves_nothing() {
+    let (mut h, _) = boxed();
+    view(&mut h, Some(Which::Plan));
+    let was = plane(&h, "Edge").clone();
+    let a = editor(&h).views.screen_of([-400.0, 0.0, 0.0]).unwrap();
+    h.hover_at(a);
+    h.run();
+    h.event(Event::PointerButton { pos: a, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run();
+    for off in [vec2(2.0, 1.0), vec2(-1.0, 2.0), vec2(2.0, -2.0)] {
+        h.hover_at(a + off);
+        h.run();
+    }
+    h.event(Event::PointerButton { pos: a + vec2(2.0, -2.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run();
+    h.run();
+    assert_eq!(*plane(&h, "Edge"), was, "a wobble within the threshold moves nothing");
+    assert_eq!(editor(&h).steps(), 0, "no step of the history");
+}
+
 /// A window with a Sill plane on Ref. Level, Align-locked to it, and Head 1200 above: as the blank window has Sill (F10c).
 const SILL_WINDOW: &str = r#"family {"name": "Sill Window", "category": "window", "parameters": [{"name": "Width", "value": 900}, {"name": "Height", "value": 1200}], "types": {"T": {}}, "ref_planes": [{"guid": "f1000000-0000-4000-8000-000000000003", "name": "Head", "start": [-1500, 0, 1200], "end": [1500, 0, 1200], "up": [0, 1, 0]}, {"guid": "f1000000-0000-4000-8000-000000000004", "name": "Sill", "start": [-1500, 0, 0], "end": [1500, 0, 0], "up": [0, 1, 0]}], "dimensions": [{"refs": [{"plane": "9e3c0a10-1f0b-4d8c-8a5e-0000000000a1"}, {"plane": "f1000000-0000-4000-8000-000000000004"}], "view": "front", "at": [1300, 0, 0], "locked": [{"segment": 0, "length": 0}], "alignment": true}], "forms": [{"plane": "xz", "profile": [[-450, 0], [450, 0], [450, 1200], [-450, 1200]], "from": -40, "to": 40}]}"#;
 
@@ -337,7 +385,7 @@ fn in_3d(h: &Harness<BimApp>, p: [f64; 3]) -> egui::Pos2 {
 fn preview_at(h: &Harness<BimApp>, pictures: &Pictures, p: [f64; 3]) -> Color32 {
     let img = super::preview_visibility::preview(h, pictures);
     let (x, y, _) = editor(h).drawn_3d().expect("{3D} drawn").cam.project(p);
-    img.pixels[y as usize * img.size[0] + x as usize]
+    img.pixels()[y as usize * img.resolution()[0] + x as usize]
 }
 
 /// A point of Ref. Level in front of the box, seen; and one on the box's front face, in front of Ref. Level.
@@ -401,11 +449,13 @@ fn a_form_the_type_hides_is_halftone_until_preview_visibility_and_a_form_hidden_
     let first = [750.0, 500.0, 0.0];
     let ink = darkest(&around(&h, &pictures, first, 2));
     let ghost = darkest(&around(&h, &pictures, second, 2));
-    assert!(ink < 200, "the first form, in ink: {ink}");
+    // Ink, however thin the pen the view's fit draws it with (the room kept for the Options Bar and the view-control bar draws it
+    // a little smaller), and the hidden one plainly lighter.
+    assert!(ink < 300, "the first form, in ink: {ink}");
     assert!(ghost > ink + 100 && ghost < 700, "the hidden one, halftone: {ghost} against {ink}");
     toggle(&mut h);
     assert!(darkest(&around(&h, &pictures, second, 2)) > 740, "Preview Visibility: as placed, without it");
-    assert!(darkest(&around(&h, &pictures, first, 2)) < 200);
+    assert!(darkest(&around(&h, &pictures, first, 2)) < 300);
     // Hidden for now, the first is gone with Preview Visibility on and off; the ghost hidden for now too.
     select_form(&mut h, 1);
     assert_eq!(editor(&h).selected_form(), Some(0));
@@ -421,7 +471,7 @@ fn a_form_the_type_hides_is_halftone_until_preview_visibility_and_a_form_hidden_
     toggle(&mut h);
     assert!(darkest(&around(&h, &pictures, second, 2)) > 740, "and with Preview Visibility on");
     shortcut(&mut h, "HR");
-    assert!(darkest(&around(&h, &pictures, first, 2)) < 200, "reset");
+    assert!(darkest(&around(&h, &pictures, first, 2)) < 300, "reset");
 }
 
 #[test]

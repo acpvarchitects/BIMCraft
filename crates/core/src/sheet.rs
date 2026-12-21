@@ -5,16 +5,19 @@
 //! beyond, and the 3D view's, go in as images. A schedule is a ruled table under its title, the
 //! size its lettering makes it. Text notes go on the paper itself.
 
+use std::collections::BTreeMap;
+
 use bimcraft_i18n::msg;
 
 use crate::geom::P2;
 use crate::graphics::{self, Look};
 use crate::language::Language;
-use crate::model::{Element, Guid, Id, Key, Model, Schedule, Sheet, Viewport, paper};
+use crate::model::{Element, Guid, Id, Key, Model, Schedule, Viewport};
 use crate::pen::Pen;
 use crate::render::{self, Drawing, PAPER, Part, Prim, Rgb, View};
-use crate::{font, schedule, view3d};
+use crate::{font, schedule, table, view3d};
 
+pub(crate) mod detail;
 mod panel;
 
 /// Paper px per mm in a sheet's drawing: plan lettering 10 px tall comes out 2 mm on paper.
@@ -62,16 +65,22 @@ fn framing_in(m: &Model, work: &Work, view: impl Key, scale: f64) -> Option<View
         Element::Section(_) | Element::Elevation(_) => {
             render::section_extent(m, work.get_or_init(|| render::SectionWork::new(m)), view, k, 1.0)?.to_vec()
         }
+        Element::DetailView(_) => render::detail_extent(m, view)?.into_iter().map(|p| turn(p, angle)).collect(),
         Element::Schedule(sc) => {
-            let (width, height) = table_size(&sc.name, &table_of(m, sc));
+            let (width, height) = table_size(&sc.name, &table_of(m, m.elements.id(view), sc));
             return Some(View { angle: 0.0, scale: 1.0, cx: 0.0, cy: 0.0, width, height });
         }
         Element::PanelSchedule(ps) => {
             let (width, height) = panel::size(m, ps)?;
             return Some(View { angle: 0.0, scale: 1.0, cx: 0.0, cy: 0.0, width, height });
         }
+        // A rebar detail draws its own picture, at the scale it is placed at.
+        Element::RebarDetail(rd) => {
+            let (width, height) = detail::size(m, rd, k)?;
+            return Some(View { angle: 0.0, scale: k, cx: 0.0, cy: 0.0, width, height });
+        }
         Element::View3D(v) => {
-            let cam = view3d::camera_in(m, v.azimuth, v.elevation, k, ROOM * DENSITY, &Look::of(m, view));
+            let cam = view3d::camera_of(m, v, k, ROOM * DENSITY, &Look::of(m, view));
             return Some(View { angle: 0.0, scale: k, cx: 0.0, cy: 0.0, width: cam.width, height: cam.height });
         }
         _ => return None,
@@ -94,6 +103,42 @@ fn turn(p: P2, angle: f64) -> P2 {
 /// How much paper view `view` takes at 1 : `scale`, mm.
 pub fn size(m: &Model, view: impl Key, scale: f64) -> Option<P2> {
     framing(m, view, scale).map(|v| P2(f64::from(v.width) / DENSITY, f64::from(v.height) / DENSITY))
+}
+
+/// How much paper schedule `sc` takes, mm: its own table's size, for one not yet in the model (a
+/// built-in schedule dragged onto a sheet before it becomes the project's).
+pub fn schedule_size(m: &Model, sc: &Schedule) -> P2 {
+    let (width, height) = table_size(&sc.name, &table_of(m, None, sc));
+    P2(f64::from(width) / DENSITY, f64::from(height) / DENSITY)
+}
+
+/// The title block on sheet `sheet`, mm on its paper: its least and greatest corners, round what it draws; none where the
+/// sheet has none.
+pub fn title_frame(m: &Model, sheet: impl Key) -> Option<[P2; 2]> {
+    let (_, a) = m.title_block_on(sheet)?;
+    let f = m.families.get(&a.family)?;
+    let values = crate::family::title_block::values_on(m, a, f).ok()?;
+    crate::family::annotation::bounds(f, &values).ok().flatten()
+}
+
+/// The ends and corners of the lines of the title block on sheet `sheet`, on paper in mm: what a dragged schedule's corner
+/// snaps to, as Revit's snaps to a title block's lines. None for a sheet without one.
+pub fn title_corners(m: &Model, sheet: impl Key) -> Vec<P2> {
+    let Some((_, a)) = m.title_block_on(sheet) else { return Vec::new() };
+    let Some(f) = m.families.get(&a.family) else { return Vec::new() };
+    let Ok(values) = crate::family::title_block::values_on(m, a, f) else { return Vec::new() };
+    let Ok(marks) = crate::family::annotation::marks(f, &values) else { return Vec::new() };
+    let mut out: Vec<P2> = Vec::new();
+    for mark in marks {
+        if let crate::family::annotation::PaperMark::Line { pts, .. } = mark {
+            for p in pts {
+                if !out.iter().any(|q| (q.0 - p.0).abs() < 1e-6 && (q.1 - p.1).abs() < 1e-6) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Whether any viewport of `view` takes its view's scale and hasn't `scale` yet: what `scale` asks before it
@@ -125,7 +170,7 @@ pub fn follow_scale(m: &mut Model, view: impl Key, scale: f64) {
 /// offered project scale from the default up at which [`spot`] finds it and its title a place in the
 /// sheet's room, clear of the views there and the title block (or in the title block's drawing
 /// area). If none fits, use the coarsest offered scale. Assigned view and template scales are kept.
-pub fn default_scale(m: &Model, sheet: impl Key, view: impl Key) -> f64 {
+pub fn default_scale(m: &Model, sheet: impl Key, view: impl Key, angle: f64, title: &TitleStyle) -> f64 {
     let own = graphics::scale_of(m, view);
     let assigned = graphics::graphics_of(m, view).is_some_and(|g| g.resolved(m).scale.is_some());
     if assigned || !matches!(m.elements.get(view), Some(Element::View3D(_))) {
@@ -134,7 +179,12 @@ pub fn default_scale(m: &Model, sheet: impl Key, view: impl Key) -> f64 {
     let sheet = m.guid(sheet);
     let mut scales: Vec<f64> = m.units.scales().iter().copied().filter(|n| *n >= own).collect();
     scales.sort_by(f64::total_cmp);
-    scales.iter().copied().find(|n| free_spot(m, sheet, view, *n).is_some()).or_else(|| scales.last().copied()).unwrap_or(own)
+    scales
+        .iter()
+        .copied()
+        .find(|n| free_spot(m, sheet, view, *n, angle, None, title).is_some())
+        .or_else(|| scales.last().copied())
+        .unwrap_or(own)
 }
 
 /// Viewport `id`'s view frame, and where that frame's top left corner sits in its sheet's drawing,
@@ -143,31 +193,392 @@ pub fn frame(m: &Model, id: impl Key) -> Option<(View, (f32, f32))> {
     frame_in(m, &Work::new(), id)
 }
 
+/// Viewport `id`'s four corners on its paper, mm, turned about its `at` as it is: top left, top right,
+/// bottom right, bottom left of the plain frame. None when it isn't a viewport or its view can't be framed.
+pub fn corners(m: &Model, id: impl Key) -> Option<[P2; 4]> {
+    let Some(Element::Viewport(vp)) = m.elements.get(id) else { return None };
+    let P2(w, h) = size(m, vp.view, vp.scale)?;
+    let (sin, cos) = crate::render::sin_cos_degrees(vp.angle);
+    let (sin, cos) = (f64::from(sin), f64::from(cos));
+    let at = |(x, y): (f64, f64)| P2(vp.at.0 + x * cos - y * sin, vp.at.1 + x * sin + y * cos);
+    let (w, h) = (w / 2.0, h / 2.0);
+    Some([at((-w, h)), at((w, h)), at((w, -h)), at((-w, -h))])
+}
+
 /// [`frame`], a section's of `work`.
 fn frame_in(m: &Model, work: &Work, id: impl Key) -> Option<(View, (f32, f32))> {
     let Some(Element::Viewport(vp)) = m.elements.get(id) else { return None };
     let view = framing_in(m, work, vp.view, vp.scale)?;
-    let (x, y) = page(paper(&m.sheet(vp.sheet)?.size)?).px(vp.at);
+    let (x, y) = page(m.sheet_paper(vp.sheet)?).px(vp.at);
     Some((view, (x - view.width as f32 / 2.0, y - view.height as f32 / 2.0)))
 }
 
 /// Clearance between automatically placed views and the title block, mm.
 const GAP: f64 = 10.0;
-/// Room under a view for its name, rule and scale, mm. Schedules have their title inside the table.
-const UNDER: f64 = 15.0;
 
-/// The complete view and title on paper: left, bottom, right and top relative to the view's centre.
-fn footprint(m: &Model, view: impl Key, scale: f64) -> Option<[f64; 4]> {
-    let P2(w, h) = size(m, view, scale)?;
-    if matches!(m.elements.get(view), Some(Element::Schedule(_))) {
-        return Some([-w / 2.0, -h / 2.0, w / 2.0, h / 2.0]);
+/// How a viewport's title is set: whether it shows, how far it moves from its base place, its margin from the frame and
+/// the text type (none for the built-in single-stroke lettering).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TitleStyle {
+    pub visible: bool,
+    pub offset: P2,
+    pub margin: f64,
+    pub type_name: Option<String>,
+    /// What the title says, with `{Parameter}` fields filled from the view.
+    pub text: String,
+}
+
+impl Default for TitleStyle {
+    fn default() -> TitleStyle {
+        TitleStyle {
+            visible: true,
+            offset: P2(0.0, 0.0),
+            margin: crate::model::TITLE_MARGIN,
+            type_name: None,
+            text: crate::model::DEFAULT_TITLE_TEXT.into(),
+        }
     }
-    let name = m.view_name(view).unwrap_or_default();
-    // Lettering uppercases the name while drawing it (a character may expand to more than one).
-    let name_width = f64::from(font::width(&name.to_uppercase(), (3.0 * DENSITY) as f32)) / DENSITY;
-    let rule = f64::from(font::width(name, (3.0 * DENSITY) as f32)) / DENSITY + 10.0;
-    let scale_width = f64::from(font::width(&m.units.scale(scale), (2.0 * DENSITY) as f32)) / DENSITY;
-    Some([-w / 2.0, -h / 2.0 - UNDER, (w / 2.0).max(-w / 2.0 + ROOM + name_width.max(rule).max(scale_width)), h / 2.0])
+}
+
+impl TitleStyle {
+    /// The title settings a viewport holds.
+    pub fn of(vp: &Viewport) -> TitleStyle {
+        TitleStyle {
+            visible: vp.title_visible,
+            offset: vp.title_offset,
+            margin: vp.title_margin,
+            type_name: vp.title_type.clone(),
+            text: vp.title_text.clone(),
+        }
+    }
+}
+
+fn title_number(x: f64) -> String {
+    if x.fract() == 0.0 {
+        format!("{}", x as i64)
+    } else {
+        let mut s = format!("{x}");
+        if s.contains('.') && !s.contains('e') {
+            while s.ends_with('0') {
+                s.pop();
+            }
+            if s.ends_with('.') {
+                s.pop();
+            }
+        }
+        s
+    }
+}
+
+fn title_parameter_value(m: &Model, kind: crate::model::ParameterKind, v: &serde_json::Value) -> String {
+    use crate::model::ParameterKind;
+    match kind {
+        ParameterKind::Text => v.as_str().unwrap_or("").to_string(),
+        ParameterKind::YesNo => {
+            let on = v.as_bool().unwrap_or(false);
+            m.language.word(if on { "Yes" } else { "No" }).to_string()
+        }
+        ParameterKind::Number | ParameterKind::Integer => v.as_f64().map_or_else(String::new, title_number),
+        ParameterKind::Length => v.as_f64().map_or_else(String::new, |x| m.field(x)),
+        ParameterKind::Area => v.as_f64().map_or_else(String::new, |x| format!("{} m²", title_number(x))),
+        ParameterKind::Volume => v.as_f64().map_or_else(String::new, |x| format!("{} m³", title_number(x))),
+        ParameterKind::Angle => v.as_f64().map_or_else(String::new, |x| format!("{}°", title_number(x))),
+    }
+}
+
+fn title_yes_no(m: &Model, on: bool) -> String {
+    m.language.word(if on { "Yes" } else { "No" }).to_string()
+}
+
+/// What fields a viewport's title can fill: each parameter of its view and of the viewport, with the value it gives.
+/// The names are those Properties shows (`View Name`, `View Scale`, project parameters' names…), written in braces.
+fn title_parameter_list(m: &Model, view: impl Key, scale: f64, angle: f64, detail_number: Option<u64>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut push = |name: &str, value: String| {
+        if !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            out.push((name.to_string(), value));
+        }
+    };
+    push("View Name", m.view_name(view).unwrap_or_default().to_string());
+    push("View Scale", m.units.scale(scale));
+    if let Some(g) = crate::graphics::graphics_of(m, view) {
+        let r = g.resolved(m);
+        push("Detail Level", m.language.word(r.detail.name()).to_string());
+        push("Visual Style", m.language.word(r.style.name()).to_string());
+    }
+    push("Rotation", format!("{}°", title_number(angle)));
+    if let Some(n) = detail_number {
+        push("Detail Number", n.to_string());
+    }
+    let Some(e) = m.elements.get(view) else { return out };
+    match e {
+        Element::Level(l) => {
+            push("Associated Level", l.name.clone());
+            push("Elevation", m.field(l.elevation));
+            push("Computation Height", m.field(l.computation_height));
+            push("Crop View", title_yes_no(m, l.crop.is_some()));
+            push("Crop Region Visible", title_yes_no(m, l.crop_visible));
+        }
+        Element::PlanView(p) => {
+            let level = m.elements.id(p.level).and_then(|id| match m.elements.get(id) {
+                Some(Element::Level(l)) => Some(l.name.clone()),
+                _ => None,
+            });
+            if let Some(name) = level {
+                push("Associated Level", name);
+            }
+            if let Some(parent) = p.parent {
+                push("Parent View", m.view_name(parent).unwrap_or_default().to_string());
+            }
+            push("Crop View", title_yes_no(m, p.crop.is_some()));
+            push("Crop Region Visible", title_yes_no(m, p.crop_visible));
+            push("Section Box", title_yes_no(m, p.section_box));
+        }
+        Element::Section(s) => {
+            if let Some(n) = s.number.as_ref().filter(|n| !n.trim().is_empty()) {
+                push("Number", n.clone());
+            }
+            let ty = s.type_name.clone().or_else(|| crate::headings::default_section_type(&m.section_types).cloned());
+            if let Some(t) = ty {
+                push("Type", t);
+            }
+            push("Near Clip Offset", s.near.map_or_else(|| m.language.word("Line").to_string(), |x| m.field(x)));
+            push("Far Clip Offset", s.depth.map_or_else(|| m.language.word("No Clip").to_string(), |x| m.field(x)));
+            push("Crop View", title_yes_no(m, s.crop.is_some()));
+            push("Crop Region Visible", title_yes_no(m, s.crop_visible));
+        }
+        Element::Elevation(s) => {
+            if let Some(n) = s.number.as_ref().filter(|n| !n.trim().is_empty()) {
+                push("Number", n.clone());
+            }
+            let ty = s.type_name.clone().or_else(|| crate::headings::default_elevation_type(&m.elevation_types).cloned());
+            if let Some(t) = ty {
+                push("Type", t);
+            }
+            push("Near Clip Offset", s.near.map_or_else(|| m.language.word("Line").to_string(), |x| m.field(x)));
+            push("Far Clip Offset", s.depth.map_or_else(|| m.language.word("No Clip").to_string(), |x| m.field(x)));
+            push("Crop View", title_yes_no(m, s.crop.is_some()));
+            push("Crop Region Visible", title_yes_no(m, s.crop_visible));
+        }
+        Element::DetailView(d) => {
+            if !d.number.trim().is_empty() {
+                push("Number", d.number.clone());
+            }
+            push("Parent View", m.view_name(d.parent).unwrap_or_default().to_string());
+        }
+        Element::View3D(v) => {
+            push("Azimuth", format!("{}°", title_number(v.azimuth)));
+            push("Elevation", format!("{}°", title_number(v.elevation)));
+        }
+        _ => {}
+    }
+    let category = m.parameter_category(e);
+    for (name, p) in &m.parameters {
+        if p.scope == crate::model::Scope::Instance && p.categories.iter().any(|c| c == category) {
+            let v = e.params().and_then(|ps| ps.get(name)).cloned().unwrap_or(serde_json::Value::Null);
+            push(name, title_parameter_value(m, p.kind, &v));
+        }
+    }
+    out
+}
+
+/// Every parameter a viewport's title can fill, with the value each gives for this viewport: `View Name`, `View Scale`,
+/// `Detail Level`, `Visual Style`, the view's own (its type, number, associated level…) and the project's parameters for
+/// its category. The Properties tooltip lists these.
+pub fn title_parameters(m: &Model, viewport: impl Key) -> Vec<(String, String)> {
+    let Some(Element::Viewport(vp)) = m.elements.get(viewport) else { return Vec::new() };
+    title_parameter_list(m, vp.view, vp.scale, vp.angle, vp.detail_number)
+}
+
+fn fill_title_template(template: &str, values: &BTreeMap<String, String>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let key = &after[..close];
+        match values.get(&key.trim().to_lowercase()) {
+            Some(v) => out.push_str(v),
+            None => {
+                out.push('{');
+                out.push_str(key);
+                out.push('}');
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `template` with every `{Parameter}` the view has filled with its value, one line; a `{…}` no parameter names stays
+/// as written. A section viewport's detail number keeps its old place before the default template (`{View Name}`).
+pub fn title_text_resolved(m: &Model, view: impl Key, scale: f64, angle: f64, detail_number: Option<u64>, template: &str) -> String {
+    let values: BTreeMap<String, String> =
+        title_parameter_list(m, view, scale, angle, detail_number).into_iter().map(|(n, v)| (n.to_lowercase(), v)).collect();
+    let mut out = fill_title_template(template, &values).replace(['\n', '\r'], " ");
+    if template == crate::model::DEFAULT_TITLE_TEXT
+        && let Some(n) = detail_number
+    {
+        out = format!("{n} {out}");
+    }
+    out
+}
+
+/// What viewport `viewport`'s title says now: its template filled from its view, one line; none when it is no viewport
+/// or its view is gone.
+pub fn title_text(m: &Model, viewport: impl Key) -> Option<String> {
+    let Some(Element::Viewport(vp)) = m.elements.get(viewport) else { return None };
+    Some(title_text_resolved(m, vp.view, vp.scale, vp.angle, vp.detail_number, &vp.title_text))
+}
+
+/// Whether view `view` takes a title under its frame on a sheet: every view but a schedule or a panel schedule, whose
+/// title is their first row (as [`view_into`] says).
+pub fn has_view_title(m: &Model, view: impl Key) -> bool {
+    matches!(m.elements.get(view), Some(e) if m.view_name(view).is_some() && !matches!(e, Element::Schedule(_) | Element::PanelSchedule(_)))
+}
+
+/// Where a viewport's title stands, and what it is lettered with: its name, rule and scale on paper in mm, and the box
+/// they take. Computed once for drawing, bounds, automatic placement and the mouse.
+struct TitlePlan {
+    name: String,
+    scale: String,
+    /// None: the built-in single-stroke lettering, 3 mm for the name and 2 mm for the scale.
+    tt: Option<crate::text::TextType>,
+    scale_tt: Option<crate::text::TextType>,
+    name_layout: Option<crate::text::Layout>,
+    scale_layout: Option<crate::text::Layout>,
+    /// Paper mm: the line's left end and height, and the line's length.
+    x: f64,
+    rule_y: f64,
+    rule_len: f64,
+    /// Paper mm, top left of the name's and the scale's layout (for a project text type); for the built-in lettering,
+    /// where the legacy drawing puts their centres.
+    name_at: P2,
+    scale_at: P2,
+    /// Paper mm, the least and greatest corners of the title as drawn (including its border when its type has one).
+    bounds: [P2; 2],
+}
+
+impl TitlePlan {
+    fn color(&self) -> Rgb {
+        self.tt.as_ref().map_or(INK, |t| Rgb(t.color[0], t.color[1], t.color[2]))
+    }
+}
+
+/// The title of view `view` at 1 : `scale`, turned `angle` degrees about its centre at paper point `at`, as `style`
+/// sets it. None when its view takes no title, the title is hidden or the view can't be framed.
+fn title_plan(
+    m: &Model,
+    view: impl Key,
+    scale: f64,
+    angle: f64,
+    at: P2,
+    detail_number: Option<u64>,
+    style: &TitleStyle,
+) -> Option<TitlePlan> {
+    if !style.visible || !has_view_title(m, view) {
+        return None;
+    }
+    let P2(w, h) = size(m, view, scale)?;
+    let (s, c) = crate::render::sin_cos_degrees(angle);
+    let (s, c) = (f64::from(s).abs(), f64::from(c).abs());
+    let (across, up) = (w / 2.0 * c + h / 2.0 * s, w / 2.0 * s + h / 2.0 * c);
+    let left = at.0 - across;
+    let bottom = at.1 - up;
+    let x = left + style.margin + style.offset.0;
+    let y0 = bottom + style.offset.1;
+    let name = title_text_resolved(m, view, scale, angle, detail_number, &style.text);
+    let scale_text = m.units.scale(scale);
+    let tt = style.type_name.as_ref().and_then(|n| m.text_types.get(n).cloned());
+    match tt {
+        None => {
+            // The built-in lettering, exactly as it always drew: 3 mm name, 2 mm scale.
+            const NAME: f64 = 3.0;
+            const SCALE: f64 = 2.0;
+            let name_width = f64::from(font::width(&name.to_uppercase(), (NAME * DENSITY) as f32)) / DENSITY;
+            let rule_len = f64::from(font::width(&name, (NAME * DENSITY) as f32)) / DENSITY + 10.0;
+            let scale_width = f64::from(font::width(&scale_text, (SCALE * DENSITY) as f32)) / DENSITY;
+            let name_at = P2(x, y0 - 5.0);
+            let rule_y = y0 - 8.0;
+            let scale_at = P2(x, y0 - 11.0);
+            let bounds = [P2(x, y0 - 12.0), P2(x + name_width.max(rule_len).max(scale_width), y0 - 3.5)];
+            Some(TitlePlan {
+                name,
+                scale: scale_text,
+                tt: None,
+                scale_tt: None,
+                name_layout: None,
+                scale_layout: None,
+                x,
+                rule_y,
+                rule_len,
+                name_at,
+                scale_at,
+                bounds,
+            })
+        }
+        Some(tt) => {
+            let scale_tt = tt.scaled(2.0 / 3.0);
+            let name_layout = crate::text::layout(&tt, &name, &crate::text::styles(&tt, &name, false, &[]));
+            let scale_layout = crate::text::layout(&scale_tt, &scale_text, &crate::text::styles(&scale_tt, &scale_text, false, &[]));
+            let h_name = tt.size;
+            let name_at = P2(x, y0 - 3.5);
+            let rule_y = y0 - 5.0 - h_name;
+            let rule_len = name_layout.width + 10.0;
+            let scale_at = P2(x, rule_y - 2.0);
+            let frame_of = |tt: &crate::text::TextType, layout: &crate::text::Layout, top_left: P2| -> [P2; 2] {
+                let by = if tt.border { tt.border_offset } else { 0.0 };
+                let [l, top, r, b] = layout.frame(by);
+                [P2(top_left.0 + l, top_left.1 - b), P2(top_left.0 + r, top_left.1 - top)]
+            };
+            let a = frame_of(&tt, &name_layout, name_at);
+            let b = frame_of(&scale_tt, &scale_layout, scale_at);
+            let lo = P2(a[0].0.min(b[0].0).min(x), a[0].1.min(b[0].1).min(rule_y));
+            let hi = P2(a[1].0.max(b[1].0).max(x + rule_len), a[1].1.max(b[1].1).max(rule_y));
+            Some(TitlePlan {
+                name,
+                scale: scale_text,
+                tt: Some(tt),
+                scale_tt: Some(scale_tt),
+                name_layout: Some(name_layout),
+                scale_layout: Some(scale_layout),
+                x,
+                rule_y,
+                rule_len,
+                name_at,
+                scale_at,
+                bounds: [lo, hi],
+            })
+        }
+    }
+}
+
+/// The box viewport `viewport`'s title takes on its paper, mm: `[least, greatest]`, including its border when its text
+/// type has one. None when the viewport is no viewport, its view takes no title (a schedule), its title is hidden or
+/// its view can't be framed.
+pub fn title_bounds(m: &Model, viewport: impl Key) -> Option<[P2; 2]> {
+    let Some(Element::Viewport(vp)) = m.elements.get(viewport) else { return None };
+    title_plan(m, vp.view, vp.scale, vp.angle, vp.at, vp.detail_number, &TitleStyle::of(vp)).map(|p| p.bounds)
+}
+
+/// The complete view and title on paper: left, bottom, right and top relative to the view's centre. `angle` is the
+/// viewport's turn, counter-clockwise about its centre; `title` is how its title is set.
+fn footprint(m: &Model, view: impl Key, scale: f64, angle: f64, detail_number: Option<u64>, title: &TitleStyle) -> Option<[f64; 4]> {
+    let P2(w, h) = size(m, view, scale)?;
+    let (s, c) = crate::render::sin_cos_degrees(angle);
+    let (s, c) = (f64::from(s).abs(), f64::from(c).abs());
+    let (w2, h2) = (w / 2.0, h / 2.0);
+    let (across, up) = (w2 * c + h2 * s, w2 * s + h2 * c);
+    let mut b = [-across, -up, across, up];
+    if let Some(plan) = title_plan(m, view, scale, angle, P2(0.0, 0.0), detail_number, title) {
+        b = [b[0].min(plan.bounds[0].0), b[1].min(plan.bounds[0].1), b[2].max(plan.bounds[1].0), b[3].max(plan.bounds[1].1)];
+    }
+    Some(b)
 }
 
 /// Where views go by default on a sheet: the box they keep inside (its title block's drawing area, else the border 5 mm
@@ -180,29 +591,42 @@ struct Room {
     paper: P2,
 }
 
-/// The [`Room`] of sheet `sheet`, an A3 of the built-in title block for anything else.
+/// The [`Room`] of sheet `sheet`: its title block type's drawing area, else its paper inside the standard's margins, over
+/// the standard's title box when it has a title block; an A3's for anything else.
 fn room(m: &Model, sheet: impl Key) -> Room {
-    let sh = m.sheet(sheet);
-    let size_name = sh.map(|s| s.size.as_str()).unwrap_or("A3");
-    let paper = sh.and_then(|s| paper(&s.size)).unwrap_or(P2(420.0, 297.0));
-    let margins = m.standard().sheet_margins(size_name);
-    let own = sh.and_then(|s| m.title_blocks.get(&s.title_block));
-    if let Some([lo, hi]) = own.and_then(|t| t.drawing_area) {
+    let guid = m.guid(sheet);
+    let sh = m.sheet(guid);
+    let paper = m.sheet_paper(guid).unwrap_or(P2(420.0, 297.0));
+    let placed = m.title_block_on(guid).and_then(|(_, a)| Some((m.families.get(&a.family)?, a)));
+    if let Some([lo, hi]) = placed.and_then(|(f, a)| f.drawing_area_of(&a.type_name).ok().flatten()) {
         return Room { inside: [lo.0, lo.1, hi.0, hi.1], title: None, middle: (lo + hi) * 0.5, paper };
     }
-    // The title block in the border's bottom right corner: the project's the sheet names, else the built-in one.
+    let margins = m.standard_margins(&paper_size_name(paper));
     let right = paper.0 - margins.right;
-    let title = match own {
-        _ if sh.is_some_and(Sheet::has_no_title_block) => None,
-        Some(t) => Some([right - t.width, margins.bottom, right, margins.bottom + t.height]),
-        None => Some([
+    // A title block with no drawing area: keep clear of what it draws in the bottom right corner.
+    let title = if sh.is_none() || placed.is_some() {
+        title_frame(m, guid).filter(|_| placed.is_some()).map(|[lo, hi]| [lo.0, lo.1, hi.0, hi.1]).or(Some([
             right - margins.title_width.min(paper.0 - margins.left - margins.right),
             margins.bottom,
             right,
             margins.bottom + margins.title_height,
-        ]),
+        ]))
+    } else {
+        None
     };
-    // The first view stands in the middle of the border, above the title block.
+    // A title block drawn over the whole paper says nothing of where views go: the standard's box stands for it.
+    let title = title.map(|t| {
+        if t[2] - t[0] > paper.0 * 0.9 && t[3] - t[1] > paper.1 * 0.9 {
+            [
+                right - margins.title_width.min(paper.0 - margins.left - margins.right),
+                margins.bottom,
+                right,
+                margins.bottom + margins.title_height,
+            ]
+        } else {
+            t
+        }
+    });
     let above = title.map_or(margins.bottom, |t| t[3]);
     Room {
         inside: [margins.left + 5.0, margins.bottom + 5.0, right - 5.0, paper.1 - margins.top - 5.0],
@@ -210,6 +634,19 @@ fn room(m: &Model, sheet: impl Key) -> Room {
         middle: P2((margins.left + right) / 2.0, (above + paper.1 - margins.top) / 2.0),
         paper,
     }
+}
+
+/// The size a paper of `paper` mm is named, landscape or portrait (`A3`), else its width by height: what the standard's
+/// margins and folding marks are looked up by.
+pub(crate) fn paper_size_name(paper: P2) -> String {
+    crate::model::PAPER_SIZES
+        .iter()
+        .find(|s| {
+            crate::model::paper(s).is_some_and(|p| {
+                (p.0 - paper.0).abs() < 0.1 && (p.1 - paper.1).abs() < 0.1 || (p.0 - paper.1).abs() < 0.1 && (p.1 - paper.0).abs() < 0.1
+            })
+        })
+        .map_or_else(|| format!("{} x {}", paper.0, paper.1), |s| (*s).to_string())
 }
 
 /// Footprint `b` of a view, relative to its centre, moved to stand at `p`.
@@ -221,13 +658,16 @@ fn moved(b: [f64; 4], p: P2) -> [f64; 4] {
 /// free, otherwise beside or below another view or in a corner, clear of their titles and the
 /// title block, or inside the title block's drawing area when it gives one. When no candidate
 /// fits, continue right of all the views, off the paper without stacking.
-pub fn spot(m: &Model, sheet: impl Key, view: impl Key, scale: f64) -> P2 {
-    let sheet = m.guid(sheet);
-    free_spot(m, sheet, view, scale).unwrap_or_else(|| {
+pub fn spot(m: &Model, sheet: impl Key, view: impl Key, scale: f64, angle: f64) -> P2 {
+    spot_with_title(m, m.guid(sheet), view, scale, angle, None, &TitleStyle::default())
+}
+
+fn spot_with_title(m: &Model, sheet: Guid, view: impl Key, scale: f64, angle: f64, detail_number: Option<u64>, title: &TitleStyle) -> P2 {
+    free_spot(m, sheet, view, scale, angle, detail_number, title).unwrap_or_else(|| {
         // Keep overflow backgrounds wholly beyond the paper so they cannot erase its border or title block.
         let Room { middle, paper, inside, .. } = room(m, sheet);
         let right = placed(m, sheet).iter().map(|b| b[2]).reduce(f64::max).unwrap_or(inside[2]);
-        P2(right.max(paper.0) + GAP - footprint(m, view, scale).unwrap_or([0.0; 4])[0], middle.1)
+        P2(right.max(paper.0) + GAP - footprint(m, view, scale, angle, detail_number, title).unwrap_or([0.0; 4])[0], middle.1)
     })
 }
 
@@ -236,18 +676,20 @@ fn placed(m: &Model, sheet: Guid) -> Vec<[f64; 4]> {
     m.on_sheet(sheet)
         .into_iter()
         .filter_map(|id| match m.elements.get(id) {
-            Some(Element::Viewport(v)) if v.sheet == sheet => Some(moved(footprint(m, v.view, v.scale)?, v.at)),
+            Some(Element::Viewport(v)) if v.sheet == sheet => {
+                Some(moved(footprint(m, v.view, v.scale, v.angle, v.detail_number, &TitleStyle::of(v))?, v.at))
+            }
             _ => None,
         })
         .collect()
 }
 
 /// [`spot`] when it finds view `view` at 1 : `scale` a place in the sheet's room; none when the view must go off the paper.
-fn free_spot(m: &Model, sheet: Guid, view: impl Key, scale: f64) -> Option<P2> {
-    let Room { inside: [west, south, east, north], title, middle, .. } = room(m, sheet);
-    let taken = footprint(m, view, scale).unwrap_or([0.0; 4]);
+fn free_spot(m: &Model, sheet: Guid, view: impl Key, scale: f64, angle: f64, detail_number: Option<u64>, title: &TitleStyle) -> Option<P2> {
+    let Room { inside: [west, south, east, north], title: reserved_title, middle, .. } = room(m, sheet);
+    let taken = footprint(m, view, scale, angle, detail_number, title).unwrap_or([0.0; 4]);
     let placed = placed(m, sheet);
-    let reserved: Vec<[f64; 4]> = placed.iter().copied().chain(title).collect();
+    let reserved: Vec<[f64; 4]> = placed.iter().copied().chain(reserved_title).collect();
     // Candidate coordinates subtract and add half sizes; tolerate only their floating-point roundoff.
     let eps = 1e-9;
     let apart = |a: [f64; 4], b: &[f64; 4]| {
@@ -281,11 +723,21 @@ fn free_spot(m: &Model, sheet: Guid, view: impl Key, scale: f64) -> Option<P2> {
 }
 
 /// [`spot`], refused when the view and its title are larger than the drawing area its sheet's title block gives.
-pub fn automatic_center(m: &Model, sheet: impl Key, view: impl Key, scale: f64) -> Result<P2, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn automatic_center(
+    m: &Model,
+    sheet: impl Key,
+    view: impl Key,
+    scale: f64,
+    angle: f64,
+    detail_number: Option<u64>,
+    title: &TitleStyle,
+) -> Result<P2, String> {
     let sheet = m.guid(sheet);
-    let area = m.sheet(sheet).and_then(|s| m.title_blocks.get(&s.title_block)).and_then(|t| t.drawing_area);
+    let area = m.title_block_on(sheet).and_then(|(_, a)| m.families.get(&a.family)?.drawing_area_of(&a.type_name).ok().flatten());
     if let Some([lo, hi]) = area {
-        let b = footprint(m, view, scale).ok_or_else(|| "the viewport frame cannot be measured at this scale".to_string())?;
+        let b = footprint(m, view, scale, angle, detail_number, title)
+            .ok_or_else(|| "the viewport frame cannot be measured at this scale".to_string())?;
         let (taken, available) = (P2(b[2] - b[0], b[3] - b[1]), hi - lo);
         if taken.0 > available.0 || taken.1 > available.1 {
             return Err(format!(
@@ -295,14 +747,24 @@ pub fn automatic_center(m: &Model, sheet: impl Key, view: impl Key, scale: f64) 
             ));
         }
     }
-    Ok(spot(m, sheet, view, scale))
+    Ok(spot_with_title(m, sheet, view, scale, angle, detail_number, title))
 }
 
 /// What to say of view `view` at 1 : `scale` standing at `at` on sheet `sheet` when it, or its title, reaches past
 /// the paper's edge: nothing when the paper holds it.
-pub fn off_paper(m: &Model, sheet: impl Key, view: impl Key, scale: f64, at: P2) -> Option<String> {
+#[allow(clippy::too_many_arguments)]
+pub fn off_paper(
+    m: &Model,
+    sheet: impl Key,
+    view: impl Key,
+    scale: f64,
+    at: P2,
+    angle: f64,
+    detail_number: Option<u64>,
+    title: &TitleStyle,
+) -> Option<String> {
     let Room { paper, .. } = room(m, sheet);
-    let b = moved(footprint(m, view, scale)?, at);
+    let b = moved(footprint(m, view, scale, angle, detail_number, title)?, at);
     let eps = 1e-6;
     (b[0] < -eps || b[1] < -eps || b[2] > paper.0 + eps || b[3] > paper.1 + eps).then(|| {
         format!(
@@ -321,19 +783,6 @@ fn left(d: &mut Drawing, text: &str, at: P2, height: f64) {
     let h = (height * DENSITY) as f32;
     let (x, y) = d.view.px(at);
     d.text(text, (x + font::width(text, h) / 2.0, y), h, INK);
-}
-
-/// Keep lettering at its usual height, or shrink it to its title-block cell's width, mm.
-fn fitted_height(text: &str, height: f64, width: f64) -> f64 {
-    let taken = f64::from(font::width(text, (height * DENSITY) as f32)) / DENSITY;
-    if taken > width { height * width / taken } else { height }
-}
-
-/// `text` lettered `height` mm tall, its right end at `at`.
-fn right(d: &mut Drawing, text: &str, at: P2, height: f64) {
-    let h = (height * DENSITY) as f32;
-    let (x, y) = d.view.px(at);
-    d.text(text, (x - font::width(text, h) / 2.0, y), h, INK);
 }
 
 /// Draw standard folding marks (marcas de dobramento) as specified in NBR 17067.
@@ -366,59 +815,17 @@ fn draw_folding_marks(d: &mut Drawing, paper: P2, size: &str, margins: crate::st
     }
 }
 
-/// The border, filing margin on the left and borders on the other sides, and the title
-/// box in the bottom right corner, adapted to `std`: the project, the sheet's name, its scale, and its number. A sheet that
-/// names a title block of the project's has that one there instead, its fields filled in; one with none
-/// ([`crate::titleblock::NONE`]) has nothing of it, border and folding marks included, for one drawn on the sheet itself.
-fn title_block(d: &mut Drawing, m: &Model, id: impl Key, paper: P2, views: &[&Viewport]) {
-    let Some(sheet) = m.sheet(id).filter(|sh| !sh.has_no_title_block()) else { return };
-    let (project, std) = (&m.name, m.standard());
-    let margins = std.sheet_margins(&sheet.size);
-    let rect = |a: P2, b: P2| vec![a, P2(b.0, a.1), b, P2(a.0, b.1)];
-    let template = m.title_blocks.get(&sheet.title_block);
-    if !template.is_some_and(|t| t.template_border) {
-        d.line(&rect(P2(margins.left, margins.bottom), P2(paper.0 - margins.right, paper.1 - margins.top)), Pen::BORDER, INK, true);
-    }
-    if let Some(tb) = template {
-        let at = P2(paper.0 - margins.right - tb.width, margins.bottom);
-        let scale = scale_value(views, m.language, m.units);
-        crate::titleblock::draw(d, tb, at, &crate::titleblock::values(m, id, &scale));
-        if margins.folding_marks {
-            draw_folding_marks(d, paper, &sheet.size, margins);
-        }
+/// The standard's folding marks on sheet `id`'s paper, where its title block's family prints them (`folding_marks`) and the
+/// standard has them; none on a sheet with no title block.
+fn folding_marks(d: &mut Drawing, m: &Model, id: impl Key, paper: P2) {
+    let Some((_, a)) = m.title_block_on(id) else { return };
+    if !m.families.get(&a.family).is_some_and(|f| f.folding_marks) {
         return;
     }
-    let width = margins.title_width.min(paper.0 - margins.left - margins.right);
-    let height = margins.title_height;
-    let (x0, x1, y0, y1) = (paper.0 - margins.right - width, paper.0 - margins.right, margins.bottom, margins.bottom + height);
-    d.line(&rect(P2(x0, y0), P2(x1, y1)), Pen::BORDER, INK, true);
-    d.line(&[P2(x0, y0 + 26.0), P2(x1, y0 + 26.0)], Pen::PROJECTION, INK, false);
-    d.line(&[P2(x1 - 50.0, y0), P2(x1 - 50.0, y0 + 26.0)], Pen::PROJECTION, INK, false);
-    // Measure the capitals that are drawn, including expansions such as ß to SS.
-    let (project, name, scale, number) = (
-        project.to_uppercase(),
-        sheet.name.to_uppercase(),
-        scale_note(views, m.language, m.units).to_uppercase(),
-        sheet.number.to_uppercase(),
-    );
-    left(d, &project, P2(x0 + 4.0, y0 + 33.0), fitted_height(&project, 5.0, width - 8.0));
-    // Right of the project, what its information says of the client, and its number, status and issue date.
-    if let Some((_, info)) = m.project_info() {
-        let client = info.client.to_uppercase();
-        right(d, &client, P2(x1 - 4.0, y0 + 36.0), fitted_height(&client, 2.5, width / 2.0));
-        let said: Vec<&str> =
-            [&info.number, &info.status, &info.issue_date].into_iter().map(String::as_str).filter(|t| !t.is_empty()).collect();
-        let said = said.join("   ").to_uppercase();
-        right(d, &said, P2(x1 - 4.0, y0 + 30.0), fitted_height(&said, 2.0, width / 2.0));
-    }
-    left(d, &name, P2(x0 + 4.0, y0 + 17.0), fitted_height(&name, 3.5, width - 58.0));
-    left(d, &scale, P2(x0 + 4.0, y0 + 7.0), fitted_height(&scale, 2.0, width - 58.0));
-    let number_height = (fitted_height(&number, 7.0, 42.0) * DENSITY) as f32;
-    let at = d.view.px(P2(x1 - 25.0, y0 + 13.0));
-    d.text(&number, at, number_height, INK);
-
+    let size = paper_size_name(paper);
+    let margins = m.standard_margins(&size);
     if margins.folding_marks {
-        draw_folding_marks(d, paper, &sheet.size, margins);
+        draw_folding_marks(d, paper, &size, margins);
     }
 }
 
@@ -431,10 +838,23 @@ struct Table {
     totals: bool,
 }
 
-fn table_of(m: &Model, sc: &Schedule) -> Table {
-    let t = schedule::table(m, sc).unwrap_or_default();
+fn table_of(m: &Model, view: Option<Id>, sc: &Schedule) -> Table {
+    let empty = schedule::Table::default();
+    let kept = schedule::table_kept(m, view, sc).ok();
+    let t = kept.as_deref().unwrap_or(&empty);
     let said = |c: &schedule::Column, v: &serde_json::Value| {
-        let s = schedule::shown(m.units, c.kind, v);
+        let s = schedule::shown_style(
+            schedule::Show {
+                units: m.units,
+                display: &m.display,
+                decimals: m.decimals,
+                show_units: true,
+                signs: m.signs.clone(),
+                rounding: m.rounding,
+            },
+            c.kind,
+            v,
+        );
         if v.is_boolean() { m.language.word(&s).to_string() } else { s }
     };
     let mut rows: Vec<Vec<String>> = t.rows.iter().map(|r| r.iter().zip(&t.columns).map(|(v, c)| said(c, v)).collect()).collect();
@@ -448,7 +868,14 @@ fn table_of(m: &Model, sc: &Schedule) -> Table {
     let headings: Vec<String> = t
         .columns
         .iter()
-        .map(|c| schedule::heading(m.units, &schedule::Column { heading: m.language.word(&c.heading).to_string(), kind: c.kind }))
+        .map(|c| {
+            schedule::heading_shown(
+                m.units,
+                &m.display,
+                true,
+                &schedule::Column { heading: m.language.word(&c.heading).to_string(), kind: c.kind },
+            )
+        })
         .collect();
     let widths = (0..headings.len())
         .map(|i| {
@@ -466,8 +893,8 @@ fn table_size(name: &str, t: &Table) -> (u32, u32) {
 
 /// Schedule `sc` as a ruled table from its top left corner at `(x, y)` px: its title, then its
 /// headings and its rows, a column each, its totals under a heavier rule.
-fn table(d: &mut Drawing, m: &Model, sc: &Schedule, (x, y): (f32, f32)) {
-    let t = table_of(m, sc);
+fn table(d: &mut Drawing, m: &Model, view: Option<Id>, sc: &Schedule, (x, y): (f32, f32)) {
+    let t = table_of(m, view, sc);
     let (w, h) = table_size(&sc.name, &t);
     // On whole pixels, so its rules come out crisp.
     let (x, y, w, h) = (x.round(), y.round(), w as f32, h as f32);
@@ -497,17 +924,6 @@ fn table(d: &mut Drawing, m: &Model, sc: &Schedule, (x, y): (f32, f32)) {
     }
 }
 
-/// The scale a sheet's title box gives, in `language` and named as `units` name it: its views', when they share one.
-fn scale_note(views: &[&Viewport], language: Language, units: crate::units::Units) -> String {
-    match views.split_first() {
-        None => String::new(),
-        Some((first, rest)) if rest.iter().all(|v| v.scale == first.scale) => {
-            format!("{} {}", language.word(msg!("SCALE")), units.scale(first.scale))
-        }
-        Some(_) => language.word(msg!("SCALE AS INDICATED")).into(),
-    }
-}
-
 /// The scale a title block's `{SCALE}` gives: its views' (`1 : 100`), when they share one, else "AS INDICATED", in `language`.
 fn scale_value(views: &[&Viewport], language: Language, units: crate::units::Units) -> String {
     match views.split_first() {
@@ -517,8 +933,9 @@ fn scale_value(views: &[&Viewport], language: Language, units: crate::units::Uni
     }
 }
 
-/// What each field of sheet `id`'s title block says, by key: [`crate::titleblock::values`], its scale as its title box gives it.
-pub fn title_values(m: &Model, id: impl Key) -> std::collections::BTreeMap<String, String> {
+/// The scale of sheet `id`'s views, as its title block's Scale letters it: theirs (`1 : 100`) when they share one, else "AS
+/// INDICATED", in the project's language; nothing for none.
+pub fn scale_text(m: &Model, id: impl Key) -> String {
     let guid = m.guid(id);
     let scaled: Vec<&Viewport> = m
         .on_sheet(id)
@@ -528,7 +945,7 @@ pub fn title_values(m: &Model, id: impl Key) -> std::collections::BTreeMap<Strin
             _ => None,
         })
         .collect();
-    crate::titleblock::values(m, id, &scale_value(&scaled, m.language, m.units))
+    scale_value(&scaled, m.language, m.units)
 }
 
 /// View `id` drawn into `d` in its frame `view`, whose top left corner is at `(ox, oy)` of `d`: a plan's or a section's lines,
@@ -558,18 +975,38 @@ fn view_into(
                 None => render::section_at(m, id, view, 1.0),
             };
             if let Some(img) = img {
-                d.push(Prim::Image { at: (ox, oy), width: img.width, height: img.height, rgba: img.rgba, ink: false });
+                d.push(Prim::Image { at: (ox, oy), width: img.width, height: img.height, rgba: img.rgba, ink: false, angle: 0.0 });
+            }
+            drawing
+        }
+        // A detail of a plan is drawn as the plan is, cropped to its region.
+        Some(Element::DetailView(_)) if m.plan_level(id).is_some() => render::detail_at(m, id, view, 1.0),
+        // A detail of a section or an elevation goes over the picture of what lies beyond its fragment.
+        Some(Element::DetailView(_)) => {
+            let w = work.get_or_init(|| render::SectionWork::new(m));
+            let img = render::section_picture_in(m, w, id, view, &[]);
+            let drawing = match &img {
+                Some(img) => render::section_at_over_in(m, w, id, view, 1.0, img),
+                None => render::section_at(m, id, view, 1.0),
+            };
+            if let Some(img) = img {
+                d.push(Prim::Image { at: (ox, oy), width: img.width, height: img.height, rgba: img.rgba, ink: false, angle: 0.0 });
             }
             drawing
         }
         // Its title is its first row; it has no view title under it.
         Some(Element::Schedule(sc)) => {
-            table(d, m, sc, (ox, oy));
+            table(d, m, m.elements.id(id), sc, (ox, oy));
             return Some(false);
         }
         Some(Element::PanelSchedule(ps)) => {
             panel::draw(d, m, ps, (ox, oy));
             return Some(false);
+        }
+        // Its name and its scale go under it, as any scaled view's do.
+        Some(Element::RebarDetail(rd)) => {
+            detail::draw(d, m, rd, view.scale, (ox, oy));
+            return Some(true);
         }
         Some(Element::View3D(v)) => {
             let look = Look::of(m, id);
@@ -579,7 +1016,7 @@ fn view_into(
             if look.section_box().is_some() {
                 img.capped(&cam, &view3d::CapSource::new(m).caps_in(m, m.elements.id(id), &look), &[], &look);
             }
-            d.push(Prim::Image { at: (ox, oy), width: img.width, height: img.height, rgba: img.rgba, ink: false });
+            d.push(Prim::Image { at: (ox, oy), width: img.width, height: img.height, rgba: img.rgba, ink: false, angle: 0.0 });
             // Its dimensions, over the picture: lines of the sheet's, at paper size.
             let mut inner = Drawing::new(view);
             for mk in crate::dims3d::marks(m, id, &cam, &look, DENSITY) {
@@ -646,7 +1083,8 @@ pub fn draw(m: &Model, id: impl Key) -> Option<Drawing> {
 pub(crate) fn draw_traced(m: &Model, id: impl Key) -> Option<(Drawing, Vec<(usize, Id)>)> {
     let sheet = m.sheet(id)?;
     let guid = m.guid(id);
-    let paper = paper(&sheet.size)?;
+    sheet.paper()?;
+    let paper = m.sheet_paper(id)?;
     // What is on it, in the order of its ids: its viewports, and the 2D drawn on it.
     let on: Vec<(Id, &Element)> = m.on_sheet(id).into_iter().filter_map(|id| Some((id, m.elements.get(id)?))).collect();
     let views: Vec<(Id, &Viewport)> = on
@@ -660,13 +1098,7 @@ pub(crate) fn draw_traced(m: &Model, id: impl Key) -> Option<(Drawing, Vec<(usiz
     // The paper's own lines (the title block, the views' titles, schedules' rules) are annotation; its views come sized.
     d.weights = m.line_weights().at(m.units.default_scale());
     d.own(m.elements.id(id));
-    // Schedules keep their own size: no scale of theirs.
-    let scaled: Vec<&Viewport> = views
-        .iter()
-        .filter(|(_, v)| !matches!(m.elements.get(v.view), Some(Element::Schedule(_) | Element::PanelSchedule(_))))
-        .map(|(_, v)| *v)
-        .collect();
-    title_block(&mut d, m, id, paper, &scaled);
+    folding_marks(&mut d, m, id, paper);
     let mut scene = None;
     let mut drawn = Vec::new();
     let work = Work::new();
@@ -675,20 +1107,34 @@ pub(crate) fn draw_traced(m: &Model, id: impl Key) -> Option<(Drawing, Vec<(usiz
         d.own(Some(vid));
         // Paper under it, its own: a click anywhere over a view picks it.
         let (w, h) = (view.width as f32, view.height as f32);
+        let middle = (ox + w / 2.0, oy + h / 2.0);
+        let start = d.prims.len();
         d.push(Prim::Fill { rings: vec![vec![(ox, oy), (ox + w, oy), (ox + w, oy + h), (ox, oy + h)]], color: PAPER });
         // A schedule's title is its first row; it has no view title under it.
-        if view_into(&mut d, m, &work, &mut scene, vp.view, view, (ox, oy), &mut drawn) != Some(true) {
+        let titled = view_into(&mut d, m, &work, &mut scene, vp.view, view, (ox, oy), &mut drawn);
+        // The view and its paper turn about its middle; its title, drawn after, stays horizontal.
+        d.rotate_from(start, middle, vp.angle);
+        if titled != Some(true) {
             continue;
         }
+        let Some(plan) = title_plan(m, vp.view, vp.scale, vp.angle, vp.at, vp.detail_number, &TitleStyle::of(vp)) else {
+            continue;
+        };
         d.part(Part::Projection);
-        // The title, under it: the view's name over a line, its scale under that.
-        let name = m.view_name(vp.view).unwrap_or_default();
-        let corner = d.view.mm((ox, oy + view.height as f32));
-        let x = corner.0 + ROOM;
-        left(&mut d, name, P2(x, corner.1 - 5.0), 3.0);
-        let line = f64::from(font::width(name, (3.0 * DENSITY) as f32)) / DENSITY + 10.0;
-        d.line(&[P2(x, corner.1 - 8.0), P2(x + line, corner.1 - 8.0)], Pen::MEDIUM, INK, false);
-        left(&mut d, &m.units.scale(vp.scale), P2(x, corner.1 - 11.0), 2.0);
+        // The title, under the turned frame's bounds: the view's name over a line, its scale under that.
+        match (&plan.tt, &plan.name_layout, &plan.scale_layout, &plan.scale_tt) {
+            (Some(tt), Some(name_layout), Some(scale_layout), Some(scale_tt)) => {
+                render::formatted_text(&mut d, tt, name_layout, plan.name_at);
+                let color = plan.color();
+                d.line(&[P2(plan.x, plan.rule_y), P2(plan.x + plan.rule_len, plan.rule_y)], Pen::MEDIUM, color, false);
+                render::formatted_text(&mut d, scale_tt, scale_layout, plan.scale_at);
+            }
+            _ => {
+                left(&mut d, &plan.name, plan.name_at, 3.0);
+                d.line(&[P2(plan.x, plan.rule_y), P2(plan.x + plan.rule_len, plan.rule_y)], Pen::MEDIUM, INK, false);
+                left(&mut d, &plan.scale, plan.scale_at, 2.0);
+            }
+        }
     }
     for &(nid, e) in &on {
         if let Element::FilledRegion(r) = e
@@ -699,23 +1145,29 @@ pub(crate) fn draw_traced(m: &Model, id: impl Key) -> Option<(Drawing, Vec<(usiz
         }
     }
     for &(nid, e) in &on {
-        if let Element::DetailGroup(g) = e
-            && g.view == guid
-        {
-            d.own(Some(nid));
-            render::detail_group(&mut d, m, g);
-        }
         if let Element::RepeatingDetail(r) = e
             && r.view == guid
         {
             d.own(Some(nid));
-            r.groups().iter().for_each(|g| render::detail_group(&mut d, m, g));
+            render::detail_members(&mut d, m, &r.members(m));
         }
         if let Element::Text(n) = e
             && n.view == guid
         {
             d.own(Some(nid));
             render::note(&mut d, m, n);
+        }
+        if let Element::Annotation(a) = e
+            && a.view == guid
+        {
+            d.own(Some(nid));
+            render::annotation_symbol(&mut d, m, a, true);
+        }
+        if let Element::Table(t) = e
+            && t.view == guid
+        {
+            d.own(Some(nid));
+            table::draw(&mut d, m, t);
         }
         if let Element::DetailLine(l) = e
             && l.view == guid
@@ -751,7 +1203,7 @@ mod tests {
                place {"sheet": "A101", "view": 100000}"#,
         )
         .unwrap();
-        // Walls 3 to 6, the sheet 7, its viewport 8.
+        // Walls 3 to 6, the sheet 7, its title block 8, its viewport 9.
         let d = draw(&s.model, 100006).unwrap();
         let png = png(&d).unwrap();
         let dark = |at: (f32, f32)| {
@@ -761,16 +1213,77 @@ mod tests {
         assert!(dark(d.view.px(P2(20.0, 150.0))), "the border, 20 mm in from the left");
         assert!(dark(d.view.px(P2(415.0 - 5.0, 10.0))) || dark(d.view.px(P2(410.0, 10.0))), "the border's bottom right");
         // The plan at 1 : 100, where the viewport puts it: a wall in poché.
-        let (v, (ox, oy)) = frame(&s.model, 100007).unwrap();
+        let (v, (ox, oy)) = frame(&s.model, 100008).unwrap();
         let at = |p: P2| {
             let (x, y) = v.px(p);
             (x + ox, y + oy)
         };
         assert_eq!(pixel(&png, at(P2(4000.0, 0.0))), (POCHE.0, POCHE.1, POCHE.2));
         assert!((v.scale - DENSITY / 100.0).abs() < 1e-12, "1 : 100");
-        // What a viewport draws is the viewport's to pick; the title block is the sheet's.
-        assert_eq!(d.pick(at(P2(4000.0, 0.0)), 2.0), Some(100007));
-        assert_eq!(d.pick(d.view.px(P2(20.0, 150.0)), 2.0), Some(100006));
+        // What a viewport draws is the viewport's to pick; the title block's lines are the title block's, as Revit's.
+        assert_eq!(d.pick(at(P2(4000.0, 0.0)), 2.0), Some(100008));
+        assert_eq!(d.pick(d.view.px(P2(20.0, 150.0)), 2.0), Some(100007));
+    }
+
+    #[test]
+    fn a_viewport_turns_about_its_middle() {
+        let mut s = Session::new();
+        s.script(
+            r#"wall {"points": [[0,0],[8000,0],[8000,6000],[0,6000]], "closed": true}
+               sheet {"name": "Plans"}
+               place {"sheet": "A101", "view": 100000}"#,
+        )
+        .unwrap();
+        let viewport = s.model.elements.iter().find_map(|(id, e)| matches!(e, Element::Viewport(_)).then_some(*id)).expect("a viewport");
+        let (view, (ox, oy)) = frame(&s.model, viewport).unwrap();
+        let (x, y) = view.px(P2(4000.0, 0.0));
+        let d = draw(&s.model, 100006).unwrap();
+        let paper = d.view.mm((x + ox, y + oy));
+        let centre = s.model.elements.get(viewport).and_then(|e| match e {
+            Element::Viewport(v) => Some(v.at),
+            _ => None,
+        });
+        let centre = centre.unwrap();
+        // A quarter turn counter-clockwise on the paper: (dx, dy) -> (-dy, dx).
+        let (dx, dy) = (paper.0 - centre.0, paper.1 - centre.1);
+        let turned = P2(centre.0 - dy, centre.1 + dx);
+        s.execute("rotate", &serde_json::json!({"ids": [viewport], "angle": 90})).unwrap();
+        let (_, angle) = s
+            .model
+            .elements
+            .get(viewport)
+            .and_then(|e| match e {
+                Element::Viewport(v) => Some((v.at, v.angle)),
+                _ => None,
+            })
+            .unwrap();
+        assert!((angle - 90.0).abs() < 1e-3, "{angle}");
+        let d = draw(&s.model, 100006).unwrap();
+        let png = png(&d).unwrap();
+        assert_eq!(pixel(&png, d.view.px(turned)), (POCHE.0, POCHE.1, POCHE.2), "the turned wall is there");
+        assert_ne!(pixel(&png, d.view.px(paper)), (POCHE.0, POCHE.1, POCHE.2), "and no longer where it was");
+    }
+
+    #[test]
+    fn a_viewport_angle_is_normalized() {
+        let mut s = Session::new();
+        s.script(
+            r#"wall {"points": [[0,0],[8000,0],[8000,6000],[0,6000]], "closed": true}
+               sheet {"name": "Plans"}
+               place {"sheet": "A101", "view": 100000}"#,
+        )
+        .unwrap();
+        let viewport = s.model.elements.iter().find_map(|(id, e)| matches!(e, Element::Viewport(_)).then_some(*id)).expect("a viewport");
+        s.execute("modify", &serde_json::json!({"ids": [viewport], "angle": -90})).unwrap();
+        let angle = |s: &Session| match s.model.elements.get(viewport) {
+            Some(Element::Viewport(v)) => v.angle,
+            _ => f64::NAN,
+        };
+        assert_eq!(angle(&s), 270.0);
+        s.execute("modify", &serde_json::json!({"ids": [viewport], "angle": 450})).unwrap();
+        assert_eq!(angle(&s), 90.0);
+        s.execute("rotate", &serde_json::json!({"ids": [viewport], "angle": 45})).unwrap();
+        assert!((angle(&s) - 135.0).abs() < 1e-3, "{}", angle(&s));
     }
 
     #[test]
@@ -809,7 +1322,7 @@ mod tests {
         assert_eq!(paper(&s, plan), size(&s.model, s.model.elements.id(now.view).unwrap(), 50.0).unwrap(), "and is drawn at it");
         assert!(paper(&s, plan).0 > before.0 * 1.5, "{:?} against {before:?}", paper(&s, plan));
         let sheet = s.model.sheet_numbered("A101").unwrap();
-        assert_eq!(title_values(&s.model, sheet).get("SCALE").map(String::as_str), Some("1 : 50"));
+        assert_eq!(scale_text(&s.model, sheet), "1 : 50");
         // One placed at a scale of its own keeps it: its view's scale no longer moves it.
         let (section, pinned) = vp(&s, "Section 1");
         assert_eq!((pinned.scale, pinned.follow_scale), (50.0, false), "told a scale of its own");
@@ -818,7 +1331,7 @@ mod tests {
         assert_eq!(kept.scale, 50.0, "it keeps the scale it was placed at");
         assert_eq!(paper(&s, section), size(&s.model, s.model.elements.id(kept.view).unwrap(), 50.0).unwrap());
         let sheet = s.model.sheet_numbered("A102").unwrap();
-        assert_eq!(title_values(&s.model, sheet).get("SCALE").map(String::as_str), Some("1 : 50"));
+        assert_eq!(scale_text(&s.model, sheet), "1 : 50");
         // Given a scale and told to follow in the same step, it follows: it takes its view's scale, not the one given.
         s.execute("modify", &serde_json::json!({"id": section, "scale": 10, "follow_scale": true})).unwrap();
         let (_, now) = vp(&s, "Section 1");
@@ -841,18 +1354,19 @@ mod tests {
                place {"sheet": "A101", "view": "Room Areas", "at": [100, 220]}"#,
         )
         .unwrap();
-        let sc = s.model.elements.values().find_map(|e| if let Element::Schedule(sc) = e { Some(sc.clone()) } else { None }).unwrap();
-        let t = table_of(&s.model, &sc);
-        assert_eq!(t.headings, ["Name", "Area (m²)", "Big"]);
-        assert_eq!(t.rows, [vec!["Living", "48.00", "Yes"], vec!["Total", "48.00", ""]]);
+        let (id, sc) =
+            s.model.elements.iter().find_map(|(id, e)| if let Element::Schedule(sc) = e { Some((*id, sc.clone())) } else { None }).unwrap();
+        let t = table_of(&s.model, Some(id), &sc);
+        assert_eq!(t.headings, ["Name", "Area", "Big"]);
+        assert_eq!(t.rows, [vec!["Living", "48.00 m²", "Yes"], vec!["Total", "48.00 m²", ""]]);
         assert!(t.totals);
         // A row more than its rows and headings: its totals.
         let vp = s.model.elements.iter().find_map(|(id, e)| matches!(e, Element::Viewport(_)).then_some(*id)).unwrap();
         let (frame, _) = frame(&s.model, vp).unwrap();
         assert_eq!(frame.height as f32, TITLE_ROW + 3.0 * ROW);
         s.execute("language", &serde_json::json!({"code": "pt"})).unwrap();
-        let t = table_of(&s.model, &sc);
-        assert_eq!((t.headings[1].as_str(), t.rows[0][2].as_str(), t.rows[1][0].as_str()), ("Área (m²)", "Sim", "Total"));
+        let t = table_of(&s.model, Some(id), &sc);
+        assert_eq!((t.headings[1].as_str(), t.rows[0][2].as_str(), t.rows[1][0].as_str()), ("Área", "Sim", "Total"));
     }
 
     #[test]
@@ -867,8 +1381,8 @@ mod tests {
                text {"view": "A101", "text": "Not for construction", "at": [30, 40]}"#,
         )
         .unwrap();
-        // Walls 3 to 6, the room 7, the sheet 8; the schedule 9 and its viewport 10; the 3D view 11
-        // and its viewport 12; the note 13.
+        // Walls 3 to 6, the room 7, the sheet 8 and its title block 9; the schedule 10 and its viewport 11; the 3D
+        // view 12 and its viewport 13; the note 14.
         let d = draw(&s.model, 100007).unwrap();
         let png = png(&d).unwrap();
         let dark = |at: (f32, f32)| {
@@ -876,12 +1390,12 @@ mod tests {
             r < 120 && g < 120 && b < 120
         };
         // The schedule's rules: its outline's top left corner, and the line under its headings.
-        let (table, (ox, oy)) = frame(&s.model, 100009).unwrap();
+        let (table, (ox, oy)) = frame(&s.model, 100010).unwrap();
         assert!(table.width > 200 && table.height > 100, "{table:?}");
         assert!(dark((ox + 0.5, oy + 0.5)), "its outline");
-        assert_eq!(d.pick((ox + 4.0, oy + 4.0), 2.0), Some(100009));
+        assert_eq!(d.pick((ox + 4.0, oy + 4.0), 2.0), Some(100010));
         // The 3D view's picture: shaded faces, not paper, somewhere in its frame.
-        let (picture, (x3, y3)) = frame(&s.model, 100011).unwrap();
+        let (picture, (x3, y3)) = frame(&s.model, 100012).unwrap();
         let pm = tiny_skia::Pixmap::decode_png(&png).unwrap();
         let shaded = (0..picture.width)
             .flat_map(|x| (0..picture.height).map(move |y| (x, y)))
@@ -891,7 +1405,7 @@ mod tests {
         assert!(shaded > 100, "{shaded}");
         // The note, on the paper.
         let at = d.view.px(P2(30.0, 40.0));
-        assert_eq!(d.pick((at.0 + 1.0, at.1 + 6.0), 2.0), Some(100012));
+        assert_eq!(d.pick((at.0 + 1.0, at.1 + 6.0), 2.0), Some(100013));
     }
 
     #[test]
@@ -903,10 +1417,10 @@ mod tests {
                place {"sheet": "A101", "view": "{3D}", "at": [300, 150], "scale": 200}"#,
         )
         .unwrap();
-        // Walls 3 to 6, the sheet 7, the 3D view 8 and its viewport 9.
+        // Walls 3 to 6, the sheet 7, its title block 8, the 3D view 9 and its viewport 10.
         let inked = |s: &Session| {
             let d = draw(&s.model, 100006).unwrap();
-            let (picture, (x, y)) = frame(&s.model, 100008).unwrap();
+            let (picture, (x, y)) = frame(&s.model, 100009).unwrap();
             let pm = tiny_skia::Pixmap::decode_png(&png(&d).unwrap()).unwrap();
             (0..picture.width)
                 .flat_map(|px| (0..picture.height).map(move |py| (px, py)))
@@ -915,7 +1429,7 @@ mod tests {
                 .count()
         };
         let shaded = inked(&s);
-        s.execute("visual_style", &serde_json::json!({"view": 100007, "style": "wireframe"})).unwrap();
+        s.execute("visual_style", &serde_json::json!({"view": 100008, "style": "wireframe"})).unwrap();
         let wire = inked(&s);
         assert!(wire > 50 && wire < shaded / 4, "{wire} of {shaded}");
     }

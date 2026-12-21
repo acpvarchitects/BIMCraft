@@ -207,6 +207,56 @@ fn inflate_pieces(data: &[u8], p: &Pieces) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Files in one zip, each `(name, bytes, deflate)`: deflated where asked (a PNG is deflated already, and stored as it is). What
+/// a `.bima` holds (`bima.rs`).
+pub fn zip_files(files: &[(&str, &[u8], bool)]) -> Result<Vec<u8>, String> {
+    if files.len() > MAX_ENTRIES {
+        return Err(format!("a zip of this BIMCraft holds up to {MAX_ENTRIES} files, not {}", files.len()));
+    }
+    let mut zip = Zip::default();
+    for (name, data, deflated) in files {
+        let mut crc = Crc::new();
+        crc.update(data);
+        if *deflated {
+            zip.add(name, 8, &deflate(data, 6, true)?, crc.sum(), data.len() as u64)?;
+        } else {
+            zip.add(name, 0, data, crc.sum(), data.len() as u64)?;
+        }
+    }
+    zip.finish()
+}
+
+/// The files of zip `bytes`, each inflated and checked against its checksum, `most` bytes in all.
+pub fn unzip_files(bytes: &[u8], most: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if !is_zip(bytes) {
+        return Err("it isn't a zip".into());
+    }
+    let mut left = most;
+    let mut out = Vec::new();
+    for e in entries(bytes)? {
+        if e.size > left {
+            return Err(format!("its files inflate past the {most} bytes they may take here"));
+        }
+        let data = e.data(bytes)?;
+        let raw = match e.method {
+            0 => data.to_vec(),
+            8 => inflate(data, e.size)?,
+            m => return Err(format!("`{}` is compressed in a way this BIMCraft doesn't read (zip method {m})", e.name)),
+        };
+        let mut crc = Crc::new();
+        crc.update(&raw);
+        if raw.len() as u64 != e.size || crc.sum() != e.crc {
+            return Err(format!("`{}` doesn't match its checksum: the file is damaged", e.name));
+        }
+        left -= e.size;
+        out.push((e.name, raw));
+    }
+    Ok(out)
+}
+
+/// The most files a zip is read for.
+pub const MAX_ENTRIES: usize = 64;
+
 /// A zip's entry, as its central directory lists it.
 struct Entry {
     name: String,
@@ -247,8 +297,8 @@ fn entries(b: &[u8]) -> Result<Vec<Entry>, String> {
     let end = (from..b.len().saturating_sub(21)).rev().find(|&i| b.get(i..i + 4) == Some(b"PK\x05\x06")).ok_or(DAMAGED)?;
     let count = u16_at(b, end + 10).ok_or(DAMAGED)?;
     let mut at = u32_at(b, end + 16).ok_or(DAMAGED)? as usize;
-    let mut out = Vec::with_capacity(count.min(64));
-    for _ in 0..count.min(64) {
+    let mut out = Vec::with_capacity(count.min(MAX_ENTRIES));
+    for _ in 0..count.min(MAX_ENTRIES) {
         if b.get(at..at + 4) != Some(b"PK\x01\x02") {
             return Err(DAMAGED.into());
         }
@@ -328,7 +378,9 @@ impl Zip {
 
 /// `m` as compact JSON, its elements written on every core: the text `serde_json::to_string` makes of it, byte for byte (a test
 /// holds it to that), in a fraction of the time for a project of a million elements.
-pub fn json<T: Serialize>(m: &T, elements: &crate::ids::Elements) -> Result<String, String> {
+/// With `derived`, the shared nested instances' elements are written too, as a Co-Work host sends them with their ids; a file
+/// never holds them.
+pub fn json<T: Serialize>(m: &T, elements: &crate::ids::Elements, derived: bool) -> Result<String, String> {
     // The rest of the model, with its elements left empty, then theirs put where its own empty map is.
     let rest = serde_json::to_string(m).map_err(|e| e.to_string())?;
     let Some(at) = top_level_key(&rest, "elements") else { return Err("a model's JSON has no `elements`".into()) };
@@ -342,7 +394,9 @@ pub fn json<T: Serialize>(m: &T, elements: &crate::ids::Elements) -> Result<Stri
         #[serde(flatten)]
         e: &'a crate::model::Element,
     }
-    let all: Vec<(crate::ids::Id, crate::ids::Guid, &crate::model::Element)> = elements.with_guids().collect();
+    // A shared nested instance's element is worked out from its host, never written (`crate::nested_elements`).
+    let all: Vec<(crate::ids::Id, crate::ids::Guid, &crate::model::Element)> =
+        elements.with_guids().filter(|(_, _, e)| derived || !matches!(e, crate::model::Element::Nested(_))).collect();
     let parts: Vec<String> = all
         .par_chunks(4096)
         .map(|chunk| {
@@ -467,7 +521,7 @@ mod tests {
         let m = &s.model;
         let mut bare = (**m).clone();
         bare.elements = crate::ids::Elements::new();
-        assert_eq!(json(&bare, &m.elements).unwrap(), serde_json::to_string(&**m).unwrap());
+        assert_eq!(json(&bare, &m.elements, false).unwrap(), serde_json::to_string(&**m).unwrap());
         // A key named as the top's, inside a value or a string, isn't the top's.
         assert_eq!(top_level_key(r#"{"a":{"elements":1},"b":"\"elements\":2","elements":{}}"#, "elements"), Some(52));
     }

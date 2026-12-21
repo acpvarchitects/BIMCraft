@@ -289,7 +289,9 @@ pub(super) fn physics(r: &Reader, ids: &[u64], m: &mut Model) {
             _ => continue,
         };
         if let Some(found) = name.and_then(|n| m.materials.get_mut(&n)) {
-            found.density = density.or(found.density);
+            let [density, conductivity, heat] =
+                std::array::from_fn(|i| [density, conductivity, heat][i].filter(|value| *value <= crate::model::Material::PHYSICS[i].2));
+            found.density = density.unwrap_or(found.density);
             found.conductivity = conductivity.or(found.conductivity);
             found.specific_heat = heat.or(found.specific_heat);
         }

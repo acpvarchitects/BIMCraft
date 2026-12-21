@@ -11,9 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bimcraft_core::lines::{LinePattern, LineStyle, SOLID, Segment};
 use bimcraft_core::model::Model;
 use bimcraft_core::pen::{MAX_PEN, Pen};
-use egui::{
-    Align, Button, ComboBox, Context, Grid, Id as UiId, Layout, RichText, ScrollArea, Sense, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
-};
+use egui::{Align, Button, ComboBox, Context, Grid, Id as UiId, Layout, RichText, Role, ScrollArea, Sense, TextEdit, Ui, WidgetInfo, vec2};
 use serde_json::{Value, json};
 
 use crate::graphics::pen_name;
@@ -120,19 +118,19 @@ fn pen_field(ui: &mut Ui, pen: &mut Pen, name: String) {
             ui.selectable_value(pen, each, pen_name(each));
         }
     });
-    c.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, name.clone()));
+    c.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name.clone()));
 }
 
 /// A text field named `name` for screen readers.
 fn name_field(ui: &mut Ui, text: &mut String, name: String) {
     let r = ui.add_sized(vec2(150.0, 20.0), TextEdit::singleline(text));
-    r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, name.clone()));
+    r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, name.clone()));
 }
 
 /// A small button named `name` for screen readers, showing `text`.
 fn named_button(ui: &mut Ui, text: &str, name: String) -> bool {
     let r = ui.add(Button::new(text).small());
-    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name.clone()));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name.clone()));
     r.clicked()
 }
 
@@ -192,8 +190,8 @@ fn styles_tab(ui: &mut Ui, d: &mut LineStylesDialog, below: f32) {
                 name_field(ui, &mut s.name, tf("{}: Name", &[&who]));
                 pen_field(ui, &mut s.pen, tf("{}: Line Weight", &[&who]));
                 // Red, green and blue only: the alpha slider of an RGBA button premultiplies them and darkens the colour.
-                let r = ui.color_edit_button_srgb(&mut s.color);
-                r.widget_info(|| WidgetInfo::labeled(WidgetType::ColorButton, true, tf("{}: Colour", &[&who])));
+                let r = crate::colour::srgb(ui, &mut s.color);
+                r.widget_info(|| WidgetInfo::labeled(Role::ColorWell, true, tf("{}: Colour", &[&who])));
                 let shown =
                     s.pattern.and_then(|p| names.iter().find(|(i, _)| *i == p)).map_or_else(|| t(SOLID).to_string(), |(_, n)| n.clone());
                 let label = tf("{}: Pattern", &[&who]);
@@ -209,7 +207,7 @@ fn styles_tab(ui: &mut Ui, d: &mut LineStylesDialog, below: f32) {
                         }
                     }
                 });
-                c.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, label.clone()));
+                c.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, label.clone()));
                 if named_button(ui, t("Delete"), tf("{}: Delete", &[&who])) {
                     delete = Some(i);
                 }
@@ -228,7 +226,7 @@ fn styles_tab(ui: &mut Ui, d: &mut LineStylesDialog, below: f32) {
 }
 
 /// The pattern library. New and Edit open an independent creator draft.
-fn patterns_tab(ui: &mut Ui, d: &mut LineStylesDialog, below: f32) {
+fn patterns_tab(ui: &mut Ui, d: &mut LineStylesDialog, drawn: &Result<LinePattern, String>, below: f32) {
     ui.label(t("Graphic segments in mm on paper, repeating along the centerline."));
     ui.add_space(4.0);
     let mut delete = None;
@@ -258,10 +256,25 @@ fn patterns_tab(ui: &mut Ui, d: &mut LineStylesDialog, below: f32) {
             s.pattern = None;
         }
     }
-    if ui.button(t("New Pattern")).clicked() {
+    let mut segments = None;
+    ui.horizontal(|ui| {
+        if ui.button(t("New Pattern")).clicked() {
+            segments = Some(vec![Segment::Dash(3.0), Segment::Space(1.5)]);
+        }
+        // The detail lines selected before the dialog opened, as the creator's draft.
+        let r = ui.add_enabled(drawn.is_ok(), Button::new(t("From Drawn Lines")));
+        let r = match drawn {
+            Ok(_) => r.on_hover_text(t("A pattern made of the detail lines selected, to adjust before it is saved.")),
+            Err(why) => r.on_disabled_hover_text(why),
+        };
+        if let (true, Ok(p)) = (r.clicked(), drawn) {
+            segments = Some(p.0.clone());
+        }
+    });
+    if let Some(segments) = segments {
         let taken: Vec<&str> = d.live().map(|(_, p)| p.name.as_str()).collect();
         let name = fresh(t("Pattern"), &taken);
-        d.creator = Some(creator::PatternEditor::new(None, name, vec![Segment::Dash(3.0), Segment::Space(1.5)]));
+        d.creator = Some(creator::PatternEditor::new(None, name, segments));
     }
 }
 
@@ -312,7 +325,8 @@ impl BimApp {
         let Some(mut d) = self.line_styles_dialog.take() else { return };
         let (mut ok, mut apply, mut cancel) = (false, false, false);
         let editing = d.creator.is_some();
-        let r = Modal::new(UiId::new("line-styles"), t("Line Styles")).width(640.0).show(ctx, |ui| {
+        let drawn = bimcraft_core::lines::make::from_drawn(&self.session.model, &self.selection);
+        let r = Modal::new(UiId::unique("line-styles"), t("Line Styles")).width(640.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
                 if editing {
                     ui.disable();
@@ -332,7 +346,7 @@ impl BimApp {
                 if d.tab == 0 {
                     styles_tab(ui, &mut d, below);
                 } else {
-                    patterns_tab(ui, &mut d, below);
+                    patterns_tab(ui, &mut d, &drawn, below);
                 }
                 if let Some(error) = &d.error {
                     boxed_text(ui, "line-styles-error", pal().error, error, ERROR_HEIGHT);
@@ -372,7 +386,7 @@ impl BimApp {
         });
         if let Err(e) = done {
             d.error = Some(e.clone());
-            self.status = Status { text: e, error: true };
+            self.status = Status { text: e, error: true, folders: Vec::new() };
             return false;
         }
         self.status = Status::default();
@@ -398,7 +412,7 @@ impl BimApp {
             let wide = m.language.word("Wide Lines").to_string();
             self.linework_style = if m.line_styles.contains_key(&wide) { wide } else { INVISIBLE.to_string() };
         }
-        let l = ui.label(t("Line Style:"));
+        ui.label(t("Line Style:"));
         let c = ComboBox::from_id_salt("linework-style").selected_text(t(&self.linework_style)).width(160.0).show_ui(ui, |ui| {
             for n in &options {
                 if style_row(ui, m, m.line_styles.get(n), self.linework_style == *n, t(n)) {
@@ -406,8 +420,7 @@ impl BimApp {
                 }
             }
         });
-        c.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, t("Line Style")));
-        c.response.labelled_by(l.id);
+        c.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Line Style")));
     }
 
     /// The Detail Line tool's Options Bar: the line style it draws in.
@@ -416,7 +429,7 @@ impl BimApp {
         if !m.line_styles.contains_key(&self.line_style) {
             self.line_style = bimcraft_core::lines::default_style(&m.line_styles, m.language).cloned().unwrap_or_default();
         }
-        let l = ui.label(t("Line Style:"));
+        ui.label(t("Line Style:"));
         let c = ComboBox::from_id_salt("detail-line-style").selected_text(&self.line_style).width(160.0).show_ui(ui, |ui| {
             for (n, style) in &m.line_styles {
                 if style_row(ui, m, Some(style), self.line_style == *n, n) {
@@ -424,8 +437,7 @@ impl BimApp {
                 }
             }
         });
-        c.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, t("Line Style")));
-        c.response.labelled_by(l.id);
+        c.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Line Style")));
         self.insulation_options(ui);
         if self.shape().chains() {
             ui.checkbox(&mut self.line_chain, t("Chain"));

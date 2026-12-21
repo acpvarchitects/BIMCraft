@@ -98,6 +98,9 @@ fn create_parts_on_the_modify_tab_takes_the_selection_apart_selects_its_parts_an
 #[test]
 fn exclude_parts_and_restore_parts_on_the_modify_tab_each_take_the_parts_selected() {
     let mut h = surveyed();
+    // Keep every button visible to inspect its disabled state even with the Clipboard and Create panels.
+    h.set_size(vec2(1800.0, 900.0));
+    h.run();
     let [plaster, brick] = ids(&h, "part")[..] else { panic!("two parts") };
     select(&mut h, &[plaster]);
     assert!(h.query_by_label("Create Parts").is_none(), "a part is taken apart no further");
@@ -192,6 +195,7 @@ fn the_materials_window_says_a_materials_density_conductivity_and_specific_heat(
     press(&mut h, "Manage");
     press(&mut h, "Materials");
     press(&mut h, "New");
+    press(&mut h, "Custom");
     let physics = |h: &Harness<BimApp>| h.state().session.model.materials["Material 1"].physics();
     assert_eq!(field_text(&h, "Density (kg/m³)"), "", "not said until it is");
     type_role(&mut h, Role::TextInput, "Density (kg/m³)", "1800");
@@ -206,6 +210,7 @@ fn the_materials_window_says_a_materials_density_conductivity_and_specific_heat(
     assert_eq!(physics(&h), [None, Some(0.72), Some(840.0)]);
     // Another material shows its own.
     press(&mut h, "New");
+    press(&mut h, "Custom");
     assert_eq!(field_text(&h, "Thermal Conductivity (W/(m·K))"), "");
 }
 
@@ -240,7 +245,7 @@ fn parts_screenshots() {
             h.get_by_label("Parts Legend").scroll_to_me();
             shot(&mut h, "view");
             let mut h = build(&surveyed);
-            h.state_mut().materials_dialog = Some(crate::properties::MaterialsDialog::new(&h.state().session.model));
+            h.state_mut().materials_dialog = Some(crate::materials::MaterialsDialog::new(&h.state().session.model, None));
             shot(&mut h, "materials");
         }
     }

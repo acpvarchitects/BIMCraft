@@ -24,7 +24,7 @@ fn browse(h: &mut Harness<BimApp>, label: &str) {
 }
 
 /// The browser's row `label` right-clicked, then its menu's `item` (the one drawn last, over the palette).
-fn browser_menu(h: &mut Harness<BimApp>, label: &str, item: &str) {
+pub(super) fn browser_menu(h: &mut Harness<BimApp>, label: &str, item: &str) {
     h.get_by_label(label).scroll_to_me();
     h.run();
     h.get_by_label(label).click_secondary();
@@ -96,6 +96,24 @@ fn the_browsers_menu_moves_a_form_down_and_up_deletes_it_and_edits_its_sketch() 
     // Edit Extrusion: its sketch again, sketch mode on.
     browser_menu(&mut h, "1. Extrusion", "Edit Extrusion");
     assert!(editor(&h).sketching(), "{}", h.state().status.text);
+}
+
+#[test]
+fn ctrl_u_in_family_symbol_text_keeps_its_prefix_and_backspace_still_edits() {
+    let mut h = document(Category::Generic);
+    press(&mut h, "Annotate");
+    press(&mut h, "Text");
+    let field = "Symbol Text 1";
+    type_into(&mut h, field, "styles");
+    key(&mut h, Key::Home);
+    for _ in 0..3 {
+        key(&mut h, Key::ArrowRight);
+    }
+    h.key_press_modifiers(Modifiers::CTRL, Key::U);
+    h.run();
+    assert_eq!(h.get_by_label(field).value().as_deref(), Some("styles"));
+    key(&mut h, Key::Backspace);
+    assert_eq!(h.get_by_label(field).value().as_deref(), Some("stles"));
 }
 
 #[test]
@@ -185,7 +203,7 @@ fn rv2_screenshots() {
     h.state_mut().home.shown = false;
     h.run();
     press(&mut h, "File");
-    press(&mut h, "New ⏵");
+    press(&mut h, "New");
     save(&mut h, "file-menu", [40, 40, 290, 240]);
     key(&mut h, Key::Escape);
     key(&mut h, Key::Escape);
@@ -249,4 +267,23 @@ fn creates_connectors_panel_places_connectors_the_browser_lists_and_properties_t
     assert!(row.starts_with("1. power"), "{row}");
     browser_menu(&mut h, &row, "Delete");
     assert!(editor(&h).draft_family().unwrap().connectors.is_empty());
+}
+
+/// Undo takes a connector placed since away again and Redo puts it back, as for every other part of the family: each step of
+/// the document's history holds the connectors.
+#[test]
+fn undo_and_redo_take_a_placed_connector_away_and_put_it_back() {
+    let mut h = document(Category::Plumbing);
+    press(&mut h, "Connector");
+    press(&mut h, "Pipe Connector");
+    assert_eq!(editor(&h).draft_family().unwrap().connectors.len(), 1, "placed");
+    assert_eq!(editor(&h).selected_connector(), Some(0));
+    // Undo takes it away, and from the selection; Redo puts it back.
+    h.state_mut().family_undo();
+    h.run();
+    assert!(editor(&h).draft_family().unwrap().connectors.is_empty(), "undone: gone");
+    assert_eq!(editor(&h).selected_connector(), None, "and no longer selected");
+    h.state_mut().family_redo();
+    h.run();
+    assert_eq!(editor(&h).draft_family().unwrap().connectors.len(), 1, "redone: back");
 }

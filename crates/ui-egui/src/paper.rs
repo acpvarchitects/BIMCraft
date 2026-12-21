@@ -7,14 +7,28 @@
 use std::sync::Arc;
 
 use bimcraft_core::geom::P2;
-use bimcraft_core::model::{Element, Id, Model, paper};
+use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::{Drawing, Prim, View};
+use bimcraft_core::schedule;
 use bimcraft_core::sheet::{self, DENSITY};
-use egui::{Color32, ColorImage, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureId, TextureOptions, Ui, vec2};
+use egui::{
+    Color32, ColorImage, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureId, TextureOptions, Ui, vec2,
+};
+use serde_json::json;
 
-use crate::canvas::{PICK, Place, click_modifiers, paint};
+use crate::browser::DragSchedule;
+use crate::canvas::{PICK, Place, SNAP, click_modifiers, paint};
+use crate::lang::tf;
 use crate::style::pal;
 use crate::{BimApp, SCHEDULES, Sheet, Status, Tool};
+
+/// A viewport's title being dragged by hand: the viewport, its offset when picked up, and the paper point picked up at.
+#[derive(Clone, Copy)]
+struct TitleDrag {
+    viewport: Id,
+    start_offset: P2,
+    from: P2,
+}
 
 /// The sheet on screen, between frames: its drawing and the pictures in it, and a view being
 /// dragged (from which paper point).
@@ -23,6 +37,9 @@ pub struct Papers {
     drawn: Option<(Arc<Model>, Id, Arc<Drawing>)>,
     pictures: Vec<TextureHandle>,
     drag: Option<P2>,
+    title_drag: Option<TitleDrag>,
+    /// The rebar detail on screen between frames: drawn once a change, as a sheet is.
+    pub(crate) detail: Option<(Arc<Model>, Id, Arc<Drawing>)>,
 }
 
 impl BimApp {
@@ -30,16 +47,34 @@ impl BimApp {
     pub(crate) fn paper_view(&mut self, ui: &mut Ui, id: Id) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::CLICK | Sense::DRAG);
         let model = Arc::clone(&self.session.model);
-        let Some(size) = model.sheet(id).and_then(|s| paper(&s.size)) else { return };
+        let Some(size) = model.sheet(id).and_then(|s| s.paper()) else { return };
         // The whole paper, 24 points clear of the edges.
         let fit = |w: u32, h: u32| {
             let room = |px: u32, mm: f64| (f64::from(px) - 48.0).max(1.0) / mm;
             View { angle: 0.0, scale: room(w, size.0).min(room(h, size.1)), cx: size.0 / 2.0, cy: size.1 / 2.0, width: w, height: h }
         };
         let Some((view, local)) = self.canvas.navigate(ui, &response, rect, id, fit) else { return };
+        // Title block corners take a schedule's own corners, as object snap does in a plan.
+        let snap = self.snaps_now().endpoint;
+        // A schedule dragged out of the Project Browser and let go over the paper: `place` makes the
+        // viewport where the pointer is, as the command would; any other release here changes nothing.
+        if let Some(drag) = response.dnd_release_payload::<DragSchedule>() {
+            if let Some(q) = ui.input(|i| i.pointer.latest_pos()).filter(|q| rect.contains(*q)) {
+                let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+                if (0.0..=size.0).contains(&p.0) && (0.0..=size.1).contains(&p.1) {
+                    let (at, _) = schedule_target(&model, id, &drag, p, view.scale, snap);
+                    self.drop_schedule(id, drag.as_ref().clone(), at);
+                }
+            }
+            // The model changed (or this was a release elsewhere): the next frame draws the sheet afresh.
+            return;
+        }
         // Where the pointer is on the paper, for the others in a Co-Work session.
         self.cowork_seen.pointer = local.map(|q| (id, view.mm(q)));
         let writing = self.writing();
+        if self.tool != Tool::Modify {
+            self.paper.title_drag = None;
+        }
         let papers = &mut self.paper;
         if !matches!(&papers.drawn, Some((m, s, _)) if Arc::ptr_eq(m, &model) && *s == id) {
             let d = sheet::draw(&model, id).unwrap_or_else(|| Drawing::new(view));
@@ -70,17 +105,46 @@ impl BimApp {
         let pick = |q: Pos2| d.pick(drawn(q), PICK / at.k);
         let modify = self.tool == Tool::Modify;
         let hovered = local.map(|(x, y)| rect.min + vec2(x, y)).filter(|_| modify && papers.drag.is_none()).and_then(pick);
-        // A view dragged moves by the paper between where it was pressed and where it's let go.
+        // The viewport whose title is under `q` on the paper, the last drawn on top, within 1 mm of the title's box.
+        let title_at = |q: Pos2| -> Option<Id> {
+            let paper = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+            for &vid in model.on_sheet(id).iter().rev() {
+                let Some([lo, hi]) = sheet::title_bounds(&model, vid) else { continue };
+                if paper.0 >= lo.0 - 1.0 && paper.0 <= hi.0 + 1.0 && paper.1 >= lo.1 - 1.0 && paper.1 <= hi.1 + 1.0 {
+                    return Some(vid);
+                }
+            }
+            None
+        };
+        // A title dragged moves its viewport's title offset, not the viewport; a view dragged moves the view.
         if response.drag_started_by(PointerButton::Primary)
             && modify
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
-            && let Some(vp) = pick(o).filter(|v| matches!(model.elements.get(v), Some(Element::Viewport(_) | Element::Text(_))))
         {
-            papers.drag = Some(view.mm((o.x - rect.min.x, o.y - rect.min.y)));
-            self.grab(vp);
+            if let Some(vid) = title_at(o)
+                && let Some(Element::Viewport(v)) = model.elements.get(vid)
+            {
+                papers.drag = None;
+                papers.title_drag =
+                    Some(TitleDrag { viewport: vid, start_offset: v.title_offset, from: view.mm((o.x - rect.min.x, o.y - rect.min.y)) });
+                self.grab(vid);
+            } else if let Some(vp) = pick(o).filter(|v| {
+                matches!(model.elements.get(v), Some(Element::Viewport(_) | Element::Text(_) | Element::Annotation(_) | Element::Table(_)))
+            }) {
+                papers.title_drag = None;
+                papers.drag = Some(view.mm((o.x - rect.min.x, o.y - rect.min.y)));
+                self.grab(vp);
+            }
         }
         let now = ui.input(|i| i.pointer.latest_pos()).map(|q| view.mm((q.x - rect.min.x, q.y - rect.min.y)));
         let papers = &mut self.paper;
+        if papers.title_drag.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            papers.title_drag = None;
+        }
+        let title_by = papers.title_drag.zip(now).map(|(td, to)| {
+            let d = to - td.from;
+            P2(d.0.round(), d.1.round())
+        });
         let by = papers.drag.zip(now).map(|(from, to)| {
             let d = to - from;
             P2(d.0.round(), d.1.round())
@@ -91,6 +155,28 @@ impl BimApp {
         p.rect(sheet_rect, 0.0, Color32::WHITE, Stroke::new(1.0, pal().border), StrokeKind::Outside);
         paint(&p, at, &d, &self.selection, hovered, self.thin, &pictures);
         crate::cowork::paint_plan(&p, &self.cowork, &self.cowork_seen, &model, ("sheet", id), rect, &view, (&d, at));
+        // A schedule being dragged: the frame it would take at the pointer, at its own size, snapped
+        // by its corners to the sheet border's or the title block's when one is near.
+        if let Some(drag) = egui::DragAndDrop::payload::<DragSchedule>(ui.ctx())
+            && let Some(q) = now.filter(|q| (0.0..=size.0).contains(&q.0) && (0.0..=size.1).contains(&q.1))
+            && let Some(sz) = schedule_size(&model, &drag)
+        {
+            let (at, snapped) = schedule_target(&model, id, &drag, q, view.scale, snap);
+            let frame =
+                Rect::from_center_size(rect.min + vec2(view.px(at).0, view.px(at).1), vec2(sz.0 as f32, sz.1 as f32) * (view.scale as f32));
+            p.rect_stroke(frame, 0.0, Stroke::new(1.0, pal().accent), StrokeKind::Middle);
+            if let Some(corner) = snapped {
+                let at = rect.min + vec2(view.px(corner).0, view.px(corner).1);
+                p.rect_stroke(Rect::from_center_size(at, vec2(7.0, 7.0)), 0.0, Stroke::new(1.5, pal().accent), StrokeKind::Middle);
+            }
+        }
+        // Rotate on a sheet: its centre and two clicks, or the Options Bar's angle.
+        if matches!(self.tool, Tool::Rotate { .. }) {
+            self.paper.drag = None;
+            self.paper_rotate(ui, &response, &p, &model, id, &view, rect);
+            self.nav_bar(ui, rect, id);
+            return;
+        }
         // While a note is written here, the pointer is its editor's.
         if self.writing_in(id) {
             self.paper.drag = None;
@@ -98,15 +184,44 @@ impl BimApp {
             self.nav_bar(ui, rect, id);
             return;
         }
-        // Where a dragged view would go: its frame, moved.
+        // Where a dragged view would go: its turned frame, moved.
         if let Some(by) = by {
             for vp in &self.selection {
-                if let Some((frame, (x, y))) = sheet::frame(&model, *vp) {
-                    let shift = vec2(by.0 as f32, -by.1 as f32) * (view.scale as f32);
-                    let r = Rect::from_min_size(at.pos((x, y)) + shift, vec2(frame.width as f32, frame.height as f32) * at.k);
-                    p.rect_stroke(r, 0.0, Stroke::new(1.0, pal().accent), StrokeKind::Middle);
+                if let Some(corners) = sheet::corners(&model, *vp) {
+                    let pts: Vec<Pos2> = corners
+                        .iter()
+                        .map(|q| {
+                            let (x, y) = view.px(P2(q.0 + by.0, q.1 + by.1));
+                            rect.min + vec2(x, y)
+                        })
+                        .collect();
+                    p.add(Shape::closed_line(pts, Stroke::new(1.0, pal().accent)));
                 }
             }
+        }
+        // Where a dragged title would go: its box, moved.
+        if let (Some(td), Some(by)) = (self.paper.title_drag, title_by)
+            && let Some([lo, hi]) = sheet::title_bounds(&model, td.viewport)
+        {
+            let corners =
+                [P2(lo.0 + by.0, lo.1 + by.1), P2(hi.0 + by.0, lo.1 + by.1), P2(hi.0 + by.0, hi.1 + by.1), P2(lo.0 + by.0, hi.1 + by.1)];
+            let pts: Vec<Pos2> = corners
+                .iter()
+                .map(|q| {
+                    let (x, y) = view.px(*q);
+                    rect.min + vec2(x, y)
+                })
+                .collect();
+            p.add(Shape::closed_line(pts, Stroke::new(1.0, pal().accent)));
+        }
+        if response.drag_stopped()
+            && let Some(td) = self.paper.title_drag.take()
+            && let Some(by) = title_by
+            && (by.0 != 0.0 || by.1 != 0.0)
+            && self.finish_drag()
+        {
+            let new_offset = [td.start_offset.0 + by.0, td.start_offset.1 + by.1];
+            self.run("modify", json!({"ids": [td.viewport], "title_offset": new_offset}));
         }
         if response.drag_stopped()
             && let Some(by) = std::mem::take(&mut self.paper.drag).and(by)
@@ -120,8 +235,10 @@ impl BimApp {
             Some(Element::Viewport(v)) => match model.elements.get(v.view) {
                 Some(Element::Level(_) | Element::PlanView(_)) => model.elements.id(v.view).map(Sheet::Plan),
                 Some(Element::Section(_) | Element::Elevation(_)) => model.elements.id(v.view).map(Sheet::Section),
+                Some(Element::DetailView(_)) if model.plan_level(v.view).is_some() => model.elements.id(v.view).map(Sheet::Plan),
+                Some(Element::DetailView(_)) => model.elements.id(v.view).map(Sheet::Section),
                 Some(Element::View3D(_)) => Some(Sheet::View3D),
-                Some(Element::PanelSchedule(_)) => model.elements.id(v.view).map(Sheet::Table),
+                Some(Element::PanelSchedule(_) | Element::RebarDetail(_)) => model.elements.id(v.view).map(Sheet::Table),
                 Some(Element::Schedule(sc)) => match bimcraft_core::schedule::builtin(Some(&sc.name), None) {
                     Some((cat, _)) => SCHEDULES.iter().find(|(c, _)| *c == cat).map(|(c, _)| Sheet::Schedule(c)),
                     None => model.elements.id(v.view).map(Sheet::Table),
@@ -134,6 +251,12 @@ impl BimApp {
             && let Some(note) = hovered.filter(|h| crate::notes::is_note(&model, *h))
         {
             self.edit_note(note);
+            return;
+        }
+        if response.double_clicked()
+            && let Some(table) = hovered.filter(|h| matches!(model.elements.get(*h), Some(Element::Table(_))))
+        {
+            self.open_table_editor(table);
             return;
         }
         if response.double_clicked()
@@ -162,15 +285,48 @@ impl BimApp {
         if let Some(q) = self.clicked_at(&response) {
             match pick(q) {
                 found if modify => self.pick_up(found.into_iter().collect(), click_modifiers(ui)),
+                _ if self.tool == Tool::Paste => {
+                    let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+                    self.paste_at(id, P2((p.0 * 2.0).round() / 2.0, (p.1 * 2.0).round() / 2.0));
+                }
                 // Notes in paper mm, to the half millimetre.
                 _ if self.tool == Tool::Text => {
                     let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
                     self.write_note(id, P2((p.0 * 2.0).round() / 2.0, (p.1 * 2.0).round() / 2.0));
                 }
+                // An annotation symbol on the paper: its millimetres are the paper's.
+                _ if self.tool == Tool::Component && self.placing_annotation().is_some() => {
+                    if let Some((family, ty)) = self.placing_annotation() {
+                        let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+                        if let Some(made) = self.run(
+                            "annotation",
+                            serde_json::json!({"family": family, "type": ty, "sheet": id,
+                                "at": [p.0, p.1], "angle": self.component_angle}),
+                        ) {
+                            if let Some(id) = made["id"].as_u64() {
+                                self.selection = vec![id];
+                            }
+                            self.set_tool(Tool::Modify);
+                        }
+                    }
+                }
+                _ if self.tool == Tool::Table => {
+                    let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+                    self.place_table(id, P2((p.0 * 2.0).round() / 2.0, (p.1 * 2.0).round() / 2.0), bimcraft_core::table::TableKind::Table);
+                }
+                _ if self.tool == Tool::Legend => {
+                    let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+                    self.place_table(id, P2((p.0 * 2.0).round() / 2.0, (p.1 * 2.0).round() / 2.0), bimcraft_core::table::TableKind::Legend);
+                }
+                _ if self.tool == Tool::NoteBlock => {
+                    let p = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+                    self.place_table(id, P2((p.0 * 2.0).round() / 2.0, (p.1 * 2.0).round() / 2.0), bimcraft_core::table::TableKind::Notes);
+                }
                 _ => {
                     self.status = Status {
                         text: crate::lang::t("this tool works in plan views: open one from the Project Browser").into(),
                         error: true,
+                        folders: Vec::new(),
                     }
                 }
             }
@@ -178,4 +334,160 @@ impl BimApp {
         self.context_menu(&response);
         self.nav_bar(ui, rect, id);
     }
+
+    /// A schedule let go on sheet `sheet` at paper point `at`: `place` makes the viewport there,
+    /// as Run Script or MCP would, and it becomes the selection.
+    fn drop_schedule(&mut self, sheet: Id, drag: DragSchedule, at: P2) {
+        let (view, name) = match drag {
+            DragSchedule::Builtin(cat) => {
+                let name = schedule::standard(&self.session.model, cat).1.name;
+                (json!(name), name)
+            }
+            DragSchedule::Schedule(id) => {
+                let name = self.session.model.view_name(id).unwrap_or_default().to_string();
+                (json!(id), name)
+            }
+        };
+        if let Some(reply) = self.run("place", json!({"sheet": sheet, "view": view, "at": [at.0, at.1]})) {
+            if let Some(id) = reply["id"].as_u64() {
+                self.selection = vec![id];
+            }
+            let sheet = self.session.model.sheet(sheet).map_or_else(String::new, |s| format!("{} - {}", s.number, s.name));
+            let text = match reply["warning"].as_str() {
+                Some(warning) => tf("Placed {} on {}: {}", &[&name, &sheet, warning]),
+                None => tf("Placed {} on {}", &[&name, &sheet]),
+            };
+            self.status = Status { text, error: false, folders: Vec::new() };
+        }
+    }
+
+    /// Rotate on a sheet: the pointer's ray turns the selected viewports, or `Place Centre` moves the centre.
+    #[allow(clippy::too_many_arguments)]
+    fn paper_rotate(
+        &mut self,
+        ui: &mut Ui,
+        response: &egui::Response,
+        painter: &egui::Painter,
+        model: &Model,
+        sheet: Id,
+        view: &bimcraft_core::render::View,
+        rect: Rect,
+    ) {
+        let (centre, start) = match self.tool {
+            Tool::Rotate { centre, start, .. } => (centre, start),
+            _ => return,
+        };
+        let pointer =
+            ui.input(|i| i.pointer.latest_pos()).filter(|q| rect.contains(*q)).map(|q| view.mm((q.x - rect.min.x, q.y - rect.min.y)));
+        let screen = |p: P2| {
+            let (x, y) = view.px(p);
+            rect.min + vec2(x, y)
+        };
+        // A paper point's bearing from `c`, radians, counter-clockwise (paper y up).
+        let bearing = |p: P2, c: P2| (p.1 - c.1).atan2(p.0 - c.0);
+        let pending = match (start, pointer) {
+            (Some(s), Some(q)) => (bearing(q, centre) - bearing(s, centre)).to_degrees(),
+            _ => 0.0,
+        };
+        if let Some(q) = pointer {
+            painter.line_segment([screen(centre), screen(q)], Stroke::new(1.0, pal().accent));
+        }
+        let (sin, cos) = pending.to_radians().sin_cos();
+        for id in &self.selection {
+            let Some(Element::Viewport(v)) = model.elements.get(*id) else { continue };
+            if !model.same(v.sheet, sheet) {
+                continue;
+            }
+            let Some(corners) = sheet::corners(model, *id) else { continue };
+            // The frame turns about its own middle and, when the centre is elsewhere, that middle orbits it too.
+            let (ax, ay) = (v.at.0 - centre.0, v.at.1 - centre.1);
+            let at = P2(centre.0 + ax * cos - ay * sin, centre.1 + ax * sin + ay * cos);
+            let pts: Vec<Pos2> = corners
+                .iter()
+                .map(|q| {
+                    let (dx, dy) = (q.0 - v.at.0, q.1 - v.at.1);
+                    screen(P2(at.0 + dx * cos - dy * sin, at.1 + dx * sin + dy * cos))
+                })
+                .collect();
+            painter.add(Shape::closed_line(pts, Stroke::new(1.0, pal().accent)));
+        }
+        let Some(q) = self.clicked_at(response) else { return };
+        let at = view.mm((q.x - rect.min.x, q.y - rect.min.y));
+        let mut apply = None;
+        if let Tool::Rotate { centre, start, place } = &mut self.tool {
+            if *place {
+                *centre = at;
+                *place = false;
+                *start = None;
+            } else if let Some(from) = *start {
+                apply = Some((*centre, (bearing(at, *centre) - bearing(from, *centre)).to_degrees()));
+            } else {
+                *start = Some(at);
+            }
+        }
+        if let Some((centre, angle)) = apply {
+            self.turn(centre, angle);
+        }
+    }
+}
+
+/// How much paper a schedule being dragged would take: a built-in one's own table's size even
+/// before `place` makes it the project's, else its view's size.
+fn schedule_size(m: &Model, drag: &DragSchedule) -> Option<P2> {
+    match drag {
+        DragSchedule::Builtin(cat) => match schedule::standard(m, cat) {
+            (Some(id), _) => sheet::size(m, id, 1.0),
+            (None, sc) => Some(sheet::schedule_size(m, &sc)),
+        },
+        DragSchedule::Schedule(id) => sheet::size(m, *id, 1.0),
+    }
+}
+
+/// The frames of the schedules already placed on sheet `sheet`, paper mm: their tables' bottom
+/// left and top right corners, whose corners take a dragged schedule's.
+fn placed_schedule_frames(m: &Model, sheet: Id) -> Vec<[P2; 2]> {
+    m.on_sheet(sheet)
+        .into_iter()
+        .filter_map(|id| {
+            let Element::Viewport(vp) = m.elements.get(id)? else { return None };
+            if !matches!(m.elements.get(vp.view), Some(Element::Schedule(_))) {
+                return None;
+            }
+            let size = sheet::size(m, vp.view, vp.scale)?;
+            let half = P2(size.0 / 2.0, size.1 / 2.0);
+            Some([P2(vp.at.0 - half.0, vp.at.1 - half.1), P2(vp.at.0 + half.0, vp.at.1 + half.1)])
+        })
+        .collect()
+}
+
+/// Where a dragged schedule's middle would be: at the pointer, or, within `SNAP` screen pixels, where
+/// one of its corners meets an end or a corner of the title block's lines or another schedule's corner, which is returned
+/// too to mark the snap.
+fn schedule_target(m: &Model, sheet: Id, drag: &DragSchedule, raw: P2, scale: f64, snap: bool) -> (P2, Option<P2>) {
+    let fallback = P2(raw.0.round(), raw.1.round());
+    if !snap {
+        return (fallback, None);
+    }
+    let Some(size) = schedule_size(m, drag) else { return (fallback, None) };
+    // The ends and corners of the title block's lines (its border, its title box), as Revit snaps to a title block's lines,
+    // and the corners of the schedules already placed on the sheet, so they line up.
+    let mut corners = sheet::title_corners(m, sheet);
+    corners.extend(placed_schedule_frames(m, sheet).into_iter().flat_map(|[lo, hi]| [lo, P2(hi.0, lo.1), hi, P2(lo.0, hi.1)]));
+    let reach = SNAP / scale.max(f64::EPSILON);
+    let half = P2(size.0 / 2.0, size.1 / 2.0);
+    let mut best: Option<(f64, P2, P2)> = None;
+    for corner in corners {
+        for (sx, sy) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+            let middle = P2(corner.0 - sx * half.0, corner.1 - sy * half.1);
+            let d = ((middle.0 - raw.0).powi(2) + (middle.1 - raw.1).powi(2)).sqrt();
+            let closer = match best {
+                Some((best, _, _)) => d < best,
+                None => true,
+            };
+            if d <= reach && closer {
+                best = Some((d, middle, corner));
+            }
+        }
+    }
+    best.map_or((fallback, None), |(_, middle, corner)| (middle, Some(corner)))
 }

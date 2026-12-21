@@ -296,6 +296,7 @@ fn a_part_has_no_place_of_its_own_to_move_copy_turn_or_mirror() {
     let (mut s, wall) = historic();
     let id = put(&mut s, |m| layer_part(m, wall, 0));
     for (cmd, p) in [
+        ("move", json!({"ids": [id], "by": [0, 0, 500]})),
         ("move", json!({"ids": [id], "by": [1000, 0]})),
         ("copy", json!({"ids": [id], "by": [1000, 0]})),
         ("rotate", json!({"ids": [id], "about": [0, 0], "angle": 90})),
@@ -306,6 +307,8 @@ fn a_part_has_no_place_of_its_own_to_move_copy_turn_or_mirror() {
     }
     // With its host it goes, changed in nothing: it is of the wall wherever the wall is.
     let before = part(&s.model, id).clone();
+    run(&mut s, "move", json!({"ids": [wall, id], "by": [0, 0, 100]}));
+    assert_eq!(*part(&s.model, id), before);
     run(&mut s, "move", json!({"ids": [wall, id], "by": [1000, 500]}));
     assert_eq!(*part(&s.model, id), before);
     run(&mut s, "move", json!({"ids": [wall], "by": [-1000, -500]}));
@@ -339,9 +342,8 @@ fn a_file_keeps_its_parts_under_a_key_of_their_own_and_reads_them_back_as_elemen
     let patch = put(&mut s, |m| BuildingPart { parent: Some(m.guid(plaster)), ..layer_part(m, wall, 0) });
     let text = s.model.to_json().unwrap();
     let file: Value = serde_json::from_str(&text).unwrap();
-    // Among the elements, each a `part`, in a file of the format that brought them: one a BIMCraft from before parts refuses
-    // as a newer one's, so it never drops them when it saves.
-    assert_eq!(file["format"], 21);
+    // The current format keeps every building part among the elements.
+    assert_eq!(file["format"], json!(crate::model::FORMAT));
     assert!(file.get("parts").is_none());
     let elements = file["elements"].as_object().unwrap();
     assert_eq!(elements.len(), s.model.elements.len());
@@ -369,6 +371,14 @@ fn a_file_keeps_its_parts_under_a_key_of_their_own_and_reads_them_back_as_elemen
     assert_eq!(back.check(), Ok(()));
     assert_eq!(back.elements, s.model.elements);
     assert_eq!(back.to_json().unwrap(), text);
+    // The Parts release wrote the same records in format 21. They open with their identities and links intact.
+    let mut legacy = file.clone();
+    legacy["format"] = json!(21);
+    let (back, left_out) = Model::read(&legacy.to_string()).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert_eq!(back.format, crate::model::FORMAT);
+    assert_eq!(back.check(), Ok(()));
+    assert_eq!(back.elements, s.model.elements);
     // An older BIMCraft's answer, as this one's to a file of a format after its own.
     let mut newer = file.clone();
     newer["format"] = json!(crate::model::FORMAT + 1);
@@ -1555,23 +1565,34 @@ fn a_material_may_say_its_weight_and_its_heat_and_a_part_made_of_it_weighs_and_r
     // In a file only what was said, and read back; null takes a value away.
     let file: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
     let held = file["materials"].as_object().unwrap();
-    assert_eq!(held.values().filter(|m| m.get("density").is_some()).count(), 3);
+    for (name, density) in [("Rubble Masonry", 2100.0), ("Lime Plaster", 1600.0), ("Cocciopesto", 1800.0)] {
+        assert_eq!(held[name]["density"], json!(density));
+    }
     assert_eq!(held.values().filter(|m| m.get("specific_heat").is_some()).count(), 1);
     let back = Model::from_json(&s.model.to_json().unwrap()).unwrap();
     assert_eq!(back.materials["Rubble Masonry"], s.model.materials["Rubble Masonry"]);
     run(&mut s, "material", json!({"name": "Rubble Masonry", "density": null, "conductivity": null, "specific_heat": null}));
-    assert_eq!(s.model.materials["Rubble Masonry"].density, None);
+    assert_eq!(s.model.materials["Rubble Masonry"].known_density(), None);
     assert!(shown(&mut s, ids[1]).get("mass_kg").is_none());
+    run(&mut s, "material", json!({"name": "Lime Plaster", "density": 0}));
+    assert_eq!(s.model.materials["Lime Plaster"].known_density(), None);
+    assert!(shown(&mut s, ids[2]).get("mass_kg").is_none());
+    let cleared: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
+    for name in ["Rubble Masonry", "Lime Plaster"] {
+        assert!(cleared["materials"][name].get("density").is_none());
+    }
 }
 
 #[test]
 fn a_materials_weight_and_heat_are_numbers_above_nothing_and_within_reason() {
     let (mut s, _) = historic();
+    run(&mut s, "material", json!({"name": "Lime Plaster", "density": 100000}));
+    assert_eq!(s.model.materials["Lime Plaster"].known_density(), Some(100_000.0));
     for (p, said) in [
-        (json!({"name": "Lime Plaster", "density": 0}), "`density` is kg/m³, above 0 and at most 100000, not 0"),
-        (json!({"name": "Lime Plaster", "density": -5}), "`density` is kg/m³, above 0 and at most 100000, not -5"),
-        (json!({"name": "Lime Plaster", "density": 1e300}), "`density` is kg/m³, above 0 and at most 100000"),
-        (json!({"name": "Lime Plaster", "density": "heavy"}), "`density` is kg/m³, above 0 and at most 100000, not \"heavy\""),
+        (json!({"name": "Lime Plaster", "density": 100001}), "`density` is kg/m³, 0 to 100000, not 100001"),
+        (json!({"name": "Lime Plaster", "density": -5}), "`density` is kg/m³, 0 to 100000, not -5"),
+        (json!({"name": "Lime Plaster", "density": 1e300}), "`density` is kg/m³, 0 to 100000"),
+        (json!({"name": "Lime Plaster", "density": "heavy"}), "`density` is kg/m³, 0 to 100000, not \"heavy\""),
         (json!({"name": "Lime Plaster", "conductivity": 0}), "`conductivity` is W/(m·K), above 0 and at most 10000, not 0"),
         (json!({"name": "Lime Plaster", "conductivity": [1]}), "`conductivity` is W/(m·K), above 0 and at most 10000"),
         (json!({"name": "Lime Plaster", "specific_heat": 1e9}), "`specific_heat` is J/(kg·K), above 0 and at most 1000000"),
@@ -1613,4 +1634,19 @@ fn a_wall_part_is_measured_on_the_face_of_its_own_side() {
     // 6 m between the axes' corners, the wall 495 mm thick: outside 6.495 m long, its masonry's outer face 6.455 m, the
     // room's face 5.505 m.
     assert_eq!(areas, [19.485, 19.365, 16.515]);
+}
+
+#[test]
+fn an_unknown_density_stays_unknown_on_a_parts_project_after_reopen() {
+    let (mut s, wall) = historic();
+    let id = put(&mut s, |m| layer_part(m, wall, 0));
+    run(&mut s, "material", json!({"name":"Concrete", "density":null}));
+    run(&mut s, "part", json!({"id":id, "material":"Concrete"}));
+    assert!(shown(&mut s, id).get("mass_kg").is_none());
+    let mut file: Value = serde_json::from_str(&s.model.to_json().unwrap()).unwrap();
+    for version in [21, crate::model::FORMAT] {
+        file["format"] = json!(version);
+        let back = Model::from_json(&file.to_string()).unwrap();
+        assert_eq!(back.materials["Concrete"].known_density(), None, "format {version}");
+    }
 }
