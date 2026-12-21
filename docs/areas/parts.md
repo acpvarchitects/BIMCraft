@@ -214,10 +214,15 @@ screenshots of them in both profiles, light and dark):
     last. Replacing a contour elsewhere starts a new piece with a fresh id and no recorded decay.
     Cuts drawn elsewhere, planes and profiles, and offsets stay as they are, the pieces they name and the faces they
     move in numbered again as the division now is (a face moved in on a piece of a cut taken out goes with it).
+  - While Divide Parts waits for the face, the Options Bar offers Level, Grid and Reference Plane, each a list to check;
+    with one checked, Finish Edit Mode divides without a sketch. A level cuts as `Cut::Level`, which follows the level and
+    keeps it from being deleted. A grid cuts as an upright `Cut::Plane` through its line and a reference plane as a
+    `Cut::Plane` square to its own normal, both where they stand at Finish: moving them later leaves the cut where it was.
+    One already in the division isn't added twice; each takes the Gap.
 
 ## Next
 
-Dividing by planes (levels, grids, reference planes) and by profiles in the desktop (HP-7c), sketching a division in an
+Dividing by profiles in the desktop (HP-7c), sketching a division in an
 elevation, snapping to the part's edges while sketching, tags of parts, the theme's own
 colours chosen in the desktop, its key placed clear of the window's view tabs, and a slab whose outer layer's part is excluded
 read back where it was.

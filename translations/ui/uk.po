@@ -4748,7 +4748,7 @@ msgstr "Клацніть кінець дзеркальної осі."
 msgid "Click the end of the run. Esc stops the chain."
 msgstr "Натисніть кінець прогону. Esc stops the chain."
 
-#: crates/ui-egui/src/divide.rs:38
+#: crates/ui-egui/src/divide.rs:42
 msgid "Click the face of the selected parts to sketch the division on. Esc stops."
 msgstr ""
 
@@ -7274,7 +7274,7 @@ msgid "Depends on: {}"
 msgstr "Залежить від: {}"
 
 #: crates/core/src/family.rs:4277
-#: crates/ui-egui/src/divide.rs:332
+#: crates/ui-egui/src/divide.rs:403
 #: crates/ui-egui/src/editor/extrusion.rs:334
 #: crates/ui-egui/src/editor/sketch.rs:1855
 #: crates/ui-egui/src/framing_diagram.rs:50
@@ -7751,7 +7751,7 @@ msgid "Distribution Systems"
 msgstr "Системи розподілу"
 
 #: crates/core/src/commands.rs:4723
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:327
 #: crates/ui-egui/src/parts.rs:110
 #: crates/ui-egui/src/sketch.rs:189
 msgid "Divide Parts"
@@ -8401,7 +8401,7 @@ msgstr "Редагувати посилання на розміри"
 msgid "Edit Dimension References: click a picked reference to take it out, another element to add it; click away places the line. Enter confirms, Esc cancels"
 msgstr "Редагувати посилання на розміри: клацніть вибране посилання, щоб видалити його, інший елемент, щоб додати його; клацання подалі розміщує лінію. Enter підтверджує, Esc скасовує"
 
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:327
 #: crates/ui-egui/src/parts.rs:116
 msgid "Edit Division"
 msgstr ""
@@ -9920,7 +9920,7 @@ msgstr "Фінішний крайовий профіль"
 msgid "Finish Edit Group"
 msgstr "Завершити редагування групи"
 
-#: crates/ui-egui/src/divide.rs:319
+#: crates/ui-egui/src/divide.rs:390
 #: crates/ui-egui/src/editor/sketch.rs:1990
 #: crates/ui-rune/src/ui/family/sketch.rs:100
 msgid "Finish Edit Mode"
@@ -10756,7 +10756,7 @@ msgstr "Край фронтону: клацніть край відбитка д
 msgid "Gable Ends"
 msgstr "Гейбл Ендс"
 
-#: crates/ui-egui/src/divide.rs:330
+#: crates/ui-egui/src/divide.rs:401
 #: crates/ui-egui/src/linestyles/creator.rs:89
 msgid "Gap"
 msgstr "Розрив"
@@ -10769,7 +10769,7 @@ msgstr "Розрив на стовпах"
 msgid "Gap at the top"
 msgstr "Розрив вгорі"
 
-#: crates/ui-egui/src/divide.rs:251
+#: crates/ui-egui/src/divide.rs:285
 msgid "Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through."
 msgstr ""
 
@@ -10961,6 +10961,7 @@ msgid "Greyscale"
 msgstr "Відтінки сірого"
 
 #: crates/core/src/commands.rs:392
+#: crates/ui-egui/src/divide.rs:372
 #: crates/ui-egui/src/gridtypes.rs:74
 msgid "Grid"
 msgstr "Сітка"
@@ -13066,7 +13067,7 @@ msgstr "Дозволити чату цього сеансу використов
 
 #: crates/core/src/commands.rs:380
 #: crates/core/src/takeoff.rs:314
-#: crates/ui-egui/src/divide.rs:305
+#: crates/ui-egui/src/divide.rs:358
 #: crates/ui-egui/src/lib.rs:8402
 #: crates/ui-egui/src/orbit/tools3d.rs:126
 #: crates/ui-egui/src/shape.rs:101
@@ -19849,6 +19850,7 @@ msgid "Reference Lines"
 msgstr "Довідкові лінії"
 
 #: crates/core/src/commands.rs:401
+#: crates/ui-egui/src/divide.rs:372
 #: crates/ui-egui/src/editor/document.rs:849
 #: crates/ui-egui/src/editor/document.rs:1502
 #: crates/ui-egui/src/editor/extrusion.rs:90
@@ -24562,7 +24564,7 @@ msgstr "Це не може бути зроблено: радіус дуги не
 msgid "That conversation is more than a request may carry"
 msgstr "Що бесіда більше запиту може здійснюватися"
 
-#: crates/ui-egui/src/divide.rs:39
+#: crates/ui-egui/src/divide.rs:43
 msgid "That face is not of the parts being divided: click one of theirs."
 msgstr ""
 
@@ -30153,7 +30155,7 @@ msgstr "Цей проєкт не має рівня або довідкова п�
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "Цей інструмент працює в планах перегляди: відкрити один з Project Browser"
 
-#: crates/ui-egui/src/divide.rs:333
+#: crates/ui-egui/src/divide.rs:404
 msgid "through"
 msgstr ""
 
