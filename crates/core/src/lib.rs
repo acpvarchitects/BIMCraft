@@ -432,6 +432,8 @@ mod survey_ifc_tests;
 #[cfg(test)]
 mod survey_legend_tests;
 #[cfg(test)]
+mod survey_parts_tests;
+#[cfg(test)]
 mod survey_schedule_tests;
 #[cfg(test)]
 mod survey_template_tests;
