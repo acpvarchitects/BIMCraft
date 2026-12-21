@@ -175,6 +175,40 @@ a corner, then finish the edit. Deleting the area leaves its host in place.
 Save the project before using **Add Photos…**. Choose files in the project folder or its subfolders.
 The project stores relative links. Keep those folders with the project when moving it.
 
+## Survey quantities by Part
+
+Select a survey area on a host with [Parts](parts.md). **Part Breakdown** in Properties lists the area on each
+exposed Part in the project’s units. Select a Part number to inspect it. **Uncovered Area** includes gaps and excluded pieces.
+Openings and holes in the survey outline are deducted before measuring coverage. A layer behind the surveyed
+surface contributes nothing, even where an outer Part is excluded.
+
+For example, a 1 m² patch at 5 mm depth gives an estimated 0.005 m³. If a joint leaves 0.1 m² of that patch
+uncovered, two equal pieces each contribute 0.45 m² and an estimated 0.00225 m³. Each estimate multiplies the
+area on that piece by the recorded depth. It can exceed the material available in a thin layer. Without a depth
+the volume is unknown.
+
+`survey_parts {"id": 100007}` returns the survey area and host IDs, `net_m2`, `uncovered_m2` and a list named
+`parts`. Each row gives `part`, `area_m2` and `estimated_m3` (null without depth). Both commands accept element
+IDs or GUIDs. The calculation in `survey_area/parts.rs` intersects the net patch with outward-facing triangles
+on the same plane. It counts the current pieces of a division once and ignores the parent. There is no saved
+link. Condition, severity, outline and depth stay on the survey area. Editing the survey or dividing the host
+changes the next measurement.
+
+The calculation needs a planar face. Curved or reshaped faces, edited wall profiles, hidden wall ends, conflicted
+geometry and drawn items cannot provide this breakdown. Wall tops and bottoms follow the host prisms where a join
+or an opening removes material. An area with no Parts reports the whole net area as uncovered.
+
+### Separate a piece along the survey outline
+
+Choose **Cut Part** or run `cut_survey_part {"id": 100007, "part": 100003}`. One exposed, undivided Part must
+cover the entire outline. A patch with a hole or an opening, or one that crosses a Part boundary, can still be
+measured. To cut it, first draw a simple outline inside one Part.
+
+The command uses the recorded depth if present. Clear it to cut through the selected Part. The cut preserves
+the inside piece and the rest of the Part and returns the same `pieces` and `deleted` fields as
+[`divide_parts`](parts.md#divide-parts). Undo once to restore the previous geometry. The cut follows its host
+as a regular division. Later edits to the survey update the quantities and leave the cut where it was.
+
 ## Survey areas in IFC (SA-5)
 
 Each survey area or drawn item is a separate [`IfcAnnotation`][ifc-survey-annotation], with the area’s own

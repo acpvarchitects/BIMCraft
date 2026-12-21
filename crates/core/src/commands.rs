@@ -1403,6 +1403,24 @@ pub static ALL: &[Command] = &[
          off the face) and `conflict`: an outline off its face is kept and said so, never dropped. Deleted with `delete`, and with its host",
         survey::survey_area,
     ),
+    other(
+        "survey_parts",
+        ui_msg!("Part Breakdown"),
+        "{id} measure a survey area on its host's flat face. Returns id, host, net_m2, uncovered_m2 and parts, each with \
+         part, area_m2 and estimated_m3 (area times the recorded depth, or null without depth). Holes and openings are \
+         deducted. Only exposed pieces count. Exclusions and gaps leave some of the area uncovered",
+        survey::survey_parts,
+    ),
+    edit(
+        "cut_survey_part",
+        ui_msg!("Cut Part"),
+        &[],
+        "{id, part} divide one undivided Part along survey area id's current outline. The outline must lie wholly on \
+         that Part's exposed flat face, without holes or openings. Cuts to the recorded depth, or through the Part if \
+         no depth is set. The sketch follows the host independently of later survey edits. Returns pieces and deleted \
+         as divide_parts does. One undo step",
+        survey::cut_survey_part,
+    ),
     edit_files(
         "face_image",
         ui_msg!("Face Image"),

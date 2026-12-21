@@ -26,6 +26,7 @@ use crate::geom::{self, P2};
 use crate::model::{Guid, MAX_COORD, MAX_POINTS, MAX_TEXT, Model};
 use crate::view3d::P3;
 
+pub mod parts;
 mod seen;
 pub use seen::Seen;
 pub(crate) use seen::{Frame, inside};

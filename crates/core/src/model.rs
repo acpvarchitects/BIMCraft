@@ -10840,7 +10840,7 @@ impl Model {
 
     /// The rings a shaft actually cuts: its outline less its openings, as simple rings (`walls::minus` splits the outline
     /// round each hole).
-    fn shaft_cut_rings(sh: &Shaft) -> Vec<Vec<P2>> {
+    pub(crate) fn shaft_cut_rings(sh: &Shaft) -> Vec<Vec<P2>> {
         let mut rings = vec![sh.boundary.clone()];
         for hole in &sh.openings {
             if rings.is_empty() {
