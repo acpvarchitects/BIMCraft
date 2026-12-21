@@ -7,14 +7,17 @@ plaster and its masonry, and each is described, dated, measured and treated on i
 
 ## What a part is
 
-A part (`Element::Part(BuildingPart)`, category `part`) is an element of its own, with an id and a GUID, that is a piece of
-another: a wall, a floor, a roof, a ceiling or a component (`parts::HOSTS`), as Revit's Parts. It holds a **recipe, never a
-shape**: its `host` (by GUID), its `source` (`Source::Layer(guid)`, a layer of the host's type by the layer's own GUID, or
-`Source::Whole`, all of it), the part it was divided from (`parent`, none for one made straight from its host), a `material` of
-its own in place of its layer's, IFC's kind of part (`predefined_type`: insulation, precastpanel, userdefined, notdefined, with
-`object_type`, which a user-defined one must say), `excluded` (Revit's Exclude Parts: it stays, and is left out of what is
-exported), the heritage set, and its values of the project's parameters (`params`; `part` is one of
-`PARAMETER_CATEGORIES`). `Source` is an enum so that a division can be one more kind of source.
+A part (`Element::Part(BuildingPart)`, category `part`) represents a piece of a wall, floor, roof, ceiling or component
+(`parts::HOSTS`). Each part has its own ID and GUID. BIMCraft stores a **recipe** and derives the shape from the host.
+
+The recipe identifies the `host` by GUID. Its `source` selects a layer of the host type by the layer's GUID
+(`Source::Layer(guid)`) or the entire host (`Source::Whole`). A divided piece records its `parent`. A part created directly
+from the host has no parent. The part can override its layer's `material`.
+
+The IFC kind (`predefined_type`) can be insulation, precastpanel, userdefined or notdefined. A userdefined part requires
+an `object_type`. **Exclude Parts** sets `excluded`, keeping the part in the project while omitting it from exports.
+Each part also carries the heritage set and its project parameter values (`params`). The `part` category belongs to
+`PARAMETER_CATEGORIES`. The `Source` enum can accommodate additional kinds of source.
 
 Everything else is **worked out from the host as it stands, each time it is asked for** (`parts/state.rs`), so nothing goes
 stale: move the wall, stretch it, put a window in it, change its type's layer thicknesses, and its parts are what they are of
@@ -56,23 +59,25 @@ is not exported. `part {id, layer: n}` says which layer of the host's type it is
 of the same host and none of its own divisions, a layer named by a real GUID, a material of the library, an `object_type` for a
 user-defined part, a severity of 1 to 5, text within `MAX_TEXT`, and no second part of the same thing.
 
-Deleting an element deletes its parts, as Revit deletes them with the original, and a part's divisions go with it; copying an
-element copies them (and what was said of them); a part has no place of its own to move. A part with no phase or design
-option of its own is in its host's (`phasing::value`), and `Session::stamp` gives a new part none.
+Deleting a host also deletes its parts and their divisions. Copying a host copies the parts, their divisions and their
+values. A part moves with its host. It inherits the host's phase and design option unless it has its own assignments
+(`phasing::value`). `Session::stamp` leaves both unset on new parts.
 
 ## Commands
 
-`create_parts {ids}` (Revit's Create Parts) makes a part for each layer with some thickness of each element's type, or one of
-all of it where the type has no layers or the element is a component; a thermal layer's starts as INSULATION. An element that
-has parts gets those it lacks; refused when none lacks any. `part {id | ids, …}` sets what parts say: `material`,
-`predefined_type`, `object_type`, `excluded`, the heritage set (keys in any case) and `layer`. `parts {host?, ids?, conflicts?}`
-lists them with what they hold and what they are now. `modify` and `elements` work on a part as on any element.
+**Create Parts** (`create_parts {ids}`) creates one part per layer with positive thickness. For a component or a host
+whose type has no layers, it creates one part for the whole host. A thermal layer's part starts as INSULATION.
+The command creates only missing parts and refuses the request if every selected host already has all its parts.
+
+Use `part {id | ids, …}` to set `material`, `predefined_type`, `object_type`, `excluded`, the heritage set (case-insensitive
+keys) and `layer`. Use `parts {host?, ids?, conflicts?}` to list stored values and current properties. The commands
+`modify` and `elements` work on parts as they do on other elements.
 
 ## Divide Parts
 
-`divide_parts {id | ids, cuts, offsets?}` (Revit's Divide Parts) cuts a part into pieces with the engine of `divide.rs`
-([parts-geometry](parts-geometry.md)): the command takes a `Recipe`'s `cuts` and `offsets` as the engine serializes them,
-in model millimetres, divides the part's solid strictly (`divide::divide`: a cut that misses is refused, nothing changes),
+**Divide Parts** (`divide_parts {id | ids, cuts, offsets?}`) uses the geometry engine in `divide.rs`
+([parts-geometry](parts-geometry.md)). It accepts a `Recipe`'s serialized `cuts` and `offsets` in model millimetres,
+divides the solid with `divide::divide` (a cut that misses leaves the entire selection unchanged),
 and keeps the recipe on the part (`BuildingPart::division`) in its host's own coordinates (`Model::element_frame`: a wall's
 start and the way it runs, a slab's first corner and side, a component's place and angle, at its level's elevation;
 `HostFrame::local_recipe` and `model_recipe`). Each piece is a part of its own with the same host and source, its
@@ -117,7 +122,7 @@ Parts are a category schedules are of (`schedule {category: "parts"}`), and a sc
 or `Decay_Pathology`, with its net areas, net volumes and counts totalled, is the restoration's bill of quantities:
 `schedule {starter: "restoration-quantities"}` makes it in one go, and `path` writes it as CSV or a workbook. Excluded parts
 are left out; parts in conflict are listed with no area or volume, and named in the table's `notes`. The detail is in
-[schedules](schedules.md#parts-the-restorations-bill-of-quantities).
+[schedules](schedules.md#restoration-quantities-for-parts).
 
 ## IFC
 
@@ -134,9 +139,9 @@ A material's weight and heat go out as `Pset_MaterialCommon` and `Pset_MaterialT
 and `IfcThermalMaterialProperties`), in the derived units the project names once a material says any. `ci/ifc-coverage.txt`
 has parts, a division and a material's values, for IfcOpenShell in all three schemas.
 
-**Back** (`import.rs`, `import/parts.rs`). A product with no body of its own that is the sum of `IfcBuildingElementPart`s
-(BIMCraft's, or Revit's shown by parts) takes their bodies as its own (`Reader::items`), so a wall, a slab, a roof, a covering
-or a component comes in measured from its parts; the layer set says how thick it is even where a part is missing. Once
+**Back** (`import.rs`, `import/parts.rs`). When an IFC product has no body of its own and aggregates
+`IfcBuildingElementPart` objects, the importer uses their bodies to measure the host (`Reader::items`). This applies to
+walls, slabs, roofs, coverings and components. The layer set supplies the thickness even if a part is missing. Once
 everything is in, the element is taken apart again as `create_parts` would, and each part of the file is made the part whose
 box holds the middle of its own, the nearest first; only where the file has one, so a part an export left out stays out. Each
 takes the file's GlobalId, kind, object type, material (where it isn't its layer's), heritage set, project parameters and
@@ -152,28 +157,36 @@ by; a part divided by hand (`parent` without `piece`) comes back whole.
 
 ## The file
 
-The heritage branch introduced Parts as elements (category `part`) in format 21. The merged editor reads those files
-and saves format 22. Keep the original file if you still need to open it in a format 21 editor. A BIMCraft that reads up to 20 refuses such a file as a newer one's,
-rather than leaving the parts out and dropping them when it saves. A project parameter for parts names the category `part`.
-Builds of the heritage fork kept parts under a top-level `parts` key in a file of 18; that key is one this BIMCraft doesn't
-know, so it leaves it out and names it (`left_out`).
+The Heritage branch first stored parts as elements (category `part`) in format 21. This branch reads those projects and
+writes format 22. Keep the original file to reopen it in a format 21 editor. Readers limited to format 20 refuse both
+versions. Project parameters for parts use the `part` category.
+
+Early Heritage builds stored parts under a top-level `parts` key in format 18. This branch skips that key and lists it in
+`left_out`.
+
+Two builds can write the same format and support different features. The upstream reader used for this sync refuses
+projects containing Part elements. In projects without those elements, it can report Parts Visibility, conductivity
+and specific heat as omitted and drop them on save. It can also restore the default density of Concrete without warning
+after someone has cleared it. Use the Heritage build to edit these projects.
 
 ## In views
 
-A view draws an element whole, as its parts, or both: Revit's Parts Visibility (`graphics {view, parts_visibility: original |
-parts | both}`, Properties' Parts Visibility), Show Original unless it says. How a plan, a section, an elevation and the 3D
-view draw and pick a part, what stands for what, and what is left for later are in
-[views and graphics](views-and-graphics.md#parts-in-views). A view's Properties set it, and below it Color Parts By (the
-view's `theme`: none, one of the heritage set's names, Material, or a project parameter of parts) and, once the view colours
-its parts, Parts Legend (`theme.legend`); a template that sets a view's parts visibility sets these too, and greys them out.
+**Parts Visibility** in the view's Properties controls whether the view shows the original element, its parts or both.
+The default is Show Original. The equivalent command is `graphics {view, parts_visibility: original | parts | both}`.
+See [views and graphics](views-and-graphics.md#parts-in-views) for how plans, sections, elevations and 3D views draw
+and pick parts.
+
+Below Parts Visibility, **Color Parts By** sets the view's `theme`. Choose none, a field from the heritage set, Material
+or a project parameter for parts. When the view colours its parts, **Parts Legend** (`theme.legend`) becomes available.
+A template that controls Parts Visibility controls both settings and disables them in the view's Properties.
 
 ## In the desktop
 
 `crates/ui-egui/src/parts.rs`, each action a command, tested in `tests/parts.rs` (`BIMCRAFT_PARTS_DUMP=<folder>` writes
 screenshots of them in both profiles, light and dark):
-- **Create Parts**, the Modify tab's Create panel while walls, floors, roofs, ceilings or components are selected: `create_parts`
-  on them and, as Revit's, the view set to Show Parts (unless it shows them, or its template says what it shows), one undo
-  step; the parts made are then selected.
+- **Create Parts** runs `create_parts` on the selected walls, floors, roofs, ceilings or components from the Create panel
+  of the Modify tab. It switches the view to Show Parts unless the view already shows parts or a template controls
+  Parts Visibility. Creation and the view change share one undo step. The new parts become the selection.
 - **Exclude Parts** and **Restore Parts**, the Part panel while parts are selected: `part {ids, excluded}`, each greyed out
   while none of the selection is in or out.
 - **A part's Properties**: Identity Data (Original Category and Original Type, its Layer and what that does, Material, its own
