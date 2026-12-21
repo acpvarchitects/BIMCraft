@@ -392,6 +392,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
                 room_bounding: true,
                 room_area: None,
                 join: true,
+                shape: Default::default(),
                 joined_by: Vec::new(),
                 curtain: None,
                 panel_of: None,

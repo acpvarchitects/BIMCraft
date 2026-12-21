@@ -233,7 +233,7 @@ The ids follow the established tool names, as the codebase does elsewhere.
 | `add_point` | `{id, at, z?, absolute?}` | One point; `z` defaults to the top's height there now (0 relative). |
 | `add_split_line` | `{id, a, b}` | One line; loose ends become points at the current height. |
 | `reset_shape` | `{id}` | Removes the shape. |
-| `type` (floor, roof) | layers take `variable: true` | At most one per type; not on walls or ceilings. |
+| `type` (floor, roof) | layers take `variable: true` | At most one per type. Wall types also support a variable layer for face shaping. |
 | `modify` (floor) | unchanged | Rejects `slope` or `arrow` on a shaped floor, with the reason (see Validation). |
 | `falls` (phase 5) | `{id, drains: [[x, y], …], fall: 1.5, ridges?: [[[x, y], [x, y]], …]}` | Better than the established tools: sets point heights so water runs to the drains at no less than `fall` %, adding split lines along the valleys. Agents and architects describe a terrace this way, not point by point. |
 

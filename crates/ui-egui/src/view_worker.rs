@@ -133,6 +133,12 @@ impl<I: Send + 'static, O: Send + 'static> Latest<I, O> {
         self.state.lock().is_ok_and(|s| s.running || s.pending.is_some())
     }
 
+    /// Only a request that could not enter the pool needs a retry. Running jobs wake
+    /// the view themselves when the result is available.
+    pub(crate) fn needs_retry(&self) -> bool {
+        self.state.lock().is_ok_and(|s| !s.running && s.pending.is_some())
+    }
+
     pub(crate) fn take(&self) -> Option<O> {
         self.state.lock().ok()?.ready.take()
     }

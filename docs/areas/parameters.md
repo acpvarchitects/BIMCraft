@@ -19,7 +19,7 @@ parameter's is each type's, read by every element of the type: `ProjectParameter
 entry, so a rename can't lose it, and set with `type_parameter`. `parameters::value_of` is the one read: schedules, tags, view filters
 and IFC go through it (IFC writes a type's value on each element, in `Project Parameters`). A `sync_library` drops the values of a type
 that's gone. `modify` refuses a value on an element for a type parameter. A room's type is its room type, so a type parameter for rooms is set
-in the room type's Type Properties. Stairs, ramps and masses have no types (`TYPELESS`), so a parameter for them can't be a type's.
+in the room type's Type Properties. Stairs, ramps, masses and survey areas have no types (`TYPELESS`), so a parameter for them can't be a type's.
 
 Switching: instance to type wipes the elements' values; type to instance copies each type's value onto its elements (the owner's
 decision, 2026-11-03). The window says which before Apply, and undo brings them back. Values are edited in the Type Properties of a type

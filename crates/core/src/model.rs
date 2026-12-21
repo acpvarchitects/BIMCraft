@@ -257,6 +257,17 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// held with them too: a build that reads up to 20 knows no framing to edit.
 /// And a ramp may be drawn along a line (`path`), sketched (`sketch`, its run lines styled `ramp run`) or `flipped`; a build that
 /// reads up to 20 would leave those out and lay it as one straight run. A file of 20 needs no step: it holds none.
+/// And a wall's faces may be shaped (`shape`, a batter or a faceted or smooth point shape on either face), and its type can mark
+/// a variable layer. A project may hold condition surveys (`surveys`) and survey areas drawn on faces (elements of category
+/// `surveyarea`); a build that reads up to 20 would leave a wall's `shape` and the project's surveys out as fields it doesn't know,
+/// standing its walls plumb and dropping its survey without a word, and answer a survey area with a serde error, not "saved by a
+/// newer BIMCraft". A file of 20 needs no step: it holds none.
+/// And a view may colour a category by value (`colour_fills` in its graphics, with where its legend stands); a build that
+/// reads up to 20 would leave them out as a field it doesn't know, drawing the view plain. A file of 20 holds none.
+/// And a view template may hold colour fills (`colour_fills` in its graphics, and `colour_fills` among its `controls`); a build
+/// that reads up to 20 would leave the fills out and answer the group with a serde error. A file of 20 holds none.
+/// And a face can hold linework (`facelinework`): curves in face coordinates, with a line style and optional fill pattern
+/// held by their library GUIDs. A file from an earlier build needs no migration for this category.
 /// 21 also: a curtain wall may have a profile and be attached at its top or base, and a pattern may be turned (`angle`) or
 /// staggered (its rows' or its columns' `offsets`); curtain walls are 21's, so a file of 20 holds none of them.
 /// 21 also: a section or an elevation may start seeing `near` mm past its line (`Section::near`, its near clip), as `depth` is
@@ -329,7 +340,19 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// `CurtainEdits.openings`, and a curtain wall type has a typical panel (`CurtainLayout.default_panel`). A build that reads up
 /// to 21 refuses a file of 22 as newer, and an earlier build of 22 would leave them out, standing the door in the curtain wall
 /// as a wall-hosted opening it cannot cut; a file of 21 holds none of them, and needs no step.
-pub const FORMAT: u32 = 22;
+///
+/// 10001 belongs only to the combined Heritage fork. Both branches saved projects as 21 and 22,
+/// but neither reader understood every element or field from the other branch. A distinct writer
+/// version keeps those readers from resaving a project after dropping data.
+pub const FORMAT: u32 = 10_001;
+/// Last upstream project format supported by this fork. Later upstream versions are independent.
+const LAST_UPSTREAM_FORMAT: u32 = 22;
+
+/// Both readers check this before decoding elements, including central snapshots that bypass migration.
+fn supported_project_format(format: u64) -> bool {
+    format <= u64::from(LAST_UPSTREAM_FORMAT) || format == u64::from(FORMAT)
+}
+
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
 
@@ -604,6 +627,9 @@ pub struct Wall {
     /// Its sweeps (Revit's Wall Sweep): profile families' cross-sections carried along its faces ([`crate::walls::sweeps`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweeps: Vec<crate::walls::sweeps::WallSweep>,
+    /// Its faces' shapes (HBIM shaped walls): batter or survey points and split lines on either face.
+    #[serde(default, skip_serializing_if = "crate::walls::shape::WallShape::is_empty")]
+    pub shape: crate::walls::shape::WallShape,
 }
 
 /// An element's shape as another program drew it: its triangles in the model's axes, mm, by the material each is in, and the key
@@ -807,9 +833,7 @@ pub struct Layer {
     #[serde(default)]
     pub material: String,
     pub thickness: f64,
-    /// A floor's or a roof's layer that takes up a shaped top's falls (IDEAS MOD-16): its `thickness` where the top is
-    /// where it would be without its shape, more or less elsewhere, the layers above it following the top and those below
-    /// it the level underside. One a type at most.
+    /// The layer that takes up the displacement of a shaped floor, roof or wall. One per type at most.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub variable: bool,
     /// A structure layer the type's framing members stand in ([`crate::framing::framed_layer`]), where it has several: one a
@@ -3734,6 +3758,10 @@ macro_rules! visit_refs {
                     }
                 }
             }
+            // Its survey is a library entry, named: no element.
+            Element::SurveyArea(a) => f(& $($m)? a.host),
+            Element::FaceLinework(a) => f(& $($m)? a.host),
+            Element::FaceImage(a) => f(& $($m)? a.host),
         }
     }};
 }
@@ -4163,9 +4191,16 @@ pub enum Element {
     FramingSystem(FramingSystem),
     /// A scope box ([`crate::scope_box`]): an outline in plan between two heights that grids, levels and views follow.
     ScopeBox(crate::scope_box::ScopeBox),
-    /// A part of a wall, a floor, a roof, a ceiling or a component: a layer of it, or all of it, as an element of its own;
-    /// of Revit's Parts.
+    /// One layer or the whole of a host element, with its own identity and properties.
     Part(crate::parts::BuildingPart),
+    /// A survey area or a drawn item: an outline on a face of a wall, a floor, a ceiling, a roof or a column, held in
+    /// the face's own coordinates, with what a condition survey says of it.
+    #[serde(rename = "surveyarea")]
+    SurveyArea(crate::survey_area::SurveyArea),
+    /// A set of curves drawn on a model face in that face's coordinates.
+    FaceLinework(crate::face_linework::FaceLinework),
+    /// A photo beside the project, positioned by pairs of image pixels and points on a host face.
+    FaceImage(crate::face_image::FaceImage),
 }
 
 impl Element {
@@ -4192,7 +4227,8 @@ impl Element {
             | Element::Railing(Railing { params, .. })
             | Element::FramingMember(FramingMember { params, .. })
             | Element::Sheet(Sheet { params, .. })
-            | Element::ProjectInfo(crate::project_info::ProjectInfo { params, .. }) => Some(params),
+            | Element::ProjectInfo(crate::project_info::ProjectInfo { params, .. })
+            | Element::SurveyArea(crate::survey_area::SurveyArea { params, .. }) => Some(params),
             // A shared nested instance's are its host's phases and design option, worked out from it: never changed on it.
             Element::Nested(crate::nested_elements::NestedElement { params, .. }) => Some(params),
             Element::Part(crate::parts::BuildingPart { params, .. }) => Some(params),
@@ -4273,8 +4309,9 @@ impl Element {
             | Element::Railing(Railing { params, .. })
             | Element::FramingMember(FramingMember { params, .. })
             | Element::Sheet(Sheet { params, .. })
-            | Element::ProjectInfo(crate::project_info::ProjectInfo { params, .. }) => Some(params),
-            Element::Part(crate::parts::BuildingPart { params, .. }) => Some(params),
+            | Element::ProjectInfo(crate::project_info::ProjectInfo { params, .. })
+            | Element::SurveyArea(crate::survey_area::SurveyArea { params, .. })
+            | Element::Part(crate::parts::BuildingPart { params, .. }) => Some(params),
             _ => None,
         }
     }
@@ -4447,6 +4484,9 @@ impl Element {
             Element::CadImport(_) => "cadimport",
             Element::Image(_) => "image",
             Element::ProjectInfo(_) => crate::project_info::CATEGORY,
+            Element::SurveyArea(_) => "surveyarea",
+            Element::FaceLinework(_) => "facelinework",
+            Element::FaceImage(_) => "faceimage",
             Element::Schedule(_) => "schedule",
             Element::View3D(_) => "view3d",
             Element::PlanView(_) => "planview",
@@ -5811,7 +5851,7 @@ pub struct Classification {
 pub const MAX_PROJECT_PARAMETERS: usize = 4096;
 
 /// The categories project parameters are for.
-pub const PARAMETER_CATEGORIES: [&str; 35] = [
+pub const PARAMETER_CATEGORIES: [&str; 36] = [
     "wall",
     "floor",
     "ceiling",
@@ -5847,6 +5887,8 @@ pub const PARAMETER_CATEGORIES: [&str; 35] = [
     "sheet",
     "titleblock",
     "part",
+    // A survey area's Mark, Comments or anything else the project records of it: its `params`, read by its schedules.
+    "surveyarea",
 ];
 
 impl ProjectParameter {
@@ -6272,6 +6314,9 @@ pub struct Model {
     /// Its wire types, by name: material, insulation, temperature and the ampacity of each section, mm².
     #[serde(default = "crate::electrical::wire_types")]
     pub wire_types: BTreeMap<String, crate::electrical::WireType>,
+    /// Its surveys (campaigns), by name: when and how each was made. Survey areas name them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub surveys: BTreeMap<String, crate::survey_area::Survey>,
     /// Where it lies on a map, where a file or the `georeference` command says: an older BIMCraft leaves it out of a file and
     /// opens the rest, so it took no `FORMAT` step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6899,6 +6944,7 @@ impl Model {
             voltages: crate::electrical::voltages(),
             distribution_systems: crate::electrical::distribution_systems(),
             wire_types: crate::electrical::wire_types(),
+            surveys: BTreeMap::new(),
             georeference: None,
             spatial_guids: Default::default(),
             demand_factors: BTreeMap::new(),
@@ -7754,7 +7800,8 @@ impl Model {
                 Err(_) => return Ok(None),
             },
         };
-        if !(4..=u64::from(FORMAT)).contains(&format) {
+        // Unsupported versions go to the whole reader for the usual file diagnostic.
+        if format < 4 || !supported_project_format(format) {
             return Ok(None);
         }
         let Some(raw) = elements else { return Ok(None) };
@@ -7834,9 +7881,14 @@ impl Model {
         }
         let mut v: Value = crate::memory::json(text, budget)?;
         let format = v.get("format").map_or(Some(0), Value::as_u64).ok_or("`format` must be a whole number")?;
-        if format > u64::from(FORMAT) {
+        if !supported_project_format(format) {
+            if format > u64::from(FORMAT) {
+                return Err(format!(
+                    "it was saved by a newer BIMCraft (file format {format}; this one reads up to {FORMAT}): update BIMCraft to open it"
+                ));
+            }
             return Err(format!(
-                "it was saved by a newer BIMCraft (file format {format}; this one reads up to {FORMAT}): update BIMCraft to open it"
+                "cannot open file format {format}. This Heritage build reads project formats through {LAST_UPSTREAM_FORMAT} and fork format {FORMAT}. Open the file with a compatible build."
             ));
         }
         if format < 4 {
@@ -8350,7 +8402,9 @@ impl Model {
         // A file from before grid types holds none of the grid line patterns either: those its starter types draw in are
         // added. Its `grid_types` are filled from the starter set on reading, so it is the format that tells it apart. One
         // of the same name stays as it is.
-        if self.format < FORMAT {
+        // Grid types predate the Heritage fork. Upgrading a current upstream project must not
+        // recreate a pattern that the user renamed or deleted.
+        if self.format < 21 {
             for (name, pattern) in crate::lines::grid_patterns(self.language) {
                 self.line_patterns.entry(name).or_insert(pattern);
             }
@@ -9484,7 +9538,10 @@ impl Model {
             return Vec::new();
         };
         let (fx, fy) = (if o.flip_hand { -1.0 } else { 1.0 }, if o.flip_facing { -1.0 } else { 1.0 });
-        let flip = |p: [f64; 3]| [fx * p[0] + 0.0, fy * p[1] + 0.0, p[2]];
+        // In a shaped wall, as much deeper either way as its faces lean at most, so they cut through at every height.
+        let lean = walls::shape::reach(self, w);
+        let deeper = |y: f64| if y.abs() > 1e-9 { y + lean * y.signum() } else { y };
+        let flip = |p: [f64; 3]| [fx * p[0] + 0.0, fy * deeper(p[1]) + 0.0, p[2]];
         let mirrored = fx * fy < 0.0;
         voids
             .into_iter()
@@ -9498,7 +9555,18 @@ impl Model {
     pub fn opening_voids(&self, e: &Element) -> Vec<Vec<[crate::view3d::P3; 3]>> {
         let (Element::Door(o) | Element::Window(o)) = e else { return Vec::new() };
         let Some(placed) = self.opening_placement_as(o, true) else { return Vec::new() };
-        self.opening_voids_local(e).into_iter().map(|v| v.iter().map(|t| t.map(|p| placed.place(p))).collect()).collect()
+        let voids = self.opening_voids_local(e);
+        if voids.is_empty() {
+            return Vec::new();
+        }
+        let shaper = self.wall(o.host).filter(|w| w.shape.has_points()).and_then(|w| walls::shape::Shaper::of(self, w));
+        voids
+            .into_iter()
+            .map(|v| {
+                let world: Vec<_> = v.iter().map(|t| t.map(|p| placed.place(p))).collect();
+                if let Some(shaper) = &shaper { shaper.deform_mesh(&world) } else { world }
+            })
+            .collect()
     }
 
     /// A door's or window's family's solids where it stands, in the model's own axes: each form's triangles, its
@@ -9506,7 +9574,23 @@ impl Model {
     pub fn opening_pieces(&self, e: &Element) -> Vec<Piece> {
         let (Element::Door(o) | Element::Window(o)) = e else { return Vec::new() };
         let (Some((pieces, _)), Some(placed)) = (self.opening_local(e), self.opening_placement(o)) else { return Vec::new() };
-        pieces.iter().map(|pc| placed.piece(pc)).collect()
+        // In a shaped wall, each point moved as the wall's is at its height, so what lies in the wall stays in it.
+        let shaper = self.wall(o.host).and_then(|w| walls::shape::Shaper::of(self, w));
+        pieces
+            .iter()
+            .map(|pc| {
+                let p = placed.piece(pc);
+                let Some(sh) = &shaper else { return p };
+                // Its outline and holes lie at its base.
+                let base = p.bottom - pc.bottom;
+                Piece {
+                    tris: sh.deform_mesh(&p.tris),
+                    outline: sh.ring(&p.outline, base),
+                    holes: p.holes.iter().map(|h| sh.ring(h, base)).collect(),
+                    ..p
+                }
+            })
+            .collect()
     }
 
     /// The marks a door's or window's family draws in plan, where it stands, each with the subcategory it is drawn in
@@ -9709,6 +9793,16 @@ impl Model {
             Element::Circuit(c) => self.elements.get(c.panel).filter(|h| matches!(h, Element::Component(_))).and_then(|h| self.level_of(h)),
             // A part stands where its host does.
             Element::Part(p) => self.elements.get(p.host).filter(|h| !matches!(h, Element::Part(_))).and_then(|h| self.level_of(h)),
+            // A face drawing stands where its host does.
+            Element::SurveyArea(a) => {
+                self.elements.get(a.host).filter(|h| crate::face::FaceId::HOSTS.contains(&h.category())).and_then(|h| self.level_of(h))
+            }
+            Element::FaceLinework(a) => {
+                self.elements.get(a.host).filter(|h| crate::face::FaceId::HOSTS.contains(&h.category())).and_then(|h| self.level_of(h))
+            }
+            Element::FaceImage(a) => {
+                self.elements.get(a.host).filter(|h| crate::face::FaceId::HOSTS.contains(&h.category())).and_then(|h| self.level_of(h))
+            }
             // Notes, annotation symbols and spot elevations in a level's plan.
             Element::Text(Note { view, .. })
             | Element::Annotation(Annotation { view, .. })
@@ -10227,8 +10321,10 @@ impl Model {
         if thickness <= 0.0 {
             return None;
         }
-        let volume = |openings| walls::prisms(self, id, openings).iter().map(walls::prism_volume).sum::<f64>();
+        // A shaped wall's (or one ending on one's) volume is its solid's, its sides measured at its average thickness.
+        let volume = |openings| walls::volume(self, id, openings);
         let (gross, net) = (volume(false), volume(true));
+        let thickness = if w.shape.is_empty() { thickness } else { walls::shape::thickness_range(self, w).2 };
         Some(Quantities { areas: Areas { net: net / thickness, openings: ((gross - net) / thickness).max(0.0) }, plan: None, volume: net })
     }
 
@@ -11219,7 +11315,8 @@ impl Model {
             (Some(e @ (Element::Column(_) | Element::StructuralColumn(_))), face) => self.column_reference_line(e, face, r.id),
             (Some(Element::Wall(w)), face) => {
                 let axis = walls::Axis::of(w);
-                let (ext, int) = walls::faces(self, w);
+                // A shaped wall's faces where its level's plan cuts it.
+                let (ext, int) = walls::shaped_faces_at(self, w, self.plan_range(w.level).cut);
                 let (a, b) = match axis.radius() {
                     Some(_) if !matches!(face, Face::Start | Face::End) => {
                         return Err(format!("wall {}'s faces are arcs; measure to its start or its end, or its radius", r.id));
@@ -12209,8 +12306,13 @@ impl Model {
     /// [`Model::face_lines`] (with `rooms`, of the walls whose Room Bounding is on), the walls' joins found through `index`.
     pub(crate) fn face_lines_in(&self, level: impl Key, index: Option<&walls::Index>, rooms: bool) -> Vec<(P2, P2)> {
         let keep = |w: &Wall| self.bounding(w, level) && (!rooms || w.room_bounding);
+        // A shaped wall's faces where the level's rooms are computed.
+        let z = self.elevation(level) + self.level(level).map_or(CUT_HEIGHT, |l| l.computation_height);
         self.bounding_walls(&level, rooms)
-            .flat_map(|id| geom::ring_edges(&walls::outline_filtered(self, id, index, &keep)).collect::<Vec<_>>())
+            .flat_map(|id| {
+                geom::ring_edges(&walls::at_height_filtered(self, id, walls::outline_filtered(self, id, index, &keep), z, index, &keep))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 
@@ -12368,7 +12470,13 @@ impl Model {
                 RoomArea::Wall => self.wall(*id).is_some_and(|w| self.each_wall_area(w) == WallArea::Finish),
             })
             .collect();
-        ids.into_par_iter().map(|id| (id, walls::outline_filtered(self, id, index, &keep))).collect()
+        let z = self.elevation(level) + self.level(level).map_or(CUT_HEIGHT, |l| l.computation_height);
+        ids.into_par_iter()
+            .map(|id| {
+                let outline = walls::outline_filtered(self, id, index, &keep);
+                (id, walls::at_height_filtered(self, id, outline, z, index, &keep))
+            })
+            .collect()
     }
 
     /// The lines rooms of `level` are found among when each wall says how it measures: a centre line for a wall measured
@@ -12384,6 +12492,7 @@ impl Model {
         let mut chosen: Vec<(P2, P2)> = Vec::new();
         let mut faces: Vec<usize> = Vec::new();
         let mut half = 0.0_f64;
+        let z = self.elevation(level) + self.level(level).map_or(CUT_HEIGHT, |l| l.computation_height);
         for id in self.bounding_walls(&level, true) {
             let Some(w) = self.wall(id) else { continue };
             half = half.max(self.thickness(w) / 2.0);
@@ -12398,6 +12507,7 @@ impl Model {
                 }
                 WallArea::Finish => {
                     let ring = walls::outline_filtered(self, id, index, &keep);
+                    let ring = walls::at_height_filtered(self, id, ring, z, index, &keep);
                     let axis = (w.arc == 0.0).then(|| (w.end - w.start).unit());
                     for (a, b) in geom::ring_edges(&ring) {
                         let i = lines.len();
@@ -13285,11 +13395,14 @@ impl Model {
                     Function::Membrane if l.thickness == 0.0 => {}
                     _ => size(&format!("{what} thickness"), l.thickness)?,
                 }
+                if cat == "wall" && l.variable && l.thickness == 0.0 {
+                    return Err(format!("{what}: a wall's variable layer needs a positive nominal thickness"));
+                }
             }
             match layers.iter().filter(|l| l.variable).count() {
                 0 => {}
-                _ if matches!(cat, "wall" | "ceiling" | "toposolid" | "ramp") => {
-                    return Err(format!("{who}: only a floor's or a roof's layer can be variable, to take up a shaped top's falls"));
+                _ if matches!(cat, "ceiling" | "toposolid" | "ramp") => {
+                    return Err(format!("{who}: variable layers can be used in walls, floors and roofs"));
                 }
                 1 => {}
                 n => return Err(format!("{who}: {n} variable layers; a type has one variable layer at most")),
@@ -14040,6 +14153,7 @@ impl Model {
                         "{who}: its top ({top:.0} mm) must be above its base ({base:.0} mm); it comes out {tall} mm tall, so raise its top constraint, top offset or height by more than {short} mm"
                     ));
                 }
+                walls::shape::check(self, &who, w)?;
                 // A wall of a framed type that can't be framed (curved, too long) isn't: `framing` says why.
                 crate::framing::edit::check(&w.framing_edits).map_err(|e| format!("{who}: {e}"))?;
             }
@@ -14497,6 +14611,9 @@ impl Model {
                     return Err(format!("{who}: transparency is a percent, 0 to 100, not {}", pc.transparency));
                 }
             }
+            Element::SurveyArea(a) => crate::survey_area::check(self, &who, a)?,
+            Element::FaceLinework(a) => crate::face_linework::check(self, &who, a)?,
+            Element::FaceImage(a) => crate::face_image::check(self, &who, a)?,
             Element::ProjectInfo(info) => {
                 info.check(&who)?;
                 if let Some(k) =
@@ -15750,6 +15867,7 @@ impl Model {
             voltages,
             distribution_systems,
             wire_types,
+            surveys,
             georeference,
             spatial_guids,
             pinned,
@@ -15820,6 +15938,7 @@ impl Model {
             && *voltages == o.voltages
             && *distribution_systems == o.distribution_systems
             && *wire_types == o.wire_types
+            && *surveys == o.surveys
             && *georeference == o.georeference
             && *spatial_guids == o.spatial_guids
             && *pinned == o.pinned
@@ -16444,6 +16563,7 @@ mod tests {
             room_area: None,
             join: true,
             joined_by: Vec::new(),
+            shape: Default::default(),
             curtain: None,
             panel_of: None,
             slant: 0.0,

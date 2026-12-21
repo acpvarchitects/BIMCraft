@@ -112,10 +112,10 @@ pub(crate) fn plane_mark(p: Patch, step: f64) -> PlaneMark {
 /// corner seen within the snap's reach, else the point of the surface there.
 pub(crate) fn aim(scene: &Scene, cam: &Camera, at: (f64, f64), picking: &Picking, look: &Look, ppp: f32) -> Option<Aim> {
     match picking {
-        Picking::Surface | Picking::Line => scene.face_at(cam, at, look).map(Aim::Face),
+        Picking::Surface | Picking::Line => scene.preview_face_at(cam, at, look).map(Aim::Face),
         Picking::Points(_) => match scene.corner_near(cam, at, crate::canvas::SNAP * f64::from(ppp), look) {
             Some(corner) => Some(Aim::Point(corner, true)),
-            None => scene.face_at(cam, at, look).map(|f| Aim::Point(f.at.map(f64::round), false)),
+            None => scene.surface_point_at(cam, at, look).map(|p| Aim::Point(p.map(f64::round), false)),
         },
     }
 }

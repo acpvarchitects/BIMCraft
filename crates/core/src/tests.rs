@@ -926,6 +926,44 @@ fn doors_move_along_their_walls_and_copies_bring_their_doors() {
     assert_eq!((twin["name"].as_str(), twin["number"].as_str()), (Some("Hall"), Some("2")));
 }
 
+#[test]
+fn copying_a_shaped_wall_with_selected_parts_and_survey_keeps_both_on_the_copy() {
+    use crate::model::Element;
+
+    let mut s = Session::new();
+    let wall = run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000}))["ids"][0].as_u64().unwrap();
+    run(&mut s, "batter", json!({"id": wall, "face": "exterior", "angle": 1}));
+    let parts = run(&mut s, "create_parts", json!({"id": wall}));
+    let part = parts["ids"][0].as_u64().unwrap();
+    let survey = run(
+        &mut s,
+        "survey_area",
+        json!({"host": wall, "face": "exterior", "outline": [[700, 500], [1700, 500], [1700, 1500], [700, 1500]]}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+
+    let made = run(&mut s, "copy", json!({"ids": [part, survey, wall], "by": [0, 5000]}));
+    let ids: Vec<_> = made["ids"].as_array().unwrap().iter().map(|id| id.as_u64().unwrap()).collect();
+    let copy = ids.iter().copied().find(|id| s.model.wall(*id).is_some()).unwrap();
+    assert_eq!(s.model.wall(copy).unwrap().shape, s.model.wall(wall).unwrap().shape);
+    let copied_parts = s.model.parts_of(copy);
+    assert_eq!(copied_parts.len(), parts["ids"].as_array().unwrap().len());
+    assert!(copied_parts.iter().all(|id| ids.contains(id)));
+    assert_eq!(ids.len(), copied_parts.len() + 2, "{made}");
+    let areas: Vec<_> = ids
+        .iter()
+        .filter_map(|id| match s.model.elements.get(*id) {
+            Some(Element::SurveyArea(area)) => Some(area.host),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(areas, [s.model.guid(copy)]);
+    run(&mut s, "delete", json!({"ids": [copy]}));
+    assert!(ids.iter().all(|id| s.model.elements.get(*id).is_none()));
+    assert!([wall, part, survey].iter().all(|id| s.model.elements.get(*id).is_some()));
+}
+
 fn near(a: &Value, b: [f64; 2]) -> bool {
     (a[0].as_f64().unwrap() - b[0]).abs() < 0.5 && (a[1].as_f64().unwrap() - b[1]).abs() < 0.5
 }
@@ -2534,6 +2572,11 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"view": 100000, "source": "Level 2", "move": [1e9, -1e9], "rotate": 1e300, "about": [1e300, 5]}),
         json!({"view": 100000, "source": "Level 2", "rotate": 33, "about": [9e8, 9e8], "front": "yes", "reset": []}),
         json!({"view": 100000, "on": true, "fills": 5}),
+        // Survey areas, surveys and faces.
+        json!({"host": 100002, "face": "exterior", "outline": [[0, 0], [1e9, 0], [1e9, 1e9], [0, 1e9]], "depth": 1e300, "severity": 255, "condition": {"custom": ""}, "photos": ["/etc/passwd"]}),
+        json!({"host": 100002, "face": {"side": 4294967295u32}, "outline": [[0, 0], [1, 0], [1, 1]], "holes": [[[0, 0]]], "item": ""}),
+        json!({"name": "S", "date": "9999-99-99", "method": {"custom": "x"}, "rename": ""}),
+        json!({"id": 100002, "face": "top", "at": [[1e300, 0], [0, 0]]}),
         json!({"elevation": "high"}),
         json!({"cloud": "x", "path": 5, "index": "maybe"}),
         json!({"path": "/nowhere/scan.las", "index": true}),
@@ -3136,6 +3179,12 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"name": "T", "drawing_area": [[50, 50], [10, 10]], "template_border": "x"}),
         json!({"name": "T", "drawing_area": [[0, 0], [f64::MAX, 1e300]]}),
         json!({"name": "T", "drawing_area": [[0, 0]], "template_border": true}),
+        // A wall's face battered past what a number holds, or out of order, or crossing the other face.
+        json!({"id": 100002, "face": "exterior", "angle": 1e300, "top": "x"}),
+        json!({"id": 100002, "face": "interior", "profile": [[1e300, 5], [-1, f64::MAX]]}),
+        json!({"id": 100002, "face": "exterior", "top": -1e9}),
+        json!({"id": 100002, "face": "interior", "profile": [[100, -1e6]], "angle": null}),
+        json!({"id": 100002, "face": 5}),
         // Cut Geometry's pair: a wall cut by itself, by nothing, by what isn't an element.
         json!({"target": 100002, "cutter": 100002}),
         json!({"target": 100002, "cutter": u64::MAX, "extra": []}),
@@ -3147,7 +3196,7 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"first": 100002, "second": 100003}),
     ];
     let mut base = Session::new();
-    house(&mut base);
+    let house_walls = house(&mut base);
     let _ = base.execute("mass", &json!({"boundary": block(), "height": 9000}));
     // Another, lofted, which is 8.
     let _ = base.execute("mass", &json!({"boundary": block(), "height": 9000, "lean": [1500, 500]}));
@@ -3615,6 +3664,16 @@ fn hostile_params_never_panic_or_break_the_model() {
         ("modify", json!({"id": ground, "boundary": [[0, 0], [1, 0]]})),
         ("modify", json!({"id": ground, "type": "Nope"})),
         ("reset_shape", json!({"id": ground})),
+    ]);
+    let scans = tempfile::tempdir().unwrap();
+    let scan = scans.path().join("wall-fit.xyz");
+    std::fs::write(&scan, "0 100 0\n500 100 500\n1000 100 1000\n1500 100 1500\n").unwrap();
+    let cloud = run(&mut base, "point_cloud", json!({"path": scan, "units": "mm", "origin": "file"}))["id"].clone();
+    targeted.extend([
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "exterior", "cloud": cloud, "spacing": 1e-100, "preview": true})),
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "interior", "cloud": cloud, "reach": 1e300})),
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "exterior", "cloud": []})),
+        ("fit_wall_face_to_cloud", json!({"id": house_walls[0], "face": "exterior", "cloud": cloud, "preview": "yes"})),
     ]);
     for (cmd, p) in targeted.iter().chain(&parts_targeted) {
         let mut s = base.clone();
@@ -7407,30 +7466,17 @@ fn a_file_from_before_guids_opens_with_guids_and_six_digit_ids() {
 }
 
 #[test]
-fn a_file_of_the_family_editors_unreleased_formats_past_this_one_up_to_32_is_refused_as_newer() {
-    // The Family Editor took the format from 17 to 32 a step at a time before it was released, and none of that was. 0.12's
-    // format is 20, so a file of those builds stamped 20 opens as one of 0.12's. Heritage Parts used 21, the current
-    // format is 22, and the remaining unreleased formats through 32 are refused as newer.
-    use crate::model::{FORMAT, Model};
-    // 22 is title block families' (a sheet's title block a family placed on it). Text types' letter spacing, a viewport
-    // title's own fields and oblique parallel 3D views are 22's too: a file of 21 opens as it is, without them.
-    // Russian as a project language (`ru`) is 22's too.
-    // Ukrainian as a project language (`uk`) is 22's too.
-    // Curtain walls' panel openings and a type's typical panel are 22's too.
-    assert_eq!(FORMAT, 22);
+fn the_family_editors_unreleased_formats_after_22_and_the_last_reserved_format_are_refused() {
+    // The Family Editor used stamps through 32 during development. The fork uses its own stamp, 10001, and accepts
+    // historical formats through 22. Check the reserved interval at both ends.
     let mut s = Session::new();
     house(&mut s);
     let v = serde_json::to_value(&*s.model).unwrap();
-    for old in FORMAT + 1..=32 {
+    for old in (23..=32).chain([10000]) {
         let mut was = v.clone();
         was["format"] = json!(old);
         let e = Model::read(&was.to_string()).unwrap_err();
-        assert!(
-            e.contains("saved by a newer BIMCraft")
-                && e.contains(&format!("file format {old}"))
-                && e.contains(&format!("reads up to {FORMAT}")),
-            "{old}: {e}"
-        );
+        assert!(e.contains(&format!("file format {old}")) && e.contains("through 22") && e.contains("fork format 10001"), "{old}: {e}");
     }
 }
 
@@ -7449,8 +7495,8 @@ fn a_project_is_saved_in_the_current_format_and_one_of_format_4_up_opens_as_it_i
     run(&mut s, "detail_line", json!({"start": [0, 0], "end": [1000, 0]}));
     let full = serde_json::to_value(&*s.model).unwrap();
     for v in [&empty, &full] {
-        assert_eq!(v["format"], FORMAT, "a project is saved as the current format");
-        for old in 4..FORMAT {
+        assert_eq!(v["format"], 10_001, "a project is saved in the fork format");
+        for old in 4..=22 {
             let mut was = v.clone();
             was["format"] = json!(old);
             let (m, left_out) = Model::read(&was.to_string()).unwrap();

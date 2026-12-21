@@ -231,6 +231,9 @@ struct Targets {
     /// The ids target itself, which a section's picture is read back from.
     ids_texture: wgpu::Texture,
     depth: wgpu::TextureView,
+    depth_texture: wgpu::Texture,
+    /// Opaque model IDs and depth copied before ink can overwrite them.
+    under_ink: Option<(wgpu::Texture, wgpu::Texture)>,
     clear_color: wgpu::TextureView,
     clear_ids: wgpu::TextureView,
     clear_depth: wgpu::TextureView,
@@ -272,6 +275,7 @@ struct Uploaded {
     stand_ins: Option<(wgpu::Buffer, u64)>,
     /// The camera and section box the surfaces in the targets are of, and how far they are drawn.
     progress: Option<(Camera, Cut, Stage)>,
+    copied_under_ink: bool,
     planes: wgpu::Buffer,
     owners: wgpu::Buffer,
     skins: wgpu::Buffer,
@@ -630,7 +634,7 @@ impl Uploaded {
     }
 
     /// The buffers `draws` read, each once.
-    fn wanted_by(&self, draws: &[(bool, Draw)]) -> Vec<(Kind, usize)> {
+    fn wanted_by(&self, draws: &[(SurfacePass, Draw)]) -> Vec<(Kind, usize)> {
         let mut wanted = Vec::new();
         for (_, draw) in draws {
             let (kind, range) = match draw {
@@ -990,6 +994,13 @@ enum From {
     StandIns,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SurfacePass {
+    Model,
+    Ink,
+    Clear,
+}
+
 /// One draw of the surfaces: triangles drawn of their own, by their vertices, copies of the shape whose vertices are `corners`,
 /// or a scan's points, by their place in [`Mesh::dots`].
 #[derive(Clone, Debug, PartialEq)]
@@ -1025,11 +1036,11 @@ impl Draw {
     }
 }
 
-/// What of `draws` lies from triangle `a` to `b` of them all, in order, with whether each is of what is seen through.
-fn part_of(draws: &[(bool, Draw)], a: usize, b: usize) -> Vec<(bool, Draw)> {
+/// What of `draws` lies from triangle `a` to `b` of them all, in pass order.
+fn part_of(draws: &[(SurfacePass, Draw)], a: usize, b: usize) -> Vec<(SurfacePass, Draw)> {
     let mut at = 0;
     let mut out = Vec::new();
-    for (clear, d) in draws {
+    for (pass, d) in draws {
         let (start, end) = (at, at + d.cost());
         at = end;
         if end <= a || start >= b {
@@ -1037,16 +1048,15 @@ fn part_of(draws: &[(bool, Draw)], a: usize, b: usize) -> Vec<(bool, Draw)> {
         }
         let part = d.part(a.max(start) - start, b.min(end) - start);
         if part.cost() > 0 {
-            out.push((*clear, part));
+            out.push((*pass, part));
         }
     }
     out
 }
 
 /// The draws of what `seen` holds and of `stand_ins`, in the order the picture needs them: what is opaque of the triangles drawn
-/// of their own, then of each shape's copies, then the boxes, then a scan's points; then what is seen through of each. The copies a view sees, when it
-/// doesn't see them all, are gathered into one buffer in their order (one draw a shape), and the boxes into another, each
-/// written again only when it changes.
+/// of their own, then each shape's copies, boxes and scan points; then face ink; then what is seen through. The copies a view
+/// sees, when it doesn't see them all, are gathered into one buffer in their order, and the boxes into another.
 fn surfaces(
     mesh: &Mesh,
     up: &mut Uploaded,
@@ -1055,7 +1065,7 @@ fn surfaces(
     seen: &Visible,
     stand_ins: &[Instance],
     limit: u64,
-) -> Vec<(bool, Draw)> {
+) -> Vec<(SurfacePass, Draw)> {
     let room_for = |up_slot: &mut Option<(wgpu::Buffer, u64)>, n: u64, label: &str| {
         if up_slot.as_ref().is_none_or(|(_, room)| *room < n) {
             let room = n.max(1024).next_power_of_two().min((limit / INSTANCE).max(1));
@@ -1108,9 +1118,17 @@ fn surfaces(
         }
     }
     let mut draws = Vec::new();
-    for clear in [false, true] {
-        let own = if clear { up.clear_from as usize..up.count as usize } else { 0..up.clear_from as usize };
-        draws.extend(within(&seen.vertices, own).into_iter().map(|r| (clear, Draw::Own(r))));
+    for pass in [SurfacePass::Model, SurfacePass::Ink, SurfacePass::Clear] {
+        let own = match pass {
+            SurfacePass::Model => 0..mesh.ink_from,
+            SurfacePass::Ink => mesh.ink_from..up.clear_from as usize,
+            SurfacePass::Clear => up.clear_from as usize..up.count as usize,
+        };
+        draws.extend(within(&seen.vertices, own).into_iter().map(|r| (pass, Draw::Own(r))));
+        if pass == SurfacePass::Ink {
+            continue;
+        }
+        let clear = pass == SurfacePass::Clear;
         for (n, shape) in mesh.shapes.iter().enumerate() {
             let corners = if clear { shape.clear_from..shape.vertices.end } else { shape.vertices.start..shape.clear_from };
             if corners.is_empty() {
@@ -1119,23 +1137,23 @@ fn surfaces(
             let corners = corners.start as u32..corners.end as u32;
             if gather {
                 if let Some(copies) = up.seen_shapes.get(n).filter(|c| !c.is_empty()) {
-                    draws.push((clear, Draw::Copies { corners, from: From::Seen, copies: copies.start as usize..copies.end as usize }));
+                    draws.push((pass, Draw::Copies { corners, from: From::Seen, copies: copies.start as usize..copies.end as usize }));
                 }
             } else {
                 for run in within(&seen.instances, shape.instances.clone()) {
-                    draws.push((clear, Draw::Copies { corners: corners.clone(), from: From::Mesh, copies: run }));
+                    draws.push((pass, Draw::Copies { corners: corners.clone(), from: From::Mesh, copies: run }));
                 }
             }
         }
         if !clear && boxes > 0 {
             let corners = mesh.cube.start as u32..mesh.cube.end as u32;
-            draws.push((false, Draw::Copies { corners, from: From::StandIns, copies: 0..boxes }));
+            draws.push((pass, Draw::Copies { corners, from: From::StandIns, copies: 0..boxes }));
         }
         // The scans' points: those seen through with the surfaces seen through.
         let from = mesh.clear_dots_from.min(mesh.dots.len());
         let dots = if clear { from..mesh.dots.len() } else { 0..from };
         if !dots.is_empty() {
-            draws.push((clear, Draw::Dots(dots)));
+            draws.push((pass, Draw::Dots(dots)));
         }
     }
     draws
@@ -1298,7 +1316,13 @@ impl Gpu {
         let (float, uint) = (wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureSampleType::Uint);
         let group1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bimcraft-3d-targets"),
-            entries: &[texture(0, float), texture(1, uint), texture(2, wgpu::TextureSampleType::Depth)],
+            entries: &[
+                texture(0, float),
+                texture(1, uint),
+                texture(2, wgpu::TextureSampleType::Depth),
+                texture(3, uint),
+                texture(4, wgpu::TextureSampleType::Depth),
+            ],
         });
         let group2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bimcraft-3d-clear-targets"),
@@ -2134,7 +2158,7 @@ impl Gpu {
             return Err("the picture is bigger than the card draws".into());
         }
         self.upload(mesh)?;
-        self.size(w, h);
+        self.size(w, h, mesh.ink_from < mesh.clear_from);
         // What the view can see, the rest left out as leaving no pixel; in the order it is drawn either way.
         let seen = if self.cull {
             mesh.visible_cut(cam, cut)
@@ -2414,8 +2438,8 @@ impl Gpu {
         let mut owners: Vec<u32> = Vec::new();
         let dot_draws: Vec<std::ops::Range<usize>> = draws
             .iter()
-            .filter_map(|(clear, d)| match d {
-                Draw::Dots(range) if !clear => Some(range.clone()),
+            .filter_map(|(layer, d)| match (layer, d) {
+                (SurfacePass::Model, Draw::Dots(range)) => Some(range.clone()),
                 _ => None,
             })
             .collect();
@@ -2470,15 +2494,37 @@ impl Gpu {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("bimcraft-3d") });
         // The opaque surfaces, then (when the view sees through any) those seen through, the nearest in front of them: begun
         // afresh in a frame's first part, and carried on in the same targets in the next.
-        let load = if first { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
-        let depth_load = if first { wgpu::LoadOp::Clear(0.0) } else { wgpu::LoadOp::Load };
-        for (clear, color, ids, z) in
-            [(false, &targets.color, &targets.ids, &targets.depth), (true, &targets.clear_color, &targets.clear_ids, &targets.clear_depth)]
-        {
-            let nodes_here = if clear { &clear_nodes } else { &opaque_nodes };
-            if (clear && !through) || (!first && !draws.iter().any(|(c, _)| *c == clear) && nodes_here.is_empty()) {
+        if first {
+            up.copied_under_ink = false;
+        }
+        for layer in [SurfacePass::Model, SurfacePass::Ink, SurfacePass::Clear] {
+            let clear = layer == SurfacePass::Clear;
+            let ink = layer == SurfacePass::Ink;
+            let begin = first && !ink;
+            let nodes_here: &[_] = match layer {
+                SurfacePass::Model => &opaque_nodes,
+                SurfacePass::Ink => &[],
+                SurfacePass::Clear => &clear_nodes,
+            };
+            if (clear && !through) || (!begin && !draws.iter().any(|(p, _)| *p == layer) && nodes_here.is_empty()) {
                 continue;
             }
+            if ink
+                && !up.copied_under_ink
+                && let Some((ids, depth)) = &targets.under_ink
+            {
+                let size = targets.ids_texture.size();
+                encoder.copy_texture_to_texture(targets.ids_texture.as_image_copy(), ids.as_image_copy(), size);
+                encoder.copy_texture_to_texture(targets.depth_texture.as_image_copy(), depth.as_image_copy(), size);
+                up.copied_under_ink = true;
+            }
+            let (color, ids, z) = if clear {
+                (&targets.clear_color, &targets.clear_ids, &targets.clear_depth)
+            } else {
+                (&targets.color, &targets.ids, &targets.depth)
+            };
+            let load = if begin { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
+            let depth_load = if begin { wgpu::LoadOp::Clear(0.0) } else { wgpu::LoadOp::Load };
             let attachment = |view| wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
@@ -2486,7 +2532,11 @@ impl Gpu {
                 ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(if clear { "bimcraft-3d-seen-through" } else { "bimcraft-3d-surfaces" }),
+                label: Some(match layer {
+                    SurfacePass::Model => "bimcraft-3d-surfaces",
+                    SurfacePass::Ink => "bimcraft-3d-face-ink",
+                    SurfacePass::Clear => "bimcraft-3d-seen-through",
+                }),
                 color_attachments: &[Some(attachment(color)), Some(attachment(ids))],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: z,
@@ -2503,7 +2553,7 @@ impl Gpu {
                 (false, false) => (&self.scene, &self.instanced),
             };
             let mut set = None;
-            for (_, draw) in draws.iter().filter(|(c, _)| *c == clear) {
+            for (_, draw) in draws.iter().filter(|(p, _)| *p == layer) {
                 let pipeline = match draw {
                     Draw::Own(_) => own,
                     Draw::Copies { .. } => copies,
@@ -2572,7 +2622,10 @@ impl Gpu {
                 }
             }
             // An edit's patch, once a picture, after the mesh's own: its opaque surfaces, then those seen through.
-            if first && let Some(PatchUp { buffer: Some(buffer), count, clear_from, .. }) = patch {
+            if first
+                && !ink
+                && let Some(PatchUp { buffer: Some(buffer), count, clear_from, .. }) = patch
+            {
                 let part = if clear { *clear_from..*count } else { 0..*clear_from };
                 if !part.is_empty() {
                     pass.set_pipeline(own);
@@ -2585,7 +2638,7 @@ impl Gpu {
                 }
             }
             // The section box's caps, once a picture, with the opaque surfaces: on the box's faces, which they aren't cut to.
-            if !clear
+            if layer == SurfacePass::Model
                 && first
                 && let Some(CapsUp { buffer: Some(buffer), count, .. }) = &self.caps
             {
@@ -2615,7 +2668,7 @@ impl Gpu {
             drop(pass);
             // The points by a compute pass, the mesh's and the nodes', into the opaque targets where nearer than what they hold:
             // before what is seen through, which reads their depth.
-            if !clear
+            if layer == SurfacePass::Model
                 && by_compute
                 && let Some(raster) = self.raster.as_mut()
             {
@@ -3015,6 +3068,7 @@ impl Gpu {
             seen_shapes: Vec::new(),
             stand_ins: None,
             progress: None,
+            copied_under_ink: false,
             planes,
             tints: None,
             lookups: Vec::new(),
@@ -3026,9 +3080,9 @@ impl Gpu {
         })
     }
 
-    /// Targets of `w` by `h` pixels, made again where the picture's size changed, and put in egui's reach.
-    fn size(&mut self, w: u32, h: u32) {
-        if self.targets.as_ref().is_some_and(|t| t.size == (w, h)) {
+    /// Targets of `w` by `h` pixels, with an opaque-model snapshot where the view draws face ink.
+    fn size(&mut self, w: u32, h: u32, ink: bool) {
+        if self.targets.as_ref().is_some_and(|t| t.size == (w, h) && t.under_ink.is_some() == ink) {
             return;
         }
         // New targets hold no surfaces yet.
@@ -3051,8 +3105,16 @@ impl Gpu {
         let (render, sampled) = (wgpu::TextureUsages::RENDER_ATTACHMENT, wgpu::TextureUsages::TEXTURE_BINDING);
         let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
         let color_texture = texture("bimcraft-3d-color", COLOR, render | sampled | wgpu::TextureUsages::COPY_SRC);
+        let src = if ink { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() };
         let ids_texture = texture("bimcraft-3d-ids", IDS, render | sampled | wgpu::TextureUsages::COPY_SRC);
-        let (color, ids, depth) = (view(&color_texture), view(&ids_texture), view(&texture("bimcraft-3d-depth", DEPTH, render | sampled)));
+        let depth_texture = texture("bimcraft-3d-depth", DEPTH, render | sampled | src);
+        let (color, ids, depth) = (view(&color_texture), view(&ids_texture), view(&depth_texture));
+        let under_ink = ink.then(|| {
+            let copied = sampled | wgpu::TextureUsages::COPY_DST;
+            (texture("bimcraft-3d-model-ids", IDS, copied), texture("bimcraft-3d-model-depth", DEPTH, copied))
+        });
+        let model = under_ink.as_ref().map(|(ids, depth)| (view(ids), view(depth)));
+        let (model_ids, model_depth) = model.as_ref().map_or((&ids, &depth), |(ids, depth)| (ids, depth));
         let (clear_color, clear_ids, clear_depth) = (
             view(&texture("bimcraft-3d-clear-color", COLOR, render | sampled)),
             view(&texture("bimcraft-3d-clear-ids", CLEAR_IDS, render | sampled)),
@@ -3068,6 +3130,8 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&color) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&ids) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&depth) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(model_ids) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(model_depth) },
             ],
         });
         let clear_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -3092,6 +3156,8 @@ impl Gpu {
             ids,
             ids_texture,
             depth,
+            depth_texture,
+            under_ink,
             clear_color,
             clear_ids,
             clear_depth,
@@ -3163,7 +3229,10 @@ pub(crate) fn headless() -> Option<Gpu> {
     .ok()?;
     let loss = DeviceLoss::watch(&device);
     match Gpu::from_device(device, queue, loss) {
-        Ok(gpu) => Some(gpu),
+        Ok(mut gpu) => {
+            gpu.adapter = adapter.get_info().name;
+            Some(gpu)
+        }
         // A software adapter may lack what the card needs; a real one that can't draw is a bug to hear about.
         Err(_) if adapter.get_info().device_type == wgpu::DeviceType::Cpu => None,
         Err(e) => panic!("{} can't draw the 3D view: {e}", adapter.get_info().name),
@@ -3584,6 +3653,63 @@ mod tests {
                 image.width,
                 image.height
             );
+        }
+    }
+
+    #[test]
+    fn full_face_ink_preserves_host_edges_on_the_card_as_frames_complete() {
+        use serde_json::json;
+
+        let Some(mut gpu) = headless() else { return };
+        let mut s = Session::new();
+        let wall = s.execute("wall", &json!({"points": [[0, 0], [6000, 0]], "height": 3000})).unwrap()["ids"][0].as_u64().unwrap();
+        s.execute("wall", &json!({"points": [[3600, 700], [4200, 700]], "height": 2400})).unwrap();
+        s.execute("graphics", &json!({"view": "{3D}", "hide": ["levels"]})).unwrap();
+        let baseline = Scene::new(&s.model);
+        let ink = [207, 53, 79];
+        s.execute("line_style", &json!({"name": "Survey ink", "pen": 8, "color": ink})).unwrap();
+        let marked = s
+            .execute(
+                "face_linework",
+                &json!({
+                    "host": wall,
+                    "face": "exterior",
+                    "style": "Survey ink",
+                    "fill": "Solid fill",
+                    "curves": [{"points": [[0, 0], [6000, 0], [6000, 3000], [0, 3000]], "closed": true}]
+                }),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let scene = Scene::new(&s.model);
+        for (style, edges, silhouette) in [("shaded", true, 0), ("hidden_line", false, 0), ("shaded", false, 5)] {
+            s.execute("visual_style", &json!({"view": "{3D}", "style": style})).unwrap();
+            s.execute("graphic_display_options", &json!({"view": "{3D}", "edges": edges, "silhouette": silhouette})).unwrap();
+            let look = Look::of_3d(&s.model);
+            let cam = baseline.fit_in(75.0, 12.0, 440, 360, &look);
+            let bare = Arc::new(Mesh::new(&baseline, &look).unwrap());
+            gpu.budget = usize::MAX;
+            assert!(gpu.draw(&bare, &cam, &[], PAPER).unwrap());
+            let bare = read(&gpu);
+            let mesh = Arc::new(Mesh::new(&scene, &look).unwrap());
+            // Model and ink reach the targets across separate frames. Repainting only a tint must retain the model behind it.
+            gpu.budget = 5;
+            assert!((0..100).any(|_| gpu.draw(&mesh, &cam, &[], PAPER).unwrap()));
+            let tint = [(marked, Rgb(240, 220, 100))];
+            assert!(gpu.draw(&mesh, &cam, &tint, PAPER).unwrap());
+            let with_ink = read(&gpu);
+            assert!(with_ink.as_chunks::<4>().0.iter().any(|p| p[..3] == [223, 136, 89]), "the picture must contain tinted ink");
+            let on_edge = |p: &[u8]| p[..3] == [48, 48, 48];
+            let mut covered = 0;
+            for (k, (original, with_ink)) in bare.as_chunks::<4>().0.iter().zip(with_ink.as_chunks::<4>().0).enumerate() {
+                assert_eq!(on_edge(original), on_edge(with_ink), "{style}, silhouette {silhouette}, pixel {k}");
+                if on_edge(with_ink) && mesh.pick(&cam, &[], (k % 440) as f64 + 0.5, (k / 440) as f64 + 0.5).is_some_and(|h| h.id == marked)
+                {
+                    covered += 1;
+                }
+            }
+            assert!(covered > 10, "the test needs edges under a pickable decal, got {covered}");
         }
     }
 
@@ -4874,31 +5000,34 @@ floor {}"#,
     #[test]
     fn parts_taken_one_after_another_draw_each_triangle_and_copy_once() {
         let draws = vec![
-            (false, Draw::Own(0..30)),
-            (false, Draw::Copies { corners: 6..18, from: From::Seen, copies: 2..9 }),
-            (false, Draw::Dots(5..12)),
-            (true, Draw::Copies { corners: 0..9, from: From::Mesh, copies: 0..4 }),
+            (SurfacePass::Model, Draw::Own(0..30)),
+            (SurfacePass::Model, Draw::Copies { corners: 6..18, from: From::Seen, copies: 2..9 }),
+            (SurfacePass::Model, Draw::Dots(5..12)),
+            (SurfacePass::Ink, Draw::Own(30..39)),
+            (SurfacePass::Clear, Draw::Copies { corners: 0..9, from: From::Mesh, copies: 0..4 }),
         ];
         let total: usize = draws.iter().map(|(_, d)| d.cost()).sum();
-        assert_eq!(total, 10 + 28 + 7 + 12);
+        assert_eq!(total, 10 + 28 + 7 + 3 + 12);
         for step in [1, 3, 5, 7, 11, 50] {
             let (mut own, mut copies, mut dots) = (Vec::new(), Vec::new(), Vec::new());
             let mut a = 0;
             while a < total {
                 let b = (a + step).min(total);
-                for (clear, d) in part_of(&draws, a, b) {
+                for (pass, d) in part_of(&draws, a, b) {
                     match d {
-                        Draw::Own(r) => own.extend(r),
-                        Draw::Copies { copies: c, from, .. } => copies.extend(c.map(|k| (clear, from, k))),
+                        Draw::Own(r) => own.extend(r.map(|k| (pass, k))),
+                        Draw::Copies { copies: c, from, .. } => copies.extend(c.map(|k| (pass, from, k))),
                         Draw::Dots(r) => dots.extend(r),
                     }
                 }
                 a = b;
             }
-            assert_eq!(own, (0..30).collect::<Vec<_>>(), "step {step}");
+            let mut want_own: Vec<_> = (0..30).map(|k| (SurfacePass::Model, k)).collect();
+            want_own.extend((30..39).map(|k| (SurfacePass::Ink, k)));
+            assert_eq!(own, want_own, "step {step}");
             assert_eq!(dots, (5..12).collect::<Vec<_>>(), "step {step}");
-            let mut want: Vec<_> = (2..9).map(|k| (false, From::Seen, k)).collect();
-            want.extend((0..4).map(|k| (true, From::Mesh, k)));
+            let mut want: Vec<_> = (2..9).map(|k| (SurfacePass::Model, From::Seen, k)).collect();
+            want.extend((0..4).map(|k| (SurfacePass::Clear, From::Mesh, k)));
             assert_eq!(copies, want, "step {step}");
         }
     }
@@ -5197,6 +5326,46 @@ floor {}"#,
                 assert_eq!(read(&whole), read(&split), "{name}, seen through {seen_through}");
             }
         }
+    }
+
+    /// Release benchmark for a saved face drawing. Wait for each off-screen submission to finish.
+    #[test]
+    #[ignore]
+    fn stone_perf_gpu_frames() {
+        use serde_json::json;
+        use std::{path::PathBuf, time::Instant};
+
+        let case = std::env::var("BIMCRAFT_STONE_CASE").unwrap();
+        let file = PathBuf::from(std::env::var_os("BIMCRAFT_STONE_OUT").unwrap()).join("drawing.bimc");
+        let mut s = Session::new();
+        s.execute("open", &json!({"path":file})).unwrap();
+        let mark = s.model.rare("facelinework").into_iter().next().unwrap();
+        let mut gpu = headless().expect("benchmark needs a working Vulkan adapter");
+        let started = Instant::now();
+        let (scene, look) = (Scene::new(&s.model), Look::of_3d(&s.model));
+        let mesh = Arc::new(Mesh::new(&scene, &look).unwrap());
+        let build = started.elapsed().as_secs_f64() * 1000.;
+        assert!(mesh.owners.iter().any(|o| o.id == mark), "drawing absent from 3D mesh");
+        let adapter = gpu.adapter().to_string();
+        println!("STONE_METRIC {}", json!({"case":case,"metric":"mesh_build","ms":build,"vertices":mesh.vertices.len(),"adapter":adapter}));
+        let mut frames = Vec::new();
+        for index in 0..36 {
+            let camera = scene.fit_in(73.0 + f64::from(index), 12., 1920, 1080, &look);
+            let start = Instant::now();
+            gpu.draw(&mesh, &camera, &[], PAPER).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let elapsed = start.elapsed().as_secs_f64() * 1000.;
+            if index == 0 {
+                println!("STONE_METRIC {}", json!({"case":case,"metric":"mesh_upload_draw","ms":elapsed,"adapter":adapter}));
+            } else if index >= 5 {
+                frames.push(elapsed);
+            }
+        }
+        frames.sort_by(f64::total_cmp);
+        println!(
+            "STONE_METRIC {}",
+            json!({"case":case,"metric":"orbit_3d","ms":frames[15],"p95":frames[29],"n":frames.len(),"adapter":adapter})
+        );
     }
 
     #[test]

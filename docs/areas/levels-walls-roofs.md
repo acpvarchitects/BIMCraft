@@ -185,6 +185,132 @@ A copy is new walls with new GUIDs, so a copied corner can run the other core th
 core reads as one. The cap is then five points, a step round the core (`walls::cap`), and plans and sections draw each
 layer to where it ends (`walls::layer_geometry`, `LayerGeometry::band`, `LayerGeometry::interfaces`).
 
+**Shaped wall faces.** A wall's `shape` (`walls/shape.rs`, `WallShape`) stores the exterior and interior independently.
+The `Batter` variant accepts one of an `angle` from plumb, an offset at the `top` (along the face's outward normal, in
+proportion below, the top being its top constraint's: attached under a roof, it leans on at that rate), or a `profile` of `[height, offset]` points over the wall's own base (straight between them from 0 at the
+base, plumb past the last: one point is a scarp, several a curve; piecewise straight keeps every face flat triangles, as
+shaped floors' are). The commands are `batter` and `reset_wall_shape`. The wall keeps its location line, type, height, joins
+and openings: its solid is the unshaped one deformed (`shape::Shaper`), each point on a face or a layer's boundary moved
+square to the wall by its face's offset at its height, a point on a cap slid along the cap; a face moved past a corner a
+neighbour's face made ends on that face's line, the corner kept, so a battered wall shares its mitre with a plumb neighbour,
+neither spur nor notch. A wall ending on a shaped wall's face (a T or an X) is deformed at that end only: its cap follows
+the face at each height (`Cap::host`), so neither gap nor overlap. Below its base a face is plumb. The layer marked `variable` takes up the change. With no layer marked, the thickest structure layer takes it,
+falling back to the thickest layer if the wall has no structure layer. The other layers keep their nominal thickness. 3D and sections get a closed mesh per prism (`walls::shaped_meshes`, `Solid::Mesh` with `cut`), each prism's
+corner edges bent at the profile's heights; its 3D layers are its bands deformed the same way and cut from it; a section's
+layer patterns are omitted on a wall shaped solely by batter profiles. Plans cut the outline and layers at the view's cut height
+(`walls::at_height`, `walls::faces_at` for the openings' gaps), rooms at the level's computation height (finish faces; at
+centre lines nothing changes). `walls::volume` measures the shaped solid; `elements` gives every wall `volume_m3` and
+`thickness_min`, `thickness_max`, `thickness_avg` (`shape::thickness_range`). IFC writes a shaped wall as an `IfcWall`
+whose body is closed `IfcTriangulatedFaceSet`s (IFC2x3: faceted B-reps), its quantities from the shaped solid, its openings'
+boxes deep enough for its lean (`shape::reach`), its shape as JSON in BIMCraft's wall property set (`Shape`), which IFC import
+reads back (the type as thick as the body at its base); an unshaped wall is written as before. `Model::check` refuses a batter that
+isn't one of the three ways, in range, or that leaves the core thinner than nothing anywhere up the wall, at its profile's
+points and its ends. What is hosted follows the shaped face: a component's place on it (`Model::face_at`, its normal
+leaning), a door's or a window's solids bent as the wall is (`Model::opening_pieces`; a plain panel along the core), its
+family's voids deeper by `shape::reach`; dimensions measure to the faces where the level's plan cuts them; `flip` keeps a
+batter on its physical side (its exterior and interior shapes swap); the wall index's boxes grow by the lean. Tests:
+`wall_batter_tests.rs`.
+
+**Survey points and split lines.** On a straight, upright wall with a rectangular profile and no top or base attachment, either side can hold survey points and split lines. Each point's
+`at` is a pair in millimetres, measured along the wall axis from its start and vertically from its own base.
+Its `z` is the signed offset from the nominal face, positive out of the wall on either side. An unedited corner
+has zero offset. By default the surface is planar between the measured points. Split lines connect points or corners
+and constrain the triangulation. Either face can be reset independently. Reset a batter on the selected face before
+adding survey points. The opposite face can retain its batter. The tools apply to basic walls and exclude curtain walls
+and their panels. Whole-wall slant and elevation profiles remain exclusive with per-face shapes.
+
+Use `edit_wall_face_shape` with `id` and `face` (`exterior` or `interior`) to read the corners, points, split lines
+and variable layer index. Supply the complete `points` and `lines` lists to replace the definition, carrying existing
+subelement IDs through an edit. For incremental work use `add_wall_face_point` or `add_wall_face_split_line`.
+For example, `{"id":100001,"face":"exterior","at":[2000,1200],"z":35}` puts a point 35 mm outside the nominal
+face. `reset_wall_shape` with a face removes its edits. In the desktop, select a wall and use **Shape Editing** in 3D.
+From a plan, section or elevation, the same tools are in the wall's **Mode** menu and open the 3D view.
+In **Modify Sub Elements**, drag a survey point along the wall face to change its station and height. The point keeps
+its offset, and any split lines ending there follow it. To change only the offset, select the point and drag its
+diamond handle inward or outward, or enter an exact value in **Offset**. When looking straight at the wall, drag the
+handle up for outward or down for inward. The preview shows the affected facets and the offset in project units. Release
+to apply the move as one undo step, or press Escape to cancel.
+
+For bulging masonry, select the exterior or interior face in **Modify Sub Elements** and enable **Smooth Surface**.
+The surface interpolates the same measured points with local cubic patches. An authored split line stays straight and
+can form a crease. Switch smoothing off to return to the original facets with all points and lines still editable.
+The command equivalent is `edit_wall_face_shape` with `"smooth":true` or `false` on a face that has controls.
+The refined triangles determine the visible shape, sections, volumes and exported IFC body. BIMCraft also stores
+the face mode and measured controls so reopening or importing the wall keeps it editable.
+For a smooth wall with a rectangular door or window, IFC writes the gross body in closed pieces split at
+the opening limits. The IFC opening still cuts the wall and keeps its relationship to the door or window.
+
+<a id="fit-a-wall-face-to-a-point-cloud"></a>
+
+**Fit a wall face to a point cloud.** Place a registered scan in the project and select a straight, upright wall
+that supports face points. In plan, open
+**Mode ▾ → Fit Face to Point Cloud**. In 3D, open **Shape Editing → Modify Sub Elements** and choose **Fit Face to
+Point Cloud** in the options bar. Choose the exterior or interior face and the scan placement, and set the grid spacing and search
+distance. **Preview** reports how much of the grid has observations, how many scan points matched, and the RMS and
+maximum deviation. **Apply** writes the measured offsets as editable wall-face points in one undo step.
+
+The command is `fit_wall_face_to_cloud`. For example,
+`{"id":100001,"face":"exterior","cloud":100002,"spacing":500,"reach":250,"preview":true}` previews a 500 mm grid
+with a 250 mm search distance. Use the placed cloud element's ID for `cloud`. The placement's rotation and elevation
+are included. Deviations are measured in millimetres along the wall's nominal face normal between each matched scan
+point and the resulting surface at the same station and height.
+
+The grid spans the full length and height of the wall. Each supported control takes the median depth of all accepted
+scan returns in its cell. The fit accepts returns on the selected side of the nominal wall mid-plane within the
+search distance. A recess that crosses this plane needs a manual control. Returns inside a hosted door or window's
+rectangular opening are excluded. Coverage uses the entire grid as its denominator, including holes and unobserved areas.
+
+Where a scan crosses a floor, soffit, adjoining wall or splayed window reveal, the fit examines how nearby returns
+are distributed in three dimensions. It examines them at a physical scale independent of the requested control
+spacing. Nearby wall observations help it retain points where the surfaces meet. The same selection supplies the
+controls and the deviation report. A surface at about 33° or less to the nominal wall face can resemble leaning
+masonry. The fit may retain that surface. Inspect the fit at those junctions, especially with a long search distance.
+A shorter search distance or a manually placed face point can keep the fitted surface on the masonry.
+
+**Bows and steps.** The fit follows the flanks and crest of a smooth masonry bow up to the search distance.
+Use a finer control grid to check a steep bow against the scan. Noise can hide the shape of a narrow crest.
+
+For a plinth, offset or string course that runs horizontally across the entire wall, the band with the largest
+measured area sets the reference face. Each band counts separately, so a band covering 40% wins over two
+bands covering 30% each. A denser scan adds detail without increasing the measured area. If the areas are
+indistinguishable at the survey resolution, the plane nearest the modelled face wins.
+
+At a vertical join, the fit uses the eligible wall plane nearest the modelled face. The largest face always
+qualifies, including on walls shorter than 400 mm. A competing full-height strip
+must measure at least 400 mm along wall `u` to compete as the nearer reference. The fit checks the span
+between measured returns in each row. At least half the measured rows must reach the minimum. Include
+both edges of a strip in the scan when its width is close to the threshold. Matching planes visible at both
+ends of a projecting pier or plinth can still establish the surrounding wall. A 250 mm wide chase
+at +10 mm beside a wall at +120 mm leaves the wall as the reference. The fit treats the chase as
+relief from that plane. A 450 mm wide pilaster can still set the reference if its plane is nearer.
+A smaller recess surrounded by masonry stays part of the relief.
+A shorter patch touching the edge of the scan can supply the reference if its measured area is more
+than half that of the largest wall plane. If a scaffold hides a strip of wall or a joining wall crosses
+the scan, the fit can count the measured pieces on either side together. Their fitted planes must stay
+within 20 mm of each other across the wall. The gap adds no area. A measured face between two strips
+keeps them separate even when they have the same depth. See the [wall-face fit reference limitation](hbim.md#wall-face-fit-reference).
+
+The fit measures a stepped projection from that same plane across every ledge. For example, on a
+pier with two 60 mm steps, the first 60 mm ledge lies within the 100 mm relief limit. The front at 120 mm
+lies outside it. Model deeper features with flat angled or square sides separately. Increasing the search
+distance leaves the 100 mm relief limit unchanged.
+
+Controls come from measured returns. Where the accepted face is hidden, the fit leaves the area without
+a measured control. Check nearly equal bands and projections close to the relief limit in the preview.
+
+**Sparse photogrammetry.** When both the wall and adjoining surfaces are sampled about 20–50 mm apart, the fit
+cannot reliably filter out angled surfaces. Returns from adjoining walls, floors or reveals can set a control as
+far from the nominal face as the selected search distance. Before fitting, clean the scan to isolate the target
+masonry. Check the preview’s coverage and deviation, especially around openings and wall ends, before applying.
+
+Run the fit again with a newer scan and the same spacing to update corresponding controls in place. A matched
+control keeps its identity. Controls without a new observation, split lines, the face's smoothing mode and the
+opposite face keep their existing definitions. Changing the spacing can add controls at new locations.
+
+The wall type's layer editor lets one layer absorb thickness changes. IFC export records the nominal width alongside
+the shape definition because a point at the wall base can change the width measured from its body. In IFC2x3,
+`VariableLayerIndex` also records the chosen layer. Sections cut through each deformed band to show its actual width.
+
 A project measures room areas at the walls' finish faces or centre lines (`Model::room_area`), or, with `By Wall`, as each
 wall's own `Wall::room_area` says (none: `Model::room_area_default`, the last centre/finish setting). A centre line is run
 on or back to meet at joins (`walls::centre_line`); a finish wall's face is run on to the chosen boundary of the wall it
@@ -464,7 +590,7 @@ catchments nearest each drain, ridges between them at the top's height, valleys 
 each drain as deep as the fall takes its farthest corner; round an opening the valleys turn at its corners, which lie on
 the drain's cone, and ridges drawn part the top first. A slab or flat roof whose top isn't one plane comes in from IFC
 shaped (`import::shaped_top`), its variable layer marked by its `Description` or, under a level underside, guessed
-(`import::guess_variable`); and a spot slope (`Spot::slope`) reads a floor's or roof's fall in a plan. A layer of a floor or roof type may be `variable` (one a type at most; never a wall's or a ceiling's): under a
+(`import::guess_variable`); and a spot slope (`Spot::slope`) reads a floor's or roof's fall in a plan. A layer of a floor or roof type may be `variable` (one per type, as for a wall): under a
 shaped floor of that type, the underside stays level where the unshaped floor's was (`Model::floor_under`), the layers
 above the variable one follow the top, those below it stay level, and the variable one takes up the difference
 (`Variable::bounds`, which the 3D view's layers and sections share). Its pieces are then prisms from that level underside

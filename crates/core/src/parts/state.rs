@@ -365,6 +365,30 @@ impl Model {
         Ok((piece.mesh.iter().map(|t| t.map(|q| frame.model(q))).collect(), facing))
     }
 
+    /// Parts use straight prisms. A surveyed face can also deform the end of an adjoining wall.
+    /// During IFC import, pending host IDs still need nominal bounds to match Parts to their layers.
+    pub(crate) fn part_on_shaped_wall(&self, p: &BuildingPart) -> bool {
+        if p.host.pending().is_some() {
+            return false;
+        }
+        let Some(Element::Wall(w)) = self.elements.get(p.host) else { return false };
+        if !w.shape.is_empty() {
+            return true;
+        }
+        if !self.lookup().any_shaped() {
+            return false;
+        }
+        // Only the face touched by the cap matters. Avoid triangulating a survey point field
+        // just to find out whether that face has been edited.
+        let Some(id) = self.elements.id(p.host) else { return false };
+        [false, true].into_iter().any(|at_end| {
+            let (_, _, on) = walls::cap_info(self, id, at_end, None, &|_| true);
+            on.is_some_and(|(other, exterior)| {
+                self.wall(other).is_some_and(|other| if exterior { other.shape.exterior.is_some() } else { other.shape.interior.is_some() })
+            })
+        })
+    }
+
     /// What part `p` is of its host, as prisms or triangles: its recipe followed, or why it can't be.
     fn part_recipe(&self, p: &BuildingPart) -> Result<Shape, String> {
         // What it was divided from must hold, up to the part made straight from the host.
@@ -410,6 +434,9 @@ impl Model {
                     layered.join(", ")
                 ));
             }
+        }
+        if self.part_on_shaped_wall(p) {
+            return Err(format!("wall {id} has a shaped wall face or meets one. Parts cannot measure this geometry"));
         }
         let k = layer.map(|(k, _)| k);
         Ok(match host {

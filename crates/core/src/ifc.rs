@@ -127,6 +127,10 @@ const HERITAGE: u64 = 109;
 const HERITAGE_DEFINES: u64 = 110;
 const DIVIDED: u64 = 111;
 const DIVIDED_DEFINES: u64 = 112;
+/// Survey area properties and the assignment to the host.
+const SURVEY_AREA_PROPERTIES: u64 = 113;
+const SURVEY_AREA_DEFINES: u64 = 114;
+const SURVEY_AREA_HOST: u64 = 115;
 
 /// Site footprint metadata in curve order: Names, Guids and Levels (native GUIDs).
 pub const PROPERTY_LINES: &str = "BIMCraft_PropertyLines";
@@ -225,6 +229,14 @@ pub const CONNECTOR_SET: &str = "BIMCraft_Connector";
 /// (`project_info::FIELDS`): what IFC's own attributes (the project's phase, the building's name and address) don't hold, and
 /// those too, as typed, so they come back as they were.
 pub const PROJECT_INFO: &str = "BIMCraft_ProjectInformation";
+
+/// The property set a survey area or a drawn item goes out with (`survey_area.rs`): its face, its kind, what the survey says
+/// of it, and its `Outline`, the ring and holes drawn in the face's `(u, v)` (JSON), which its shape, the net patch on the
+/// face, doesn't keep: what openings cut out of it and what lies off the face. The import reads it back by these.
+pub const SURVEY_SET: &str = "BIMCraft_SurveyArea";
+
+/// The quantities of a survey area: what it measured where its host stood when it went out.
+pub const SURVEY_QUANTITIES: &str = "BIMCraft_SurveyAreaQuantities";
 
 /// The property set an element's phase and design option go in; on the project, its phases and design option sets.
 pub const PHASING: &str = "BIMCraft_Phasing";
@@ -410,6 +422,60 @@ fn real(x: f64) -> String {
 pub(crate) fn ratio(x: f64) -> String {
     let x = if x.is_finite() && x != 0.0 { x } else { 0.0 };
     format!("{x:.12}").trim_end_matches('0').to_string()
+}
+
+/// Weld triangle corners in millimetres as the IFC writer does, with one-based STEP indices.
+fn indexed_triangles(tris: &[[P3; 3]]) -> (Vec<P3>, Vec<[usize; 3]>) {
+    let mut index = BTreeMap::new();
+    let mut points = Vec::new();
+    let mut faces = Vec::new();
+    for triangle in tris {
+        let [a, b, c] = triangle.map(|p| {
+            *index.entry(p.map(|x| (x * 1e3).round() as i64)).or_insert_with(|| {
+                points.push(p);
+                points.len()
+            })
+        });
+        if a != b && b != c && a != c {
+            faces.push([a, b, c]);
+        }
+    }
+    (points, faces)
+}
+
+/// Openings can divide a patch into disconnected shells. Faces sharing an edge stay together.
+fn triangle_shells(faces: &[[usize; 3]]) -> Vec<Vec<usize>> {
+    let mut edges = BTreeMap::new();
+    let mut neighbours = vec![Vec::new(); faces.len()];
+    for (i, &[a, b, c]) in faces.iter().enumerate() {
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if let Some(j) = edges.insert((u.min(v), u.max(v)), i) {
+                neighbours[i].push(j);
+                neighbours[j].push(i);
+            }
+        }
+    }
+    let mut shells = Vec::new();
+    let mut seen = vec![false; faces.len()];
+    for i in 0..faces.len() {
+        if seen[i] {
+            continue;
+        }
+        seen[i] = true;
+        let mut todo = vec![i];
+        let mut shell = Vec::new();
+        while let Some(face) = todo.pop() {
+            shell.push(face);
+            for &next in &neighbours[face] {
+                if !seen[next] {
+                    seen[next] = true;
+                    todo.push(next);
+                }
+            }
+        }
+        shells.push(shell);
+    }
+    shells
 }
 
 /// The digits of an IFC GlobalId, in order.
@@ -652,6 +718,9 @@ struct Step {
     /// IFC2x3's map conversion and its CRS, said before there's a project to hold them: each set's name, GlobalId roles and
     /// properties.
     mapped: Vec<(&'static str, (u64, u64), Vec<u64>)>,
+    /// Where the site's placement puts a point of the model's plan in the file's: its offset and the way the model's x
+    /// points, `(cos, sin)` (the file's origin, `Origin`, and the shared coordinates' turn).
+    site: (P2, P2),
 }
 
 /// ObjectType of an explicit occurrence cut. Its IfcRelVoidsElement supplies the target.
@@ -1183,32 +1252,28 @@ impl Step {
 
     /// A closed surface of triangles, each corner written once.
     fn faceset(&mut self, tris: &[[P3; 3]]) -> u64 {
-        let mut index: BTreeMap<[i64; 3], usize> = BTreeMap::new();
-        let mut pts: Vec<P3> = Vec::new();
-        let mut faces = Vec::new();
-        for t in tris {
-            let corners: Vec<usize> = t
-                .iter()
-                .map(|p| {
-                    *index.entry(p.map(|x| (x * 1e3).round() as i64)).or_insert_with(|| {
-                        pts.push(*p);
-                        pts.len()
-                    })
-                })
-                .collect();
-            if let [a, b, c] = corners[..]
-                && a != b
-                && b != c
-                && a != c
-            {
-                faces.push([a, b, c]);
-            }
+        let (points, faces) = indexed_triangles(tris);
+        self.write_triangles(&points, &faces, true)
+    }
+
+    /// A survey patch is a surface of zero thickness. Empty patches have no shape.
+    fn survey_surface(&mut self, tris: &[[P3; 3]]) -> Option<u64> {
+        let (points, faces) = indexed_triangles(tris);
+        if faces.is_empty() {
+            return None;
         }
-        // IFC2x3 has no face sets: the triangles are the faces of a closed shell, each corner a point written once.
+        let item = self.write_triangles(&points, &faces, false);
+        let kind = if self.schema == Schema::Ifc2x3 { "SurfaceModel" } else { "Tessellation" };
+        let rep = self.add(format!("IFCSHAPEREPRESENTATION(#{},'Annotation','{kind}',(#{item}))", self.context));
+        Some(self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+    }
+
+    fn write_triangles(&mut self, pts: &[P3], faces: &[[usize; 3]], closed: bool) -> u64 {
+        // IFC2x3 writes the triangles as shell faces, each corner a point written once.
         if self.schema == Schema::Ifc2x3 {
             let points: Vec<u64> =
                 pts.iter().map(|p| self.add(format!("IFCCARTESIANPOINT(({},{},{}))", real(p[0]), real(p[1]), real(p[2])))).collect();
-            let faces: Vec<u64> = faces
+            let entities: Vec<u64> = faces
                 .iter()
                 .map(|face| {
                     let corners: Vec<u64> = face.iter().filter_map(|i| points.get(i - 1).copied()).collect();
@@ -1217,20 +1282,121 @@ impl Step {
                     self.add(format!("IFCFACE((#{bound}))"))
                 })
                 .collect();
-            let shell = self.add(format!("IFCCLOSEDSHELL(({}))", refs(&faces)));
-            return self.add(format!("IFCFACETEDBREP(#{shell})"));
+            if closed {
+                let shell = self.add(format!("IFCCLOSEDSHELL(({}))", refs(&entities)));
+                return self.add(format!("IFCFACETEDBREP(#{shell})"));
+            }
+            let shells: Vec<u64> = triangle_shells(faces)
+                .iter()
+                .map(|group| {
+                    let members: Vec<u64> = group.iter().filter_map(|&i| entities.get(i).copied()).collect();
+                    self.add(format!("IFCOPENSHELL(({}))", refs(&members)))
+                })
+                .collect();
+            return self.add(format!("IFCSHELLBASEDSURFACEMODEL(({}))", refs(&shells)));
         }
         let faces: Vec<String> = faces.iter().map(|[a, b, c]| format!("({a},{b},{c})")).collect();
         let coords: Vec<String> = pts.iter().map(|p| format!("({},{},{})", real(p[0]), real(p[1]), real(p[2]))).collect();
         // IFC4.3's has its points' tags after them, none here.
         let tags = if self.schema == Schema::Ifc4x3 { ",$" } else { "" };
         let list = self.add(format!("IFCCARTESIANPOINTLIST3D(({}){tags})", coords.join(",")));
-        self.add(format!("IFCTRIANGULATEDFACESET(#{list},$,.T.,({}),$)", faces.join(",")))
+        let watertight = if closed { ".T." } else { ".F." };
+        self.add(format!("IFCTRIANGULATEDFACESET(#{list},$,{watertight},({}),$)", faces.join(",")))
     }
 
     /// What a representation of `faceset`s is: a tessellation, or IFC2x3's B-reps.
     fn meshed(&self) -> &'static str {
         if self.schema == Schema::Ifc2x3 { "'Brep'" } else { "'Tessellation'" }
+    }
+
+    /// A survey record on a host's face. Storey coordinates use the file's length unit (mm).
+    fn survey_area(
+        &mut self,
+        m: &Model,
+        id: Id,
+        a: &crate::survey_area::SurveyArea,
+        chart: Option<&crate::face::Chart>,
+        host: u64,
+        (storey, elevation): (u64, f64),
+    ) -> u64 {
+        let values = m.survey_resolved_on(a, chart);
+        let representation = chart
+            .filter(|_| values.net > 0.0)
+            .and_then(|chart| {
+                let mut patch = crate::survey_area::ifc_patch(a, chart);
+                for point in patch.iter_mut().flatten() {
+                    point[2] -= elevation;
+                }
+                self.survey_surface(&patch)
+            })
+            .map_or_else(|| "$".to_string(), |shape| format!("#{shape}"));
+        let at = self.place(Some(storey), (0., 0., 0.), None);
+        let predefined = if self.schema == Schema::Ifc4x3 { ",.SURVEY." } else { "" };
+        let kind = a.kind.label();
+        let ent = self.add(format!(
+            "IFCANNOTATION({},$,{},$,'SurveyArea',#{at},{representation}{predefined})",
+            self.guid(ELEMENT, id),
+            s("Survey Area")
+        ));
+        self.add(format!("IFCRELASSIGNSTOPRODUCT({},$,$,$,(#{ent}),$,#{host})", self.guid(SURVEY_AREA_HOST, id)));
+
+        let mut props = vec![self.typed_property("Face", "IFCLABEL", &s(&a.face.name())), self.text_property("Kind", None, kind)];
+        for (name, value) in [
+            ("Condition", a.condition.as_ref().map(crate::decay::Decay::label)),
+            ("Description", Some(a.description.as_str())),
+            ("Intervention", Some(a.intervention.as_str())),
+            ("Conflict", values.conflict.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                props.push(self.text_property(name, None, value));
+            }
+        }
+        // A top's or a bottom's (u, v) is the model's plan: in the file's, as the site's placement puts its shape.
+        let (offset, (c, sn)) = (self.site.0, (self.site.1.0, self.site.1.1));
+        // Every top and bottom is charted in plan, whether the host has the face now or not: the import reads it so.
+        let plan = matches!(a.face, crate::face::FaceId::Top | crate::face::FaceId::Bottom);
+        let in_file = |ring: &[P2]| -> Vec<P2> {
+            if plan {
+                ring.iter().map(|q| P2(offset.0 + c * q.0 - sn * q.1, offset.1 + sn * q.0 + c * q.1)).collect()
+            } else {
+                ring.to_vec()
+            }
+        };
+        let holes: Vec<Vec<P2>> = a.holes.iter().map(|h| in_file(h)).collect();
+        let outline = serde_json::json!({"outline": in_file(&a.outline), "holes": holes}).to_string();
+        props.push(self.text_property(
+            "Outline",
+            Some("JSON: the outline and holes drawn, in the face's (u, v), in the file's length unit"),
+            &outline,
+        ));
+        if let Some(severity) = a.severity {
+            props.push(self.typed_property("Severity", "IFCINTEGER", &severity.to_string()));
+        }
+        if let Some(depth) = a.depth {
+            props.push(self.typed_property("Depth", "IFCLENGTHMEASURE", &real(depth)));
+        }
+        if let Some(name) = a.survey.as_deref() {
+            props.push(self.text_property("Campaign", None, name));
+            if let Some(campaign) = m.surveys.get(name) {
+                if !campaign.date.is_empty() {
+                    props.push(self.typed_property("CampaignDate", "IFCIDENTIFIER", &s(&campaign.date)));
+                }
+                props.push(self.text_property("CampaignMethod", None, campaign.method.label()));
+            }
+        }
+        self.define(ent, SURVEY_SET, &props, (SURVEY_AREA_PROPERTIES, SURVEY_AREA_DEFINES), id);
+        // As for other host quantities, areas and volumes use the IFC unit assignment's m² and m³.
+        let mut quantities = vec![
+            ("GrossArea", "AREA", values.area / 1e6),
+            ("CutArea", "AREA", values.cut / 1e6),
+            ("NetArea", "AREA", values.net / 1e6),
+            ("Perimeter", "LENGTH", values.perimeter),
+        ];
+        if let Some(volume) = values.volume {
+            quantities.push(("Volume", "VOLUME", volume / 1e9));
+        }
+        self.quantities(ent, SURVEY_QUANTITIES, &quantities, id);
+        ent
     }
 
     /// The material a product is made of, where it is of several (`name` the set's, a STEP string): IFC4's constituent set,
@@ -1700,11 +1866,13 @@ fn member_quantities(
 fn wall_quantities(m: &Model, id: Id, wl: &crate::model::Wall) -> Vec<(&'static str, &'static str, f64)> {
     let (length, width) = (Axis::of(wl).length(), m.thickness(wl));
     let mut values = vec![("Length", "LENGTH", length), ("Width", "LENGTH", width)];
-    if wl.attach_top.is_none() && wl.attach_base.is_none() {
+    if wl.attach_top.is_none() && wl.attach_base.is_none() && wl.shape.is_empty() {
         values.push(("Height", "LENGTH", m.top_z(wl) - m.base_z(wl)));
     }
-    let volume = |openings| walls::prisms(m, id, openings).iter().map(walls::prism_volume).sum::<f64>();
+    // A shaped wall's volume is its solid's, its sides measured at its average thickness.
+    let volume = |openings| walls::volume(m, id, openings);
     let (gross, net) = (volume(false), volume(true));
+    let width = if wl.shape.is_empty() { width } else { walls::shape::thickness_range(m, wl).2 };
     // Of a type the project doesn't have, it is 0 thick: no side is known from its volume.
     if width > 0.0 {
         values.extend([("GrossSideArea", "AREA", gross / width / 1e6), ("NetSideArea", "AREA", net / width / 1e6)]);
@@ -1825,6 +1993,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         schema,
         owner: 0,
         mapped: Vec::new(),
+        site: (P2(0.0, 0.0), P2(1.0, 0.0)),
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // IFC2x3 requires an owner history of every rooted entity: one for the file, by the project's author with BIMCraft.
@@ -1919,9 +2088,13 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     ));
     w.map_sets(project);
     let site_at = match from {
-        Some(o) => w.place(None, (-o[0], -o[1], -o[2]), None),
+        Some(o) => {
+            w.site = (P2(-o[0], -o[1]), P2(1.0, 0.0));
+            w.place(None, (-o[0], -o[1], -o[2]), None)
+        }
         None => {
             let q = g.to_shared([0.0; 3]);
+            w.site = (P2(q[0], q[1]), P2(turn_c, turn_s));
             w.place(None, (q[0], q[1], q[2]), Some(P2(turn_c, turn_s)))
         }
     };
@@ -2084,15 +2257,28 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 let pts: Vec<u64> = path.points(0.0, path.length(), 0.0).into_iter().map(|p| w.point(local(p))).collect();
                 let line = w.add(format!("IFCPOLYLINE(({}))", refs(&pts)));
                 let axis_rep = w.add(format!("IFCSHAPEREPRESENTATION(#{axis},'Axis','Curve2D',(#{line}))"));
-                // Its outline swept up, mitred where it joins others as the plan's is; attached to a
-                // roof or a floor, a closed shell for each piece under (or over) a plane of it.
+                // Its outline swept up, mitred where it joins others as the plan's is; attached to a roof or a floor, with an
+                // edited profile, or taller than what it joins, a closed shell for each of its prisms.
+                let mesh_pieces = || {
+                    // Split a smooth wall at opening boundaries so IFC readers can subtract the opening from its mesh.
+                    let shaped = if wl.shape.is_empty() {
+                        None
+                    } else {
+                        let smooth = [&wl.shape.exterior, &wl.shape.interior].into_iter().flatten().any(walls::shape::FaceShape::is_smooth);
+                        let prisms = if smooth { walls::prisms_partitioned_at_openings(m, id) } else { walls::prisms(m, id, false) };
+                        walls::shaped_meshes(m, id, &prisms, None)
+                    };
+                    shaped.map(|meshes| meshes.into_iter().filter(|t| !t.is_empty()).collect()).or_else(|| {
+                        // Slanted, or joined to a slanted wall: the pieces it is lofted from.
+                        walls::slant::lofted(m, id, None).then(|| walls::slant::pieces(m, id, false, None))
+                    })
+                };
                 let whole = summed.contains(&m.guid(id));
                 let shape = if whole {
                     // The sum of its parts: its axis alone.
                     w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{axis_rep}))"))
-                } else if walls::slant::lofted(m, id, None) {
-                    // Slanted, or joined to a slanted wall: the pieces it is lofted from, each a closed face set in its frame.
-                    let sets: Vec<u64> = walls::slant::pieces(m, id, false, None)
+                } else if let Some(pieces) = mesh_pieces() {
+                    let sets: Vec<u64> = pieces
                         .iter()
                         .map(|piece| {
                             let tris: Vec<[P3; 3]> = piece
@@ -2144,6 +2330,22 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 ));
                 contained.entry(wl.level).or_default().push(ent);
                 let mut props = vec![w.text_property("Location", None, wl.location.name())];
+                // A shaped wall's faces, which its triangles can't say, for BIMCraft to read back.
+                if !wl.shape.is_empty()
+                    && let Ok(shape) = serde_json::to_string(&wl.shape)
+                {
+                    props.push(w.text_property("Shape", None, &shape));
+                    // A point on the base can move the finished face, so its body no longer gives the nominal width.
+                    if wl.shape.has_points() {
+                        props.push(w.typed_property("NominalWidth", "IFCLENGTHMEASURE", &real(m.thickness(wl))));
+                        // IFC2x3 layer entities have no Description in which to record the variable layer.
+                        if schema == Schema::Ifc2x3
+                            && let Some(i) = m.type_layers("wall", &wl.type_name).iter().position(|l| l.variable)
+                        {
+                            props.push(w.typed_property("VariableLayerIndex", "IFCINTEGER", &i.to_string()));
+                        }
+                    }
+                }
                 for (name, to) in [("AttachTop", wl.attach_top), ("AttachBase", wl.attach_base)] {
                     if let Some(to) = to.and_then(|g| m.elements.id(g)) {
                         let global = w.guid(ELEMENT, to);
@@ -3244,8 +3446,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let axis = Axis::of(wl);
         let ((middle, sill), across) = (m.opening_middle(o), -m.opening_origin(o)[1] + 0.0);
         let (u, way) = (axis.tangent(0.0), axis.tangent(middle));
-        let jamb = axis.at(middle, walls::centre(m, wl)) - way * (t.width / 2.0) - wl.start;
-        let at = w.place(Some(wall_at), (jamb.dot(u), jamb.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))));
+        let centre = axis.at(middle, walls::centre(m, wl));
+        let jamb = centre - way * (t.width / 2.0) - wl.start;
         // The hole reaches 10 mm past both faces so it cuts cleanly; through a curved wall, past its bow too.
         let bow = axis.radius().map_or(0.0, |r| {
             let inner = r - m.thickness(wl) / 2.0 - walls::centre(m, wl).abs();
@@ -3255,22 +3457,47 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         // forms do; else the rectangle of its width and height.
         // In a slanted wall they lean with it from its base, where `at` stands, so they cut it whichever way the opening stands.
         let rate = m.host_lean(o);
-        let voids: Vec<Vec<[P3; 3]>> = m
-            .opening_voids_local(e)
-            .into_iter()
-            .map(|v| v.iter().map(|t| t.map(|p| [p[0], p[1] + rate * (sill + p[2]), p[2]])).collect())
-            .collect();
+        let voids: Vec<Vec<[P3; 3]>> = if wl.shape.has_points() {
+            // The wall face bends in both directions. Use the same deformed cutters as the model, expressed in the
+            // IFC opening's placement at its centre and sill.
+            let normal = way.perp();
+            let origin = centre + normal * across;
+            let bottom = m.own_base(wl) + sill;
+            let local = |p: P3| {
+                let d = P2(p[0], p[1]) - origin;
+                [d.dot(way), d.dot(normal), p[2] - bottom]
+            };
+            m.opening_voids(e).into_iter().map(|v| v.into_iter().map(|t| t.map(local)).collect()).collect()
+        } else {
+            m.opening_voids_local(e)
+                .into_iter()
+                .map(|v| v.into_iter().map(|t| t.map(|p| [p[0], p[1] + rate * (sill + p[2]), p[2]])).collect())
+                .collect()
+        };
         // Through a slanted wall, as deep again as it leans over the opening's height, either way, so it cuts all of it.
         let lean = rate.abs() * (2.0 * (o.sill.abs() + t.height));
         let (thick, _) = walls::faces_at(m, wl, Some(m.own_base(wl)));
         let thick = (thick - walls::faces_at(m, wl, Some(m.own_base(wl))).1).max(m.thickness(wl));
+        // IFC2x3 requires a product on each placement. A custom void and its fill both get their own
+        // placement directly in the wall's frame, with no placement just to store the jamb transform.
+        let direct = |w: &mut Step, x, y| {
+            let p = jamb + way * x + way.perp() * y;
+            w.place(Some(wall_at), (p.dot(u), p.dot(u.perp()), sill), Some(P2(way.dot(u), way.dot(u.perp()))))
+        };
+        let at = (schema != Schema::Ifc2x3 || voids.is_empty()).then(|| direct(&mut w, 0.0, 0.0));
+        let placed = |w: &mut Step, x, y| {
+            if let Some(at) = at { w.place(Some(at), (x, y, 0.0), None) } else { direct(w, x, y) }
+        };
         let (opening_at, shape) = if voids.is_empty() {
+            // Past a shaped wall's faces where they stand out farthest.
+            let lean = lean + walls::shape::reach(m, wl);
             let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, thick + 20.0 + 2.0 * bow + 2.0 * lean));
-            (at, w.body(profile, 0.0, t.height, &[]))
+            (at.unwrap_or_else(|| direct(&mut w, 0.0, 0.0)), w.body(profile, 0.0, t.height, &[]))
         } else {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
-            let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
-            (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+            let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
+            let opening_at = placed(&mut w, t.width / 2.0, across);
+            (opening_at, w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
         };
         let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
         w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
@@ -3283,8 +3510,48 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         };
         let leant = |tris: &[[P3; 3]]| -> Vec<[P3; 3]> { tris.iter().map(|t| t.map(leaning)).collect() };
         let mut made_of: Vec<u64> = Vec::new();
-        let (fill_at, shape) = match m.opening_local(e) {
-            Some((pieces, _)) => {
+        // In a shaped wall, its solids bent as the wall is (`Model::opening_pieces`, a panel along the core), from the jamb.
+        let bent = walls::shape::Shaper::of(m, wl).map(|sh| {
+            let jamb = axis.at(o.offset, walls::centre(m, wl)) - way * (t.width / 2.0);
+            let base = m.own_base(wl) + o.sill;
+            let local = |p: &P3| {
+                let r = P2(p[0], p[1]) - jamb;
+                [r.dot(way), r.dot(way.perp()), p[2] - base]
+            };
+            let mut sets: Vec<(Vec<[P3; 3]>, String)> = if m.opening_local(e).is_some() {
+                m.opening_pieces(e).into_iter().map(|pc| (pc.tris, pc.material)).collect()
+            } else {
+                let c = walls::centre(m, wl);
+                let (s0, s1) = (o.offset - t.width / 2.0, o.offset + t.width / 2.0);
+                let ring = vec![axis.at(s0, c - 25.0), axis.at(s1, c - 25.0), axis.at(s1, c + 25.0), axis.at(s0, c + 25.0)];
+                vec![(sh.mesh(&ring, walls::Plane::flat(base), walls::Plane::flat(base + t.height)), String::new())]
+            };
+            for (tris, _) in &mut sets {
+                *tris = tris.iter().map(|t| t.map(|p| local(&p))).collect();
+            }
+            sets
+        });
+        let (fill_at, shape) = match (bent, m.opening_local(e)) {
+            (Some(sets), _) => {
+                let mut items = Vec::new();
+                for (tris, material) in &sets {
+                    let set = w.faceset(tris);
+                    if !material.trim().is_empty() {
+                        let (material, style) = w.material_style(m, material.trim());
+                        if let Some(style) = style {
+                            w.add(format!("IFCSTYLEDITEM(#{set},(#{style}),$)"));
+                        }
+                        if !made_of.contains(&material) {
+                            made_of.push(material);
+                        }
+                    }
+                    items.push(set);
+                }
+                let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
+                let fill_at = placed(&mut w, 0.0, 0.0);
+                (fill_at, w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+            }
+            (None, Some((pieces, _))) => {
                 let mut items = Vec::new();
                 for piece in &pieces {
                     let set = w.faceset(&leant(&piece.tris));
@@ -3300,18 +3567,18 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     items.push(set);
                 }
                 let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body',{},({}))", w.body, w.meshed(), refs(&items)));
-                (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+                (placed(&mut w, t.width / 2.0, across), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             }
-            None if rate != 0.0 => {
+            (None, None) if rate != 0.0 => {
                 let ring =
                     |z: f64| [[0.0, -25.0], [t.width, -25.0], [t.width, 25.0], [0.0, 25.0]].map(|[x, y]| leaning([x, y, z])).to_vec();
                 let set = w.faceset(&walls::slant::closed(ring(0.0), ring(t.height)));
                 let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',(#{set}))", w.body));
-                (w.place(Some(at), (0.0, 0.0, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+                (placed(&mut w, 0.0, 0.0), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             }
-            None => {
+            (None, None) => {
                 let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, 50.0));
-                (w.place(Some(at), (0.0, 0.0, 0.0), None), w.body(profile, 0.0, t.height, &[]))
+                (placed(&mut w, 0.0, 0.0), w.body(profile, 0.0, t.height, &[]))
             }
         };
         let (h, wd) = (real(t.height), real(t.width));
@@ -3500,6 +3767,17 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
             props.push(w.text_property("Wires", Some("JSON: the section of each conductor, mm², in a wire type of the project"), &wires));
         }
         w.define(circuit, CIRCUIT_SET, &props, (CIRCUIT_PROPERTIES, CIRCUIT_DEFINES), id);
+    }
+    // Survey annotations use the host product even when it was written after the survey's element ID.
+    for (&id, e) in &m.elements {
+        let Element::SurveyArea(area) = e else { continue };
+        let Some(host) = m.elements.id(area.host).and_then(|id| products.get(&id)).copied() else { continue };
+        let Some(level) = m.level_of(e) else { continue };
+        let Some(&(_, storey)) = storeys.get(&level) else { continue };
+        let chart = rooms.chart(area.host, area.face);
+        let annotation = w.survey_area(m, id, area, chart.as_deref(), host, (storey, m.elevation(level)));
+        contained.entry(level).or_default().push(annotation);
+        products.insert(id, annotation);
     }
     for (level, (storey, _)) in &storeys {
         if let Some(items) = contained.get(level) {
@@ -3766,6 +4044,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
 mod tests {
     use super::*;
     use crate::engine::Session;
+    use crate::step::V;
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -3780,8 +4059,166 @@ mod tests {
     }
 
     #[test]
+    fn survey_area_ifc_exports_a_hosted_annotation_and_schedule_quantities() {
+        let mut session = Session::new();
+        let wall = session.execute("wall", &json!({"points":[[1000,2000],[7000,2000]],"height":3000})).unwrap()["ids"][0].as_u64().unwrap();
+        session.execute("survey", &json!({"name":"Courtyard","date":"2026-04-15","method":"thermography"})).unwrap();
+        session.execute("type", &json!({"category":"window","name":"Survey window","width":900,"height":1200,"sill":900})).unwrap();
+        session.execute("window", &json!({"wall":wall,"offset":3000,"type":"Survey window"})).unwrap();
+        let area = session
+            .execute(
+                "survey_area",
+                &json!({
+                    "host":wall,"face":"exterior","outline":[[1000,500],[4000,500],[4000,2500],[1000,2500]],
+                    "holes":[[[1200,700],[1400,700],[1400,900],[1200,900]]],"condition":"crust","severity":3,
+                    "depth":5,"survey":"Courtyard","photos":["field/private.jpg"]
+                }),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let schedule = session
+            .execute(
+                "schedule",
+                &json!({
+                    "name":"Survey test","category":"surveyarea",
+                    "fields":["Gross Area","Openings Area","Area","Perimeter","Volume"]
+                }),
+            )
+            .unwrap();
+        let row = schedule["rows"][0].as_array().unwrap();
+        assert!(row[1].as_f64().unwrap() > 0.0, "{row:?}");
+        for schema in [Schema::Ifc2x3, Schema::Ifc4, Schema::Ifc4x3] {
+            let file = export_as(&session.model, Origin::Internal, schema);
+            let annotations = attributes_of(&file, "IFCANNOTATION");
+            assert_eq!(annotations.len(), 1, "{schema:?} must export the survey area");
+            let (id, annotation) = &annotations[0];
+            assert_eq!(annotation[0], s(&compress(session.model.guid(area).as_u128())));
+            assert_eq!(annotation[4], "'SurveyArea'");
+            assert!(annotation[5].starts_with('#') && annotation[6].starts_with('#'), "{annotation:?}");
+            if schema == Schema::Ifc4x3 {
+                assert_eq!(annotation[7], ".SURVEY.");
+            }
+            let guid = s(&compress(session.model.guid(wall).as_u128()));
+            let host = file.lines().find(|line| line.contains(&format!("({guid},"))).unwrap().split_once('=').unwrap().0;
+            let assignments = attributes_of(&file, "IFCRELASSIGNSTOPRODUCT");
+            assert_eq!(assignments.len(), 1);
+            assert_eq!(assignments[0].1[4], format!("(#{id})"));
+            assert_eq!(assignments[0].1[6], host);
+            if schema == Schema::Ifc2x3 {
+                assert!(assignments[0].1[1].starts_with('#'));
+                assert!(file.contains("IFCSHELLBASEDSURFACEMODEL"));
+            } else {
+                assert!(file.contains("IFCTRIANGULATEDFACESET"));
+            }
+            let links = attributes_of(&file, "IFCRELDEFINESBYPROPERTIES");
+            let sets = attributes_of(&file, "IFCELEMENTQUANTITY");
+            let (_, quantities) = sets
+                .iter()
+                .find(|(set_id, attrs)| {
+                    attrs[2] == "'BIMCraft_SurveyAreaQuantities'"
+                        && links.iter().any(|(_, args)| args[4] == format!("(#{id})") && args[5] == format!("#{set_id}"))
+                })
+                .unwrap();
+            let members = quantities[5].trim_matches(['(', ')']).split(',').collect::<BTreeSet<_>>();
+            for (field, kind, expected) in [
+                ("GrossArea", "AREA", &row[0]),
+                ("CutArea", "AREA", &row[1]),
+                ("NetArea", "AREA", &row[2]),
+                ("Perimeter", "LENGTH", &row[3]),
+                ("Volume", "VOLUME", &row[4]),
+            ] {
+                let quantity = attributes_of(&file, &format!("IFCQUANTITY{kind}"))
+                    .into_iter()
+                    .find(|(quantity_id, args)| members.contains(format!("#{quantity_id}").as_str()) && args[0] == s(field))
+                    .unwrap();
+                let actual = quantity.1[3].parse::<f64>().unwrap();
+                assert!((actual - expected.as_f64().unwrap()).abs() <= 1e-6, "{schema:?} {field}: {actual} vs {expected}");
+            }
+            for prop in ["'exterior'", "'Crust'", "'Courtyard'", "'2026-04-15'", "'thermography'", "IFCINTEGER(3)", "IFCLENGTHMEASURE(5.)"]
+            {
+                assert!(file.contains(prop), "{schema:?}: {prop}");
+            }
+            assert!(!file.contains("private.jpg"));
+            // The outline and holes as drawn, which the net patch doesn't keep, for the import to read back.
+            assert!(
+                file.contains(r#"IFCTEXT('{"holes":[[[1200.0,700.0],[1400.0,700.0],[1400.0,900.0],[1200.0,900.0]]],"outline":[[1000.0,500.0],[4000.0,500.0],[4000.0,2500.0],[1000.0,2500.0]]}')"#),
+                "{schema:?}: the Outline property"
+            );
+        }
+    }
+
+    #[test]
     fn reals_always_carry_a_decimal_point() {
         assert_eq!([real(1500.0), real(0.00001), real(-0.0), real(-200.5), real(f64::NAN)], ["1500.", "0.00001", "0.", "-200.5", "0."]);
+    }
+
+    #[test]
+    fn a_point_shaped_walls_custom_opening_exports_the_deformed_void_in_its_placement() {
+        let mut session = Session::new();
+        let wall = session
+            .execute("wall", &json!({"points":[[10000,5000],[10000,9000]],"base_offset":250,"height":3000,"location":"centre"}))
+            .unwrap()["ids"][0]
+            .as_u64()
+            .unwrap();
+        session
+            .execute(
+                "family",
+                &json!({"name":"Holed","category":"window","types":{"A":{}},
+                    "parameters":[{"name":"Width","value":1000},{"name":"Height","value":1500},{"name":"Sill Height","value":900}],
+                    "forms":[{"void":true,"plane":"xz","profile":[[-500,0],[500,0],[500,1500],[-400,1500]],"from":-300,"to":300},
+                             {"profile":[[-500,-40],[500,-40],[500,40],[-500,40]],"from":0,"to":40,"material":""}]}),
+            )
+            .unwrap();
+        let window =
+            session.execute("window", &json!({"wall":wall,"offset":2000,"sill":900,"family":"Holed"})).unwrap()["id"].as_u64().unwrap();
+        session.execute("add_wall_face_point", &json!({"id":wall,"face":"exterior","at":[1950,1550],"z":80})).unwrap();
+        let m = &session.model;
+        let window = m.elements.get(window).unwrap();
+        let key = |p: P3| p.map(|x| (x * 1000.0).round() as i64);
+        let expected: BTreeSet<_> = m.opening_voids(window).into_iter().flatten().flatten().map(key).collect();
+        let plain: BTreeSet<_> = m.opening_voids_local(window).into_iter().flatten().flatten().map(key).collect();
+        assert!(expected.len() > plain.len(), "the deformed void was cut at the face's creases");
+
+        fn list(v: &V) -> &[V] {
+            let V::List(values) = v else { panic!("expected a STEP list, got {v:?}") };
+            values
+        }
+        fn point(v: &V) -> P3 {
+            std::array::from_fn(|i| match list(v)[i] {
+                V::Real(x) => x,
+                V::Int(x) => x as f64,
+                ref other => panic!("expected a point coordinate, got {other:?}"),
+            })
+        }
+        let file = crate::step::parse(export(m).as_bytes()).unwrap();
+        let entity = |v: &V| {
+            let V::Ref(id) = v else { panic!("expected a STEP reference, got {v:?}") };
+            &file.entities[id]
+        };
+        let opening = file.entities.values().find(|e| e.name == "IFCOPENINGELEMENT").unwrap();
+        let placement_origin = |placement: &crate::step::Entity| point(&entity(&entity(&placement.args[1]).args[0]).args[0]);
+        let placement = entity(&opening.args[5]);
+        let jamb = entity(&placement.args[0]);
+        let wall = entity(&jamb.args[0]);
+        let wall_at = placement_origin(wall);
+        let from_jamb = placement_origin(placement);
+        let jamb_at = placement_origin(jamb);
+        let shape = entity(&opening.args[6]);
+        let rep = entity(&list(&shape.args[2])[0]);
+        let faces = entity(&list(&rep.args[3])[0]);
+        assert_eq!(faces.name, "IFCTRIANGULATEDFACESET");
+        let vertices = entity(&faces.args[0]);
+        let actual: BTreeSet<_> = list(&vertices.args[0])
+            .iter()
+            .map(point)
+            .map(|p| {
+                let [x, y, z] = std::array::from_fn(|i| p[i] + from_jamb[i] + jamb_at[i]);
+                // This wall's local x runs north and its local y runs west.
+                key([wall_at[0] - y, wall_at[1] + x, wall_at[2] + z])
+            })
+            .collect();
+        assert_eq!(actual, expected);
     }
 
     #[test]

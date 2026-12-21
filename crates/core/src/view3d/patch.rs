@@ -32,8 +32,15 @@ pub enum Patched {
 impl Scene {
     /// The patch over this scene, `before`'s, that `after` needs.
     pub fn patch(&self, before: &Model, after: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Patched {
-        // Numbers past a card's planes and copies would need the whole scene numbered again.
-        if self.table.next > u32::MAX as usize / 4 {
+        if cancelled() {
+            return Patched::Cancelled;
+        }
+        // A patch has only opaque and translucent passes. Ink needs the whole scene's separate overlay pass.
+        // Numbers past a card's planes and copies also require the whole scene numbered again.
+        if !self.face_images.is_empty() || after.rare("faceimage").into_iter().next().is_some() {
+            return Patched::Whole;
+        }
+        if self.table.next > u32::MAX as usize / 4 || self.tris.par_any_unplaced(|t| t.face_ink()) {
             return Patched::Whole;
         }
         let made = match made_again(self, before, after, cancelled) {
@@ -41,6 +48,9 @@ impl Scene {
             MadeAgain::Cancelled => return Patched::Cancelled,
             MadeAgain::Some(made) => made,
         };
+        if made.values().any(|own| own.incomplete || own.tris.iter().any(|t| t.face_ink())) {
+            return Patched::Whole;
+        }
         let gone: BTreeSet<Id> = made.keys().copied().collect();
         let ids: Vec<Id> = gone.iter().copied().collect();
         let rules = rules_of(after, gone.iter().copied());
@@ -57,7 +67,7 @@ impl Scene {
             if n % 4096 == 0 && cancelled() {
                 return Patched::Cancelled;
             }
-            let Some(own) = made.remove(&id) else { continue };
+            let Some(own) = made.remove(&id).map(|own| own.tris) else { continue };
             if own.is_empty() {
                 continue;
             }
@@ -94,6 +104,8 @@ impl Scene {
         }
         let scene = Scene {
             tris,
+            incomplete_face_linework: BTreeSet::new(),
+            face_images: BTreeMap::new(),
             planes,
             smooth,
             faces: Arc::new(faces),
@@ -101,6 +113,7 @@ impl Scene {
             skins,
             frames,
             edges: OnceLock::new(),
+            ink_planes: OnceLock::new(),
             near: OnceLock::new(),
             masses: BTreeSet::new(),
             levels: Vec::new(),
