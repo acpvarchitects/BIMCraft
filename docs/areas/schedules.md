@@ -120,6 +120,31 @@ fill in, is what schedules lack for it (a key schedule).
 came with parts in format 21 ([parts](parts.md#the-file)), so a BIMCraft that reads up to 20 refuses the file as a newer
 one's instead of misreading them.
 
+## Decay Summary
+
+Use a fork build with HP-12 to open a project saved with this schedule. The project still uses fork
+format 10001. The preceding HP-10 build rejects the new schedule category when opening the file.
+Keep a copy of the project before adding the schedule if you need to open it in that build.
+
+Run `schedule {"starter":"decay-summary"}` to make the schedule or reopen it. The `surveydecay` category
+has one source row per [classified survey area on exposed Parts](hbim.md#summarize-decay-and-show-it-on-a-drawing).
+The starter groups by Condition and Severity and sums Area, Estimated Volume and Count. The grouped row
+selects the survey areas. Turn grouping off to list the observations individually. Id, Survey, Host and Level
+are also available. The Part's own heritage fields remain available in Restoration Quantities.
+
+```text
+schedule {"starter":"decay-summary","path":"decay.xlsx"}
+schedule {"name":"Decay Summary","path":"decay.csv"}
+colour_fill {"view":"{3D}","by":"Decay Summary (Parts)","legend":true}
+```
+
+The two exports and command results use m² and m³. A drawing and the desktop use project units.
+The legend's command rows include `condition`, `severity`, `area_m2`, `estimated_m3` and `count`.
+To override a swatch, use that row's `value` as its key in `colors`. The unmodified schedule and the
+legend agree for the same set of surveys. Both read the same measurements, cached until the elements or
+their type, material or family definitions change. The project saves the schedule definition and view
+settings. It always computes the quantities on demand.
+
 ## The same numbers as Revit
 
 `crosscheck.rs` holds the numbers schedules show against Revit's ([tools/revit-crosscheck](../../tools/revit-crosscheck/README.md)):

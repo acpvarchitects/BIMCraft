@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bimcraft_core::geom::P2;
-use bimcraft_core::graphics::colour_fill::ColourFill;
+use bimcraft_core::graphics::colour_fill::{self, ColourFill};
 use bimcraft_core::graphics::{Group, ViewKind, ViewTemplate};
 use bimcraft_core::model::Model;
 use bimcraft_i18n::msg;
@@ -732,7 +732,7 @@ fn group_rows(rows: &mut Rows, g: Group, now: &mut ViewTemplate, m: &Model) -> O
                     .width(ui.available_width())
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut chosen, None, t("None"));
-                        for (name, _) in bimcraft_core::schedule::fields(m, "surveyarea") {
+                        for name in colour_fill::fields(m, "surveyarea") {
                             let shown = t(&name).to_string();
                             ui.selectable_value(&mut chosen, Some(name), shown);
                         }

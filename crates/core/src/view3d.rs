@@ -7582,6 +7582,18 @@ fn clipped_triangle(tri: &[P3; 3], cut: Option<(P3, P3)>, emit: &mut impl FnMut(
     }
 }
 
+/// Whether any surface of this triangle remains inside a section box. Corners alone miss a
+/// box crossing the middle of a patch, and a single point on a clipping plane has no area.
+pub(crate) fn triangle_in_box(tri: &[P3; 3], bounds: (P3, P3)) -> bool {
+    let mut points = Vec::new();
+    clipped_triangle(tri, Some(bounds), &mut |p| points.push(p));
+    let Some((&a, rest)) = points.split_first() else { return false };
+    rest.windows(2).any(|pair| {
+        let n = cross(sub(pair[0], a), sub(pair[1], a));
+        dot(n, n) > 0.0
+    })
+}
+
 /// Every vertex of the model's solids that `look` shows, clipped to its section box.
 fn each_visible_point(m: &Model, look: &Look, mut emit: impl FnMut(P3)) {
     let cut = look.section_box();

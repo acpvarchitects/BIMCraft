@@ -1457,7 +1457,7 @@ pub static ALL: &[Command] = &[
         &[],
         "{view?: a level's, section's or elevation's name or id, or {3D} (the lowest level's plan unless given), category?: \
          surveyarea (the default) or another category schedules list, by?: a field of the category (Condition, Severity, \
-         Survey, Kind, a project parameter…), colors?: {value: colour | null, …} | null, legend?: [x, y] | true | false | null, off?: true} a \
+         Survey, Kind, Decay Summary (Parts), a project parameter…), colors?: {value: colour | null, …} | null, legend?: [x, y] | true | false | null, off?: true} a \
          view's colour fill: each element of the category filled in the colour of what it holds of field `by`, which makes a \
          thematic drawing of the view (a decay map of survey areas by Condition), with a legend. Survey areas are drawn on \
          their hosts' faces in sections, elevations and the 3D view; another category's surfaces and cuts take the colour \
@@ -1472,7 +1472,9 @@ pub static ALL: &[Command] = &[
          [x, y]` is its own then, where the template shows the legend. With `view` alone it reads. Replies with `colour_fill` (null for none), `available` (the fields it can go \
          by) and the legend's `rows`: for each value among what the view draws of the category (a section's or an \
          elevation's survey areas, those on faces it sees), its `value` (null: none), `label`, `color`, `count` and \
-         `area_m2` (survey areas' net area); and `count` and `area_m2`, their totals",
+         `area_m2` (survey areas' net area); and `count` and `area_m2`, their totals. With `by` \"Decay Summary (Parts)\", the view's \
+         classified survey areas on exposed Parts are grouped by `condition` and `severity`. Each counts once. The area \
+         measures the covered surface. Rows and totals include `estimated_m3`, null if any contributing depth is missing",
         colour_fill::colour_fill,
     ),
     other(
@@ -4207,7 +4209,9 @@ pub static ALL: &[Command] = &[
          volume, formwork area and rebar weight, each totalled, as `quantities` works them out; it cannot split by a project parameter, \
          which `quantities` with `by` does. `starter: restoration-quantities` makes the schedule Restoration Quantities in one go (under `name`, \
          if given), or reads it once the project has it: the parts by Intervention_Type then Decay_Pathology, grouped, with \
-         SU_Code, Host Type, Material and the totals of Net Area, Net Volume and Count. `template` \"stone_schedule\" makes a live \
+         SU_Code, Host Type, Material and the totals of Net Area, Net Volume and Count. `starter: decay-summary` makes \
+         Decay Summary (surveydecay), one row per condition and severity. It totals the area on exposed Parts, the estimated \
+         volume (blank where a depth is missing) and the number of classified survey areas. `template` \"stone_schedule\" makes a live \
          schedule of Stone survey items with their campaign, host, face, condition, severity, area, perimeter and count. \
          `name` gives it another name; custom `filters` \
          narrow the stones shown. Calling the preset again opens the saved schedule with its current settings",

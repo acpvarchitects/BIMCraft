@@ -64,6 +64,27 @@ pub struct LegendRow {
     pub color: [u8; 3],
     pub count: usize,
     pub area: f64,
+    pub(crate) decay: Option<DecayGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DecayGroup {
+    pub condition: String,
+    pub severity: Option<u8>,
+    pub volume_mm3: Option<f64>,
+}
+
+/// A scheme rather than an element field. Parentheses are forbidden in project parameter names,
+/// so a parameter named "Decay Summary" can never take over this fill, even after a later edit.
+pub(crate) const DECAY_FILL: &str = bimcraft_i18n::msg!("Decay Summary (Parts)");
+
+/// Colour fill choices for the command, the view and its template.
+pub fn fields(m: &Model, category: &str) -> Vec<String> {
+    let mut names: Vec<_> = crate::schedule::fields(m, category).into_iter().map(|(name, _)| name).collect();
+    if category == "surveyarea" {
+        names.push(DECAY_FILL.into());
+    }
+    names
 }
 
 /// Colour `slot` of the palette, of [`SLOTS`]: a hue seven steps of 15 degrees on from the last, so neighbours are far
@@ -152,6 +173,10 @@ fn is_severity(by: &str) -> bool {
 }
 
 impl ColourFill {
+    pub(crate) fn is_decay_summary(&self, category: &str) -> bool {
+        category == "surveyarea" && self.by == DECAY_FILL
+    }
+
     /// What's wrong with it, if anything, as category `category`'s of view `who`: a field's name, no more colours than one
     /// holds, a legend's corner within the model's reach. That the field is one the category has is the command's to check:
     /// a field no element holds colours every one as not set.
@@ -159,9 +184,11 @@ impl ColourFill {
         if self.by.trim().is_empty() || self.by.chars().count() > MAX_TEXT {
             return Err(format!("{who}: its colour fill of {category} goes by a field's name, 1 to {MAX_TEXT} characters"));
         }
-        if self.colors.len() > MAX_COLOURS || self.colors.keys().any(|k| k.chars().count() > MAX_TEXT) {
+        // An observation's value adds " · " and one grade to the custom condition.
+        let max_key = if self.is_decay_summary(category) { MAX_TEXT + 4 } else { MAX_TEXT };
+        if self.colors.len() > MAX_COLOURS || self.colors.keys().any(|k| k.chars().count() > max_key) {
             return Err(format!(
-                "{who}: its colour fill of {category} chooses up to {MAX_COLOURS} colours, each for a value of up to {MAX_TEXT} characters"
+                "{who}: its colour fill of {category} chooses up to {MAX_COLOURS} colours, each for a value of up to {max_key} characters"
             ));
         }
         if let Some(p) = self.legend
@@ -263,11 +290,18 @@ impl ColourFill {
 /// value each holds: every one in the project, so that a value's colour is the same in every view.
 pub fn coloured(m: &Model, category: &str, fill: &ColourFill) -> BTreeMap<Id, (Option<String>, [u8; 3])> {
     let mut rooms = None;
+    let measured = fill.is_decay_summary(category).then(|| m.derived.decay_summary.get(m));
     let held: Vec<(Id, Option<String>)> = m
         .elements
         .iter()
         .filter(|(_, e)| super::category_of(m, e) == category)
-        .map(|(id, e)| (*id, fill.value(m, *id, e, &mut rooms)))
+        .map(|(id, e)| {
+            let value = match &measured {
+                Some(observations) => observations.rows.get(id).map(|row| row.value()),
+                None => fill.value(m, *id, e, &mut rooms),
+            };
+            (*id, value)
+        })
         .collect();
     let values: BTreeSet<String> = held.iter().filter_map(|(_, v)| v.clone()).collect();
     let colours = fill.colours(&values);
@@ -283,19 +317,42 @@ pub fn coloured(m: &Model, category: &str, fill: &ColourFill) -> BTreeMap<Id, (O
 /// in the order [`ColourFill::place`] gives, with its colour, how many hold it and their area.
 pub fn legend(m: &Model, category: &str, fill: &ColourFill, ids: &BTreeSet<Id>) -> Vec<LegendRow> {
     let all = coloured(m, category, fill);
+    let measured = fill.is_decay_summary(category).then(|| m.derived.decay_summary.get(m));
     let mut rows: BTreeMap<Option<String>, LegendRow> = BTreeMap::new();
     for id in ids {
         let Some((value, color)) = all.get(id) else { continue };
-        let area = match m.elements.get(*id) {
-            Some(Element::SurveyArea(a)) => m.survey_resolved(a).net,
-            _ => 0.0,
+        let observation = match &measured {
+            Some(observations) => {
+                let Some(row) = observations.rows.get(id) else { continue };
+                Some(row)
+            }
+            None => None,
         };
-        let row = rows.entry(value.clone()).or_insert_with(|| LegendRow { value: value.clone(), color: *color, count: 0, area: 0.0 });
+        let row = rows.entry(value.clone()).or_insert_with(|| LegendRow {
+            value: value.clone(),
+            color: *color,
+            count: 0,
+            area: 0.0,
+            decay: observation.map(|o| DecayGroup { condition: o.condition.clone(), severity: o.severity, volume_mm3: Some(0.0) }),
+        });
         row.count += 1;
-        row.area += area;
+        if let (Some(group), Some(o)) = (&mut row.decay, observation) {
+            row.area += o.area_mm2;
+            group.volume_mm3 = group.volume_mm3.zip(o.volume_mm3).map(|(sum, volume)| sum + volume);
+        } else if let Some(Element::SurveyArea(a)) = m.elements.get(*id) {
+            row.area += m.survey_resolved(a).net;
+        }
     }
     let mut out: Vec<LegendRow> = rows.into_values().collect();
     out.sort_by(|a, b| {
+        if let (Some(x), Some(y)) = (&a.decay, &b.decay) {
+            return x
+                .condition
+                .to_lowercase()
+                .cmp(&y.condition.to_lowercase())
+                .then_with(|| x.condition.cmp(&y.condition))
+                .then_with(|| x.severity.unwrap_or(u8::MAX).cmp(&y.severity.unwrap_or(u8::MAX)));
+        }
         let (p, q) = (ColourFill::place(&a.value), ColourFill::place(&b.value));
         p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then_with(|| crate::schedule::natural_text(&p.2, &q.2))
     });

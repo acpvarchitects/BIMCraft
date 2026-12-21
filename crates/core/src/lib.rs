@@ -84,6 +84,10 @@ mod curtain_shape_tests;
 mod curtain_tests;
 pub mod curves;
 pub mod decay;
+#[cfg(test)]
+mod decay_legend_tests;
+#[cfg(test)]
+mod decay_summary_tests;
 pub mod demand;
 pub mod derived;
 pub mod dims;

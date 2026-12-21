@@ -151,20 +151,69 @@ fn plan_fill(m: &Model, view: Id) -> Option<(ColourFill, P2)> {
     Some((fill, corner))
 }
 
-/// A legend's title and the name of each of its rows, as it letters them.
-fn lettered(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow]) -> (String, Vec<String>) {
-    let none = m.language.word(msg!("None")).to_string();
-    let names = rows.iter().map(|r| r.value.as_deref().map_or_else(|| none.clone(), |v| m.language.word(v).to_string())).collect();
-    (m.language.word(&fill.by).to_string(), names)
+/// Keep the same column widths for fitting, dragging and drawing. The usual fill has
+/// just a title and names. A decay legend also aligns three columns of quantities.
+struct Lettering {
+    lines: Vec<[String; 4]>,
+    widths: [f32; 4],
+}
+
+fn lettered(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f32) -> Lettering {
+    let title = m.language.word(&fill.by).to_string();
+    let mut lines = vec![[title, String::new(), String::new(), String::new()]];
+    if rows.first().is_some_and(|row| row.decay.is_some()) {
+        lines[0][1] = m.language.word(msg!("Area")).into();
+        lines[0][2] = m.language.word(msg!("Estimated Volume")).into();
+        lines[0][3] = m.language.word(msg!("Count")).into();
+    }
+    for r in rows {
+        let Some(group) = &r.decay else {
+            let name = m.language.word(r.value.as_deref().unwrap_or(msg!("None")));
+            lines.push([name.into(), String::new(), String::new(), String::new()]);
+            continue;
+        };
+        let condition = m.language.word(&group.condition);
+        let severity = m.language.word(msg!("Severity"));
+        let grade = group.severity.map_or_else(|| "—".into(), |n| n.to_string());
+        let (area, unit) = m.display.area(m.units, r.area);
+        let volume = group.volume_mm3.map_or_else(
+            || "—".into(),
+            |v| {
+                let (value, unit) = m.display.volume(m.units, v);
+                format!("{value:.3} {unit}")
+            },
+        );
+        lines.push([format!("{condition} · {severity} {grade}"), format!("{area:.2} {unit}"), volume, r.count.to_string()]);
+    }
+    let mut widths = [0.0_f32; 4];
+    for (n, line) in lines.iter().enumerate() {
+        for (i, cell) in line.iter().enumerate() {
+            if cell.is_empty() {
+                continue;
+            }
+            let inset = if i > 0 {
+                14.0 * k
+            } else if n > 0 {
+                30.0 * k
+            } else {
+                0.0
+            };
+            widths[i] = widths[i].max(font::width(cell, 10.0 * k) + inset);
+        }
+    }
+    Lettering { lines, widths }
+}
+
+impl Lettering {
+    fn size(&self, k: f32) -> (f32, f32) {
+        (self.widths.iter().sum::<f32>() + 16.0 * k, (16.0 + 18.0 * self.lines.len() as f32) * k)
+    }
 }
 
 /// How wide and tall a legend of `rows` is, px, laid out at `k` (annotation's size, held to 1 to 2).
 fn size(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f32) -> (f32, f32) {
     let k = k.clamp(1.0, 2.0);
-    let (pad, text, pitch, swatch) = (8.0 * k, 10.0 * k, 18.0 * k, 22.0 * k);
-    let (title, names) = lettered(m, fill, rows);
-    let widest = names.iter().map(|t| font::width(t, text)).fold(0.0, f32::max);
-    ((swatch + pad + widest).max(font::width(&title, text)) + 2.0 * pad, 2.0 * pad + pitch * (rows.len() + 1) as f32)
+    lettered(m, fill, rows, k).size(k)
 }
 
 /// The box section or elevation `view`'s legends take, in its own mm, at `scale` px per mm with annotation laid out at `k`:
@@ -261,25 +310,34 @@ pub fn legend_corner(m: &Model, view: Id, d: &Drawing, (x, y): (f32, f32)) -> P2
 fn key(d: &mut Drawing, m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], (x, y): (f32, f32)) {
     let k = d.k.clamp(1.0, 2.0);
     let (pad, text, pitch, swatch) = (8.0 * k, 10.0 * k, 18.0 * k, (22.0 * k, 12.0 * k));
-    let (title, names) = lettered(m, fill, rows);
-    let (width, height) = size(m, fill, rows, d.k);
+    let lettering = lettered(m, fill, rows, k);
+    let (width, height) = lettering.size(k);
     let frame = vec![(x, y), (x + width, y), (x + width, y + height), (x, y + height)];
     // The view's own, no element's: nothing a click picks.
     d.own(None);
     d.part(Part::Projection);
     d.push(Prim::Fill { rings: vec![frame.clone()], color: PAPER });
     d.push(Prim::Line { pts: frame, width: k, color: INK, dash: None, closed: true });
-    // Lettering is laid out about its middle: each text from its left end.
-    let left = |d: &mut Drawing, t: &str, x: f32, y: f32| d.text(t, (x + font::width(t, text) / 2.0, y), text, INK);
-    left(d, &title, x + pad, y + pad + pitch / 2.0);
-    for (n, (row, name)) in rows.iter().zip(&names).enumerate() {
+    let line = |d: &mut Drawing, cells: &[String; 4], inset: f32, mid: f32| {
+        let mut edge = x + pad;
+        for (i, (cell, width)) in cells.iter().zip(lettering.widths).enumerate() {
+            edge += width;
+            if !cell.is_empty() {
+                let half = font::width(cell, text) / 2.0;
+                let centre = if i == 0 { x + pad + inset + half } else { edge - half };
+                d.text(cell, (centre, mid), text, INK);
+            }
+        }
+    };
+    line(d, &lettering.lines[0], 0.0, y + pad + pitch / 2.0);
+    for (n, (row, cells)) in rows.iter().zip(lettering.lines.iter().skip(1)).enumerate() {
         let mid = y + pad + pitch * (n as f32 + 1.5);
         let (sx, sy) = (x + pad, mid - swatch.1 / 2.0);
         let ring = vec![(sx, sy), (sx + swatch.0, sy), (sx + swatch.0, sy + swatch.1), (sx, sy + swatch.1)];
         let [r, g, b] = row.color;
         d.push(Prim::Fill { rings: vec![ring.clone()], color: Rgb(r, g, b) });
         d.push(Prim::Line { pts: ring, width: k, color: INK, dash: None, closed: true });
-        left(d, name, sx + swatch.0 + pad, mid);
+        line(d, cells, swatch.0 + pad, mid);
     }
     d.own(None);
 }

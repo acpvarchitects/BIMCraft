@@ -9644,10 +9644,15 @@ impl BimApp {
                 Err(e) => {
                     ui.label(e);
                 }
-                Ok(t) if t.rows.is_empty() => {
-                    ui.label(RichText::new(tf("No rows yet: the {} is empty.", &[&name.to_lowercase()])).color(pal().muted));
-                }
                 Ok(table) => {
+                    for note in &table.notes {
+                        ui.label(RichText::new(note).color(pal().muted));
+                        ui.add_space(4.0);
+                    }
+                    if table.rows.is_empty() {
+                        ui.label(RichText::new(tf("No rows yet: the {} is empty.", &[&name.to_lowercase()])).color(pal().muted));
+                        return;
+                    }
                     let (units, decimals, signs) =
                         (self.session.model.units, self.session.model.decimals, self.session.model.signs.clone());
                     let show_units = self.show_units;
@@ -9674,11 +9679,6 @@ impl BimApp {
                         Some(true) => Some(style.visuals.selection.bg_fill.gamma_multiply(0.5)),
                         _ => (row % 2 == 1).then_some(style.visuals.faint_bg_color),
                     };
-                    // What its cells don't say: the parts in conflict it lists, which measure nothing.
-                    for note in &table.notes {
-                        ui.label(RichText::new(note).color(pal().muted));
-                        ui.add_space(4.0);
-                    }
                     // One click target for a whole visible row, laid over its cells once the table's width is known:
                     // text, a blank cell, a gap between columns and the strip past the last column all pick the row.
                     let mut rows: Vec<(Rect, Vec<Id>)> = Vec::new();
