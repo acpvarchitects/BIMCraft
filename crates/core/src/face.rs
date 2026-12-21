@@ -988,10 +988,12 @@ impl Model {
                 }
                 shafts.sort_unstable();
                 shafts.dedup();
-                openings.extend(shafts.iter().filter_map(|s| match self.elements.get(*s) {
-                    Some(Element::Shaft(sh)) => Some(sh.boundary.clone()),
-                    _ => None,
-                }));
+                // An opening inside a shaft leaves a slab island. Use the same cut as the solid.
+                for shaft in shafts {
+                    if let Some(Element::Shaft(sh)) = self.elements.get(shaft) {
+                        openings.extend(Self::shaft_cut_rings(sh));
+                    }
+                }
                 let (voids, _) = self.cutters(id, self.guid(id));
                 openings.extend(voids.iter().filter_map(|v| void_on(&surface, v)));
                 // Its own openings are what a floor's or a roof's pieces leave out (the shafts and voids are cut from them

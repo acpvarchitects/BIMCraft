@@ -1,9 +1,11 @@
 //! Properties for an area or drawn item on a surveyed face.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 use bimcraft_core::decay::Decay;
 use bimcraft_core::model::{Element, Guid, Id, Model};
+use bimcraft_core::survey_area::parts::{self, Breakdown};
 use bimcraft_core::survey_area::{MAX_NOTE, MAX_PHOTOS, SEVERITY, SurveyArea, SurveyKind, photo_path};
 use egui::{Button, ComboBox, Context, Ui};
 use serde_json::{Map, Value, json};
@@ -12,9 +14,27 @@ use crate::lang::{t, tf};
 use crate::properties::{grid, link};
 use crate::{BimApp, Status};
 
+struct PartCoverage {
+    breakdown: Breakdown,
+    cut_reasons: Vec<Option<String>>,
+}
+
+struct SurveyPartCache {
+    model: Weak<Model>,
+    area: Id,
+    coverage: Option<Result<PartCoverage, String>>,
+}
+
+fn part_quantity((value, unit): (f64, &str), precision: usize) -> String {
+    let step = 10_f64.powi(-(precision as i32));
+    if value > 0.0 && value < step { format!("<{step:.precision$} {unit}") } else { format!("{value:.precision$} {unit}") }
+}
+
 impl BimApp {
     pub(crate) fn survey_properties(&mut self, ui: &mut Ui, model: &Model, id: Id, area: &SurveyArea) {
         let mut fields = Map::new();
+        let mut depth_parse_failed = false;
+        let mut depth_pending = false;
         let element = model.guid(id);
         let (edit, delete) = ui.horizontal_wrapped(|ui| (ui.button(t("Edit Boundary")).clicked(), ui.button(t("Delete")).clicked())).inner;
         grid(ui, ("survey-properties", element), |ui| {
@@ -61,14 +81,19 @@ impl BimApp {
 
             let label = ui.label(t("Depth"));
             let depth = area.depth.map_or_else(String::new, |d| model.field(d));
-            if let Some(typed) = self.field(ui, id, "survey-depth", depth, label.id, t("None")) {
+            let key = "survey-depth";
+            if let Some(typed) = self.field(ui, id, key, depth.clone(), label.id, t("None")) {
                 if typed.trim().is_empty() {
                     fields.insert("depth".into(), Value::Null);
                 } else if let Some(depth) = model.units.parse(&typed) {
                     fields.insert("depth".into(), json!(depth));
                 } else {
-                    self.status = Status { text: t("Enter a length in the project's units.").into(), error: true, folders: Vec::new() };
+                    depth_parse_failed = true;
                 }
+            } else {
+                // The shared field editor retains its draft while it has focus.
+                let draft = ui.make_persistent_id(("field", id, key));
+                depth_pending = ui.data(|data| data.get_temp::<String>(draft)).is_some_and(|typed| typed != depth);
             }
             ui.end_row();
 
@@ -86,16 +111,43 @@ impl BimApp {
         if let Some(photos) = self.survey_photos(ui, model, element, &area.photos) {
             fields.insert("photos".into(), json!(photos));
         }
-        if !fields.is_empty() {
+        let edit_rejected = !fields.is_empty() && {
             fields.insert("id".into(), json!(id));
-            self.run("survey_area", Value::Object(fields));
+            self.run("survey_area", Value::Object(fields)).is_none()
+        };
+        if depth_parse_failed {
+            self.status = Status { text: t("Enter a length in the project's units.").into(), error: true, folders: Vec::new() };
         }
         if edit {
             self.edit_face_sketch(id);
         } else if delete {
             self.delete_elements(vec![id]);
         }
-        self.survey_quantities(ui, model, id, area);
+        // Focus may move away on the press or the release. Hold the rejection through the release frame.
+        let rejected_at = ui.make_persistent_id(("survey-edit-rejected", element));
+        let frame = ui.ctx().cumulative_frame_nr();
+        let until = frame.saturating_add(u64::from(ui.input(|input| input.pointer.primary_down())));
+        let cut_blocked = ui.data_mut(|data| {
+            let blocked = edit_rejected || depth_parse_failed || data.get_temp::<u64>(rejected_at).is_some_and(|until| until >= frame);
+            if blocked {
+                data.insert_temp(rejected_at, until);
+            }
+            blocked
+        });
+        let model = Arc::clone(&self.session.model);
+        if let Some(Element::SurveyArea(area)) = model.elements.get(id) {
+            self.survey_quantities(ui, &model, id, area);
+            if let Some(part) = self.survey_part_breakdown(ui, &model, id, area)
+                && !cut_blocked
+            {
+                if depth_pending {
+                    self.status =
+                        Status { text: t("Finish editing Depth before cutting a Part.").into(), error: true, folders: Vec::new() };
+                } else {
+                    self.run("cut_survey_part", json!({"id": id, "part": part}));
+                }
+            }
+        }
     }
 
     fn survey_item_kind(&mut self, ui: &mut Ui, id: Id, element: Guid, kind: &SurveyKind, fields: &mut Map<String, Value>) {
@@ -228,6 +280,68 @@ impl BimApp {
         if let Some(conflict) = values["conflict"].as_str() {
             ui.colored_label(crate::style::pal().error, conflict);
         }
+    }
+
+    fn survey_part_breakdown(&mut self, ui: &mut Ui, model: &Arc<Model>, id: Id, area: &SurveyArea) -> Option<Id> {
+        if !area.kind.is_area() {
+            return None;
+        }
+        let cache_id = ui.make_persistent_id("survey-part-breakdown");
+        let previous = ui.data(|data| data.get_temp::<Arc<SurveyPartCache>>(cache_id));
+        let cached = match previous {
+            Some(cached) if cached.area == id && std::ptr::eq(cached.model.as_ptr(), Arc::as_ptr(model)) => cached,
+            _ => {
+                let coverage = (!model.parts_of(area.host).is_empty()).then(|| {
+                    let breakdown = parts::measure(model, area)?;
+                    let cut_reasons = breakdown.shares.iter().map(|share| parts::cut_reason(model, area, &breakdown, share.part)).collect();
+                    Ok(PartCoverage { breakdown, cut_reasons })
+                });
+                let cached = Arc::new(SurveyPartCache { model: Arc::downgrade(model), area: id, coverage });
+                ui.data_mut(|data| data.insert_temp(cache_id, Arc::clone(&cached)));
+                cached
+            }
+        };
+        let coverage = cached.coverage.as_ref()?;
+        ui.separator();
+        ui.strong(t("Part Breakdown"));
+        let coverage = match coverage {
+            Ok(coverage) => coverage,
+            Err(reason) => {
+                ui.label(t("Part breakdown is unavailable for this survey area."));
+                ui.weak(t(reason));
+                return None;
+            }
+        };
+        let mut cut_part = None;
+        for (share, reason) in coverage.breakdown.shares.iter().zip(&coverage.cut_reasons) {
+            ui.push_id(share.part, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if link(ui, model, share.part) {
+                        self.selection = vec![share.part];
+                    }
+                    ui.label(part_quantity(model.units.area(share.area_mm2), 2));
+                    let button = ui.add_enabled(reason.is_none(), Button::new(t("Cut Part")).small());
+                    let button = if let Some(reason) = reason {
+                        button.on_disabled_hover_text(t(reason))
+                    } else if area.depth.is_some() {
+                        button.on_hover_text(t("Separate a piece to the survey depth."))
+                    } else {
+                        button.on_hover_text(t("Separate a piece through the full Part thickness."))
+                    };
+                    if button.clicked() {
+                        cut_part = Some(share.part);
+                    }
+                });
+                if let Some(volume) = share.volume_mm3 {
+                    ui.weak(tf("Estimated Volume {}", &[&part_quantity(model.units.volume(volume), 3)]));
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Uncovered Area"));
+            ui.label(part_quantity(model.units.area(coverage.breakdown.uncovered_mm2), 2));
+        });
+        cut_part
     }
 
     fn survey_photos(&mut self, ui: &mut Ui, model: &Model, element: Guid, photos: &[String]) -> Option<Vec<String>> {
