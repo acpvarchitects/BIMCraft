@@ -62,12 +62,12 @@ impl RevisionSnapshot {
         }
     }
 
-    /// Drops the stamps of the elements that went: `left` gives, for a chunk's key, how many elements it holds still and
-    /// whether an id is among them; none where the chunk is gone. A column that lost none stays shared.
-    pub(super) fn retain<F: Fn(Id) -> bool>(&mut self, left: impl Fn(Id) -> Option<(usize, F)>) {
+    /// Drops the stamps of the elements that went: `left` gives, for a chunk's key, whether an id is in it still; none where
+    /// the chunk is gone. A column that lost none stays shared.
+    pub(super) fn retain<F: Fn(Id) -> bool>(&mut self, left: impl Fn(Id) -> Option<F>) {
         self.chunks.retain(|key, column| {
-            let Some((len, holds)) = left(*key) else { return false };
-            if column.len() != len {
+            let Some(holds) = left(*key) else { return false };
+            if column.iter().any(|(id, _)| !holds(*id)) {
                 *column = Arc::new(column.iter().filter(|(id, _)| holds(*id)).copied().collect());
             }
             true

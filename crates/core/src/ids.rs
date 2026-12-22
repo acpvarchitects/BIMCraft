@@ -574,7 +574,7 @@ impl Elements {
         self.touch_all();
         self.len -= gone.len();
         let chunks = &self.chunks;
-        self.revisions.retain(|key| chunks.get(&key).map(|c| (c.len(), move |id: Id| c.contains_key(&id))));
+        self.revisions.retain(|key| chunks.get(&key).map(|c| move |id: Id| c.contains_key(&id)));
         if gone.len() > self.len {
             // Fewer stay than go: the index made again is less work than taking each out of it.
             let mut ids: BTreeMap<u16, HashMap<Guid, Id>> = BTreeMap::new();
