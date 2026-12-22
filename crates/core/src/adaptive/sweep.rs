@@ -9,6 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use serde::{Deserialize, Serialize};
 
+use super::chain::JOIN_TOL;
 use super::frame::{EPS, fallback, norm, unit};
 use super::geometry::{BUDGET, MAX_VERTICES, Mesh, cap};
 use crate::geom::{self, P2};
@@ -81,66 +82,69 @@ pub fn section_profile(name: &str, section: &str) -> Result<LoadedProfile, Strin
     Ok(LoadedProfile { name: name.into(), rings })
 }
 
-impl LoadedProfile {
-    /// Its loops as plan points.
-    fn loops(&self) -> Vec<Vec<P2>> {
-        self.rings.iter().map(|r| r.iter().map(|q| P2(q[0], q[1])).collect()).collect()
-    }
+/// Loops `rings` as plan points.
+fn loops(rings: &[Vec<[f64; 2]>]) -> Vec<Vec<P2>> {
+    rings.iter().map(|r| r.iter().map(|q| P2(q[0], q[1])).collect()).collect()
+}
 
+impl LoadedProfile {
     /// The rules for a profile: a name, and one to [`MAX_RINGS`] loops of three to [`MAX_RING_POINTS`] points each and
     /// [`MAX_PROFILE_POINTS`] in all, in range, each enclosing an area and crossing neither itself nor another, the loop of the
     /// most area its outline and the others holes inside it, none inside another.
     pub fn check(&self) -> Result<(), String> {
-        let who = format!("Profile `{}`", self.name);
         if self.name.trim().is_empty() || self.name.chars().count() > 128 {
             return Err("A loaded profile needs a name, of at most 128 characters".into());
         }
-        if self.rings.is_empty() || self.rings.len() > MAX_RINGS {
-            return Err(format!("{who} has {} loops: give it its outline, and at most {} holes", self.rings.len(), MAX_RINGS - 1));
-        }
-        for ring in &self.rings {
-            if ring.len() < 3 || ring.len() > MAX_RING_POINTS {
-                return Err(format!("{who} has a loop of {} points: give each loop 3 to {MAX_RING_POINTS}", ring.len()));
-            }
-            if ring.iter().flatten().any(|v| !v.is_finite() || v.abs() > MAX_SIZE) {
-                return Err(format!("{who} has a point that is not a number or is more than {MAX_SIZE} mm out"));
-            }
-        }
-        let points: usize = self.rings.iter().map(Vec::len).sum();
-        if points > MAX_PROFILE_POINTS {
-            return Err(format!("{who} has {points} points in its loops: give it at most {MAX_PROFILE_POINTS}"));
-        }
-        let loops = self.loops();
-        for l in &loops {
-            if geom::area(l).abs() < 1e-6 {
-                return Err(format!("{who} has a loop that encloses no area"));
-            }
-        }
-        let edges: Vec<(usize, usize, P2, P2)> =
-            loops.iter().enumerate().flat_map(|(r, l)| (0..l.len()).map(move |i| (r, i, l[i], l[(i + 1) % l.len()]))).collect();
-        for (k, &(r, i, a, b)) in edges.iter().enumerate() {
-            for &(s, j, c, d) in &edges[k + 1..] {
-                let n = loops[r].len();
-                let neighbours = r == s && (j == (i + 1) % n || i == (j + 1) % n);
-                if !neighbours && segments_meet(a, b, c, d) {
-                    return Err(format!("{who}'s loops cross or touch: give it an outline and holes that stay apart"));
-                }
-            }
-        }
-        // Apart, a loop is inside another where any of its points is: each must be inside the outline and no other.
-        let outer = (0..loops.len()).max_by(|a, b| geom::area(&loops[*a]).abs().total_cmp(&geom::area(&loops[*b]).abs()));
-        for (k, l) in loops.iter().enumerate() {
-            let (Some(o), Some(&p)) = (outer, l.first()) else { continue };
-            if k != o && (!geom::contains(&loops[o], p) || loops.iter().enumerate().any(|(j, h)| j != o && j != k && geom::contains(h, p)))
-            {
-                return Err(format!(
-                    "{who} has a loop that is no hole in its outline: give it one outline, its loop of the most area, and holes \
-                     inside it, none inside another"
-                ));
-            }
-        }
-        Ok(())
+        check_rings(&format!("Profile `{}`", self.name), &self.rings)
     }
+}
+
+/// The rules of [`LoadedProfile::check`] for loops `rings`, the messages naming them as `who`.
+fn check_rings(who: &str, rings: &[Vec<[f64; 2]>]) -> Result<(), String> {
+    if rings.is_empty() || rings.len() > MAX_RINGS {
+        return Err(format!("{who} has {} loops: give it its outline, and at most {} holes", rings.len(), MAX_RINGS - 1));
+    }
+    for ring in rings {
+        if ring.len() < 3 || ring.len() > MAX_RING_POINTS {
+            return Err(format!("{who} has a loop of {} points: give each loop 3 to {MAX_RING_POINTS}", ring.len()));
+        }
+        if ring.iter().flatten().any(|v| !v.is_finite() || v.abs() > MAX_SIZE) {
+            return Err(format!("{who} has a point that is not a number or is more than {MAX_SIZE} mm out"));
+        }
+    }
+    let points: usize = rings.iter().map(Vec::len).sum();
+    if points > MAX_PROFILE_POINTS {
+        return Err(format!("{who} has {points} points in its loops: give it at most {MAX_PROFILE_POINTS}"));
+    }
+    let loops = loops(rings);
+    for l in &loops {
+        if geom::area(l).abs() < 1e-6 {
+            return Err(format!("{who} has a loop that encloses no area"));
+        }
+    }
+    let edges: Vec<(usize, usize, P2, P2)> =
+        loops.iter().enumerate().flat_map(|(r, l)| (0..l.len()).map(move |i| (r, i, l[i], l[(i + 1) % l.len()]))).collect();
+    for (k, &(r, i, a, b)) in edges.iter().enumerate() {
+        for &(s, j, c, d) in &edges[k + 1..] {
+            let n = loops[r].len();
+            let neighbours = r == s && (j == (i + 1) % n || i == (j + 1) % n);
+            if !neighbours && segments_meet(a, b, c, d) {
+                return Err(format!("{who}'s loops cross or touch: give it an outline and holes that stay apart"));
+            }
+        }
+    }
+    // Apart, a loop is inside another where any of its points is: each must be inside the outline and no other.
+    let outer = (0..loops.len()).max_by(|a, b| geom::area(&loops[*a]).abs().total_cmp(&geom::area(&loops[*b]).abs()));
+    for (k, l) in loops.iter().enumerate() {
+        let (Some(o), Some(&p)) = (outer, l.first()) else { continue };
+        if k != o && (!geom::contains(&loops[o], p) || loops.iter().enumerate().any(|(j, h)| j != o && j != k && geom::contains(h, p))) {
+            return Err(format!(
+                "{who} has a loop that is no hole in its outline: give it one outline, its loop of the most area, and holes \
+                 inside it, none inside another"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whether segments a–b and c–d share a point.
@@ -157,30 +161,37 @@ fn segments_meet(a: P2, b: P2, c: P2, d: P2) -> bool {
         || geom::dist_to_segment(b, c, d) < tol
 }
 
-/// The solid profile `rings` (an outline, then holes) makes carried along a path through `stations` (each a point and the up
-/// there), round to the first again when `closed`. At each station the profile stands square to the path (halfway round a
-/// turn, widened across the turn so the two pieces meet as a mitre), its y along the up laid square to the path and its x
-/// across, x = y × along; an open path's ends are capped. Its vertices are each loop's points station by station.
-pub fn sweep(stations: &[(P3, P3)], closed: bool, rings: &[Vec<[f64; 2]>]) -> Result<Mesh, String> {
+/// Where a sweep stands its profile at a station of its path: the station's point, the way the path runs there (halfway round a
+/// turn), the profile's x across the path and its y up it, and at a turn the way across the turn and how much wider the profile
+/// is there.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Axes {
+    pub origin: P3,
+    pub along: P3,
+    pub x: P3,
+    pub y: P3,
+    turn: Option<P3>,
+    wider: f64,
+}
+
+impl Axes {
+    /// Profile point `q` where this station puts it: stretched across a turn, so the two pieces meet as a mitre.
+    fn place(&self, q: P2) -> P3 {
+        let p = add(add(self.origin, mul(self.x, q.0)), mul(self.y, q.1));
+        match self.turn {
+            Some(b) => add(p, mul(b, dot(sub(p, self.origin), b) * (self.wider - 1.))),
+            None => p,
+        }
+    }
+}
+
+/// The axes a sweep along a path through `stations` (each a point and the up there), round to the first again when `closed`,
+/// stands its profile in at each station: square to the path (halfway round a turn, widened across the turn so the two pieces
+/// meet as a mitre), its y along the up laid square to the path ([`ups`]) and its x across, x = y × along.
+pub(super) fn axes(stations: &[(P3, P3)], closed: bool) -> Result<Vec<Axes>, String> {
     let n = stations.len();
     if n < 2 || (closed && n < 3) {
         return Err("A sweep's path needs two points, or three when it is closed".into());
-    }
-    if n * rings.iter().map(Vec::len).sum::<usize>() > MAX_VERTICES {
-        return Err(BUDGET.into());
-    }
-    let mut loops: Vec<Vec<P2>> = rings.iter().map(|r| r.iter().map(|q| P2(q[0], q[1])).collect()).collect();
-    let Some(outer) = (0..loops.len()).max_by(|a, b| geom::area(&loops[*a]).abs().total_cmp(&geom::area(&loops[*b]).abs())) else {
-        return Err("A sweep's profile has no outline".into());
-    };
-    // The outline counter-clockwise and its holes clockwise, so every face looks out of the solid.
-    for (k, l) in loops.iter_mut().enumerate() {
-        if (geom::area(l) > 0.) != (k == outer) {
-            l.reverse();
-        }
-    }
-    if !closed && loops.len() > 1 {
-        return Err("An open path can't carry a profile with holes yet: close the path, or load a profile without holes".into());
     }
     // Each station's origin, the way the path runs there (halfway round a turn), the way across the turn and how much wider
     // the profile is there.
@@ -217,23 +228,45 @@ pub fn sweep(stations: &[(P3, P3)], closed: bool, rings: &[Vec<[f64; 2]>]) -> Re
         })
         .collect();
     let ups = ups(&points, &alongs, &given, closed);
-    // Each station's axes: its origin, across, up, the way across the turn and how much wider it is there.
-    let axes: Vec<(P3, P3, P3, Option<P3>, f64)> =
-        runs.iter().zip(&ups).map(|(&(p, along, turn, wider), &up)| (p, cross(up, along), up, turn, wider)).collect();
-    let place = |k: usize, q: P2| {
-        let (o, x, y, turn, wider) = axes[k];
-        let p = add(add(o, mul(x, q.0)), mul(y, q.1));
-        match turn {
-            Some(b) => add(p, mul(b, dot(sub(p, o), b) * (wider - 1.))),
-            None => p,
-        }
+    Ok(runs
+        .iter()
+        .zip(&ups)
+        .map(|(&(origin, along, turn, wider), &up)| Axes { origin, along, x: cross(up, along), y: up, turn, wider })
+        .collect())
+}
+
+/// The solid profile `rings` (an outline, then holes) makes carried along a path through `stations` (each a point and the up
+/// there), round to the first again when `closed`. At each station the profile stands square to the path (halfway round a
+/// turn, widened across the turn so the two pieces meet as a mitre), its y along the up laid square to the path and its x
+/// across, x = y × along ([`axes`]); an open path's ends are capped. Its vertices are each loop's points station by station.
+pub fn sweep(stations: &[(P3, P3)], closed: bool, rings: &[Vec<[f64; 2]>]) -> Result<Mesh, String> {
+    let n = stations.len();
+    if n < 2 || (closed && n < 3) {
+        return Err("A sweep's path needs two points, or three when it is closed".into());
+    }
+    if n * rings.iter().map(Vec::len).sum::<usize>() > MAX_VERTICES {
+        return Err(BUDGET.into());
+    }
+    let mut loops = loops(rings);
+    let Some(outer) = (0..loops.len()).max_by(|a, b| geom::area(&loops[*a]).abs().total_cmp(&geom::area(&loops[*b]).abs())) else {
+        return Err("A sweep's profile has no outline".into());
     };
+    // The outline counter-clockwise and its holes clockwise, so every face looks out of the solid.
+    for (k, l) in loops.iter_mut().enumerate() {
+        if (geom::area(l) > 0.) != (k == outer) {
+            l.reverse();
+        }
+    }
+    if !closed && loops.len() > 1 {
+        return Err("An open path can't carry a profile with holes yet: close the path, or load a profile without holes".into());
+    }
+    let axes = axes(stations, closed)?;
     let mut vertices = Vec::new();
     let mut faces = Vec::new();
     for l in &loops {
         let (base, m) = (vertices.len(), l.len());
-        for k in 0..n {
-            vertices.extend(l.iter().map(|q| place(k, *q)));
+        for a in &axes {
+            vertices.extend(l.iter().map(|q| a.place(*q)));
         }
         let at = |k: usize, j: usize| base + k * m + j;
         for k in 0..if closed { n } else { n - 1 } {
@@ -259,6 +292,158 @@ pub fn sweep(stations: &[(P3, P3)], closed: bool, rings: &[Vec<[f64; 2]>]) -> Re
         }
     }
     Mesh { vertices, faces, closed: true }.checked()
+}
+
+/// The surface an open profile, `line` (its points [x, y] as a profile's), makes carried along a path through `stations`, round
+/// to the first again when `closed`, standing at each station as [`sweep`] stands a profile: two triangles between each two of
+/// its points from each station to the next, and no caps.
+pub fn sweep_open(stations: &[(P3, P3)], closed: bool, line: &[[f64; 2]]) -> Result<Mesh, String> {
+    let (n, m) = (stations.len(), line.len());
+    if n < 2 || (closed && n < 3) {
+        return Err("A sweep's path needs two points, or three when it is closed".into());
+    }
+    if m < 2 {
+        return Err("An open section needs two points".into());
+    }
+    if n * m > MAX_VERTICES {
+        return Err(BUDGET.into());
+    }
+    let axes = axes(stations, closed)?;
+    let vertices: Vec<P3> = axes.iter().flat_map(|a| line.iter().map(|q| a.place(P2(q[0], q[1])))).collect();
+    let at = |k: usize, j: usize| k * m + j;
+    let mut faces = Vec::new();
+    for k in 0..if closed { n } else { n - 1 } {
+        let k2 = (k + 1) % n;
+        for j in 0..m - 1 {
+            faces.push([at(k, j), at(k, j + 1), at(k2, j + 1)]);
+            faces.push([at(k, j), at(k2, j + 1), at(k2, j)]);
+        }
+    }
+    Mesh { vertices, faces, closed: false }.checked()
+}
+
+/// How far off square to its rail a section drawn in the family may be: how far its points spread along the rail, as a share
+/// of its size across it (about three degrees).
+const SQUARE_TOL: f64 = 0.05;
+
+/// Section `points`, drawn in the family (a loop, or an open line when not `closed`), as the profile of a sweep along a path
+/// through `stations` (round to the first when `closed_path`): its points [x across, y up] in the axes the sweep stands its
+/// profile in where the path comes nearest the section's middle. On a piece of the path that is the nearer end's station, its
+/// up carried onto the way the piece runs ([`carry`]), as the piece sees its ends, so a section drawn anywhere along a straight
+/// piece reads the same; at a turn of the path, the piece of the two meeting there that it is square to. Refused when it isn't
+/// drawn square to the path there, or breaks a profile's rules (a loop of 3 to
+/// [`MAX_RING_POINTS`] points enclosing an area and not crossing itself; a line of 2 to as many that doesn't cross itself).
+pub(super) fn section(stations: &[(P3, P3)], closed_path: bool, points: &[P3], closed: bool) -> Result<Vec<[f64; 2]>, String> {
+    let least = if closed { 3 } else { 2 };
+    if points.len() > MAX_RING_POINTS {
+        return Err(format!(
+            "The section is drawn with {} points, and a sweep's section has at most {MAX_RING_POINTS}: draw it with fewer curves, \
+             or simpler ones",
+            points.len()
+        ));
+    }
+    if points.len() < least {
+        return Err(format!("The section has {} points: draw it with {least} or more", points.len()));
+    }
+    if points.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("The section has a point that is not a number".into());
+    }
+    let axes = axes(stations, closed_path)?;
+    let n = stations.len();
+    let middle = mul(points.iter().copied().fold([0.; 3], add), 1. / points.len() as f64);
+    // Each piece of the path, how far along it the point nearest the section's middle is, and how far that is from the middle.
+    let pieces: Vec<(usize, f64, f64)> = (0..if closed_path { n } else { n - 1 })
+        .map(|k| {
+            let (a, b) = (stations[k].0, stations[(k + 1) % n].0);
+            let ab = sub(b, a);
+            let length = dot(ab, ab);
+            let t = if length > 0. { (dot(sub(middle, a), ab) / length).clamp(0., 1.) } else { 0. };
+            (k, t, norm(sub(middle, add(a, mul(ab, t)))))
+        })
+        .collect();
+    let Some(closest) = pieces.iter().map(|p| p.2).min_by(f64::total_cmp) else {
+        return Err("A sweep's path needs two points".into());
+    };
+    // The section read on piece `k`, `t` along it: its points [across, up] and whether it is square to the piece; else why not.
+    let read = |k: usize, t: f64| -> Result<Vec<[f64; 2]>, String> {
+        let station = if t <= 0.5 { k } else { (k + 1) % n };
+        let Some(here) = axes.get(station) else {
+            return Err("A sweep's path needs two points".into());
+        };
+        let way = unit(sub(stations[(k + 1) % n].0, stations[k].0)).unwrap_or(here.along);
+        let y = carry(here.y, here.along, way);
+        let x = cross(y, way);
+        let mut drawn = Vec::with_capacity(points.len());
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in points {
+            let r = sub(*p, here.origin);
+            drawn.push([dot(r, x), dot(r, y)]);
+            let h = dot(r, way);
+            (low, high) = (low.min(h), high.max(h));
+        }
+        let (lo, hi) = drawn.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), q| {
+            ([lo[0].min(q[0]), lo[1].min(q[1])], [hi[0].max(q[0]), hi[1].max(q[1])])
+        });
+        let size = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+        let spread = high - low;
+        if !size.is_finite() || !spread.is_finite() || size <= EPS || spread > SQUARE_TOL * size {
+            return Err(format!(
+                "The section isn't square to the rail where it is drawn: its points spread {} mm along the rail, across a size of \
+                 {} mm. Draw it on a plane square to the rail",
+                round(spread),
+                round(size)
+            ));
+        }
+        Ok(drawn)
+    };
+    // The nearest piece; near a turn of the path, the pieces that pass within the section's own reach of its middle, nearest first,
+    // and of those the first the section is square to. So a section drawn at a turn may face either way, and a border drawn inside
+    // a corner, its middle on the other leg, is read on the leg it is square to.
+    let reach = points.iter().map(|p| norm(sub(*p, middle))).fold(0., f64::max);
+    let mut near: Vec<(usize, f64, f64)> = pieces.into_iter().filter(|p| p.2 <= closest + JOIN_TOL.max(reach)).collect();
+    near.sort_by(|a, b| a.2.total_cmp(&b.2));
+    let mut why = None;
+    let mut found = None;
+    for (k, t, _) in near {
+        match read(k, t) {
+            Ok(d) => {
+                found = Some(d);
+                break;
+            }
+            Err(e) => {
+                why.get_or_insert(e);
+            }
+        }
+    }
+    let drawn = match (found, why) {
+        (Some(d), _) => d,
+        (None, Some(e)) => return Err(e),
+        (None, None) => return Err("A sweep's path needs two points".into()),
+    };
+    if closed {
+        check_rings("The section", std::slice::from_ref(&drawn))?;
+    } else {
+        if drawn.iter().flatten().any(|v| v.abs() > MAX_SIZE) {
+            return Err(format!("The section has a point more than {MAX_SIZE} mm from the rail"));
+        }
+        let segments: Vec<(P2, P2)> = drawn.windows(2).map(|w| (P2(w[0][0], w[0][1]), P2(w[1][0], w[1][1]))).collect();
+        for (i, &(a, b)) in segments.iter().enumerate() {
+            if (b - a).length() < EPS {
+                return Err("The section has a segment of no length seen along the rail".into());
+            }
+            for &(c, d) in segments.iter().skip(i + 2) {
+                if segments_meet(a, b, c, d) {
+                    return Err("The section crosses itself: draw it as a line that doesn't".into());
+                }
+            }
+        }
+    }
+    Ok(drawn)
+}
+
+/// A length for a message, to the tenth of a millimetre.
+fn round(v: f64) -> String {
+    format!("{v:.1}")
 }
 
 /// Each station's up, for a path through `points` running `alongs` (of unit length) there: the up its point gives (`given`)

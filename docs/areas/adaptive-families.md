@@ -16,8 +16,8 @@ here is copied from Autodesk (the root rules).
 
 **Read, in order:** this page; `crates/core/src/adaptive/mod.rs` (the definition, `Host`, `Operation`, `Placement`, the
 evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
-local/project conversions), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
-(sweeps and the profiles loaded for them), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
+local/project conversions), `adaptive/chain.rs` (curves joined into the chains forms are made of), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
+(sweeps and the profiles loaded for them), `adaptive/revolve.rs` (revolves), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
 `adaptive/sample.rs` (the ready-made panels); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
 `adaptive_evaluate` in `commands.rs`; `Model::component_axes`, `adaptive_placement`, `adaptive_points` in `model.rs`. In the
 desktop: `adaptive_view.rs` (the modelling view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
@@ -154,8 +154,10 @@ Its tools:
   points of a panel on a curved surface stand square to it each where it is; if all of them are adaptive already, they go back
   to reference points and the higher numbers close up (`make_adaptive`, `make_reference`).
 - **Spline Through Points**: a spline through the points selected, in the order selected, then selected itself (`add_spline`).
-- **Create Solid Form** and **Create Void Form**: one closed profile selected is extruded `Depth` along its normal, two or more
-  profiles are lofted in the order selected (`create_form`); a spline is a profile as a polyline is, closed or open.
+- **Create Solid Form** and **Create Void Form**: the curves selected are joined where they meet end to end
+  ([chains](#chains)); one run of them is extruded `Depth` along its normal (closed, a solid; open, a surface), two or more
+  are lofted in the order selected (`create_form`); a spline is a profile as a polyline is, closed or open. One open line
+  alone makes no form.
 - **Modify** selects the highlighted candidate on a click. Ctrl or Shift toggles it in the selection. Where several elements overlap,
   Tab steps through the points and then the lines in order of distance from the pointer, followed by forms from front to back at that pixel.
   The candidate chosen with Tab stays highlighted while the same elements remain under the pointer, even if their order changes.
@@ -444,13 +446,47 @@ takes splines as profiles, and a loft through three or more runs smoothly from o
 a sweep may run along one ([sweeps](#sweeps)). In JSON a spline is `{"kind": "spline", "points": ["p1", "p2", "p3"], "closed":
 false}`; `Definition::add_spline` makes one, named Spline or Closed spline, as Spline Through Points does in the window.
 
+## Chains
+
+A form is made of a chain of curves (`Chain`, `adaptive/chain.rs`): one curve's id, or the ids of several lines, polylines,
+splines and Beziers that meet end to end, so four lines drawn round a rectangle are one closed profile, as Revit's Create Form
+takes them. In JSON a chain of one curve is its id, as before chains (`"chain": "outline"`), and of several a list
+(`"chain": ["l1", "l2", "l3", "l4"]`); either reads, and one id is written as a string. Extrude's and Patch's `chain`, each of
+Loft's `profiles`, Sweep's `path` and its `section` ([sweeps](#sweeps)) and Revolve's `profile` ([revolves](#revolves)) is a chain. A chain of one curve is that curve as it is, so forms from before chains
+build exactly the meshes they did (`chain_tests::forms_of_one_curve_each_build_the_meshes_they_built_before`).
+
+The curves are joined where the family is evaluated (`chain::join`), since their ends move with its parameters and placement.
+Two ends meet when they are within `JOIN_TOL`, 0.01 mm (a point two curves share is exactly there); a curve closed already
+stands alone. Three ends or more at one place are a branch, refused naming the curves and where. The chain is walked from the
+first curve given, the way it was drawn round a loop; an open run runs the way its first curve given was drawn, so open
+profiles drawn alike loft without a twist whatever order their curves are picked in; each curve
+drawn the other way is turned round, and the joints are kept once. The result is a polyline through the curves' points (a
+spline's or a Bezier's as they are drawn, each with the up a sweep reads), so a loop of four lines behaves exactly as a closed
+polyline through the same four points: the same mesh, the same warped surface and the same corners for a loft. Curves that
+don't join into one run are refused, saying where they come nearest ("a gap of 3.2 mm at (x, y, z)").
+
+`chain::groups` splits a selection into the runs that meet, in the order of each run's first curve given, each closed or open
+and, open, where its two free ends are apart. The modelling edits make forms of them, each evaluated as it is made and taken
+back with the evaluation's error when it fails: `Definition::add_extrusion(curves, depth, void)` one extrusion a run ("Extrusion",
+"Void extrusion"; closed a solid, open a surface, and a void needs closed curves), `add_patch(curves)` one patch a closed run
+("Patch"; an open one is refused with its gap), `add_loft(curves, void)` a loft through two runs or more, all closed or all
+open ("Loft", "Void loft"). `create_form` is built on them. Each evaluates with no parameter values; its `_in` twin
+(`add_extrusion_in(values, project, …)`, `add_patch_in`, `add_loft_in`, `add_sweep_section_in`, `add_revolve_in`,
+`create_form_in`) evaluates with the type's values and the project's axes, as the modelling view does, so curves through points
+a parameter places can be made into forms.
+
+An open chain extruded is a surface: a side of two triangles a segment, no caps. Given no direction it goes square to the plane
+the chain bends in (turned by its points' winding as a closed one is), and a straight one along its first point's Z laid square
+to it, up from a level work plane.
+
 ## Geometry and topology
 
 Patch triangulates a closed simple chain. Extrude translates the original 3D boundary and its cap: it does **not** flatten a warped boundary. A four-point chain whose corners lie more than 0.01 mm off the plane that best fits them (`WARP_TOL`), and that is convex seen square to that plane, is a warped panel: Patch, and each cap of Extrude, is the surface its corners span straight both ways (a bilinear patch, a hyperbolic paraboloid), cut into 8 by 8 cells (`WARP_STEPS`), so a twisted panel shows no crease along a diagonal. Its corners stay the placed points, its first vertices in their order, and Extrude's sides follow its edges. Any other chain, a flat or barely warped four-point one too, keeps the triangles it had. Default extrusion direction is the smallest-eigenvalue covariance normal of the boundary, with deterministic positive Z/Y/X sign, turned to the side of the profile's loop that the family's own points give it (`geometry::sense`, `Evaluation::senses`): if the family's extrusion goes the way its points wind (to the side from which they run counter-clockwise), a placed one goes the way the placed points wind, and if not, against it. So the sample panel, whose points run counter-clockwise seen from above and which thickens upward, thickens out of a mass when its points are clicked counter-clockwise seen from outside, on any face, and into it when they are clicked the other way round. An instance saved before this rule keeps its points, and may now extrude to the other side of them. Callers can supply an explicit direction, which is kept. Clockwise and counterclockwise rings produce consistent directed edges.
 
 A closed polyline of more than four points that doesn't lie in one plane, and has four corners that stand out (each turning at least 20 degrees and twice as much as any other point) whose opposite sides have as many points, as the border of a six- or a nine-point panel has, is the curved surface its four sides span (a Coons patch, each segment cut into 8, fewer on a loop of more than 8 points so the rim has about 64: `warped_loop`, `coons`), for Patch and for each cap of Extrude; a loop without such corners keeps its flat triangulation, and so does one whose surface would pass the per-mesh budget (for Extrude, half of it, since it has two caps).
 
-Loft connects an ordered series of 2 to 64 open or closed profiles; all must agree on closure. Every profile is sampled at the union of their parameters (a polyline's corners, a spline's 8 pieces a span or fewer, a Bezier's 64), so unequal profile corners are kept; correspondence is parameter-based, not geometric matching. The union holds at most 256 parameters (`MAX_SAMPLES`): two splines through the same number of points always fit, but splines through different numbers can pass it together (through 18 and 17 points, 257), and such a loft is refused. Between profiles that are all splines, three or more, the rows run along the spline through the profiles, so the loft is smooth both ways; between others they run straight. Where a cell between two profiles is twisted (its middle more than `WARP_TOL` off the diagonal its two triangles fold along) or a closed loft's end loop isn't flat, the loft is cut finer, 8 pieces each way (`WARP_STEPS`): a loft between two straight lines of a warped cell is then the curved surface a four-point panel spans, with no crease, and a closed loft's ends are the surfaces their four corners span (`loop_corners`, `coons`). A loft that can't be built so (an end loop without four corners) is built as before, ruled, its ends flat. A flat loft between two straight lines stays two triangles, and a closed loft is capped either way.
+Loft connects an ordered series of 2 to 64 open or closed profiles (`MAX_LOFT_PROFILES`: Loft refuses more, and
+the evaluation fails such a form before joining any, so a file an older version saved with one still reads); all must agree on closure. Every profile is sampled at the union of their parameters (a polyline's corners, a spline's 8 pieces a span or fewer, a Bezier's 64), so unequal profile corners are kept; correspondence is parameter-based, not geometric matching. The union holds at most 256 parameters (`MAX_SAMPLES`): two splines through the same number of points always fit, but splines through different numbers can pass it together (through 18 and 17 points, 257), and such a loft is refused. Between profiles that are all splines, three or more, the rows run along the spline through the profiles, so the loft is smooth both ways; between others they run straight. Where a cell between two profiles is twisted (its middle more than `WARP_TOL` off the diagonal its two triangles fold along) or a closed loft's end loop isn't flat, the loft is cut finer, 8 pieces each way (`WARP_STEPS`): a loft between two straight lines of a warped cell is then the curved surface a four-point panel spans, with no crease, and a closed loft's ends are the surfaces their four corners span (`loop_corners`, `coons`). A loft that can't be built so (an end loop without four corners) is built as before, ruled, its ends flat. A flat loft between two straight lines stays two triangles, and a closed loft is capped either way.
 
 The actual kernel is BIMCraft's polygonal triangulation and BSP subtraction, not analytic B-rep. A closed profile must be simple and have nonzero area in its best-fit projection; folds or crossings in that projection are rejected with a diagnostic. Warped boundaries passing that check are supported. Closed meshes validate nonzero volume and two opposite directed uses per edge. Arbitrary global 3D self-intersection of a loft or swept form is not certified; split complicated profiles into simpler explicit forms and inspect them. There are no analytic NURBS faces here.
 
@@ -499,6 +535,45 @@ same name is replaced, as reloading one does), `unload_profile` (refused while a
 `add_sweep(path, profile, void)`. `Definition::check` refuses a sweep whose profile isn't loaded, saying to load it first. In
 the window, All elements and the test placement makes a sweep (Add sweep) and lists the profiles under Loaded profiles; a typed
 outline comes in with the family's JSON (`family`'s `adaptive`).
+
+**A section drawn in the family** (`Operation::Sweep {path, section}`), as Revit's Sweep with a sketched profile, the rail and
+the section picked apart: `section` is a chain of curves ([chains](#chains)) drawn square to the rail, used in place of a loaded
+profile; a sweep has `profile` or `section`, one of the two (`Definition::check` says which is wrong, and refuses a curve that is
+both rail and section). In JSON `{"kind": "sweep", "path": "rail", "section": ["l1", "l2", "l3", "l4"]}`; a sweep of a loaded
+profile is written as before, with no `section`, and one of a section with no `profile`. Where the family is evaluated the section
+is joined and sampled (`Curve::samples`), then read as a profile (`sweep::section`): the piece of the rail nearest the section's
+middle is found (near a turn of the rail, of the pieces that pass within the section's own reach of its middle, nearest first, the first the
+section is square to: a border drawn inside a corner, its middle on the other leg, is read on the leg it is square to), and the station at its
+nearer end gives the axes, the station's up carried onto the way the piece runs (`carry`),
+the axes the sweep stands its profile in there (`sweep::axes`, the ones `sweep` places its rings with). Each point's x is across
+the rail and its y up it, measured from that station, so a section drawn anywhere along a straight piece reads the same. Its
+points may spread along the rail by at most 5% of its size across it (`SQUARE_TOL`, about three degrees), else it is refused as
+not square to the rail; the tolerance leaves room for a spline rail, whose first piece runs a degree or two off its tangent. A
+closed section keeps a loaded profile's rules (3 to 256 points, an area, not crossing itself) and sweeps to a solid as a loaded
+profile does; an open one, of 2 to 256 points that don't cross, sweeps to a surface, two triangles between each two of its
+points from station to station and no caps (`sweep::sweep_open`), and can't be a void. A section is never resampled: one drawn
+with more than 256 points is refused, saying so. The edit is `Definition::add_sweep_section(rail, section, void)` ("Sweep",
+"Void sweep"), evaluated as it is made and taken back with the evaluation's error; tests in `adaptive/section_tests.rs`.
+
+## Revolves
+
+A revolve (`Operation::Revolve {profile, axis, start, end}`, `adaptive/revolve.rs`) is Revit's Revolve: a chain of curves
+(`profile`, [chains](#chains)) turned about a straight line of the family (`axis`: a line, or an open polyline of two points;
+not a spline or a Bezier) from `start` to `end` degrees, right-handed about the axis run from its first point to its second,
+0 where the profile is drawn. Both are expressions a family parameter can drive (`Definition::exprs`); given none, 0 and 360.
+In JSON `{"kind": "revolve", "profile": ["l1", "l2", "l3", "l4"], "axis": "axis", "start": 0, "end": 360}`. The turn is more
+than 0 and at most 360 degrees, each angle finite and within a million.
+
+The profile is drawn in one plane with the axis and on one side of it, touching it at most: each within 0.01 mm
+(`JOIN_TOL`); one crossing the axis, off its plane, lying along it or crossing itself is refused, saying so. Each point goes
+round in steps, eight a quarter turn at least and more for a big profile (a chord comes at most 0.5 mm inside the circle the
+farthest point turns round, one step a degree at most), as many as the budget (4096 vertices, 20000 triangles) allows; a
+profile too big for eight a quarter turn is refused. A point on the axis is one vertex, the triangles fanning round it, and a
+segment along the axis turns into nothing. A closed profile makes a solid: all the way round, the last step closes on the
+first ring; part of the way, flat caps close both ends. An open one makes a surface, or a solid when both its ends lie on the
+axis and it turns all the way round (a vase's half-section). A void needs a closed solid. `Definition::check` refuses a curve
+that is both profile and axis. The edit is `Definition::add_revolve(profile, axis, void)` ("Revolve", "Void revolve"), all the
+way round, evaluated as it is made and taken back with the evaluation's error; tests in `adaptive/revolve_tests.rs`.
 
 ## Context capture and propagation
 

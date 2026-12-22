@@ -3578,6 +3578,74 @@ fn hostile_params_never_panic_or_break_the_model() {
         ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": {"nodes": [{"id": "s", "name": "s", "operation": {"kind": "sweep", "path": "s", "profile": "none"}}]}})),
         ("family", json!({"name": "Hostile Spline", "types": {"A": {}}, "adaptive": {"nodes": [{"id": "s", "name": "s", "operation": {"kind": "spline", "points": [], "closed": true}}]}})),
     ]);
+    // Forms of chains of curves (a list of curve ids where one id was), hostile: empty, repeated, too many, not ids, itself.
+    let chained = |form: Value| {
+        let point = |id: &str, x: f64, y: f64| json!({"id": id, "operation": {"kind": "point", "host": {"type": "world", "frame": {"origin": [x, y, 0]}}}});
+        let line = |id: &str, a: &str, b: &str| json!({"id": id, "operation": {"kind": "line", "a": a, "b": b}});
+        let nodes = vec![
+            point("a", 0., 0.),
+            point("b", 1000., 0.),
+            point("c", 1000., 800.),
+            point("d", 0., 800.),
+            line("l1", "a", "b"),
+            line("l2", "b", "c"),
+            line("l3", "c", "d"),
+            line("l4", "d", "a"),
+            form,
+        ];
+        (
+            "family",
+            json!({"name": "Hostile Chain", "types": {"A": {}}, "adaptive": {"nodes": nodes, "profiles": [{"name": "P", "section": "IPE 200"}]}}),
+        )
+    };
+    let form = |operation: Value| json!({"id": "f", "operation": operation});
+    targeted.extend([
+        chained(form(json!({"kind": "extrude", "chain": ["l1", "l2", "l3", "l4"], "distance": 100}))),
+        chained(form(json!({"kind": "extrude", "chain": [], "distance": 100}))),
+        chained(form(json!({"kind": "extrude", "chain": ["l1", "l1"], "distance": 100}))),
+        chained(form(json!({"kind": "extrude", "chain": vec!["l1"; 4097], "distance": 100}))),
+        chained(form(json!({"kind": "extrude", "chain": [1, 2], "distance": 100}))),
+        chained(form(json!({"kind": "extrude", "chain": [["l1"]], "distance": 100}))),
+        chained(form(json!({"kind": "extrude", "chain": ["f", "l1"], "distance": 100}))),
+        chained(form(json!({"kind": "extrude", "chain": ["l1", "l2"], "distance": 1e300}))),
+        chained(json!({"id": "f", "operation": {"kind": "extrude", "chain": ["l1", "l2"], "distance": 100}, "appearance": {"void": true}})),
+        chained(form(json!({"kind": "patch", "chain": ["l1", "l2", "l3"]}))),
+        chained(form(json!({"kind": "patch", "chain": ["l1", "l2", "l3", "l4", "a"]}))),
+        chained(form(json!({"kind": "loft", "profiles": [["l1", "l2"], ["l3", "l4"]]}))),
+        chained(form(json!({"kind": "loft", "profiles": [["l1", "l2", "l3", "l4"], "l1"]}))),
+        // More profiles than a loft has (64), three lines named over and over.
+        chained(form(json!({"kind": "loft", "profiles": (0..65).map(|k| ["l1", "l2", "l3"][k % 3]).collect::<Vec<_>>()}))),
+        chained(form(json!({"kind": "sweep", "path": ["l1", "l2", "l3", "l4"], "profile": "P"}))),
+        chained(form(json!({"kind": "sweep", "path": ["l4", "l2"], "profile": "P"}))),
+        // Sweeps of a section drawn in the family: both a profile and a section, neither, the rail as its own section, an
+        // empty or repeated section, an open one as a void, one lying in the rail's plane, one of numbers.
+        chained(form(json!({"kind": "sweep", "path": "l1", "section": ["l2", "l3", "l4"], "profile": "P"}))),
+        chained(form(json!({"kind": "sweep", "path": "l1"}))),
+        chained(form(json!({"kind": "sweep", "path": "l1", "section": "l1"}))),
+        chained(form(json!({"kind": "sweep", "path": "l1", "section": []}))),
+        chained(form(json!({"kind": "sweep", "path": "l1", "section": ["l2", "l2"]}))),
+        chained(json!({"id": "f", "operation": {"kind": "sweep", "path": "l1", "section": ["l2", "l3"]}, "appearance": {"void": true}})),
+        chained(form(json!({"kind": "sweep", "path": "l1", "section": ["l2", "l3", "l4"]}))),
+        chained(form(json!({"kind": "sweep", "path": ["l1", "l2"], "section": ["l3", "l4"]}))),
+        chained(form(json!({"kind": "sweep", "path": "l1", "section": [1, 2]}))),
+        chained(form(json!({"kind": "sweep", "path": "l1", "section": vec!["l2"; 4097]}))),
+        // Revolves about l1: three sides ending on it (a solid), the axis in the profile, itself, a point, nothing or a number
+        // as the axis, an empty profile, angles out of range or not numbers, an open partial turn as a void, an unknown key.
+        chained(form(json!({"kind": "revolve", "profile": ["l2", "l3", "l4"], "axis": "l1"}))),
+        chained(form(json!({"kind": "revolve", "profile": ["l2", "l3", "l4"], "axis": "l1", "start": 30, "end": -45}))),
+        chained(form(json!({"kind": "revolve", "profile": ["l1", "l2"], "axis": "l1"}))),
+        chained(form(json!({"kind": "revolve", "profile": ["l2", "l3"], "axis": "f"}))),
+        chained(form(json!({"kind": "revolve", "profile": ["l2", "l3"], "axis": "a"}))),
+        chained(form(json!({"kind": "revolve", "profile": ["l2", "l3"], "axis": "nothing"}))),
+        chained(form(json!({"kind": "revolve", "profile": ["l2", "l3"], "axis": 5}))),
+        chained(form(json!({"kind": "revolve", "profile": [], "axis": "l1"}))),
+        chained(form(json!({"kind": "revolve", "profile": "l3", "axis": "l1", "end": 1e300}))),
+        chained(form(json!({"kind": "revolve", "profile": "l3", "axis": "l1", "start": "Nope", "end": -720}))),
+        chained(form(json!({"kind": "revolve", "profile": "l3", "axis": "l1", "start": 0, "end": 0}))),
+        chained(form(json!({"kind": "revolve", "profile": "l3", "axis": "l1", "angle": 90}))),
+        chained(form(json!({"kind": "revolve", "profile": "l2", "axis": "l4"}))),
+        chained(json!({"id": "f", "operation": {"kind": "revolve", "profile": ["l2", "l3", "l4"], "axis": "l1", "end": 90}, "appearance": {"void": true}})),
+    ]);
     let surface = base
         .execute("divide_surface", &json!({"mass": 100007, "faces": [0], "u": {"number": 4}, "v": {"number": 3}}))
         .map_or(Value::Null, |r| r["ids"][0].clone());
