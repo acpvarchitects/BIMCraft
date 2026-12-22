@@ -180,10 +180,10 @@ fn lettered(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f3
             || "—".into(),
             |v| {
                 let (value, unit) = m.display.volume(m.units, v);
-                format!("{value:.3} {unit}")
+                quantity(value, unit, 3)
             },
         );
-        lines.push([format!("{condition} · {severity} {grade}"), format!("{area:.2} {unit}"), volume, r.count.to_string()]);
+        lines.push([format!("{condition} · {severity} {grade}"), quantity(area, unit, 2), volume, r.count.to_string()]);
     }
     let mut widths = [0.0_f32; 4];
     for (n, line) in lines.iter().enumerate() {
@@ -202,6 +202,21 @@ fn lettered(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f3
         }
     }
     Lettering { lines, widths }
+}
+
+/// Keep ordinary quantities aligned, but give a smaller repair two significant digits
+/// so it stays visible. Bound the label width even in very large project units.
+fn quantity(value: f64, unit: &str, places: usize) -> String {
+    let first = if value > 0.0 { (-value.log10().floor()) as usize } else { 0 };
+    if first <= places {
+        return format!("{value:.places$} {unit}");
+    }
+    if first > 8 {
+        return format!("{value:.1e} {unit}");
+    }
+    let digits = first + 1;
+    let number = format!("{value:.digits$}");
+    format!("{} {unit}", number.trim_end_matches('0'))
 }
 
 impl Lettering {
@@ -340,4 +355,30 @@ fn key(d: &mut Drawing, m: &Model, fill: &ColourFill, rows: &[colour_fill::Legen
         line(d, cells, swatch.0 + pad, mid);
     }
     d.own(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_decay_areas_and_volumes_remain_visible_in_the_legend() {
+        let model = Model::new("Survey");
+        let fill = ColourFill { by: colour_fill::DECAY_FILL.into(), colors: Default::default(), legend: None };
+        let row = |area, volume_mm3| colour_fill::LegendRow {
+            value: None,
+            color: [0; 3],
+            count: 1,
+            area,
+            decay: Some(colour_fill::DecayGroup { condition: "Crust".into(), severity: Some(2), volume_mm3 }),
+        };
+        // A 100 mm square, 5 mm deep, and a 50 mm square with unknown depth.
+        let rows = [row(10000., Some(50000.)), row(2500., None), row(1000000., Some(20000000.)), row(1., Some(0.5))];
+        let lines = lettered(&model, &fill, &rows, 1.).lines;
+        assert_eq!(&lines[1][1..3], ["0.01 m²", "0.00005 m³"]);
+        assert_eq!(&lines[2][1..3], ["0.0025 m²", "—"]);
+        assert_eq!(&lines[3][1..3], ["1.00 m²", "0.020 m³"]);
+        assert_eq!(&lines[4][1..3], ["0.000001 m²", "5.0e-10 m³"]);
+        assert_eq!(quantity(0., "ft³", 3), "0.000 ft³");
+    }
 }
