@@ -4813,7 +4813,7 @@ msgstr "Das Ende der Spiegelachse anklicken."
 msgid "Click the end of the run. Esc stops the chain."
 msgstr "Das Ende des Laufs anklicken. Esc beendet die Kette."
 
-#: crates/ui-egui/src/divide.rs:38
+#: crates/ui-egui/src/divide.rs:42
 msgid "Click the face of the selected parts to sketch the division on. Esc stops."
 msgstr ""
 
@@ -7382,7 +7382,7 @@ msgid "Depends on: {}"
 msgstr ""
 
 #: crates/core/src/family.rs:4277
-#: crates/ui-egui/src/divide.rs:332
+#: crates/ui-egui/src/divide.rs:403
 #: crates/ui-egui/src/editor/extrusion.rs:334
 #: crates/ui-egui/src/editor/sketch.rs:1855
 #: crates/ui-egui/src/framing_diagram.rs:50
@@ -7867,7 +7867,7 @@ msgid "Distribution Systems"
 msgstr "Verteilungssysteme"
 
 #: crates/core/src/commands.rs:4913
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:327
 #: crates/ui-egui/src/parts.rs:110
 #: crates/ui-egui/src/sketch.rs:232
 msgid "Divide Parts"
@@ -8529,7 +8529,7 @@ msgstr ""
 msgid "Edit Dimension References: click a picked reference to take it out, another element to add it; click away places the line. Enter confirms, Esc cancels"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:327
 #: crates/ui-egui/src/parts.rs:116
 msgid "Edit Division"
 msgstr ""
@@ -10101,7 +10101,7 @@ msgstr ""
 msgid "Finish Edit Group"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:319
+#: crates/ui-egui/src/divide.rs:390
 #: crates/ui-egui/src/editor/sketch.rs:1990
 #: crates/ui-rune/src/ui/family/sketch.rs:100
 msgid "Finish Edit Mode"
@@ -10950,7 +10950,7 @@ msgstr "Giebelkante: eine Kante des Dachgrundrisses anklicken, um sie als Giebel
 msgid "Gable Ends"
 msgstr "Giebelenden"
 
-#: crates/ui-egui/src/divide.rs:330
+#: crates/ui-egui/src/divide.rs:401
 #: crates/ui-egui/src/linestyles/creator.rs:89
 msgid "Gap"
 msgstr "Lücke"
@@ -10963,7 +10963,7 @@ msgstr ""
 msgid "Gap at the top"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:251
+#: crates/ui-egui/src/divide.rs:285
 msgid "Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through."
 msgstr ""
 
@@ -11156,6 +11156,7 @@ msgid "Greyscale"
 msgstr ""
 
 #: crates/core/src/commands.rs:399
+#: crates/ui-egui/src/divide.rs:372
 #: crates/ui-egui/src/gridtypes.rs:74
 msgid "Grid"
 msgstr "Raster"
@@ -13295,7 +13296,7 @@ msgstr "Soll der Chat dieser Sitzung Ihren AI-Schlüssel für andere ohne Schlü
 
 #: crates/core/src/commands.rs:387
 #: crates/core/src/takeoff.rs:314
-#: crates/ui-egui/src/divide.rs:305
+#: crates/ui-egui/src/divide.rs:358
 #: crates/ui-egui/src/lib.rs:8619
 #: crates/ui-egui/src/orbit/tools3d.rs:126
 #: crates/ui-egui/src/shape.rs:101
@@ -20189,6 +20190,7 @@ msgid "Reference Lines"
 msgstr ""
 
 #: crates/core/src/commands.rs:408
+#: crates/ui-egui/src/divide.rs:372
 #: crates/ui-egui/src/editor/document.rs:849
 #: crates/ui-egui/src/editor/document.rs:1502
 #: crates/ui-egui/src/editor/extrusion.rs:90
@@ -24998,7 +25000,7 @@ msgstr "Nicht zeichenbar: Der Radius eines Bogens beträgt mindestens die Hälft
 msgid "That conversation is more than a request may carry"
 msgstr "Diese Unterhaltung ist größer, als eine Anfrage tragen darf"
 
-#: crates/ui-egui/src/divide.rs:39
+#: crates/ui-egui/src/divide.rs:43
 msgid "That face is not of the parts being divided: click one of theirs."
 msgstr ""
 
@@ -30656,7 +30658,7 @@ msgstr ""
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "dieses Werkzeug arbeitet in Grundrissen: einen im Projektbrowser öffnen"
 
-#: crates/ui-egui/src/divide.rs:333
+#: crates/ui-egui/src/divide.rs:404
 msgid "through"
 msgstr ""
 

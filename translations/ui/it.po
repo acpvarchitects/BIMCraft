@@ -4814,7 +4814,7 @@ msgstr "Clicca la fine dell'asse di specchiatura."
 msgid "Click the end of the run. Esc stops the chain."
 msgstr "Clicca la fine del tratto. Esc interrompe la catena."
 
-#: crates/ui-egui/src/divide.rs:38
+#: crates/ui-egui/src/divide.rs:42
 msgid "Click the face of the selected parts to sketch the division on. Esc stops."
 msgstr ""
 
@@ -7383,7 +7383,7 @@ msgid "Depends on: {}"
 msgstr "Dipende da: {}"
 
 #: crates/core/src/family.rs:4277
-#: crates/ui-egui/src/divide.rs:332
+#: crates/ui-egui/src/divide.rs:403
 #: crates/ui-egui/src/editor/extrusion.rs:334
 #: crates/ui-egui/src/editor/sketch.rs:1855
 #: crates/ui-egui/src/framing_diagram.rs:50
@@ -7868,7 +7868,7 @@ msgid "Distribution Systems"
 msgstr "Sistemi di distribuzione"
 
 #: crates/core/src/commands.rs:4913
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:327
 #: crates/ui-egui/src/parts.rs:110
 #: crates/ui-egui/src/sketch.rs:232
 msgid "Divide Parts"
@@ -8530,7 +8530,7 @@ msgstr "Modifica riferimenti della quota"
 msgid "Edit Dimension References: click a picked reference to take it out, another element to add it; click away places the line. Enter confirms, Esc cancels"
 msgstr "Modifica riferimenti della quota: clicca un riferimento scelto per toglierlo, un altro elemento per aggiungerlo; un clic altrove posiziona la linea. Invio conferma, Esc annulla"
 
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:327
 #: crates/ui-egui/src/parts.rs:116
 msgid "Edit Division"
 msgstr ""
@@ -10102,7 +10102,7 @@ msgstr "Profilo del bordo della finitura"
 msgid "Finish Edit Group"
 msgstr "Termina modifica gruppo"
 
-#: crates/ui-egui/src/divide.rs:319
+#: crates/ui-egui/src/divide.rs:390
 #: crates/ui-egui/src/editor/sketch.rs:1990
 #: crates/ui-rune/src/ui/family/sketch.rs:100
 msgid "Finish Edit Mode"
@@ -10951,7 +10951,7 @@ msgstr "Bordo a capanna: clicca un bordo dell'impronta della copertura per rende
 msgid "Gable Ends"
 msgstr "Testate a capanna"
 
-#: crates/ui-egui/src/divide.rs:330
+#: crates/ui-egui/src/divide.rs:401
 #: crates/ui-egui/src/linestyles/creator.rs:89
 msgid "Gap"
 msgstr "Distanza"
@@ -10964,7 +10964,7 @@ msgstr ""
 msgid "Gap at the top"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:251
+#: crates/ui-egui/src/divide.rs:285
 msgid "Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through."
 msgstr ""
 
@@ -11157,6 +11157,7 @@ msgid "Greyscale"
 msgstr "Scala di grigi"
 
 #: crates/core/src/commands.rs:399
+#: crates/ui-egui/src/divide.rs:372
 #: crates/ui-egui/src/gridtypes.rs:74
 msgid "Grid"
 msgstr "Griglia"
@@ -13296,7 +13297,7 @@ msgstr "Lasciare che la chat di questa sessione usi la tua chiave IA per gli alt
 
 #: crates/core/src/commands.rs:387
 #: crates/core/src/takeoff.rs:314
-#: crates/ui-egui/src/divide.rs:305
+#: crates/ui-egui/src/divide.rs:358
 #: crates/ui-egui/src/lib.rs:8619
 #: crates/ui-egui/src/orbit/tools3d.rs:126
 #: crates/ui-egui/src/shape.rs:101
@@ -20190,6 +20191,7 @@ msgid "Reference Lines"
 msgstr ""
 
 #: crates/core/src/commands.rs:408
+#: crates/ui-egui/src/divide.rs:372
 #: crates/ui-egui/src/editor/document.rs:849
 #: crates/ui-egui/src/editor/document.rs:1502
 #: crates/ui-egui/src/editor/extrusion.rs:90
@@ -24999,7 +25001,7 @@ msgstr "Non si può disegnare: il raggio di un arco è almeno metà della distan
 msgid "That conversation is more than a request may carry"
 msgstr "Quella conversazione è più grande di quanto una richiesta possa portare"
 
-#: crates/ui-egui/src/divide.rs:39
+#: crates/ui-egui/src/divide.rs:43
 msgid "That face is not of the parts being divided: click one of theirs."
 msgstr ""
 
@@ -30657,7 +30659,7 @@ msgstr ""
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "questo strumento funziona nelle piante: aprine una dal Browser di progetto"
 
-#: crates/ui-egui/src/divide.rs:333
+#: crates/ui-egui/src/divide.rs:404
 msgid "through"
 msgstr ""
 
