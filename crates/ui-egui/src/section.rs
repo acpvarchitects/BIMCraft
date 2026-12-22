@@ -545,14 +545,21 @@ impl BimApp {
                 hover_lit.push(id);
             }
         }
-        let lit_hover = crate::curtain::tinted_hover(&model, &self.selection, hovered);
+        // While a selection box is dragged, what it would take is lit, not what lies under the pointer.
+        let boxing = self.boxing();
+        let boxed: std::collections::HashSet<Id> = self.canvas.boxed.iter().copied().filter(|_| boxing).collect();
+        let lit: Vec<Id> = lit.into_iter().filter(|id| !boxed.contains(id)).collect();
+        if boxing {
+            hover_lit.clone_from(&self.canvas.boxed);
+        }
+        let lit_hover = crate::curtain::tinted_hover(&model, &self.selection, hovered).filter(|_| !boxing);
         let mut tints: Vec<(Id, Rgb)> = lit
             .iter()
             .map(|id| (*id, rgb(canvas_pal().accent)))
             .chain(
                 hover_lit
                     .iter()
-                    .filter(|h| !lit.contains(h) && !(self.selection.contains(h) && crate::curtain::is_curtain(&model, **h)))
+                    .filter(|h| boxing || !lit.contains(h) && !(self.selection.contains(h) && crate::curtain::is_curtain(&model, **h)))
                     .map(|h| (*h, rgb(canvas_pal().hover))),
             )
             .collect();
@@ -613,6 +620,9 @@ impl BimApp {
             .is_some_and(|pipeline| self.cut.retained.paint(ui.ctx(), pipeline, &p, place, rect.min, &d, &lit, lit_hover, self.thin));
         if !kept {
             paint(&p, place, &d, &lit, lit_hover, self.thin, &[]);
+        }
+        if boxing {
+            crate::canvas::paint_hovered(&p, place, &d, &boxed, self.thin);
         }
         if modifying && let Some((x, y)) = local {
             self.project_tab

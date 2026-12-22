@@ -700,7 +700,9 @@ pub struct Orbit {
     /// the one under the pointer where it began (none: the target).
     drag: Option<(bool, Pos2, Option<P3>)>,
     /// A selection box being dragged with Shift and the primary button: where it began.
-    select: Option<Pos2>,
+    pub(crate) select: Option<Pos2>,
+    /// What that box would change in the selection, were it let go now: lit while it is dragged.
+    pub(crate) boxed: Vec<Id>,
     /// The camera as that drag found it, for a drag that turns out a click.
     before: Option<Camera>,
     /// A selected level's grip being dragged: the level, and which edge of its plane (as
@@ -839,6 +841,7 @@ impl Default for Orbit {
             fit_from: None,
             drag: None,
             select: None,
+            boxed: Vec::new(),
             before: None,
             grip: None,
             hot_grip: None,
@@ -3206,16 +3209,29 @@ impl BimApp {
                 hover_lit.push(id);
             }
         }
+        // While a selection box is dragged, what it would take, were it let go here, is lit: found as it is on release.
+        let boxing = o.select.zip(latest).filter(|(from, to)| from != to && sketch_z.is_none() && self.roof_edge_edit.is_none());
+        let boxed_now = boxing.map(|(from, to)| {
+            let found = scene.in_box(&cam, px(from), px(to), to.x < from.x, &o.look(&model));
+            crate::groups::picks(&model, &found, scope.as_ref(), pick_mode, true)
+        });
+        o.boxed = boxed_now
+            .map(|found| crate::canvas::box_lights(&model, &self.selection, &found, pick_mode.is_some(), click_modifiers(ui)))
+            .unwrap_or_default();
+        if boxing.is_some() {
+            hover_lit.clone_from(&o.boxed);
+        }
+        let boxed_set: std::collections::HashSet<Id> = o.boxed.iter().copied().collect();
         let tinted = crate::curtain::tinted_selection(&model, &lit_ids);
         let mut tints: Vec<(Id, Rgb)> = tinted
             .iter()
             .chain(trim_first.iter())
-            .filter(|id| Some(**id) != shaped)
+            .filter(|id| Some(**id) != shaped && !boxed_set.contains(id))
             .map(|id| (*id, rgb(canvas_pal().accent)))
             .chain(
                 hover_lit
                     .iter()
-                    .filter(|id| self.roof_edge_edit.is_none() && !lit_ids.contains(id))
+                    .filter(|id| self.roof_edge_edit.is_none() && (boxing.is_some() || !lit_ids.contains(id)))
                     // Nor the wall of a sweep picked: the sweep is what's lit.
                     .filter(|id| !lit_alone.contains(&Some(**id)))
                     .map(|id| (*id, rgb(canvas_pal().hover))),

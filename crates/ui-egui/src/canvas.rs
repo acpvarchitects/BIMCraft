@@ -483,6 +483,10 @@ pub struct Canvas {
     /// The model point a middle-button drag holds under the cursor.
     grab: Option<P2>,
     drag: Option<Drag>,
+    /// What the selection box being dragged would change, were it let go now: lit in the hover colour while it is dragged.
+    pub(crate) boxed: Vec<Id>,
+    /// The same of a sketch's lines, by their places in it, in a plan or the 3D view.
+    pub(crate) boxed_lines: RefCell<Vec<usize>>,
     /// What's under the cursor, as `Drawing::pick_all` orders it, and how far Tab has gone.
     pub(crate) under: Vec<Id>,
     cycle: usize,
@@ -579,6 +583,8 @@ impl Default for Canvas {
             typed_angle: RefCell::new(None),
             grab: None,
             drag: None,
+            boxed: Vec::new(),
+            boxed_lines: RefCell::new(Vec::new()),
             under: Vec::new(),
             cycle: 0,
             geometry_first_in: None,
@@ -1262,7 +1268,7 @@ fn grey_outside(p: &Painter, rect: Rect, at: Place, d: &Drawing, keep: &HashSet<
 }
 
 /// The primitives of `ids` drawn again in the hover colour: a hovered group's members, which the drawing doesn't own as the group.
-fn paint_hovered(p: &Painter, at: Place, d: &Drawing, ids: &HashSet<Id>, thin: bool) {
+pub(crate) fn paint_hovered(p: &Painter, at: Place, d: &Drawing, ids: &HashSet<Id>, thin: bool) {
     if ids.is_empty() {
         return;
     }
@@ -2028,6 +2034,20 @@ pub(crate) fn box_shapes(rect: Rect, from: (f32, f32), q: (f32, f32)) -> Vec<Sha
     } else {
         vec![fill, Shape::rect_stroke(r, 0.0, Stroke::new(1.0, pal().accent), StrokeKind::Middle)]
     }
+}
+
+/// What a selection box that takes `found` lights while it is dragged: what letting it go (`BimApp::pick_up`) would add to
+/// `selection`, or with Shift take from it; a group by its members, having no lines or faces of its own. With `joins` (Edit
+/// Group's Add and Remove) what is picked joins the group or leaves it, whatever is selected.
+pub(crate) fn box_lights(m: &Model, selection: &[Id], found: &[Id], joins: bool, mods: Modifiers) -> Vec<Id> {
+    let selected: HashSet<Id> = selection.iter().copied().collect();
+    let changed: Vec<Id> = found
+        .iter()
+        .copied()
+        // The drawing before an edit may hold what the edit removed.
+        .filter(|id| m.elements.contains_key(*id) && (joins || selected.contains(id) == mods.shift))
+        .collect();
+    bimcraft_core::groups::with_members(m, &changed)
 }
 
 /// What the Dimension tool takes of element `id` at `p`, after `refs`: an end of one of its lines within `near` mm (a wall's
@@ -3125,6 +3145,18 @@ impl BimApp {
             });
         }
         let at = ui.input(|i| i.pointer.latest_pos()).map(|p| (p.x - rect.min.x, p.y - rect.min.y));
+        // What the box would take, were it let go here: found as it is on release (below).
+        self.canvas.boxed = match (self.canvas.drag, at) {
+            (Some(Drag::Box(from)), Some(q)) if from != q && !response.drag_stopped() => {
+                let found = if self.outline_pending && (mods.ctrl || mods.command) {
+                    self.outline_walls_in_box(&model, &view, rect, from, q)
+                } else {
+                    picks(&d.in_box(from, q, q.0 < from.0), true)
+                };
+                self.box_lights(&model, &found, click_modifiers(ui))
+            }
+            _ => Vec::new(),
+        };
         // True on the frame a Walls' Outline box is let go: the lifted press must not be taken for a click as well.
         let mut outline_boxed = false;
         if response.drag_stopped()
@@ -3324,6 +3356,10 @@ impl BimApp {
         {
             marked.push(first);
         }
+        // What a box with Shift would take away is lit as what one would add.
+        let boxed: HashSet<Id> = self.canvas.boxed.iter().copied().collect();
+        marked.retain(|id| !boxed.contains(id));
+        let boxing = matches!(self.canvas.drag, Some(Drag::Box(_)));
         let pictures = self.canvas.drawing.pictures(ui.ctx(), &d.drawing);
         // Fillet Arc's lines picked so far, in the selection's colour.
         marked.extend(self.drawing.fillet.iter().filter_map(|(l, _)| match l {
@@ -3331,7 +3367,8 @@ impl BimApp {
             draw::Picked::Sketch(_) => None,
         }));
         let sketch_trim = self.sketch.is_some() && matches!(self.tool, Tool::Trim(_) | Tool::TrimTo { .. });
-        let painted_hover = if matches!(self.tool, Tool::Align(_)) || sketch_trim {
+        // A box lights what it takes, not what lies under the pointer.
+        let painted_hover = if matches!(self.tool, Tool::Align(_)) || sketch_trim || boxing {
             None
         } else {
             crate::curtain::tinted_hover(&model, &self.selection, hovered)
@@ -3357,8 +3394,9 @@ impl BimApp {
             let members: HashSet<Id> = bimcraft_core::groups::members(&model, g).into_iter().filter(|id| !marked.contains(id)).collect();
             paint_hovered(&p, place, &d, &members, self.thin);
         }
-        // The rest of Tab's chain, in the hover colour under the line it hangs from; what is selected keeps the accent.
-        let chain: HashSet<Id> = chain_members.into_iter().filter(|id| !marked.contains(id) && Some(*id) != painted_hover).collect();
+        // What the selection box takes, and the rest of Tab's chain, in the hover colour under the line it hangs from; what is selected keeps the accent.
+        let chain: HashSet<Id> =
+            chain_members.into_iter().filter(|id| !marked.contains(id) && Some(*id) != painted_hover).chain(boxed).collect();
         if !chain.is_empty() {
             paint_hovered(&p, place, &d, &chain, self.thin);
         }
@@ -3499,7 +3537,10 @@ impl BimApp {
                     }
                 }
             }
-            let chain = sk.chain_members();
+            let mut chain = sk.chain_members();
+            let boxed = local.map(|q| sk.boxed(&view, q)).unwrap_or_default();
+            chain.extend(&boxed);
+            self.canvas.boxed_lines.replace(boxed);
             sk.paint(&p, |q| pos(rect.min, view.px(q)), over, cursor, &self.sketch_lit(), &chain);
             if let (Some(q), Some(c)) = (local, cursor) {
                 self.sketch_preview(&p, &view, rect.min, q, c, hovered);
@@ -3682,6 +3723,18 @@ impl BimApp {
             && self.finish_drag()
         {
             self.pick_up(inside(from, q, q.0 < from.0), click_modifiers(ui));
+        }
+        // What it would take, were it let go here, for the view's next picture to light.
+        let boxed = match (self.canvas.drag, at) {
+            (Some(Drag::Box(from)), Some(q)) if from != q => {
+                let model = Arc::clone(&self.session.model);
+                self.box_lights(&model, &inside(from, q, q.0 < from.0), click_modifiers(ui))
+            }
+            _ => Vec::new(),
+        };
+        if boxed != self.canvas.boxed {
+            self.canvas.boxed = boxed;
+            ui.ctx().request_repaint();
         }
         match (self.canvas.drag, at) {
             (Some(Drag::Box(from)), Some(q)) => box_shapes(rect, from, q),
@@ -4038,6 +4091,16 @@ impl BimApp {
             })
             .map(|(&id, _)| id)
             .collect()
+    }
+
+    /// Whether a selection box is being dragged in a plan, a section or an elevation.
+    pub(crate) fn boxing(&self) -> bool {
+        matches!(self.canvas.drag, Some(Drag::Box(_)))
+    }
+
+    /// What a selection box that takes `found` lights while it is dragged ([`box_lights`]).
+    fn box_lights(&self, m: &Model, found: &[Id], mods: Modifiers) -> Vec<Id> {
+        box_lights(m, &self.selection, found, self.group_pick().is_some(), mods)
     }
 
     pub(crate) fn pick_up(&mut self, found: Vec<Id>, mods: Modifiers) {
