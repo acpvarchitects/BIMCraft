@@ -211,8 +211,10 @@ screenshots of them in both profiles, light and dark):
     a face in its plane, so a depth is measured from the part's face. Esc gives up.
   - The view turns square to the face, parallel and fitted to the parts, and the sketch begins on it (`Of::Divide`): its
     points are in the face's own axes (`sketch3d::Surface::Face`, x level, y up the face), drawn with the Draw panel's shapes,
-    snapped to the sketch's own ends. The Options Bar has Gap, the joint's width, and Depth, how far in an outline cuts
-    (blank: through).
+    snapped to the sketch's own ends. The Options Bar has Gap, the joint's width, From, how far in from the face an
+    outline starts (blank: at it), and Depth, how far it cuts from there (blank: through). An outline from the face is a
+    `Cut::Sketch`; one that starts in is a `Cut::Profile` on the face's plane between those two depths, a hollow or a
+    lacuna that doesn't reach the face. Edit Division takes either up again with its From and Depth.
   - Finish chains the lines end to end (`parts::drawn::redivided`): a chain that closes, or a closed shape, is an outline,
     one that doesn't a line across; curves go as their points. Each part gets `divide_parts` with its cuts, one undo step that
     also shows parts in the 3D view; the pieces are then selected. What the core refuses is said, the sketch kept. Lines that
@@ -231,7 +233,7 @@ screenshots of them in both profiles, light and dark):
 
 ## Next
 
-Dividing by profiles in the desktop (HP-7c), sketching a division in an
+A profile sketched on a work plane other than the part's face, sketching a division in an
 elevation, snapping to the part's edges while sketching, tags of parts, the theme's own
 colours chosen in the desktop, its key placed clear of the window's view tabs, and a slab whose outer layer's part is excluded
 read back where it was.

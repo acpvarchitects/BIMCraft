@@ -4814,7 +4814,7 @@ msgstr "Klik op het einde van de spiegelas."
 msgid "Click the end of the run. Esc stops the chain."
 msgstr "Klik op het einde van de loop. Esc stopt de keten."
 
-#: crates/ui-egui/src/divide.rs:42
+#: crates/ui-egui/src/divide.rs:44
 msgid "Click the face of the selected parts to sketch the division on. Esc stops."
 msgstr ""
 
@@ -7383,7 +7383,7 @@ msgid "Depends on: {}"
 msgstr "Hangt af van: {}"
 
 #: crates/core/src/family.rs:4277
-#: crates/ui-egui/src/divide.rs:403
+#: crates/ui-egui/src/divide.rs:421
 #: crates/ui-egui/src/editor/extrusion.rs:334
 #: crates/ui-egui/src/editor/sketch.rs:1855
 #: crates/ui-egui/src/framing_diagram.rs:50
@@ -7868,7 +7868,7 @@ msgid "Distribution Systems"
 msgstr "Distributiesystemen"
 
 #: crates/core/src/commands.rs:4913
-#: crates/ui-egui/src/divide.rs:327
+#: crates/ui-egui/src/divide.rs:342
 #: crates/ui-egui/src/parts.rs:110
 #: crates/ui-egui/src/sketch.rs:232
 msgid "Divide Parts"
@@ -8530,7 +8530,7 @@ msgstr "Maatreferenties bewerken"
 msgid "Edit Dimension References: click a picked reference to take it out, another element to add it; click away places the line. Enter confirms, Esc cancels"
 msgstr "Maatreferenties bewerken: klik op een gekozen referentie om ze weg te nemen, op een ander element om het toe te voegen; ernaast klikken plaatst de lijn. Enter bevestigt, Esc annuleert"
 
-#: crates/ui-egui/src/divide.rs:327
+#: crates/ui-egui/src/divide.rs:342
 #: crates/ui-egui/src/parts.rs:116
 msgid "Edit Division"
 msgstr ""
@@ -10102,7 +10102,7 @@ msgstr "Randprofiel voltooien"
 msgid "Finish Edit Group"
 msgstr "Groep bewerken voltooien"
 
-#: crates/ui-egui/src/divide.rs:390
+#: crates/ui-egui/src/divide.rs:405
 #: crates/ui-egui/src/editor/sketch.rs:1990
 #: crates/ui-rune/src/ui/family/sketch.rs:100
 msgid "Finish Edit Mode"
@@ -10851,6 +10851,7 @@ msgstr "Frequentie (cycli per segment)"
 
 #: crates/ui-egui/src/codes.rs:1165
 #: crates/ui-egui/src/coordinates.rs:1182
+#: crates/ui-egui/src/divide.rs:419
 #: crates/ui-egui/src/export/mod.rs:876
 msgid "From"
 msgstr "Van"
@@ -10867,6 +10868,10 @@ msgstr "Uit getekende lijnen"
 #: crates/ui-egui/src/parameters.rs:1536
 msgid "From a Project Parameter"
 msgstr "Uit een projectparameter"
+
+#: crates/ui-egui/src/divide.rs:295
+msgid "From is a distance of 0 or more, or blank to start at the face."
+msgstr ""
 
 #: crates/ui-egui/src/coordinates.rs:46
 msgid "From the Project Base Point"
@@ -10951,7 +10956,7 @@ msgstr "Rand van de puntgevel: klik op een rand van de projectie van het dak om 
 msgid "Gable Ends"
 msgstr "Puntgevels"
 
-#: crates/ui-egui/src/divide.rs:401
+#: crates/ui-egui/src/divide.rs:417
 #: crates/ui-egui/src/linestyles/creator.rs:89
 msgid "Gap"
 msgstr "Spleet"
@@ -10964,7 +10969,7 @@ msgstr "Ruimte bij de stijlen"
 msgid "Gap at the top"
 msgstr "Ruimte bovenaan"
 
-#: crates/ui-egui/src/divide.rs:285
+#: crates/ui-egui/src/divide.rs:300
 msgid "Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through."
 msgstr ""
 
@@ -11157,7 +11162,7 @@ msgid "Greyscale"
 msgstr "Grijswaarden"
 
 #: crates/core/src/commands.rs:399
-#: crates/ui-egui/src/divide.rs:372
+#: crates/ui-egui/src/divide.rs:387
 #: crates/ui-egui/src/gridtypes.rs:74
 msgid "Grid"
 msgstr "Stramien"
@@ -13297,7 +13302,7 @@ msgstr "Mag de chat van deze sessie jouw AI-sleutel gebruiken voor anderen die e
 
 #: crates/core/src/commands.rs:387
 #: crates/core/src/takeoff.rs:314
-#: crates/ui-egui/src/divide.rs:358
+#: crates/ui-egui/src/divide.rs:373
 #: crates/ui-egui/src/lib.rs:8619
 #: crates/ui-egui/src/orbit/tools3d.rs:126
 #: crates/ui-egui/src/shape.rs:101
@@ -20191,7 +20196,7 @@ msgid "Reference Lines"
 msgstr "Referentielijnen"
 
 #: crates/core/src/commands.rs:408
-#: crates/ui-egui/src/divide.rs:372
+#: crates/ui-egui/src/divide.rs:387
 #: crates/ui-egui/src/editor/document.rs:849
 #: crates/ui-egui/src/editor/document.rs:1502
 #: crates/ui-egui/src/editor/extrusion.rs:90
@@ -25001,7 +25006,7 @@ msgstr "Dat kan niet getekend worden: de straal van een boog is minstens de helf
 msgid "That conversation is more than a request may carry"
 msgstr "Dat gesprek is groter dan een verzoek mag zijn"
 
-#: crates/ui-egui/src/divide.rs:43
+#: crates/ui-egui/src/divide.rs:45
 msgid "That face is not of the parts being divided: click one of theirs."
 msgstr ""
 
@@ -30659,7 +30664,7 @@ msgstr "dit project heeft geen niveau of referentievlak om in te stellen"
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "dit gereedschap werkt in plattegronden: open er een via de Projectbrowser"
 
-#: crates/ui-egui/src/divide.rs:404
+#: crates/ui-egui/src/divide.rs:422
 msgid "through"
 msgstr ""
 
