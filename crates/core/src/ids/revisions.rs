@@ -62,6 +62,18 @@ impl RevisionSnapshot {
         }
     }
 
+    /// Drops the stamps of the elements that went: `left` gives, for a chunk's key, how many elements it holds still and
+    /// whether an id is among them; none where the chunk is gone. A column that lost none stays shared.
+    pub(super) fn retain<F: Fn(Id) -> bool>(&mut self, left: impl Fn(Id) -> Option<(usize, F)>) {
+        self.chunks.retain(|key, column| {
+            let Some((len, holds)) = left(*key) else { return false };
+            if column.len() != len {
+                *column = Arc::new(column.iter().filter(|(id, _)| holds(*id)).copied().collect());
+            }
+            true
+        });
+    }
+
     /// Added, removed or mutably accessed ids, even across skipped snapshots and branches.
     /// Mutable access is conservative: an unchanged value may have a newer stamp.
     pub fn changed_since(&self, before: &Self) -> BTreeSet<Id> {
