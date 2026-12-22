@@ -790,7 +790,7 @@ impl Canvas {
 
     /// What a selection box between `corners` takes of what is `shown` (its drawing, and its model or
     /// picture): `find` asks, only when one of these is not the last frame's.
-    fn box_finds(&mut self, corners: [(f32, f32); 2], shown: [usize; 2], find: impl FnOnce() -> Vec<Id>) -> Vec<Id> {
+    fn box_finds(&mut self, corners: [(f32, f32); 2], shown: BoxShown, find: impl FnOnce() -> Vec<Id>) -> Vec<Id> {
         match &self.box_found {
             Some((c, s, found)) if *c == corners && *s == shown => found.clone(),
             _ => {
@@ -2090,7 +2090,11 @@ pub(crate) fn box_lights(m: &Model, selection: &[Id], found: &[Id], takes: BoxTa
 }
 
 /// What a selection box asked at the last frame, and what it was answered: asked again only when something of it changed.
-type BoxFound = ([(f32, f32); 2], [usize; 2], Vec<Id>);
+type BoxFound = ([(f32, f32); 2], BoxShown, Vec<Id>);
+
+/// What a selection box looks in: the drawing, its model or picture, and the view it is shown through, which a zoom or a pan
+/// changes under a pointer that rests.
+pub(crate) type BoxShown = ([usize; 2], View);
 
 /// What the Dimension tool takes of element `id` at `p`, after `refs`: an end of one of its lines within `near` mm (a wall's
 /// end or corner, a line's or a grid's end, a jamb's), as Archicad and Revit snap to them, else one of its lines parallel
@@ -3191,7 +3195,7 @@ impl BimApp {
         self.canvas.boxed = match (self.canvas.drag, at) {
             (Some(Drag::Box(from)), Some(q)) if from != q && self.boxing(ui) => {
                 let walls = self.outline_pending && (mods.ctrl || mods.command);
-                let shown = [Arc::as_ptr(&d.drawing) as usize, Arc::as_ptr(&model) as usize];
+                let shown = ([Arc::as_ptr(&d.drawing) as usize, Arc::as_ptr(&model) as usize], view);
                 let found = if walls {
                     self.outline_walls_in_box(&model, &view, rect, from, q)
                 } else {
@@ -3753,7 +3757,7 @@ impl BimApp {
         ui: &Ui,
         response: &Response,
         rect: Rect,
-        shown: [usize; 2],
+        shown: BoxShown,
         inside: impl Fn((f32, f32), (f32, f32), bool) -> Vec<Id>,
     ) -> Vec<Shape> {
         let local = |p: Pos2| (p.x - rect.min.x, p.y - rect.min.y);

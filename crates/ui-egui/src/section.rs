@@ -746,7 +746,7 @@ impl BimApp {
             found.dedup();
             found
         };
-        let shown = [Arc::as_ptr(&d) as usize, image.map_or(0, |i| Arc::as_ptr(i) as usize)];
+        let shown = ([Arc::as_ptr(&d) as usize, image.map_or(0, |i| Arc::as_ptr(i) as usize)], view);
         // Edit Profile sketched here: its lines on the wall's face, a drag from a picked line's end holding its grip, not a box.
         let profile = self
             .sketch_face_in(Sheet::Section(id))

@@ -119,6 +119,29 @@ fn a_box_left_by_a_change_of_tool_lights_nothing_once_the_button_is_up() {
 }
 
 #[test]
+fn a_zoom_under_a_resting_pointer_lights_what_the_box_takes_now() {
+    let mut h = app(SAMPLE);
+    let (a, b) = (h.state().screen(P2(9400.0, 4200.0)), h.state().screen(P2(11400.0, 6000.0)));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    h.hover_at(a);
+    h.run();
+    h.event(button(a, true));
+    h.run();
+    h.hover_at(b);
+    h.run();
+    let before = on_sheet(h.state());
+    // The view zoomed far out: the same pixels hold more of the plan.
+    let level = h.state().session.model.levels()[0].0;
+    h.state_mut().canvas.zoom(level, 0.3);
+    h.run_steps(4);
+    let zoomed = on_sheet(h.state());
+    assert_ne!(zoomed, before);
+    h.event(button(b, false));
+    h.run();
+    assert_eq!(zoomed, selection(&h), "and what is lit is what letting it go takes");
+}
+
+#[test]
 fn a_section_and_the_3d_view_light_what_the_box_takes() {
     let mut h = app(&format!("{BOX}\nsection {{\"start\": [-1000, 3000], \"end\": [9000, 3000]}}"));
     browse(&mut h, "Section 1");
