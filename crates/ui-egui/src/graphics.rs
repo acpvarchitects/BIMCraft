@@ -12,6 +12,7 @@ use bimcraft_i18n::msg;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use bimcraft_core::graphics::colour_fill;
 use bimcraft_core::graphics::{
     ANNOTATION, Applied, Dash, Detail, Graphics, Group, IMPORTED, MODEL, Override, PatternFill, SCANS, Style, VisualStyle,
 };
@@ -606,7 +607,7 @@ impl BimApp {
                         ui.add_space(6.0);
                         ui.label(RichText::new(t("Categories")).strong());
                         Grid::new("view-filter-categories").num_columns(4).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
-                            for (i, cat) in schedule::categories().into_iter().enumerate() {
+                            for (i, cat) in bimcraft_core::graphics::filterable().into_iter().enumerate() {
                                 let mut on = f.categories.iter().any(|c| c == cat);
                                 if ui.checkbox(&mut on, lang::category(cat, true)).changed() {
                                     let mut list: Vec<&str> = f.categories.iter().map(String::as_str).filter(|c| *c != cat).collect();
@@ -847,9 +848,8 @@ impl BimApp {
                 });
                 ui.end_row();
             }
-            // Survey areas coloured by one of their fields (`colour_fill`), and its legend shown or not: in a section, an
-            // elevation and the 3D view, which draw them.
-            if matches!(self.sheet, Sheet::Section(_) | Sheet::View3D) {
+            // Survey areas coloured by one of their fields, with an optional legend.
+            if matches!(self.sheet, Sheet::Plan(_) | Sheet::Section(_) | Sheet::View3D) {
                 // As its template says, where it follows one that controls colour fills: then not its own to change here.
                 let note = controlled(Group::ColourFills);
                 let fill = shown.colour_fills.get("surveyarea");
@@ -863,7 +863,7 @@ impl BimApp {
                         .width(ui.available_width())
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut chosen, None, t("None"));
-                            for (name, _) in bimcraft_core::schedule::fields(&model, "surveyarea") {
+                            for name in colour_fill::fields(&model, "surveyarea") {
                                 let shown = t(&name).to_string();
                                 ui.selectable_value(&mut chosen, Some(name), shown);
                             }

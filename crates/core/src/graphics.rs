@@ -1076,6 +1076,8 @@ impl ViewFilter {
 /// their fields (`schedule::fields`), so a view hides or overrides parts by what they hold.
 pub fn filterable() -> Vec<&'static str> {
     let mut all = schedule::categories();
+    // The decay summary lists measured observations. Its rows have no elements of their own.
+    all.retain(|c| *c != crate::survey_area::decay_summary::CATEGORY);
     if !all.contains(&"part") {
         all.push("part");
     }

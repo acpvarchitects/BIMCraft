@@ -4759,11 +4759,8 @@ pub fn legends_3d(m: &Model, view: Id, width: u32, height: u32) -> Option<Drawin
     if g.colour_fills.values().all(|f| f.legend.is_none()) {
         return None;
     }
-    let look = Look::of(m, view);
     let mut d = Drawing::new(View { scale: 1.0, cx: 0.0, cy: 0.0, width, height, angle: 0.0 });
-    let shown = |c: &str| -> std::collections::BTreeSet<Id> {
-        m.elements.iter().filter(|(id, e)| crate::graphics::category_of(m, e) == c && look.shows(**id)).map(|(id, _)| *id).collect()
-    };
+    let shown = |c: &str| crate::commands::colour_fill::drawn(m, view, c);
     let k = sheet::DENSITY as f32;
     survey::legends(&mut d, m, view, &|_, p| (p.0 as f32 * k, p.1 as f32 * k), &shown);
     Some(d)

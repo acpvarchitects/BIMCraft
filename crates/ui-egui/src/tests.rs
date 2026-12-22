@@ -5301,8 +5301,9 @@ fn every_schedule_category_starts_with_a_capital_in_every_interface_language() {
 #[test]
 fn the_core_category_list_keeps_the_models_order_and_keys() {
     let categories = bimcraft_core::schedule::categories();
-    assert_eq!(categories.len(), 38);
+    assert_eq!(categories.len(), 39);
     assert!(categories.contains(&"surveyarea"));
+    assert!(categories.contains(&"surveydecay"));
     assert_eq!(categories.first().copied(), Some("propertyline"));
     assert_eq!(&categories[..4], ["propertyline", "room", "door", "window"]);
     assert!(categories.contains(&"part"));
@@ -7778,6 +7779,7 @@ mod coordination;
 mod cowork;
 mod curtain;
 mod curtain_shapes;
+mod decay_summary;
 mod dialog;
 mod dimensions;
 mod dims3d;

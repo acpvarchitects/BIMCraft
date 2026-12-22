@@ -209,6 +209,26 @@ the inside piece and the rest of the Part and returns the same `pieces` and `del
 [`divide_parts`](parts.md#divide-parts). Undo once to restore the previous geometry. The cut follows its host
 as a regular division. Later edits to the survey update the quantities and leave the cut where it was.
 
+### Summarize decay and show it on a drawing
+
+Choose **View → Schedules → Decay Summary**. Each row groups survey areas with the same condition and severity.
+Select a row to find the observations in the model. The schedule updates when you change a survey, the host or its Parts.
+
+A survey counts once, even if it crosses several Parts. The area is the sum of its measured shares on exposed
+Parts. A 1 m² patch across a 0.1 m² joint contributes 0.9 m² and a count of one. At 5 mm depth its estimated
+volume is 0.0045 m³. Separate observations count separately even where they overlap.
+
+Only survey areas with a condition and some coverage on Parts contribute. A missing severity gets a separate
+row. If any contributing depth is missing, the volume for that group and the overall volume stay blank.
+Drawn items, areas without a condition and areas with no covered surface contribute nothing. A survey the
+geometry cannot measure is skipped and reported in the schedule notes.
+
+In a floor plan, section, elevation or 3D view, set **Colour Fill** to **Decay Summary (Parts)** and turn on **Legend**.
+The legend gives the condition, severity, covered area, estimated volume and count (×) for each group drawn
+in that view. A dash means the severity or volume is unknown. A crop can leave out a survey. A survey that
+remains in view contributes its whole measured share. The [ready-made schedule](schedules.md#decay-summary)
+covers the project. Changing the schedule's filters leaves the view's scope alone.
+
 ## Survey areas in IFC (SA-5)
 
 Each survey area or drawn item is a separate [`IfcAnnotation`][ifc-survey-annotation], with the area’s own

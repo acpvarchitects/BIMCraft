@@ -10,6 +10,7 @@ use crate::geom::P2;
 use crate::graphics::colour_fill::{self, ColourFill, MAX_COLOURS};
 use crate::graphics::{self, Graphics, Group, Look};
 use crate::model::{Element, Id, Model, View3D};
+use crate::survey_area::decay_summary::metric;
 
 /// What view `view` draws of `category`, which its legend lists: a section's or an elevation's survey areas, those on the
 /// faces it sees; of anything else, what it shows.
@@ -19,11 +20,18 @@ pub(crate) fn drawn(m: &Model, view: Id, category: &str) -> BTreeSet<Id> {
     }
     let look = Look::of(m, view);
     let section = m.section_geometry(view);
+    let cut = look.section_box().filter(|_| {
+        graphics::graphics_of(m, view).and_then(|g| g.resolved(m).colour_fills.get(category).map(|fill| fill.is_decay_summary(category)))
+            == Some(true)
+    });
     m.elements
         .iter()
         .filter(|(id, e)| graphics::category_of(m, e) == category && look.shows(**id))
         .filter(|(_, e)| match (e, &section) {
             (Element::SurveyArea(a), Some(v)) => !m.survey_in_section(a, v).is_empty(),
+            (Element::SurveyArea(a), None) => {
+                cut.is_none_or(|bounds| m.survey_decal(a).iter().any(|tri| crate::view3d::triangle_in_box(tri, bounds)))
+            }
             _ => true,
         })
         .map(|(id, _)| *id)
@@ -72,7 +80,7 @@ pub(super) fn edit(
     fills: &mut std::collections::BTreeMap<String, ColourFill>,
     view: Option<Id>,
 ) -> Result<(), String> {
-    let fields: Vec<String> = crate::schedule::fields(m, cat).into_iter().map(|(n, _)| n).collect();
+    let fields = colour_fill::fields(m, cat);
     if flag(c, p, "off")? {
         fills.remove(cat);
         return Ok(());
@@ -85,7 +93,13 @@ pub(super) fn edit(
         let key = |n: &str| n.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         let found = by
             .as_str()
-            .and_then(|given| fields.iter().find(|n| key(n) == key(given)))
+            .and_then(|given| {
+                fields
+                    .iter()
+                    .find(|name| *name == given)
+                    .or_else(|| fields.iter().find(|name| key(name) == key(given)))
+                    .or_else(|| fields.iter().find(|name| *name == colour_fill::DECAY_FILL && key(given) == "decaysummary"))
+            })
             .ok_or_else(|| bad(c, format!("`by`: a {cat} is coloured by one of its fields, not {by}: {}", fields.join(", "))))?;
         if *found != fill.by {
             fill.colors.clear();
@@ -173,7 +187,7 @@ pub(super) fn colour_fill(s: &mut Session, p: &Value) -> R {
             .ok_or_else(|| bad(c, format!("{} isn't a plan, a section, an elevation or a 3D view", view_title(m, v))))?,
         None => Graphics::default(),
     };
-    let fields: Vec<String> = crate::schedule::fields(m, &cat).into_iter().map(|(n, _)| n).collect();
+    let fields = colour_fill::fields(m, &cat);
     let mut g = was.clone();
     match was.controlled_by(m, Group::ColourFills) {
         // Following a template: its scheme is the template's; where the legend stands, the view's own.
@@ -223,17 +237,30 @@ pub(super) fn colour_fill(s: &mut Session, p: &Value) -> R {
         _ => Vec::new(),
     };
     let none = m.language.word(bimcraft_i18n::msg!("None"));
-    // To the square centimetre, as an area's own is listed.
-    let m2 = |mm2: f64| (mm2 / 1e2).round() / 1e4;
+    let summary = fill.is_some_and(|f| f.is_decay_summary(&cat));
+    // Preserve the usual square centimetre precision outside the decay schedule.
+    let m2 = |mm2: f64| if summary { metric(mm2 / 1e6) } else { (mm2 / 1e2).round() / 1e4 };
+    let m3 = |mm3: f64| metric(mm3 / 1e9);
     let listed: Vec<Value> = rows
         .iter()
         .map(|r| {
-            json!({"value": r.value, "label": r.value.as_deref().unwrap_or(none), "color": r.color, "count": r.count, "area_m2": m2(r.area)})
+            let mut row = json!({"value": r.value, "label": r.value.as_deref().unwrap_or(none), "color": r.color, "count": r.count, "area_m2": m2(r.area)});
+            if let Some(group) = &r.decay {
+                row["condition"] = json!(group.condition);
+                row["severity"] = json!(group.severity);
+                row["estimated_m3"] = json!(group.volume_mm3.map(m3));
+            }
+            row
         })
         .collect();
     let (count, area) = rows.iter().fold((0, 0.0), |(n, a), r| (n + r.count, a + r.area));
-    Ok(json!({
+    let mut result = json!({
         "view": view, "name": view.and_then(|v| m.view_name(v)).unwrap_or("{3D}"), "category": cat,
         "colour_fill": fill, "available": fields, "rows": listed, "count": count, "area_m2": m2(area),
-    }))
+    });
+    if summary {
+        let volume: Option<f64> = rows.iter().map(|row| row.decay.as_ref()?.volume_mm3).sum();
+        result["estimated_m3"] = json!(volume.filter(|_| count != 0).map(m3));
+    }
+    Ok(result)
 }

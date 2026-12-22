@@ -22,6 +22,7 @@ use crate::model::{Element, Id, MAX_COORD, MAX_TEXT, Model, ParameterKind, Sched
 use crate::parts::Heritage;
 use crate::phasing;
 use crate::rooms::Rooms;
+use crate::survey_area::decay_summary;
 use crate::units::Units;
 
 /// What a field holds, and so how a schedule shows it and a formula reads it: text, a number, a
@@ -241,7 +242,7 @@ pub fn standard(m: &Model, cat: &str) -> (Option<Id>, Schedule) {
 }
 
 /// The schedules a project is offered ready-made, by the key `schedule {starter}` makes each with.
-pub const STARTERS: [&str; 1] = ["restoration-quantities"];
+pub const STARTERS: [&str; 2] = ["restoration-quantities", "decay-summary"];
 
 /// What the restoration's bill of quantities is called, in the project's language.
 const RESTORATION: &str = msg!("Restoration Quantities");
@@ -253,11 +254,27 @@ const RESTORATION: &str = msg!("Restoration Quantities");
 /// count summed in each row and in the totals.
 pub fn starter(m: &Model, key: &str) -> Option<Schedule> {
     let key: String = key.trim().to_lowercase().chars().map(|c| if c == ' ' || c == '_' { '-' } else { c }).collect();
-    if key != STARTERS[0] {
+    let field = |name: &str, total: bool| Field { name: name.to_string(), total, ..Field::default() };
+    if key == "decay-summary" {
+        return Some(Schedule {
+            name: decay_summary::schedule_name(m),
+            of: decay_summary::CATEGORY.into(),
+            fields: vec![
+                field("Condition", false),
+                field("Severity", false),
+                field("Area", true),
+                field("Estimated Volume", true),
+                field("Count", true),
+            ],
+            sort: ["Condition", "Severity"].map(|field| Sort { field: field.into(), descending: false }).into(),
+            grouped: true,
+            ..Schedule::default()
+        });
+    }
+    if key != "restoration-quantities" {
         return None;
     }
     let [su, _, decay, _, intervention] = Heritage::NAMES;
-    let field = |name: &str, total: bool| Field { name: name.to_string(), total, ..Field::default() };
     Some(Schedule {
         name: m.language.word(RESTORATION).to_string(),
         of: "part".into(),
@@ -809,6 +826,22 @@ const OWN: &[(&str, usize, &[Own])] = &[
         5,
         &[("Mass", Kind::Text, From::Key("mass")), LEVEL, AREA, ("Perimeter", Kind::Length, From::Metres("perimeter_m")), VOLUME, COUNT],
     ),
+    // One row per observation on exposed Parts, independent of how many pieces it touches.
+    (
+        decay_summary::CATEGORY,
+        5,
+        &[
+            (msg!("Condition"), Kind::Text, From::Key("condition")),
+            (msg!("Severity"), Kind::Number, From::Held("severity")),
+            AREA,
+            (msg!("Estimated Volume"), Kind::Volume, From::Held("estimated_m3")),
+            COUNT,
+            ID,
+            (msg!("Survey"), Kind::Text, From::Key("survey")),
+            ("Host", Kind::Number, From::Ref("host")),
+            LEVEL,
+        ],
+    ),
     (
         "surveyarea",
         8,
@@ -969,7 +1002,7 @@ pub fn built() -> Vec<&'static str> {
 
 /// The categories a multi-category schedule doesn't list, though schedules are of them: rows that aren't elements of
 /// their own, sheets, and parts, which it would count beside what they are parts of.
-const NOT_LISTED: [&str; 4] = ["massfloor", "framingmember", "sheet", "part"];
+const NOT_LISTED: [&str; 5] = ["massfloor", "framingmember", "sheet", "part", decay_summary::CATEGORY];
 
 /// The categories multi-category schedule `sc` lists, as elements name theirs.
 pub fn listed(sc: &Schedule) -> Vec<String> {
@@ -1501,7 +1534,24 @@ fn fine(x: f64) -> f64 {
 /// What schedule `sc` of category `cat` has a row for, each with its JSON: an element of the category, or of the categories
 /// a multi-category one lists. Of mass floors, a mass at each level it crosses, with its floor area there, its perimeter
 /// and the volume up to the next such level or its top.
-fn sources<'a>(m: &'a Model, sc: &Schedule, cat: &str) -> Vec<(Id, &'a Element, Value)> {
+fn sources<'a>(m: &'a Model, sc: &Schedule, cat: &str, notes: &mut Vec<String>) -> Vec<(Id, &'a Element, Value)> {
+    if cat == decay_summary::CATEGORY {
+        let observations = m.derived.decay_summary.get(m);
+        notes.extend(observations.notes.iter().cloned());
+        return observations
+            .rows
+            .iter()
+            .filter_map(|(&id, row)| {
+                let e @ Element::SurveyArea(area) = m.elements.get(id)? else { return None };
+                let data = serde_json::json!({
+                    "id": id, "condition": row.condition, "severity": row.severity,
+                    "area_m2": row.area_mm2 / 1e6, "estimated_m3": row.volume_mm3.map(|x| x / 1e9),
+                    "survey": area.survey, "host": area.host, "level": m.level_of(e),
+                });
+                Some((id, e, data))
+            })
+            .collect();
+    }
     if matches!(cat, "curtainpanel" | "mullion") {
         return curtain_parts(m, cat);
     }
@@ -1584,8 +1634,8 @@ fn curtain_parts<'a>(m: &'a Model, cat: &str) -> Vec<(Id, &'a Element, Value)> {
 /// the schedule `sc` is: the element's id, or `None` for a schedule every project has. A command's copy of the model makes
 /// the table again.
 pub fn table_kept(m: &Model, view: Option<Id>, sc: &Schedule) -> Result<Arc<Table>, String> {
-    // Both schedules read material and type definitions, whose edits may leave the element state unchanged.
-    if sc.takeoff.is_some() || category(&sc.of) == "part" {
+    // These schedules read material and type definitions, whose edits may leave the element state unchanged.
+    if sc.takeoff.is_some() || matches!(category(&sc.of).as_str(), "part" | decay_summary::CATEGORY) {
         return table(m, sc).map(Arc::new);
     }
     let key = match view {
@@ -1669,18 +1719,31 @@ pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
     let mut rows: Vec<(Vec<Value>, Vec<NaturalKey>, Id)> = Vec::new();
     // The parts among them whose recipe no longer applies: listed, and measuring nothing.
     let mut conflicts: Vec<Id> = Vec::new();
-    for (id, e, json) in sources(m, sc, &cat) {
+    let mut notes = Vec::new();
+    for (id, e, json) in sources(m, sc, &cat, &mut notes) {
         let mut row = Row { m, e, cat: &cat, json, formulas: &formulas, done: BTreeMap::new() };
         if sc.filters.iter().all(|f| keeps(f, &row.get(&f.field), kind_of(&f.field), m.units)) {
             let cells = fields.iter().map(|f| row.get(&f.name)).collect();
-            let keys = sort.iter().map(|(n, _)| NaturalKey::of(&sorts_as(m, &cat, n, row.get(n)))).collect();
+            let keys = sort
+                .iter()
+                .map(|(n, _)| {
+                    let v = sorts_as(m, &cat, n, row.get(n));
+                    if cat == decay_summary::CATEGORY && *n == "Condition" {
+                        // Numeric condition codes are labels. Keep "01" and "1" distinct as the map does.
+                        let original = cell(&v);
+                        NaturalKey::Text { folded: original.to_lowercase(), original }
+                    } else {
+                        NaturalKey::of(&v)
+                    }
+                })
+                .collect();
             rows.push((cells, keys, id));
             if matches!(e, Element::Part(_)) && row.json.get("conflict").is_some_and(|c| !c.is_null()) {
                 conflicts.push(id);
             }
         }
     }
-    let notes = conflict_note(&conflicts).into_iter().collect();
+    notes.extend(conflict_note(&conflicts));
     rows.sort_by(|(_, a, _), (_, b, _)| {
         for ((_, down), (x, y)) in sort.iter().zip(a.iter().zip(b)) {
             let o = x.cmp(y);
@@ -1692,7 +1755,11 @@ pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
     });
     let summed = |f: &Field| f.total || (f.formula.is_none() && f.name == "Count");
     let totals = fields.iter().any(|f| f.total).then(|| {
-        fields.iter().enumerate().map(|(i, f)| if f.total { sum(rows.iter().map(|(cells, ..)| &cells[i])) } else { Value::Null }).collect()
+        fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| if f.total { sum(rows.iter().map(|(cells, ..)| &cells[i]), &cat, f) } else { Value::Null })
+            .collect()
     });
     let (rows, ids) = if sc.grouped {
         let mut groups: Vec<(Vec<Vec<Value>>, Vec<Id>)> = Vec::new();
@@ -1717,7 +1784,7 @@ pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
                     .map(|(i, f)| {
                         let column = g.iter().filter_map(|cells| cells.get(i));
                         if summed(f) {
-                            sum(column)
+                            sum(column, &cat, f)
                         } else {
                             let mut column = column;
                             let first = column.next().cloned().unwrap_or(Value::Null);
@@ -1763,7 +1830,13 @@ fn sorts_as(m: &Model, cat: &str, name: &str, v: Value) -> Value {
 }
 
 /// Sum the numbers in a column. Leave a total blank when no row has a value.
-fn sum<'a>(values: impl Iterator<Item = &'a Value>) -> Value {
+fn sum<'a>(mut values: impl Iterator<Item = &'a Value>, category: &str, field: &Field) -> Value {
+    if category == decay_summary::CATEGORY && matches!(field.name.as_str(), "Area" | "Estimated Volume") {
+        // A known subtotal could be mistaken for the whole estimate. A missing depth leaves the sum blank.
+        let Some(first) = values.next().and_then(Value::as_f64) else { return Value::Null };
+        let total = values.try_fold(first, |sum, cell| Some(sum + cell.as_f64()?));
+        return serde_json::json!(total.map(decay_summary::metric));
+    }
     let mut numbers = values.filter_map(Value::as_f64).peekable();
     if numbers.peek().is_none() { Value::Null } else { serde_json::json!(fine(numbers.sum::<f64>())) }
 }
