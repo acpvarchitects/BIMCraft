@@ -1,5 +1,8 @@
 //! Adaptive family definitions and instance placements. No graph UI: every relationship is explicit data.
 //! Frames are right-handed; coordinates are millimetres, rotations degrees. Failed nodes retain valid upstream results.
+pub mod chain;
+#[cfg(test)]
+mod chain_tests;
 mod edit;
 #[cfg(test)]
 mod edit_tests;
@@ -28,6 +31,11 @@ mod placement_tests;
 mod plane_tests;
 #[cfg(test)]
 mod revit_tests;
+mod revolve;
+#[cfg(test)]
+mod revolve_tests;
+#[cfg(test)]
+mod section_tests;
 #[cfg(test)]
 mod smooth_tests;
 #[cfg(test)]
@@ -37,6 +45,7 @@ mod tests;
 
 use crate::family::{Expr, Piece, PlaneRef, Planes, Val};
 use crate::view3d::{P3, add, cross, dot, mul, sub};
+pub use chain::{Chain, Gap, Group, JOIN_TOL};
 pub use frame::Frame;
 use frame::{EPS, norm, unit};
 pub use geometry::Mesh;
@@ -356,24 +365,42 @@ pub enum Operation {
         #[serde(default)]
         forward_only: bool,
     },
+    /// The surface a closed chain of curves spans: one curve, or several that meet end to end ([`Chain`]).
     Patch {
-        chain: String,
+        chain: Chain,
     },
+    /// A chain of curves carried `distance` mm: closed, a solid; open, a surface.
     Extrude {
-        chain: String,
+        chain: Chain,
         distance: Expr,
         #[serde(default)]
         direction: Option<P3>,
     },
     Loft {
-        profiles: Vec<String>,
+        profiles: Vec<Chain>,
     },
-    /// Profile `profile`, one loaded into the family ([`Definition::profiles`]), carried along line `path`, as Revit's Sweep
-    /// with a loaded profile: square to the path, its Y the path's up (the Z of the points it runs through), mitred where the
-    /// path turns.
+    /// A profile carried along the chain `path` (the rail), as Revit's Sweep: square to the path, its Y the path's up (the Z of
+    /// the points it runs through), mitred where the path turns. The profile is one of the two: `profile`, one loaded into the
+    /// family by its name ([`Definition::profiles`]), or `section`, a chain of curves drawn in the family square to the path
+    /// (closed, a solid; open, a surface), read where it is drawn. A file from before sections has `profile` only.
     Sweep {
-        path: String,
+        path: Chain,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         profile: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<Chain>,
+    },
+    /// A chain of curves (`profile`) turned about a straight line of the family (`axis`: a line, or an open polyline of two
+    /// points), as Revit's Revolve: from `start` to `end` degrees, right-handed about the axis run from its first point to its
+    /// second, 0 where the profile is drawn; all the way round by default. Closed, a solid; open, a surface, or a solid when both
+    /// its ends lie on the axis and it turns all the way round ([`revolve`]).
+    Revolve {
+        profile: Chain,
+        axis: String,
+        #[serde(default = "revolve::no_turn")]
+        start: Expr,
+        #[serde(default = "revolve::whole_turn")]
+        end: Expr,
     },
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -415,13 +442,25 @@ impl Node {
             Operation::Line { a, b } | Operation::Intersection { a, b, .. } => vec![a, b],
             Operation::Polyline { points, .. } | Operation::Spline { points, .. } => points.iter().map(String::as_str).collect(),
             Operation::Bezier { points } => points.iter().map(String::as_str).collect(),
-            Operation::Patch { chain } | Operation::Extrude { chain, .. } => vec![chain],
-            Operation::Loft { profiles } => profiles.iter().map(String::as_str).collect(),
-            Operation::Sweep { path, .. } => vec![path],
+            Operation::Patch { chain } | Operation::Extrude { chain, .. } => chain.ids().iter().map(String::as_str).collect(),
+            Operation::Sweep { path, section, .. } => {
+                path.ids().iter().chain(section.iter().flat_map(|s| s.ids())).map(String::as_str).collect()
+            }
+            Operation::Loft { profiles } => profiles.iter().flat_map(|c| c.ids()).map(String::as_str).collect(),
+            Operation::Revolve { profile, axis, .. } => {
+                profile.ids().iter().map(String::as_str).chain(std::iter::once(axis.as_str())).collect()
+            }
         }
     }
     pub fn is_form(&self) -> bool {
-        matches!(self.operation, Operation::Patch { .. } | Operation::Extrude { .. } | Operation::Loft { .. } | Operation::Sweep { .. })
+        matches!(
+            self.operation,
+            Operation::Patch { .. }
+                | Operation::Extrude { .. }
+                | Operation::Loft { .. }
+                | Operation::Sweep { .. }
+                | Operation::Revolve { .. }
+        )
     }
     /// What this point shows, its own settings or Revit's defaults for its type.
     pub fn look(&self) -> PointLook {
@@ -891,6 +930,10 @@ impl Definition {
                     }
                 }
                 Operation::Extrude { distance, .. } => f(distance),
+                Operation::Revolve { start, end, .. } => {
+                    f(start);
+                    f(end);
+                }
                 _ => {}
             }
             n.appearance.visible.iter_mut().for_each(&mut *f);
@@ -912,6 +955,7 @@ impl Definition {
                     }
                 }
                 Operation::Extrude { distance, .. } => out.push((id, distance)),
+                Operation::Revolve { start, end, .. } => out.extend([(id, start), (id, end)]),
                 _ => {}
             }
             out.extend(n.appearance.visible.iter().map(|e| (id, e)));
@@ -980,6 +1024,30 @@ impl Definition {
             }
         }
         for node in &self.nodes {
+            let chains: Vec<&Chain> = match &node.operation {
+                Operation::Patch { chain } | Operation::Extrude { chain, .. } => vec![chain],
+                Operation::Sweep { path, section, .. } => std::iter::once(path).chain(section).collect(),
+                Operation::Loft { profiles } => profiles.iter().collect(),
+                Operation::Revolve { profile, .. } => vec![profile],
+                _ => vec![],
+            };
+            for chain in chains {
+                let ids = chain.ids();
+                if ids.is_empty() || ids.len() > MAX_NODES || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+                    return Err(format!(
+                        "Form `{}` names no curve, more than {MAX_NODES}, or one twice in a chain: name each curve it is made of once",
+                        node.id
+                    ));
+                }
+            }
+            if let Operation::Revolve { profile, axis, .. } = &node.operation
+                && profile.ids().contains(axis)
+            {
+                return Err(format!(
+                    "Revolve `{}` has curve `{axis}` as both profile and axis: draw the axis apart from the profile",
+                    node.id
+                ));
+            }
             for dependency in node.dependencies() {
                 if !ids.contains(dependency) {
                     return Err(format!("Node `{}` references missing `{dependency}`", node.id));
@@ -997,10 +1065,36 @@ impl Definition {
             }
         }
         for node in &self.nodes {
-            if let Operation::Sweep { profile, .. } = &node.operation
-                && !names.contains(profile.as_str())
-            {
-                return Err(format!("Sweep `{}` carries profile `{profile}`, which isn't loaded into the family: load it first", node.id));
+            let Operation::Sweep { path, profile, section } = &node.operation else { continue };
+            match section {
+                Some(_) if !profile.is_empty() => {
+                    return Err(format!(
+                        "Sweep `{}` carries loaded profile `{profile}` and a section drawn in the family: give it one of the two",
+                        node.id
+                    ));
+                }
+                Some(section) => {
+                    if let Some(both) = section.ids().iter().find(|id| path.ids().contains(id)) {
+                        return Err(format!(
+                            "Sweep `{}` has curve `{both}` as both rail and section: draw the section apart from the rail",
+                            node.id
+                        ));
+                    }
+                }
+                None if profile.is_empty() => {
+                    return Err(format!(
+                        "Sweep `{}` has no profile: give it `profile`, one loaded into the family, or `section`, curves drawn \
+                         in the family square to its path",
+                        node.id
+                    ));
+                }
+                None if !names.contains(profile.as_str()) => {
+                    return Err(format!(
+                        "Sweep `{}` carries profile `{profile}`, which isn't loaded into the family: load it first",
+                        node.id
+                    ));
+                }
+                None => {}
             }
         }
         fn visit<'a>(
@@ -1083,11 +1177,11 @@ impl Definition {
     /// Each extrusion that takes its direction from its profile, and which side of its profile's loop it goes where the family
     /// has its points: only its profile and what that needs are evaluated there.
     fn senses(&self, values: &BTreeMap<String, Val>) -> BTreeMap<String, bool> {
-        let extrusions: Vec<(&str, &str)> = self
+        let extrusions: Vec<(&str, &Chain)> = self
             .nodes
             .iter()
             .filter_map(|n| match &n.operation {
-                Operation::Extrude { chain, direction: None, .. } => Some((n.id.as_str(), chain.as_str())),
+                Operation::Extrude { chain, direction: None, .. } => Some((n.id.as_str(), chain)),
                 _ => None,
             })
             .collect();
@@ -1102,8 +1196,10 @@ impl Definition {
         extrusions
             .into_iter()
             .filter_map(|(id, chain)| {
-                evaluate_node(chain, &nodes, &self.profiles, values, &own, &mut report, &mut failed, &mut Vec::new());
-                Some((id.to_string(), geometry::sense(&curve(&report, chain).ok()?.samples())?))
+                for curve in chain.ids() {
+                    evaluate_node(curve, &nodes, &self.profiles, values, &own, &mut report, &mut failed, &mut Vec::new());
+                }
+                Some((id.to_string(), geometry::sense(&chain::join(chain.ids(), &report).ok()?.samples())?))
             })
             .collect()
     }
@@ -1374,24 +1470,70 @@ fn evaluate_operation(
             Evaluated::Point { frame: Frame { origin: mul(add(pa, pb), 0.5), ..a } }
         }
         Operation::Patch { chain } => {
-            form = Some(geometry::patch(&curve(report, chain)?)?);
+            form = Some(geometry::patch(&chain::join(chain.ids(), report)?)?);
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Extrude { chain, distance, direction } => {
             let sense = report.senses.get(&node.id).copied();
-            form = Some(geometry::extrude(&curve(report, chain)?, read(distance, values)?, *direction, sense)?);
+            let profile = chain::join(chain.ids(), report)?;
+            if node.appearance.void && !profile.closed {
+                return Err(
+                    "An open chain extrudes to a surface, and a void must be a closed solid: close the curves, or make it solid".into()
+                );
+            }
+            form = Some(geometry::extrude(&profile, read(distance, values)?, *direction, sense)?);
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Loft { profiles } => {
-            let curves = profiles.iter().map(|id| curve(report, id)).collect::<Result<Vec<_>, _>>()?;
+            if profiles.len() > geometry::MAX_LOFT_PROFILES {
+                return Err(geometry::too_many_profiles(profiles.len()));
+            }
+            let curves = profiles.iter().map(|c| chain::join(c.ids(), report)).collect::<Result<Vec<_>, _>>()?;
             form = Some(geometry::loft(&curves)?);
             Evaluated::Point { frame: Frame::default() }
         }
-        Operation::Sweep { path, profile } => {
-            let c = curve(report, path)?;
+        Operation::Sweep { path, profile, section: None } => {
+            let c = chain::join(path.ids(), report)?;
             let loaded =
                 profiles.iter().find(|p| &p.name == profile).ok_or_else(|| format!("Profile `{profile}` isn't loaded into the family"))?;
             form = Some(sweep::sweep(&c.stations()?, c.closed, &loaded.rings)?);
+            Evaluated::Point { frame: Frame::default() }
+        }
+        Operation::Sweep { path, profile, section: Some(section) } => {
+            if !profile.is_empty() {
+                return Err("A sweep carries a loaded profile or a section drawn in the family, one of the two".into());
+            }
+            let c = chain::join(path.ids(), report)?;
+            let s = chain::join(section.ids(), report)?;
+            if node.appearance.void && !s.closed {
+                return Err(
+                    "An open section sweeps to a surface, and a void must be a closed solid: close the section, or make it solid".into()
+                );
+            }
+            let stations = c.stations()?;
+            let drawn = sweep::section(&stations, c.closed, &s.samples(), s.closed)?;
+            form =
+                Some(if s.closed { sweep::sweep(&stations, c.closed, &[drawn])? } else { sweep::sweep_open(&stations, c.closed, &drawn)? });
+            Evaluated::Point { frame: Frame::default() }
+        }
+        Operation::Revolve { profile, axis, start, end } => {
+            let line = match report.values.get(axis) {
+                Some(Evaluated::Curve { curve }) => curve.clone(),
+                _ => {
+                    return Err(format!(
+                        "`{axis}` is not a line: a revolve turns about a straight line, a line or a polyline of two points"
+                    ));
+                }
+            };
+            let p = chain::join(profile.ids(), report)?;
+            let mesh = revolve::revolve(&p, &line, read(start, values)?, read(end, values)?)?;
+            if node.appearance.void && !mesh.closed {
+                return Err(
+                    "A void must be a closed solid: revolve a closed profile, or an open one whose two ends lie on the axis all the way round"
+                        .into(),
+                );
+            }
+            form = Some(mesh);
             Evaluated::Point { frame: Frame::default() }
         }
     };

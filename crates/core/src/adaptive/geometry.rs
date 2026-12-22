@@ -505,13 +505,14 @@ pub fn patch(curve: &Curve) -> Result<Mesh, String> {
 }
 /// The solid a closed profile sweeps `distance` mm along `direction`, or, given none, square to the profile: up, else north,
 /// else east, unless `sense` says which way round its points' loop the family's goes (true: the way they wind), which a placed
-/// instance keeps. Its vertices are the profile's points, then their copies, then the points inside its faces.
+/// instance keeps. Its vertices are the profile's points, then their copies, then the points inside its faces. An open profile
+/// sweeps a surface instead ([`band`]).
 pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Mesh, String> {
-    if !curve.closed {
-        return Err("Extrude requires a closed curve chain".into());
-    }
     if !distance.is_finite() || distance.abs() < EPS {
         return Err("Extrusion distance must be finite and nonzero".into());
+    }
+    if !curve.closed {
+        return band(curve, distance, direction, sense);
     }
     let base = curve.samples();
     let n = base.len();
@@ -547,6 +548,48 @@ pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>, sense: Optio
         faces.push([bottom(*i), top(j), top(*i)]);
     }
     Mesh { vertices, faces, closed: true }.checked()
+}
+/// The surface an open profile sweeps `distance` mm along `direction`, no caps: a side of two triangles a segment, its vertices
+/// the profile's points, then their copies. Given no direction: square to the plane the profile bends in, turned by `sense`
+/// as a closed one is; a straight one, its first point's Z laid square to it (where it was drawn: up from a level work plane).
+fn band(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Mesh, String> {
+    let base = curve.samples();
+    let n = base.len();
+    if n < 2 {
+        return Err("An open profile needs two points".into());
+    }
+    if 2 * n > MAX_VERTICES {
+        return Err(BUDGET.into());
+    }
+    let direction = match direction {
+        Some(d) => unit(d)?,
+        None => {
+            let (first, last) = (base[0], base[n - 1]);
+            let far = base.iter().copied().max_by(|a, b| norm(sub(*a, first)).total_cmp(&norm(sub(*b, first)))).unwrap_or(last);
+            let along = unit(sub(far, first))?;
+            let bends = base.iter().any(|p| norm(super::frame::project(sub(*p, first), along)) > WARP_TOL);
+            if bends {
+                let normal = profile_normal(&base)?;
+                match (sense, super::frame::newell(&base)) {
+                    (Some(way), Some(winds)) if (dot(normal, winds) > 0.) != way => mul(normal, -1.),
+                    _ => normal,
+                }
+            } else {
+                let up = curve.controls.first().map_or([0., 0., 1.], |f| f.z);
+                let square = super::frame::project(up, along);
+                if norm(square) < EPS { super::frame::fallback(along) } else { unit(square)? }
+            }
+        }
+    };
+    let offset = mul(direction, distance);
+    let mut vertices = base.clone();
+    vertices.extend(base.iter().map(|p| add(*p, offset)));
+    let mut faces = Vec::with_capacity(2 * (n - 1));
+    for i in 0..n - 1 {
+        faces.push([i, i + 1, n + i + 1]);
+        faces.push([i, n + i + 1, n + i]);
+    }
+    Mesh { vertices, faces, closed: false }.checked()
 }
 /// The parameters every profile of a loft is sampled at: the union of each one's own (a polyline's corners, each of its spans
 /// cut into `cut`; a spline's [`spline::steps`] a span; a Bezier's 64), so every corner is kept even where the profiles have
@@ -624,6 +667,14 @@ fn loop_corners(c: &Curve, parameters: &[f64]) -> Option<[usize; 4]> {
     }
     Some(out)
 }
+/// The most profiles a loft is made through.
+pub(super) const MAX_LOFT_PROFILES: usize = 64;
+
+/// Why a loft of `count` profiles, more than [`MAX_LOFT_PROFILES`], is refused.
+pub(super) fn too_many_profiles(count: usize) -> String {
+    format!("A loft has at most {MAX_LOFT_PROFILES} profiles, and this one has {count}: loft through fewer")
+}
+
 /// The surface or solid through `profiles` in order: each point of one joined to the point at the same place along the next
 /// (by the fraction of its spans, every profile's corners kept). Between profiles that are all splines, three or more, it runs
 /// along the spline through them, so a loft through splines is smooth both ways; between others, straight. Where a cell between
@@ -631,8 +682,11 @@ fn loop_corners(c: &Curve, parameters: &[f64]) -> Option<[usize; 4]> {
 /// two straight lines then being the curved surface a four-point panel spans), its ends' faces the surfaces their four corners
 /// span ([`coons`]); a loft that can't be (an end loop without four corners) is built as before, its ends flat.
 pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
-    if profiles.len() < 2 || profiles.len() > 64 {
-        return Err("Loft needs 2 to 64 ordered profile chains".into());
+    if profiles.len() > MAX_LOFT_PROFILES {
+        return Err(too_many_profiles(profiles.len()));
+    }
+    if profiles.len() < 2 {
+        return Err("A loft needs two or more profiles".into());
     }
     let closed = profiles[0].closed;
     if profiles.iter().any(|c| c.closed != closed) {

@@ -1,3 +1,17 @@
+# Stato — forme separate (branch `cld/adaptive-form-tools`, sopra #159)
+
+Aggiornato: 2026-12-22. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
+
+**Fatto (nel nucleo; i pulsanti non ancora):** curve unite in catene (le 4 linee separate ora fanno un loop chiuso),
+Extrusion, Patch, Loft, Sweep con sezione disegnata, Revolve; Create Form usa le catene e i valori del tipo. Prova:
+`adaptive/chain_tests.rs`, `section_tests.rs`, `revolve_tests.rs`; 183 test adattivi, clippy e fmt passati in locale
+(compilazione leggera); test completi dalla CI della PR. Due revisioni a contesto pulito: 5 + 3 problemi confermati, corretti.
+**Aperto:** Swept Blend; i pulsanti separati nell'editor; parole nuove da far approvare a Emiliano; Rune (fuori dal
+workspace, già rotto sulla base) chiama ancora `create_form` senza i valori del tipo. Tutto **da provare** nel programma.
+**PC:** tre schermate blu il 2026-12-22 dalla scheda NVIDIA (non dalle compilazioni); compilare sempre a `-j 4`, priorità minima.
+
+---
+
 # Stato — famiglie adattive (branch `cld/adaptive-divided-surface`)
 
 Aggiornato: 2026-12-14. PR [acpvarchitects/BIMCraft#159](https://github.com/acpvarchitects/BIMCraft/pull/159) verso

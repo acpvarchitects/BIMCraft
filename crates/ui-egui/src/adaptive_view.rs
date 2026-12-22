@@ -250,10 +250,18 @@ pub(crate) fn make_adaptive(d: &mut Definition, points: &[String]) {
     }
 }
 
-/// Create Form, a solid or a `void`, from the lines selected, `m.depth` deep; it is selected after. What went wrong, if it did.
-pub(crate) fn create_form(d: &mut Definition, m: &mut Modeller, lines: &[String], void: bool) -> Result<(), String> {
+/// Create Form, a solid or a `void`, from the lines selected, `m.depth` deep, with the type's `values` on `project` as the view
+/// shows them; it is selected after. What went wrong, if it did.
+pub(crate) fn create_form(
+    d: &mut Definition,
+    m: &mut Modeller,
+    values: &BTreeMap<String, Val>,
+    project: Frame,
+    lines: &[String],
+    void: bool,
+) -> Result<(), String> {
     let before = d.clone();
-    let id = d.create_form(lines, m.depth, void).inspect_err(|_| *d = before)?;
+    let id = d.create_form_in(values, project, lines, m.depth, void).inspect_err(|_| *d = before)?;
     m.selection = vec![id];
     Ok(())
 }

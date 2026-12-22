@@ -7,7 +7,7 @@ use super::{
     Appearance, CurveLocation, Definition, Evaluated, Evaluation, Frame, Host, LoadedProfile, Measurement, Node, Operation, OrientsTo,
     Placement, Plane, PointType, Transform, WorkPlane, plane_of,
 };
-use crate::family::{Expr, PlaneRef, Planes, REF_LEVEL};
+use crate::family::{Expr, PlaneRef, Planes, REF_LEVEL, Val};
 use crate::geom::{P2, SelectBox};
 use crate::view3d::{P3, add, dot, mul, sub};
 use std::collections::{BTreeMap, BTreeSet};
@@ -542,7 +542,8 @@ impl Definition {
 
     /// Loaded profile `name` taken out of the family; refused while a sweep carries it.
     pub fn unload_profile(&mut self, name: &str) -> Result<(), String> {
-        if let Some(n) = self.nodes.iter().find(|n| matches!(&n.operation, Operation::Sweep { profile, .. } if profile == name)) {
+        let carries = |n: &&Node| matches!(&n.operation, Operation::Sweep { profile, section: None, .. } if profile == name);
+        if let Some(n) = self.nodes.iter().find(carries) {
             return Err(format!("Sweep `{}` carries profile `{name}`: delete it first", n.id));
         }
         self.profiles.retain(|p| p.name != name);
@@ -564,38 +565,277 @@ impl Definition {
         if !self.profiles.iter().any(|p| p.name == profile) {
             return Err(format!("Profile `{profile}` isn't loaded into the family"));
         }
-        let id =
-            self.push("form", if void { "Void sweep" } else { "Sweep" }, Operation::Sweep { path: path.into(), profile: profile.into() });
+        let id = self.push(
+            "form",
+            if void { "Void sweep" } else { "Sweep" },
+            Operation::Sweep { path: path.into(), profile: profile.into(), section: None },
+        );
         if let Some(n) = self.nodes.last_mut() {
             n.appearance.void = void;
         }
         Ok(id)
     }
 
-    /// Revit's Create Form from the profiles selected: one closed profile extruded `depth` mm along its normal, two or more
-    /// lofted in the order selected. Its id.
+    /// Revit's Sweep with a sketched profile, the rail and the section picked apart: the curves `section` (joined end to end,
+    /// [`super::chain`]), drawn in the family square to the rail, carried along the curves `rail`, as the sweep stands a loaded
+    /// profile ([`super::sweep`]). A closed section makes a solid (`void`, a void), an open one a surface. Evaluated as it is
+    /// made, and taken back with the evaluation's error when it fails (a section not square to the rail, of too many points or
+    /// crossing itself). Its id. Evaluated with no parameter values and the project's axes the family's: a family whose points
+    /// read its parameters makes it with [`Definition::add_sweep_section_in`].
+    pub fn add_sweep_section(&mut self, rail: &[String], section: &[String], void: bool) -> Result<String, String> {
+        self.add_sweep_section_in(&BTreeMap::new(), Frame::default(), rail, section, void)
+    }
+
+    /// As [`Definition::add_sweep_section`], evaluated with the type's parameter `values` and the project's axes `project` in
+    /// the family's ([`Definition::evaluate_in`]), as the modelling view shows the family.
+    pub fn add_sweep_section_in(
+        &mut self,
+        values: &BTreeMap<String, Val>,
+        project: Frame,
+        rail: &[String],
+        section: &[String],
+        void: bool,
+    ) -> Result<String, String> {
+        if rail.is_empty() {
+            return Err("Pick the rail to sweep along: one or more lines that meet end to end".into());
+        }
+        if section.is_empty() {
+            return Err("Pick the section to sweep: curves drawn square to the rail".into());
+        }
+        if rail.len() > super::MAX_NODES || section.len() > super::MAX_NODES {
+            return Err(format!("A rail or a section joins at most {} curves", super::MAX_NODES));
+        }
+        let curve = |id: &String| self.is_curve(id);
+        if let Some(id) = rail.iter().chain(section).find(|id| !curve(id)) {
+            return Err(format!("`{id}` is not a line: a sweep's rail and section are lines, polylines, splines or Beziers"));
+        }
+        if let Some(both) = section.iter().find(|id| rail.contains(id)) {
+            return Err(format!("`{both}` is picked as both rail and section: draw the section apart from the rail"));
+        }
+        let before = self.clone();
+        let operation = Operation::Sweep { path: rail.into(), profile: String::new(), section: Some(section.into()) };
+        let id = self.push_form(if void { "Void sweep" } else { "Sweep" }, operation, void);
+        self.kept(before, vec![id.clone()], values, project).map(|_| id)
+    }
+
+    /// Revit's Create Form from the curves selected, joined where they meet end to end ([`super::chain`]): one run of them
+    /// extruded `depth` mm along its normal (closed, a solid; open, a surface), two or more lofted in the order selected. One
+    /// open line alone makes none. Its id. Evaluated with no parameter values: see [`Definition::create_form_in`].
     pub fn create_form(&mut self, profiles: &[String], depth: f64, void: bool) -> Result<String, String> {
-        let closed = |id: &String| {
-            self.nodes.iter().find(|n| &n.id == id).map(|n| match &n.operation {
-                Operation::Polyline { closed, .. } | Operation::Spline { closed, .. } => Some(*closed),
-                Operation::Line { .. } | Operation::Bezier { .. } => Some(false),
-                _ => None,
-            })
-        };
-        let kinds =
-            profiles.iter().map(|p| closed(p).flatten()).collect::<Option<Vec<bool>>>().ok_or("Select lines or profiles to make a form")?;
-        let operation = match kinds.as_slice() {
-            [true] => Operation::Extrude { chain: profiles[0].clone(), distance: Expr::Number(depth), direction: None },
-            [false] => return Err("One open line makes no form: select a closed profile, or two or more profiles".into()),
-            [] => return Err("Select a closed profile, or two or more profiles".into()),
-            _ if kinds.iter().all(|k| *k == kinds[0]) => Operation::Loft { profiles: profiles.to_vec() },
-            _ => return Err("Profiles of a loft are all closed or all open".into()),
-        };
-        let id = self.push("form", if void { "Void form" } else { "Solid form" }, operation);
+        self.create_form_in(&BTreeMap::new(), Frame::default(), profiles, depth, void)
+    }
+
+    /// As [`Definition::create_form`], evaluated with the type's parameter `values` and the project's axes `project` in the
+    /// family's ([`Definition::evaluate_in`]).
+    pub fn create_form_in(
+        &mut self,
+        values: &BTreeMap<String, Val>,
+        project: Frame,
+        profiles: &[String],
+        depth: f64,
+        void: bool,
+    ) -> Result<String, String> {
+        let curve = |id: &String| self.is_curve(id);
+        if profiles.is_empty() {
+            return Err("Select a closed profile, or two or more profiles".into());
+        }
+        if !profiles.iter().all(curve) {
+            return Err("Select lines or profiles to make a form".into());
+        }
+        let groups = super::chain::groups(profiles, &self.here(values, project))?;
+        match groups.as_slice() {
+            [g] if !g.closed && g.curves.len() == 1 => {
+                Err("One open line makes no form: select a closed profile, or two or more profiles".into())
+            }
+            [_] => self
+                .add_extrusion_in(values, project, profiles, depth, void)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| "No form was made".to_string()),
+            _ => self.add_loft_in(values, project, profiles, void),
+        }
+    }
+
+    /// Whether `id` is a curve a form can be made of: a line, a polyline, a spline or a Bezier.
+    fn is_curve(&self, id: &str) -> bool {
+        self.nodes.iter().any(|n| {
+            n.id == id
+                && matches!(
+                    n.operation,
+                    Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. }
+                )
+        })
+    }
+
+    /// The definition evaluated where the family has its points (its test placement) with parameter `values` and the project's
+    /// axes `project` in the family's, as the modelling view shows it.
+    fn here(&self, values: &BTreeMap<String, Val>, project: Frame) -> Evaluation {
+        self.evaluate_in(values, &self.preview, project)
+    }
+
+    /// A form `operation` named `name`, solid or `void`; its id.
+    fn push_form(&mut self, name: &str, operation: Operation, void: bool) -> String {
+        let id = self.push("form", name, operation);
         if let Some(n) = self.nodes.last_mut() {
             n.appearance.void = void;
         }
-        Ok(id)
+        id
+    }
+
+    /// The forms `made` kept when the definition checks and each evaluates (with `values`, in `project`, as [`Definition::here`]);
+    /// else the definition as it was (`before`) and why.
+    fn kept(
+        &mut self,
+        before: Definition,
+        made: Vec<String>,
+        values: &BTreeMap<String, Val>,
+        project: Frame,
+    ) -> Result<Vec<String>, String> {
+        let why = match self.check() {
+            Err(e) => Some(e),
+            Ok(()) => self.here(values, project).diagnostics.into_iter().find(|d| !d.warning && made.contains(&d.node)).map(|d| d.message),
+        };
+        match why {
+            Some(message) => {
+                *self = before;
+                Err(message)
+            }
+            None => Ok(made),
+        }
+    }
+
+    /// Revit's Create Form > Extrusion of the curves selected: each run of them that meets end to end extruded `depth` mm
+    /// along its normal, a closed one a solid (`void`, a void), an open one a surface. Their ids, in the order of each run's
+    /// first curve selected. Evaluated with no parameter values: see [`Definition::add_extrusion_in`].
+    pub fn add_extrusion(&mut self, curves: &[String], depth: f64, void: bool) -> Result<Vec<String>, String> {
+        self.add_extrusion_in(&BTreeMap::new(), Frame::default(), curves, depth, void)
+    }
+
+    /// As [`Definition::add_extrusion`], evaluated with the type's parameter `values` and the project's axes `project` in the
+    /// family's ([`Definition::evaluate_in`]).
+    pub fn add_extrusion_in(
+        &mut self,
+        values: &BTreeMap<String, Val>,
+        project: Frame,
+        curves: &[String],
+        depth: f64,
+        void: bool,
+    ) -> Result<Vec<String>, String> {
+        if !depth.is_finite() || depth.abs() < super::frame::EPS || depth.abs() > 1e9 {
+            return Err("An extrusion's depth is a length other than 0, at most 1e9 mm".into());
+        }
+        let groups = super::chain::groups(curves, &self.here(values, project))?;
+        if void && groups.iter().any(|g| !g.closed) {
+            return Err("An open chain extrudes to a surface, and a void must be a closed solid: close the curves, or make it solid".into());
+        }
+        let before = self.clone();
+        let made = groups
+            .into_iter()
+            .map(|g| {
+                let operation = Operation::Extrude { chain: g.curves.into(), distance: Expr::Number(depth), direction: None };
+                self.push_form(if void { "Void extrusion" } else { "Extrusion" }, operation, void)
+            })
+            .collect();
+        self.kept(before, made, values, project)
+    }
+
+    /// The surface each closed run of the curves selected spans (a warped loop of four, its curved surface). An open run is
+    /// refused, saying where it is open. Their ids, in the order of each run's first curve selected. Evaluated with no
+    /// parameter values: see [`Definition::add_patch_in`].
+    pub fn add_patch(&mut self, curves: &[String]) -> Result<Vec<String>, String> {
+        self.add_patch_in(&BTreeMap::new(), Frame::default(), curves)
+    }
+
+    /// As [`Definition::add_patch`], evaluated with the type's parameter `values` and the project's axes `project` in the
+    /// family's ([`Definition::evaluate_in`]).
+    pub fn add_patch_in(&mut self, values: &BTreeMap<String, Val>, project: Frame, curves: &[String]) -> Result<Vec<String>, String> {
+        let groups = super::chain::groups(curves, &self.here(values, project))?;
+        if let Some(g) = groups.iter().find(|g| !g.closed) {
+            return Err(match (g.curves.as_slice(), g.gap) {
+                ([one], _) => format!("`{one}` is open: a patch needs curves that close into a loop"),
+                (_, Some(gap)) => format!("The curves don't close: {}. Join their ends to make a patch", gap.describe()),
+                _ => "The curves don't close into a loop: a patch needs one".into(),
+            });
+        }
+        let before = self.clone();
+        let made = groups.into_iter().map(|g| self.push_form("Patch", Operation::Patch { chain: g.curves.into() }, false)).collect();
+        self.kept(before, made, values, project)
+    }
+
+    /// Revit's Create Form > Loft through the curves selected: each run of them that meets end to end a profile, in the order of
+    /// each run's first curve selected; two or more, all closed (a solid, `void` a void) or all open (a surface). Its id.
+    /// Evaluated with no parameter values: see [`Definition::add_loft_in`].
+    pub fn add_loft(&mut self, curves: &[String], void: bool) -> Result<String, String> {
+        self.add_loft_in(&BTreeMap::new(), Frame::default(), curves, void)
+    }
+
+    /// As [`Definition::add_loft`], evaluated with the type's parameter `values` and the project's axes `project` in the
+    /// family's ([`Definition::evaluate_in`]).
+    pub fn add_loft_in(&mut self, values: &BTreeMap<String, Val>, project: Frame, curves: &[String], void: bool) -> Result<String, String> {
+        let groups = super::chain::groups(curves, &self.here(values, project))?;
+        if groups.len() < 2 {
+            return Err("A loft needs two or more profiles: select curves that make two runs or more, apart".into());
+        }
+        if groups.len() > super::geometry::MAX_LOFT_PROFILES {
+            return Err(super::geometry::too_many_profiles(groups.len()));
+        }
+        let closed = groups[0].closed;
+        if groups.iter().any(|g| g.closed != closed) {
+            return Err("Profiles of a loft are all closed or all open: close the open ones, or select only open ones".into());
+        }
+        if void && !closed {
+            return Err("Open profiles loft to a surface, and a void must be a closed solid: close the curves, or make it solid".into());
+        }
+        let before = self.clone();
+        let operation = Operation::Loft { profiles: groups.into_iter().map(|g| g.curves.into()).collect() };
+        let id = self.push_form(if void { "Void loft" } else { "Loft" }, operation, void);
+        self.kept(before, vec![id.clone()], values, project).map(|_| id)
+    }
+
+    /// Revit's Create Form > Revolve: the curves `profile` (joined end to end, [`super::chain`]) turned all the way round the
+    /// straight line `axis` (a line, or a polyline of two points), drawn in one plane with it and on one side of it ([`super::revolve`]).
+    /// A closed profile makes a solid (`void`, a void), an open one a surface, or a solid when both its ends lie on the axis.
+    /// Evaluated as it is made, and taken back with the evaluation's error when it fails (a profile crossing the axis, off its
+    /// plane or crossing itself). Its id; its angles are then the node's `start` and `end`. Evaluated with no parameter values:
+    /// see [`Definition::add_revolve_in`].
+    pub fn add_revolve(&mut self, profile: &[String], axis: &str, void: bool) -> Result<String, String> {
+        self.add_revolve_in(&BTreeMap::new(), Frame::default(), profile, axis, void)
+    }
+
+    /// As [`Definition::add_revolve`], evaluated with the type's parameter `values` and the project's axes `project` in the
+    /// family's ([`Definition::evaluate_in`]).
+    pub fn add_revolve_in(
+        &mut self,
+        values: &BTreeMap<String, Val>,
+        project: Frame,
+        profile: &[String],
+        axis: &str,
+        void: bool,
+    ) -> Result<String, String> {
+        if profile.is_empty() {
+            return Err("Pick the profile to revolve: one or more curves that meet end to end".into());
+        }
+        if profile.len() > super::MAX_NODES {
+            return Err(format!("A revolve's profile joins at most {} curves", super::MAX_NODES));
+        }
+        if let Some(id) = profile.iter().find(|id| !self.is_curve(id)) {
+            return Err(format!("`{id}` is not a line: a revolve's profile is lines, polylines, splines or Beziers"));
+        }
+        if !self.is_curve(axis) {
+            return Err(format!("`{axis}` is not a line: a revolve turns about a straight line, a line or a polyline of two points"));
+        }
+        if profile.iter().any(|id| id == axis) {
+            return Err(format!("`{axis}` is picked as both profile and axis: draw the axis apart from the profile"));
+        }
+        let before = self.clone();
+        let operation = Operation::Revolve {
+            profile: profile.into(),
+            axis: axis.to_string(),
+            start: super::revolve::no_turn(),
+            end: super::revolve::whole_turn(),
+        };
+        let id = self.push_form(if void { "Void revolve" } else { "Revolve" }, operation, void);
+        self.kept(before, vec![id.clone()], values, project).map(|_| id)
     }
 
     /// Point `id` moved so it evaluates at `to`, as `evaluation` found it: on the work plane or adaptive, its frame (the test
@@ -766,9 +1006,15 @@ impl Definition {
                 }
                 Operation::Polyline { points, .. } | Operation::Spline { points, .. } => points.iter_mut().for_each(rename),
                 Operation::Bezier { points } => points.iter_mut().for_each(rename),
-                Operation::Patch { chain } | Operation::Extrude { chain, .. } => rename(chain),
-                Operation::Loft { profiles } => profiles.iter_mut().for_each(rename),
-                Operation::Sweep { path, .. } => rename(path),
+                Operation::Patch { chain } | Operation::Extrude { chain, .. } => chain.0.iter_mut().for_each(rename),
+                Operation::Sweep { path, section, .. } => {
+                    path.0.iter_mut().chain(section.iter_mut().flat_map(|s| s.0.iter_mut())).for_each(rename)
+                }
+                Operation::Loft { profiles } => profiles.iter_mut().flat_map(|c| c.0.iter_mut()).for_each(rename),
+                Operation::Revolve { profile, axis, .. } => {
+                    profile.0.iter_mut().for_each(rename);
+                    rename(axis);
+                }
             }
             if let Operation::Point { host: Host::Adaptive { number, .. }, .. } = &mut copy.operation {
                 *number = 0;
