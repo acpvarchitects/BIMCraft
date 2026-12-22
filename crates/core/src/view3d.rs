@@ -6140,19 +6140,57 @@ impl Scene {
                     })
                 })
         };
-        // Each element: whether all of it is inside, and whether any of it is.
-        let mut seen: BTreeMap<Id, (bool, bool)> = BTreeMap::new();
-        for t in self.tris.iter().filter(|t| t.seen_in(look) && !crate::link::is_linked(t.owner)) {
-            let on = t.p.map(|p| {
-                let (x, y, _) = cam.project(p);
-                P2(x, y)
-            });
-            if on.iter().any(|q| !(q.0.is_finite() && q.1.is_finite())) {
-                continue;
+        use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
+        let project = cam.projector();
+        let made;
+        let spans = if self.spans.is_empty() {
+            made = spans_of(self.tris.iter());
+            &made
+        } else {
+            &self.spans
+        };
+        // An element whose box lies clear of the selection box is out of it, and one whose box lies inside it is in: only the
+        // triangles of those on its edge are looked at, as a preview asks this each time the pointer moves. Of each: whether all of
+        // it is inside, and whether any of it is.
+        let taken = |span: &Span| -> Option<(Id, (bool, bool))> {
+            if crate::link::is_linked(span.id) {
+                return None;
             }
-            let e = seen.entry(t.owner).or_insert((true, false));
-            *e = (e.0 && on.iter().all(|q| inside(*q)), e.1 || (crossing && touches(&on)) || on.iter().any(|q| inside(*q)));
-        }
+            let mut tris = span.at.clone().filter_map(|i| self.tris.get(i)).filter(|t| t.seen_in(look));
+            if let Some([x0, x1, y0, y1, ..]) = Tiles::screen(&project, &span.bounds) {
+                // Past the rounding of a corner's pixel from the box's.
+                let past = 1e-3;
+                if x1 < lo.0 - past || x0 > hi.0 + past || y1 < lo.1 - past || y0 > hi.1 + past {
+                    return None;
+                }
+                if x0 > lo.0 + past && x1 < hi.0 - past && y0 > lo.1 + past && y1 < hi.1 - past {
+                    return tris.next().map(|_| (span.id, (true, true)));
+                }
+            }
+            let mut e: Option<(bool, bool)> = None;
+            for t in tris {
+                let on = t.p.map(|p| {
+                    let (x, y, _) = project.at(p);
+                    P2(x, y)
+                });
+                if on.iter().any(|q| !(q.0.is_finite() && q.1.is_finite())) {
+                    continue;
+                }
+                let any = if crossing { touches(&on) } else { on.iter().any(|q| inside(*q)) };
+                let (all, some) = e.unwrap_or((true, false));
+                let now = (all && on.iter().all(|q| inside(*q)), some || any);
+                e = Some(now);
+                // Decided: a crossing by one triangle it touches, a window by one it doesn't hold.
+                if if crossing { now.1 } else { !now.0 } {
+                    break;
+                }
+            }
+            e.map(|e| (span.id, e))
+        };
+        let mut seen: BTreeMap<Id, (bool, bool)> = match (spans.len() >= 4096).then(render_pool).flatten() {
+            Some(pool) => pool.install(|| spans.par_iter().filter_map(taken).collect::<Vec<_>>()).into_iter().collect(),
+            None => spans.iter().filter_map(taken).collect(),
+        };
         // The levels, which are lines and a head over the picture rather than surfaces: by what of them is drawn, as Revit
         // boxes them, the far edges of each plane and its head.
         let shown = |id: Id| look.shows(id).then_some((Rgb(0, 0, 0), false));
@@ -9073,6 +9111,53 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The 3D view's elements box `a` to `b` takes, going through every triangle: what [`Scene::in_box`] must find.
+    fn boxed_by_every_triangle(s: &Scene, cam: &Camera, a: P2, b: P2, crossing: bool, look: &Look) -> BTreeSet<Id> {
+        let boxed = crate::geom::SelectBox { crossing, ..crate::geom::SelectBox::dragged(a, b) };
+        let mut found: BTreeMap<Id, (bool, bool)> = BTreeMap::new();
+        for t in s.tris.iter().filter(|t| t.seen_in(look)) {
+            let on = t.p.map(|p| {
+                let (x, y, _) = cam.project(p);
+                P2(x, y)
+            });
+            if on.iter().all(|q| q.is_finite()) {
+                let e = found.entry(t.owner).or_insert((true, false));
+                *e = (e.0 && on.iter().all(|q| boxed.holds(*q)), e.1 || boxed.touches(&on));
+            }
+        }
+        found.into_iter().filter(|(_, (all, any))| if crossing { *any } else { *all }).map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn a_box_in_3d_takes_by_each_elements_box_what_going_through_every_triangle_takes() {
+        let mut s = crate::engine::Session::new();
+        s.script(crate::sample::SAMPLE).unwrap();
+        let mut tried = (0, 0);
+        for hidden in [false, true] {
+            if hidden {
+                s.script(r#"graphics {"view": "{3D}", "hide": ["door"]}"#).unwrap();
+            }
+            let (scene, look) = (Scene::new(&s.model), Look::of_3d(&s.model));
+            assert!(!scene.spans.is_empty());
+            for (azimuth, elevation, lens) in [(-45.0, 35.0, None), (20.0, 5.0, None), (0.0, 90.0, None), (-60.0, 25.0, Some(24.0))] {
+                let cam = scene.fit(azimuth, elevation, 800, 600).sized(800, 600, lens);
+                for k in 0..40 {
+                    let at = |n: u32| f64::from((k * 7919 + n * 104_729) % 1000) / 1000.0;
+                    let (a, b) = (P2(at(1) * 800.0, at(2) * 600.0), P2(at(3) * 800.0, at(4) * 600.0));
+                    for crossing in [false, true] {
+                        let found: BTreeSet<Id> = scene.in_box(&cam, (a.0, a.1), (b.0, b.1), crossing, &look).into_iter().collect();
+                        // The levels are boxed by their lines, apart from the triangles.
+                        let found: BTreeSet<Id> = found.into_iter().filter(|id| s.model.level(*id).is_none()).collect();
+                        let every = boxed_by_every_triangle(&scene, &cam, a, b, crossing, &look);
+                        assert_eq!(found, every, "hidden {hidden}, {azimuth}/{elevation}/{lens:?}, box {k}, crossing {crossing}");
+                        tried = (tried.0 + usize::from(!every.is_empty()), tried.1 + usize::from(crossing && every.len() > 1));
+                    }
+                }
+            }
+        }
+        assert!(tried.0 > 100 && tried.1 > 50, "{tried:?}");
+    }
 
     /// A triangle's painted material lies in what was its padding, so a scene of millions takes no more.
     #[test]
