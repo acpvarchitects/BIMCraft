@@ -98,6 +98,44 @@ fn divide_parts_chooses_a_level_before_picking_a_face() {
 }
 
 #[test]
+fn divide_parts_chooses_grids_and_reference_planes_before_picking_a_face() {
+    let mut h = surveyed();
+    let (plaster, _) = layers(&h);
+    let run = |h: &mut Harness<BimApp>, c: &str, p: Value| h.state_mut().session.execute(c, &p).unwrap()["id"].as_u64().unwrap();
+    let grid = run(&mut h, "grid", json!({"start": [2000, -5000], "end": [2000, 0], "name": "C"}));
+    let plane = run(&mut h, "reference_plane", json!({"start": [1000, -5000], "end": [1000, 0], "name": "Joint"}));
+    select(&mut h, &[plaster]);
+    from_list(&mut h, "Part", "Divide Parts");
+    press(&mut h, "Grid");
+    pick(&mut h, Role::CheckBox, "C");
+    press(&mut h, "Reference Plane");
+    pick(&mut h, Role::CheckBox, "Joint");
+    let m = &h.state().session.model;
+    let chosen = vec![m.guid(grid), m.guid(plane)];
+    assert_eq!(h.state().dividing.as_ref().unwrap().planes, chosen);
+    assert!(pieces(&h, plaster).is_empty(), "choosing them has not modified the model");
+    press_near(&mut h, "Finish Edit Mode", "Grid");
+    assert!(h.state().dividing.is_none(), "{}", h.state().status.text);
+    let mut xs: Vec<f64> = pieces(&h, plaster)
+        .iter()
+        .map(|id| {
+            let tris = h.state().session.model.part_solid(&part_of(&h, *id)).expect("a solid");
+            let x = tris.iter().flatten().map(|p| p[0]);
+            let (lo, hi) = x.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            ((lo + hi) / 2.0).round()
+        })
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    assert_eq!(xs.len(), 3, "the grid and the plane cut the plaster in three");
+    assert!(xs[0] < 1000.0 && xs[1] > 1000.0 && xs[1] < 2000.0 && xs[2] > 2000.0, "cut at x 1000 and 2000: {xs:?}");
+    let stored = json!(part_of(&h, plaster).division.unwrap());
+    let cuts = stored["cuts"].as_array().unwrap();
+    assert!(cuts.iter().all(|c| c["cut"]["plane"].is_object()), "each is a plane through its line: {stored}");
+    press(&mut h, "Undo");
+    assert!(part_of(&h, plaster).division.is_none());
+}
+
+#[test]
 fn divide_parts_sketches_an_outline_on_the_face_picked_in_3d_and_finish_divides_the_part_in_one_step() {
     let mut h = surveyed();
     let (plaster, _) = layers(&h);
@@ -139,6 +177,39 @@ fn divide_parts_sketches_an_outline_on_the_face_picked_in_3d_and_finish_divides_
     assert!(shown.unwrap_or_default().shows_parts(), "the 3D view shows the pieces");
     press(&mut h, "Undo");
     assert!(part_of(&h, plaster).division.is_none() && pieces(&h, plaster).is_empty());
+}
+
+#[test]
+fn an_outline_drawn_from_a_distance_in_cuts_a_profile_inside_the_part_and_edit_division_shows_it_again() {
+    let mut h = surveyed();
+    let (plaster, _) = layers(&h);
+    dividing(&mut h, &[plaster]);
+    assert_eq!(h.state().sketch.as_ref().map(|s| s.of), Some(Of::Divide), "{}", h.state().status.text);
+    // A hollow in the plaster's 20 mm: from 5 mm in, 10 mm deep.
+    type_role(&mut h, Role::TextInput, "From", "5");
+    type_role(&mut h, Role::TextInput, "Depth", "10");
+    press(&mut h, "Rectangle");
+    let (a, b) = (on_face(&h, P2(-1000.0, -1000.0)), on_face(&h, P2(500.0, 500.0)));
+    click_at(&mut h, a);
+    click_at(&mut h, b);
+    press(&mut h, "Finish Edit Mode");
+    assert!(h.state().dividing.is_none(), "{}", h.state().status.text);
+    let division = part_of(&h, plaster).division.expect("divided");
+    assert!(
+        matches!(division.cuts[0].cut, Cut::Profile { from: Some(f), to: Some(t), .. } if f == -15.0 && t == -5.0),
+        "a profile from 5 to 15 mm in: {division:?}"
+    );
+    assert_eq!(pieces(&h, plaster).len(), 2, "the hollow and the rest");
+
+    select(&mut h, &[plaster]);
+    from_list(&mut h, "Part", "Edit Division");
+    let d = h.state().dividing.clone().expect("editing");
+    assert_eq!((d.from.as_str(), d.depth.as_str()), ("5", "10"), "{d:?}");
+
+    // From typed wrong: said, nothing changed.
+    h.state_mut().dividing.as_mut().expect("editing").from = "-3".into();
+    h.state_mut().finish_divide();
+    assert!(h.state().status.error && h.state().status.text.contains("From"), "{}", h.state().status.text);
 }
 
 #[test]

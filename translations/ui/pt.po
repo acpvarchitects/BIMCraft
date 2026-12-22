@@ -4815,7 +4815,7 @@ msgstr "Clique no fim do eixo de espelhamento."
 msgid "Click the end of the run. Esc stops the chain."
 msgstr "Clique no fim do trecho. Esc interrompe a sequência."
 
-#: crates/ui-egui/src/divide.rs:38
+#: crates/ui-egui/src/divide.rs:44
 msgid "Click the face of the selected parts to sketch the division on. Esc stops."
 msgstr ""
 
@@ -7394,7 +7394,7 @@ msgid "Depends on: {}"
 msgstr ""
 
 #: crates/core/src/family.rs:4277
-#: crates/ui-egui/src/divide.rs:332
+#: crates/ui-egui/src/divide.rs:421
 #: crates/ui-egui/src/editor/extrusion.rs:334
 #: crates/ui-egui/src/editor/sketch.rs:1855
 #: crates/ui-egui/src/framing_diagram.rs:50
@@ -7879,7 +7879,7 @@ msgid "Distribution Systems"
 msgstr "Sistemas de distribuição"
 
 #: crates/core/src/commands.rs:4917
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:342
 #: crates/ui-egui/src/parts.rs:110
 #: crates/ui-egui/src/sketch.rs:232
 msgid "Divide Parts"
@@ -8541,7 +8541,7 @@ msgstr ""
 msgid "Edit Dimension References: click a picked reference to take it out, another element to add it; click away places the line. Enter confirms, Esc cancels"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:286
+#: crates/ui-egui/src/divide.rs:342
 #: crates/ui-egui/src/parts.rs:116
 msgid "Edit Division"
 msgstr ""
@@ -10118,7 +10118,7 @@ msgstr ""
 msgid "Finish Edit Group"
 msgstr "Concluir edição do grupo"
 
-#: crates/ui-egui/src/divide.rs:319
+#: crates/ui-egui/src/divide.rs:405
 #: crates/ui-egui/src/editor/sketch.rs:1990
 #: crates/ui-rune/src/ui/family/sketch.rs:100
 msgid "Finish Edit Mode"
@@ -10867,6 +10867,7 @@ msgstr "Frequência (ciclos por segmento)"
 
 #: crates/ui-egui/src/codes.rs:1165
 #: crates/ui-egui/src/coordinates.rs:1182
+#: crates/ui-egui/src/divide.rs:419
 #: crates/ui-egui/src/export/mod.rs:876
 msgid "From"
 msgstr "De"
@@ -10883,6 +10884,10 @@ msgstr "A partir das linhas desenhadas"
 #: crates/ui-egui/src/parameters.rs:1536
 msgid "From a Project Parameter"
 msgstr "De um Parâmetro de Projeto"
+
+#: crates/ui-egui/src/divide.rs:295
+msgid "From is a distance of 0 or more, or blank to start at the face."
+msgstr ""
 
 #: crates/ui-egui/src/coordinates.rs:46
 msgid "From the Project Base Point"
@@ -10967,7 +10972,7 @@ msgstr "Borda de empena: clique numa borda do perímetro de um telhado para deix
 msgid "Gable Ends"
 msgstr "Empenas"
 
-#: crates/ui-egui/src/divide.rs:330
+#: crates/ui-egui/src/divide.rs:417
 #: crates/ui-egui/src/linestyles/creator.rs:89
 msgid "Gap"
 msgstr "Espaço"
@@ -10980,7 +10985,7 @@ msgstr ""
 msgid "Gap at the top"
 msgstr ""
 
-#: crates/ui-egui/src/divide.rs:251
+#: crates/ui-egui/src/divide.rs:300
 msgid "Gap is a width of 0 or more, and Depth a depth more than 0, or blank to cut through."
 msgstr ""
 
@@ -11173,6 +11178,7 @@ msgid "Greyscale"
 msgstr ""
 
 #: crates/core/src/commands.rs:399
+#: crates/ui-egui/src/divide.rs:387
 #: crates/ui-egui/src/gridtypes.rs:74
 msgid "Grid"
 msgstr "Eixo"
@@ -13312,7 +13318,7 @@ msgstr "Deixar o chat desta sessão usar a sua chave de IA para os outros que n�
 
 #: crates/core/src/commands.rs:387
 #: crates/core/src/takeoff.rs:314
-#: crates/ui-egui/src/divide.rs:305
+#: crates/ui-egui/src/divide.rs:373
 #: crates/ui-egui/src/lib.rs:8619
 #: crates/ui-egui/src/orbit/tools3d.rs:126
 #: crates/ui-egui/src/shape.rs:101
@@ -20206,6 +20212,7 @@ msgid "Reference Lines"
 msgstr ""
 
 #: crates/core/src/commands.rs:408
+#: crates/ui-egui/src/divide.rs:387
 #: crates/ui-egui/src/editor/document.rs:849
 #: crates/ui-egui/src/editor/document.rs:1502
 #: crates/ui-egui/src/editor/extrusion.rs:90
@@ -25018,7 +25025,7 @@ msgstr "Isso não pode ser desenhado: o raio de um arco é pelo menos metade da 
 msgid "That conversation is more than a request may carry"
 msgstr "Essa conversa é maior do que uma requisição pode levar"
 
-#: crates/ui-egui/src/divide.rs:39
+#: crates/ui-egui/src/divide.rs:45
 msgid "That face is not of the parts being divided: click one of theirs."
 msgstr ""
 
@@ -30676,7 +30683,7 @@ msgstr ""
 msgid "this tool works in plan views: open one from the Project Browser"
 msgstr "esta ferramenta funciona em plantas: abra uma pelo Navegador de projeto"
 
-#: crates/ui-egui/src/divide.rs:333
+#: crates/ui-egui/src/divide.rs:422
 msgid "through"
 msgstr ""
 
