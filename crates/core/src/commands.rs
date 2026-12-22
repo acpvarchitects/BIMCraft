@@ -111,6 +111,19 @@ pub static ALL: &[Command] = &[
          what dragging its grip does. A point on a divided surface's node lets go of it",
         adaptive_move,
     ),
+    // Revit's Pick New Host, of an adaptive point (unverified: the tool's name for a point of an instance); its own id, as its
+    // `adaptive_*` neighbours have, since `pick_new_host` moves a door or a window to another wall.
+    edit(
+        "adaptive_host",
+        ui_msg!("Pick New Host"),
+        &[],
+        "{id, number, host: {on: node, surface, u, v} | null} adaptive point `number` of adaptive component `id` (by id or GUID; \
+         or `id` alone, the point's own id or GUID, as `elements` lists it in `point_ids`) put on node (`u`, `v`) of divided \
+         surface `surface`, both counted from 0: it stands there, its Z square to the face and out of the mass, and follows the \
+         node as the mass or the grid changes. `host: null` frees it where it stands. Its other points stay where they are, and \
+         every point keeps its id and GUID. Returns id, number, host",
+        crate::adaptive::points::host,
+    ),
     edit(
         "repeat",
         ui_msg!("Repeat"),
@@ -7854,6 +7867,7 @@ fn drawn_category(c: &str, given: &str) -> Result<String, String> {
                     .chain(&graphics::ANNOTATION)
                     .chain(&graphics::SCANS)
                     .chain(&graphics::IMPORTED)
+                    .chain(&graphics::POINTS)
                     .copied()
                     .chain([graphics::COMPONENT])
                     .chain(graphics::SUBCATEGORIES.iter().map(|s| s.key))
@@ -12449,6 +12463,7 @@ fn import_mesh(s: &mut Session, p: &Value) -> R {
             panel: None,
             face_paint: Vec::new(),
             void_cuts: Vec::new(),
+            point_ids: Vec::new(),
             project_turn: 0.0,
         }));
         families.push(name);

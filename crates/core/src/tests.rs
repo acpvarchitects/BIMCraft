@@ -3691,6 +3691,22 @@ fn hostile_params_never_panic_or_break_the_model() {
         ("mirror", json!({"ids": [100007, panel], "axis": [[0, 0], [1000, 0]], "copy": true})),
         ("copy", json!({"ids": [panel], "by": [0, -1000]})),
         ("modify", json!({"id": 100007, "boundary": [[0, 0], [1000, 0], [0, 1000]]})),
+        // A point put on a node, freed, or by its own id; numbers, nodes and hosts that aren't.
+        ("adaptive_host", json!({"id": panel, "number": 0, "host": null})),
+        ("adaptive_host", json!({"id": panel, "number": u64::from(u32::MAX) + 1, "host": null})),
+        ("adaptive_host", json!({"id": panel, "number": 9, "host": null})),
+        ("adaptive_host", json!({"id": panel, "number": 2, "host": null})),
+        ("adaptive_host", json!({"id": panel, "number": 2, "host": node(u64::from(u32::MAX), 0)})),
+        ("adaptive_host", json!({"id": panel, "number": 2, "host": node(u64::MAX, 0)})),
+        ("adaptive_host", json!({"id": panel, "number": 2, "host": node(4, 3)})),
+        ("adaptive_host", json!({"id": panel, "number": 2, "host": {"on": "node", "surface": 100002, "u": 0, "v": 0}})),
+        ("adaptive_host", json!({"id": panel, "number": 2, "host": {"on": "face"}})),
+        ("adaptive_host", json!({"id": 100002, "number": 1, "host": null})),
+        ("adaptive_host", json!({"id": surface, "host": null})),
+        ("adaptive_host", json!({"id": u64::MAX, "host": null})),
+        ("component", json!({"family": "Sweep Panel", "at": [0, -3000]})),
+        ("modify", json!({"id": panel, "point_ids": [{"number": 0, "id": 5, "guid": 100002}]})),
+        ("modify", json!({"id": panel, "point_ids": [{"number": u32::MAX, "id": u64::MAX}, {"number": 1, "id": 100007}]})),
     ]);
     for (cmd, p) in &targeted {
         let mut s = base.clone();

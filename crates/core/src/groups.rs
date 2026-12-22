@@ -663,8 +663,9 @@ pub fn storeys_off(m: &Model, t: &GroupType, levels: &[Guid], all: bool) -> Vec<
 const TOL: f64 = 0.01;
 
 /// The fields a member holds of its own in each instance, never a change to the group: a door's or a window's mark, a room's
-/// number. Its values of the parameters that vary by group instance are its own too ([`varying`]).
-pub const OWN: &[&str] = &["mark", "number"];
+/// number, a component's adaptive points' ids (each instance's points are its own, and how many its family has). Its values of
+/// the parameters that vary by group instance are its own too ([`varying`]).
+pub const OWN: &[&str] = &["mark", "number", "point_ids"];
 
 /// What tokens and members of a placed instance stand for: the elements and levels (or view) they are here.
 #[derive(Clone, Debug, Default)]
@@ -836,6 +837,9 @@ pub fn capture(m: &Model, e: &Element, p: Placement, map: &BTreeMap<Guid, Guid>,
     if let Some(sh) = c.shape_mut() {
         sh.points.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
         sh.lines.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
+    }
+    if let Element::Component(k) = &mut c {
+        k.point_ids.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
     }
     // No mass's floor or face: a group's member is its own.
     if let Some(params) = c.params_mut() {
@@ -1267,6 +1271,9 @@ fn keep_parts(e: &mut Element, was: &Element) {
     if let (Some(new), Some(old)) = (e.shape_mut(), was.shape_mut()) {
         crate::library::keep_parts(&mut old.points, &mut new.points);
         crate::library::keep_parts(&mut old.lines, &mut new.lines);
+    }
+    if let (Element::Component(new), Element::Component(old)) = (e, &mut was) {
+        crate::library::keep_parts(&mut old.point_ids, &mut new.point_ids);
     }
 }
 

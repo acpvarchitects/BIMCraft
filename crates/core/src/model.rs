@@ -2494,6 +2494,12 @@ pub struct Component {
     /// refuses one, and `Model::component_placement` and `Model::settle_hosts` leave it as its points place it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptive: Option<crate::adaptive::Placement>,
+    /// Its adaptive points' own ids and GUIDs, one for each point its family has, in number order: parts of the library, as
+    /// Revit gives each of an instance's points an ElementId ([`crate::adaptive::points`]). Kept in step after every command;
+    /// none for a component of a family that isn't adaptive, and not written while there are none. A version before leaves
+    /// them out of a file (`left_out`); read again here, the points get new ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub point_ids: Vec<crate::adaptive::points::PointId>,
     pub family: String,
     #[serde(rename = "type")]
     pub type_name: String,

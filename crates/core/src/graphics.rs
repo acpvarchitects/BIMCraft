@@ -128,6 +128,12 @@ pub const ANNOTATION: [&str; 15] = [
 pub const SCANS: [&str; 1] = ["pointcloud"];
 /// The CAD imports, which views hide and override on a tab of their own too, as Revit's Imported Categories.
 pub const IMPORTED: [&str; 1] = ["cadimport"];
+/// Placed adaptive components' points, which a view hides unless it shows them ([`off_unless_shown`]): a view that shows them
+/// shows every adaptive component's, numbered as its family says; one that doesn't, only a selected component's, as Revit
+/// shows a selected instance's points ([`crate::adaptive::points::in_view`]). The window draws them over the view, never a
+/// drawing: no sheet or export shows them. Not a model category, so Object Styles has no row for them. Whether Revit's
+/// Visibility/Graphics has a row for them is unverified.
+pub const POINTS: [&str; 1] = [crate::adaptive::points::CATEGORY];
 
 /// The parts of a curtain wall, which Object Styles has a row each for, as Revit's Curtain Panels and Curtain Wall Mullions.
 pub const CURTAIN_PARTS: [&str; 2] = ["curtainpanel", "mullion"];
@@ -263,7 +269,7 @@ pub const OFF_IN_3D: [&str; 1] = ["room"];
 
 /// Whether `key` is hidden unless a view shows it.
 pub fn off_unless_shown(key: &str) -> bool {
-    sub(key).is_some_and(|s| s.off)
+    sub(key).is_some_and(|s| s.off) || POINTS.contains(&key)
 }
 
 /// The category of family components a family of `category` has, as a row of [`MODEL`]; none for a door's or a window's, which
@@ -316,6 +322,7 @@ pub fn drawn(category: &str) -> bool {
         || ANNOTATION.contains(&category)
         || SCANS.contains(&category)
         || IMPORTED.contains(&category)
+        || POINTS.contains(&category)
         || sub(category).is_some()
 }
 
@@ -888,6 +895,7 @@ impl Graphics {
                         .chain(&ANNOTATION)
                         .chain(&SCANS)
                         .chain(&IMPORTED)
+                        .chain(&POINTS)
                         .chain(&[COMPONENT])
                         .copied()
                         .collect::<Vec<_>>()

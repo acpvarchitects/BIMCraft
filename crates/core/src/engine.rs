@@ -898,6 +898,8 @@ impl Session {
                 if self.model.publish_sets_dangle() {
                     self.model_mut().prune_publish_sets();
                 }
+                // An adaptive component holds one id for each point its family has, which the library's sync gives.
+                crate::adaptive::points::keep(self, &before, verified);
                 // A library in step needs nothing; after a verified model, what the command changed says whether it is.
                 let in_step = if verified { self.model.library_in_step_since(&before) } else { self.model.library_in_step() };
                 #[cfg(test)]
@@ -982,9 +984,12 @@ impl Session {
                         );
                     }
                     // A group moved is placed again from its type; one changed from inside is a conflict.
-                    // What it placed has parts and members of types to give ids.
-                    if crate::groups::keep(self, &before, first_new)? && !self.model.library_in_step() {
-                        self.model_mut().sync_library();
+                    // What it placed has parts and members of types to give ids, and its adaptive points.
+                    if crate::groups::keep(self, &before, first_new)? {
+                        crate::adaptive::points::keep(self, &before, verified);
+                        if !self.model.library_in_step() {
+                            self.model_mut().sync_library();
+                        }
                     }
                 }
                 // Adaptive points on a divided surface's nodes stand on them, wherever the command moved them: after the groups,
