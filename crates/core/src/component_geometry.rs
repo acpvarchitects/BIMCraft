@@ -961,10 +961,10 @@ impl<'a> Components<'a> {
         })
     }
 
-    /// `c`'s model lines placed, as [`Model::component_model_line_parts`] places them: their ends in its family's axes found
-    /// once a key (ec's review of #88), placed here.
+    /// `c`'s model lines (and its adaptive family's curves made visible) placed, as [`Model::component_model_line_parts`]
+    /// places them: their ends in its family's axes found once a key (ec's review of #88), placed here.
     fn placed_lines(&mut self, c: &'a Component) -> Vec<index::Line> {
-        if self.model.families.get(&c.family).is_none_or(|f| f.model_lines.is_empty()) {
+        if self.model.families.get(&c.family).is_none_or(|f| !f.shows_lines()) {
             return Vec::new();
         }
         let local = match &self.seen(c).lines {

@@ -18,6 +18,8 @@ pub mod spline;
 mod sweep;
 pub use sweep::{LoadedProfile, section_profile};
 #[cfg(test)]
+mod curve_visible_tests;
+#[cfg(test)]
 mod curved_tests;
 #[cfg(test)]
 mod frame_tests;
@@ -42,6 +44,7 @@ mod smooth_tests;
 mod spline_tests;
 #[cfg(test)]
 mod tests;
+mod visible;
 
 use crate::family::{Expr, Piece, PlaneRef, Planes, Val};
 use crate::view3d::{P3, add, cross, dot, mul, sub};
@@ -410,7 +413,9 @@ pub struct Appearance {
     pub void: bool,
     #[serde(default)]
     pub material: String,
-    /// A form: whether it shows (a formula; none, it shows). A point: Revit's Visible, whether it shows in a project.
+    /// A form: whether it shows (a formula; none, it shows). A point: Revit's Visible, whether it shows in a project. A curve:
+    /// whether it shows where the family is placed in a project, a number or a formula as a form's (a yes/no parameter); none
+    /// or 0, it doesn't ([`Node::shown_curve`]).
     #[serde(default)]
     pub visible: Option<Expr>,
     /// A point's Show Placement Number; none, Revit's default.

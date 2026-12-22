@@ -119,16 +119,17 @@ fn box_of(points: impl Iterator<Item = [f64; 3]>) -> Option<Box3> {
     any.then_some([lo, hi])
 }
 
-/// `c`'s model lines in its family's axes, at any detail, mirrored as it is: what [`Model::component_model_line_parts`]
-/// places.
+/// `c`'s model lines in its family's axes, at any detail, and its adaptive family's curves made visible, mirrored as it is:
+/// what [`Model::component_model_line_parts`] places.
 pub(crate) fn local_lines(m: &Model, c: &Component) -> Vec<Line> {
     let Some(f) = m.families.get(&c.family) else { return Vec::new() };
-    if f.model_lines.is_empty() {
+    if !f.shows_lines() {
         return Vec::new();
     }
     let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
     let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
-    f.model_line_parts(&values).into_iter().map(|([a, b], ..)| [flip(a), flip(b)]).collect()
+    let curves = m.adaptive_curve_segments(c, f, &values);
+    f.model_line_parts(&values).into_iter().map(|(ends, ..)| ends).chain(curves).map(|[a, b]| [flip(a), flip(b)]).collect()
 }
 
 impl Index {

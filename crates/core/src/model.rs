@@ -7308,7 +7308,8 @@ impl Model {
     }
 
     /// Component `c`'s model lines (FE-15) in the model, at `detail` in a plan (`plan`) if it says: its family's for its
-    /// values, mirrored if it is, then placed as its family's axes are ([`Model::component_placement`]).
+    /// values, and an adaptive family's curves made visible (in its category's pens, at every detail), mirrored if it is,
+    /// then placed as its family's axes are ([`Model::component_placement`]).
     pub fn component_model_lines(
         &self,
         c: &Component,
@@ -7316,30 +7317,35 @@ impl Model {
         plan: bool,
     ) -> Vec<([[f64; 3]; 2], Option<&'static str>)> {
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
-        if f.model_lines.is_empty() {
+        if !f.shows_lines() {
             return Vec::new();
         }
         let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
         let placed = self.component_placement(c);
         let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
+        let curves = self.adaptive_curve_segments(c, f, &values).into_iter().map(|ends| (ends, None));
         f.model_line_segments(&values, detail, plan)
             .into_iter()
+            .chain(curves)
             .map(|([a, b], sub)| ([placed.place(flip(a)), placed.place(flip(b))], sub))
             .collect()
     }
 
-    /// Component `c`'s model lines (FE-15) placed in the model, every one, with its Visibility Settings and subcategory key:
-    /// what a section, an elevation and a 3D view draw, asking the settings by the way they look.
+    /// Component `c`'s model lines (FE-15) placed in the model, every one, with its Visibility Settings and subcategory key,
+    /// and an adaptive family's curves made visible (no settings, its category's): what a section, an elevation and a 3D view
+    /// draw, asking the settings by the way they look.
     pub fn component_model_line_parts(&self, c: &Component) -> Vec<crate::family::ModelLinePart> {
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
-        if f.model_lines.is_empty() {
+        if !f.shows_lines() {
             return Vec::new();
         }
         let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
         let placed = self.component_placement(c);
         let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
+        let curves = self.adaptive_curve_segments(c, f, &values).into_iter().map(|ends| (ends, None, None));
         f.model_line_parts(&values)
             .into_iter()
+            .chain(curves)
             .map(|([a, b], vis, sub)| ([placed.place(flip(a)), placed.place(flip(b))], vis, sub))
             .collect()
     }

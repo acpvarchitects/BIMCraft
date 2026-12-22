@@ -427,6 +427,24 @@ Curve-hosted points choose their orientation explicitly:
 
 Antipodal normals follow a deterministic great circle. A degenerate projected direction uses the world axis least parallel to the surviving axis (ties X then Y then Z). Additional RotX/Y/Z apply after the base orientation. Polyline joints use the following segment's tangent (the final endpoint uses the last segment); this is a deliberate corner discontinuity, not smooth interpolation.
 
+## Visible curves
+
+A curve (a line, a polyline, a spline or a Bezier, open or closed) has one property in a project, **Visible**
+(`Appearance::visible`, as a form has): whether it shows where the family is placed. There is no Model/Reference split, Revit's
+Is Reference Line: Cristiano's choice (2026-12-22), since here the two would differ in that alone. It is off by default, so a
+family from before it, whose curves have none, looks as it did; in Revit a model line drawn in an adaptive family shows by
+default (unverified). As a form's, it is a number or a formula, and may be tied to a Yes/No parameter, read with the type's and
+the instance's values; unset, 0, or a formula that doesn't read, the curve doesn't show (`Node::shown_curve`). In JSON:
+`{"id": "edge", "operation": {"kind": "line", "a": "p1", "b": "p2"}, "appearance": {"visible": "Show"}}`. Forms are built from
+their curves whatever it says. A curve shown is drawn as a family's model lines are ([families](families.md), FE-15), in the
+family's category's pens, at every detail level: in plans between the cut plane and the view depth, and in sections, elevations
+and 3D views; clicking it selects its component (`Model::component_model_lines`, `Model::component_model_line_parts`,
+`view3d::strokes_of`). Only the curves shown and what they are drawn from are worked out for it
+(`Definition::visible_curves`), unless that takes in a form: then the whole definition is, so each stands where its whole
+evaluation puts it. As a family's model lines, a curve shown is not in its component's box. The code is `adaptive/visible.rs`,
+its tests `adaptive/curve_visible_tests.rs`. The window's check box for it, and the modelling view drawing hidden curves
+lighter, come later.
+
 ## Splines
 
 A spline (`Operation::Spline {points, closed}`, `adaptive/spline.rs`) is Revit's Spline Through Points: a smooth curve through

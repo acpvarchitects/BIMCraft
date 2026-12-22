@@ -3928,12 +3928,13 @@ pub(crate) struct Stroke {
     pub sub: Option<&'static str>,
 }
 
-/// Every component's model lines, in the elements' order, then every divided surface's lines.
+/// Every component's model lines (and its adaptive family's curves made visible), in the elements' order, then every divided
+/// surface's lines.
 pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
     let mut out = Vec::new();
     for (&owner, e) in m.elements.iter() {
         let Element::Component(c) = e else { continue };
-        if m.families.get(&c.family).is_none_or(|f| f.model_lines.is_empty()) {
+        if m.families.get(&c.family).is_none_or(|f| !f.shows_lines()) {
             continue;
         }
         let x = m.component_placement(c).axes[0];
