@@ -307,7 +307,7 @@ impl BimApp {
         }
         // The lines the selection box being dragged would change, were it let go here, are lit as Tab's chain is.
         let boxed: Vec<usize> = match (self.orbit.select, ui.input(|i| i.pointer.latest_pos())) {
-            (Some(from), Some(to)) if from != to => {
+            (Some(from), Some(to)) if from != to && self.canvas.holds(ui) => {
                 let mods = click_modifiers(ui);
                 let walls = self.outline_pending && (mods.ctrl || mods.command);
                 let found = if walls { Vec::new() } else { plane.lines_in_box(sk, from, to) };
@@ -316,6 +316,7 @@ impl BimApp {
             _ => Vec::new(),
         };
         let chain: Vec<usize> = sk.chain_members().into_iter().chain(boxed.iter().copied()).collect();
+        #[cfg(test)]
         self.canvas.boxed_lines.replace(boxed);
         sk.paint(p, |q| plane.screen(q), over, cursor, &self.sketch_lit(), &chain);
         // Move, Copy, Rotate and Mirror: their marks, and the lines picked where a click would take them.

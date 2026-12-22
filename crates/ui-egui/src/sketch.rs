@@ -270,10 +270,13 @@ impl Sketch {
         self.chain_candidates.get(self.chain_index).map(|c| c.members()).unwrap_or_default()
     }
 
-    /// The lines the selection box being dragged to pixel `q` would take, were it let go there.
+    /// The lines the selection box being dragged to pixel `q` would pick, were it let go there, that aren't picked yet: in a
+    /// plan Shift adds as Ctrl does (`BimApp::sketch_drag`).
     pub(crate) fn boxed(&self, view: &View, q: (f32, f32)) -> Vec<usize> {
         match self.drag {
-            Some(Drag::Box(from)) if (from.0 - q.0).abs().max((from.1 - q.1).abs()) >= crate::canvas::STILL => self.in_box(view, from, q),
+            Some(Drag::Box(from)) if (from.0 - q.0).abs().max((from.1 - q.1).abs()) >= crate::canvas::STILL => {
+                self.in_box(view, from, q).into_iter().filter(|i| !self.picked.contains(i)).collect()
+            }
             _ => Vec::new(),
         }
     }

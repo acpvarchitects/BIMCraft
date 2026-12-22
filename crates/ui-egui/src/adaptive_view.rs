@@ -517,7 +517,7 @@ pub(crate) fn show(
     let seen = hidden.seen(&r);
     // While a box is dragged, what letting it go here would add to the selection, or with Shift take from it, is lit.
     m.boxed = match (&m.drag, latest) {
-        (Some(Drag::Box(from)), Some(to)) => {
+        (Some(Drag::Box(from)), Some(to)) if ui.input(|i| i.pointer.primary_down()) => {
             let mut taken = seen.in_box(&|p| screen_of(&cam, p), px(*from), px(to));
             let removes = mods.shift && !(mods.ctrl || mods.command);
             taken.retain(|id| m.selection.contains(id) == removes);

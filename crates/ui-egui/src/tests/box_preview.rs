@@ -82,6 +82,43 @@ fn a_group_in_the_box_lights_its_members() {
 }
 
 #[test]
+fn picking_a_railings_host_lights_the_one_the_box_would_take() {
+    use crate::canvas::{BoxTakes, box_lights};
+    let h = app(&format!("{BOX}\nfloor {{}}\nfloor {{\"offset\": 500}}"));
+    let m = &h.state().session.model;
+    let (walls, floors) = (ids(&h, "wall"), ids(&h, "floor"));
+    let found = [walls.clone(), floors.clone()].concat();
+    assert_eq!(box_lights(m, &[], &found, BoxTakes::Host, Modifiers::NONE), [floors[0]], "the first that can be one");
+    assert_eq!(box_lights(m, &walls, &found, BoxTakes::Selects, Modifiers::NONE), floors, "a selection box adds the rest");
+    assert_eq!(box_lights(m, &walls, &found, BoxTakes::Joins, Modifiers::NONE), found, "Edit Group's takes all of it");
+}
+
+#[test]
+fn a_box_left_by_a_change_of_tool_lights_nothing_once_the_button_is_up() {
+    let mut h = app(SAMPLE);
+    let (a, b) = (h.state().screen(P2(11400.0, 6000.0)), h.state().screen(P2(9400.0, 4200.0)));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    h.hover_at(a);
+    h.run();
+    h.event(button(a, true));
+    h.run();
+    h.hover_at(b);
+    h.run();
+    assert!(!h.state().canvas.boxed.is_empty(), "dragged");
+    // The view is left with the box in hand, the button comes up over another, and the first comes back.
+    let plan = h.state().sheet;
+    h.state_mut().open_3d(None);
+    h.run();
+    h.event(button(b, false));
+    h.run();
+    h.state_mut().open_sheet(plan);
+    h.run();
+    h.hover_at(b + vec2(10.0, 10.0));
+    h.run();
+    assert!(h.state().canvas.boxed.is_empty() && h.state().orbit.boxed.is_empty());
+}
+
+#[test]
 fn a_section_and_the_3d_view_light_what_the_box_takes() {
     let mut h = app(&format!("{BOX}\nsection {{\"start\": [-1000, 3000], \"end\": [9000, 3000]}}"));
     browse(&mut h, "Section 1");
@@ -137,6 +174,8 @@ fn a_sketchs_lines_are_lit_in_a_plan_and_in_3d() {
         let lit = boxed(&mut h, mid + vec2(12.0, -12.0), mid + vec2(-12.0, 12.0), Modifiers::NONE, lines);
         assert_eq!((lit.len(), &lit), (1, &picked(&h)), "in 3D: {in_3d}");
         assert!(h.state().canvas.boxed_lines.borrow().is_empty());
+        // Picked already: a box over it would change nothing.
+        assert!(boxed(&mut h, mid + vec2(12.0, -12.0), mid + vec2(-12.0, 12.0), Modifiers::COMMAND, lines).is_empty());
     }
 }
 
