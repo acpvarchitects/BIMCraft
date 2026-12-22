@@ -54,6 +54,60 @@ renumbered when the mass is mirrored in place (`massing::mirrored`) or copied mi
 and the points on its nodes follow the mass, its levels and the grid after every command. The rest, Repeat among it, is in
 [adaptive families](adaptive-families.md#divided-surfaces).
 
+## Mass families: faces and sections
+
+A mass can also be a family loaded into the project, as Revit's mass families are: an adaptive family whose forms are the mass,
+placed as a component. A project element that stands on it (a grid, a mass floor, a wall or a floor by face) asks the family for its
+geometry through `adaptive::faces` (`crates/core/src/adaptive/faces.rs`) and keeps a reference to the face it stands on. This is
+the contract between the two sides, the family side's and the project side's:
+
+- **Asked by the placed instance.** Every question names the placed component by its GUID. Its family is evaluated as that
+  component stands now: its type's values and its own, its adaptive points. The answer is in the project's coordinates, mm, the
+  component's placement applied once (its point, level, offset, angle and mirroring).
+- **A section**, `faces::section(model, instance, z)`: the component cut at project elevation `z`, as closed loops in plan, each
+  piece an outline (counter-clockwise seen from above) and the holes inside it (clockwise). It is the cut just above `z`, what
+  stands on that elevation: a level at the component's base cuts its footprint, and one at its very top cuts nothing (Revit's mass
+  floors, unverified). Voids are cut out first and forms that overlap are joined; surfaces (a patch, an open extrusion) have no
+  area in plan and are left out, and so are forms the family hides.
+- **A face**, `faces::face(model, &reference)`: its boundary loops, and `Face::at(u, v)`, the point at surface coordinates `u` and
+  `v` (each from 0 to 1) with the face's normal there (out of the solid; on a surface, toward the side its triangles face) and the
+  way `u` runs. A side's `u` runs along the piece that makes it, the way the profile runs, by the profile's own parameter; its `v`
+  from the form's start to its end (base to top, first profile to last, the path's start to its end, the start angle to the end
+  one), evenly over the rows the form is built of. An end's or a surface's `u` and `v` run across the box of its outline seen
+  square to it, `u` along the family's X as it lies in the face; a place in the box that isn't on the face is refused. A face is the
+  form's own, before voids cut it, and as finely as the form is drawn: straight between the points the form is built of.
+- **A reference**, `FaceRef {instance, form, face}`: the component's GUID, the form's node id in its family, and the face's name
+  (`FaceId`). Saved as `{"instance": "…", "form": "loft1", "face": {"side": {"curve": "line2"}}}`. A project's own masses (`Mass`)
+  keep their face references as they are (`massing::Face`, above).
+- **Face names**, by what the form's kind makes, never a triangle's number or how finely the form is drawn:
+  - an extrusion: `base` (where its profile is drawn), `top` (where the profile is carried to), a side for each piece of the
+    profile; an open profile extrudes to a surface of sides alone;
+  - a loft: `start` (at its first profile), `end` (at its last), a side for each piece of its first profile; open, sides alone;
+  - a sweep: `start` and `end` (at its path's ends: a closed path has neither, and an open section neither), a side for each piece
+    of its section or each edge of its loaded profile;
+  - a swept blend: `start`, `end`, a side for each piece of its first profile (named here; the form itself comes later);
+  - a patch: `surface`;
+  - a revolve: turned part of the way round, `start` and `end` (at its two angles: a closed profile's caps; an open one has
+    none), and a side for each piece of its profile; all the way round, the sides alone. A piece along the axis turns into no face.
+- **A side is named by the piece of the profile that makes it, never by where it comes in the profile.** A profile is a chain of
+  the family's curves (`adaptive/chain.rs`), so a side is `{"side": {"curve": id}}`, the curve's node id, for a line, a spline (one
+  smooth side, however finely it is drawn) or a Bezier, and `{"side": {"curve": id, "between": [a, b]}}` for a segment of a
+  polyline, `a` and `b` the two point nodes it runs between, either way round. Reordering the chain's curves, adding a curve or a
+  point elsewhere, or splitting another side keeps the name; splitting that very side (the line replaced by two, or a point put
+  into that segment) leaves no curve or segment of that name, and the reference is missing. A name that fits more than one side (a
+  polyline's id without `between`, when it has several segments) is ambiguous, and the answer lists the full names it could be.
+  A loaded profile's points have no ids, so its edges are numbered: `{"side": {"profile": name, "ring": r, "edge": e}}`, loop `r`
+  (0 its outline, then its holes, as loaded) and the edge from its point `e` to the next; a profile loaded again with other
+  points may move them.
+- **A loft between profiles of different numbers of pieces** has the sides of its first profile. A square of four lines lofted
+  to an octagon of eight has four sides, each running from a line of the square to the two edges of the octagon across from it
+  (the octagon's corners are lines inside those faces); put the octagon first and it has eight, each from an octagon edge to half
+  a side of the square. (How Revit names the faces of a blend between such profiles is unverified.)
+- **Never a guess.** A reference resolves to its face, or says why not: `Missing` (the form or the face isn't there now; its
+  component gone is `NoInstance`), `Ambiguous` (more than one face answers to the name), or the component isn't a placed
+  instance (`NotAComponent`) of an adaptive family (`NotAdaptive`), or its family doesn't evaluate where it stands (`Unbuilt`).
+  `FaceError::is_missing` and `is_ambiguous` tell the two a project acts on apart.
+
 ## Building shell
 
 `building_shell {ids, storeys?, storey_height?, walls?, floors?, roof?, doors?, shape?, angle?, height?, orientation?}` (`commands.rs`, the pure

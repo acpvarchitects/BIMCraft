@@ -10,6 +10,9 @@ pub use edit::{Picked, REACH, gizmo_end};
 pub mod divided;
 #[cfg(test)]
 mod divided_tests;
+pub mod faces;
+#[cfg(test)]
+mod faces_tests;
 pub mod frame;
 mod sample;
 pub use sample::{four_point_panel, frame_panel_loft, frame_panel_sweep, frame_profile, nine_point_panel, six_point_panel};

@@ -18,6 +18,8 @@ here is copied from Autodesk (the root rules).
 evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
 local/project conversions), `adaptive/chain.rs` (curves joined into the chains forms are made of), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
 (sweeps and the profiles loaded for them), `adaptive/revolve.rs` (revolves), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
+`adaptive/faces.rs` (a placed component's faces by name and its section at an elevation, what a project asks of a mass family:
+[masses](massing.md#mass-families-faces-and-sections)),
 `adaptive/sample.rs` (the ready-made panels); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
 `adaptive_evaluate` in `commands.rs`; `Model::component_axes`, `adaptive_placement`, `adaptive_points` in `model.rs`. In the
 desktop: `adaptive_view.rs` (the modelling view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
