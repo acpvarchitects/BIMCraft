@@ -78,8 +78,12 @@ paulo"), and later words may name the state or country ("paulo brasil"). Each pl
 there use, the one to pick first: the country's national grid (`grids`: British National Grid, Lambert-93, RD New, LV95…),
 the place's UTM zone (or Gauss-Krüger band, MGA zone, Lo zone) on the country's datum (`zones`: SIRGAS 2000, ETRS89,
 NAD83(2011), NAD83(CSRS), GDA2020, JGD2011, CGCS2000, POSGAR 2007, Hartebeesthoek94, Mexico ITRF2008), then the zone on
-WGS 84, which is anywhere's. Zones are named as EPSG names them and looked up by that name, so one this version lacks is left
-out, never invented; `every_country_s_systems_are_known` holds each pattern to the dataset. Which systems a country uses is
+WGS 84, which is anywhere's. Italy has no national grid first: RDN2008, its official geodetic reference by the decree of 10
+November 2011, comes in the place's UTM zone (EPSG:7791, 7792 and 7793 for zones 32, 33 and 34), then ETRS89's zone, and the
+RDN2008 / Italy zone (6875) and Monte Mario / Italy zone 1 (3003) after them. Taiwan's grid is TWD97 / TM2 zone 121 (3826).
+This is only the order proposed: a project that has a map system keeps it. Zones are named as EPSG names them and looked up
+by that name, so one this version lacks is left out, never invented; `every_country_s_systems_are_known` holds the patterns
+and every code to the dataset. Which systems a country uses is
 ours, a starting list: a country not in it gets the WGS 84 zone, and the name search finds the rest. `georeference {search}` (the `crs` command of
 #284, folded into it) returns the places beside the systems found by name: `places: [{kind, name, region, country, iso, longitude, latitude, systems:
 [{code, name, unit, why}]}]`.

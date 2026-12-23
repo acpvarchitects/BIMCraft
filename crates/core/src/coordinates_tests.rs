@@ -452,6 +452,9 @@ fn crs_search_finds_a_city_and_pairs_it_with_its_country_s_systems() {
     assert_eq!((r["places"][0]["country"].as_str(), codes(&r["places"][0]).first()), (Some("United Kingdom"), Some(&27700)), "{r}");
     let r = run(&mut s, "georeference", json!({"search": "Sydney"}));
     assert_eq!(codes(&r["places"][0]).first(), Some(&7856), "GDA2020 / MGA zone 56: {r}");
+    // Italy's official datum before ETRS89 and the older grids.
+    let r = run(&mut s, "georeference", json!({"search": "Milan"}));
+    assert_eq!(codes(&r["places"][0]).first(), Some(&7791), "RDN2008 / UTM zone 32N: {r}");
 }
 
 #[test]

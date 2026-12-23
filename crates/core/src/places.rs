@@ -294,7 +294,6 @@ fn grids(iso: &str) -> &'static [u32] {
         "FI" => &[3067],
         "CZ" | "SK" => &[5514],
         "AT" => &[31287],
-        "IT" => &[6875, 3003],
         "GR" => &[2100],
         "HU" => &[23700],
         "IS" => &[3057],
@@ -305,6 +304,8 @@ fn grids(iso: &str) -> &'static [u32] {
         "HR" => &[3765],
         "NZ" => &[2193],
         "CO" => &[3116],
+        // TWD97 / TM2 zone 121.
+        "TW" => &[3826],
         _ => &[],
     }
 }
@@ -320,7 +321,7 @@ fn local(iso: &str, region: &str) -> (&'static [u32], bool) {
 }
 
 /// A country's datum's UTM zones (or bands), named as EPSG names them, `{z}` the zone and `{h}` N or S; and the systems
-/// after them (Brazil's polyconic).
+/// after them (Brazil's polyconic, Italy's national grids).
 fn zones(iso: &str) -> (&'static [&'static str], &'static [u32]) {
     const ETRS: &[&str] = &["ETRS89 / UTM zone {z}N"];
     match iso {
@@ -336,9 +337,12 @@ fn zones(iso: &str) -> (&'static [&'static str], &'static [u32]) {
         "JP" => (&["JGD2011 / UTM zone {z}N"], &[]),
         "CN" => (&["CGCS2000 / 3-degree Gauss-Kruger CM {cm}E"], &[]),
         "ZA" => (&["Hartebeesthoek94 / Lo{lo}"], &[]),
-        "AT" | "BE" | "BG" | "HR" | "CY" | "CZ" | "DK" | "EE" | "FI" | "FR" | "DE" | "GR" | "HU" | "IE" | "IT" | "LV" | "LT" | "LU"
-        | "MT" | "NL" | "PL" | "PT" | "RO" | "SK" | "SI" | "ES" | "SE" | "GB" | "NO" | "CH" | "IS" | "LI" | "AD" | "MC" | "SM" | "ME"
-        | "RS" | "MK" | "AL" | "BA" | "XK" | "MD" | "UA" => (ETRS, &[]),
+        // RDN2008 is Italy's official geodetic reference (decree of 10 November 2011); after it and ETRS89, RDN2008 / Italy
+        // zone and Monte Mario / Italy zone 1.
+        "IT" => (&["RDN2008 / UTM zone {z}N", "ETRS89 / UTM zone {z}N"], &[6875, 3003]),
+        "AT" | "BE" | "BG" | "HR" | "CY" | "CZ" | "DK" | "EE" | "FI" | "FR" | "DE" | "GR" | "HU" | "IE" | "LV" | "LT" | "LU" | "MT"
+        | "NL" | "PL" | "PT" | "RO" | "SK" | "SI" | "ES" | "SE" | "GB" | "NO" | "CH" | "IS" | "LI" | "AD" | "MC" | "SM" | "ME" | "RS"
+        | "MK" | "AL" | "BA" | "XK" | "MD" | "UA" => (ETRS, &[]),
         _ => (&[], &[]),
     }
 }
@@ -457,11 +461,62 @@ mod tests {
             assert_eq!(s.first().map(|s| s.info.name.as_str()), Some(first), "{iso}: {s:?}");
             assert!(s.last().is_some_and(|s| s.info.name.starts_with("WGS 84 / UTM zone")), "{iso}: {s:?}");
         }
-        for iso in [
-            "GB", "IE", "NL", "FR", "CH", "BE", "PT", "PL", "SE", "FI", "CZ", "AT", "IT", "GR", "HU", "IS", "EE", "LT", "LV", "SI", "HR",
-            "NZ", "CO",
+        for iso in data().countries.iter().map(|c| c.iso.as_str()) {
+            let codes = grids(iso).iter().chain(zones(iso).1).chain(local(iso, "Dubai").0);
+            for c in codes {
+                assert!(crs::lookup(*c).is_ok(), "{iso}: {c}");
+            }
+        }
+    }
+
+    fn codes(s: &[Suggestion]) -> Vec<u32> {
+        s.iter().map(|s| s.info.code).collect()
+    }
+
+    #[test]
+    fn italy_s_first_system_is_rdn2008_s_utm_zone() {
+        // RDN2008's zone, ETRS89's, then the grids older surveys are in, and WGS 84's zone last.
+        for (city, expected) in [
+            ("Milan", [7791, 25832, 6875, 3003, 32632]),
+            ("Venice", [7792, 25833, 6875, 3003, 32633]),
+            ("Rome", [7792, 25833, 6875, 3003, 32633]),
+            ("Lecce", [7793, 25834, 6875, 3003, 32634]),
         ] {
-            assert!(grids(iso).iter().all(|c| crs::lookup(*c).is_ok()), "{iso}");
+            let p = find(&format!("{city} Italia"), 1).remove(0);
+            assert_eq!((p.name.as_str(), p.iso.as_str()), (city, "IT"));
+            let s = systems(&p);
+            assert_eq!(codes(&s), expected, "{city}: {s:?}");
+            assert_eq!(s.iter().map(|s| s.why).collect::<Vec<_>>(), [DATUM, DATUM, NATIONAL, NATIONAL, WORLD], "{city}");
+            // A point on the map near the city proposes the same.
+            assert_eq!(codes(&systems_near(p.lon, p.lat)), expected, "{city}");
+        }
+    }
+
+    #[test]
+    fn taiwan_s_first_system_is_twd97_s_tm2_zone_121() {
+        let p = find("Taipei", 1).remove(0);
+        assert_eq!((p.name.as_str(), p.iso.as_str()), ("Taipei", "TW"));
+        let s = systems(&p);
+        assert_eq!(codes(&s), [3826, 32651], "{s:?}");
+        assert_eq!((s[0].info.name.as_str(), s[0].why), ("TWD97 / TM2 zone 121", NATIONAL));
+    }
+
+    #[test]
+    fn other_countries_keep_their_systems_and_order() {
+        for (iso, region, lon, lat, expected) in [
+            ("FR", "", 2.35, 48.86, &[2154, 27572, 25831, 32631][..]),
+            ("CH", "", 8.54, 47.38, &[2056, 21781, 25832, 32632]),
+            ("AT", "", 16.37, 48.21, &[31287, 25833, 32633]),
+            ("GR", "", 23.73, 37.98, &[2100, 25834, 32634]),
+            ("SM", "", 12.44, 43.94, &[25833, 32633]),
+            ("DE", "", 13.4, 52.5, &[25833, 32633]),
+            ("BR", "", -46.63, -23.56, &[31983, 5880, 32723]),
+            ("AE", "Dubai", 55.28, 25.23, &[3997, 32640]),
+            ("AE", "Abu Dhabi", 54.37, 24.47, &[32640, 3997]),
+            ("SA", "", 46.77, 24.64, &[32638]),
+        ] {
+            let s = systems_at(iso, region, lon, lat);
+            assert_eq!(codes(&s), expected, "{iso} {region}: {s:?}");
         }
     }
 
