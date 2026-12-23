@@ -344,6 +344,22 @@ impl FamilyEditor {
         to - done
     }
 
+    /// The step an End's drag takes now (`d`, as `snap_step` gave it): the number the drag began from, plus the whole drag so
+    /// far, less the number now. Each step's number is rounded as it is written, so steps added up would leave an end lined up
+    /// with another a hair off it.
+    pub(crate) fn end_step(&self, end: bool, d: f64) -> f64 {
+        let num = |t: &str| t.trim().parse::<f64>().ok().filter(|x| x.is_finite());
+        let (Some(s), Some(drag), Some(ft)) =
+            (self.views.handle_snap.as_ref(), self.views.end_drag.as_ref(), self.selected_form().and_then(|i| self.forms.get(i)))
+        else {
+            return d;
+        };
+        match (num(&drag.before), num(if end { &ft.to } else { &ft.from })) {
+            (Some(start), Some(now)) if drag.end == end => start + s.done - now,
+            _ => d,
+        }
+    }
+
     /// Whether the side or end being dragged is lined up with something now.
     pub(crate) fn lined_up(&self) -> bool {
         self.views.handle_snap.as_ref().is_some_and(HandleSnap::on)

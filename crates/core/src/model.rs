@@ -299,6 +299,13 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// 21 also: a component family's symbol may be a `fill` (filled solid or with a fill `pattern`), and any symbol may draw in a
 /// `color` of its own; a build that reads up to 20 would leave `color` out as a field it doesn't know, drawing the symbol in
 /// the element's colour, and refuse a component's fill. A file of 20 needs no step: it holds neither.
+/// 21 also: divided surfaces (`dividedsurface`, a mass's face laid out in a grid) and an adaptive component's points on their
+/// nodes (`hosts`); a 21 reader from before them lists both in a project's `left_out`, its panels standing where they were. A
+/// file of 20 needs no step: it holds neither.
+/// 21 also: a divided surface across a run of faces (`span`), an adaptive family's splines (`spline`), sweeps (`sweep`) and the
+/// profiles it has loaded (`profiles`), and the three Orients to of a point square to its host (`host_z_then_…`). A 21 reader
+/// from before them reads a surface as on its first face alone, and leaves out or refuses what it doesn't know of a family. A
+/// file of 20 needs no step: it holds none of them.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -2518,6 +2525,12 @@ pub struct Component {
     /// Placed components whose authored host voids cut this occurrence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub void_cuts: Vec<Guid>,
+    /// How many degrees of `angle` the turn of a link that brought it in is (`link::bring` turns it by the link's angle and
+    /// adds that here): 0 for a project's own components, never written to a file nor read from one. An adaptive point that
+    /// takes the project's axes takes those of the project it was placed in, so a linked copy keeps its own project's axes,
+    /// turned with the link, and is drawn as its own file draws it, turned and moved ([`Model::component_project`]).
+    #[serde(skip)]
+    pub project_turn: f64,
 }
 
 /// A stair from `level` up to `top_level` (or `height` mm), climbing from the middle of its first
@@ -3385,6 +3398,7 @@ macro_rules! visit_refs {
                 for g in & $($m)? b.hidden_in { f(g) }
                 for g in & $($m)? b.shown_in { f(g) }
             }
+            Element::DividedSurface(d) => f(& $($m)? d.mass),
             Element::RefPlane(_) | Element::Sheet(_) | Element::Link(_) | Element::ProjectInfo(_) => {}
             Element::PlanView(v) => {
                 f(& $($m)? v.level);
@@ -3458,6 +3472,12 @@ macro_rules! visit_refs {
             Element::Component(c) => {
                 f(& $($m)? c.level);
                 for g in & $($m)? c.void_cuts { f(g) }
+                if let Some(a) = & $($m)? c.adaptive {
+                    #[allow(clippy::for_kv_map)]
+                    for (_, h) in & $($m)? a.hosts {
+                        match h { crate::adaptive::divided::PointHost::Node { surface, .. } => f(surface) }
+                    }
+                }
                 if let Some(Hosted { host: HostRef::Plane(g) | HostRef::Face { element: g, .. }, .. }) = & $($m)? c.host { f(g) }
                 if let Some(p) = & $($m)? c.panel
                     && let Some(g) = & $($m)? p.supply_from
@@ -3963,6 +3983,8 @@ pub enum Element {
     FramingSystem(FramingSystem),
     /// A scope box ([`crate::scope_box`]): an outline in plan between two heights that grids, levels and views follow.
     ScopeBox(crate::scope_box::ScopeBox),
+    /// A divided surface ([`crate::adaptive::divided`]): a face of a mass laid out in a grid, whose nodes adaptive points stand on.
+    DividedSurface(crate::adaptive::divided::DividedSurface),
 }
 
 impl Element {
@@ -4235,6 +4257,7 @@ impl Element {
             Element::Spot(_) => "spot",
             Element::NorthArrow(_) => "northarrow",
             Element::ScopeBox(_) => "scopebox",
+            Element::DividedSurface(_) => crate::adaptive::divided::CATEGORY,
             Element::Link(_) => "link",
             Element::PointCloud(_) => "pointcloud",
             Element::CadImport(_) => "cadimport",
@@ -7100,7 +7123,19 @@ impl Model {
         let family = self.families.get(&c.family).ok_or("Unknown family")?;
         let definition = family.adaptive.as_ref().ok_or("Family is not adaptive")?;
         let values = family.values(&c.type_name, &c.params)?;
-        Ok(definition.evaluate(&values, c.adaptive.as_ref().unwrap_or(&definition.preview)))
+        Ok(definition.evaluate_in(&values, c.adaptive.as_ref().unwrap_or(&definition.preview), self.component_project(c)?))
+    }
+
+    /// The project's axes in component `c`'s own, which its adaptive points that orient to the project take: its placement is
+    /// held in its own axes, so the project's are turned back into them (and mirrored with it: their X and Z kept, their Y
+    /// the other way, so a mirrored copy draws them with Y to the south). The project is the one it was placed in: a copy a
+    /// link brought in is turned back by its own turn alone, its angle less the link's (`Component::project_turn`), so it keeps
+    /// its own project's axes, turned with the link. They depend on that turn and its mirroring alone, so they are had
+    /// wherever it stands.
+    pub fn component_project(&self, c: &Component) -> Result<crate::adaptive::Frame, String> {
+        // Its own axes as `component_axes` turns them in its own project, at that project's origin.
+        let axes = crate::adaptive::Frame::default().transformed([0.; 3], [0., 0., c.angle - c.project_turn])?;
+        crate::adaptive::Frame::default().into_local(axes, c.mirrored)
     }
 
     /// Component `c`'s own axes in the project: at its point, up its level's elevation and its offset, turned by its angle.
@@ -7122,17 +7157,26 @@ impl Model {
     }
 
     /// What component `c`'s shape in its own axes is built from: its family, type, mirroring, and of its own values those its
-    /// family evaluates, with its adaptive placement. Paint, phase, design-option and project parameters' values live in
-    /// `params` too, but no form reads them ([`crate::family::Family::values`] reads its own parameters by name), so copies
-    /// differing only in them, as an IFC's copies of one shape do, are built once. It must hold every input of
-    /// [`crate::family::Family::values`] and of a build: GEO-2g-2's index keeps a component's key while its element's revision
-    /// is unchanged, so an input read from elsewhere in the model (a global or project parameter, should a form ever read
-    /// one) would leave its key, and the shape kept by it, stale without a word.
+    /// family evaluates, with its adaptive placement, and its own turn where a point of its family takes the project's X and Y
+    /// ([`crate::adaptive::Definition::reads_global_xy`]), which stand turned back by it in its own axes
+    /// ([`Model::component_project`]): its angle less the turn of a link that brought it in (`Component::project_turn`), so a
+    /// linked copy is keyed, and built, on the turn it has in its own project. Copies of any other family turned apart still
+    /// share one shape. Paint, phase, design-option and project parameters' values live in `params` too, but no form reads them
+    /// ([`crate::family::Family::values`] reads its own parameters by name), so copies differing only in them, as an IFC's
+    /// copies of one shape do, are built once. It must hold every input of [`crate::family::Family::values`] and of a build:
+    /// GEO-2g-2's index keeps a component's key while its element's revision is unchanged, so an input read from elsewhere in
+    /// the model (a global or project parameter, should a form ever read one) would leave its key, and the shape kept by it,
+    /// stale without a word.
     pub(crate) fn shape_key(&self, c: &Component) -> crate::component_geometry::Key {
-        let params = self.families.get(&c.family).map(|family| {
+        let family = self.families.get(&c.family);
+        let params = family.map(|family| {
             c.params.iter().filter(|(name, _)| family.parameters.iter().any(|p| p.name == **name)).collect::<BTreeMap<_, _>>()
         });
-        (c.family.clone(), c.type_name.clone(), c.mirrored, serde_json::to_string(&(&params, &c.adaptive)).unwrap_or_default())
+        let turned = family.and_then(|f| f.adaptive.as_ref()).is_some_and(|d| d.reads_global_xy());
+        let own_turn = c.angle - c.project_turn;
+        let values =
+            if turned { serde_json::to_string(&(&params, &c.adaptive, own_turn)) } else { serde_json::to_string(&(&params, &c.adaptive)) };
+        (c.family.clone(), c.type_name.clone(), c.mirrored, values.unwrap_or_default())
     }
 
     /// Component `c`'s solids in its own axes, mirrored if it is: each visible form's triangles, its
@@ -7146,7 +7190,15 @@ impl Model {
     /// The shared family shape, before occurrence-specific project cuts.
     pub(crate) fn component_family_pieces(&self, c: &Component) -> Vec<Piece> {
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
-        let Ok(pieces) = f.values(&c.type_name, &c.params).and_then(|v| f.pieces_at(&v, c.adaptive.as_ref())) else { return Vec::new() };
+        // An adaptive one is built on what `component_adaptive_evaluation` evaluates it on: its placement and the project's axes.
+        let placed = match &f.adaptive {
+            Some(d) => {
+                let Ok(project) = self.component_project(c) else { return Vec::new() };
+                Some((c.adaptive.as_ref().unwrap_or(&d.preview), project))
+            }
+            None => None,
+        };
+        let Ok(pieces) = f.values(&c.type_name, &c.params).and_then(|v| f.pieces_at(&v, placed)) else { return Vec::new() };
         if !c.mirrored {
             return pieces;
         }
@@ -9338,6 +9390,7 @@ impl Model {
             | Element::Dimension3D(_)
             | Element::DetailView(_)
             | Element::ScopeBox(_)
+            | Element::DividedSurface(_)
             | Element::View3D(_) => None,
         }
     }
@@ -13027,6 +13080,18 @@ impl Model {
                 }
             }
         }
+        // The divided surfaces on the masses their divided surfaces are on: a face is divided once, and the first of two on a face
+        // is the one `check` names.
+        let masses: BTreeSet<Guid> = affected
+            .iter()
+            .filter_map(|id| match self.elements.get(*id) {
+                Some(Element::DividedSurface(d)) => Some(d.mass),
+                _ => None,
+            })
+            .collect();
+        for mass in &masses {
+            affected.extend(lookup.referrers(mass).filter(|id| matches!(self.elements.get(*id), Some(Element::DividedSurface(_)))));
+        }
         // The walls in the cells of the curtain walls their cell walls are in: one to a cell.
         let curtains: BTreeSet<Guid> = affected.iter().filter_map(|id| self.wall(*id)?.panel_of.map(|p| p.host)).collect();
         for host in &curtains {
@@ -13947,6 +14012,7 @@ impl Model {
             }
             // Its rules, and those of what follows it, are `scope_box::check`'s, above.
             Element::ScopeBox(_) => {}
+            Element::DividedSurface(d) => crate::adaptive::divided::check(self, &who, d)?,
             Element::NorthArrow(n) => {
                 if self.plan_level(n.view).is_none() {
                     return Err(format!("{who}: place a north arrow in a plan"));
@@ -14364,6 +14430,7 @@ impl Model {
                         return Err(format!("{who}: adaptive placement requires an adaptive family"));
                     }
                     placement.check().map_err(|e| format!("{who}: {e}"))?;
+                    crate::adaptive::divided::check_hosts(self, &who, placement)?;
                 }
                 // Its shape, built once for each family, type and values the project's components have.
                 let build = || f.values(&c.type_name, &c.params).and_then(|v| f.pieces(&v).and(f.marks(&v))).map(|_| ());

@@ -88,6 +88,8 @@ pub(crate) struct Modeller {
     /// None follows the nearest candidate; a complete turn with Tab explicitly chooses the first again.
     cycle: Option<usize>,
     drag: Option<Drag>,
+    /// What the box being dragged would change in the selection, were it let go now.
+    pub(crate) boxed: Vec<String>,
     /// How the view turns, pans and zooms: the project's 3D view's navigation (`Orbit::navigate`), in the view's points.
     pub(crate) nav: Orbit,
     /// The solid or void Create Form makes: its depth, mm.
@@ -125,6 +127,7 @@ impl Default for Modeller {
             under: Vec::new(),
             cycle: None,
             drag: None,
+            boxed: Vec::new(),
             nav: Orbit::named("adaptive-view"),
             depth: 300.,
             work_plane: WorkPlane::default(),
@@ -232,9 +235,10 @@ fn number(d: &Definition, id: &str) -> Option<u32> {
     })
 }
 
-/// The points and the lines selected.
-pub(crate) fn selected(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>) -> (Vec<String>, Vec<String>) {
-    let r = d.evaluate(values, &d.preview);
+/// The points and the lines selected, `d` evaluated on `project`, the axes it takes for the project's
+/// (`FamilyEditor::project`).
+pub(crate) fn selected(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>, project: Frame) -> (Vec<String>, Vec<String>) {
+    let r = d.evaluate_in(values, &d.preview, project);
     let points = m.selection.iter().filter(|id| r.origin(id).is_some()).cloned().collect();
     let lines = m.selection.iter().filter(|id| matches!(r.values.get(id.as_str()), Some(Evaluated::Curve { .. }))).cloned().collect();
     (points, lines)
@@ -283,9 +287,10 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
     }
 }
 
-/// Where the points of what is selected are, on average: the centre Rotate turns about.
-pub(crate) fn selection_centre(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>) -> Option<P3> {
-    let r = d.evaluate(values, &d.preview);
+/// Where the points of what is selected are, on average, `d` evaluated on `project` as [`selected`]: the centre Rotate turns
+/// about.
+pub(crate) fn selection_centre(d: &Definition, m: &Modeller, values: &BTreeMap<String, Val>, project: Frame) -> Option<P3> {
+    let r = d.evaluate_in(values, &d.preview, project);
     let mut points: Vec<P3> = Vec::new();
     for id in &m.selection {
         match r.values.get(id.as_str()) {
@@ -343,8 +348,10 @@ fn snap(picked: Option<Picked>, on_plane: Option<P3>, m: &Modeller, r: &Evaluati
 }
 
 /// A click of Move, Copy or Rotate at `p`: the first sets where it moves from (or where the angle starts), the second does it
-/// (Rotate about the work plane's normal `normal`, to the whole degree), and the tool goes back to Modify, as Revit's.
-fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, normal: P3) -> Result<(), String> {
+/// (Rotate about the work plane's normal `normal`, to the whole degree), and the tool goes back to Modify, as Revit's. While an
+/// instance replays (`replaying`), what Move and Rotate move is held in the test placement first, as what a drag moves is; Copy
+/// leaves the originals as they are (`Definition::copy_elements` puts the copies where they are seen).
+fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, normal: P3, replaying: bool) -> Result<(), String> {
     let sub = |a: P3, b: P3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cross = |a: P3, b: P3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -357,12 +364,22 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
         }
         Draw::Move { from: Some(from), copy } => {
             let by = sub(p, *from);
-            if *copy { d.copy_elements(&selection, by, r).map(Some) } else { d.move_elements(&selection, by, r).map(|_| None) }
+            if *copy {
+                d.copy_elements(&selection, by, r).map(Some)
+            } else {
+                if replaying {
+                    d.hold_in_placement(&selection, r);
+                }
+                d.move_elements(&selection, by, r).map(|_| None)
+            }
         }
         Draw::Rotate { centre, start: Some(start) } => {
             let flat = |v: P3| sub(v, [normal[0] * dot(v, normal), normal[1] * dot(v, normal), normal[2] * dot(v, normal)]);
             let (u, v) = (flat(sub(*start, *centre)), flat(sub(p, *centre)));
             let degrees = dot(cross(u, v), normal).atan2(dot(u, v)).to_degrees().round();
+            if replaying {
+                d.hold_in_placement(&selection, r);
+            }
             d.rotate_elements(&selection, *centre, normal, degrees, r).map(|_| None)
         }
         _ => return Ok(()),
@@ -384,21 +401,26 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
     }
 }
 
-/// The modelling view, `size` points, over definition `d` evaluated with `values`, what is `hidden` for now neither drawn nor
-/// picked.
+/// The modelling view, `size` points, over definition `d` evaluated with `values` on `project`, the axes it takes for the
+/// project's (the family's own, or a replayed instance's: `FamilyEditor::project`), what is `hidden` for now neither drawn
+/// nor picked. While it replays an instance (`replaying`), a point or a shape handle moved is held in the test placement first
+/// (`Definition::hold_in_placement`), so it moves the instance's frame and never the family's own.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn show(
     ui: &mut Ui,
     d: &mut Definition,
     planes: Planes,
     m: &mut Modeller,
     values: &BTreeMap<String, Val>,
+    project: Frame,
+    replaying: bool,
     size: egui::Vec2,
     hidden: &Hidden,
 ) {
     if m.depth <= 0. {
         m.depth = 300.;
     }
-    let mut r = d.evaluate(values, &d.preview);
+    let mut r = d.evaluate_in(values, &d.preview, project);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     m.rect = rect;
     let mut cam = match m.camera {
@@ -459,6 +481,10 @@ pub(crate) fn show(
             _ => None,
         };
     }
+    // A box egui drags no more, its view left with the button down, is no box when the view comes back.
+    if matches!(m.drag, Some(Drag::Box(_))) && !response.dragged() && !response.drag_stopped() {
+        m.drag = None;
+    }
     // Shift and the middle button, or a drag the tool doesn't take, orbit; the middle button pans.
     cam = m.nav.navigate(ui, &response, &input, cam, m.drag.is_some(), false, false, None).cam;
     if response.dragged()
@@ -475,18 +501,24 @@ pub(crate) fn show(
                         );
                         to = frame.point([p.0, p.1, from[2]]);
                     }
+                    if replaying {
+                        d.hold_in_placement(std::slice::from_ref(&id), &r);
+                    }
                     let _ = d.move_point(&id, &r, to);
                 }
             }
             Drag::Axis(id, k, from, start) => {
                 if let Some(by) = cam.along(k, start, px(from), px(now)) {
                     let to = gizmo_end(start, k, by);
+                    if replaying {
+                        d.hold_in_placement(std::slice::from_ref(&id), &r);
+                    }
                     let _ = d.move_point(&id, &r, to);
                 }
             }
             Drag::Box(_) => {}
         }
-        r = d.evaluate(values, &d.preview);
+        r = d.evaluate_in(values, &d.preview, project);
     }
     if response.drag_stopped() {
         // A box let go selects what it takes: Ctrl adds it to the selection, Shift takes it away, else it is the selection.
@@ -508,6 +540,16 @@ pub(crate) fn show(
     }
     m.camera = Some(cam);
     let seen = hidden.seen(&r);
+    // While a box is dragged, what letting it go here would add to the selection, or with Shift take from it, is lit.
+    m.boxed = match (&m.drag, latest) {
+        (Some(Drag::Box(from)), Some(to)) if ui.input(|i| i.pointer.primary_down()) => {
+            let mut taken = seen.in_box(&|p| screen_of(&cam, p), px(*from), px(to));
+            let removes = mods.shift && !(mods.ctrl || mods.command);
+            taken.retain(|id| m.selection.contains(id) == removes);
+            taken
+        }
+        _ => Vec::new(),
+    };
     let candidates_at =
         |at| seen.pick_all(&|p| screen_of(&cam, p), px(at)).into_iter().filter(|hit| takes(&m.tool, hit)).collect::<Vec<_>>();
     let canvas_hover = hover.filter(|at| response.hovered() && !Orbit::on_cube(rect, *at) && m.drag.is_none() && !m.nav.turning());
@@ -561,7 +603,7 @@ pub(crate) fn show(
         let work_plane = m.work_plane.clone();
         if let Draw::Move { .. } | Draw::Rotate { .. } = m.tool {
             if let Some(p) = target.position
-                && let Err(e) = transform_click(d, m, &r, p, plane.z)
+                && let Err(e) = transform_click(d, m, &r, p, plane.z, replaying)
             {
                 ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
             }
@@ -636,7 +678,7 @@ pub(crate) fn show(
         m.selection.clear();
     }
     m.selection.retain(|id| d.nodes.iter().any(|n| &n.id == id));
-    let r = d.evaluate(values, &d.preview);
+    let r = d.evaluate_in(values, &d.preview, project);
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
 }
@@ -683,7 +725,9 @@ fn draw(
         rect.min + vec2(x as f32, y as f32)
     };
     let tone = |id: &str, base: Color32| {
-        if m.selection.iter().any(|s| s == id) {
+        if m.boxed.iter().any(|s| s == id) {
+            hover_ink
+        } else if m.selection.iter().any(|s| s == id) {
             accent
         } else if hovered == Some(id) {
             hover_ink

@@ -385,9 +385,16 @@ and the middle button alone pans. Alt (Option on a Mac) and the primary button a
 mouse don't have (`Orbit::navigate`, issue 459). The user's orbit key — Settings > Graphics, ⌘ on a Mac by default — and the primary
 button turn the view, one key, for the same reason a trackpad can't make the middle button's Shift-and-middle gesture
 (`OrbitModifier`). A primary drag alone never moves the camera: in Modify an uncaptured drag is a
-selection box, as in a plan, adding to the selection with Shift held (the family editor's views have no box, so there it still orbits, `Orbit::hand_orbits`); it takes levels by what of
+selection box, as in a plan, adding to the selection with Ctrl held and taking from it with Shift (the family editor's views have no box, so there it still orbits, `Orbit::hand_orbits`); it takes levels by what of
 them is drawn, the far edges of each plane and its head (`Orbit::select`, drawn by `canvas::box_shapes`), which picks what `Scene::in_box` finds: from the left what lies wholly
-inside, from the right what it touches, by where the model is rather than what's in front, so what's behind is boxed too.
+inside, from the right what it touches, by where the model is rather than what's in front, so what's behind is boxed too. What is drawn as lines (a component's model lines, a divided surface's grid)
+is boxed by them, as the section box leaves them.
+While a selection box is dragged, what letting it go there would change is lit in the hover colour, in every view that boxes: what
+it adds to the selection, or with Shift what it takes away (in a sketch in a plan Shift adds, as Ctrl does), a group by its members
+and, in a railing's Edit Hosts, the one host it picks (`canvas::box_lights`). Each view finds it with what the release calls
+(`Drawing::in_box`, `Scene::in_box`, a family's `in_box`), so the preview and the selection can't differ, and asks again only when
+the box, the camera or what is shown changed. It is lit once the button has been down longer than a click takes (`Canvas::holds`); in a
+family's views and the adaptive modeller, as soon as the box is dragged past the few pixels a click may move, asked each frame.
 
 On a sheet, Rotate (RO) turns the selected viewports and sheet notes about the middle of the selection (a viewport's
 `at`): the Options Bar's Angle and Enter, or two clicks, give the angle; Place Centre moves the centre; Space and
@@ -580,7 +587,9 @@ profile; the window's own **Reset Palette Layout** is a separate action: the sta
 shown again, the project's scale untouched. A settings file's presets are read as hostile: unnamed, over-long
 or repeated ones are left out, 32 at most; a preset from before profiles were kept in them leaves the window's profile alone when applied.
 Rev's ribbon never draws the Tools palette, but the palette stays in the layout as the user's intent: switching profiles no longer
-rewrites the saved palettes or the presets.
+rewrites the saved palettes or the presets. A family document never draws it either, docked or floating (`BimApp::drawn_stack`): its buttons are
+the project's and would act on the project behind the family (its tools, its selection, its commands), and the family has a ribbon of its own.
+It comes back with the project.
 
 Themes, the same in both profiles. The window follows the system's light or dark until the user picks (Settings > User Interface >
 Theme, or View > Dark Mode); beside the profile's own light, dark and dark-with-a-light-canvas are three presets, dark ones (`style::Scheme`:

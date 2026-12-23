@@ -546,6 +546,9 @@ pub(crate) fn card_failed(e: &str) -> Status {
     crate::updates::failed(crate::lang::tf("The graphics card couldn't draw the 3D view ({}): it is drawn on the processor", &[e]))
 }
 
+/// What a selection box asked the scene with: its corners, the camera, and the scene and model shown.
+type BoxAsked = (Pos2, Pos2, Camera, [usize; 2]);
+
 /// The 3D view between frames.
 pub struct Orbit {
     /// `None` until the view first shows, which fits it to the model.
@@ -594,7 +597,11 @@ pub struct Orbit {
     /// the one under the pointer where it began (none: the target).
     drag: Option<(bool, Pos2, Option<P3>)>,
     /// A selection box being dragged with Shift and the primary button: where it began.
-    select: Option<Pos2>,
+    pub(crate) select: Option<Pos2>,
+    /// What that box would change in the selection, were it let go now: lit while it is dragged.
+    pub(crate) boxed: Vec<Id>,
+    /// What that box takes, and what it was asked with.
+    box_found: Option<(BoxAsked, Vec<Id>)>,
     /// The camera as that drag found it, for a drag that turns out a click.
     before: Option<Camera>,
     /// A selected level's grip being dragged: the level, and which edge of its plane (as
@@ -718,6 +725,8 @@ impl Default for Orbit {
             fit_from: None,
             drag: None,
             select: None,
+            boxed: Vec::new(),
+            box_found: None,
             before: None,
             grip: None,
             hot_grip: None,
@@ -1731,6 +1740,10 @@ impl Orbit {
                 self.before = Some(cam);
             }
         }
+        // A box egui drags no more, its view left with the button down, is no box when the view comes back.
+        if !response.dragged() && !response.drag_stopped() {
+            self.select = None;
+        }
         let mut selected_box = None;
         if response.drag_stopped()
             && let Some(from) = self.select.take()
@@ -2400,12 +2413,17 @@ impl BimApp {
         };
         // Place on Face: the Component tool placing a work plane-based family on the face clicked.
         let placing_on_face = matches!(self.tool, Tool::Component) && self.place_on_face && self.placing_on_work_plane();
+        // An adaptive component's points, clicked one by one (on the nodes shown, another instance's points or a face), and
+        // those clicked so far.
+        let adaptive3d = self.adaptive_count().is_some();
+        let adaptive_clicked = self.adaptive_clicks.clone();
         // Site's points the view shows, and which is selected: read before the view's state is borrowed.
         let shown_points = self.points_in_3d();
         let mut lit_ids = self.lit_selection();
         lit_ids.extend_from_slice(self.coordination_lights(active));
         // In Edit Group only the group's own lights and picks, and the rest is greyed.
         let (scope, pick_mode) = (self.session.group_scope(), self.group_pick());
+        let box_takes = self.box_takes();
         // Paste from Clipboard: the view's work plane it is put on, and the box of what's pasted, in plan.
         let pasting = self.tool == Tool::Paste && sketch_z.is_none() && !picking;
         let paste_plane = pasting.then(|| model.work_plane(active).resolve(&model).ok()).flatten();
@@ -2768,12 +2786,14 @@ impl BimApp {
             shown_points.into_iter().map(|(pt, q)| (pt, on_screen(&cam, rect, ppp, q))).collect();
         let point_at = |at: Pos2| points.iter().filter(move |(_, c)| c.distance(at) <= 10.0).filter_map(|(pt, _)| pt.id(&model));
         let overlay = hover
-            .filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking)
+            .filter(|_| modify && o.drag.is_none() && o.select.is_none() && sketch_z.is_none() && !picking)
             .and_then(|at| point_at(at).next().or_else(|| dim_at(at)));
         let hovered = hover
             .filter(|_| {
                 (modify || demolish || paint || unpaint || attaching || trimming)
                     && o.drag.is_none()
+                    // Under a selection box nothing lies under the pointer: the box lights what it takes.
+                    && o.select.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()
                     && sketch_z.is_none()
@@ -2941,16 +2961,41 @@ impl BimApp {
                 hover_lit.push(id);
             }
         }
+        // While a selection box is dragged, what it would take, were it let go here, is lit: found as it is on release.
+        let boxing = o
+            .select
+            .zip(latest)
+            .filter(|(from, to)| from != to && sketch_z.is_none() && self.roof_edge_edit.is_none() && self.canvas.holds(ui));
+        // Asked again only when the box, the camera or what is shown is not the last frame's.
+        o.box_found = boxing.map(|(from, to)| {
+            let asked = (from, to, cam, [std::ptr::from_ref(scene) as usize, Arc::as_ptr(&model) as usize]);
+            let found = match o.box_found.take() {
+                Some((before, found)) if before == asked => found,
+                _ => {
+                    let found = scene.in_box(&cam, px(from), px(to), to.x < from.x, &o.look(&model));
+                    crate::groups::picks(&model, &found, scope.as_ref(), pick_mode, true)
+                }
+            };
+            (asked, found)
+        });
+        o.boxed = match &o.box_found {
+            Some((_, found)) => crate::canvas::box_lights(&model, &self.selection, found, box_takes, click_modifiers(ui)),
+            None => Vec::new(),
+        };
+        if boxing.is_some() {
+            hover_lit.clone_from(&o.boxed);
+        }
+        let boxed_set: std::collections::HashSet<Id> = o.boxed.iter().copied().collect();
         let tinted = crate::curtain::tinted_selection(&model, &lit_ids);
         let mut tints: Vec<(Id, Rgb)> = tinted
             .iter()
             .chain(trim_first.iter())
-            .filter(|id| Some(**id) != shaped)
+            .filter(|id| Some(**id) != shaped && !boxed_set.contains(id))
             .map(|id| (*id, rgb(canvas_pal().accent)))
             .chain(
                 hover_lit
                     .iter()
-                    .filter(|id| self.roof_edge_edit.is_none() && !lit_ids.contains(id))
+                    .filter(|id| self.roof_edge_edit.is_none() && (boxing.is_some() || !lit_ids.contains(id)))
                     .map(|id| (*id, rgb(canvas_pal().hover))),
             )
             .collect();
@@ -3261,7 +3306,12 @@ impl BimApp {
             let f = snap3d(&model, &cam, px(at), ppp, q, plane, &from, shift, &snaps);
             Some(([f.at.0, f.at.1, plane.z], plane, f))
         };
-        if let Some((q, plane, found)) = hover.filter(|_| drawing && o.drag.is_none()).and_then(|at| aimed(&o.picker, at))
+        // Over a node an adaptive point would go on, the node shows it (`divided::paint_nodes`), not a point on a face: one the
+        // view draws, and nothing it shows stands in front of.
+        let drawn = |at: Pos2| surface(&o.picker, &cam, at).map(|u| (u.id, u.at));
+        let nodes = crate::divided::Nodes::new(&model, &cam, &look3, &screen, &drawn);
+        let on_node = |at: &Pos2| adaptive3d && nodes.at(&model, &cam, *at).is_some();
+        if let Some((q, plane, found)) = hover.filter(|at| drawing && o.drag.is_none() && !on_node(at)).and_then(|at| aimed(&o.picker, at))
             && let at = screen(q)
             && at.is_finite()
         {
@@ -3287,6 +3337,16 @@ impl BimApp {
                 None => t(kind.name()).to_string(),
             };
             crate::canvas::tag(&p, at + vec2(12.0, 14.0), egui::Align2::LEFT_TOP, name);
+        }
+        // The nodes divided surfaces show, the one an adaptive point would go on ringed, and the adaptive points clicked so far.
+        crate::divided::paint_nodes(&p, &model, &cam, &nodes, hover, adaptive3d);
+        for (k, q) in adaptive_clicked.iter().enumerate() {
+            let s = screen(*q);
+            if s.is_finite() {
+                p.circle_filled(s, 4.0, pal().accent);
+                let n = (k + 1).to_string();
+                p.text(s + vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, n, egui::FontId::proportional(13.0), pal().accent);
+            }
         }
         // Where a click lands on the floor being shaped, in plan: a point or corner within reach of it, else on an edge within
         // reach (the edge, to light up), else its top there.
@@ -3461,6 +3521,24 @@ impl BimApp {
             under.and_then(|u| Some((u.id, model.face_role(u.id, u.at, u.normal)?, u.at)))
         });
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
+        // An adaptive component's next point: the node shown under the click, else another instance's point within reach,
+        // else where a drawing tool's point goes, else the point of the face under the click.
+        let adaptive_pick = click.filter(|_| adaptive3d).and_then(|at| {
+            if let Some((q, node)) = nodes.at(&model, &cam, at) {
+                return Some((q, Some(node), crate::divided::node_level(&model, node.0)));
+            }
+            let near = BimApp::adaptive_snaps(&model)
+                .into_iter()
+                .map(|q| (q, screen(q).distance(at)))
+                .filter(|(_, d)| d.is_finite() && *d <= crate::divided::REACH)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(q, _)| q);
+            match (near, &target) {
+                (Some(q), _) => Some((q, None, None)),
+                (None, Some((q, plane, _))) => Some((*q, None, Some(plane.level))),
+                (None, None) => surface(&o.picker, &cam, at).map(|s| (s.at, None, None)),
+            }
+        });
         let roof_edge_hit =
             click.and_then(|at| self.roof_edge_edit.as_ref().and_then(|edit| edit.hit(at, |q| on_screen(&cam, rect, ppp, q))));
         if let Some(edit) = &self.roof_edge_edit {
@@ -3489,6 +3567,13 @@ impl BimApp {
             },
             // Nothing under the cursor: nothing to take down, or to paint.
             Some(None) if demolish || paint || unpaint => {}
+            Some(_) if adaptive3d => match adaptive_pick {
+                Some((q, node, level)) => self.adaptive_point(q, node, level),
+                None => {
+                    self.status =
+                        Status { text: t("Click a node of a divided surface, a face or another instance's point.").into(), error: true }
+                }
+            },
             Some(_) if on_face => match face_target.flatten() {
                 Some((id, face, at)) => self.place_component_on_face(id, face, at),
                 None => {

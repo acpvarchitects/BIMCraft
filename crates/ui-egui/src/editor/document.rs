@@ -137,6 +137,10 @@ pub(super) struct Draft {
     connectors: Vec<super::connectors::ConnectorText>,
     adaptive: Option<Definition>,
     picked: usize,
+    /// The instance replayed and its axes, with its instance parameters: undone past Replay Instance, the document no longer
+    /// replays it, so Apply to Instance never gives it the test placement that undo brought back.
+    replay: Option<(bimcraft_core::model::Id, bimcraft_core::adaptive::Frame, bimcraft_core::ids::Guid)>,
+    preview_params: BTreeMap<String, serde_json::Value>,
     /// Its reference planes: drawn and moved in its plans and elevations.
     planes: Vec<RefPlane>,
     /// Its reference lines: drawn, pivoted and deleted in its plans and elevations.
@@ -166,6 +170,8 @@ impl Draft {
             connectors: ed.connectors.clone(),
             adaptive: ed.adaptive.clone(),
             picked: ed.picked,
+            replay: ed.replay,
+            preview_params: ed.preview_params.clone(),
             planes: ed.planes.clone(),
             lines: ed.lines.clone(),
             model_lines: ed.model_lines.clone(),
@@ -194,6 +200,8 @@ impl Draft {
         ed.connectors = self.connectors;
         ed.adaptive = self.adaptive;
         ed.picked = self.picked;
+        ed.replay = self.replay;
+        ed.preview_params = self.preview_params;
         ed.planes = self.planes;
         ed.lines = self.lines;
         ed.model_lines = self.model_lines;
@@ -613,7 +621,7 @@ fn context(ed: &FamilyEditor) -> Option<&'static str> {
         return ed.selected_form().map(|i| form_context(ed, i)).or_else(|| ed.views.modify.as_ref().map(|_| msg!("Modify | Offset")));
     }
     let d = ed.adaptive.as_ref()?;
-    let r = d.evaluate(&ed.values(), &d.preview);
+    let r = d.evaluate_in(&ed.values(), &d.preview, ed.project());
     let mut kinds = m.selection.iter().map(|id| match r.values.get(id.as_str()) {
         Some(Evaluated::Point { .. }) if d.point_type(id).is_some() => 0,
         Some(Evaluated::Curve { .. }) => 1,
@@ -783,7 +791,7 @@ impl BimApp {
     fn family_panels(&mut self, ui: &mut Ui, ed: &mut FamilyEditor) {
         let values = ed.values();
         let (points, lines) = match ed.adaptive.as_ref() {
-            Some(d) => adaptive_view::selected(d, &ed.modeller, &values),
+            Some(d) => adaptive_view::selected(d, &ed.modeller, &values, ed.project()),
             None => (Vec::new(), Vec::new()),
         };
         let tab = ed.doc_tab;
@@ -1094,6 +1102,47 @@ impl BimApp {
                         if big_button(ui, Icon::MakeAdaptive, msg!("Four-Point Panel"), false, tip).clicked() {
                             ed.adaptive = Some(bimcraft_core::adaptive::four_point_panel());
                         }
+                        // The other ready-made panels (`adaptive/sample.rs`), each lying flat as one models it in Revit.
+                        type Make = fn() -> bimcraft_core::adaptive::Definition;
+                        let made: [(&str, &str, Make); 4] = [
+                            (
+                                msg!("Six-Point Panel"),
+                                msg!(
+                                    "Six-Point Panel: two cells along and one up, a spline through each row of three points and the surface lofted between them"
+                                ),
+                                bimcraft_core::adaptive::six_point_panel,
+                            ),
+                            (
+                                msg!("Nine-Point Panel"),
+                                msg!(
+                                    "Nine-Point Panel: two cells each way, a spline through each row of three points and the surface lofted through the three"
+                                ),
+                                bimcraft_core::adaptive::nine_point_panel,
+                            ),
+                            (
+                                msg!("Framed Panel (Lofts)"),
+                                msg!(
+                                    "Framed Panel (Lofts): on four placement points, a frame lofted from a section at each corner, square to the surface, and its glass"
+                                ),
+                                bimcraft_core::adaptive::frame_panel_loft,
+                            ),
+                            (
+                                msg!("Framed Panel (Sweep)"),
+                                msg!(
+                                    "Framed Panel (Sweep): on four placement points, a loaded profile swept round them as the frame, and its glass extruded"
+                                ),
+                                bimcraft_core::adaptive::frame_panel_sweep,
+                            ),
+                        ];
+                        for pair in made.chunks(2) {
+                            ui.vertical(|ui| {
+                                for &(label, tip, make) in pair {
+                                    if crate::stacked_button(ui, Icon::MakeAdaptive, label, false, tip).clicked() {
+                                        ed.adaptive = Some(make());
+                                    }
+                                }
+                            });
+                        }
                     });
                 }
             }
@@ -1187,7 +1236,7 @@ impl BimApp {
                             .inner
                             .clicked()
                             && let Some(d) = ed.adaptive.as_ref()
-                            && let Some(centre) = adaptive_view::selection_centre(d, &ed.modeller, &values)
+                            && let Some(centre) = adaptive_view::selection_centre(d, &ed.modeller, &values, ed.project())
                         {
                             ed.modeller.tool = Draw::Rotate { centre, start: None };
                             ed.last_tool = None;
@@ -1379,6 +1428,19 @@ impl BimApp {
                                 adaptive_view::make_adaptive(d, &points);
                             }
                         });
+                    }
+                    if points.len() >= 2 {
+                        let mut spline = false;
+                        ribbon::panel(ui, msg!("Draw"), |ui| {
+                            let tip = msg!("Spline Through Points: a smooth curve through the points selected, in the order selected");
+                            spline = big_button(ui, Icon::Spline, msg!("Spline Through Points"), false, tip).clicked();
+                        });
+                        if spline && let Some(d) = ed.adaptive.as_mut() {
+                            match d.add_spline(&points, false) {
+                                Ok(id) => ed.modeller.selection = vec![id],
+                                Err(e) => self.status = Status { text: e, error: true },
+                            }
+                        }
                     }
                 }
             }
@@ -1666,7 +1728,7 @@ impl BimApp {
             ui.add_space(6.0);
             if selected.is_empty() {
                 identity(ui, &mut ed.name, &category);
-                if let Some(id) = ed.replay {
+                if let Some(id) = ed.replaying() {
                     ui.label(
                         RichText::new(tf("Replaying instance {} with its exact parameters and placement", &[&id.to_string()]))
                             .color(pal().muted),
@@ -1675,12 +1737,19 @@ impl BimApp {
                 other(ui, &mut ed, self.session.model.units);
             }
         }
+        // The axes it takes for the project's: the family's own, or a replayed instance's.
+        let project = ed.project();
         if let Some(d) = ed.adaptive.as_mut() {
             let mut delete = Vec::new();
-            for id in &selected {
+            // Several selected, as Revit's palette: the first's rows, what is changed in them going to every one selected
+            // that has the same row (`adaptive_editor::Shared`); Delete deletes them all.
+            let shared = crate::adaptive_editor::Shared::of(d, &selected);
+            let others = shared.as_ref().map(|s| s.others().to_vec()).unwrap_or_default();
+            for id in selected.iter().take(1) {
                 ui.push_id(id, |ui| {
                     let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
-                    if let Some(a) = crate::adaptive_editor::point_properties(ui, d, planes, id, &values, &params) {
+                    if let Some(mut a) = crate::adaptive_editor::point_properties(ui, d, planes, id, &values, &params, project) {
+                        a.others = others.clone();
                         ed.associating = Some(a);
                     }
                     if let Some(node) = d.nodes.iter_mut().find(|n| &n.id == id) {
@@ -1693,27 +1762,34 @@ impl BimApp {
                                 let (deleted, asked) = crate::adaptive_editor::node_properties(ui, node, &values, &params);
                                 if deleted {
                                     delete.push(id.clone());
+                                    delete.extend(others.iter().cloned());
                                 }
-                                if asked.is_some() {
-                                    ed.associating = asked;
+                                if let Some(mut a) = asked {
+                                    a.others = others.clone();
+                                    ed.associating = Some(a);
                                 }
                             });
                         }
                     }
                 });
             }
+            if let Some(e) = shared.and_then(|s| s.apply(d)) {
+                ed.problem = Some(e);
+            }
             if !delete.is_empty() {
                 d.remove(&delete);
                 ed.modeller.selection.retain(|id| !delete.contains(id));
             }
             ui.add_space(8.0);
-            crate::adaptive_editor::diagnostics(ui, &d.evaluate(&values, &d.preview));
+            crate::adaptive_editor::diagnostics(ui, &d.evaluate_in(&values, &d.preview, project));
         }
         if let Some(p) = ed.problem() {
             ui.label(RichText::new(p).color(pal().error));
         }
         if let Some(a) = ui
-            .collapsing(t("All elements and the test placement"), |ui| crate::adaptive_editor::show(ui, &mut ed.adaptive, &values, &params))
+            .collapsing(t("All elements and the test placement"), |ui| {
+                crate::adaptive_editor::show(ui, &mut ed.adaptive, &values, &params, project)
+            })
             .body_returned
             .flatten()
         {
@@ -1937,7 +2013,7 @@ impl BimApp {
             ui.painter().rect_filled(pane.with_max_y(drawn.top()), 0.0, paper);
             ui.painter().rect_filled(pane.with_min_y(drawn.bottom()), 0.0, paper);
         }
-        let values = ed.values();
+        let (values, project, replaying) = (ed.values(), ed.project(), ed.replaying().is_some());
         let hidden = ed.adaptive.as_ref().map(|d| ed.temp_hidden(d)).unwrap_or_default();
         let tabs = self.active_doc().map(|id| self.doc_tabs(id)).unwrap_or_default();
         // Down to one view, there is nothing to tile: the next view opened comes as a tab, as Tab Windows would have it.
@@ -1986,7 +2062,7 @@ impl BimApp {
                 } else if let Some(d) = ed.adaptive.as_mut() {
                     draw_ui.scope_builder(UiBuilder::new().max_rect(tile), |ui| {
                         let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
-                        adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, tile.size(), &hidden);
+                        adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, project, replaying, tile.size(), &hidden);
                     });
                     if let Some(e) = draw_ui.ctx().data_mut(|w| w.remove_temp::<String>(UiId::new("adaptive-view-problem"))) {
                         self.status = Status { text: e, error: true };
@@ -2171,8 +2247,8 @@ impl BimApp {
             });
             return true;
         }
-        let values = ed.values();
-        let lines = ed.adaptive.as_ref().is_some_and(|d| !adaptive_view::selected(d, &ed.modeller, &values).1.is_empty());
+        let (values, project) = (ed.values(), ed.project());
+        let lines = ed.adaptive.as_ref().is_some_and(|d| !adaptive_view::selected(d, &ed.modeller, &values, project).1.is_empty());
         let drawing = !matches!(ed.modeller.tool, Draw::Modify);
         let planes = ed.adaptive.as_ref().map(|d| work_planes(d, ed.plane_set())).unwrap_or_default();
         ui.horizontal(|ui| {

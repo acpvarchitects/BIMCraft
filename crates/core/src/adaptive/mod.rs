@@ -4,12 +4,24 @@ mod edit;
 #[cfg(test)]
 mod edit_tests;
 pub use edit::{Picked, REACH, gizmo_end};
+pub mod divided;
+#[cfg(test)]
+mod divided_tests;
 pub mod frame;
 mod sample;
-pub use sample::four_point_panel;
+pub use sample::{four_point_panel, frame_panel_loft, frame_panel_sweep, frame_profile, nine_point_panel, six_point_panel};
 mod geometry;
+pub mod spline;
+mod sweep;
+pub use sweep::{LoadedProfile, section_profile};
+#[cfg(test)]
+mod curved_tests;
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod orients_tests;
 #[cfg(test)]
 mod placement_tests;
 #[cfg(test)]
@@ -17,10 +29,14 @@ mod plane_tests;
 #[cfg(test)]
 mod revit_tests;
 #[cfg(test)]
+mod smooth_tests;
+#[cfg(test)]
+mod spline_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::family::{Expr, Piece, PlaneRef, Planes, Val};
-use crate::view3d::{P3, add, dot, mul, sub};
+use crate::view3d::{P3, add, cross, dot, mul, sub};
 pub use frame::Frame;
 use frame::{EPS, norm, unit};
 pub use geometry::Mesh;
@@ -155,6 +171,14 @@ pub enum OrientsTo {
     Global,
     /// Z straight up, X from the host's.
     GlobalZThenHost,
+    /// Z the host's, X the instance's laid on the host's XY (else its Y). Not Revit's: a panel's points square to the surface
+    /// under each, their X and Y turned as the panel is.
+    HostZThenInstance,
+    /// Z the host's, X the project's east laid on the host's XY (else its north). Not Revit's.
+    HostZThenGlobal,
+    /// Z the host's, Y up the host's XY (straight up laid on it), so X is level; on a level host, the host's axes. Not Revit's:
+    /// a facade panel's points square to it, their X along it level and their Y up it.
+    HostZThenUp,
 }
 /// A point made adaptive in a file from before Orients to kept the frame it was placed on: the host's.
 fn host_orients() -> OrientsTo {
@@ -316,6 +340,12 @@ pub enum Operation {
     Bezier {
         points: [String; 4],
     },
+    /// A smooth curve through its points in turn, as Revit's Spline Through Points ([`spline`]); closed, round to the first.
+    Spline {
+        points: Vec<String>,
+        #[serde(default)]
+        closed: bool,
+    },
     Intersection {
         a: String,
         #[serde(default)]
@@ -337,6 +367,13 @@ pub enum Operation {
     },
     Loft {
         profiles: Vec<String>,
+    },
+    /// Profile `profile`, one loaded into the family ([`Definition::profiles`]), carried along line `path`, as Revit's Sweep
+    /// with a loaded profile: square to the path, its Y the path's up (the Z of the points it runs through), mitred where the
+    /// path turns.
+    Sweep {
+        path: String,
+        profile: String,
     },
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -376,14 +413,15 @@ impl Node {
                 Host::Face { form, .. } | Host::Edge { form, .. } | Host::Vertex { form, .. } => vec![form],
             },
             Operation::Line { a, b } | Operation::Intersection { a, b, .. } => vec![a, b],
-            Operation::Polyline { points, .. } => points.iter().map(String::as_str).collect(),
+            Operation::Polyline { points, .. } | Operation::Spline { points, .. } => points.iter().map(String::as_str).collect(),
             Operation::Bezier { points } => points.iter().map(String::as_str).collect(),
             Operation::Patch { chain } | Operation::Extrude { chain, .. } => vec![chain],
             Operation::Loft { profiles } => profiles.iter().map(String::as_str).collect(),
+            Operation::Sweep { path, .. } => vec![path],
         }
     }
     pub fn is_form(&self) -> bool {
-        matches!(self.operation, Operation::Patch { .. } | Operation::Extrude { .. } | Operation::Loft { .. })
+        matches!(self.operation, Operation::Patch { .. } | Operation::Extrude { .. } | Operation::Loft { .. } | Operation::Sweep { .. })
     }
     /// What this point shows, its own settings or Revit's defaults for its type.
     pub fn look(&self) -> PointLook {
@@ -414,6 +452,10 @@ pub struct Placement {
     /// The shape handles dragged in this instance, by the point's id; the others stay where the family has them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub handles: BTreeMap<String, Frame>,
+    /// What each point stands on in the project, by its number: it stands where that puts it, and follows it
+    /// ([`divided::keep`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "numbered")]
+    pub hosts: BTreeMap<u32, divided::PointHost>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -445,6 +487,9 @@ impl Placement {
         if self.handles.len() > MAX_NODES {
             return Err(format!("A placement has at most {MAX_NODES} shape handles"));
         }
+        if self.hosts.len() > MAX_NODES || self.hosts.contains_key(&0) {
+            return Err(format!("A placement's points on hosts are numbered from 1, at most {MAX_NODES} of them"));
+        }
         for (id, frame) in &self.handles {
             frame.checked().map_err(|e| format!("shape handle `{id}`: {e}"))?;
         }
@@ -456,9 +501,13 @@ impl Placement {
 pub struct Definition {
     #[serde(default)]
     pub nodes: Vec<Node>,
-    /// Editable test placement, independent from every placed component.
+    /// Editable test placement: what a component placed without frames of its own stands on (`Component::adaptive` None);
+    /// one with frames of its own never reads it.
     #[serde(default)]
     pub preview: Placement,
+    /// The profiles loaded into the family, for its sweeps (Revit's loaded profile families), each by its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<LoadedProfile>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Diagnostic {
@@ -473,8 +522,25 @@ pub struct Curve {
     pub controls: Vec<Frame>,
     pub closed: bool,
     pub bezier: bool,
+    /// Smooth through its controls ([`spline`]) rather than straight from one to the next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spline: bool,
 }
 impl Curve {
+    /// How many spans it has between its controls: a polyline's or a spline's segments (a Bezier is one).
+    fn spans(&self) -> usize {
+        if self.bezier { 1 } else { spline::spans(self.controls.len(), self.closed) }
+    }
+    fn origins(&self) -> Vec<P3> {
+        self.controls.iter().map(|f| f.origin).collect()
+    }
+    /// The span parameter `t` (0..1 over the whole curve) falls in, and how far along it.
+    fn locate(&self, t: f64) -> (usize, f64) {
+        let segments = self.spans().max(1);
+        let q = (t.clamp(0., 1.) * segments as f64).min(segments as f64);
+        let index = (q.floor() as usize).min(segments - 1);
+        (index, q - index as f64)
+    }
     pub fn point(&self, t: f64) -> P3 {
         if self.bezier {
             let p = &self.controls;
@@ -484,10 +550,10 @@ impl Curve {
                 add(mul(p[2].origin, 3. * u * t * t), mul(p[3].origin, t * t * t)),
             );
         }
-        let segments = if self.closed { self.controls.len() } else { self.controls.len() - 1 };
-        let q = (t.clamp(0., 1.) * segments as f64).min(segments as f64);
-        let index = (q.floor() as usize).min(segments - 1);
-        let f = q - index as f64;
+        let (index, f) = self.locate(t);
+        if self.spline {
+            return spline::span(&self.origins(), self.closed, index, f).0;
+        }
         add(mul(self.controls[index].origin, 1. - f), mul(self.controls[(index + 1) % self.controls.len()].origin, f))
     }
     fn tangent(&self, t: f64) -> Result<P3, String> {
@@ -499,9 +565,26 @@ impl Curve {
                 mul(sub(p[3].origin, p[2].origin), 3. * t * t),
             ));
         }
-        let segments = if self.closed { self.controls.len() } else { self.controls.len() - 1 };
-        let i = ((t * segments as f64).floor() as usize).min(segments - 1);
+        let (i, f) = self.locate(t);
+        if self.spline {
+            return unit(spline::span(&self.origins(), self.closed, i, f).1);
+        }
         unit(sub(self.controls[(i + 1) % self.controls.len()].origin, self.controls[i].origin))
+    }
+    /// Where a sweep's profile stands along it, and the up there: a polyline's controls and their Z; a spline's or a Bezier's
+    /// points as they are drawn, the up turned from one control's Z to the next's.
+    fn stations(&self) -> Result<Vec<(P3, P3)>, String> {
+        if !(self.bezier || self.spline) {
+            return Ok(self.controls.iter().map(|f| (f.origin, f.z)).collect());
+        }
+        let steps = if self.bezier { 64 } else { self.spans() * spline::steps(self.spans(), self.closed) };
+        let count = if self.closed { steps } else { steps + 1 };
+        (0..count)
+            .map(|k| {
+                let t = k as f64 / steps as f64;
+                Ok((self.point(t), self.normals(t)?.0))
+            })
+            .collect()
     }
     fn normals(&self, t: f64) -> Result<(P3, P3, bool), String> {
         let (a, b, f) = if self.bezier {
@@ -516,7 +599,13 @@ impl Curve {
         Ok((z, add(mul(a.x, 1. - f), mul(b.x, f)), fallback))
     }
     pub fn samples(&self) -> Vec<P3> {
-        if self.bezier { (0..=64).map(|i| self.point(i as f64 / 64.)).collect() } else { self.controls.iter().map(|f| f.origin).collect() }
+        if self.bezier {
+            (0..=64).map(|i| self.point(i as f64 / 64.)).collect()
+        } else if self.spline {
+            spline::samples(&self.origins(), self.closed)
+        } else {
+            self.origins()
+        }
     }
     fn parameter(&self, location: &CurveLocation, values: &BTreeMap<String, Val>) -> Result<f64, String> {
         let value = read(&location.value, values)?;
@@ -572,10 +661,11 @@ impl Curve {
         }
         let n = if self.bezier {
             256
-        } else if self.closed {
-            self.controls.len()
+        } else if self.spline {
+            // A spline's spans are curved: measured along a fine polyline of each.
+            self.spans().max(1) * 32
         } else {
-            self.controls.len() - 1
+            self.spans().max(1)
         };
         let mut lengths = vec![0.];
         for i in 1..=n {
@@ -622,10 +712,19 @@ pub struct Evaluation {
     /// that puts the family's origin. Revit's "instance" in Orients to.
     #[serde(default)]
     pub instance: Frame,
+    /// The project's axes in the placement's: what Global and Host Z then Global orient to. A family's own in the family; a
+    /// component's turned back by its own turn (and mirrored with it), since its placement is held in its own axes: its angle,
+    /// less the turn of a link that brought it in (`Model::component_project`).
+    #[serde(default)]
+    pub project: Frame,
     /// Which way the family's placement points wind and which way the placed ones do (each a Newell normal); none when there
     /// are fewer than three or they are in a line.
     #[serde(skip)]
     winding: Option<(P3, P3)>,
+    /// Each extrusion's side of its profile's loop where the family has its points, by its node: true when it goes the way
+    /// they wind (`geometry::sense`). Placed anywhere, it keeps that side: clicked the other way round, a panel turns over.
+    #[serde(skip)]
+    senses: BTreeMap<String, bool>,
 }
 // A replay carries no family parameter declarations. Distinguish a price from text containing the same decimal.
 mod replay_parameters {
@@ -666,7 +765,7 @@ mod replay_parameters {
 
 impl Evaluation {
     pub fn replay(&self, definition: &Definition) -> Evaluation {
-        definition.evaluate(&self.parameters, &self.placement)
+        definition.evaluate_in(&self.parameters, &self.placement, self.project)
     }
     pub fn host_frame(&self, host: &Host) -> Result<Frame, String> {
         match host {
@@ -887,6 +986,23 @@ impl Definition {
                 }
             }
         }
+        if self.profiles.len() > sweep::MAX_PROFILES {
+            return Err(format!("A family has at most {} loaded profiles", sweep::MAX_PROFILES));
+        }
+        let mut names = BTreeSet::new();
+        for p in &self.profiles {
+            p.check()?;
+            if !names.insert(p.name.as_str()) {
+                return Err(format!("Two profiles loaded into the family are named `{}`: give each its own name", p.name));
+            }
+        }
+        for node in &self.nodes {
+            if let Operation::Sweep { profile, .. } = &node.operation
+                && !names.contains(profile.as_str())
+            {
+                return Err(format!("Sweep `{}` carries profile `{profile}`, which isn't loaded into the family: load it first", node.id));
+            }
+        }
         fn visit<'a>(
             id: &'a str,
             nodes: &BTreeMap<&str, &'a Node>,
@@ -920,14 +1036,42 @@ impl Definition {
         Ok(())
     }
     pub fn evaluate(&self, values: &BTreeMap<String, Val>, placement: &Placement) -> Evaluation {
-        let mut report = Evaluation { placement: placement.clone(), parameters: values.clone(), ..Evaluation::default() };
+        self.evaluate_in(values, placement, Frame::default())
+    }
+    /// As [`Definition::evaluate`], for a placement held in axes turned from the project's: `project` is the project's axes in
+    /// the placement's ([`Evaluation::project`]).
+    pub fn evaluate_in(&self, values: &BTreeMap<String, Val>, placement: &Placement, project: Frame) -> Evaluation {
+        let mut report = Evaluation { placement: placement.clone(), parameters: values.clone(), project, ..Evaluation::default() };
         if let Err(message) =
             placement.check().and_then(|_| if self.nodes.len() > MAX_NODES { Err("Adaptive node budget exceeded".into()) } else { Ok(()) })
         {
             report.diagnostics.push(Diagnostic { node: String::new(), code: "definition".into(), message, path: vec![], warning: false });
             return report;
         }
-        let placed = self.placed(placement);
+        self.begin(&mut report);
+        report.senses = self.senses(values);
+        let nodes = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let mut failed = BTreeSet::new();
+        for node in &self.nodes {
+            evaluate_node(&node.id, &nodes, &self.profiles, values, placement, &mut report, &mut failed, &mut Vec::new());
+        }
+        report.diagnostics.extend(report.compose().1);
+        report
+    }
+    /// Whether a point of it takes the project's X and Y (Global (xyz), Host (z) then Global (xy), as `oriented` has them): what
+    /// it builds then turns in a component's own axes as the component's angle does, which turns the project's back in them.
+    /// The other choices take at most the project's Z, which is up in any component's axes.
+    pub fn reads_global_xy(&self) -> bool {
+        self.nodes.iter().any(|n| match &n.operation {
+            Operation::Point { host: Host::Adaptive { orients, .. } | Host::Handle { orients, .. }, .. } => {
+                matches!(orients, OrientsTo::Global | OrientsTo::HostZThenGlobal)
+            }
+            _ => false,
+        })
+    }
+    /// The instance's axes and the windings of an evaluation of its placement, before any node.
+    fn begin(&self, report: &mut Evaluation) {
+        let placed = self.placed(&report.placement);
         let from: Vec<P3> = placed.iter().map(|p| p.0.origin).collect();
         let to: Vec<P3> = placed.iter().map(|p| p.1.origin).collect();
         report.instance = frame::best_fit(&from, &to);
@@ -935,18 +1079,40 @@ impl Definition {
             (Some(a), Some(b)) => Some((a, b)),
             _ => None,
         };
+    }
+    /// Each extrusion that takes its direction from its profile, and which side of its profile's loop it goes where the family
+    /// has its points: only its profile and what that needs are evaluated there.
+    fn senses(&self, values: &BTreeMap<String, Val>) -> BTreeMap<String, bool> {
+        let extrusions: Vec<(&str, &str)> = self
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.operation {
+                Operation::Extrude { chain, direction: None, .. } => Some((n.id.as_str(), chain.as_str())),
+                _ => None,
+            })
+            .collect();
+        if extrusions.is_empty() {
+            return BTreeMap::new();
+        }
+        let own = Placement::default();
+        let mut report = Evaluation { placement: own.clone(), parameters: values.clone(), ..Evaluation::default() };
+        self.begin(&mut report);
         let nodes = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut failed = BTreeSet::new();
-        for node in &self.nodes {
-            evaluate_node(&node.id, &nodes, values, placement, &mut report, &mut failed, &mut Vec::new());
-        }
-        report.diagnostics.extend(report.compose().1);
-        report
+        extrusions
+            .into_iter()
+            .filter_map(|(id, chain)| {
+                evaluate_node(chain, &nodes, &self.profiles, values, &own, &mut report, &mut failed, &mut Vec::new());
+                Some((id.to_string(), geometry::sense(&curve(&report, chain).ok()?.samples())?))
+            })
+            .collect()
     }
 }
+#[allow(clippy::too_many_arguments)]
 fn evaluate_node<'a>(
     id: &'a str,
     nodes: &BTreeMap<&str, &'a Node>,
+    profiles: &[LoadedProfile],
     parameters: &BTreeMap<String, Val>,
     placement: &Placement,
     report: &mut Evaluation,
@@ -976,7 +1142,7 @@ fn evaluate_node<'a>(
     let Some(node) = nodes.get(id) else { return };
     path.push(id.to_string());
     for dependency in node.dependencies() {
-        evaluate_node(dependency, nodes, parameters, placement, report, failed, path);
+        evaluate_node(dependency, nodes, profiles, parameters, placement, report, failed, path);
     }
     if let Some(blocker) = node.dependencies().into_iter().find(|id| failed.contains(id)) {
         failed.insert(id);
@@ -991,7 +1157,7 @@ fn evaluate_node<'a>(
         return;
     }
     let warning_start = report.diagnostics.len();
-    match evaluate_operation(node, parameters, placement, report) {
+    match evaluate_operation(node, profiles, parameters, placement, report) {
         Ok(value) => {
             report.values.insert(id.into(), value);
             report.order.push(id.into());
@@ -1035,8 +1201,8 @@ fn warn(report: &mut Evaluation, node: &Node, message: &str) {
 /// An adaptive point's frame at `at` (where it was placed, with its host's axes), as `orients` takes its axes. `family` is
 /// where the family has it, with its own axes there.
 fn oriented(orients: OrientsTo, family: Frame, at: Frame, report: &Evaluation) -> Result<Frame, String> {
-    let i = report.instance;
-    let up = [0., 0., 1.];
+    let (i, project) = (report.instance, report.project);
+    let up = project.z;
     let x_of = |z: P3| if norm(frame::project(at.x, z)) < EPS { at.y } else { at.x };
     match orients {
         OrientsTo::Instance => Ok(Frame { origin: at.origin, x: i.vector(family.x), y: i.vector(family.y), z: i.vector(family.z) }),
@@ -1051,12 +1217,27 @@ fn oriented(orients: OrientsTo, family: Frame, at: Frame, report: &Evaluation) -
             let against = report.winding.is_some_and(|(f, p)| dot(f, family.z) * dot(p, at.z) < 0.);
             Ok(if against { Frame { x: at.y, y: at.x, z: mul(at.z, -1.), ..at } } else { at })
         }
-        OrientsTo::Global => Ok(Frame::at(at.origin)),
+        OrientsTo::Global => Ok(Frame { origin: at.origin, ..project }),
         OrientsTo::GlobalZThenHost => Frame::from_z(at.origin, up, x_of(up)),
+        OrientsTo::HostZThenInstance => {
+            let x = i.vector(family.x);
+            let x = if norm(frame::project(x, at.z)) < EPS { i.vector(family.y) } else { x };
+            Frame::from_z(at.origin, at.z, x)
+        }
+        OrientsTo::HostZThenGlobal => {
+            let east = project.x;
+            Frame::from_z(at.origin, at.z, if norm(frame::project(east, at.z)) < EPS { project.y } else { east })
+        }
+        OrientsTo::HostZThenUp => {
+            // Y up the host's plane, X level along it: X = Y × Z.
+            let y = frame::project(up, at.z);
+            if norm(y) < EPS { Ok(at) } else { Frame::from_z(at.origin, at.z, cross(y, at.z)) }
+        }
     }
 }
 fn evaluate_operation(
     node: &Node,
+    profiles: &[LoadedProfile],
     values: &BTreeMap<String, Val>,
     placement: &Placement,
     report: &mut Evaluation,
@@ -1138,32 +1319,35 @@ fn evaluate_operation(
             if norm(sub(controls[1].origin, controls[0].origin)) < EPS {
                 return Err("Line endpoints coincide".into());
             }
-            Evaluated::Curve { curve: Curve { controls, closed: false, bezier: false } }
+            Evaluated::Curve { curve: Curve { controls, closed: false, bezier: false, spline: false } }
         }
-        Operation::Polyline { points, closed } => {
+        Operation::Polyline { points, closed } | Operation::Spline { points, closed } => {
+            let spline = matches!(node.operation, Operation::Spline { .. });
+            let what = if spline { "Spline" } else { "Polyline" };
             if points.len() < 2 || points.len() > 256 {
-                return Err("Polyline needs 2 to 256 point references".into());
+                return Err(format!("{what} needs 2 to 256 point references"));
             }
             let controls = points.iter().map(|id| point(report, id)).collect::<Result<Vec<_>, _>>()?;
             for pair in controls.windows(2) {
                 if norm(sub(pair[1].origin, pair[0].origin)) < EPS {
-                    return Err("Polyline has a zero-length segment".into());
+                    return Err(format!("{what} has a zero-length segment"));
                 }
             }
             if *closed && controls.len() < 3 {
-                return Err("A closed polyline needs at least three points".into());
+                return Err(format!("A closed {} needs at least three points", what.to_lowercase()));
             }
             let closed = *closed;
             if closed && norm(sub(controls[0].origin, controls[controls.len() - 1].origin)) < EPS {
-                return Err("Closed polyline repeats its first point".into());
+                return Err(format!("Closed {} repeats its first point", what.to_lowercase()));
             }
-            Evaluated::Curve { curve: Curve { controls, closed, bezier: false } }
+            Evaluated::Curve { curve: Curve { controls, closed, bezier: false, spline } }
         }
         Operation::Bezier { points } => Evaluated::Curve {
             curve: Curve {
                 controls: points.iter().map(|id| point(report, id)).collect::<Result<Vec<_>, _>>()?,
                 closed: false,
                 bezier: true,
+                spline: false,
             },
         },
         Operation::Intersection { a, axis_a, b, axis_b, forward_only } => {
@@ -1194,12 +1378,20 @@ fn evaluate_operation(
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Extrude { chain, distance, direction } => {
-            form = Some(geometry::extrude(&curve(report, chain)?, read(distance, values)?, *direction)?);
+            let sense = report.senses.get(&node.id).copied();
+            form = Some(geometry::extrude(&curve(report, chain)?, read(distance, values)?, *direction, sense)?);
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Loft { profiles } => {
             let curves = profiles.iter().map(|id| curve(report, id)).collect::<Result<Vec<_>, _>>()?;
             form = Some(geometry::loft(&curves)?);
+            Evaluated::Point { frame: Frame::default() }
+        }
+        Operation::Sweep { path, profile } => {
+            let c = curve(report, path)?;
+            let loaded =
+                profiles.iter().find(|p| &p.name == profile).ok_or_else(|| format!("Profile `{profile}` isn't loaded into the family"))?;
+            form = Some(sweep::sweep(&c.stations()?, c.closed, &loaded.rings)?);
             Evaluated::Point { frame: Frame::default() }
         }
     };

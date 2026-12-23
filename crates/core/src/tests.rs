@@ -3564,6 +3564,66 @@ fn hostile_params_never_panic_or_break_the_model() {
         ("modify", json!({"id": ground, "type": "Nope"})),
         ("reset_shape", json!({"id": ground})),
     ]);
+    // A face of the plain mass (7) divided and a panel on four of its nodes, last too, and the payloads aimed at them.
+    let _ = base.execute("family", &json!({"name": "Sweep Panel", "types": {"A": {}}, "adaptive": crate::adaptive::four_point_panel()}));
+    // And families of splines, lofts and a swept frame, with a profile loaded from the steel catalogue and hostile ones.
+    let _ = base.execute("family", &json!({"name": "Sweep Frame", "types": {"A": {}}, "adaptive": crate::adaptive::frame_panel_sweep()}));
+    let _ = base.execute("family", &json!({"name": "Sweep Nine", "types": {"A": {}}, "adaptive": crate::adaptive::nine_point_panel()}));
+    let mut ipe = serde_json::to_value(crate::adaptive::frame_panel_sweep()).unwrap_or_default();
+    ipe["profiles"] = json!([{"name": "Frame 60x100", "section": "HEB 1000"}]);
+    targeted.extend([
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": ipe})),
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": {"nodes": [], "profiles": [{"name": "x", "section": "IPE 0"}]}})),
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": {"nodes": [], "profiles": [{"name": "x", "rings": [[[0, 0], [1e300, 0], [0, 1]]]}]}})),
+        ("family", json!({"name": "Hostile Sweep", "types": {"A": {}}, "adaptive": {"nodes": [{"id": "s", "name": "s", "operation": {"kind": "sweep", "path": "s", "profile": "none"}}]}})),
+        ("family", json!({"name": "Hostile Spline", "types": {"A": {}}, "adaptive": {"nodes": [{"id": "s", "name": "s", "operation": {"kind": "spline", "points": [], "closed": true}}]}})),
+    ]);
+    let surface = base
+        .execute("divide_surface", &json!({"mass": 100007, "faces": [0], "u": {"number": 4}, "v": {"number": 3}}))
+        .map_or(Value::Null, |r| r["ids"][0].clone());
+    let node = |u: u64, v: u64| json!({"on": "node", "surface": surface, "u": u, "v": v});
+    let hosts = json!({"1": node(0, 0), "2": node(1, 0), "3": node(1, 1), "4": node(0, 1)});
+    let panel = base
+        .execute("adaptive_place", &json!({"family": "Sweep Panel", "placements": [{"adaptive": {"hosts": hosts}}]}))
+        .map_or(Value::Null, |r| r["ids"][0].clone());
+    targeted.extend([
+        ("divide_surface", json!({"mass": 100007, "faces": [1], "u": {"number": u32::MAX}, "v": {"distance": 1e-300}})),
+        ("divide_surface", json!({"mass": 100008, "faces": [3], "u": {"distance": f64::MAX}, "nodes": true})),
+        ("divide_surface", json!({"mass": 100007, "faces": [0]})),
+        ("divide_surface", json!({"mass": 100008, "u": {"distance": 1}, "v": {"number": 200}})),
+        ("divide_surface", json!({"mass": 100008, "faces": [0, 2], "as_one": true})),
+        ("divide_surface", json!({"mass": 100008, "faces": [3, 0, 1], "as_one": true, "u": {"number": 200}})),
+        ("divide_surface", json!({"mass": 100008, "as_one": "yes"})),
+        ("modify", json!({"id": surface, "span": 0})),
+        ("modify", json!({"id": surface, "span": u64::MAX})),
+        // Spans that read but run past the mass's four faces: one too many, and the most a count may be.
+        ("modify", json!({"id": surface, "span": 5})),
+        ("modify", json!({"id": surface, "span": u32::MAX})),
+        ("modify", json!({"id": surface, "span": 4, "face": 3})),
+        ("modify", json!({"id": surface, "face": 99})),
+        ("modify", json!({"id": surface, "u": {"number": 1}, "v": {"distance": 1e300}})),
+        ("modify", json!({"id": surface, "mass": 100002})),
+        ("modify", json!({"id": surface, "mass": 100008, "nodes": true})),
+        ("modify", json!({"id": panel, "adaptive": {"hosts": {"1": {"on": "node", "surface": surface, "u": u32::MAX, "v": 0}}}})),
+        ("modify", json!({"id": panel, "adaptive": {"hosts": {"2": {"on": "node", "surface": 100002, "u": 0, "v": 0}}}})),
+        ("modify", json!({"id": panel, "adaptive": {"hosts": {"0": node(0, 0)}}})),
+        ("adaptive_place", json!({"family": "Sweep Panel", "placements": [{"adaptive": {"hosts": {"1": node(99, 99)}}}]})),
+        ("adaptive_place", json!({"family": "Sweep Panel", "placements": [{"adaptive": {"hosts": {"0": node(0, 0)}}}]})),
+        ("adaptive_place", json!({"family": "Sweep Panel", "placements": [{"adaptive": {"hosts": {"1": {"on": "edge"}}}}]})),
+        ("repeat", json!({"id": panel})),
+        ("repeat", json!({"id": panel, "step": [u32::MAX, 1]})),
+        ("repeat", json!({"id": panel, "step": [1, 1]})),
+        ("repeat", json!({"id": surface})),
+        ("adaptive_move", json!({"id": panel, "number": 3, "to": [0, 0, 1e300]})),
+        ("adaptive_move", json!({"id": panel, "number": 3, "to": [0, -500, 300]})),
+        ("delete", json!({"ids": [surface]})),
+        ("delete", json!({"ids": [100007]})),
+        ("move", json!({"ids": [100007], "by": [1000, 0]})),
+        ("mirror", json!({"ids": [100007], "axis": [[0, 0], [0, 1000]]})),
+        ("mirror", json!({"ids": [100007, panel], "axis": [[0, 0], [1000, 0]], "copy": true})),
+        ("copy", json!({"ids": [panel], "by": [0, -1000]})),
+        ("modify", json!({"id": 100007, "boundary": [[0, 0], [1000, 0], [0, 1000]]})),
+    ]);
     for (cmd, p) in &targeted {
         let mut s = base.clone();
         let made = s.execute(cmd, p).is_ok();

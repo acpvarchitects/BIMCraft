@@ -255,3 +255,155 @@ fn family_with_only_adaptive_changes_the_family_in_one_undo_step() {
     s.execute("undo", &json!({})).unwrap();
     assert_eq!(adaptive(&s), before);
 }
+
+/// A node of a divided surface for a test placement's point hosts (the surface need not exist: the placement is only data here).
+fn node(u: u32) -> divided::PointHost {
+    divided::PointHost::Node { surface: crate::ids::Guid::from_u128(7), u, v: 0 }
+}
+
+#[test]
+fn a_point_renumbered_or_unnumbered_takes_its_test_frame_and_its_node_with_it() {
+    // Drawn 3, 1, 2, 4: p[2] is number 1, p[0] number 2, p[1] number 3, p[3] number 4.
+    let (mut d, p, ..) = drawn();
+    d.preview.frames = [(1, Frame::at([1000., 800., 500.])), (3, Frame::at([1000., 0., 300.]))].into();
+    d.preview.hosts = [(1, node(1)), (3, node(3))].into();
+    d.set_number(&p[2], 3).unwrap();
+    assert_eq!((d.number(&p[2]), d.number(&p[1])), (Some(3), Some(1)));
+    assert_eq!(d.preview.frames[&3].origin, [1000., 800., 500.], "the frame goes with p[2]");
+    assert_eq!(d.preview.hosts, [(3, node(1)), (1, node(3))].into(), "and so does the node");
+    // p[0], number 2, made a reference point: 3 and 4 close up, with their frames and nodes.
+    d.set_point_type(&p[0], PointType::Reference).unwrap();
+    assert_eq!(d.number(&p[2]), Some(2));
+    assert_eq!(d.preview.frames[&2].origin, [1000., 800., 500.]);
+    assert_eq!(d.preview.hosts, [(2, node(1)), (1, node(3))].into());
+    // Renumbered back from the definition as it was before both edits, the placement comes out the same.
+    let (was, ..) = drawn();
+    let placement = Placement {
+        frames: [(1, Frame::at([1000., 800., 500.])), (3, Frame::at([1000., 0., 300.]))].into(),
+        hosts: [(1, node(1)), (3, node(3))].into(),
+        ..Default::default()
+    };
+    assert_eq!(d.renumbered(&was, &placement), d.preview);
+}
+
+#[test]
+fn a_point_moved_off_the_node_it_stands_on_lets_go_of_it() {
+    let (mut d, p, ..) = drawn();
+    d.preview.frames = [(1, Frame::at([1000., 800., 500.]))].into();
+    d.preview.hosts = [(1, node(1))].into();
+    let r = d.evaluate(&Default::default(), &d.preview);
+    d.move_point(&p[2], &r, [1200., 800., 500.]).unwrap();
+    assert_eq!(d.preview.frames[&1].origin, [1200., 800., 500.]);
+    assert!(d.preview.hosts.is_empty(), "as `adaptive_move` has it in the project, so the node does not pull it back");
+}
+
+#[test]
+fn a_point_and_a_shape_handle_held_in_the_test_placement_stand_where_they_did() {
+    let (mut d, p, ..) = drawn();
+    let handle = d.add_point([500., -400., 0.]);
+    d.set_point_type(&handle, PointType::ShapeHandle).unwrap();
+    // Point 1 raised: the instance's axes are not the family's, so a handle stands elsewhere than its family frame.
+    d.preview.frames = [(1, Frame::at([1000., 800., 900.]))].into();
+    let r = d.evaluate(&Default::default(), &d.preview);
+    let identity = Frame::at([0., 0., 0.]);
+    assert!(r.instance != identity, "the instance is turned: {:?}", r.instance);
+    let (point, at) = (r.origin(&p[0]).unwrap(), r.origin(&handle).unwrap());
+    d.hold_in_placement(&[p[0].clone(), handle.clone()], &r);
+    assert!(d.preview.frames.contains_key(&2) && d.preview.handles.contains_key(&handle), "{:?}", d.preview);
+    let held = d.evaluate(&Default::default(), &d.preview);
+    near(held.origin(&p[0]).unwrap(), point);
+    near(held.origin(&handle).unwrap(), at);
+}
+
+#[test]
+fn a_copy_of_a_point_with_a_test_frame_starts_beside_the_point_as_it_is_seen() {
+    let (mut d, p, ..) = drawn();
+    d.preview.frames = [(1, Frame::at([1000., 800., 700.]))].into();
+    let r = d.evaluate(&Default::default(), &d.preview);
+    let made = d.copy_elements(std::slice::from_ref(&p[2]), [100., 0., 0.], &r).unwrap();
+    let after = d.evaluate(&Default::default(), &d.preview);
+    near(after.origin(&made[0]).unwrap(), [1100., 800., 700.]);
+    near(after.origin(&p[2]).unwrap(), [1000., 800., 700.]);
+}
+
+#[test]
+fn copies_on_a_turned_instance_start_beside_their_originals_as_seen_and_leave_its_axes_and_the_originals_alone() {
+    let (mut d, p, ..) = drawn();
+    let handle = d.add_point([500., -400., 0.]);
+    d.set_point_type(&handle, PointType::ShapeHandle).unwrap();
+    // Every point turned a quarter about z where the instance stands: its axes are not the family's.
+    d.preview.frames = [
+        (1, Frame::at([-800., 1000., 0.])),
+        (2, Frame::at([0., 0., 0.])),
+        (3, Frame::at([0., 1000., 0.])),
+        (4, Frame::at([-800., 0., 0.])),
+    ]
+    .into();
+    let r = d.evaluate(&Default::default(), &d.preview);
+    assert!(norm3(sub3(r.instance.x, [0., 1., 0.])) < 1e-9, "turned a quarter: {:?}", r.instance);
+    let (point, at) = (r.origin(&p[0]).unwrap(), r.origin(&handle).unwrap());
+    let made = d.copy_elements(&[p[0].clone(), handle.clone()], [100., 0., 0.], &r).unwrap();
+    let after = d.evaluate(&Default::default(), &d.preview);
+    near(after.origin(&made[0]).unwrap(), [point[0] + 100., point[1], point[2]]);
+    near(after.origin(&made[1]).unwrap(), [at[0] + 100., at[1], at[2]]);
+    near(after.origin(&handle).unwrap(), at);
+    assert!(!d.preview.handles.contains_key(&handle), "the original handle still follows the instance");
+    near(after.instance.origin, r.instance.origin);
+    near(after.instance.x, r.instance.x);
+}
+
+#[test]
+fn a_shape_handle_moved_on_a_turned_instance_moves_as_far_as_it_is_told() {
+    let (mut d, ..) = drawn();
+    let handle = d.add_point([500., -400., 0.]);
+    d.set_point_type(&handle, PointType::ShapeHandle).unwrap();
+    d.preview.frames = [
+        (1, Frame::at([-800., 1000., 0.])),
+        (2, Frame::at([0., 0., 0.])),
+        (3, Frame::at([0., 1000., 0.])),
+        (4, Frame::at([-800., 0., 0.])),
+    ]
+    .into();
+    let r = d.evaluate(&Default::default(), &d.preview);
+    let at = r.origin(&handle).unwrap();
+    d.move_elements(std::slice::from_ref(&handle), [100., 0., 0.], &r).unwrap();
+    let after = d.evaluate(&Default::default(), &d.preview);
+    near(after.origin(&handle).unwrap(), [at[0] + 100., at[1], at[2]]);
+}
+
+#[test]
+fn a_copy_of_a_shape_handle_with_an_offset_stands_beside_it_offset_once() {
+    let (mut d, ..) = drawn();
+    let handle = d.add_point([500., -400., 0.]);
+    d.set_point_type(&handle, PointType::ShapeHandle).unwrap();
+    if let Some(Operation::Point { transform, .. }) = d.nodes.iter_mut().find(|n| n.id == handle).map(|n| &mut n.operation) {
+        transform.offset[2] = crate::family::Expr::Number(250.);
+    }
+    let r = d.evaluate(&Default::default(), &d.preview);
+    let at = r.origin(&handle).unwrap();
+    assert!((at[2] - 250.).abs() < 1e-6, "offset: {at:?}");
+    let made = d.copy_elements(std::slice::from_ref(&handle), [100., 0., 0.], &r).unwrap();
+    let after = d.evaluate(&Default::default(), &d.preview);
+    near(after.origin(&made[0]).unwrap(), [at[0] + 100., at[1], at[2]]);
+}
+
+#[test]
+fn a_point_a_rotate_turns_about_keeps_the_node_it_stands_on() {
+    let (mut d, p, ..) = drawn();
+    d.preview.frames = [(1, Frame::at([1000., 800., 500.]))].into();
+    d.preview.hosts = [(1, node(1))].into();
+    let r = d.evaluate(&Default::default(), &d.preview);
+    // Turned about the upright through it, from a centre below it: it stays, give or take the rounding of the turn.
+    let point = r.origin(&p[2]).unwrap();
+    let centre = [point[0], point[1], 0.];
+    d.rotate_elements(&[p[2].clone(), p[0].clone()], centre, [0., 0., 1.], 30., &r).unwrap();
+    assert_eq!(d.preview.hosts, [(1, node(1))].into(), "it did not move");
+}
+
+fn norm3(v: P3) -> f64 {
+    frame::norm(v)
+}
+
+fn sub3(a: P3, b: P3) -> P3 {
+    view3d_sub(a, b)
+}

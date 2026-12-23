@@ -536,6 +536,29 @@ impl Staged {
         v
     }
 
+    /// Whether frame `v` of view `which` shows the room the family takes up and, in a plan or the ceiling plan, every
+    /// elevation mark whole, as [`fitted`](Self::fitted) frames them: what lets a front end keep a frame while the family
+    /// changes. The room itself is asked, not the frame a fit would give it, which fills the picture whatever the room's shape.
+    pub fn shows(&self, which: Which, v: &View) -> bool {
+        let (w, h) = (v.width as f32, v.height as f32);
+        let inside = |p: (f32, f32)| p.0.is_finite() && p.1.is_finite() && p.0 >= -0.5 && p.1 >= -0.5 && p.0 <= w + 0.5 && p.1 <= h + 0.5;
+        let corners = [self.room.0, self.room.1];
+        let room = (0..8).all(|k| inside(v.px(self.to_view(which, [corners[k & 1][0], corners[(k >> 1) & 1][1], corners[k >> 2][2]]))));
+        if !(v.scale.is_finite() && v.scale > 0.0 && room) {
+            return false;
+        }
+        if matches!(which, Which::Elevation(_)) {
+            return true;
+        }
+        self.elevations.iter().all(|(_, id, _)| match self.model.elements.get(*id) {
+            Some(Element::Elevation(m)) => {
+                let r = render::elevation_mark_box(v, &self.model, m, 1.0);
+                inside((r[0], r[1])) && inside((r[2], r[3]))
+            }
+            _ => true,
+        })
+    }
+
     /// View `which` drawn as [`draw_lines`](Self::draw_lines) draws it, from frame `fitted` ([`fitted`](Self::fitted)), `zoom`
     /// times as close, moved `pan` mm.
     pub fn draw_lines_at(&mut self, which: Which, fitted: View, zoom: f64, pan: P2) -> Result<Lines, String> {
@@ -2466,6 +2489,25 @@ mod tests {
         for (w, h) in [(1, 1), (16, 16), (10, 300), (300, 10), (40, 40)] {
             let v = st.fitted(Which::Plan, w, h);
             assert!(v.scale.is_finite() && v.cx.is_finite() && v.cy.is_finite(), "{w}x{h}: {v:?}");
+        }
+    }
+
+    /// A frame shows the room and the marks round it as the fit frames them, in a pane of any shape: the fit shows them;
+    /// the room's own box alone, framed tight, shows the room but cuts the marks; a frame moved off the room shows neither.
+    #[test]
+    fn a_frame_shows_the_room_and_every_mark_whole_whatever_the_panes_shape() {
+        let mut st = staged(&boxed(0.0, 900.0));
+        for (w, h) in [(1600, 600), (600, 1600), (1000, 1000)] {
+            let fit = st.fitted(Which::Plan, w, h);
+            assert!(st.shows(Which::Plan, &fit), "{w}x{h}: the fit shows itself");
+            let (lo, hi) = st.room;
+            let span = ((hi[0] - lo[0]) / f64::from(w)).max((hi[1] - lo[1]) / f64::from(h)).max(1e-9);
+            let tight = View { scale: 1.0 / span, cx: (lo[0] + hi[0]) / 2.0, cy: (lo[1] + hi[1]) / 2.0, ..fit };
+            assert!(!st.shows(Which::Plan, &tight), "{w}x{h}: the marks stand past the room, cut");
+            let off = View { cx: fit.cx + 1e6, ..fit };
+            assert!(!st.shows(Which::Plan, &off), "{w}x{h}: moved off the room");
+            let front = st.fitted(Which::Elevation(Side::Front), w, h);
+            assert!(st.shows(Which::Elevation(Side::Front), &front), "{w}x{h}: an elevation's fit shows its room");
         }
     }
 }

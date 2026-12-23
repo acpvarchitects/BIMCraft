@@ -291,6 +291,9 @@ pub(crate) struct Views {
     pub(crate) handles3d_shown: Vec<(egui::Pos2, super::handles3d::Handle3d)>,
     /// The selection being dragged to move it (FE-7, `drag_move.rs`).
     pub(super) moving: Option<super::drag_move::MoveDrag>,
+    /// What the selection box being dragged would change in the selection, were it let go now.
+    #[cfg(test)]
+    pub(crate) boxed: Vec<super::select_box::Picked>,
     /// A Modify tool in hand (FE-8, `modify.rs`): Move, Copy, Rotate, Mirror, Scale or Offset, with what has been clicked.
     pub(crate) modify: Option<super::modify::Modifying>,
     /// Where a Modify tool in hand in {3D} would put the forms it takes (FE-24): their boxes, for the picture to draw with
@@ -323,6 +326,8 @@ pub(crate) struct Views {
     /// Each view's fitted frame, and the size it was fitted for: kept while the family changes, so a drag leaves the frame
     /// where it was, and each view keeps its own while another is shown. Zoom to Fit lets the shown view's go (`refit`).
     fitted: std::collections::HashMap<Which, ([u32; 2], View)>,
+    /// Where the family's origin stood in each view's frame when it was last drawn: an elevation's frame kept follows it.
+    anchors: std::collections::HashMap<Which, P2>,
     /// Each view fitted to the room the family takes up and to the marks round it, and what it was fitted for (the room, the
     /// size, the view's graphics): worked out again only when one of those changes, as the fit draws the view a few times.
     room_fit: std::collections::HashMap<Which, (u64, View)>,
@@ -423,14 +428,24 @@ impl Views {
         self.fitted.get(&which).map(|(_, fitted)| *fitted)
     }
 
-    /// Keep the recorded world frame. Pixel dimensions still belong to the pane that is showing it now.
-    pub(super) fn restore_fit(&mut self, which: Which, mut saved: View) {
+    /// Where the family's origin stood in view `which`'s frame when it was last drawn (`anchors`).
+    pub(super) fn anchor(&self, which: Which) -> Option<P2> {
+        self.anchors.get(&which).copied()
+    }
+
+    /// Keep the recorded world frame, and where the family's origin stood with it (`anchor`): the next draw moves the frame as
+    /// far as the origin has moved since. Pixel dimensions still belong to the pane that is showing it now.
+    pub(super) fn restore_fit(&mut self, which: Which, mut saved: View, anchor: Option<P2>) {
         if let Some(current) = self.fit_for(which) {
             (saved.width, saved.height) = (current.width, current.height);
         }
         let size = [saved.width, saved.height];
-        if self.fitted.get(&which) != Some(&(size, saved)) {
+        if self.fitted.get(&which) != Some(&(size, saved)) || self.anchor(which) != anchor {
             self.fitted.insert(which, (size, saved));
+            match anchor {
+                Some(a) => self.anchors.insert(which, a),
+                None => self.anchors.remove(&which),
+            };
             self.cache = None;
         }
     }
@@ -954,8 +969,17 @@ impl FamilyEditor {
     fn refresh_view(&mut self, ctx: &Context, base: &Model, which: Which, size: [u32; 2], revision: Option<u64>) {
         let (zoom, pan) = self.views.frames.get(&which).copied().unwrap_or((1.0, (0.0, 0.0)));
         let graphics = self.views.kept.key(Some(which));
+        let dragging = self.views.moving.is_some()
+            || self.views.edge_drag.is_some()
+            || self.views.end_drag.is_some()
+            || self.views.param_drag.is_some()
+            || self.views.drag.is_some()
+            || self.views.grip.is_some();
+        let held = dragging || self.views.symbol_drag.is_some();
         let key = {
             let mut h = DefaultHasher::new();
+            // A drag let go draws the view again: the frame catches up with the family as the drag left it.
+            held.hash(&mut h);
             (
                 self.picked,
                 self.name.trim(),
@@ -983,14 +1007,20 @@ impl FamilyEditor {
             return;
         }
         let kept = self.views.fitted.get(&which).filter(|(at, _)| *at == size).map(|(_, v)| *v);
-        let dragging = self.views.moving.is_some()
-            || self.views.edge_drag.is_some()
-            || self.views.end_drag.is_some()
-            || self.views.param_drag.is_some()
-            || self.views.drag.is_some()
-            || self.views.grip.is_some();
         let room_fit = self.views.room_fit.get(&which).copied();
+        let anchor = self.views.anchors.get(&which).copied();
         let drawn = self.staged(base, which).and_then(|mut st| {
+            // An elevation measures across from where the room begins, so a family grown or shrunk on that side moves every
+            // point of the view: the frame kept moves with them, and the drawing stays where it was on screen. Not while
+            // something is dragged: a drag reads the hand through the frame it began in (or the last one drawn), and a frame
+            // moved under it would move what it drags by as much again.
+            let origin = st.to_view(which, [0.0; 3]);
+            let kept = kept.map(|v| match anchor {
+                Some(a) if !held && (origin.0 - a.0).is_finite() && (origin.1 - a.1).is_finite() => {
+                    View { cx: v.cx + origin.0 - a.0, cy: v.cy + origin.1 - a.1, ..v }
+                }
+                _ => v,
+            });
             // A view is fitted to the room the family takes up when it is first shown at this size and when Zoom to Fit asks
             // (`refit`), and keeps that frame while the family changes: a drag that takes a form past the room would
             // otherwise zoom the view out under the hand, frame after frame. Once nothing is dragged, a family grown past the
@@ -1007,16 +1037,22 @@ impl FamilyEditor {
                 (_, Some((k, v))) if k == fit_key => (k, v),
                 _ => (fit_key, st.fitted(which, size[0], size[1])),
             };
-            let fitted = match kept {
-                Some(v) if dragging || holds(&v, &room.1) => v,
-                _ => room.1,
+            let (fitted, from_kept) = match kept {
+                Some(v) if dragging || st.shows(which, &v) => (v, true),
+                _ => (room.1, false),
             };
             let shown = st.draw_lines_at(which, fitted, zoom, P2(pan.0, pan.1))?;
-            Ok((st, shown, fitted, room))
+            Ok((st, shown, fitted, room, origin, from_kept))
         });
         match drawn {
-            Ok((staged, mut shown, fitted, room)) => {
+            Ok((staged, mut shown, fitted, room, origin, from_kept)) => {
                 self.views.fitted.insert(which, (size, fitted));
+                // While something is held the frame is not moved, and the origin it was kept with stays: once let go, the
+                // frame moves as far as the origin has moved over the whole drag. A frame fitted afresh meanwhile (the pane
+                // resized, Zoom to Fit) is fitted to where the origin stands now, so that is its anchor.
+                if !held || !from_kept || !self.views.anchors.contains_key(&which) {
+                    self.views.anchors.insert(which, origin);
+                }
                 // A drag's frame is the kept one, no fit of the room: what was fitted before stays.
                 if !(dragging && kept.is_some()) {
                     self.views.room_fit.insert(which, room);
@@ -2858,6 +2894,24 @@ impl FamilyEditor {
             let taken: Vec<Picked> = scene.in_box(from, to).into_iter().filter(|p| pins || !is_pinned(*p)).collect();
             self.selection.apply(&taken, super::select_box::How::of(crate::canvas::click_modifiers(ui)));
         }
+        // While the box is dragged, what letting it go here would take is lit.
+        let lit = match (self.selection.dragged(ui), scene.as_ref()) {
+            (Some((from, to)), Some(scene)) => {
+                let taken: Vec<Picked> = scene.in_box(from, to).into_iter().filter(|p| pins || !is_pinned(*p)).collect();
+                let how = super::select_box::How::of(crate::canvas::click_modifiers(ui));
+                let lit = self.selection.changed_by(&taken, how);
+                let stroke = Stroke::new(2.5, crate::style::canvas_pal().hover);
+                painter.extend(lit.iter().flat_map(|p| scene.pieces(*p)).map(|s| egui::Shape::line_segment(s, stroke)));
+                lit
+            }
+            _ => Vec::new(),
+        };
+        #[cfg(test)]
+        {
+            self.views.boxed = lit;
+        }
+        #[cfg(not(test))]
+        drop(lit);
         // The view's ways in the family's axes, for the move below (the view's drawing isn't read past here).
         let (across, up) = (c.staged.vector(which, P2(1.0, 0.0)), c.staged.vector(which, P2(0.0, 1.0)));
         // A press on an element and a drag: one not selected is selected first, alone or with Ctrl added; then the
@@ -3008,7 +3062,8 @@ impl FamilyEditor {
         let end_moved = end_moved.map(|(end, d)| (end, self.snap_step(d)));
         if let Some((end, d)) = end_moved
             && d != 0.0
-            && let Err(e) = if self.dragging_param() { self.param_by(if end { d } else { -d }) } else { self.drag_end(end, d) }
+            && let Err(e) =
+                if self.dragging_param() { self.param_by(if end { d } else { -d }) } else { self.drag_end(end, self.end_step(end, d)) }
         {
             self.snap_refused();
             problem = Some(e);
@@ -3463,18 +3518,4 @@ pub(super) fn plane_trace(st: &Staged, which: Which, f: &bimcraft_core::family::
     let reach = (0..3).map(|i| (st.room.1[i] - st.room.0[i]).abs()).fold(0.0, f64::max);
     let at = |k: f64| std::array::from_fn(|i| f.origin[i] + d[i] / len * k * reach);
     Some((st.to_view(which, at(-1.0)), st.to_view(which, at(1.0))))
-}
-
-/// Whether frame `kept` takes in the room `room` frames (the middle three quarters of its picture, as `Staged::fitted`
-/// leaves a margin round it): what lets a view keep its frame while the family changes.
-fn holds(kept: &View, room: &View) -> bool {
-    let half = |v: &View, k: f64| (k * f64::from(v.width) / (2.0 * v.scale), k * f64::from(v.height) / (2.0 * v.scale));
-    let (rw, rh) = half(room, 0.75);
-    let (kw, kh) = half(kept, 1.0);
-    kept.scale > 0.0
-        && room.scale > 0.0
-        && room.cx - rw >= kept.cx - kw - 1e-6
-        && room.cx + rw <= kept.cx + kw + 1e-6
-        && room.cy - rh >= kept.cy - kh - 1e-6
-        && room.cy + rh <= kept.cy + kh + 1e-6
 }

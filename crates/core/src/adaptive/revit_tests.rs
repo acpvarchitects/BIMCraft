@@ -66,8 +66,8 @@ fn make_adaptive_numbers_next_and_typing_a_taken_number_swaps_the_two() {
     assert_eq!(d.next_number(), 5);
     let extra = d.add_point([500., 500., 0.]);
     assert_eq!(d.make_adaptive(&extra), Ok(5), "a new adaptive point takes the next number");
-    // A new adaptive point orients to the instance, Revit's default.
-    assert!(matches!(&adaptive(&d, 5).operation, Operation::Point { host: Host::Adaptive { orients: OrientsTo::Instance, .. }, .. }));
+    // A new adaptive point orients to its host (Revit's default is the instance): square to the surface it is put on.
+    assert!(matches!(&adaptive(&d, 5).operation, Operation::Point { host: Host::Adaptive { orients: OrientsTo::Host, .. }, .. }));
     // Typing 1 on point 5 swaps it with point 1, as Revit does.
     let one = adaptive(&d, 1).id.clone();
     d.set_number(&extra, 1).expect("renumbered");

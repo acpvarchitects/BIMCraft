@@ -3125,21 +3125,29 @@ impl Family {
         }
     }
 
-    pub fn pieces_at(&self, values: &BTreeMap<String, Val>, placement: Option<&crate::adaptive::Placement>) -> Result<Vec<Piece>, String> {
-        self.pieces_metered(values, placement, &mut nested::Meter::default())
+    /// [`Family::pieces`], an adaptive family's built on `placed`: a placement, and the project's axes in the axes it is held
+    /// in, which its points that orient to the project take ([`crate::adaptive::Definition::evaluate_in`]); with none, on its
+    /// test placement in its own axes.
+    pub fn pieces_at(
+        &self,
+        values: &BTreeMap<String, Val>,
+        placed: Option<(&crate::adaptive::Placement, crate::adaptive::Frame)>,
+    ) -> Result<Vec<Piece>, String> {
+        self.pieces_metered(values, placed, &mut nested::Meter::default())
     }
 
     /// [`Family::pieces_at`], its nested instances' builds counted by `meter`, shared by the whole tree.
     pub(crate) fn pieces_metered(
         &self,
         values: &BTreeMap<String, Val>,
-        placement: Option<&crate::adaptive::Placement>,
+        placed: Option<(&crate::adaptive::Placement, crate::adaptive::Frame)>,
         meter: &mut nested::Meter,
     ) -> Result<Vec<Piece>, String> {
         let flexed = self.flexed(values).map_err(|e| e.to_string())?;
         let mut pieces = flexed.build_with_nested(values, &mut HashMap::new(), &mut csg::Meter::default(), meter)?;
         if let Some(definition) = &self.adaptive {
-            pieces.extend(definition.evaluate(values, placement.unwrap_or(&definition.preview)).pieces());
+            let (placement, project) = placed.unwrap_or((&definition.preview, crate::adaptive::Frame::default()));
+            pieces.extend(definition.evaluate_in(values, placement, project).pieces());
         }
         Ok(pieces)
     }
