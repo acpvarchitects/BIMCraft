@@ -107,6 +107,31 @@ fn cut_geometry_takes_from_a_walls_volume_and_uncut_gives_it_back() {
 }
 
 #[test]
+fn a_walls_measure_is_kept_until_its_type_or_a_family_that_cuts_it_changes() {
+    let mut s = Session::new();
+    cutter(&mut s);
+    let w = wall(&mut s, 0.0);
+    let c = run(&mut s, "component", json!({"family": "Cutter", "at": [3000, 0]}))["id"].as_u64().unwrap();
+    run(&mut s, "cut_geometry", json!({"target": w, "cutter": c}));
+    near(measured(&s, w).2, 3.552);
+    // Asked again with nothing changed, it is not measured again.
+    let kept = s.model.derived.wall_volume(&s.model, w, true, || panic!("kept"));
+    near(kept / 1e9, 3.552);
+    // The elements stay as they are; only the family, then only the type, is another.
+    let mut m = (*s.model).clone();
+    crate::view3d::wall_volume(&m, w, true);
+    let state = m.elements.state();
+    m.families.get_mut("Cutter").unwrap().forms[0].to = crate::family::Expr::Number(2100.0);
+    near(crate::view3d::wall_volume(&m, w, true) / 1e9, 3.504);
+    let of = m.wall(w).unwrap().type_name.clone();
+    let thicker = m.types.wall.get_mut(&of).unwrap();
+    thicker.thickness *= 2.0;
+    thicker.layers.iter_mut().for_each(|l| l.thickness *= 2.0);
+    near(crate::view3d::wall_volume(&m, w, true) / 1e9, 7.008);
+    assert_eq!(m.elements.state(), state);
+}
+
+#[test]
 fn the_voids_of_a_component_on_a_walls_face_are_out_of_its_volume() {
     let mut s = Session::new();
     run(

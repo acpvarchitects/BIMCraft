@@ -2193,8 +2193,12 @@ fn mesh_volume(tris: &[[P3; 3]]) -> f64 {
 /// What wall `id` holds, mm³, whole or less what its doors, its windows and the voids that cut it take (with `openings`),
 /// measured on the solid the view draws before Join Geometry: its prisms, or its lofted pieces where it leans or meets a wall
 /// that does ([`walls::slant::lofted`]), less its voids ([`walls::host_voids_in`]). Should cutting fail, every opening takes its
-/// rectangle, as in the view ([`wall_solids`]).
+/// rectangle, as in the view ([`wall_solids`]). Kept with the model until something it depends on changes.
 pub(crate) fn wall_volume(m: &Model, id: Id, openings: bool) -> f64 {
+    m.derived.wall_volume(m, id, openings, || measured_wall_volume(m, id, openings))
+}
+
+fn measured_wall_volume(m: &Model, id: Id, openings: bool) -> f64 {
     let lofted = walls::slant::lofted(m, id, None);
     let voids = if openings { walls::host_voids_in(m, id, None) } else { Vec::new() };
     let prisms = |p: Vec<walls::Prism>| p.iter().map(walls::prism_volume).sum::<f64>();
