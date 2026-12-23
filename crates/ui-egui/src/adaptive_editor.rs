@@ -738,7 +738,8 @@ pub(crate) fn point_properties(
 /// Several elements selected, as Revit's palette has them: the first's rows are shown, and what Properties changes in them goes
 /// to every other one selected that has the same row: a point's kind (Point), its offsets and rotations, Orients to,
 /// Constrained, where it is along its line, and Graphics and Materials. Its name, number, host and where it stands stay each
-/// one's own.
+/// one's own. A curve has no Visible row yet, and its Visible shows it in a project: a point's or a form's Visible never goes to
+/// a curve, nor a curve's to them.
 pub(crate) struct Shared {
     lead: String,
     others: Vec<String>,
@@ -813,7 +814,10 @@ impl Shared {
         let mut changed = Vec::new();
         differences(&self.before, &after, &mut Vec::new(), &mut changed);
         changed.retain(|(path, _)| SHARED.iter().any(|p| p.len() <= path.len() && p.iter().zip(path).all(|(a, b)| a == b)));
+        let lead_curve = is_curve(d, &self.lead);
         for id in &self.others {
+            // A curve's Visible goes to curves alone, a point's or a form's to points and forms.
+            let own_visible = is_curve(d, id) != lead_curve;
             let Some(node) = d.nodes.iter_mut().find(|n| &n.id == id) else { continue };
             let Ok(mut v) = serde_json::to_value(&*node) else { continue };
             // Each change on its own, kept where the element has that row: a host's row only on one hosted alike, and never
@@ -821,7 +825,8 @@ impl Shared {
             for (path, value) in &changed {
                 let hosted = path.get(1).is_some_and(|k| k == "host") && path.get(2).is_some_and(|k| k == "location" || k == "parameter");
                 let tied = !path.iter().any(|k| k == "material") && at(&v, path).is_string();
-                if (hosted && !alike(&after, &v)) || (tied && !value.is_string()) {
+                let visible = matches!(path.as_slice(), [group, row, ..] if group == "appearance" && row == "visible");
+                if (hosted && !alike(&after, &v)) || (tied && !value.is_string()) || (visible && own_visible) {
                     continue;
                 }
                 let mut tried = v.clone();
@@ -889,14 +894,23 @@ fn put(v: &mut Value, path: &[String], value: Value) -> bool {
     }
 }
 
+/// Whether element `id` of `d` is a curve (a line, a polyline, a spline or a Bezier).
+fn is_curve(d: &Definition, id: &str) -> bool {
+    d.nodes.iter().any(|n| n.id == id && n.is_curve())
+}
+
 /// `a`'s choice made: the row tied to the parameter chosen or, with <None>, untied, keeping what it came to; the same row of
-/// the others selected with it (`Associating::others`) too.
+/// the others selected with it (`Associating::others`) too, but for Visible, which a curve and a point or a form don't share
+/// (`Shared`).
 fn tie(d: &mut Definition, a: &Associating, values: &BTreeMap<String, Val>) {
     let json = |d: &Definition, id: &str| d.nodes.iter().find(|n| n.id == id).and_then(|n| serde_json::to_value(n).ok());
     let lead = json(d, &a.id);
     for id in a.others.iter().filter(|id| **id != a.id) {
         // Where one is along its line only on one hosted and measured alike: a length is no normalized parameter.
         if a.field == Field::Along && !lead.as_ref().zip(json(d, id)).is_some_and(|(l, o)| alike(l, &o)) {
+            continue;
+        }
+        if a.field == Field::Visible && is_curve(d, id) != is_curve(d, &a.id) {
             continue;
         }
         let one = Associating { id: id.clone(), others: Vec::new(), ..a.clone() };

@@ -1794,6 +1794,10 @@ struct Kept {
     /// The finenesses of each key's finer builds kept: what a default build gone may have shared.
     finer: HashMap<Arc<Key>, Vec<Fineness>>,
     envelopes: HashMap<Arc<Key>, Option<[[f64; 3]; 2]>>,
+    /// Each key's adaptive curves made visible, in its own axes, unmirrored ([`Model::adaptive_curve_segments`]), and about how
+    /// many bytes they and their keys take in all.
+    curves: HashMap<Arc<Key>, Curves>,
+    curve_bytes: usize,
     /// GEO-2g-2: what a plan reads of each component of a model of these families before building any, and where each
     /// stands ([`index::Index`]), behind a lock of its own ([`IndexSlot`]).
     index: Arc<IndexSlot>,
@@ -1802,7 +1806,16 @@ struct Kept {
 
 impl Kept {
     fn new(families: crate::shared::Identity<BTreeMap<String, crate::family::Family>>, used: u64) -> Self {
-        Kept { families, shapes: HashMap::new(), finer: HashMap::new(), envelopes: HashMap::new(), index: Arc::default(), used }
+        Kept {
+            families,
+            shapes: HashMap::new(),
+            finer: HashMap::new(),
+            envelopes: HashMap::new(),
+            curves: HashMap::new(),
+            curve_bytes: 0,
+            index: Arc::default(),
+            used,
+        }
     }
 
     /// ec's review of #88: the default builds `gone` no longer kept, the finer builds of their keys that shared them charged
@@ -1867,6 +1880,9 @@ type Keeping = ((Arc<Key>, Fineness), Arc<Built>);
 /// A key's local envelope; none where it isn't known.
 type Envelope = Option<[[f64; 3]; 2]>;
 
+/// A key's adaptive curves made visible, their segments in its own axes ([`Model::adaptive_curve_segments`]).
+type Curves = Arc<Vec<[[f64; 3]; 2]>>;
+
 const GENERATIONS: usize = 4;
 /// The finer builds' budget (GEO-2c).
 pub(crate) const BUDGET: usize = 256 << 20;
@@ -1874,6 +1890,8 @@ pub(crate) const BUDGET: usize = 256 << 20;
 const DEFAULT_BUDGET: usize = 384 << 20;
 /// The most envelopes a generation keeps, some 40 MB; past them it starts again.
 const ENVELOPES: usize = 1 << 18;
+/// The most bytes of adaptive curves made visible a generation keeps, with their keys, 64 MB; past them it starts again.
+const CURVE_BYTES: usize = 64 << 20;
 
 /// The generations kept, a clock that marks each use, and the bytes each tier holds, counted as shapes come and go.
 struct Store {
@@ -2194,6 +2212,31 @@ fn keep_envelopes(model: &Model, envelopes: &[(Arc<Key>, Envelope)]) {
             g.envelopes.clear();
         }
         g.envelopes.extend(envelopes.iter().cloned());
+    });
+}
+
+/// `key`'s adaptive curves made visible, where `model`'s generation keeps them ([`Model::adaptive_curve_segments`]).
+pub(crate) fn kept_curves(model: &Model, key: &Key) -> Option<Curves> {
+    with_store(|s| s.generations.iter().find(|g| g.families.is_of(&model.families))?.curves.get(key).cloned()).flatten()
+}
+
+/// `curves`, `key`'s adaptive curves made visible, kept with `model`'s generation; past [`CURVE_BYTES`] it starts again.
+pub(crate) fn keep_curves(model: &Model, key: Key, curves: &Curves) {
+    // Its segments, its key's words and the entry's own: a key whose curves come to none still takes room.
+    let bytes = std::mem::size_of_val(curves.as_slice()) + key.0.len() + key.1.len() + key.3.len() + 128;
+    with_store(|s| {
+        let now = s.tick();
+        let i = s.generation(model, now);
+        let g = &mut s.generations[i];
+        if g.curves.contains_key(&key) {
+            return;
+        }
+        if g.curve_bytes.saturating_add(bytes) > CURVE_BYTES {
+            g.curves.clear();
+            g.curve_bytes = 0;
+        }
+        g.curve_bytes = g.curve_bytes.saturating_add(bytes);
+        g.curves.insert(Arc::new(key), Arc::clone(curves));
     });
 }
 

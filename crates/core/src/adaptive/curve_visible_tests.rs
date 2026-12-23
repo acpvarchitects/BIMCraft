@@ -253,6 +253,11 @@ fn near(a: P3, b: P3) -> bool {
     (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9)
 }
 
+/// Element `id` doing `operation`, its Visible `visible`.
+fn element(id: &str, operation: Operation, visible: Option<Expr>) -> Node {
+    Node { id: id.into(), name: id.into(), operation, appearance: Appearance { visible, ..Appearance::default() } }
+}
+
 #[test]
 fn a_visible_closed_curve_is_drawn_back_to_its_first_point_and_a_spline_through_its_points() {
     let d: Definition = serde_json::from_value(json!({"nodes": [
@@ -280,21 +285,129 @@ fn a_visible_curve_drawn_from_a_form_is_where_the_whole_evaluation_puts_it() {
     let first = d.evaluate(&values, &d.preview);
     let Some(Evaluated::Form { mesh, .. }) = first.values.get("panel") else { panic!("{:?}", first.diagnostics) };
     let topology = mesh.topology();
-    let node = |id: &str, operation: Operation, visible: Option<Expr>| Node {
-        id: id.into(),
-        name: id.into(),
-        operation,
-        appearance: Appearance { visible, ..Appearance::default() },
-    };
-    d.nodes.push(node(
+    d.nodes.push(element(
         "corner",
         Operation::Point { host: Host::Vertex { form: "panel".into(), topology, vertex: 0 }, transform: Transform::default() },
         None,
     ));
-    d.nodes.push(node("tie", Operation::Line { a: "corner".into(), b: "p3".into() }, Some(Expr::Number(1.0))));
+    d.nodes.push(element("tie", Operation::Line { a: "corner".into(), b: "p3".into() }, Some(Expr::Number(1.0))));
     let whole = d.evaluate(&values, &d.preview);
     let Some(Evaluated::Curve { curve }) = whole.values.get("tie") else { panic!("{:?}", whole.diagnostics) };
     assert_eq!(d.visible_curves(&values, &d.preview, Frame::default()), vec![curve.samples()]);
+}
+
+/// The pixels that aren't paper within 2 px of `p` in 3D through `cam`, picking `id`.
+fn drawn_in_3d(s: &Session, cam: &Camera, p: [f64; 3], id: Id) -> bool {
+    drawn_near(&Scene::new(&s.model).render_in(cam, &[], &Look::of_3d(&s.model)), cam.project(p), id)
+}
+
+#[test]
+fn a_visible_curve_of_a_component_placed_by_its_points_runs_between_the_points_clicked() {
+    let mut s = Session::new();
+    run(&mut s, "family", rail(json!(1)));
+    // Clicked where the family's own points aren't: `shown` from the first to the second, along y = 1900.
+    let frames = json!({"1": Frame::at([1600.0, 1900.0, 400.0]), "2": Frame::at([3400.0, 1900.0, 400.0]),
+                        "3": Frame::at([1600.0, 300.0, 800.0]), "4": Frame::at([3400.0, 300.0, 800.0])});
+    let placed = run(&mut s, "adaptive_place", json!({"family": "Rail", "type": "On", "placements": [{"adaptive": {"frames": frames}}]}));
+    let id: Id = placed["ids"][0].as_u64().unwrap();
+    assert!(ink_at(&s, P2(2500.0, 1900.0)) > 0, "between the points clicked");
+    // Where the family's own points would put it, from the component's point (the first clicked).
+    assert_eq!(ink_at(&s, P2(2200.0, 1600.0)), 0, "not where the family's own points are");
+    assert_eq!(ink_at(&s, P2(2500.0, 300.0)), 0, "nor the curve not made visible");
+    let d = render::draw(&s.model, 100000, plan_view());
+    assert_eq!(d.pick(d.view.px(P2(3000.0, 1900.0)), 3.0), Some(id), "it picks its component");
+    let cam = Camera { target: [2500.0, 1900.0, 400.0], ..camera() };
+    assert!(drawn_in_3d(&s, &cam, [2500.0, 1900.0, 400.0], id), "in 3D too");
+    assert!(!drawn_in_3d(&s, &cam, [2200.0, 1600.0, 500.0], id), "not where the family's own points are");
+}
+
+/// Adaptive family `Tick`: placement point 1, oriented to the project's axes (Revit's Global), and line `tick` made visible,
+/// from it to a point 1 m along its X.
+fn tick() -> Definition {
+    let p1 = Host::Adaptive { number: 1, frame: Frame::at([0.0; 3]), orients: OrientsTo::Global };
+    let along = Transform { offset: [1000.0, 0.0, 0.0].map(Expr::Number), ..Transform::default() };
+    Definition {
+        nodes: vec![
+            element("p1", Operation::Point { host: p1, transform: Transform::default() }, None),
+            element("q", Operation::Point { host: Host::Frame { point: "p1".into() }, transform: along }, None),
+            element("tick", Operation::Line { a: "p1".into(), b: "q".into() }, Some(Expr::Number(1.0))),
+        ],
+        ..Definition::default()
+    }
+}
+
+#[test]
+fn a_visible_curve_from_a_point_oriented_to_the_project_runs_along_the_projects_axes_on_a_turned_component() {
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Tick", "types": {"A": {}}, "adaptive": tick()}));
+    let placement = json!({"adaptive": {"frames": {"1": Frame::at([2000.0, 1000.0, 400.0])}}, "angle": 90});
+    let placed = run(&mut s, "adaptive_place", json!({"family": "Tick", "placements": [placement]}));
+    let id: Id = placed["ids"][0].as_u64().unwrap();
+    // Its point takes the project's east whatever the component's turn: the line runs east from where it was clicked.
+    assert!(ink_at(&s, P2(2500.0, 1000.0)) > 0, "east of its point, as the project's axes have it");
+    assert_eq!(ink_at(&s, P2(2000.0, 1500.0)), 0, "not north, as the component's own axes, turned a quarter, would have it");
+    let cam = Camera { target: [2500.0, 1000.0, 400.0], ..camera() };
+    assert!(drawn_in_3d(&s, &cam, [2500.0, 1000.0, 400.0], id), "in 3D too");
+}
+
+#[test]
+fn visible_curves_past_the_most_segments_a_component_draws_are_left_out() {
+    // Two points, and splines through 256 references going back and forth between them: 255 segments each.
+    let refs: Vec<&str> = (0..256).map(|k| if k % 2 == 0 { "a" } else { "b" }).collect();
+    let fit = super::visible::MAX_SHOWN_SEGMENTS / 255;
+    let mut nodes = vec![point("a", [0.0, 0.0, 0.0]), point("b", [1000.0, 0.0, 0.0])];
+    for k in 0..fit + 4 {
+        nodes.push(json!({"id": format!("s{k}"), "operation": {"kind": "spline", "points": refs}, "appearance": {"visible": 1}}));
+    }
+    let d: Definition = serde_json::from_value(json!({ "nodes": nodes })).unwrap();
+    let curves = d.visible_curves(&BTreeMap::new(), &d.preview, Frame::default());
+    assert!(curves.iter().all(|c| c.len() == 256), "each drawn whole");
+    assert_eq!(curves.len(), fit, "those that fit, the rest left out");
+    let segments: usize = curves.iter().map(|c| c.len() - 1).sum();
+    assert!(segments <= super::visible::MAX_SHOWN_SEGMENTS, "{segments}");
+}
+
+#[test]
+fn a_components_visible_curves_are_worked_out_once_for_its_shape_not_at_each_drawing() {
+    let mut s = Session::new();
+    let id = placed(&mut s, json!(1), "On");
+    // A second copy of the same shape, far off the plan's window.
+    run(&mut s, "component", json!({"family": "Rail", "type": "On", "at": [200000, 0]}));
+    let draw = |s: &Session| {
+        assert!(ink_at(s, plan_at(SHOWN_MIDDLE)) > 0, "in plan");
+        assert!(drawn_near(&in_3d(s), camera().project(placed_at(SHOWN_MIDDLE)), id), "in 3D");
+    };
+    // As the app draws: each plan once, not held to the twin a test's is drawn beside (every element looked at, no index).
+    crate::render::without_twins(|| {
+        draw(&s);
+        let once = super::visible::worked_out();
+        draw(&s);
+        draw(&s);
+        assert_eq!(super::visible::worked_out(), once, "drawn again, nothing of either copy worked out again");
+    });
+}
+
+#[test]
+fn a_plan_works_out_no_visible_curve_to_draw_of_a_component_whose_curves_miss_its_window() {
+    // A panel whose form stands in the plan's window, with a line made visible 100 m east of it, out of the window.
+    let mut d = four_point_panel();
+    let far =
+        |x: f64| Operation::Point { host: Host::World { frame: Frame::at([x, 0.0, 500.0]), plane: None }, transform: Transform::default() };
+    d.nodes.extend([
+        element("east", far(100_000.0), None),
+        element("farther", far(101_000.0), None),
+        element("far", Operation::Line { a: "east".into(), b: "farther".into() }, Some(Expr::Number(1.0))),
+    ]);
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Panel", "types": {"A": {}}, "adaptive": d}));
+    run(&mut s, "component", json!({"family": "Panel", "type": "A", "at": AT}));
+    // The plans' index, which works its curve out once to find where it reaches, made first.
+    assert_eq!(crate::component_geometry::index_locals(&s.model), 1);
+    crate::render::without_twins(|| {
+        let before = super::visible::worked_out();
+        assert!(ink_at(&s, plan_at([0.0, 450.0, 0.0])) > 0, "its form, drawn");
+        assert_eq!(super::visible::worked_out(), before, "its curve, which the index has out of the window, not worked out to be drawn");
+    });
 }
 
 #[test]

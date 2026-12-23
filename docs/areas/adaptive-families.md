@@ -15,7 +15,7 @@ grips. When in doubt about how a tool should behave, it should behave as Revit's
 here is copied from Autodesk (the root rules).
 
 **Read, in order:** this page; `crates/core/src/adaptive/mod.rs` (the definition, `Host`, `Operation`, `Placement`, the
-evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
+evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/visible.rs` (the curves shown where the family is placed), `adaptive/frame.rs` (frames and their
 local/project conversions), `adaptive/chain.rs` (curves joined into the chains forms are made of), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
 (sweeps and the profiles loaded for them), `adaptive/revolve.rs` (revolves), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
 `adaptive/sample.rs` (the ready-made panels); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
@@ -441,9 +441,15 @@ family's category's pens, at every detail level: in plans between the cut plane 
 and 3D views; clicking it selects its component (`Model::component_model_lines`, `Model::component_model_line_parts`,
 `view3d::strokes_of`). Only the curves shown and what they are drawn from are worked out for it
 (`Definition::visible_curves`), unless that takes in a form: then the whole definition is, so each stands where its whole
-evaluation puts it. As a family's model lines, a curve shown is not in its component's box. The code is `adaptive/visible.rs`,
+evaluation puts it. A component's are worked out once for its shape (`Model::shape_key`) and kept with its builds (64 MB of
+them at most for each set of families the store keeps, `CURVE_BYTES`), so a plan drawn again, a 3D view or a section's pick
+finds them, and a plan works out none to draw for a component whose curves miss its window (its index knows where they
+reach); and they are drawn with 4,096 segments at most in all (`MAX_SHOWN_SEGMENTS`), the curves past them, in the family's
+order, left out. As a family's model lines, a curve shown is not in its component's box. The code is `adaptive/visible.rs`,
 its tests `adaptive/curve_visible_tests.rs`. The window's check box for it, and the modelling view drawing hidden curves
-lighter, come later.
+lighter, come later; until then, with a curve selected beside points or forms, Properties gives it neither the Visible ticked
+for them nor the parameter tied to theirs (`adaptive_editor::Shared` and `tie`, tested in
+`ui-egui/src/tests/adaptive_curve_visible.rs`), since it has no row to show it.
 
 ## Splines
 

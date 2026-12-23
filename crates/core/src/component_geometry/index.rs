@@ -128,7 +128,8 @@ pub(crate) fn local_lines(m: &Model, c: &Component) -> Vec<Line> {
     }
     let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
     let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
-    let curves = m.adaptive_curve_segments(c, f, &values);
+    // Afresh: the index finds them under its own lock, inside which the store's, where they are kept, is never taken.
+    let curves = m.adaptive_curve_segments_afresh(c, f, &values);
     f.model_line_parts(&values).into_iter().map(|(ends, ..)| ends).chain(curves).map(|[a, b]| [flip(a), flip(b)]).collect()
 }
 

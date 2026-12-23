@@ -5622,8 +5622,10 @@ pub(crate) fn plan_raw<'m>(
             }
         }
         nested_picks(&mut d, m, (id, c), &pieces, c.level == level);
-        // Its model lines (FE-15) the plan sees between its cut plane and its view depth, in projection, as Revit draws them.
-        for ([a, b], sub) in m.component_model_lines(c, Some(d.detail), true).into_iter().filter(|_| inside) {
+        // Its model lines (FE-15) the plan sees between its cut plane and its view depth, in projection, as Revit draws them:
+        // none looked for where none reaches into the window.
+        let lines = if inside { m.component_model_lines(c, Some(d.detail), true) } else { Vec::new() };
+        for ([a, b], sub) in lines {
             let (lo, hi) = (a[2].min(b[2]), a[2].max(b[2]));
             if lo <= range.cut + TOL && hi >= range.depth - TOL {
                 d.sub(sub);

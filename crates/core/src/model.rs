@@ -7323,10 +7323,10 @@ impl Model {
         let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
         let placed = self.component_placement(c);
         let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
-        let curves = self.adaptive_curve_segments(c, f, &values).into_iter().map(|ends| (ends, None));
+        let curves = self.adaptive_curve_segments(c, f, &values);
         f.model_line_segments(&values, detail, plan)
             .into_iter()
-            .chain(curves)
+            .chain(curves.iter().map(|ends| (*ends, None)))
             .map(|([a, b], sub)| ([placed.place(flip(a)), placed.place(flip(b))], sub))
             .collect()
     }
@@ -7342,10 +7342,10 @@ impl Model {
         let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
         let placed = self.component_placement(c);
         let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
-        let curves = self.adaptive_curve_segments(c, f, &values).into_iter().map(|ends| (ends, None, None));
+        let curves = self.adaptive_curve_segments(c, f, &values);
         f.model_line_parts(&values)
             .into_iter()
-            .chain(curves)
+            .chain(curves.iter().map(|ends| (*ends, None, None)))
             .map(|([a, b], vis, sub)| ([placed.place(flip(a)), placed.place(flip(b))], vis, sub))
             .collect()
     }

@@ -2,14 +2,32 @@
 //! its family is placed in a project. Cristiano's choice (2026-12-22): Visible only, with no Model/Reference split (Revit's Is
 //! Reference Line), which would add nothing here, and off by default, so a family from before it looks as it did. A curve shown
 //! is drawn as a family's model lines are, in its category's pens: in plans, sections, elevations and 3D views, picking its
-//! component (`Model::component_model_lines`, `Model::component_model_line_parts`, `view3d::strokes_of`). Forms are built from
-//! their curves whatever it says. Detail: [adaptive families](../../../../docs/areas/adaptive-families.md#visible-curves).
+//! component (`Model::component_model_lines`, `Model::component_model_line_parts`, `view3d::strokes_of`), worked out once for
+//! a component's shape and kept with its builds. Forms are built from their curves whatever it says. Detail:
+//! [adaptive families](../../../../docs/areas/adaptive-families.md#visible-curves).
 
 use super::{Curve, Definition, Evaluated, Evaluation, Frame, MAX_NODES, Node, Operation, Placement, evaluate_node, read};
 use crate::family::{Expr, Family, Val};
 use crate::model::{Component, Model};
 use crate::view3d::P3;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+/// The most segments a component's visible curves are drawn with, all of them together: some 16 splines through 256 points
+/// each. The curves past them, in the family's order, are left out, so a family of a thousand long curves can't fill memory
+/// with every copy placed (a family's own model lines are held to [`crate::family::MAX_LINES`]).
+pub(crate) const MAX_SHOWN_SEGMENTS: usize = 4096;
+
+#[cfg(test)]
+thread_local! {
+    static WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has worked out a definition's visible curves ([`Definition::visible_curves`]), since it began.
+#[cfg(test)]
+pub(crate) fn worked_out() -> usize {
+    WORKED_OUT.with(std::cell::Cell::get)
+}
 
 impl Node {
     /// Whether it is a curve: a line, a polyline, a spline or a Bezier, open or closed.
@@ -37,12 +55,15 @@ impl Definition {
     /// polyline through its points, a spline's and a Bezier's as finely as a form is built from them ([`Curve::samples`]), a
     /// closed one back to its first. Only they and what they are drawn from are worked out, unless that takes in a form: then
     /// the whole definition is, so each stands where its whole evaluation puts it (forms are built in turn, within one budget
-    /// of triangles). One that doesn't work out is left out.
+    /// of triangles). One that doesn't work out is left out, and so are those past [`MAX_SHOWN_SEGMENTS`] segments in all: the
+    /// first that would pass them, and every one after it.
     pub fn visible_curves(&self, values: &BTreeMap<String, Val>, placement: &Placement, project: Frame) -> Vec<Vec<P3>> {
         let shown: Vec<&str> = self.nodes.iter().filter(|n| n.shown_curve(values)).map(|n| n.id.as_str()).collect();
         if shown.is_empty() {
             return Vec::new();
         }
+        #[cfg(test)]
+        WORKED_OUT.with(|n| n.set(n.get() + 1));
         let nodes: BTreeMap<&str, &Node> = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let report = if takes_a_form(&shown, &nodes) {
             self.evaluate_in(values, placement, project)
@@ -58,11 +79,16 @@ impl Definition {
             }
             report
         };
+        let mut room = MAX_SHOWN_SEGMENTS;
         shown
             .iter()
             .filter_map(|id| match report.values.get(*id) {
                 Some(Evaluated::Curve { curve }) => drawn(curve),
                 _ => None,
+            })
+            .map_while(|line| {
+                room = room.checked_sub(line.len().saturating_sub(1))?;
+                Some(line)
             })
             .collect()
     }
@@ -105,11 +131,30 @@ impl Family {
 }
 
 impl Model {
-    /// Adaptive component `c`'s curves that show in a project ([`Definition::visible_curves`]), its family `f`'s for `values`,
-    /// as segments in its own axes, unmirrored: what a view places as it places its family's model lines (mirrored if it is,
-    /// then by [`Model::component_placement`]). Evaluated as its forms are (`Model::component_family_pieces`): on its own
-    /// placement, else its family's test placement, and the project's axes in its own. None for a family that isn't adaptive.
-    pub(crate) fn adaptive_curve_segments(&self, c: &Component, f: &Family, values: &BTreeMap<String, Val>) -> Vec<[P3; 2]> {
+    /// Adaptive component `c`'s curves that show in a project ([`Definition::visible_curves`]), its family `f`'s for `values`
+    /// (its type's and its own, [`Family::values`]), as segments in its own axes, unmirrored: what a view places as it places
+    /// its family's model lines (mirrored if it is, then by [`Model::component_placement`]). Worked out once for its shape
+    /// ([`Model::shape_key`], which holds all they are worked out from) and kept with the shapes plans build, so a plan drawn
+    /// again, a 3D view and a section's pick find them. None, neither keyed nor kept, for a family that isn't adaptive or
+    /// shows no curve for `values`.
+    pub(crate) fn adaptive_curve_segments(&self, c: &Component, f: &Family, values: &BTreeMap<String, Val>) -> Arc<Vec<[P3; 2]>> {
+        if !f.adaptive.as_ref().is_some_and(|d| d.nodes.iter().any(|n| n.shown_curve(values))) {
+            return Arc::default();
+        }
+        let key = self.shape_key(c);
+        if let Some(kept) = crate::component_geometry::kept_curves(self, &key) {
+            return kept;
+        }
+        let segments = Arc::new(self.adaptive_curve_segments_afresh(c, f, values));
+        crate::component_geometry::keep_curves(self, key, &segments);
+        segments
+    }
+
+    /// [`Model::adaptive_curve_segments`] worked out afresh, neither looked for nor kept: what the plans' index finds once for
+    /// each shape, under a lock of its own that the store's is never taken inside. Evaluated as its forms are
+    /// (`Model::component_family_pieces`): on its own placement, else its family's test placement, and the project's axes in
+    /// its own.
+    pub(crate) fn adaptive_curve_segments_afresh(&self, c: &Component, f: &Family, values: &BTreeMap<String, Val>) -> Vec<[P3; 2]> {
         let Some(d) = &f.adaptive else { return Vec::new() };
         let Ok(project) = self.component_project(c) else { return Vec::new() };
         d.visible_curves(values, c.adaptive.as_ref().unwrap_or(&d.preview), project)
