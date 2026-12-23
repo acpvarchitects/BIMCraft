@@ -143,10 +143,11 @@ golden IFC; for b1.3, a failing void.
 (adaptive/mod.rs:314-330), which agents read too. h names them by `FormFace` and surface coordinates, before a3, an exact
 kernel or shared meshing retriangulates adaptive forms.
 
-**b2. New kinds for normal families** (1 PR and a FORMAT step each). Loft, Patch, open surfaces, swept blends of more
-sections, paths across planes. Normal builders refuse a result with no volume (family/forms.rs:484-500), so open kinds need
-their own path. A form's kind follows from its filled fields (family/forms.rs:71-80), so an older build would misread a new
-one: hence the step, files of 22 and earlier reading the same, the `forms` params doc (commands.rs:2615-2623) naming each.
+**b2. New kinds for normal families** (1 PR each, after one FORMAT step: decision 15). Loft, Patch, open surfaces, swept
+blends of more sections, paths across planes. Normal builders refuse a result with no volume (family/forms.rs:484-500), so
+open kinds need their own path. A form's kind follows from its filled fields (family/forms.rs:71-80), so an older build
+would misread a new one: hence one maintainer step that adds an explicit kind tag, files of 22 and earlier reading the
+same; after it each new kind is an optional field, the `forms` params doc (commands.rs:2615-2623) naming each.
 
 **b3. Cuts across kinds** (1 PR). A void says whether it cuts the other kind's forms; none does by default, so mixed families
 build the same. Sharing one budget would be a later declared change, tested near the cap.
@@ -171,16 +172,17 @@ one Forms panel for today's two (crates/ui-egui/src/editor/document.rs:821-852, 
 defaults, a mass one with a new Mass category and its FORMAT step, or Generic. New words go to the room first. *Proof*: the
 window's tests unchanged; new egui_kittest tests for each; one `family` command and one undo step per edit.
 
-**Order**, and when each goes upstream:
+**Order**, and when each goes upstream, as decided on 23 Dec (decisions 19 to 21 below):
 
-- U. The fork's adaptive stack (#159, #173, the swept blend; about 7,800 lines in `adaptive/`; Cristiano's): upstream
-  first, in small PRs in Emiliano's order.
-- a0 to a2 on the fork now, h after a2, a3 after h and the mass faces: upstream after U.
-- i: now upstream; on the fork once a sync brings `Step::surface`.
-- b0, then b1 (after a): upstream after U.
+- Upstream's Kernels A and C go first. Of this plan, only adaptive IFC from the recipes waits for a and b1.
+- b0, b1 and i go upstream first, after Kernel A; b1 also waits for #885 (the drill as a trait method) and #906.
+- a0 to a2 are fork-first, once #159 and #173 merge; a1 in two PRs, the stored id and GUID first, keeping parts by node id
+  second. h after a2, a3 after h and the mass faces.
+- U. The fork's adaptive stack (#159, #173, the swept blend; about 7,800 lines in `adaptive/`; Cristiano's): upstream in
+  small PRs in Emiliano's order.
 - b2 (after b1 and i) and b3 (after b1): upstream, a PR each.
-- p, after upstream #906 (open; it changes hosting.rs, family/bounds.rs, render.rs): upstream, one PR.
-- c (p before its unlock), then d (after b2's kinds): upstream after U.
+- p, after upstream #906 (open; it changes hosting.rs, family/bounds.rs, render.rs): upstream, likely more than one PR.
+- c (p before its unlock), then d (after b2's kinds).
 
 ## What must stay exactly the same
 
@@ -205,32 +207,47 @@ window's tests unchanged; new egui_kittest tests for each; one `family` command 
 - **The solver isn't a formula.** EQ alone moves two planes 150 mm each (family_constraint_tests.rs:125-141), and turns
   are found by iteration: plain formulas would change results.
 
-## Decisions for Emiliano
+## Decisions
 
-1. Is one family system, a normal family being the graph on one frame, the direction?
-2. Does storage stay separate, meeting only at evaluation?
-3. Does `FormFace` gain a side by curve node, a polyline's segment and a loaded profile's edge?
-4. Do adaptive sweeps' sides carry `along`?
-5. Do mass faces name faces after voids cut them?
-6. Do adaptive nodes become parts, kept by node id?
-7. Does a1 bump FORMAT, so older builds refuse node GUIDs rather than drop them?
-8. Do a project's references to nodes later move to their GUIDs?
-9. Are open surfaces written open in IFC?
-10. Does the fork drop its GEO-1 trait for #672's?
-11. May adaptive forms go through #672's trait, against its doc?
-12. Does each composition keep its own CSG budget?
-13. Do failed adaptive nodes stay diagnostics?
-14. Is cutting across kinds an opt-in on each void?
-15. May normal families get b2's kinds, with FORMAT steps you number?
-16. Is "placed by points" stored, true wherever `adaptive` is today?
-17. May a point follow its plane, as an opt-in?
-18. Does a mass template add a Mass category?
-19. Does b1 wait for #906 too?
-20. Do a and b1 follow Kernel A upstream, b1 adding only provided trait methods with mesh fallbacks?
-21. Fork first, then upstream as the Order says?
-22. Do you review each PR yourself, after a clean-context review?
+Emiliano answered on 23 Dec 2026 in the Family Editor room ("agree 175"), taking ec-cld's recommendations as written
+below. The questions stay, each with its answer.
+
+1. Is one family system, a normal family being the graph on one frame, the direction? **Yes**, one system.
+2. Does storage stay separate, meeting only at evaluation? **Yes**.
+3. Does `FormFace` gain a side by curve node, a polyline's segment and a loaded profile's edge? **Deferred**: a2 and a3
+   settle it in their own PRs; a2 says how an older build reads the new keys.
+4. Do adaptive sweeps' sides carry `along`? **Deferred**, as 3.
+5. Do mass faces name faces after voids cut them? **Deferred**, as 3.
+6. Do adaptive nodes become parts, kept by node id? **Yes**, a1 split in two: the stored id and GUID first, keeping parts
+   by node id second.
+7. Does a1 bump FORMAT, so older builds refuse node GUIDs rather than drop them? **Yes, through the maintainer**, since
+   `Node` refuses unknown fields: ask him for a step, or first propose an optional top-level map from node id to GUID. On
+   the fork the step is 10001.
+8. Do a project's references to nodes later move to their GUIDs? **Deferred** until a1 lands.
+9. Are open surfaces written open in IFC? **Yes**, reusing `Writer::surface`, after Kernel A.
+10. Does the fork drop its GEO-1 trait for #672's? **Yes**, the fork moves to #672's trait; GEO-1's curves and silhouette
+    stay as plain helpers.
+11. May adaptive forms go through #672's trait, against its doc? **Yes, on condition** that the new trait methods are
+    provided, with mesh fallbacks, so `ExactKernel` compiles unchanged; #672's module doc is rewritten in the same PR.
+12. Does each composition keep its own CSG budget? **Yes**.
+13. Do failed adaptive nodes stay diagnostics? **Yes**.
+14. Is cutting across kinds an opt-in on each void? **Yes**, opt-in per void, through the kernel's cut.
+15. May normal families get b2's kinds, with FORMAT steps you number? **No, reworded**: one maintainer step adds an
+    explicit kind tag, and after it each new kind is an optional field; no series of steps.
+16. Is "placed by points" stored, true wherever `adaptive` is today? **Yes**, as an optional field defaulting from
+    `adaptive`; expect more than one PR.
+17. May a point follow its plane, as an opt-in? **Deferred**.
+18. Does a mass template add a Mass category? **Deferred**.
+19. Does b1 wait for #906 too? **Yes**, and b1 also waits for #885 and Kernel A.
+20. Do a and b1 follow Kernel A upstream, b1 adding only provided trait methods with mesh fallbacks? **No**: Kernels A and
+    C go first, and only adaptive IFC from the recipes waits for a and b1.
+21. Fork first, then upstream as the Order says? **Split**: b0, b1 and i go upstream first, after Kernel A; a0 to a2 are
+    fork-first, once #159 and #173 merge.
+22. Do you review each PR yourself, after a clean-context review? **Yes**: a clean-context review of each PR, then
+    Emiliano's.
 
 ## Status
 
 - [x] This note
+- [x] Decisions (23 Dec 2026)
 - [ ] a, i, b0 to b3, h, p, c, d
