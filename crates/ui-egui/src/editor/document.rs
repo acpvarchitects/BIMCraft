@@ -8,7 +8,7 @@
 use super::select_box::Picked;
 use super::*;
 use crate::Sheet;
-use crate::adaptive_view::{self, Draw};
+use crate::adaptive_view::{self, Draw, Form};
 use crate::dock::Palette;
 use crate::icons::Icon;
 use crate::properties::group_header;
@@ -560,6 +560,8 @@ fn context(ed: &FamilyEditor) -> Option<&'static str> {
     match m.tool {
         Draw::Point => return Some(msg!("Modify | Place Reference Point")),
         Draw::Line(_) => return Some(msg!("Modify | Place Lines")),
+        // A tool of the Forms panel picks lines, as many as it needs, with Finish and Cancel by them.
+        Draw::Form { .. } => return Some(msg!("Modify | Lines")),
         Draw::Modify | Draw::Move { .. } | Draw::Rotate { .. } => {}
     }
     // A form of a family that isn't adaptive, selected.
@@ -729,18 +731,24 @@ impl BimApp {
     /// The family document's ribbon: its tabs, then the active tab's panels, folding to fit as the project's do.
     pub(crate) fn family_ribbon(&mut self, ui: &mut Ui) {
         let Some(mut ed) = self.take_family() else { return };
-        // The contextual tab comes up when it appears or changes, and goes back to the tab it came from when it goes.
+        // The contextual tab comes up when it appears or changes, and when a tool of the Forms panel is picked up or takes its rail
+        // (it may be picked up on Create with lines selected, their tab the same): its Finish and Cancel are there. It goes back
+        // to the tab it came from when it goes.
         let now = context(&ed);
+        let forming = match &ed.modeller.tool {
+            Draw::Form { form, void, first } => Some((*form, *void, first.is_some())),
+            _ => None,
+        };
         let seen = UiId::new("family-context");
-        let before = ui.ctx().data(|d| d.get_temp::<Option<&'static str>>(seen)).flatten();
-        if now.is_some() && now != before && ed.doc_tab != DocTab::Context {
+        let before = ui.ctx().data(|d| d.get_temp::<(Option<&'static str>, Option<(Form, bool, bool)>)>(seen));
+        if now.is_some() && before != Some((now, forming)) && ed.doc_tab != DocTab::Context {
             ed.doc_back = ed.doc_tab;
             ed.doc_tab = DocTab::Context;
         }
         if now.is_none() && ed.doc_tab == DocTab::Context {
             ed.doc_tab = ed.doc_back;
         }
-        ui.ctx().data_mut(|d| d.insert_temp(seen, now));
+        ui.ctx().data_mut(|d| d.insert_temp(seen, (now, forming)));
         Frame::new().inner_margin(Margin { left: 6, right: 6, top: 5, bottom: 5 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -795,7 +803,8 @@ impl BimApp {
             None => (Vec::new(), Vec::new()),
         };
         let tab = ed.doc_tab;
-        let drawing = !matches!(ed.modeller.tool, Draw::Modify);
+        let drawing = !matches!(ed.modeller.tool, Draw::Modify | Draw::Form { .. });
+        let forming = matches!(ed.modeller.tool, Draw::Form { .. });
         let adaptive = ed.adaptive.is_some();
         // Sketch mode (F5): its contextual tab alone, as Revit's "Modify | Create Extrusion".
         if ed.sketching() {
@@ -916,7 +925,7 @@ impl BimApp {
                     views_work_plane_panel(ui, ed);
                 }
                 if adaptive {
-                    self.form_panel(ui, ed, &lines);
+                    self.forms_panel(ui, ed);
                     self.test_placement_panel(ui, ed);
                 }
             }
@@ -1414,8 +1423,11 @@ impl BimApp {
                             self.status = Status { text: e, error: true };
                         }
                     }
-                    if !lines.is_empty() {
-                        self.form_panel(ui, ed, &lines);
+                    if !lines.is_empty() || forming {
+                        self.forms_panel(ui, ed);
+                    }
+                    if forming {
+                        self.form_tool_mode_panel(ui, ed);
                     }
                     if !points.is_empty() {
                         ribbon::panel(ui, msg!("Adaptive Component"), |ui| {
@@ -1541,30 +1553,112 @@ impl BimApp {
         }
     }
 
-    /// Revit's Form panel: Create Form, a solid or a void of the lines selected.
-    fn form_panel(&mut self, ui: &mut Ui, ed: &mut FamilyEditor, lines: &[String]) {
-        let mut made = None;
-        ribbon::panel(ui, msg!("Form"), |ui| {
-            let tip = msg!("Create Form: a solid or a void of the lines selected: one closed profile extruded, two or more lofted");
-            let r = ui.add_enabled_ui(!lines.is_empty(), |ui| big_button(ui, Icon::CreateForm, msg!("Create Form"), false, tip)).inner;
-            ribbon::choices(ui, &r, false, |ui| {
-                if ui.button(t("Solid Form")).clicked() {
-                    made = Some(false);
-                    ui.close();
+    /// The Forms panel of an adaptive family, laid out as a family's that isn't adaptive: Extrusion, Patch, Loft, Sweep, Revolve
+    /// and Swept Blend of the curves selected, or of the curves picked after (`adaptive_view::start_form`), and Void Forms' voids
+    /// of them. The tool in hand is lit.
+    fn forms_panel(&mut self, ui: &mut Ui, ed: &mut FamilyEditor) {
+        let now = match ed.modeller.tool {
+            Draw::Form { form, void, .. } => Some((form, void)),
+            _ => None,
+        };
+        let mut chosen = None;
+        ribbon::panel(ui, msg!("Forms"), |ui| {
+            for (form, icon, label, tip) in [
+                (
+                    Form::Extrusion,
+                    Icon::Extrusion,
+                    msg!("Extrusion"),
+                    msg!(
+                        "Extrusion: the curves selected extruded along their normal by the Options Bar's Depth; a closed loop makes a solid, an open run a surface"
+                    ),
+                ),
+                (Form::Patch, Icon::FilledRegion, msg!("Patch"), msg!("Patch: a surface spanning the loop the curves selected close")),
+                (
+                    Form::Loft,
+                    Icon::Blend,
+                    msg!("Loft"),
+                    msg!("Loft: a form through two or more runs of curves, in the order selected; closed loops make a solid"),
+                ),
+                (
+                    Form::Sweep,
+                    Icon::Sweep,
+                    msg!("Sweep"),
+                    msg!("Sweep: a section of curves, drawn square to a rail, swept along it; pick the rail, then the section"),
+                ),
+                (
+                    Form::Revolve,
+                    Icon::Revolve,
+                    msg!("Revolve"),
+                    msg!("Revolve: a profile of curves turned about a straight line in its plane; pick the profile, then click the axis"),
+                ),
+                (
+                    Form::SweptBlend,
+                    Icon::SweptBlend,
+                    msg!("Swept Blend"),
+                    msg!("Swept Blend: two or more sections along a rail, blended one into the next; pick the rail, then the sections"),
+                ),
+            ] {
+                if big_button(ui, icon, label, now == Some((form, false)), tip).clicked() {
+                    chosen = Some((form, false));
                 }
-                if ui.button(t("Void Form")).clicked() {
-                    made = Some(true);
-                    ui.close();
+            }
+            let tip =
+                msg!("Void Forms: a void extrusion, loft, sweep, revolve or swept blend of the curves, which cuts the solids before it");
+            let r = big_button(ui, Icon::VoidForms, msg!("Void Forms"), now.is_some_and(|(_, void)| void), tip);
+            ribbon::choices(ui, &r, false, |ui| {
+                for (form, label) in [
+                    (Form::Extrusion, msg!("Void Extrusion")),
+                    (Form::Loft, msg!("Void Loft")),
+                    (Form::Sweep, msg!("Void Sweep")),
+                    (Form::Revolve, msg!("Void Revolve")),
+                    (Form::SweptBlend, msg!("Void Swept Blend")),
+                ] {
+                    if ui.button(t(label)).clicked() {
+                        chosen = Some((form, true));
+                        ui.close();
+                    }
                 }
             });
         });
-        let values = ed.values();
-        let project = ed.project();
-        if let Some(void) = made
-            && let Some(d) = ed.adaptive.as_mut()
-            && let Err(e) = adaptive_view::create_form(d, &mut ed.modeller, &values, project, lines, void)
-        {
-            self.status = Status { text: e, error: true };
+        let Some((form, void)) = chosen else { return };
+        ed.last_tool = None;
+        let (values, project) = (ed.values(), ed.project());
+        let Some(d) = ed.adaptive.as_mut() else { return };
+        self.status = match adaptive_view::start_form(d, &mut ed.modeller, &values, project, form, void) {
+            Ok(()) => Status::default(),
+            Err(text) => Status { text, error: true },
+        };
+        // A tool left waiting for its curves: the contextual tab in front, its Finish and Cancel there.
+        if matches!(ed.modeller.tool, Draw::Form { .. }) && ed.doc_tab != DocTab::Context {
+            ed.doc_back = ed.doc_tab;
+            ed.doc_tab = DocTab::Context;
+        }
+    }
+
+    /// The Mode panel of a tool of the Forms panel in hand: Finish takes the curves picked, as Enter does; Cancel puts the tool
+    /// down, what it held and picked left selected. Revolve's axis is clicked, not finished. Finish is the end of picking, in
+    /// context "mode", not a surface's finish.
+    fn form_tool_mode_panel(&mut self, ui: &mut Ui, ed: &mut FamilyEditor) {
+        let axis = matches!(ed.modeller.tool, Draw::Form { form: Form::Revolve, first: Some(_), .. });
+        let (mut finish, mut cancel) = (false, false);
+        ribbon::panel(ui, msg!("Mode"), |ui| {
+            let tip = msg!("Finish: the curves picked taken, as Enter takes them");
+            finish = ui
+                .add_enabled_ui(!axis, |ui| crate::big_button_in(ui, Icon::Check, "mode", msg!("mode", "Finish"), false, tip))
+                .inner
+                .clicked();
+            let tip = msg!("Cancel: the tool put down, what it picked left selected");
+            cancel = big_button(ui, Icon::Close, msg!("Cancel"), false, tip).clicked();
+        });
+        if cancel {
+            adaptive_view::form_cancel(&mut ed.modeller);
+        } else if finish {
+            let (values, project) = (ed.values(), ed.project());
+            let Some(d) = ed.adaptive.as_mut() else { return };
+            self.status = match adaptive_view::form_enter(d, &mut ed.modeller, &values, project) {
+                Ok(()) => Status::default(),
+                Err(text) => Status { text, error: true },
+            };
         }
     }
 
@@ -2066,6 +2160,10 @@ impl BimApp {
                         let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
                         adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, project, replaying, tile.size(), &hidden);
                     });
+                    // A tool of the Forms panel that went on in the view clears what the status bar said; a problem says why.
+                    if draw_ui.ctx().data_mut(|w| w.remove_temp::<bool>(UiId::new("adaptive-view-fine"))).is_some() {
+                        self.status = Status::default();
+                    }
                     if let Some(e) = draw_ui.ctx().data_mut(|w| w.remove_temp::<String>(UiId::new("adaptive-view-problem"))) {
                         self.status = Status { text: e, error: true };
                     }
@@ -2226,8 +2324,8 @@ impl BimApp {
         self.put_family(ed);
     }
 
-    /// The family document's Options Bar: the contextual tab's name; drawing, Revit's Placement Plane; with lines selected, the
-    /// depth Create Form gives a solid or a void.
+    /// The family document's Options Bar: the contextual tab's name; drawing, Revit's Placement Plane; with lines selected or
+    /// Extrusion in hand, the depth Extrusion gives a solid or a void.
     pub(crate) fn family_options(&mut self, ui: &mut Ui) -> bool {
         let units = self.session.model.units;
         let materials: Vec<String> = self.session.model.materials.keys().cloned().collect();
@@ -2251,7 +2349,8 @@ impl BimApp {
         }
         let (values, project) = (ed.values(), ed.project());
         let lines = ed.adaptive.as_ref().is_some_and(|d| !adaptive_view::selected(d, &ed.modeller, &values, project).1.is_empty());
-        let drawing = !matches!(ed.modeller.tool, Draw::Modify);
+        let extruding = matches!(ed.modeller.tool, Draw::Form { form: Form::Extrusion, .. });
+        let drawing = !matches!(ed.modeller.tool, Draw::Modify | Draw::Form { .. });
         let planes = ed.adaptive.as_ref().map(|d| work_planes(d, ed.plane_set())).unwrap_or_default();
         ui.horizontal(|ui| {
             ui.set_min_height(24.0);
@@ -2294,8 +2393,8 @@ impl BimApp {
                 });
                 list.response.labelled_by(l.id);
             }
-            // How deep Create Form extrudes a closed profile.
-            if lines {
+            // How deep Extrusion extrudes the lines selected, or the ones it picks; not while another form tool picks them.
+            if (lines && !matches!(ed.modeller.tool, Draw::Form { .. })) || extruding {
                 ui.separator();
                 let l = ui.label(t("Depth (mm)"));
                 ui.add(egui::DragValue::new(&mut ed.modeller.depth).speed(5.).range(1.0..=100_000.0)).labelled_by(l.id);

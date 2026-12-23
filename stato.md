@@ -1,14 +1,29 @@
-# Stato — forme separate (branch `cld/adaptive-form-tools`, sopra #159)
+# Stato — forme separate (`cld/adaptive-form-tools`, PR #173 sopra #159; i pulsanti su `cld/adaptive-forms-panel`)
 
-Aggiornato: 2026-12-22. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
+Aggiornato: 2026-12-23. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
 
-**Fatto (nel nucleo; i pulsanti non ancora):** curve unite in catene (le 4 linee separate ora fanno un loop chiuso),
-Extrusion, Patch, Loft, Sweep con sezione disegnata, Revolve; Create Form usa le catene e i valori del tipo. Prova:
-`adaptive/chain_tests.rs`, `section_tests.rs`, `revolve_tests.rs`; 183 test adattivi, clippy e fmt passati in locale
-(compilazione leggera); test completi dalla CI della PR. Due revisioni a contesto pulito: 5 + 3 problemi confermati, corretti.
-**Aperto:** Swept Blend; i pulsanti separati nell'editor; parole nuove da far approvare a Emiliano; Rune (fuori dal
-workspace, già rotto sulla base) chiama ancora `create_form` senza i valori del tipo. Tutto **da provare** nel programma.
-**PC:** tre schermate blu il 2026-12-22 dalla scheda NVIDIA (non dalle compilazioni); compilare sempre a `-j 4`, priorità minima.
+**Fatto nel nucleo (#173):** curve unite in catene (le 4 linee separate ora fanno un loop chiuso), Extrusion, Patch, Loft,
+Sweep con sezione disegnata, Revolve; Create Form usa le catene e i valori del tipo. Prova: `adaptive/chain_tests.rs`,
+`section_tests.rs`, `revolve_tests.rs`. Due revisioni a contesto pulito: 5 + 3 problemi confermati, corretti.
+**Fatto sopra (`cld/adaptive-forms-panel`):** Swept Blend (da 2 a 16 sezioni chiuse lungo un binario, ognuna dove è
+disegnata) e i pulsanti separati nell'editor delle adattive (pannello Forms: Extrusion, Patch, Loft, Sweep, Revolve, Swept
+Blend; Void Forms), con Finish e Cancel nella scheda «Modify | Lines». Prova: `adaptive/blend_tests.rs`,
+`tests/adaptive_modelling.rs`; 202 test adattivi del nucleo, 93 della finestra, la prova dei comandi ostili, clippy e fmt
+passati in locale. Revisione a contesto pulito con verificatori: 18 problemi confermati (4 gravi), tutti corretti con test.
+**Aperto:** parole nuove da far approvare a Emiliano (msgstr vuoti); Rune (fuori dal workspace, già rotto sulla base)
+chiama ancora `create_form` senza i valori del tipo. Tutto **da provare** nel programma.
+**Dopo (idea di Cristiano del 2026-12-22, oltre Revit):** sweep su due binari (come lo Sweep2 di Rhino), anche con più
+sezioni; per la Swept Blend, sezioni aperte (superfici) e passaggio morbido tra le sezioni.
+**Direzione (idea di Cristiano del 2026-12-22):** un sistema unico per famiglie normali e adattive. Una famiglia normale è
+come un'adattiva con un solo sistema di riferimento (l'inserimento). Passi: stessi nomi delle facce (le facce delle masse si
+allineano a `FormFace` di `family/faces.rs`), stesse ricette delle forme (le adattive passano dal motore delle forme delle
+normali, allargato alle curve 3D), stessi punti (piani e linee di riferimento come sistemi di riferimento nel grafo dei
+punti), un editor solo. Le famiglie esistenti restano identiche. Prima una nota di progetto con l'ok di Emiliano: scritta e
+rivista, `docs/unified-families-plan.md`, PR #175 sul fork, postata nella stanza il 2026-12-23 (#fd905687) con 22 domande
+sì/no per Emiliano. **In attesa:** le sue risposte.
+**PC:** tre schermate blu il 2026-12-22 dalla scheda NVIDIA (non dalle compilazioni; probabilmente i due schermi della
+sessione remota: con uno solo, nessun problema dal 2026-12-22 sera). Dal 2026-12-23, su richiesta di Cristiano, compilazioni
+di nuovo più veloci: due alla volta, `-j 10`.
 
 ---
 

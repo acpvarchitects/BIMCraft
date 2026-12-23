@@ -3645,7 +3645,25 @@ fn hostile_params_never_panic_or_break_the_model() {
         chained(form(json!({"kind": "revolve", "profile": "l3", "axis": "l1", "angle": 90}))),
         chained(form(json!({"kind": "revolve", "profile": "l2", "axis": "l4"}))),
         chained(json!({"id": "f", "operation": {"kind": "revolve", "profile": ["l2", "l3", "l4"], "axis": "l1", "end": 90}, "appearance": {"void": true}})),
+        // Swept blends along l1, refused before a section is read, since the square's sides lie in the rail's plane: no sections
+        // or one, the rail as a section, a curve in two, an empty one, open ones, along a closed rail of the sections' own curves,
+        // 4097 sections of one curve, numbers, an unknown key, a void of open sections. The blend itself is swept on a family of
+        // its own, below (`adaptive::blend_tests::sweep_payloads`).
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": []}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": [["l2", "l3", "l4"]]}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": ["l1", "l2"]}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": [["l2", "l3"], ["l3", "l4"]]}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": [[], "l2"]}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": ["l2", "l3"]}))),
+        chained(form(json!({"kind": "swept_blend", "path": ["l1", "l2", "l3", "l4"], "sections": ["l2", "l4"]}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": vec!["l2"; 4097]}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": [1, 2]}))),
+        chained(form(json!({"kind": "swept_blend", "path": "l1", "sections": ["l2", "l3"], "section": "l4"}))),
+        chained(json!({"id": "f", "operation": {"kind": "swept_blend", "path": "l1", "sections": ["l2", "l3"]}, "appearance": {"void": true}})),
     ]);
+    // Swept blends whose sections are drawn square to their rail, so each reaches the blend: one that builds, a void, and each
+    // refusal of the blend's own (`adaptive::blend_tests::sweep_payloads`).
+    targeted.extend(crate::adaptive::blend_tests::sweep_payloads());
     let surface = base
         .execute("divide_surface", &json!({"mass": 100007, "faces": [0], "u": {"number": 4}, "v": {"number": 3}}))
         .map_or(Value::Null, |r| r["ids"][0].clone());

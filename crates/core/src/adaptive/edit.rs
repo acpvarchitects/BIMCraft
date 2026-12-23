@@ -618,6 +618,64 @@ impl Definition {
         self.kept(before, vec![id.clone()], values, project).map(|_| id)
     }
 
+    /// Revit's Swept Blend, the rail and the sections picked apart: the curves `sections`, split into the runs that meet end to
+    /// end ([`super::chain`]), each a closed loop drawn in the family square to the rail, the curves `rail` (joined end to end,
+    /// open); two to [`super::blend::MAX_SECTIONS`] of them. The form blends from each to the next in the order they stand
+    /// along the rail ([`super::blend`]), a solid (`void`, a void). Evaluated as it is made, and taken back with the
+    /// evaluation's error when it fails (a section not square to the rail or crossing itself, two standing at one point of the
+    /// rail, too many points). Its id. Evaluated with no parameter values and the project's axes the family's: a family whose
+    /// points read its parameters makes it with [`Definition::add_swept_blend_in`].
+    pub fn add_swept_blend(&mut self, rail: &[String], sections: &[String], void: bool) -> Result<String, String> {
+        self.add_swept_blend_in(&BTreeMap::new(), Frame::default(), rail, sections, void)
+    }
+
+    /// As [`Definition::add_swept_blend`], evaluated with the type's parameter `values` and the project's axes `project` in the
+    /// family's ([`Definition::evaluate_in`]), as the modelling view shows the family.
+    pub fn add_swept_blend_in(
+        &mut self,
+        values: &BTreeMap<String, Val>,
+        project: Frame,
+        rail: &[String],
+        sections: &[String],
+        void: bool,
+    ) -> Result<String, String> {
+        if rail.is_empty() {
+            return Err("Pick the rail to blend along: one or more lines that meet end to end".into());
+        }
+        if sections.is_empty() {
+            return Err("Pick the sections to blend: two or more closed loops drawn square to the rail".into());
+        }
+        if rail.len() > super::MAX_NODES || sections.len() > super::MAX_NODES {
+            return Err(format!("A rail or the sections join at most {} curves", super::MAX_NODES));
+        }
+        let curve = |id: &String| self.is_curve(id);
+        if let Some(id) = rail.iter().chain(sections).find(|id| !curve(id)) {
+            return Err(format!("`{id}` is not a line: a swept blend's rail and sections are lines, polylines, splines or Beziers"));
+        }
+        if let Some(both) = sections.iter().find(|id| rail.contains(id)) {
+            return Err(format!("`{both}` is picked as both rail and section: draw the sections apart from the rail"));
+        }
+        let mut seen = BTreeSet::new();
+        if let Some(twice) = sections.iter().find(|id| !seen.insert(id.as_str())) {
+            return Err(format!("`{twice}` is picked twice: pick each curve of the sections once"));
+        }
+        let groups = super::chain::groups(sections, &self.here(values, project))?;
+        if let Some(g) = groups.iter().find(|g| !g.closed) {
+            return Err(match (g.curves.as_slice(), g.gap) {
+                ([one], _) => format!("`{one}` is open: a swept blend's sections are closed loops, so close it"),
+                (_, Some(gap)) => format!("A section doesn't close: {}. Join its ends to make a loop", gap.describe()),
+                _ => "A section doesn't close into a loop: a swept blend's sections are closed loops".into(),
+            });
+        }
+        if groups.len() < 2 || groups.len() > super::blend::MAX_SECTIONS {
+            return Err(super::blend::section_count(groups.len()));
+        }
+        let before = self.clone();
+        let operation = Operation::SweptBlend { path: rail.into(), sections: groups.into_iter().map(|g| g.curves.into()).collect() };
+        let id = self.push_form(if void { "Void swept blend" } else { "Swept blend" }, operation, void);
+        self.kept(before, vec![id.clone()], values, project).map(|_| id)
+    }
+
     /// Revit's Create Form from the curves selected, joined where they meet end to end ([`super::chain`]): one run of them
     /// extruded `depth` mm along its normal (closed, a solid; open, a surface), two or more lofted in the order selected. One
     /// open line alone makes none. Its id. Evaluated with no parameter values: see [`Definition::create_form_in`].
@@ -1009,6 +1067,9 @@ impl Definition {
                 Operation::Patch { chain } | Operation::Extrude { chain, .. } => chain.0.iter_mut().for_each(rename),
                 Operation::Sweep { path, section, .. } => {
                     path.0.iter_mut().chain(section.iter_mut().flat_map(|s| s.0.iter_mut())).for_each(rename)
+                }
+                Operation::SweptBlend { path, sections } => {
+                    path.0.iter_mut().chain(sections.iter_mut().flat_map(|s| s.0.iter_mut())).for_each(rename)
                 }
                 Operation::Loft { profiles } => profiles.iter_mut().flat_map(|c| c.0.iter_mut()).for_each(rename),
                 Operation::Revolve { profile, axis, .. } => {

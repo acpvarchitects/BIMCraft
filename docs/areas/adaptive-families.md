@@ -17,11 +17,12 @@ here is copied from Autodesk (the root rules).
 **Read, in order:** this page; `crates/core/src/adaptive/mod.rs` (the definition, `Host`, `Operation`, `Placement`, the
 evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
 local/project conversions), `adaptive/chain.rs` (curves joined into the chains forms are made of), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
-(sweeps and the profiles loaded for them), `adaptive/revolve.rs` (revolves), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
+(sweeps and the profiles loaded for them), `adaptive/blend.rs` (swept blends), `adaptive/revolve.rs` (revolves), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
 `adaptive/sample.rs` (the ready-made panels); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
 `adaptive_evaluate` in `commands.rs`; `Model::component_axes`, `adaptive_placement`, `adaptive_points` in `model.rs`. In the
-desktop: `adaptive_view.rs` (the modelling view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
-(placing and grips in a plan), and `editor/document.rs`, the family document every family opens as.
+desktop: `adaptive_view.rs` (the modelling view and its tools, the Forms panel's among them), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
+(placing and grips in a plan), and `editor/document.rs`, the family document every family opens as, with its ribbon (the
+Forms panel is `forms_panel`, and its Mode panel `form_tool_mode_panel`).
 
 **How the pieces talk.** The Family Editor edits a copy of the family, as all its tabs do, and makes it the project's with the
 `family` command on Load into Project; the modelling view's tools are pure edits of that copy's `Definition` (in the core, tested
@@ -51,9 +52,15 @@ point, the view's buttons by label).
    taking the window.
 2. Create > **Point Element**: click four points on the work plane. **Line**: click them in turn and the first again, closing
    a profile.
-3. **Create Form** > **Solid Form** with the profile selected. **Modify**: select the points (Ctrl adds) in the order they should
-   be numbered; on **Modify | Reference Points**, **Make Adaptive**. Drag a gizmo arrow to see the form follow.
-4. **Load into Project and Close**, then in a plan **Component** (CM) with the family: click its adaptive points in order;
+3. **Extrusion** (the Forms panel) with the profile selected. **Modify**: select the points (Ctrl adds) in the order they should
+   be numbered; on **Modify | Reference Points**, **Make Adaptive**. Drag a gizmo arrow to see the form follow. Four lines
+   drawn one by one round the points are the same profile; with nothing selected, Extrusion waits for them: click each, then
+   Enter.
+4. For the other forms: **Line** a rail and, on a Placement Plane square to it, a closed section round its start; select both
+   and **Sweep**. Or press **Sweep** with nothing selected, click the rail, Enter, click the section's lines, Enter. **Revolve**
+   takes a profile and its axis selected together, or the profile picked the same way, then a click on its axis; **Swept
+   Blend** a rail and two sections or more, the same.
+5. **Load into Project and Close**, then in a plan **Component** (CM) with the family: click its adaptive points in order;
    select the instance and drag its numbered grips.
 
 `samples/adaptive-panel.json` (the project's Load Family, then Edit Family; a family document's Insert > Load Family nests it, T6a) is a ready panel with four adaptive points on the family's axes (two raised), a warped
@@ -68,7 +75,8 @@ the modelling view and the tools below, another's a 3D preview. The window's tit
 and title bar name the family and its view. Its own ribbon has Revit's tabs, Create, Insert, View, Manage and Modify, and a
 contextual tab for the tool in hand or what is selected, as Revit names them ("Modify | Place Reference Point", "Modify | Place
 Lines", "Modify | Reference Points", "Modify | Lines", "Modify | Form", "Modify | Multi-Select"): Modify's panels with the
-selection's own; it comes up when it appears and goes back to the tab it came from. Its panels lay out as Revit's, and a tool
+selection's own; it comes up when it appears or changes, and when a tool of the Forms panel is picked up or takes its rail, and
+goes back to the tab it came from. Its panels lay out as Revit's, and a tool
 BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet"):
 
 - **Select** (Create, Modify, contextual): Modify.
@@ -80,7 +88,13 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
 - **Work Plane** (the same): **Set** picks the work plane in the view (as Placement Plane's Pick), **Show** draws it (tinted,
   with a grid); Viewer is greyed.
 - **Model**, **Datum** (Create): greyed (Component, Model Text, Level, Reference Plane).
-- **Form** (Create, and the contextual tab with lines selected): Create Form > Solid Form or Void Form.
+- **Forms** (Create, and the contextual tab with lines selected or one of its tools in hand), as a family that isn't adaptive
+  has it, with Patch and Loft where it has Blend: Extrusion, Patch, Loft, Sweep, Revolve, Swept Blend, and **Void Forms** >
+  Void Extrusion, Void Loft, Void Sweep, Void Revolve, Void Swept Blend (Patch has no void); the tool in hand is lit. Where
+  Revit has one Create Form for an adaptive family, which works out the form from what is selected, a tool for each form is a
+  choice of ours ([the study](../adaptive-revit-parity.md) §2.3). While one of them picks its curves, the contextual tab is
+  "Modify | Lines", in front even when the tool was picked up on Create, with a **Mode** panel: Finish (as Enter; its word in
+  context "mode", the end of picking, not a surface's finish) and Cancel.
 - **Test Placement** (Create, BIMCraft's own): Replay Instance, Capture Placement, Apply to Instance, Place Instance.
 - **Family** (Insert): Load Family, Save Family, Add to Favorites; **Import** greyed.
 - **Graphics**, **Windows** (View) and **Settings** (Manage): greyed.
@@ -99,8 +113,8 @@ What they ask for is done when the frame ends (`FamilyEditor::ask`, `family_aske
 palette shows what is selected with Revit's groups (Adaptive Component, Graphics, Identity Data; a type-selector box naming it),
 or the family itself; the Project Browser lists the family's views as the template has them (Ref. Level's plans, `{3D}`, the four
 elevations: only `{3D}` is drawn yet). The view fills the pane under its tab (whose × is **Close Family**: what was not loaded is
-forgotten), with a view control bar (Zoom to Fit), the Options Bar over it (the contextual tab's name; with lines selected, the
-depth Create Form extrudes), Undo and Redo in the title bar (and Ctrl+Z, Ctrl+Y) stepping through the document's own history
+forgotten), with a view control bar (Zoom to Fit), the Options Bar over it (the contextual tab's name; with lines selected and no
+other tool of the Forms panel in hand, or Extrusion in hand, the Depth it extrudes), Undo and Redo in the title bar (and Ctrl+Z, Ctrl+Y) stepping through the document's own history
 (`Draft`: a drag, a word typed or a dialog's visit is one step; the project's history is not touched), and the status bar saying what the tool
 asks for.
 
@@ -154,10 +168,35 @@ Its tools:
   points of a panel on a curved surface stand square to it each where it is; if all of them are adaptive already, they go back
   to reference points and the higher numbers close up (`make_adaptive`, `make_reference`).
 - **Spline Through Points**: a spline through the points selected, in the order selected, then selected itself (`add_spline`).
-- **Create Solid Form** and **Create Void Form**: the curves selected are joined where they meet end to end
-  ([chains](#chains)); one run of them is extruded `Depth` along its normal (closed, a solid; open, a surface), two or more
-  are lofted in the order selected (`create_form`); a spline is a profile as a polyline is, closed or open. One open line
-  alone makes no form.
+- **The Forms panel's tools** take curves (lines, polylines, splines, Beziers) and join those that meet end to end into runs,
+  whichever way each was drawn ([chains](#chains), `chain::groups`): four lines drawn one by one round a square are one
+  closed loop, built as the closed polyline through their points, and a spline is a profile as a polyline is, closed or open.
+- **Extrusion**, **Patch** and **Loft** (and Void Extrusion, Void Loft): the curves selected, in the order selected, made into
+  the form at once: Extrusion extrudes each run `Depth` (the Options Bar's) along its normal (closed, a solid; open, a surface,
+  which a void can't be), Patch spans each closed loop with a surface (a run that doesn't close is refused, saying where),
+  Loft runs through two runs or more in the order selected, all closed or all open (`add_extrusion_in`, `add_patch_in`,
+  `add_loft_in`). With no curve selected the tool waits, as the status bar says: a click on a curve picks it (again, lets it
+  go; points and forms aren't picked), Enter or Finish makes the form, Escape (over the view) or Cancel puts the tool down.
+- **Sweep** and **Swept Blend** (and their voids): of the curves selected, one open run is the rail, held, and the closed
+  loops stay picked as the section ([sweeps](#sweeps)) or the sections ([swept blends](#swept-blends)): one loop for a sweep,
+  two or more for a swept blend, make the form at once; else the tool asks for the rest, those picked. With no open run
+  selected, or more than one, the tool picks in two steps: the rail's curves (any selected are picked already), Enter, then
+  the section's (Swept Blend's sections'), Enter or Finish. An open section, which sweeps to a surface, is picked so: selected
+  with its rail, it would be a second open run. While the rest is picked the rail is drawn dashed in the selection's colour
+  and can't be picked again; Escape goes back to it, picked as it was.
+- **Revolve** (and Void Revolve): a profile and its axis selected together, one run of curves and one straight line apart from
+  it (a line, or an open polyline of two points), make the revolve at once about that line, as Revit's Create Form does. Two
+  lone lines, either of which could be the axis, or anything else, go in two steps: the profile's curves (any selected are
+  picked already), Enter, then a click on the axis, a straight line in the profile's plane, makes it, all the way round
+  ([revolves](#revolves)). Finish is greyed while it waits for the axis; Escape goes back to the profile.
+- Cancel puts the tool down, the rail (or the profile) it held and the curves it picked left selected, the rail first; a tool
+  of the Forms panel picked up while another is in hand takes back first what that one held.
+- Each is a tool in hand (`Draw::Form`: `adaptive_view::start_form`, `form_enter`, `form_escape`, `form_cancel`) that evaluates
+  the family with the type's values on the project's axes, as the view shows it. The form made is selected and the tool put down, one
+  step of the document's history; one that can't be made leaves everything as it was and the status bar says why, in the
+  core's words: made at once, the selection as it was and the tool put down; picked, the tool still in hand to pick again. A
+  rail the tool holds loses the curves Undo takes away, and with none left the tool asks for it again. The window no longer
+  calls `create_form`, which stays in the core for Rune.
 - **Modify** selects the highlighted candidate on a click. Ctrl or Shift toggles it in the selection. Where several elements overlap,
   Tab steps through the points and then the lines in order of distance from the pointer, followed by forms from front to back at that pixel.
   The candidate chosen with Tab stays highlighted while the same elements remain under the pointer, even if their order changes.
@@ -193,7 +232,8 @@ Delete deletes them all. A row another one selected ties to a family parameter s
 operation changed in the first's relationship is its own. A name, a number, a host and where each stands stay each one's own.
 Below it, **All elements and the test placement**
 lists every element with the same fields, the test placement's frames, and what the evaluation says; that is where a relationship
-the tools don't make yet (a point on a form's face by index, an intersection, a Bezier, a sweep) is set, and where **Loaded
+the tools don't make yet (a point on a form's face by index, an intersection, a Bezier, a sweep of a loaded profile, a
+revolve's start and end angles) is set, and where **Loaded
 profiles** lists the profiles loaded for sweeps, each with Unload, and loads a section of the steel catalogue by its name
 ([sweeps](#sweeps)). A family that isn't adaptive yet offers there Make this family adaptive and the
 [ready-made panels](#ready-made-panels). What is under the pointer is the
@@ -365,12 +405,18 @@ masses, points on their nodes and Repeat (`adaptive/divided_tests.rs`). Then, on
 (`adaptive/spline_tests.rs`), smooth lofts and surfaces of more than four points, sweeps of loaded profiles
 (`adaptive/frame_tests.rs`), divided surfaces across a run of faces, curved ones included, and the six-point, nine-point and
 framed panels (`adaptive/curved_tests.rs`), new adaptive points oriented to their host, and three Orients to options of our own
-(`adaptive/orients_tests.rs`).
+(`adaptive/orients_tests.rs`). Then, on 2026-12-22: forms of curves joined where they meet end to end ([chains](#chains),
+`adaptive/chain_tests.rs`), sweeps of a section drawn in the family (`adaptive/section_tests.rs`), revolves
+(`adaptive/revolve_tests.rs`), swept blends ([swept blends](#swept-blends), `adaptive/blend_tests.rs`), and, by choice, the
+Forms panel in place of Create Form: Extrusion, Patch, Loft, Sweep, Revolve, Swept Blend and their voids, of curves selected
+or picked (`tests/adaptive_modelling.rs`). These forms are still to try by hand in the window.
 
 Next: the order of work in [adaptive-revit-parity.md](../adaptive-revit-parity.md), the study of how Revit does it (with its
 defaults, observed in Revit 2025) and where each tool here differs. What is left of step 1: Mirrored and Flipped, and dragging shape handles in a project;
-then the family editor's space, Create Form, the 3D control, placing
-in the project, and the rest of step 6: divided paths, and what [divided surfaces](#divided-surfaces) don't do yet.
+then the family editor's space; of the forms (step 3), the extrusion's height dragged and Modify | Form; the 3D control, placing
+in the project, and the rest of step 6: divided paths, and what [divided surfaces](#divided-surfaces) don't do yet. Gaps of the
+forms: Patch and Loft show Filled Region's and Blend's icons, having none of their own; a swept blend's sections are closed
+loops only.
 
 ## Frame convention
 
@@ -441,8 +487,8 @@ A point is hosted on a spline as on any line (`add_hosted_point`): its parameter
 polyline's does, and its lengths are measured along 32 pieces a span; its tangent turns smoothly through the points. It is
 drawn and built from 8 pieces a span (`SPLINE_STEPS`), fewer on a long one, so no spline is drawn with more than 256 points,
 an open one's last point counted (`spline::steps`, `MAX_SAMPLES`): a closed spline of 256 points capped by Patch or Extrude is a
-loop of 256 points, not 2048, and an open one through 33 points is cut into 7 pieces a span, 225 points. Create Form
-takes splines as profiles, and a loft through three or more runs smoothly from one to the next ([geometry](#geometry-and-topology));
+loop of 256 points, not 2048, and an open one through 33 points is cut into 7 pieces a span, 225 points. The Forms panel's
+tools take splines as profiles, and a loft through three or more runs smoothly from one to the next ([geometry](#geometry-and-topology));
 a sweep may run along one ([sweeps](#sweeps)). In JSON a spline is `{"kind": "spline", "points": ["p1", "p2", "p3"], "closed":
 false}`; `Definition::add_spline` makes one, named Spline or Closed spline, as Spline Through Points does in the window.
 
@@ -452,7 +498,8 @@ A form is made of a chain of curves (`Chain`, `adaptive/chain.rs`): one curve's 
 splines and Beziers that meet end to end, so four lines drawn round a rectangle are one closed profile, as Revit's Create Form
 takes them. In JSON a chain of one curve is its id, as before chains (`"chain": "outline"`), and of several a list
 (`"chain": ["l1", "l2", "l3", "l4"]`); either reads, and one id is written as a string. Extrude's and Patch's `chain`, each of
-Loft's `profiles`, Sweep's `path` and its `section` ([sweeps](#sweeps)) and Revolve's `profile` ([revolves](#revolves)) is a chain. A chain of one curve is that curve as it is, so forms from before chains
+Loft's `profiles`, Sweep's `path` and its `section` ([sweeps](#sweeps)), Swept Blend's `path` and each of its `sections`
+([swept blends](#swept-blends)) and Revolve's `profile` ([revolves](#revolves)) is a chain. A chain of one curve is that curve as it is, so forms from before chains
 build exactly the meshes they did (`chain_tests::forms_of_one_curve_each_build_the_meshes_they_built_before`).
 
 The curves are joined where the family is evaluated (`chain::join`), since their ends move with its parameters and placement.
@@ -472,7 +519,7 @@ back with the evaluation's error when it fails: `Definition::add_extrusion(curve
 ("Patch"; an open one is refused with its gap), `add_loft(curves, void)` a loft through two runs or more, all closed or all
 open ("Loft", "Void loft"). `create_form` is built on them. Each evaluates with no parameter values; its `_in` twin
 (`add_extrusion_in(values, project, …)`, `add_patch_in`, `add_loft_in`, `add_sweep_section_in`, `add_revolve_in`,
-`create_form_in`) evaluates with the type's values and the project's axes, as the modelling view does, so curves through points
+`add_swept_blend_in`, `create_form_in`) evaluates with the type's values and the project's axes, as the modelling view does, so curves through points
 a parameter places can be made into forms.
 
 An open chain extruded is a surface: a side of two triangles a segment, no caps. Given no direction it goes square to the plane
@@ -481,16 +528,17 @@ to it, up from a level work plane.
 
 ## Geometry and topology
 
-Patch triangulates a closed simple chain. Extrude translates the original 3D boundary and its cap: it does **not** flatten a warped boundary. A four-point chain whose corners lie more than 0.01 mm off the plane that best fits them (`WARP_TOL`), and that is convex seen square to that plane, is a warped panel: Patch, and each cap of Extrude, is the surface its corners span straight both ways (a bilinear patch, a hyperbolic paraboloid), cut into 8 by 8 cells (`WARP_STEPS`), so a twisted panel shows no crease along a diagonal. Its corners stay the placed points, its first vertices in their order, and Extrude's sides follow its edges. Any other chain, a flat or barely warped four-point one too, keeps the triangles it had. Default extrusion direction is the smallest-eigenvalue covariance normal of the boundary, with deterministic positive Z/Y/X sign, turned to the side of the profile's loop that the family's own points give it (`geometry::sense`, `Evaluation::senses`): if the family's extrusion goes the way its points wind (to the side from which they run counter-clockwise), a placed one goes the way the placed points wind, and if not, against it. So the sample panel, whose points run counter-clockwise seen from above and which thickens upward, thickens out of a mass when its points are clicked counter-clockwise seen from outside, on any face, and into it when they are clicked the other way round. An instance saved before this rule keeps its points, and may now extrude to the other side of them. Callers can supply an explicit direction, which is kept. Clockwise and counterclockwise rings produce consistent directed edges.
+Each chain is joined into one curve before a form is built of it ([chains](#chains)), so a loop of four lines is built here as
+the closed polyline through their points. Patch triangulates a closed simple chain. Extrude translates the original 3D boundary and its cap: it does **not** flatten a warped boundary. A four-point chain whose corners lie more than 0.01 mm off the plane that best fits them (`WARP_TOL`), and that is convex seen square to that plane, is a warped panel: Patch, and each cap of Extrude, is the surface its corners span straight both ways (a bilinear patch, a hyperbolic paraboloid), cut into 8 by 8 cells (`WARP_STEPS`), so a twisted panel shows no crease along a diagonal. Its corners stay the placed points, its first vertices in their order, and Extrude's sides follow its edges. Any other chain, a flat or barely warped four-point one too, keeps the triangles it had. Default extrusion direction is the smallest-eigenvalue covariance normal of the boundary, with deterministic positive Z/Y/X sign, turned to the side of the profile's loop that the family's own points give it (`geometry::sense`, `Evaluation::senses`): if the family's extrusion goes the way its points wind (to the side from which they run counter-clockwise), a placed one goes the way the placed points wind, and if not, against it. So the sample panel, whose points run counter-clockwise seen from above and which thickens upward, thickens out of a mass when its points are clicked counter-clockwise seen from outside, on any face, and into it when they are clicked the other way round. An instance saved before this rule keeps its points, and may now extrude to the other side of them. Callers can supply an explicit direction, which is kept. Clockwise and counterclockwise rings produce consistent directed edges.
 
 A closed polyline of more than four points that doesn't lie in one plane, and has four corners that stand out (each turning at least 20 degrees and twice as much as any other point) whose opposite sides have as many points, as the border of a six- or a nine-point panel has, is the curved surface its four sides span (a Coons patch, each segment cut into 8, fewer on a loop of more than 8 points so the rim has about 64: `warped_loop`, `coons`), for Patch and for each cap of Extrude; a loop without such corners keeps its flat triangulation, and so does one whose surface would pass the per-mesh budget (for Extrude, half of it, since it has two caps).
 
 Loft connects an ordered series of 2 to 64 open or closed profiles (`MAX_LOFT_PROFILES`: Loft refuses more, and
 the evaluation fails such a form before joining any, so a file an older version saved with one still reads); all must agree on closure. Every profile is sampled at the union of their parameters (a polyline's corners, a spline's 8 pieces a span or fewer, a Bezier's 64), so unequal profile corners are kept; correspondence is parameter-based, not geometric matching. The union holds at most 256 parameters (`MAX_SAMPLES`): two splines through the same number of points always fit, but splines through different numbers can pass it together (through 18 and 17 points, 257), and such a loft is refused. Between profiles that are all splines, three or more, the rows run along the spline through the profiles, so the loft is smooth both ways; between others they run straight. Where a cell between two profiles is twisted (its middle more than `WARP_TOL` off the diagonal its two triangles fold along) or a closed loft's end loop isn't flat, the loft is cut finer, 8 pieces each way (`WARP_STEPS`): a loft between two straight lines of a warped cell is then the curved surface a four-point panel spans, with no crease, and a closed loft's ends are the surfaces their four corners span (`loop_corners`, `coons`). A loft that can't be built so (an end loop without four corners) is built as before, ruled, its ends flat. A flat loft between two straight lines stays two triangles, and a closed loft is capped either way.
 
-The actual kernel is BIMCraft's polygonal triangulation and BSP subtraction, not analytic B-rep. A closed profile must be simple and have nonzero area in its best-fit projection; folds or crossings in that projection are rejected with a diagnostic. Warped boundaries passing that check are supported. Closed meshes validate nonzero volume and two opposite directed uses per edge. Arbitrary global 3D self-intersection of a loft or swept form is not certified; split complicated profiles into simpler explicit forms and inspect them. There are no analytic NURBS faces here.
+The actual kernel is BIMCraft's polygonal triangulation and BSP subtraction, not analytic B-rep. A closed profile must be simple and have nonzero area in its best-fit projection; folds or crossings in that projection are rejected with a diagnostic. Warped boundaries passing that check are supported. Closed meshes validate nonzero volume and two opposite directed uses per edge. Arbitrary global 3D self-intersection of a loft, a sweep, a swept blend or a revolve is not certified; split complicated profiles into simpler explicit forms and inspect them. There are no analytic NURBS faces here.
 
-A host reference is owner node ID + mesh connectivity token + native triangle/edge/vertex index. The token survives coordinate flex and rejects connectivity changes. A four-point profile flexed from flat to warped, or back, changes connectivity (its two triangles become the 8 by 8 cells), so a host on its mesh is rejected there. Face coordinates are barycentric on a triangle; edges include triangulation diagonals, in sorted vertex-pair order. Vertex and edge normals average incident triangle area normals. Their auxiliary triangles never become independent model elements. Topology tokens and counts are shown under Evaluation and host references; `adaptive_evaluate` returns full indexed meshes. Hidden forms retain geometry for hosts. Appearance affects rendering; voids require closed solids and use the native CSG kernel. A failed cut is diagnosed and preceding geometry is retained atomically. As in traditional families, plan outlines retain their uncut footprint after CSG.
+A host reference is owner node ID + mesh connectivity token + native triangle/edge/vertex index. The token survives coordinate flex and rejects connectivity changes. A four-point profile flexed from flat to warped, or back, changes connectivity (its two triangles become the 8 by 8 cells), so a host on its mesh is rejected there. A revolve's connectivity may change too when a parameter changes its turn or how far its profile reaches from the axis, since its steps follow them ([revolves](#revolves)), and a swept blend's when a parameter moves a section past a station of the rail, onto one or off it, or reshapes them so that their seams and corners fall on other points of its rings or its caps are cut otherwise ([swept blends](#swept-blends)). A point hosted on such a form then says `topology changed; select its subelement again`. Face coordinates are barycentric on a triangle; edges include triangulation diagonals, in sorted vertex-pair order. Vertex and edge normals average incident triangle area normals. Their auxiliary triangles never become independent model elements. Topology tokens and counts are shown under Evaluation and host references; `adaptive_evaluate` returns full indexed meshes. Hidden forms retain geometry for hosts. Appearance affects rendering; voids require closed solids and use the native CSG kernel. A failed cut is diagnosed and preceding geometry is retained atomically. As in traditional families, plan outlines retain their uncut footprint after CSG.
 
 Direction Intersection takes two explicit frame axes, tests a unique intersection and optionally forward rays, and reports parallel or skew directions. It never infers relationships from proximity.
 
@@ -553,7 +601,50 @@ closed section keeps a loaded profile's rules (3 to 256 points, an area, not cro
 profile does; an open one, of 2 to 256 points that don't cross, sweeps to a surface, two triangles between each two of its
 points from station to station and no caps (`sweep::sweep_open`), and can't be a void. A section is never resampled: one drawn
 with more than 256 points is refused, saying so. The edit is `Definition::add_sweep_section(rail, section, void)` ("Sweep",
-"Void sweep"), evaluated as it is made and taken back with the evaluation's error; tests in `adaptive/section_tests.rs`.
+"Void sweep"), evaluated as it is made and taken back with the evaluation's error; tests in `adaptive/section_tests.rs`. In the
+window it is the Forms panel's Sweep, the rail and the section selected together or picked one after the other
+([modelling](#modelling-as-in-revit)). A swept blend reads each of its sections the same way (`sweep::section_of`, which names
+the section in its messages and gives where it was read, a `Reading`: the axes it is read in, at the nearer end of the piece
+of the rail it is square to, that piece and its foot on it, the point of the piece nearest its middle;
+`sweep::section_on` reads one on a piece given, as an end section at a turn of the rail is: [swept blends](#swept-blends)).
+
+## Swept blends
+
+A swept blend (`Operation::SweptBlend {path, sections}`, `adaptive/blend.rs`) is Revit's Swept Blend: two or more closed
+chains of curves (`sections`, [chains](#chains)) drawn in the family square to one open chain (`path`, the rail), the form
+blending from each section into the next along it. In JSON `{"kind": "swept_blend", "path": "rail", "sections": [["a1", "a2",
+"a3", "a4"], ["b1", "b2", "b3", "b4"]]}`. Each section is read as a sweep reads one drawn in the family ([sweeps](#sweeps),
+`sweep::section_of`): in 2D, in the axes the sweep stands its profile in at the nearer end of the piece of the rail it stands
+on, square to that piece within `SQUARE_TOL`. It stands where it is drawn, at its foot, the point of the piece nearest its
+middle: at a station of the rail when its foot is within `JOIN_TOL` of one, else between two, the rail cut there, so a straight
+rail of two points takes a section in its middle as it is drawn (its points [across, up] are the same measured from the
+station or from its foot, both on the piece). The sections are taken in the order of their feet along the rail, whatever order
+they are listed in, and the form runs from the first to the last: any rail beyond them isn't swept. Two sections at one point
+of the rail are refused, saying to draw them apart along it; so is a section beyond the end of the piece it is square to (all
+of it more than `JOIN_TOL` past it), saying how far, rather than moved onto the rail. An end section at a turn of the rail
+is read square to the piece the blend runs along, the first's the piece after the turn and the last's the one before; drawn
+square to the other, it is refused, saying where the turn is. A rail that can't be swept along (turning back on itself or
+too sharply to be mitred) is named as the swept blend's, with the point where it does.
+
+Each section is laid counter-clockwise and resampled by its length to as many points as the others, from its seam (where the
+ray along its x from the middle of its area last leaves it; where the ray leaves no side, as a C opening along it, the first
+corner counter-clockwise from the ray seen from the middle, so a section that is its own mirror image across the ray starts at
+the same one of its two tips wherever it was drawn from), each corner kept as one of its points. When every section's seam
+and corners are as many points as the others', they share where those fall, so corners blend into corners and a rectangle into
+a rectangle has flat sides; otherwise, as a square into an octagon, the sides between corners are ruled and may twist. A ring
+has twice as many points as the most corners a section has (its seam counted), at least 16, in eights, fewer only where the
+rail's stations would pass the geometry budget (refused where even that is too few for the corners). Between two sections each station's ring is blended point by point
+by the distance along the rail and stood as a sweep stands its profile, mitred where the rail turns; a section at a station
+between the ends stands as a sweep stands its profile there, one between two stations where it was read, at its foot; the end
+sections stand where they were read and are capped, so a swept blend is always a solid (`void`, a void).
+
+A swept blend has 2 to 16 sections (`blend::MAX_SECTIONS`), checked when it is made and when it is built, as a loft's
+profiles are: `Definition::check` refuses fewer than two, a curve that is both rail and section, or one in two sections, and a
+file holding more than 16 still reads, the form showing the error. A closed rail, an open section, or one not square to the
+rail is refused where the family is evaluated, saying which. The edit is `Definition::add_swept_blend(rail, sections, void)`
+("Swept blend", "Void swept blend"; `add_swept_blend_in` with the type's values), the sections split into the runs that meet
+(`chain::groups`), evaluated as it is made and taken back with the evaluation's error; a copy runs along the copied curves.
+In the window it is the Forms panel's Swept Blend ([modelling](#modelling-as-in-revit)). Tests in `adaptive/blend_tests.rs`.
 
 ## Revolves
 
@@ -573,7 +664,9 @@ segment along the axis turns into nothing. A closed profile makes a solid: all t
 first ring; part of the way, flat caps close both ends. An open one makes a surface, or a solid when both its ends lie on the
 axis and it turns all the way round (a vase's half-section). A void needs a closed solid. `Definition::check` refuses a curve
 that is both profile and axis. The edit is `Definition::add_revolve(profile, axis, void)` ("Revolve", "Void revolve"), all the
-way round, evaluated as it is made and taken back with the evaluation's error; tests in `adaptive/revolve_tests.rs`.
+way round, evaluated as it is made and taken back with the evaluation's error; tests in `adaptive/revolve_tests.rs`. In the
+window it is the Forms panel's Revolve ([modelling](#modelling-as-in-revit)); `start` and `end` are typed in All elements and
+the test placement.
 
 ## Context capture and propagation
 
@@ -587,6 +680,8 @@ An adaptive component (frames of its own, or its family's test placement) is pla
 
 `adaptive_evaluate {id}` returns the containing family, definition, exact placement, raw instance parameter overrides, selected type and evaluation with fully resolved parameters. `Evaluation::replay` uses the saved resolved parameters and frames for standalone reproduction. The ordered results and diagnostics identify node, error code, dependency path and cause; valid independent and upstream results survive missing dependencies, cycles and geometric failures. Structural invalidity is previewable while editing, but a committed definition must have unique IDs/numbers, existing dependencies and no cycles. Failed geometric instance placements remain saveable and reopenable.
 
-Limits: 1024 nodes, dependency depth 128, polyline and spline up to 256 points, 64 loft sections, 32 loaded profiles of 16 loops of 256 points and 512 in all, 256 correspondence samples, per-mesh 4096 vertices/20000 triangles and per-evaluation 400000 triangles. Frames must be finite, orthonormal and within the coordinate budget. New projects use file format 19 so older builds cannot silently discard adaptive definitions; existing projects migrate with empty adaptive fields.
+Limits: 1024 nodes, dependency depth 128, polyline and spline up to 256 points, a chain of 1 to 1024 curves, each named once, built with at most 1024 points (`MAX_CHAIN_POINTS`), 64 loft sections, 16 swept blend sections, a sweep's drawn section of up to 256 points, 32 loaded profiles of 16 loops of 256 points and 512 in all, 256 correspondence samples, per-mesh 4096 vertices/20000 triangles and per-evaluation 400000 triangles. Frames must be finite, orthonormal and within the coordinate budget.
+
+Projects have held adaptive definitions since file format 18, the Family Editor's: a build that reads only up to 17 refuses such a file as newer rather than dropping them, and a file of 17 or before reads with none. The forms' newer shapes came within format 21 and need no step for an older file, but a build from before them doesn't know them: a chain of several curves, written as a list (`"chain": ["l1", "l2", "l3", "l4"]`, [chains](#chains)), a sweep's `section`, a revolve and a swept blend (`"kind": "revolve"`, `"swept_blend"`). Such a build refuses a project or a family file holding one with a serde error (a list where it reads one id, an unknown variant or field), not "saved by a newer BIMCraft". A form of one curve is written as it always was, so a family with none of them still opens there, though an extrusion of an open curve, a surface here, is an error there.
 
 The initial scope deliberately has no graph editor, nested adaptive families, live cross-instance constraints or analytic host surfaces. Future editing must continue using this canonical definition rather than adding a disconnected geometry recipe.

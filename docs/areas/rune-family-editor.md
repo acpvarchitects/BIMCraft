@@ -604,7 +604,9 @@ button of the ribbon with the same key.
     now also for a symbol selected alone, which the dialog takes), and for a reference line or plane that can turn Rotation (`family-tool-pivot`
     and, with a pivot, `family-remove-pivot`).
   - **An adaptive family's modelling view** ({3D}) has its own panels (`ribbon/modelling.rs`, as egui's `draw_panel`, `work_plane_panel`,
-    `form_panel` and `test_placement_panel`), and only while it is shown (`FamilyDoc::modelling`): the family's plan and elevations are
+    `form_panel` and `test_placement_panel` were; egui's Form panel is now `forms_panel`, a tool for each form, with
+    `form_tool_mode_panel`'s Finish and Cancel while one picks its curves, where Rune still has Create Form's Solid Form and Void
+    Form), and only while it is shown (`FamilyDoc::modelling`): the family's plan and elevations are
     views like any other, where Reference Plane, the dimensions, Component, Move and the rest work, so they keep the ordinary Create and
     Modify (Manage is the family's: it drops Make Family Adaptive once the family is adaptive, whatever view is shown). Select's Modify is the
     modelling view's tool (`family-adaptive-modify`); Create has Draw (Line, Point Element), Work Plane (Set, Show), Form (Solid Form, Void

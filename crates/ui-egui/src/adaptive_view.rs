@@ -1,6 +1,7 @@
 //! The Family Editor's adaptive modelling view, as Revit's: a 3D view over a work plane where Point places reference points
 //! (on a line, hosted on it), Line draws through points (a click on the first closes the profile), Make Adaptive numbers the
-//! points selected in the order it is pressed, and Create Form makes a solid or a void of the profiles selected. A point
+//! points selected in the order it is pressed, and the Forms panel's tools (Extrusion, Patch, Loft, Sweep, Revolve, Swept
+//! Blend and their voids) make a form of the curves selected or picked (`start_form`). A point
 //! selected shows a move gizmo: a drag of an arrow moves it along that axis, a drag of the point parallel to the work plane through its original position. The view
 //! orbits, pans and zooms as the 3D view does. Every edit changes the family's canonical definition (`adaptive::Definition`,
 //! its edits in `adaptive/edit.rs`); Undo here steps back through this editor's edits, and Apply or OK makes the family the
@@ -9,7 +10,7 @@ use crate::lang::t;
 use crate::orbit::{Cube, Input, Orbit};
 use crate::style::pal;
 use bimcraft_core::adaptive::{
-    Definition, Evaluated, Evaluation, Frame, Host, Operation, Picked, Plane, PointType, Show, WorkPlane, gizmo_end,
+    Definition, Evaluated, Evaluation, Frame, Group, Host, Operation, Picked, Plane, PointType, Show, WorkPlane, chain, gizmo_end,
 };
 use bimcraft_core::family::{CENTER_FRONT_BACK, CENTER_LEFT_RIGHT, PlaneRef, Planes, REF_LEVEL, Val};
 use bimcraft_core::view3d::{AZIMUTH, Camera, ELEVATION, P3};
@@ -35,6 +36,33 @@ pub(crate) enum Draw {
         centre: P3,
         start: Option<P3>,
     },
+    /// A tool of the Forms panel, `void` for its void, picking curves: the ones picked are the selection. A staged one (Sweep,
+    /// Revolve, Swept Blend) holds in `first` the rail (Revolve's profile) once Enter has taken it, or it was started with it
+    /// selected ([`start_form`]).
+    Form {
+        form: Form,
+        void: bool,
+        first: Option<Vec<String>>,
+    },
+}
+
+/// What a tool of the Forms panel makes of the curves picked (`Definition::add_extrusion_in` and the others).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    Extrusion,
+    Patch,
+    Loft,
+    Sweep,
+    Revolve,
+    SweptBlend,
+}
+
+impl Form {
+    /// Whether it takes its curves in two steps: the rail (Revolve's profile) first, then the section or sections (Revolve's
+    /// axis, clicked).
+    fn staged(self) -> bool {
+        matches!(self, Form::Sweep | Form::Revolve | Form::SweptBlend)
+    }
 }
 
 /// The candidates the tool handles on a click. Other clicks fall through to its work plane.
@@ -43,6 +71,10 @@ fn takes(tool: &Draw, hit: &Picked) -> bool {
         Draw::Modify => true,
         Draw::Point => matches!(hit, Picked::Point(_) | Picked::Curve(_, _)),
         Draw::Line(_) | Draw::Move { .. } | Draw::Rotate { .. } => matches!(hit, Picked::Point(_)),
+        // Curves, but not the rail (or the profile) already taken.
+        Draw::Form { first, .. } => {
+            matches!(hit, Picked::Curve(id, _) if first.as_ref().is_none_or(|taken| !taken.contains(id)))
+        }
     }
 }
 
@@ -90,7 +122,7 @@ pub(crate) struct Modeller {
     drag: Option<Drag>,
     /// How the view turns, pans and zooms: the project's 3D view's navigation (`Orbit::navigate`), in the view's points.
     pub(crate) nav: Orbit,
-    /// The solid or void Create Form makes: its depth, mm.
+    /// How deep Extrusion and Void Extrusion extrude, mm: the Options Bar's Depth.
     pub(crate) depth: f64,
     /// Where Point Element and Line draw: Revit's Placement Plane, Ref. Level to begin with.
     pub(crate) work_plane: WorkPlane,
@@ -250,20 +282,160 @@ pub(crate) fn make_adaptive(d: &mut Definition, points: &[String]) {
     }
 }
 
-/// Create Form, a solid or a `void`, from the lines selected, `m.depth` deep, with the type's `values` on `project` as the view
-/// shows them; it is selected after. What went wrong, if it did.
-pub(crate) fn create_form(
+/// A tool of the Forms panel picked up, `void` for its void (Patch has none), `d` evaluated with the type's `values` on
+/// `project` as the view shows it. Extrusion, Patch and Loft make their form of the curves selected at once, in the order
+/// selected. Sweep and Swept Blend take the one open run of curves selected as the rail, held, the closed loops staying picked
+/// as sections: Sweep with one loop, and Swept Blend with two or more, make their form at once. Revolve makes its form at once
+/// of one run of curves selected and one straight line apart from it, its axis. Otherwise the tool waits for its curves, those
+/// selected picked already. A tool of the Forms panel in hand gives what it holds back to the selection first, so picking
+/// another loses nothing. The form made is selected after; one that can't be made leaves the selection as it was and the tool
+/// put down, and the error says why.
+pub(crate) fn start_form(
     d: &mut Definition,
     m: &mut Modeller,
     values: &BTreeMap<String, Val>,
     project: Frame,
-    lines: &[String],
+    form: Form,
     void: bool,
 ) -> Result<(), String> {
+    let void = void && form != Form::Patch;
+    form_cancel(m);
+    let r = d.evaluate_in(values, &d.preview, project);
+    let lines: Vec<String> =
+        m.selection.iter().filter(|id| matches!(r.values.get(id.as_str()), Some(Evaluated::Curve { .. }))).cloned().collect();
+    let mut picked = lines.clone();
+    let mut first = None;
+    let mut axis = None;
+    let at_once = match form {
+        _ if lines.is_empty() => false,
+        Form::Extrusion | Form::Patch | Form::Loft => true,
+        // A profile and its axis selected together: one run of curves, and one straight line apart from it. Two lone lines, either
+        // of which could be the axis, wait for the profile picked.
+        Form::Revolve => {
+            let groups = chain::groups(&lines, &r).unwrap_or_default();
+            let lone = |g: &Group| matches!(g.curves.as_slice(), [id] if straight(&r, id));
+            match groups.as_slice() {
+                [a, b] if lone(a) != lone(b) => {
+                    let (profile, line) = if lone(a) { (b, a) } else { (a, b) };
+                    first = Some(profile.curves.clone());
+                    axis = line.curves.first().cloned();
+                    picked.clear();
+                    true
+                }
+                _ => false,
+            }
+        }
+        Form::Sweep | Form::SweptBlend => {
+            let groups = chain::groups(&lines, &r).unwrap_or_default();
+            let open: Vec<&Group> = groups.iter().filter(|g| !g.closed).collect();
+            let sections = groups.len() - open.len();
+            match open.as_slice() {
+                [rail] => {
+                    picked.retain(|id| !rail.curves.contains(id));
+                    first = Some(rail.curves.clone());
+                    (form == Form::Sweep && sections == 1) || (form == Form::SweptBlend && sections >= 2)
+                }
+                _ => false,
+            }
+        }
+    };
+    m.picking_plane = false;
+    m.tool = Draw::Form { form, void, first };
+    let before = std::mem::replace(&mut m.selection, picked);
+    if !at_once {
+        return Ok(());
+    }
+    make_form(d, m, values, project, axis.as_deref()).inspect_err(|_| {
+        m.selection = before;
+        m.tool = Draw::Modify;
+    })
+}
+
+/// Whether curve `id` is a straight line as `r` evaluates it: a line, or an open polyline of two points.
+fn straight(r: &Evaluation, id: &str) -> bool {
+    matches!(r.values.get(id), Some(Evaluated::Curve { curve }) if !curve.closed && !curve.bezier && !curve.spline && curve.controls.len() == 2)
+}
+
+/// Cancel in a tool of the Forms panel: the tool put down, what it picked left selected, after the rail (or Revolve's profile)
+/// it holds.
+pub(crate) fn form_cancel(m: &mut Modeller) {
+    if let Draw::Form { first: Some(held), .. } = std::mem::replace(&mut m.tool, Draw::Modify) {
+        m.selection.retain(|id| !held.contains(id));
+        m.selection.splice(0..0, held);
+    }
+}
+
+/// The form of the tool of the Forms panel in hand made of the curves picked, after the rail (or Revolve's profile) held in
+/// `first`, Revolve's about the line `axis`: selected after, and the tool put down. One that can't be made changes nothing, and
+/// the error says why.
+fn make_form(
+    d: &mut Definition,
+    m: &mut Modeller,
+    values: &BTreeMap<String, Val>,
+    project: Frame,
+    axis: Option<&str>,
+) -> Result<(), String> {
+    let Draw::Form { form, void, first } = &m.tool else { return Ok(()) };
+    let (form, void, first) = (*form, *void, first.clone().unwrap_or_default());
+    let picked = m.selection.clone();
     let before = d.clone();
-    let id = d.create_form_in(values, project, lines, m.depth, void).inspect_err(|_| *d = before)?;
-    m.selection = vec![id];
-    Ok(())
+    let made = match (form, axis) {
+        (Form::Extrusion, _) => d.add_extrusion_in(values, project, &picked, m.depth, void),
+        (Form::Patch, _) => d.add_patch_in(values, project, &picked),
+        (Form::Loft, _) => d.add_loft_in(values, project, &picked, void).map(|id| vec![id]),
+        (Form::Sweep, _) => d.add_sweep_section_in(values, project, &first, &picked, void).map(|id| vec![id]),
+        (Form::SweptBlend, _) => d.add_swept_blend_in(values, project, &first, &picked, void).map(|id| vec![id]),
+        (Form::Revolve, Some(axis)) => d.add_revolve_in(values, project, &first, axis, void).map(|id| vec![id]),
+        (Form::Revolve, None) => return Ok(()),
+    };
+    match made {
+        Ok(made) => {
+            m.selection = made;
+            m.tool = Draw::Modify;
+            Ok(())
+        }
+        Err(e) => {
+            *d = before;
+            Err(e)
+        }
+    }
+}
+
+/// Enter, or Finish, in a tool of the Forms panel: the curves picked taken as the rail (Revolve's profile), the tool then
+/// asking for the rest; else the form made of them, as [`start_form`] makes it. Nothing picked, nothing happens.
+pub(crate) fn form_enter(d: &mut Definition, m: &mut Modeller, values: &BTreeMap<String, Val>, project: Frame) -> Result<(), String> {
+    let Draw::Form { form, first, .. } = &mut m.tool else { return Ok(()) };
+    if m.selection.is_empty() {
+        return Ok(());
+    }
+    if form.staged() && first.is_none() {
+        *first = Some(std::mem::take(&mut m.selection));
+        return Ok(());
+    }
+    // Revolve's axis is clicked.
+    if *form == Form::Revolve {
+        return Ok(());
+    }
+    make_form(d, m, values, project, None)
+}
+
+/// Escape in a tool of the Forms panel: from what comes after the rail (or Revolve's profile) back to it, picked again; else
+/// the tool put down, what it picked staying selected.
+pub(crate) fn form_escape(m: &mut Modeller) {
+    if let Draw::Form { first: first @ Some(_), .. } = &mut m.tool {
+        m.selection = first.take().unwrap_or_default();
+    } else {
+        m.tool = Draw::Modify;
+    }
+}
+
+/// What a tool of the Forms panel came to in the view, for the status bar (the family document reads it): the error, or
+/// nothing wrong.
+fn said(ui: &Ui, done: Result<(), String>) {
+    ui.ctx().data_mut(|w| match done {
+        Ok(()) => w.insert_temp(egui::Id::new("adaptive-view-fine"), true),
+        Err(e) => w.insert_temp(egui::Id::new("adaptive-view-problem"), e),
+    });
 }
 
 /// Delete: what is selected, with what depends on it.
@@ -281,6 +453,20 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
         Draw::Modify => msg!(
             "Click to select, Tab for what's underneath, Ctrl adds; box: left to right inside, right to left touching; drag a point or arrow to move; Shift+middle orbits."
         ),
+        Draw::Form { form: Form::Revolve, first: Some(_), .. } => {
+            msg!("Click the axis, a straight line in the profile's plane; Escape goes back to the profile.")
+        }
+        Draw::Form { form: Form::Sweep, first: Some(_), .. } => {
+            msg!("Pick the section's curves, then press Enter or Finish; Escape goes back to the rail.")
+        }
+        Draw::Form { form: Form::SweptBlend, first: Some(_), .. } => {
+            msg!("Pick the sections' curves, two or more closed loops, then press Enter or Finish; Escape goes back to the rail.")
+        }
+        Draw::Form { form: Form::Sweep | Form::SweptBlend, .. } => {
+            msg!("Pick the rail's curves, then press Enter or Finish; Escape cancels.")
+        }
+        Draw::Form { form: Form::Revolve, .. } => msg!("Pick the profile's curves, then press Enter or Finish; Escape cancels."),
+        Draw::Form { .. } => msg!("Select the curves, then press Enter or Finish; Escape cancels."),
         Draw::Point => msg!("Click on the work plane for a reference point, on a line for a point hosted on it."),
         Draw::Line(chain) if chain.is_empty() => msg!("Click points or the work plane; click the first point again to close the profile."),
         Draw::Line(_) => msg!("Click the next point; the first again closes the profile; Enter or Escape finishes it open."),
@@ -598,6 +784,20 @@ pub(crate) fn show(
             {
                 ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
             }
+        } else if let Draw::Form { form, first, .. } = &m.tool {
+            let axis = *form == Form::Revolve && first.is_some();
+            match target.picked {
+                // Revolve's axis, once its profile is taken: the form made.
+                Some(Picked::Curve(id, _)) if axis => said(ui, make_form(d, m, values, project, Some(&id))),
+                // A curve clicked is picked, and let go clicked again.
+                Some(Picked::Curve(id, _)) => match m.selection.iter().position(|s| *s == id) {
+                    Some(k) => {
+                        m.selection.remove(k);
+                    }
+                    None => m.selection.push(id),
+                },
+                _ => {}
+            }
         } else {
             match &mut m.tool {
                 Draw::Modify => match target.picked {
@@ -641,7 +841,7 @@ pub(crate) fn show(
                         }
                     }
                 }
-                Draw::Move { .. } | Draw::Rotate { .. } => {}
+                Draw::Move { .. } | Draw::Rotate { .. } | Draw::Form { .. } => {}
             }
         }
     }
@@ -652,7 +852,14 @@ pub(crate) fn show(
         m.picking_plane = false;
     }
     let finish = enter || ((escape || response.secondary_clicked()) && hover.is_some());
-    if finish && let Draw::Line(chain) = &mut m.tool {
+    if let Draw::Form { .. } = m.tool {
+        // A tool of the Forms panel: Enter takes the curves picked, Escape steps back.
+        if enter {
+            said(ui, form_enter(d, m, values, project));
+        } else if escape && hover.is_some() {
+            form_escape(m);
+        }
+    } else if finish && let Draw::Line(chain) = &mut m.tool {
         if chain.len() >= 2 {
             if let Ok(line) = d.add_chain(chain, false) {
                 m.selection = vec![line];
@@ -669,6 +876,15 @@ pub(crate) fn show(
         m.selection.clear();
     }
     m.selection.retain(|id| d.nodes.iter().any(|n| &n.id == id));
+    // The rail (or the profile) a tool of the Forms panel holds, gone with Undo: the tool asks for it again.
+    if let Draw::Form { first, .. } = &mut m.tool {
+        if let Some(taken) = first.as_mut() {
+            taken.retain(|id| d.nodes.iter().any(|n| &n.id == id));
+        }
+        if first.as_ref().is_some_and(Vec::is_empty) {
+            *first = None;
+        }
+    }
     let r = d.evaluate_in(values, &d.preview, project);
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
@@ -866,7 +1082,11 @@ fn draw(
             }
         }
     }
-    // The lines.
+    // The lines; the rail (or the profile) a tool of the Forms panel has taken dashed in the selection's colour.
+    let held: &[String] = match &m.tool {
+        Draw::Form { first: Some(first), .. } => first,
+        _ => &[],
+    };
     for id in &r.order {
         if let Some(Evaluated::Curve { curve }) = r.values.get(id) {
             let mut points: Vec<Pos2> = curve.samples().into_iter().map(at).collect();
@@ -874,6 +1094,10 @@ fn draw(
                 && let Some(first) = points.first().copied()
             {
                 points.push(first);
+            }
+            if held.contains(id) {
+                p.extend(Shape::dashed_line(&points, Stroke::new(2.5, accent), 8.0, 4.0));
+                continue;
             }
             let selected = m.selection.iter().any(|s| s == id);
             p.add(Shape::line(points, Stroke::new(if selected { 2.5 } else { 1.5 }, tone(id, ink))));
@@ -1040,6 +1264,10 @@ mod cycle_tests {
         ] {
             assert_eq!(accepts(tool), [true, false, false]);
         }
+        // The Forms panel's tools pick curves, the rail (or Revolve's profile) once taken no more.
+        assert_eq!(accepts(Draw::Form { form: Form::Extrusion, void: false, first: None }), [false, true, false]);
+        assert_eq!(accepts(Draw::Form { form: Form::Sweep, void: false, first: Some(vec!["k".into()]) }), [false, true, false]);
+        assert_eq!(accepts(Draw::Form { form: Form::Revolve, void: true, first: Some(vec!["c".into()]) }), [false, false, false]);
     }
 
     #[test]
