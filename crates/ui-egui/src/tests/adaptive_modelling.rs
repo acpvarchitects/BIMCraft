@@ -2294,3 +2294,201 @@ fn a_patch_of_lines_that_do_not_close_says_why_in_the_status_bar_and_makes_nothi
     assert_eq!(selected(&h), open.as_slice(), "the selection as it was");
     assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
 }
+
+// ---------- before the click: what a placing tool would make, at the pointer ----------
+
+/// What the modelling view shows a click of the tool in hand would make, before it: where the point would stand, and whether it
+/// is hosted.
+fn placing(h: &Harness<BimApp>) -> Option<([f64; 3], bool)> {
+    h.state().active_family().and_then(|e| e.modeller.placing)
+}
+
+fn same(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)
+}
+
+/// The point a click made: the one node `after` has that `before` hadn't, where it is and what it is.
+fn made_point(before: &Definition, after: &Definition) -> ([f64; 3], Operation) {
+    let new = after.nodes.iter().find(|n| !before.nodes.iter().any(|b| b.id == n.id)).expect("a point made");
+    let r = after.evaluate(&Default::default(), &after.preview);
+    (r.origin(&new.id).expect("it evaluates"), new.operation.clone())
+}
+
+#[test]
+fn point_element_shows_the_point_a_click_would_make_where_it_would_make_it() {
+    let mut h = modelling();
+    tool(&mut h, "Point");
+    // On the work plane, under the pointer.
+    let at = [700., 400., 0.];
+    hover_model(&mut h, at);
+    let (shown, hosted) = placing(&h).expect("the point shown at the pointer before the click");
+    assert!(!hosted, "on Ref. Level: a point of its own");
+    assert!((shown[0] - at[0]).abs() < 5. && (shown[1] - at[1]).abs() < 5. && shown[2].abs() < 1e-9, "{shown:?}");
+    let before = definition(&h);
+    click_model(&mut h, at, Modifiers::NONE);
+    let (made, _) = made_point(&before, &definition(&h));
+    assert!(same(made, shown), "made at {made:?}, shown at {shown:?}");
+    // Over the point just made: on it.
+    hover_model(&mut h, made);
+    let (on, _) = placing(&h).expect("shown on the point under the pointer");
+    assert!(same(on, made), "{on:?} on {made:?}");
+    let before = definition(&h);
+    click_model(&mut h, made, Modifiers::NONE);
+    assert!(same(made_point(&before, &definition(&h)).0, on));
+    // Off the view nothing, and nothing once Escape has put Modify in hand.
+    h.hover_at(pos2(5., 5.));
+    h.run();
+    assert_eq!(placing(&h), None, "the pointer off the view");
+    hover_model(&mut h, at);
+    assert!(placing(&h).is_some());
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(placing(&h), None, "Escape: Modify");
+}
+
+#[test]
+fn over_a_line_point_element_shows_the_hosted_point_its_click_makes() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    click_model(&mut h, [0., 0., 0.], Modifiers::NONE);
+    click_model(&mut h, [2000., 0., 0.], Modifiers::NONE);
+    h.key_press(Key::Enter);
+    h.run();
+    tool(&mut h, "Point");
+    hover_model(&mut h, [700., 0., 0.]);
+    let (shown, hosted) = placing(&h).expect("shown on the line");
+    assert!(hosted, "hosted on the line: drawn smaller");
+    // On the line, whose ends the clicks put a hair off the x axis (a pixel taken back onto the work plane).
+    assert!((shown[0] - 700.).abs() < 10. && shown[1].abs() < 0.01 && shown[2].abs() < 1e-6, "{shown:?}");
+    let before = definition(&h);
+    click_model(&mut h, [700., 0., 0.], Modifiers::NONE);
+    let (made, operation) = made_point(&before, &definition(&h));
+    assert!(matches!(operation, Operation::Point { host: Host::Curve { .. }, .. }), "{operation:?}");
+    assert!(same(made, shown), "made at {made:?}, shown at {shown:?}");
+}
+
+#[test]
+fn line_shows_its_first_point_before_the_click_and_then_the_next_its_band_ends_on() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    let a = [300., 200., 0.];
+    hover_model(&mut h, a);
+    let (first, hosted) = placing(&h).expect("the first point shown before the click");
+    assert!(!hosted && (first[0] - a[0]).abs() < 5. && (first[1] - a[1]).abs() < 5., "{first:?}");
+    let before = definition(&h);
+    click_model(&mut h, a, Modifiers::NONE);
+    assert!(same(made_point(&before, &definition(&h)).0, first));
+    // The chain under way: the next point at the pointer, where the band from the first ends.
+    let b = [1500., 200., 0.];
+    hover_model(&mut h, b);
+    let (next, _) = placing(&h).expect("the next point shown");
+    assert!((next[0] - b[0]).abs() < 5. && (next[1] - b[1]).abs() < 5., "{next:?}");
+    let before = definition(&h);
+    click_model(&mut h, b, Modifiers::NONE);
+    assert!(same(made_point(&before, &definition(&h)).0, next));
+}
+
+/// What a plan shows before a click of the Component tool: the next adaptive point, and its number.
+fn next_point(h: &Harness<BimApp>) -> Option<([f64; 3], u32)> {
+    h.state().place_preview.next.get()
+}
+
+/// The instance a plan shows stretched to the pointer.
+fn shown_instance(h: &Harness<BimApp>) -> Option<bimcraft_core::model::Component> {
+    h.state().place_preview.component.borrow().clone()
+}
+
+/// The pointer over the plan at model point `p`.
+fn hover_plan(h: &mut Harness<BimApp>, p: P2) {
+    let at = h.state().screen(p);
+    h.hover_at(at);
+    h.run();
+}
+
+#[test]
+fn in_a_plan_an_adaptive_components_next_point_and_the_instance_follow_the_pointer_before_each_click() {
+    let mut h = placing_the_panel();
+    let corners = [P2(0., 0.), P2(3000., 500.), P2(3200., 2500.), P2(-200., 2000.)];
+    let mut shown: Vec<[f64; 3]> = Vec::new();
+    for (k, p) in corners.iter().enumerate() {
+        hover_plan(&mut h, *p);
+        let (at, n) = next_point(&h).unwrap_or_else(|| panic!("point {} shown before its click", k + 1));
+        assert_eq!(n, k as u32 + 1);
+        assert!((at[0] - p.0).abs() < 1.0 && (at[1] - p.1).abs() < 1.0 && at[2].abs() < 1e-9, "point {n} shown at {at:?} for {p:?}");
+        match shown_instance(&h) {
+            None => assert_eq!(k, 0, "from the first click on, the instance stretched to the pointer: point {n}"),
+            Some(c) => {
+                assert!(k > 0, "before the first click, the point alone");
+                let m = &h.state().session.model;
+                for (i, f) in m.adaptive_points(&c) {
+                    let want = shown.get(i as usize - 1).copied().unwrap_or(at);
+                    assert!(same(f.origin, want), "point {i} of the instance shown at {:?}, not {want:?}", f.origin);
+                }
+            }
+        }
+        // Three clicked and the fourth at the pointer, the panel is drawn. (With two, its third and fourth points are one, and
+        // its profile, a side short, draws nothing.)
+        if k == 3 {
+            assert!(h.state().place_preview.painted.get() > 0, "the panel sketched");
+        }
+        shown.push(at);
+        click(&mut h, *p);
+    }
+    let placed = instances(&h);
+    assert_eq!(placed.len(), 1, "the fourth click places it");
+    for ((n, at), want) in placed[0].iter().zip(&shown) {
+        assert!(same(*at, *want), "point {n} placed at {at:?}, shown at {want:?}");
+    }
+    // Placed: the next instance's first point at the pointer, alone.
+    hover_plan(&mut h, P2(5000., 5000.));
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(1));
+    assert!(shown_instance(&h).is_none());
+    // Escape forgets the point clicked: the preview starts again at point 1. Another tool: nothing.
+    click(&mut h, P2(5000., 5000.));
+    hover_plan(&mut h, P2(6000., 5000.));
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(2));
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(1));
+    assert!(shown_instance(&h).is_none());
+    h.state_mut().set_tool(Tool::Modify);
+    h.run();
+    assert_eq!(next_point(&h), None);
+    assert!(shown_instance(&h).is_none());
+}
+
+/// A two-point family: a wall 300 high and 100 thick from its point 1 to its point 2.
+fn two_point() -> Definition {
+    use bimcraft_core::adaptive::{Appearance, Frame, Node, OrientsTo, Transform};
+    use bimcraft_core::family::Expr;
+    let node = |id: &str, operation| Node { id: id.into(), name: id.into(), operation, appearance: Appearance::default() };
+    let mut nodes = Vec::new();
+    for (n, at) in [(1, [0., 0., 0.]), (2, [2000., 0., 0.])] {
+        let host = Host::Adaptive { number: n, frame: Frame::at(at), orients: OrientsTo::Instance };
+        nodes.push(node(&format!("p{n}"), Operation::Point { host, transform: Transform::default() }));
+        let up = Transform { offset: [0., 0., 300.].map(Expr::Number), rotation: Default::default() };
+        nodes.push(node(&format!("q{n}"), Operation::Point { host: Host::Frame { point: format!("p{n}") }, transform: up }));
+    }
+    let outline = ["p1", "p2", "q2", "q1"].map(String::from).to_vec();
+    nodes.push(node("outline", Operation::Polyline { points: outline, closed: true }));
+    nodes.push(node("wall", Operation::Extrude { chain: "outline".into(), distance: Expr::Number(100.), direction: None }));
+    Definition { nodes, ..Definition::default() }
+}
+
+#[test]
+fn in_a_plan_a_two_point_components_preview_reaches_from_its_first_point_to_the_pointer() {
+    let mut h = app("");
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "types": {"A": {}}, "adaptive": two_point()})).unwrap();
+    h.state_mut().component = Some(("Rail".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    click(&mut h, P2(0., 0.));
+    let pointer = P2(3000., 1000.);
+    hover_plan(&mut h, pointer);
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(2));
+    let reach = h.state().place_preview.reach.get().expect("the instance sketched");
+    for p in [P2(0., 0.), pointer] {
+        let at = h.state().screen(p);
+        assert!(reach.expand(4.0).contains(at), "the sketch, {reach:?}, reaches {p:?} at {at:?}");
+    }
+}

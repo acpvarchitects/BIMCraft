@@ -135,6 +135,35 @@ fn a_panels_points_clicked_on_nodes_in_3d_stand_on_them_out_of_the_mass() {
 }
 
 #[test]
+fn over_a_node_in_3d_the_next_point_shows_on_it_numbered_and_the_panel_follows_the_pointer() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    press(&mut h, "Default 3D View");
+    h.state_mut().component = Some(("Panel".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    let g = grid(&h, surface);
+    for (k, (u, v)) in [(2, 3), (3, 3), (3, 4), (2, 4)].into_iter().enumerate() {
+        let node = g.point(u, v).unwrap();
+        let at = h.state().screen3(node);
+        h.hover_at(at);
+        h.run();
+        let (shown, n) = h.state().place_preview.next.get().unwrap_or_else(|| panic!("point {} shown before its click", k + 1));
+        assert_eq!(n, k as u32 + 1);
+        assert!((0..3).all(|i| (shown[i] - node[i]).abs() < 1e-6), "point {n} shown at {shown:?}, its node at {node:?}");
+        if k == 3 {
+            assert!(h.state().place_preview.painted.get() > 0, "the panel stretched to the pointer, see-through");
+        }
+        click_at(&mut h, at);
+    }
+    assert_eq!(panels(&h).len(), 1, "{}", h.state().status.text);
+    // Off the view: nothing.
+    h.hover_at(pos2(5., 5.));
+    h.run();
+    assert_eq!(h.state().place_preview.next.get(), None);
+}
+
+#[test]
 fn in_hidden_line_a_panels_points_go_on_the_nodes_a_twisted_faces_strips_stand_in_front_of() {
     let mut h = app("");
     h.set_size(vec2(1800., 1000.));

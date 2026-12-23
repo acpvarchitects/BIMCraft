@@ -160,9 +160,13 @@ Its tools:
 - **Point Element**: a click on the work plane places a reference point on it (`Definition::add_point_on`); a click on a line
   places a point hosted on it, at the parameter clicked (`add_hosted_point`); a click within 8 px of a point snaps onto it,
   exactly where it falls on the work plane (on that point's own plane, on it at no offset), a square round it showing the snap
-  while the pointer is there.
+  while the pointer is there. Before the click the point it would make shows at the pointer, exactly where the click would
+  put it (on the work plane, on the line, or on the point under the pointer), drawn as a reference point is (a hosted one
+  smaller) in the accent of what isn't made yet (`Evaluation::point_on`, `point_on_curve`; `Modeller::placing`), as Revit shows
+  it under the cursor [unverified].
 - **Line**: clicks on points (or on the work plane, which places one) draw a chain through them; a click on the first point again
-  closes it into a profile, Enter, Escape or a right click finish it open (`add_chain`).
+  closes it into a profile, Enter, Escape or a right click finish it open (`add_chain`). Before each click the point it would
+  take shows at the pointer the same way, and the line being drawn runs to it.
 - **Make Adaptive** is a toggle, as Revit's: the points selected are made placement points, numbered next in the order they are
   made adaptive and oriented to their host (Revit orients a new one to the instance: [Orients to](#frame-convention)), so the
   points of a panel on a curved surface stand square to it each where it is; if all of them are adaptive already, they go back
@@ -274,6 +278,16 @@ on the level or, within 10 px, exactly on another adaptive instance's point; the
 adaptive point, numbered; a drag moves that point over the plan at its height (`adaptive_move`, one undo step), and the form
 follows.
 
+Before each click the next point shows where the click would put it, numbered as the points clicked are; from the first click
+on, the instance shows stretched to the pointer, every point not clicked yet standing at it, as Revit's preview follows the
+cursor [unverified]. The core builds it as `adaptive_place` would (`place_preview::adaptive`): a plan sketches it as it draws a
+component (`render::sketch`), the 3D view draws it see-through (`place_preview::ghost`), and the window works it out again only
+when the points, the view or the model change (`crates/ui-egui/src/place_preview.rs`). The point shown is the click's own
+choice, worked out by the same calls (in a plan another instance's point within reach, `BimApp::adaptive_near`, else
+`snap_point` at the level's height; in the 3D view the node, another instance's point, the face). Points that
+coincide are normal: a shape they squash (the four-point panel's profile, a side of no length while its third and fourth points
+are both at the pointer) draws nothing until they part, and the points show alone.
+
 ## Divided surfaces
 
 A divided surface (`dividedsurface`, `adaptive/divided.rs`) is Revit's Divide Surface on a side face of a mass: a grid of lines
@@ -347,7 +361,8 @@ degrees or less each, two faces or more: the facets of a curved side) are divide
 surfaces one click makes, they are one undo step, all or nothing (`BimApp::run_all`). A surface is picked by its lines in the 3D view: Properties
 gives its U Grid and V Grid (Layout, Number, Distance), Faces Spanned (`span`) and Nodes, and Modify > Surface Representation >
 Nodes shows its nodes as dots or hides them. With nodes shown, an adaptive component placed in the 3D view (Component, an adaptive family) puts each point on the
-node clicked, the one under the pointer ringed; only the nodes of faces toward the camera, of surfaces the view shows and inside
+node clicked, the one under the pointer ringed, and before the click the next point shows on it, numbered, the instance
+stretched to it see-through; only the nodes of faces toward the camera, of surfaces the view shows and inside
 its section box, are shown and taken, and a node the picture shows something more than 50 mm in front of is not taken, unless
 that is an adaptive component (a panel already on the nodes) or the node's own face as the 3D view draws it
 (`divided::shows_own_face`). A twisted face is drawn in flat strips (`massing::side`) that stand off the ruled surface its nodes

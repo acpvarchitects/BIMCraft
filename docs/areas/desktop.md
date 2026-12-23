@@ -239,6 +239,13 @@ door or window lands on it (`Model::centred`): the click sends that `offset`, th
 A selected column or component, and the Column and Component tools' sketches, show up to four: how far it stands from the nearest wall centre
 line or grid east, north, west and south (`Model::clearances`, which finds them in the core; `standing_dimensions` draws them); a typed one runs
 `move` by the difference along that way.
+In the 3D view the Component tool shows the component a click would place, see-through at the pointer, standing as the click would stand
+it on the face under the pointer: its level, its offset and the angle (`place_preview::component` and `place_preview::ghost` in the core,
+painted by `place_preview.rs` in the faint blue of the Door and Window tools' shadow, its faces filled and its folds drawn, so the two
+previews read alike), as Revit shows the family at the cursor before the click [unverified]. A work plane-based family that the click
+hosts on a face (Place on Face) or on a reference plane (Placement Plane) stands otherwise, and there no component shows yet. An
+adaptive family shows its next point and the instance stretched to the pointer, in a plan and in the 3D view
+([adaptive families](adaptive-families.md#placing-and-reshaping-instances)).
 A selected straight wall shows, besides its length, how far its centre line stands from the nearest parallel wall centre line or grid on
 each side, square to it from its middle (`Model::wall_clearances`; `wall_dimensions` draws them a little along it): a typed one moves the
 wall by the difference, the walls joined to it stretching (`move`).

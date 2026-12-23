@@ -42,20 +42,25 @@ impl BimApp {
             .collect()
     }
 
+    /// Another adaptive instance's point within reach of pixel `at` of plan `v`, the nearest: where a click there puts the next
+    /// point, and where the Component tool shows it before the click.
+    pub(crate) fn adaptive_near(m: &Model, v: &View, at: (f32, f32)) -> Option<[f64; 3]> {
+        Self::adaptive_snaps(m)
+            .into_iter()
+            .map(|p| (p, v.px(P2(p[0], p[1]))))
+            .map(|(p, q)| (p, (q.0 - at.0).hypot(q.1 - at.1)))
+            .filter(|(_, d)| *d <= REACH)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(p, _)| p)
+    }
+
     /// The next adaptive point at pixel `at` of plan `v` on `level`: another instance's point within reach, else where the
     /// plan's snaps put it, at the level's height. The last of the family's points places the instance.
     pub(crate) fn adaptive_click(&mut self, m: &Model, level: Id, v: &View, at: (f32, f32)) {
         if self.adaptive_count().is_none() {
             return;
         }
-        let near = Self::adaptive_snaps(m)
-            .into_iter()
-            .map(|p| (p, v.px(P2(p[0], p[1]))))
-            .map(|(p, q)| (p, (q.0 - at.0).hypot(q.1 - at.1)))
-            .filter(|(_, d)| *d <= REACH)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(p, _)| p);
-        let p = near.unwrap_or_else(|| {
+        let p = Self::adaptive_near(m, v, at).unwrap_or_else(|| {
             let q = self.snap_point(m, level, v, at, &[], false);
             [q.0, q.1, m.elevation(level)]
         });

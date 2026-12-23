@@ -228,6 +228,46 @@ impl Evaluation {
             _ => None,
         }
     }
+
+    /// Where the reference point [`Definition::add_point_on`] would draw on work plane `plane` at `at` stands, as this
+    /// evaluation has the points and `planes` the family's planes: what Point Element shows at the pointer before its click.
+    /// None where it would draw none.
+    pub fn point_on(&self, plane: &WorkPlane, at: P3, planes: Planes) -> Option<P3> {
+        if !at.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
+            return None;
+        }
+        // As `add_point_on` draws it: square onto the plane, in its axes (on a point's plane, at an offset in it).
+        let f = match plane {
+            WorkPlane::Plane(r) => Frame::from(planes.frame(r).ok()?),
+            WorkPlane::Point { point, plane } => match self.values.get(point.as_str()) {
+                Some(Evaluated::Point { frame }) => plane_of(*frame, *plane),
+                _ => return None,
+            },
+        };
+        let local = f.inverse_point(at);
+        let p = f.point([local[0], local[1], 0.]);
+        p.iter().all(|v| v.is_finite()).then_some(p)
+    }
+
+    /// Where the reference point [`Definition::add_hosted_point`] would host on curve `curve` at normalized parameter `t`
+    /// stands, evaluated: what Point Element shows over a line before its click. None for no curve there, or a `t` that
+    /// isn't finite.
+    pub fn point_on_curve(&self, curve: &str, t: f64) -> Option<P3> {
+        let Some(Evaluated::Curve { curve: c }) = self.values.get(curve) else { return None };
+        // A Bezier has its four controls, any other line two or more: what the evaluation's own hosted points stand on.
+        let controls = c.controls.len();
+        if !t.is_finite() || if c.bezier { controls != 4 } else { controls < 2 } {
+            return None;
+        }
+        // As the evaluation stands the point `add_hosted_point` makes: at the parameter, framed along the line.
+        let location =
+            CurveLocation { measurement: Measurement::NormalizedCurveParameter, value: Expr::Number(t.clamp(0., 1.)), from_end: false };
+        let u = c.parameter(&location, &BTreeMap::new()).ok()?;
+        let origin = c.point(u);
+        let (normal, _, _) = c.normals(u).ok()?;
+        Frame::from_tangent(origin, c.tangent(u).ok()?, normal).ok()?;
+        origin.iter().all(|v| v.is_finite()).then_some(origin)
+    }
 }
 
 impl Definition {

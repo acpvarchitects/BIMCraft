@@ -130,6 +130,9 @@ pub(crate) struct Modeller {
     pub(crate) picking_plane: bool,
     /// Work Plane > Show: the work plane drawn, tinted, with a grid on it.
     pub(crate) show_work_plane: bool,
+    /// What a click of Point Element or Line would make, shown at the pointer before it: where the point would stand, and
+    /// whether it is hosted (drawn smaller, as a hosted point is).
+    pub(crate) placing: Option<(P3, bool)>,
 }
 
 impl Modeller {
@@ -162,6 +165,7 @@ impl Default for Modeller {
             work_plane: WorkPlane::default(),
             picking_plane: false,
             show_work_plane: false,
+            placing: None,
         }
     }
 }
@@ -538,6 +542,27 @@ fn snap(picked: Option<Picked>, on_plane: Option<P3>, m: &Modeller, r: &Evaluati
     Snap { picked, position: constrained.or(raw), constrained }
 }
 
+/// Whether point `id` of `d` is hosted (on a line, a point's plane or a form), which draws it smaller.
+fn hosted(d: &Definition, id: &str) -> bool {
+    d.nodes.iter().any(|n| n.id == id && matches!(&n.operation, Operation::Point { host, .. } if !matches!(host, Host::World { .. })))
+}
+
+/// The point a click of Point Element or Line would make or take where `s` says the click lands, as `r` has the family and
+/// `planes` its planes: where it would stand, exactly as the click puts it, and whether it would be hosted. Point Element:
+/// on the line under the pointer, hosted at the parameter there; on the point under it, where that falls on the work plane;
+/// else on the work plane under the pointer. Line: the point under the pointer, else a new one on the work plane. None for
+/// another tool, or where the click makes none.
+fn placing(d: &Definition, r: &Evaluation, m: &Modeller, s: &Snap, planes: Planes) -> Option<(P3, bool)> {
+    let on_point = matches!(m.work_plane, WorkPlane::Point { .. });
+    match (&m.tool, &s.picked) {
+        (Draw::Point, Some(Picked::Curve(curve, t))) => r.point_on_curve(curve, *t).map(|q| (q, true)),
+        (Draw::Point, Some(Picked::Point(id))) => r.origin(id).and_then(|o| r.point_on(&m.work_plane, o, planes)).map(|q| (q, on_point)),
+        (Draw::Line(_), Some(Picked::Point(id))) => r.origin(id).map(|q| (q, hosted(d, id))),
+        (Draw::Point | Draw::Line(_), _) => s.position.and_then(|p| r.point_on(&m.work_plane, p, planes)).map(|q| (q, on_point)),
+        _ => None,
+    }
+}
+
 /// A click of Move, Copy or Rotate at `p`: the first sets where it moves from (or where the angle starts), the second does it
 /// (Rotate about the work plane's normal `normal`, to the whole degree), and the tool goes back to Modify, as Revit's. While an
 /// instance replays (`replaying`), what Move and Rotate move is held in the test placement first, as what a drag moves is; Copy
@@ -886,6 +911,9 @@ pub(crate) fn show(
         }
     }
     let r = d.evaluate_in(values, &d.preview, project);
+    // What a click of Point Element or Line would make there, shown at the pointer before it (`draw`): with the tool, the
+    // family and the work plane as this frame leaves them.
+    m.placing = element_hover.filter(|_| !m.picking_plane).and_then(|_| placing(d, &r, m, &preview, planes));
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
 }
@@ -1134,8 +1162,8 @@ fn draw(
         }
         _ => {}
     }
-    // The line being drawn, to the pointer.
-    if let (Draw::Line(chain), Some(to)) = (&m.tool, hover)
+    // The line being drawn, to the point the next click would take (to the pointer where it would take none).
+    if let (Draw::Line(chain), Some(to)) = (&m.tool, m.placing.map(|(q, _)| at(q)).or(hover))
         && let Some(last) = chain.last().and_then(|id| r.origin(id))
     {
         p.line_segment([at(last), to], Stroke::new(1.0, accent));
@@ -1193,13 +1221,14 @@ fn draw(
                 p.rect_filled(Rect::from_center_size(s, vec2(8.0, 8.0)), 0.0, color);
             }
             _ => {
-                let hosted = d
-                    .nodes
-                    .iter()
-                    .any(|n| &n.id == id && matches!(&n.operation, Operation::Point { host, .. } if !matches!(host, Host::World { .. })));
-                p.circle_filled(s, if hosted { 2.5 } else { 3.5 }, color);
+                p.circle_filled(s, if hosted(d, id) { 2.5 } else { 3.5 }, color);
             }
         }
+    }
+    // The point a click of Point Element or Line would make, before it: where the click would put it, drawn as a reference
+    // point is, in the accent of what isn't made yet.
+    if let Some((q, on)) = m.placing {
+        p.circle_filled(at(q), if on { 2.5 } else { 3.5 }, accent);
     }
     // The gizmo: an arrow along each axis, red x, green y, blue z.
     if let [id] = m.selection.as_slice()

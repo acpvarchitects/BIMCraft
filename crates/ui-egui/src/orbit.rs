@@ -3482,7 +3482,7 @@ impl BimApp {
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
         // An adaptive component's next point: the node shown under the click, else another instance's point within reach,
         // else where a drawing tool's point goes, else the point of the face under the click.
-        let adaptive_pick = click.filter(|_| adaptive3d).and_then(|at| {
+        let adaptive_at = |at: Pos2, target: Option<&(P3, CursorPlane, Found)>| {
             if let Some((q, node)) = nodes.at(&model, &cam, at) {
                 return Some((q, Some(node), crate::divided::node_level(&model, node.0)));
             }
@@ -3492,12 +3492,19 @@ impl BimApp {
                 .filter(|(_, d)| d.is_finite() && *d <= crate::divided::REACH)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(q, _)| q);
-            match (near, &target) {
+            match (near, target) {
                 (Some(q), _) => Some((q, None, None)),
                 (None, Some((q, plane, _))) => Some((*q, None, Some(plane.level))),
                 (None, None) => surface(&o.picker, &cam, at).map(|s| (s.at, None, None)),
             }
-        });
+        };
+        let adaptive_pick = click.filter(|_| adaptive3d).and_then(|at| adaptive_at(at, target.as_ref()));
+        // Before the click, the same choices under the pointer: what the Component tool shows there (`place_preview.rs`).
+        let placing_tool = matches!(self.tool, Tool::Component | Tool::Fixture(_));
+        let ahead = hover.filter(|at| placing_tool && o.drag.is_none() && rect.contains(*at) && sketch_z.is_none() && !picking);
+        let target_ahead = ahead.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
+        let adaptive_ahead = ahead.filter(|_| adaptive3d).and_then(|at| adaptive_at(at, target_ahead.as_ref()));
+        let component_ahead = target_ahead.filter(|_| !adaptive3d).map(|(q, plane, _)| (q, plane.level, plane.offset));
         let roof_edge_hit =
             click.and_then(|at| self.roof_edge_edit.as_ref().and_then(|edit| edit.hit(at, |q| on_screen(&cam, rect, ppp, q))));
         if let Some(edit) = &self.roof_edge_edit {
@@ -3617,6 +3624,8 @@ impl BimApp {
         }
         // The opening the Door or Window tool would place, as a shadow.
         self.paint_opening(&p, &screen);
+        // What the Component tool would place: its next adaptive point and the instance stretched to it, or the component.
+        self.placing_preview_3d(&p, &screen, adaptive_ahead, component_ahead);
         // The edit tool's point, the shadow of what it would move and the line to it; on a plane facing the camera, a word saying so.
         if editing {
             self.paint_edit(&p, edit_point, &screen);

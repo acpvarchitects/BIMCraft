@@ -1304,7 +1304,7 @@ fn group_frames(p: &Painter, m: &Model, d: &Shown, lit: &[Id], hovered: usize) {
 
 /// The selected elements' outlines taken by `f` (on screen): where a move, a turn or a mirror
 /// puts them.
-fn ghost(p: &Painter, place: Place, d: &Drawing, selected: &[Id], f: &dyn Fn(Pos2) -> Pos2) {
+pub(crate) fn ghost(p: &Painter, place: Place, d: &Drawing, selected: &[Id], f: &dyn Fn(Pos2) -> Pos2) {
     let stroke = Stroke::new(1.0, pal().accent);
     let at = |q: &(f32, f32)| f(place.pos(*q));
     let selected: HashSet<Id> = selected.iter().copied().collect();
@@ -7398,7 +7398,17 @@ impl BimApp {
                 return;
             }
             Tool::Component | Tool::Fixture(_) => {
-                // An adaptive instance shows only the points clicked for it (`adaptive_overlay`), until its last places it.
+                // An adaptive instance: its next point where the click would put it (`adaptive_click`'s choice, through the same
+                // `snap_point`, so no dwell marks a reference the click's snaps would then follow), and from the first click on
+                // the instance stretched to it (`place_preview.rs`).
+                if self.adaptive_count().is_some() {
+                    let at = BimApp::adaptive_near(m, v, q).unwrap_or_else(|| {
+                        let f = self.snap_point(m, level, v, q, &[], false);
+                        [f.0, f.1, m.elevation(level)]
+                    });
+                    self.adaptive_preview_plan(p, v, level, at);
+                    return;
+                }
                 if self.adaptive_count().is_none()
                     && let Some((family, type_name)) = self.placing()
                 {

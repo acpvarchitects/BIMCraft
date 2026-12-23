@@ -297,6 +297,9 @@ pub mod pdf;
 pub mod pdf_in;
 pub mod pen;
 pub mod phasing;
+pub mod place_preview;
+#[cfg(test)]
+mod place_preview_tests;
 pub mod places;
 #[cfg(test)]
 mod plan_cache_tests;

@@ -97,6 +97,7 @@ mod panelsched;
 mod paper;
 mod parameters;
 mod phasing;
+mod place_preview;
 mod plugins;
 mod popup;
 mod presets;
@@ -1430,6 +1431,8 @@ pub struct BimApp {
     pub(crate) adaptive_clicks: Vec<[f64; 3]>,
     /// The nodes of divided surfaces those points were clicked on, by the point's number: the surface, its u and v.
     pub(crate) adaptive_hosts: BTreeMap<u32, (Id, u32, u32)>,
+    /// What the Component tool shows before its click: the next adaptive point, the component as it would stand.
+    pub(crate) place_preview: place_preview::PlacePreview,
     /// What Cut Geometry's second pick can take (T23), for the model, wall and mode it was worked out for: kept between frames,
     /// since a project's every component is asked for its voids.
     cut_candidates: Option<((usize, Id, bool), Vec<bimcraft_core::project_geometry::Candidate>)>,
@@ -2462,6 +2465,7 @@ impl BimApp {
             window_flip_facing: false,
             adaptive_clicks: Vec::new(),
             adaptive_hosts: BTreeMap::new(),
+            place_preview: Default::default(),
             cut_candidates: None,
             adaptive_grip: None,
             placement_plane: None,
@@ -2878,6 +2882,8 @@ impl BimApp {
         self.property_picture.advance(frame_nr);
         self.property_notes.retain(|_, (seen, _)| frame_nr.saturating_sub(*seen) <= 1);
         self.in_frame = true;
+        // What a placing tool shows before its click is painted afresh by the view the pointer is over.
+        self.place_preview.begin_frame();
         // What `pace` held is for the next frame, which a window with nothing new to say won't run.
         if !self.held.is_empty() {
             ctx.request_repaint();
@@ -4139,6 +4145,7 @@ impl BimApp {
         self.rehost = None;
         self.adaptive_clicks.clear();
         self.adaptive_hosts.clear();
+        self.place_preview.forget();
         self.cut_candidates = None;
         if !matches!(tool, Tool::Paste | Tool::PickLevel) {
             self.pasting = None;
@@ -4696,6 +4703,7 @@ impl BimApp {
         if !self.adaptive_clicks.is_empty() {
             self.adaptive_clicks.clear();
             self.adaptive_hosts.clear();
+            self.place_preview.forget();
             self.status = Status::default();
             return;
         }
