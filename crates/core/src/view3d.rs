@@ -8560,19 +8560,6 @@ mod tests {
             let e = found.entry(st.owner).or_insert((true, false));
             *e = (e.0 && boxed.holds(p) && boxed.holds(q), e.1 || boxed.meets(p, q));
         }
-        for st in s.strokes.iter().filter(|st| look.shows(st.owner) && look.forms_show(st.vis, false)) {
-            if look.line_edge(st.owner, st.sub, EDGE).is_none() {
-                continue;
-            }
-            let kept = look.section_box().map_or(Some(st.ends), |bx| within(st.ends[0], st.ends[1], bx));
-            let Some(ends) = kept.and_then(|[a, b]| cam.in_front(a, b)) else { continue };
-            let [p, q] = ends.map(|p| {
-                let (x, y, _) = cam.project(p);
-                P2(x, y)
-            });
-            let e = found.entry(st.owner).or_insert((true, false));
-            *e = (e.0 && boxed.holds(p) && boxed.holds(q), e.1 || boxed.meets(p, q));
-        }
         found.into_iter().filter(|(_, (all, any))| if crossing { *any } else { *all }).map(|(id, _)| id).collect()
     }
 
