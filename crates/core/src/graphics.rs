@@ -862,6 +862,13 @@ impl From<Graphics> for GraphicsFile {
     }
 }
 
+/// Whether a view's graphics as JSON, `v`, name Adaptive Points' override both ways: as `adaptive_points`, where a file keeps
+/// it, and among its `categories`. `modify` refuses such a patch, as it reads a command strictly: [`unfile`] would take the
+/// one and drop the other. A file never holds both ([`GraphicsFile`]).
+pub(crate) fn named_twice(v: &serde_json::Value) -> bool {
+    v.get("adaptive_points").is_some() && v.get("categories").and_then(|c| c.get(crate::adaptive::points::CATEGORY)).is_some()
+}
+
 /// A view's graphics as JSON, `v`, written as a file writes them ([`GraphicsFile`]), with Adaptive Points' override put back
 /// among its `categories`, where the model holds it: what `modify` makes of a view's graphics and of the patch it merges into
 /// them, so a patch of the override by either name changes it, and its `null` takes it away. A patch whose `categories` is

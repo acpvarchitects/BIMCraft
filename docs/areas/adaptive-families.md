@@ -260,7 +260,8 @@ row for them is unverified. It isn't a model category, so Object Styles has no r
 name one it doesn't know, but leaves out a field it doesn't know (`left_out`), so it opens the project with the points off.
 The `graphics` command's reply lists it under `categories`, as any other. A view's JSON elsewhere (`elements`, a copy, Co-Work)
 is the file's, so `modify` takes the override by either name, `graphics: {categories: {adaptivepoint: …}}` or
-`graphics: {adaptive_points: …}`, merged as any category's, and `null` takes it away (`graphics::unfile`).
+`graphics: {adaptive_points: …}`, merged as any category's, and `null` takes it away (`graphics::unfile`). A patch that names
+it both ways at once is refused (`graphics::named_twice`), never one of the two dropped.
 
 **What a view shows** is `points::in_view(model, view, selected)`, never a drawing: for each point its instance, number, own id
 and GUID, frame in the project, host, whether its number is drawn (the family's Show Placement Number: Always; When Selected,

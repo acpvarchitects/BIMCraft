@@ -25775,6 +25775,14 @@ fn modify(s: &mut Session, p: &Value) -> R {
             };
             // A view's Adaptive Points, which its JSON holds apart from its categories, merged as the category they are.
             if k == "graphics" {
+                if graphics::named_twice(&val) {
+                    return Err(bad(
+                        c,
+                        format!(
+                            "view {id}: give Adaptive Points' override as `adaptive_points` or as `categories.adaptivepoint`, not both"
+                        ),
+                    ));
+                }
                 graphics::unfile(&mut val);
                 if let Some(old) = obj.get_mut(k) {
                     graphics::unfile(old);

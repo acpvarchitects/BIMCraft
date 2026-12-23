@@ -481,6 +481,22 @@ fn modify_patches_a_views_adaptive_points_as_any_category_wherever_its_file_keep
     assert!(graphics_of_plan(&s).categories.keys().eq(["room"]), "{:?}", graphics_of_plan(&s));
 }
 
+#[test]
+fn modify_refuses_a_views_adaptive_points_by_both_names_at_once() {
+    let (mut s, _, _) = tower();
+    free(&mut s, 0., -2000., 0.);
+    let plan = level(&s);
+    let before = format!("{:?}", graphics_of_plan(&s));
+    // A command is read strictly: the override given by both its names in one patch is refused, never one of them dropped.
+    let both = json!({"id": plan, "graphics": {"adaptive_points": {"shown": true}, "categories": {"adaptivepoint": {"hidden": true}}}});
+    let Err(why) = s.execute("modify", &both) else { panic!("both names at once were taken") };
+    assert!(why.contains("not both"), "{why}");
+    assert_eq!(format!("{:?}", graphics_of_plan(&s)), before, "nothing changed");
+    // Either name alone is still taken.
+    run(&mut s, "modify", json!({"id": plan, "graphics": {"adaptive_points": {"shown": true}}}));
+    assert_eq!(shown(&s.model, Some(plan), &[]).len(), 4);
+}
+
 /// The first level's plan's graphics.
 fn graphics_of_plan(s: &Session) -> crate::graphics::Graphics {
     crate::graphics::graphics_of(&s.model, level(s)).cloned().unwrap_or_default()
