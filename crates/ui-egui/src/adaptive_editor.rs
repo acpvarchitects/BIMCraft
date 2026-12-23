@@ -1138,7 +1138,7 @@ pub(crate) fn node_properties(
         v["transform"] = transform;
     }
     match serde_json::from_value(v) {
-        Ok(op) => node.operation = op,
+        Ok(op) => node.set_operation(op),
         Err(e) => {
             ui.colored_label(ui.visuals().error_fg_color, e.to_string());
         }

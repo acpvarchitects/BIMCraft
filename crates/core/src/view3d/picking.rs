@@ -404,7 +404,7 @@ impl Scene {
             section_object(m, *id, ranges.get(id).cloned().unwrap_or(0..0), solids, (look, None), &mut components, &mut tris);
             ray.owner(*id, &tris);
         }
-        ray.strokes(&strokes_of(m));
+        ray.strokes(&strokes_of(m, &|| false).unwrap_or_default());
         ray.scans(&scans_of(m));
         ray.finish()
     }

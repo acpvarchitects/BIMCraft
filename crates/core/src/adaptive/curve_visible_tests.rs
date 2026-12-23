@@ -209,7 +209,7 @@ fn an_old_familys_curves_have_no_visible_and_draw_nothing() {
     let c = component(&s, id);
     assert!(s.model.component_model_lines(&c, None, false).is_empty());
     assert!(s.model.component_model_line_parts(&c).is_empty());
-    assert!(crate::view3d::strokes_of(&s.model).is_empty(), "no line in a 3D view or a section");
+    assert!(crate::view3d::strokes_of(&s.model, &|| false).is_some_and(|s| s.is_empty()), "no line in a 3D view or a section");
     assert_eq!(ink_at(&s, plan_at(SHOWN_MIDDLE)), 0, "none in plan");
     // As files have always written a curve's appearance: Visible null.
     let mut d: Definition = serde_json::from_value(rail(Value::Null)["adaptive"].clone()).unwrap();
@@ -387,9 +387,8 @@ fn a_components_visible_curves_are_worked_out_once_for_its_shape_not_at_each_dra
     });
 }
 
-#[test]
-fn a_plan_works_out_no_visible_curve_to_draw_of_a_component_whose_curves_miss_its_window() {
-    // A panel whose form stands in the plan's window, with a line made visible 100 m east of it, out of the window.
+/// A panel whose form stands in Level 1's plan's window, with a line made visible 100 m east of it, out of the window.
+fn far_curve_panel() -> Session {
     let mut d = four_point_panel();
     let far =
         |x: f64| Operation::Point { host: Host::World { frame: Frame::at([x, 0.0, 500.0]), plane: None }, transform: Transform::default() };
@@ -401,6 +400,12 @@ fn a_plan_works_out_no_visible_curve_to_draw_of_a_component_whose_curves_miss_it
     let mut s = Session::new();
     run(&mut s, "family", json!({"name": "Panel", "types": {"A": {}}, "adaptive": d}));
     run(&mut s, "component", json!({"family": "Panel", "type": "A", "at": AT}));
+    s
+}
+
+#[test]
+fn a_plan_works_out_no_visible_curve_to_draw_of_a_component_whose_curves_miss_its_window() {
+    let s = far_curve_panel();
     // The plans' index, which works its curve out once to find where it reaches, made first.
     assert_eq!(crate::component_geometry::index_locals(&s.model), 1);
     crate::render::without_twins(|| {
@@ -431,4 +436,148 @@ fn forms_are_built_from_their_curves_whatever_their_visible_says() {
         n.appearance.visible = Some(Expr::Formula("Nothing".into()));
     }
     assert!(odd.visible_curves(&values, &odd.preview, Frame::default()).is_empty());
+}
+
+#[test]
+fn the_plans_index_keeps_where_a_components_visible_curves_reach_not_their_segments() {
+    // Each component placed by its own points is a shape of its own: their segments, held for each, would heap up.
+    let mut s = Session::new();
+    placed(&mut s, json!(1), "On");
+    assert_eq!(crate::component_geometry::index_lines(&s.model), 0, "no segment of its curve held in the index");
+    // Where they reach, it knows: a plan draws the curve there.
+    assert!(ink_at(&s, plan_at(SHOWN_MIDDLE)) > 0);
+}
+
+#[test]
+fn a_plan_places_no_segment_of_a_component_whose_visible_curves_miss_its_window() {
+    let s = far_curve_panel();
+    crate::render::without_twins(|| {
+        let before = crate::component_geometry::lines_placed();
+        assert!(ink_at(&s, plan_at([0.0, 450.0, 0.0])) > 0, "its form, drawn");
+        assert_eq!(
+            crate::component_geometry::lines_placed(),
+            before,
+            "its curve, which the index has out of the window, not placed to find that out at each drawing"
+        );
+    });
+}
+
+#[test]
+fn a_visible_curve_drawn_from_a_form_is_worked_out_without_cutting_voids_or_building_the_forms_after_it() {
+    let mut d = four_point_panel();
+    let values = BTreeMap::new();
+    let first = d.evaluate(&values, &d.preview);
+    let Some(Evaluated::Form { mesh, .. }) = first.values.get("panel") else { panic!("{:?}", first.diagnostics) };
+    let topology = mesh.topology();
+    // A void that can't cut (a surface), the line from the panel's corner made visible, then a form after it.
+    let mut hole = element("hole", Operation::Patch { chain: "outline".into() }, None);
+    hole.appearance.void = true;
+    d.nodes.push(hole);
+    d.nodes.push(element(
+        "corner",
+        Operation::Point { host: Host::Vertex { form: "panel".into(), topology, vertex: 0 }, transform: Transform::default() },
+        None,
+    ));
+    d.nodes.push(element("tie", Operation::Line { a: "corner".into(), b: "p3".into() }, Some(Expr::Number(1.0))));
+    d.nodes.push(element("slab", Operation::Extrude { chain: "outline".into(), distance: Expr::Number(200.0), direction: None }, None));
+    let whole = d.evaluate(&values, &d.preview);
+    assert!(whole.values.contains_key("slab"), "{:?}", whole.diagnostics);
+    assert!(whole.diagnostics.iter().any(|x| x.node == "hole" && x.code == "composition"), "{:?}", whole.diagnostics);
+    let Some(Evaluated::Curve { curve }) = whole.values.get("tie") else { panic!("{:?}", whole.diagnostics) };
+    let (shown, report) = d.shown_evaluation(&values, &d.preview, Frame::default()).expect("a curve shown");
+    assert_eq!(shown, ["tie"]);
+    assert!(report.values.contains_key("panel"), "the form it is drawn from");
+    assert!(!report.values.contains_key("slab"), "no form after it");
+    assert!(report.diagnostics.iter().all(|x| x.code != "composition"), "no form composed, no void cut: {:?}", report.diagnostics);
+    assert_eq!(d.visible_curves(&values, &d.preview, Frame::default()), vec![curve.samples()], "where the whole evaluation puts it");
+}
+
+#[test]
+fn a_scene_no_longer_wanted_stops_before_working_out_a_visible_curve() {
+    let mut s = Session::new();
+    placed(&mut s, json!(1), "On");
+    let before = super::visible::worked_out();
+    assert!(crate::view3d::strokes_of(&s.model, &|| true).is_none(), "given up");
+    assert_eq!(super::visible::worked_out(), before, "nothing worked out for it");
+    assert!(crate::view3d::strokes_of(&s.model, &|| false).is_some_and(|strokes| !strokes.is_empty()), "wanted: its curve");
+}
+
+#[test]
+fn the_visible_curves_kept_for_a_shape_are_counted_at_the_room_they_hold() {
+    // Two placement points, and nine splines through 256 references going back and forth between them: 2,295 segments.
+    let refs: Vec<&str> = (0..256).map(|k| if k % 2 == 0 { "p1" } else { "p2" }).collect();
+    let point = |n: u32, x: f64| {
+        json!({"id": format!("p{n}"),
+               "operation": {"kind": "point", "host": {"type": "adaptive", "number": n, "frame": {"origin": [x, 0.0, 500.0]}}}})
+    };
+    let mut nodes = vec![point(1, 0.0), point(2, 1000.0)];
+    for k in 0..9 {
+        nodes.push(json!({"id": format!("s{k}"), "operation": {"kind": "spline", "points": refs}, "appearance": {"visible": 1}}));
+    }
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Zigzag", "types": {"A": {}}, "adaptive": {"nodes": nodes}}));
+    let id = id_of(run(&mut s, "component", json!({"family": "Zigzag", "type": "A", "at": AT})));
+    let c = component(&s, id);
+    assert_eq!(s.model.component_model_lines(&c, None, false).len(), 9 * 255);
+    let kept = crate::component_geometry::kept_curves(&s.model, &s.model.shape_key(&c)).expect("kept for its shape");
+    let (_, bytes) = crate::component_geometry::kept_curves_held(&s.model);
+    let room = kept.capacity() * std::mem::size_of::<[[f64; 3]; 2]>();
+    assert!(bytes >= room, "{bytes} bytes counted for {room} held");
+}
+
+#[test]
+fn past_the_most_bytes_of_visible_curves_a_generation_keeps_it_starts_again() {
+    let mut s = Session::new();
+    run(&mut s, "family", rail(json!(1)));
+    // Six components, each placed by points spaced its own way (a component holds them from its first): six shapes, whose
+    // curves are kept apart.
+    let placements: Vec<Value> = (0..6)
+        .map(|k| {
+            let (x, y) = (1000.0 + 100.0 * f64::from(k), 1000.0 * f64::from(k));
+            json!({"adaptive": {"frames": {"1": Frame::at([0.0, y, 400.0]), "2": Frame::at([x, y, 400.0]),
+                                           "3": Frame::at([0.0, y + 500.0, 800.0]), "4": Frame::at([x, y + 500.0, 800.0])}}})
+        })
+        .collect();
+    let made = run(&mut s, "adaptive_place", json!({"family": "Rail", "type": "On", "placements": placements}));
+    let components: Vec<_> = made["ids"].as_array().unwrap().iter().map(|id| component(&s, id.as_u64().unwrap())).collect();
+    assert_eq!(components.len(), 6);
+    let lines = |c: &crate::model::Component| s.model.component_model_lines(c, None, false);
+    let first = lines(&components[0]);
+    assert_eq!(first.len(), 1);
+    let (kept, one) = crate::component_geometry::kept_curves_held(&s.model);
+    assert_eq!(kept, 1, "the first's alone kept so far");
+    // Room for three or so.
+    let budget = one * 7 / 2;
+    crate::component_geometry::with_curve_budget(budget, || {
+        for c in &components[1..] {
+            lines(c);
+            let (_, bytes) = crate::component_geometry::kept_curves_held(&s.model);
+            assert!(bytes <= budget, "{bytes} bytes kept, past {budget}");
+        }
+        let (kept, _) = crate::component_geometry::kept_curves_held(&s.model);
+        assert!((1..6).contains(&kept), "started again: {kept} kept");
+        let before = super::visible::worked_out();
+        assert_eq!(lines(&components[0]), first, "the first, let go, drawn as it was");
+        assert_eq!(super::visible::worked_out(), before + 1, "worked out again");
+    });
+}
+
+#[test]
+fn an_element_made_a_curve_or_made_from_one_leaves_its_visible_behind() {
+    let world = || Operation::Point { host: Host::World { frame: Frame::default(), plane: None }, transform: Transform::default() };
+    let line = || Operation::Line { a: "p1".into(), b: "p2".into() };
+    // A point shown in a project, made a line in Properties: the line, which has no Visible row, doesn't show.
+    let mut n = element("p5", world(), Some(Expr::Number(1.0)));
+    n.set_operation(line());
+    assert_eq!(n.appearance.visible, None, "a point's Visible isn't the line's");
+    // A curve made another curve keeps its own.
+    let mut n = element("edge", line(), Some(Expr::Formula("Show".into())));
+    n.set_operation(Operation::Spline { points: vec!["p1".into(), "p2".into(), "p3".into()], closed: false });
+    assert_eq!(n.appearance.visible, Some(Expr::Formula("Show".into())), "a curve made a spline keeps it");
+    // Nor does a curve's go to the point or the form it becomes.
+    n.set_operation(world());
+    assert_eq!(n.appearance.visible, None, "a curve's Visible isn't the point's");
+    let mut n = element("edge", line(), Some(Expr::Number(0.0)));
+    n.set_operation(Operation::Extrude { chain: "outline".into(), distance: Expr::Number(100.0), direction: None });
+    assert_eq!(n.appearance.visible, None, "nor the form's, which 0 would hide");
 }

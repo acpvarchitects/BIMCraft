@@ -440,16 +440,23 @@ their curves whatever it says. A curve shown is drawn as a family's model lines 
 family's category's pens, at every detail level: in plans between the cut plane and the view depth, and in sections, elevations
 and 3D views; clicking it selects its component (`Model::component_model_lines`, `Model::component_model_line_parts`,
 `view3d::strokes_of`). Only the curves shown and what they are drawn from are worked out for it
-(`Definition::visible_curves`), unless that takes in a form: then the whole definition is, so each stands where its whole
-evaluation puts it. A component's are worked out once for its shape (`Model::shape_key`) and kept with its builds (64 MB of
-them at most for each set of families the store keeps, `CURVE_BYTES`), so a plan drawn again, a 3D view or a section's pick
-finds them, and a plan works out none to draw for a component whose curves miss its window (its index knows where they
-reach); and they are drawn with 4,096 segments at most in all (`MAX_SHOWN_SEGMENTS`), the curves past them, in the family's
-order, left out. As a family's model lines, a curve shown is not in its component's box. The code is `adaptive/visible.rs`,
-its tests `adaptive/curve_visible_tests.rs`. The window's check box for it, and the modelling view drawing hidden curves
-lighter, come later; until then, with a curve selected beside points or forms, Properties gives it neither the Visible ticked
-for them nor the parameter tied to theirs (`adaptive_editor::Shared` and `tie`, tested in
-`ui-egui/src/tests/adaptive_curve_visible.rs`), since it has no row to show it.
+(`Definition::visible_curves`), unless that takes in a form: then every element up to the last curve shown is, in the
+family's order, so each stands where its whole evaluation puts it (forms are built in turn, within one budget of triangles),
+with no form after it built and none composed into pieces, no void cut (`Definition::evaluate_first`). A component's are
+worked out once for its shape (`Model::shape_key`) and kept with its builds, counted at the room they hold (64 MB of them at
+most for each set of families the store keeps, `CURVE_BYTES`, past which it starts again), so a plan drawn again, a 3D view
+or a section's pick finds them. The plans' index holds only the box they reach to, found once for each shape, and a plan
+works out and places none of a component whose box misses its window. A 3D view or a section given up stops
+before working out a component's (`strokes_of`, `cancelled`). They are drawn with 4,096 segments at most in all
+(`MAX_SHOWN_SEGMENTS`), the curves past them, in the family's order, left out. As a family's model lines, a curve shown is
+not in its component's box. The code is `adaptive/visible.rs`, its tests `adaptive/curve_visible_tests.rs`. The window's
+check box for it, and the modelling view drawing hidden curves lighter, come later; until then, with a curve selected beside
+points or forms, Properties gives it neither the Visible ticked for them nor the parameter tied to theirs
+(`adaptive_editor::Shared` and `tie`, tested in `ui-egui/src/tests/adaptive_curve_visible.rs`), since it has no row to show
+it, and an element whose Operation is changed from a point or a form to a curve, or back, leaves its Visible behind
+(`Node::set_operation`). Test builds from 2026-12-14 until Visible on curves did give a curve selected beside points or forms
+their Visible, which then drew nothing; a family saved by one may show those curves now. No step of `Model::migrate` takes it
+off, since the format stays as it was: a curve drawn again has none, and the window's row, when it comes, clears it.
 
 ## Splines
 

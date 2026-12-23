@@ -3,7 +3,8 @@
 //! Reference Line), which would add nothing here, and off by default, so a family from before it looks as it did. A curve shown
 //! is drawn as a family's model lines are, in its category's pens: in plans, sections, elevations and 3D views, picking its
 //! component (`Model::component_model_lines`, `Model::component_model_line_parts`, `view3d::strokes_of`), worked out once for
-//! a component's shape and kept with its builds. Forms are built from their curves whatever it says. Detail:
+//! a component's shape and kept with its builds; the plans' index holds where they reach, not them. Forms are built from their
+//! curves whatever it says. Detail:
 //! [adaptive families](../../../../docs/areas/adaptive-families.md#visible-curves).
 
 use super::{Curve, Definition, Evaluated, Evaluation, Frame, MAX_NODES, Node, Operation, Placement, evaluate_node, read};
@@ -41,6 +42,17 @@ impl Node {
     pub fn shown_curve(&self, values: &BTreeMap<String, Val>) -> bool {
         self.is_curve() && self.appearance.visible.as_ref().and_then(|e| read(e, values).ok()).is_some_and(|n| n != 0.)
     }
+
+    /// Its operation made `operation`, as Properties makes it when its Operation is changed. Made a curve from a point or a
+    /// form, or one of them from a curve, it leaves its Visible behind (unset): a point's or a form's doesn't make the curve
+    /// it becomes show in a project, nor a curve's the point or the form, as Properties with several selected keeps them apart.
+    pub fn set_operation(&mut self, operation: Operation) {
+        let was = self.is_curve();
+        self.operation = operation;
+        if self.is_curve() != was {
+            self.appearance.visible = None;
+        }
+    }
 }
 
 impl Definition {
@@ -54,31 +66,12 @@ impl Definition {
     /// `project` in its own, as [`Definition::evaluate_in`] evaluates them, in the order it has them; each as it is drawn: a
     /// polyline through its points, a spline's and a Bezier's as finely as a form is built from them ([`Curve::samples`]), a
     /// closed one back to its first. Only they and what they are drawn from are worked out, unless that takes in a form: then
-    /// the whole definition is, so each stands where its whole evaluation puts it (forms are built in turn, within one budget
-    /// of triangles). One that doesn't work out is left out, and so are those past [`MAX_SHOWN_SEGMENTS`] segments in all: the
-    /// first that would pass them, and every one after it.
+    /// every element up to the last of them is, in its order, so each stands where its whole evaluation puts it (forms are
+    /// built in turn, within one budget of triangles), and no form is composed into pieces ([`Definition::evaluate_first`]).
+    /// One that doesn't work out is left out, and so are those past [`MAX_SHOWN_SEGMENTS`] segments in all: the first that
+    /// would pass them, and every one after it.
     pub fn visible_curves(&self, values: &BTreeMap<String, Val>, placement: &Placement, project: Frame) -> Vec<Vec<P3>> {
-        let shown: Vec<&str> = self.nodes.iter().filter(|n| n.shown_curve(values)).map(|n| n.id.as_str()).collect();
-        if shown.is_empty() {
-            return Vec::new();
-        }
-        #[cfg(test)]
-        WORKED_OUT.with(|n| n.set(n.get() + 1));
-        let nodes: BTreeMap<&str, &Node> = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-        let report = if takes_a_form(&shown, &nodes) {
-            self.evaluate_in(values, placement, project)
-        } else {
-            if placement.check().is_err() || self.nodes.len() > MAX_NODES {
-                return Vec::new();
-            }
-            let mut report = Evaluation { placement: placement.clone(), project, ..Evaluation::default() };
-            self.begin(&mut report);
-            let mut failed = BTreeSet::new();
-            for &id in &shown {
-                evaluate_node(id, &nodes, &self.profiles, values, placement, &mut report, &mut failed, &mut Vec::new());
-            }
-            report
-        };
+        let Some((shown, report)) = self.shown_evaluation(values, placement, project) else { return Vec::new() };
         let mut room = MAX_SHOWN_SEGMENTS;
         shown
             .iter()
@@ -91,6 +84,47 @@ impl Definition {
                 Some(line)
             })
             .collect()
+    }
+
+    /// Its curves that show for `values` ([`Node::shown_curve`]), by id in its order, and the evaluation
+    /// [`Definition::visible_curves`] draws them from: of them and what they are drawn from; where that takes in a form, of
+    /// every element up to the last of them, in its order ([`Definition::evaluate_first`]), so each stands where the whole
+    /// evaluation puts it (forms are built in turn, within one budget of triangles), with no form after them built and none
+    /// composed into pieces (no void cut). None where none shows, or the placement doesn't read.
+    pub(super) fn shown_evaluation(
+        &self,
+        values: &BTreeMap<String, Val>,
+        placement: &Placement,
+        project: Frame,
+    ) -> Option<(Vec<&str>, Evaluation)> {
+        let mut shown: Vec<&str> = Vec::new();
+        let mut through = 0;
+        for (k, n) in self.nodes.iter().enumerate() {
+            if n.shown_curve(values) {
+                shown.push(n.id.as_str());
+                through = k + 1;
+            }
+        }
+        if shown.is_empty() {
+            return None;
+        }
+        #[cfg(test)]
+        WORKED_OUT.with(|n| n.set(n.get() + 1));
+        let nodes: BTreeMap<&str, &Node> = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        if takes_a_form(&shown, &nodes) {
+            let report = self.evaluate_first(values, placement, project, through);
+            return Some((shown, report));
+        }
+        if placement.check().is_err() || self.nodes.len() > MAX_NODES {
+            return None;
+        }
+        let mut report = Evaluation { placement: placement.clone(), project, ..Evaluation::default() };
+        self.begin(&mut report);
+        let mut failed = BTreeSet::new();
+        for &id in &shown {
+            evaluate_node(id, &nodes, &self.profiles, values, placement, &mut report, &mut failed, &mut Vec::new());
+        }
+        Some((shown, report))
     }
 }
 
@@ -138,10 +172,21 @@ impl Model {
     /// again, a 3D view and a section's pick find them. None, neither keyed nor kept, for a family that isn't adaptive or
     /// shows no curve for `values`.
     pub(crate) fn adaptive_curve_segments(&self, c: &Component, f: &Family, values: &BTreeMap<String, Val>) -> Arc<Vec<[P3; 2]>> {
+        self.adaptive_curve_segments_keyed(c, f, values, || Arc::new(self.shape_key(c)))
+    }
+
+    /// [`Model::adaptive_curve_segments`], `key` giving `c`'s shape key ([`Model::shape_key`]), which a drawing has at hand.
+    pub(crate) fn adaptive_curve_segments_keyed(
+        &self,
+        c: &Component,
+        f: &Family,
+        values: &BTreeMap<String, Val>,
+        key: impl FnOnce() -> Arc<crate::component_geometry::Key>,
+    ) -> Arc<Vec<[P3; 2]>> {
         if !f.adaptive.as_ref().is_some_and(|d| d.nodes.iter().any(|n| n.shown_curve(values))) {
             return Arc::default();
         }
-        let key = self.shape_key(c);
+        let key = key();
         if let Some(kept) = crate::component_geometry::kept_curves(self, &key) {
             return kept;
         }
@@ -150,16 +195,18 @@ impl Model {
         segments
     }
 
-    /// [`Model::adaptive_curve_segments`] worked out afresh, neither looked for nor kept: what the plans' index finds once for
-    /// each shape, under a lock of its own that the store's is never taken inside. Evaluated as its forms are
-    /// (`Model::component_family_pieces`): on its own placement, else its family's test placement, and the project's axes in
-    /// its own.
+    /// [`Model::adaptive_curve_segments`] worked out afresh, neither looked for nor kept: what the plans' index finds where
+    /// they reach from, once for each shape, under a lock of its own that the store's is never taken inside. Evaluated as its
+    /// forms are (`Model::component_family_pieces`): on its own placement, else its family's test placement, and the
+    /// project's axes in its own. Held with no room to spare, so what the store keeps takes what it counts.
     pub(crate) fn adaptive_curve_segments_afresh(&self, c: &Component, f: &Family, values: &BTreeMap<String, Val>) -> Vec<[P3; 2]> {
         let Some(d) = &f.adaptive else { return Vec::new() };
         let Ok(project) = self.component_project(c) else { return Vec::new() };
-        d.visible_curves(values, c.adaptive.as_ref().unwrap_or(&d.preview), project)
-            .iter()
-            .flat_map(|line| line.iter().zip(line.iter().skip(1)).map(|(a, b)| [*a, *b]))
-            .collect()
+        let lines = d.visible_curves(values, c.adaptive.as_ref().unwrap_or(&d.preview), project);
+        let mut segments = Vec::with_capacity(lines.iter().map(|line| line.len().saturating_sub(1)).sum());
+        for line in &lines {
+            segments.extend(line.iter().zip(line.iter().skip(1)).map(|(a, b)| [*a, *b]));
+        }
+        segments
     }
 }

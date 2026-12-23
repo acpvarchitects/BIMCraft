@@ -1140,6 +1140,15 @@ impl Definition {
     /// As [`Definition::evaluate`], for a placement held in axes turned from the project's: `project` is the project's axes in
     /// the placement's ([`Evaluation::project`]).
     pub fn evaluate_in(&self, values: &BTreeMap<String, Val>, placement: &Placement, project: Frame) -> Evaluation {
+        let mut report = self.evaluate_first(values, placement, project, self.nodes.len());
+        report.diagnostics.extend(report.compose().1);
+        report
+    }
+    /// [`Definition::evaluate_in`] of its first `count` elements, in its order, each with what it is drawn from, and its forms
+    /// not composed into pieces: no void cut, no piece made. Each element evaluated comes to what the whole evaluation makes
+    /// of it, since none after it changes that (forms are built in turn, within one budget of triangles, in this order): what
+    /// [`Definition::visible_curves`] draws a curve that takes in a form from.
+    pub(crate) fn evaluate_first(&self, values: &BTreeMap<String, Val>, placement: &Placement, project: Frame, count: usize) -> Evaluation {
         let mut report = Evaluation { placement: placement.clone(), parameters: values.clone(), project, ..Evaluation::default() };
         if let Err(message) =
             placement.check().and_then(|_| if self.nodes.len() > MAX_NODES { Err("Adaptive node budget exceeded".into()) } else { Ok(()) })
@@ -1151,10 +1160,9 @@ impl Definition {
         report.senses = self.senses(values);
         let nodes = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut failed = BTreeSet::new();
-        for node in &self.nodes {
+        for node in self.nodes.iter().take(count) {
             evaluate_node(&node.id, &nodes, &self.profiles, values, placement, &mut report, &mut failed, &mut Vec::new());
         }
-        report.diagnostics.extend(report.compose().1);
         report
     }
     /// Whether a point of it takes the project's X and Y (Global (xyz), Host (z) then Global (xy), as `oriented` has them): what

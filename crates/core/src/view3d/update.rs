@@ -149,7 +149,7 @@ impl Scene {
             levels,
             boxes: super::scope_boxes(after),
             scans,
-            strokes: super::strokes_of(after),
+            strokes: super::strokes_of(after, cancelled)?,
             placements: out.placements,
             shapes,
             shape_keys: keys,

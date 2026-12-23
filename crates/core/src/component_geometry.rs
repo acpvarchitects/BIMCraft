@@ -517,11 +517,16 @@ struct Seen {
     placed: Option<Option<[[f64; 3]; 2]>>,
     /// Its model lines in its family's axes, once found.
     lines: Option<Arc<Vec<index::Line>>>,
+    /// The box of its model lines and its adaptive family's curves made visible, placed (none inside: it has none), from the
+    /// index, where it was a candidate of it: what a plan tests against its window and range before placing any of them.
+    reach: Option<Option<index::Box3>>,
+    /// Its adaptive family's curves made visible, in its family's axes, unmirrored, once found.
+    curves: Option<Curves>,
 }
 
 impl Seen {
     fn new(key: Arc<Key>) -> Self {
-        Seen { key, inside: None, shown: None, placed: None, lines: None }
+        Seen { key, inside: None, shown: None, placed: None, lines: None, reach: None, curves: None }
     }
 }
 
@@ -647,6 +652,13 @@ fn meets([a, b]: [P2; 2], [lo, hi]: [P2; 2]) -> bool {
     !(a.0 > hi.0 || b.0 < lo.0 || a.1 > hi.1 || b.1 < lo.1)
 }
 
+/// Box `b` in plan, a hair wider each way: the index's box round a component's lines placed holds them all, however placing
+/// them again rounds.
+fn in_plan(b: index::Box3) -> [P2; 2] {
+    let tol = crate::model::TOL;
+    [P2(b[0][0] - tol, b[0][1] - tol), P2(b[1][0] + tol, b[1][1] + tol)]
+}
+
 /// What a drawing's [`Components`] found and kept beside the builds (FE-16c-2), charged to the store as it goes, which then
 /// keeps its budget.
 struct Settle;
@@ -748,6 +760,7 @@ impl<'a> Components<'a> {
             let seen = self.seen.entry(std::ptr::from_ref(c) as usize).or_insert_with(|| Seen::new(Arc::clone(&e.key)));
             seen.placed.get_or_insert(e.forms);
             seen.lines.get_or_insert_with(|| Arc::clone(&e.local.lines));
+            seen.reach.get_or_insert(e.lines);
             self.envelopes.entry(Arc::clone(&e.key)).or_insert(e.local.envelope);
         }
         found
@@ -943,42 +956,79 @@ impl<'a> Components<'a> {
         finer.bounds.is_some_and(|local| meets(self.placed_box(c, local), window))
     }
 
-    /// Whether any of `c`'s model lines (FE-15), at any detail, meets the plan's window: a model line may reach far past its
-    /// family's solids, and a plan draws it wherever it reaches. False for a family of none; true for every component of a
-    /// plan with no window. Found without building.
+    /// Whether any of `c`'s model lines (FE-15), at any detail, or its adaptive family's curves made visible, meets the plan's
+    /// window: a model line may reach far past its family's solids, and a plan draws it wherever it reaches. False for a
+    /// family of none; true for every component of a plan with no window. Found without building, and without placing any
+    /// where the index's box of them misses the window.
     pub(crate) fn lines_in_window(&mut self, c: &'a Component) -> bool {
         let Some(window) = self.window else { return true };
+        if self.seen(c).reach.is_some_and(|reach| reach.is_none_or(|b| !meets(window, in_plan(b)))) {
+            return false;
+        }
         self.placed_lines(c).iter().any(|[a, b]| meets([P2(a[0].min(b[0]), a[1].min(b[1])), P2(a[0].max(b[0]), a[1].max(b[1]))], window))
     }
 
-    /// Whether `c` has a model line in the plan's window that may reach from a floor plan's view depth `depth` to its cut
-    /// plane `cut` (each a hair past): one it may draw.
+    /// Whether `c` has a model line, or a curve made visible, in the plan's window that may reach from a floor plan's view
+    /// depth `depth` to its cut plane `cut` (each a hair past): one it may draw. None is placed where the index's box of them
+    /// misses the window or the range.
     pub(crate) fn lines_reach(&mut self, c: &'a Component, cut: f64, depth: f64) -> bool {
         let window = self.window;
+        let tol = crate::model::TOL;
+        let out =
+            |b: index::Box3| window.is_some_and(|w| !meets(w, in_plan(b))) || b[0][2] > cut + 2.0 * tol || b[1][2] < depth - 2.0 * tol;
+        if self.seen(c).reach.is_some_and(|reach| reach.is_none_or(out)) {
+            return false;
+        }
         self.placed_lines(c).iter().any(|[a, b]| {
             let inside = window.is_none_or(|w| meets(w, [P2(a[0].min(b[0]), a[1].min(b[1])), P2(a[0].max(b[0]), a[1].max(b[1]))]));
-            inside && a[2].min(b[2]) <= cut + crate::model::TOL && a[2].max(b[2]) >= depth - crate::model::TOL
+            inside && a[2].min(b[2]) <= cut + tol && a[2].max(b[2]) >= depth - tol
         })
     }
 
-    /// `c`'s model lines (and its adaptive family's curves made visible) placed, as [`Model::component_model_line_parts`]
-    /// places them: their ends in its family's axes found once a key (ec's review of #88), placed here.
+    /// `c`'s model lines and its adaptive family's curves made visible, placed, as [`Model::component_model_line_parts`]
+    /// places them: its model lines' ends in its family's axes found once a key (ec's review of #88), its curves taken where
+    /// the store keeps them for its shape ([`Model::adaptive_curve_segments`]) and mirrored as it is, placed here.
     fn placed_lines(&mut self, c: &'a Component) -> Vec<index::Line> {
-        if self.model.families.get(&c.family).is_none_or(|f| !f.shows_lines()) {
+        let model = self.model;
+        let Some(f) = model.families.get(&c.family) else { return Vec::new() };
+        if !f.shows_lines() {
             return Vec::new();
         }
         let local = match &self.seen(c).lines {
             Some(l) => Arc::clone(l),
             None => {
                 let key = Arc::clone(&self.seen(c).key);
-                let model = self.model;
                 let l = Arc::clone(self.lines.entry(key).or_insert_with(|| Arc::new(index::local_lines(model, c))));
                 self.seen(c).lines = Some(Arc::clone(&l));
                 l
             }
         };
-        let placed = self.model.component_placement(c);
-        local.iter().map(|[a, b]| [placed.place(*a), placed.place(*b)]).collect()
+        let curves = self.visible_curves(c, f);
+        let placed = model.component_placement(c);
+        let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
+        #[cfg(test)]
+        LINES_PLACED.with(|n| n.set(n.get() + local.len() + curves.len()));
+        local
+            .iter()
+            .copied()
+            .chain(curves.iter().map(|[a, b]| [flip(*a), flip(*b)]))
+            .map(|[a, b]| [placed.place(a), placed.place(b)])
+            .collect()
+    }
+
+    /// `c`'s adaptive family's curves made visible, `f` its family, in its axes, unmirrored: those the store keeps for its
+    /// shape, else worked out and kept ([`Model::adaptive_curve_segments`]); looked for once a drawing.
+    fn visible_curves(&mut self, c: &'a Component, f: &crate::family::Family) -> Curves {
+        if let Some(curves) = &self.seen(c).curves {
+            return Arc::clone(curves);
+        }
+        let key = Arc::clone(&self.seen(c).key);
+        let curves = match f.values(&c.type_name, &c.params) {
+            Ok(values) => self.model.adaptive_curve_segments_keyed(c, f, &values, || key),
+            Err(_) => Arc::default(),
+        };
+        self.seen(c).curves = Some(Arc::clone(&curves));
+        curves
     }
 
     /// GEO-2g: whether `c` may reach from a floor plan's view depth `depth` (exclusive) to under its cut plane `cut`: false
@@ -2168,6 +2218,33 @@ pub(crate) fn index_locals(model: &Model) -> usize {
     index_of(model).map_or(0, |i| i.locals_len())
 }
 
+/// How many segments of lines the index kept for `model`'s families holds, its local shapes' together.
+#[cfg(test)]
+pub(crate) fn index_lines(model: &Model) -> usize {
+    index_of(model).map_or(0, |i| i.lines_len())
+}
+
+/// How many segments of components' lines this thread's plans have placed to find whether they reach the window, since it
+/// began.
+#[cfg(test)]
+pub(crate) fn lines_placed() -> usize {
+    LINES_PLACED.with(std::cell::Cell::get)
+}
+
+/// How many keys' adaptive curves made visible `model`'s generation keeps, and the bytes it counts them at.
+#[cfg(test)]
+pub(crate) fn kept_curves_held(model: &Model) -> (usize, usize) {
+    with_store(|s| s.generations.iter().find(|g| g.families.is_of(&model.families)).map(|g| (g.curves.len(), g.curve_bytes)))
+        .flatten()
+        .unwrap_or((0, 0))
+}
+
+/// `f`, with the adaptive curves made visible a generation keeps on this thread held to `bytes`.
+#[cfg(test)]
+pub(crate) fn with_curve_budget<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
+    with_cell(&CURVE_BUDGET, Some(bytes), f)
+}
+
 /// The index kept for `model`'s families, brought up to it: what a test checks against one made afresh.
 #[cfg(test)]
 pub(crate) fn index_is_made_afresh(model: &Model) -> bool {
@@ -2220,10 +2297,15 @@ pub(crate) fn kept_curves(model: &Model, key: &Key) -> Option<Curves> {
     with_store(|s| s.generations.iter().find(|g| g.families.is_of(&model.families))?.curves.get(key).cloned()).flatten()
 }
 
-/// `curves`, `key`'s adaptive curves made visible, kept with `model`'s generation; past [`CURVE_BYTES`] it starts again.
-pub(crate) fn keep_curves(model: &Model, key: Key, curves: &Curves) {
-    // Its segments, its key's words and the entry's own: a key whose curves come to none still takes room.
-    let bytes = std::mem::size_of_val(curves.as_slice()) + key.0.len() + key.1.len() + key.3.len() + 128;
+/// `curves`, `key`'s adaptive curves made visible, kept with `model`'s generation, counted at the room they hold; past
+/// [`CURVE_BYTES`] it starts again, and curves that alone would pass it aren't kept.
+pub(crate) fn keep_curves(model: &Model, key: Arc<Key>, curves: &Curves) {
+    // The room its segments hold, its key's words and the entry's own: a key whose curves come to none still takes room.
+    let bytes = curves.capacity() * std::mem::size_of::<[[f64; 3]; 2]>() + key.0.capacity() + key.1.capacity() + key.3.capacity() + 128;
+    let most = curve_budget();
+    if bytes > most {
+        return;
+    }
     with_store(|s| {
         let now = s.tick();
         let i = s.generation(model, now);
@@ -2231,13 +2313,22 @@ pub(crate) fn keep_curves(model: &Model, key: Key, curves: &Curves) {
         if g.curves.contains_key(&key) {
             return;
         }
-        if g.curve_bytes.saturating_add(bytes) > CURVE_BYTES {
+        if g.curve_bytes.saturating_add(bytes) > most {
             g.curves.clear();
             g.curve_bytes = 0;
         }
         g.curve_bytes = g.curve_bytes.saturating_add(bytes);
-        g.curves.insert(Arc::new(key), Arc::clone(curves));
+        g.curves.insert(key, Arc::clone(curves));
     });
+}
+
+/// The most bytes of adaptive curves made visible a generation keeps: [`CURVE_BYTES`], or what a test holds it to.
+fn curve_budget() -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = CURVE_BUDGET.with(std::cell::Cell::get) {
+        return bytes;
+    }
+    CURVE_BYTES
 }
 
 #[cfg(test)]
@@ -2251,6 +2342,8 @@ thread_local! {
     static BUILD_THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNSHARES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     static KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LINES_PLACED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CURVE_BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// What the components a test's twin of a section's picture builds ask for: the section's ([`as_section`]).
     static WHOLE: std::cell::Cell<Option<SectionFine>> = const { std::cell::Cell::new(None) };
     /// The workers a test asks for: none asked, the plan's; `Some(None)`, this thread alone.

@@ -3929,13 +3929,17 @@ pub(crate) struct Stroke {
 }
 
 /// Every component's model lines (and its adaptive family's curves made visible), in the elements' order, then every divided
-/// surface's lines.
-pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
+/// surface's lines. None once `cancelled` says the scene isn't wanted any more: a component's curves may take its forms
+/// evaluated to work out.
+pub(crate) fn strokes_of(m: &Model, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Stroke>> {
     let mut out = Vec::new();
     for (&owner, e) in m.elements.iter() {
         let Element::Component(c) = e else { continue };
         if m.families.get(&c.family).is_none_or(|f| !f.shows_lines()) {
             continue;
+        }
+        if cancelled() {
+            return None;
         }
         let x = m.component_placement(c).axes[0];
         for (ends, vis, sub) in m.component_model_line_parts(c) {
@@ -3948,7 +3952,7 @@ pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
         let Some(grid) = crate::adaptive::divided::Grid::of(m, d) else { continue };
         out.extend(grid.lines().into_iter().map(|ends| Stroke { owner, ends, vis: 0, sub: None }));
     }
-    out
+    Some(out)
 }
 
 /// A point as a camera projects it: across, down and its depth.
@@ -4596,7 +4600,7 @@ impl Scene {
             levels,
             boxes: scope_boxes(m),
             scans,
-            strokes: strokes_of(m),
+            strokes: strokes_of(m, cancelled)?,
             edges: OnceLock::new(),
             near: OnceLock::new(),
             placements: made.placements,
@@ -4810,7 +4814,7 @@ impl Scene {
             faces: Arc::new(faces.into_iter().collect()),
             scans: scans_of(m),
             // FE-15's model lines, and the frames a painted face's pattern is laid in (FE-16c-2).
-            strokes: strokes_of(m),
+            strokes: strokes_of(m, cancelled)?,
             frames: pattern_frames(m),
             ..Scene::bare(tris)
         })

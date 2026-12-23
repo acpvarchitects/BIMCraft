@@ -1,5 +1,5 @@
 //! GEO-2g-2: what a plan reads of each component of a model before it builds any, kept across drawings, and where each
-//! stands in plan. Each component's key, its envelope and the box of its model lines, placed, are found once and kept with
+//! stands in plan. Each component's key, its envelope and the box of its lines, placed, are found once and kept with
 //! the elements' revisions they were found for ([`crate::ids::RevisionSnapshot`]); a uniform grid of the boxes in plan, of
 //! every component on every level, finds those near a plan's window without a pass over all of them. An edit finds again
 //! only what changed and what depends on it: its level, and a hosted one's host and what the host stands on.
@@ -23,11 +23,17 @@ const CELL: f64 = 4096.0;
 /// The most cells a component is put in; one reaching over more is looked at by every query.
 const MOST_CELLS: i64 = 256;
 
-/// What a key gives without building it: its local envelope (none where it isn't known) and its model lines' ends.
+/// A box nothing is out of: that of lines not of finite numbers, looked at everywhere.
+const EVERYWHERE: Box3 = [[f64::NEG_INFINITY; 3], [f64::INFINITY; 3]];
+
+/// What a key gives without building it: its local envelope (none where it isn't known), its model lines' ends, and where its
+/// adaptive family's curves made visible reach.
 #[derive(Clone)]
 pub(crate) struct Local {
     pub(crate) envelope: Option<Box3>,
     pub(crate) lines: Arc<Vec<Line>>,
+    /// The box round its adaptive family's curves made visible ([`local_curves`]); none for none.
+    pub(crate) curves: Option<Box3>,
 }
 
 /// What the index holds of a component.
@@ -39,7 +45,7 @@ pub(crate) struct Entry {
     pub(crate) local: Local,
     /// Its envelope placed; none where it isn't known.
     pub(crate) forms: Option<Box3>,
-    /// The box of its model lines placed; none for none.
+    /// The box of its model lines and its adaptive family's curves made visible, placed; none for none.
     pub(crate) lines: Option<Box3>,
     /// Its level, and whether its family has plan symbols (annotation of that level, wherever it stands).
     level: Guid,
@@ -119,18 +125,36 @@ fn box_of(points: impl Iterator<Item = [f64; 3]>) -> Option<Box3> {
     any.then_some([lo, hi])
 }
 
-/// `c`'s model lines in its family's axes, at any detail, and its adaptive family's curves made visible, mirrored as it is:
-/// what [`Model::component_model_line_parts`] places.
+/// `c`'s model lines in its family's axes, at any detail, mirrored as it is: what [`Model::component_model_line_parts`]
+/// places of its family's own.
 pub(crate) fn local_lines(m: &Model, c: &Component) -> Vec<Line> {
     let Some(f) = m.families.get(&c.family) else { return Vec::new() };
-    if !f.shows_lines() {
+    if f.model_lines.is_empty() {
         return Vec::new();
     }
     let Ok(values) = f.values(&c.type_name, &c.params) else { return Vec::new() };
     let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
-    // Afresh: the index finds them under its own lock, inside which the store's, where they are kept, is never taken.
+    f.model_line_parts(&values).into_iter().map(|([a, b], ..)| [flip(a), flip(b)]).collect()
+}
+
+/// The box round `c`'s adaptive family's curves made visible, in its family's axes, mirrored as it is: where they reach, and
+/// only that. Their segments, up to `MAX_SHOWN_SEGMENTS` a component, would be held again for each component placed by its
+/// own points, each a shape of its own, past any limit; the store keeps them, within its own, for what a plan draws
+/// ([`Model::adaptive_curve_segments`]). Worked out afresh: the index finds them under its own lock, inside which the store's
+/// is never taken. None for none.
+pub(crate) fn local_curves(m: &Model, c: &Component) -> Option<Box3> {
+    let f = m.families.get(&c.family)?;
+    if !f.adaptive.as_ref().is_some_and(crate::adaptive::Definition::shows_curves) {
+        return None;
+    }
+    let values = f.values(&c.type_name, &c.params).ok()?;
     let curves = m.adaptive_curve_segments_afresh(c, f, &values);
-    f.model_line_parts(&values).into_iter().map(|(ends, ..)| ends).chain(curves).map(|[a, b]| [flip(a), flip(b)]).collect()
+    if curves.is_empty() {
+        return None;
+    }
+    let flip = |p: [f64; 3]| [p[0], if c.mirrored { -p[1] } else { p[1] }, p[2]];
+    // Points not of finite numbers: a box of no use, so they are looked for everywhere.
+    Some(box_of(curves.iter().flatten().map(|p| flip(*p))).unwrap_or(EVERYWHERE))
 }
 
 impl Index {
@@ -203,7 +227,8 @@ impl Index {
                 match self.locals.get_key_value(&key) {
                     Some((k, (l, _))) => (Arc::clone(k), l.clone()),
                     None => {
-                        let local = Local { envelope: super::local_envelope(m, c), lines: Arc::new(local_lines(m, c)) };
+                        let local =
+                            Local { envelope: super::local_envelope(m, c), lines: Arc::new(local_lines(m, c)), curves: local_curves(m, c) };
                         (Arc::new(key), local)
                     }
                 }
@@ -218,12 +243,14 @@ impl Index {
             crate::bounds::Bounds::Box(b) => Some(b),
             _ => None,
         });
-        let lines = if local.lines.is_empty() {
+        let lines = if local.lines.is_empty() && local.curves.is_none() {
             None
         } else {
             let placed = m.component_placement(c);
+            // The curves' box by its corners: the box round them placed holds the curves placed.
+            let corners = local.curves.iter().flat_map(|b| (0..8).map(move |k| std::array::from_fn(|axis| b[(k >> axis) & 1][axis])));
             // Lines not of finite numbers: a box of no use, so it is looked at everywhere.
-            box_of(local.lines.iter().flatten().map(|p| placed.place(*p))).or(Some([[f64::NEG_INFINITY; 3], [f64::INFINITY; 3]]))
+            box_of(local.lines.iter().flatten().copied().chain(corners).map(|p| placed.place(p))).or(Some(EVERYWHERE))
         };
         let symbols = m.families.get(&c.family).is_some_and(|f| !f.symbols.is_empty());
         // Its level and host, and what its host stands on (a wall's levels, a floor's): what its place is found from.
@@ -409,6 +436,12 @@ impl Index {
         self.locals.len()
     }
 
+    /// How many segments of lines its local shapes hold, all together.
+    #[cfg(test)]
+    pub(crate) fn lines_len(&self) -> usize {
+        self.locals.values().map(|(l, _)| l.lines.len()).sum()
+    }
+
     /// Whether it is of `m`'s elements as they are, every entry found as `m` would find it now (a test's check).
     #[cfg(test)]
     pub(crate) fn same_as_made(&self, m: &Model) -> bool {
@@ -416,7 +449,12 @@ impl Index {
         let entries = self.entries.len() == fresh.entries.len()
             && self.entries.iter().all(|(id, e)| {
                 fresh.entries.get(id).is_some_and(|f| {
-                    *e.key == *f.key && e.forms == f.forms && e.lines == f.lines && e.at == f.at && e.local.envelope == f.local.envelope
+                    *e.key == *f.key
+                        && e.forms == f.forms
+                        && e.lines == f.lines
+                        && e.at == f.at
+                        && e.local.envelope == f.local.envelope
+                        && e.local.curves == f.local.curves
                 })
             });
         let sorted = |c: &Cells| {
