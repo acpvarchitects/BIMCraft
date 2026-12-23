@@ -282,3 +282,219 @@ fn a_component_on_a_wall_face_copied_without_its_wall_is_pasted_on_that_wall_not
     let Some(Element::Component(cp)) = s.model.elements.get(made[0]) else { panic!() };
     assert_eq!(cp.host.map(|h| h.host.guid()), Some(guid(&s, w)), "{out}");
 }
+
+/// Two walls running north, apart and not joined: the west one's centre at x = 0, the east one's at x = 2000; and a dimension
+/// between their centre lines, south of them, locked.
+fn locked_pair(s: &mut Session) -> (Id, Id, Id) {
+    let a = wall(s, [0.0, 0.0], [0.0, 4000.0]);
+    let b = wall(s, [2000.0, 0.0], [2000.0, 4000.0]);
+    let d = id_of(&run(s, "dimension", json!({"refs": [{"id": a}, {"id": b}], "at": [1000, -1000]})));
+    run(s, "dimension_constraint", json!({"id": d, "locked": [0]}));
+    (a, b, d)
+}
+
+fn dimensions(s: &Session) -> Vec<crate::model::Dimension> {
+    s.model
+        .elements
+        .values()
+        .filter_map(|e| match e {
+            Element::Dimension(d) => Some(d.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_lock_between_two_walls_copied_together_comes_along_unselected_between_the_copies() {
+    let mut s = Session::new();
+    let (a, b, _) = locked_pair(&mut s);
+    let out = run(&mut s, "copy", json!({"ids": [a, b], "by": [0, 10000]}));
+    let made = ids(&out);
+    assert_eq!(made.len(), 3, "two walls and the lock between them: {out}");
+    let copies: Vec<Guid> = made.iter().map(|id| guid(&s, *id)).collect();
+    let d = dimensions(&s).into_iter().find(|d| d.refs.iter().all(|r| copies.contains(&r.id))).expect("a dimension between the copies");
+    assert_eq!(d.locked.len(), 1, "still locked");
+    assert!(out.get("dropped").is_none(), "{out}");
+}
+
+#[test]
+fn a_lock_to_a_wall_not_copied_stays_where_it_still_holds_and_is_dropped_where_it_would_move_the_original() {
+    let mut s = Session::new();
+    let (a, b, _) = locked_pair(&mut s);
+    let x = |s: &Session, id: Id| s.model.wall(id).map(|w| (w.start, w.end));
+    let (was_a, was_b) = (x(&s, a), x(&s, b));
+    // Along the walls: the copy is as far from the east wall as the original, so the lock holds and comes along.
+    let out = run(&mut s, "copy", json!({"ids": [a], "by": [0, 6000]}));
+    let made = ids(&out);
+    assert_eq!(made.len(), 2, "the wall and its lock: {out}");
+    assert!(out.get("dropped").is_none());
+    let cw = guid(&s, one_of(&s, &made, "wall"));
+    assert!(dimensions(&s).iter().any(|d| d.refs.iter().any(|r| r.id == cw) && d.refs.iter().any(|r| r.id == guid(&s, b))));
+    // Across: the copy is 1500 from the east wall; the lock no longer holds and is dropped, the east wall staying put.
+    let out = run(&mut s, "copy", json!({"ids": [a], "by": [500, -9000]}));
+    assert_eq!(out["dropped"], 1, "{out}");
+    assert_eq!(ids(&out).len(), 1, "only the wall: {out}");
+    assert_eq!((x(&s, a), x(&s, b)), (was_a, was_b), "no original moved");
+    // And moving the copy afterwards moves nothing else either.
+    let cw = ids(&out)[0];
+    run(&mut s, "move", json!({"ids": [cw], "by": [300, 0]}));
+    assert_eq!((x(&s, a), x(&s, b)), (was_a, was_b), "no original moved");
+}
+
+#[test]
+fn a_selected_locked_dimension_to_what_isnt_copied_that_no_longer_holds_is_copied_unlocked() {
+    let mut s = Session::new();
+    let (a, b, d) = locked_pair(&mut s);
+    let was_b = s.model.wall(b).map(|w| w.start);
+    let out = run(&mut s, "copy", json!({"ids": [a, d], "by": [700, 0]}));
+    assert_eq!(out["dropped"], 1, "{out}");
+    let made = ids(&out);
+    let cd = one_of(&s, &made, "dimension");
+    let Some(Element::Dimension(copy)) = s.model.elements.get(cd) else { panic!() };
+    assert!(copy.locked.is_empty() && !copy.equal, "{copy:?}");
+    assert_eq!(s.model.wall(b).map(|w| w.start), was_b);
+}
+
+#[test]
+fn an_equal_string_to_a_wall_not_copied_comes_along_only_where_it_stays_equal() {
+    let mut s = Session::new();
+    let a = wall(&mut s, [0.0, 0.0], [0.0, 4000.0]);
+    let m = wall(&mut s, [1000.0, 0.0], [1000.0, 4000.0]);
+    let b = wall(&mut s, [2000.0, 0.0], [2000.0, 4000.0]);
+    let d = id_of(&run(&mut s, "dimension", json!({"refs": [{"id": a}, {"id": m}, {"id": b}], "at": [1000, -1000]})));
+    run(&mut s, "dimension_constraint", json!({"id": d, "equal": true}));
+    let before = s.model.wall(b).cloned();
+    let out = run(&mut s, "copy", json!({"ids": [a, m], "by": [0, 8000]}));
+    assert!(out.get("dropped").is_none(), "{out}");
+    assert_eq!(ids(&out).len(), 3, "the two walls and the string: {out}");
+    let out = run(&mut s, "copy", json!({"ids": [a, m], "by": [200, -8000]}));
+    assert_eq!(out["dropped"], 1, "{out}");
+    // The string selected too: its copy measures without its EQ, and reads its lengths.
+    let out = run(&mut s, "copy", json!({"ids": [a, m, d], "by": [200, -16000]}));
+    let Some(Element::Dimension(copy)) = s.model.elements.get(one_of(&s, &ids(&out), "dimension")) else { panic!("{out}") };
+    assert!(!copy.equal && !copy.equality && out["dropped"] == 1, "{copy:?}");
+    assert_eq!(s.model.wall(b).cloned(), before, "the wall not copied stays where it is");
+}
+
+#[test]
+fn an_align_lock_to_a_wall_not_copied_comes_along_only_while_the_copy_stays_on_the_line() {
+    let mut s = Session::new();
+    let a = wall(&mut s, [0.0, 0.0], [0.0, 4000.0]);
+    let b = wall(&mut s, [500.0, 6000.0], [500.0, 9000.0]);
+    run(&mut s, "align", json!({"id": b, "reference": [[0, 0], [0, 4000]], "line": [[500, 6000], [500, 9000]], "lock": true}));
+    let was_a = s.model.wall(a).cloned();
+    let out = run(&mut s, "copy", json!({"ids": [b], "by": [0, 6000]}));
+    assert_eq!(ids(&out).len(), 2, "the wall and its Align lock: {out}");
+    let out = run(&mut s, "copy", json!({"ids": [b], "by": [800, 0]}));
+    assert_eq!((out["dropped"].clone(), ids(&out).len()), (json!(1), 1), "{out}");
+    assert_eq!(s.model.wall(a).cloned(), was_a);
+}
+
+#[test]
+fn a_lock_a_copy_can_no_longer_keep_is_dropped_rather_than_refusing_the_copy() {
+    let mut s = Session::new();
+    let a = wall(&mut s, [0.0, 0.0], [0.0, 4000.0]);
+    let b = wall(&mut s, [2000.0, 0.0], [2000.0, 4000.0]);
+    // A linear dimension measures across the page whichever way what it measures runs.
+    let d = id_of(&run(
+        &mut s,
+        "dimension",
+        json!({"refs": [{"id": a}, {"id": b}], "at": [1000, -1000], "kind": "linear", "orient": "horizontal"}),
+    ));
+    run(&mut s, "dimension_constraint", json!({"id": d, "locked": [0]}));
+    let was: Vec<_> = [a, b].iter().map(|id| s.model.wall(*id).cloned()).collect();
+    let out = run(&mut s, "rotate", json!({"ids": [a, b], "about": [10000, 0], "angle": 30, "copy": true}));
+    assert_eq!((out["dropped"].clone(), ids(&out).len()), (json!(1), 2), "{out}");
+    assert_eq!([a, b].iter().map(|id| s.model.wall(*id).cloned()).collect::<Vec<_>>(), was);
+}
+
+#[test]
+fn a_paste_brings_the_locks_and_the_tags_of_what_was_copied_and_never_moves_an_original() {
+    let mut s = Session::new();
+    let (a, b, _) = locked_pair(&mut s);
+    let door = id_of(&run(&mut s, "door", json!({"at": [0, 2000]})));
+    run(&mut s, "tag", json!({"ids": [door]}));
+    let was = |s: &Session| [a, b].map(|id| s.model.wall(id).cloned());
+    let before = was(&s);
+    // Both walls: the lock between them, and the tag of the door in the first.
+    let copied = run(&mut s, "copy_to_clipboard", json!({"ids": [a, b], "view": 100000}));
+    assert_eq!(copied["count"], 3, "what comes along unselected isn't counted: {copied}");
+    let out = run(&mut s, "paste", json!({"view": 100000, "by": [9000, 0]}));
+    let made = ids(&out);
+    assert!(made.len() == 5 && out.get("dropped").is_none() && out["left_out"] == json!([]), "{out}");
+    let copies: Vec<Guid> = made.iter().map(|id| guid(&s, *id)).collect();
+    let of_copy = |d: &crate::model::Dimension| d.locked.len() == 1 && d.refs.iter().all(|r| copies.contains(&r.id));
+    assert_eq!(dimensions(&s).iter().filter(|d| of_copy(d)).count(), 1);
+    let Some(Element::Tag(t)) = s.model.elements.get(one_of(&s, &made, "tag")) else { panic!() };
+    assert_eq!(t.host, guid(&s, one_of(&s, &made, "door")));
+    // Onto another level: into that level's plan.
+    let out = run(&mut s, "paste", json!({"mode": "levels", "levels": ["Level 2"]}));
+    let Some(Element::Dimension(d)) = s.model.elements.get(one_of(&s, &ids(&out), "dimension")) else { panic!("{out}") };
+    assert_eq!((d.level, d.view, d.locked.len()), (guid(&s, 100001), None, 1));
+    // One wall alone: its lock to the other holds along the wall, and is dropped across it.
+    run(&mut s, "copy_to_clipboard", json!({"ids": [b], "view": 100000}));
+    let out = run(&mut s, "paste", json!({"view": 100000, "by": [0, 7000]}));
+    assert!(ids(&out).len() == 2 && out.get("dropped").is_none(), "{out}");
+    let out = run(&mut s, "paste", json!({"view": 100000, "by": [600, -9000]}));
+    assert_eq!((ids(&out).len(), out["dropped"].clone()), (1, json!(1)), "{out}");
+    assert_eq!(was(&s), before, "no original moved");
+}
+
+#[test]
+fn a_paste_into_another_project_brings_the_lock_among_the_copies_and_drops_one_to_what_stayed_behind() {
+    let mut s = Session::new();
+    let (a, b, _) = locked_pair(&mut s);
+    let text = |s: &mut Session, take: &[Id]| run(s, "copy_to_clipboard", json!({"ids": take, "view": 100000}))["clipboard"].clone();
+    let (both, one) = (text(&mut s, &[a, b]), text(&mut s, &[a]));
+    let mut other = Session::new();
+    let out = run(&mut other, "paste", json!({"clipboard": both, "view": 100000, "by": [0, 0]}));
+    assert!(ids(&out).len() == 3 && out.get("dropped").is_none(), "{out}");
+    let out = run(&mut other, "paste", json!({"clipboard": one, "view": 100000, "by": [0, 9000]}));
+    assert_eq!((ids(&out).len(), out["dropped"].clone()), (1, json!(1)), "{out}");
+}
+
+#[test]
+fn a_spot_in_a_plan_comes_along_with_its_floors_copy_and_one_in_a_section_stays() {
+    for way in WAYS {
+        let mut s = Session::new();
+        let fl = id_of(&run(&mut s, "floor", json!({"boundary": rect(0.0, 0.0, 4000.0, 4000.0)})));
+        let section = id_of(&run(&mut s, "section", json!({"start": [-1000, 2000], "end": [5000, 2000]})));
+        run(&mut s, "spot", json!({"at": [1000, 1000], "host": fl}));
+        run(&mut s, "spot", json!({"at": [2000, 0], "view": section, "host": fl}));
+        let made = copied(&mut s, way, &[fl], [10000.0, 0.0]);
+        let Some(Element::Spot(sp)) = s.model.elements.get(one_of(&s, &made, "spot")) else { panic!() };
+        assert_eq!((sp.at, sp.host), (crate::geom::P2(11000.0, 1000.0), Some(guid(&s, one_of(&s, &made, "floor")))), "{way:?}");
+    }
+}
+
+#[test]
+fn a_tag_on_a_door_comes_along_with_its_walls_copy_unselected() {
+    let mut s = Session::new();
+    let w = wall(&mut s, [0.0, 0.0], [6000.0, 0.0]);
+    let door = id_of(&run(&mut s, "door", json!({"at": [2000, 0]})));
+    let tag = id_of(&run(&mut s, "tag", json!({"ids": [door]})));
+    let out = run(&mut s, "copy", json!({"ids": [w], "by": [0, 5000]}));
+    let made = ids(&out);
+    let (cd, ct) = (one_of(&s, &made, "door"), one_of(&s, &made, "tag"));
+    let Some(Element::Tag(t)) = s.model.elements.get(ct) else { panic!() };
+    assert_eq!(t.host, guid(&s, cd));
+    let Some(Element::Tag(orig)) = s.model.elements.get(tag) else { panic!() };
+    assert_eq!(t.offset, orig.offset, "its head where the original's is from its door");
+}
+
+#[test]
+fn each_repeat_of_a_multiple_copy_copies_the_last_copies_with_their_lock() {
+    // Multiple copies the last copies: each repeat takes the previous copies, the lock among them coming along.
+    let mut s = Session::new();
+    let (a, b, _) = locked_pair(&mut s);
+    let mut last = vec![a, b];
+    for k in 1..=3 {
+        let out = run(&mut s, "copy", json!({"ids": last, "by": [0, 5000]}));
+        let made = ids(&out);
+        assert_eq!(made.len(), 3, "repeat {k}: {out}");
+        last = made.into_iter().filter(|id| s.model.wall(*id).is_some()).collect();
+        let ys: Vec<f64> = last.iter().filter_map(|id| s.model.wall(*id)).map(|w| w.start.1).collect();
+        assert!(ys.iter().all(|y| (y - 5000.0 * k as f64).abs() < 1e-6), "measured from the last copy: {ys:?}");
+    }
+    assert_eq!(dimensions(&s).iter().filter(|d| d.locked.len() == 1).count(), 4);
+}

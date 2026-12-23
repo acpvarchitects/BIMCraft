@@ -19,7 +19,7 @@ const SLACK: f64 = 0.01;
 const PASSES: usize = 8;
 
 /// Whether dimension `d` holds constraints.
-fn constrained(d: &Dimension) -> bool {
+pub(crate) fn constrained(d: &Dimension) -> bool {
     matches!(d.kind, DimKind::Aligned | DimKind::Linear) && (d.equal || !d.locked.is_empty())
 }
 
@@ -85,6 +85,11 @@ fn targets(m: &Model, d: &Dimension, fixed: &dyn Fn(Guid) -> bool) -> Result<Vec
         i = j + 1;
     }
     Ok(st.iter().zip(want).filter(|((at, _, _), w)| (w - at).abs() > SLACK).map(|((at, _, r), w)| (r.id, w - at)).collect())
+}
+
+/// Whether dimension `d`'s constraints hold in `m` as it stands: nothing it measures to would have to move to keep them.
+pub(crate) fn holds(m: &Model, d: &Dimension) -> bool {
+    !constrained(d) || targets(m, d, &|_| false).is_ok_and(|t| t.is_empty())
 }
 
 /// The elements whose stations move how far, each once: an error when two of one element's would move it apart.
