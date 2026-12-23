@@ -8,6 +8,7 @@ use super::{BuildingPart, Heritage, Source};
 use crate::geom::{self, P2};
 use crate::model::{Ceiling, Element, Function, Id, Key, Layer, Model, Variable, Wall};
 use crate::view3d::P3;
+use crate::walls::shape::Shaper;
 use crate::walls::{self, Axis, Plane};
 
 /// What a part is, as its host stands: found again each time it is asked for.
@@ -101,6 +102,14 @@ pub fn exported(m: &Model) -> std::collections::BTreeMap<Id, Vec<[P3; 3]>> {
 enum Shape {
     Prisms(Vec<Prism>, Facing),
     Mesh(Vec<[P3; 3]>),
+}
+
+/// A part's solid, the way its main face looks, and of a part of a shaped wall (or of one ending on a shaped face), what
+/// bent it so.
+struct Made {
+    tris: Vec<[P3; 3]>,
+    facing: Option<Facing>,
+    shaper: Option<Shaper>,
 }
 
 impl Model {
@@ -221,17 +230,19 @@ impl Model {
     /// An error when the part is in conflict ([`Model::part_layer`]) or has nothing to it (a layer of no thickness), which
     /// says what to fix. A part that was divided from another holds no cuts of its own yet: it is all of its source.
     pub fn part_solid(&self, p: &BuildingPart) -> Result<Vec<[P3; 3]>, String> {
-        self.part_shape(p).map(|(tris, _)| tris)
+        self.part_shape(p).map(|made| made.tris)
     }
 
     /// The prisms part `p`'s solid is made of, side by side, never overlapping, each ring counter-clockwise or clockwise
     /// in plan as its host gives it: what [`Model::part_solid`] closes into one surface. None for a component's part,
-    /// which is triangles from the start. For what divides a part in plan, where a prism is easier to cut than a mesh.
+    /// which is triangles from the start, for a piece of a division, and for a part bent with a shaped face. For what
+    /// divides a part in plan, where a prism is easier to cut than a mesh.
     pub fn part_prisms(&self, p: &BuildingPart) -> Result<Option<Vec<Prism>>, String> {
         if p.piece.is_some() {
             return Ok(None);
         }
         Ok(match self.part_recipe(p)? {
+            Shape::Prisms(..) if self.part_bends(p) => None,
             Shape::Prisms(prisms, _) => Some(prisms),
             Shape::Mesh(_) => None,
         })
@@ -247,15 +258,19 @@ impl Model {
     /// doors and windows), for a floor's, a roof's or a ceiling's part its top (less the openings and shafts; a sloped
     /// one's measured along its slope).
     pub fn part_quantities(&self, p: &BuildingPart) -> Result<(Option<f64>, f64), String> {
-        let (tris, facing) = self.part_shape(p)?;
-        Ok((facing.map(|f| solid::facing(&tris, &f)), solid::volume(&tris)))
+        let Made { tris, facing, shaper } = self.part_shape(p)?;
+        let area = facing.map(|f| match &shaper {
+            Some(shaper) => solid::facing_bent(&tris, &f, |q| shaper.unbent(q)),
+            None => solid::facing(&tris, &f),
+        });
+        Ok((area, solid::volume(&tris)))
     }
 
     /// The way part `p`'s main face looks: what [`solid::facing`] takes the area of on its solid, or on a division of
     /// it. None for a component's part.
     pub fn part_facing(&self, p: &BuildingPart) -> Result<Option<Facing>, String> {
         if p.piece.is_some() {
-            return self.part_shape(p).map(|(_, facing)| facing);
+            return self.part_shape(p).map(|made| made.facing);
         }
         Ok(match self.part_recipe(p)? {
             Shape::Prisms(_, facing) => Some(facing),
@@ -282,20 +297,25 @@ impl Model {
         })
     }
 
-    /// Part `p`'s solid and the way its main face looks.
-    fn part_shape(&self, p: &BuildingPart) -> Result<(Vec<[P3; 3]>, Option<Facing>), String> {
+    /// Part `p`'s solid and the way its main face looks. Of a shaped wall, or one ending on a shaped wall's face, the solid
+    /// follows those faces: its prisms closed into one surface, then bent as the wall's own solid is, so the variable layer
+    /// takes the change and the others keep their thickness.
+    fn part_shape(&self, p: &BuildingPart) -> Result<Made, String> {
         if let Some(key) = &p.piece {
             return self.piece_shape(p, key);
         }
-        let (tris, facing) = match self.part_recipe(p)? {
-            Shape::Prisms(prisms, facing) => (solid::mesh(&prisms), Some(facing)),
-            Shape::Mesh(tris) => (tris, None),
+        let recipe = self.part_recipe(p)?;
+        let shaper = self.elements.id(p.host).filter(|_| self.part_bends(p)).and_then(|id| walls::shaper(self, id, None, &|_| true));
+        let (tris, facing) = match (recipe, &shaper) {
+            (Shape::Prisms(prisms, facing), None) => (solid::mesh(&prisms), Some(facing)),
+            (Shape::Prisms(_, facing), Some(shaper)) => (self.bent_part(p, shaper)?, Some(facing)),
+            (Shape::Mesh(tris), _) => (tris, None),
         };
         if tris.is_empty() {
             let host = self.elements.get(p.host).map_or("element", Element::category);
             return Err(format!("there is nothing of it: {host} {} has no solid there; exclude it or delete it", self.shown(p.host)));
         }
-        Ok((tris, facing))
+        Ok(Made { tris, facing, shaper })
     }
 
     /// Element `host`'s own coordinates, which a part's division is kept in: where it starts, at its level's elevation,
@@ -350,32 +370,38 @@ impl Model {
 
     /// Part `p`, the piece `key` of its parent's division: its solid, brought back to the model, and the way its parent's
     /// main face looks.
-    fn piece_shape(&self, p: &BuildingPart, key: &crate::divide::PieceKey) -> Result<(Vec<[P3; 3]>, Option<Facing>), String> {
+    fn piece_shape(&self, p: &BuildingPart, key: &crate::divide::PieceKey) -> Result<Made, String> {
         let g = p.parent.ok_or("it is a piece of a division with no part divided")?;
         let Some(Element::Part(parent)) = self.elements.get(g) else {
             return Err(format!("the part it was divided from, {}, is gone: delete it", self.shown(g)));
         };
         let who = self.shown(g);
-        let (solid, facing) = self.part_shape(parent).map_err(|e| format!("part {who}, which it was divided from, is in conflict: {e}"))?;
-        let outcome = self.part_division(parent, &solid).map_err(|e| format!("part {who}'s division can't be made: {e}"))?;
+        let made = self.part_shape(parent).map_err(|e| format!("part {who}, which it was divided from, is in conflict: {e}"))?;
+        let outcome = self.part_division(parent, &made.tris).map_err(|e| format!("part {who}'s division can't be made: {e}"))?;
         let piece = outcome.piece(key).ok_or_else(|| {
             format!("part {who}'s division no longer makes its piece, {key}: divide part {who} again (`divide_parts`), or delete this one")
         })?;
         let frame = self.element_frame(p.host).ok_or("its host has no place to keep its division in")?;
-        Ok((piece.mesh.iter().map(|t| t.map(|q| frame.model(q))).collect(), facing))
+        Ok(Made { tris: piece.mesh.iter().map(|t| t.map(|q| frame.model(q))).collect(), ..made })
     }
 
-    /// Parts use straight prisms. A surveyed face can also deform the end of an adjoining wall.
-    /// During IFC import, pending host IDs still need nominal bounds to match Parts to their layers.
-    pub(crate) fn part_on_shaped_wall(&self, p: &BuildingPart) -> bool {
-        if p.host.pending().is_some() {
-            return false;
-        }
+    /// The solid of part `p` of a wall `shaper` bends: the whole wall's, or its layer's.
+    fn bent_part(&self, p: &BuildingPart, shaper: &Shaper) -> Result<Vec<[P3; 3]>, String> {
+        let Some(id) = self.elements.id(p.host) else { return Ok(Vec::new()) };
+        let layer = self.part_layer(p)?;
+        let bent = self.derived.bent_parts.get(self, id, shaper);
+        let Some((k, _)) = layer else { return Ok(bent.whole.clone()) };
+        bent.layers.as_ref().map(|layers| layers.get(k).cloned().unwrap_or_default()).map_err(Clone::clone)
+    }
+
+    /// Whether part `p`'s wall is shaped, or ends on the face of one that is, so that the part's solid is bent with it and is
+    /// no longer prisms.
+    pub(crate) fn part_bends(&self, p: &BuildingPart) -> bool {
         let Some(Element::Wall(w)) = self.elements.get(p.host) else { return false };
         if !w.shape.is_empty() {
             return true;
         }
-        if !self.lookup().any_shaped() {
+        if !walls::any_shaped(self) {
             return false;
         }
         // Only the face touched by the cap matters. Avoid triangulating a survey point field
@@ -387,6 +413,12 @@ impl Model {
                 self.wall(other).is_some_and(|other| if exterior { other.shape.exterior.is_some() } else { other.shape.interior.is_some() })
             })
         })
+    }
+
+    /// Whether part `p`'s wall bends with a shaped face while it leans or joins a leaning wall: its ends then move two ways
+    /// at once, which a part's solid can't follow.
+    pub(crate) fn part_bends_and_leans(&self, p: &BuildingPart) -> bool {
+        self.part_bends(p) && self.elements.id(p.host).is_some_and(|id| walls::slant::lofted(self, id, None))
     }
 
     /// What part `p` is of its host, as prisms or triangles: its recipe followed, or why it can't be.
@@ -435,8 +467,11 @@ impl Model {
                 ));
             }
         }
-        if self.part_on_shaped_wall(p) {
-            return Err(format!("wall {id} has a shaped wall face or meets one. Parts cannot measure this geometry"));
+        if self.part_bends_and_leans(p) {
+            return Err(format!(
+                "wall {id} has a shaped face or ends on one, and leans or joins a leaning wall: parts can't follow both. Reset the \
+                 face's shape (`reset_wall_shape`) or make the walls upright"
+            ));
         }
         let k = layer.map(|(k, _)| k);
         Ok(match host {

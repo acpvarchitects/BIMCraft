@@ -87,15 +87,16 @@ pub(crate) struct Part {
 
 /// A solid as it is cut: checked finite, closed and holding something.
 pub(crate) fn solid_of(solid: &[[P3; 3]], work: &mut Work) -> Result<Soup, DivideError> {
+    solid_within(solid, csg::MAX_TRIANGLES, work)
+}
+
+/// [`solid_of`], of up to `most` triangles.
+pub(crate) fn solid_within(solid: &[[P3; 3]], most: usize, work: &mut Work) -> Result<Soup, DivideError> {
     if solid.is_empty() {
         return Err(DivideError::Input("the solid has no triangles".into()));
     }
-    if solid.len() > csg::MAX_TRIANGLES {
-        return Err(DivideError::Input(format!(
-            "the solid has {} triangles; it can't have more than {} to divide",
-            solid.len(),
-            csg::MAX_TRIANGLES
-        )));
+    if solid.len() > most {
+        return Err(DivideError::Input(format!("the solid has {} triangles; it can't have more than {} to divide", solid.len(), most)));
     }
     if solid.iter().flatten().any(|p| !place(*p)) {
         return Err(DivideError::Input("the solid has a corner that isn't finite, or is beyond 1000 km".into()));

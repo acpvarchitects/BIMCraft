@@ -26,11 +26,11 @@ const SEEN: f64 = 0.5;
 /// The pieces of part `p`'s solid a plan of range `r` cuts and sees, looking up from its cut (`up`, a ceiling plan) or down:
 /// of each prism of the solid, its ring where the cut plane passes through it; else its ring whole, where its top lies
 /// from the view depth up to the cut plane (looking up, its underside from the cut plane up to the range's top). A piece a
-/// part was divided into is cut so through its solid's triangles, and seen as its solid is just under its top (over its
+/// part was divided into, or a part bent with a shaped face, is cut so through its solid's triangles, and seen as its solid is just under its top (over its
 /// underside, looking up). None for a component's part, which is no prisms, and for a part in conflict.
 fn pieces(m: &Model, p: &BuildingPart, r: &PlanRange, up: bool) -> (Vec<Ring>, Vec<(Ring, f64)>) {
     let (mut cut, mut seen) = (Vec::new(), Vec::new());
-    if p.piece.is_some() {
+    if p.piece.is_some() || m.part_bends(p) {
         let Ok(tris) = m.part_solid(p) else { return (cut, seen) };
         let (lo, hi) = tris.iter().flatten().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q[2]), hi.max(q[2])));
         let rings = |z: f64| crate::view3d::slice_level(&tris, z).unwrap_or_default();

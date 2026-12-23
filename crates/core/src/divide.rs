@@ -587,12 +587,23 @@ pub fn regenerate(solid: &[[P3; 3]], recipe: &Recipe) -> Result<Outcome, DivideE
     run::run(solid, recipe, true)
 }
 
+/// The most triangles a solid has to be cut by one plane, which looks at each once: more than what a line or a profile, cut
+/// against every face, may have.
+const MAX_PLANE_TRIANGLES: usize = 400_000;
+
+/// `solid` with no more triangles than its faces need: what lies in one plane joined and cut into triangles again.
+pub(crate) fn tidied(solid: &[[P3; 3]]) -> Result<Mesh, DivideError> {
+    let mut work = Work::new();
+    let soup = run::solid_within(solid, MAX_PLANE_TRIANGLES, &mut work)?;
+    Ok(tidy::tidy(&soup, &mut work)?.mesh())
+}
+
 /// `solid` cut by the plane through `point` square to `normal`: what lies the way the normal points, and the rest, each
 /// closed; either is empty where the plane passes the solid by.
 pub fn cut_plane(solid: &[[P3; 3]], point: P3, normal: P3) -> Result<(Mesh, Mesh), DivideError> {
     let shape = run::Shape::of(&Cut::Plane { point, normal }).map_err(DivideError::Input)?;
     let mut work = Work::new();
-    let soup = run::solid_of(solid, &mut work)?;
+    let soup = run::solid_within(solid, MAX_PLANE_TRIANGLES, &mut work)?;
     let run::Shape::Plane { n, w, .. } = shape else { return Ok((Vec::new(), Vec::new())) };
     let (front, back) = clip::split(&soup, n, w, &mut work)?;
     Ok((front.mesh(), back.mesh()))

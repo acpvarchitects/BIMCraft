@@ -81,39 +81,29 @@ fn the_fork_upgrade_keeps_renamed_grid_patterns_in_a_format_22_project() {
 }
 
 #[test]
-fn shaped_wall_parts_retain_their_recipes_without_publishing_nominal_solids() {
+fn shaped_wall_parts_keep_their_recipes_and_measure_the_shape_when_reopened() {
     use crate::graphics::Look;
     let mut s = Session::new();
     let w = s.execute("wall", &json!({"points":[[0,0],[4000,0]],"height":3000})).unwrap()["ids"][0].as_u64().unwrap();
     let id = s.execute("create_parts", &json!({"id":w})).unwrap()["ids"][0].as_u64().unwrap();
     s.execute("graphics", &json!({"view":100000,"parts_visibility":"parts"})).unwrap();
-    let original = s.model.part_state(id).unwrap().net_volume;
+    let original = s.model.part_state(id).unwrap();
     let guid = s.model.guid(id);
-    assert!(original > 0.0 && Look::of(&s.model, 100000).shows(id));
     s.execute("batter", &json!({"id":w,"face":"exterior","angle":1})).unwrap();
-    let table = s.execute("schedule", &json!({"name":"Wall parts", "category":"part", "fields":["Id","Net Area","Net Volume"]})).unwrap();
-    let rows = table["rows"].as_array().unwrap();
-    assert!(!rows.is_empty() && rows.iter().all(|row| row[1].is_null() && row[2].is_null()), "{table}");
-    assert!(table["notes"].to_string().contains("conflict"), "{table}");
-    let listed = s.execute("parts", &json!({"ids":[id],"conflicts":true})).unwrap();
-    assert!(listed["parts"][0]["conflict"].as_str().is_some_and(|why| why.contains("shaped wall")), "{listed}");
-    let saved = s.model.to_json().unwrap();
-    let m = Model::from_json(&saved).unwrap();
-    let state = m.part_state(id).unwrap();
-    assert!(state.conflict.as_deref().is_some_and(|why| why.contains("shaped wall")), "{state:?}");
-    assert_eq!((state.net_area, state.net_volume), (None, 0.0));
+    let shaped = s.model.part_state(id).unwrap();
+    assert!(shaped.conflict.is_none() && shaped.net_area > original.net_area, "{shaped:?}");
+    let m = Model::from_json(&s.model.to_json().unwrap()).unwrap();
+    assert_eq!(m.part_state(id).unwrap(), shaped);
     let look = Look::of(&m, 100000);
-    assert!(look.shows(w) && !look.shows(id));
-    assert!(!crate::parts::exported(&m).contains_key(&id));
+    assert!(look.shows(id) && !look.shows(w));
+    assert!(crate::parts::exported(&m).contains_key(&id));
     assert_eq!(m.guid(id), guid);
     s.execute("reset_wall_shape", &json!({"id":w})).unwrap();
-    assert_eq!(s.model.part_state(id).unwrap().net_volume, original);
-    assert!(crate::parts::exported(&s.model).contains_key(&id));
-    assert!(Look::of(&s.model, 100000).shows(id));
+    assert_eq!(s.model.part_state(id).unwrap(), original);
 }
 
 #[test]
-fn a_part_only_conflicts_at_the_shaped_face_of_a_joined_wall() {
+fn a_part_changes_only_at_the_shaped_face_of_a_joined_wall() {
     let mut s = Session::new();
     let mut wall = |start: [i32; 2], end: [i32; 2]| {
         s.execute("wall", &json!({"points":[start,end],"height":3000,"location":"centre"})).unwrap()["ids"][0].as_u64().unwrap()
@@ -122,10 +112,11 @@ fn a_part_only_conflicts_at_the_shaped_face_of_a_joined_wall() {
     let north = wall([3000, 0], [3000, 4000]);
     let south = wall([3000, 0], [3000, -4000]);
     let [a, b] = [north, south].map(|id| s.execute("create_parts", &json!({"id":id})).unwrap()["ids"][0].as_u64().unwrap());
-    let conflicts = |s: &Session| [a, b].map(|id| s.model.part_state(id).unwrap().conflict.is_some());
-    assert_eq!(conflicts(&s), [false, false]);
+    let volumes = |s: &Session| [a, b].map(|id| s.model.part_state(id).unwrap().net_volume);
+    let flat = volumes(&s);
     s.execute("batter", &json!({"id":host,"face":"exterior","top":75.0})).unwrap();
-    assert_eq!(conflicts(&s), [true, false]);
+    let now = volumes(&s);
+    assert!(now[0] > 0.0 && now[0] < flat[0] && now[1] == flat[1], "{now:?} from {flat:?}");
     s.execute("reset_wall_shape", &json!({"id":host})).unwrap();
-    assert_eq!(conflicts(&s), [false, false]);
+    assert_eq!(volumes(&s), flat);
 }

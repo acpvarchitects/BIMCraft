@@ -78,7 +78,7 @@ pub fn any(m: &Model) -> bool {
 /// conflicts [`Model::part_conflict`] finds without making its solid (a host with no solid there is the one it leaves out,
 /// and then there is nothing to draw of the host either). What a view asks each time it is drawn.
 pub fn holds(m: &Model, p: &BuildingPart) -> bool {
-    if m.part_on_shaped_wall(p) {
+    if m.part_bends_and_leans(p) {
         return false;
     }
     let mut up = p.parent;

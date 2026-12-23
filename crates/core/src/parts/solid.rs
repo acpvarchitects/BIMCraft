@@ -291,25 +291,34 @@ pub enum Facing {
 /// The area of the faces of `tris` that look the way `to` says, mm²: those square to it within a hundredth of a degree
 /// (a curved wall's, cut into flat pieces, within the few degrees each piece turns).
 pub fn facing(tris: &[[P3; 3]], to: &Facing) -> f64 {
-    tris.iter()
-        .filter_map(|t| {
-            let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
-            let len = dot(n, n).sqrt();
-            if len <= 2.0 * WELD * WELD {
-                return None;
-            }
-            let n = [n[0] / len, n[1] / len, n[2] / len];
-            let looks = match to {
-                Facing::Along(ways) => ways.iter().any(|w| dot(n, *w) >= 1.0 - 1.5e-8),
-                Facing::Round { centre, inward } => {
-                    let mid = P2((t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0);
-                    let out = (mid - *centre).unit() * if *inward { -1.0 } else { 1.0 };
-                    dot(n, [out.0, out.1, 0.0]) >= 0.995
-                }
-            };
-            looks.then_some(len / 2.0)
-        })
-        .sum()
+    tris.iter().filter(|t| looks(t, to, 1.0 - 1.5e-8)).map(area).sum()
+}
+
+/// [`facing`] of a solid bent from a flat-faced one, `unbent` saying where a point of it was: the area as bent of the
+/// faces that looked that way before.
+pub fn facing_bent(tris: &[[P3; 3]], to: &Facing, unbent: impl Fn(P3) -> P3) -> f64 {
+    tris.iter().filter(|t| looks(&t.map(&unbent), to, ROUND)).map(area).sum()
+}
+
+/// The cosine of the few degrees a flat piece of a curved face, or of a bent one, may turn from it.
+const ROUND: f64 = 0.995;
+
+/// Whether triangle `t` looks the way `to` says: along one of its vectors to within the cosine `along`.
+fn looks(t: &[P3; 3], to: &Facing, along: f64) -> bool {
+    let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    let len = dot(n, n).sqrt();
+    if len <= 2.0 * WELD * WELD {
+        return false;
+    }
+    let n = [n[0] / len, n[1] / len, n[2] / len];
+    match to {
+        Facing::Along(ways) => ways.iter().any(|w| dot(n, *w) >= along),
+        Facing::Round { centre, inward } => {
+            let mid = P2((t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0);
+            let out = (mid - *centre).unit() * if *inward { -1.0 } else { 1.0 };
+            dot(n, [out.0, out.1, 0.0]) >= ROUND
+        }
+    }
 }
 
 /// The unit vector square to `plane`, up.
