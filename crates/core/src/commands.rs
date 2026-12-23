@@ -2963,7 +2963,8 @@ pub static ALL: &[Command] = &[
         &["CO"],
         "{ids: [id,…], by: [dx, dy] | [dx, dy, dz]} copies elements, with the doors and windows of copied walls, `dz` mm higher \
          (lower, below none) as `move` raises them; a level is copied only up or down, as a new level that much higher, named \
-         after it. Returns the copies' ids",
+         after it. What points at an element copied with it points at the copy (a wall attached to a roof, a join, a room's \
+         finishes), at one that isn't copied, the original. Returns the copies' ids",
         copy,
     ),
     other(
@@ -2999,7 +3000,8 @@ pub static ALL: &[Command] = &[
          height over the level; `views`: view-specific elements into each of `views`; `picked_level`: model elements onto \
          `level`. `view` `{3D}` is the default 3D view, made if need be. Between views that look the same way (two plans, parallel sections) a view-specific element keeps its place \
          in the model; between others, its place in the view. A door or window copied without its wall goes into a wall there; \
-         a tag, a dimension or a railing without what it names, measures or follows is left out. Returns {ids, left_out}",
+         a tag, a dimension or a railing without what it names, measures or follows is left out, but in the project it was copied \
+         from it keeps the original. Returns {ids, left_out}",
         paste,
     ),
     edit(
@@ -27230,42 +27232,11 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
             }
             _ => {}
         }
-        // A copy is no mass's floor or face, and stands on no divided surface's nodes: on its original's, it would stand on them.
-        if let Some(params) = e.params_mut() {
-            massing::detach(params);
-        }
-        crate::adaptive::divided::detach(&mut e);
         // A group's copy places its members anew (`groups::keep`).
         crate::groups::commands::as_copy(&mut e);
         let id = m.insert(e);
         hosts.insert(m.guid(from), m.guid(id));
         made.push(id);
-    }
-    // Copied walls attached to roofs or floors copied with them attach to the copies, and are cut by the copies of the
-    // components that cut them (Cut Geometry, T23).
-    for id in &made {
-        let wall = m.wall(*id).is_some();
-        if let Some(cuts) = m.elements.get_mut(id).and_then(Element::void_cuts_mut) {
-            cuts.retain_mut(|g| match hosts.get(g) {
-                Some(copy) => {
-                    *g = *copy;
-                    true
-                }
-                None => wall, // Preserve the established copy behavior for wall ties.
-            });
-        }
-        // Copied with what cuts it, a copy is cut by that one's copy; copied alone, by nothing.
-        if let Some(list) = m.elements.get_mut(id).and_then(Element::joined_by_mut) {
-            list.retain_mut(|g| hosts.get(g).map(|to| *g = *to).is_some());
-        }
-        let ties = match m.elements.get_mut(id) {
-            Some(Element::Wall(w)) => vec![&mut w.attach_top, &mut w.attach_base],
-            Some(Element::Column(col) | Element::StructuralColumn(col)) => vec![&mut col.attach_top, &mut col.attach_base],
-            _ => Vec::new(),
-        };
-        for at in ties {
-            *at = at.map(|a| hosts.get(&a).copied().unwrap_or(a));
-        }
     }
     for (from, mut e) in notes {
         match &mut e {
@@ -27291,6 +27262,9 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
         }
         made.push(id);
     }
+    // What the copies point at: the copies where both ends are copied (a wall attached to a roof copied with it, a join), else
+    // the originals (`copy_set`).
+    crate::copy_set::repoint(m, &hosts);
     // A group's copy takes its original's values of the parameters that vary by group instance.
     let groups: Vec<(Guid, Guid)> = hosts
         .iter()

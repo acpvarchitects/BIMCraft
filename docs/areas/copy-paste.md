@@ -25,7 +25,9 @@ ceiling plan, a section, an elevation, a 3D view; in this project, or in another
 - A view-specific element can't be pasted into a 3D view, nor a model element onto a sheet; model elements and view-specific
   ones copied together paste together where both can (by hand, or aligned to the current view).
 - Hosted elements: a door or a window copied with its wall comes with it; copied without it, it is pasted into a wall of the
-  target at that place, else refused. A tag or a dimension comes with what it names or measures, else it is left out.
+  target at that place, else refused. A tag or a dimension comes with what it names or measures, else (in another project) it
+  is left out.
+- Relations: [below](#relations-between-what-is-copied-and-what-isnt), the same as the Copy tool's.
 - A group is pasted as a group, its members placed anew from its type (copied with their group, they are not pasted on their own); a
   curtain wall comes with the walls in its cells and their doors, as the Copy tool takes them.
 - Names and numbers that are taken get the next (`Wall 2`, room `102`, door mark `D3`); types, materials and families the target
@@ -43,6 +45,17 @@ elevation, paper millimetres on a sheet. Pasted into another view it is taken by
   Revit's "view orientation".
 - By hand, the view's coordinates of the copy's middle follow the cursor in either case.
 
+## Relations between what is copied and what isn't
+
+Copy, the copies of Rotate and Mirror, and Paste take one step for this (`copy_set.rs`):
+
+- **Both ends copied**: the copies' relation is between the copies (a wall attached to a roof, a roof joined to another, a
+  room and its finishes, a bar and its host, framing and its system, a board and what supplies it, Join and Cut Geometry, a
+  floor made from a mass).
+- **One end copied**: the copy keeps the original (it stays attached, joined, hosted, fed), in the same project. A floor made
+  from a mass that isn't copied is an ordinary floor; a framing member copied without its system is in none. A join or a cut is
+  held by the element that is cut: copying only the one that cuts leaves the cut one as it was.
+
 ## Between BIMCraft windows
 
 The clipboard is text: a small project of its own (`bimcraft clipboard` JSON) holding what was copied, what it needs that
@@ -55,13 +68,14 @@ project's library comes over as Insert from File brings it.
 
 - `copy_to_clipboard {ids, view?}` → `{clipboard, count}`: the text, also kept by the session for a `paste` without one.
 - `cut_to_clipboard {ids, view?}` → the same, and the elements deleted.
-- `paste {clipboard?, mode, view?, levels?, views?, at?, by?, level?}` → `{ids, left_out}`; `mode` is `manual` (with `by`, the
-  move in the target view's coordinates, or `at`, where the middle goes; in a 3D view, with `level`, the level the model
+- `paste {clipboard?, mode, view?, levels?, views?, at?, by?, level?}` → `{ids, left_out}`;
+  `mode` is `manual` (with `by`, the move in the target view's coordinates, or `at`, where the middle goes; in a 3D view, with `level`, the level the model
   elements go onto), `current_view`, `same_place`, `levels`, `views` or
   `picked_level`.
 
 ## Where the code lives
 
+- `crates/core/src/copy_set.rs`: what copies point at, for Copy and Paste alike.
 - `crates/core/src/clipboard.rs`: the clipboard's text (written, read, checked), the views' frames, and the paste.
 - `crates/ui-egui/src/clipboard.rs`: the Clipboard panel, Ctrl+C / Ctrl+X / Ctrl+V, the system clipboard, the paste preview
   that follows the cursor, and the Selected Levels and Selected Views dialogs.
@@ -72,10 +86,11 @@ Done:
 
 - The core: `copy_to_clipboard`, `cut_to_clipboard` and `paste` with all six modes; view-specific elements between views by
   location (same orientation) or by the view's own terms (another); levels matched by height (or by name, in place), a top
-  this project has no level for kept as a height; doors and windows without their wall put into a wall there; ties to what
-  wasn't copied (attachments, a roof's join, a room's finishes) dropped, and what can't be without it (tags, dimensions,
-  railings, rebar, hosted components) left out, saying why; marks and room numbers made the next where taken. Tests:
-  `clipboard_tests.rs`, and the hostile sweep's payloads.
+  this project has no level for kept as a height; doors and windows without their wall put into a wall there; in another
+  project, ties to what wasn't copied (attachments, a roof's join, a room's finishes) dropped, and what can't be without it
+  (tags, dimensions, railings, rebar, hosted components) left out, saying why; marks and room numbers made the next where
+  taken. Tests:
+  `clipboard_tests.rs`, `copy_set_tests.rs`, and the hostile sweep's payloads.
 - The window: Modify > Clipboard (Paste and its options, Cut to Clipboard, Copy to Clipboard); Ctrl+C, Ctrl+X and Ctrl+V,
   which the window's system hands over as copy, cut and paste events, so Ctrl+V reads another window's copy from the system
   clipboard (the ribbon's Paste asks for it with `RequestPaste`, and takes the window's own copy when nothing comes); Paste

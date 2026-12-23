@@ -752,12 +752,16 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
             Err(_) => {}
         }
     }
-    // What a pasted element points at that wasn't copied: a tie it drops, or what it can't be without.
+    // What a pasted element points at that wasn't copied: in the same project, the original it keeps (`copy_set`); else a tie
+    // it drops, or what it can't be without.
+    let same = clip.source.project == to.uid;
     let mut kept = Vec::new();
+    // The joins and Cut Geometry to originals not copied, which Insert's engine leaves behind: put back after it.
+    let mut outside_ties: Vec<(Id, Vec<Guid>, Vec<Guid>)> = Vec::new();
     for (id, mut e) in staged {
         // A group's copy places its members anew (`groups::keep`), never the original's.
         crate::groups::commands::as_copy(&mut e);
-        let here = |g: &Guid| t.in_place && to.elements.contains_key(*g);
+        let here = |g: &Guid| same && to.elements.contains_key(*g);
         let copied = |g: &Guid| asked_guids.contains(g);
         let mut need = None;
         match &mut e {
@@ -825,11 +829,15 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
             leave(id, &e, why.into());
             continue;
         }
-        if !matches!(e, Element::Wall(_))
-            && let Some(cuts) = e.void_cuts_mut()
-        {
-            cuts.retain(&copied);
+        if let Some(cuts) = e.void_cuts_mut() {
+            cuts.retain(|g| copied(g) || here(g));
         }
+        if let Some(list) = e.joined_by_mut() {
+            list.retain(|g| copied(g) || here(g));
+        }
+        let outside = |list: &[Guid]| list.iter().copied().filter(|g| !copied(g)).collect::<Vec<_>>();
+        let cuts = if matches!(e, Element::Wall(_)) { Vec::new() } else { outside(e.void_cuts().unwrap_or_default()) };
+        outside_ties.push((id, outside(e.joined_by()), cuts));
         // Whatever else it points at must be copied with it or be this project's.
         if let Some(g) = e.refs().into_iter().find(|g| !copied(g) && !to.elements.contains_key(*g)) {
             leave(
@@ -855,6 +863,22 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
     }
     let made = crate::insert::insert(to, &src, &ids)?;
     let pasted: Vec<Id> = ids.iter().filter_map(|id| made.ids.get(id).copied()).collect();
+    for (id, joins, cuts) in outside_ties {
+        let Some(e) = made.ids.get(&id).and_then(|new| to.elements.get_mut(*new)) else { continue };
+        let put_back = |list: Option<&mut Vec<Guid>>, back: Vec<Guid>| {
+            if let Some(list) = list {
+                for g in back {
+                    if !list.contains(&g) {
+                        list.push(g);
+                    }
+                }
+            }
+        };
+        put_back(e.joined_by_mut(), joins);
+        put_back(e.void_cuts_mut(), cuts);
+    }
+    let map = crate::copy_set::map_of(from, to, ids.iter().filter_map(|id| Some((*id, *made.ids.get(id)?))));
+    crate::copy_set::repoint(to, &map);
     renumber(to, &pasted);
     left_out.extend(made.left_out);
     Ok(Pasted { ids: pasted, left_out })

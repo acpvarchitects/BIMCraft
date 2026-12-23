@@ -206,9 +206,9 @@ fn copies_keep_a_join_when_both_are_copied_and_deleting_either_takes_it_off() {
     let (w2, f2) = (of(&s, "wall"), of(&s, "floor"));
     assert_eq!(joined(&s, f2), vec![w2]);
     assert!(plumb(&s, f2, 3000.0, 12000.0).is_empty());
-    // The floor alone: its copy is joined to nothing.
+    // The floor alone: its copy stays joined to the wall, a join to what isn't copied being kept (`copy_set`).
     let lone = run(&mut s, "copy", json!({"ids": [f], "by": [10000, 0]}))["ids"][0].as_u64().unwrap();
-    assert!(joined(&s, lone).is_empty());
+    assert_eq!(joined(&s, lone), vec![w]);
     // Deleting the cutter takes the join off the floor; deleting a cut floor leaves its cutter as it was.
     run(&mut s, "delete", json!({"ids": [w]}));
     assert!(joined(&s, f).is_empty());
