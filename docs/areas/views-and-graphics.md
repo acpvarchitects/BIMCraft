@@ -950,9 +950,10 @@ two-line corner, and at a three-way joint the straightest continuation alone (`c
 sketch's picking). Corners continue it, a contour closes on itself, and a T junction or a crossing in the middle joins
 nothing. The chain is one category and one context: in a plan, detail lines of its view, grids, reference plane traces,
 walls by their axis, beams, pipes, ducts, conduits, cable trays and room separators; in a section or an elevation, its
-detail lines; in a sketch, its lines; in a family's plan or elevation, its reference lines. A detail line never joins a
+detail lines; in a sketch, its lines; in a family's plan or elevation, its reference lines, its model lines and, in plan, its
+symbolic lines and arcs, each with its own kind; in an adaptive family's view, its lines (`Curve::chain_ends`). A detail line never joins a
 wall, a grid or a reference plane, and hidden elements, links and geometry another view holds are out of it. The family
-editor chains its reference lines by their real 3D ends, so two lines its plan shows meeting but at different depths do not
+editor chains its reference lines and model lines by their real 3D ends, so two lines its plan shows meeting but at different depths do not
 join. Lighting is pre-selection only: it changes neither the selection nor Undo, `Shift+Tab` steps back, `Esc` lets it go,
 and a click or Enter takes every line of it. In the 3D view the chain follows the projected axes of walls, grid lines, runs
 and separators; a family's 3D view chains its reference lines, and a 3D sketch its lines. How Tab and picking work is in

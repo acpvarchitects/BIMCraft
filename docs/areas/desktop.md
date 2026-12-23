@@ -335,8 +335,8 @@ With Modify (and in a sketch, a family document's plan or elevation, and the 3D 
 line under the pointer: every line joined to it at a shared end, corners included, the whole rectangle or closed contour at once
 (`bimcraft_core::chain::tangent_chain`, `Canvas::chain_candidates`). Where three or more lines meet, the chain takes the
 straightest continuation and does not branch; a T junction or a crossing in the middle joins nothing. A chain keeps to its
-own category, so a detail line never joins a wall or a grid, a reference line never joins a plane, and only what the view
-draws is in it. The first `Tab` lights the chain, the next the line alone and the next line's chain, `Shift+Tab` steps back,
+own category, so a detail line never joins a wall or a grid, a reference line, a model line and a symbolic line of a family
+never join one another or a plane, and only what the view draws is in it. The first `Tab` lights the chain, the next the line alone and the next line's chain, `Shift+Tab` steps back,
 and the status bar says `Chain: 4 lines`, with the keys that step and take it. A door, a window or a group under a line is
 a candidate too: when one is nearest, `Tab` steps to the next element beneath it as before and the hovered one closes the
 cycle, so `Tab` reaches both the chain and what lies beneath it, and the old order of the elements underneath is kept. A chain cut at the cap (`CHAIN_MAX`, 512

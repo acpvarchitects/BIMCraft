@@ -2060,10 +2060,15 @@ impl BimApp {
                         self.status = Status { text, error: false };
                     }
                 } else if let Some(d) = ed.adaptive.as_mut() {
+                    let chained = ed.modeller.chain.len();
                     draw_ui.scope_builder(UiBuilder::new().max_rect(tile), |ui| {
                         let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
                         adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, project, replaying, tile.size(), &hidden);
                     });
+                    let lit = ed.modeller.chain.len();
+                    if lit > 0 && lit != chained {
+                        self.status = Status { text: crate::chain::status(lit, lit >= bimcraft_core::chain::CHAIN_MAX), error: false };
+                    }
                     if let Some(e) = draw_ui.ctx().data_mut(|w| w.remove_temp::<String>(UiId::new("adaptive-view-problem"))) {
                         self.status = Status { text: e, error: true };
                     }

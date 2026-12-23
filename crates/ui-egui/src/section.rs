@@ -383,7 +383,7 @@ impl BimApp {
         }
         // On the selected curtain wall under the cursor, Tab goes through its parts there, on the plane the view looks at.
         // The app's input hook takes Tab out of the events and leaves a flag, Shift+Tab's apart, as for the plan.
-        let (hooked, back) = (std::mem::take(&mut self.tab_cycle), std::mem::take(&mut self.face_cycle));
+        let (hooked, back) = crate::canvas::take_tab(self.passive, &mut self.tab_cycle, &mut self.face_cycle);
         let pressed = ui.input(|i| i.key_pressed(egui::Key::Tab));
         let tab = (hooked || back || pressed) && local.is_some();
         if tab {

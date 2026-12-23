@@ -77,6 +77,23 @@ enum Drag {
     Box(Pos2),
 }
 
+/// The lines joined end to end with line `id` in what the view shows, `id` among them; none when nothing joins it. A closed
+/// line has no ends to join.
+fn chain_of(r: &Evaluation, id: &str) -> Vec<String> {
+    use bimcraft_core::chain::{CHAIN_ANGLE_TOL, CHAIN_JOIN_TOL, CHAIN_MAX, ChainLine, tangent_chain3d};
+    let mut lines = Vec::new();
+    for (key, line) in r.order.iter().enumerate() {
+        if let Some(Evaluated::Curve { curve }) = r.values.get(line)
+            && let Some(ends) = curve.chain_ends()
+        {
+            lines.push(ChainLine { key, ends });
+        }
+    }
+    let Some(seed) = lines.iter().position(|l| r.order[l.key] == id) else { return Vec::new() };
+    let members = tangent_chain3d(&lines, seed, CHAIN_JOIN_TOL, CHAIN_ANGLE_TOL, CHAIN_MAX).members;
+    if members.len() < 2 { Vec::new() } else { members.into_iter().map(|k| r.order[k].clone()).collect() }
+}
+
 /// The modelling view between frames.
 pub(crate) struct Modeller {
     pub(crate) camera: Option<Camera>,
@@ -87,6 +104,8 @@ pub(crate) struct Modeller {
     pub(crate) under: Vec<String>,
     /// None follows the nearest candidate; a complete turn with Tab explicitly chooses the first again.
     cycle: Option<usize>,
+    /// The chain of lines Tab lit, which a click takes whole; empty, Tab is on one candidate.
+    pub(crate) chain: Vec<String>,
     drag: Option<Drag>,
     /// What the box being dragged would change in the selection, were it let go now.
     pub(crate) boxed: Vec<String>,
@@ -126,6 +145,7 @@ impl Default for Modeller {
             selection: Vec::new(),
             under: Vec::new(),
             cycle: None,
+            chain: Vec::new(),
             drag: None,
             boxed: Vec::new(),
             nav: Orbit::named("adaptive-view"),
@@ -559,6 +579,15 @@ pub(crate) fn show(
         m.cycle = cycle_at(&here, &m.under, m.cycle);
         m.under = here.iter().map(|hit| hit.id().to_owned()).collect();
     }
+    // A chain Tab lit stays while the pointer moves along it, and goes when it leaves it, one of its lines goes or a tool is taken.
+    if !m.chain.is_empty() {
+        let on = |i: &usize| here.get(*i).is_some_and(|hit| m.chain.iter().any(|id| id == hit.id()));
+        let kept = matches!(m.tool, Draw::Modify) && m.chain.iter().all(|id| seen.values.contains_key(id));
+        match m.cycle.filter(on).or_else(|| (0..here.len()).find(on)).filter(|_| kept) {
+            Some(i) => m.cycle = Some(i),
+            None => m.chain.clear(),
+        }
+    }
     // A window over the view keeps its Tab. Over the view, give back the focus egui assigned to a widget for this key.
     if element_hover.is_some() && ui.input(|i| i.key_pressed(Key::Tab)) {
         ui.ctx().memory_mut(|mem| {
@@ -566,8 +595,29 @@ pub(crate) fn show(
                 mem.surrender_focus(id);
             }
         });
-        if here.len() > 1 {
-            m.cycle = Some((m.cycle.unwrap_or(0) + 1) % here.len());
+        // With Modify a line's chain comes right after the line: the first line under the pointer of each chain brings it.
+        let chain_at = |m: &Modeller, i: usize| match here.get(i) {
+            Some(Picked::Curve(id, _)) if matches!(m.tool, Draw::Modify) => {
+                let chain = chain_of(&seen, id);
+                if here[..i].iter().any(|hit| chain.iter().any(|id| id == hit.id())) { Vec::new() } else { chain }
+            }
+            _ => Vec::new(),
+        };
+        let (n, i, lit) = (here.len(), m.cycle.unwrap_or(0), !m.chain.is_empty());
+        if mods.shift {
+            // Back from a chain to its line, or to the candidate before, by its chain.
+            if lit {
+                m.chain.clear();
+            } else if n > 0 {
+                let i = (i + n - 1) % n;
+                m.cycle = Some(i);
+                m.chain = chain_at(m, i);
+            }
+        } else {
+            m.chain = if lit { Vec::new() } else { chain_at(m, i) };
+            if m.chain.is_empty() && n > 1 {
+                m.cycle = Some((i + 1) % n);
+            }
         }
     }
     let plane = m.work_plane.frame(&r, planes).unwrap_or_default();
@@ -601,6 +651,7 @@ pub(crate) fn show(
         let mods = crate::canvas::click_modifiers(ui);
         let target = snap(taken(candidates_at(at), &m.under, m.cycle), on_plane(at), m, &r, planes, mods.shift);
         let work_plane = m.work_plane.clone();
+        let chain = std::mem::take(&mut m.chain);
         if let Draw::Move { .. } | Draw::Rotate { .. } = m.tool {
             if let Some(p) = target.position
                 && let Err(e) = transform_click(d, m, &r, p, plane.z, replaying)
@@ -609,6 +660,17 @@ pub(crate) fn show(
             }
         } else {
             match &mut m.tool {
+                // The chain Tab lit, whole: Ctrl adds it, Shift takes it away.
+                Draw::Modify if !chain.is_empty() => {
+                    if mods.shift && !mods.ctrl {
+                        m.selection.retain(|id| !chain.contains(id));
+                    } else {
+                        if !mods.ctrl {
+                            m.selection.clear();
+                        }
+                        m.selection.extend(chain.into_iter().filter(|id| !m.selection.contains(id)).collect::<Vec<_>>());
+                    }
+                }
                 Draw::Modify => match target.picked {
                     Some(p) if mods.ctrl || mods.shift => {
                         let id = p.id().to_string();
@@ -659,6 +721,9 @@ pub(crate) fn show(
     let (enter, escape, delete) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape), i.key_pressed(Key::Delete)));
     if m.picking_plane && escape {
         m.picking_plane = false;
+    }
+    if escape {
+        m.chain.clear();
     }
     let finish = enter || ((escape || response.secondary_clicked()) && hover.is_some());
     if finish && let Draw::Line(chain) = &mut m.tool {
@@ -725,7 +790,7 @@ fn draw(
         rect.min + vec2(x as f32, y as f32)
     };
     let tone = |id: &str, base: Color32| {
-        if m.boxed.iter().any(|s| s == id) {
+        if m.boxed.iter().chain(&m.chain).any(|s| s == id) {
             hover_ink
         } else if m.selection.iter().any(|s| s == id) {
             accent

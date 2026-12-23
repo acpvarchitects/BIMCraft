@@ -1608,6 +1608,12 @@ pub(crate) fn alignment_shapes(
 pub(crate) const CLASSIC_GUIDE: Color32 = Color32::from_rgb(255, 0, 255);
 pub(crate) const CLASSIC_ANCHOR: Color32 = Color32::from_rgb(0, 160, 255);
 
+/// The Tab and the Shift+Tab the app's input hook kept for the view under the pointer (`tab`, `back`), each once. They are the
+/// active view's: one drawn beside it (`passive`), maybe before it, gets neither and leaves them.
+pub(crate) fn take_tab(passive: bool, tab: &mut bool, back: &mut bool) -> (bool, bool) {
+    if passive { (false, false) } else { (std::mem::take(tab), std::mem::take(back)) }
+}
+
 impl BimApp {
     /// The view's name in the bottom left corner of the canvas `rect`, over the view control bar where that floats over the corner.
     fn corner_name(&self, ctx: &egui::Context, p: &Painter, rect: Rect, name: &str) {
@@ -2726,10 +2732,11 @@ impl BimApp {
                 | Tool::Column
                 | Tool::Run(..)
         );
-        let face = std::mem::take(&mut self.face_cycle) || face;
+        let (tab_key, face_key) = take_tab(self.passive, &mut self.tab_cycle, &mut self.face_cycle);
+        let face = face_key || face;
         // Shift+Tab is the backwards step, whichever way the key reached the canvas.
         let shift_tab = face;
-        let tabbed = std::mem::take(&mut self.tab_cycle) || tab || (face && !chain);
+        let tabbed = tab_key || tab || (face && !chain);
         // Drawing a stair outside the rules, Tab takes the nearest stair that fits: its riser, tread and width. That Tab is the
         // stair's, not a wall face's.
         let mut stair_tabbed = false;
@@ -3478,8 +3485,11 @@ impl BimApp {
         if let Some(edit) = &self.roof_edge_edit {
             edit.paint(&p, |q| pos(rect.min, view.px(P2(q[0], q[1]))), local.map(|q| pos(rect.min, q)));
         }
-        // A Tab chain stays while the pointer moves along it, and goes when it leaves it or a tool takes over.
-        if let Some(sk) = self.sketch.as_mut() {
+        // A Tab chain stays while the pointer moves along it, and goes when it leaves it or a tool takes over. The sketch is
+        // every plan's on screen, and the pointer the active one's: a plan beside it leaves the chain alone.
+        if !self.passive
+            && let Some(sk) = self.sketch.as_mut()
+        {
             if matches!(self.tool, Tool::Modify) {
                 sk.chain_track(local.map(|q| view.mm(q)), f64::from(PICK) / view.scale);
             } else {

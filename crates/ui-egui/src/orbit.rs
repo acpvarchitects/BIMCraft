@@ -2822,7 +2822,8 @@ impl BimApp {
         // wall, through its members; then it can take the front curtain wall's parts, then the whole wall, before the owners
         // behind it.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
-        let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) | tab;
+        let (tab_key, face_key) = crate::canvas::take_tab(self.passive, &mut self.tab_cycle, &mut self.face_cycle);
+        let tabbed = !self.passive && (tab_key | face_key | tab);
         // Tab's chain of the lines under the pointer: their axes projected as the picture shows them.
         let chaining = modify && self.sketch.is_none() && self.roof_edge_edit.is_none();
         let (chain_under, chain_lines) = if chaining && (tabbed || self.canvas.chain_active) {
