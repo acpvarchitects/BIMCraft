@@ -845,3 +845,96 @@ fn a_family_string_brings_only_the_locks_of_what_is_copied() {
     assert_eq!(strings(vec![g(LEFT)], [0.0, 0.0, 700.0]), 0, "the lock is between two planes not copied");
     assert_eq!(strings(vec![g(far)], [0.0, 0.0, 700.0]), 1);
 }
+
+mod on_a_form {
+    use std::collections::BTreeMap;
+
+    use crate::adaptive::{Definition, Evaluated, Host, Mesh, Operation, Transform};
+    use crate::family::Expr;
+    use crate::view3d::P3;
+
+    /// A box 1000 by 800 by 200, its mesh and its id.
+    fn block() -> (Definition, Mesh, String) {
+        let mut d = Definition::default();
+        let p: Vec<String> = [[0., 0., 0.], [1000., 0., 0.], [1000., 800., 0.], [0., 800., 0.]].map(|at| d.add_point(at)).to_vec();
+        let profile = d.add_chain(&p, true).unwrap();
+        let form = d.create_form(&[profile], 200., false).unwrap();
+        let r = d.evaluate(&BTreeMap::new(), &d.preview);
+        let Some(Evaluated::Form { mesh, .. }) = r.values.get(&form) else { panic!("{:?}", r.diagnostics) };
+        let mesh = mesh.clone();
+        (d, mesh, form)
+    }
+
+    fn hosted(d: &mut Definition, host: Host) -> String {
+        let id = d.add_point([0.; 3]);
+        d.nodes.iter_mut().find(|n| n.id == id).unwrap().operation = Operation::Point { host, transform: Transform::default() };
+        id
+    }
+
+    fn at(d: &Definition, id: &str) -> P3 {
+        let r = d.evaluate(&BTreeMap::new(), &d.preview);
+        r.origin(id).unwrap_or_else(|| panic!("{:?}", r.diagnostics))
+    }
+
+    fn host(d: &Definition, id: &str) -> Host {
+        match &d.nodes.iter().find(|n| n.id == id).unwrap().operation {
+            Operation::Point { host, .. } => host.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn near(a: P3, b: P3) {
+        assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-6), "{a:?} != {b:?}");
+    }
+
+    fn copy(d: &mut Definition, id: &String, by: P3, keep: bool) -> Result<Vec<String>, String> {
+        let r = d.evaluate(&BTreeMap::new(), &d.preview);
+        d.copy_elements_with(std::slice::from_ref(id), by, &r, keep, None)
+    }
+
+    #[test]
+    fn a_copy_of_a_point_on_a_face_goes_over_the_face_and_stops_at_its_edge() {
+        for keep in [true, false] {
+            let (mut d, mesh, form) = block();
+            // On a triangle of the top, 200 or more from the middle of the other.
+            let face = mesh.faces.iter().position(|f| f.iter().all(|v| mesh.vertices[*v][2] > 199.)).unwrap();
+            let third = || Expr::Number(1. / 3.);
+            let on = hosted(
+                &mut d,
+                Host::Face { form: form.clone(), topology: mesh.topology(), face, barycentric: [third(), third(), third()] },
+            );
+            let from = at(&d, &on);
+            // Across the diagonal the top is split by, onto its other half.
+            let to = [1000. - from[0], 800. - from[1], 200.];
+            let made = copy(&mut d, &on, [to[0] - from[0], to[1] - from[1], 0.], keep).unwrap();
+            near(at(&d, &made[0]), to);
+            assert!(matches!(host(&d, &made[0]), Host::Face { form: f, .. } if f == form), "still on the form");
+            near(at(&d, &on), from);
+            // Past the edge: at the edge, not down the side.
+            let made = copy(&mut d, &on, [5000., 0., -50.], keep).unwrap();
+            near(at(&d, &made[0]), [1000., from[1], 200.]);
+            // Square off the face it would land on the original: no hidden second point.
+            let nodes = d.nodes.len();
+            assert!(copy(&mut d, &on, [0., 0., 500.], keep).is_err());
+            assert_eq!(d.nodes.len(), nodes);
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_point_on_an_edge_or_a_vertex_goes_along_the_edge() {
+        let (mut d, mesh, form) = block();
+        let is = |v: usize, p: P3| (0..3).all(|k| (mesh.vertices[v][k] - p[k]).abs() < 1e-6);
+        let (a, b) = ([0., 0., 200.], [1000., 0., 200.]);
+        let edge = mesh.edges().iter().position(|[u, v]| is(*u, a) && is(*v, b) || is(*u, b) && is(*v, a)).unwrap();
+        let on = hosted(&mut d, Host::Edge { form: form.clone(), topology: mesh.topology(), edge, parameter: Expr::Number(0.5) });
+        let made = copy(&mut d, &on, [300., 40., 0.], true).unwrap();
+        near(at(&d, &made[0]), [800., 0., 200.]);
+        assert!(matches!(host(&d, &made[0]), Host::Edge { .. }));
+        near(at(&d, &on), [500., 0., 200.]);
+        let vertex = (0..mesh.vertices.len()).find(|v| is(*v, a)).unwrap();
+        let on = hosted(&mut d, Host::Vertex { form, topology: mesh.topology(), vertex });
+        let made = copy(&mut d, &on, [300., 0., 0.], true).unwrap();
+        near(at(&d, &made[0]), [300., 0., 200.]);
+        assert!(copy(&mut d, &on, [-300., -300., 0.], true).is_err(), "nowhere on the form but on the original");
+    }
+}

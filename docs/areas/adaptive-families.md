@@ -90,7 +90,9 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
   the copies selected (`Definition::move_elements`, `copy_elements`, `rotate_elements`: what is selected with what it is built
   on, a line's points, never a point's host; a point hosted on another moves within it, a copied placement point is numbered
   next. A copied line or form brings the points on it, onto its copy; what is drawn on a copied point's plane comes only when
-  selected. A copy of a point on a line that isn't copied goes along that line. `copy_elements_with` takes Keep host: off, a copy
+  selected. A copy of a point on a line, a face, an edge or a vertex that isn't copied goes along it (from a vertex, along the
+  edges that meet there), to the place nearest where it is put; where that is the original's own place, no copy is made.
+  `copy_elements_with` takes Keep host: off, a copy
   on a point or a line that isn't copied is a reference point on the work plane given; one on a form stays on it).
   Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
 - **Adaptive Component** (contextual, with points selected): Make Adaptive.
