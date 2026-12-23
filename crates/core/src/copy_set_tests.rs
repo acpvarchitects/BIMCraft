@@ -498,3 +498,151 @@ fn each_repeat_of_a_multiple_copy_copies_the_last_copies_with_their_lock() {
     }
     assert_eq!(dimensions(&s).iter().filter(|d| d.locked.len() == 1).count(), 4);
 }
+
+// The family's and the adaptive modeller's copies follow the same rules.
+
+mod family {
+    use std::collections::BTreeMap;
+
+    use crate::engine::Session;
+    use crate::family::constraints::{Copying, DimRef, Edit, Moving};
+    use crate::family_constraint_tests::{BAR, LEFT, RIGHT, g, run, the_box};
+
+    fn boxed() -> Session {
+        let mut s = Session::new();
+        run(&mut s, "family", the_box());
+        s
+    }
+
+    #[test]
+    fn a_lock_to_a_plane_not_copied_comes_along_where_the_move_keeps_it_and_the_plane_never_follows() {
+        let s = boxed();
+        let f = &s.model.families["Box"];
+        let bar = f.forms.iter().position(|x| x.guid == g(BAR)).unwrap();
+        let v = f.values("Small", &BTreeMap::new()).unwrap();
+        let take = Copying { forms: vec![bar], ..Copying::default() };
+        // Along y, square to Left and Right: the bar's Align locks to them still hold, and come along naming them.
+        let (c, dropped) = f.copies_by(&take, &v, [0.0, 2000.0, 0.0]).unwrap();
+        assert_eq!(dropped, 0);
+        let locks: Vec<_> = c.dimensions.iter().filter(|d| d.alignment).collect();
+        assert_eq!(locks.len(), 2, "{:?}", c.dimensions);
+        assert!(locks.iter().all(|d| d.refs.iter().any(|r| *r == DimRef::Plane(g(LEFT)) || *r == DimRef::Plane(g(RIGHT)))));
+        // Added and moved, the copy keeps them, and Left and Right stay where they are.
+        let mut with = f.clone();
+        let n = with.forms.len();
+        with.forms.extend(c.forms.iter().cloned());
+        with.dimensions.extend(c.dimensions.iter().cloned());
+        let moving = Moving { forms: vec![n], ..Moving::default() };
+        let edits = with.move_by(&v, &moving, [0.0, 2000.0, 0.0]).unwrap();
+        // What Left and Right are told: as where the copy moves with no lock to them.
+        let mut free = with.clone();
+        free.dimensions.truncate(f.dimensions.len());
+        let alone = free.move_by(&v, &moving, [0.0, 2000.0, 0.0]).unwrap();
+        let planes = |edits: &[Edit]| -> Vec<Edit> {
+            edits
+                .iter()
+                .filter(|e| matches!(e, Edit::Plane(p, _) | Edit::PlaneTurn(p, _) if *p == g(LEFT) || *p == g(RIGHT)))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(planes(&edits), planes(&alone), "Left and Right stay where they are");
+        // Along x: they would pull Left and Right after the copy; dropped, and counted.
+        let (c, dropped) = f.copies_by(&take, &v, [300.0, 0.0, 0.0]).unwrap();
+        assert_eq!(dropped, 2);
+        assert!(c.dimensions.iter().all(|d| !d.alignment), "{:?}", c.dimensions);
+        // In place, what `copies` gives: nothing to what isn't copied.
+        assert!(f.copies(&take).unwrap().dimensions.is_empty());
+    }
+
+    #[test]
+    fn a_labelled_dimension_to_a_plane_not_copied_keeps_its_label_only_where_its_length_stays() {
+        let s = boxed();
+        let f = &s.model.families["Box"];
+        // Left copied without Right: the label holds the length between them.
+        let label = f.dimensions.iter().find(|d| d.label.as_deref() == Some("Width")).expect("the box is as wide as its Width").clone();
+        assert!(label.refs.contains(&DimRef::Plane(g(LEFT))) && label.refs.contains(&DimRef::Plane(g(RIGHT))));
+        for kv in ["Small", "Large"] {
+            let v = f.values(kv, &BTreeMap::new()).unwrap();
+            let take = |dimensions| Copying { planes: vec![g(LEFT)], dimensions, ..Copying::default() };
+            let named =
+                |c: &crate::family::constraints::Copies| c.dimensions.iter().filter(|d| d.label.as_deref() == Some("Width")).count();
+            // Up along itself, Left's copy is as far from Right.
+            let (c, _) = f.copies_by(&take(vec![]), &v, [0.0, 0.0, 700.0]).unwrap();
+            assert_eq!(named(&c), 1, "{kv}: {:?}", c.dimensions);
+            // Away from Right it isn't: the constraint is dropped; the dimension selected is copied, measuring alone.
+            let (c, dropped) = f.copies_by(&take(vec![]), &v, [-50.0, 0.0, 0.0]).unwrap();
+            assert!(named(&c) == 0 && dropped >= 1, "{kv}: {dropped} {:?}", c.dimensions);
+            let (c, _) = f.copies_by(&take(vec![label.guid]), &v, [-50.0, 0.0, 0.0]).unwrap();
+            let copy = c.dimensions.iter().find(|d| c.selected.contains(&d.guid)).expect("copied");
+            assert!(
+                copy.label.is_none() && copy.locked.is_empty() && !copy.equal && copy.refs.contains(&DimRef::Plane(g(RIGHT))),
+                "{copy:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn copying_a_plane_brings_what_is_drawn_on_it_only_where_that_is_selected_too() {
+        let s = boxed();
+        let f = &s.model.families["Box"];
+        let c = f.copies(&Copying { planes: vec![g(LEFT)], ..Copying::default() }).unwrap();
+        assert_eq!(c.planes.len(), 1);
+        assert!(c.forms.is_empty() && c.lines.is_empty() && c.model_lines.is_empty() && c.nested.is_empty(), "{c:?}");
+    }
+}
+
+mod adaptive {
+    use std::collections::BTreeMap;
+
+    use crate::adaptive::{Definition, Host, Operation};
+    use crate::view3d::P3;
+
+    fn near(a: P3, b: P3) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)
+    }
+
+    /// Two points, a line through them, a point on the line a quarter along it.
+    fn a_line_and_a_point_on_it() -> (Definition, String, String) {
+        let mut d = Definition::default();
+        let a = d.add_point([0., 0., 0.]);
+        let b = d.add_point([1000., 0., 0.]);
+        let line = d.add_chain(&[a, b], false).unwrap();
+        let on = d.add_hosted_point(&line, 0.25).unwrap();
+        (d, line, on)
+    }
+
+    fn host_of(d: &Definition, id: &str) -> Option<Host> {
+        match &d.nodes.iter().find(|n| n.id == id)?.operation {
+            Operation::Point { host, .. } => Some(host.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_line_brings_the_points_on_it_onto_its_copy() {
+        let (mut d, line, on) = a_line_and_a_point_on_it();
+        let r = d.evaluate(&BTreeMap::new(), &d.preview);
+        let made = d.copy_elements(std::slice::from_ref(&line), [0., 500., 0.], &r).unwrap();
+        assert_eq!(made.len(), 4, "the line, its two points and the point on it: {made:?}");
+        let after = d.evaluate(&BTreeMap::new(), &d.preview);
+        let copy_on = made.iter().find(|id| matches!(host_of(&d, id), Some(Host::Curve { .. }))).unwrap();
+        let Some(Host::Curve { curve, .. }) = host_of(&d, copy_on) else { panic!() };
+        assert!(made.contains(&curve), "on the line's copy");
+        assert!(near(after.origin(copy_on).unwrap(), [250., 500., 0.]));
+        assert!(near(after.origin(&on).unwrap(), [250., 0., 0.]), "the original stays");
+    }
+
+    #[test]
+    fn a_copy_of_a_point_on_a_line_not_copied_stays_on_it_where_it_goes_not_on_top_of_the_original() {
+        let (mut d, line, on) = a_line_and_a_point_on_it();
+        let r = d.evaluate(&BTreeMap::new(), &d.preview);
+        let made = d.copy_elements(std::slice::from_ref(&on), [400., 0., 0.], &r).unwrap();
+        assert_eq!(made.len(), 1);
+        assert!(matches!(host_of(&d, &made[0]), Some(Host::Curve { curve, .. }) if curve == line), "still on the line");
+        let after = d.evaluate(&BTreeMap::new(), &d.preview);
+        // Where it lands is found on a fine run of places along the line (`move_point`): within a millimetre here.
+        let at = after.origin(&made[0]).unwrap();
+        assert!((at[0] - 650.).abs() < 1. && at[1].abs() < 1e-6 && at[2].abs() < 1e-6, "{at:?}");
+        assert!(near(after.origin(&on).unwrap(), [250., 0., 0.]));
+    }
+}

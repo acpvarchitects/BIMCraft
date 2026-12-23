@@ -142,6 +142,77 @@ impl Copies {
 }
 
 impl Family {
+    /// [`Family::copies`], for copies then moved `by` (the family's axes, mm) for `values`: a dimension holding a constraint
+    /// (a label, a lock, EQ, Align's lock) between what is copied and what isn't comes along too, measuring from the copies to
+    /// what isn't copied, where it still holds once the copies are moved; one that wouldn't is dropped and counted, so moving
+    /// the copies never pulls what isn't copied after them. A selected one that wouldn't is copied measuring without its
+    /// constraints (an Align lock, which is only a lock, not at all). The copies, and how many constraints were dropped.
+    pub fn copies_by(&self, copying: &Copying, values: &BTreeMap<String, Val>, by: P3) -> Result<(Copies, usize), CopyRefused> {
+        let mut out = self.copies(copying)?;
+        let reporting = |l: &str| self.reporting(l);
+        // Measured where the type has them, as the move of the copies does; one that can't be solved, as drawn.
+        let flexed = self.flexed(values).ok();
+        let seen: &Family = flexed.as_deref().unwrap_or(self);
+        let mut dropped = 0;
+        for (k, d) in self.dimensions.iter().enumerate() {
+            if out.dimensions_of.contains(&k) {
+                continue;
+            }
+            let selected = copying.dimensions.contains(&d.guid);
+            let constrains = d.constrains(&reporting);
+            if !(selected || constrains) {
+                continue;
+            }
+            let mapped: Vec<Option<DimRef>> = d.refs.iter().map(|r| out.reference(self, *r)).collect();
+            if mapped.iter().all(Option::is_none) {
+                continue;
+            }
+            let mut copy = FamilyDimension {
+                id: 0,
+                pinned: false,
+                guid: Guid::new(),
+                refs: d.refs.iter().zip(&mapped).map(|(r, m)| m.unwrap_or(*r)).collect(),
+                label: d.label.clone().filter(|l| !reporting(l)),
+                ..d.clone()
+            };
+            if constrains && !seen.holds_moved(d, &mapped, values, by) {
+                dropped += 1;
+                if !selected || d.alignment {
+                    continue;
+                }
+                (copy.label, copy.locked, copy.equal) = (None, Vec::new(), false);
+            }
+            if selected {
+                out.selected.push(copy.guid);
+            }
+            out.dimensions.push(copy);
+            out.dimensions_of.push(k);
+        }
+        Ok((out, dropped))
+    }
+
+    /// Whether dimension `d`'s constraints still hold once the references `moved` says (those of what is copied, by their
+    /// copies) are moved `by`, the rest staying: a shift turns nothing, so an angle holds; an aligned one's locked, labelled
+    /// and Align-locked segments keep their lengths, and an equal one's stay equal.
+    fn holds_moved(&self, d: &FamilyDimension, moved: &[Option<DimRef>], values: &BTreeMap<String, Val>, by: P3) -> bool {
+        if !d.kind.is_aligned() {
+            return true;
+        }
+        let Ok((way, at)) = self.stations(d, values) else { return false };
+        let shift = dot(way, by);
+        let after: Vec<f64> = at.iter().zip(moved).map(|(s, m)| if m.is_some() { s + shift } else { *s }).collect();
+        let length = |v: &[f64], i: usize| (v[i + 1] - v[i]).abs();
+        let segments = at.len().saturating_sub(1);
+        const SLACK: f64 = 1e-3;
+        let kept = |i: usize| (length(&at, i) - length(&after, i)).abs() <= SLACK;
+        let labelled = d.label.as_ref().is_some_and(|l| !self.reporting(l));
+        let fixed = |i: usize| labelled || d.alignment || d.is_locked(i);
+        if !(0..segments).filter(|i| fixed(*i)).all(kept) {
+            return false;
+        }
+        !d.equal || (0..segments).all(|i| (length(&after, i) - length(&after, 0)).abs() <= SLACK)
+    }
+
     /// The copies of what `copying` takes, made where the originals are; or why not.
     pub fn copies(&self, copying: &Copying) -> Result<Copies, CopyRefused> {
         let mut out = Copies::default();

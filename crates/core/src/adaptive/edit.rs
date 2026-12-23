@@ -675,6 +675,31 @@ impl Definition {
         out
     }
 
+    /// [`Definition::closure`], with the points on a line or a form taken (hosted on a curve, a face, an edge or a vertex of it):
+    /// a copy of a host brings what is on it. A point drawn on a taken point's plane or at its frame comes only if it is taken
+    /// itself, as what is drawn on a copied plane does.
+    fn copy_closure(&self, ids: &[String]) -> BTreeSet<String> {
+        let mut out = self.closure(ids);
+        loop {
+            let more: Vec<String> = self
+                .nodes
+                .iter()
+                .filter(|n| {
+                    !out.contains(&n.id)
+                        && matches!(&n.operation, Operation::Point {
+                            host: Host::Curve { curve: h, .. } | Host::Face { form: h, .. } | Host::Edge { form: h, .. } | Host::Vertex { form: h, .. },
+                            ..
+                        } if out.contains(h))
+                })
+                .map(|n| n.id.clone())
+                .collect();
+            if more.is_empty() {
+                return out;
+            }
+            out.extend(self.closure(&more));
+        }
+    }
+
     /// The points of `taken` that move themselves when it moves: those whose host is not taken too (a point hosted on a taken
     /// point comes with it) and that are not on a line or a form (they come with those).
     fn free_points<'a>(&'a self, taken: &'a BTreeSet<String>) -> impl Iterator<Item = &'a Node> + 'a {
@@ -720,13 +745,15 @@ impl Definition {
         Ok(())
     }
 
-    /// Revit's Copy: `ids`, with what they are built on, copied and the copies moved `by` mm; an adaptive point copied is a new
-    /// placement point, numbered next. The copies' ids, in the order of the originals.
+    /// `ids`, with what they are built on and the points on the lines and forms among them, copied and the copies
+    /// moved `by` mm; an adaptive point copied is a new placement point, numbered next. A copy on a point, a line or a form that
+    /// isn't copied stays on it: on a line, at the place on it nearest where it goes. The copies' ids, in the order of the
+    /// originals.
     pub fn copy_elements(&mut self, ids: &[String], by: P3, evaluation: &Evaluation) -> Result<Vec<String>, String> {
         if self.nodes.len() + ids.len() > super::MAX_NODES {
             return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
         }
-        let taken = self.closure(ids);
+        let taken = self.copy_closure(ids);
         let originals: Vec<Node> = self.nodes.iter().filter(|n| taken.contains(&n.id)).cloned().collect();
         if self.nodes.len() + originals.len() > super::MAX_NODES {
             return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
@@ -811,6 +838,17 @@ impl Definition {
         // Evaluated again on the axes `evaluation` takes for the project's, so the copies move as they were seen.
         let moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
         self.move_elements(&made, by, &moved)?;
+        // A copy on a line that isn't copied comes with nothing that moves it: it goes along it, to the place nearest where it
+        // goes, rather than stay on top of its original.
+        for id in &made {
+            let on_outside_line = matches!(
+                self.nodes.iter().find(|n| &n.id == id).map(|n| &n.operation),
+                Some(Operation::Point { host: Host::Curve { curve, .. }, .. }) if !made.contains(curve)
+            );
+            if on_outside_line && let Some(from) = moved.origin(id) {
+                self.move_point(id, &moved, add(from, by))?;
+            }
+        }
         // The family's frame of a copied placement point that took a test frame, and of a copied shape handle: the original's
         // own frame moved by `by` taken back through the instance's axes as `evaluation` has them, so the family has it beside
         // the original as it was seen (its offsets applied once, on top) and the placement points' best fit, the instance's axes,

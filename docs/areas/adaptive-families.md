@@ -89,7 +89,9 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
   centre, square to the work plane, from where the angle starts to where it ends, to the whole degree), then back to Modify,
   the copies selected (`Definition::move_elements`, `copy_elements`, `rotate_elements`: what is selected with what it is built
   on, a line's points, never a point's host; a point hosted on another moves within it, a copied placement point is numbered
-  next). Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
+  next. A copied line or form brings the points on it, onto its copy; what is drawn on a copied point's plane comes only when
+  selected. A copy of a point on a line that isn't copied goes along that line).
+  Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
 - **Adaptive Component** (contextual, with points selected): Make Adaptive.
 - **Draw** (contextual, with two points or more selected): Spline Through Points, a spline through them in the order selected
   ([splines](#splines)).
