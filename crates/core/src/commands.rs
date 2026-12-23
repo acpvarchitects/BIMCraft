@@ -25728,7 +25728,7 @@ fn modify(s: &mut Session, p: &Value) -> R {
         let mut v = serde_json::to_value(e).map_err(|e| bad(c, e))?;
         let obj = v.as_object_mut().ok_or_else(|| bad(c, format!("element {id} can't be edited")))?;
         for (k, val) in fields {
-            let val = match k.as_str() {
+            let mut val = match k.as_str() {
                 "id" | "ids" | "roof_slope_mode" | "allow_eave_change" => continue,
                 // A wall put on another of its lines: what stays where it is ([`modify`]'s notes).
                 "keep" if matches!(e, Element::Wall(_)) => match val.as_str() {
@@ -25773,6 +25773,13 @@ fn modify(s: &mut Session, p: &Value) -> R {
                 }
                 _ => val.clone(),
             };
+            // A view's Adaptive Points, which its JSON holds apart from its categories, merged as the category they are.
+            if k == "graphics" {
+                graphics::unfile(&mut val);
+                if let Some(old) = obj.get_mut(k) {
+                    graphics::unfile(old);
+                }
+            }
             match obj.get_mut(k) {
                 // Into a field that is an object (a plan's view range), the new one merges.
                 Some(old) if old.is_object() && val.is_object() => merge(old, &val),

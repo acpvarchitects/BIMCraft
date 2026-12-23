@@ -72,6 +72,48 @@ fn level(s: &Session) -> Id {
     s.model.levels().first().map(|(id, _)| *id).expect("a level")
 }
 
+/// `v` without key `key` anywhere in it.
+fn without(v: &mut Value, key: &str) {
+    match v {
+        Value::Object(o) => {
+            o.remove(key);
+            o.values_mut().for_each(|x| without(x, key));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| without(x, key)),
+        _ => {}
+    }
+}
+
+/// Whether any object in `v` has a map `map` that holds key `key`.
+fn holds_in(v: &Value, map: &str, key: &str) -> bool {
+    match v {
+        Value::Object(o) => {
+            o.get(map).and_then(Value::as_object).is_some_and(|m| m.contains_key(key)) || o.values().any(|x| holds_in(x, map, key))
+        }
+        Value::Array(a) => a.iter().any(|x| holds_in(x, map, key)),
+        _ => false,
+    }
+}
+
+/// A session on `m` read from a file, as a version before saved it: none of its components, nor its groups' types' members,
+/// hold their points' ids.
+fn from_before(m: &Model) -> Session {
+    let mut file = serde_json::to_value(m).unwrap();
+    assert!(file.to_string().contains("point_ids"));
+    without(&mut file, "point_ids");
+    let (old, left_out) = Model::read(&file.to_string()).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let mut t = Session::new();
+    t.model = std::sync::Arc::new(old);
+    t
+}
+
+/// Where component `id`'s point `n` stands in the project, with its axes.
+fn frame(s: &Session, id: Id, n: u32) -> Frame {
+    let Some(Element::Component(c)) = s.model.elements.get(id) else { panic!("{id} is no component") };
+    s.model.adaptive_points(c).into_iter().find(|(k, _)| *k == n).map(|(_, f)| f).unwrap_or_else(|| panic!("{id} has no point {n}"))
+}
+
 #[test]
 fn each_placed_point_is_a_part_with_an_id_and_a_guid_of_its_own() {
     let (mut s, _, _) = tower();
@@ -114,24 +156,7 @@ fn a_file_from_before_gets_its_points_ids_at_its_first_command_and_a_family_of_m
     let (mut s, _, _) = tower();
     let a = free(&mut s, 0., -2000., 0.);
     // A file of a version before: its components hold no points' ids.
-    let mut file = serde_json::to_value(&*s.model).unwrap();
-    let text = file.to_string();
-    assert!(text.contains("point_ids"));
-    fn strip(v: &mut Value) {
-        match v {
-            Value::Object(o) => {
-                o.remove("point_ids");
-                o.values_mut().for_each(strip);
-            }
-            Value::Array(a) => a.iter_mut().for_each(strip),
-            _ => {}
-        }
-    }
-    strip(&mut file);
-    let (old, left_out) = Model::read(&file.to_string()).unwrap();
-    assert!(left_out.is_empty(), "{left_out:?}");
-    let mut t = Session::new();
-    t.model = std::sync::Arc::new(old);
+    let mut t = from_before(&s.model);
     assert!(point_ids(&t, a).is_empty());
     run(&mut t, "move", json!({"ids": [a], "by": [10, 0]}));
     let given = point_ids(&t, a);
@@ -209,6 +234,27 @@ fn a_plan_shows_the_points_its_range_reaches_and_a_section_those_in_its_band() {
 }
 
 #[test]
+fn an_uncropped_section_sees_points_all_along_its_line_and_a_cropped_one_or_a_callout_only_within_it() {
+    let (mut s, _, _) = tower();
+    // Points 3 and 4 of each at y = -1100: the first's at x 1200 and 0, the second's at 4200 and 3000.
+    let first = free(&mut s, 0., -2000., 0.);
+    let second = free(&mut s, 3000., -2000., 0.);
+    // A section 1 m long, uncropped as `section` makes it: it shows all it sees along its line, past either end, as its
+    // drawing does (`render::section_camera`).
+    let section = id(&run(&mut s, "section", json!({"start": [0, -1500], "end": [1000, -1500]}))["id"]);
+    run(&mut s, "graphics", json!({"view": section, "show": ["Adaptive Points"]}));
+    assert_eq!(shown(&s.model, Some(section), &[]), [(first, 3), (first, 4), (second, 3), (second, 4)]);
+    // A callout of it sees its region: 100 mm either side of its start, 50 mm up and down.
+    let callout = id(&run(&mut s, "detail_view", json!({"parent": section, "region": [[-100, -50], [100, 50]]}))["id"]);
+    assert_eq!(shown(&s.model, Some(callout), &[first, second]), [(first, 4)]);
+    // Cropped from 500 mm before its start to 1500 mm past it, and 100 mm up and down: only what is within.
+    run(&mut s, "crop", json!({"view": section, "region": [[-500, -100], [1500, 100]]}));
+    assert_eq!(shown(&s.model, Some(section), &[]), [(first, 3), (first, 4)]);
+    run(&mut s, "crop", json!({"view": section, "region": [[-500, 100], [1500, 300]]}));
+    assert!(shown(&s.model, Some(section), &[]).is_empty(), "under its crop");
+}
+
+#[test]
 fn a_points_number_shows_as_its_family_says_and_a_click_picks_the_nearest() {
     let (mut s, _, _) = tower();
     let mut d = four_point_panel();
@@ -226,6 +272,9 @@ fn a_points_number_shows_as_its_family_says_and_a_click_picks_the_nearest() {
     // Point 3 selected itself, by its own id: it is numbered, and marked.
     let three = point_ids(&s, a)[2].id;
     assert_eq!(numbered(&s, &[three]), [(1, true, false), (2, false, false), (3, true, true), (4, true, false)]);
+    // Point 1 selected alone: point 3, When Selected, isn't numbered, for neither it nor its instance is selected.
+    let one = point_ids(&s, a)[0].id;
+    assert_eq!(numbered(&s, &[one]), [(1, true, true), (2, false, false), (3, false, false), (4, true, false)]);
     // A click picks the nearest point within reach, in the plane the caller sees them in: here, the plan's millimetres.
     let all = points::in_view(&s.model, None, &BTreeSet::new());
     let flat = |p: P3| Some([p[0], p[1]]);
@@ -274,6 +323,25 @@ fn a_point_put_on_a_node_stands_on_it_and_follows_it_and_freed_stays_where_it_is
     run(&mut s, "delete", json!({"ids": [surface]}));
     assert!(hosts(&s, panel).is_empty());
     near(at(&s, panel, 1), [1000., 0., 0.]);
+}
+
+#[test]
+fn a_turned_or_a_mirrored_panels_point_put_on_a_node_stands_on_it() {
+    let (mut s, _, surface) = tower();
+    // A panel's frames are kept in its own axes: one turned a quarter, and a mirror image of it.
+    let turned = id(&run(&mut s, "component", json!({"family": "Panel", "at": [0, -5000], "angle": 90}))["id"]);
+    let mirrored = id(&run(&mut s, "mirror", json!({"ids": [turned], "axis": [[3000, 0], [3000, -1000]], "copy": true}))["ids"][0]);
+    let Some(Element::Component(c)) = s.model.elements.get(mirrored) else { panic!("{mirrored} is no component") };
+    assert!(c.mirrored, "the copy is a mirror image");
+    for (panel, u, v) in [(turned, 2, 3), (mirrored, 4, 5)] {
+        let two = at(&s, panel, 2);
+        run(&mut s, "adaptive_host", json!({"id": panel, "number": 1, "host": {"on": "node", "surface": surface, "u": u, "v": v}}));
+        let f = frame(&s, panel, 1);
+        near(f.origin, [1000. * f64::from(u), 0., 1000. * f64::from(v)]);
+        // Its Z square to the face and out of the mass, as the node's is: the south face looks south.
+        near(f.z, [0., -1., 0.]);
+        near(at(&s, panel, 2), two);
+    }
 }
 
 #[test]
@@ -342,4 +410,105 @@ fn a_grouped_panel_keeps_its_points_and_a_group_placed_again_gives_its_panel_poi
     let e = s.execute("adaptive_host", &json!({"id": panel, "number": 1, "host": {"on": "node", "surface": surface, "u": 0, "v": 0}}));
     assert!(e.as_ref().is_err_and(|e| e.contains(crate::groups::CONFLICT)), "{e:?}");
     assert!(hosts(&s, panel).is_empty());
+}
+
+#[test]
+fn a_group_placed_again_keeps_its_panels_points_by_number_whatever_its_type_holds_of_them() {
+    let (mut s, mass, _) = tower();
+    let panel = id(&run(&mut s, "component", json!({"family": "Panel", "at": [0, -2000]}))["id"]);
+    let group = id(&run(&mut s, "create_group", json!({"ids": [panel], "name": "Pair"}))["id"]);
+    // A file from before: neither the panel nor its group's type holds the points' ids; its first command gives the panel
+    // theirs.
+    let mut t = from_before(&s.model);
+    run(&mut t, "move", json!({"ids": [mass], "by": [0, 10]}));
+    let given = point_ids(&t, panel);
+    assert_eq!(given.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 2, 3, 4]);
+    assert!(given.iter().all(|p| p.id != 0 && !p.guid.is_nil()), "{given:?}");
+    // The group put elsewhere is placed again from its type, which holds none: the panel keeps them.
+    let was = at(&t, panel, 1);
+    run(&mut t, "modify", json!({"id": group, "at": [1000, -2000]}));
+    assert!((at(&t, panel, 1)[0] - was[0]).abs() > 1., "the panel was placed again");
+    assert_eq!(point_ids(&t, panel), given);
+    // Its family's point 2 numbered 5: points 1, 3 and 4 keep theirs, and 5 has its own, while its type still holds 1 to 4.
+    let mut d = four_point_panel();
+    if let super::Operation::Point { host: super::Host::Adaptive { number, .. }, .. } = &mut d.nodes[1].operation {
+        *number = 5;
+    }
+    run(&mut t, "family", json!({"name": "Panel", "types": {"A": {}}, "adaptive": d}));
+    let renumbered = point_ids(&t, panel);
+    assert_eq!(renumbered.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 3, 4, 5]);
+    assert_eq!(&renumbered[..3], &[given[0], given[2], given[3]]);
+    run(&mut t, "modify", json!({"id": group, "at": [2000, -2000]}));
+    assert_eq!(point_ids(&t, panel), renumbered, "each kept by its number");
+    assert!(t.model.library_in_step());
+    // In this version's file its type's member holds points 1 to 4: renumbered the same, each keeps its own by its number
+    // when the group is placed again, none another's.
+    let mine = point_ids(&s, panel);
+    run(&mut s, "family", json!({"name": "Panel", "types": {"A": {}}, "adaptive": d}));
+    let renumbered = point_ids(&s, panel);
+    assert_eq!(renumbered.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 3, 4, 5]);
+    assert_eq!(&renumbered[..3], &[mine[0], mine[2], mine[3]]);
+    let was = at(&s, panel, 1);
+    run(&mut s, "modify", json!({"id": group, "at": [2000, -3000]}));
+    assert!((at(&s, panel, 1)[1] - was[1]).abs() > 1., "the panel was placed again");
+    assert_eq!(point_ids(&s, panel), renumbered, "each kept by its number");
+    assert!(s.model.library_in_step());
+}
+
+#[test]
+fn modify_patches_a_views_adaptive_points_as_any_category_wherever_its_file_keeps_them() {
+    let (mut s, _, _) = tower();
+    free(&mut s, 0., -2000., 0.);
+    let plan = level(&s);
+    let patch = |s: &mut Session, g: Value| run(s, "modify", json!({"id": plan, "graphics": g}));
+    let count = |s: &Session| shown(&s.model, Some(plan), &[]).len();
+    // Shown, hidden over that, shown again, its override taken away: off, as by default.
+    patch(&mut s, json!({"categories": {"adaptivepoint": {"shown": true}}}));
+    assert_eq!(count(&s), 4);
+    patch(&mut s, json!({"categories": {"adaptivepoint": {"hidden": true}}}));
+    assert_eq!(count(&s), 0, "hidden over its shown");
+    patch(&mut s, json!({"categories": {"adaptivepoint": {"hidden": null}}}));
+    assert_eq!(count(&s), 4, "shown again");
+    patch(&mut s, json!({"categories": {"room": {"hidden": true}}}));
+    assert_eq!(count(&s), 4, "another category's patch leaves it");
+    patch(&mut s, json!({"categories": {"adaptivepoint": null}}));
+    assert_eq!(count(&s), 0, "its override taken away");
+    // By the field a file keeps it in, as `elements` lists a view's graphics: the same.
+    patch(&mut s, json!({"adaptive_points": {"shown": true}}));
+    assert_eq!(count(&s), 4);
+    patch(&mut s, json!({"adaptive_points": null}));
+    assert_eq!(count(&s), 0);
+    assert!(graphics_of_plan(&s).categories.keys().eq(["room"]), "{:?}", graphics_of_plan(&s));
+}
+
+/// The first level's plan's graphics.
+fn graphics_of_plan(s: &Session) -> crate::graphics::Graphics {
+    crate::graphics::graphics_of(&s.model, level(s)).cloned().unwrap_or_default()
+}
+
+#[test]
+fn a_view_or_a_template_that_shows_adaptive_points_keeps_them_where_a_version_before_leaves_them_out() {
+    let (mut s, _, _) = tower();
+    free(&mut s, 0., -2000., 0.);
+    let plan = level(&s);
+    run(&mut s, "graphics", json!({"view": plan, "show": ["Adaptive Points"]}));
+    run(&mut s, "template", json!({"name": "Points", "show": ["Adaptive Points"]}));
+    assert_eq!(shown(&s.model, Some(plan), &[]).len(), 4);
+    // No view's or template's categories name them in the file: a version before refuses a category it doesn't know, and
+    // with it the whole project. They are a field of their own, which it leaves out as one it doesn't know.
+    let file = serde_json::to_value(&*s.model).unwrap();
+    assert!(!holds_in(&file, "categories", points::CATEGORY), "{file}");
+    assert_eq!(file.to_string().matches("\"adaptive_points\"").count(), 2, "the plan's and the template's");
+    // Read here again, they show as they did.
+    let (back, left_out) = Model::read(&file.to_string()).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert_eq!(back.view_templates, s.model.view_templates);
+    assert_eq!(crate::graphics::graphics_of(&back, plan), crate::graphics::graphics_of(&s.model, plan));
+    assert_eq!(shown(&back, Some(plan), &[]).len(), 4);
+    // Without the field, as a version before reads it: the project opens, the points off.
+    let mut older = file.clone();
+    without(&mut older, "adaptive_points");
+    let (old, _) = Model::read(&older.to_string()).unwrap();
+    assert_eq!(old.check(), Ok(()));
+    assert!(shown(&old, Some(plan), &[]).is_empty());
 }

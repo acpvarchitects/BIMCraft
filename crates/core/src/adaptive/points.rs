@@ -184,9 +184,9 @@ enum Reach {
     Within(P3, P3),
     /// A plan: between its view depth and its top, inside its crop.
     Plan { bottom: f64, top: f64, crop: Option<crate::render::Crop> },
-    /// A section or an elevation: from its near clip to its far clip past its line, along it (`span`, mm from its start), and
-    /// between its crop's heights.
-    Band { start: P2, along: P2, looking: P2, span: [f64; 2], near: f64, depth: Option<f64>, heights: Option<[f64; 2]> },
+    /// A section or an elevation: from its near clip to its far clip past its line, along it within `span` (mm from its
+    /// start) and between `heights`; either none, all of it that way, as an uncropped one's camera keeps all of it.
+    Band { start: P2, along: P2, looking: P2, span: Option<[f64; 2]>, near: f64, depth: Option<f64>, heights: Option<[f64; 2]> },
 }
 
 impl Reach {
@@ -197,32 +197,29 @@ impl Reach {
             let range = m.shown_range(view);
             return Reach::Plan { bottom: range.depth.min(range.bottom), top: range.top, crop: crate::render::Crop::of(m, view) };
         }
+        // A section, an elevation, or a callout of one, which is cropped to its region.
+        if let Some(v) = m.section_geometry(view) {
+            return Reach::band(&v);
+        }
         match m.elements.get(view) {
-            Some(Element::Section(v) | Element::Elevation(v)) => Reach::band(v, None, v.crop),
-            // A detail of a section or an elevation sees its fragment: along the line and up, as its region gives them.
-            Some(Element::DetailView(d)) => match m.elements.get(d.parent) {
-                Some(Element::Section(v) | Element::Elevation(v)) => {
-                    let [a, b] = d.region;
-                    Reach::band(v, Some([a.0.min(b.0), a.0.max(b.0)]), Some([a.1.min(b.1), a.1.max(b.1)]))
-                }
-                _ => Reach::Nowhere,
-            },
             Some(Element::View3D(_)) => m.section_box(view).map_or(Reach::Everywhere, |(lo, hi)| Reach::Within(lo, hi)),
             _ => Reach::Nowhere,
         }
     }
 
-    /// What section or elevation `v` sees, `span` along its line (its whole length, none) and between `heights`.
-    fn band(v: &Section, span: Option<[f64; 2]>, heights: Option<[f64; 2]>) -> Reach {
+    /// What section or elevation `v` sees, as its camera keeps it ([`crate::render::section_camera`]): from its near clip to
+    /// its far clip; cropped, from its start to its end and between its crop's heights; uncropped, all along its line and all
+    /// the way up, as it shows anything it sees there.
+    fn band(v: &Section) -> Reach {
         let d = v.end - v.start;
         Reach::Band {
             start: v.start,
             along: d.unit(),
             looking: v.looking(),
-            span: span.unwrap_or([0.0, d.length()]),
+            span: v.crop.map(|_| [0.0, d.length()]),
             near: v.near.unwrap_or(0.0),
             depth: v.depth,
-            heights,
+            heights: v.crop,
         }
     }
 
@@ -238,8 +235,7 @@ impl Reach {
             Reach::Band { start, along, looking, span, near, depth, heights } => {
                 let q = P2(p[0], p[1]) - *start;
                 let (t, d) = (q.dot(*along), q.dot(*looking));
-                t >= span[0] - TOL
-                    && t <= span[1] + TOL
+                span.is_none_or(|[a, b]| t >= a - TOL && t <= b + TOL)
                     && d >= near - TOL
                     && depth.is_none_or(|x| d <= x + TOL)
                     && heights.is_none_or(|[lo, hi]| p[2] >= lo - TOL && p[2] <= hi + TOL)
@@ -251,9 +247,10 @@ impl Reach {
 /// The adaptive points view `view` shows (none: the default 3D view), with the elements of `selected` selected: every
 /// adaptive component's where the view shows Adaptive Points, else only those of a component selected, or of one whose
 /// point is ([`point_of`]), each of them all; never one the view hides, a link's, or one out of what the view sees (a plan
-/// between its view depth and its top, inside its crop; a section or an elevation from its near clip to its far clip, along
-/// its line and in its crop; a 3D view inside its section box). A sheet, a schedule or a legend shows none. In order of the
-/// components, then of the points' numbers.
+/// between its view depth and its top, inside its crop; a section or an elevation from its near clip to its far clip and,
+/// cropped, from its start to its end and between its crop's heights, uncropped all along its line and all the way up; a
+/// callout of one inside its region; a 3D view inside its section box). A sheet, a schedule or a legend shows none. In order of
+/// the components, then of the points' numbers.
 pub fn in_view(m: &Model, view: Option<Id>, selected: &BTreeSet<Id>) -> Vec<Shown> {
     let view = view.or_else(|| m.default_3d());
     let reach = Reach::of(m, view);
@@ -286,7 +283,8 @@ pub fn in_view(m: &Model, view: Option<Id>, selected: &BTreeSet<Id>) -> Vec<Show
         let Some(d) = m.families.get(&c.family).and_then(|f| f.adaptive.as_ref()) else { continue };
         let (Some(placement), Ok(axes)) = (m.adaptive_placement(c), m.component_axes(c)) else { continue };
         let family = families.entry(c.family.as_str()).or_insert_with(|| looks(d));
-        let on = active.contains(&id);
+        // The instance selected itself: a point of it selected shows them all, but numbers only itself.
+        let on = selected.contains(&id);
         for (&number, local) in &placement.frames {
             // A frame of a number its family has no point of any more.
             let Some(point) = family.get(&number) else { continue };
@@ -295,6 +293,7 @@ pub fn in_view(m: &Model, view: Option<Id>, selected: &BTreeSet<Id>) -> Vec<Show
                 continue;
             }
             let own = c.point_ids.iter().find(|p| p.number == number);
+            let mine = picked.contains(&(id, number));
             out.push(Shown {
                 instance: id,
                 number,
@@ -304,10 +303,10 @@ pub fn in_view(m: &Model, view: Option<Id>, selected: &BTreeSet<Id>) -> Vec<Show
                 host: placement.hosts.get(&number).copied(),
                 numbered: match point.number {
                     Show::Always => true,
-                    Show::WhenSelected => on,
+                    Show::WhenSelected => on || mine,
                     Show::Never => false,
                 },
-                selected: picked.contains(&(id, number)),
+                selected: mine,
             });
         }
     }

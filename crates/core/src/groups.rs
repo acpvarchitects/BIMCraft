@@ -1002,12 +1002,16 @@ pub fn type_keeping(
     Ok((GroupType { members, levels: storeys }, levels, slots))
 }
 
-/// The members of element `e` whose values are its own in each instance, from `was`: its numbers ([`OWN`]) and its values of
-/// the parameters `vary` names, those that vary by group instance ([`varying`]), had or not.
+/// The members of element `e` whose values are its own in each instance, from `was`: its numbers and its adaptive points'
+/// ids and GUIDs ([`OWN`]) and its values of the parameters `vary` names, those that vary by group instance ([`varying`]),
+/// had or not.
 fn keep_own(vary: &BTreeSet<String>, e: &mut Element, was: &Element) {
     match (&mut *e, was) {
         (Element::Door(o) | Element::Window(o), Element::Door(w) | Element::Window(w)) => o.mark.clone_from(&w.mark),
         (Element::Room(r), Element::Room(w)) => r.number.clone_from(&w.number),
+        // Each with its number, whatever the type's member holds of them (none, from a file from before; others, its family
+        // changed since): `adaptive::points::keep` holds them to the family after.
+        (Element::Component(c), Element::Component(w)) => c.point_ids.clone_from(&w.point_ids),
         _ => {}
     }
     let had = was.params();
@@ -1271,9 +1275,6 @@ fn keep_parts(e: &mut Element, was: &Element) {
     if let (Some(new), Some(old)) = (e.shape_mut(), was.shape_mut()) {
         crate::library::keep_parts(&mut old.points, &mut new.points);
         crate::library::keep_parts(&mut old.lines, &mut new.lines);
-    }
-    if let (Element::Component(new), Element::Component(old)) = (e, &mut was) {
-        crate::library::keep_parts(&mut old.point_ids, &mut new.point_ids);
     }
 }
 

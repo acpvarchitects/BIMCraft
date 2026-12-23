@@ -243,26 +243,35 @@ A placed instance's points are things of their own, as Revit's are: each has an 
 id, `point_by_guid` of its GUID: a point is its instance and its number, and its own id and GUID stand for that pair, so two
 instances' points 1 are two points. `points::keep` holds the list to the family after every command (the engine runs it before
 the library's sync, and again after groups place their members): a point keeps its id and GUID while its family has its
-number; a family given a point gives each instance one more; a copy, a group placed again and a component of a file from before
-get new ones. The ids come from the library's pool (down from 999999), four for a four-point panel. The field is optional and
-not written while it is empty: no format change; a version before leaves it out of the file (`left_out`), and the points get
-new GUIDs when the file comes back.
+number; a family given a point gives each instance one more; a copy, another instance of a group and a component of a file
+from before get new ones. A group placed again where it stands (moved by `modify`, put on another level) keeps each of its
+instances' points by number, whatever its type's member holds of them (`groups::keep_own`, as a door's mark). The ids come
+from the library's pool (down from 999999), four for a four-point panel. The field is optional and not written while it is
+empty: no format change; a version before leaves it out of the file (`left_out`), and the points get new GUIDs when the file
+comes back.
 
 **Visibility.** Adaptive Points (`adaptivepoint`, `graphics::POINTS`) is a category of Visibility/Graphics, hidden unless a view
 shows it (`off_unless_shown`), per view and per template: `graphics {view, show: ["Adaptive Points"]}`. Where a view shows it,
 it shows every adaptive instance's points; where it doesn't, only those of a selected instance, or of one whose point is
 selected, as Revit shows a selected instance's points, numbered as the family says. Whether Revit's Visibility/Graphics has a
 row for them is unverified. It isn't a model category, so Object Styles has no row for it, and a view filter can't pick it
-(filters take a schedule's categories).
+(filters take a schedule's categories). A file keeps a view's or a template's override of it out of `categories`, in
+`adaptive_points` (`graphics::GraphicsFile`): a version before doesn't know the category and refuses a project whose graphics
+name one it doesn't know, but leaves out a field it doesn't know (`left_out`), so it opens the project with the points off.
+The `graphics` command's reply lists it under `categories`, as any other. A view's JSON elsewhere (`elements`, a copy, Co-Work)
+is the file's, so `modify` takes the override by either name, `graphics: {categories: {adaptivepoint: …}}` or
+`graphics: {adaptive_points: …}`, merged as any category's, and `null` takes it away (`graphics::unfile`).
 
 **What a view shows** is `points::in_view(model, view, selected)`, never a drawing: for each point its instance, number, own id
 and GUID, frame in the project, host, whether its number is drawn (the family's Show Placement Number: Always; When Selected,
-while it or its instance is selected; Never) and whether it is selected itself. A plan shows those between its view depth and
-its top and inside its crop; a section or an elevation those from its near clip to its far clip, along its line and inside its
-crop (a detail of one, its region); a 3D view those inside its section box; a sheet, a schedule or a legend none. An instance
-the view hides hides its points, and a link's aren't listed. The window draws them over the view and picks one with
-`points::pick`, the nearest within reach; no display list holds them, so no sheet, PDF, image or export prints them. The family
-point's own Visible (`PointLook::visible`) isn't read yet.
+while it or its instance is selected, not while only another of its points is; Never) and whether it is selected itself. A
+plan shows those between its view depth and its top and inside its crop; a section or an elevation those from its near clip to
+its far clip and, cropped, from its start to its end and between its crop's heights, but uncropped all along its line and all
+the way up, as its camera keeps what it sees (`render::section_camera`, of `Model::section_geometry`); a callout of one, those
+inside its region; a 3D view those inside its section box; a sheet, a schedule or a legend none. An instance the view hides
+hides its points, and a link's aren't listed. The window draws them over the view and picks one with `points::pick`, the
+nearest within reach; no display list holds them, so no sheet, PDF, image or export prints them. The family point's own
+Visible (`PointLook::visible`) isn't read yet.
 
 **Pick New Host** (`adaptive_host {id, number, host}`): puts point `number` of instance `id` on a divided surface's node
 (`{on: node, surface, u, v}`) or frees it where it stands (`null`); `id` alone may be the point's own id or GUID. Only its host

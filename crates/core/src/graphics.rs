@@ -132,7 +132,8 @@ pub const IMPORTED: [&str; 1] = ["cadimport"];
 /// shows every adaptive component's, numbered as its family says; one that doesn't, only a selected component's, as Revit
 /// shows a selected instance's points ([`crate::adaptive::points::in_view`]). The window draws them over the view, never a
 /// drawing: no sheet or export shows them. Not a model category, so Object Styles has no row for them. Whether Revit's
-/// Visibility/Graphics has a row for them is unverified.
+/// Visibility/Graphics has a row for them is unverified. A file keeps a view's or a template's override of them out of its
+/// `categories` (`GraphicsFile`), so a version before, which doesn't know them, still opens the project.
 pub const POINTS: [&str; 1] = [crate::adaptive::points::CATEGORY];
 
 /// The parts of a curtain wall, which Object Styles has a row each for, as Revit's Curtain Panels and Curtain Wall Mullions.
@@ -702,51 +703,180 @@ impl From<Applied> for AppliedJson {
 
 /// A view's visibility and graphics: overrides by category (`categories`, the category's name),
 /// by the project's view filters, and by element (`elements`, its GUID); the template it follows.
+/// A file holds them as `GraphicsFile` has them: Adaptive Points ([`POINTS`]) apart from `categories`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "GraphicsFile", into = "GraphicsFile")]
 pub struct Graphics {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub categories: BTreeMap<String, Override>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<Applied>,
     /// By element, its GUID.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub elements: BTreeMap<Guid, Override>,
     /// The phase it shows (the project's last unless it says), and the phase filter that says how
     /// each status of what's in it shows (every status as its category does, unless it says).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub phase_filter: Option<String>,
     /// The design option it shows of each set, by set (a set's primary, unless it says).
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, String>,
     /// The scale, 1 : `scale`, a plan's or a section's annotation is sized for; none, annotation keeps its size on screen.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
     /// How much it draws of what it cuts.
-    #[serde(skip_serializing_if = "is_fine")]
     pub detail: Detail,
     /// How a 3D view draws its surfaces.
-    #[serde(skip_serializing_if = "is_shaded")]
     pub style: VisualStyle,
     /// Canvas grid owned by this view, or supplied by its view template.
-    #[serde(skip_serializing_if = "crate::background_grid::BackgroundGrid::is_default")]
     pub background_grid: crate::background_grid::BackgroundGrid,
     /// Revit's Linework: an edge of an element drawn in a line style of the view's own, or not at all.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub linework: Vec<Linework>,
     /// The layers of each CAD drawing it hides, by the drawing's name: Revit's Imported Categories, layer by layer.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layers: BTreeMap<String, BTreeSet<String>>,
     /// How stairs show in this view's plan, in place of what their types say; none, as each type says.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stairs: Option<crate::model::PlanShows>,
     /// Which north is up in a plan: project north, or true north (turned by the active location's angle to it).
-    #[serde(skip_serializing_if = "Orientation::is_project")]
     pub orientation: Orientation,
+}
+
+/// [`Graphics`] as a file holds them: the same, but for Adaptive Points ([`POINTS`]), whose override is kept out of
+/// `categories`, in `adaptive_points`. A version before doesn't know the category, and its check refuses a project whose
+/// graphics name one it doesn't know (reading a file leaves out only the fields it doesn't know, never a map's keys:
+/// `lenient.rs`); a field it doesn't know it leaves out (`left_out`), opening the project with the points off. No format
+/// change. The conversions name every field, so a field [`Graphics`] gains has to be added here too.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct GraphicsFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    template: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    categories: BTreeMap<String, Override>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adaptive_points: Option<Override>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    filters: Vec<Applied>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    elements: BTreeMap<Guid, Override>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase_filter: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    options: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scale: Option<f64>,
+    #[serde(skip_serializing_if = "is_fine")]
+    detail: Detail,
+    #[serde(skip_serializing_if = "is_shaded")]
+    style: VisualStyle,
+    #[serde(skip_serializing_if = "crate::background_grid::BackgroundGrid::is_default")]
+    background_grid: crate::background_grid::BackgroundGrid,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    linework: Vec<Linework>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    layers: BTreeMap<String, BTreeSet<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stairs: Option<crate::model::PlanShows>,
+    #[serde(skip_serializing_if = "Orientation::is_project")]
+    orientation: Orientation,
+}
+
+impl From<GraphicsFile> for Graphics {
+    fn from(f: GraphicsFile) -> Graphics {
+        let GraphicsFile {
+            template,
+            mut categories,
+            adaptive_points,
+            filters,
+            elements,
+            phase,
+            phase_filter,
+            options,
+            scale,
+            detail,
+            style,
+            background_grid,
+            linework,
+            layers,
+            stairs,
+            orientation,
+        } = f;
+        if let Some(o) = adaptive_points {
+            categories.insert(crate::adaptive::points::CATEGORY.to_string(), o);
+        }
+        Graphics {
+            template,
+            categories,
+            filters,
+            elements,
+            phase,
+            phase_filter,
+            options,
+            scale,
+            detail,
+            style,
+            background_grid,
+            linework,
+            layers,
+            stairs,
+            orientation,
+        }
+    }
+}
+
+impl From<Graphics> for GraphicsFile {
+    fn from(g: Graphics) -> GraphicsFile {
+        let Graphics {
+            template,
+            mut categories,
+            filters,
+            elements,
+            phase,
+            phase_filter,
+            options,
+            scale,
+            detail,
+            style,
+            background_grid,
+            linework,
+            layers,
+            stairs,
+            orientation,
+        } = g;
+        let adaptive_points = categories.remove(crate::adaptive::points::CATEGORY);
+        GraphicsFile {
+            template,
+            categories,
+            adaptive_points,
+            filters,
+            elements,
+            phase,
+            phase_filter,
+            options,
+            scale,
+            detail,
+            style,
+            background_grid,
+            linework,
+            layers,
+            stairs,
+            orientation,
+        }
+    }
+}
+
+/// A view's graphics as JSON, `v`, written as a file writes them ([`GraphicsFile`]), with Adaptive Points' override put back
+/// among its `categories`, where the model holds it: what `modify` makes of a view's graphics and of the patch it merges into
+/// them, so a patch of the override by either name changes it, and its `null` takes it away. A patch whose `categories` is
+/// null, every category's override taken away, keeps its `adaptive_points` apart, to be what is left; one whose `categories`
+/// is no object at all is left for the strict reading to refuse.
+pub(crate) fn unfile(v: &mut serde_json::Value) {
+    use serde_json::{Map, Value};
+    let Value::Object(o) = v else { return };
+    if !o.get("categories").is_none_or(Value::is_object) {
+        return;
+    }
+    let Some(points) = o.remove("adaptive_points") else { return };
+    if let Value::Object(c) = o.entry("categories").or_insert_with(|| Value::Object(Map::new())) {
+        c.insert(crate::adaptive::points::CATEGORY.into(), points);
+    }
 }
 
 /// Which north a plan has up, as Revit's view Orientation: Project North (the model's y), or True North (the active

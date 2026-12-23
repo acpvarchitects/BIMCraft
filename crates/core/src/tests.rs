@@ -3707,6 +3707,11 @@ fn hostile_params_never_panic_or_break_the_model() {
         ("component", json!({"family": "Sweep Panel", "at": [0, -3000]})),
         ("modify", json!({"id": panel, "point_ids": [{"number": 0, "id": 5, "guid": 100002}]})),
         ("modify", json!({"id": panel, "point_ids": [{"number": u32::MAX, "id": u64::MAX}, {"number": 1, "id": 100007}]})),
+        // A view's Adaptive Points patched by both names at once, after every category's override is taken away, and by
+        // what isn't an override.
+        ("modify", json!({"id": 100000, "graphics": {"adaptive_points": {"shown": true}, "categories": {"adaptivepoint": {"hidden": 1}}}})),
+        ("modify", json!({"id": 100000, "graphics": {"adaptive_points": {"shown": 5}, "categories": null}})),
+        ("modify", json!({"id": 100000, "graphics": {"adaptive_points": [], "categories": "x"}})),
     ]);
     for (cmd, p) in &targeted {
         let mut s = base.clone();
