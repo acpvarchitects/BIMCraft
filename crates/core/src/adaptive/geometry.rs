@@ -264,7 +264,9 @@ pub(super) fn cap(points: &[P3]) -> Result<Vec<[usize; 3]>, String> {
             }
         }
     }
-    let mut triangles = geom::triangulate(&ring);
+    // A point sampled along a side, as a loft's end has where its other profile has a corner, is off it by rounding alone:
+    // never an ear's tip, so no triangle comes out flat.
+    let mut triangles = geom::triangulate_turning(&ring, 1e-9);
     if geom::area(&ring) < 0. {
         for face in &mut triangles {
             face.swap(1, 2);
@@ -496,18 +498,67 @@ fn warped_quad(points: &[P3]) -> Option<Surface> {
 pub fn sense(points: &[P3]) -> Option<bool> {
     Some(dot(profile_normal(points).ok()?, super::frame::newell(points)?) > 0.)
 }
+/// A form's mesh as its builder lays it out, so that its faces can be read from it by name (`faces.rs`): its sides as grids and
+/// its two ends (a patch's surface the first).
+pub(super) struct Laid {
+    pub mesh: Mesh,
+    pub grids: Vec<Grid>,
+    pub ends: [Option<End>; 2],
+}
+/// A form's sides as a grid of its mesh's vertices: rows from the form's start to its end (round to the first when `around`),
+/// each a vertex for each point of its profile as it runs (round to the first when `round`), and between each column and the
+/// next a strip. A cell is two triangles: from its row's column to the next, up to the next row's next column (abc), then back
+/// to the next row's column (acd); one with two corners the same vertex isn't in the mesh.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Grid {
+    pub rows: Vec<Vec<usize>>,
+    pub round: bool,
+    pub around: bool,
+    pub strips: Vec<Strip>,
+}
+/// A strip of a grid: the span of the profile it lies along, and the profile's parameter (0 to 1 over it) at its column and at
+/// the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Strip {
+    pub span: usize,
+    pub from: f64,
+    pub to: f64,
+}
+/// An end of a form, or a patch's surface: its triangles, by their places in the mesh, and its outline, vertices as it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct End {
+    pub faces: Vec<usize>,
+    pub rim: Vec<usize>,
+}
+/// The strips of a grid of `columns` columns (round to the first when `round`), evenly along its profile, `per` a span.
+pub(super) fn even(columns: usize, round: bool, per: usize) -> Vec<Strip> {
+    let cells = if round { columns } else { columns.saturating_sub(1) };
+    let per = per.max(1);
+    (0..cells).map(|c| Strip { span: c / per, from: c as f64 / cells as f64, to: (c + 1) as f64 / cells as f64 }).collect()
+}
 pub fn patch(curve: &Curve) -> Result<Mesh, String> {
+    patch_laid(curve).map(|laid| laid.mesh)
+}
+/// [`patch`], laid out: its one face's triangles and outline.
+pub(super) fn patch_laid(curve: &Curve) -> Result<Laid, String> {
     if !curve.closed {
         return Err("Patch requires a closed curve chain".into());
     }
     let face = surface(&curve.samples(), MAX_VERTICES)?;
-    Mesh { vertices: face.vertices, faces: face.triangles, closed: false }.checked()
+    let whole = End { faces: (0..face.triangles.len()).collect(), rim: face.rim };
+    let mesh = Mesh { vertices: face.vertices, faces: face.triangles, closed: false }.checked()?;
+    Ok(Laid { mesh, grids: Vec::new(), ends: [Some(whole), None] })
 }
 /// The solid a closed profile sweeps `distance` mm along `direction`, or, given none, square to the profile: up, else north,
 /// else east, unless `sense` says which way round its points' loop the family's goes (true: the way they wind), which a placed
 /// instance keeps. Its vertices are the profile's points, then their copies, then the points inside its faces. An open profile
 /// sweeps a surface instead ([`band`]).
 pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Mesh, String> {
+    extrude_laid(curve, distance, direction, sense).map(|laid| laid.mesh)
+}
+/// [`extrude`], laid out: its sides a grid of two rows, its base's and its top's, round its face's outline; its base's
+/// triangles every other one from the first, its top's those between.
+pub(super) fn extrude_laid(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Laid, String> {
     if !distance.is_finite() || distance.abs() < EPS {
         return Err("Extrusion distance must be finite and nonzero".into());
     }
@@ -547,12 +598,21 @@ pub fn extrude(curve: &Curve, distance: f64, direction: Option<P3>, sense: Optio
         faces.push([bottom(*i), bottom(j), top(j)]);
         faces.push([bottom(*i), top(j), top(*i)]);
     }
-    Mesh { vertices, faces, closed: true }.checked()
+    let rows: Vec<Vec<usize>> = vec![face.rim.iter().map(|q| bottom(*q)).collect(), face.rim.iter().map(|q| top(*q)).collect()];
+    let triangles = face.triangles.len();
+    let ends = [
+        Some(End { faces: (0..triangles).map(|k| 2 * k).collect(), rim: rows[0].clone() }),
+        Some(End { faces: (0..triangles).map(|k| 2 * k + 1).collect(), rim: rows[1].clone() }),
+    ];
+    // Its outline's points, a profile's point then those along the segment from it.
+    let sides = Grid { strips: even(face.rim.len(), true, face.rim.len() / n.max(1)), rows, round: true, around: false };
+    let mesh = Mesh { vertices, faces, closed: true }.checked()?;
+    Ok(Laid { mesh, grids: vec![sides], ends })
 }
 /// The surface an open profile sweeps `distance` mm along `direction`, no caps: a side of two triangles a segment, its vertices
 /// the profile's points, then their copies. Given no direction: square to the plane the profile bends in, turned by `sense`
 /// as a closed one is; a straight one, its first point's Z laid square to it (where it was drawn: up from a level work plane).
-fn band(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Mesh, String> {
+fn band(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>) -> Result<Laid, String> {
     let base = curve.samples();
     let n = base.len();
     if n < 2 {
@@ -589,7 +649,9 @@ fn band(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>
         faces.push([i, i + 1, n + i + 1]);
         faces.push([i, n + i + 1, n + i]);
     }
-    Mesh { vertices, faces, closed: false }.checked()
+    let sides = Grid { rows: vec![(0..n).collect(), (n..2 * n).collect()], round: false, around: false, strips: even(n, false, 1) };
+    let mesh = Mesh { vertices, faces, closed: false }.checked()?;
+    Ok(Laid { mesh, grids: vec![sides], ends: [None, None] })
 }
 /// The parameters every profile of a loft is sampled at: the union of each one's own (a polyline's corners, each of its spans
 /// cut into `cut`; a spline's [`spline::steps`] a span; a Bezier's 64), so every corner is kept even where the profiles have
@@ -682,6 +744,11 @@ pub(super) fn too_many_profiles(count: usize) -> String {
 /// two straight lines then being the curved surface a four-point panel spans), its ends' faces the surfaces their four corners
 /// span ([`coons`]); a loft that can't be (an end loop without four corners) is built as before, its ends flat.
 pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
+    loft_laid(profiles).map(|laid| laid.mesh)
+}
+/// [`loft`], laid out: its sides a grid of its rows, a column for each parameter its profiles are sampled at, each strip along
+/// the span of the first profile it lies on; a closed one's ends, its first profile's face and its last's.
+pub(super) fn loft_laid(profiles: &[Curve]) -> Result<Laid, String> {
     if profiles.len() > MAX_LOFT_PROFILES {
         return Err(too_many_profiles(profiles.len()));
     }
@@ -700,16 +767,16 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
     let warped = twisted(&rows, closed) || (closed && ends.iter().any(|c| !flat(&c.samples())));
     if warped
         && let Ok(parameters) = correspondence(profiles, closed, WARP_STEPS)
-        && let Ok(mesh) = lofted(profiles, &sample(&parameters), &parameters, closed, WARP_STEPS)
+        && let Ok(laid) = lofted(profiles, &sample(&parameters), &parameters, closed, WARP_STEPS)
     {
-        return Ok(mesh);
+        return Ok(laid);
     }
     lofted(profiles, &rows, &plain, closed, 1)
 }
 /// A loft's mesh from its profiles sampled at `parameters` (`rows`, one a profile), with `cut` rows a gap between them
 /// ([`SPLINE_STEPS`] where they are all splines); a closed one's ends are the faces its end loops span: cut finer, the
 /// surfaces their four corners span ([`coons`]); else flat.
-fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool, cut: usize) -> Result<Mesh, String> {
+fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool, cut: usize) -> Result<Laid, String> {
     let smooth = profiles.len() >= 3 && profiles.iter().all(|c| c.spline);
     let gaps = rows.len().saturating_sub(1) * if smooth { SPLINE_STEPS } else { cut.max(1) };
     if parameters.len() * (gaps + 1) > MAX_VERTICES {
@@ -730,9 +797,10 @@ fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool
             faces.push([a, c, d]);
         }
     }
+    let mut ends = [None, None];
     if closed {
         let last = profiles.len() - 1;
-        for (first, row, profile) in [(true, 0, &profiles[0]), (false, count - 1, &profiles[last])] {
+        for (slot, (first, row, profile)) in ends.iter_mut().zip([(true, 0, &profiles[0]), (false, count - 1, &profiles[last])]) {
             let offset = row * n;
             let rim = vertices[offset..offset + n].to_vec();
             let (inside, triangles) = if cut > 1 {
@@ -745,10 +813,20 @@ fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool
             let base = vertices.len();
             vertices.extend(inside);
             let at = |q: usize| if q < n { offset + q } else { base + q - n };
+            let from = faces.len();
             for [a, b, c] in triangles {
                 faces.push(if first { [at(a), at(c), at(b)] } else { [at(a), at(b), at(c)] });
             }
+            *slot = Some(End { faces: (from..faces.len()).collect(), rim: (offset..offset + n).collect() });
         }
     }
-    Mesh { vertices, faces, closed }.checked()
+    let strips = (0..if closed { n } else { n - 1 })
+        .map(|i| {
+            let (from, to) = (parameters[i], parameters.get(i + 1).copied().unwrap_or(1.));
+            Strip { span: profiles[0].locate((from + to) / 2.).0, from, to }
+        })
+        .collect();
+    let sides = Grid { rows: (0..count).map(|p| (p * n..(p + 1) * n).collect()).collect(), round: closed, around: false, strips };
+    let mesh = Mesh { vertices, faces, closed }.checked()?;
+    Ok(Laid { mesh, grids: vec![sides], ends })
 }

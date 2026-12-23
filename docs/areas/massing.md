@@ -75,7 +75,9 @@ the contract between the two sides, the family side's and the project side's:
   from the form's start to its end (base to top, first profile to last, the path's start to its end, the start angle to the end
   one), evenly over the rows the form is built of. An end's or a surface's `u` and `v` run across the box of its outline seen
   square to it, `u` along the family's X as it lies in the face; a place in the box that isn't on the face is refused. A face is the
-  form's own, before voids cut it, and as finely as the form is drawn: straight between the points the form is built of.
+  form's own, before voids cut it, and as finely as the form is drawn: straight between the points the form is built of, every
+  point `at` gives on the triangles a view draws. `faces::faces(model, instance, form)` lists the names a form's faces have now,
+  its ends first, then its sides as its profile runs.
 - **A reference**, `FaceRef {instance, form, face}`: the component's GUID, the form's node id in its family, and the face's name
   (`FaceId`). Saved as `{"instance": "…", "form": "loft1", "face": {"side": {"curve": "line2"}}}`. A project's own masses (`Mass`)
   keep their face references as they are (`massing::Face`, above).
@@ -92,10 +94,11 @@ the contract between the two sides, the family side's and the project side's:
 - **A side is named by the piece of the profile that makes it, never by where it comes in the profile.** A profile is a chain of
   the family's curves (`adaptive/chain.rs`), so a side is `{"side": {"curve": id}}`, the curve's node id, for a line, a spline (one
   smooth side, however finely it is drawn) or a Bezier, and `{"side": {"curve": id, "between": [a, b]}}` for a segment of a
-  polyline, `a` and `b` the two point nodes it runs between, either way round. Reordering the chain's curves, adding a curve or a
-  point elsewhere, or splitting another side keeps the name; splitting that very side (the line replaced by two, or a point put
-  into that segment) leaves no curve or segment of that name, and the reference is missing. A name that fits more than one side (a
-  polyline's id without `between`, when it has several segments) is ambiguous, and the answer lists the full names it could be.
+  polyline, `a` and `b` the two point nodes it runs between, either way round (a line answers to its own two points too).
+  Reordering the chain's curves, adding a curve or a point elsewhere, or splitting another side keeps the name; splitting that
+  very side (the line replaced by two, or a point put into that segment) leaves no curve or segment of that name, and the
+  reference is missing. A name that fits more than one side (a polyline's id without `between`, when it has several segments) is
+  ambiguous, and the answer lists the full names it could be.
   A loaded profile's points have no ids, so its edges are numbered: `{"side": {"profile": name, "ring": r, "edge": e}}`, loop `r`
   (0 its outline, then its holes, as loaded) and the edge from its point `e` to the next; a profile loaded again with other
   points may move them.

@@ -278,11 +278,24 @@ fn frames(c: &Curve) -> Result<Vec<Frame>, String> {
         .collect())
 }
 
-/// The pieces of `order` as one curve: their points in turn, each joint once and a loop's first point not again at its end.
-fn composite(curves: &[Curve], order: &[(usize, bool)], closed: bool) -> Result<Curve, String> {
+/// What a span of a joined curve comes from: the curve given (its place among the ids) and which of its spans as it was drawn,
+/// from 0: a polyline's segment, a spline's or a Bezier's piece between two of the points it is drawn with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Source {
+    pub curve: usize,
+    pub span: usize,
+}
+
+/// The pieces of `order` as one curve: their points in turn, each joint once and a loop's first point not again at its end;
+/// and what each of its spans comes from.
+fn composite(curves: &[Curve], order: &[(usize, bool)], closed: bool) -> Result<(Curve, Vec<Source>), String> {
     let mut controls: Vec<Frame> = Vec::new();
+    let mut sources: Vec<Source> = Vec::new();
     for (k, (piece, reversed)) in order.iter().enumerate() {
         let mut f = frames(&curves[*piece])?;
+        // Its spans as the chain runs them: back from its last when it runs the other way.
+        let spans = f.len().saturating_sub(1);
+        sources.extend((0..spans).map(|i| Source { curve: *piece, span: if *reversed { spans - 1 - i } else { i } }));
         if *reversed {
             f.reverse();
         }
@@ -307,7 +320,7 @@ fn composite(curves: &[Curve], order: &[(usize, bool)], closed: bool) -> Result<
             return Err(format!("The chain has a zero-length segment at {}", place(a)));
         }
     }
-    Ok(Curve { controls, closed, bezier: false, spline: false })
+    Ok((Curve { controls, closed, bezier: false, spline: false }, sources))
 }
 
 /// The nearest two free ends of different runs: where the curves come nearest to joining.
@@ -341,9 +354,16 @@ fn nearest_gap(curves: &[Curve], joined: &Joined) -> Option<Gap> {
 /// curve as it is; several are walked end to end, each turned round where it runs the other way: a loop when they close,
 /// round from the first; open, the way the first was drawn. Refused when they branch, or don't join into one run (saying where they come nearest).
 pub fn join(ids: &[String], evaluation: &Evaluation) -> Result<Curve, String> {
+    join_traced(ids, evaluation).map(|(curve, _)| curve)
+}
+
+/// As [`join`], with what each span of the joined curve comes from ([`Source`]), in turn: one line's or polyline's own spans;
+/// none for one spline or Bezier, whose span is the whole of it.
+pub(super) fn join_traced(ids: &[String], evaluation: &Evaluation) -> Result<(Curve, Vec<Source>), String> {
     let curves = evaluated(ids, evaluation)?;
     if let [one] = curves.as_slice() {
-        return Ok(one.clone());
+        let sources = if one.bezier || one.spline { Vec::new() } else { (0..one.spans()).map(|span| Source { curve: 0, span }).collect() };
+        return Ok((one.clone(), sources));
     }
     if let Some(i) = curves.iter().position(|c| c.closed) {
         return Err(format!("`{}` is closed already, a profile of its own: join only open curves", ids[i]));

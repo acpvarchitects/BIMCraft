@@ -191,6 +191,15 @@ pub fn hull(mut points: Vec<P2>) -> Vec<P2> {
 /// A simple ring cut into triangles, as indices into it, each counter-clockwise: ear clipping.
 /// A ring that crosses itself gets the ears there are; a point repeated in a row is one corner.
 pub fn triangulate(ring: &[P2]) -> Vec<[usize; 3]> {
+    triangulate_turning(ring, 0.0)
+}
+
+/// [`triangulate`] for a ring with points along its sides, as a loft's end has where one profile is sampled at another's
+/// corners: a corner is an ear's tip only where it turns by more than `sine` (the sine of the angle between the sides that meet
+/// there), and an ear has no other point inside it or nearer its sides than `sine` of their length. A point on the straight
+/// line between its neighbours, off it by rounding alone, is then never a tip, so no triangle comes out flat. With `sine` 0,
+/// [`triangulate`].
+pub fn triangulate_turning(ring: &[P2], sine: f64) -> Vec<[usize; 3]> {
     let pt = |i: usize| ring.get(i).copied().unwrap_or_default();
     let mut left: Vec<usize> = (0..ring.len()).collect();
     left.dedup_by(|b, a| pt(*a).dist(pt(*b)) < 1e-6);
@@ -200,8 +209,15 @@ pub fn triangulate(ring: &[P2]) -> Vec<[usize; 3]> {
     if area(ring) < 0.0 {
         left.reverse();
     }
+    let slack = sine > 0.0;
+    // How far outside a side (its cross product with a point) still counts as on it; none at `sine` 0.
+    let near = |side: P2| if slack { -sine * side.dot(side) } else { 0.0 };
     // Whether `p` is in the counter-clockwise triangle `a`, `b`, `c`, or on its edge.
-    let inside = |p: P2, a: P2, b: P2, c: P2| (b - a).cross(p - a) >= 0.0 && (c - b).cross(p - b) >= 0.0 && (a - c).cross(p - c) >= 0.0;
+    let inside = |p: P2, a: P2, b: P2, c: P2| {
+        (b - a).cross(p - a) >= near(b - a) && (c - b).cross(p - b) >= near(c - b) && (a - c).cross(p - c) >= near(a - c)
+    };
+    // Whether the corner from `into` to `out` turns left by more than `sine`.
+    let turns = |into: P2, out: P2| into.cross(out) > if slack { sine * into.length() * out.length() } else { 0.0 };
     let mut out = Vec::new();
     // ponytail: O(n³) ear clipping, fine for floor outlines; a sweep if outlines grow to thousands of points.
     while left.len() >= 3 {
@@ -209,8 +225,7 @@ pub fn triangulate(ring: &[P2]) -> Vec<[usize; 3]> {
         let corner = |k: usize| (left[(k + n - 1) % n], left[k], left[(k + 1) % n]);
         let ear = (0..n).find(|&k| {
             let (a, b, c) = corner(k);
-            (pt(b) - pt(a)).cross(pt(c) - pt(b)) > 0.0
-                && left.iter().all(|&j| j == a || j == b || j == c || !inside(pt(j), pt(a), pt(b), pt(c)))
+            turns(pt(b) - pt(a), pt(c) - pt(b)) && left.iter().all(|&j| j == a || j == b || j == c || !inside(pt(j), pt(a), pt(b), pt(c)))
         });
         let Some(k) = ear else { break };
         let (a, b, c) = corner(k);
@@ -951,6 +966,31 @@ mod tests {
         let twice = [l[0], l[1], l[2], l[2], l[3], l[4], l[5], l[0]];
         let sum: f64 = triangulate(&twice).iter().map(|t| area(&t.map(|i| twice[i]))).sum();
         assert!((sum - area(&l)).abs() < 1e-6, "{sum}");
+    }
+
+    #[test]
+    fn a_point_off_a_side_by_rounding_alone_is_never_an_ears_tip() {
+        // A square with a point on its east side and one on its north side, each a hair out of the square, as a loft's end
+        // sampled along a slanted side may have them; the first given first, so it is the first corner tried.
+        let ring = [P2(4.0 + 1e-12, 2.0), P2(4.0, 4.0), P2(2.0, 4.0 + 1e-12), P2(0.0, 4.0), P2(0.0, 0.0), P2(4.0, 0.0)];
+        assert!(flat(&ring, &triangulate(&ring)), "plain ear clipping cuts a sliver there");
+        let tris = triangulate_turning(&ring, 1e-9);
+        assert_eq!(tris.len(), ring.len() - 2, "{tris:?}");
+        assert!(!flat(&ring, &tris), "{tris:?}");
+        assert!((tris.iter().map(|t| area(&t.map(|i| ring[i]))).sum::<f64>() - area(&ring)).abs() < 1e-9);
+        // A point a hair outside an ear's third side keeps that ear from being cut, which would leave the point and the side's
+        // two ends a sliver: a triangle with a point on its long side.
+        let tri = [P2(0.0, 0.0), P2(4.0, 0.0), P2(2.0 + 1e-12, 2.0 + 1e-12), P2(0.0, 4.0)];
+        let tris = triangulate_turning(&tri, 1e-9);
+        assert_eq!(tris.len(), 2, "{tris:?}");
+        assert!(!flat(&tri, &tris), "{tris:?}");
+        let straight = [P2(0.0, 0.0), P2(1.0, 0.0), P2(2.0, 1e-13)];
+        assert!(triangulate_turning(&straight, 1e-9).is_empty(), "nothing turns");
+    }
+
+    /// Whether any of `tris` is a sliver.
+    fn flat(ring: &[P2], tris: &[[usize; 3]]) -> bool {
+        tris.iter().any(|t| area(&t.map(|i| ring[i])) < 1e-6)
     }
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(P2, P2)> {

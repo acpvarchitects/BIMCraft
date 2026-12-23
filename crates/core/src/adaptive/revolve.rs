@@ -5,7 +5,7 @@
 //! solid: turned all the way round, the rings close on the first; part of the way, flat caps close both ends. An open one makes
 //! a surface, or a solid when both its ends lie on the axis and it turns all the way round.
 use super::frame::{EPS, norm, unit};
-use super::geometry::{self, BUDGET, MAX_FACES, MAX_VERTICES};
+use super::geometry::{self, BUDGET, End, Grid, Laid, MAX_FACES, MAX_VERTICES};
 use super::{Curve, Mesh};
 use crate::family::Expr;
 use crate::geom::{self, P2};
@@ -47,6 +47,12 @@ struct Place {
 /// none or more than a whole one, the profile lies along the axis, isn't in one plane with it, crosses it or crosses itself, or
 /// the mesh would pass the budget.
 pub fn revolve(profile: &Curve, axis: &Curve, start: f64, end: f64) -> Result<Mesh, String> {
+    revolve_laid(profile, axis, start, end).map(|laid| laid.mesh)
+}
+
+/// [`revolve`], laid out: its sides a grid of its rings, a column for each point of the profile (a point on the axis the same
+/// vertex in every ring), round to the first ring when it turns all the way; its caps, when it has them, its start and end.
+pub(super) fn revolve_laid(profile: &Curve, axis: &Curve, start: f64, end: f64) -> Result<Laid, String> {
     if axis.controls.len() != 2 || axis.closed || axis.bezier || axis.spline {
         return Err("A revolve turns about a straight line: pick a line, or a polyline of two points, as its axis".into());
     }
@@ -163,6 +169,7 @@ pub fn revolve(profile: &Curve, axis: &Curve, start: f64, end: f64) -> Result<Me
             }
         }
     }
+    let mut ends = [None, None];
     if capped {
         let ring: Vec<P3> = (0..n).map(|i| vertices[index[0][i]]).collect();
         let mut cap = geometry::cap(&ring)?;
@@ -178,11 +185,19 @@ pub fn revolve(profile: &Curve, axis: &Curve, start: f64, end: f64) -> Result<Me
             }
         }
         let last = rings - 1;
+        let from = faces.len();
         faces.extend(cap.iter().map(|t| t.map(|i| index[0][i])));
+        let middle = faces.len();
         faces.extend(cap.iter().map(|t| [index[last][t[0]], index[last][t[2]], index[last][t[1]]]));
+        ends = [
+            Some(End { faces: (from..middle).collect(), rim: index[0].clone() }),
+            Some(End { faces: (middle..faces.len()).collect(), rim: index[last].clone() }),
+        ];
     }
     let closed = profile.closed || (whole && places[0].on && places[n - 1].on);
-    Mesh { vertices, faces, closed }.checked()
+    let sides = Grid { rows: index, round: profile.closed, around: whole, strips: geometry::even(n, profile.closed, 1) };
+    let mesh = Mesh { vertices, faces, closed }.checked()?;
+    Ok(Laid { mesh, grids: vec![sides], ends })
 }
 
 /// Whether the profile drawn flat (`flat`, its `segments` from each point to the next, round to the first when `closed`) crosses
