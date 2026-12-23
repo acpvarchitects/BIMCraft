@@ -20,6 +20,7 @@ use crate::texture::Sampler;
 use crate::walls::{self, Axis, Plane};
 
 pub mod background;
+mod divided_picking;
 pub mod gpu;
 mod picking;
 pub use picking::{NestedProjection, PickCandidate, PointerCandidate, PointerKind};

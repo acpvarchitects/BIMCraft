@@ -2945,9 +2945,12 @@ impl BimApp {
                 let pixel = (f64::from(at.0 * ppp), f64::from(at.1 * ppp));
                 // The lines and edges near the pointer that it sees, nearest first, before what lies along its ray.
                 let near = scene.pointer_candidates(&cam, pixel, reach, &look3).into_iter().map(|c| c.owner);
+                // Over a cell of a divided surface, with no line of its grid near, the surface on its mass's face.
+                let divided = scene.divided_at(&model, &cam, pixel, &look3);
                 let overlays = point_at(rect.min + vec2(at.0, at.1))
                     .chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp)))
                     .chain(near)
+                    .chain(divided)
                     .collect();
                 let tints = shown.map_or(&[][..], |shot| shot.2.as_slice());
                 (overlays, scene.pick_all(&cam, pixel, &look3, shown_caps, tints))

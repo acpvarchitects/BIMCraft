@@ -262,3 +262,73 @@ fn box_in_3d(h: &mut Harness<BimApp>, a: Pos2, b: Pos2, name: &str) -> Vec<Id> {
     assert_eq!(lit, taken, "{name}: what is lit is what is taken");
     taken
 }
+
+/// The 3D view looking north at the south face, the whole tower in view.
+fn facing_the_south_face(h: &mut Harness<BimApp>) {
+    press(h, "Default 3D View");
+    let c = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera = Some(bimcraft_core::view3d::Camera {
+        azimuth: -90.,
+        elevation: 0.,
+        target: [3000., 0., 4500.],
+        scale: f64::from(c.height) / 11_000.,
+        lens: None,
+        ..c
+    });
+    h.run();
+    h.run();
+}
+
+#[test]
+fn in_3d_a_grid_line_near_the_pointer_is_lit_and_taken_and_tab_over_a_cell_offers_its_surface() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    facing_the_south_face(&mut h);
+    let hover = crate::orbit::rgb(crate::style::canvas_pal().hover);
+    // Three points beside the u line 4 m along, halfway up a cell: the picture shows the mass there.
+    let beside = h.state().screen3([4000.0, 0.0, 6500.0]) + vec2(3.0, 0.0);
+    h.hover_at(beside);
+    h.run();
+    h.run();
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(surface, hover)), "the surface lit under the pointer: {tints:?}");
+    assert!(!tints.iter().any(|(id, _)| *id == mass), "not its mass: {tints:?}");
+    click_at(&mut h, beside);
+    assert_eq!(h.state().selection, [surface], "a click beside its line takes the surface");
+    // In the middle of a cell no line is near: the mass, and Tab offers the surface on it.
+    let cell = h.state().screen3([4500.0, 0.0, 6500.0]);
+    click_at(&mut h, cell);
+    assert_eq!(h.state().selection, [mass], "the middle of a cell takes the mass");
+    h.hover_at(cell);
+    h.run();
+    h.run();
+    key(&mut h, Key::Tab);
+    assert_eq!(h.state().nested_tab.current(), Some(surface), "Tab over a cell steps to the divided surface");
+    click_at(&mut h, cell);
+    assert_eq!(h.state().selection, [surface], "Tab and a click take it");
+}
+
+#[test]
+fn in_a_section_a_grid_line_near_the_pointer_is_taken() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    let made = h.state_mut().session.execute("section", &json!({"start": [-1000, -3000], "end": [7000, -3000], "depth": 6000}));
+    let view = made.unwrap()["id"].as_u64().unwrap();
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    h.run();
+    let on = |h: &Harness<BimApp>, x: f64, z: f64| {
+        let m = &h.state().session.model;
+        let shown = h.state().canvas.view(view).unwrap();
+        let (cam, _) = bimcraft_core::render::section_camera(m, view, shown).unwrap();
+        let (x, y, _) = cam.project([x, 0.0, z]);
+        h.state().canvas.rect.min + vec2(x as f32, y as f32)
+    };
+    let beside = on(&h, 4000.0, 6500.0) + vec2(3.0, 0.0);
+    click_at(&mut h, beside);
+    assert_eq!(h.state().selection, [surface], "a click beside its line takes the surface");
+    // A section leaves the mass out: in the middle of a cell there is nothing to take.
+    let cell = on(&h, 4500.0, 6500.0);
+    click_at(&mut h, cell);
+    assert!(h.state().selection.is_empty(), "{:?}", h.state().selection);
+}
