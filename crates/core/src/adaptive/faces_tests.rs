@@ -142,7 +142,13 @@ fn load(s: &mut Session, name: &str, definition: &Definition) {
 
 /// Places family `name` at `at` (mirrored if `mirrored`) and gives its GUID.
 fn place(s: &mut Session, name: &str, at: [f64; 2], mirrored: bool) -> Guid {
-    let id = run(s, "component", json!({"family": name, "at": at, "mirrored": mirrored}))["id"].as_u64().unwrap();
+    place_turned(s, name, at, 0., mirrored)
+}
+
+/// Places family `name` at `at`, turned `angle` degrees counter-clockwise (mirrored across its own x first if `mirrored`), and
+/// gives its GUID.
+fn place_turned(s: &mut Session, name: &str, at: [f64; 2], angle: f64, mirrored: bool) -> Guid {
+    let id = run(s, "component", json!({"family": name, "at": at, "angle": angle, "mirrored": mirrored}))["id"].as_u64().unwrap();
     s.model.elements.guid(id).unwrap()
 }
 
@@ -496,8 +502,9 @@ fn column_family() -> Definition {
     column
 }
 
-/// Sweeps of loaded profiles: `beam`, a rectangle `R` along an L (`path`, a polyline g0, g1, g2), and `tube`, a square with a
-/// square hole (`Tube`) round a closed square (`loop`, g0 to g3, 2000 a side, counter-clockwise from the origin).
+/// Sweeps of loaded profiles: `beam`, a rectangle `R` along an L (`path`, a polyline g0, g1, g2); `tube`, a square with a
+/// square hole (`Tube`) round a closed square (`loop`, g0 to g3, 2000 a side, counter-clockwise from the origin); and `pipe`, the
+/// same two loops loaded hole first (`Holed`), round it too.
 fn beam_family() -> Definition {
     let mut beam = family(vec![
         point("g0", [0., 0., 0.], None),
@@ -509,18 +516,19 @@ fn beam_family() -> Definition {
     beam.nodes.push(node("loop", Operation::Polyline { points: (0..4).map(|k| format!("g{k}")).collect(), closed: true }));
     beam.nodes.push(node("beam", Operation::Sweep { path: chain(&["path"]), profile: "R".into(), section: None }));
     beam.nodes.push(node("tube", Operation::Sweep { path: chain(&["loop"]), profile: "Tube".into(), section: None }));
+    beam.nodes.push(node("pipe", Operation::Sweep { path: chain(&["loop"]), profile: "Holed".into(), section: None }));
+    let [outline, hole] = TUBE.map(|ring| ring.to_vec());
     beam.profiles = vec![
         LoadedProfile { name: "R".into(), rings: vec![vec![[-100., -50.], [100., -50.], [100., 50.], [-100., 50.]]] },
-        LoadedProfile {
-            name: "Tube".into(),
-            rings: vec![
-                vec![[-100., -100.], [100., -100.], [100., 100.], [-100., 100.]],
-                vec![[-50., -50.], [50., -50.], [50., 50.], [-50., 50.]],
-            ],
-        },
+        LoadedProfile { name: "Tube".into(), rings: vec![outline.clone(), hole.clone()] },
+        LoadedProfile { name: "Holed".into(), rings: vec![hole, outline] },
     ];
     beam
 }
+
+/// The tube's loops as `Tube` loads them: its outline, then its hole, each counter-clockwise from its south-west corner.
+const TUBE: [[[f64; 2]; 4]; 2] =
+    [[[-100., -100.], [100., -100.], [100., 100.], [-100., 100.]], [[-50., -50.], [50., -50.], [50., 50.], [-50., 50.]]];
 
 /// Where point `p` is from the nearest triangle of `tris`, mm.
 fn off_mesh(p: P3, tris: &[[P3; 3]]) -> f64 {
@@ -620,6 +628,8 @@ fn every_kind_of_forms_faces_lie_on_the_mesh_it_is_drawn_with() {
     // A sweep of a section drawn in the family up a rail, and sweeps of loaded profiles along an L and round a closed path.
     load(&mut s, "Column", &column_family());
     load(&mut s, "Beam", &beam_family());
+    // Each placed turned 0, 30 or 60 degrees and every other one mirrored: the faces are placed apart from the view's pieces
+    // (`component_axes`, against `component_placement`), so only a turned component holds the two to each other.
     let placed: Vec<(Guid, &str)> = [
         ("Blend", "blend"),
         ("Box", "box"),
@@ -632,10 +642,11 @@ fn every_kind_of_forms_faces_lie_on_the_mesh_it_is_drawn_with() {
         ("Column", "column"),
         ("Beam", "beam"),
         ("Beam", "tube"),
+        ("Beam", "pipe"),
     ]
     .into_iter()
     .enumerate()
-    .map(|(k, (name, form))| (place(&mut s, name, [k as f64 * 10000., 3000.], k % 2 == 1), form))
+    .map(|(k, (name, form))| (place_turned(&mut s, name, [k as f64 * 10000., 3000.], 30. * (k % 3) as f64, k % 2 == 1), form))
     .collect();
     for (g, form) in &placed {
         on_the_drawn_mesh(&s, *g, form);
@@ -649,6 +660,7 @@ fn every_kind_of_forms_faces_lie_on_the_mesh_it_is_drawn_with() {
     assert_eq!(names(8), [FaceId::Start, FaceId::End].into_iter().chain((0..4).map(|k| curve(&format!("x{k}")))).collect::<Vec<_>>());
     assert_eq!(names(9), [FaceId::Start, FaceId::End].into_iter().chain((0..4).map(|k| edge("R", k))).collect::<Vec<_>>());
     assert_eq!(names(10), (0..8).map(|k| edge("Tube", k)).collect::<Vec<_>>());
+    assert_eq!(names(11), (0..8).map(|k| edge("Holed", k)).collect::<Vec<_>>());
 }
 
 #[test]
@@ -943,9 +955,22 @@ fn a_sweeps_named_sides_are_the_faces_along_those_edges() {
         (1, 3, 1, -50., [0., 1., 0.]),
     ];
     for (ring, e, axis, value, normal) in edges {
-        let p = at(&face(beam, "tube", edge("Tube", 4 * ring + e)), 0.5, 0.125);
+        let f = face(beam, "tube", edge("Tube", 4 * ring + e));
+        let p = at(&f, 0.5, 0.125);
         assert!((p.point[axis] - value).abs() < 1e-6 && close(p.normal, normal), "loop {ring} edge {e}: {p:?}");
         assert!(p.point[0] > 0. && p.point[0] < 2000., "loop {ring} edge {e}: on the first leg, {p:?}");
+        // u runs along the edge the way its loop is loaded, from its point to the next: a hole's too, which the sweep turns
+        // round. Halfway between the leg's mitred ends each point of the profile is halfway along the leg, at x 1000.
+        let (from, to) = (TUBE[ring][e], TUBE[ring][(e + 1) % 4]);
+        let (start, end) = (at(&f, 0., 0.125).point, at(&f, 1., 0.125).point);
+        assert!(close(start, [1000., from[0], from[1]]) && close(end, [1000., to[0], to[1]]), "loop {ring} edge {e}: {start:?} {end:?}");
+        assert!(dot(p.along, [0., to[0] - from[0], to[1] - from[1]]) > 0.5, "loop {ring} edge {e}: {p:?}");
+    }
+    // Loaded hole first, a profile's edges are numbered through its loops in that order: edge 0 is the hole's first, 4 the
+    // outline's.
+    for (e, z, normal) in [(0, -50., [0., 0., 1.]), (4, -100., [0., 0., -1.])] {
+        let p = at(&face(beam, "pipe", edge("Holed", e)), 0.5, 0.125);
+        assert!(p.point[1].abs() < 1e-6 && (p.point[2] - z).abs() < 1e-6 && close(p.normal, normal), "edge {e}: {p:?}");
     }
     // An edge named without its profile is the sweep's profile's; named with another profile, it is none of this sweep's.
     let p = at(&face(beam, "tube", FaceId::Edge(Edge { edge: 4, profile: None, along: None })), 0.5, 0.125);
@@ -1023,4 +1048,138 @@ fn a_side_along_a_path_of_one_curve_is_named_without_it_and_found_with_it_too() 
     // `along` names a curve of a sweep's path: an extrusion has none.
     let e = named(boxed, "box", along(curve("k1"), "k0")).unwrap_err();
     assert!(e.is_missing() && e.to_string().contains("sweep's path"), "{e}");
+}
+
+#[test]
+fn a_cut_a_hair_over_a_tall_forms_base_or_under_its_top_still_closes_round_its_corners() {
+    // The box 3000 tall: two millionths of a millimetre over its base, the cut crosses each side's triangle up its diagonal
+    // two thirds of a millionth from the corner, a piece shorter than two points of a section are told apart by while its two
+    // ends are still two of them. Left out, the outline breaks at every corner and closes nowhere. The same under its top.
+    let mut d = box_family();
+    for n in &mut d.nodes {
+        if let Operation::Extrude { distance, .. } = &mut n.operation {
+            *distance = Expr::Number(3000.);
+        }
+    }
+    let mut s = Session::new();
+    load(&mut s, "Tall", &d);
+    let g = place(&mut s, "Tall", [0., 0.], false);
+    let corners = [[0., 0.], [1000., 0.], [1000., 800.], [0., 800.]].map(|[x, y]| crate::geom::P2(x, y));
+    for z in [2e-6, 3000. - 2e-6] {
+        let cut = faces::section(&s.model, g, z).unwrap();
+        assert_eq!(cut.regions.len(), 1, "at {z}: {cut:?}");
+        let outer = &cut.regions[0].outer;
+        assert_eq!(outer.len(), 4, "at {z}: {outer:?}");
+        assert!(corners.iter().all(|c| outer.iter().any(|p| p.dist(*c) < 1e-6)), "at {z}: {outer:?}");
+    }
+}
+
+#[test]
+fn a_section_is_refused_while_the_family_draws_forms_of_its_own_beside_its_adaptive_ones() {
+    // The box, with a plinth of the family's own forms under it, or a stake of a nested family beside it: the project draws
+    // them with the box, and a section of the box alone would leave them out without a word.
+    let mut s = Session::new();
+    let square = |size: f64| json!([[0, 0], [size, 0], [size, size], [0, size]]);
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Plinth", "types": {"A": {}}, "adaptive": box_family(), "forms": [{"profile": square(2000.), "to": 100}]}),
+    );
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Staked", "types": {"A": {}}, "adaptive": box_family(),
+               "nested": [{"name": "Stake", "family": {"category": "generic", "types": {"S": {}},
+                                                       "forms": [{"profile": square(100.), "to": 1000}]}}],
+               "nested_instances": [{"family": "Stake", "type": "S", "at": [2000, 0]}]}),
+    );
+    for name in ["Plinth", "Staked"] {
+        let g = place(&mut s, name, [0., 0.], false);
+        let Some(Element::Component(c)) = s.model.elements.get(g) else { panic!("no component") };
+        assert!(s.model.component_pieces(c).len() > 1, "{name}: drawn beside the box");
+        let e = faces::section(&s.model, g, 50.).unwrap_err();
+        assert!(matches!(e, FaceError::Unbuilt { .. }) && !e.is_missing(), "{name}: {e}");
+        assert!(e.to_string().contains(name) && e.to_string().contains("beside its adaptive forms"), "{name}: {e}");
+        // The box's own faces are what they were.
+        let f = faces::face(&s.model, &FaceRef { instance: g, form: "box".into(), face: curve("k1") }).unwrap();
+        assert!(close(at(&f, 0.5, 0.5).point, [1000., 400., 250.]), "{name}");
+    }
+}
+
+#[test]
+fn a_turned_and_mirrored_components_section_and_faces_are_where_it_is_drawn() {
+    let mut s = Session::new();
+    load(&mut s, "Box", &box_family());
+    let g = place_turned(&mut s, "Box", [100., 200.], 30., true);
+    // Mirrored across its own x, then turned 30 degrees counter-clockwise, then moved to its point.
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let turned = |v: P3| [v[0] * cos + v[1] * sin, v[0] * sin - v[1] * cos, v[2]];
+    let placed = |p: P3| add(turned(p), [100., 200., 0.]);
+    let cut = faces::section(&s.model, g, 250.).unwrap();
+    assert_eq!(cut.regions.len(), 1, "{cut:?}");
+    let outer = &cut.regions[0].outer;
+    assert_eq!(outer.len(), 4, "{outer:?}");
+    for corner in [[0., 0., 0.], [1000., 0., 0.], [1000., 800., 0.], [0., 800., 0.]] {
+        let q = placed(corner);
+        assert!(outer.iter().any(|p| p.dist(crate::geom::P2(q[0], q[1])) < 1e-6), "{q:?} in {outer:?}");
+    }
+    assert!(crate::geom::area(outer) > 0., "counter-clockwise, mirrored or not");
+    // On the triangles the component is drawn with, which the view places its own way.
+    let Some(Element::Component(c)) = s.model.elements.get(g) else { panic!("no component") };
+    let tris: Vec<[P3; 3]> = s.model.component_pieces(c).into_iter().flat_map(|p| p.tris).collect();
+    assert!(outer.iter().all(|p| off_mesh([p.0, p.1, 250.], &tris) < 1e-6), "{outer:?}");
+    // The top's middle, and two sides looking out of the solid where the mirror and the turn put them.
+    let face = |face: FaceId| faces::face(&s.model, &FaceRef { instance: g, form: "box".into(), face }).unwrap();
+    let top = at(&face(FaceId::End), 0.5, 0.5);
+    assert!(close(top.point, placed([500., 400., 500.])) && close(top.normal, [0., 0., 1.]), "{top:?}");
+    for (side, point, normal) in [("k0", [500., 0., 250.], [0., -1., 0.]), ("k1", [1000., 400., 250.], [1., 0., 0.])] {
+        let p = at(&face(curve(side)), 0.5, 0.5);
+        assert!(close(p.point, placed(point)) && close(p.normal, turned(normal)), "{side}: {p:?}");
+    }
+}
+
+#[test]
+fn a_polyline_segment_along_a_revolves_axis_is_told_apart_from_a_segment_it_hasnt() {
+    // A cone of one closed polyline: out along the base, up the slant, and back down the axis, which makes no face.
+    let d = family(vec![
+        point("a0", [0., 0., 0.], None),
+        point("a1", [0., 0., 1000.], None),
+        point("c", [500., 0., 0.], None),
+        line("axis", "a0", "a1"),
+        node("poly", Operation::Polyline { points: vec!["a0".into(), "c".into(), "a1".into()], closed: true }),
+        node(
+            "turn",
+            Operation::Revolve { profile: chain(&["poly"]), axis: "axis".into(), start: Expr::Number(0.), end: Expr::Number(360.) },
+        ),
+    ]);
+    let mut s = Session::new();
+    load(&mut s, "Cone", &d);
+    let g = place(&mut s, "Cone", [0., 0.], false);
+    assert_eq!(faces::faces(&s.model, g, "turn").unwrap(), vec![segment("poly", "a0", "c"), segment("poly", "c", "a1")]);
+    let missing = |face: FaceId| faces::face(&s.model, &FaceRef { instance: g, form: "turn".into(), face }).unwrap_err();
+    for e in [missing(segment("poly", "a1", "a0")), missing(segment("poly", "a0", "a1"))] {
+        assert!(e.is_missing() && e.to_string().contains("along the revolve's axis"), "{e}");
+    }
+    let e = missing(segment("poly", "c", "zz"));
+    assert!(e.is_missing() && e.to_string().contains("no segment between `c` and `zz`"), "{e}");
+}
+
+#[test]
+fn a_file_reads_a_face_names_keys_as_a_command_does() {
+    // The keys a command reads a face's name by, as serde names them when it meets one it doesn't know, are those a file read
+    // kindly sees into it by.
+    let e = serde_json::from_value::<FaceId>(json!({"made_later": 1})).unwrap_err().to_string();
+    let mut fields: Vec<&str> = e.split('`').skip(3).step_by(2).collect();
+    assert!(fields.contains(&"side") && fields.contains(&"edge"), "{e}");
+    let mut keyed: Vec<&str> = faces::KEYS.strip_prefix(crate::lenient::KEYED).unwrap_or_default().split(',').collect();
+    fields.sort_unstable();
+    keyed.sort_unstable();
+    assert_eq!(keyed, fields);
+    // So a name with every key a side or an edge has is read whole, nothing left out.
+    let instance = Guid::new().to_string();
+    for name in [json!({"side": "l", "between": ["a", "b"], "along": "r"}), json!({"edge": 2, "profile": "P", "along": "r"})] {
+        let r = json!({"instance": instance, "form": "f", "face": name});
+        assert_eq!(crate::lenient::unknown::<FaceRef>(&r), Vec::<String>::new(), "{r}");
+        assert!(serde_json::from_value::<FaceRef>(r).is_ok());
+    }
 }

@@ -71,7 +71,8 @@ the contract between the two sides, the family side's and the project side's:
   within rounding still meet (2438.4 + 2590.8 is a hair over 5029.2). Voids are cut out first and forms that overlap are joined;
   surfaces (a patch, an open extrusion) have no area in plan and are left out, and so are forms the family hides. A section needs
   every form: when one doesn't build where the component stands, or a void doesn't cut, it is refused (`Unbuilt`) rather than
-  drawn without it.
+  drawn without it. So is a section of a component whose family draws forms or nested families of its own beside its adaptive
+  forms, as the project does: a section doesn't cut those yet (the adaptive forms' faces are still had).
 - **A face**, `faces::face(model, &reference)`: its boundary loops, and `Face::at(u, v)`, the point at surface coordinates `u` and
   `v` (each from 0 to 1) with the face's normal there (out of the solid; on a surface, toward the side its triangles face) and the
   way `u` runs. A side's `u` runs along the piece that makes it, the way that curve is drawn whichever way the profile's chain runs
@@ -116,8 +117,9 @@ the contract between the two sides, the family side's and the project side's:
   reference is missing. A name that fits more than one side (a polyline's id without `between`, when it has several segments) is
   ambiguous, and the answer lists the full names it could be.
   A loaded profile's points have no ids, so its edges are numbered, as a normal family's profile lines without a GUID are by
-  their place: `{"edge": e, "profile": name}`, `e` from 0 through the profile's loops as loaded (its outline's edges from its
-  first point, then each hole's), so a profile loaded again with other points may move them. `profile` is always written; a
+  their place: `{"edge": e, "profile": name}`, `e` from 0 through the profile's loops in the order they are loaded, each from
+  its first point (the outline's edges first only when the outline is loaded first), so a profile loaded again with other
+  points may move them. `profile` is always written; a
   name without it finds the edge of whichever profile the sweep carries, and one with another profile's name is missing.
 - **A sweep along a path of several curves** (its path a chain of lines, polylines or splines) has, for each piece of its
   profile, a side along each curve of the path: `{"side": id, "along": path curve}`, `{"edge": e, "profile": name, "along": path
@@ -133,8 +135,9 @@ the contract between the two sides, the family side's and the project side's:
   has no such form now, it is a void, or the form has no such face; its component gone is `NoInstance`), `Ambiguous` (more than
   one face answers to the name), the component isn't a placed instance (`NotAComponent`) of an adaptive family (`NotAdaptive`),
   or it doesn't build where it stands (`Unbuilt`: its family isn't loaded or doesn't evaluate, its values give the form no
-  shape, or the family hides the form there; for a section, any form, or a void that doesn't cut). `Unbuilt` may build again
-  when the component's values change, so what stands on the face waits rather than lets go. `FaceError::is_missing` and
+  shape, or the family hides the form there; for a section, any form, a void that doesn't cut, or forms or nested families of
+  the family's own beside its adaptive forms). `Unbuilt` may build again when the component's values or its family change, so
+  what stands on the face waits rather than lets go. `FaceError::is_missing` and
   `is_ambiguous` tell the two a project acts on apart.
 
 ## Building shell

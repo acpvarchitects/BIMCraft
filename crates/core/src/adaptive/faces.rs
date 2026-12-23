@@ -89,8 +89,9 @@ pub struct Side {
 }
 
 /// A side made by an edge of a profile loaded into the family (`Definition::profiles`, a sweep's `profile`), whose points have
-/// no ids: by its place among the profile's edges as loaded, from 0, its outline's from its first point on, then each hole's
-/// (as a normal family's profile line without a GUID, by its place); a profile loaded again with other points may move them.
+/// no ids: by its place among the profile's edges, from 0 through its loops in the order they are loaded, each from its first
+/// point (its outline's first only when the outline is loaded first), as a normal family's profile line without a GUID is by
+/// its place; a profile loaded again with other points may move them.
 /// `profile`, the profile's name, is always written and a name without it finds the edge of whichever profile the sweep
 /// carries; `along` as a [`Side`]'s. In a file `{"edge": e, "profile": name}`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -109,8 +110,9 @@ const SHAPES: &str = concat!(
     r#"{"side": id, "along": path curve} or {"edge": e, "profile": name}, with "along" too"#
 );
 
-/// How a face's name is read: a word, or a map of the keys a side or an edge has ([`crate::lenient::KEYED`]).
-const KEYS: &str = "bimcraft-keyed:side,between,along,edge,profile";
+/// How a face's name is read: a word, or a map of the keys a side or an edge has ([`crate::lenient::KEYED`]), those of `Keys`
+/// (a test holds the two to each other).
+pub(super) const KEYS: &str = "bimcraft-keyed:side,between,along,edge,profile";
 
 /// Every key a face's name may have.
 #[derive(Deserialize)]
@@ -267,8 +269,9 @@ pub enum FaceError {
     /// The component's family isn't an adaptive family.
     NotAdaptive { instance: Guid, family: String },
     /// The component, or the form asked of it, doesn't build where it stands now: why (its family isn't loaded or doesn't
-    /// evaluate, its values give the form no shape, the family hides the form there, or, for a section, a void doesn't cut).
-    /// Its values changing may build it again: what stands on it waits rather than lets go.
+    /// evaluate, its values give the form no shape, the family hides the form there, or, for a section, a void doesn't cut or
+    /// the family draws forms or nested families of its own beside its adaptive forms, which a section doesn't cut yet). Its
+    /// values or its family changing may build it again: what stands on it waits rather than lets go.
     Unbuilt { instance: Guid, reason: String },
     /// The form or the face isn't there: why (the family has no such form now, it is a void, which has no faces, or the form
     /// has no such face).
@@ -358,8 +361,8 @@ pub fn face(model: &Model, r: &FaceRef) -> Result<Face, FaceError> {
     Ok(Face { reference: r.clone(), loops, shape, axes, mirrored })
 }
 
-/// The names of the faces form `form` of component `instance` has now, in order: its ends (`base` and `top`, `start` and
-/// `end`, or `surface`), then its sides as its profile runs.
+/// The names of the faces form `form` of component `instance` has now, in order: its ends (`start` and `end`, or a patch's
+/// `all`), then its sides as its profile runs.
 pub fn faces(model: &Model, instance: Guid, form: &str) -> Result<Vec<FaceId>, FaceError> {
     let placed = Placed::of(model, instance)?;
     Ok(build(&placed, form)?.names())
@@ -369,7 +372,8 @@ pub fn faces(model: &Model, instance: Guid, form: &str) -> Result<Vec<FaceId>, F
 /// the component's base cuts its footprint and one at its very top cuts nothing; a corner within a millionth of a millimetre
 /// of `z` is at it, so a level and a height that meet only to within rounding still do. Its visible solids, voids cut out of
 /// them and those that overlap joined; surfaces have no area in plan and are left out. Refused when a form doesn't build where
-/// the component stands or a void doesn't cut, since a section without it would be no section of the component.
+/// the component stands or a void doesn't cut, since a section without it would be no section of the component, and so while
+/// its family draws forms or nested families of its own beside its adaptive forms, which a section doesn't cut yet.
 pub fn section(model: &Model, instance: Guid, z: f64) -> Result<Section, FaceError> {
     if !z.is_finite() || z.abs() > crate::model::MAX_COORD {
         return Err(FaceError::Elevation { z });
@@ -385,11 +389,14 @@ pub fn section(model: &Model, instance: Guid, z: f64) -> Result<Section, FaceErr
     Ok(Section { regions })
 }
 
-/// A component as it stands: its GUID, its family's definition, evaluated on its values and its adaptive points in its own
-/// axes, and those axes in the project (mirrored across their x when it is).
+/// A component as it stands: its GUID, its family's name and definition, whether the family draws forms or nested families of
+/// its own beside that definition (as a project draws them, `Family::pieces_at`), the definition evaluated on its values and its
+/// adaptive points in its own axes, and those axes in the project (mirrored across their x when it is).
 struct Placed<'a> {
     instance: Guid,
+    family: &'a str,
     definition: &'a Definition,
+    beside: bool,
     evaluation: Evaluation,
     axes: Frame,
     mirrored: bool,
@@ -411,7 +418,9 @@ impl<'a> Placed<'a> {
         let unbuilt = |reason: String| FaceError::Unbuilt { instance, reason: clip(&reason, 200) };
         let evaluation = model.component_adaptive_evaluation(c).map_err(unbuilt)?;
         let axes = model.component_axes(c).map_err(unbuilt)?;
-        Ok(Placed { instance, definition, evaluation, axes, mirrored: c.mirrored })
+        // A void of the family's own cuts only the family's own solids: with none, it draws nothing.
+        let beside = family.forms.iter().any(|f| !f.void) || !family.nested_instances.is_empty();
+        Ok(Placed { instance, family: &c.family, definition, beside, evaluation, axes, mirrored: c.mirrored })
     }
 
     fn unbuilt(&self, reason: String) -> FaceError {
@@ -426,8 +435,17 @@ impl<'a> Placed<'a> {
         self.unbuilt(format!("form `{}` doesn't build: {why}", shown(form)))
     }
 
-    /// Whether every form of the component builds where it stands and every void cuts: refused, saying which doesn't.
+    /// Whether a section of the component cuts every solid it draws: its family draws no forms or nested families of its own
+    /// beside its adaptive forms, which a section doesn't cut yet, every form of it builds where it stands and every void
+    /// cuts. Refused, saying which isn't so.
     fn whole(&self) -> Result<(), FaceError> {
+        if self.beside {
+            return Err(self.unbuilt(format!(
+                "its family `{}` draws forms or nested families of its own beside its adaptive forms, and a section doesn't \
+                 cut those yet",
+                shown(self.family)
+            )));
+        }
         let ev = &self.evaluation;
         if let Some(n) = self.definition.nodes.iter().find(|n| n.is_form() && !matches!(ev.values.get(&n.id), Some(Evaluated::Form { .. })))
         {
@@ -752,7 +770,13 @@ fn lay<'p>(placed: &'p Placed<'p>, node: &'p Node, mesh: &Mesh) -> Result<Layout
             let sides = same(revolve::revolve_laid(&traced.0, line, read(start, values)?, read(end, values)?)?)?;
             layout(Kind::Revolve, sides, Namer::chain(profile.ids(), traced, definition))
         }
-        _ => return Err("it is no form".into()),
+        // Every kind that is no form, by name: a new kind of form doesn't compile until its faces are laid out above.
+        Operation::Point { .. }
+        | Operation::Line { .. }
+        | Operation::Polyline { .. }
+        | Operation::Bezier { .. }
+        | Operation::Spline { .. }
+        | Operation::Intersection { .. } => return Err("it is no form".into()),
     })
 }
 
@@ -935,7 +959,8 @@ impl Built<'_> {
                     }
                     return format!("`{}` is no curve of its profile now", shown(&asked.side));
                 };
-                if self.faceless.iter().any(|f| matches!(f, Key::Chain { curve, .. } if *curve == k)) {
+                // Only the piece named, `between` and all: another segment of the same polyline may lie along the axis.
+                if self.faceless.iter().any(|f| self.namer.answers(*f, name)) {
                     return format!("`{}` lies along the revolve's axis and turns into no face", shown(&asked.side));
                 }
                 match (nodes.get(k).copied().flatten(), &asked.between) {
@@ -1304,7 +1329,8 @@ fn solids(placed: &Placed) -> Result<Vec<Vec<[P3; 3]>>, FaceError> {
 
 /// Where triangles `tris` cross elevation `z`, as loops: what lies just above it, a corner at `z` counting as below. A corner
 /// within [`SAME`] of `z` is at it: a level and a height that meet only to within rounding (2438.4 + 2590.8 is a hair over
-/// 5029.2) meet.
+/// 5029.2) meet. A crossing is kept however short unless its two ends are one point of the section ([`key`]): one a hair from
+/// a corner a hair off `z` is what joins its neighbours there, and a loop broken there closes nowhere.
 fn cut(tris: &[[P3; 3]], z: f64) -> Vec<Vec<P2>> {
     let height = |p: P3| if (p[2] - z).abs() <= SAME { z } else { p[2] };
     let mut segments: Vec<(P2, P2)> = Vec::new();
@@ -1324,7 +1350,7 @@ fn cut(tris: &[[P3; 3]], z: f64) -> Vec<Vec<P2>> {
             }
         }
         if let [a, b] = ends.as_slice()
-            && a.dist(*b) > SAME
+            && key(*a) != key(*b)
         {
             segments.push((*a, *b));
         }

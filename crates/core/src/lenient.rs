@@ -370,4 +370,60 @@ mod tests {
         remove(&mut v, &step(&step("", "a/b"), "c~d"));
         assert_eq!(v, json!({"a/b": {}}));
     }
+
+    /// A word, or a map of the keys `a` and `b` ([`KEYED`]), as a face's name is: the word, or the keys it was read with.
+    struct Word(Vec<String>);
+
+    struct ReadWord;
+
+    impl<'de> Visitor<'de> for ReadWord {
+        type Value = Word;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a word, or a map of `a` and `b`")
+        }
+
+        fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> Result<Word, D::Error> {
+            d.deserialize_any(self)
+        }
+
+        fn visit_str<E: de::Error>(self, word: &str) -> Result<Word, E> {
+            Ok(Word(vec![word.into()]))
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Word, A::Error> {
+            let mut keys = Vec::new();
+            while let Some((k, _)) = map.next_entry::<String, u32>()? {
+                if k != "a" && k != "b" {
+                    return Err(de::Error::unknown_field(&k, &["a", "b"]));
+                }
+                keys.push(k);
+            }
+            Ok(Word(keys))
+        }
+    }
+
+    impl<'de> de::Deserialize<'de> for Word {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Word, D::Error> {
+            d.deserialize_newtype_struct("bimcraft-keyed:a,b", ReadWord)
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Words {
+        words: Vec<Word>,
+    }
+
+    #[test]
+    fn a_word_or_a_map_of_keys_it_names_is_looked_into_as_a_struct_of_those_keys() {
+        let v = json!({"words": ["one", {"a": 1}, {"b": 2, "c": 3}]});
+        assert_eq!(unknown::<Words>(&v), ["/words/2/c"]);
+        // Read strictly, as a command's params are, the key it doesn't name is refused; taken out, the rest reads as written.
+        assert!(serde_json::from_value::<Words>(v.clone()).is_err());
+        let mut kind = v;
+        remove(&mut kind, "/words/2/c");
+        let read: Vec<Vec<String>> = serde_json::from_value::<Words>(kind).unwrap().words.into_iter().map(|w| w.0).collect();
+        assert_eq!(read, [vec!["one"], vec!["a"], vec!["b"]]);
+    }
 }
