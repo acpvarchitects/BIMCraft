@@ -199,3 +199,66 @@ fn repeat_fills_the_grid_with_copies_of_the_panel_selected() {
     assert!(h.state().status.text.contains("53"), "{}", h.state().status.text);
     assert_eq!(h.state().session.history().last().copied(), Some("Repeat"));
 }
+
+#[test]
+fn a_selection_box_in_3d_lights_and_takes_a_divided_surface_its_mass_and_a_panel() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    let hosts: serde_json::Map<String, serde_json::Value> = [(1, 1, 1), (2, 2, 1), (3, 2, 2), (4, 1, 2)]
+        .into_iter()
+        .map(|(n, u, v): (u32, u32, u32)| (n.to_string(), json!({"on": "node", "surface": surface, "u": u, "v": v})))
+        .collect();
+    let panel = h
+        .state_mut()
+        .session
+        .execute("adaptive_place", &json!({"family": "Panel", "placements": [{"adaptive": {"hosts": hosts}}]}))
+        .unwrap()["ids"][0]
+        .as_u64()
+        .unwrap();
+    press(&mut h, "Default 3D View");
+    h.run_steps(4);
+    let on = |h: &Harness<BimApp>, p: [f64; 3]| h.state().screen3(p);
+    // A crossing over a grid line away from the panel: the surface, and the mass behind it.
+    let line = on(&h, [4000.0, 0.0, 6500.0]);
+    let taken = box_in_3d(&mut h, line + vec2(8.0, -3.0), line - vec2(8.0, -3.0), "line");
+    assert!(taken.contains(&surface) && taken.contains(&mass) && !taken.contains(&panel), "{taken:?}");
+    // In the middle of an empty cell there is no line: the mass alone.
+    let cell = on(&h, [4500.0, 0.0, 6500.0]);
+    let taken = box_in_3d(&mut h, cell + vec2(3.0, -3.0), cell - vec2(3.0, -3.0), "cell");
+    assert_eq!(taken, [mass]);
+    // Over the panel's corner: all three.
+    let corner = on(&h, [2000.0, 0.0, 2000.0]);
+    let taken = box_in_3d(&mut h, corner + vec2(12.0, -12.0), corner - vec2(12.0, -12.0), "panel");
+    assert!([surface, mass, panel].iter().all(|id| taken.contains(id)), "{taken:?}");
+    // A window round the divided face takes the surface and the panel on it, and not the mass, which reaches past it.
+    let at: Vec<Pos2> = [[0.0, 0.0, 0.0], [6000.0, 0.0, 0.0], [0.0, 0.0, 9000.0], [6000.0, 0.0, 9000.0]].map(|p| on(&h, p)).to_vec();
+    let (lo, hi) = at.iter().fold((at[0], at[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let taken = box_in_3d(&mut h, lo - vec2(6.0, 6.0), hi + vec2(6.0, 6.0), "window");
+    assert!(taken.contains(&surface) && taken.contains(&panel) && !taken.contains(&mass), "{taken:?}");
+}
+
+/// A selection box dragged in the 3D view from `a` to `b`: what it takes, which is what it lit before it was let go.
+fn box_in_3d(h: &mut Harness<BimApp>, a: Pos2, b: Pos2, name: &str) -> Vec<Id> {
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    h.state_mut().selection.clear();
+    h.hover_at(a);
+    h.run();
+    h.event(button(a, true));
+    h.run();
+    for t in [0.5, 1.0] {
+        h.hover_at(a + (b - a) * t);
+        h.run();
+    }
+    h.run_steps(3);
+    let mut lit = h.state().orbit.boxed.clone();
+    if let Ok(folder) = std::env::var("BIMCRAFT_BOX_PREVIEW_DUMP") {
+        h.render().unwrap().save(std::path::Path::new(&folder).join(format!("divided-{name}.png"))).unwrap();
+    }
+    h.event(button(b, false));
+    h.run();
+    let mut taken = h.state().selection.clone();
+    lit.sort_unstable();
+    taken.sort_unstable();
+    assert_eq!(lit, taken, "{name}: what is lit is what is taken");
+    taken
+}
