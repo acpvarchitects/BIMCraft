@@ -2190,13 +2190,35 @@ fn mesh_volume(tris: &[[P3; 3]]) -> f64 {
         .abs()
 }
 
-/// What wall `id` holds, mm³, whole or round its doors and windows (with `openings`), measured on the solid the view draws: its
-/// prisms, or its lofted pieces where it leans or meets a wall that does ([`walls::slant::lofted`]).
+/// What wall `id` holds, mm³, whole or less what its doors, its windows and the voids that cut it take (with `openings`),
+/// measured on the solid the view draws before Join Geometry: its prisms, or its lofted pieces where it leans or meets a wall
+/// that does ([`walls::slant::lofted`]), less its voids ([`walls::host_voids_in`]). Should cutting fail, every opening takes its
+/// rectangle, as in the view ([`wall_solids`]).
 pub(crate) fn wall_volume(m: &Model, id: Id, openings: bool) -> f64 {
-    if walls::slant::lofted(m, id, None) {
-        return walls::slant::pieces(m, id, openings, None).iter().map(|p| mesh_volume(p)).sum();
+    let lofted = walls::slant::lofted(m, id, None);
+    let voids = if openings { walls::host_voids_in(m, id, None) } else { Vec::new() };
+    let prisms = |p: Vec<walls::Prism>| p.iter().map(walls::prism_volume).sum::<f64>();
+    let pieces = |p: Vec<Vec<[P3; 3]>>| p.iter().map(|t| mesh_volume(t)).sum::<f64>();
+    if voids.is_empty() {
+        return if lofted { pieces(walls::slant::pieces(m, id, openings, None)) } else { prisms(walls::prisms(m, id, openings)) };
     }
-    walls::prisms(m, id, openings).iter().map(walls::prism_volume).sum()
+    volume_less(own_meshes(m, id, None), &voids)
+        .unwrap_or_else(|| if lofted { pieces(walls::slant::pieces_rect(m, id, None)) } else { prisms(walls::prisms_rect_in(m, id, None)) })
+}
+
+/// What closed `meshes` hold less `voids`, mm³. None if cutting exceeds the face budget.
+fn volume_less(meshes: Vec<Vec<[P3; 3]>>, voids: &[Vec<[P3; 3]>]) -> Option<f64> {
+    let mut meter = crate::csg::Meter::default();
+    let mut total = 0.0;
+    for mut mesh in meshes {
+        for v in voids {
+            if !mesh.is_empty() && boxes_overlap(&mesh, v) {
+                mesh = crate::csg::subtract(&mesh, v, &mut meter).ok()?;
+            }
+        }
+        total += mesh_volume(&mesh);
+    }
+    Some(total)
 }
 
 /// Whether an outward-facing, closed tool removes any material from one outward-facing product mesh.
