@@ -750,6 +750,20 @@ impl Definition {
     /// isn't copied stays on it: on a line, at the place on it nearest where it goes. The copies' ids, in the order of the
     /// originals.
     pub fn copy_elements(&mut self, ids: &[String], by: P3, evaluation: &Evaluation) -> Result<Vec<String>, String> {
+        self.copy_elements_with(ids, by, evaluation, true, None)
+    }
+
+    /// [`Definition::copy_elements`], with Keep Host: off (`keep_host` false), a copy on a point or a line that isn't copied
+    /// lets go of it, a reference point moved the whole of `by` and drawn on `work_plane` (none: on no plane); one on a form's
+    /// face, edge or vertex stays on it.
+    pub fn copy_elements_with(
+        &mut self,
+        ids: &[String],
+        by: P3,
+        evaluation: &Evaluation,
+        keep_host: bool,
+        work_plane: Option<PlaneRef>,
+    ) -> Result<Vec<String>, String> {
         if self.nodes.len() + ids.len() > super::MAX_NODES {
             return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
         }
@@ -836,7 +850,22 @@ impl Definition {
             }
         }
         // Evaluated again on the axes `evaluation` takes for the project's, so the copies move as they were seen.
-        let moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
+        let mut moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
+        if !keep_host {
+            // Off their hosts before they move, so nothing of the host holds them back: each a reference point where its original is.
+            for id in &made {
+                let Some(node) = self.nodes.iter_mut().find(|n| &n.id == id) else { continue };
+                let off = matches!(&node.operation, Operation::Point {
+                    host: Host::Frame { point: h } | Host::Plane { point: h, .. } | Host::Curve { curve: h, .. }, ..
+                } if !made.contains(h));
+                if let (true, Some(Evaluated::Point { frame })) = (off, moved.values.get(id)) {
+                    node.operation =
+                        Operation::Point { host: Host::World { frame: *frame, plane: work_plane }, transform: Transform::default() };
+                    node.name = "Reference point".into();
+                }
+            }
+            moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
+        }
         self.move_elements(&made, by, &moved)?;
         // A copy on a line that isn't copied comes with nothing that moves it: it goes along it, to the place nearest where it
         // goes, rather than stay on top of its original.

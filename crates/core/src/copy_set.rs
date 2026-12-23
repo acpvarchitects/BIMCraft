@@ -5,14 +5,42 @@
 //! keeps its connected floor, a join or Cut Geometry to what isn't copied stays), except what only makes sense of the one
 //! element it was made of: a mass's mark ([`crate::massing`]) and an adaptive point on a divided surface's node are let go,
 //! and a framing system keeps only the members copied with it.
+//!
+//! [`CopyOpts::keep_host`] off puts a copy of a component on a reference plane that isn't copied on the work plane instead
+//! (or its level, with none). What can't leave its host (a door, a window, a curtain panel, a railing) keeps it, and so does
+//! what is on a face.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Element, Guid, Id, Model};
+use crate::model::{Element, Guid, HostRef, Hosted, Id, Model};
 
-/// The relations of the copies `map` names (each original's GUID, and its copy's), re-pointed as the module says. The
-/// copies are in `m` already; nothing else of `m` changes.
-pub(crate) fn repoint(m: &mut Model, map: &BTreeMap<Guid, Guid>) {
+/// How a copy treats what its originals are on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CopyOpts {
+    /// On (the default): a copy is on its original's host where that isn't copied. Off: a copy of a component on a reference
+    /// plane that isn't copied goes onto `work_plane`, or stands on its level where none is given.
+    pub keep_host: bool,
+    /// The work plane a copy goes onto with `keep_host` off: a reference plane of the project, by GUID.
+    pub work_plane: Option<Guid>,
+}
+
+impl Default for CopyOpts {
+    fn default() -> CopyOpts {
+        CopyOpts { keep_host: true, work_plane: None }
+    }
+}
+
+/// What a copy made: the copies' ids, and how many constraints to what wasn't copied (a lock, EQ, Align's lock) no longer
+/// held where the copies went and were dropped.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CopySet {
+    pub ids: Vec<Id>,
+    pub dropped: usize,
+}
+
+/// The relations of the copies `map` names (each original's GUID, and its copy's), re-pointed as the module says, with
+/// `opts`. The copies are in `m` already; nothing else of `m` changes.
+pub(crate) fn repoint(m: &mut Model, map: &BTreeMap<Guid, Guid>, opts: &CopyOpts) {
     let copies: BTreeSet<Guid> = map.values().copied().collect();
     let ids: Vec<Id> = copies.iter().filter_map(|g| m.elements.id(*g)).collect();
     for id in ids {
@@ -43,6 +71,13 @@ pub(crate) fn repoint(m: &mut Model, map: &BTreeMap<Guid, Guid>) {
                 if let Some(a) = &mut c.adaptive {
                     a.hosts.retain(|_, h| copies.contains(&h.surface()));
                 }
+                if !opts.keep_host
+                    && let Some(h) = c.host
+                    && let HostRef::Plane(plane) = h.host
+                    && !copies.contains(&plane)
+                {
+                    off_plane(m, c, h, opts.work_plane);
+                }
             }
             // A system's members are those whose `system` names it: the copies of those copied with it.
             Element::FramingSystem(sys) => sys.members.retain(|g| copies.contains(g)),
@@ -52,6 +87,24 @@ pub(crate) fn repoint(m: &mut Model, map: &BTreeMap<Guid, Guid>) {
         }
         m.elements.insert(id, e);
     }
+}
+
+/// Component `c`, on reference plane `h` (not copied), taken off it where the copy goes (`c.at`, which a host's place follows
+/// only after the command): onto `work_plane` where one is given and is a plane of the project, else onto its level, at its
+/// place and height.
+fn off_plane(m: &Model, c: &mut crate::model::Component, h: Hosted, work_plane: Option<Guid>) {
+    let at = [c.at.0, c.at.1, m.elevation(c.level) + c.offset];
+    if let Some(wp) = work_plane.filter(|g| m.host_frame(&HostRef::Plane(*g)).is_some()) {
+        let to = Hosted { host: HostRef::Plane(wp), uv: [0.0, 0.0], offset: h.offset };
+        let to = m.host_uv(&to, at).map(|uv| Hosted { uv, ..to });
+        if let Some(to) = to
+            && let Some((at, offset)) = m.hosted_at(&to, c.level)
+        {
+            (c.host, c.at, c.offset) = (Some(to), at, offset);
+            return;
+        }
+    }
+    c.host = None;
 }
 
 /// The constrained dimensions among the copies `made` (a lock, EQ, Align's lock) kept only where they hold where the copies

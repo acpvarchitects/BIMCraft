@@ -646,3 +646,176 @@ mod adaptive {
         assert!(near(after.origin(&on).unwrap(), [250., 0., 0.]));
     }
 }
+
+/// A sign family placed on reference planes: a box 1000 by 1000, 100 thick, work plane-based.
+fn sign(s: &mut Session) {
+    run(
+        s,
+        "family",
+        json!({"name": "Sign", "category": "generic", "types": {"A": {}},
+               "options": {"work_plane_based": true},
+               "forms": [{"profile": [[0, 0], [1000, 0], [1000, 1000], [0, 1000]], "to": 100}]}),
+    );
+}
+
+fn host_of(s: &Session, id: Id) -> Option<crate::hosting::HostRef> {
+    match s.model.elements.get(id) {
+        Some(Element::Component(c)) => c.host.map(|h| h.host),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Where a component's insertion point is in space.
+fn placed(s: &Session, id: Id) -> [f64; 3] {
+    let Some(Element::Component(c)) = s.model.elements.get(id) else { panic!() };
+    s.model.component_placement(c).insertion
+}
+
+#[test]
+fn keep_host_on_a_copy_stays_on_its_reference_plane_and_off_it_goes_on_the_work_plane_or_its_level() {
+    use crate::hosting::HostRef;
+    for way in WAYS {
+        let mut s = Session::new();
+        sign(&mut s);
+        let raised = id_of(&run(
+            &mut s,
+            "reference_plane",
+            json!({"name": "Raised", "start": [0, 0, 500], "end": [10000, 0, 500], "up": [0, 1, 0]}),
+        ));
+        let other =
+            id_of(&run(&mut s, "reference_plane", json!({"name": "Other", "start": [0, 0, 900], "end": [10000, 0, 900], "up": [0, 1, 0]})));
+        let c = id_of(&run(&mut s, "component", json!({"family": "Sign", "at": [2000, 2000], "host": {"plane": "Raised"}})));
+        let paste = |s: &mut Session, by: [f64; 2], extra: Value| {
+            let mut p = json!({"view": 100000, "by": by});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            match way {
+                Way::Copy => {
+                    let mut q = json!({"ids": [c], "by": by});
+                    q.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                    ids(&run(s, "copy", q))
+                }
+                Way::Paste => {
+                    run(s, "copy_to_clipboard", json!({"ids": [c], "view": 100000}));
+                    ids(&run(s, "paste", p))
+                }
+            }
+        };
+        // On: on the plane.
+        let made = paste(&mut s, [3000.0, 0.0], json!({}));
+        assert_eq!(host_of(&s, made[0]), Some(HostRef::Plane(guid(&s, raised))), "{way:?}");
+        let was = placed(&s, c);
+        let near = |a: [f64; 3], b: [f64; 3]| assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-6), "{way:?}: {a:?} {b:?}");
+        near(placed(&s, made[0]), [was[0] + 3000.0, was[1], was[2]]);
+        // Off, with a work plane: on that one, where it lands.
+        let made = paste(&mut s, [6000.0, 0.0], json!({"keep_host": false, "work_plane": other}));
+        assert_eq!(host_of(&s, made[0]), Some(HostRef::Plane(guid(&s, other))), "{way:?}");
+        near(placed(&s, made[0]), [was[0] + 6000.0, was[1], was[2] + 400.0]);
+        // Off, with none: on its level, where it was put.
+        let made = paste(&mut s, [0.0, 4000.0], json!({"keep_host": false}));
+        assert_eq!(host_of(&s, made[0]), None, "{way:?}");
+        near(placed(&s, made[0]), [was[0], was[1] + 4000.0, was[2]]);
+    }
+}
+
+#[test]
+fn keep_host_off_leaves_a_door_in_its_wall_and_a_component_on_a_face_on_its_face() {
+    for way in WAYS {
+        let mut s = Session::new();
+        let w = wall(&mut s, [0.0, 0.0], [6000.0, 0.0]);
+        let door = id_of(&run(&mut s, "door", json!({"at": [2000, 0]})));
+        let light = on_wall(&mut s, w, 4000.0);
+        let made = match way {
+            Way::Copy => ids(&run(&mut s, "copy", json!({"ids": [door, light], "by": [1500, 0], "keep_host": false}))),
+            Way::Paste => {
+                run(&mut s, "copy_to_clipboard", json!({"ids": [door, light], "view": 100000}));
+                ids(&run(&mut s, "paste", json!({"view": 100000, "by": [1500, 0], "keep_host": false})))
+            }
+        };
+        let (cd, cl) = (one_of(&s, &made, "door"), one_of(&s, &made, "component"));
+        let Some(Element::Door(o)) = s.model.elements.get(cd) else { panic!() };
+        assert_eq!(o.host, guid(&s, w), "{way:?}");
+        assert_eq!(host_of(&s, cl).map(|h| h.guid()), Some(guid(&s, w)), "{way:?}: it stays on its face");
+    }
+}
+
+mod keep_host_engines {
+    use std::collections::BTreeMap;
+
+    use crate::adaptive::{Definition, Host, Operation};
+    use crate::engine::Session;
+    use crate::family::PlaneRef;
+    use crate::family::constraints::Copying;
+    use crate::family_constraint_tests::{BAR, LEFT, g, run, the_box};
+
+    #[test]
+    fn adaptive_keep_host_off_puts_a_copy_on_a_line_not_copied_on_the_work_plane_where_it_lands() {
+        let mut d = Definition::default();
+        let a = d.add_point([0., 0., 0.]);
+        let b = d.add_point([1000., 0., 0.]);
+        let line = d.add_chain(&[a, b], false).unwrap();
+        let on = d.add_hosted_point(&line, 0.25).unwrap();
+        let wp = Some(PlaneRef::Plane(crate::family::REF_LEVEL));
+        for keep in [true, false] {
+            let r = d.evaluate(&BTreeMap::new(), &d.preview);
+            let made = d.copy_elements_with(std::slice::from_ref(&on), [400., 0., 0.], &r, keep, wp).unwrap();
+            let host = match &d.nodes.iter().find(|n| n.id == made[0]).unwrap().operation {
+                Operation::Point { host, .. } => host.clone(),
+                other => panic!("{other:?}"),
+            };
+            if keep {
+                assert!(matches!(host, Host::Curve { .. }), "{host:?}");
+            } else {
+                assert!(matches!(host, Host::World { plane, .. } if plane == wp), "{host:?}");
+            }
+            let after = d.evaluate(&BTreeMap::new(), &d.preview);
+            let at = after.origin(&made[0]).unwrap();
+            assert!((at[0] - 650.).abs() < 1. && at[1].abs() < 1e-6, "{keep}: {at:?}");
+        }
+    }
+
+    #[test]
+    fn adaptive_keep_host_off_a_copy_dragged_off_the_line_goes_all_the_way_and_the_line_stays() {
+        let mut d = Definition::default();
+        let a = d.add_point([0., 0., 0.]);
+        let b = d.add_point([1000., 0., 0.]);
+        let line = d.add_chain(&[a, b], false).unwrap();
+        let on = d.add_hosted_point(&line, 0.25).unwrap();
+        let before = d.nodes.clone();
+        let r = d.evaluate(&BTreeMap::new(), &d.preview);
+        let made = d.copy_elements_with(std::slice::from_ref(&on), [100., 700., 50.], &r, false, None).unwrap();
+        let after = d.evaluate(&BTreeMap::new(), &d.preview);
+        let at = after.origin(&made[0]).unwrap();
+        assert!((0..3).all(|k| (at[k] - [350., 700., 50.][k]).abs() < 1e-6), "{at:?}");
+        assert_eq!(d.nodes[..before.len()], before[..], "the originals stay");
+    }
+
+    #[test]
+    fn family_keep_host_off_puts_a_form_on_a_parallel_work_plane_where_it_stands() {
+        let mut s = Session::new();
+        run(&mut s, "family", the_box());
+        let f = &s.model.families["Box"];
+        let bar = f.forms.iter().position(|x| x.guid == g(BAR)).unwrap();
+        // The bar is on Center (Left/Right); Left is parallel to it, 300 to its left at the Small type's width.
+        let take = |wp| Copying { forms: vec![bar], work_plane: wp, ..Copying::default() };
+        let on = f.copies(&take(None)).unwrap();
+        assert_eq!(on.forms[0].host, f.forms[bar].host, "Keep Host on");
+        let off = f.copies(&take(Some(PlaneRef::Plane(g(LEFT))))).unwrap();
+        assert_eq!(off.forms[0].host, PlaneRef::Plane(g(LEFT)));
+        // Where it stands, it is where the original is.
+        let extent = |form: crate::family::Form| {
+            let mut x = f.clone();
+            x.dimensions.clear();
+            x.forms = vec![form];
+            let v = x.values("Small", &BTreeMap::new()).unwrap();
+            let pts: Vec<[f64; 3]> = x.pieces(&v).unwrap().iter().flat_map(|p| p.tris.iter().flatten().copied()).collect();
+            let lo: [f64; 3] = std::array::from_fn(|k| pts.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min));
+            let hi: [f64; 3] = std::array::from_fn(|k| pts.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max));
+            (lo, hi)
+        };
+        let (a, b) = (extent(f.forms[bar].clone()), extent(off.forms[0].clone()));
+        assert!((0..3).all(|k| (a.0[k] - b.0[k]).abs() < 1e-6 && (a.1[k] - b.1[k]).abs() < 1e-6), "{a:?} {b:?}");
+        // A plane square to it can't take it: it keeps its own.
+        let front = Copying { forms: vec![bar], work_plane: Some(PlaneRef::Plane(crate::family::REF_LEVEL)), ..Copying::default() };
+        assert_eq!(f.copies(&front).unwrap().forms[0].host, f.forms[bar].host);
+    }
+}

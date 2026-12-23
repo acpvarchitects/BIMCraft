@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::copy_set::CopyOpts;
 use crate::geom::P2;
 use crate::lines::DetailLine;
 use crate::model::{Dimension, Element, Finish, Guid, HostRef, Id, Model, Note, Spot, TOL, Tag};
@@ -517,6 +518,12 @@ struct Target {
 /// Paste `clip` into `to`, in view `view` (the open view: a level's plan, a plan view, a section, an elevation, a sheet or a
 /// 3D view), as `mode` says. Unchecked: the engine checks the model after the command.
 pub fn paste(to: &mut Model, clip: &Clip, mode: &Mode, view: Option<Id>) -> Result<Pasted, String> {
+    paste_with(to, clip, mode, view, &CopyOpts::default())
+}
+
+/// [`paste`], with `opts`: the pasted elements' relations re-pointed by [`crate::copy_set::repoint`], their constraints and tags
+/// brought along, as a copy's are.
+pub fn paste_with(to: &mut Model, clip: &Clip, mode: &Mode, view: Option<Id>, opts: &CopyOpts) -> Result<Pasted, String> {
     let here = view.and_then(|v| Some((to.elements.guid(v)?, Frame::of(to, v)?)));
     if view.is_some() && here.is_none() {
         return Err("paste into a plan, a section, an elevation, a sheet or a 3D view".into());
@@ -634,7 +641,7 @@ pub fn paste(to: &mut Model, clip: &Clip, mode: &Mode, view: Option<Id>) -> Resu
     let models = !matches!(mode, Mode::Views(_));
     let mut out = Pasted::default();
     for t in &targets {
-        let one = paste_one(to, clip, t, models)?;
+        let one = paste_one(to, clip, t, models, opts)?;
         out.ids.extend(one.ids);
         out.left_out.extend(one.left_out);
         out.dropped += one.dropped;
@@ -689,7 +696,7 @@ fn nearest_level(m: &Model, z: f64) -> Option<Id> {
 }
 
 /// One paste of `clip` into `to`, at `t`: the model elements with `models`, the view-specific ones where `t` has a view.
-fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pasted, String> {
+fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool, opts: &CopyOpts) -> Result<Pasted, String> {
     let from = &clip.model;
     let asked: BTreeSet<Id> = clip.source.ids.iter().copied().collect();
     let asked_guids: BTreeSet<Guid> = asked.iter().map(|id| from.guid(*id)).collect();
@@ -890,7 +897,7 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
         put_back(e.void_cuts_mut(), cuts);
     }
     let map = crate::copy_set::map_of(from, to, ids.iter().filter_map(|id| Some((*id, *made.ids.get(id)?))));
-    crate::copy_set::repoint(to, &map);
+    crate::copy_set::repoint(to, &map, opts);
     let carried = along_ids.iter().filter_map(|id| made.ids.get(id).copied()).collect();
     dropped += crate::copy_set::settle(to, &mut pasted, &carried);
     renumber(to, &pasted);

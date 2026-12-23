@@ -711,3 +711,44 @@ impl Family {
         Ok(())
     }
 }
+
+/// `a·u + b·v + k` of two coordinates of a profile, a number where both are, else a formula.
+pub(crate) fn affine(a: f64, u: &Expr, b: f64, v: &Expr, k: f64) -> Expr {
+    let snap = |x: f64| {
+        let r = x.round();
+        if (x - r).abs() < 1e-12 { r } else { x }
+    };
+    let (a, b, k) = (snap(a), snap(b), snap(k));
+    if let (Expr::Number(x), Expr::Number(y)) = (u, v) {
+        return Expr::Number(a * x + b * y + k + 0.0);
+    }
+    let mut terms: Vec<String> = Vec::new();
+    let mut constant = k;
+    for (coef, e) in [(a, u), (b, v)] {
+        if coef == 0.0 {
+            continue;
+        }
+        match e {
+            Expr::Number(x) => constant += coef * x,
+            Expr::Formula(f) if coef == 1.0 => terms.push(format!("({f})")),
+            Expr::Formula(f) if coef == -1.0 => terms.push(format!("-({f})")),
+            Expr::Formula(f) => terms.push(format!("{coef} * ({f})")),
+        }
+    }
+    if constant != 0.0 {
+        terms.push(format!("{constant}"));
+    }
+    Expr::Formula(terms.join(" + "))
+}
+
+/// The map of a profile drawn on `from` to the same place drawn on `to`, two parallel planes: each new coordinate as
+/// `[a, b, k]` of the old two, the normal's sign and the planes' distance along the new one's normal.
+pub(crate) fn reexpress(from: &Frame, to: &Frame) -> Option<([[f64; 3]; 2], f64, f64)> {
+    let s = dot(from.z, to.z);
+    if (s.abs() - 1.0).abs() > 1e-9 {
+        return None;
+    }
+    let o = sub(from.origin, to.origin);
+    let row = |axis: P3| [dot(from.x, axis), dot(from.y, axis), dot(o, axis)];
+    Some(([row(to.x), row(to.y)], s.signum(), dot(o, to.z)))
+}

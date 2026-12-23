@@ -24,6 +24,10 @@ pub struct Copying {
     pub connectors: Vec<usize>,
     pub nested: Vec<usize>,
     pub dimensions: Vec<Guid>,
+    /// Keep Host off: the work plane what is copied without what it is drawn on goes onto, staying where it is (none: Keep
+    /// Host on, each copy drawn on what its original is). A reference or a model line lying in it, a form or a nested instance
+    /// on a plane facing the same way; what can't stay where it is on it keeps its own.
+    pub work_plane: Option<PlaneRef>,
 }
 
 /// Why a copy is refused, naming what isn't copied ([`Family::said`]).
@@ -213,6 +217,59 @@ impl Family {
         !d.equal || (0..segments).all(|i| (length(&after, i) - length(&after, 0)).abs() <= SLACK)
     }
 
+    /// The copies in `out` drawn on what isn't copied, drawn on `wp` instead where they can stay where they are on it (Keep Host
+    /// off): a reference or a model line lying in it; a form's sketch (not a sweep's or a revolve's) or a nested instance's
+    /// place on a plane parallel to it and facing the same way, taken into its axes.
+    fn onto_work_plane(&self, out: &mut Copies, wp: PlaneRef) {
+        let Ok(to) = self.frame(&wp) else { return };
+        let copied: BTreeSet<Guid> = out.guids.values().copied().collect();
+        let outside = |h: &PlaneRef| match h {
+            PlaneRef::Plane(g) | PlaneRef::Line(g, _) => !copied.contains(g),
+        };
+        let lies = |p: P3| to.local(p).1.abs() <= TOL;
+        for l in out.lines.iter_mut().filter(|l| outside(&l.host) && l.host != wp) {
+            if lies(l.start) && lies(l.end) {
+                l.host = wp;
+            }
+        }
+        for l in out.model_lines.iter_mut().filter(|l| outside(&l.host) && l.host != wp) {
+            if lies(l.start) && lies(l.end) {
+                l.host = wp;
+            }
+        }
+        // The same way up: a plane facing the other way would mirror what is drawn on it.
+        let parallel = |from: &Frame| {
+            let rows = crate::family::reexpress(from, &to)?;
+            (rows.1 > 0.0 && rows.0[0][0] * rows.0[1][1] - rows.0[0][1] * rows.0[1][0] > 0.0).then_some(rows)
+        };
+        for f in out.forms.iter_mut().filter(|f| outside(&f.host) && f.host != wp && f.mesh.is_empty()) {
+            if f.revolves() || f.kind().swept() {
+                continue;
+            }
+            let Some(([rx, ry], _, d)) = self.frame(&f.host).ok().as_ref().and_then(parallel) else { continue };
+            let affine = crate::family::affine;
+            let map = |q: &[Expr; 2]| [affine(rx[0], &q[0], rx[1], &q[1], rx[2]), affine(ry[0], &q[0], ry[1], &q[1], ry[2])];
+            f.sketch.iter_mut().for_each(|l| l.map_points(map, false));
+            f.top.iter_mut().for_each(|l| l.map_points(map, false));
+            let depth = |t: &Expr| affine(1.0, t, 0.0, &Expr::Number(0.0), d);
+            (f.from, f.to) = (depth(&f.from), depth(&f.to));
+            f.host = wp;
+        }
+        for n in out.nested.iter_mut().filter(|n| outside(&n.host) && n.host != wp) {
+            let Some(([rx, ry], _, d)) = self.frame(&n.host).ok().as_ref().and_then(parallel) else { continue };
+            // Turned in the new plane as its x is turned from the old one's.
+            if (rx[0] - ry[1]).abs() > 1e-9 || (rx[1] + ry[0]).abs() > 1e-9 {
+                continue;
+            }
+            let affine = crate::family::affine;
+            let turn = ry[0].atan2(rx[0]).to_degrees();
+            n.at = [affine(rx[0], &n.at[0], rx[1], &n.at[1], rx[2]), affine(ry[0], &n.at[0], ry[1], &n.at[1], ry[2])];
+            n.offset = affine(1.0, &n.offset, 0.0, &Expr::Number(0.0), d);
+            n.angle = affine(1.0, &n.angle, 0.0, &Expr::Number(0.0), turn);
+            n.host = wp;
+        }
+    }
+
     /// The copies of what `copying` takes, made where the originals are; or why not.
     pub fn copies(&self, copying: &Copying) -> Result<Copies, CopyRefused> {
         let mut out = Copies::default();
@@ -316,6 +373,9 @@ impl Family {
                 host,
                 ..n.clone()
             });
+        }
+        if let Some(wp) = copying.work_plane {
+            self.onto_work_plane(&mut out, wp);
         }
         let reporting = |l: &str| self.reporting(l);
         for (k, d) in self.dimensions.iter().enumerate() {

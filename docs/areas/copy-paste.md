@@ -59,6 +59,9 @@ Copy, the copies of Rotate and Mirror, and Paste take one step for this (`copy_s
   what isn't copied is kept only where it still holds where the copy went; else it is dropped and counted (`dropped` in the
   reply), so a carried constraint never moves an original. A selected dimension stays and loses its constraint. A paste puts
   them into the plan of the level each lands on.
+- **`keep_host` false** (Keep host off): a component on a reference plane that isn't copied goes onto `work_plane`, a reference
+  plane of the project, or onto its level. What is on a face stays on the face, and doors, windows, curtain panels and
+  railings in their host.
 
 ## Between BIMCraft windows
 
@@ -72,7 +75,7 @@ project's library comes over as Insert from File brings it.
 
 - `copy_to_clipboard {ids, view?}` → `{clipboard, count}`: the text, also kept by the session for a `paste` without one.
 - `cut_to_clipboard {ids, view?}` → the same, and the elements deleted.
-- `paste {clipboard?, mode, view?, levels?, views?, at?, by?, level?}` → `{ids, left_out, dropped?}`;
+- `paste {clipboard?, mode, view?, levels?, views?, at?, by?, level?, keep_host?, work_plane?}` → `{ids, left_out, dropped?}`;
   `mode` is `manual` (with `by`, the move in the target view's coordinates, or `at`, where the middle goes; in a 3D view, with `level`, the level the model
   elements go onto), `current_view`, `same_place`, `levels`, `views` or
   `picked_level`.

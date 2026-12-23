@@ -2961,12 +2961,15 @@ pub static ALL: &[Command] = &[
         "copy",
         msg!("Copy"),
         &["CO"],
-        "{ids: [id,…], by: [dx, dy] | [dx, dy, dz]} copies elements, with the doors and windows of copied walls, `dz` mm higher \
+        "{ids: [id,…], by: [dx, dy] | [dx, dy, dz], keep_host?, work_plane?} copies elements, with the doors and windows of \
+         copied walls, `dz` mm higher \
          (lower, below none) as `move` raises them; a level is copied only up or down, as a new level that much higher, named \
          after it. What points at an element copied with it points at the copy (a wall attached to a roof, a join, a room's \
          finishes), at one that isn't copied, the original. Their locks, EQ dimensions, tags and plan spots come along unselected; \
          a lock or an EQ to what isn't copied only where it still holds, so no original moves: `dropped` counts the others. \
-         Returns the copies' `ids`, and `dropped` when any were",
+         `keep_host` false takes a copy of a component on a reference plane off it, onto `work_plane` (a reference plane) or, \
+         with none, its level; one on a face stays on it, and a door, a window or a railing in its host. Returns the copies' \
+         `ids`, and `dropped` when any were",
         copy,
     ),
     other(
@@ -2991,8 +2994,9 @@ pub static ALL: &[Command] = &[
         "paste",
         msg!("Paste"),
         &[],
-        "{clipboard?, mode?, view?, at?: [x, y], by?: [dx, dy], levels?: [level,…], level?, views?: [view,…]} Revit's Paste \
-         (Ctrl+V) of what `copy_to_clipboard` kept (or the text `clipboard` gives, from another BIMCraft), into `view` (the open \
+        "{clipboard?, mode?, view?, at?: [x, y], by?: [dx, dy], levels?: [level,…], level?, views?: [view,…], \
+         keep_host?, work_plane?} Pastes \
+         (Ctrl+V) what `copy_to_clipboard` kept (or the text `clipboard` gives, from another BIMCraft), into `view` (the open \
          one: a level's plan, a plan view, a section, an elevation, a sheet or a 3D view). `mode`: `manual` (Paste from \
          Clipboard, the default with `at` or `by`): moved `by`, or with its middle `at`, in the view's terms (a plan's x and y; a \
          section's along and up, the height taking model elements to the nearest level; a 3D view's x and y, with `level` the \
@@ -3003,8 +3007,8 @@ pub static ALL: &[Command] = &[
          `level`. `view` `{3D}` is the default 3D view, made if need be. Between views that look the same way (two plans, parallel sections) a view-specific element keeps its place \
          in the model; between others, its place in the view. A door or window copied without its wall goes into a wall there; \
          a tag, a dimension or a railing without what it names, measures or follows is left out, but in the project it was copied \
-         from it keeps the original. The locks and tags of what is pasted come along as with `copy`. Returns \
-         {ids, left_out}, and `dropped` as `copy` does",
+         from it keeps the original. The locks and tags of what is pasted come along as with `copy`, which also says what \
+         `keep_host` and `work_plane` do. Returns {ids, left_out}, and `dropped` as `copy` does",
         paste,
     ),
     edit(
@@ -27090,6 +27094,27 @@ fn relocate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion, end: Option<bool>
 /// Copies of elements taken by `mo`, with the doors and windows of copied walls; the copies' ids.
 /// Copied dimensions and tags go onto the copies of what they measure and name, where there are.
 fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
+    let made = duplicate_with(c, s, ids, mo, &crate::copy_set::CopyOpts::default())?;
+    Ok(copied_json(&made))
+}
+
+/// A copy's reply: the copies' ids, and, where any were, how many constraints to what wasn't copied were dropped.
+fn copied_json(made: &crate::copy_set::CopySet) -> Value {
+    let mut out = json!({"ids": made.ids});
+    if made.dropped > 0 {
+        out["dropped"] = json!(made.dropped);
+    }
+    out
+}
+
+/// [`duplicate`], with `opts`: the copies, their relations re-pointed by [`crate::copy_set::repoint`].
+pub(crate) fn duplicate_with(
+    c: &str,
+    s: &mut Session,
+    ids: &[Id],
+    mo: &Motion,
+    opts: &crate::copy_set::CopyOpts,
+) -> Result<crate::copy_set::CopySet, String> {
     let m = &s.model;
     if ids.iter().any(|id| matches!(m.elements.get(*id), Some(Element::Viewport(_)))) {
         return Err(bad(c, "a viewport isn't copied: place the view again or rotate it"));
@@ -27285,7 +27310,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
     }
     // What the copies point at: the copies where both ends are copied (a wall attached to a roof copied with it, a join), else
     // the originals (`copy_set`).
-    crate::copy_set::repoint(m, &hosts);
+    crate::copy_set::repoint(m, &hosts, opts);
     // A constraint stays only where it still holds where the copies went.
     let dropped = crate::copy_set::settle(m, &mut made, &carried);
     // A group's copy takes its original's values of the parameters that vary by group instance.
@@ -27297,11 +27322,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
     for (from, to) in groups {
         crate::groups::commands::copy_own(m, from, to).map_err(|e| bad(c, e))?;
     }
-    let mut out = json!({"ids": made});
-    if dropped > 0 {
-        out["dropped"] = json!(dropped);
-    }
-    Ok(out)
+    Ok(crate::copy_set::CopySet { ids: made, dropped })
 }
 
 fn align_element(s: &mut Session, p: &Value) -> R {
@@ -28053,8 +28074,10 @@ fn copy(s: &mut Session, p: &Value) -> R {
     if ids.is_empty() {
         return Ok(json!({"ids": made}));
     }
-    let mut out = duplicate(c, s, &ids, &Motion { map: &|q| q + by, slide: Some(by), mirror: false })?;
-    let copies: Vec<Id> = out["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+    let opts = copy_opts(c, &s.model, p)?;
+    let copied = duplicate_with(c, s, &ids, &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, &opts)?;
+    let mut out = copied_json(&copied);
+    let copies = copied.ids;
     lift(c, s, &copies, dz)?;
     if !made.is_empty()
         && let Some(a) = out["ids"].as_array_mut()
@@ -28062,6 +28085,28 @@ fn copy(s: &mut Session, p: &Value) -> R {
         a.extend(made.into_iter().map(|id| json!(id)));
     }
     Ok(out)
+}
+
+/// How `copy` and `paste` treat what the originals are on (`copy_set`): `keep_host` (on unless false) and, with it off, the
+/// `work_plane` a copy on a reference plane goes onto (a reference plane; none, its level).
+fn copy_opts(c: &str, m: &Model, p: &Value) -> Result<crate::copy_set::CopyOpts, String> {
+    let keep_host = match p.get("keep_host") {
+        v if absent(v) => true,
+        Some(Value::Bool(b)) => *b,
+        Some(v) => return Err(bad(c, format!("`keep_host` is true or false, not {v}"))),
+        None => true,
+    };
+    let work_plane = match id_opt(c, p, "work_plane")? {
+        Some(g) => {
+            let id = m.elements.id(g).ok_or_else(|| bad(c, format!("`work_plane`: no element {g:?}")))?;
+            if !matches!(m.elements.get(id), Some(Element::RefPlane(_))) {
+                return Err(bad(c, format!("`work_plane` {} is not a reference plane", m.shown(id))));
+            }
+            Some(m.guid(id))
+        }
+        None => None,
+    };
+    Ok(crate::copy_set::CopyOpts { keep_host, work_plane })
 }
 
 fn copy_to_clipboard(s: &mut Session, p: &Value) -> R {
@@ -28099,7 +28144,7 @@ fn cut_to_clipboard(s: &mut Session, p: &Value) -> R {
 fn paste(s: &mut Session, p: &Value) -> R {
     use crate::clipboard::Mode;
     let c = "paste";
-    only(c, p, &["clipboard", "mode", "view", "at", "by", "levels", "level", "views"])?;
+    only(c, p, &["clipboard", "mode", "view", "at", "by", "levels", "level", "views", "keep_host", "work_plane"])?;
     let text: Arc<str> = match p.get("clipboard") {
         v if absent(v) => {
             s.clipboard.clone().ok_or_else(|| bad(c, "the clipboard is empty: `copy_to_clipboard` first, or give `clipboard`"))?
@@ -28179,7 +28224,8 @@ fn paste(s: &mut Session, p: &Value) -> R {
             return Err(bad(c, format!("`mode` is manual, current_view, same_place, levels, views or picked_level, not `{other}`")));
         }
     };
-    let made = crate::clipboard::paste(s.model_mut(), &clip, &mode, view).map_err(|e| bad(c, e))?;
+    let opts = copy_opts(c, &s.model, p)?;
+    let made = crate::clipboard::paste_with(s.model_mut(), &clip, &mode, view, &opts).map_err(|e| bad(c, e))?;
     let mut out = json!({"ids": made.ids, "left_out": made.left_out});
     if made.dropped > 0 {
         out["dropped"] = json!(made.dropped);
