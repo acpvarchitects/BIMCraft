@@ -663,8 +663,9 @@ pub fn storeys_off(m: &Model, t: &GroupType, levels: &[Guid], all: bool) -> Vec<
 const TOL: f64 = 0.01;
 
 /// The fields a member holds of its own in each instance, never a change to the group: a door's or a window's mark, a room's
-/// number. Its values of the parameters that vary by group instance are its own too ([`varying`]).
-pub const OWN: &[&str] = &["mark", "number"];
+/// number, a component's adaptive points' ids (each instance's points are its own, and how many its family has). Its values of
+/// the parameters that vary by group instance are its own too ([`varying`]).
+pub const OWN: &[&str] = &["mark", "number", "point_ids"];
 
 /// What tokens and members of a placed instance stand for: the elements and levels (or view) they are here.
 #[derive(Clone, Debug, Default)]
@@ -837,6 +838,9 @@ pub fn capture(m: &Model, e: &Element, p: Placement, map: &BTreeMap<Guid, Guid>,
         sh.points.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
         sh.lines.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
     }
+    if let Element::Component(k) = &mut c {
+        k.point_ids.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
+    }
     // No mass's floor or face: a group's member is its own.
     if let Some(params) = c.params_mut() {
         crate::massing::detach(params);
@@ -998,12 +1002,16 @@ pub fn type_keeping(
     Ok((GroupType { members, levels: storeys }, levels, slots))
 }
 
-/// The members of element `e` whose values are its own in each instance, from `was`: its numbers ([`OWN`]) and its values of
-/// the parameters `vary` names, those that vary by group instance ([`varying`]), had or not.
+/// The members of element `e` whose values are its own in each instance, from `was`: its numbers and its adaptive points'
+/// ids and GUIDs ([`OWN`]) and its values of the parameters `vary` names, those that vary by group instance ([`varying`]),
+/// had or not.
 fn keep_own(vary: &BTreeSet<String>, e: &mut Element, was: &Element) {
     match (&mut *e, was) {
         (Element::Door(o) | Element::Window(o), Element::Door(w) | Element::Window(w)) => o.mark.clone_from(&w.mark),
         (Element::Room(r), Element::Room(w)) => r.number.clone_from(&w.number),
+        // Each with its number, whatever the type's member holds of them (none, from a file from before; others, its family
+        // changed since): `adaptive::points::keep` holds them to the family after.
+        (Element::Component(c), Element::Component(w)) => c.point_ids.clone_from(&w.point_ids),
         _ => {}
     }
     let had = was.params();

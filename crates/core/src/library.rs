@@ -1498,6 +1498,9 @@ impl Model {
             if let crate::model::Element::Railing(rl) = e {
                 rl.parts.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
             }
+            if let crate::model::Element::Component(c) = e {
+                c.point_ids.iter_mut().for_each(|x| (x.id, x.guid) = (0, Guid::default()));
+            }
             if let Some(lines) = e.sketch_mut() {
                 lines.iter_mut().for_each(|l| (l.id, l.guid) = (0, Guid::default()));
             }
@@ -2169,12 +2172,20 @@ fn assign_family_parts(f: &mut crate::family::Family, give: &mut dyn FnMut(&mut 
 }
 
 /// The kinds of part an element holds, as [`element_parts`] names them.
-const ELEMENT_PARTS: [&str; 7] =
-    ["sketch line", "shape point", "split line", "curtain part", "curtain grid", "framing edit", "railing part"];
+const ELEMENT_PARTS: [&str; 8] = [
+    "sketch line",
+    "shape point",
+    "split line",
+    "curtain part",
+    "curtain grid",
+    "framing edit",
+    "railing part",
+    crate::adaptive::points::PART,
+];
 
 /// An element's own parts, in the order [`Model::parts_now`] walks them: its sketch lines, then a floor's or a roof's shape's
 /// points and its split lines, then a curtain wall's edited parts, then a wall's framing members' edits, then a railing's
-/// parts, each with what it is, its place in its list, its id and its GUID.
+/// parts, then an adaptive component's points, each with what it is, its place in its list, its id and its GUID.
 fn element_parts(e: &Element) -> Vec<(&'static str, usize, Id, Guid)> {
     let mut out: Vec<(&'static str, usize, Id, Guid)> = Vec::new();
     if let Some(lines) = e.sketch() {
@@ -2193,6 +2204,9 @@ fn element_parts(e: &Element) -> Vec<(&'static str, usize, Id, Guid)> {
     }
     if let Element::Railing(rl) = e {
         out.extend(rl.parts.iter().enumerate().map(|(k, x)| ("railing part", k, x.id, x.guid)));
+    }
+    if let Element::Component(c) = e {
+        out.extend(c.point_ids.iter().enumerate().map(|(k, x)| (crate::adaptive::points::PART, k, x.id, x.guid)));
     }
     out
 }
@@ -2215,6 +2229,9 @@ fn element_parts_mut(e: &mut Element, f: &mut dyn FnMut(&mut Id, &mut Guid)) {
     }
     if let Element::Railing(rl) = e {
         rl.parts.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
+    }
+    if let Element::Component(c) = e {
+        c.point_ids.iter_mut().for_each(|x| f(&mut x.id, &mut x.guid));
     }
 }
 

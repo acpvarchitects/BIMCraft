@@ -11,6 +11,9 @@ pub mod divided;
 #[cfg(test)]
 mod divided_tests;
 pub mod frame;
+pub mod points;
+#[cfg(test)]
+mod points_tests;
 mod sample;
 pub use sample::{four_point_panel, frame_panel_loft, frame_panel_sweep, frame_profile, nine_point_panel, six_point_panel};
 mod geometry;

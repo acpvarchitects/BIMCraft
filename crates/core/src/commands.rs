@@ -111,6 +111,19 @@ pub static ALL: &[Command] = &[
          what dragging its grip does. A point on a divided surface's node lets go of it",
         adaptive_move,
     ),
+    // Revit's Pick New Host, of an adaptive point (unverified: the tool's name for a point of an instance); its own id, as its
+    // `adaptive_*` neighbours have, since `pick_new_host` moves a door or a window to another wall.
+    edit(
+        "adaptive_host",
+        ui_msg!("Pick New Host"),
+        &[],
+        "{id, number, host: {on: node, surface, u, v} | null} adaptive point `number` of adaptive component `id` (by id or GUID; \
+         or `id` alone, the point's own id or GUID, as `elements` lists it in `point_ids`) put on node (`u`, `v`) of divided \
+         surface `surface`, both counted from 0: it stands there, its Z square to the face and out of the mass, and follows the \
+         node as the mass or the grid changes. `host: null` frees it where it stands. Its other points stay where they are, and \
+         every point keeps its id and GUID. Returns id, number, host",
+        crate::adaptive::points::host,
+    ),
     edit(
         "repeat",
         ui_msg!("Repeat"),
@@ -7854,6 +7867,7 @@ fn drawn_category(c: &str, given: &str) -> Result<String, String> {
                     .chain(&graphics::ANNOTATION)
                     .chain(&graphics::SCANS)
                     .chain(&graphics::IMPORTED)
+                    .chain(&graphics::POINTS)
                     .copied()
                     .chain([graphics::COMPONENT])
                     .chain(graphics::SUBCATEGORIES.iter().map(|s| s.key))
@@ -12449,6 +12463,7 @@ fn import_mesh(s: &mut Session, p: &Value) -> R {
             panel: None,
             face_paint: Vec::new(),
             void_cuts: Vec::new(),
+            point_ids: Vec::new(),
             project_turn: 0.0,
         }));
         families.push(name);
@@ -25713,7 +25728,7 @@ fn modify(s: &mut Session, p: &Value) -> R {
         let mut v = serde_json::to_value(e).map_err(|e| bad(c, e))?;
         let obj = v.as_object_mut().ok_or_else(|| bad(c, format!("element {id} can't be edited")))?;
         for (k, val) in fields {
-            let val = match k.as_str() {
+            let mut val = match k.as_str() {
                 "id" | "ids" | "roof_slope_mode" | "allow_eave_change" => continue,
                 // A wall put on another of its lines: what stays where it is ([`modify`]'s notes).
                 "keep" if matches!(e, Element::Wall(_)) => match val.as_str() {
@@ -25758,6 +25773,21 @@ fn modify(s: &mut Session, p: &Value) -> R {
                 }
                 _ => val.clone(),
             };
+            // A view's Adaptive Points, which its JSON holds apart from its categories, merged as the category they are.
+            if k == "graphics" {
+                if graphics::named_twice(&val) {
+                    return Err(bad(
+                        c,
+                        format!(
+                            "view {id}: give Adaptive Points' override as `adaptive_points` or as `categories.adaptivepoint`, not both"
+                        ),
+                    ));
+                }
+                graphics::unfile(&mut val);
+                if let Some(old) = obj.get_mut(k) {
+                    graphics::unfile(old);
+                }
+            }
             match obj.get_mut(k) {
                 // Into a field that is an object (a plan's view range), the new one merges.
                 Some(old) if old.is_object() && val.is_object() => merge(old, &val),

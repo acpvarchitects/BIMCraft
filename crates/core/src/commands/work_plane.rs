@@ -189,6 +189,7 @@ pub(super) fn component(s: &mut Session, p: &Value) -> R {
                 panel: None,
                 face_paint: Vec::new(),
                 void_cuts: Vec::new(),
+                point_ids: Vec::new(),
                 project_turn: 0.0,
             }
         }
@@ -216,6 +217,7 @@ pub(super) fn component(s: &mut Session, p: &Value) -> R {
                 panel: None,
                 face_paint: Vec::new(),
                 void_cuts: Vec::new(),
+                point_ids: Vec::new(),
                 project_turn: 0.0,
             }
         }
@@ -242,6 +244,7 @@ pub(super) fn component(s: &mut Session, p: &Value) -> R {
                 panel: None,
                 face_paint: Vec::new(),
                 void_cuts: Vec::new(),
+                point_ids: Vec::new(),
                 project_turn: 0.0,
             };
             comp.offset = match offset {
