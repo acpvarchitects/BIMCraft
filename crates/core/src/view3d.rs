@@ -22,7 +22,7 @@ use crate::walls::{self, Axis, Plane};
 pub mod background;
 pub mod gpu;
 mod picking;
-pub use picking::{NestedProjection, PickCandidate};
+pub use picking::{NestedProjection, PickCandidate, PointerCandidate, PointerKind};
 
 // Tests turn the pool off, on their own thread, to compare a picture drawn on every core with one drawn on one.
 #[cfg(test)]
@@ -3953,6 +3953,24 @@ pub(crate) fn strokes_of(m: &Model) -> Vec<Stroke> {
 /// A point as a camera projects it: across, down and its depth.
 type Px = (f64, f64, f64);
 
+/// Stroke `[a, b]` as camera `cam` projects it: cut to a 3D view's section box `cut`, in front of the eye, and kept to the
+/// picture and to a section's `clip`; none where nothing of it is left.
+fn projected_stroke(cam: &Camera, cut: Option<(P3, P3)>, section: Option<&Clip>, [a, b]: [P3; 2]) -> Option<(Px, Px)> {
+    let [a, b] = cut.map_or(Some([a, b]), |bx| within(a, b, bx))?;
+    let [a, b] = cam.in_front(a, b)?;
+    let (a, b) = (cam.project(a), cam.project(b));
+    let (a, b) = ([a.0, a.1, a.2], [b.0, b.1, b.2]);
+    if !a.iter().chain(&b).all(|v| v.is_finite()) {
+        return None;
+    }
+    let (w, h) = (f64::from(cam.width), f64::from(cam.height));
+    let (lo, hi) = section.map_or(([0., 0., f64::NEG_INFINITY], [w, h, f64::INFINITY]), |c| {
+        ([0.0f64.max(c.x.0), 0.0f64.max(c.y.0), c.far.map_or(f64::NEG_INFINITY, |far| c.near - far)], [w.min(c.x.1), h.min(c.y.1), c.near])
+    });
+    let [a, b] = within(a, b, (lo, hi))?;
+    Some(((a[0], a[1], a[2]), (b[0], b[1], b[2])))
+}
+
 /// What of the projected line from `a` to `b` a section's `clip` keeps between its line and its far clip (depths toward the
 /// camera, a parallel view's straight along the line), if any.
 fn kept_in_depth((a, b): (Px, Px), clip: &Clip) -> Option<(Px, Px)> {
@@ -5890,23 +5908,38 @@ impl Scene {
         edges: &[(usize, [P3; 2])],
         every: bool,
     ) -> Option<([P3; 2], P3)> {
+        self.edges_among(cam, at, reach, look, edges, every).next().map(|(_, e, p)| (e, p))
+    }
+
+    /// The edges of `among` within `reach` pixels of pixel `at` that the camera sees, nearest the pixel first: each with the
+    /// triangle it is a side of, its ends, and its point nearest the pixel. What [`edge_near`](Self::edge_near) takes the first
+    /// of; `every`, seen through every triangle.
+    fn edges_among<'a>(
+        &'a self,
+        cam: &'a Camera,
+        at: (f64, f64),
+        reach: f64,
+        look: &'a Look,
+        edges: &[(usize, [P3; 2])],
+        every: bool,
+    ) -> impl Iterator<Item = (usize, [P3; 2], P3)> + use<'a> {
         let k = cam.projector();
-        let mut near: Vec<(f64, [P3; 2], P3)> = edges
+        let mut near: Vec<(f64, usize, [P3; 2], P3)> = edges
             .iter()
             .filter(|(i, _)| self.tris.get(*i).is_some_and(|t| t.seen_in(look) && !crate::link::is_linked(t.owner)))
-            .filter_map(|&(_, [a, b])| {
+            .filter_map(|&(i, [a, b])| {
                 let [a, b] = k.line_in_front(a, b)?;
                 let ((ax, ay, _), (bx, by, _)) = (k.at(a), k.at(b));
                 let (dx, dy) = (bx - ax, by - ay);
                 let l = dx * dx + dy * dy;
                 let t = if l > 0.0 { (((at.0 - ax) * dx + (at.1 - ay) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
                 let d = (ax + dx * t - at.0).hypot(ay + dy * t - at.1);
-                (d.is_finite() && d <= reach).then(|| (d, [a, b], add(a, mul(sub(b, a), t))))
+                (d.is_finite() && d <= reach).then(|| (d, i, [a, b], add(a, mul(sub(b, a), t))))
             })
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         // Seen where its point is: nothing nearer the camera there, as a corner is seen.
-        near.into_iter().take(16).map(|(_, e, p)| (e, p)).find(|(_, p)| {
+        near.into_iter().take(16).map(|(_, i, e, p)| (i, e, p)).filter(move |(_, _, p)| {
             let (x, y, z) = k.at(*p);
             kept(look, *p) && self.unhidden((cam, &k), (x, y), look, z + 1.0 + 2.0 / cam.scale.max(1e-9), every)
         })
@@ -8136,6 +8169,39 @@ impl Image {
     pub fn pick(&self, x: f64, y: f64) -> Option<Id> {
         let t = *self.hit.get(self.index(x, y)?)?;
         self.owners.get(t as usize).copied().filter(|id| !crate::link::is_linked(*id))
+    }
+
+    /// [`pick`](Self::pick), and where the pixel shows nothing, a section's line or edge drawn within `reach` view pixels of
+    /// it, the nearest: as a plan picks a line near the pointer, so what a section's picture alone draws thin is picked without
+    /// hitting its pixel. Over a surface, the surface is picked: the picture keeps no lines in front of it to weigh.
+    pub fn pick_within(&self, x: f64, y: f64, reach: f64) -> Option<Id> {
+        let k = self.index(x, y)?;
+        if self.hit.get(k).is_some_and(|t| *t != u32::MAX) {
+            return self.pick(x, y);
+        }
+        let paint = self.section_paint.as_ref()?;
+        let (sx, sy) =
+            (f64::from(self.width) / f64::from(self.view_width.max(1)), f64::from(self.height) / f64::from(self.view_height.max(1)));
+        let (side_x, side_y) = ((reach * sx).clamp(0.0, 64.0).ceil() as i64, (reach * sy).clamp(0.0, 64.0).ceil() as i64);
+        let (cx, cy) = ((x * sx).floor() as i64, (y * sy).floor() as i64);
+        let w = self.width.max(1) as usize;
+        let mut best: Option<(f64, Id)> = None;
+        for py in (cy - side_y).max(0)..=(cy + side_y).min(i64::from(self.height) - 1) {
+            for px in (cx - side_x).max(0)..=(cx + side_x).min(i64::from(self.width) - 1) {
+                let k = py as usize * w + px as usize;
+                let (vx, vy) = self.view_at(k);
+                let off = (vx - x).hypot(vy - y);
+                let owner = self.hit.get(k).and_then(|t| self.owners.get(*t as usize)).filter(|id| !crate::link::is_linked(**id));
+                if paint.edges.get(k).copied().unwrap_or(false)
+                    && off <= reach
+                    && let Some(&id) = owner
+                    && best.is_none_or(|(d, _)| off < d)
+                {
+                    best = Some((off, id));
+                }
+            }
+        }
+        best.map(|(_, id)| id)
     }
 
     /// The face of the element the pixel at `(x, y)` shows, as paint names it: `exterior` or `interior` for a wall's, `top` or

@@ -2771,7 +2771,15 @@ impl BimApp {
             // picture shows there stands in front of it.
             let edge = view3d::box_at(&model, &cam, &look3, (x, y), reach)
                 .filter(|(_, z)| surface(picker, &cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
-            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| picker.as_ref().and_then(|p| p.at(&cam, x, y)))
+            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| {
+                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it.
+                let hit = picker.as_ref().and_then(|p| p.at(&cam, x, y));
+                let under = hit.as_ref().map(|h| (h.id, surface(picker, &cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
+                match scene.line_at(&cam, (x, y), reach, &look3, under).map(|c| c.owner) {
+                    Some(id) if hit.as_ref().is_none_or(|h| h.id != id) => Some(Hit { id, face: "" }),
+                    _ => hit,
+                }
+            })
         };
         // The view's dimensions, as the core draws them through this camera: over the picture, whichever painter drew it, and
         // picked where they are drawn.
@@ -2935,8 +2943,12 @@ impl BimApp {
             };
             self.nested_tab.step(target, tabbed && shown.is_some(), curtain, |at| {
                 let pixel = (f64::from(at.0 * ppp), f64::from(at.1 * ppp));
-                let overlays =
-                    point_at(rect.min + vec2(at.0, at.1)).chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp))).collect();
+                // The lines and edges near the pointer that it sees, nearest first, before what lies along its ray.
+                let near = scene.pointer_candidates(&cam, pixel, reach, &look3).into_iter().map(|c| c.owner);
+                let overlays = point_at(rect.min + vec2(at.0, at.1))
+                    .chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp)))
+                    .chain(near)
+                    .collect();
                 let tints = shown.map_or(&[][..], |shot| shot.2.as_slice());
                 (overlays, scene.pick_all(&cam, pixel, &look3, shown_caps, tints))
             })
