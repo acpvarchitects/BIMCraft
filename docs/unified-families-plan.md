@@ -6,10 +6,14 @@ geometry for normal and adaptive families, in small steps that each prove nothin
 drawings and IFC, an exact kernel only where computed) and upstream's kernel trait,
 [#672](https://github.com/IPedrax/BIMCraft/pull/672).
 
-References are `file:line` in `crates/core/src/` at fork `252b8ba42` (fork PR #173's head), or at upstream main
-`77029ecb9` where marked "upstream". Not pushed: the mass faces (`cld/mass-face-definitions`, `620efabe1`), Visible
-adaptive curves (`cld/adaptive-curve-visible`, `c9dcd4fc2`), Swept Blend (uncommitted). "Inferred": read from the code, not
-seen run.
+**Depends on fork #159 and #173.** The note reads the fork's adaptive stack at `252b8ba42` (#173's head); this PR's base,
+`f1a9ed985`, has, as upstream, only Patch, Extrude and Loft adaptive forms (adaptive/mod.rs:329-341 in both), one sample
+panel, and no chain, revolve or sweep files.
+
+References are `file:line` in `crates/core/src/` at fork `252b8ba42`, or at upstream main `77029ecb9` where marked
+"upstream". Not pushed: the mass faces (`cld/mass-face-definitions`, `620efabe1`), Visible adaptive curves
+(`cld/adaptive-curve-visible`, `c9dcd4fc2`), Swept Blend (uncommitted). "Inferred": read from the code, not seen run.
+**For upstream**: without the Revit line and the GEO labels; this note stays on the fork.
 
 ## The idea in one paragraph
 
@@ -36,10 +40,10 @@ the plane it is drawn on as its Work Plane, without following it (adaptive/mod.r
 | Curves | 2D sketch lines in one plane's axes, the host's or a sweep's profile plane (family/forms.rs:1-6) | 3D curves through points |
 | Built | The fork's GEO-1 `FormKernel`, except imported meshes and drilled extrusions (family.rs:3697, 3720) | Own builders |
 | Kinds | Extrusion, Blend, Revolve, Sweep, two-profile Swept Blend, imported mesh; upstream also Model by Code: solids or open surfaces (upstream family/code.rs:1-4) | Extrusion, Patch, Loft, Sweep, Revolve, open or closed (adaptive/mod.rs:368-405); Swept Blend, not pushed |
-| Voids | Through `cut` on the build's meter, unless they drill (own budget); a failed cut fails the build (family.rs:3396-3452, 3489-3494) | Earlier adaptive pieces only, own meter; a failed void is a diagnostic (adaptive/mod.rs:828-875) |
+| Voids | Through `cut` on the build's meter, unless they drill (fork-only, own budget); a failed cut fails the build (family.rs:3396-3452, 3489-3494) | Earlier adaptive pieces only, own meter; a failed void is a diagnostic (adaptive/mod.rs:828-875) |
 | Checked | Every type built (family.rs:2872-2918) | Structure only (family.rs:2604-2606) |
 | Faces | `FormFace` per triangle | One, `all` (adaptive/geometry.rs:75-97) |
-| Storage | Parts with ids and GUIDs | Nodes with string ids, in internally tagged enums (adaptive/mod.rs:423-432) |
+| Storage | Parts with ids and GUIDs | Nodes with string ids, holding internally tagged enums (adaptive/mod.rs:423-432) |
 | Placement | Origin, host, work plane, tilt | By its points, upright (model.rs:14363-14380) |
 | Dimensions | Solved | No `DimRef` names an adaptive point or node |
 | Editor | Plans, elevations, {3D} with handles, Modify and Align (crates/ui-egui/src/editor/views.rs:278-346) | The adaptive modelling view |
@@ -48,9 +52,11 @@ A family may hold both: `check_in` allows it (family.rs:2604-2606), and Make Fam
 (crates/ui-egui/src/editor/document.rs:1093-1100). It is then placed by its points, every such switch asking
 `adaptive.is_some()` (hosting.rs:364-366); neither kind's voids cut the other's forms (inferred).
 
-**Two kernel traits.** The fork merged #672 but kept its GEO-1 `FormKernel` (family/kernel.rs:1-13; fork PR #74), on 2D
-`Loops`, `Sections` and `MeshSolid`. Upstream's takes a whole `Form`, returns `Into<Piece>` solids and cuts them (upstream
-family/kernel.rs:1-33); it is `pub(super)`, its doc giving adaptive booleans separate builders.
+**Two kernel traits.** The fork has only GEO-1's `FormKernel` (family/kernel.rs:148; fork #80), on 2D `Loops`,
+`Sections` and `MeshSolid`: the sync bringing #672 (fork #146) kept the fork's file. Upstream's takes a whole `Form` and
+cuts with cutters (upstream family/kernel.rs:12-33); since #672, `form` returns a `Vec` of solids (#948), and #861 added
+`solid_cutter`. It is `pub(super)`, its doc giving adaptive booleans separate builders. Emiliano's local Kernel A
+implements #672's trait as `ExactKernel`, writing IFC4 from the recipes; B cuts exactly, C makes doors and windows.
 
 ## The target
 
@@ -67,7 +73,8 @@ solver stays, finding the least change from the drawing (family/constraints.rs:2
 numbered point, its instance frame their best fit, for one point a pure move (adaptive/frame.rs:251-256).
 
 **Not proposed**: a new file format first (`forms` and `adaptive` meet at evaluation); changes to how people draw, flex or
-place a normal family; a graph editor; an exact kernel; project masses or selection.
+place a normal family; a graph editor; an exact kernel (Kernel A is one: nothing here may break it); project masses or
+selection.
 
 ## Proofs
 
@@ -76,14 +83,18 @@ place a normal family; a graph editor; an exact kernel; project masses or select
   composed pieces, a mixed family and a build in `Fineness::scoped`, comparing with today's builder on the same machine
   where a recipe turns. It hashes geometry and topology, not tags.
 - **Normal meshes.** `every_form_builds_bit_for_bit_as_before_the_kernel` (family_kernel_tests.rs:269-282) is a hash
-  recorded and checked on Linux x86-64 only (CI's Linux job), built without drilling, over families flexed by W and
-  L. Upstream's `family_kernel_matches_the_direct_mesh_bit_for_bit` compares with a direct builder on the same machine. a0
-  adds drilled families, drilling on; c adds nested, pivoted, reference-line and EQ ones; upstream copies use #672's method.
-- **Files and IFC.** A golden file of pieces and IFC for `samples/adaptive-panel.json` and every kind.
+  recorded and checked on Linux x86-64 only, built without drilling, over families flexed by W and L. Upstream's
+  `family_kernel_matches_the_direct_mesh_bit_for_bit` (upstream family/kernel_tests.rs:75, not on the fork) compares with
+  a direct builder on the same machine. a0 adds drilled families, drilling on; c adds nested, pivoted, reference-line and
+  EQ ones; upstream copies use #672's method.
+- **Files and IFC.** A golden file of pieces and IFC for `samples/adaptive-panel.json` and every kind, the IFC pinned
+  through IFC2x3 or Kernel A's `ifc::exact::faceted`, not exact IFC4.
 
 ## Steps
 
-Each PR is green alone; stored data gets a `Model::check` rule saying what to fix, a params doc and a test.
+Each PR is green alone; stored data gets a `Model::check` rule saying what to fix, a params doc and a test. Per the 20 Dec
+rule, it goes in optional fields reading as today when absent (p, c2) where it can, else in one FORMAT step the maintainer
+numbers: upstream #1023 takes 23 provisionally; the fork's combined Heritage branch writes 10001 (fork #167).
 
 **a. One face vocabulary** (fork, now).
 
@@ -95,8 +106,9 @@ Each PR is green alone; stored data gets a `Model::check` rule saying what to fi
   id.
 - **a2. Tags.** Builders tag triangles beside the indexed mesh: caps `start` and `end`, a side by its curve, a void's faces
   `cut` (`all` today, adaptive/mod.rs:856-857). `FormFace` and the paint keys (commands.rs:2625-2628) gain a side by curve
-  node, a polyline's segment and a loaded profile's edge. Fine plans draw paint patterns per tagged face
-  (component_geometry.rs:317-345): a2 keeps an adaptive piece one face there until face paint lands.
+  node, by a1's GUID as `FormFace::Side` holds a line's, a polyline's segment and a loaded profile's edge. Fine plans draw
+  paint patterns per tagged face (component_geometry.rs:317-345): a2 keeps an adaptive piece one face there until face
+  paint lands.
 - **a3. Mass faces on `FormFace`.** They don't map one to one: mass faces name a swept side once along the path, faces
   before voids, and forms by node id (mass branch adaptive/faces.rs:36-49); `FormFace` splits swept sides by `along`, names
   faces after cuts, and paint names forms by GUID. The branch also triangulates caps anew (its adaptive/geometry.rs:267-269):
@@ -108,43 +120,51 @@ plan of an adaptive component painted `all`; IFC unchanged.
 
 **i. Open surfaces in IFC** (1 PR). Each piece is written as one closed body (IFC4 a face set marked closed, IFC2x3 a
 faceted B-rep: ifc.rs:1137-1181), adaptive patches, open forms and upstream's code-form surfaces too (upstream
-ifc.rs:2729-2730). i gives `Piece` an open flag, set by builders that know (`Mesh::closed`, upstream `Made::surfaces`): a
-declared IFC change. *Proof*: IfcOpenShell reads the open items; closed pieces write as before.
+ifc.rs:2729-2730). i gives `Piece` an open flag, set by builders that know (`Mesh::closed`, upstream `Made::surfaces`), and
+writes open pieces with upstream's `Step::surface`, as toposurfaces (upstream ifc.rs:1280-1318, 2420): a declared IFC
+change, IFC2x3's representation type being per body: `SurfaceModel` for one holding an open piece (upstream
+ifc.rs:1321-1323, 1335-1339, 2421).
+*Proof*: IfcOpenShell reads the open items; closed pieces write as before.
 
-**b0. One kernel trait** (a decision). b1 goes upstream only on #672's trait: the fork drops GEO-1's, or proposes it upstream
-first. Imported meshes and the drill (family.rs:3436-3452, 3697) stay outside either; an exact kernel must reach them too.
+**b0. One kernel trait** (a decision). b1 goes upstream only on upstream's trait, which the fork hasn't: the fork takes it
+for GEO-1's, or proposes GEO-1's upstream first. The fork builds imported meshes and drills (#81) outside its trait;
+upstream's `form` builds imported meshes (upstream family.rs:3635, 3726-3727), and #885 (open) adds the drill as a required
+method. An exact kernel must reach both.
 
 **b1. Adaptive forms through #672's trait** (3 PRs). b1.1: an entry point taking an adaptive node's recipe as `form` takes a
-`Form`, visible to `adaptive`, answering with the indexed mesh hosts and tokens read (adaptive/geometry.rs:11-64). b1.2:
-adaptive forms through it, `MeshKernel` calling today's builders. b1.3: adaptive voids through `cut`, own meter, failures
-still diagnostics. It shares the trait, not the meshing (normal arcs take 32 chords a turn, adaptive revolves a 0.5 mm
-sag), against the trait's doc. *Proof*, each PR: a0's pins; the golden IFC; for b1.3, a failing void.
+`Form`, visible to `adaptive`, answering with the indexed mesh hosts and tokens read (adaptive/geometry.rs:11-64): a provided
+method, its default the mesh path, so `ExactKernel` still builds. b1.2: adaptive forms through it, `MeshKernel` calling
+today's builders. b1.3: adaptive voids through a second such method, its default today's cut on their own meter (`cut`
+takes the kernel's solids, cutters from a `Form`); failures still diagnostics. It shares the trait, not the meshing (normal
+arcs take 32 chords a turn, adaptive revolves a 0.5 mm sag), against the trait's doc. *Proof*, each PR: a0's pins; the
+golden IFC; for b1.3, a failing void.
 
 **h. Saved hosts by face name** (1 PR, likely a FORMAT step). Face, Edge and Vertex hosts hold an index and a token
-(adaptive/mod.rs:314-330), which agents read too. h names them by `FormFace` and surface coordinates, before a3, an exact kernel or
-shared meshing retriangulates adaptive forms.
+(adaptive/mod.rs:314-330), which agents read too. h names them by `FormFace` and surface coordinates, before a3, an exact
+kernel or shared meshing retriangulates adaptive forms.
 
 **b2. New kinds for normal families** (1 PR and a FORMAT step each). Loft, Patch, open surfaces, swept blends of more
 sections, paths across planes. Normal builders refuse a result with no volume (family/forms.rs:484-500), so open kinds need
 their own path. A form's kind follows from its filled fields (family/forms.rs:71-80), so an older build would misread a new
-one: FORMAT steps from 23 (fork 21, upstream 22), files of 22 and earlier reading the same, the `forms` params doc
-(commands.rs:2615-2623) naming each.
+one: hence the step, files of 22 and earlier reading the same, the `forms` params doc (commands.rs:2615-2623) naming each.
 
 **b3. Cuts across kinds** (1 PR). A void says whether it cuts the other kind's forms; none does by default, so mixed families
 build the same. Sharing one budget would be a later declared change, tested near the cap.
 
-**p. Placed by points, stored** (1 PR and a FORMAT step). A first node in a normal family would move its instances' origin
-(family/origin.rs:48-52), refuse their host and tilt (model.rs:14363-14380), and drop its host voids (family.rs:3972), type
-box (family/bounds.rs:34), IFC placement and 2D editing (crates/ui-egui/src/editor/views.rs:781-783), each asking
-`adaptive.is_some()`. p stores the property, true wherever `adaptive` is, keys each switch on it and tests that every
-existing family answers the same. `Model::check` refuses numbered points in a family not placed by them.
+**p. Placed by points, stored** (1 PR over 85 `adaptive.is_some()` and `is_none()` sites in 40 files upstream). A first
+node in a normal family would move its instances' origin (family/origin.rs:48-52), refuse their host and tilt
+(model.rs:14363-14380), and drop its host voids (family.rs:3972), type box (family/bounds.rs:34), IFC placement and 2D
+editing (crates/ui-egui/src/editor/views.rs:781-783). p stores the property as an optional field, absent meaning
+`adaptive.is_some()`, keys each switch on it and tests that every existing family answers the same; c's unlock first
+writes it, with a step. `Model::check` refuses numbered points in a family not placed by them.
 
 **c. One graph of frames** (2 PRs). c1: `Planes` on the flexed family (family/planes.rs:412-430) becomes the one source of
 frames, root and points included, for the adaptive evaluation too, which takes no planes today (adaptive/mod.rs:1137). c2:
-a point keeps the frame it copied (adaptive/mod.rs:1345); an opt-in host makes it follow its plane, with a FORMAT step, a
-check that the plane exists and the `adaptive` params doc. Align needn't refuse a plane whose points all follow it
-(family/constraints/turn.rs:113-123). *Proof*: c1's frames equal today's flexed planes for every type of every test
-family. *Unlocks*: after p, points and curves in a normal family.
+a point keeps the frame it copied (adaptive/mod.rs:1345); an opt-in field on its `Node`, outside `Operation`, where
+`lenient` sees it (as Show Placement Number: adaptive/mod.rs:416-421), makes it follow its plane, saving the followed frame
+for older builds; a check that the plane exists. Align needn't refuse a plane whose points all follow it
+(family/constraints/turn.rs:113-123). *Proof*: c1's frames equal today's flexed planes for every type of every test family.
+*Unlocks*: after p, points and curves in a normal family.
 
 **d. One editor** (4 PRs). d1: plans, elevations and plane tools for any family; d2: {3D} and the modelling view as one; d3:
 one Forms panel for today's two (crates/ui-egui/src/editor/document.rs:821-852, 1544-1549); d4: templates setting only
@@ -154,10 +174,9 @@ window's tests unchanged; new egui_kittest tests for each; one `family` command 
 **Order**, and when each goes upstream:
 
 - U. The fork's adaptive stack (#159, #173, the swept blend; about 7,800 lines in `adaptive/`; Cristiano's): upstream
-  first, in small PRs in Emiliano's order. Upstream's `adaptive/` has only `mod.rs`, `geometry.rs`, `frame.rs`, `edit.rs`
-  and `sample.rs`, with one of the fork's five panels.
+  first, in small PRs in Emiliano's order.
 - a0 to a2 on the fork now, h after a2, a3 after h and the mass faces: upstream after U.
-- i: now, on both.
+- i: now upstream; on the fork once a sync brings `Step::surface`.
 - b0, then b1 (after a): upstream after U.
 - b2 (after b1 and i) and b3 (after b1): upstream, a PR each.
 - p, after upstream #906 (open; it changes hosting.rs, family/bounds.rs, render.rs): upstream, one PR.
@@ -174,13 +193,15 @@ window's tests unchanged; new egui_kittest tests for each; one `family` command 
   surfaces.
 - A normal family's placement, type box, culling box and fineness.
 - Plans from outlines and heights; model lines, symbols, planes and Visible curves from the family.
-- IFC: one closed body per piece, until i and until IFC is written from the recipes.
+- IFC: one closed body per piece, until i, and until Kernel A writes IFC4 from the recipes.
 - Schedules of family parameters.
 
 ## Risks
 
 - **Older readers.** `lenient` can't see inside internally tagged enums (lenient.rs:7-9) such as `Operation` and `Host`: a
-  new kind or host may make an older build refuse a whole project (inferred).
+  new kind or host may make an older build refuse a whole project (inferred). `FormFace::read` refuses an unknown shape
+  too (family/faces.rs:68-98): an older build refuses a `.bimf` painted on a2's new keys, and opens a project without that
+  paint (family/paint.rs:15-29, paint.rs:266-271), lost when saved.
 - **The solver isn't a formula.** EQ alone moves two planes 150 mm each (family_constraint_tests.rs:125-141), and turns
   are found by iteration: plain formulas would change results.
 
@@ -200,12 +221,12 @@ window's tests unchanged; new egui_kittest tests for each; one `family` command 
 12. Does each composition keep its own CSG budget?
 13. Do failed adaptive nodes stay diagnostics?
 14. Is cutting across kinds an opt-in on each void?
-15. May normal families get b2's kinds, each with a FORMAT step?
+15. May normal families get b2's kinds, with FORMAT steps you number?
 16. Is "placed by points" stored, true wherever `adaptive` is today?
-17. May a point follow its plane, as an opt-in host?
+17. May a point follow its plane, as an opt-in?
 18. Does a mass template add a Mass category?
 19. Does b1 wait for #906 too?
-20. Do a and b1 precede IFC from the recipes?
+20. Do a and b1 follow Kernel A upstream, b1 adding only provided trait methods with mesh fallbacks?
 21. Fork first, then upstream as the Order says?
 22. Do you review each PR yourself, after a clean-context review?
 
