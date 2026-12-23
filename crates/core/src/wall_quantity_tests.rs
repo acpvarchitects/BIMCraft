@@ -168,3 +168,25 @@ fn the_ifc_base_quantities_of_a_wall_cut_by_voids_are_net_of_them() {
     near(of("GrossSideArea"), 18.0);
     near(of("NetSideArea"), 17.76);
 }
+
+#[test]
+fn a_slanted_walls_measure_is_kept_until_the_wall_or_its_type_changes() {
+    let mut s = Session::new();
+    let w = wall(&mut s, 10.0);
+    let whole = 3.6 / f64::to_radians(10.0).cos();
+    near(measured(&s, w).2, whole);
+    // Asked again with nothing changed, it is not measured again.
+    near(s.model.derived.wall_volume(&s.model, w, true, || panic!("kept")) / 1e9, whole);
+    run(&mut s, "window", json!({"wall": w, "offset": 3000}));
+    assert!(measured(&s, w).2 < whole);
+    // The elements stay as they are; only the type is another.
+    let mut m = (*s.model).clone();
+    let net = crate::view3d::wall_volume(&m, w, true);
+    let state = m.elements.state();
+    let of = m.wall(w).unwrap().type_name.clone();
+    let thicker = m.types.wall.get_mut(&of).unwrap();
+    thicker.thickness *= 2.0;
+    thicker.layers.iter_mut().for_each(|l| l.thickness *= 2.0);
+    assert!(crate::view3d::wall_volume(&m, w, true) > 1.5 * net);
+    assert_eq!(m.elements.state(), state);
+}
