@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 
 use crate::engine::Session;
 use crate::ids::{Guid, Key};
-use crate::model::{DimKind, Dimension, Element, Id, Model};
+use crate::model::{DimKind, Dimension, Element, Id, Model, Reference};
 
 /// How far a station may be from where its constraint puts it, mm.
-const SLACK: f64 = 0.01;
+pub(crate) const SLACK: f64 = 0.01;
 /// How many times the dimensions are solved, one after another, before what still doesn't hold is refused.
 const PASSES: usize = 8;
 
@@ -90,6 +90,16 @@ fn targets(m: &Model, d: &Dimension, fixed: &dyn Fn(Guid) -> bool) -> Result<Vec
 /// Whether dimension `d`'s constraints hold in `m` as it stands: nothing it measures to would have to move to keep them.
 pub(crate) fn holds(m: &Model, d: &Dimension) -> bool {
     !constrained(d) || targets(m, d, &|_| false).is_ok_and(|t| t.is_empty())
+}
+
+/// The references dimension `d`'s constraints hold, in the order of its stations: all of them where it is kept equal, else the
+/// ends of its locked segments.
+pub(crate) fn held(m: &Model, d: &Dimension) -> Vec<Reference> {
+    if !constrained(d) {
+        return Vec::new();
+    }
+    let at = |i: usize| d.equal || d.locked.iter().any(|l| l.segment == i || l.segment + 1 == i);
+    m.stations(d).1.into_iter().enumerate().filter(|(i, _)| at(*i)).map(|(_, (_, _, r))| r).collect()
 }
 
 /// The elements whose stations move how far, each once: an error when two of one element's would move it apart.
@@ -173,24 +183,15 @@ impl Model {
     /// a locked segment that ends at it.
     pub fn held_by(&self, k: impl Key) -> Vec<Id> {
         let Some(g) = self.elements.guid(k) else { return Vec::new() };
-        let holds = |d: &Dimension| {
-            let at = |i: usize| d.equal || d.locked.iter().any(|l| l.segment == i || l.segment + 1 == i);
-            self.stations(d).1.iter().enumerate().any(|(i, (_, _, r))| r.id == g && at(i))
-        };
+        let holds = |d: &Dimension| held(self, d).iter().any(|r| r.id == g);
         // A dimension that measures to it points at it: those are its referrers, found in the lookup, in the order of their ids.
         let lookup = self.lookup();
-        let held: Vec<Id> = lookup
-            .referrers(&g)
-            .filter(|id| matches!(self.elements.get(*id), Some(Element::Dimension(d)) if constrained(d) && holds(d)))
-            .collect();
+        let held: Vec<Id> =
+            lookup.referrers(&g).filter(|id| matches!(self.elements.get(*id), Some(Element::Dimension(d)) if holds(d))).collect();
         #[cfg(test)]
         assert_eq!(
             held,
-            self.elements
-                .iter()
-                .filter(|(_, e)| matches!(e, Element::Dimension(d) if constrained(d) && holds(d)))
-                .map(|(id, _)| *id)
-                .collect::<Vec<_>>(),
+            self.elements.iter().filter(|(_, e)| matches!(e, Element::Dimension(d) if holds(d))).map(|(id, _)| *id).collect::<Vec<_>>(),
             "the dimensions holding an element, from the lookup, aren't every one that does"
         );
         held

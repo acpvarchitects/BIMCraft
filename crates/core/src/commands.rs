@@ -2965,7 +2965,8 @@ pub static ALL: &[Command] = &[
          copied walls, `dz` mm higher \
          (lower, below none) as `move` raises them; a level is copied only up or down, as a new level that much higher, named \
          after it. What points at an element copied with it points at the copy (a wall attached to a roof, a join, a room's \
-         finishes), at one that isn't copied, the original. Their locks, EQ dimensions, tags and plan spots come along unselected; \
+         finishes), at one that isn't copied, the original. Their locks, EQ dimensions, tags and plan spots come along unselected \
+         (not straight up or down, where they would be drawn over the originals'); \
          a lock or an EQ to what isn't copied only where it still holds, so no original moves: `dropped` counts the others. \
          `keep_host` false takes a copy of a component on a reference plane off it, onto `work_plane` (a reference plane) or, \
          with none, its level; one on a face stays on it, and a door, a window or a railing in its host. Returns the copies' \
@@ -27094,7 +27095,7 @@ fn relocate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion, end: Option<bool>
 /// Copies of elements taken by `mo`, with the doors and windows of copied walls; the copies' ids.
 /// Copied dimensions and tags go onto the copies of what they measure and name, where there are.
 fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
-    let made = duplicate_with(c, s, ids, mo, &crate::copy_set::CopyOpts::default())?;
+    let made = duplicate_with(c, s, ids, mo, false, &crate::copy_set::CopyOpts::default())?;
     Ok(copied_json(&made))
 }
 
@@ -27107,12 +27108,14 @@ fn copied_json(made: &crate::copy_set::CopySet) -> Value {
     out
 }
 
-/// [`duplicate`], with `opts`: the copies, their relations re-pointed by [`crate::copy_set::repoint`].
+/// [`duplicate`], with `opts`: the copies, their relations re-pointed by [`crate::copy_set::repoint`]. `over`: they go straight
+/// up or down, so in plan they are where the originals are, and what is drawn there of these isn't drawn over itself.
 pub(crate) fn duplicate_with(
     c: &str,
     s: &mut Session,
     ids: &[Id],
     mo: &Motion,
+    over: bool,
     opts: &crate::copy_set::CopyOpts,
 ) -> Result<crate::copy_set::CopySet, String> {
     let m = &s.model;
@@ -27209,7 +27212,8 @@ pub(crate) fn duplicate_with(
         let Some(e) = m.elements.get(id) else { continue };
         on_faces.push((id, if mo.mirror { side_mirrored(m, e).unwrap_or_else(|| e.clone()) } else { e.clone() }));
     }
-    // The dimensions holding constraints, the tags and the spots of what is copied come along unselected (`copy_set::carried`).
+    // The dimensions holding constraints, the tags and the spots of what is copied come along unselected (`copy_set::carried`):
+    // straight over the originals, only Align's locks, which aren't drawn on paper.
     let copied_all: BTreeSet<Guid> =
         copying_guids.iter().copied().chain(hosted.iter().chain(&on_faces).map(|(id, _)| m.guid(*id))).collect();
     let lookup = m.lookup();
@@ -27217,13 +27221,25 @@ pub(crate) fn duplicate_with(
         .iter()
         .flat_map(|g| lookup.referrers(g))
         .filter(|id| !copying.contains(id))
-        .filter(|id| m.elements.get(*id).is_some_and(|e| crate::copy_set::carried(m, e, &copied_all)))
+        .filter(|id| {
+            m.elements.get(*id).is_some_and(|e| {
+                (!over || matches!(e, Element::Dimension(d) if d.alignment)) && crate::copy_set::carried(m, e, &copied_all)
+            })
+        })
         .collect();
     for &id in &along {
         notes.push((id, transformed(c, m, id, mo, &copying)?));
     }
     heads.extend(tag_heads(m, &along.iter().copied().collect::<Vec<_>>(), mo));
-    let mut carried = BTreeSet::new();
+    // What each dimension copied was, as its original has it.
+    let was: BTreeMap<Id, crate::copy_set::CopiedFrom> = notes
+        .iter()
+        .filter_map(|(id, _)| match m.elements.get(*id) {
+            Some(Element::Dimension(d)) => Some((*id, crate::copy_set::CopiedFrom::new(m, d, along.contains(id)))),
+            _ => None,
+        })
+        .collect();
+    let mut dims = BTreeMap::new();
     let m = s.model_mut();
     let mut made = Vec::new();
     // Each copied element's copy.
@@ -27303,8 +27319,8 @@ pub(crate) fn duplicate_with(
         if let Some(&head) = heads.get(&from) {
             place_tag(m, id, head);
         }
-        if along.contains(&from) {
-            carried.insert(id);
+        if let Some(was) = was.get(&from) {
+            dims.insert(id, was.clone());
         }
         made.push(id);
     }
@@ -27312,7 +27328,7 @@ pub(crate) fn duplicate_with(
     // the originals (`copy_set`).
     crate::copy_set::repoint(m, &hosts, opts);
     // A constraint stays only where it still holds where the copies went.
-    let dropped = crate::copy_set::settle(m, &mut made, &carried);
+    let dropped = crate::copy_set::settle(m, &mut made, &hosts.values().copied().collect(), &dims);
     // A group's copy takes its original's values of the parameters that vary by group instance.
     let groups: Vec<(Guid, Guid)> = hosts
         .iter()
@@ -28075,7 +28091,8 @@ fn copy(s: &mut Session, p: &Value) -> R {
         return Ok(json!({"ids": made}));
     }
     let opts = copy_opts(c, &s.model, p)?;
-    let copied = duplicate_with(c, s, &ids, &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, &opts)?;
+    let over = dz != 0.0 && by.length() <= TOL;
+    let copied = duplicate_with(c, s, &ids, &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, over, &opts)?;
     let mut out = copied_json(&copied);
     let copies = copied.ids;
     lift(c, s, &copies, dz)?;

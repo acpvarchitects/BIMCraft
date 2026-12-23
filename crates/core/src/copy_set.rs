@@ -12,7 +12,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Element, Guid, HostRef, Hosted, Id, Model};
+use crate::dims::DimString;
+use crate::model::{Component, DimKind, Dimension, Element, Guid, HostRef, Hosted, Id, Lock, Model, SegmentText};
 
 /// How a copy treats what its originals are on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,8 +31,8 @@ impl Default for CopyOpts {
     }
 }
 
-/// What a copy made: the copies' ids, and how many constraints to what wasn't copied (a lock, EQ, Align's lock) no longer
-/// held where the copies went and were dropped.
+/// What a copy made: the copies' ids, and how many constraints (a lock, EQ, Align's lock) no longer held where the copies went
+/// and were dropped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CopySet {
     pub ids: Vec<Id>,
@@ -92,7 +93,7 @@ pub(crate) fn repoint(m: &mut Model, map: &BTreeMap<Guid, Guid>, opts: &CopyOpts
 /// Component `c`, on reference plane `h` (not copied), taken off it where the copy goes (`c.at`, which a host's place follows
 /// only after the command): onto `work_plane` where one is given and is a plane of the project, else onto its level, at its
 /// place and height.
-fn off_plane(m: &Model, c: &mut crate::model::Component, h: Hosted, work_plane: Option<Guid>) {
+fn off_plane(m: &Model, c: &mut Component, h: Hosted, work_plane: Option<Guid>) {
     let at = [c.at.0, c.at.1, m.elevation(c.level) + c.offset];
     if let Some(wp) = work_plane.filter(|g| m.host_frame(&HostRef::Plane(*g)).is_some()) {
         let to = Hosted { host: HostRef::Plane(wp), uv: [0.0, 0.0], offset: h.offset };
@@ -107,27 +108,130 @@ fn off_plane(m: &Model, c: &mut crate::model::Component, h: Hosted, work_plane: 
     c.host = None;
 }
 
-/// The constrained dimensions among the copies `made` (a lock, EQ, Align's lock) kept only where they hold where the copies
-/// went, as one to something that isn't copied may not: one that doesn't is dropped, and counted. One carried along unselected
-/// (`carried`, by id) or an Align lock goes, taken out of `made`; one selected stays, measuring without its constraints. So
-/// keeping the constraints after the command never moves an original to meet a copy, nor refuses the copy. How many it dropped.
-pub(crate) fn settle(m: &mut Model, made: &mut Vec<Id>, carried: &BTreeSet<Id>) -> usize {
+/// What [`settle`] needs to know of the dimension a copied one was copied from.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CopiedFrom {
+    /// Its references, by their places in its list, in the order of its stations: which two a lock is between. A copy's stations
+    /// may be in another order (mirrored, or among references that weren't copied).
+    order: Vec<usize>,
+    /// Whether it came along unselected ([`carried`]).
+    carried: bool,
+}
+
+impl CopiedFrom {
+    pub(crate) fn new(from: &Model, d: &Dimension, carried: bool) -> CopiedFrom {
+        CopiedFrom { order: order(from, d), carried }
+    }
+}
+
+/// Dimension `d`'s references, by their places in its list, in the order of its stations; none of one that has no segments.
+fn order(m: &Model, d: &Dimension) -> Vec<usize> {
+    if !matches!(d.kind, DimKind::Aligned | DimKind::Linear) {
+        return Vec::new();
+    }
+    m.stations(d).1.iter().filter_map(|(_, _, r)| d.refs.iter().position(|x| x == r)).collect()
+}
+
+/// `m` with the copies `made` where the engine puts them after the command: the walls in a curtain wall's cells in their
+/// cells, and components on their hosts. What a constraint among them is judged by.
+fn as_they_end(m: &Model, made: &[Id]) -> Model {
+    let mut m = m.clone();
+    if crate::curtain::out_of_date(&m) {
+        crate::curtain::sync(&mut m);
+    }
+    let on: Vec<(Id, Component)> = made
+        .iter()
+        .filter_map(|id| match m.elements.get(*id) {
+            Some(Element::Component(c)) => Some((*id, m.onto_host(c)?.0)),
+            _ => None,
+        })
+        .collect();
+    m.settle(on);
+    m
+}
+
+/// The dimensions among the copies `made`, each with what it was copied from (`dims`, by the copy's id), their constraints and
+/// their segments' own texts put on the segments between the same two references as the original's, whatever order the copy
+/// has them in. A lock, EQ or an Align lock is kept only where it holds where the copies end up: another is dropped, and
+/// counted. One carried along unselected that holds nothing any more goes, taken out of `made`, as an Align lock does; one
+/// selected stays, measuring. A lock between two references neither of which is a copy (`copies`) is the original's own: one
+/// carried along doesn't hold it again. So keeping the constraints after the command never moves an original to meet a copy,
+/// nor refuses the copy. How many it dropped.
+pub(crate) fn settle(m: &mut Model, made: &mut Vec<Id>, copies: &BTreeSet<Guid>, dims: &BTreeMap<Id, CopiedFrom>) -> usize {
+    if dims.is_empty() {
+        return 0;
+    }
+    let constrained = |id: &Id| matches!(m.elements.get(*id), Some(Element::Dimension(d)) if crate::constraints::constrained(d));
+    let seen = if dims.keys().any(constrained) { as_they_end(m, made) } else { m.clone() };
     let mut dropped = 0;
     let mut gone = BTreeSet::new();
-    for &id in made.iter() {
-        let Some(Element::Dimension(d)) = m.elements.get(id) else { continue };
-        if crate::constraints::holds(m, d) {
-            continue;
+    for (&id, was) in dims {
+        let Some(Element::Dimension(old)) = seen.elements.get(id) else { continue };
+        let mut d = old.clone();
+        let now = order(&seen, &d);
+        // The segment of the copy between the two stations the original has at `i` and `j`, where they are next to each other.
+        let place = |i: usize| was.order.get(i).and_then(|r| now.iter().position(|x| x == r));
+        let segment = |i: usize| match (place(i), place(i + 1)) {
+            (Some(a), Some(b)) if a.abs_diff(b) == 1 => Some(a.min(b)),
+            _ => None,
+        };
+        // A text is its segment's; an ordinate's, its witness line's; a baseline's, that of the one it is measured to.
+        let string = seen.dimension_type(&d).string;
+        if now != was.order && now.len() == was.order.len() {
+            d.texts = std::mem::take(&mut d.texts)
+                .into_iter()
+                .filter_map(|x| {
+                    let to = match string {
+                        DimString::Continuous => segment(x.segment),
+                        DimString::Baseline => place(x.segment + 1).and_then(|k| k.checked_sub(1)),
+                        DimString::Ordinate => place(x.segment),
+                    };
+                    Some(SegmentText { segment: to?, ..x })
+                })
+                .collect();
+            d.texts.sort_by_key(|x| x.segment);
         }
-        dropped += 1;
-        if carried.contains(&id) || d.alignment {
-            gone.insert(id);
-        } else if let Some(Element::Dimension(d)) = m.elements.get_mut(id) {
-            d.locked.clear();
-            if d.equal {
+        if crate::constraints::constrained(&d) {
+            let at: Vec<f64> = seen.stations(&d).1.iter().map(|x| x.0).collect();
+            let copied = |i: usize| was.order.get(i).and_then(|r| d.refs.get(*r)).is_some_and(|r| copies.contains(&r.target()));
+            let mut lost = 0;
+            let mut locked = Vec::new();
+            for l in &d.locked {
+                let of_copy = copied(l.segment) || copied(l.segment + 1);
+                if was.carried && !d.equal && !of_copy {
+                    continue;
+                }
+                let to = segment(l.segment).filter(|s| match (at.get(*s), at.get(*s + 1)) {
+                    (Some(a), Some(b)) => (b - a - l.length).abs() <= crate::constraints::SLACK,
+                    _ => false,
+                });
+                match to {
+                    Some(segment) => locked.push(Lock { segment, ..*l }),
+                    None => lost += usize::from(of_copy),
+                }
+            }
+            locked.sort_by_key(|l| l.segment);
+            let kept = locked.len();
+            d.locked = locked;
+            // An equal one is one constraint, its locks part of it.
+            if d.equal && (lost > 0 || !crate::constraints::holds(&seen, &d)) {
+                d.locked.clear();
                 // It says its lengths again, rather than EQ.
                 (d.equal, d.equality) = (false, false);
+                dropped += 1;
+            } else if !crate::constraints::holds(&seen, &d) {
+                d.locked.clear();
+                dropped += lost + kept;
+            } else {
+                dropped += lost;
             }
+            if (was.carried || d.alignment) && !crate::constraints::constrained(&d) {
+                gone.insert(id);
+                continue;
+            }
+        }
+        if d != *old {
+            m.elements.insert(id, Element::Dimension(d));
         }
     }
     for id in &gone {
@@ -138,14 +242,16 @@ pub(crate) fn settle(m: &mut Model, made: &mut Vec<Id>, carried: &BTreeSet<Id>) 
 }
 
 /// Whether `e` of `m`, a dimension, a tag or a spot that isn't selected, comes along with a copy of the elements `copied`
-/// names (by GUID): a constrained dimension (a lock, EQ, Align's lock) measuring to one of them, a tag or a spot on one. What
+/// names (by GUID): a dimension whose constraint (a lock, EQ, Align's lock) is of one of them, not only of others in its string; a tag or a spot on one. What
 /// is drawn in a section or an elevation stays: a copy moved in plan is elsewhere in it, or not in it at all. A tag on a
 /// shared nested instance stays too, which is worked out anew for a copy of its host.
 pub(crate) fn carried(m: &Model, e: &Element, copied: &BTreeSet<Guid>) -> bool {
     let in_section = |view: Guid| m.section_geometry(view).is_some();
     match e {
         Element::Dimension(d) => {
-            crate::constraints::constrained(d) && !d.view.is_some_and(in_section) && d.refs.iter().any(|r| copied.contains(&r.target()))
+            crate::constraints::constrained(d)
+                && !d.view.is_some_and(in_section)
+                && crate::constraints::held(m, d).iter().any(|r| copied.contains(&r.target()))
         }
         Element::Tag(t) => copied.contains(&t.host) && !matches!(m.elements.get(t.host), Some(Element::Nested(_))),
         Element::Spot(s) => s.host.is_some_and(|h| copied.contains(&h)) && !in_section(s.view),

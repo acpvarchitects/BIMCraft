@@ -55,10 +55,21 @@ Copy, the copies of Rotate and Mirror, and Paste take one step for this (`copy_s
 - **One end copied**: the copy keeps the original (it stays attached, joined, hosted, fed), in the same project. A floor made
   from a mass that isn't copied is an ordinary floor; a framing member copied without its system is in none. A join or a cut is
   held by the element that is cut: copying only the one that cuts leaves the cut one as it was.
-- **Locks, EQ dimensions, Align's locks, tags and plan spots** come along unselected with what they are of. A constraint to
-  what isn't copied is kept only where it still holds where the copy went; else it is dropped and counted (`dropped` in the
-  reply), so a carried constraint never moves an original. A selected dimension stays and loses its constraint. A paste puts
-  them into the plan of the level each lands on.
+- **Pasted on another level**, a copy keeps only what still makes sense there. An attached top or base stays where the roof or
+  the floor still bounds the copy, and it stands no taller than the original; else the copy goes by its own constraints. A
+  component stays on a wall that reaches up to it or on an upright plane, else it is left out. A joined roof and a room's
+  connected finishes are let go; a railing, a bar, a tag or a spot without its host is left out.
+- **Locks, EQ dimensions, Align's locks, tags and plan spots** come along unselected with what they are of. A string of
+  dimensions comes only for a constraint of something copied, and doesn't lock two originals a second time. Each lock stays
+  between the same two references, also where the copy has them the other way round (Mirror, half a turn).
+- **A constraint is kept only where it holds where the copy ends up** (a component on its plane or face, a wall in its curtain
+  wall's cell); else it is dropped and counted (`dropped` in the reply), each lock by itself. So a carried constraint never
+  moves an original. A selected dimension stays and loses its constraint.
+- **Views**: on its own level in the same project, what comes along stays in the view it is in. Pasted on another level or in
+  another project, the tags of one view come (the one copied in, else the level's own plan), into one plan. A copy that goes
+  straight up or down brings no tag, spot or dimension: they would be drawn over the originals'. Align's locks, which aren't
+  printed, come.
+- **A tag pasted without what it names** goes where the paste puts it, on the same level.
 - **`keep_host` false** (Keep host off): a component on a reference plane that isn't copied goes onto `work_plane`, a reference
   plane of the project, or onto its level. What is on a face stays on the face, and doors, windows, curtain panels and
   railings in their host.

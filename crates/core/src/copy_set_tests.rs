@@ -1,6 +1,8 @@
 //! Copies keep their relations (`copy_set`): what points at an element copied with it points at the copy, what points at one
 //! that isn't keeps the original. Copy and Paste take the same step, so each relation is checked through both.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
 use crate::engine::Session;
@@ -818,6 +820,361 @@ mod keep_host_engines {
         let front = Copying { forms: vec![bar], work_plane: Some(PlaneRef::Plane(crate::family::REF_LEVEL)), ..Copying::default() };
         assert_eq!(f.copies(&front).unwrap().forms[0].host, f.forms[bar].host);
     }
+}
+
+// Where the copies end up is what a carried lock is judged by, and what a relation carries is the elements it is of.
+
+fn x_of(s: &Session, id: Id) -> f64 {
+    s.model.wall(id).map_or(f64::NAN, |w| w.start.0)
+}
+
+/// Dimension of `refs` through `at`, its segments `locked`.
+fn locked(s: &mut Session, refs: Value, at: [f64; 2], segments: Value) -> Id {
+    let d = id_of(&run(s, "dimension", json!({"refs": refs, "at": at})));
+    run(s, "dimension_constraint", json!({"id": d, "locked": segments}));
+    d
+}
+
+/// The locked segments of dimension `id`, each by the elements it is between and its length.
+fn locks_of(s: &Session, id: Id) -> Vec<(BTreeSet<Id>, f64)> {
+    let Some(Element::Dimension(d)) = s.model.elements.get(id) else { panic!("no dimension {id}") };
+    let (_, st) = s.model.stations(d);
+    let at = |i: usize| s.model.elements.id(st[i].2.id).unwrap();
+    d.locked.iter().map(|l| (BTreeSet::from([at(l.segment), at(l.segment + 1)]), l.length)).collect()
+}
+
+/// A copy of `ids` moved `by`, by Copy or by a paste by hand: the reply.
+fn reply(s: &mut Session, way: Way, ids: &[Id], by: [f64; 2]) -> Value {
+    match way {
+        Way::Copy => run(s, "copy", json!({"ids": ids, "by": by})),
+        Way::Paste => {
+            run(s, "copy_to_clipboard", json!({"ids": ids, "view": 100000}));
+            run(s, "paste", json!({"view": 100000, "by": by}))
+        }
+    }
+}
+
+#[test]
+fn a_lock_on_a_component_is_judged_where_its_host_puts_the_copy_so_no_original_moves() {
+    for way in WAYS {
+        // On an upright reference plane running north-east, then on the face of a wall that does.
+        for on_wall in [false, true] {
+            let mut s = Session::new();
+            sign(&mut s);
+            let host = if on_wall {
+                let w = wall(&mut s, [0.0, 0.0], [4000.0, 4000.0]);
+                json!({"face": {"element": w, "face": "exterior"}})
+            } else {
+                run(&mut s, "reference_plane", json!({"name": "Skew", "start": [0, 0, 0], "end": [4000, 4000, 0], "up": [0, 0, 1]}));
+                json!({"plane": "Skew"})
+            };
+            let c = id_of(&run(&mut s, "component", json!({"family": "Sign", "at": [1000, 1000, 500], "host": host, "angle": 0})));
+            let w = wall(&mut s, [8000.0, -5000.0], [8000.0, 5000.0]);
+            // An end of the component's line, where it is a point, measures whichever way its line runs.
+            let d = id_of(&run(
+                &mut s,
+                "dimension",
+                json!({"refs": [{"id": c, "face": "across", "point": "start"}, {"id": w}], "at": [2000, -3000], "kind": "linear", "orient": "horizontal"}),
+            ));
+            run(&mut s, "dimension_constraint", json!({"id": d, "locked": [0]}));
+            let out = reply(&mut s, way, &[c], [0.0, 1000.0]);
+            assert_eq!(x_of(&s, w), 8000.0, "{way:?} {on_wall}: the wall not copied stays: {out}");
+            assert_eq!((out["dropped"].clone(), ids(&out).len()), (json!(1), 1), "{way:?} {on_wall}: {out}");
+        }
+    }
+}
+
+#[test]
+fn a_lock_that_holds_once_the_copy_is_back_on_its_face_comes_along() {
+    for way in WAYS {
+        let mut s = Session::new();
+        let host = wall(&mut s, [0.0, 0.0], [6000.0, 0.0]);
+        let c = on_wall(&mut s, host, 2000.0);
+        let far = wall(&mut s, [0.0, 5000.0], [6000.0, 5000.0]);
+        let d = id_of(&run(
+            &mut s,
+            "dimension",
+            json!({"refs": [{"id": c}, {"id": far}], "at": [-1000, 2000], "kind": "linear", "orient": "vertical"}),
+        ));
+        run(&mut s, "dimension_constraint", json!({"id": d, "locked": [0]}));
+        // Off the face by 200: its host takes it back onto it, as far from the other wall as the original.
+        let out = reply(&mut s, way, &[c], [500.0, 200.0]);
+        assert!(out.get("dropped").is_none() && ids(&out).len() == 2, "{way:?}: {out}");
+        assert_eq!(locks_of(&s, one_of(&s, &ids(&out), "dimension")).len(), 1);
+        assert_eq!(s.model.wall(far).map(|w| w.start.1), Some(5000.0));
+    }
+}
+
+#[test]
+fn a_lock_on_a_wall_in_a_curtain_walls_cell_is_judged_where_the_cell_is() {
+    for way in WAYS {
+        let mut s = Session::new();
+        run(
+            &mut s,
+            "type",
+            json!({"category": "wall", "name": "Grid", "curtain": {"columns": {"segments": [2000.0]}, "rows": {"segments": [3000.0]}}}),
+        );
+        let cw = id_of(&run(&mut s, "wall", json!({"points": [[0, 0], [0, 4000]], "type": "Grid", "height": 3000})));
+        let cell = id_of(&run(&mut s, "curtain_panel_wall", json!({"wall": cw, "column": 0, "row": 0})));
+        let w = wall(&mut s, [5000.0, 0.0], [5000.0, 4000.0]);
+        locked(&mut s, json!([{"id": cell}, {"id": w}]), [2000.0, 500.0], json!([0]));
+        let out = reply(&mut s, way, &[cw], [700.0, 0.0]);
+        assert_eq!((x_of(&s, w), out["dropped"].clone()), (5000.0, json!(1)), "{way:?}: {out}");
+    }
+}
+
+/// A wall and a column on Level 1 under a floor of Level 2, their tops attached to it.
+fn under_a_floor(s: &mut Session) -> (Id, Id, Id) {
+    let fl = id_of(&run(s, "floor", json!({"boundary": rect(-1000.0, -1000.0, 8000.0, 8000.0), "level": "Level 2"})));
+    let w = wall(s, [0.0, 0.0], [5000.0, 0.0]);
+    let c = id_of(&run(s, "column", json!({"at": [2000, 2000]})));
+    for id in [w, c] {
+        run(s, "modify", json!({"id": id, "attach_top": fl}));
+    }
+    (fl, w, c)
+}
+
+fn attached_top(s: &Session, id: Id) -> Option<Guid> {
+    match s.model.elements.get(id) {
+        Some(Element::Wall(w)) => w.attach_top,
+        Some(e) => e.column().and_then(|c| c.attach_top),
+        None => None,
+    }
+}
+
+#[test]
+fn a_wall_pasted_over_the_floor_its_top_is_attached_to_lets_go_of_it() {
+    let mut s = Session::new();
+    let (fl, w, c) = under_a_floor(&mut s);
+    run(&mut s, "copy_to_clipboard", json!({"ids": [w, c], "view": 100000}));
+    for p in [json!({"mode": "levels", "levels": ["Level 2"]}), json!({"view": 100001, "by": [0, 0]})] {
+        let out = run(&mut s, "paste", p);
+        let made = ids(&out);
+        assert_eq!(made.len(), 2, "{out}");
+        for id in &made {
+            assert_eq!(attached_top(&s, *id), None, "the floor is under it: {out}");
+        }
+        let cw = one_of(&s, &made, "wall");
+        let cw = s.model.wall(cw).unwrap();
+        assert_eq!(s.model.base_z(cw), s.model.elevation(100001));
+        // On its own level it keeps it.
+        run(&mut s, "delete", json!({"ids": made}));
+    }
+    let made = ids(&run(&mut s, "paste", json!({"view": 100000, "by": [500, 500]})));
+    assert!(made.iter().all(|id| attached_top(&s, *id) == Some(guid(&s, fl))));
+}
+
+#[test]
+fn an_attachment_to_a_roof_over_both_levels_stays_and_one_that_would_run_through_a_storey_goes() {
+    let mut s = Session::new();
+    let roof = id_of(&run(
+        &mut s,
+        "roof",
+        json!({"boundary": rect(-1000.0, -1000.0, 8000.0, 8000.0), "slope": 0, "level": "Level 2", "offset": 3000}),
+    ));
+    let c = id_of(&run(&mut s, "column", json!({"at": [2000, 2000]})));
+    run(&mut s, "modify", json!({"id": c, "attach_top": roof}));
+    run(&mut s, "copy_to_clipboard", json!({"ids": [c], "view": 100000}));
+    let up = ids(&run(&mut s, "paste", json!({"mode": "levels", "levels": ["Level 2"]})));
+    assert_eq!(attached_top(&s, up[0]), Some(guid(&s, roof)), "the roof is over it there too");
+    let off = ids(&run(&mut s, "paste", json!({"view": 100001, "by": [20000, 0]})));
+    assert_eq!(attached_top(&s, off[0]), None, "clear of the roof");
+    // Down a storey it would stand twice as tall: as tall as its own top constraint makes it instead.
+    run(&mut s, "copy_to_clipboard", json!({"ids": [up[0]], "view": 100001}));
+    let down = ids(&run(&mut s, "paste", json!({"view": 100000, "by": [1000, 0]})));
+    assert_eq!(attached_top(&s, down[0]), None);
+}
+
+#[test]
+fn a_component_on_a_wall_is_pasted_on_another_level_only_where_the_wall_reaches() {
+    for (height, stays) in [(3000.0, false), (6000.0, true)] {
+        let mut s = Session::new();
+        let w = id_of(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": height})));
+        let c = on_wall(&mut s, w, 2000.0);
+        let note = id_of(&run(&mut s, "column", json!({"at": [2000, 3000]})));
+        run(&mut s, "copy_to_clipboard", json!({"ids": [c, note], "view": 100000}));
+        let out = run(&mut s, "paste", json!({"mode": "levels", "levels": ["Level 2"]}));
+        let on: Vec<Id> = ids(&out).into_iter().filter(|id| matches!(s.model.elements.get(*id), Some(Element::Component(_)))).collect();
+        assert_eq!(on.len(), usize::from(stays), "{height}: {out}");
+        assert_eq!(out["left_out"].as_array().map_or(0, Vec::len), usize::from(!stays), "{height}: {out}");
+        if let [one] = on.as_slice() {
+            assert_eq!(placed(&s, *one)[2], placed(&s, c)[2] + s.model.elevation(100001), "on the wall, a level up");
+        }
+    }
+}
+
+#[test]
+fn a_room_pasted_on_another_level_isnt_connected_to_the_floor_it_left() {
+    let mut s = Session::new();
+    run(&mut s, "type", json!({"category": "room", "name": "Finished", "floor": "Generic - 200mm", "floor_offset": 50}));
+    run(&mut s, "wall", json!({"points": rect(0.0, 0.0, 4000.0, 3000.0), "closed": true, "height": 6000}));
+    let room = id_of(&run(&mut s, "room", json!({"point": [2000, 1500], "type": "Finished"})));
+    let Some(Element::Room(r)) = s.model.elements.get(room) else { panic!() };
+    let first = r.floor;
+    assert!(matches!(first, Finish::Connected(_)));
+    run(&mut s, "copy_to_clipboard", json!({"ids": [room], "view": 100000}));
+    let out = run(&mut s, "paste", json!({"mode": "levels", "levels": ["Level 2"]}));
+    let Some(Element::Room(r)) = s.model.elements.get(one_of(&s, &ids(&out), "room")) else { panic!() };
+    assert_ne!(r.floor, first, "{out}");
+}
+
+fn tags(s: &Session, made: &[Id]) -> Vec<crate::model::Tag> {
+    made.iter()
+        .filter_map(|id| match s.model.elements.get(*id) {
+            Some(Element::Tag(t)) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A wall with a door tagged in Level 1's plan and in a second plan view of it.
+fn tagged_twice(s: &mut Session) -> (Id, Guid) {
+    let w = wall(s, [0.0, 0.0], [6000.0, 0.0]);
+    let door = id_of(&run(s, "door", json!({"at": [2000, 0]})));
+    let second = id_of(&run(s, "duplicate_view", json!({"view": 100000})));
+    run(s, "tag", json!({"ids": [door]}));
+    run(s, "tag", json!({"ids": [door], "level": second}));
+    let g = guid(s, second);
+    (w, g)
+}
+
+#[test]
+fn carried_tags_keep_their_own_views_on_their_level_by_copy_and_by_paste() {
+    for way in WAYS {
+        let mut s = Session::new();
+        let (w, second) = tagged_twice(&mut s);
+        let made = copied(&mut s, way, &[w], [0.0, 5000.0]);
+        let views: BTreeSet<Option<Guid>> = tags(&s, &made).into_iter().map(|t| t.view).collect();
+        assert_eq!((views, tags(&s, &made).len()), (BTreeSet::from([None, Some(second)]), 2), "{way:?}");
+    }
+    // Cut and pasted back: the second view still has its tag.
+    let mut s = Session::new();
+    let (w, second) = tagged_twice(&mut s);
+    run(&mut s, "cut_to_clipboard", json!({"ids": [w], "view": 100000}));
+    let made = ids(&run(&mut s, "paste", json!({"view": 100000, "by": [0, 5000]})));
+    assert_eq!(tags(&s, &made).iter().filter(|t| t.view == Some(second)).count(), 1);
+}
+
+#[test]
+fn carried_tags_go_to_another_level_or_project_from_one_view_only() {
+    let mut s = Session::new();
+    let (w, _) = tagged_twice(&mut s);
+    let text = run(&mut s, "copy_to_clipboard", json!({"ids": [w], "view": 100000}))["clipboard"].clone();
+    let made = ids(&run(&mut s, "paste", json!({"mode": "levels", "levels": ["Level 2"]})));
+    assert_eq!(tags(&s, &made).len(), 1, "one tag, not two on top of each other");
+    let mut other = Session::new();
+    let made = ids(&run(&mut other, "paste", json!({"clipboard": text, "view": 100000, "by": [0, 0]})));
+    assert_eq!(tags(&other, &made).len(), 1);
+}
+
+#[test]
+fn a_tag_pasted_without_its_host_goes_where_it_is_put_and_not_into_another_levels_plan() {
+    let mut s = Session::new();
+    wall(&mut s, [0.0, 0.0], [6000.0, 0.0]);
+    let door = id_of(&run(&mut s, "door", json!({"at": [2000, 0]})));
+    let tag = id_of(&run(&mut s, "tag", json!({"ids": [door]})));
+    let note = id_of(&run(&mut s, "text", json!({"text": "A", "at": [100, 100], "view": 100000})));
+    let was = tags(&s, &[tag])[0].clone();
+    run(&mut s, "copy_to_clipboard", json!({"ids": [tag], "view": 100000}));
+    let made = ids(&run(&mut s, "paste", json!({"view": 100000, "by": [2000, 300]})));
+    let t = tags(&s, &made)[0].clone();
+    assert_eq!((t.host, t.offset), (was.host, was.offset + crate::geom::P2(2000.0, 300.0)));
+    // Into a plan view of another level, beside a note: the note goes, the tag is left out, saying why.
+    let up = id_of(&run(&mut s, "duplicate_view", json!({"view": 100001})));
+    run(&mut s, "copy_to_clipboard", json!({"ids": [tag, note], "view": 100000}));
+    for view in [up, 100001] {
+        let out = run(&mut s, "paste", json!({"view": view, "by": [0, 0]}));
+        assert_eq!((ids(&out).len(), out["left_out"].as_array().map_or(0, Vec::len)), (1, 1), "{out}");
+    }
+}
+
+/// Walls running north at `xs`, and one string of dimensions along them, its segments `segments` locked.
+fn string(s: &mut Session, xs: &[f64], segments: Value) -> (Vec<Id>, Id) {
+    let walls: Vec<Id> = xs.iter().map(|x| wall(s, [*x, 0.0], [*x, 4000.0])).collect();
+    let refs: Vec<Value> = walls.iter().map(|w| json!({"id": w})).collect();
+    let d = locked(s, json!(refs), [500.0, -1000.0], segments);
+    (walls, d)
+}
+
+#[test]
+fn a_lock_between_two_originals_doesnt_come_along_with_what_only_shares_its_string() {
+    for way in WAYS {
+        let mut s = Session::new();
+        let (w, _) = string(&mut s, &[0.0, 1000.0, 3000.0], json!([1]));
+        for by in [[0.0, 6000.0], [-500.0, 0.0], [5000.0, 0.0]] {
+            let out = reply(&mut s, way, &[w[0]], by);
+            assert!(ids(&out).len() == 1 && out.get("dropped").is_none(), "{way:?}: {out}");
+        }
+    }
+    // With a lock of its own the string comes, holding that one only.
+    for way in WAYS {
+        let mut s = Session::new();
+        let (w, d) = string(&mut s, &[0.0, 1000.0, 3000.0, 6000.0], json!([0, 2]));
+        let out = reply(&mut s, way, &[w[0]], [0.0, 6000.0]);
+        let made = ids(&out);
+        let cd = one_of(&s, &made, "dimension");
+        assert_eq!(locks_of(&s, cd), vec![(BTreeSet::from([one_of(&s, &made, "wall"), w[1]]), 1000.0)], "{way:?}: {out}");
+        assert_eq!(locks_of(&s, d).len(), 2, "the original's stay");
+    }
+}
+
+#[test]
+fn a_lock_among_the_copies_stays_where_another_of_its_string_no_longer_holds() {
+    for way in WAYS {
+        let mut s = Session::new();
+        let (w, _) = string(&mut s, &[0.0, 1000.0, 3000.0], json!([0, 1]));
+        let out = reply(&mut s, way, &[w[0], w[1]], [500.0, 6000.0]);
+        assert_eq!(out["dropped"], 1, "{way:?}: {out}");
+        let made = ids(&out);
+        let walls: BTreeSet<Id> = made.iter().copied().filter(|id| s.model.wall(*id).is_some()).collect();
+        assert_eq!(locks_of(&s, one_of(&s, &made, "dimension")), vec![(walls, 1000.0)], "{way:?}");
+        assert_eq!(w.iter().map(|id| x_of(&s, *id)).collect::<Vec<_>>(), [0.0, 1000.0, 3000.0]);
+    }
+}
+
+#[test]
+fn a_mirrored_or_turned_copy_keeps_its_locks_and_texts_on_the_same_two_walls() {
+    for (xs, other) in [([0.0, 1000.0, 3000.0], 2000.0), ([0.0, 1000.0, 2000.0], 1000.0)] {
+        for (c, p) in [
+            ("mirror", json!({"axis": [[10000, 0], [10000, 1000]], "copy": true})),
+            ("rotate", json!({"about": [10000, 0], "angle": 180, "copy": true})),
+        ] {
+            let mut s = Session::new();
+            let (w, d) = string(&mut s, &xs, json!([0]));
+            if let Some(Element::Dimension(d)) = s.model_mut().elements.get_mut(d) {
+                d.texts = vec![crate::model::SegmentText { segment: 0, below: "clear".into(), ..Default::default() }];
+            }
+            let mut p = p.clone();
+            p["ids"] = json!(w);
+            let out = run(&mut s, c, p);
+            assert!(out.get("dropped").is_none(), "{c}: {out}");
+            let made = ids(&out);
+            // The first two walls' copies are the two easternmost.
+            let mut walls: Vec<Id> = made.iter().copied().filter(|id| s.model.wall(*id).is_some()).collect();
+            walls.sort_by(|a, b| x_of(&s, *a).total_cmp(&x_of(&s, *b)));
+            assert!((x_of(&s, walls[1]) - x_of(&s, walls[0]) - other).abs() < 1e-6);
+            let cd = one_of(&s, &made, "dimension");
+            assert_eq!(locks_of(&s, cd), vec![(BTreeSet::from([walls[1], walls[2]]), 1000.0)], "{c}");
+            let Some(Element::Dimension(copy)) = s.model.elements.get(cd) else { panic!() };
+            assert_eq!(copy.texts.iter().map(|t| t.segment).collect::<Vec<_>>(), [1], "{c}");
+        }
+    }
+}
+
+#[test]
+fn a_copy_straight_up_puts_no_second_tag_or_dimension_over_the_first() {
+    let mut s = Session::new();
+    let (a, b, _) = locked_pair(&mut s);
+    let door = id_of(&run(&mut s, "door", json!({"at": [0, 2000]})));
+    run(&mut s, "tag", json!({"ids": [door]}));
+    // Their tops stay at the level over them.
+    let out = run(&mut s, "copy", json!({"ids": [a, b], "by": [0, 0, 1000]}));
+    let made = ids(&out);
+    assert!(made.iter().all(|id| !matches!(s.model.elements.get(*id), Some(Element::Tag(_) | Element::Dimension(_)))), "{out}");
+    assert!(made.len() == 3 && out.get("dropped").is_none(), "{out}");
+    // Moved in plan too, they come.
+    let out = run(&mut s, "copy", json!({"ids": [a, b], "by": [0, 9000, 1000]}));
+    assert_eq!(ids(&out).len(), 5, "{out}");
 }
 
 #[test]
