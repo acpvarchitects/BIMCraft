@@ -703,3 +703,21 @@ fn points_on_nodes_follow_their_masss_level_and_a_group_takes_no_surface() {
     let refused = s.execute("create_group", &json!({"ids": [south]})).unwrap_err();
     assert!(refused.contains("mass's face"), "{refused}");
 }
+
+#[test]
+fn a_box_in_3d_takes_a_divided_surface_by_its_grid_lines() {
+    let (mut s, mass) = tower();
+    let surface = divided(&mut s, mass, 0);
+    let (scene, look) = (crate::view3d::Scene::new(&s.model), crate::graphics::Look::of_3d(&s.model));
+    // From the south, square to the face.
+    let cam = scene.fit(-90.0, 0.0, 800, 600);
+    let takes = |a: P3, b: P3, by: f64, crossing: bool| {
+        let ((ax, ay, _), (bx, by_, _)) = (cam.project(a), cam.project(b));
+        let (lo, hi) = ((ax.min(bx) - by, ay.min(by_) - by), (ax.max(bx) + by, ay.max(by_) + by));
+        scene.in_box(&cam, lo, hi, crossing, &look).contains(&surface)
+    };
+    assert!(takes([0., 0., 0.], [6000., 0., 9000.], 3.0, false), "a window holding every line");
+    assert!(!takes([0., 0., 0.], [3000., 0., 9000.], 3.0, false), "one holding some of them");
+    assert!(takes([4000., 0., 6500.], [4000., 0., 6500.], 3.0, true), "a crossing over a line");
+    assert!(!takes([4500., 0., 6500.], [4500., 0., 6500.], 3.0, true), "one inside a cell");
+}

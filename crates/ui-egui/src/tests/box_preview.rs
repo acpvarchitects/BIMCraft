@@ -94,7 +94,7 @@ fn picking_a_railings_host_lights_the_one_the_box_would_take() {
 }
 
 #[test]
-fn a_box_left_by_a_change_of_tool_lights_nothing_once_the_button_is_up() {
+fn a_box_left_by_a_change_of_view_lights_nothing_once_the_button_is_up() {
     let mut h = app(SAMPLE);
     let (a, b) = (h.state().screen(P2(11400.0, 6000.0)), h.state().screen(P2(9400.0, 4200.0)));
     let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
@@ -116,6 +116,45 @@ fn a_box_left_by_a_change_of_tool_lights_nothing_once_the_button_is_up() {
     h.hover_at(b + vec2(10.0, 10.0));
     h.run();
     assert!(h.state().canvas.boxed.is_empty() && h.state().orbit.boxed.is_empty());
+}
+
+#[test]
+fn a_box_left_by_a_change_of_view_is_gone_when_the_view_comes_back() {
+    let mut h = app(SAMPLE);
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let lit = |h: &Harness<BimApp>| h.state().canvas.boxed.len() + h.state().orbit.boxed.len();
+    let plan = h.state().sheet;
+    let show = |app: &mut BimApp, solid: bool| if solid { app.open_3d(None) } else { app.open_sheet(plan) };
+    let mut left = Vec::new();
+    for solid in [false, true] {
+        show(h.state_mut(), solid);
+        h.run_steps(4);
+        // From the right, a crossing: what it touches is lit.
+        let at = |p: [f64; 2]| if solid { h.state().screen3([p[0], p[1], 1500.0]) } else { h.state().screen(P2(p[0], p[1])) };
+        let (p, q) = (at([11400.0, 6000.0]), at([9400.0, 4200.0]));
+        let (from, to) = if p.x > q.x { (p, q) } else { (q, p) };
+        h.hover_at(from);
+        h.run();
+        h.event(button(from, true));
+        h.run();
+        h.hover_at(to);
+        h.run_steps(3);
+        assert!(lit(&h) > 0, "dragged, solid {solid}");
+        // The button comes up over the other view; back in the first, it goes down again and hasn't moved yet.
+        show(h.state_mut(), !solid);
+        h.run_steps(2);
+        h.event(button(to, false));
+        h.run_steps(2);
+        show(h.state_mut(), solid);
+        h.run_steps(2);
+        h.event(button(to, true));
+        h.run_steps(2);
+        left.push(lit(&h));
+        h.event(button(to, false));
+        h.run_steps(2);
+        h.state_mut().selection.clear();
+    }
+    assert_eq!(left, [0, 0], "in the plan, in 3D");
 }
 
 #[test]
@@ -200,6 +239,32 @@ fn a_sketchs_lines_are_lit_in_a_plan_and_in_3d() {
         // Picked already: a box over it would change nothing.
         assert!(boxed(&mut h, mid + vec2(12.0, -12.0), mid + vec2(-12.0, 12.0), Modifiers::COMMAND, lines).is_empty());
     }
+}
+
+#[test]
+fn a_sketchs_box_is_lit_and_picks_with_another_plan_beside_it() {
+    let mut h = app(&format!("{BOX}\nfloor {{\"offset\": 200}}"));
+    let floor = ids(&h, "floor")[0];
+    let levels: Vec<Id> = h.state().session.model.levels().iter().map(|(id, _)| *id).collect();
+    h.state_mut().open_sheet(Sheet::Plan(levels[1]));
+    h.state_mut().open_sheet(Sheet::Plan(levels[0]));
+    h.run();
+    press(&mut h, "View");
+    from_list(&mut h, "Windows", "Tile Views");
+    assert_eq!(h.state().arrange, crate::dock::Arrange::Tile);
+    h.state_mut().selection = vec![floor];
+    h.run();
+    press(&mut h, "Modify | Floors");
+    press(&mut h, "Edit Boundary");
+    h.run_steps(4);
+    key(&mut h, Key::Escape);
+    let south = h.state().sketch.as_ref().expect("a sketch").lines.iter().map(|l| l.middle()).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    let mid = h.state().screen(south);
+    // The plan beside it is drawn each frame too, and no drag is its own: the box stays the active plan's.
+    let lit =
+        boxed(&mut h, mid + vec2(12.0, -12.0), mid + vec2(-12.0, 12.0), Modifiers::NONE, |app| app.canvas.boxed_lines.borrow().clone());
+    let picked: Vec<usize> = h.state().sketch.as_ref().map(|s| s.picked.iter().copied().collect()).unwrap_or_default();
+    assert_eq!((lit.len(), &lit), (1, &picked));
 }
 
 #[test]
