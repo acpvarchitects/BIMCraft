@@ -77,7 +77,8 @@ the contract between the two sides, the family side's and the project side's:
   way `u` runs. A side's `u` runs along the piece that makes it, the way that curve is drawn whichever way the profile's chain runs
   it (a loaded profile's edge, the way its loop is loaded), by the profile's own parameter; its `v`
   from the form's start to its end (base to top, first profile to last, the path's start to its end, the start angle to the end
-  one), evenly over the rows the form is built of. An end's or a surface's `u` and `v` run across the box of its outline seen
+  one), or on a sweep along a path of several curves, from the start to the end of the one its side runs along, evenly over the
+  rows the form is built of. An end's or a surface's `u` and `v` run across the box of its outline seen
   square to it, `u` along the family's X as it lies in the face; a place in the box that isn't on the face is refused. A face is the
   form's own surface, before voids cut it, and as finely as the form is drawn: straight between the points the form is built of,
   every point `at` gives lies on the form's own triangles, also where a void cuts the form away. A void has no faces of its own
@@ -85,30 +86,45 @@ the contract between the two sides, the family side's and the project side's:
   Revit's hidden forms, unverified). Only the form named need build. `faces::faces(model, instance, form)` lists the names a
   form's faces have now, its ends first, then its sides as its profile runs.
 - **A reference**, `FaceRef {instance, form, face}`: the component's GUID, the form's node id in its family, and the face's name
-  (`FaceId`). Saved as `{"instance": "…", "form": "loft1", "face": {"side": {"curve": "line2"}}}`. A file read by a version
+  (`FaceId`). Saved as `{"instance": "…", "form": "loft1", "face": {"side": "line2"}}`. A file read by a version
   that doesn't know a key a later one adds inside a face's name leaves the key out (`lenient.rs`, `KEYED`), as anywhere else in
   a file; a command refuses it. A project's own masses (`Mass`) keep their face references as they are (`massing::Face`, above).
-- **Face names**, by what the form's kind makes, never a triangle's number or how finely the form is drawn:
-  - an extrusion: `base` (where its profile is drawn), `top` (where the profile is carried to), a side for each piece of the
-    profile; an open profile extrudes to a surface of sides alone;
+- **Face names**, by what the form's kind makes, never a triangle's number or how finely the form is drawn. They are a normal
+  family's form faces' words and JSON (`FormFace` in `crates/core/src/family/faces.rs`) wherever they mean the same, so that
+  sharing geometry and face names between the two later is a merge, not a rename of saved references: `"start"`, `"end"`,
+  `"all"`, a side `{"side": …}`, an edge `{"edge": …}`, and a sweep's `"along"`. An adaptive name may say more in keys of its
+  own (`between`, `profile`), in the same shape.
+  - an extrusion: `start` (its base, where its profile is drawn), `end` (its top, where the profile is carried to), a side for
+    each piece of the profile; an open profile extrudes to a surface of sides alone;
   - a loft: `start` (at its first profile), `end` (at its last), a side for each piece of its first profile; open, sides alone;
-  - a sweep: `start` and `end` (at its path's ends: a closed path has neither, and an open section neither), a side for each piece
-    of its section or each edge of its loaded profile;
-  - a swept blend: `start`, `end`, a side for each piece of its first profile (named here; the form itself comes later);
-  - a patch: `surface`;
-  - a revolve: turned part of the way round, `start` and `end` (at its two angles: a closed profile's caps; an open one has
-    none), and a side for each piece of its profile; all the way round, the sides alone. A piece along the axis turns into no face.
+  - a sweep: `start` and `end` (its first section and its last, at its path's ends: a closed path has neither, and an open
+    section neither), a side for each piece of its section or each edge of its loaded profile, along each curve of its path
+    when that is a chain of several (below);
+  - a swept blend: `start` and `end` (its first section and its last), its sides as a sweep's, by its first profile (named
+    here; the form itself comes later);
+  - a patch: `all`, its one surface;
+  - a revolve: turned part of the way round, `start` and `end` (at its first angle and its last: a closed profile's caps; an
+    open one has none), and a side for each piece of its profile; all the way round, the sides alone. A piece along the axis
+    turns into no face.
 - **A side is named by the piece of the profile that makes it, never by where it comes in the profile.** A profile is a chain of
-  the family's curves (`adaptive/chain.rs`), so a side is `{"side": {"curve": id}}`, the curve's node id, for a line, a spline (one
-  smooth side, however finely it is drawn) or a Bezier, and `{"side": {"curve": id, "between": [a, b]}}` for a segment of a
-  polyline, `a` and `b` the two point nodes it runs between, either way round (a line answers to its own two points too).
+  the family's curves (`adaptive/chain.rs`), so a side is `{"side": id}`, the curve's node id (where a normal family's is its
+  profile line's GUID), for a line, a spline (one smooth side, however finely it is drawn) or a Bezier, and
+  `{"side": id, "between": [a, b]}` for a segment of a polyline, `a` and `b` the two point nodes it runs between, either way
+  round (a line answers to its own two points too).
   Reordering the chain's curves, adding a curve or a point elsewhere, or splitting another side keeps the name; splitting that
   very side (the line replaced by two, or a point put into that segment) leaves no curve or segment of that name, and the
   reference is missing. A name that fits more than one side (a polyline's id without `between`, when it has several segments) is
   ambiguous, and the answer lists the full names it could be.
-  A loaded profile's points have no ids, so its edges are numbered: `{"side": {"profile": name, "ring": r, "edge": e}}`, loop `r`
-  (0 its outline, then its holes, as loaded) and the edge from its point `e` to the next; a profile loaded again with other
-  points may move them.
+  A loaded profile's points have no ids, so its edges are numbered, as a normal family's profile lines without a GUID are by
+  their place: `{"edge": e, "profile": name}`, `e` from 0 through the profile's loops as loaded (its outline's edges from its
+  first point, then each hole's), so a profile loaded again with other points may move them. `profile` is always written; a
+  name without it finds the edge of whichever profile the sweep carries, and one with another profile's name is missing.
+- **A sweep along a path of several curves** (its path a chain of lines, polylines or splines) has, for each piece of its
+  profile, a side along each curve of the path: `{"side": id, "along": path curve}`, `{"edge": e, "profile": name, "along": path
+  curve}`, as a normal family's sweep names its sides by the line of its path. Its `v` runs along that curve alone; a name
+  without `along` is ambiguous there. A path of one curve, a polyline's corners and all, makes one side, named without
+  `along` and found with that curve as `along` too; `along` on another kind of form is missing. (Revit's faces of a sweep along a
+  path of several segments, one face along each, unverified.)
 - **A loft between profiles of different numbers of pieces** has the sides of its first profile. A square of four lines lofted
   to an octagon of eight has four sides, each running from a line of the square to the two edges of the octagon across from it
   (the octagon's corners are lines inside those faces); put the octagon first and it has eight, each from an octagon edge to half

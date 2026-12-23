@@ -1,6 +1,6 @@
 //! Faces of placed adaptive components' forms and their sections ([`super::faces`]): the names a project saves, what they find
 //! as the family and the project change, and what they refuse.
-use super::faces::{self, CurvePiece, FaceError, FaceId, FaceRef, LoadedEdge, Piece};
+use super::faces::{self, Edge, FaceError, FaceId, FaceRef, Side};
 use super::*;
 use crate::engine::Session;
 use crate::ids::Guid;
@@ -8,29 +8,40 @@ use crate::model::{Element, Model};
 use serde_json::{Value, json};
 
 fn curve(id: &str) -> FaceId {
-    FaceId::Side(Piece::Curve(CurvePiece { curve: id.into(), between: None }))
+    FaceId::Side(Side { side: id.into(), between: None, along: None })
 }
 
 fn segment(id: &str, a: &str, b: &str) -> FaceId {
-    FaceId::Side(Piece::Curve(CurvePiece { curve: id.into(), between: Some([a.into(), b.into()]) }))
+    FaceId::Side(Side { side: id.into(), between: Some([a.into(), b.into()]), along: None })
 }
 
-fn loaded(profile: &str, ring: usize, edge: usize) -> FaceId {
-    FaceId::Side(Piece::Loaded(LoadedEdge { profile: profile.into(), ring, edge }))
+/// Edge `edge` of loaded profile `profile`, by its place through the profile's loops.
+fn edge(profile: &str, edge: usize) -> FaceId {
+    FaceId::Edge(Edge { edge, profile: Some(profile.into()), along: None })
+}
+
+/// Side `name` along curve `path` of a sweep's path.
+fn along(name: FaceId, path: &str) -> FaceId {
+    match name {
+        FaceId::Side(s) => FaceId::Side(Side { along: Some(path.into()), ..s }),
+        FaceId::Edge(e) => FaceId::Edge(Edge { along: Some(path.into()), ..e }),
+        other => other,
+    }
 }
 
 #[test]
 fn a_face_reference_is_saved_as_the_instance_the_form_and_the_faces_name() {
     let instance = Guid::new();
     let cases = [
-        (FaceId::Base, json!("base")),
-        (FaceId::Top, json!("top")),
         (FaceId::Start, json!("start")),
         (FaceId::End, json!("end")),
-        (FaceId::Surface, json!("surface")),
-        (curve("line2"), json!({"side": {"curve": "line2"}})),
-        (segment("poly1", "point2", "point3"), json!({"side": {"curve": "poly1", "between": ["point2", "point3"]}})),
-        (loaded("IPE 100", 0, 3), json!({"side": {"profile": "IPE 100", "ring": 0, "edge": 3}})),
+        (FaceId::All, json!("all")),
+        (curve("line2"), json!({"side": "line2"})),
+        (segment("poly1", "point2", "point3"), json!({"side": "poly1", "between": ["point2", "point3"]})),
+        (along(curve("x0"), "rail2"), json!({"side": "x0", "along": "rail2"})),
+        (edge("IPE 100", 3), json!({"edge": 3, "profile": "IPE 100"})),
+        (along(edge("IPE 100", 3), "rail2"), json!({"edge": 3, "profile": "IPE 100", "along": "rail2"})),
+        (FaceId::Edge(Edge { edge: 3, profile: None, along: None }), json!({"edge": 3})),
     ];
     for (face, saved) in cases {
         let r = FaceRef { instance, form: "loft1".into(), face: face.clone() };
@@ -42,14 +53,37 @@ fn a_face_reference_is_saved_as_the_instance_the_form_and_the_faces_name() {
 }
 
 #[test]
+fn a_face_is_named_in_the_words_and_shapes_of_a_normal_familys_form_faces() {
+    use crate::family::FormFace;
+    let (line, path) = (Guid::new(), Guid::new());
+    let cases = [
+        (FormFace::Start, FaceId::Start),
+        (FormFace::End, FaceId::End),
+        (FormFace::All, FaceId::All),
+        (FormFace::side(line), curve(&line.to_string())),
+        (FormFace::Side { line, along: Some(path) }, along(curve(&line.to_string()), &path.to_string())),
+        (FormFace::Edge(3), FaceId::Edge(Edge { edge: 3, profile: None, along: None })),
+    ];
+    for (formface, name) in cases {
+        let saved = serde_json::to_value(&formface).unwrap();
+        assert_eq!(serde_json::from_value::<FaceId>(saved.clone()).unwrap(), name, "{saved}");
+        assert_eq!(serde_json::to_value(&name).unwrap(), saved);
+    }
+}
+
+#[test]
 fn a_misspelt_face_name_is_refused_when_read() {
     let instance = Guid::new().to_string();
     for bad in [
         json!({"instance": instance, "form": "f", "face": "bottom"}),
-        json!({"instance": instance, "form": "f", "face": {"side": {"curve": "l", "betwen": ["a", "b"]}}}),
-        json!({"instance": instance, "form": "f", "face": {"side": {"curve": "l", "between": ["a"]}}}),
-        json!({"instance": instance, "form": "f", "face": {"side": {"profile": "P", "ring": -1, "edge": 0}}}),
-        json!({"instance": instance, "form": "f", "face": "base", "extra": 1}),
+        json!({"instance": instance, "form": "f", "face": "base"}),
+        json!({"instance": instance, "form": "f", "face": {"side": {"curve": "l"}}}),
+        json!({"instance": instance, "form": "f", "face": {"side": "l", "betwen": ["a", "b"]}}),
+        json!({"instance": instance, "form": "f", "face": {"side": "l", "between": ["a"]}}),
+        json!({"instance": instance, "form": "f", "face": {"edge": -1}}),
+        json!({"instance": instance, "form": "f", "face": {"edge": 1, "side": "l"}}),
+        json!({"instance": instance, "form": "f", "face": {"profile": "P", "along": "r"}}),
+        json!({"instance": instance, "form": "f", "face": "start", "extra": 1}),
     ] {
         assert!(serde_json::from_value::<FaceRef>(bad.clone()).is_err(), "{bad} was read");
     }
@@ -392,12 +426,12 @@ fn a_box_extrusion_has_points_and_outward_normals_on_its_base_top_and_sides() {
     let o = [100., 200., 0.];
     assert_eq!(
         faces::faces(&s.model, g, "box").unwrap(),
-        vec![FaceId::Base, FaceId::Top, curve("k0"), curve("k1"), curve("k2"), curve("k3")]
+        vec![FaceId::Start, FaceId::End, curve("k0"), curve("k1"), curve("k2"), curve("k3")]
     );
     let face = |face: FaceId| faces::face(&s.model, &FaceRef { instance: g, form: "box".into(), face }).unwrap();
     let cases = [
-        (FaceId::Base, [250., 400., 0.], [0., 0., -1.]),
-        (FaceId::Top, [250., 400., 500.], [0., 0., 1.]),
+        (FaceId::Start, [250., 400., 0.], [0., 0., -1.]),
+        (FaceId::End, [250., 400., 500.], [0., 0., 1.]),
         (curve("k0"), [250., 0., 250.], [0., -1., 0.]),
         (curve("k1"), [1000., 200., 250.], [1., 0., 0.]),
         (curve("k2"), [750., 800., 250.], [0., 1., 0.]),
@@ -410,7 +444,7 @@ fn a_box_extrusion_has_points_and_outward_normals_on_its_base_top_and_sides() {
         assert!(dot(p.along, p.normal).abs() < 1e-9 && (norm(p.along) - 1.).abs() < 1e-9, "{name:?}: {p:?}");
     }
     // Its rectangle, 1000 by 800 from the base's corner.
-    let base = face(FaceId::Base);
+    let base = face(FaceId::Start);
     assert_eq!(base.loops.len(), 1);
     assert_eq!(base.loops[0].len(), 4);
     // A line named by its own two points, either way round, is its side.
@@ -420,7 +454,7 @@ fn a_box_extrusion_has_points_and_outward_normals_on_its_base_top_and_sides() {
     let m = place(&mut s, "Box", [0., 0.], true);
     let p = at(&faces::face(&s.model, &FaceRef { instance: m, form: "box".into(), face: curve("k0") }).unwrap(), 0.25, 0.5);
     assert!(close(p.point, [250., 0., 250.]) && close(p.normal, [0., 1., 0.]), "{p:?}");
-    let p = at(&faces::face(&s.model, &FaceRef { instance: m, form: "box".into(), face: FaceId::Top }).unwrap(), 0.5, 0.5);
+    let p = at(&faces::face(&s.model, &FaceRef { instance: m, form: "box".into(), face: FaceId::End }).unwrap(), 0.5, 0.5);
     assert!(close(p.normal, [0., 0., 1.]), "{p:?}");
 }
 
@@ -608,13 +642,13 @@ fn every_kind_of_forms_faces_lie_on_the_mesh_it_is_drawn_with() {
     }
     let names = |k: usize| faces::faces(&s.model, placed[k].0, placed[k].1).unwrap();
     assert_eq!(names(5), vec![curve("m0"), curve("m1")], "an open extrusion: its sides alone, as the chain runs (m1 as drawn)");
-    assert_eq!(names(6), vec![FaceId::Surface]);
-    assert_eq!(names(7), vec![FaceId::Base, FaceId::Top, curve("ring")], "a spline makes one side");
+    assert_eq!(names(6), vec![FaceId::All]);
+    assert_eq!(names(7), vec![FaceId::Start, FaceId::End, curve("ring")], "a spline makes one side");
     let ring = faces::face(&s.model, &FaceRef { instance: placed[7].0, form: "drum".into(), face: curve("ring") }).unwrap();
     assert_eq!(ring.loops.len(), 2, "all the way round: its loops at the base and the top");
     assert_eq!(names(8), [FaceId::Start, FaceId::End].into_iter().chain((0..4).map(|k| curve(&format!("x{k}")))).collect::<Vec<_>>());
-    assert_eq!(names(9), [FaceId::Start, FaceId::End].into_iter().chain((0..4).map(|k| loaded("R", 0, k))).collect::<Vec<_>>());
-    assert_eq!(names(10), (0..2).flat_map(|r| (0..4).map(move |k| loaded("Tube", r, k))).collect::<Vec<_>>());
+    assert_eq!(names(9), [FaceId::Start, FaceId::End].into_iter().chain((0..4).map(|k| edge("R", k))).collect::<Vec<_>>());
+    assert_eq!(names(10), (0..8).map(|k| edge("Tube", k)).collect::<Vec<_>>());
 }
 
 #[test]
@@ -675,9 +709,10 @@ fn hostile_references_coordinates_and_elevations_are_refused_plainly() {
         side_of(g, "nothing"),
         side_of(g, &long),
         side_of(g, "o1"),
-        FaceRef { face: FaceId::Base, ..side_of(g, "l1") },
+        FaceRef { face: FaceId::All, ..side_of(g, "l1") },
         FaceRef { face: segment("l1", "p0", "p1"), ..side_of(g, "l1") },
-        FaceRef { face: loaded("R", 0, 0), ..side_of(g, "l1") },
+        FaceRef { face: edge("R", 0), ..side_of(g, "l1") },
+        FaceRef { face: along(curve("l1"), "p0"), ..side_of(g, "l1") },
     ] {
         let e = face(&s, r.clone()).unwrap_err();
         assert!(e.is_missing(), "{r:?}: {e}");
@@ -724,21 +759,21 @@ fn a_level_and_a_height_that_meet_an_elevation_only_to_within_rounding_still_cut
 fn a_key_a_later_version_adds_inside_a_face_name_is_left_out_when_a_file_is_read() {
     let instance = Guid::new().to_string();
     let later = json!([
-        {"instance": instance, "form": "f", "face": "base"},
-        {"instance": instance, "form": "f", "face": {"side": {"curve": "l1", "occurrence": 1}}},
-        {"instance": instance, "form": "f", "face": {"side": {"profile": "P", "ring": 0, "edge": 2, "weight": 3}}},
+        {"instance": instance, "form": "f", "face": "start"},
+        {"instance": instance, "form": "f", "face": {"side": "l1", "occurrence": 1}},
+        {"instance": instance, "form": "f", "face": {"edge": 2, "profile": "P", "weight": 3}},
     ]);
     // Read strictly, as a command's params are, a key it doesn't know is refused.
     assert!(serde_json::from_value::<Vec<FaceRef>>(later.clone()).is_err());
     // Read kindly, as a file is, each is found where it is and left out, and the rest reads.
     let found = crate::lenient::unknown::<Vec<FaceRef>>(&later);
-    assert_eq!(found, ["/1/face/side/occurrence", "/2/face/side/weight"]);
+    assert_eq!(found, ["/1/face/occurrence", "/2/face/weight"]);
     let mut kind = later;
     for p in &found {
         crate::lenient::remove(&mut kind, p);
     }
     let read: Vec<FaceRef> = serde_json::from_value(kind).unwrap();
-    assert_eq!([read[1].face.clone(), read[2].face.clone()], [curve("l1"), loaded("P", 0, 2)]);
+    assert_eq!([read[1].face.clone(), read[2].face.clone()], [curve("l1"), edge("P", 2)]);
 }
 
 /// [`box_family`] with its depth `Height` less 2500: 500 at Height's 3000, none at 2500, which no extrusion can be.
@@ -796,18 +831,18 @@ fn a_void_and_a_hidden_form_have_no_faces_to_stand_on() {
     let g = place(&mut s, "Box", [0., 0.], false);
     let named = |form: &str, face: FaceId| FaceRef { instance: g, form: form.into(), face };
     // A void cuts the solids and has no faces of its own: none to find, whatever the component's values.
-    for face in [FaceId::Top, curve("k1")] {
+    for face in [FaceId::End, curve("k1")] {
         let e = faces::face(&s.model, &named("cutter", face)).unwrap_err();
         assert!(e.is_missing() && e.to_string().contains("void"), "{e}");
     }
     assert!(faces::faces(&s.model, g, "cutter").is_err_and(|e| e.is_missing()));
     // A form hidden where the component stands has none there now: they come back when it shows.
-    for face in [FaceId::Top, curve("k1")] {
+    for face in [FaceId::End, curve("k1")] {
         let e = faces::face(&s.model, &named("shed", face)).unwrap_err();
         assert!(matches!(e, FaceError::Unbuilt { .. }) && e.to_string().contains("hidden"), "{e}");
     }
     assert!(matches!(faces::faces(&s.model, g, "shed"), Err(FaceError::Unbuilt { .. })));
-    assert!(faces::face(&s.model, &named("box", FaceId::Top)).is_ok());
+    assert!(faces::face(&s.model, &named("box", FaceId::End)).is_ok());
     // The section is the box's, the void's hole through it.
     let cut = faces::section(&s.model, g, 250.).unwrap();
     assert_eq!(cut.regions.len(), 1, "{cut:?}");
@@ -907,9 +942,85 @@ fn a_sweeps_named_sides_are_the_faces_along_those_edges() {
         (1, 2, 2, 50., [0., 0., -1.]),
         (1, 3, 1, -50., [0., 1., 0.]),
     ];
-    for (ring, edge, axis, value, normal) in edges {
-        let p = at(&face(beam, "tube", loaded("Tube", ring, edge)), 0.5, 0.125);
-        assert!((p.point[axis] - value).abs() < 1e-6 && close(p.normal, normal), "loop {ring} edge {edge}: {p:?}");
-        assert!(p.point[0] > 0. && p.point[0] < 2000., "loop {ring} edge {edge}: on the first leg, {p:?}");
+    for (ring, e, axis, value, normal) in edges {
+        let p = at(&face(beam, "tube", edge("Tube", 4 * ring + e)), 0.5, 0.125);
+        assert!((p.point[axis] - value).abs() < 1e-6 && close(p.normal, normal), "loop {ring} edge {e}: {p:?}");
+        assert!(p.point[0] > 0. && p.point[0] < 2000., "loop {ring} edge {e}: on the first leg, {p:?}");
     }
+    // An edge named without its profile is the sweep's profile's; named with another profile, it is none of this sweep's.
+    let p = at(&face(beam, "tube", FaceId::Edge(Edge { edge: 4, profile: None, along: None })), 0.5, 0.125);
+    assert!((p.point[2] + 50.).abs() < 1e-6, "{p:?}");
+    let e = faces::face(&s.model, &FaceRef { instance: beam, form: "tube".into(), face: edge("R", 4) }).unwrap_err();
+    assert!(e.is_missing() && e.to_string().contains("`Tube`, not `R`"), "{e}");
+}
+
+/// A column as [`column_family`]'s, swept up two lines, one over the other (`r1` from the foot to halfway, `r2` on up), and the
+/// rectangle `R` loaded as a profile and swept up them too (`bar`).
+fn stacked_family() -> Definition {
+    let mut d = family(vec![
+        point("c0", [0., 0., 0.], None),
+        point("c2", [0., 0., 1500.], None),
+        point("c1", [0., 0., 3000.], None),
+        line("r1", "c0", "c2"),
+        line("r2", "c2", "c1"),
+    ]);
+    let corners = [[-200., -100., 0.], [200., -100., 0.], [200., 100., 0.], [-200., 100., 0.]];
+    d.nodes.extend(corners.iter().enumerate().map(|(k, p)| point(&format!("d{k}"), *p, None)));
+    d.nodes.extend((0..4).map(|k| line(&format!("x{k}"), &format!("d{k}"), &format!("d{}", (k + 1) % 4))));
+    d.nodes.push(node(
+        "column",
+        Operation::Sweep { path: chain(&["r1", "r2"]), profile: String::new(), section: Some(chain(&["x0", "x1", "x2", "x3"])) },
+    ));
+    d.nodes.push(node("bar", Operation::Sweep { path: chain(&["r1", "r2"]), profile: "R".into(), section: None }));
+    d.profiles = vec![LoadedProfile { name: "R".into(), rings: vec![vec![[-100., -50.], [100., -50.], [100., 50.], [-100., 50.]]] }];
+    d
+}
+
+#[test]
+fn a_sweep_along_a_path_of_several_curves_has_a_side_along_each() {
+    let mut s = Session::new();
+    load(&mut s, "Stacked", &stacked_family());
+    let g = place(&mut s, "Stacked", [0., 0.], false);
+    let named = |form: &str, face: FaceId| faces::face(&s.model, &FaceRef { instance: g, form: form.into(), face });
+    // Each piece of the section makes a side along each line of the path: in turn as the section runs, then up the path.
+    let sides = (0..4).flat_map(|k| ["r1", "r2"].map(|r| along(curve(&format!("x{k}")), r)));
+    let expected: Vec<FaceId> = [FaceId::Start, FaceId::End].into_iter().chain(sides).collect();
+    assert_eq!(faces::faces(&s.model, g, "column").unwrap(), expected);
+    // Each along its own line: x1, the east side, from the foot to halfway along r1, and on up along r2.
+    for (r, low, high) in [("r1", 0., 1500.), ("r2", 1500., 3000.)] {
+        let f = named("column", along(curve("x1"), r)).unwrap();
+        assert!(close(at(&f, 0.5, 0.).point, [200., 0., low]) && close(at(&f, 0.5, 1.).point, [200., 0., high]), "{r}");
+        let p = at(&f, 0.5, 0.5);
+        assert!(close(p.point, [200., 0., (low + high) / 2.]) && close(p.normal, [1., 0., 0.]), "{r}: {p:?}");
+        assert_eq!(f.loops.len(), 1, "{r}");
+    }
+    // Named without the line it runs along, a side is either one: ambiguous, its full names listed.
+    match named("column", curve("x1")) {
+        Err(FaceError::Ambiguous { candidates, .. }) => assert_eq!(candidates, [along(curve("x1"), "r1"), along(curve("x1"), "r2")]),
+        other => panic!("{other:?}"),
+    }
+    let e = named("column", along(curve("x1"), "rail")).unwrap_err();
+    assert!(e.is_missing() && e.to_string().contains("`r1`, `r2`"), "{e}");
+    // A loaded profile's edges the same.
+    let f = named("bar", along(edge("R", 1), "r2")).unwrap();
+    assert!((at(&f, 0.5, 0.5).point[2] - 2250.).abs() < 1e-6);
+    assert!(named("bar", edge("R", 1)).is_err_and(|e| e.is_ambiguous()));
+}
+
+#[test]
+fn a_side_along_a_path_of_one_curve_is_named_without_it_and_found_with_it_too() {
+    let mut s = Session::new();
+    load(&mut s, "Column", &column_family());
+    load(&mut s, "Box", &box_family());
+    let column = place(&mut s, "Column", [0., 0.], false);
+    let boxed = place(&mut s, "Box", [5000., 0.], false);
+    let named = |g: Guid, form: &str, face: FaceId| faces::face(&s.model, &FaceRef { instance: g, form: form.into(), face });
+    let expected: Vec<FaceId> = [FaceId::Start, FaceId::End].into_iter().chain((0..4).map(|k| curve(&format!("x{k}")))).collect();
+    assert_eq!(faces::faces(&s.model, column, "column").unwrap(), expected, "named without the one curve of its path");
+    let plain = named(column, "column", curve("x1")).unwrap();
+    let with = named(column, "column", along(curve("x1"), "rail")).unwrap();
+    assert_eq!(plain.loops, with.loops);
+    // `along` names a curve of a sweep's path: an extrusion has none.
+    let e = named(boxed, "box", along(curve("k1"), "k0")).unwrap_err();
+    assert!(e.is_missing() && e.to_string().contains("sweep's path"), "{e}");
 }

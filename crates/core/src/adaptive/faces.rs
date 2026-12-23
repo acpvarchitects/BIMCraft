@@ -36,114 +36,163 @@ pub struct FaceRef {
 }
 
 /// A face of a form, by the name the form's kind gives it: never a triangle's number or how finely the form is drawn, so a
-/// name keeps finding its face as the family's values and points change. In a file one word (`"base"`, `"top"`, `"start"`,
-/// `"end"`, `"surface"`), or a side: `{"side": piece}`.
+/// name keeps finding its face as the family's values and points change. The words and the JSON are a normal family's form
+/// faces' ([`crate::family::FormFace`], `family/faces.rs`), where they mean the same: `"start"`, `"end"`, `"all"`, a side
+/// `{"side": id}` and an edge `{"edge": e}`; an adaptive side may say more in keys of its own (`between`, `profile`), and
+/// `along` is a sweep's as there.
 ///
-/// - An extrusion: `base`, where its profile is drawn; `top`, where it is carried to; a side for each piece of the profile. An
-///   open profile extrudes to a surface of sides alone.
+/// - An extrusion: `start`, its base, where its profile is drawn; `end`, its top, where it is carried to; a side for each piece
+///   of the profile. An open profile extrudes to a surface of sides alone.
 /// - A loft: `start`, at its first profile; `end`, at its last; a side for each piece of its first profile. Open profiles loft
 ///   to a surface of sides alone.
-/// - A sweep: `start` and `end`, at its path's two ends (a closed path has neither, nor has an open section); a side for each
-///   piece of its section, or each edge of the profile loaded for it.
-/// - A swept blend: `start`, `end`, and a side for each piece of its first profile.
-/// - A patch: `surface`, the surface itself.
-/// - A revolve: turned part of the way round, `start` and `end`, at its two angles (a closed profile's caps); all the way round,
-///   neither; a side for each piece of its profile, but a piece along the axis turns into no face.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// - A sweep: `start` and `end`, at its first section and its last, its path's two ends (a closed path has neither, nor has an
+///   open section); a side for each piece of its section, or each edge of the profile loaded for it, and where its path is a
+///   chain of several curves, one along each of them ([`Side::along`]).
+/// - A swept blend: `start` and `end`, its first section and its last, and its sides as a sweep's, by its first profile.
+/// - A patch: `all`, the surface itself.
+/// - A revolve: turned part of the way round, `start` and `end`, at its first angle and its last (a closed profile's caps); all
+///   the way round, neither; a side for each piece of its profile, but a piece along the axis turns into no face.
+///
+/// Read as a word or a map of the keys a side or an edge has ([`crate::lenient::KEYED`]): a file read kindly leaves out a key a
+/// later version adds, and a command refuses a key it doesn't know.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FaceId {
-    Base,
-    Top,
+    /// The form's first end: an extrusion's base, a loft's first profile, a sweep's or a swept blend's first section, a
+    /// revolve's first angle.
     Start,
+    /// Its last end: an extrusion's top, a loft's last profile, a sweep's or a swept blend's last section, a revolve's
+    /// last angle.
     End,
-    Surface,
-    Side(Piece),
+    /// A patch's one surface.
+    All,
+    /// A side made by a curve of the family ([`Side`]).
+    Side(Side),
+    /// A side made by an edge of a profile loaded into the family for a sweep ([`Edge`]).
+    Edge(Edge),
 }
 
-/// What makes a side: a piece of the profile the form carries, named by what is lasting in the family rather than by where it
-/// comes in the profile, so reordering the profile's curves or adding one elsewhere keeps the name. Read as a map of the keys
-/// either kind has ([`crate::lenient::KEYED`]): a file read kindly leaves out a key a later version adds, and a command
-/// refuses a key it doesn't know.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(untagged)]
-pub enum Piece {
-    /// A curve of the family ([`CurvePiece`]).
-    Curve(CurvePiece),
-    /// An edge of a profile loaded into the family for a sweep ([`LoadedEdge`]).
-    Loaded(LoadedEdge),
+/// A side made by a curve of the family, by the curve's node id: a line, a spline or a Bezier makes one side (a spline one
+/// smooth side, however finely it is drawn); a polyline makes one side a segment, named by the two point nodes the segment runs
+/// between, either way round. In a file `{"side": id}`, or `{"side": id, "between": [point, point]}` (a normal family's
+/// profile line is a GUID: a polyline is the family's own).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Side {
+    pub side: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub between: Option<[String; 2]>,
+    /// On a sweep whose path is a chain of several curves, the curve of the path it runs along, by its node id (`"along"`, as
+    /// a normal family's sweep has it): such a sweep's side is one face along each. A sweep along one curve has one face, named
+    /// without it, and found named with that curve too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub along: Option<String>,
 }
 
-/// How a piece is read: a map of the keys either kind has ([`crate::lenient::KEYED`]).
-const PIECE: &str = "bimcraft-keyed:curve,between,profile,ring,edge";
+/// A side made by an edge of a profile loaded into the family (`Definition::profiles`, a sweep's `profile`), whose points have
+/// no ids: by its place among the profile's edges as loaded, from 0, its outline's from its first point on, then each hole's
+/// (as a normal family's profile line without a GUID, by its place); a profile loaded again with other points may move them.
+/// `profile`, the profile's name, is always written and a name without it finds the edge of whichever profile the sweep
+/// carries; `along` as a [`Side`]'s. In a file `{"edge": e, "profile": name}`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edge {
+    pub edge: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub along: Option<String>,
+}
 
-/// Every key a piece may have.
+/// Every shape a face's name takes, for a message.
+const SHAPES: &str = concat!(
+    r#"a face is "start", "end", "all", {"side": id}, {"side": id, "between": [point, point]}, "#,
+    r#"{"side": id, "along": path curve} or {"edge": e, "profile": name}, with "along" too"#
+);
+
+/// How a face's name is read: a word, or a map of the keys a side or an edge has ([`crate::lenient::KEYED`]).
+const KEYS: &str = "bimcraft-keyed:side,between,along,edge,profile";
+
+/// Every key a face's name may have.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PieceKeys {
+struct Keys {
     #[serde(default)]
-    curve: Option<String>,
+    side: Option<String>,
     #[serde(default)]
     between: Option<[String; 2]>,
     #[serde(default)]
-    profile: Option<String>,
-    #[serde(default)]
-    ring: Option<usize>,
+    along: Option<String>,
     #[serde(default)]
     edge: Option<usize>,
+    #[serde(default)]
+    profile: Option<String>,
 }
 
-struct PieceVisitor;
+struct Named;
 
-impl<'de> Visitor<'de> for PieceVisitor {
-    type Value = Piece;
+impl<'de> Visitor<'de> for Named {
+    type Value = FaceId;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(r#"a side's piece: {"curve": id}, {"curve": id, "between": [point, point]} or {"profile": name, "ring": r, "edge": e}"#)
+        f.write_str(SHAPES)
     }
 
-    fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> Result<Piece, D::Error> {
+    fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> Result<FaceId, D::Error> {
         d.deserialize_any(self)
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Piece, A::Error> {
-        let k = PieceKeys::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
-        match (k.curve, k.between, k.profile, k.ring, k.edge) {
-            (Some(curve), between, None, None, None) => Ok(Piece::Curve(CurvePiece { curve, between })),
-            (None, None, Some(profile), Some(ring), Some(edge)) => Ok(Piece::Loaded(LoadedEdge { profile, ring, edge })),
-            _ => Err(A::Error::custom(
-                r#"a side's piece is {"curve": id}, {"curve": id, "between": [point, point]} or {"profile": name, "ring": r, "edge": e}"#,
-            )),
+    fn visit_str<E: serde::de::Error>(self, word: &str) -> Result<FaceId, E> {
+        match word {
+            "start" => Ok(FaceId::Start),
+            "end" => Ok(FaceId::End),
+            "all" => Ok(FaceId::All),
+            _ => Err(E::custom(format!("{SHAPES}; got \"{}\"", shown(word)))),
+        }
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<FaceId, A::Error> {
+        match Keys::deserialize(serde::de::value::MapAccessDeserializer::new(map))? {
+            Keys { side: Some(side), between, along, edge: None, profile: None } => Ok(FaceId::Side(Side { side, between, along })),
+            Keys { side: None, between: None, along, edge: Some(edge), profile } => Ok(FaceId::Edge(Edge { edge, profile, along })),
+            _ => Err(A::Error::custom(SHAPES)),
         }
     }
 }
 
-impl<'de> Deserialize<'de> for Piece {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Piece, D::Error> {
-        d.deserialize_newtype_struct(PIECE, PieceVisitor)
+impl<'de> Deserialize<'de> for FaceId {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<FaceId, D::Error> {
+        d.deserialize_newtype_struct(KEYS, Named)
     }
 }
 
-/// A curve of the family, by its node's id: a line, a spline or a Bezier makes one side (a spline one smooth side, however
-/// finely it is drawn); a polyline makes one side a segment, named by the two point nodes the segment runs between, either way
-/// round. In a file `{"curve": id}`, or `{"curve": id, "between": [point, point]}`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CurvePiece {
-    pub curve: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub between: Option<[String; 2]>,
+impl Serialize for FaceId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            FaceId::Start => s.serialize_str("start"),
+            FaceId::End => s.serialize_str("end"),
+            FaceId::All => s.serialize_str("all"),
+            FaceId::Side(side) => side.serialize(s),
+            FaceId::Edge(edge) => edge.serialize(s),
+        }
+    }
 }
 
-/// An edge of a profile loaded into the family (`Definition::profiles`, a sweep's `profile`): by the profile's name, its loop
-/// (0 its outline, then its holes, as loaded) and the edge in it, from point `edge` to the next. A loaded profile's points have
-/// no ids, so these are numbers: a profile loaded again with other points may move them. In a file
-/// `{"profile": name, "ring": r, "edge": e}`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LoadedEdge {
-    pub profile: String,
-    pub ring: usize,
-    pub edge: usize,
+impl FaceId {
+    /// The path curve a sweep's side is named as running along, if any.
+    fn along(&self) -> Option<&str> {
+        match self {
+            FaceId::Side(Side { along, .. }) | FaceId::Edge(Edge { along, .. }) => along.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// This name running along path curve `along`: a side's or an edge's; anything else as it is.
+    fn running(mut self, path: Option<&str>) -> FaceId {
+        if let FaceId::Side(Side { along, .. }) | FaceId::Edge(Edge { along, .. }) = &mut self {
+            *along = path.map(str::to_string);
+        }
+        self
+    }
 }
 
 /// A point of a face, in the project, mm: where it is; the face's normal there, of unit length, out of the form's solid (on a
@@ -175,8 +224,9 @@ impl Face {
     /// The face's point at surface coordinates `u` and `v`, each from 0 to 1. A side's u runs along the piece that makes it,
     /// the way its curve is drawn whichever way the profile's chain runs it (a loaded profile's edge, the way its loop is
     /// loaded), 0 at the piece's start and 1 at its end, by the profile's own parameter; its v from the form's
-    /// start to its end (base to top, first profile to last, the path's start to its end, the start angle to the end one),
-    /// evenly over the rows the form is built of. An end's or a surface's u and v run across the box of its outline seen square
+    /// start to its end (base to top, first profile to last, the path's start to its end, the start angle to the end one), or
+    /// on a sweep along a path of several curves, from the start to the end of the one its side runs along, evenly over the
+    /// rows the form is built of. An end's or a surface's u and v run across the box of its outline seen square
     /// to it, u along the family's X as it lies in the face: a place of the box that isn't on the face is refused.
     pub fn at(&self, u: f64, v: f64) -> Result<FacePoint, FaceError> {
         if !(0. ..=1.).contains(&u) || !(0. ..=1.).contains(&v) {
@@ -414,8 +464,7 @@ impl Kind {
     /// What its two ends are called; a patch's one face is its first.
     fn ends(self) -> [FaceId; 2] {
         match self {
-            Kind::Extrusion => [FaceId::Base, FaceId::Top],
-            Kind::Patch => [FaceId::Surface, FaceId::Surface],
+            Kind::Patch => [FaceId::All, FaceId::All],
             _ => [FaceId::Start, FaceId::End],
         }
     }
@@ -431,7 +480,7 @@ impl Kind {
     /// Why a form of this kind has no ends now.
     fn endless(self) -> &'static str {
         match self {
-            Kind::Extrusion => "an open profile extrudes to a surface, which has no base or top",
+            Kind::Extrusion => "an open profile extrudes to a surface, which has no start or end",
             Kind::Loft => "open profiles loft to a surface, which has no start or end",
             Kind::Sweep => "a sweep along a closed path, or of an open section, has no start or end",
             Kind::Patch => "a patch is one surface",
@@ -449,7 +498,7 @@ enum Key {
 }
 
 /// How a form's sides are named: by the curves of the chain its profile is joined from, each span of the joined curve by the
-/// curve it comes from; or by a loaded profile's edges.
+/// curve it comes from; or by a loaded profile's edges, numbered through its loops as loaded.
 enum Namer<'a> {
     Chain {
         ids: &'a [String],
@@ -460,6 +509,8 @@ enum Namer<'a> {
     },
     Loaded {
         profile: &'a str,
+        /// How many edges each of its loops has, as loaded.
+        sizes: Vec<usize>,
     },
 }
 
@@ -467,6 +518,10 @@ impl<'a> Namer<'a> {
     fn chain(ids: &'a [String], (curve, sources): (Curve, Vec<Source>), definition: &'a Definition) -> Namer<'a> {
         let nodes = ids.iter().map(|id| definition.nodes.iter().find(|n| &n.id == id)).collect();
         Namer::Chain { ids, nodes, sources, whole: curve.spline || curve.bezier }
+    }
+
+    fn loaded(profile: &'a str, rings: &[Vec<[f64; 2]>]) -> Namer<'a> {
+        Namer::Loaded { profile, sizes: rings.iter().map(Vec::len).collect() }
     }
 
     /// What makes the side a strip of grid `grid` along span `span` of the profile is in.
@@ -490,7 +545,7 @@ impl<'a> Namer<'a> {
         }
     }
 
-    /// The full name of the side `key` makes.
+    /// The full name of the side `key` makes, along no curve of a path.
     fn name(&self, key: Key) -> FaceId {
         match (self, key) {
             (Namer::Chain { ids, nodes, .. }, Key::Chain { curve, segment }) => {
@@ -500,58 +555,66 @@ impl<'a> Namer<'a> {
                     }
                     _ => None,
                 };
-                FaceId::Side(Piece::Curve(CurvePiece { curve: ids.get(curve).cloned().unwrap_or_default(), between }))
+                FaceId::Side(Side { side: ids.get(curve).cloned().unwrap_or_default(), between, along: None })
             }
-            (Namer::Loaded { profile }, Key::Loaded { ring, edge }) => {
-                FaceId::Side(Piece::Loaded(LoadedEdge { profile: (*profile).to_string(), ring, edge }))
+            (Namer::Loaded { profile, sizes }, Key::Loaded { ring, edge }) => {
+                let place = sizes.iter().take(ring).sum::<usize>() + edge;
+                FaceId::Edge(Edge { edge: place, profile: Some((*profile).to_string()), along: None })
             }
-            _ => FaceId::Surface,
+            _ => FaceId::All,
         }
     }
 
-    /// Whether the side `key` makes answers to `piece`: a curve by its id, and by `between` when that is given (a polyline's
-    /// segment either way round, a line by its own two points); a loaded profile's edge by its profile, loop and number.
-    fn answers(&self, key: Key, piece: &Piece) -> bool {
-        match (self, key, piece) {
-            (Namer::Chain { ids, nodes, .. }, Key::Chain { curve, .. }, Piece::Curve(asked)) => {
-                if ids.get(curve) != Some(&asked.curve) {
+    /// Whether the side `key` makes answers to `name`, whatever path curve that names: a curve by its id, and by `between`
+    /// when that is given (a polyline's segment either way round, a line by its own two points); a loaded profile's edge by its
+    /// place, and by its profile when that is given.
+    fn answers(&self, key: Key, name: &FaceId) -> bool {
+        match (self, key, name) {
+            (Namer::Chain { ids, nodes, .. }, Key::Chain { curve, .. }, FaceId::Side(asked)) => {
+                if ids.get(curve) != Some(&asked.side) {
                     return false;
                 }
                 let Some([a, b]) = &asked.between else { return true };
                 let ends = match (self.name(key), nodes.get(curve).copied().flatten()) {
-                    (FaceId::Side(Piece::Curve(CurvePiece { between: Some(pair), .. })), _) => pair,
+                    (FaceId::Side(Side { between: Some(pair), .. }), _) => pair,
                     (_, Some(Node { operation: Operation::Line { a: from, b: to }, .. })) => [from.clone(), to.clone()],
                     _ => return false,
                 };
                 (&ends[0] == a && &ends[1] == b) || (&ends[0] == b && &ends[1] == a)
             }
-            (Namer::Loaded { profile }, Key::Loaded { ring, edge }, Piece::Loaded(asked)) => {
-                asked.profile == *profile && asked.ring == ring && asked.edge == edge
+            (Namer::Loaded { profile, .. }, Key::Loaded { .. }, FaceId::Edge(asked)) => {
+                asked.profile.as_deref().is_none_or(|p| p == *profile)
+                    && matches!(self.name(key), FaceId::Edge(Edge { edge, .. }) if edge == asked.edge)
             }
             _ => false,
         }
     }
 }
 
-/// A side of a form: what makes it, its grid, the strips of the grid it covers, and the least of the profile's parameter along
-/// them.
+/// A side of a form: what makes it, its grid, the strips of the grid it covers, the least of the profile's parameter along
+/// them, and the row lines it spans, first to last (a line past the last row the first again, round a closed path); on a sweep
+/// along a chain of several curves, the curve of the path those rows run along (its place in the chain).
 struct SideOf {
     key: Key,
     grid: usize,
     strips: Vec<usize>,
     low: f64,
+    rows: (usize, usize),
+    along: Option<usize>,
 }
 
 /// A form's sides' grids and its ends.
 type Sides = (Vec<Grid>, [Option<End>; 2]);
 
-/// A form laid out again as its builder lays it: its kind, its sides' grids and ends, how its sides are named, and the curves
-/// of a loft's later profiles.
+/// A form laid out again as its builder lays it: its kind, its sides' grids and ends, how its sides are named, the curves of a
+/// loft's later profiles, and a sweep's path: its curves' ids and, when it has several, the rows along each ([`runs`]).
 struct Layout<'p> {
     kind: Kind,
     sides: Sides,
     namer: Namer<'p>,
     later: Vec<String>,
+    path: &'p [String],
+    runs: Vec<(usize, usize, usize)>,
 }
 
 /// A form of a placed component as its builder laid its mesh out, its faces named.
@@ -563,6 +626,8 @@ struct Built<'p> {
     ends: [Option<End>; 2],
     namer: Namer<'p>,
     later: Vec<String>,
+    /// A sweep's path, by its curves' ids; none for another form.
+    path: &'p [String],
     sides: Vec<SideOf>,
     /// What makes no face: a piece along a revolve's axis.
     faceless: Vec<Key>,
@@ -630,7 +695,7 @@ fn lay<'p>(placed: &'p Placed<'p>, node: &'p Node, mesh: &Mesh) -> Result<Layout
     let same = |laid: Laid| -> Result<Sides, String> {
         if laid.mesh == *mesh { Ok((laid.grids, laid.ends)) } else { Err("the form built again isn't the mesh drawn".into()) }
     };
-    let layout = |kind: Kind, sides: Sides, namer: Namer<'p>| Layout { kind, sides, namer, later: Vec::new() };
+    let layout = |kind: Kind, sides: Sides, namer: Namer<'p>| Layout { kind, sides, namer, later: Vec::new(), path: &[], runs: Vec::new() };
     Ok(match &node.operation {
         Operation::Patch { chain } => {
             let traced = chain::join_traced(chain.ids(), ev)?;
@@ -651,19 +716,22 @@ fn lay<'p>(placed: &'p Placed<'p>, node: &'p Node, mesh: &Mesh) -> Result<Layout
             let (Some(first), Some(traced)) = (profiles.first(), traced.into_iter().next()) else {
                 return Err("a loft has no profile".into());
             };
-            Layout { kind: Kind::Loft, sides, namer: Namer::chain(first.ids(), traced, definition), later }
+            Layout { kind: Kind::Loft, sides, namer: Namer::chain(first.ids(), traced, definition), later, path: &[], runs: Vec::new() }
         }
         Operation::Sweep { path, profile, section: None } => {
-            let c = chain::join(path.ids(), ev)?;
+            let (c, spans) = chain::join_traced(path.ids(), ev)?;
+            let stations = c.stations()?.len();
             let loaded = definition
                 .profiles
                 .iter()
                 .find(|p| &p.name == profile)
                 .ok_or_else(|| format!("profile `{}` isn't loaded into the family", shown(profile)))?;
-            layout(Kind::Sweep, swept(c.stations()?.len(), c.closed, &loaded.rings), Namer::Loaded { profile: profile.as_str() })
+            let mut l = layout(Kind::Sweep, swept(stations, c.closed, &loaded.rings), Namer::loaded(profile, &loaded.rings));
+            (l.path, l.runs) = (path.ids(), runs(path.ids(), &spans, stations, c.closed)?);
+            l
         }
         Operation::Sweep { path, section: Some(section), .. } => {
-            let c = chain::join(path.ids(), ev)?;
+            let (c, spans) = chain::join_traced(path.ids(), ev)?;
             let traced = chain::join_traced(section.ids(), ev)?;
             let stations = c.stations()?;
             let drawn = sweep::section(&stations, c.closed, &traced.0.samples(), traced.0.closed)?;
@@ -672,7 +740,9 @@ fn lay<'p>(placed: &'p Placed<'p>, node: &'p Node, mesh: &Mesh) -> Result<Layout
             } else {
                 (vec![swept_open(stations.len(), c.closed, drawn.len())], [None, None])
             };
-            layout(Kind::Sweep, sides, Namer::chain(section.ids(), traced, definition))
+            let mut l = layout(Kind::Sweep, sides, Namer::chain(section.ids(), traced, definition));
+            (l.path, l.runs) = (path.ids(), runs(path.ids(), &spans, stations.len(), c.closed)?);
+            l
         }
         Operation::Revolve { profile, axis, start, end } => {
             let Some(Evaluated::Curve { curve: line }) = ev.values.get(axis) else {
@@ -684,6 +754,28 @@ fn lay<'p>(placed: &'p Placed<'p>, node: &'p Node, mesh: &Mesh) -> Result<Layout
         }
         _ => return Err("it is no form".into()),
     })
+}
+
+/// The rows of a sweep along a path of several curves `ids` that run along each (none along one curve): each curve in turn as
+/// the path runs, its place among the ids and the row lines its spans (`spans`, what each span of the joined path comes from)
+/// run between, first to last. A sweep's rows are its path's stations, each span of the path a row of cells, round to the
+/// first again when `closed`.
+fn runs(ids: &[String], spans: &[Source], stations: usize, closed: bool) -> Result<Vec<(usize, usize, usize)>, String> {
+    if ids.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let cells = if closed { stations } else { stations.saturating_sub(1) };
+    if spans.len() != cells {
+        return Err("a sweep's path has other spans than its rows".into());
+    }
+    let mut out: Vec<(usize, usize, usize)> = Vec::new();
+    for (r, s) in spans.iter().enumerate() {
+        match out.last_mut() {
+            Some(run) if run.0 == s.curve => run.2 = r + 1,
+            _ => out.push((s.curve, r, r + 1)),
+        }
+    }
+    Ok(out)
 }
 
 /// Whether end `end`'s triangles have only its outline's vertices, as a sweep's flat caps do.
@@ -714,34 +806,43 @@ fn build<'p>(placed: &'p Placed<'p>, form: &'p str) -> Result<Built<'p>, FaceErr
     if appearance.visible == Some(Expr::Number(0.)) {
         return Err(placed.unbuilt(format!("form `{}` is hidden there: its Visible is off for the component's values", shown(form))));
     }
-    let Layout { kind, sides: (grids, ends), namer, later } = lay(placed, node, mesh).map_err(layout_error)?;
+    let Layout { kind, sides: (grids, ends), namer, later, path, runs: parts } = lay(placed, node, mesh).map_err(layout_error)?;
     check_layout(mesh, &grids, &ends).map_err(layout_error)?;
     if kind == Kind::Sweep && !ends.iter().flatten().all(|e| rim_only(mesh, e)) {
         return Err(layout_error("a sweep's end isn't laid out as its builder lays it"));
     }
-    // Each strip's side; a strip with no triangle in any row (along a revolve's axis) makes none.
+    // Each strip's side, one along each curve of a sweep's path of several; a strip with no triangle in any row (along a
+    // revolve's axis) makes none.
     let mut sides: Vec<SideOf> = Vec::new();
     let mut faceless: Vec<Key> = Vec::new();
     for (g, grid) in grids.iter().enumerate() {
+        let whole = [(None, 0, row_cells(grid))];
+        let along: Vec<(Option<usize>, usize, usize)> = parts.iter().map(|(k, a, b)| (Some(*k), *a, *b)).collect();
+        let along = if along.is_empty() { &whole[..] } else { &along[..] };
+        if along.iter().any(|(_, a, b)| a >= b || *b > row_cells(grid)) {
+            return Err(layout_error("a sweep's path runs along other rows than its grid has"));
+        }
         for (c, strip) in grid.strips.iter().enumerate() {
             let key = namer.key(g, strip.span).ok_or_else(|| layout_error("a strip of a side lies along no piece of the profile"))?;
-            if (0..row_cells(grid)).all(|r| cell(grid, r, c).iter().all(|t| degenerate(*t))) {
-                faceless.push(key);
-                continue;
-            }
-            let low = strip.from.min(strip.to);
-            match sides.iter_mut().find(|s| s.key == key && s.grid == g) {
-                Some(s) => {
-                    s.strips.push(c);
-                    s.low = s.low.min(low);
+            for &(run, first, last) in along {
+                if (first..last).all(|r| cell(grid, r, c).iter().all(|t| degenerate(*t))) {
+                    faceless.push(key);
+                    continue;
                 }
-                None => sides.push(SideOf { key, grid: g, strips: vec![c], low }),
+                let low = strip.from.min(strip.to);
+                match sides.iter_mut().find(|s| s.key == key && s.grid == g && s.along == run) {
+                    Some(s) => {
+                        s.strips.push(c);
+                        s.low = s.low.min(low);
+                    }
+                    None => sides.push(SideOf { key, grid: g, strips: vec![c], low, rows: (first, last), along: run }),
+                }
             }
         }
     }
-    sides.sort_by(|a, b| a.grid.cmp(&b.grid).then(a.low.total_cmp(&b.low)));
+    sides.sort_by(|a, b| a.grid.cmp(&b.grid).then(a.low.total_cmp(&b.low)).then(a.rows.0.cmp(&b.rows.0)));
     faceless.retain(|k| !sides.iter().any(|s| s.key == *k));
-    Ok(Built { form, kind, mesh, grids, ends, namer, later, sides, faceless })
+    Ok(Built { form, kind, mesh, grids, ends, namer, later, path, sides, faceless })
 }
 
 impl Built<'_> {
@@ -749,8 +850,23 @@ impl Built<'_> {
     fn names(&self) -> Vec<FaceId> {
         let ends = self.kind.ends();
         let mut out: Vec<FaceId> = (0..2).filter(|k| self.ends[*k].is_some()).map(|k| ends[k].clone()).collect();
-        out.extend(self.sides.iter().map(|s| self.namer.name(s.key)));
+        out.extend(self.sides.iter().map(|s| self.name(s)));
         out
+    }
+
+    /// Side `s`'s full name: along the curve of the path it runs along, on a sweep along several.
+    fn name(&self, s: &SideOf) -> FaceId {
+        self.namer.name(s.key).running(s.along.and_then(|k| self.path.get(k)).map(String::as_str))
+    }
+
+    /// Whether side `s` runs along path curve `along`, when a name says one: the curve its rows run along, or on a sweep along
+    /// one curve, that curve.
+    fn runs_along(&self, s: &SideOf, along: Option<&str>) -> bool {
+        match (along, s.along) {
+            (None, _) => true,
+            (Some(a), Some(k)) => self.path.get(k).is_some_and(|id| id == a),
+            (Some(a), None) => matches!(self.path, [one] if one == a),
+        }
     }
 
     fn missing(&self, why: String) -> FaceError {
@@ -759,31 +875,42 @@ impl Built<'_> {
 
     /// The face `name` finds; missing, or ambiguous, saying why.
     fn find(&self, name: &FaceId) -> Result<Found<'_>, FaceError> {
-        let FaceId::Side(piece) = name else {
+        if !matches!(name, FaceId::Side(_) | FaceId::Edge(_)) {
             return self.find_end(name);
-        };
-        let found: Vec<&SideOf> = self.sides.iter().filter(|s| self.namer.answers(s.key, piece)).collect();
+        }
+        let named: Vec<&SideOf> = self.sides.iter().filter(|s| self.namer.answers(s.key, name)).collect();
+        let found: Vec<&SideOf> = named.iter().copied().filter(|s| self.runs_along(s, name.along())).collect();
         match found.as_slice() {
             [one] => Ok(Found::Side(one)),
-            [] => Err(self.missing(self.why_none(piece))),
+            [] if named.is_empty() => Err(self.missing(self.why_none(name))),
+            [] => Err(self.missing(self.why_not_along(name.along().unwrap_or_default()))),
             many => Err(FaceError::Ambiguous {
                 reason: format!(
                     "form `{}`: {} sides answer to {}; name one by its full name",
                     shown(self.form),
                     many.len(),
-                    describe(piece)
+                    describe(name)
                 ),
-                candidates: many.iter().map(|s| self.namer.name(s.key)).collect(),
+                candidates: many.iter().map(|s| self.name(s)).collect(),
             }),
         }
     }
 
+    /// Why no side of those a name finds runs along path curve `along`.
+    fn why_not_along(&self, along: &str) -> String {
+        if self.path.is_empty() {
+            return format!("`along` names a curve of a sweep's path, and {} has none: name the side without it", self.kind.called());
+        }
+        let path: Vec<String> = self.path.iter().take(8).map(|id| format!("`{}`", shown(id))).collect();
+        format!("`{}` is no curve of its path now: it runs along {}", shown(along), path.join(", "))
+    }
+
     fn find_end(&self, name: &FaceId) -> Result<Found<'_>, FaceError> {
         let ends = self.kind.ends();
-        let k = if self.kind == Kind::Patch { (name == &FaceId::Surface).then_some(0) } else { (0..2).find(|k| &ends[*k] == name) };
+        let k = if self.kind == Kind::Patch { (name == &FaceId::All).then_some(0) } else { (0..2).find(|k| &ends[*k] == name) };
         let Some(k) = k else {
             let names = if self.kind == Kind::Patch {
-                "its one face is `surface`".to_string()
+                "its one face is `all`".to_string()
             } else {
                 format!("its ends are `{}` and `{}`", word(&ends[0]), word(&ends[1]))
             };
@@ -795,44 +922,48 @@ impl Built<'_> {
         }
     }
 
-    /// Why no side answers to `piece`, and what to name instead.
-    fn why_none(&self, piece: &Piece) -> String {
-        match (&self.namer, piece) {
-            (Namer::Chain { ids, nodes, .. }, Piece::Curve(asked)) => {
-                let Some(k) = ids.iter().position(|id| *id == asked.curve) else {
-                    if self.later.contains(&asked.curve) {
+    /// Why no side answers to `name`, and what to name instead.
+    fn why_none(&self, name: &FaceId) -> String {
+        match (&self.namer, name) {
+            (Namer::Chain { ids, nodes, .. }, FaceId::Side(asked)) => {
+                let Some(k) = ids.iter().position(|id| *id == asked.side) else {
+                    if self.later.contains(&asked.side) {
                         return format!(
                             "`{}` is in a later profile of the loft, whose sides are named by the curves of its first",
-                            shown(&asked.curve)
+                            shown(&asked.side)
                         );
                     }
-                    return format!("`{}` is no curve of its profile now", shown(&asked.curve));
+                    return format!("`{}` is no curve of its profile now", shown(&asked.side));
                 };
                 if self.faceless.iter().any(|f| matches!(f, Key::Chain { curve, .. } if *curve == k)) {
-                    return format!("`{}` lies along the revolve's axis and turns into no face", shown(&asked.curve));
+                    return format!("`{}` lies along the revolve's axis and turns into no face", shown(&asked.side));
                 }
                 match (nodes.get(k).copied().flatten(), &asked.between) {
                     (Some(Node { operation: Operation::Polyline { .. }, .. }), Some([a, b])) => {
-                        format!("`{}` has no segment between `{}` and `{}` now", shown(&asked.curve), shown(a), shown(b))
+                        format!("`{}` has no segment between `{}` and `{}` now", shown(&asked.side), shown(a), shown(b))
                     }
                     (Some(Node { operation: Operation::Line { a, b }, .. }), Some(_)) => {
-                        format!("`{}` runs between `{}` and `{}`: name it alone, or by those two", shown(&asked.curve), shown(a), shown(b))
+                        format!("`{}` runs between `{}` and `{}`: name it alone, or by those two", shown(&asked.side), shown(a), shown(b))
                     }
-                    (_, Some(_)) => format!("`{}` makes one side: name it without `between`", shown(&asked.curve)),
-                    _ => format!("`{}` makes no side of it now", shown(&asked.curve)),
+                    (_, Some(_)) => format!("`{}` makes one side: name it without `between`", shown(&asked.side)),
+                    _ => format!("`{}` makes no side of it now", shown(&asked.side)),
                 }
             }
-            (Namer::Loaded { profile }, Piece::Loaded(asked)) if asked.profile != *profile => {
-                format!("it sweeps profile `{}`, not `{}`", shown(profile), shown(&asked.profile))
+            (Namer::Loaded { profile, .. }, FaceId::Edge(Edge { profile: Some(asked), .. })) if asked != profile => {
+                format!("it sweeps profile `{}`, not `{}`", shown(profile), shown(asked))
             }
-            (Namer::Loaded { profile }, Piece::Loaded(asked)) => {
-                format!("profile `{}` has no edge {} in its loop {} now", shown(profile), asked.edge, asked.ring)
-            }
-            (Namer::Loaded { profile }, Piece::Curve(_)) => {
-                format!("it sweeps the loaded profile `{}`: name a side by its loop and edge (`ring` and `edge`)", shown(profile))
-            }
-            (Namer::Chain { .. }, Piece::Loaded(_)) => {
-                format!("{} of the family's curves: name a side by the curve that makes it (`curve`)", self.kind.called())
+            (Namer::Loaded { profile, sizes }, FaceId::Edge(asked)) => format!(
+                "profile `{}` has {} edges, numbered from 0 through its loops as loaded: it has no edge {} now",
+                shown(profile),
+                sizes.iter().sum::<usize>(),
+                asked.edge
+            ),
+            (Namer::Loaded { profile, .. }, _) => format!(
+                "it sweeps the loaded profile `{}`, whose points have no ids: name a side by its edge's place (`{{\"edge\": e}}`)",
+                shown(profile)
+            ),
+            (Namer::Chain { .. }, _) => {
+                format!("{} of the family's curves: name a side by the curve that makes it (`{{\"side\": id}}`)", self.kind.called())
             }
         }
     }
@@ -840,22 +971,27 @@ impl Built<'_> {
 
 fn word(name: &FaceId) -> &'static str {
     match name {
-        FaceId::Base => "base",
-        FaceId::Top => "top",
         FaceId::Start => "start",
         FaceId::End => "end",
-        FaceId::Surface => "surface",
+        FaceId::All => "all",
         FaceId::Side(_) => "side",
+        FaceId::Edge(_) => "edge",
     }
 }
 
-fn describe(piece: &Piece) -> String {
-    match piece {
-        Piece::Curve(CurvePiece { curve, between: None }) => format!("`{}`", shown(curve)),
-        Piece::Curve(CurvePiece { curve, between: Some([a, b]) }) => {
-            format!("`{}` between `{}` and `{}`", shown(curve), shown(a), shown(b))
+/// A side's or an edge's name, for a message.
+fn describe(name: &FaceId) -> String {
+    let along = |a: &Option<String>| a.as_deref().map(|a| format!(" along `{}`", shown(a))).unwrap_or_default();
+    match name {
+        FaceId::Side(Side { side, between: None, along: a }) => format!("`{}`{}", shown(side), along(a)),
+        FaceId::Side(Side { side, between: Some([x, y]), along: a }) => {
+            format!("`{}` between `{}` and `{}`{}", shown(side), shown(x), shown(y), along(a))
         }
-        Piece::Loaded(e) => format!("edge {} of loop {} of profile `{}`", e.edge, e.ring, shown(&e.profile)),
+        FaceId::Edge(Edge { edge, profile, along: a }) => {
+            let of = profile.as_deref().map(|p| format!(" of profile `{}`", shown(p))).unwrap_or_default();
+            format!("edge {edge}{of}{}", along(a))
+        }
+        other => format!("`{}`", word(other)),
     }
 }
 
@@ -924,10 +1060,20 @@ struct Band {
 /// Where a face's points are, in the family's axes.
 #[derive(Clone, Debug, PartialEq)]
 enum Shape {
-    /// A side: the mesh's vertices, its grid's rows (running round to the first when `around`) of `columns` columns, and its
-    /// strips, from its piece's start along the profile (`t0`) to its end (`t1`); `flip` when the profile runs its curve the
-    /// other way from the way it was drawn, so u still runs along the curve as drawn.
-    Side { vertices: Vec<P3>, rows: Vec<Vec<usize>>, around: bool, columns: usize, bands: Vec<Band>, t0: f64, t1: f64, flip: bool },
+    /// A side: the mesh's vertices, its grid's rows of `columns` columns, the row lines it spans (`first` to `last`, a line past
+    /// the last row the first again), and its strips, from its piece's start along the profile (`t0`) to its end (`t1`);
+    /// `flip` when the profile runs its curve the other way from the way it was drawn, so u still runs along the curve as drawn.
+    Side {
+        vertices: Vec<P3>,
+        rows: Vec<Vec<usize>>,
+        first: usize,
+        last: usize,
+        columns: usize,
+        bands: Vec<Band>,
+        t0: f64,
+        t1: f64,
+        flip: bool,
+    },
     /// An end or a surface: its triangles as the mesh winds them, the frame of its plane (its normal, X the family's as it lies
     /// in the face) and the box of its outline in that frame.
     End { tris: Vec<[P3; 3]>, frame: Frame, lo: [f64; 2], hi: [f64; 2] },
@@ -949,7 +1095,10 @@ fn wound(mesh: &Mesh) -> HashMap<[usize; 3], [usize; 3]> {
 fn side_shape(built: &Built, side: &SideOf) -> Result<(Shape, Vec<Vec<usize>>), FaceError> {
     let grid = built.grids.get(side.grid).ok_or_else(|| layout_error("a side's grid is missing"))?;
     let wound = wound(built.mesh);
-    let (columns, rows) = (grid.rows[0].len(), grid.rows.len());
+    let (columns, rows, (first, last)) = (grid.rows[0].len(), grid.rows.len(), side.rows);
+    if last <= first || last > row_cells(grid) {
+        return Err(layout_error("a side spans no rows of its grid"));
+    }
     let mut bands = Vec::with_capacity(side.strips.len());
     for &c in &side.strips {
         let strip = grid.strips[c];
@@ -984,30 +1133,34 @@ fn side_shape(built: &Built, side: &SideOf) -> Result<(Shape, Vec<Vec<usize>>), 
         }
         lines.push(high);
     }
-    let along = |row: usize, cols: &[usize]| -> Vec<usize> { cols.iter().map(|c| grid.rows[row][*c]).collect() };
-    let up = |column: usize| -> Vec<usize> { grid.rows.iter().map(|r| r[column]).collect() };
-    let (first, last) = (lines[0], lines[lines.len() - 1]);
+    // Its row lines first to last, a line past the last row the first again.
+    let along = |line: usize, cols: &[usize]| -> Vec<usize> { cols.iter().map(|c| grid.rows[line % rows][*c]).collect() };
+    let up = |column: usize| -> Vec<usize> { (first..=last).map(|line| grid.rows[line % rows][column]).collect() };
+    let (low, high) = (lines[0], lines[lines.len() - 1]);
     let whole = grid.round && side.strips.len() == grid.strips.len();
-    let loops = match (whole, grid.around) {
+    let lines_up = last - first + 1;
+    let loops = match (whole, last - first == rows) {
         // Along its first row, up its last line, back along its last row and down its first line.
         (false, false) => {
-            let (rising, falling) = (up(last), up(first));
-            let mut l = along(0, &lines);
-            l.extend_from_slice(&rising[1..rows - 1]);
-            l.extend(along(rows - 1, &lines).into_iter().rev());
-            l.extend(falling[1..rows - 1].iter().rev());
+            let (rising, falling) = (up(high), up(low));
+            let mut l = along(first, &lines);
+            l.extend_from_slice(&rising[1..lines_up - 1]);
+            l.extend(along(last, &lines).into_iter().rev());
+            l.extend(falling[1..lines_up - 1].iter().rev());
             vec![l]
         }
         // Round the profile: its first row and its last.
-        (true, false) => vec![along(0, &lines[..lines.len() - 1]), along(rows - 1, &lines[..lines.len() - 1])],
-        // Round the rows: its first line and its last.
-        (false, true) => vec![up(first), up(last)],
+        (true, false) => vec![along(first, &lines[..lines.len() - 1]), along(last, &lines[..lines.len() - 1])],
+        // Round the rows: its first line and its last, each once round.
+        (false, true) => {
+            let round = |column: usize| -> Vec<usize> { (first..last).map(|line| grid.rows[line % rows][column]).collect() };
+            vec![round(low), round(high)]
+        }
         (true, true) => Vec::new(),
     };
     // Every strip of a side lies along the one curve that makes it.
     let flip = side.strips.first().is_some_and(|c| built.namer.reversed(grid.strips[*c].span));
-    let shape =
-        Shape::Side { vertices: built.mesh.vertices.clone(), rows: grid.rows.clone(), around: grid.around, columns, bands, t0, t1, flip };
+    let shape = Shape::Side { vertices: built.mesh.vertices.clone(), rows: grid.rows.clone(), first, last, columns, bands, t0, t1, flip };
     Ok((shape, loops))
 }
 
@@ -1052,7 +1205,7 @@ impl Shape {
     /// The point at (u, v), the normal there and the way u runs, in the family's axes.
     fn at(&self, u: f64, v: f64) -> Result<(P3, P3, P3), FaceError> {
         match self {
-            Shape::Side { vertices, rows, around, columns, bands, t0, t1, flip } => {
+            Shape::Side { vertices, rows, first, last, columns, bands, t0, t1, flip } => {
                 let fault = || layout_error("a side's cell has no triangle there");
                 let t = if *flip { t1 - u * (t1 - t0) } else { t0 + u * (t1 - t0) };
                 let band = bands
@@ -1061,12 +1214,14 @@ impl Shape {
                     .or(bands.last())
                     .ok_or_else(fault)?;
                 let s = ((t - band.from) / (band.to - band.from)).clamp(0., 1.);
-                let lines = if *around { rows.len() + 1 } else { rows.len() };
-                let q = v * (lines - 1) as f64;
-                let r = (q.floor() as usize).min(lines - 2);
+                if rows.is_empty() || *columns == 0 || last <= first {
+                    return Err(fault());
+                }
+                let q = *first as f64 + v * (last - first) as f64;
+                let r = (q.floor() as usize).min(last - 1).max(*first);
                 let w = (q - r as f64).clamp(0., 1.);
-                let (r2, c2) = ((r + 1) % rows.len(), (band.column + 1) % columns);
-                let [a, b, c, d] = [rows[r][band.column], rows[r][c2], rows[r2][c2], rows[r2][band.column]].map(|i| vertices[i]);
+                let (r1, r2, c2) = (r % rows.len(), (r + 1) % rows.len(), (band.column + 1) % columns);
+                let [a, b, c, d] = [rows[r1][band.column], rows[r1][c2], rows[r2][c2], rows[r2][band.column]].map(|i| vertices[i]);
                 // As the mesh splits the cell: abc where s is at least w, acd where it is less.
                 let upper = s >= w;
                 let point = if upper {

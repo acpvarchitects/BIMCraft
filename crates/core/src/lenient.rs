@@ -15,9 +15,9 @@ use std::cell::RefCell;
 
 type Error = serde_json::Error;
 
-/// How a type that is a word or a map of fixed keys (as a side's piece of a face's name is: `{"curve": "l1"}`) lets a file
-/// read kindly see into it: it reads itself as a newtype struct named this and its keys, comma-separated
-/// (`"bimcraft-keyed:curve,between"`), then reads what that hands it as it likes (`deserialize_any`). serde_json hands it the value
+/// How a type that is a word or a map of fixed keys (as a face's name is: `"start"`, or `{"side": "l1"}`) lets a file read
+/// kindly see into it: it reads itself as a newtype struct named this and its keys, comma-separated
+/// (`"bimcraft-keyed:side,along"`), then reads what that hands it as it likes (`deserialize_any`). serde_json hands it the value
 /// as it is, so a command reads it as strictly as ever; the walk here hands it a map with only those keys, noting any other.
 pub const KEYED: &str = "bimcraft-keyed:";
 
