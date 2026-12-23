@@ -176,7 +176,7 @@ pub(super) struct Axes {
 
 impl Axes {
     /// Profile point `q` where this station puts it: stretched across a turn, so the two pieces meet as a mitre.
-    fn place(&self, q: P2) -> P3 {
+    pub(super) fn place(&self, q: P2) -> P3 {
         let p = add(add(self.origin, mul(self.x, q.0)), mul(self.y, q.1));
         match self.turn {
             Some(b) => add(p, mul(b, dot(sub(p, self.origin), b) * (self.wider - 1.))),
@@ -189,10 +189,20 @@ impl Axes {
 /// stands its profile in at each station: square to the path (halfway round a turn, widened across the turn so the two pieces
 /// meet as a mitre), its y along the up laid square to the path ([`ups`]) and its x across, x = y × along.
 pub(super) fn axes(stations: &[(P3, P3)], closed: bool) -> Result<Vec<Axes>, String> {
+    axes_named(stations, closed, None)
+}
+
+/// As [`axes`], the path's faults said of `rail` (as "The swept blend's rail") and the point where each is, when it is given;
+/// else of "A sweep's path", as [`axes`] says them.
+pub(super) fn axes_named(stations: &[(P3, P3)], closed: bool, rail: Option<&str>) -> Result<Vec<Axes>, String> {
     let n = stations.len();
     if n < 2 || (closed && n < 3) {
         return Err("A sweep's path needs two points, or three when it is closed".into());
     }
+    let fault = |what: &str, k: usize| match rail {
+        Some(rail) => format!("{rail} {what} at {}", super::chain::place(stations[k].0)),
+        None => format!("A sweep's path {what}"),
+    };
     // Each station's origin, the way the path runs there (halfway round a turn), the way across the turn and how much wider
     // the profile is there.
     let mut runs: Vec<(P3, P3, Option<P3>, f64)> = Vec::with_capacity(n);
@@ -200,15 +210,15 @@ pub(super) fn axes(stations: &[(P3, P3)], closed: bool) -> Result<Vec<Axes>, Str
         let p = stations[k].0;
         let prev = if k > 0 { Some(k - 1) } else { closed.then_some(n - 1) };
         let next = if k + 1 < n { Some(k + 1) } else { closed.then_some(0) };
-        let towards = |q: usize| unit(sub(p, stations[q].0)).map_err(|_| "A sweep's path has a zero-length segment".to_string());
+        let towards = |q: usize| unit(sub(p, stations[q].0)).map_err(|_| fault("has a zero-length segment", k));
         let d0 = prev.map(&towards).transpose()?;
         let d1 = next.map(|q| towards(q).map(|d| mul(d, -1.))).transpose()?;
         let (along, across_turn, wider) = match (d0, d1) {
             (Some(a), Some(b)) => {
-                let along = unit(add(a, b)).map_err(|_| "A sweep's path turns back on itself".to_string())?;
+                let along = unit(add(a, b)).map_err(|_| fault("turns back on itself", k))?;
                 let c = dot(a, along);
                 if c < MITRE_MIN {
-                    return Err("A sweep's path turns too sharply to be mitred: keep each turn under about 157 degrees".into());
+                    return Err(format!("{}: keep each turn under about 157 degrees", fault("turns too sharply to be mitred", k)));
                 }
                 (along, unit(sub(b, a)).ok(), 1. / c)
             }
@@ -326,6 +336,30 @@ pub fn sweep_open(stations: &[(P3, P3)], closed: bool, line: &[[f64; 2]]) -> Res
 /// of its size across it (about three degrees).
 const SQUARE_TOL: f64 = 0.05;
 
+/// Where a section drawn in the family is read ([`section_of`]): the point of the station of the path whose axes it is read in
+/// (the nearer end of its piece), and the axes, its x across the path and its y up it, square to the piece of the path it is
+/// drawn square to; that piece, the way it runs, and the section's foot on it: the point of the piece nearest the section's
+/// middle, `t` of the way along it (0 to 1).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Reading {
+    pub origin: P3,
+    pub x: P3,
+    pub y: P3,
+    pub piece: usize,
+    pub way: P3,
+    pub t: f64,
+    pub foot: P3,
+}
+
+impl Reading {
+    /// Section point `q` where these axes put it: on the plane through `origin` square to the piece it was read on. The
+    /// section's points [across, up] are the same from the station and from its foot, both on the piece, so with `origin` its
+    /// foot it is where it was drawn; with `origin` the station's point, moved along the piece to the station.
+    pub(super) fn place(&self, q: P2) -> P3 {
+        add(add(self.origin, mul(self.x, q.0)), mul(self.y, q.1))
+    }
+}
+
 /// Section `points`, drawn in the family (a loop, or an open line when not `closed`), as the profile of a sweep along a path
 /// through `stations` (round to the first when `closed_path`): its points [x across, y up] in the axes the sweep stands its
 /// profile in where the path comes nearest the section's middle. On a piece of the path that is the nearer end's station, its
@@ -334,23 +368,22 @@ const SQUARE_TOL: f64 = 0.05;
 /// drawn square to the path there, or breaks a profile's rules (a loop of 3 to
 /// [`MAX_RING_POINTS`] points enclosing an area and not crossing itself; a line of 2 to as many that doesn't cross itself).
 pub(super) fn section(stations: &[(P3, P3)], closed_path: bool, points: &[P3], closed: bool) -> Result<Vec<[f64; 2]>, String> {
-    let least = if closed { 3 } else { 2 };
-    if points.len() > MAX_RING_POINTS {
-        return Err(format!(
-            "The section is drawn with {} points, and a sweep's section has at most {MAX_RING_POINTS}: draw it with fewer curves, \
-             or simpler ones",
-            points.len()
-        ));
-    }
-    if points.len() < least {
-        return Err(format!("The section has {} points: draw it with {least} or more", points.len()));
-    }
-    if points.iter().flatten().any(|v| !v.is_finite()) {
-        return Err("The section has a point that is not a number".into());
-    }
+    section_of("The section", stations, closed_path, points, closed).map(|(drawn, _)| drawn)
+}
+
+/// As [`section`], the messages naming the section as `who`, with where it was read: the station whose axes it is read in, the
+/// axes, and its foot on the path.
+pub(super) fn section_of(
+    who: &str,
+    stations: &[(P3, P3)],
+    closed_path: bool,
+    points: &[P3],
+    closed: bool,
+) -> Result<(Vec<[f64; 2]>, Reading), String> {
+    drawn_with(who, points, closed)?;
     let axes = axes(stations, closed_path)?;
     let n = stations.len();
-    let middle = mul(points.iter().copied().fold([0.; 3], add), 1. / points.len() as f64);
+    let middle = middle_of(points);
     // Each piece of the path, how far along it the point nearest the section's middle is, and how far that is from the middle.
     let pieces: Vec<(usize, f64, f64)> = (0..if closed_path { n } else { n - 1 })
         .map(|k| {
@@ -364,38 +397,6 @@ pub(super) fn section(stations: &[(P3, P3)], closed_path: bool, points: &[P3], c
     let Some(closest) = pieces.iter().map(|p| p.2).min_by(f64::total_cmp) else {
         return Err("A sweep's path needs two points".into());
     };
-    // The section read on piece `k`, `t` along it: its points [across, up] and whether it is square to the piece; else why not.
-    let read = |k: usize, t: f64| -> Result<Vec<[f64; 2]>, String> {
-        let station = if t <= 0.5 { k } else { (k + 1) % n };
-        let Some(here) = axes.get(station) else {
-            return Err("A sweep's path needs two points".into());
-        };
-        let way = unit(sub(stations[(k + 1) % n].0, stations[k].0)).unwrap_or(here.along);
-        let y = carry(here.y, here.along, way);
-        let x = cross(y, way);
-        let mut drawn = Vec::with_capacity(points.len());
-        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-        for p in points {
-            let r = sub(*p, here.origin);
-            drawn.push([dot(r, x), dot(r, y)]);
-            let h = dot(r, way);
-            (low, high) = (low.min(h), high.max(h));
-        }
-        let (lo, hi) = drawn.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), q| {
-            ([lo[0].min(q[0]), lo[1].min(q[1])], [hi[0].max(q[0]), hi[1].max(q[1])])
-        });
-        let size = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
-        let spread = high - low;
-        if !size.is_finite() || !spread.is_finite() || size <= EPS || spread > SQUARE_TOL * size {
-            return Err(format!(
-                "The section isn't square to the rail where it is drawn: its points spread {} mm along the rail, across a size of \
-                 {} mm. Draw it on a plane square to the rail",
-                round(spread),
-                round(size)
-            ));
-        }
-        Ok(drawn)
-    };
     // The nearest piece; near a turn of the path, the pieces that pass within the section's own reach of its middle, nearest first,
     // and of those the first the section is square to. So a section drawn at a turn may face either way, and a border drawn inside
     // a corner, its middle on the other leg, is read on the leg it is square to.
@@ -405,7 +406,7 @@ pub(super) fn section(stations: &[(P3, P3)], closed_path: bool, points: &[P3], c
     let mut why = None;
     let mut found = None;
     for (k, t, _) in near {
-        match read(k, t) {
+        match read_on(who, stations, &axes, points, k, t) {
             Ok(d) => {
                 found = Some(d);
                 break;
@@ -415,30 +416,120 @@ pub(super) fn section(stations: &[(P3, P3)], closed_path: bool, points: &[P3], c
             }
         }
     }
-    let drawn = match (found, why) {
+    let (drawn, reading) = match (found, why) {
         (Some(d), _) => d,
         (None, Some(e)) => return Err(e),
         (None, None) => return Err("A sweep's path needs two points".into()),
     };
+    profile_rules(who, &drawn, closed)?;
+    Ok((drawn, reading))
+}
+
+/// As [`section_of`], read on piece `k` of the path, `t` along it (0 to 1), whichever piece the section is nearest: a section at
+/// a turn of the path read on the piece it is meant to stand square to. Refused when it isn't square to that piece.
+pub(super) fn section_on(
+    who: &str,
+    stations: &[(P3, P3)],
+    closed_path: bool,
+    points: &[P3],
+    closed: bool,
+    k: usize,
+    t: f64,
+) -> Result<(Vec<[f64; 2]>, Reading), String> {
+    drawn_with(who, points, closed)?;
+    let axes = axes(stations, closed_path)?;
+    if k >= if closed_path { stations.len() } else { stations.len() - 1 } {
+        return Err(format!("{who} is read on a piece the path doesn't have"));
+    }
+    let (drawn, reading) = read_on(who, stations, &axes, points, k, t.clamp(0., 1.))?;
+    profile_rules(who, &drawn, closed)?;
+    Ok((drawn, reading))
+}
+
+/// The middle of `points` (at least one): the mean of them.
+pub(super) fn middle_of(points: &[P3]) -> P3 {
+    mul(points.iter().copied().fold([0.; 3], add), 1. / points.len().max(1) as f64)
+}
+
+/// Whether a section named `who` is drawn with points enough and not too many (a loop when `closed`, else a line), all numbers.
+fn drawn_with(who: &str, points: &[P3], closed: bool) -> Result<(), String> {
+    let least = if closed { 3 } else { 2 };
+    if points.len() > MAX_RING_POINTS {
+        return Err(format!(
+            "{who} is drawn with {} points, and a sweep's section has at most {MAX_RING_POINTS}: draw it with fewer curves, or \
+             simpler ones",
+            points.len()
+        ));
+    }
+    if points.len() < least {
+        return Err(format!("{who} has {} points: draw it with {least} or more", points.len()));
+    }
+    if points.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(format!("{who} has a point that is not a number"));
+    }
+    Ok(())
+}
+
+/// Section `points` read on piece `k` of a path through `stations` (`axes` its sweep's), `t` along it: in the axes of the
+/// station at the piece's nearer end, its up carried onto the way the piece runs ([`carry`]), as the piece sees its ends, so a
+/// section drawn anywhere along a straight piece reads the same. Its points [across, up] and where it was read, its foot `t`
+/// along the piece, when it is square to the piece; else why not.
+fn read_on(who: &str, stations: &[(P3, P3)], axes: &[Axes], points: &[P3], k: usize, t: f64) -> Result<(Vec<[f64; 2]>, Reading), String> {
+    let n = stations.len();
+    let station = if t <= 0.5 { k } else { (k + 1) % n };
+    let (Some(here), Some(a), Some(b)) = (axes.get(station), stations.get(k), stations.get((k + 1) % n)) else {
+        return Err("A sweep's path needs two points".into());
+    };
+    let (a, b) = (a.0, b.0);
+    let way = unit(sub(b, a)).unwrap_or(here.along);
+    let y = carry(here.y, here.along, way);
+    let x = cross(y, way);
+    let mut drawn = Vec::with_capacity(points.len());
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in points {
+        let r = sub(*p, here.origin);
+        drawn.push([dot(r, x), dot(r, y)]);
+        let h = dot(r, way);
+        (low, high) = (low.min(h), high.max(h));
+    }
+    let (lo, hi) = drawn.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), q| {
+        ([lo[0].min(q[0]), lo[1].min(q[1])], [hi[0].max(q[0]), hi[1].max(q[1])])
+    });
+    let size = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+    let spread = high - low;
+    if !size.is_finite() || !spread.is_finite() || size <= EPS || spread > SQUARE_TOL * size {
+        return Err(format!(
+            "{who} isn't square to the rail where it is drawn: its points spread {} mm along the rail, across a size of {} mm. \
+             Draw it on a plane square to the rail",
+            round(spread),
+            round(size)
+        ));
+    }
+    let foot = add(a, mul(sub(b, a), t));
+    Ok((drawn, Reading { origin: here.origin, x, y, piece: k, way, t, foot }))
+}
+
+/// A profile's rules for section `drawn`, named `who`: a loop's ([`check_rings`]) when `closed`, else a line's of points in
+/// range, of no segment of no length, that doesn't cross itself.
+fn profile_rules(who: &str, drawn: &[[f64; 2]], closed: bool) -> Result<(), String> {
     if closed {
-        check_rings("The section", std::slice::from_ref(&drawn))?;
-    } else {
-        if drawn.iter().flatten().any(|v| v.abs() > MAX_SIZE) {
-            return Err(format!("The section has a point more than {MAX_SIZE} mm from the rail"));
+        return check_rings(who, &[drawn.to_vec()]);
+    }
+    if drawn.iter().flatten().any(|v| v.abs() > MAX_SIZE) {
+        return Err(format!("{who} has a point more than {MAX_SIZE} mm from the rail"));
+    }
+    let segments: Vec<(P2, P2)> = drawn.windows(2).map(|w| (P2(w[0][0], w[0][1]), P2(w[1][0], w[1][1]))).collect();
+    for (i, &(a, b)) in segments.iter().enumerate() {
+        if (b - a).length() < EPS {
+            return Err(format!("{who} has a segment of no length seen along the rail"));
         }
-        let segments: Vec<(P2, P2)> = drawn.windows(2).map(|w| (P2(w[0][0], w[0][1]), P2(w[1][0], w[1][1]))).collect();
-        for (i, &(a, b)) in segments.iter().enumerate() {
-            if (b - a).length() < EPS {
-                return Err("The section has a segment of no length seen along the rail".into());
-            }
-            for &(c, d) in segments.iter().skip(i + 2) {
-                if segments_meet(a, b, c, d) {
-                    return Err("The section crosses itself: draw it as a line that doesn't".into());
-                }
+        for &(c, d) in segments.iter().skip(i + 2) {
+            if segments_meet(a, b, c, d) {
+                return Err(format!("{who} crosses itself: draw it as a line that doesn't"));
             }
         }
     }
-    Ok(drawn)
+    Ok(())
 }
 
 /// A length for a message, to the tenth of a millimetre.

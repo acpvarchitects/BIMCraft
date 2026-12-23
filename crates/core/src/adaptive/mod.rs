@@ -1,5 +1,8 @@
 //! Adaptive family definitions and instance placements. No graph UI: every relationship is explicit data.
 //! Frames are right-handed; coordinates are millimetres, rotations degrees. Failed nodes retain valid upstream results.
+mod blend;
+#[cfg(test)]
+pub(crate) mod blend_tests;
 pub mod chain;
 #[cfg(test)]
 mod chain_tests;
@@ -390,6 +393,14 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         section: Option<Chain>,
     },
+    /// Two or more closed chains of curves (`sections`) drawn in the family square to the open chain `path` (the rail), the
+    /// form blending from each to the next along it, as Revit's Swept Blend ([`blend`]): each read where it is drawn, as a
+    /// sweep reads its section, and taken in the order they stand along the rail, whatever order they are listed in; both
+    /// ends capped, a solid.
+    SweptBlend {
+        path: Chain,
+        sections: Vec<Chain>,
+    },
     /// A chain of curves (`profile`) turned about a straight line of the family (`axis`: a line, or an open polyline of two
     /// points), as Revit's Revolve: from `start` to `end` degrees, right-handed about the axis run from its first point to its
     /// second, 0 where the profile is drawn; all the way round by default. Closed, a solid; open, a surface, or a solid when both
@@ -446,6 +457,9 @@ impl Node {
             Operation::Sweep { path, section, .. } => {
                 path.ids().iter().chain(section.iter().flat_map(|s| s.ids())).map(String::as_str).collect()
             }
+            Operation::SweptBlend { path, sections } => {
+                path.ids().iter().chain(sections.iter().flat_map(|s| s.ids())).map(String::as_str).collect()
+            }
             Operation::Loft { profiles } => profiles.iter().flat_map(|c| c.ids()).map(String::as_str).collect(),
             Operation::Revolve { profile, axis, .. } => {
                 profile.ids().iter().map(String::as_str).chain(std::iter::once(axis.as_str())).collect()
@@ -459,6 +473,7 @@ impl Node {
                 | Operation::Extrude { .. }
                 | Operation::Loft { .. }
                 | Operation::Sweep { .. }
+                | Operation::SweptBlend { .. }
                 | Operation::Revolve { .. }
         )
     }
@@ -1027,6 +1042,7 @@ impl Definition {
             let chains: Vec<&Chain> = match &node.operation {
                 Operation::Patch { chain } | Operation::Extrude { chain, .. } => vec![chain],
                 Operation::Sweep { path, section, .. } => std::iter::once(path).chain(section).collect(),
+                Operation::SweptBlend { path, sections } => std::iter::once(path).chain(sections).collect(),
                 Operation::Loft { profiles } => profiles.iter().collect(),
                 Operation::Revolve { profile, .. } => vec![profile],
                 _ => vec![],
@@ -1047,6 +1063,34 @@ impl Definition {
                     "Revolve `{}` has curve `{axis}` as both profile and axis: draw the axis apart from the profile",
                     node.id
                 ));
+            }
+            // A swept blend's sections, two or more (how many it may have at most is checked when it is made and built, as a
+            // loft's profiles are), each of curves of its own, none of them the rail's.
+            if let Operation::SweptBlend { path, sections } = &node.operation {
+                if sections.len() < 2 {
+                    return Err(format!(
+                        "Swept blend `{}` has {} section{}: give it two or more, each a closed loop drawn square to its rail",
+                        node.id,
+                        sections.len(),
+                        if sections.len() == 1 { "" } else { "s" }
+                    ));
+                }
+                let rail: BTreeSet<&String> = path.ids().iter().collect();
+                let mut seen = BTreeSet::new();
+                for id in sections.iter().flat_map(|s| s.ids()) {
+                    if rail.contains(id) {
+                        return Err(format!(
+                            "Swept blend `{}` has curve `{id}` as both rail and section: draw the sections apart from the rail",
+                            node.id
+                        ));
+                    }
+                    if !seen.insert(id) {
+                        return Err(format!(
+                            "Swept blend `{}` has curve `{id}` in two sections: give each section curves of its own",
+                            node.id
+                        ));
+                    }
+                }
             }
             for dependency in node.dependencies() {
                 if !ids.contains(dependency) {
@@ -1514,6 +1558,28 @@ fn evaluate_operation(
             let drawn = sweep::section(&stations, c.closed, &s.samples(), s.closed)?;
             form =
                 Some(if s.closed { sweep::sweep(&stations, c.closed, &[drawn])? } else { sweep::sweep_open(&stations, c.closed, &drawn)? });
+            Evaluated::Point { frame: Frame::default() }
+        }
+        Operation::SweptBlend { path, sections } => {
+            if !(2..=blend::MAX_SECTIONS).contains(&sections.len()) {
+                return Err(blend::section_count(sections.len()));
+            }
+            let c = chain::join(path.ids(), report)?;
+            if c.closed {
+                return Err(
+                    "A swept blend runs along an open rail, and this one closes: draw the rail as a line, or lines that don't close".into(),
+                );
+            }
+            let mut drawn = Vec::with_capacity(sections.len());
+            for section in sections {
+                let first = section.ids().first().cloned().unwrap_or_default();
+                let s = chain::join(section.ids(), report)?;
+                if !s.closed {
+                    return Err(format!("The section of `{first}` is open: a swept blend's sections are closed loops, so close it"));
+                }
+                drawn.push((first, s.samples()));
+            }
+            form = Some(blend::swept_blend(&c.stations()?, &drawn)?);
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Revolve { profile, axis, start, end } => {

@@ -3,9 +3,10 @@
 //! family applied to the project.
 
 use super::*;
-use crate::adaptive_view::Draw;
+use crate::adaptive_view::{Draw, Form};
 use bimcraft_core::adaptive::{Definition, Evaluated, Host, Operation};
 use bimcraft_core::family::Category;
+use egui_kittest::kittest::NodeT;
 
 /// The app with a new family open on its Adaptive tab, made adaptive, on a screen wide enough for the view.
 fn modelling() -> Harness<'static, BimApp> {
@@ -34,30 +35,36 @@ fn click_model(h: &mut Harness<BimApp>, p: [f64; 3], modifiers: Modifiers) {
     h.run();
 }
 
+/// The Forms panel's tools, on the Create tab and on the contextual tab while lines are selected or one of them is in hand.
+const FORMS: [&str; 7] = ["Extrusion", "Patch", "Loft", "Sweep", "Revolve", "Swept Blend", "Void Forms"];
+
 /// A button of the family document's ribbon (or the title bar's Undo), as a user finds it: Point and Line on the Create tab,
-/// Create Solid Form as Create Form's Solid Form, the rest on the tab in front. Of two of a name, the ribbon's: the Modify tool
-/// under the Modify tab, Delete over the Delete of the element's Properties.
+/// a form on the tab in front or else on the Create tab, a void one (Void Extrusion…) from Void Forms' list, the rest on the tab
+/// in front. Of two of a name, the ribbon's: the Modify tool under the Modify tab, Delete over the Delete of the element's
+/// Properties.
 fn tool(h: &mut Harness<BimApp>, label: &str) {
     let lowest = |h: &Harness<BimApp>, label: &str| {
         h.get_all_by_label(label).map(|n| n.rect().center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"))
     };
+    let topmost = |h: &Harness<BimApp>, label: &str| {
+        h.get_all_by_label(label).map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"))
+    };
     let label = if label == "Point" { "Point Element" } else { label };
-    if matches!(label, "Point Element" | "Line") {
-        let tab = h.get_all_by_label("Create").map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    let void = label.starts_with("Void ") && label != "Void Forms";
+    let button = if void { "Void Forms" } else { label };
+    let form = FORMS.contains(&button);
+    if matches!(label, "Point Element" | "Line") || (form && h.query_all_by_label(button).next().is_none()) {
+        let tab = topmost(h, "Create");
         click_at(h, tab);
     }
-    if label == "Create Solid Form" {
-        let at = lowest(h, "Create Form");
+    if void {
+        let at = topmost(h, "Void Forms");
         click_at(h, at);
-        h.get_by_label("Solid Form").click();
+        h.get_by_label(label).click();
         h.run();
         return;
     }
-    let at = if label == "Modify" {
-        lowest(h, label)
-    } else {
-        h.get_all_by_label(label).map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"))
-    };
+    let at = if label == "Modify" { lowest(h, label) } else { topmost(h, label) };
     click_at(h, at);
 }
 
@@ -89,7 +96,7 @@ fn points_clicked_on_the_work_plane_and_a_closed_profile_through_them_make_a_sol
     }
     let profile = d.nodes.iter().find(|n| matches!(n.operation, Operation::Polyline { closed: true, .. })).expect("a closed profile");
     assert_eq!(h.state().active_family().unwrap().modeller.selection, vec![profile.id.clone()], "the profile drawn is selected");
-    tool(&mut h, "Create Solid Form");
+    tool(&mut h, "Extrusion");
     let d = definition(&h);
     let r = d.evaluate(&Default::default(), &d.preview);
     let form = d.nodes.iter().find(|n| matches!(n.operation, Operation::Extrude { .. })).expect("a solid form");
@@ -1762,4 +1769,528 @@ fn a_section_of_the_catalogue_is_loaded_into_the_family_and_unloaded_unless_a_sw
     press_seen(&mut h, "Unload");
     assert_eq!(names(&h), ["Frame 60x100"]);
     assert!(h.query_by_label_contains("carries profile `Frame 60x100`").is_some(), "the refusal is shown");
+}
+
+// ---------- the Forms panel: Extrusion, Patch, Loft, Sweep, Revolve and Swept Blend of the lines drawn ----------
+
+/// One line drawn with Line on the Placement Plane in use, as each line is drawn on its own: its two ends clicked, then Enter.
+/// Its id.
+fn line_between(h: &mut Harness<BimApp>, a: [f64; 3], b: [f64; 3]) -> String {
+    let lines = |h: &Harness<BimApp>| -> Vec<String> {
+        definition(h).nodes.into_iter().filter(|n| matches!(n.operation, Operation::Line { .. })).map(|n| n.id).collect()
+    };
+    let before = lines(h);
+    click_model(h, a, Modifiers::NONE);
+    click_model(h, b, Modifiers::NONE);
+    key(h, Key::Enter);
+    lines(h).into_iter().find(|id| !before.contains(id)).expect("a line drawn")
+}
+
+/// The lines round `corners`, each drawn on its own with Line on the Placement Plane in use, one beginning on the point the one
+/// before ends on: their ids, in the order drawn.
+fn lines_round(h: &mut Harness<BimApp>, corners: &[[f64; 3]]) -> Vec<String> {
+    (0..corners.len()).map(|k| line_between(h, corners[k], corners[(k + 1) % corners.len()])).collect()
+}
+
+/// The square of `CORNERS` on Ref. Level, four lines drawn one by one: their ids.
+fn four_lines(h: &mut Harness<BimApp>) -> Vec<String> {
+    tool(h, "Line");
+    lines_round(h, &CORNERS)
+}
+
+/// The middle of line `id` as the family has it: where a click picks the line.
+fn middle(h: &Harness<BimApp>, id: &str) -> [f64; 3] {
+    let d = definition(h);
+    let r = d.evaluate(&Default::default(), &d.preview);
+    let Some(Evaluated::Curve { curve }) = r.values.get(id) else { panic!("`{id}` is no curve") };
+    let s = curve.samples();
+    let (a, b) = (s[0], s[s.len() - 1]);
+    std::array::from_fn(|i| (a[i] + b[i]) / 2.)
+}
+
+/// A click at the middle of each of lines `ids`, in turn, holding `modifiers`.
+fn click_lines(h: &mut Harness<BimApp>, ids: &[String], modifiers: Modifiers) {
+    for id in ids {
+        let at = middle(h, id);
+        click_model(h, at, modifiers);
+    }
+}
+
+/// Lines `ids` selected with Modify, in their order: the first clicked, the others added with Ctrl.
+fn select_lines(h: &mut Harness<BimApp>, ids: &[String]) {
+    tool(h, "Modify");
+    click_lines(h, &ids[..1], Modifiers::NONE);
+    click_lines(h, &ids[1..], Modifiers::CTRL);
+    assert_eq!(selected(h), ids);
+}
+
+/// Nothing selected: Modify, and a click on the view away from everything.
+fn select_nothing(h: &mut Harness<BimApp>) {
+    tool(h, "Modify");
+    let at = h.state().active_family().unwrap().modeller.rect.left_center() + vec2(24., 0.);
+    click_at(h, at);
+    assert!(selected(h).is_empty());
+}
+
+/// A reference plane of the family's own named `name`, standing on the line from `start` to `end`: one more Placement Plane,
+/// "Reference Plane : `name`".
+fn own_plane(h: &mut Harness<BimApp>, guid: &str, name: &str, start: [f64; 3], end: [f64; 3]) {
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        let plane = json!({"guid": guid, "name": name, "start": start, "end": end, "up": [0, 0, 1]});
+        ed.planes.push(serde_json::from_value(plane).expect("a plane"));
+    }
+    h.run();
+}
+
+/// Form `id` as the family evaluates it.
+fn mesh(h: &Harness<BimApp>, id: &str) -> bimcraft_core::adaptive::Mesh {
+    let d = definition(h);
+    let r = d.evaluate(&Default::default(), &d.preview);
+    match r.values.get(id) {
+        Some(Evaluated::Form { mesh, .. }) => mesh.clone(),
+        other => panic!("`{id}` is no form: {other:?} {:?}", r.diagnostics),
+    }
+}
+
+/// The element made last.
+fn last(h: &Harness<BimApp>) -> bimcraft_core::adaptive::Node {
+    definition(h).nodes.last().cloned().expect("an element")
+}
+
+/// What the status bar asks for.
+fn asks(h: &Harness<BimApp>) -> &'static str {
+    h.state().family_prompt().unwrap_or_default()
+}
+
+#[test]
+fn four_lines_drawn_one_by_one_and_selected_extrude_to_a_closed_solid_and_void_forms_makes_their_void() {
+    let mut h = modelling();
+    let lines = four_lines(&mut h);
+    select_lines(&mut h, &lines);
+    let before = definition(&h);
+    tool(&mut h, "Extrusion");
+    let form = last(&h);
+    assert_eq!(definition(&h).nodes.len(), before.nodes.len() + 1, "one form: {:?}", h.state().status);
+    assert!(matches!(&form.operation, Operation::Extrude { chain, .. } if chain.ids() == lines.as_slice()), "{:?}", form.operation);
+    assert!(!form.appearance.void);
+    assert!(mesh(&h, &form.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&form.id), "the form made is selected");
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    // One step of the document's history: Undo takes the form back, and the lines stay.
+    tool(&mut h, "Undo");
+    assert_eq!(definition(&h), before);
+    // Void Forms > Void Extrusion of the same lines: a void.
+    select_lines(&mut h, &lines);
+    tool(&mut h, "Void Extrusion");
+    let void = last(&h);
+    assert!(matches!(void.operation, Operation::Extrude { .. }) && void.appearance.void, "{void:?} {:?}", h.state().status);
+    assert_eq!(void.name, "Void extrusion");
+}
+
+#[test]
+fn patch_with_nothing_selected_waits_for_the_curves_clicked_and_finish_spans_their_loop() {
+    let mut h = modelling();
+    let lines = four_lines(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Patch");
+    assert_eq!(asks(&h), "Select the curves, then press Enter or Finish; Escape cancels.");
+    assert!(definition(&h).nodes.iter().all(|n| !matches!(n.operation, Operation::Patch { .. })), "nothing made yet");
+    // A click takes a line, a second click on it lets it go.
+    click_lines(&mut h, &lines, Modifiers::NONE);
+    click_lines(&mut h, &lines[..1], Modifiers::NONE);
+    assert_eq!(selected(&h), &lines[1..]);
+    click_lines(&mut h, &lines[..1], Modifiers::NONE);
+    tool(&mut h, "Finish");
+    let patch = last(&h);
+    assert!(
+        matches!(&patch.operation, Operation::Patch { chain } if chain.ids().len() == 4),
+        "{:?} {:?}",
+        patch.operation,
+        h.state().status
+    );
+    assert!(!mesh(&h, &patch.id).closed, "a surface");
+    assert_eq!(selected(&h), std::slice::from_ref(&patch.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn two_loops_drawn_on_parallel_planes_and_selected_loft_to_a_closed_solid() {
+    let mut h = modelling();
+    own_plane(&mut h, "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7f9", "Back", [-1000., -1000., 0.], [1000., -1000., 0.]);
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let front = lines_round(&mut h, &[[-400., 0., 200.], [400., 0., 200.], [400., 0., 1000.], [-400., 0., 1000.]]);
+    choose(&mut h, "Placement Plane", "Reference Plane : Back");
+    let back = lines_round(&mut h, &[[-400., -1000., 200.], [400., -1000., 200.], [400., -1000., 1000.], [-400., -1000., 1000.]]);
+    let all: Vec<String> = front.iter().chain(&back).cloned().collect();
+    select_lines(&mut h, &all);
+    tool(&mut h, "Loft");
+    let loft = last(&h);
+    assert!(
+        matches!(&loft.operation, Operation::Loft { profiles } if profiles.len() == 2 && profiles[0].ids() == front.as_slice() && profiles[1].ids() == back.as_slice()),
+        "{:?} {:?}",
+        loft.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &loft.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&loft.id));
+}
+
+/// The section square to the rail: 600 across and 600 up round the rail's start, on Center (Left/Right).
+const SECTION: [[f64; 3]; 4] = [[0., -300., 200.], [0., 300., 200.], [0., 300., 800.], [0., -300., 800.]];
+
+/// A rail on Center (Front/Back), 500 up from x 0 to 2000, and the section round its start, all drawn as lines one by one: the
+/// rail's id and the section's.
+fn rail_and_section(h: &mut Harness<BimApp>) -> (String, Vec<String>) {
+    tool(h, "Line");
+    choose(h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let rail = line_between(h, [0., 0., 500.], [2000., 0., 500.]);
+    choose(h, "Placement Plane", "Reference Plane : Center (Left/Right)");
+    (rail, lines_round(h, &SECTION))
+}
+
+fn is_sweep(n: &bimcraft_core::adaptive::Node, rail: &str, section: &[String]) -> bool {
+    matches!(&n.operation, Operation::Sweep { path, section: Some(s), .. } if path.ids() == [rail.to_string()] && s.ids() == section)
+}
+
+#[test]
+fn sweep_makes_a_rail_and_a_section_selected_at_once_or_takes_the_rail_then_the_section_picked() {
+    let mut h = modelling();
+    let (rail, section) = rail_and_section(&mut h);
+    // At once: the rail and the section selected, one open run and one closed loop.
+    let both: Vec<String> = std::iter::once(rail.clone()).chain(section.iter().cloned()).collect();
+    select_lines(&mut h, &both);
+    let before = definition(&h);
+    tool(&mut h, "Sweep");
+    let sweep = last(&h);
+    assert!(is_sweep(&sweep, &rail, &section), "{:?} {:?}", sweep.operation, h.state().status);
+    assert!(mesh(&h, &sweep.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&sweep.id));
+    tool(&mut h, "Undo");
+    assert_eq!(definition(&h), before);
+    // Picked: the rail, Enter, then the section, Enter. Escape on the section goes back to the rail, picked as it was.
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    assert_eq!(asks(&h), "Pick the rail's curves, then press Enter or Finish; Escape cancels.");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(asks(&h), "Pick the section's curves, then press Enter or Finish; Escape goes back to the rail.");
+    assert!(selected(&h).is_empty(), "the section is picked afresh");
+    let held = |h: &Harness<BimApp>| match &h.state().active_family().unwrap().modeller.tool {
+        Draw::Form { first, .. } => first.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(held(&h), Some(vec![rail.clone()]), "the rail is held, drawn lit, while the section is picked");
+    // The rail is taken: a click on it picks nothing.
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    assert!(selected(&h).is_empty());
+    key(&mut h, Key::Escape);
+    assert_eq!(selected(&h), std::slice::from_ref(&rail));
+    assert_eq!(held(&h), None);
+    key(&mut h, Key::Enter);
+    click_lines(&mut h, &section, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    let sweep = last(&h);
+    assert!(is_sweep(&sweep, &rail, &section), "{:?} {:?}", sweep.operation, h.state().status);
+    assert_eq!(selected(&h), std::slice::from_ref(&sweep.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn revolve_turns_the_profile_picked_about_the_axis_clicked_after_it() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let axis = line_between(&mut h, [0., 0., 0.], [0., 0., 1500.]);
+    let profile = lines_round(&mut h, &[[500., 0., 200.], [1000., 0., 200.], [1000., 0., 800.], [500., 0., 800.]]);
+    select_nothing(&mut h);
+    tool(&mut h, "Revolve");
+    assert_eq!(asks(&h), "Pick the profile's curves, then press Enter or Finish; Escape cancels.");
+    click_lines(&mut h, &profile, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(asks(&h), "Click the axis, a straight line in the profile's plane; Escape goes back to the profile.");
+    click_lines(&mut h, std::slice::from_ref(&axis), Modifiers::NONE);
+    let revolve = last(&h);
+    assert!(
+        matches!(&revolve.operation, Operation::Revolve { profile: p, axis: a, .. } if p.ids() == profile.as_slice() && *a == axis),
+        "{:?} {:?}",
+        revolve.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &revolve.id).closed, "a ring, closed");
+    assert_eq!(selected(&h), std::slice::from_ref(&revolve.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn swept_blend_takes_the_rail_then_two_sections_and_blends_from_one_to_the_other() {
+    let mut h = modelling();
+    own_plane(&mut h, "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7fa", "End", [2000., -1000., 0.], [2000., 1000., 0.]);
+    let (rail, first) = rail_and_section(&mut h);
+    choose(&mut h, "Placement Plane", "Reference Plane : End");
+    let second = lines_round(&mut h, &[[2000., -250., 250.], [2000., 250., 250.], [2000., 250., 750.], [2000., -250., 750.]]);
+    select_nothing(&mut h);
+    tool(&mut h, "Swept Blend");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(asks(&h), "Pick the sections' curves, two or more closed loops, then press Enter or Finish; Escape goes back to the rail.");
+    click_lines(&mut h, &first, Modifiers::NONE);
+    click_lines(&mut h, &second, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    let blend = last(&h);
+    assert!(
+        matches!(&blend.operation, Operation::SweptBlend { path, sections } if path.ids() == [rail.clone()] && sections.len() == 2
+            && sections[0].ids() == first.as_slice() && sections[1].ids() == second.as_slice()),
+        "{:?} {:?}",
+        blend.operation,
+        h.state().status
+    );
+    let m = mesh(&h, &blend.id);
+    assert!(m.closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&blend.id));
+    // From the first section, 600 across the rail, to the second, 500 across (their corners clicked in the view, so to a hundredth
+    // of a millimetre).
+    let across = |at: f64| {
+        let ys: Vec<f64> = m.vertices.iter().filter(|p| (p[0] - at).abs() < 1.).map(|p| p[1]).collect();
+        ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - ys.iter().copied().fold(f64::INFINITY, f64::min)
+    };
+    assert!((across(0.) - 600.).abs() < 0.01 && (across(2000.) - 500.).abs() < 0.01, "{} and {}", across(0.), across(2000.));
+}
+
+/// The tab of the family document's ribbon named `label`, clicked: the topmost of the name.
+fn ribbon_tab(h: &mut Harness<BimApp>, label: &str) {
+    let at =
+        h.get_all_by_label(label).map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"));
+    click_at(h, at);
+}
+
+/// What the tool of the Forms panel in hand holds: the rail, or Revolve's profile, once taken.
+fn holds(h: &Harness<BimApp>) -> Option<Vec<String>> {
+    match &h.state().active_family().unwrap().modeller.tool {
+        Draw::Form { first, .. } => first.clone(),
+        other => panic!("no tool of the Forms panel in hand: {other:?}"),
+    }
+}
+
+/// Whether the ribbon shows a button or a label named `label`.
+fn shows(h: &Harness<BimApp>, label: &str) -> bool {
+    h.query_all_by_label(label).next().is_some()
+}
+
+/// The rail and the first section of [`rail_and_section`], and a second section 500 across at the rail's end, on a reference
+/// plane of the family's own, "End": the rail's id and the sections'.
+fn rail_and_two_sections(h: &mut Harness<BimApp>) -> (String, Vec<String>, Vec<String>) {
+    own_plane(h, "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7fa", "End", [2000., -1000., 0.], [2000., 1000., 0.]);
+    let (rail, first) = rail_and_section(h);
+    choose(h, "Placement Plane", "Reference Plane : End");
+    let second = lines_round(h, &[[2000., -250., 250.], [2000., 250., 250.], [2000., 250., 750.], [2000., -250., 750.]]);
+    (rail, first, second)
+}
+
+#[test]
+fn a_form_tool_started_on_the_create_tab_with_curves_selected_brings_up_finish_and_cancel() {
+    let mut h = modelling();
+    let (rail, _) = rail_and_section(&mut h);
+    select_lines(&mut h, std::slice::from_ref(&rail));
+    // The selection's contextual tab is in front, and the tool is started from the Create tab instead.
+    ribbon_tab(&mut h, "Create");
+    assert!(!shows(&h, "Finish"));
+    tool(&mut h, "Sweep");
+    assert!(matches!(h.state().active_family().unwrap().modeller.tool, Draw::Form { .. }), "the sweep waits for its section");
+    assert!(shows(&h, "Finish") && shows(&h, "Cancel"), "the contextual tab comes up, with Finish and Cancel");
+}
+
+#[test]
+fn sweep_with_its_rail_and_more_loops_than_it_takes_selected_holds_the_rail_and_keeps_the_loops_picked() {
+    let mut h = modelling();
+    let (rail, first, second) = rail_and_two_sections(&mut h);
+    let all: Vec<String> = std::iter::once(rail.clone()).chain(first.iter().cloned()).chain(second.iter().cloned()).collect();
+    select_lines(&mut h, &all);
+    let before = definition(&h);
+    tool(&mut h, "Sweep");
+    assert_eq!(definition(&h), before, "a sweep takes one section: nothing made yet");
+    assert_eq!(holds(&h), Some(vec![rail.clone()]), "the one open run is the rail, held");
+    let loops: Vec<String> = first.iter().chain(&second).cloned().collect();
+    assert_eq!(selected(&h), loops.as_slice(), "the loops stay picked, for the section");
+    assert_eq!(asks(&h), "Pick the section's curves, then press Enter or Finish; Escape goes back to the rail.");
+    // One loop let go, then Enter: the sweep of the other.
+    click_lines(&mut h, &second, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    let sweep = last(&h);
+    assert!(is_sweep(&sweep, &rail, &first), "{:?} {:?}", sweep.operation, h.state().status);
+}
+
+#[test]
+fn swept_blend_of_a_rail_and_two_sections_selected_is_made_at_once() {
+    let mut h = modelling();
+    let (rail, first, second) = rail_and_two_sections(&mut h);
+    let all: Vec<String> = std::iter::once(rail.clone()).chain(first.iter().cloned()).chain(second.iter().cloned()).collect();
+    select_lines(&mut h, &all);
+    tool(&mut h, "Swept Blend");
+    let blend = last(&h);
+    assert!(
+        matches!(&blend.operation, Operation::SweptBlend { path, sections } if path.ids() == [rail.clone()] && sections.len() == 2
+            && sections[0].ids() == first.as_slice() && sections[1].ids() == second.as_slice()),
+        "{:?} {:?}",
+        blend.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &blend.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&blend.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn revolve_of_a_profile_and_a_line_apart_from_it_selected_is_made_at_once_about_that_line() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let axis = line_between(&mut h, [0., 0., 0.], [0., 0., 1500.]);
+    let profile = lines_round(&mut h, &[[500., 0., 200.], [1000., 0., 200.], [1000., 0., 800.], [500., 0., 800.]]);
+    let other = line_between(&mut h, [1500., 0., 0.], [1500., 0., 1500.]);
+    // The axis selected last, after the profile: the one straight line apart from the run of curves.
+    let all: Vec<String> = profile.iter().cloned().chain(std::iter::once(axis.clone())).collect();
+    select_lines(&mut h, &all);
+    let before = definition(&h);
+    tool(&mut h, "Revolve");
+    let revolve = last(&h);
+    assert!(
+        matches!(&revolve.operation, Operation::Revolve { profile: p, axis: a, .. } if p.ids() == profile.as_slice() && *a == axis),
+        "{:?} {:?}",
+        revolve.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &revolve.id).closed, "a ring, closed");
+    assert_eq!(selected(&h), std::slice::from_ref(&revolve.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    // Two lone lines, either of which could be the axis: Revolve waits for its profile, both picked.
+    tool(&mut h, "Undo");
+    assert_eq!(definition(&h), before);
+    let lone = [axis.clone(), other.clone()];
+    select_lines(&mut h, &lone);
+    tool(&mut h, "Revolve");
+    assert_eq!(holds(&h), None);
+    assert_eq!(asks(&h), "Pick the profile's curves, then press Enter or Finish; Escape cancels.");
+    assert_eq!(selected(&h), lone.as_slice());
+}
+
+#[test]
+fn revolves_finish_is_greyed_once_its_profile_is_taken_as_its_axis_is_clicked() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let profile = lines_round(&mut h, &[[500., 0., 200.], [1000., 0., 200.], [1000., 0., 800.], [500., 0., 800.]]);
+    select_nothing(&mut h);
+    tool(&mut h, "Revolve");
+    assert!(!h.get_by_label("Finish").accesskit_node().is_disabled(), "Finish takes the profile");
+    click_lines(&mut h, &profile, Modifiers::NONE);
+    tool(&mut h, "Finish");
+    assert_eq!(holds(&h), Some(profile.clone()));
+    assert!(h.get_by_label("Finish").accesskit_node().is_disabled(), "the axis is clicked, not finished");
+}
+
+#[test]
+fn cancel_puts_a_form_tool_down_leaving_the_rail_it_held_and_the_curves_it_picked_selected() {
+    let mut h = modelling();
+    let (rail, section) = rail_and_section(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    click_lines(&mut h, &section[..2], Modifiers::NONE);
+    let before = definition(&h);
+    tool(&mut h, "Cancel");
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    let left: Vec<String> = std::iter::once(rail.clone()).chain(section[..2].iter().cloned()).collect();
+    assert_eq!(selected(&h), left.as_slice(), "the rail it held first, then the curves it picked");
+    assert_eq!(definition(&h), before, "nothing made");
+}
+
+#[test]
+fn escape_while_a_form_tool_picks_its_rail_puts_it_down_leaving_the_curves_picked_selected() {
+    let mut h = modelling();
+    let (rail, _) = rail_and_section(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Escape);
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    assert_eq!(selected(&h), std::slice::from_ref(&rail));
+}
+
+#[test]
+fn undo_of_the_rail_a_sweep_holds_takes_the_tool_back_to_asking_for_its_rail() {
+    let mut h = modelling();
+    // The section first, the rail last: the last step of the document's history.
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Left/Right)");
+    lines_round(&mut h, &SECTION);
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let rail = line_between(&mut h, [0., 0., 500.], [2000., 0., 500.]);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(holds(&h), Some(vec![rail.clone()]));
+    tool(&mut h, "Undo");
+    assert!(definition(&h).nodes.iter().all(|n| n.id != rail), "the rail is undone");
+    assert_eq!(holds(&h), None);
+    assert_eq!(asks(&h), "Pick the rail's curves, then press Enter or Finish; Escape cancels.");
+}
+
+#[test]
+fn a_form_tool_started_while_another_holds_its_rail_takes_the_rail_over() {
+    let mut h = modelling();
+    let (rail, _) = rail_and_section(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    tool(&mut h, "Swept Blend");
+    assert!(matches!(h.state().active_family().unwrap().modeller.tool, Draw::Form { form: Form::SweptBlend, .. }));
+    assert_eq!(holds(&h), Some(vec![rail.clone()]), "the rail the sweep held is the swept blend's");
+    assert_eq!(asks(&h), "Pick the sections' curves, two or more closed loops, then press Enter or Finish; Escape goes back to the rail.");
+}
+
+#[test]
+fn depth_is_in_the_options_bar_for_extrusion_and_the_lines_selected_not_for_the_other_form_tools() {
+    let mut h = modelling();
+    let (rail, section) = rail_and_section(&mut h);
+    select_lines(&mut h, &section);
+    assert!(shows(&h, "Depth (mm)"), "lines selected: Extrusion's depth");
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    assert!(!shows(&h, "Depth (mm)"), "a sweep has no depth");
+    key(&mut h, Key::Escape);
+    select_nothing(&mut h);
+    tool(&mut h, "Extrusion");
+    assert!(shows(&h, "Depth (mm)"), "Extrusion's depth");
+}
+
+#[test]
+fn a_form_tools_finish_is_not_translated_as_a_surfaces_finish() {
+    let mut h = modelling();
+    four_lines(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Patch");
+    h.state_mut().lang = crate::lang::Lang::Italian;
+    h.run();
+    assert!(!shows(&h, "Finitura"), "Finish here ends the picking: it is no surface finish");
+    assert!(shows(&h, "Finish"), "in English until a translation of its own is given");
+}
+
+#[test]
+fn a_patch_of_lines_that_do_not_close_says_why_in_the_status_bar_and_makes_nothing() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    let open: Vec<String> = (0..3).map(|k| line_between(&mut h, CORNERS[k], CORNERS[k + 1])).collect();
+    select_lines(&mut h, &open);
+    let before = definition(&h);
+    tool(&mut h, "Patch");
+    let status = &h.state().status;
+    assert!(status.error && status.text.contains("don't close"), "{status:?}");
+    assert_eq!(definition(&h), before, "nothing new");
+    assert_eq!(selected(&h), open.as_slice(), "the selection as it was");
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
 }
