@@ -744,6 +744,7 @@ pub struct Derived {
     /// Those of the model this was copied from, brought up to date by what changed when one is first asked for.
     parent_looks: Vec<KeptLook>,
     pub(crate) decay_summary: crate::survey_area::decay_summary::Cache,
+    pub(crate) bent_parts: crate::parts::bent::Cache,
     pub(crate) plan_surveys: crate::render::PlanSurveyCache,
     pub(crate) plan_face_linework: crate::render::PlanFaceLineworkCache,
     pub(crate) face_linework_batches: crate::render::face_linework::BatchCache,
@@ -1083,6 +1084,7 @@ impl Derived {
             *tables = None;
         }
         self.decay_summary.clear();
+        self.bent_parts.clear();
         self.plan_surveys.clear();
         self.plan_face_linework.clear();
         if let Ok(mut anchors) = self.anchors.lock() {
@@ -1239,6 +1241,7 @@ impl Clone for Derived {
             plans: Mutex::new(None),
             tables: Mutex::new(None),
             decay_summary: Default::default(),
+            bent_parts: Default::default(),
             plan_surveys: Default::default(),
             plan_face_linework: Default::default(),
             face_linework_batches: self.face_linework_batches.clone(),

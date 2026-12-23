@@ -3153,8 +3153,8 @@ fn solids_in_noted(
 
 /// The solids of part `id`, `p`, of a building element (`parts.rs`), where it is one a view draws
 /// ([`crate::graphics::parts::drawable`]): the prisms its solid is made of ([`Model::part_prisms`]), in its material's
-/// colour and texture as a layer's are, which a section cuts as it cuts its host's; a piece a part was divided into, its
-/// solid's triangles ([`Model::part_solid`]), cut the same way; a component's part, its family's forms, each in its own
+/// colour and texture as a layer's are, which a section cuts as it cuts its host's; a piece a part was divided into and a
+/// part bent with a shaped face, its solid's triangles ([`Model::part_solid`]), cut the same way; a component's part, its family's forms, each in its own
 /// material unless the part says another. They are the part's own, beside its host's: which of the
 /// two a view draws is its [`Look`]'s to say.
 fn part_solids(
@@ -3169,9 +3169,9 @@ fn part_solids(
     }
     let Some(host) = m.elements.get(p.host) else { return };
     let made_of = |name: &str| m.materials.get(name).map(|x| (Rgb(x.color[0], x.color[1], x.color[2]), skin(m, name)));
-    // A piece a part was divided into is no prism: its solid, the division's, is triangles, which a section cuts as it cuts
-    // the part it came from.
-    if p.piece.is_some() {
+    // A piece a part was divided into is no prism, nor is a part bent with a shaped wall's face: its solid is triangles,
+    // which a section cuts as it cuts any other.
+    if p.piece.is_some() || m.part_bends(p) {
         let base = match host {
             Element::Wall(_) => WALL,
             Element::Roof(_) => ROOF,

@@ -131,8 +131,9 @@ The tidied surface is kept only if it is still closed and holds the same volume;
   surface) is left out and counted in `removed`.
 - **Deterministic**: the same solid and recipe give the same pieces, triangle for triangle (no hash order reaches the
   output).
-- **Bounded**: numbers are checked finite and within `MAX_COORD`; `csg::MAX_TRIANGLES` (20 000) triangles in the solid,
-  `MAX_CUTS` (64) cuts and as many offsets, `MAX_LINE_POINTS` (2 000) points a line, `MAX_PIECES` (256) pieces,
+- **Bounded**: numbers are checked finite and within `MAX_COORD`; `csg::MAX_TRIANGLES` (20 000) triangles in the solid
+  (400 000 for the one plane of `cut_plane`), `MAX_CUTS` (64) cuts and as many offsets, `MAX_LINE_POINTS` (2 000) points a line,
+  `MAX_PIECES` (256) pieces,
   `MAX_GAP` (10 m); every loop spends from a budget (`Work`: its own steps and a `csg::Meter` of eight cuts' worth;
   the worst a hostile solid and recipe take before they are refused is a few seconds).
   Nothing panics; `hostile_input_is_refused_and_never_panics_or_hangs` and

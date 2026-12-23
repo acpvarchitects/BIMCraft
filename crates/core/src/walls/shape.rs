@@ -200,6 +200,9 @@ impl Batter {
     }
 }
 
+/// How far along a face the end of it stands from the corner it parts from, mm, until it is bent ([`Shaper::twinned`]).
+const TWIN: f64 = 1e-3;
+
 /// Which band takes up a shaped face's change: the marked layer, otherwise the thickest structure layer, then the
 /// thickest layer. An unlayered wall varies across its full thickness.
 pub fn variable_layer(layers: &[Layer]) -> usize {
@@ -575,7 +578,12 @@ impl Shaper {
     fn place(&self, p: P2, role: Role, z: f64) -> P2 {
         let (s, off) = self.axis.project(p);
         let to = self.offset_at(off, s, z);
-        let (a, t) = (self.axis.at(s, to), self.axis.tangent(s));
+        // Square to the wall from where it is: past the axis' end too, where a corner's outer face runs on.
+        let square = match self.axis.arc() {
+            Some((c, _, _, sweep)) => (c - p).unit() * sweep.signum(),
+            None => self.axis.tangent(s).perp(),
+        };
+        let (a, t) = (p + square * (to - off), self.axis.tangent(s));
         for cap in &self.caps {
             let n = cap.ring.len();
             if n < 2 || !cap.ring.windows(2).any(|w| geom::dist_to_segment(p, w[0], w[1]) <= 1e-6) {
@@ -591,6 +599,22 @@ impl Shaper {
             // A corner inside the cap is the node its neighbours share: it stays.
             if cap.ring[1..n - 1].iter().any(|c| c.dist(p) <= 1e-6) {
                 return p;
+            }
+            // A point between its corners slides along its own edge, no further than a corner that stays: past it, the next
+            // edge that crosses its way may be the far side of the wall.
+            let ends = [cap.ring[0], cap.ring[n - 1]];
+            let own = cap.ring.windows(2).position(|w| geom::dist_to_segment(p, w[0], w[1]) <= 1e-6);
+            if let Some(i) = own.filter(|_| ends.iter().all(|e| e.dist(p) > 1e-6)) {
+                let (c, d) = (cap.ring[i], cap.ring[i + 1]);
+                // An edge along the wall gives it nowhere to slide.
+                let Some(x) = geom::line_intersection(a, a + t, c, d) else { return p };
+                let along = (x - c).dot(d - c);
+                if along < 0.0 && i > 0 {
+                    return c;
+                }
+                if along > (d - c).dot(d - c) && i < n - 2 {
+                    return d;
+                }
             }
             let mut best: Option<(P2, Option<usize>)> = None;
             for (i, w) in cap.ring.windows(2).enumerate() {
@@ -809,6 +833,187 @@ impl Shaper {
         out
     }
 
+    /// Whether `p` lies on one of its caps where a neighbour's face line runs on: a corner two walls share, past which the
+    /// end of a face that moves out follows that line.
+    fn on_shared_cap(&self, p: P2) -> bool {
+        self.caps.iter().any(|c| {
+            c.host.is_none()
+                && c.lines.iter().any(Option::is_some)
+                && c.ring.windows(2).any(|w| geom::dist_to_segment(p, w[0], w[1]) <= 1e-6)
+        })
+    }
+
+    /// `ring`, the wall's, with, beside each corner of it that a neighbour shares, a twin [`TWIN`] along the face: the corner
+    /// stays when the wall is bent, while its twin, the end of the face, follows the face past it. `twins` gets each twin
+    /// and the corner it stands for. Rings given their twins still share every edge, so they can be welded into one solid
+    /// before it is bent. A face of points moves its corner with it, as the wall's own solid has it.
+    pub(crate) fn twinned(&self, ring: &[P2], twins: &mut Vec<(P2, P2)>) -> Vec<P2> {
+        if self.spatial() {
+            return ring.to_vec();
+        }
+        let n = ring.len();
+        let mut out = Vec::with_capacity(n + 4);
+        for (i, &p) in ring.iter().enumerate() {
+            let (before, after) = (ring[(i + n - 1) % n], ring[(i + 1) % n]);
+            let leaves = |q: P2| self.on_shared_cap(p) && q.dist(p) > 2.0 * TWIN && !self.on_shared_cap(q);
+            let mut twin = |q: P2| {
+                let t = p + (q - p).unit() * TWIN;
+                twins.push((t, p));
+                t
+            };
+            match (leaves(before), leaves(after)) {
+                (true, false) => out.extend([twin(before), p]),
+                (false, true) => out.extend([p, twin(after)]),
+                _ => out.push(p),
+            }
+        }
+        out
+    }
+
+    /// The closed solid `tris`, made of [`Self::twinned`] rings, bent as the wall is: still closed, each triangle turned as
+    /// it was.
+    pub(crate) fn bend(&self, tris: &[[[f64; 3]; 3]], twins: &[(P2, P2)]) -> Vec<[[f64; 3]; 3]> {
+        let place = |p: [f64; 3]| {
+            let q = P2(p[0], p[1]);
+            // On a cap, between where the corners either side of it go: a cap is as straight there as the wall's own.
+            let edge = self.caps.iter().flat_map(|c| c.ring.windows(2)).find(|w| geom::dist_to_segment(q, w[0], w[1]) <= 1e-6);
+            let q = if let Some(&[a, b]) = edge {
+                let (from, to) = (self.place(a, Role::Corner, p[2]), self.place(b, Role::Corner, p[2]));
+                from + (to - from) * (a.dist(q) / a.dist(b)).clamp(0.0, 1.0)
+            } else if let Some((_, point)) = twins.iter().find(|(twin, _)| twin.dist(q) <= TWIN) {
+                self.place(*point, Role::Face, p[2])
+            } else {
+                self.place(q, Role::Any, p[2])
+            };
+            [q.0, q.1, p[2]]
+        };
+        let bent = if self.spatial() {
+            self.deform_with(tris, &self.knots(), true, |p| {
+                let q = self.place(P2(p[0], p[1]), Role::Any, p[2]);
+                [q.0, q.1, p[2]]
+            })
+        } else {
+            self.deform_with(tris, &self.knots(), true, place)
+        };
+        joined(bent)
+    }
+
+    /// `whole`, the wall's bent solid, taken apart into its layers, the exterior one first: cut where the shaped faces put
+    /// the boundaries between them. The solid is laid out flat, along the wall, across it and up, where every boundary is a
+    /// plane; cut there; and each layer bent again. So the layers hold between them all of the wall, whatever its corners
+    /// do, the outermost and the innermost taking what lies past them.
+    pub(crate) fn layers(&self, whole: &[[[f64; 3]; 3]]) -> Result<Vec<Vec<[[f64; 3]; 3]>>, String> {
+        let between = self.bounds.get(1..self.bounds.len().saturating_sub(1)).unwrap_or_default();
+        if between.is_empty() || whole.is_empty() {
+            return Ok(vec![whole.to_vec()]);
+        }
+        // Laid out, a surveyed face's facets lie in one plane: joined, the cuts and what they leave are as light as a flat
+        // wall's, and get their facets back when they are bent.
+        // The variable layer is stretched and the others only moved, so an edge that crosses from one to the other, as a
+        // corner's cap does, turns there once laid out: it gets a point where it crosses.
+        let past = |p: [f64; 3], inner: bool| {
+            let (s, off) = self.axis.project(P2(p[0], p[1]));
+            let (de, di) = self.shifts_at(s, p[2]);
+            let edge = |i: usize, by: f64| self.bounds.get(i).map_or(0.0, |b| off - (b + by));
+            if inner { edge(self.var + 1, -di) } else { edge(self.var, de) }
+        };
+        let mut rest = Vec::with_capacity(whole.len());
+        for t in whole {
+            let pieces = super::shape_points::split(t.to_vec(), |p| past(p, false));
+            for piece in pieces.into_iter().flat_map(|p| super::shape_points::split(p, |p| past(p, true))) {
+                let points: Vec<_> = piece.into_iter().map(|p| self.laid_out(p)).collect();
+                let Some((&a, others)) = points.split_first() else { continue };
+                rest.extend(others.windows(2).map(|w| [a, w[0], w[1]]));
+            }
+        }
+        let mut rest = crate::divide::tidied(&joined(rest)).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(between.len() + 1);
+        for off in between {
+            if rest.is_empty() {
+                out.push(Vec::new());
+                continue;
+            }
+            let (layer, under) = crate::divide::cut_plane(&rest, [0.0, *off, 0.0], [0.0, 1.0, 0.0]).map_err(|e| e.to_string())?;
+            out.push(self.bent_again(&layer));
+            rest = under;
+        }
+        out.push(self.bent_again(&rest));
+        Ok(out)
+    }
+
+    /// `flat`, laid out ([`Self::laid_out`]), bent as the wall is.
+    fn bent_again(&self, flat: &[[[f64; 3]; 3]]) -> Vec<[[f64; 3]; 3]> {
+        let (knots, length) = (self.knots(), self.axis.length());
+        let mut out = Vec::new();
+        for t in flat {
+            let mut pieces = vec![t.to_vec()];
+            for &z in &knots {
+                pieces = pieces.into_iter().flat_map(|p| super::shape_points::split(p, |q| q[2] - z)).collect();
+            }
+            for f in self.fields.iter().flatten() {
+                pieces = pieces.into_iter().flat_map(|p| f.partition(&p, |q| P2(q[0], q[2] - self.base))).collect();
+            }
+            for piece in pieces {
+                let bent = |[s, off, z]: [f64; 3]| {
+                    let q = self.axis.at(s, self.offset_at(off, s.clamp(0.0, length), z));
+                    [q.0, q.1, z]
+                };
+                if let [a, b, c] = piece.as_slice() {
+                    out.push([bent(*a), bent(*b), bent(*c)]);
+                } else if self.fields.iter().all(Option::is_none) {
+                    let points: Vec<_> = piece.into_iter().map(bent).collect();
+                    let Some((&a, rest)) = points.split_first() else { continue };
+                    out.extend(rest.windows(2).map(|w| [a, w[0], w[1]]));
+                } else if piece.len() > 3 {
+                    // Fan from the interior to keep every subdivision of a shared edge.
+                    let middle = std::array::from_fn(|i| piece.iter().map(|q| q[i]).sum::<f64>() / piece.len() as f64);
+                    let ring = piece.iter().zip(piece.iter().cycle().skip(1));
+                    out.extend(ring.map(|(b, c)| [bent(middle), bent(*b), bent(*c)]));
+                }
+            }
+        }
+        joined(out)
+    }
+
+    /// The point `p` of the bent wall as how far along the wall it is, past its ends too, how far to the left of the location
+    /// line it lay before the wall was bent, and its height.
+    fn laid_out(&self, p: [f64; 3]) -> [f64; 3] {
+        let q = P2(p[0], p[1]);
+        let s = match self.axis.arc() {
+            Some((c, r, a0, sweep)) => {
+                use std::f64::consts::{PI, TAU};
+                let mid = sweep.abs() / 2.0;
+                ((sweep.signum() * ((q.1 - c.1).atan2(q.0 - c.0) - a0) - mid + PI).rem_euclid(TAU) - PI + mid) * r
+            }
+            None => (q - self.axis.start).dot(self.axis.tangent(0.0)),
+        };
+        [s, self.flat_offset(q, p[2]), p[2]]
+    }
+
+    /// Where the point `p` of the bent wall lay before it was bent, square to the wall: a point of a shaped face on the flat
+    /// one, of a layer in its band.
+    pub(crate) fn unbent(&self, p: [f64; 3]) -> [f64; 3] {
+        let q = P2(p[0], p[1]);
+        let (s, off) = self.axis.project(q);
+        let q = q + self.axis.tangent(s).perp() * (self.flat_offset(q, p[2]) - off);
+        [q.0, q.1, p[2]]
+    }
+
+    /// How far to the left of the location line the point `q` of the bent wall at height `z` lay before it was bent.
+    fn flat_offset(&self, q: P2, z: f64) -> f64 {
+        let (s, off) = self.axis.project(q);
+        let (de, di) = self.shifts_at(s, z);
+        let (Some(&a), Some(&b)) = (self.bounds.get(self.var), self.bounds.get(self.var + 1)) else { return off - de };
+        let (outer, inner) = (a + de, b - di);
+        if off >= outer {
+            off - de
+        } else if off <= inner {
+            off + di
+        } else {
+            a - (a - b) * (outer - off) / (outer - inner)
+        }
+    }
+
     /// Subdivide at the displacement facets, then deform the triangles and retain their winding.
     pub(crate) fn deform_mesh(&self, tris: &[[[f64; 3]; 3]]) -> Vec<[[f64; 3]; 3]> {
         let place = |p: [f64; 3]| {
@@ -818,13 +1023,19 @@ impl Shaper {
         if !self.spatial() {
             return tris.iter().map(|t| t.map(place)).collect();
         }
-        let knots = self.knots();
+        self.deform_with(tris, &self.knots(), false, place)
+    }
+
+    /// `tris` cut at `heights` and at the displacement facets, each point then where `place` puts it. A triangle
+    /// left with no area is dropped unless `all` are asked for: where a strip shrinks to a line at a corner that stays, only
+    /// it joins its neighbours on either side.
+    fn deform_with(&self, tris: &[[[f64; 3]; 3]], heights: &[f64], all: bool, place: impl Fn([f64; 3]) -> [f64; 3]) -> Vec<[[f64; 3]; 3]> {
         let fields = self.projected_fields(tris.iter().flatten().copied());
         let mut vertices = fields.iter().any(|f| f.field.is_smooth()).then(MeshVertices::default);
         let mut out = Vec::new();
         for t in tris {
             let mut pieces = vec![t.to_vec()];
-            for &z in &knots {
+            for &z in heights {
                 pieces = pieces.into_iter().flat_map(|p| super::shape_points::split(p, |q| q[2] - z)).collect();
             }
             for f in &fields {
@@ -836,17 +1047,25 @@ impl Shaper {
                     let u = sub(b, a);
                     let v = sub(c, a);
                     let cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-                    if cross.iter().map(|x| x * x).sum::<f64>() > 1e-12 {
+                    if all || cross.iter().map(|x| x * x).sum::<f64>() > 1e-12 {
                         out.push([a, b, c]);
                     }
                 };
                 if let [a, b, c] = p.as_slice() {
                     push(place(*a), place(*b), place(*c));
+                } else if fields.is_empty() {
+                    // Cut at heights alone, no corner of it lies along an edge: a fan from one, which a strip with no width
+                    // leaves nothing of, so its neighbours on either side still meet.
+                    let points: Vec<_> = p.into_iter().map(&place).collect();
+                    let Some((&a, rest)) = points.split_first() else { continue };
+                    for w in rest.windows(2) {
+                        push(a, w[0], w[1]);
+                    }
                 } else if p.len() > 3 {
                     // Fan from the interior to keep every subdivision of a shared edge.
                     let middle = std::array::from_fn(|i| p.iter().map(|q| q[i]).sum::<f64>() / p.len() as f64);
                     let a = place(middle);
-                    let points: Vec<_> = p.into_iter().map(place).collect();
+                    let points: Vec<_> = p.into_iter().map(&place).collect();
                     for (&b, &c) in points.iter().zip(points.iter().cycle().skip(1)) {
                         push(a, b, c);
                     }
@@ -855,6 +1074,12 @@ impl Shaper {
         }
         out
     }
+}
+
+/// `tris` with the points neighbouring triangles worked out each for itself made one, and those left with no area gone.
+fn joined(tris: Vec<[[f64; 3]; 3]>) -> Vec<[[f64; 3]; 3]> {
+    let mut vertices = MeshVertices::default();
+    tris.into_iter().map(|t| t.map(|p| vertices.canonical(p))).filter(|[a, b, c]| a != b && b != c && c != a).collect()
 }
 
 /// Adjacent clipped polygons may compute a shared vertex a few ulps apart. Retain one original coordinate so the edge is

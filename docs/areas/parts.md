@@ -1,8 +1,8 @@
 # Parts of elements and the heritage set
 
-Read when touching `crates/core/src/parts.rs`, `parts/solid.rs`, `parts/state.rs`, `parts/drawn.rs`, the `create_parts`, `part` and `parts`
-commands, how a part goes to IFC and comes back (`ifc.rs`, `import/parts.rs`), or the desktop's parts tools
-(`crates/ui-egui/src/parts.rs`, `divide.rs`). Aimed at the recording and restoration of historic buildings (HBIM): a wall is its
+Read when touching `crates/core/src/parts.rs`, `parts/solid.rs`, `parts/state.rs`, `parts/bent.rs`, `parts/drawn.rs`,
+the `create_parts`, `part` and `parts` commands, how a part goes to IFC and comes back (`ifc.rs`, `import/parts.rs`), or the
+desktop's parts tools (`crates/ui-egui/src/parts.rs`, `divide.rs`). Aimed at the recording and restoration of historic buildings (HBIM): a wall is its
 plaster and its masonry, and each is described, dated, measured and treated on its own.
 
 ## What a part is
@@ -63,10 +63,15 @@ Deleting a host also deletes its parts and their divisions. Copying a host copie
 values. A part moves with its host. It inherits the host's phase and design option unless it has its own assignments
 (`phasing::value`). `Session::stamp` leaves both unset on new parts.
 
-A survey shape on a wall can change its faces or the end of a wall that meets it. The straight prisms used by Parts
-cannot measure those surfaces. Affected parts stay in the project in conflict, with their recipes intact. The view
-shows the host, schedules leave area and volume blank, and IFC export omits the affected parts. If the deformation
-is removed, the existing recipes apply again.
+A survey shape on a wall can change its faces or the end of a wall that meets it. The parts follow it (`parts/bent.rs`):
+the whole wall's solid is bent as the wall's own is (`walls::shape::Shaper`), laid out flat, cut at the boundaries between
+the layers and bent again, so the variable layer takes the change, the others keep their thickness, and the layers hold
+between them what the wall holds. A net area is measured on the shaped face, along its slopes and facets. Divisions cut the
+bent solid, and plans, sections, the 3D view, schedules and IFC read it. A wall's layers are worked out once and kept
+until the model changes. Three limits: a part of a smoothed survey can have more triangles than a division takes
+(`csg::MAX_TRIANGLES`), and is then measured and drawn but not divided; a part of a wall that has a shaped face, or ends
+on one, and also joins a leaning wall is in conflict; and at a corner of layered walls, a face moved in past its outer
+layers makes the wall's own outline cross itself, so the parts there don't add up to it.
 
 ## Commands
 
