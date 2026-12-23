@@ -1173,7 +1173,8 @@ nothing and is one dimension's: a selected dimension's copy measures without it,
 report one parameter is refused where it is set, by `family`'s `dimension` and `dimensions` and by the Options Bar's Label,
 while a file that holds two still opens and warns which it reads, the last, `Family::reported_twice`; a lock; EQ; an Align lock), while one that
 reaches past the copies isn't, so a lock to what isn't copied is dropped. `Family::copies_by`, for copies then moved by a known
-vector, keeps such a constraint where it still holds after the move and counts those dropped (the drag doesn't call it yet).
+vector, keeps such a constraint where it still holds after the move and counts those dropped, each lock by itself; a lock between two
+references that aren't copied stays the original's (the drag doesn't call it yet).
 `Copying::work_plane` (Keep host off) redraws the copies on that plane where they stay where they are on it: a line lying in
 it, a form or a nested instance on a plane parallel to it. Parameters aren't copied. A datum or a
 plane that defines the origin refuses the copy ("Center (Left/Right) is a datum: it isn't copied."), and so do what a pivot

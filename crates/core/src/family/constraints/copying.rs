@@ -171,6 +171,12 @@ impl Family {
             if mapped.iter().all(Option::is_none) {
                 continue;
             }
+            // Held by a copy: a constraint of the whole of it (a label, EQ, Align's lock), or a lock on a segment that ends at one.
+            let whole = d.equal || d.alignment || d.label.as_deref().is_some_and(|l| !reporting(l));
+            let ends_at_copy = |i: usize| [i, i + 1].iter().any(|k| mapped.get(*k).is_some_and(Option::is_some));
+            if !selected && !whole && !d.locked.iter().any(|l| ends_at_copy(l.segment)) {
+                continue;
+            }
             let mut copy = FamilyDimension {
                 id: 0,
                 pinned: false,
@@ -179,12 +185,26 @@ impl Family {
                 label: d.label.clone().filter(|l| !reporting(l)),
                 ..d.clone()
             };
-            if constrains && !seen.holds_moved(d, &mapped, values, by) {
+            // A lock between two references that aren't copied stays the original's own.
+            if !selected {
+                copy.locked.retain(|l| ends_at_copy(l.segment));
+            }
+            if whole && !seen.holds_moved(&FamilyDimension { locked: Vec::new(), ..d.clone() }, &mapped, values, by) {
                 dropped += 1;
                 if !selected || d.alignment {
                     continue;
                 }
                 (copy.label, copy.locked, copy.equal) = (None, Vec::new(), false);
+            }
+            // Each lock by itself: one between two copies holds whatever becomes of the next.
+            let had = copy.locked.len();
+            copy.locked.retain(|l| {
+                let alone = FamilyDimension { label: None, equal: false, alignment: false, locked: vec![*l], ..d.clone() };
+                seen.holds_moved(&alone, &mapped, values, by)
+            });
+            dropped += had - copy.locked.len();
+            if !selected && !copy.constrains(&reporting) {
+                continue;
             }
             if selected {
                 out.selected.push(copy.guid);

@@ -819,3 +819,29 @@ mod keep_host_engines {
         assert_eq!(f.copies(&front).unwrap().forms[0].host, f.forms[bar].host);
     }
 }
+
+#[test]
+fn a_family_string_brings_only_the_locks_of_what_is_copied() {
+    use crate::family::constraints::Copying;
+    use crate::family_constraint_tests::{LEFT, RIGHT, g, the_box};
+    let mut s = Session::new();
+    let mut p = the_box();
+    // One string from Left over Center and Right to a plane further right, only its last segment locked.
+    let far = "11111111-1111-4111-8111-000000000009";
+    p["ref_planes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"guid": far, "name": "Far", "start": [900.0, -1000.0, 0.0], "end": [900.0, 1000.0, 0.0], "up": [0.0, 0.0, 1.0]}));
+    p["dimensions"].as_array_mut().unwrap().push(
+        json!({"view": "plan", "refs": [{"plane": LEFT}, {"plane": RIGHT}, {"plane": far}], "at": [0, -1200, 0], "locked": [{"segment": 1, "length": 400}]}),
+    );
+    run(&mut s, "family", p);
+    let f = &s.model.families["Box"];
+    let v = f.values("Small", &std::collections::BTreeMap::new()).unwrap();
+    let strings = |planes: Vec<Guid>, by: [f64; 3]| {
+        let (c, _) = f.copies_by(&Copying { planes, ..Copying::default() }, &v, by).unwrap();
+        c.dimensions.iter().filter(|d| d.refs.len() == 3 && d.locked.len() == 1).count()
+    };
+    assert_eq!(strings(vec![g(LEFT)], [0.0, 0.0, 700.0]), 0, "the lock is between two planes not copied");
+    assert_eq!(strings(vec![g(far)], [0.0, 0.0, 700.0]), 1);
+}
