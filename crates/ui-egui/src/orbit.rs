@@ -2765,6 +2765,9 @@ impl BimApp {
             ui.ctx().request_repaint();
         }
         let reach = f64::from(PICK) * f64::from(ppp);
+        // Paint, Remove Paint and Trim act on the face under the pointer: a line has none, so a line or an edge near the pointer
+        // is not picked for them. For Attach it is only where it is of what Attach takes.
+        let lines_pick = !(paint || unpaint || trimming);
         let pick = |picker: &Option<Picker>, at: Pos2| {
             let (x, y) = px(at);
             // A scope box's edges are too fine and dashed to click on their pixels: near one, it is picked, unless what the
@@ -2772,10 +2775,12 @@ impl BimApp {
             let edge = view3d::box_at(&model, &cam, &look3, (x, y), reach)
                 .filter(|(_, z)| surface(picker, &cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
             edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| {
-                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it.
+                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it; a
+                // divided surface's grid line only over its mass, and not in the middle of a cell.
                 let hit = picker.as_ref().and_then(|p| p.at(&cam, x, y));
                 let under = hit.as_ref().map(|h| (h.id, surface(picker, &cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
-                match scene.line_at(&cam, (x, y), reach, &look3, under).map(|c| c.owner) {
+                let line = lines_pick.then(|| scene.line_near(&model, &cam, (x, y), reach, &look3, under)).flatten();
+                match line.map(|c| c.owner).filter(|id| !attaching || attach_target(&model, *id)) {
                     Some(id) if hit.as_ref().is_none_or(|h| h.id != id) => Some(Hit { id, face: "" }),
                     _ => hit,
                 }
@@ -2945,15 +2950,13 @@ impl BimApp {
                 let pixel = (f64::from(at.0 * ppp), f64::from(at.1 * ppp));
                 // The lines and edges near the pointer that it sees, nearest first, before what lies along its ray.
                 let near = scene.pointer_candidates(&cam, pixel, reach, &look3).into_iter().map(|c| c.owner);
-                // Over a cell of a divided surface, with no line of its grid near, the surface on its mass's face.
-                let divided = scene.divided_at(&model, &cam, pixel, &look3);
                 let overlays = point_at(rect.min + vec2(at.0, at.1))
                     .chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp)))
                     .chain(near)
-                    .chain(divided)
                     .collect();
                 let tints = shown.map_or(&[][..], |shot| shot.2.as_slice());
-                (overlays, scene.pick_all(&cam, pixel, &look3, shown_caps, tints))
+                // Over a cell of a divided surface, the surface right after its mass.
+                (overlays, scene.pick_all_divided(&model, &cam, pixel, &look3, shown_caps, tints))
             })
         } else {
             self.nested_tab.clear();

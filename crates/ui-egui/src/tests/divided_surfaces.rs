@@ -309,6 +309,33 @@ fn in_3d_a_grid_line_near_the_pointer_is_lit_and_taken_and_tab_over_a_cell_offer
 }
 
 #[test]
+fn paint_beside_a_grid_line_paints_the_wall_flush_on_the_face() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    // A wall along the face, its outer face 20 mm in front of the grid, as a wall made by face stands.
+    let s = &mut h.state_mut().session;
+    s.execute("type", &json!({"category": "wall", "name": "Skin", "thickness": 200})).unwrap();
+    let wall =
+        s.execute("wall", &json!({"points": [[0, 80], [6000, 80]], "height": 9000, "type": "Skin"})).unwrap()["ids"][0].as_u64().unwrap();
+    h.run();
+    topmost(&mut h, "Modify");
+    press(&mut h, "Paint");
+    assert_eq!(h.state().tool, Tool::Paint);
+    facing_the_south_face(&mut h);
+    let hover = crate::orbit::rgb(crate::style::canvas_pal().hover);
+    // Beside a grid line: a line has no face to paint, so Paint lights and paints the wall the pointer is over.
+    let beside = h.state().screen3([4000.0, 0.0, 6500.0]) + vec2(3.0, 0.0);
+    h.hover_at(beside);
+    h.run();
+    h.run();
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(wall, hover)) && !tints.iter().any(|(id, _)| *id == surface), "{tints:?}");
+    click_at(&mut h, beside);
+    assert!(!h.state().status.error, "{}", h.state().status.text);
+    assert!(field(&h, wall, "params").get("Paint").is_some(), "{}", field(&h, wall, "params"));
+}
+
+#[test]
 fn in_a_section_a_grid_line_near_the_pointer_is_taken() {
     let (mut h, mass) = tower();
     let surface = south(&mut h, mass);

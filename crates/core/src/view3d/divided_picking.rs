@@ -1,7 +1,9 @@
-//! Divided surfaces under the pointer. A divided surface is drawn only as its grid's lines, on a face of its mass: within
-//! reach of the pointer those lines are picked as a model line is ([`Scene::line_at`], and in a section's picture, which
-//! leaves masses out, [`Image::pick_within`]); between them, over a cell, Tab offers the surface after what the pixel shows
-//! ([`Scene::divided_at`]).
+//! Divided surfaces under the pointer. A divided surface is drawn only as its grid's lines, on a face of its mass. Near one of
+//! those lines, over the face, the line is picked as a model line is ([`Scene::line_near`]), but only off a quarter of the
+//! way into its cell, so that the middle of every cell stays the mass's however small the cells are on screen, and only over
+//! its own mass, so that what stands flush on the face keeps its pick. In a section's picture, which leaves masses out, a
+//! line within reach is picked where the pixel shows nothing ([`Image::pick_within`]). Over a cell, Tab offers the surface
+//! right after its mass ([`Scene::pick_all_divided`]).
 use super::*;
 use crate::adaptive::divided::{CATEGORY, Grid};
 
@@ -12,36 +14,170 @@ const ON_FACE: f64 = 1.0;
 impl Scene {
     /// The divided surfaces of `m`, the model this scene is of, that `look` shows and whose grid covers the face of their mass
     /// at pixel `at`, over a cell or on a line: where the pointer's line of sight meets the mass nearest the camera, whatever
-    /// stands in front of it, as Tab lists what lies along the line. What Tab offers over a cell, where no line of the grid
-    /// is within reach; nothing in a wireframe, which draws no faces.
+    /// stands in front of it, as Tab lists what lies along the line. Nothing in a wireframe, which draws no faces.
     pub fn divided_at(&self, m: &Model, cam: &Camera, at: (f64, f64), look: &Look) -> Vec<Id> {
         if look.style() == VisualStyle::Wireframe || !(at.0.is_finite() && at.1.is_finite()) {
             return Vec::new();
         }
-        let mut out = Vec::new();
-        for id in m.rare(CATEGORY) {
+        m.rare(CATEGORY).into_iter().filter(|id| self.divides_at(m, cam, at, look, *id)).collect()
+    }
+
+    /// [`pick_all`](Self::pick_all), Tab's list of what lies along the line of sight at pixel `at`, nearest first, with each
+    /// divided surface [`divided_at`](Self::divided_at) finds there put right after its mass, as near as the face its grid
+    /// lies on: over a cell, where no line of its grid is under the pointer, Tab then reaches the surface in its place among
+    /// the rest, after what stands in front of its mass and before what stands behind it.
+    pub fn pick_all_divided(
+        &self,
+        m: &Model,
+        cam: &Camera,
+        at: (f64, f64),
+        look: &Look,
+        caps: Option<&Caps>,
+        tints: &[(Id, Rgb)],
+    ) -> Vec<PickCandidate> {
+        let mut list = self.pick_all(cam, at, look, caps, tints);
+        for id in self.divided_at(m, cam, at, look) {
             let Some(Element::DividedSurface(d)) = m.elements.get(id) else { continue };
-            if !look.shows(id) || crate::link::is_linked(id) {
+            let Some(mass) = m.elements.id(d.mass) else { continue };
+            if list.iter().any(|c| c.id == id) {
                 continue;
             }
-            let Some(mass) = m.elements.id(d.mass) else { continue };
-            let Some(grid) = Grid::of(m, d) else { continue };
-            // The mass's face nearest the camera at the pixel: the triangle there, and the middle of it.
-            let hit = self
-                .spans
-                .iter()
-                .filter(|s| s.id == mass)
-                .filter_map(|s| self.hit_among(cam, at, look, s.at.clone()))
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            let Some(tri) = hit.and_then(|(_, i)| self.tris.get(i)) else { continue };
-            let [a, b, c] = tri.p;
-            let middle = mul(add(add(a, b), c), 1.0 / 3.0);
-            if grid.faces.iter().any(|f| drawn(*f, grid.strips).any(|t| on(middle, &t))) {
-                out.push(id);
-            }
+            let Some(k) = list.iter().position(|c| c.id == mass) else { continue };
+            let mut surface = list[k].clone();
+            surface.id = id;
+            surface.edges = self.grid_lines(cam, look, id, None).map(|(a, b)| [a, b]).collect();
+            list.insert(k + 1, surface);
         }
-        out
+        list
     }
+
+    /// [`line_at`](Self::line_at) for the 3D view of `m`, the model this scene is of, with its divided surfaces' grid lines held
+    /// to a rule of their own. Such a line lies on its mass's face, and the grid can cover the whole face with lines a few
+    /// pixels apart: so it is picked only over its own mass's face that it divides, not from over the sky or another face
+    /// beside it (there the mass's outline is the mass's), nor over what stands flush on the face, a panel or a wall, which
+    /// keeps its pick; and only within a quarter of the way across its cell on screen, so the middle of every cell stays the
+    /// mass's. With the mass hidden, the lines are picked over what is behind them as an edge is, and over nothing as a line
+    /// is. Every other line and edge, as [`line_at`](Self::line_at) takes it.
+    pub fn line_near(
+        &self,
+        m: &Model,
+        cam: &Camera,
+        at: (f64, f64),
+        reach: f64,
+        look: &Look,
+        under: Option<(Id, f64)>,
+    ) -> Option<PointerCandidate> {
+        if look.style() == VisualStyle::Wireframe || under.is_some_and(|(_, z)| z == f64::INFINITY) {
+            return None;
+        }
+        let slack = |z: f64| cam.slack(1.5, z);
+        // Whether the pointer is near enough a divided surface's lines, over the right thing, found once for each surface:
+        // small cells put many of its lines within reach.
+        let mut near: BTreeMap<Id, bool> = BTreeMap::new();
+        self.pointer_candidates(cam, at, reach, look).into_iter().find(|c| {
+            let grid = match (c.kind, m.elements.get(c.owner)) {
+                (PointerKind::Line, Some(Element::DividedSurface(d))) => Some(d),
+                _ => None,
+            };
+            let Some(d) = grid else {
+                return under.is_none_or(|(id, z)| match c.kind {
+                    PointerKind::Edge => c.owner != id && c.depth > z + slack(z),
+                    PointerKind::Line => c.depth + slack(z) >= z,
+                });
+            };
+            let mass = m.elements.id(d.mass);
+            let over_mass = under.is_some_and(|(id, _)| Some(id) == mass);
+            // Over its own face a line the camera sees needs no comparing in depth: seen aslant, the face under the pointer may be
+            // much nearer the camera than the line a few pixels away on it.
+            let in_front = over_mass || under.is_none_or(|(_, z)| c.depth > z + slack(z));
+            in_front
+                && *near.entry(c.owner).or_insert_with(|| {
+                    if over_mass {
+                        // The face of the grid under the pointer, whose lines alone bound the cell there.
+                        self.face_under(m, cam, at, look, c.owner)
+                            .is_some_and(|face| self.in_cell_reach(cam, at, look, c.owner, Some(&face)))
+                    } else {
+                        !mass.is_some_and(|id| look.shows(id)) && self.in_cell_reach(cam, at, look, c.owner, None)
+                    }
+                })
+        })
+    }
+
+    /// Whether divided surface `id` of `m` is one `look` shows whose grid covers its mass's face at pixel `at`
+    /// ([`divided_at`](Self::divided_at)).
+    fn divides_at(&self, m: &Model, cam: &Camera, at: (f64, f64), look: &Look, id: Id) -> bool {
+        self.face_under(m, cam, at, look, id).is_some()
+    }
+
+    /// The face of divided surface `id`'s grid that covers its mass's face at pixel `at`, in the triangles the 3D view draws
+    /// it in, where `look` shows the surface ([`divided_at`](Self::divided_at)).
+    fn face_under(&self, m: &Model, cam: &Camera, at: (f64, f64), look: &Look, id: Id) -> Option<Vec<[P3; 3]>> {
+        let Some(Element::DividedSurface(d)) = m.elements.get(id) else { return None };
+        if !look.shows(id) || crate::link::is_linked(id) {
+            return None;
+        }
+        let mass = m.elements.id(d.mass)?;
+        let grid = Grid::of(m, d)?;
+        // The mass's face nearest the camera at the pixel: the triangle there, and the middle of it.
+        let hit = self
+            .spans
+            .iter()
+            .filter(|s| s.id == mass)
+            .filter_map(|s| self.hit_among(cam, at, look, s.at.clone()))
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        let tri = hit.and_then(|(_, i)| self.tris.get(i))?;
+        let [a, b, c] = tri.p;
+        let middle = mul(add(add(a, b), c), 1.0 / 3.0);
+        grid.faces.iter().map(|f| drawn(*f, grid.strips).collect::<Vec<_>>()).find(|tris| tris.iter().any(|t| on(middle, t)))
+    }
+
+    /// Whether pixel `at` is within a quarter of the way across its cell from the nearest of divided surface `id`'s lines on
+    /// screen: from that line, straight away from it, the next of its lines the pointer would cross is at least three times as
+    /// far as the line is. Lines as the camera draws them, with nothing hiding them: the cell's far side need not be seen. With
+    /// `face`, the grid's face under the pointer as [`face_under`](Self::face_under) gives it, only the lines on that face: a
+    /// grid that runs round the mass draws its far faces' lines across the same pixels, behind it.
+    fn in_cell_reach(&self, cam: &Camera, at: (f64, f64), look: &Look, id: Id, face: Option<&[[P3; 3]]>) -> bool {
+        let p = P2(at.0, at.1);
+        let lines: Vec<(P2, P2)> = self.grid_lines(cam, look, id, face).collect();
+        let Some(&(a, b)) = lines.iter().min_by(|x, y| geom::dist_to_segment(p, x.0, x.1).total_cmp(&geom::dist_to_segment(p, y.0, y.1)))
+        else {
+            return false;
+        };
+        let off = geom::dist_to_segment(p, a, b);
+        if off <= 1e-9 {
+            return true;
+        }
+        let t = geom::param_on_segment(p, a, b);
+        let q = P2(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let away = P2((p.0 - q.0) / off, (p.1 - q.1) / off);
+        let across = lines.iter().filter_map(|&(a, b)| crossing(p, away, a, b)).min_by(f64::total_cmp);
+        across.is_none_or(|far| 3.0 * off <= far)
+    }
+
+    /// Divided surface `id`'s lines as camera `cam` draws them in `look`'s section box, on screen; with `face`, only those on
+    /// that face of its grid.
+    fn grid_lines(&self, cam: &Camera, look: &Look, id: Id, face: Option<&[[P3; 3]]>) -> impl Iterator<Item = (P2, P2)> {
+        let cut = look.section_box();
+        let on_face = move |ends: &[P3; 2]| face.is_none_or(|tris| ends.iter().all(|e| tris.iter().any(|t| on(*e, t))));
+        self.strokes
+            .iter()
+            .filter(move |s| s.owner == id && on_face(&s.ends))
+            .filter_map(move |s| projected_stroke(cam, cut, None, s.ends))
+            .map(|(a, b)| (P2(a.0, a.1), P2(b.0, b.1)))
+    }
+}
+
+/// How far from `p` along `dir` (a unit vector) the ray from `p` crosses the segment from `a` to `b`, if it does ahead of `p`.
+fn crossing(p: P2, dir: P2, a: P2, b: P2) -> Option<f64> {
+    let cross = |x: P2, y: P2| x.0 * y.1 - x.1 * y.0;
+    let e = P2(b.0 - a.0, b.1 - a.1);
+    let den = cross(dir, e);
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let w = P2(a.0 - p.0, a.1 - p.1);
+    let (t, s) = (cross(w, e) / den, cross(w, dir) / den);
+    (t > 1e-6 && (0.0..=1.0).contains(&s)).then_some(t)
 }
 
 /// Face `c` of a divided surface, as [`Grid::faces`] holds it, in the triangles the 3D view draws its mass's side in.
@@ -99,13 +235,20 @@ mod tests {
         Camera { azimuth: -90., elevation: 0., scale: 0.03, target: [3000., 0., 4500.], width: 400, height: 320, lens: None }
     }
 
-    /// What a click at `at` takes in the processor's picture of `scene`, as the 3D view takes it: a line near it, else what the
-    /// pixel shows.
-    fn click(scene: &Scene, cam: &Camera, look: &Look, at: (f64, f64)) -> Option<Id> {
+    /// What a click at `at` takes in the processor's picture of `scene`, the scene of `m`, as the 3D view takes it: a line near
+    /// it, else what the pixel shows.
+    fn click(m: &Model, scene: &Scene, cam: &Camera, look: &Look, at: (f64, f64)) -> Option<Id> {
         let image = scene.render_in(cam, &[], look);
         let hit = image.pick(at.0, at.1);
         let under = hit.map(|id| (id, scene.surface_in(&image, cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
-        scene.line_at(cam, at, 6., look, under).map(|c| c.owner).or(hit)
+        scene.line_near(m, cam, at, 6., look, under).map(|c| c.owner).or(hit)
+    }
+
+    /// A wall 200 mm thick along the south face, its outer face 20 mm in front of the grid: flush with it, as a wall made by
+    /// face stands, within the 1.5 pixels the 3D view takes for one depth.
+    fn skin(s: &mut Session) -> Id {
+        s.execute("type", &json!({"category": "wall", "name": "Skin", "thickness": 200})).unwrap();
+        id(&s.execute("wall", &json!({"points": [[0, 80], [6000, 80]], "height": 9000, "type": "Skin"})).unwrap()["ids"][0])
     }
 
     #[test]
@@ -118,17 +261,35 @@ mod tests {
         let (x, y, _) = cam.project([4000., 0., 6500.]);
         let image = scene.render_in(&cam, &[], &look);
         assert_eq!(image.pick(x + 3., y), Some(mass), "off the line's pixels the picture shows the mass");
-        assert_eq!(click(&scene, &cam, &look, (x + 3., y)), Some(surface));
-        assert_eq!(click(&scene, &cam, &look, (x - 3., y)), Some(surface));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x + 3., y)), Some(surface));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x - 3., y)), Some(surface));
         // A v line too, across the face.
         let (vx, vy, _) = cam.project([4500., 0., 6000.]);
-        assert_eq!(click(&scene, &cam, &look, (vx, vy - 4.)), Some(surface));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (vx, vy - 4.)), Some(surface));
         // In the middle of a cell, 15 pixels from every line, the mass.
         let (cx, cy, _) = cam.project([4500., 0., 6500.]);
-        assert_eq!(click(&scene, &cam, &look, (cx, cy)), Some(mass));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (cx, cy)), Some(mass));
         let near = scene.pointer_candidates(&cam, (x + 3., y), 6., &look);
         assert_eq!(near.first().map(|c| (c.key(), c.kind)), Some(((surface, None), PointerKind::Line)));
         assert!(scene.pointer_candidates(&cam, (cx, cy), 6., &look).iter().all(|c| c.owner != surface));
+    }
+
+    #[test]
+    fn a_grid_line_on_a_face_seen_aslant_is_picked_as_far_on_either_side() {
+        let (s, mass, surface) = tower();
+        let scene = Scene::new(&s.model);
+        let look = Look::of_3d(&s.model);
+        // Cells some 21 pixels across: four pixels beside a line the face is over a hundred millimetres nearer the eye on one side.
+        for azimuth in [-45., -135.] {
+            let cam = Camera { azimuth, elevation: 20., ..north() };
+            let (x, y, _) = cam.project([3000., 0., 4500.]);
+            for dx in [-4., 4.] {
+                assert_eq!(scene.render_in(&cam, &[], &look).pick(x + dx, y), Some(mass));
+                assert_eq!(click(&s.model, &scene, &cam, &look, (x + dx, y)), Some(surface), "{dx} px beside it from {azimuth}");
+            }
+            let (cx, cy, _) = cam.project([3500., 0., 4500.]);
+            assert_eq!(click(&s.model, &scene, &cam, &look, (cx, cy)), Some(mass), "the middle of a cell from {azimuth}");
+        }
     }
 
     #[test]
@@ -139,8 +300,130 @@ mod tests {
         let cam = north();
         let look = Look::of_3d(&s.model);
         let (x, y, _) = cam.project([4000., 0., 6500.]);
-        assert_eq!(click(&scene, &cam, &look, (x + 3., y)), Some(wall));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x + 3., y)), Some(wall));
         assert!(scene.pointer_candidates(&cam, (x + 3., y), 6., &look).iter().all(|c| c.owner != surface));
+    }
+
+    #[test]
+    fn what_stands_flush_on_a_divided_face_keeps_its_pick_beside_a_grid_line() {
+        let (mut s, _, surface) = tower();
+        let wall = skin(&mut s);
+        let scene = Scene::new(&s.model);
+        let cam = north();
+        let look = Look::of_3d(&s.model);
+        let (x, y, _) = cam.project([4000., 0., 6500.]);
+        assert_eq!(scene.render_in(&cam, &[], &look).pick(x + 3., y), Some(wall));
+        // The line is seen through the wall's face, which is as near as it is: a model line would be taken there.
+        assert!(scene.pointer_candidates(&cam, (x + 3., y), 6., &look).iter().any(|c| c.owner == surface));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x + 3., y)), Some(wall));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x - 3., y)), Some(wall));
+    }
+
+    #[test]
+    fn a_panel_on_the_nodes_keeps_its_pick_beside_a_grid_line() {
+        let (mut s, _, surface) = tower();
+        s.execute("family", &json!({"name": "Panel", "types": {"A": {}}, "adaptive": crate::adaptive::four_point_panel()})).unwrap();
+        let node = |u: u64, v: u64| json!({"on": "node", "surface": surface, "u": u, "v": v});
+        let hosts = json!({"1": node(3, 5), "2": node(4, 5), "3": node(4, 6), "4": node(3, 6)});
+        let made = s.execute("adaptive_place", &json!({"family": "Panel", "placements": [{"adaptive": {"hosts": hosts}}]}));
+        let panel = id(&made.unwrap()["ids"][0]);
+        let scene = Scene::new(&s.model);
+        let cam = north();
+        let look = Look::of_3d(&s.model);
+        // Inside the panel's cell, three pixels from the line on its east side and from the one under it.
+        let (x, y, _) = cam.project([4000., 0., 5500.]);
+        assert_eq!(scene.render_in(&cam, &[], &look).pick(x - 3., y), Some(panel));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x - 3., y)), Some(panel));
+        let (x, y, _) = cam.project([3500., 0., 5000.]);
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x, y - 3.)), Some(panel));
+    }
+
+    #[test]
+    fn where_cells_are_small_on_screen_the_middle_of_each_stays_the_mass() {
+        let (s, mass, surface) = tower();
+        let scene = Scene::new(&s.model);
+        // Ten pixels to the metre: a cell is ten pixels across, less than twice the reach.
+        let cam = Camera { scale: 0.01, ..north() };
+        let look = Look::of_3d(&s.model);
+        let (cx, cy, _) = cam.project([4500., 0., 6500.]);
+        assert!(
+            scene.pointer_candidates(&cam, (cx, cy), 6., &look).iter().any(|c| c.owner == surface),
+            "a line is within reach of the middle of a cell"
+        );
+        assert_eq!(click(&s.model, &scene, &cam, &look, (cx, cy)), Some(mass));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (cx + 1.5, cy)), Some(mass), "still the middle half of the cell");
+        // Within a quarter of the way across the cell, its line.
+        let (x, y, _) = cam.project([4000., 0., 6500.]);
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x + 1.5, y)), Some(surface));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x - 1.5, y)), Some(surface));
+    }
+
+    #[test]
+    fn a_grid_round_the_mass_bounds_the_cell_in_front_by_the_front_faces_lines_alone() {
+        let mut s = Session::new();
+        let made = s.execute("mass", &json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "height": 9000}));
+        let mass = id(&made.unwrap()["id"]);
+        // All four faces as one surface, 20 m round: a u line every 2.5 m of the way, and v lines only at its top and bottom.
+        let made = s.execute(
+            "divide_surface",
+            &json!({"mass": mass, "faces": [0, 1, 2, 3], "as_one": true, "u": {"number": 8}, "v": {"number": 1}}),
+        );
+        let surface = id(&made.unwrap()["ids"][0]);
+        let Some(Element::DividedSurface(d)) = s.model.elements.get(surface) else { panic!("a divided surface") };
+        let near = |a: P3, b: P3| (0..3).all(|i| (a[i] - b[i]).abs() < 1.0);
+        let (lo, hi) = ([3500., 4000., 0.], [3500., 4000., 9000.]);
+        let lines = Grid::of(&s.model, d).unwrap().lines();
+        assert!(
+            lines.iter().any(|[a, b]| (near(*a, lo) && near(*b, hi)) || (near(*a, hi) && near(*b, lo))),
+            "a u line 3.5 m along the far face: {lines:?}"
+        );
+        let scene = Scene::new(&s.model);
+        // Four pixels to the metre: the front face's cells are ten pixels across.
+        let cam = Camera { scale: 0.004, ..north() };
+        let look = Look::of_3d(&s.model);
+        // The middle of the front cell from 2.5 m to 5 m along: the far face's line lies a pixel from it, behind the mass.
+        let (cx, cy, _) = cam.project([3750., 0., 4500.]);
+        let (bx, ..) = cam.project([3500., 4000., 4500.]);
+        assert!((bx - cx).abs() <= 1.5, "{bx} {cx}");
+        assert!(scene.pointer_candidates(&cam, (cx, cy), 6., &look).iter().any(|c| c.owner == surface));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (cx, cy)), Some(mass));
+        let (x, y, _) = cam.project([2500., 0., 4500.]);
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x + 2., y)), Some(surface));
+    }
+
+    #[test]
+    fn the_outline_of_a_divided_face_is_its_mass_from_outside_and_its_grid_line_from_inside() {
+        let (s, mass, surface) = tower();
+        let scene = Scene::new(&s.model);
+        let cam = north();
+        let look = Look::of_3d(&s.model);
+        // Over the sky above the face's top, along it: over cells and over the ends of its u lines.
+        for along in [500., 1000., 2500., 3000., 4000., 5500.] {
+            let (x, y, _) = cam.project([along, 0., 9000.]);
+            assert_eq!(click(&s.model, &scene, &cam, &look, (x, y - 3.)), Some(mass), "{along} mm along, above the face");
+            assert_eq!(click(&s.model, &scene, &cam, &look, (x, y + 3.)), Some(surface), "{along} mm along, on the face");
+        }
+        // Beside its first u line, on the mass's west face seen aslant: not the face it divides.
+        let aslant = Camera { azimuth: -120., ..cam };
+        let (x, y, _) = aslant.project([0., 0., 4500.]);
+        assert_eq!(scene.render_in(&aslant, &[], &look).pick(x - 3., y), Some(mass));
+        assert_eq!(click(&s.model, &scene, &aslant, &look, (x - 3., y)), Some(mass));
+    }
+
+    #[test]
+    fn tab_over_a_cell_lists_the_divided_surface_right_after_its_mass() {
+        let (mut s, mass, surface) = tower();
+        let front = id(&s.execute("wall", &json!({"points": [[0, -1000], [6000, -1000]], "height": 9500})).unwrap()["ids"][0]);
+        let back = id(&s.execute("wall", &json!({"points": [[0, 5000], [6000, 5000]], "height": 9500})).unwrap()["ids"][0]);
+        let scene = Scene::new(&s.model);
+        let cam = north();
+        let look = Look::of_3d(&s.model);
+        let (x, y, _) = cam.project([4500., 0., 6500.]);
+        let ids = |list: Vec<PickCandidate>| list.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(scene.pick_all(&cam, (x, y), &look, None, &[])), [front, mass, back]);
+        let list = scene.pick_all_divided(&s.model, &cam, (x, y), &look, None, &[]);
+        assert_eq!(list[2].edges.len(), 17, "lit by its grid's lines, seven up the face and ten across it");
+        assert_eq!(ids(list), [front, mass, surface, back]);
     }
 
     #[test]
@@ -198,6 +481,10 @@ mod tests {
             let middle = mul(add(add(a, b), add(c, e)), 0.25);
             let (x, y, _) = cam.project(middle);
             assert_eq!(scene.divided_at(&s.model, &cam, (x, y), &look), [surface], "cell {i}, {j}");
+            assert_eq!(click(&s.model, &scene, &cam, &look, (x, y)), Some(mass), "the middle of cell {i}, {j}");
+            // Beside the u line on the cell's near side, halfway up it.
+            let (x, y, _) = cam.project(mul(add(a, e), 0.5));
+            assert_eq!(click(&s.model, &scene, &cam, &look, (x + 2., y)), Some(surface), "beside the line of cell {i}, {j}");
         }
     }
 
@@ -218,6 +505,16 @@ mod tests {
         assert_eq!(image.pick_within(x + 4., y, 6.), Some(surface));
         assert_eq!(image.pick_within(x - 4., y, 6.), Some(surface));
         assert_eq!(image.pick_within(x + 12., y, 6.), None, "in the middle of a cell");
+        // Over a wall flush on the face the wall, as in the 3D view.
+        let flush = skin(&mut s);
+        let image = crate::render::section_picture(&s.model, section, view, &[]).unwrap();
+        assert_eq!(image.pick_within(x + 4., y, 6.), Some(flush));
+        let cam = north();
+        let scene = Scene::new(&s.model);
+        let look = Look::of_3d(&s.model);
+        let (x3, y3, _) = cam.project([4000., 0., 6500.]);
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x3 + 4., y3)), Some(flush));
+        s.execute("delete", &json!({"ids": [flush]})).unwrap();
         // Over a wall in front of it, the wall.
         let wall = id(&s.execute("wall", &json!({"points": [[0, -250], [6000, -250]], "height": 6600})).unwrap()["ids"][0]);
         let image = crate::render::section_picture(&s.model, section, view, &[]).unwrap();
