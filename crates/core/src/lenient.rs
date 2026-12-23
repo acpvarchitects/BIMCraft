@@ -6,13 +6,20 @@
 //! every key a struct on the way doesn't have; the caller takes those out and reads the value as strictly as ever.
 //! It sees into a struct wherever serde asks for one by its fields: not inside an internally tagged or untagged enum,
 //! which serde reads as a whole, so [`Element`](crate::model::Element) is looked into by its category (`element`): those of
-//! the project, and the members of its detail groups, which `Model::read` walks the same way.
+//! the project, and the members of its detail groups, which `Model::read` walks the same way. A type written as a word or
+//! as a map of keys it names ([`KEYED`]) is looked into as a struct of those keys.
 
 use serde::de::{self, DeserializeSeed, Deserializer, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 
 type Error = serde_json::Error;
+
+/// How a type that is a word or a map of fixed keys (as a side's piece of a face's name is: `{"curve": "l1"}`) lets a file
+/// read kindly see into it: it reads itself as a newtype struct named this and its keys, comma-separated
+/// (`"bimcraft-keyed:curve,between"`), then reads what that hands it as it likes (`deserialize_any`). serde_json hands it the value
+/// as it is, so a command reads it as strictly as ever; the walk here hands it a map with only those keys, noting any other.
+pub const KEYED: &str = "bimcraft-keyed:";
 
 /// The keys of `v` that no struct of `T` has, as JSON pointers (`/types/walls/Generic/finish`), in the order read.
 pub fn unknown<'de, T: de::Deserialize<'de>>(v: &Value) -> Vec<String> {
@@ -79,7 +86,7 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn map(self, o: Map<String, Value>, fields: Option<&'static [&'static str]>) -> Entries<'a> {
+    fn map(self, o: Map<String, Value>, fields: Option<&[&str]>) -> Entries<'a> {
         let mut items = Vec::new();
         for (k, v) in o {
             let at = step(&self.at, &k);
@@ -136,8 +143,11 @@ impl<'de> Deserializer<'de> for Walk<'_> {
         self.v.deserialize_unit_struct(name, visitor)
     }
 
-    fn deserialize_newtype_struct<V: Visitor<'de>>(self, _: &'static str, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_newtype_struct(self)
+    fn deserialize_newtype_struct<V: Visitor<'de>>(self, name: &'static str, visitor: V) -> Result<V::Value, Error> {
+        match name.strip_prefix(KEYED) {
+            Some(keys) => visitor.visit_newtype_struct(Keyed { walk: self, keys }),
+            None => visitor.visit_newtype_struct(self),
+        }
     }
 
     fn deserialize_seq<V: Visitor<'de>>(mut self, visitor: V) -> Result<V::Value, Error> {
@@ -188,6 +198,33 @@ impl<'de> Deserializer<'de> for Walk<'_> {
             }
             v => v.deserialize_enum(name, variants, visitor),
         }
+    }
+}
+
+/// A value of a type that is a word or a map of `keys` ([`KEYED`]): a map is looked into as a struct of those keys.
+struct Keyed<'a> {
+    walk: Walk<'a>,
+    keys: &'static str,
+}
+
+impl<'de> Deserializer<'de> for Keyed<'_> {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        let Keyed { walk, keys } = self;
+        match walk.v {
+            Value::Object(o) => {
+                let fields: Vec<&str> = keys.split(',').collect();
+                let walk = Walk { v: Value::Null, at: walk.at, found: walk.found };
+                visitor.visit_map(walk.map(o, Some(fields.as_slice())))
+            }
+            v => Walk { v, at: walk.at, found: walk.found }.deserialize_any(visitor),
+        }
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct
+        newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
     }
 }
 

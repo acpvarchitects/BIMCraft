@@ -5,8 +5,9 @@
 //! placement applied once. The contract and the naming rule: [masses](../../../../docs/areas/massing.md#mass-families-faces-and-sections).
 //!
 //! A face is read from the mesh the form is drawn with, laid out as its builder lays it (`geometry::Laid`), so its points lie
-//! on the triangles a view draws: a side is the strips of its form's grid along the piece of the profile that makes it, an end
-//! the triangles of its cap.
+//! on its form's triangles: a side is the strips of its form's grid along the piece of the profile that makes it, an end the
+//! triangles of its cap. A face is its form's own, before voids cut it; a void and a form the family hides have none to stand
+//! on.
 use super::chain::{self, Source};
 use super::frame::{EPS, fallback, project, unit};
 use super::geometry::{self, End, Grid, Laid, Strip};
@@ -16,6 +17,7 @@ use crate::geom::{self, P2};
 use crate::ids::Guid;
 use crate::model::{Element, Model};
 use crate::view3d::{P3, add, cross, mul, sub};
+use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -59,14 +61,66 @@ pub enum FaceId {
 }
 
 /// What makes a side: a piece of the profile the form carries, named by what is lasting in the family rather than by where it
-/// comes in the profile, so reordering the profile's curves or adding one elsewhere keeps the name.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// comes in the profile, so reordering the profile's curves or adding one elsewhere keeps the name. Read as a map of the keys
+/// either kind has ([`crate::lenient::KEYED`]): a file read kindly leaves out a key a later version adds, and a command
+/// refuses a key it doesn't know.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(untagged)]
 pub enum Piece {
     /// A curve of the family ([`CurvePiece`]).
     Curve(CurvePiece),
     /// An edge of a profile loaded into the family for a sweep ([`LoadedEdge`]).
     Loaded(LoadedEdge),
+}
+
+/// How a piece is read: a map of the keys either kind has ([`crate::lenient::KEYED`]).
+const PIECE: &str = "bimcraft-keyed:curve,between,profile,ring,edge";
+
+/// Every key a piece may have.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PieceKeys {
+    #[serde(default)]
+    curve: Option<String>,
+    #[serde(default)]
+    between: Option<[String; 2]>,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    ring: Option<usize>,
+    #[serde(default)]
+    edge: Option<usize>,
+}
+
+struct PieceVisitor;
+
+impl<'de> Visitor<'de> for PieceVisitor {
+    type Value = Piece;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(r#"a side's piece: {"curve": id}, {"curve": id, "between": [point, point]} or {"profile": name, "ring": r, "edge": e}"#)
+    }
+
+    fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> Result<Piece, D::Error> {
+        d.deserialize_any(self)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Piece, A::Error> {
+        let k = PieceKeys::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+        match (k.curve, k.between, k.profile, k.ring, k.edge) {
+            (Some(curve), between, None, None, None) => Ok(Piece::Curve(CurvePiece { curve, between })),
+            (None, None, Some(profile), Some(ring), Some(edge)) => Ok(Piece::Loaded(LoadedEdge { profile, ring, edge })),
+            _ => Err(A::Error::custom(
+                r#"a side's piece is {"curve": id}, {"curve": id, "between": [point, point]} or {"profile": name, "ring": r, "edge": e}"#,
+            )),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Piece {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Piece, D::Error> {
+        d.deserialize_newtype_struct(PIECE, PieceVisitor)
+    }
 }
 
 /// A curve of the family, by its node's id: a line, a spline or a Bezier makes one side (a spline one smooth side, however
@@ -119,7 +173,8 @@ pub struct Face {
 
 impl Face {
     /// The face's point at surface coordinates `u` and `v`, each from 0 to 1. A side's u runs along the piece that makes it,
-    /// the way the profile runs, 0 at the piece's start and 1 at its end, by the profile's own parameter; its v from the form's
+    /// the way its curve is drawn whichever way the profile's chain runs it (a loaded profile's edge, the way its loop is
+    /// loaded), 0 at the piece's start and 1 at its end, by the profile's own parameter; its v from the form's
     /// start to its end (base to top, first profile to last, the path's start to its end, the start angle to the end one),
     /// evenly over the rows the form is built of. An end's or a surface's u and v run across the box of its outline seen square
     /// to it, u along the family's X as it lies in the face: a place of the box that isn't on the face is refused.
@@ -161,9 +216,12 @@ pub enum FaceError {
     NotAComponent { instance: Guid },
     /// The component's family isn't an adaptive family.
     NotAdaptive { instance: Guid, family: String },
-    /// The component's family doesn't evaluate where it stands now: why.
+    /// The component, or the form asked of it, doesn't build where it stands now: why (its family isn't loaded or doesn't
+    /// evaluate, its values give the form no shape, the family hides the form there, or, for a section, a void doesn't cut).
+    /// Its values changing may build it again: what stands on it waits rather than lets go.
     Unbuilt { instance: Guid, reason: String },
-    /// The form or the face isn't there now: why.
+    /// The form or the face isn't there: why (the family has no such form now, it is a void, which has no faces, or the form
+    /// has no such face).
     Missing { reason: String },
     /// More than one face answers to the name: why, and the full names of those it could be.
     Ambiguous { reason: String, candidates: Vec<FaceId> },
@@ -202,9 +260,7 @@ impl fmt::Display for FaceError {
                 "Component {instance} is of family `{}`, which isn't adaptive: faces are named on adaptive families' forms",
                 shown(family)
             ),
-            FaceError::Unbuilt { instance, reason } => {
-                write!(f, "Component {instance}'s family doesn't evaluate where it stands: {reason}")
-            }
+            FaceError::Unbuilt { instance, reason } => write!(f, "Component {instance} doesn't build where it stands now: {reason}"),
             FaceError::Missing { reason } => write!(f, "The face is missing: {reason}"),
             FaceError::Ambiguous { reason, .. } => write!(f, "The face is ambiguous: {reason}"),
             FaceError::Coordinates { u, v } => {
@@ -236,8 +292,9 @@ fn shown(name: &str) -> String {
 }
 
 /// Face `r` where its component stands now: its boundary and its points ([`Face::at`]), in the project. Refused, saying why,
-/// when the component, its form or its face is missing, when the name could be more than one face, and when the component's
-/// family isn't adaptive or doesn't evaluate.
+/// when the component, its form or its face is missing (a void has none), when the name could be more than one face, when the
+/// component's family isn't adaptive, and when the form doesn't build where the component stands or the family hides it there
+/// (only the form named need build).
 pub fn face(model: &Model, r: &FaceRef) -> Result<Face, FaceError> {
     let placed = Placed::of(model, r.instance)?;
     let built = build(&placed, &r.form)?;
@@ -259,13 +316,16 @@ pub fn faces(model: &Model, instance: Guid, form: &str) -> Result<Vec<FaceId>, F
 }
 
 /// Component `instance` cut at elevation `z` of the project: what stands on that elevation, just above it, so an elevation at
-/// the component's base cuts its footprint and one at its very top cuts nothing. Its visible solids, voids cut out of them and
-/// those that overlap joined; surfaces have no area in plan and are left out.
+/// the component's base cuts its footprint and one at its very top cuts nothing; a corner within a millionth of a millimetre
+/// of `z` is at it, so a level and a height that meet only to within rounding still do. Its visible solids, voids cut out of
+/// them and those that overlap joined; surfaces have no area in plan and are left out. Refused when a form doesn't build where
+/// the component stands or a void doesn't cut, since a section without it would be no section of the component.
 pub fn section(model: &Model, instance: Guid, z: f64) -> Result<Section, FaceError> {
     if !z.is_finite() || z.abs() > crate::model::MAX_COORD {
         return Err(FaceError::Elevation { z });
     }
     let placed = Placed::of(model, instance)?;
+    placed.whole()?;
     let cuts: Vec<Vec<Vec<P2>>> = solids(&placed)?.iter().map(|tris| cut(tris, z)).filter(|loops| !loops.is_empty()).collect();
     let regions = match cuts.as_slice() {
         [] => Vec::new(),
@@ -275,9 +335,10 @@ pub fn section(model: &Model, instance: Guid, z: f64) -> Result<Section, FaceErr
     Ok(Section { regions })
 }
 
-/// A component as it stands: its family's definition, evaluated on its values and its adaptive points in its own axes, and
-/// those axes in the project (mirrored across their x when it is).
+/// A component as it stands: its GUID, its family's definition, evaluated on its values and its adaptive points in its own
+/// axes, and those axes in the project (mirrored across their x when it is).
 struct Placed<'a> {
+    instance: Guid,
     definition: &'a Definition,
     evaluation: Evaluation,
     axes: Frame,
@@ -300,7 +361,32 @@ impl<'a> Placed<'a> {
         let unbuilt = |reason: String| FaceError::Unbuilt { instance, reason: clip(&reason, 200) };
         let evaluation = model.component_adaptive_evaluation(c).map_err(unbuilt)?;
         let axes = model.component_axes(c).map_err(unbuilt)?;
-        Ok(Placed { definition, evaluation, axes, mirrored: c.mirrored })
+        Ok(Placed { instance, definition, evaluation, axes, mirrored: c.mirrored })
+    }
+
+    fn unbuilt(&self, reason: String) -> FaceError {
+        FaceError::Unbuilt { instance: self.instance, reason }
+    }
+
+    /// Form `form`, which has no shape where the component stands: why, as its evaluation says (or the placement's, when the
+    /// component's points can't be placed at all).
+    fn failed(&self, form: &str) -> FaceError {
+        let said = |node: &str| self.evaluation.diagnostics.iter().find(|d| d.node == node && !d.warning);
+        let why = said(form).or_else(|| said("")).map_or_else(|| "its evaluation gives it no shape".into(), |d| clip(&d.message, 200));
+        self.unbuilt(format!("form `{}` doesn't build: {why}", shown(form)))
+    }
+
+    /// Whether every form of the component builds where it stands and every void cuts: refused, saying which doesn't.
+    fn whole(&self) -> Result<(), FaceError> {
+        let ev = &self.evaluation;
+        if let Some(n) = self.definition.nodes.iter().find(|n| n.is_form() && !matches!(ev.values.get(&n.id), Some(Evaluated::Form { .. })))
+        {
+            return Err(self.failed(&n.id));
+        }
+        match ev.diagnostics.iter().find(|d| d.code == "composition" && !d.warning) {
+            Some(d) => Err(self.unbuilt(format!("void `{}` doesn't cut the solids: {}", shown(&d.node), clip(&d.message, 200)))),
+            None => Ok(()),
+        }
     }
 }
 
@@ -387,11 +473,20 @@ impl<'a> Namer<'a> {
     fn key(&self, grid: usize, span: usize) -> Option<Key> {
         match self {
             Namer::Chain { nodes, sources, whole, .. } => {
-                let s = if *whole { Source { curve: 0, span: 0 } } else { *sources.get(span)? };
+                let s = if *whole { Source { curve: 0, span: 0, reversed: false } } else { *sources.get(span)? };
                 let polyline = matches!(nodes.get(s.curve)?, Some(Node { operation: Operation::Polyline { .. }, .. }));
                 Some(Key::Chain { curve: s.curve, segment: polyline.then_some(s.span) })
             }
             Namer::Loaded { .. } => Some(Key::Loaded { ring: grid, edge: span }),
+        }
+    }
+
+    /// Whether the chain runs the curve span `span` is on the other way from the way it was drawn (a loaded profile's loops
+    /// are laid as loaded).
+    fn reversed(&self, span: usize) -> bool {
+        match self {
+            Namer::Chain { sources, whole, .. } => !*whole && sources.get(span).is_some_and(|s| s.reversed),
+            Namer::Loaded { .. } => false,
         }
     }
 
@@ -607,10 +702,18 @@ fn build<'p>(placed: &'p Placed<'p>, form: &'p str) -> Result<Built<'p>, FaceErr
             reason: format!("`{}` is a point or a curve of the family, not a form: name a form", shown(form)),
         });
     }
-    let Some(Evaluated::Form { mesh, .. }) = ev.values.get(form) else {
-        let why = ev.diagnostics.iter().find(|d| d.node == form).map(|d| format!(": {}", clip(&d.message, 200))).unwrap_or_default();
-        return Err(FaceError::Missing { reason: format!("form `{}` doesn't build where the component stands now{why}", shown(form)) });
+    if node.appearance.void {
+        return Err(FaceError::Missing {
+            reason: format!("form `{}` is a void: it cuts the family's solids and has no faces of its own", shown(form)),
+        });
+    }
+    let Some(Evaluated::Form { mesh, appearance }) = ev.values.get(form) else {
+        return Err(placed.failed(form));
     };
+    // As a view leaves it out (`Evaluation::pieces`). Revit's hidden form has no faces in the project either (unverified).
+    if appearance.visible == Some(Expr::Number(0.)) {
+        return Err(placed.unbuilt(format!("form `{}` is hidden there: its Visible is off for the component's values", shown(form))));
+    }
     let Layout { kind, sides: (grids, ends), namer, later } = lay(placed, node, mesh).map_err(layout_error)?;
     check_layout(mesh, &grids, &ends).map_err(layout_error)?;
     if kind == Kind::Sweep && !ends.iter().flatten().all(|e| rim_only(mesh, e)) {
@@ -822,8 +925,9 @@ struct Band {
 #[derive(Clone, Debug, PartialEq)]
 enum Shape {
     /// A side: the mesh's vertices, its grid's rows (running round to the first when `around`) of `columns` columns, and its
-    /// strips, from its piece's start along the profile (`t0`) to its end (`t1`).
-    Side { vertices: Vec<P3>, rows: Vec<Vec<usize>>, around: bool, columns: usize, bands: Vec<Band>, t0: f64, t1: f64 },
+    /// strips, from its piece's start along the profile (`t0`) to its end (`t1`); `flip` when the profile runs its curve the
+    /// other way from the way it was drawn, so u still runs along the curve as drawn.
+    Side { vertices: Vec<P3>, rows: Vec<Vec<usize>>, around: bool, columns: usize, bands: Vec<Band>, t0: f64, t1: f64, flip: bool },
     /// An end or a surface: its triangles as the mesh winds them, the frame of its plane (its normal, X the family's as it lies
     /// in the face) and the box of its outline in that frame.
     End { tris: Vec<[P3; 3]>, frame: Frame, lo: [f64; 2], hi: [f64; 2] },
@@ -900,7 +1004,10 @@ fn side_shape(built: &Built, side: &SideOf) -> Result<(Shape, Vec<Vec<usize>>), 
         (false, true) => vec![up(first), up(last)],
         (true, true) => Vec::new(),
     };
-    let shape = Shape::Side { vertices: built.mesh.vertices.clone(), rows: grid.rows.clone(), around: grid.around, columns, bands, t0, t1 };
+    // Every strip of a side lies along the one curve that makes it.
+    let flip = side.strips.first().is_some_and(|c| built.namer.reversed(grid.strips[*c].span));
+    let shape =
+        Shape::Side { vertices: built.mesh.vertices.clone(), rows: grid.rows.clone(), around: grid.around, columns, bands, t0, t1, flip };
     Ok((shape, loops))
 }
 
@@ -945,9 +1052,9 @@ impl Shape {
     /// The point at (u, v), the normal there and the way u runs, in the family's axes.
     fn at(&self, u: f64, v: f64) -> Result<(P3, P3, P3), FaceError> {
         match self {
-            Shape::Side { vertices, rows, around, columns, bands, t0, t1 } => {
+            Shape::Side { vertices, rows, around, columns, bands, t0, t1, flip } => {
                 let fault = || layout_error("a side's cell has no triangle there");
-                let t = t0 + u * (t1 - t0);
+                let t = if *flip { t1 - u * (t1 - t0) } else { t0 + u * (t1 - t0) };
                 let band = bands
                     .iter()
                     .find(|b| (b.from.min(b.to) - 1e-12..=b.from.max(b.to) + 1e-12).contains(&t))
@@ -972,7 +1079,7 @@ impl Shape {
                 let tri = if upper { pair[0].or(pair[1]) } else { pair[1].or(pair[0]) };
                 let [x, y, z] = tri.ok_or_else(fault)?.map(|i| vertices[i]);
                 let normal = unit(cross(sub(y, x), sub(z, x))).map_err(|_| fault())?;
-                let way = mul(ds, (band.to - band.from).signum());
+                let way = mul(ds, (band.to - band.from).signum() * if *flip { -1. } else { 1. });
                 let along = unit(project(way, normal)).unwrap_or_else(|_| fallback(normal));
                 Ok((point, normal, along))
             }
@@ -1040,11 +1147,14 @@ fn solids(placed: &Placed) -> Result<Vec<Vec<[P3; 3]>>, FaceError> {
         .collect())
 }
 
-/// Where triangles `tris` cross elevation `z`, as loops: what lies just above it, a corner at `z` counting as below.
+/// Where triangles `tris` cross elevation `z`, as loops: what lies just above it, a corner at `z` counting as below. A corner
+/// within [`SAME`] of `z` is at it: a level and a height that meet only to within rounding (2438.4 + 2590.8 is a hair over
+/// 5029.2) meet.
 fn cut(tris: &[[P3; 3]], z: f64) -> Vec<Vec<P2>> {
+    let height = |p: P3| if (p[2] - z).abs() <= SAME { z } else { p[2] };
     let mut segments: Vec<(P2, P2)> = Vec::new();
     for t in tris {
-        let above = t.map(|p| p[2] > z);
+        let above = t.map(|p| height(p) > z);
         if above.iter().all(|a| *a) || !above.iter().any(|a| *a) {
             continue;
         }
@@ -1054,7 +1164,7 @@ fn cut(tris: &[[P3; 3]], z: f64) -> Vec<Vec<P2>> {
             if above[k] != above[k2] {
                 // From the corner below to the one above, the same whichever triangle the edge is seen from.
                 let (lo, hi) = if above[k] { (t[k2], t[k]) } else { (t[k], t[k2]) };
-                let f = (z - lo[2]) / (hi[2] - lo[2]);
+                let f = (z - height(lo)) / (height(hi) - height(lo));
                 ends.push(P2(lo[0] + f * (hi[0] - lo[0]), lo[1] + f * (hi[1] - lo[1])));
             }
         }

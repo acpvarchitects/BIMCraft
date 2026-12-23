@@ -448,6 +448,46 @@ fn a_polyline_names_each_segment_by_its_points_and_its_own_name_alone_is_ambiguo
     assert!(close(at(&f, 0.5, 0.5).normal, [1., 0., 0.]));
 }
 
+/// A column (`column`): a section of four lines `x0`..`x3` drawn at the foot of a rail 3000 up, counter-clockwise from its
+/// south-west corner (`d0`, at x -200 and y -100) round a rectangle 400 by 200, swept up the rail.
+fn column_family() -> Definition {
+    let mut column = family(vec![point("c0", [0., 0., 0.], None), point("c1", [0., 0., 3000.], None), line("rail", "c0", "c1")]);
+    let corners = [[-200., -100., 0.], [200., -100., 0.], [200., 100., 0.], [-200., 100., 0.]];
+    column.nodes.extend(corners.iter().enumerate().map(|(k, p)| point(&format!("d{k}"), *p, None)));
+    column.nodes.extend((0..4).map(|k| line(&format!("x{k}"), &format!("d{k}"), &format!("d{}", (k + 1) % 4))));
+    column.nodes.push(node(
+        "column",
+        Operation::Sweep { path: chain(&["rail"]), profile: String::new(), section: Some(chain(&["x0", "x1", "x2", "x3"])) },
+    ));
+    column
+}
+
+/// Sweeps of loaded profiles: `beam`, a rectangle `R` along an L (`path`, a polyline g0, g1, g2), and `tube`, a square with a
+/// square hole (`Tube`) round a closed square (`loop`, g0 to g3, 2000 a side, counter-clockwise from the origin).
+fn beam_family() -> Definition {
+    let mut beam = family(vec![
+        point("g0", [0., 0., 0.], None),
+        point("g1", [2000., 0., 0.], None),
+        point("g2", [2000., 2000., 0.], None),
+        point("g3", [0., 2000., 0.], None),
+    ]);
+    beam.nodes.push(node("path", Operation::Polyline { points: vec!["g0".into(), "g1".into(), "g2".into()], closed: false }));
+    beam.nodes.push(node("loop", Operation::Polyline { points: (0..4).map(|k| format!("g{k}")).collect(), closed: true }));
+    beam.nodes.push(node("beam", Operation::Sweep { path: chain(&["path"]), profile: "R".into(), section: None }));
+    beam.nodes.push(node("tube", Operation::Sweep { path: chain(&["loop"]), profile: "Tube".into(), section: None }));
+    beam.profiles = vec![
+        LoadedProfile { name: "R".into(), rings: vec![vec![[-100., -50.], [100., -50.], [100., 50.], [-100., 50.]]] },
+        LoadedProfile {
+            name: "Tube".into(),
+            rings: vec![
+                vec![[-100., -100.], [100., -100.], [100., 100.], [-100., 100.]],
+                vec![[-50., -50.], [50., -50.], [50., 50.], [-50., 50.]],
+            ],
+        },
+    ];
+    beam
+}
+
 /// Where point `p` is from the nearest triangle of `tris`, mm.
 fn off_mesh(p: P3, tris: &[[P3; 3]]) -> f64 {
     tris.iter()
@@ -544,36 +584,8 @@ fn every_kind_of_forms_faces_lie_on_the_mesh_it_is_drawn_with() {
         .push(node("drum", Operation::Extrude { chain: chain(&["ring"]), distance: Expr::Number(400.), direction: Some([0., 0., 1.]) }));
     load(&mut s, "Drum", &round);
     // A sweep of a section drawn in the family up a rail, and sweeps of loaded profiles along an L and round a closed path.
-    let mut column = family(vec![point("c0", [0., 0., 0.], None), point("c1", [0., 0., 3000.], None), line("rail", "c0", "c1")]);
-    let corners = [[-200., -100., 0.], [200., -100., 0.], [200., 100., 0.], [-200., 100., 0.]];
-    column.nodes.extend(corners.iter().enumerate().map(|(k, p)| point(&format!("d{k}"), *p, None)));
-    column.nodes.extend((0..4).map(|k| line(&format!("x{k}"), &format!("d{k}"), &format!("d{}", (k + 1) % 4))));
-    column.nodes.push(node(
-        "column",
-        Operation::Sweep { path: chain(&["rail"]), profile: String::new(), section: Some(chain(&["x0", "x1", "x2", "x3"])) },
-    ));
-    load(&mut s, "Column", &column);
-    let mut beam = family(vec![
-        point("g0", [0., 0., 0.], None),
-        point("g1", [2000., 0., 0.], None),
-        point("g2", [2000., 2000., 0.], None),
-        point("g3", [0., 2000., 0.], None),
-    ]);
-    beam.nodes.push(node("path", Operation::Polyline { points: vec!["g0".into(), "g1".into(), "g2".into()], closed: false }));
-    beam.nodes.push(node("loop", Operation::Polyline { points: (0..4).map(|k| format!("g{k}")).collect(), closed: true }));
-    beam.nodes.push(node("beam", Operation::Sweep { path: chain(&["path"]), profile: "R".into(), section: None }));
-    beam.nodes.push(node("tube", Operation::Sweep { path: chain(&["loop"]), profile: "Tube".into(), section: None }));
-    beam.profiles = vec![
-        LoadedProfile { name: "R".into(), rings: vec![vec![[-100., -50.], [100., -50.], [100., 50.], [-100., 50.]]] },
-        LoadedProfile {
-            name: "Tube".into(),
-            rings: vec![
-                vec![[-100., -100.], [100., -100.], [100., 100.], [-100., 100.]],
-                vec![[-50., -50.], [50., -50.], [50., 50.], [-50., 50.]],
-            ],
-        },
-    ];
-    load(&mut s, "Beam", &beam);
+    load(&mut s, "Column", &column_family());
+    load(&mut s, "Beam", &beam_family());
     let placed: Vec<(Guid, &str)> = [
         ("Blend", "blend"),
         ("Box", "box"),
@@ -677,5 +689,227 @@ fn hostile_references_coordinates_and_elevations_are_refused_plainly() {
     }
     for z in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300] {
         assert!(matches!(faces::section(&s.model, g, z), Err(FaceError::Elevation { .. })), "{z}");
+    }
+}
+
+#[test]
+fn a_level_and_a_height_that_meet_an_elevation_only_to_within_rounding_still_cut_the_footprint_and_nothing_over_the_top() {
+    // A level at 8 ft and a blend 8 ft 6 in tall on it: in floating point 2438.4 + 2590.8 is 5029.200000000001, a hair over the
+    // level at 16 ft 6 in, which still cuts nothing of it.
+    let mut s = Session::new();
+    load(&mut s, "Blend", &blend());
+    run(&mut s, "level", json!({"name": "Eight", "elevation": 2438.4}));
+    let id = run(&mut s, "component", json!({"family": "Blend", "at": [0, 0], "level": "Eight", "params": {"Height": 2590.8}}))["id"]
+        .as_u64()
+        .unwrap();
+    let g = s.model.elements.guid(id).unwrap();
+    assert!(std::hint::black_box(2438.4_f64) + 2590.8 > 5029.2, "the sum rounds up");
+    let top = faces::section(&s.model, g, 5029.2).unwrap();
+    assert!(top.regions.is_empty(), "nothing stands over its top: {top:?}");
+    let base = faces::section(&s.model, g, 2438.4).unwrap();
+    assert_eq!(base.regions.len(), 1, "{base:?}");
+    assert_eq!(base.regions[0].outer.len(), 4, "the square: {base:?}");
+    // Stood 0.2 up from a level at 0.1, its base is at 0.30000000000000004: an elevation of 0.3 still cuts its footprint.
+    run(&mut s, "level", json!({"name": "Tenth", "elevation": 0.1}));
+    let id =
+        run(&mut s, "component", json!({"family": "Blend", "at": [20000, 0], "level": "Tenth", "offset": 0.2}))["id"].as_u64().unwrap();
+    let g = s.model.elements.guid(id).unwrap();
+    assert!(std::hint::black_box(0.1_f64) + 0.2 > 0.3, "the sum rounds up");
+    let base = faces::section(&s.model, g, 0.3).unwrap();
+    assert_eq!(base.regions.len(), 1, "{base:?}");
+    assert_eq!(base.regions[0].outer.len(), 4, "the square: {base:?}");
+}
+
+#[test]
+fn a_key_a_later_version_adds_inside_a_face_name_is_left_out_when_a_file_is_read() {
+    let instance = Guid::new().to_string();
+    let later = json!([
+        {"instance": instance, "form": "f", "face": "base"},
+        {"instance": instance, "form": "f", "face": {"side": {"curve": "l1", "occurrence": 1}}},
+        {"instance": instance, "form": "f", "face": {"side": {"profile": "P", "ring": 0, "edge": 2, "weight": 3}}},
+    ]);
+    // Read strictly, as a command's params are, a key it doesn't know is refused.
+    assert!(serde_json::from_value::<Vec<FaceRef>>(later.clone()).is_err());
+    // Read kindly, as a file is, each is found where it is and left out, and the rest reads.
+    let found = crate::lenient::unknown::<Vec<FaceRef>>(&later);
+    assert_eq!(found, ["/1/face/side/occurrence", "/2/face/side/weight"]);
+    let mut kind = later;
+    for p in &found {
+        crate::lenient::remove(&mut kind, p);
+    }
+    let read: Vec<FaceRef> = serde_json::from_value(kind).unwrap();
+    assert_eq!([read[1].face.clone(), read[2].face.clone()], [curve("l1"), loaded("P", 0, 2)]);
+}
+
+/// [`box_family`] with its depth `Height` less 2500: 500 at Height's 3000, none at 2500, which no extrusion can be.
+fn deep_box() -> Definition {
+    let mut d = box_family();
+    for n in &mut d.nodes {
+        if let Operation::Extrude { distance, .. } = &mut n.operation {
+            *distance = Expr::Formula("Height - 2500".into());
+        }
+    }
+    d
+}
+
+#[test]
+fn a_form_that_doesnt_build_where_the_component_stands_is_unbuilt_and_comes_back_with_its_values() {
+    let mut s = Session::new();
+    load(&mut s, "Box", &deep_box());
+    let g = place(&mut s, "Box", [0., 0.], false);
+    let r = FaceRef { instance: g, form: "box".into(), face: curve("k1") };
+    assert!(faces::face(&s.model, &r).is_ok());
+    let id = s.model.elements.id(g).unwrap();
+    run(&mut s, "modify", json!({"id": id, "params": {"Height": 2500}}));
+    let e = faces::face(&s.model, &r).unwrap_err();
+    assert!(matches!(e, FaceError::Unbuilt { .. }) && !e.is_missing() && !e.is_ambiguous(), "{e}");
+    assert!(e.to_string().contains("`box`") && e.to_string().contains("distance"), "which form, and why: {e}");
+    assert!(matches!(faces::faces(&s.model, g, "box"), Err(FaceError::Unbuilt { .. })));
+    // A section without the box would be no section of it: it says so instead.
+    let e = faces::section(&s.model, g, 100.).unwrap_err();
+    assert!(matches!(e, FaceError::Unbuilt { .. }) && e.to_string().contains("`box`"), "{e}");
+    run(&mut s, "modify", json!({"id": id, "params": {"Height": 3000}}));
+    let f = faces::face(&s.model, &r).unwrap();
+    assert!(close(at(&f, 0., 1.).point, [1000., 0., 500.]), "back where it was");
+}
+
+#[test]
+fn a_void_and_a_hidden_form_have_no_faces_to_stand_on() {
+    let mut d = box_family();
+    // A void through the box (from under it to over it), and a second box in the first that shows only while Height isn't 3000.
+    let corners = [[200., 200., -100.], [400., 200., -100.], [400., 400., -100.], [200., 400., -100.]];
+    d.nodes.extend(corners.iter().enumerate().map(|(k, p)| point(&format!("h{k}"), *p, None)));
+    d.nodes.extend((0..4).map(|k| line(&format!("j{k}"), &format!("h{k}"), &format!("h{}", (k + 1) % 4))));
+    let mut cutter = node(
+        "cutter",
+        Operation::Extrude { chain: chain(&["j0", "j1", "j2", "j3"]), distance: Expr::Number(700.), direction: Some([0., 0., 1.]) },
+    );
+    cutter.appearance.void = true;
+    let mut shed = node(
+        "shed",
+        Operation::Extrude { chain: chain(&["k0", "k1", "k2", "k3"]), distance: Expr::Number(300.), direction: Some([0., 0., 1.]) },
+    );
+    shed.appearance.visible = Some(Expr::Formula("Height - 3000".into()));
+    d.nodes.extend([cutter, shed]);
+    let mut s = Session::new();
+    load(&mut s, "Box", &d);
+    let g = place(&mut s, "Box", [0., 0.], false);
+    let named = |form: &str, face: FaceId| FaceRef { instance: g, form: form.into(), face };
+    // A void cuts the solids and has no faces of its own: none to find, whatever the component's values.
+    for face in [FaceId::Top, curve("k1")] {
+        let e = faces::face(&s.model, &named("cutter", face)).unwrap_err();
+        assert!(e.is_missing() && e.to_string().contains("void"), "{e}");
+    }
+    assert!(faces::faces(&s.model, g, "cutter").is_err_and(|e| e.is_missing()));
+    // A form hidden where the component stands has none there now: they come back when it shows.
+    for face in [FaceId::Top, curve("k1")] {
+        let e = faces::face(&s.model, &named("shed", face)).unwrap_err();
+        assert!(matches!(e, FaceError::Unbuilt { .. }) && e.to_string().contains("hidden"), "{e}");
+    }
+    assert!(matches!(faces::faces(&s.model, g, "shed"), Err(FaceError::Unbuilt { .. })));
+    assert!(faces::face(&s.model, &named("box", FaceId::Top)).is_ok());
+    // The section is the box's, the void's hole through it.
+    let cut = faces::section(&s.model, g, 250.).unwrap();
+    assert_eq!(cut.regions.len(), 1, "{cut:?}");
+    assert_eq!(cut.regions[0].holes.len(), 1, "{cut:?}");
+    let id = s.model.elements.id(g).unwrap();
+    run(&mut s, "modify", json!({"id": id, "params": {"Height": 3100}}));
+    assert!(faces::face(&s.model, &named("shed", curve("k1"))).is_ok());
+}
+
+#[test]
+fn a_cap_is_cut_as_it_always_was_where_that_leaves_no_flat_triangle() {
+    // A triangle with a point a third of the way along its slanted side, 75 m long, a micrometre out of it: plain ear clipping
+    // cuts that point off first, as a sliver whose doubled area (0.08 mm²) a mesh keeps; ears only at corners that turn cut it
+    // otherwise. A form built before is built the same, so what is hosted on its faces, edges and vertices still finds them.
+    let (a, b, d) = ([0., 0., 0.], [60000., 46000., 0.], [0., 46000., 0.]);
+    let side = sub(b, a);
+    let out = mul([side[1], -side[0], 0.], 1e-6 / norm(side));
+    let p = add(add(a, mul(side, 1. / 3.)), out);
+    let points = [p, b, d, a];
+    // Flat in the plan, a cap is cut in it, from its first point.
+    let flat = |points: &[P3]| -> Vec<crate::geom::P2> {
+        points.iter().map(|q| crate::geom::P2(q[0] - points[0][0], q[1] - points[0][1])).collect()
+    };
+    let sliver = |points: &[P3], t: &[usize; 3]| norm(cross(sub(points[t[1]], points[t[0]]), sub(points[t[2]], points[t[0]]))) < EPS;
+    let plain = crate::geom::triangulate(&flat(&points));
+    assert_ne!(plain, crate::geom::triangulate_turning(&flat(&points), 1e-9), "the two cut it differently");
+    assert!(!plain.iter().any(|t| sliver(&points, t)));
+    assert_eq!(super::geometry::cap(&points).unwrap(), plain, "as it always was");
+    // A square with a point a hair out of its east side and one out of its north side, as a loft's end sampled along its
+    // sides has them: plain ear clipping cuts a flat triangle there, which a mesh refuses, so the corners that turn are cut.
+    let points = [[4. + 1e-12, 2., 0.], [4., 4., 0.], [2., 4. + 1e-12, 0.], [0., 4., 0.], [0., 0., 0.], [4., 0., 0.]];
+    assert!(crate::geom::triangulate(&flat(&points)).iter().any(|t| sliver(&points, t)));
+    let tris = super::geometry::cap(&points).unwrap();
+    assert_eq!(tris, crate::geom::triangulate_turning(&flat(&points), 1e-9));
+    assert!(tris.len() == 4 && !tris.iter().any(|t| sliver(&points, t)), "{tris:?}");
+}
+
+#[test]
+fn a_sides_u_runs_along_its_curve_as_drawn_whichever_way_the_chain_runs() {
+    // The box with k1 drawn from b2 back to b1, against the way round its chain runs from k0; then walked from k1 as drawn.
+    let with = |order: [&str; 4]| {
+        let mut d = box_family();
+        for n in &mut d.nodes {
+            let id = n.id.clone();
+            match &mut n.operation {
+                Operation::Line { a, b } if id == "k1" => (*a, *b) = ("b2".into(), "b1".into()),
+                Operation::Extrude { chain: c, .. } => *c = chain(&order),
+                _ => {}
+            }
+        }
+        d
+    };
+    let mut s = Session::new();
+    for (name, order) in [("Box A", ["k0", "k1", "k2", "k3"]), ("Box B", ["k1", "k2", "k3", "k0"])] {
+        load(&mut s, name, &with(order));
+        let g = place(&mut s, name, [0., 0.], false);
+        let f = faces::face(&s.model, &FaceRef { instance: g, form: "box".into(), face: curve("k1") }).unwrap();
+        let p = at(&f, 0., 0.5);
+        assert!(close(p.point, [1000., 800., 250.]), "{name}: u starts where k1 is drawn from, b2: {p:?}");
+        assert!(close(p.along, [0., -1., 0.]), "{name}: and runs as it is drawn, to b1: {p:?}");
+        assert!(close(p.normal, [1., 0., 0.]), "{name}: {p:?}");
+        assert!(close(at(&f, 1., 0.5).point, [1000., 0., 250.]), "{name}");
+    }
+}
+
+#[test]
+fn a_sweeps_named_sides_are_the_faces_along_those_edges() {
+    let mut s = Session::new();
+    load(&mut s, "Column", &column_family());
+    load(&mut s, "Beam", &beam_family());
+    let column = place(&mut s, "Column", [0., 0.], false);
+    let beam = place(&mut s, "Beam", [0., 0.], false);
+    let face = |g: Guid, form: &str, face: FaceId| {
+        faces::face(&s.model, &FaceRef { instance: g, form: form.into(), face: face.clone() })
+            .unwrap_or_else(|e| panic!("{form} {face:?}: {e}"))
+    };
+    // The column's sides halfway up: each at the middle of its line, looking out of the section, u along the line as drawn.
+    let sides = [
+        ("x0", [0., -100., 1500.], [0., -1., 0.], [1., 0., 0.]),
+        ("x1", [200., 0., 1500.], [1., 0., 0.], [0., 1., 0.]),
+        ("x2", [0., 100., 1500.], [0., 1., 0.], [-1., 0., 0.]),
+        ("x3", [-200., 0., 1500.], [-1., 0., 0.], [0., -1., 0.]),
+    ];
+    for (id, point, normal, along) in sides {
+        let p = at(&face(column, "column", curve(id)), 0.5, 0.5);
+        assert!(close(p.point, point) && close(p.normal, normal) && close(p.along, along), "{id}: {p:?}");
+    }
+    // The tube halfway along its first leg, from g0 east to g1, where the profile's x runs north and its y up: each edge of its
+    // outline and of its hole is the face in that edge's plane, looking out of the solid (into the hole, for the hole's).
+    let edges = [
+        (0, 0, 2, -100., [0., 0., -1.]),
+        (0, 1, 1, 100., [0., 1., 0.]),
+        (0, 2, 2, 100., [0., 0., 1.]),
+        (0, 3, 1, -100., [0., -1., 0.]),
+        (1, 0, 2, -50., [0., 0., 1.]),
+        (1, 1, 1, 50., [0., -1., 0.]),
+        (1, 2, 2, 50., [0., 0., -1.]),
+        (1, 3, 1, -50., [0., 1., 0.]),
+    ];
+    for (ring, edge, axis, value, normal) in edges {
+        let p = at(&face(beam, "tube", loaded("Tube", ring, edge)), 0.5, 0.125);
+        assert!((p.point[axis] - value).abs() < 1e-6 && close(p.normal, normal), "loop {ring} edge {edge}: {p:?}");
+        assert!(p.point[0] > 0. && p.point[0] < 2000., "loop {ring} edge {edge}: on the first leg, {p:?}");
     }
 }

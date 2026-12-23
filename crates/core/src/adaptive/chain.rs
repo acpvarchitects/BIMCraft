@@ -278,12 +278,14 @@ fn frames(c: &Curve) -> Result<Vec<Frame>, String> {
         .collect())
 }
 
-/// What a span of a joined curve comes from: the curve given (its place among the ids) and which of its spans as it was drawn,
-/// from 0: a polyline's segment, a spline's or a Bezier's piece between two of the points it is drawn with.
+/// What a span of a joined curve comes from: the curve given (its place among the ids), which of its spans as it was drawn,
+/// from 0 (a polyline's segment, a spline's or a Bezier's piece between two of the points it is drawn with), and whether the
+/// chain runs it the other way from the way it was drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Source {
     pub curve: usize,
     pub span: usize,
+    pub reversed: bool,
 }
 
 /// The pieces of `order` as one curve: their points in turn, each joint once and a loop's first point not again at its end;
@@ -295,7 +297,7 @@ fn composite(curves: &[Curve], order: &[(usize, bool)], closed: bool) -> Result<
         let mut f = frames(&curves[*piece])?;
         // Its spans as the chain runs them: back from its last when it runs the other way.
         let spans = f.len().saturating_sub(1);
-        sources.extend((0..spans).map(|i| Source { curve: *piece, span: if *reversed { spans - 1 - i } else { i } }));
+        sources.extend((0..spans).map(|i| Source { curve: *piece, span: if *reversed { spans - 1 - i } else { i }, reversed: *reversed }));
         if *reversed {
             f.reverse();
         }
@@ -362,7 +364,11 @@ pub fn join(ids: &[String], evaluation: &Evaluation) -> Result<Curve, String> {
 pub(super) fn join_traced(ids: &[String], evaluation: &Evaluation) -> Result<(Curve, Vec<Source>), String> {
     let curves = evaluated(ids, evaluation)?;
     if let [one] = curves.as_slice() {
-        let sources = if one.bezier || one.spline { Vec::new() } else { (0..one.spans()).map(|span| Source { curve: 0, span }).collect() };
+        let sources = if one.bezier || one.spline {
+            Vec::new()
+        } else {
+            (0..one.spans()).map(|span| Source { curve: 0, span, reversed: false }).collect()
+        };
         return Ok((one.clone(), sources));
     }
     if let Some(i) = curves.iter().position(|c| c.closed) {

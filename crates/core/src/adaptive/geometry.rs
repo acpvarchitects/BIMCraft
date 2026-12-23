@@ -264,9 +264,13 @@ pub(super) fn cap(points: &[P3]) -> Result<Vec<[usize; 3]>, String> {
             }
         }
     }
-    // A point sampled along a side, as a loft's end has where its other profile has a corner, is off it by rounding alone:
-    // never an ear's tip, so no triangle comes out flat.
-    let mut triangles = geom::triangulate_turning(&ring, 1e-9);
+    // Cut as caps always were, so a form keeps its triangles and what is hosted on them; but where that leaves a flat triangle
+    // (a point sampled along a side, off it by rounding alone, as a loft's end has where its other profile has a corner, cut
+    // off as a sliver), ears only at corners that turn, so none comes out flat.
+    let plain = geom::triangulate(&ring);
+    let sliver = |t: &[usize; 3]| norm(cross(sub(points[t[1]], points[t[0]]), sub(points[t[2]], points[t[0]]))) < EPS;
+    let mut triangles =
+        if plain.len() + 2 == points.len() && !plain.iter().any(sliver) { plain } else { geom::triangulate_turning(&ring, 1e-9) };
     if geom::area(&ring) < 0. {
         for face in &mut triangles {
             face.swap(1, 2);
