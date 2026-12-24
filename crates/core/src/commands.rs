@@ -538,7 +538,8 @@ pub static ALL: &[Command] = &[
         "import_cad",
         ui_msg!("Import CAD"),
         &[],
-        "{path | cad, name?, level?, view?, at?: [x, y], position?, acquire?, units?, scale?, angle?, layers?, colors?, link?} brings in a \
+        "{path | cad, name?, level?, view?, at?: [x, y], position?, acquire?, units?, scale?, angle?, layers?, colors?, link?, crs?, \
+         layer_by?, point_size?, source?, licence?, date?} brings in a \
          DXF drawing (`path`: an ASCII DXF of any version, or a DWG, which the desktop and the command line read as DXF) or places one the project holds again (`cad`, \
          its name), as an element in every plan of `level`, or with `view` (a plan) in that view only. `units` of the drawing: \
          auto (the default: what its file says, else mm), mm, cm, m, in or ft; or `scale`, mm to each of its units. `position`: \
@@ -551,7 +552,13 @@ pub static ALL: &[Command] = &[
          in the model, how many entities lie far from the rest (they're left out of its extents) and what was left out, with `notes` on what a DWG's read left out, \
          and `elevations`: how many of its lines, polylines and points have an elevation (z) and their range, mm, by layer \
          (`{\"count\": 0}` when none has). Most programs write a flat drawing's lines at 0, so a range that isn't all 0 is \
-         what tells a contour map",
+         what tells a contour map. `path` may be a map: a GeoJSON file (.geojson, .json), its parcels, roads, trees or contours drawn \
+         where they are on the map system of the active location, which the project needs (`location` with `crs`). It takes `name`, \
+         `level`, `view`, `layers`, `colors` and: `crs`, the EPSG code the file is in when it doesn't say or says it wrong; \
+         `layer_by`, the property whose values become its layers (one layer unless given); `point_size`, how wide a point's circle \
+         is, mm (1000 unless given, 0 for none); `source`, `licence` and `date`, kept with it. Longitude and latitude are projected; \
+         a file in another projected system than the project's is refused. `map` in the reply says the systems and whether it was \
+         converted",
         import_cad,
         Files::Read,
     ),
@@ -14213,6 +14220,253 @@ fn reload_image(s: &mut Session, p: &Value) -> R {
     Ok(out)
 }
 
+/// The parameters of `import_cad` that are a map file's alone, and those a map takes with a file or placed again.
+const MAP_ONLY: [&str; 6] = ["crs", "layer_by", "point_size", "source", "licence", "date"];
+const MAP_PLACED: [&str; 6] = ["name", "level", "view", "layers", "colors", "position"];
+
+/// Refuses what only a map file takes, for a drawing that isn't one.
+fn not_a_map(p: &Value) -> Result<(), String> {
+    match MAP_ONLY.iter().find(|k| !absent(p.get(**k))) {
+        Some(k) => Err(bad("import_cad", format!("`{k}` is for a map file (.geojson, .json)"))),
+        None => Ok(()),
+    }
+}
+
+/// Refuses what a map doesn't take: how to place it, which its coordinates say, a link, and any key that isn't one of `keys`.
+fn map_params(p: &Value, keys: &[&str]) -> Result<(), String> {
+    let c = "import_cad";
+    if let Some(k) = ["at", "angle", "units", "scale", "acquire"].iter().find(|k| !absent(p.get(**k))) {
+        return Err(bad(c, format!("`{k}` isn't for a map file: it is placed by its coordinates, in metres")));
+    }
+    if string(c, p, "position")?.is_some_and(|w| w != "shared") {
+        return Err(bad(c, "`position` isn't for a map file: it is placed by its coordinates, in metres"));
+    }
+    if !absent(p.get("link")) {
+        return Err(bad(c, "a map file can't be linked yet: bring it in without `link`"));
+    }
+    only(c, p, keys)
+}
+
+/// What drawing `name` was made from, when it is a map's: placed again by its coordinates, as long as the project is still in
+/// the map system it was made for.
+fn held_map(m: &Model, p: &Value, name: &str, cad: &Cad) -> Result<Option<(Vec<String>, crate::gis::Report)>, String> {
+    use crate::gis::{self, Route};
+    let c = "import_cad";
+    let Some(header) = gis::Header::read(cad.head()) else {
+        not_a_map(p)?;
+        return Ok(None);
+    };
+    if let Some(k) = MAP_ONLY.iter().find(|k| !absent(p.get(**k))) {
+        return Err(bad(c, format!("`{k}` is read with a map's file: bring the file in again (`path`) to change it")));
+    }
+    map_params(p, &[&["cad"][..], &MAP_PLACED[..]].concat())?;
+    let made = header.target_crs;
+    let now = crate::crs::code(&m.site().crs);
+    let Some(site) = now.filter(|now| *now == made || crate::crs::same_grid(*now, made)) else {
+        let now = now.map_or("no map system".to_string(), |n| format!("EPSG:{n}"));
+        return Err(bad(c, format!("drawing `{name}` was made for EPSG:{made} and the project is now in {now}: bring its file in again")));
+    };
+    let from = if header.converted { made } else { header.source_crs };
+    let notes = if gis::route(from, site) == Ok(Route::SameGrid) { vec![gis::one_grid(from, site)] } else { Vec::new() };
+    let heights = cad.dxf().entities.iter().any(|e| e.z.is_some());
+    Ok(Some((notes, gis::Report { header, site, heights, read: None })))
+}
+
+/// The map file at `path` as the DXF the project holds of it, on the active site's map system, with notes on how it got
+/// there and what the reply says of it.
+fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>, crate::gis::Report), String> {
+    use crate::gis::{self, FileCrs, Route, spelled};
+    let c = "import_cad";
+    map_params(p, &[&["path"][..], &MAP_PLACED[..], &MAP_ONLY[..]].concat())?;
+    let given = match p.get("crs") {
+        Some(v) if !v.is_null() => Some(
+            gis::crs_param(v)
+                .ok_or_else(|| bad(c, format!("`crs` is the EPSG code the file is in, as `\"crs\": \"EPSG:7792\"`, not {v}")))?,
+        ),
+        _ => None,
+    };
+    let layer_by = string(c, p, "layer_by")?;
+    let mark = num(c, p, "point_size")?.unwrap_or(gis::MARK);
+    if !(0.0..=gis::MAX_MARK).contains(&mark) {
+        return Err(bad(c, format!("`point_size` is how wide a point's circle is, mm, from 0 (none) to {}, not {mark}", gis::MAX_MARK)));
+    }
+    let mut said = [None, None, None];
+    for (key, to) in ["source", "licence", "date"].into_iter().zip(&mut said) {
+        *to = string(c, p, key)?.map(|t| gis::clean(&t, MAX_TEXT)).filter(|t| !t.is_empty());
+    }
+    let [source, licence, date] = said;
+    let named = Path::new(path).file_name().map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned());
+    let file = gis::clean(&named, MAX_TEXT);
+    let at = |e: String| bad(c, format!("{file}: {e}"));
+
+    let mut sources = crate::central::folder::files::ImportSources::default();
+    let full = if s.central_root.is_some() { sources.source(s, path).map_err(at)? } else { beside(s, path) };
+    let size = std::fs::metadata(&full).map_err(|e| bad(c, format!("{}: {e}", full.display())))?.len();
+    let too_big = || at(format!("it holds more than {} bytes; clip it to the site in a GIS program first", gis::MAX_FILE));
+    if size > gis::MAX_FILE {
+        return Err(too_big());
+    }
+    let budget = memory::Budget::start(size, memory::PROJECT).map_err(at)?.unwrap_or_else(memory::Budget::none);
+    // No more than the most is read, of a file that grew since too.
+    let mut bytes = Vec::new();
+    std::fs::File::open(&full)
+        .and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, gis::MAX_FILE + 1), &mut bytes))
+        .map_err(|e| bad(c, format!("{}: {e}", full.display())))?;
+    if bytes.len() as u64 > gis::MAX_FILE {
+        return Err(too_big());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| at("it isn't UTF-8 text, which GeoJSON is".into()))?;
+    let data = gis::geojson::read(text, layer_by.as_deref(), &budget).map_err(at)?;
+    drop(bytes);
+    let Some((x, y)) = data.middle() else {
+        let left: Vec<String> = data.left_out.iter().map(|(what, n)| format!("{n} x {what}")).collect();
+        let left = if left.is_empty() { String::new() } else { format!(" (left out: {})", left.join(", ")) };
+        return Err(at(format!("it holds nothing to draw{left}")));
+    };
+
+    // The file's system: the one given, else the one it is in.
+    let says = match data.crs {
+        FileCrs::Standard => Some(gis::WGS84),
+        FileCrs::Named(code) => Some(code),
+        FileCrs::Unknown => None,
+    };
+    let from = given.or(says);
+    if let Some(code) = from.filter(|code| !crate::crs::known(*code)) {
+        return Err(at(format!("EPSG:{code} isn't a CRS this version knows")));
+    }
+    let projector = crate::geo::Projector::of(&s.model).map_err(|e| {
+        let hint = match from {
+            Some(code) if crate::crs::geographic(code).is_some() => {
+                let near: Vec<String> = crate::places::systems_near(x, y)
+                    .iter()
+                    .filter(|s| crate::crs::east_north(s.info.code))
+                    .map(|s| spelled(s.info.code))
+                    .collect();
+                if near.is_empty() { String::new() } else { format!("; for this file: {}", near.join(", ")) }
+            }
+            Some(code) => format!("; this file is in {}", spelled(code)),
+            None => String::new(),
+        };
+        bad(c, format!("{e}{hint}"))
+    })?;
+    let site = projector.site();
+    let to = crate::crs::code(&site.crs).unwrap_or_default();
+    let Some(from) = from else {
+        let why = if data.degrees() { "" } else { ", and its coordinates aren't longitude and latitude" };
+        return Err(bad(c, format!("{file} doesn't say what map system it is in{why}: give `crs`, as `\"crs\": \"EPSG:7792\"`")));
+    };
+    let route = gis::route(from, to).map_err(at)?;
+    if !crate::crs::east_north(to) {
+        return Err(bad(
+            c,
+            format!(
+                "the project's map system, {}, counts west and south, which a map can't be drawn on yet: put the project on one that \
+                 counts east and north, such as its zone on WGS 84 (`location` with `crs`)",
+                spelled(to)
+            ),
+        ));
+    }
+
+    let mut notes = Vec::new();
+    let contradicts = match data.crs {
+        FileCrs::Named(code) => code != from,
+        // Its numbers alone are no word against the system given; a system it names is.
+        FileCrs::Standard => crate::crs::geographic(from).is_none(),
+        FileCrs::Unknown => false,
+    };
+    if contradicts {
+        let says = says.map(spelled).unwrap_or_default();
+        notes.push(format!("the file is in {says} by what it says; read in {}, the `crs` given", spelled(from)));
+    }
+    match route {
+        Route::Same => {}
+        Route::SameGrid => notes.push(gis::one_grid(from, to)),
+        Route::Project => {
+            let shift = if !crate::crs::framed(to) {
+                "; this version knows no shift to the frame the project's system is on, so none was made: on an old frame the map may \
+                 be off by hundreds of metres"
+            } else if !crate::crs::on_wgs84(to) {
+                "; the project's system is on another frame, and the shift to it is good to a metre or so at best"
+            } else if !(crate::crs::is_wgs84(from) && crate::crs::is_wgs84(to)) {
+                "; their frames were taken as one, though they may differ by decimetres or more"
+            } else {
+                ""
+            };
+            notes.push(format!("its longitudes and latitudes ({}) were converted to {}{shift}", spelled(from), spelled(to)));
+        }
+    }
+    let heights = data.heights();
+    if heights && data.crs == FileCrs::Standard && !contradicts {
+        notes.push(
+            "its heights are, by GeoJSON's standard, metres from the WGS 84 ellipsoid, not above sea level; they weren't converted".into(),
+        );
+    }
+    // Metres to a unit of the file's grid: its numbers are the project's own when that is 1.
+    let unit = site.map().map_or(1.0, |i| i.to_meter);
+    if heights && unit != 1.0 && route != Route::Project {
+        notes.push("its heights are read as metres, though its grid is in another unit".into());
+    }
+
+    let marks =
+        data.features.iter().flat_map(|f| &f.parts).filter(|g| matches!(g, gis::Geometry::Points(_))).flat_map(|g| g.points()).count();
+    if mark > 0.0 && marks > gis::MAX_MARKS {
+        return Err(at(format!(
+            "it holds more than {} points to draw a circle at; clip it to the site in a GIS program first, or give `point_size` 0 to \
+             bring them in with none",
+            gis::MAX_MARKS
+        )));
+    }
+    let layers = match &layer_by {
+        Some(_) => gis::Layers::by_value(&data),
+        // As the drawing is: a central folder's files are named by their digests, and `name` says what the file was called.
+        None => {
+            let stem = || Path::new(&named).file_stem().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+            gis::Layers::one(&data, &string(c, p, "name")?.unwrap_or_else(stem))
+        }
+    };
+    if let Some(by) = layer_by.as_ref().filter(|_| layers.other > 0) {
+        notes.push(format!(
+            "`{by}` has more values than a map has layers: the most frequent have one each, and the other {} went to `_other`",
+            layers.other
+        ));
+    }
+    let header = gis::Header {
+        version: env!("CARGO_PKG_VERSION").into(),
+        file: file.clone(),
+        source_crs: from,
+        target_crs: to,
+        converted: route == Route::Project,
+        layer_by: layer_by.map(|by| gis::clean(&by, MAX_TEXT)),
+        source,
+        licence,
+        date,
+    };
+    // Placed, the drawing is divided by the grid's scale: a point's circle is drawn that much larger, to be its size in the model.
+    let mark = mark / 1000.0 * site.scale;
+    // Written a feature at a time, and stopped once it is more than the project can hold or the machine has room for.
+    let held: usize = s.model.cads.values().map(Cad::len).sum();
+    let most = crate::cad::MAX_HELD.saturating_sub(held);
+    let room = |bytes: usize| match bytes > most {
+        true => Err(format!("as a drawing it takes more than the {most} bytes the project has left for them; clip it to the site first")),
+        false => budget.check(),
+    };
+    let bytes = match route {
+        Route::Project => {
+            let grid = crate::crs::Projector::new(to).map_err(at)?;
+            // To the micron: past it are digits of the arithmetic, not of the place.
+            let metres = |mm: f64| (mm * 1000.0).round() / 1e6;
+            let place = |q: &gis::Point| grid.from_wgs84(q.x, q.y).map(|(e, n)| (metres(e), metres(n)));
+            gis::drawing::dxf(&data, &layers, &header, place, mark, room)
+        }
+        Route::Same | Route::SameGrid => {
+            gis::drawing::dxf(&data, &layers, &header, |q: &gis::Point| Ok((q.x * unit, q.y * unit)), mark, room)
+        }
+    }
+    .map_err(at)?;
+    let gis::Dataset { features, fields, left_out, .. } = data;
+    Ok((bytes, notes, gis::Report { header, site: to, heights, read: Some((features.len(), fields, left_out)) }))
+}
+
 fn import_cad(s: &mut Session, p: &Value) -> R {
     let c = "import_cad";
     let m = &s.model;
@@ -14227,6 +14481,8 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     };
     let link = flag(c, p, "link")?;
     let mut notes = Vec::new();
+    // What a map brings in with it (`gis.rs`): none for a drawing that isn't one.
+    let mut map: Option<crate::gis::Report> = None;
     let (name, cad, new) = match (string(c, p, "path")?, string(c, p, "cad")?) {
         (Some(_), Some(_)) => return Err(bad(c, "give `path`, a DXF file to bring in, or `cad`, a drawing the project holds; not both")),
         (None, None) => return Err(bad(c, "give `path`, a DXF file to bring in, or `cad`, the name of a drawing the project holds")),
@@ -14236,6 +14492,9 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
                 let held = if names.is_empty() { "none".into() } else { names.join(", ") };
                 bad(c, format!("the project holds no CAD drawing named `{n}` (it holds: {held})"))
             })?;
+            if let Some((said, report)) = held_map(m, p, &n, &cad)? {
+                (notes, map) = (said, Some(report));
+            }
             (n, cad, false)
         }
         (Some(path), None) => {
@@ -14260,8 +14519,16 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
                     format!("the project holds {} CAD drawings already; delete the imports of one first", crate::cad::MAX_CADS),
                 ));
             }
-            let (bytes, read_notes) = read_dxf_file(s, &path).map_err(|e| bad(c, e))?;
-            notes = read_notes;
+            let bytes = if crate::gis::is_map(Path::new(&path)) {
+                let (bytes, said, report) = map_file(s, p, &path)?;
+                (notes, map) = (said, Some(report));
+                bytes
+            } else {
+                not_a_map(p)?;
+                let (bytes, said) = read_dxf_file(s, &path).map_err(|e| bad(c, e))?;
+                notes = said;
+                bytes
+            };
             let held: usize = m.cads.values().map(Cad::len).sum();
             if held + bytes.len() > crate::cad::MAX_HELD {
                 return Err(bad(
@@ -14302,7 +14569,12 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     let acquire = flag(c, p, "acquire")?;
     let mut site = s.model.site().clone();
     let mut acquired = None;
-    let (origin, at, angle, scale) = match string(c, p, "position")?.as_deref() {
+    if map.is_some() {
+        crate::gis::reaches(&site, bulk).map_err(|e| bad(c, e))?;
+    }
+    // A map is always where its coordinates put it.
+    let position = if map.is_some() { Some("shared".to_string()) } else { string(c, p, "position")? };
+    let (origin, at, angle, scale) = match position.as_deref() {
         None | Some("center" | "centre") => {
             (middle, point_opt(c, p, "at")?.unwrap_or(P2(0.0, 0.0)), num(c, p, "angle")?.unwrap_or(0.0), scale)
         }
@@ -14369,6 +14641,7 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     let unit = match string(c, p, "units")?.filter(|u| u != "auto") {
         Some(u) => format!("{u} (its file says {})", dxf.unit),
         None if p.get("scale").is_some_and(|v| !v.is_null()) => format!("a scale of its own (its file says {})", dxf.unit),
+        None if map.is_some() => dxf.unit.clone(),
         None if dxf.scale.is_some_and(|k| (k - scale).abs() > 1e-9) => format!("the map system's (its file says {})", dxf.unit),
         None if dxf.scale.is_some() => dxf.unit.clone(),
         None => format!("{} (read as mm unless `units` says)", dxf.unit),
@@ -14377,7 +14650,8 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
         notes.push("its model space draws nothing, so its paper space (the sheet laid out there) came in, in paper units".to_string());
     }
     let (entities, layers, far, left_out) = (dxf.entities.len(), dxf.layers.len(), cad.far(), dxf.left_out.clone());
-    let elevations = crate::cad::elevations(&cad, scale);
+    // A map's heights are told as its file has them, whatever the grid's scale, which is the plan's.
+    let elevations = crate::cad::elevations(&cad, if map.is_some() { 1000.0 } else { scale });
     let source = cad.source().to_string();
     let m = s.model_mut();
     if new {
@@ -14394,6 +14668,9 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     });
     if !notes.is_empty() {
         reply["notes"] = json!(notes);
+    }
+    if let Some(map) = map {
+        reply["map"] = map.json();
     }
     if let Some(l) = acquired {
         reply["acquired"] = json!(l);
@@ -14535,9 +14812,10 @@ fn cad_query(s: &mut Session, p: &Value) -> R {
         "id": id, "found": true, "kind": crate::cad::kind(&e.shape), "layer": e.layer, "color": color,
         "linetype": linetype, "weight": e.weight, "distance": hundredth(d),
     });
+    let rise = crate::gis::rise(cad, ci);
     match &e.z {
-        Some(crate::dxf::Z::Flat(z)) => reply["z"] = json!(hundredth(z * ci.scale)),
-        Some(crate::dxf::Z::Each(each)) => reply["z"] = json!(each.iter().map(|z| hundredth(z * ci.scale)).collect::<Vec<_>>()),
+        Some(crate::dxf::Z::Flat(z)) => reply["z"] = json!(hundredth(z * rise)),
+        Some(crate::dxf::Z::Each(each)) => reply["z"] = json!(each.iter().map(|z| hundredth(z * rise)).collect::<Vec<_>>()),
         None => {}
     }
     Ok(reply)

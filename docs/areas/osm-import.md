@@ -107,5 +107,5 @@ Fetching a box from Overpass instead of a file is `fetch_osm` ([geofetch](geofet
 
 Doors mapped as ways, steps and ramps at entrances, which way a door swings, and moving the doors when the mass moves
 (`update_by_face` leaves them). Roads, water and land use (a CAD-style drawing with layers is the likely route: the CAD import holds thousands of polylines as one
-element with layer visibility); GeoJSON; the other roof shapes; and a shell for a whole district in one go (a pitched roof is laid out
+element with layer visibility, as [map layers](gis.md) are); the other roof shapes; and a shell for a whole district in one go (a pitched roof is laid out
 again by every check after it, so thousands would slow every edit: a cache of roof faces would come first).

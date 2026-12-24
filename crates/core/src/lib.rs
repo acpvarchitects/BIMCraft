@@ -221,6 +221,9 @@ mod geo_tests;
 pub mod geom;
 #[cfg(test)]
 mod georef_tests;
+pub mod gis;
+#[cfg(test)]
+mod gis_tests;
 pub mod gltf;
 pub mod glue;
 #[cfg(test)]
