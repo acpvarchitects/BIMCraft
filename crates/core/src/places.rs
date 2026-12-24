@@ -279,8 +279,9 @@ const BAND: &str = ui_msg!("Zone on the national datum");
 const WORLD: &str = ui_msg!("UTM zone on WGS 84");
 const LOCAL: &str = ui_msg!("Local grid");
 
-/// A country's national grids, by EPSG code (chronologically most recent first, followed by older versions).
-fn grids(iso: &str) -> &'static [u32] {
+/// A country's national grids, by EPSG code (chronologically most recent first, followed by older versions), for a place
+/// at `lon`.
+fn grids(iso: &str, lon: f64) -> &'static [u32] {
     match iso {
         "GB" => &[27700],
         "IE" => &[2157, 29903],
@@ -304,7 +305,8 @@ fn grids(iso: &str) -> &'static [u32] {
         "HR" => &[3765],
         "NZ" => &[2193],
         "CO" => &[3116],
-        // TWD97 / TM2 zone 121.
+        // TWD97 / TM2, in zones of two degrees: 119 for Penghu, Kinmen and Matsu, 121 for the main island.
+        "TW" if lon < 120.0 => &[3825],
         "TW" => &[3826],
         _ => &[],
     }
@@ -377,7 +379,7 @@ pub fn systems_at(iso: &str, region: &str, lon: f64, lat: f64) -> Vec<Suggestion
             add(Some(*c), LOCAL);
         }
     }
-    for c in grids(iso) {
+    for c in grids(iso, lon) {
         add(Some(*c), NATIONAL);
     }
     for t in named {
@@ -462,7 +464,7 @@ mod tests {
             assert!(s.last().is_some_and(|s| s.info.name.starts_with("WGS 84 / UTM zone")), "{iso}: {s:?}");
         }
         for iso in data().countries.iter().map(|c| c.iso.as_str()) {
-            let codes = grids(iso).iter().chain(zones(iso).1).chain(local(iso, "Dubai").0);
+            let codes = grids(iso, 119.0).iter().chain(grids(iso, 121.0)).chain(zones(iso).1).chain(local(iso, "Dubai").0);
             for c in codes {
                 assert!(crs::lookup(*c).is_ok(), "{iso}: {c}");
             }
@@ -493,12 +495,20 @@ mod tests {
     }
 
     #[test]
-    fn taiwan_s_first_system_is_twd97_s_tm2_zone_121() {
+    fn taiwan_s_first_system_is_the_place_s_zone_of_twd97_s_tm2() {
         let p = find("Taipei", 1).remove(0);
         assert_eq!((p.name.as_str(), p.iso.as_str()), ("Taipei", "TW"));
         let s = systems(&p);
         assert_eq!(codes(&s), [3826, 32651], "{s:?}");
         assert_eq!((s[0].info.name.as_str(), s[0].why), ("TWD97 / TM2 zone 121", NATIONAL));
+        // The islands west of 120 degrees are in the zone before.
+        let p = find("Magong", 1).remove(0);
+        assert_eq!((p.name.as_str(), p.iso.as_str()), ("Magong", "TW"));
+        let s = systems(&p);
+        assert_eq!(codes(&s), [3825, 32650], "{s:?}");
+        assert_eq!((s[0].info.name.as_str(), s[0].why), ("TWD97 / TM2 zone 119", NATIONAL));
+        assert_eq!(codes(&systems_near(119.6, 23.5)), [3825, 32650]);
+        assert_eq!(codes(&systems_near(120.2, 23.0)), [3826, 32651]);
     }
 
     #[test]

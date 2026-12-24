@@ -80,7 +80,8 @@ the place's UTM zone (or Gauss-Krüger band, MGA zone, Lo zone) on the country's
 NAD83(2011), NAD83(CSRS), GDA2020, JGD2011, CGCS2000, POSGAR 2007, Hartebeesthoek94, Mexico ITRF2008), then the zone on
 WGS 84, which is anywhere's. Italy has no national grid first: RDN2008, its official geodetic reference by the decree of 10
 November 2011, comes in the place's UTM zone (EPSG:7791, 7792 and 7793 for zones 32, 33 and 34), then ETRS89's zone, and the
-RDN2008 / Italy zone (6875) and Monte Mario / Italy zone 1 (3003) after them. Taiwan's grid is TWD97 / TM2 zone 121 (3826).
+RDN2008 / Italy zone (6875) and Monte Mario / Italy zone 1 (3003) after them. Taiwan's grid is
+TWD97 / TM2, zone 121 (3826) on the main island and 119 (3825) for the islands west of 120 degrees.
 This is only the order proposed: a project that has a map system keeps it. Zones are named as EPSG names them and looked up
 by that name, so one this version lacks is left out, never invented; `every_country_s_systems_are_known` holds the patterns
 and every code to the dataset. Which systems a country uses is
