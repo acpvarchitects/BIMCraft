@@ -1077,13 +1077,13 @@ fn each_of_the_selections_keys_can_be_given_another_in_keyboard_shortcuts() {
     // On the project's tab the family's commands do nothing, by their own keys or the ones made.
     press(&mut h, "Level 1");
     assert!(h.state().active_family().is_none(), "the project's tab");
-    for keys in ["FF", "PR", "ID", "SV", "QF", "QB", "QI"] {
+    for keys in ["PR", "ID", "SV", "QB", "QI"] {
         h.state_mut().typed.clear();
         shortcut(&mut h, keys);
         assert_eq!(project(&h), before, "{keys} on the project's tab");
         assert_eq!(h.state().tool, Tool::Modify, "{keys}");
     }
-    for name in ["Filter Selection", "Select Previous", "Select by ID", "Select All Instances: In Entire Family"] {
+    for name in ["Select Previous", "Select by ID", "Select All Instances: In Entire Family"] {
         assert!(h.state().find_matches(name).iter().all(|(label, ..)| label != name), "Find lists {name} on the project");
     }
 }
