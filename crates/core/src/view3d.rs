@@ -8236,7 +8236,7 @@ impl Image {
         let (cx, cy) = ((x * sx).floor() as i64, (y * sy).floor() as i64);
         let w = self.width.max(1) as usize;
         let shown = |k: usize| self.hit.get(k).and_then(|t| self.owners.get(*t as usize));
-        let inks = |k: usize| shown(k).or_else(|| shown(k + 1).filter(|_| (k + 1) % w != 0)).or_else(|| shown(k + w));
+        let inks = |k: usize| shown(k).or_else(|| shown(k + 1).filter(|_| !(k + 1).is_multiple_of(w))).or_else(|| shown(k + w));
         let mut best: Option<(f64, Id)> = None;
         for py in (cy - side_y).max(0)..=(cy + side_y).min(i64::from(self.height) - 1) {
             for px in (cx - side_x).max(0)..=(cx + side_x).min(i64::from(self.width) - 1) {
