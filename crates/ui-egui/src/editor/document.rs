@@ -2581,10 +2581,13 @@ impl BimApp {
         if ed.aligns_in_3d() {
             out.push("Align");
         }
-        // The selection's commands (FE-20), in a family that isn't adaptive, outside a sketch; the status bar's two toggles
-        // where they change something.
+        // The selection's commands (FE-20), in a family that isn't adaptive, outside a sketch, and an adaptive family's Filter
+        // while its Modify tool is in hand; the status bar's two toggles where they change something.
+        if ed.filters() {
+            out.push(msg!("Filter Selection"));
+        }
         if ed.adaptive.is_none() && !ed.sketching() {
-            out.extend([msg!("Filter Selection"), msg!("Select Previous"), msg!("Select by ID")]);
+            out.extend([msg!("Select Previous"), msg!("Select by ID")]);
         }
         if ed.adaptive.is_none() && ed.picks_by_face() {
             out.extend([msg!("Select Elements by Face"), msg!("Drag Elements on Selection")]);

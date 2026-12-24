@@ -23,7 +23,7 @@ fn editor_mut<'a>(h: &'a mut Harness<'_, BimApp>) -> &'a mut crate::editor::Fami
 }
 
 /// The project as a file holds it, and what it has selected and open: what the family document's commands must leave be.
-fn project(h: &Harness<BimApp>) -> (String, Vec<Id>, bool) {
+pub(super) fn project(h: &Harness<BimApp>) -> (String, Vec<Id>, bool) {
     let app = h.state();
     let dialogs = app.selection_filter.is_some() || app.select_by_id.is_some() || app.ids_of_selection.is_some();
     (app.session.model.to_json().unwrap(), app.selection.clone(), dialogs)
@@ -57,7 +57,7 @@ fn manage(h: &mut Harness<BimApp>) {
 }
 
 /// Whether the Filter dialog is open.
-fn filtering(h: &Harness<BimApp>) -> bool {
+pub(super) fn filtering(h: &Harness<BimApp>) -> bool {
     h.query_by_label("Check All").is_some()
 }
 
@@ -294,19 +294,22 @@ fn place(h: &mut Harness<BimApp>, type_name: &str, at: [f64; 3]) {
     h.run();
 }
 
+/// Select Previous and Select by ID are a family's that isn't adaptive, for now: Find leaves them out of an adaptive family
+/// and their keys do nothing there. Its Filter is `adaptive_filter.rs`'s.
 #[test]
-fn the_selections_commands_are_not_an_adaptive_familys() {
+fn select_previous_and_select_by_id_are_not_an_adaptive_familys() {
     let (mut h, points, _) = super::family_temporary_hide::adaptive();
     editor_mut(&mut h).modeller.selection = vec![points[0].clone()];
     h.run();
     assert!(painted_text(&h).contains(&":1".to_string()), "the status bar counts the point selected");
-    for name in ["Filter Selection", "Select Previous", "Select by ID"] {
+    for (name, keys) in [("Select Previous", "PR"), ("Select by ID", "ID")] {
+        assert!(!h.state().family_find_actions().contains(&name), "Find leaves {name} out");
         command(&mut h, name);
+        shortcut(&mut h, keys);
         assert!(!filtering(&h) && h.query_by_label("Add to the selection").is_none(), "{name} in an adaptive family");
         assert_eq!(editor(&h).modeller.selection.len(), 1, "{name}");
         assert_eq!(h.state().tool, Tool::Modify, "{name}: no project tool");
     }
-    assert_eq!(h.query_all_by_label("Filter").count(), 0);
 }
 
 /// Select Elements by Face: on, a face selects what it is of, by a click and by a crossing box drawn inside it;

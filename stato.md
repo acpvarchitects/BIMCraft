@@ -1,3 +1,18 @@
+# Stato — Filter nelle famiglie adattive (`cld/adaptive-filter`, sopra `cld/adaptive-forms-panel` a `ca310c1eb`)
+
+Aggiornato: 2026-12-24. Primo PR del piano «nelle adattive tutto ciò che hanno le famiglie normali» (richiesta di Cristiano).
+**Fatto (commit locale «Adaptive families: Filter selection in the modeller», non spinto):** Filter sulla selezione della
+vista di modellazione, con lo strumento Modify in mano: il pulsante Filter delle schede (da due selezionati), FF, l'imbuto
+della barra di stato e Trova. Categorie come nell'ambiente concettuale di Revit: le forme, piene o vuote, sotto la categoria
+della famiglia (Generic), le curve «Reference Lines», ogni punto «Reference Points». Delete sopra un dialogo aperto sulla
+vista non cancella più la selezione sotto. Prova: `tests/adaptive_filter.rs` (2 test, falliti prima del codice e passati
+dopo), il test nuovo in `family/select.rs`, i 110 test `filter`/`adaptive` della finestra, clippy e fmt.
+**Aperto:** «Reference Points» è una parola nuova: serve l'ok di Emiliano prima delle traduzioni e del catalogo. Superfici
+suddivise, componenti annidati, quote e piani di riferimento non si selezionano ancora nella vista di modellazione; Select
+Previous e Select by ID restano delle famiglie non adattive. Tutto **da provare** nel programma.
+
+---
+
 # Stato — forme separate (`cld/adaptive-form-tools`, PR #173 sopra #159; i pulsanti su `cld/adaptive-forms-panel`)
 
 Aggiornato: 2026-12-23. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.

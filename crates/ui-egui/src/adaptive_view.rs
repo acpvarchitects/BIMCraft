@@ -871,7 +871,8 @@ pub(crate) fn show(
     } else if escape && hover.is_some() {
         m.tool = Draw::Modify;
     }
-    if hover.is_some() && delete && !m.selection.is_empty() {
+    // Delete over the view itself: a window over it (Filter, a dialog, a menu) keeps the key, as it keeps Tab.
+    if hover.is_some() && response.hovered() && delete && !m.selection.is_empty() {
         d.remove(&m.selection);
         m.selection.clear();
     }

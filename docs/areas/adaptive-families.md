@@ -79,7 +79,15 @@ selection's own; it comes up when it appears or changes, and when a tool of the 
 goes back to the tab it came from. Its panels lay out as Revit's, and a tool
 BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet"):
 
-- **Select** (Create, Modify, contextual): Modify.
+- **Select** (Create, Modify, contextual): Modify, and **Filter** while two or more are selected (FE-20, as a family that isn't
+  adaptive has it: [families](families.md)). It counts the modelling view's selection by Revit's categories there, each checked
+  to keep, Check All and Check None, and OK keeps what is checked selected: the forms, solid or void, a surface or a solid,
+  under the family's category (as the Family Category dialog names it, Generic for a generic family), the curves (lines,
+  polylines, splines, Bezier curves) Reference Lines, and every point, reference, placement or shape handle, and where two
+  meet, Reference Points, in that order whatever the language (`select::adaptive_groups`, `adaptive_kept`). FF, the status
+  bar's funnel and Find's Filter Selection open it too, with one thing selected as well, while the Modify tool is in hand: a
+  tool of the Forms panel picks curves of its own, and Filter waits for it (`FamilyEditor::filters`). Select Previous and
+  Select by ID are not an adaptive family's yet.
 - **Properties** (the same): the palette, **Family Category and Parameters** and **Family Types** (dialogs, as Revit's: the
   name and category; the parameters and the types).
 - **Draw** (Create, and the contextual tab while drawing): Model, Reference, Plane, then the gallery: Line and Point Element
@@ -205,7 +213,8 @@ Its tools:
   Point Element cycles through points to snap to and lines to host on. Line, Move, Copy and Rotate cycle through points and
   otherwise use the work plane. A drag of a point moves it over its height, and a point selected alone shows a gizmo:
   a drag of its red, green or blue arrow moves it along x, y or z (`move_point`; a point on a line slides along it, one hosted on
-  a point changes its offset). **Delete** removes what is selected and what depends on it, as Revit does (`remove`).
+  a point changes its offset). **Delete** removes what is selected and what depends on it, as Revit does (`remove`); the key
+  works over the view itself, and a window over it (Filter, another dialog, a menu) keeps it.
 - **Undo** steps back through the document's edits, **Redo** forward again; Close Family forgets what was not loaded, Load into
   Project makes the family the project's.
 
