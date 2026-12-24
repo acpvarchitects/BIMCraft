@@ -4,8 +4,8 @@
 //! canonical [`Definition`]; nothing here keeps state of its own.
 use super::frame::norm;
 use super::{
-    Appearance, CurveLocation, Definition, Evaluated, Evaluation, Frame, Host, LoadedProfile, Measurement, Node, Operation, OrientsTo,
-    Placement, Plane, PointType, Transform, WorkPlane, plane_of,
+    Appearance, CurveLocation, Definition, Evaluated, Evaluation, Frame, Host, LoadedProfile, Measurement, Mesh, Node, Operation,
+    OrientsTo, Placement, Plane, PointType, Transform, WorkPlane, plane_of,
 };
 use crate::family::{Expr, PlaneRef, Planes, REF_LEVEL};
 use crate::geom::{P2, SelectBox};
@@ -675,6 +675,31 @@ impl Definition {
         out
     }
 
+    /// [`Definition::closure`], with the points on a line or a form taken (hosted on a curve, a face, an edge or a vertex of it):
+    /// a copy of a host brings what is on it. A point drawn on a taken point's plane or at its frame comes only if it is taken
+    /// itself, as what is drawn on a copied plane does.
+    fn copy_closure(&self, ids: &[String]) -> BTreeSet<String> {
+        let mut out = self.closure(ids);
+        loop {
+            let more: Vec<String> = self
+                .nodes
+                .iter()
+                .filter(|n| {
+                    !out.contains(&n.id)
+                        && matches!(&n.operation, Operation::Point {
+                            host: Host::Curve { curve: h, .. } | Host::Face { form: h, .. } | Host::Edge { form: h, .. } | Host::Vertex { form: h, .. },
+                            ..
+                        } if out.contains(h))
+                })
+                .map(|n| n.id.clone())
+                .collect();
+            if more.is_empty() {
+                return out;
+            }
+            out.extend(self.closure(&more));
+        }
+    }
+
     /// The points of `taken` that move themselves when it moves: those whose host is not taken too (a point hosted on a taken
     /// point comes with it) and that are not on a line or a form (they come with those).
     fn free_points<'a>(&'a self, taken: &'a BTreeSet<String>) -> impl Iterator<Item = &'a Node> + 'a {
@@ -720,13 +745,30 @@ impl Definition {
         Ok(())
     }
 
-    /// Revit's Copy: `ids`, with what they are built on, copied and the copies moved `by` mm; an adaptive point copied is a new
-    /// placement point, numbered next. The copies' ids, in the order of the originals.
+    /// `ids`, with what they are built on and the points on the lines and forms among them, copied and the copies
+    /// moved `by` mm; an adaptive point copied is a new placement point, numbered next. A copy on a point, a line or a form that
+    /// isn't copied stays on it: on a line, a face or an edge, at the place on it nearest where it goes; where that is its
+    /// original's own place, no copy of it is made (an error where that leaves none). The copies' ids, in the order of the
+    /// originals.
     pub fn copy_elements(&mut self, ids: &[String], by: P3, evaluation: &Evaluation) -> Result<Vec<String>, String> {
+        self.copy_elements_with(ids, by, evaluation, true, None)
+    }
+
+    /// [`Definition::copy_elements`], with Keep Host: off (`keep_host` false), a copy on a point or a line that isn't copied
+    /// lets go of it, a reference point moved the whole of `by` and drawn on `work_plane` (none: on no plane); one on a form's
+    /// face, edge or vertex stays on it.
+    pub fn copy_elements_with(
+        &mut self,
+        ids: &[String],
+        by: P3,
+        evaluation: &Evaluation,
+        keep_host: bool,
+        work_plane: Option<PlaneRef>,
+    ) -> Result<Vec<String>, String> {
         if self.nodes.len() + ids.len() > super::MAX_NODES {
             return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
         }
-        let taken = self.closure(ids);
+        let taken = self.copy_closure(ids);
         let originals: Vec<Node> = self.nodes.iter().filter(|n| taken.contains(&n.id)).cloned().collect();
         if self.nodes.len() + originals.len() > super::MAX_NODES {
             return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
@@ -809,8 +851,41 @@ impl Definition {
             }
         }
         // Evaluated again on the axes `evaluation` takes for the project's, so the copies move as they were seen.
-        let moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
+        let mut moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
+        if !keep_host {
+            // Off their hosts before they move, so nothing of the host holds them back: each a reference point where its original is.
+            for id in &made {
+                let Some(node) = self.nodes.iter_mut().find(|n| &n.id == id) else { continue };
+                let off = matches!(&node.operation, Operation::Point {
+                    host: Host::Frame { point: h } | Host::Plane { point: h, .. } | Host::Curve { curve: h, .. }, ..
+                } if !made.contains(h));
+                if let (true, Some(Evaluated::Point { frame })) = (off, moved.values.get(id)) {
+                    node.operation =
+                        Operation::Point { host: Host::World { frame: *frame, plane: work_plane }, transform: Transform::default() };
+                    node.name = "Reference point".into();
+                }
+            }
+            moved = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
+        }
         self.move_elements(&made, by, &moved)?;
+        // A copy on a line or a form that isn't copied comes with nothing that moves it: it goes along it, to the place nearest
+        // where it goes, rather than stay on top of its original.
+        let mut on_outside: Vec<String> = Vec::new();
+        for id in &made {
+            let Some(Operation::Point { host, .. }) = self.nodes.iter().find(|n| &n.id == id).map(|n| &n.operation) else { continue };
+            match host {
+                Host::Curve { curve, .. } if !made.contains(curve) => {
+                    if let Some(from) = moved.origin(id) {
+                        self.move_point(id, &moved, add(from, by))?;
+                    }
+                }
+                Host::Face { form, .. } | Host::Edge { form, .. } | Host::Vertex { form, .. } if !made.contains(form) => {
+                    self.slide_on_form(id, &moved, by);
+                }
+                _ => continue,
+            }
+            on_outside.push(id.clone());
+        }
         // The family's frame of a copied placement point that took a test frame, and of a copied shape handle: the original's
         // own frame moved by `by` taken back through the instance's axes as `evaluation` has them, so the family has it beside
         // the original as it was seen (its offsets applied once, on top) and the placement points' best fit, the instance's axes,
@@ -834,7 +909,61 @@ impl Definition {
                 _ => {}
             }
         }
+        // One whose host has no other place for it (put square off a line or a face) would be a second point on its original,
+        // unseen: it isn't made, unless what is copied is built on it.
+        if norm(by) > 1. && !on_outside.is_empty() {
+            let after = self.evaluate_in(&evaluation.parameters, &self.preview, evaluation.project);
+            on_outside.retain(|id| {
+                let still = matches!((moved.origin(id), after.origin(id)), (Some(a), Some(b)) if norm(sub(a, b)) < 1.);
+                still && !self.nodes.iter().any(|n| n.dependencies().contains(&id.as_str()))
+            });
+            self.nodes.retain(|n| !on_outside.contains(&n.id));
+            made.retain(|id| !on_outside.contains(id));
+            if made.is_empty() {
+                return Err("A copy stays on its host, which has no other place for it there: copy it along the host".into());
+            }
+        }
         Ok(made)
+    }
+
+    /// Point `id`, on a face, an edge or a vertex of a form, taken `by` mm along that form to the place nearest where it goes:
+    /// one on a face over that face, across the triangles it is drawn in; one on an edge along that edge; one on a vertex along
+    /// the edges that meet there. It stays where it is where its host doesn't evaluate, or nothing nearer is found.
+    fn slide_on_form(&mut self, id: &str, evaluation: &Evaluation, by: P3) {
+        let Some(Operation::Point { host, .. }) = self.nodes.iter_mut().find(|n| n.id == id).map(|n| &mut n.operation) else { return };
+        let (Ok(from), Host::Face { form, .. } | Host::Edge { form, .. } | Host::Vertex { form, .. }) =
+            (evaluation.host_frame(host), &*host)
+        else {
+            return;
+        };
+        let Some(Evaluated::Form { mesh, .. }) = evaluation.values.get(form) else { return };
+        let to = add(from.origin, by);
+        match host {
+            Host::Face { face, barycentric, .. } => {
+                if let Some((k, at)) = mesh.nearest_on_face(*face, to) {
+                    (*face, *barycentric) = (k, at.map(Expr::Number));
+                }
+            }
+            Host::Edge { edge, parameter, .. } => {
+                if let Some((k, t)) = mesh.nearest_on_edges(&mesh.edge_run(*edge), to) {
+                    (*edge, *parameter) = (k, Expr::Number(t));
+                }
+            }
+            Host::Vertex { form, topology, vertex } => {
+                let all = mesh.edges();
+                let mut runs: BTreeSet<usize> = BTreeSet::new();
+                for k in mesh.drawn_edges().into_iter().filter(|k| all[*k].contains(vertex)) {
+                    runs.extend(mesh.edge_run(k));
+                }
+                // On an edge now, unless the vertex is the nearest place still.
+                if let Some((edge, t)) = mesh.nearest_on_edges(&runs, to)
+                    && mesh.edge_frame(edge, t).is_ok_and(|f| norm(sub(f.origin, from.origin)) > 1e-6)
+                {
+                    *host = Host::Edge { form: form.clone(), topology: topology.clone(), edge, parameter: Expr::Number(t) };
+                }
+            }
+            _ => {}
+        }
     }
 
     /// `ids` deleted, with every element that depends on them (as Revit deletes a line with its points); what was deleted.
@@ -872,6 +1001,138 @@ impl Definition {
         }
         self.nodes.retain(|n| !gone.contains(&n.id));
         gone.into_iter().collect()
+    }
+}
+
+/// How far a form's faces turn, degrees, across an edge a drawing doesn't show, or an edge from one piece of it to the next: a
+/// point goes over it as along one face, or one edge.
+const TURNS: f64 = 20.;
+
+/// Where a copied point goes along a form ([`Definition::slide_on_form`]). Edges are counted as [`Mesh::edges`] lists them.
+impl Mesh {
+    /// The faces at each edge, in the order of [`Mesh::edges`].
+    fn faces_at_edges(&self) -> BTreeMap<(usize, usize), Vec<usize>> {
+        let mut at: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (k, f) in self.faces.iter().enumerate() {
+            for i in 0..3 {
+                let (a, b) = (f[i], f[(i + 1) % 3]);
+                at.entry((a.min(b), a.max(b))).or_default().push(k);
+            }
+        }
+        at
+    }
+
+    /// Whether the faces at an edge make it one a drawing shows: they fold there, or it is an open border.
+    fn folds_at(&self, faces: &[usize]) -> bool {
+        let normal = |k: usize| {
+            let [a, b, c] = self.faces[k].map(|i| self.vertices[i]);
+            crate::view3d::cross(sub(b, a), sub(c, a))
+        };
+        match faces {
+            [a, b] => !turns_gently(normal(*a), normal(*b)),
+            _ => true,
+        }
+    }
+
+    /// The edges a drawing shows, by their numbers: not the diagonals a flat face is split by.
+    fn drawn_edges(&self) -> BTreeSet<usize> {
+        self.faces_at_edges().values().enumerate().filter(|(_, faces)| self.folds_at(faces)).map(|(k, _)| k).collect()
+    }
+
+    /// The place nearest `to` on the face triangle `face` is part of, over the triangles it is drawn in: a triangle and the
+    /// place on it, barycentric.
+    fn nearest_on_face(&self, face: usize, to: P3) -> Option<(usize, P3)> {
+        self.faces.get(face)?;
+        let mut beside: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for faces in self.faces_at_edges().values().filter(|faces| !self.folds_at(faces)) {
+            if let [a, b] = faces.as_slice() {
+                beside.entry(*a).or_default().push(*b);
+                beside.entry(*b).or_default().push(*a);
+            }
+        }
+        let (mut taken, mut todo) = (BTreeSet::from([face]), vec![face]);
+        let mut best: Option<(f64, usize, P3)> = None;
+        while let Some(k) = todo.pop() {
+            let corners = self.faces[k].map(|i| self.vertices[i]);
+            let at = nearest_barycentric(corners, to);
+            let place = add(add(mul(corners[0], at[0]), mul(corners[1], at[1])), mul(corners[2], at[2]));
+            let far = norm(sub(place, to));
+            if best.is_none_or(|(b, ..)| far < b - 1e-9) {
+                best = Some((far, k, at));
+            }
+            todo.extend(beside.get(&k).into_iter().flatten().copied().filter(|n| taken.insert(*n)));
+        }
+        best.map(|(_, k, at)| (k, at))
+    }
+
+    /// Edge `edge` with the edges it runs on into, as the pieces of a curve do; a diagonal, which isn't drawn, alone.
+    fn edge_run(&self, edge: usize) -> BTreeSet<usize> {
+        let (edges, drawn) = (self.edges(), self.drawn_edges());
+        let mut run = BTreeSet::from([edge]);
+        if !drawn.contains(&edge) {
+            return run;
+        }
+        let mut todo = vec![edge];
+        while let Some(k) = todo.pop() {
+            let Some(&[a, b]) = edges.get(k) else { continue };
+            for (from, through) in [(a, b), (b, a)] {
+                let way = sub(self.vertices[through], self.vertices[from]);
+                for &n in &drawn {
+                    let [c, d] = edges[n];
+                    let on = match through {
+                        v if v == c => d,
+                        v if v == d => c,
+                        _ => continue,
+                    };
+                    if turns_gently(way, sub(self.vertices[on], self.vertices[through])) && run.insert(n) {
+                        todo.push(n);
+                    }
+                }
+            }
+        }
+        run
+    }
+
+    /// The place nearest `to` on `run`'s edges: an edge, and how far along it, 0 to 1.
+    fn nearest_on_edges(&self, run: &BTreeSet<usize>, to: P3) -> Option<(usize, f64)> {
+        let edges = self.edges();
+        let place = |k: &usize| {
+            let [a, b] = edges.get(*k)?.map(|i| self.vertices[i]);
+            let way = sub(b, a);
+            let t = (dot(sub(to, a), way) / dot(way, way)).clamp(0., 1.);
+            t.is_finite().then(|| (norm(sub(add(a, mul(way, t)), to)), *k, t))
+        };
+        run.iter().filter_map(place).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, k, t)| (k, t))
+    }
+}
+
+/// Whether two directions are [`TURNS`] apart or less.
+fn turns_gently(a: P3, b: P3) -> bool {
+    dot(a, b) >= TURNS.to_radians().cos() * norm(a) * norm(b)
+}
+
+/// The place of triangle `[a, b, c]` nearest `p`, barycentric: none negative, summing to 1.
+fn nearest_barycentric([a, b, c]: [P3; 3], p: P3) -> P3 {
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let (d00, d01, d11, d20, d21) = (dot(ab, ab), dot(ab, ac), dot(ac, ac), dot(ap, ab), dot(ap, ac));
+    let area = d00 * d11 - d01 * d01;
+    let (v, w) = ((d11 * d20 - d01 * d21) / area, (d00 * d21 - d01 * d20) / area);
+    if v >= 0. && w >= 0. && v + w <= 1. {
+        return [(1. - v - w).max(0.), v, w];
+    }
+    // Outside it: on the nearest of its sides.
+    let side = |p0: P3, p1: P3| {
+        let way = sub(p1, p0);
+        let t = (dot(sub(p, p0), way) / dot(way, way)).clamp(0., 1.);
+        (norm(sub(add(p0, mul(way, t)), p)), t)
+    };
+    let ((x, s), (y, t), (z, u)) = (side(a, b), side(b, c), side(c, a));
+    if x <= y && x <= z {
+        [1. - s, s, 0.]
+    } else if y <= z {
+        [0., 1. - t, t]
+    } else {
+        [u, 0., 1. - u]
     }
 }
 

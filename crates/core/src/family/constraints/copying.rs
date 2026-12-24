@@ -24,6 +24,10 @@ pub struct Copying {
     pub connectors: Vec<usize>,
     pub nested: Vec<usize>,
     pub dimensions: Vec<Guid>,
+    /// Keep Host off: the work plane what is copied without what it is drawn on goes onto, staying where it is (none: Keep
+    /// Host on, each copy drawn on what its original is). A reference or a model line lying in it, a form or a nested instance
+    /// on a plane facing the same way; what can't stay where it is on it keeps its own.
+    pub work_plane: Option<PlaneRef>,
 }
 
 /// Why a copy is refused, naming what isn't copied ([`Family::said`]).
@@ -142,6 +146,150 @@ impl Copies {
 }
 
 impl Family {
+    /// [`Family::copies`], for copies then moved `by` (the family's axes, mm) for `values`: a dimension holding a constraint
+    /// (a label, a lock, EQ, Align's lock) between what is copied and what isn't comes along too, measuring from the copies to
+    /// what isn't copied, where it still holds once the copies are moved; one that wouldn't is dropped and counted, so moving
+    /// the copies never pulls what isn't copied after them. A selected one that wouldn't is copied measuring without its
+    /// constraints (an Align lock, which is only a lock, not at all). The copies, and how many constraints were dropped.
+    pub fn copies_by(&self, copying: &Copying, values: &BTreeMap<String, Val>, by: P3) -> Result<(Copies, usize), CopyRefused> {
+        let mut out = self.copies(copying)?;
+        let reporting = |l: &str| self.reporting(l);
+        // Measured where the type has them, as the move of the copies does; one that can't be solved, as drawn.
+        let flexed = self.flexed(values).ok();
+        let seen: &Family = flexed.as_deref().unwrap_or(self);
+        let mut dropped = 0;
+        for (k, d) in self.dimensions.iter().enumerate() {
+            if out.dimensions_of.contains(&k) {
+                continue;
+            }
+            let selected = copying.dimensions.contains(&d.guid);
+            let constrains = d.constrains(&reporting);
+            if !(selected || constrains) {
+                continue;
+            }
+            let mapped: Vec<Option<DimRef>> = d.refs.iter().map(|r| out.reference(self, *r)).collect();
+            if mapped.iter().all(Option::is_none) {
+                continue;
+            }
+            // Held by a copy: a constraint of the whole of it (a label, EQ, Align's lock), or a lock on a segment that ends at one.
+            let whole = d.equal || d.alignment || d.label.as_deref().is_some_and(|l| !reporting(l));
+            let ends_at_copy = |i: usize| [i, i + 1].iter().any(|k| mapped.get(*k).is_some_and(Option::is_some));
+            if !selected && !whole && !d.locked.iter().any(|l| ends_at_copy(l.segment)) {
+                continue;
+            }
+            let mut copy = FamilyDimension {
+                id: 0,
+                pinned: false,
+                guid: Guid::new(),
+                refs: d.refs.iter().zip(&mapped).map(|(r, m)| m.unwrap_or(*r)).collect(),
+                label: d.label.clone().filter(|l| !reporting(l)),
+                ..d.clone()
+            };
+            // A lock between two references that aren't copied stays the original's own.
+            if !selected {
+                copy.locked.retain(|l| ends_at_copy(l.segment));
+            }
+            if whole && !seen.holds_moved(&FamilyDimension { locked: Vec::new(), ..d.clone() }, &mapped, values, by) {
+                dropped += 1;
+                if !selected || d.alignment {
+                    continue;
+                }
+                (copy.label, copy.locked, copy.equal) = (None, Vec::new(), false);
+            }
+            // Each lock by itself: one between two copies holds whatever becomes of the next.
+            let had = copy.locked.len();
+            copy.locked.retain(|l| {
+                let alone = FamilyDimension { label: None, equal: false, alignment: false, locked: vec![*l], ..d.clone() };
+                seen.holds_moved(&alone, &mapped, values, by)
+            });
+            dropped += had - copy.locked.len();
+            if !selected && !copy.constrains(&reporting) {
+                continue;
+            }
+            if selected {
+                out.selected.push(copy.guid);
+            }
+            out.dimensions.push(copy);
+            out.dimensions_of.push(k);
+        }
+        Ok((out, dropped))
+    }
+
+    /// Whether dimension `d`'s constraints still hold once the references `moved` says (those of what is copied, by their
+    /// copies) are moved `by`, the rest staying: a shift turns nothing, so an angle holds; an aligned one's locked, labelled
+    /// and Align-locked segments keep their lengths, and an equal one's stay equal.
+    fn holds_moved(&self, d: &FamilyDimension, moved: &[Option<DimRef>], values: &BTreeMap<String, Val>, by: P3) -> bool {
+        if !d.kind.is_aligned() {
+            return true;
+        }
+        let Ok((way, at)) = self.stations(d, values) else { return false };
+        let shift = dot(way, by);
+        let after: Vec<f64> = at.iter().zip(moved).map(|(s, m)| if m.is_some() { s + shift } else { *s }).collect();
+        let length = |v: &[f64], i: usize| (v[i + 1] - v[i]).abs();
+        let segments = at.len().saturating_sub(1);
+        const SLACK: f64 = 1e-3;
+        let kept = |i: usize| (length(&at, i) - length(&after, i)).abs() <= SLACK;
+        let labelled = d.label.as_ref().is_some_and(|l| !self.reporting(l));
+        let fixed = |i: usize| labelled || d.alignment || d.is_locked(i);
+        if !(0..segments).filter(|i| fixed(*i)).all(kept) {
+            return false;
+        }
+        !d.equal || (0..segments).all(|i| (length(&after, i) - length(&after, 0)).abs() <= SLACK)
+    }
+
+    /// The copies in `out` drawn on what isn't copied, drawn on `wp` instead where they can stay where they are on it (Keep Host
+    /// off): a reference or a model line lying in it; a form's sketch (not a sweep's or a revolve's) or a nested instance's
+    /// place on a plane parallel to it and facing the same way, taken into its axes.
+    fn onto_work_plane(&self, out: &mut Copies, wp: PlaneRef) {
+        let Ok(to) = self.frame(&wp) else { return };
+        let copied: BTreeSet<Guid> = out.guids.values().copied().collect();
+        let outside = |h: &PlaneRef| match h {
+            PlaneRef::Plane(g) | PlaneRef::Line(g, _) => !copied.contains(g),
+        };
+        let lies = |p: P3| to.local(p).1.abs() <= TOL;
+        for l in out.lines.iter_mut().filter(|l| outside(&l.host) && l.host != wp) {
+            if lies(l.start) && lies(l.end) {
+                l.host = wp;
+            }
+        }
+        for l in out.model_lines.iter_mut().filter(|l| outside(&l.host) && l.host != wp) {
+            if lies(l.start) && lies(l.end) {
+                l.host = wp;
+            }
+        }
+        // The same way up: a plane facing the other way would mirror what is drawn on it.
+        let parallel = |from: &Frame| {
+            let rows = crate::family::reexpress(from, &to)?;
+            (rows.1 > 0.0 && rows.0[0][0] * rows.0[1][1] - rows.0[0][1] * rows.0[1][0] > 0.0).then_some(rows)
+        };
+        for f in out.forms.iter_mut().filter(|f| outside(&f.host) && f.host != wp && f.mesh.is_empty()) {
+            if f.revolves() || f.kind().swept() {
+                continue;
+            }
+            let Some(([rx, ry], _, d)) = self.frame(&f.host).ok().as_ref().and_then(parallel) else { continue };
+            let affine = crate::family::affine;
+            let map = |q: &[Expr; 2]| [affine(rx[0], &q[0], rx[1], &q[1], rx[2]), affine(ry[0], &q[0], ry[1], &q[1], ry[2])];
+            f.sketch.iter_mut().for_each(|l| l.map_points(map, false));
+            f.top.iter_mut().for_each(|l| l.map_points(map, false));
+            let depth = |t: &Expr| affine(1.0, t, 0.0, &Expr::Number(0.0), d);
+            (f.from, f.to) = (depth(&f.from), depth(&f.to));
+            f.host = wp;
+        }
+        for n in out.nested.iter_mut().filter(|n| outside(&n.host) && n.host != wp) {
+            let Some(([rx, ry], _, d)) = self.frame(&n.host).ok().as_ref().and_then(parallel) else { continue };
+            // Turned in the new plane as its x is turned from the old one's.
+            if (rx[0] - ry[1]).abs() > 1e-9 || (rx[1] + ry[0]).abs() > 1e-9 {
+                continue;
+            }
+            let affine = crate::family::affine;
+            let turn = ry[0].atan2(rx[0]).to_degrees();
+            n.at = [affine(rx[0], &n.at[0], rx[1], &n.at[1], rx[2]), affine(ry[0], &n.at[0], ry[1], &n.at[1], ry[2])];
+            n.offset = affine(1.0, &n.offset, 0.0, &Expr::Number(0.0), d);
+            n.angle = affine(1.0, &n.angle, 0.0, &Expr::Number(0.0), turn);
+            n.host = wp;
+        }
+    }
+
     /// The copies of what `copying` takes, made where the originals are; or why not.
     pub fn copies(&self, copying: &Copying) -> Result<Copies, CopyRefused> {
         let mut out = Copies::default();
@@ -245,6 +393,9 @@ impl Family {
                 host,
                 ..n.clone()
             });
+        }
+        if let Some(wp) = copying.work_plane {
+            self.onto_work_plane(&mut out, wp);
         }
         let reporting = |l: &str| self.reporting(l);
         for (k, d) in self.dimensions.iter().enumerate() {

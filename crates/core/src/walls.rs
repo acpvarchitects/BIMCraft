@@ -1320,6 +1320,37 @@ pub(crate) fn column_heights(m: &Model, e: &Element, col: &crate::model::Column)
     (lo, hi)
 }
 
+/// How a wall or a column stands with what it is attached to ([`standing`]).
+pub(crate) struct Standing {
+    /// How tall it is where it is least so.
+    pub least: f64,
+    /// From its lowest base to its highest top.
+    pub tall: f64,
+    /// Whether what its top is attached to is over any of it, and what its base is attached to under any of it, in plan.
+    pub reached: [bool; 2],
+}
+
+/// How wall or column `e` stands with what it is attached to. None for another element.
+pub(crate) fn standing(m: &Model, e: &Element) -> Option<Standing> {
+    let ((base, top), pts, (lo, hi)) = match e {
+        Element::Wall(w) => {
+            let (axis, (ext, int)) = (Axis::of(w), faces(m, w));
+            let along = |off: f64| (0..=32).map(move |i| (f64::from(i) / 32.0, off));
+            let pts = [ext, (ext + int) / 2.0, int].into_iter().flat_map(along);
+            (bounds(m, w), pts.map(|(t, off)| axis.at(axis.length() * t, off)).collect::<Vec<P2>>(), heights(m, w))
+        }
+        e => {
+            let col = e.column()?;
+            let mut pts = m.column_outline(e);
+            pts.push(col.at);
+            (column_bounds(m, col), pts, column_heights(m, e, col))
+        }
+    };
+    let least = pts.iter().map(|q| top.at(*q) - base.at(*q)).fold(f64::INFINITY, f64::min);
+    let reached = [&top, &base].map(|b| pts.iter().any(|q| b.over(*q).is_some()));
+    Some(Standing { least, tall: hi - lo, reached })
+}
+
 /// An attached column's solid: its outline cut where what it stands on or follows changes plane, each part from the one to the
 /// other. None for one attached to nothing, which is a plain slab.
 pub fn column_prisms(m: &Model, e: &Element) -> Vec<Prism> {

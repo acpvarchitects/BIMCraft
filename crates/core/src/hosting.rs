@@ -684,6 +684,23 @@ impl Model {
         self.settle(found);
     }
 
+    /// The place on host `h` component `c` goes to from where it was put (its `at` and `offset`).
+    fn nearest_on(&self, c: &Component, h: Hosted) -> Hosted {
+        let w = [c.at.0, c.at.1, self.elevation(c.level) + c.offset];
+        Hosted { uv: self.host_uv(&h, w).unwrap_or(h.uv), ..h }
+    }
+
+    /// Component `c`, put somewhere by a command, taken onto its host as [`Model::settle_hosts`] takes it after one; none where
+    /// it has no host to go onto. With whether that is on the host as far as it reaches ([`HostAt::on`]).
+    pub(crate) fn onto_host(&self, c: &Component) -> Option<(Component, bool)> {
+        let h = c.host.filter(|_| !self.placed_by_points(c))?;
+        self.host_at(&h)?;
+        let h = self.nearest_on(c, h);
+        let at = self.host_at(&h)?;
+        let w = at.lifted(h.offset);
+        Some((Component { host: Some(h), at: P2(w[0], w[1]), offset: w[2] - self.elevation(c.level), ..c.clone() }, at.on))
+    }
+
     /// Each component of `found` put in place.
     pub(crate) fn settle(&mut self, found: Vec<(Id, Component)>) {
         for (id, c) in found {
@@ -736,10 +753,7 @@ impl Model {
             };
             let mut next = c.clone();
             if !by_host {
-                let w = [c.at.0, c.at.1, self.elevation(c.level) + c.offset];
-                if let Some(uv) = self.host_uv(&h, w) {
-                    next.host = Some(Hosted { uv, ..h });
-                }
+                next.host = Some(self.nearest_on(c, h));
             }
             // A plane turned about the vertical turns what it hosts with it, as Revit's does (a wall's face turns it by its
             // own level direction, a floor's is carried by the command that turns it).
