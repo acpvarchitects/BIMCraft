@@ -671,6 +671,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sections_picture_picks_an_elements_outline_as_far_on_every_side_of_it() {
+        let mut s = Session::new();
+        let wall = s.execute("wall", &json!({"points": [[1500, 1400], [3500, 1400]], "height": 1500})).unwrap()["ids"][0].as_u64().unwrap();
+        let section =
+            s.execute("section", &json!({"start": [0, -400], "end": [5000, -400], "depth": 3200})).unwrap()["id"].as_u64().unwrap();
+        let view = View { width: 400, height: 320, cx: 2500., cy: 750., scale: 0.1, angle: 0. };
+        let image = crate::render::section_picture(&s.model, section, view, &[]).unwrap();
+        let corner = |x: f64, z: f64| view.px(P2(x, z));
+        let ((left, top), (right, bottom)) = (corner(1500., 1500.), corner(3500., 0.));
+        let (x, y) = view.px(P2(2500., 750.));
+        for (dx, dy, side) in [(0., -1., (x, top)), (0., 1., (x, bottom)), (-1., 0., (left, y)), (1., 0., (right, y))] {
+            let at = |off: f64| (f64::from(side.0) + dx * off, f64::from(side.1) + dy * off);
+            let (near, far) = (at(4.), at(9.));
+            assert_eq!(image.pick(near.0, near.1), None);
+            assert_eq!(image.pick_within(near.0, near.1, 6.), Some(wall), "4 px off it, {dx} across and {dy} down");
+            assert_eq!(image.pick_within(far.0, far.1, 6.), None, "9 px off it, {dx} across and {dy} down");
+        }
+    }
+
+    #[test]
     fn a_perspective_section_box_admits_only_the_owners_at_the_projected_world_point() {
         let mut s = Session::new();
         let mut wall = |x| s.execute("wall", &json!({"points":[[x,-1600],[x,1600]]})).unwrap()["ids"][0].as_u64().unwrap();

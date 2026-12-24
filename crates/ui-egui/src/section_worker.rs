@@ -144,7 +144,7 @@ fn on_card(
         }
         if drawer.draw_capped(&card.mesh, &cam, &[], render::PAPER, Some(cut), None).ok()? {
             let back = drawer.read_back().ok()?;
-            return Some(Some(Image::from_card(back.width, back.height, back.rgba, &back.ids, &card.mesh, &card.faces)));
+            return Some(Some(card.picture((cam, cut), (back.width, back.height), back.rgba, &back.ids)));
         }
     }
     None

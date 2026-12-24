@@ -618,4 +618,39 @@ mod tests {
         assert_eq!(click(&s.model, &scene, &cam, &look, (x - 5., y)), Some(front));
         assert_eq!(click(&s.model, &scene, &cam, &look, (x + 4., y)), Some(line));
     }
+
+    /// A section's picture as the card gives it back, of a view where nothing but lines shows: the processor's ink, and no
+    /// element at any pixel, for the card's lines write their colour alone.
+    fn from_card(s: &Session, section: Id, view: View) -> (Image, Image) {
+        let work = crate::render::SectionWork::new(&s.model);
+        let card = crate::render::section_card_cancellable(&s.model, &work, section, &|| false).unwrap();
+        let ours = crate::render::section_picture(&s.model, section, view, &[]).unwrap();
+        let (cam, cut) = card.through(&s.model, section, view).unwrap();
+        let ids = vec![[0, 0]; (view.width * view.height) as usize];
+        let theirs = card.picture((cam, cut), (view.width, view.height), ours.rgba.clone(), &ids);
+        (ours, theirs)
+    }
+
+    #[test]
+    fn a_sections_picture_drawn_on_the_card_picks_the_grid_lines_the_processors_does() {
+        let (mut s, _, surface) = tower();
+        // From the south, and from the south west at an angle: the card's scene is turned to look along one axis.
+        for line in [[[0, -400], [6000, -400]], [[-2500, 600], [2000, -3900]]] {
+            let section = id(&s.execute("section", &json!({"start": line[0], "end": line[1], "depth": 9000})).unwrap()["id"]);
+            let view = View { width: 400, height: 320, cx: 3000., cy: 4500., scale: 0.03, angle: 0. };
+            for view in [view, View { scale: 0.05, cx: 3400., cy: 5000., ..view }] {
+                let (ours, theirs) = from_card(&s, section, view);
+                let mut found = 0;
+                for y in (0..320).step_by(3) {
+                    for x in 0..400 {
+                        let at = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                        let want = ours.pick_within(at.0, at.1, 4.);
+                        assert_eq!(theirs.pick_within(at.0, at.1, 4.), want, "at {at:?}");
+                        found += usize::from(want == Some(surface));
+                    }
+                }
+                assert!(found > 1000, "the grid's lines are in the view: {found}");
+            }
+        }
+    }
 }

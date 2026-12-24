@@ -4875,6 +4875,9 @@ impl Scene {
         for (_, _, corners) in &mut self.levels {
             *corners = corners.map(turn);
         }
+        for line in &mut self.strokes {
+            line.ends = line.ends.map(turn);
+        }
         self.placements.clear();
         self.shapes.clear();
         self.shape_keys.clear();
@@ -7958,6 +7961,47 @@ impl Image {
         }
     }
 
+    /// Gives the lines `mesh` draws ([`from_card`](Self::from_card)) their pixels, as `cam` cut to `cut` drew them: a card writes
+    /// a line's colour and not its owner. An inked pixel that shows no element is the line's that runs through it, or beside
+    /// it, a card and this rounding a line's pixels apart. Over a surface, whose element the pixel has and whose depth it
+    /// hasn't, a line stays the surface's.
+    pub(crate) fn with_lines_of(mut self, mesh: &gpu::Mesh, cam: &Camera, cut: (P3, P3)) -> Image {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let Some(paint) = &self.section_paint else { return self };
+        let free: Vec<bool> = self.hit.iter().zip(&paint.edges).map(|(t, ink)| *t == u32::MAX && *ink).collect();
+        let mut slots: BTreeMap<Id, u32> = BTreeMap::new();
+        let mut on: Vec<(usize, u32)> = Vec::new();
+        for (id, ends) in mesh.lines() {
+            let Some((a, b)) = projected_stroke(cam, Some(cut), None, ends) else { continue };
+            let next = u32::try_from(self.owners.len() + slots.len()).unwrap_or(u32::MAX);
+            let slot = *slots.entry(id).or_insert(next);
+            outline_samples(a, b, (w, h), 1, |k, _| {
+                let is_free = |k: &usize| free.get(*k).copied().unwrap_or(false);
+                if is_free(&k) {
+                    on.push((k, slot));
+                    return;
+                }
+                let x = k % w;
+                let beside = [(x > 0).then(|| k - 1), (x + 1 < w).then_some(k + 1), k.checked_sub(w), Some(k + w)];
+                on.extend(beside.into_iter().flatten().filter(is_free).map(|k| (k, slot)));
+            });
+        }
+        if on.is_empty() {
+            return self;
+        }
+        let mut new: Vec<(u32, Id)> = slots.into_iter().map(|(id, slot)| (slot, id)).collect();
+        new.sort_unstable();
+        Arc::make_mut(&mut self.owners).extend(new.iter().map(|(_, id)| *id));
+        Arc::make_mut(&mut self.faces).extend(new.iter().map(|_| ""));
+        let hit = Arc::make_mut(&mut self.hit);
+        for (k, slot) in on {
+            if let Some(t) = hit.get_mut(k) {
+                *t = slot;
+            }
+        }
+        self
+    }
+
     /// Whether the picture is the view's own size, not a scaled stand-in while the camera moves.
     pub fn is_full(&self) -> bool {
         self.width == self.view_width && self.height == self.view_height
@@ -8178,7 +8222,8 @@ impl Image {
 
     /// [`pick`](Self::pick), and where the pixel shows nothing, a section's line or edge drawn within `reach` view pixels of
     /// it, the nearest: as a plan picks a line near the pointer, so what a section's picture alone draws thin is picked without
-    /// hitting its pixel. Over a surface, the surface is picked: the picture keeps no lines in front of it to weigh.
+    /// hitting its pixel. Over a surface, the surface is picked: the picture keeps no lines in front of it to weigh. An outline's
+    /// top and left are inked on the empty pixels beside it ([`edge_at`]): such a pixel is the element's to its right or below.
     pub fn pick_within(&self, x: f64, y: f64, reach: f64) -> Option<Id> {
         let k = self.index(x, y)?;
         if self.hit.get(k).is_some_and(|t| *t != u32::MAX) {
@@ -8190,16 +8235,17 @@ impl Image {
         let (side_x, side_y) = ((reach * sx).clamp(0.0, 64.0).ceil() as i64, (reach * sy).clamp(0.0, 64.0).ceil() as i64);
         let (cx, cy) = ((x * sx).floor() as i64, (y * sy).floor() as i64);
         let w = self.width.max(1) as usize;
+        let shown = |k: usize| self.hit.get(k).and_then(|t| self.owners.get(*t as usize));
+        let inks = |k: usize| shown(k).or_else(|| shown(k + 1).filter(|_| (k + 1) % w != 0)).or_else(|| shown(k + w));
         let mut best: Option<(f64, Id)> = None;
         for py in (cy - side_y).max(0)..=(cy + side_y).min(i64::from(self.height) - 1) {
             for px in (cx - side_x).max(0)..=(cx + side_x).min(i64::from(self.width) - 1) {
                 let k = py as usize * w + px as usize;
                 let (vx, vy) = self.view_at(k);
                 let off = (vx - x).hypot(vy - y);
-                let owner = self.hit.get(k).and_then(|t| self.owners.get(*t as usize)).filter(|id| !crate::link::is_linked(**id));
                 if paint.edges.get(k).copied().unwrap_or(false)
                     && off <= reach
-                    && let Some(&id) = owner
+                    && let Some(&id) = inks(k).filter(|id| !crate::link::is_linked(**id))
                     && best.is_none_or(|(d, _)| off < d)
                 {
                     best = Some((off, id));
