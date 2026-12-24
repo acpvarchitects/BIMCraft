@@ -5688,18 +5688,7 @@ impl Scene {
     /// The triangles under this pixel in the drawn geometry, with the depth each surface has there.
     fn surface_hits<'a>(&'a self, cam: &Camera, at: (f64, f64), look: &'a Look) -> impl Iterator<Item = (f64, usize)> + 'a {
         let k = cam.projector();
-        (0..self.tris.len()).filter_map(move |i| {
-            let [a, b, c] = self.projected(&k, look, i)?;
-            let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-            if !area.is_finite() || area.abs() <= 1e-12 {
-                return None;
-            }
-            let wa = ((b.0 - at.0) * (c.1 - at.1) - (b.1 - at.1) * (c.0 - at.0)) / area;
-            let wb = ((c.0 - at.0) * (a.1 - at.1) - (c.1 - at.1) * (a.0 - at.0)) / area;
-            let wc = 1.0 - wa - wb;
-            let z = wa * a.2 + wb * b.2 + wc * c.2;
-            (wa >= -1e-9 && wb >= -1e-9 && wc >= -1e-9 && z.is_finite()).then_some((z, i))
-        })
+        (0..self.tris.len()).filter_map(move |i| Some((covering(&self.projected(&k, look, i)?, at)?, i)))
     }
 
     /// Elements whose surfaces intersect the ray at `at`, nearest first. Each owner occurs once, including those
@@ -8273,6 +8262,19 @@ pub struct Surface {
     pub id: Id,
     pub at: P3,
     pub normal: P3,
+}
+
+/// How near the camera the triangle whose corners project to `[a, b, c]` is at pixel `at`; none where it doesn't cover it.
+fn covering(&[a, b, c]: &[(f64, f64, f64); 3], at: (f64, f64)) -> Option<f64> {
+    let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    if !area.is_finite() || area.abs() <= 1e-12 {
+        return None;
+    }
+    let wa = ((b.0 - at.0) * (c.1 - at.1) - (b.1 - at.1) * (c.0 - at.0)) / area;
+    let wb = ((c.0 - at.0) * (a.1 - at.1) - (c.1 - at.1) * (a.0 - at.0)) / area;
+    let wc = 1.0 - wa - wb;
+    let z = wa * a.2 + wb * b.2 + wc * c.2;
+    (wa >= -1e-9 && wb >= -1e-9 && wc >= -1e-9 && z.is_finite()).then_some(z)
 }
 
 /// Where the line of sight through pixel `at` meets the plane of triangle `p`, element `id`'s: in perspective, in front of the eye.
