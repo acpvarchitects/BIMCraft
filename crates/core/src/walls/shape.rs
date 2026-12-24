@@ -426,6 +426,17 @@ impl Shaper {
         (self.offset_at(off, station, z), P2(0.0, (lean(z + 0.5) - lean(z - 0.5)).clamp(-1e6, 1e6)))
     }
 
+    /// The way the face that looked along `way` (level, square to the wall) before the wall was bent looks now at `p`: that of
+    /// the exterior or the interior face there, which the layers on its side of the variable one follow.
+    pub(crate) fn looks(&self, p: [f64; 3], way: [f64; 3]) -> [f64; 3] {
+        let (s, _) = self.axis.project(P2(p[0], p[1]));
+        let along = self.axis.tangent(s);
+        let exterior = P2(way[0], way[1]).dot(along.perp()) > 0.0;
+        let (_, slope) = self.face(exterior, s, p[2]);
+        let long = (1.0 + slope.0 * slope.0 + slope.1 * slope.1).sqrt();
+        [(way[0] - along.0 * slope.0) / long, (way[1] - along.1 * slope.0) / long, -slope.1 / long]
+    }
+
     /// Identify side triangles by their position on a surveyed facet, even when it turns steeply.
     pub(crate) fn side_at(&self, p: [f64; 3], normal: [f64; 3]) -> Option<Face> {
         let (s, off) = self.axis.project(P2(p[0], p[1]));

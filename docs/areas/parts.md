@@ -30,7 +30,11 @@ floor's, a roof's or a ceiling's is its layer between two planes, from the top d
 it; over a variable layer those above follow a shaped top and those below stay level. A component's is its family's forms.
 The host's prisms (`walls::prisms`, `floor_prisms`, `roof_prisms`) are welded into one surface by `solid::mesh`: no face lies
 inside it and every edge of a triangle is another's the other way round (`solid::closed`), which is what `csg::subtract` takes
-and IFC calls a closed face set. `Model::part_prisms` gives the prisms themselves, for what would rather cut in plan.
+and IFC calls a closed face set. `Model::part_prisms` gives the prisms themselves, for what would rather cut in plan. A
+wall's opening whose family has void forms of its own, and a component on its face that has them, leave no rectangle in the
+prisms: the voids are cut from the solid in their shape (`parts/bent.rs`, `walls::host_voids_in`), as the 3D view and IFC cut
+the wall, or the opening's rectangle where that fails, and such a wall's parts are triangles, no prisms (`part_is_mesh`). The
+wall's own schedule takes these voids off its volume only where its face is surveyed.
 
 `Model::part_quantities` reads the **net volume** and the **net area** off that solid, so openings, shafts, joins and, later,
 divisions, gaps and offsets are in them with no code of their own. The volume is the solid's (`solid::volume`). The area is
@@ -66,9 +70,11 @@ values. A part moves with its host. It inherits the host's phase and design opti
 A survey shape on a wall can change its faces or the end of a wall that meets it. The parts follow it (`parts/bent.rs`):
 the whole wall's solid is bent as the wall's own is (`walls::shape::Shaper`), laid out flat, cut at the boundaries between
 the layers and bent again, so the variable layer takes the change, the others keep their thickness, and the layers hold
-between them what the wall holds. A net area is measured on the shaped face, along its slopes and facets. Divisions cut the
-bent solid, and plans, sections, the 3D view, schedules and IFC read it. A wall's layers are worked out once and kept
-until the model changes. Three limits: a part of a smoothed survey can have more triangles than a division takes
+between them what the wall holds. A net area is measured on the shaped face, along its slopes and facets: a triangle counts
+where it looks as the bent face does at that point (`Shaper::looks`), or as the flat one did, so a cut parallel to either
+shows a face of its own and one a few degrees off adds nothing (`solid::facing_bent`). Divisions cut the bent solid, and
+plans, sections, the 3D view, schedules and IFC read it. A wall's layers are worked out once and kept until the model
+changes. Three limits: a part of a smoothed survey can have more triangles than a division takes
 (`csg::MAX_TRIANGLES`), and is then measured and drawn but not divided; a part of a wall that has a shaped face, or ends
 on one, and also joins a leaning wall is in conflict; and at a corner of layered walls, a face moved in past its outer
 layers makes the wall's own outline cross itself, so the parts there don't add up to it.
