@@ -3302,6 +3302,24 @@ impl BimApp {
             .filter(|_| lifting && o.lift.is_none())
             .and_then(|h| crate::shape::Sub::of(&shape_pick_3d(&model, shaping.as_ref()?, &cam, px(h), 8.0 * f64::from(ppp))));
         let mut labels: Vec<(Pos2, P2, Vec<P2>, String)> = Vec::new();
+        // Pick New Host on a component: the face under the pointer, or the level's plane; the component itself and its nested
+        // parts are looked through to what is behind them.
+        let rehosting = self.rehost.as_ref().filter(|_| self.tool == Tool::PickNewHost && sketch_z.is_none() && !picking);
+        let rehosting = rehosting.and_then(|r| Some((r, r.own()?)));
+        let new_host = |picker: &Option<Picker>, at: Pos2| {
+            let (r, own) = rehosting?;
+            let under = surface(picker, &cam, at);
+            let under = if under.is_some_and(|s| own.contains(&s.id)) { scene.surface_past(&cam, px(at), &look3, own) } else { under };
+            Some(r.in_space(under))
+        };
+        if let (Some((r, _)), Some(at)) = (rehosting, hover.filter(|_| o.drag.is_none()))
+            && let Some(aimed) = new_host(&o.picker, at)
+        {
+            match aimed.and_then(|params| r.ghost(&params)) {
+                Ok(ghost) => openings::paint_component(&p, &ghost, &screen),
+                Err(why) => crate::canvas::tag(&p, at + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, why),
+            }
+        }
         // Where the floor's top is over plan point `q`.
         let on_top = |q: P2| -> Option<P3> {
             let f = shaping.as_ref()?;
@@ -3460,6 +3478,7 @@ impl BimApp {
             let under = o.picker.as_ref().and_then(|k| k.surface(Some(scene), &cam, px(at)));
             under.and_then(|u| Some((u.id, model.face_role(u.id, u.at, u.normal)?, u.at)))
         });
+        let host_click = click.filter(|_| rehosting.is_some()).and_then(|at| new_host(&o.picker, at));
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
         let roof_edge_hit =
             click.and_then(|at| self.roof_edge_edit.as_ref().and_then(|edit| edit.hit(at, |q| on_screen(&cam, rect, ppp, q))));
@@ -3500,7 +3519,7 @@ impl BimApp {
                 Some((q, plane, _)) => self.draw3d(q, plane),
                 None => self.status = Status { text: self.needs_face(), error: true },
             },
-            Some(_) if dimming || measuring || specifying || pasting => {}
+            Some(_) if dimming || measuring || specifying || pasting || host_click.is_some() => {}
             Some(Some(id)) if attaching && attach_target(&model, id) => self.attach_to(id),
             Some(Some(id)) if trimming && model.wall(id).is_some() => {
                 let on = trim_at.map_or_else(|| model.wall(id).map_or(P2(0.0, 0.0), |w| (w.start + w.end) * 0.5), |q| P2(q[0], q[1]));
@@ -3515,6 +3534,9 @@ impl BimApp {
                     Status { text: crate::lang::t("this tool works in plan views: open one from the Project Browser").into(), error: true }
             }
             None => {}
+        }
+        if let Some(params) = host_click {
+            self.rehost_commit(params);
         }
         if let Some(r) = specify_click {
             self.specify_at(r.at);
@@ -3671,7 +3693,7 @@ impl BimApp {
             };
             let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
             if !stored.is_some_and(|c| near(c.eye, eye) && near(c.target, cam.target))
-                && self.run("camera", json!({"view": id, "eye": eye, "target": cam.target, "lens": lens})).is_some()
+                && self.write_camera(json!({"view": id, "eye": eye, "target": cam.target, "lens": lens}))
             {
                 // What the model holds now is what the picture shows.
                 self.orbit.built = Some((id, ViewCamera { eye, target: cam.target }, Some(lens)));
