@@ -803,6 +803,7 @@ pub struct BimApp {
     /// The Ctrl+drag of the selection in a section, an elevation or the 3D view, and what the status bar says of one (`copying.rs`).
     pub(crate) copy_drag: Option<copying::CopyDrag>,
     pub(crate) copy_hint: copying::Hint,
+    pub(crate) copy_boxes: Option<copying::Boxes>,
     /// A pick made on a schedule row, applied after every view has drawn, so one frame shows one selection.
     pending_pick: Option<(Vec<Id>, Modifiers)>,
     /// Each schedule row drawn this frame: its rectangle on screen and the elements it lists, so a click in a passive
@@ -2111,6 +2112,7 @@ impl BimApp {
             passive: false,
             copy_drag: None,
             copy_hint: copying::Hint::default(),
+            copy_boxes: None,
             pending_pick: None,
             schedule_rows: Vec::new(),
             docking: dock::Docking::default(),

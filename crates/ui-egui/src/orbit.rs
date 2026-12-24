@@ -3696,6 +3696,7 @@ impl BimApp {
             self.paint_edit(&p, edit_point, &screen);
             self.paint_facing(&p, rect);
         }
+        self.paint_copy_drag_3d(&p, &screen);
         // What a Pick of the work plane would take.
         let m = &self.session.model;
         if let (Some(picking), Some((_, scene))) = (self.work_plane_picking(), &self.orbit.scene) {

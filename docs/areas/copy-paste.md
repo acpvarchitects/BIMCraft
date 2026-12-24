@@ -90,6 +90,11 @@ so what the view draws of its own is copied in its coordinates and the model wit
 of the Copy tool copies the copies the last one made, from where they went, and a typed distance is measured from there; each is a
 step, and Escape stops. Tests: `tests/copy_multiple.rs`.
 
+**What a copy will be** is drawn before it is made: in a plan its outline (`canvas::ghost`), in a section its outline or, over a shaded
+picture, the box the picture shows it in (`Image::boxes`, read once a drag), in 3D its shadow, as for the Copy tool's second point.
+A family's plan, elevation and {3D} show the copies themselves (the draft holds them until the button comes up), and the adaptive
+modeller draws a copy of the family with them in it. None of them is what the pointer snaps to. Tests: `tests/copy_preview.rs`.
+
 ## Between BIMCraft windows
 
 The clipboard is text: a small project of its own (`bimcraft clipboard` JSON) holding what was copied, what it needs that

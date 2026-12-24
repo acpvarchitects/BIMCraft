@@ -7464,6 +7464,7 @@ mod control;
 mod coordinates;
 mod coordination;
 mod copy_multiple;
+mod copy_preview;
 mod cowork;
 mod curtain;
 mod curtain_shapes;

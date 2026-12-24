@@ -185,10 +185,11 @@ impl BimApp {
         };
         let m = &self.session.model;
         let Some((_, scene)) = self.orbit.scene.as_ref() else { return Vec::new() };
-        let ids: std::collections::HashSet<Id> = self.selection.iter().copied().collect();
+        let selected = self.shifted();
+        let ids: std::collections::HashSet<Id> = selected.iter().copied().collect();
         let boxes = scene.boxes(&ids);
         let mut out = Vec::new();
-        for id in &self.selection {
+        for id in &selected {
             let (ring, bottom, top) = match m.wall(*id) {
                 Some(w) => (bimcraft_core::walls::outline(m, *id), m.base_z(w), m.top_z(w)),
                 None => match boxes.get(id) {
@@ -307,7 +308,7 @@ impl BimApp {
 
     /// The edit tool's marks over the picture: the point a click takes, the line from the first point to it with how long it is
     /// (and how far up, on a plane facing the camera), Rotate's centre, and Level's line at the height a click makes it.
-    pub(super) fn paint_edit(&self, p: &egui::Painter, point: Option<EditPoint>, screen: &dyn Fn(P3) -> Pos2) {
+    pub(crate) fn paint_edit(&self, p: &egui::Painter, point: Option<EditPoint>, screen: &dyn Fn(P3) -> Pos2) {
         let q = point.map(|e| e.at);
         let accent = pal().accent;
         let m = &self.session.model;

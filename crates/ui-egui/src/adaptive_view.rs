@@ -129,6 +129,9 @@ pub(crate) struct Modeller {
     pub(crate) work_plane: WorkPlane,
     /// The Options Bar's Multiple: Copy goes on after a copy, copying the copies from where they went.
     pub(crate) multiple: bool,
+    /// What the view last showed of a copy under way: the family with it, and the copies.
+    #[cfg(test)]
+    pub(crate) ahead: Option<(Definition, Vec<String>)>,
     /// Placement Plane's Pick: the next click in the view picks the plane under it.
     pub(crate) picking_plane: bool,
     /// Work Plane > Show: the work plane drawn, tinted, with a grid on it.
@@ -165,6 +168,8 @@ impl Default for Modeller {
             depth: 300.,
             work_plane: WorkPlane::default(),
             multiple: true,
+            #[cfg(test)]
+            ahead: None,
             picking_plane: false,
             show_work_plane: false,
         }
@@ -387,23 +392,30 @@ fn snap(picked: Option<Picked>, on_plane: Option<P3>, m: &Modeller, r: &Evaluati
     Snap { picked, position: constrained.or(raw), constrained }
 }
 
-/// What is selected in `m` moved `by`, or copied that far with `copy`, the copies selected after; refused, `d` as it was and why.
+/// What is `selected` moved `by`, or copied that far with `copy`, the copies selected after; refused, `d` as it was and why.
 /// While an instance replays (`replaying`), what moves is held in the test placement first; a copy leaves the originals as
 /// they are (`Definition::copy_elements_with` puts the copies where they are seen).
-fn shift_elements(d: &mut Definition, m: &mut Modeller, r: &Evaluation, by: P3, copy: bool, replaying: bool) -> Result<(), String> {
+fn shift_elements(
+    d: &mut Definition,
+    selected: &mut Vec<String>,
+    r: &Evaluation,
+    by: P3,
+    copy: bool,
+    replaying: bool,
+) -> Result<(), String> {
     let before = d.clone();
     let done = if copy {
-        d.copy_elements_with(&m.selection, by, r, true, None).map(Some)
+        d.copy_elements_with(selected, by, r, true, None).map(Some)
     } else {
         if replaying {
-            d.hold_in_placement(&m.selection, r);
+            d.hold_in_placement(selected, r);
         }
-        d.move_elements(&m.selection, by, r).map(|()| None)
+        d.move_elements(selected, by, r).map(|()| None)
     };
     match done {
         Ok(made) => {
             if let Some(made) = made {
-                m.selection = made.into_iter().filter(|id| d.nodes.iter().any(|n| &n.id == id)).collect();
+                *selected = made.into_iter().filter(|id| d.nodes.iter().any(|n| &n.id == id)).collect();
             }
             Ok(())
         }
@@ -430,7 +442,7 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
             return Ok(());
         }
         m.tool = Draw::Modify;
-        shift_elements(d, m, r, by, copy, replaying)?;
+        shift_elements(d, &mut m.selection, r, by, copy, replaying)?;
         if copy && m.multiple {
             m.tool = Draw::Move { from: Some(p), copy };
         }
@@ -629,7 +641,9 @@ pub(crate) fn show(
         if let Some(Drag::Copy(prior, way)) = m.drag.clone() {
             if !way.moves() {
                 m.selection = prior;
-            } else if let Err(e) = shift_elements(d, m, &r, way.by, crate::copying::copies(crate::canvas::click_modifiers(ui)), replaying) {
+            } else if let Err(e) =
+                shift_elements(d, &mut m.selection, &r, way.by, crate::copying::copies(crate::canvas::click_modifiers(ui)), replaying)
+            {
                 ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
             }
             r = d.evaluate_in(values, &d.preview, project);
@@ -778,6 +792,33 @@ pub(crate) fn show(
     m.selection.retain(|id| d.nodes.iter().any(|n| &n.id == id));
     let r = d.evaluate_in(values, &d.preview, project);
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
+    // What is being copied, or dragged with Ctrl let go, is shown as it will stand, on a copy of the family: the family itself is
+    // changed only as the button comes up, so the pointer goes on snapping to what was there. What can't go there is shown as it is.
+    let ahead = match (&m.drag, &m.tool) {
+        (Some(Drag::Copy(_, way)), _) => Some((way.by, crate::copying::copies(crate::canvas::click_modifiers(ui)))),
+        (None, Draw::Move { from: Some(from), copy: true }) if hover.is_some() => {
+            preview.position.map(|p| (std::array::from_fn(|i| p[i] - from[i]), true))
+        }
+        _ => None,
+    };
+    if let Some((by, copy)) = ahead.filter(|(by, _)| by.iter().any(|v| v.abs() > 1e-6)) {
+        let (mut then, mut selected) = (d.clone(), m.selection.clone());
+        if shift_elements(&mut then, &mut selected, &r, by, copy, replaying).is_ok() {
+            let r = then.evaluate_in(values, &then.preview, project);
+            #[cfg(test)]
+            {
+                m.ahead = Some((then.clone(), selected.clone()));
+            }
+            let was = std::mem::replace(&mut m.selection, selected);
+            draw(ui, rect, &cam, &then, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
+            m.selection = was;
+            return;
+        }
+    }
+    #[cfg(test)]
+    {
+        m.ahead = None;
+    }
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
 }
 

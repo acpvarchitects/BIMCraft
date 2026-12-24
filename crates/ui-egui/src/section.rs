@@ -48,7 +48,7 @@ pub struct Cut {
     /// How many times the picture went into the texture, its paper in the canvas's colour.
     #[cfg(test)]
     pub(crate) uploads: usize,
-    image: Option<Arc<Image>>,
+    pub(crate) image: Option<Arc<Image>>,
     texture: Option<TextureHandle>,
     shown: Option<Shot>,
     grid_background: bool,
@@ -760,7 +760,11 @@ impl BimApp {
         // Only edit through the model generation being displayed. A stale picture must never
         // lend a reference to geometry from a newer snapshot.
         let fresh = self.cut.shown.as_ref().is_some_and(|(m, v, ..)| *v == id && Arc::ptr_eq(m, &model));
-        if self.vertical_tools(ui, &p, rect, view, id, local, clicked.filter(|_| fresh), hovered) {
+        let edits = self.vertical_tools(ui, &p, rect, view, id, local, clicked.filter(|_| fresh), hovered);
+        // What is moved or copied, as it will stand.
+        let pixel = |(x, y): (f64, f64)| place.pos(((x / source_ppp[0]) as f32, (y / source_ppp[1]) as f32));
+        self.paint_section_ghost(&p, (&view, place), &d, displaying, &pixel);
+        if edits {
             self.context_menu(&response);
             self.nav_bar(ui, rect, id);
             return;

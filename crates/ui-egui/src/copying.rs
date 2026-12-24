@@ -13,11 +13,12 @@ use std::sync::Arc;
 use bimcraft_core::drawing_plane::DrawingPlane;
 use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model, TOL};
-use bimcraft_core::render::View;
-use egui::{Modifiers, PointerButton, Rect, Response, Ui};
+use bimcraft_core::render::{Drawing, View};
+use bimcraft_core::view3d::Image;
+use egui::{Modifiers, Painter, PointerButton, Pos2, Rect, Response, Stroke, Ui};
 use serde_json::{Value, json};
 
-use crate::canvas::click_modifiers;
+use crate::canvas::{Place as Laid, click_modifiers, ghost};
 use crate::orbit::EditPoint;
 use crate::{BimApp, Sheet, Tool};
 
@@ -66,6 +67,13 @@ impl CopyDrag {
         }
         CopyDrag { sheet, model: Arc::clone(model), prior, place }
     }
+}
+
+/// Where a section's picture shows what is being moved or copied: the picture, the elements, and the box round each in it.
+pub(crate) struct Boxes {
+    picture: Arc<Image>,
+    of: Vec<Id>,
+    boxes: Vec<[(f64, f64); 2]>,
 }
 
 /// How a frame leaves a [`CopyDrag`].
@@ -200,17 +208,66 @@ impl BimApp {
         }
     }
 
+    /// The way `by` (along, up) takes the selection in a section or an elevation: to the millimetre, and levels alone only up or
+    /// down.
+    fn section_way(&self, by: P2) -> P2 {
+        let levels = self.selection.iter().all(|id| matches!(self.session.model.elements.get(*id), Some(Element::Level(_)) | None));
+        P2(if levels { 0.0 } else { by.0.round() + 0.0 }, by.1.round() + 0.0)
+    }
+
+    /// The selection as a move or a copy takes it: a group's members too.
+    pub(crate) fn shifted(&self) -> Vec<Id> {
+        bimcraft_core::groups::with_members(&self.session.model, &self.selection)
+    }
+
+    /// What the drag, or Move or Copy in hand, takes in a section or an elevation, as it will stand: the lines it draws over its
+    /// picture, and the box round each element in the picture shown (`displaying`), `pixel` where a point of that is on screen.
+    pub(crate) fn paint_section_ghost(
+        &mut self,
+        p: &Painter,
+        (view, place): (&View, Laid),
+        d: &Drawing,
+        displaying: bool,
+        pixel: &dyn Fn((f64, f64)) -> Pos2,
+    ) {
+        let by = match (self.copy_drag.as_ref().map(|d| d.place), &self.tool) {
+            (Some(Place::Vertical { base, to }), _) => Some(to - base),
+            (None, Tool::Move(Some(base)) | Tool::Copy(Some(base))) if !self.curtain_face_tool() => self.canvas.cursor.map(|q| q - *base),
+            _ => None,
+        };
+        let Some(by) = by.map(|by| self.section_way(by)).filter(|by| by.length() > TOL) else { return };
+        let (a, b) = (view.px(P2(0.0, 0.0)), view.px(by));
+        let by = egui::vec2(b.0 - a.0, b.1 - a.1);
+        let of = self.shifted();
+        ghost(p, place, d, &of, &|q| q + by);
+        let Some(picture) = self.cut.image.as_ref().filter(|_| displaying) else { return };
+        if self.copy_boxes.as_ref().is_none_or(|b| b.of != of || !Arc::ptr_eq(&b.picture, picture)) {
+            let boxes = picture.boxes(&of.iter().copied().collect()).into_values().collect();
+            self.copy_boxes = Some(Boxes { picture: Arc::clone(picture), of, boxes });
+        }
+        let stroke = Stroke::new(1.0, crate::style::pal().accent);
+        for [lo, hi] in self.copy_boxes.iter().flat_map(|b| &b.boxes) {
+            let r = Rect::from_two_pos(pixel(*lo), pixel(*hi)).translate(by);
+            p.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+        }
+    }
+
+    /// The Ctrl+drag held in the 3D view, over its picture: what the Copy tool shows of the same two points.
+    pub(crate) fn paint_copy_drag_3d(&mut self, p: &Painter, screen: &dyn Fn([f64; 3]) -> Pos2) {
+        if let Some(Place::Space { base: Some(base), to, .. }) = self.copy_drag.as_ref().map(|d| d.place) {
+            self.as_copy_tool(Some(base), |app| app.paint_edit(p, to, screen));
+        }
+    }
+
     /// Copy (`copy`) or move the selection by `by` (along, up) in section or elevation `view`, to the millimetre: a level's only
     /// up or down. Whether it was done; by nothing, it isn't.
     pub(crate) fn shift_in_section(&mut self, view: Id, by: P2, copy: bool) -> bool {
-        let m = &self.session.model;
-        let is = |f: &dyn Fn(&Element) -> bool| self.selection.iter().filter_map(|id| m.elements.get(*id)).any(f);
-        let levels = !is(&|e| !matches!(e, Element::Level(_)));
-        let annotation = is(&|e| m.annotation_plan(e).is_some());
-        let by = P2(if levels { 0.0 } else { by.0.round() + 0.0 }, by.1.round() + 0.0);
+        let by = self.section_way(by);
         if by.length() <= TOL {
             return false;
         }
+        let m = &self.session.model;
+        let annotation = self.selection.iter().filter_map(|id| m.elements.get(*id)).any(|e| m.annotation_plan(e).is_some());
         if copy {
             return self.copy_selection(json!({"view": view, "by": [by.0, by.1]}));
         }
