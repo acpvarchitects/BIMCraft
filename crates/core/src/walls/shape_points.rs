@@ -189,6 +189,18 @@ pub(super) fn on_outline(at: P2, length: f64, height: f64) -> P2 {
     P2(snap(at.0, length), snap(at.1, height))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The fields fitted on this thread: the tests assert on it, not on time, which varies with the load of the machine.
+    static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times points were made into a field on this thread.
+#[cfg(test)]
+pub(crate) fn fields_made() -> usize {
+    MADE.with(std::cell::Cell::get)
+}
+
 pub(super) struct PointField {
     pub(super) facets: Vec<Facet>,
     edges: Vec<(P2, P2)>,
@@ -204,6 +216,8 @@ impl PointField {
     }
 
     fn new(outline: [P2; 4], shape: &Shape, smooth: bool) -> Result<Self, String> {
+        #[cfg(test)]
+        MADE.with(|n| n.set(n.get() + 1));
         let [_, _, P2(length, height), _] = outline;
         if !(length.is_finite() && height.is_finite() && length > 0.0 && height > 0.0) {
             return Err("the wall face needs positive length and height".into());

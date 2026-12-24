@@ -1406,7 +1406,8 @@ pub static ALL: &[Command] = &[
     other(
         "survey_parts",
         ui_msg!("Part Breakdown"),
-        "{id} measure a survey area on its host's flat face. Returns id, host, net_m2, uncovered_m2 and parts, each with \
+        "{id} measure a survey area on its host's flat face, or on the battered or surveyed side of a straight wall, along \
+         its true slope. Returns id, host, net_m2, uncovered_m2 and parts, each with \
          part, area_m2 and estimated_m3 (area times the recorded depth, or null without depth). Holes and openings are \
          deducted. Only exposed pieces count. Exclusions and gaps leave some of the area uncovered",
         survey::survey_parts,
@@ -1416,8 +1417,10 @@ pub static ALL: &[Command] = &[
         ui_msg!("Cut Part"),
         &[],
         "{id, part} divide one undivided Part along survey area id's current outline. The outline must lie wholly on \
-         that Part's exposed flat face, without holes or openings. Cuts to the recorded depth, or through the Part if \
-         no depth is set. The sketch follows the host independently of later survey edits. Returns pieces and deleted \
+         that Part's exposed face, without holes or openings. Cuts to the recorded depth, or through the Part if \
+         no depth is set. On a battered or surveyed wall side a cut without a depth is level and square to the wall; one \
+         with a depth is square to the slope, and refused where the face departs from one plane by more than 5% of the \
+         depth or the depth reaches through the Part. The sketch follows the host independently of later survey edits. Returns pieces and deleted \
          as divide_parts does. One undo step",
         survey::cut_survey_part,
     ),

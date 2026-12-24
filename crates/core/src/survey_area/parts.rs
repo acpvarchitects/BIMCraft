@@ -1,10 +1,10 @@
 //! Surface quantities shared by a survey area and the current leaf Parts of its host.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use super::SurveyArea;
 use crate::divide::{self, Outcome};
-use crate::face::{Chart, Surface};
+use crate::face::{Chart, FaceId, Surface};
 use crate::geom::{self, P2};
 use crate::model::{Element, Guid, Id, Model};
 use crate::parts::{BuildingPart, MAX_DEPTH};
@@ -13,6 +13,7 @@ use crate::walls::{Plane, shape::FacetIndex};
 use bimcraft_i18n::ui_msg;
 
 mod cut;
+mod relief;
 pub use cut::cut_reason;
 pub(crate) use cut::survey_cut;
 
@@ -44,7 +45,15 @@ fn too_much_clipping() -> String {
     ui_msg!("Simplify the survey outline or measure smaller areas to reduce the number of intersections.").into()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The comparisons spent on this thread: the tests assert on it, not on time, which varies with the load of the machine.
+    static SPENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn spend(work: &mut usize, vertices: usize, edges: usize) -> Result<(), String> {
+    #[cfg(test)]
+    SPENT.with(|n| n.set(n.get().saturating_add(vertices.saturating_mul(edges))));
     *work = work.checked_sub(vertices.saturating_mul(edges)).ok_or_else(too_much_clipping)?;
     Ok(())
 }
@@ -56,9 +65,13 @@ struct FacePlane {
     stretch: f64,
 }
 
+fn curved(face: FaceId) -> String {
+    format!("the {} face is curved or changes slope. Choose a flat face", face.name())
+}
+
 impl FacePlane {
     fn of(chart: &Chart, anchor: P2) -> Result<Self, String> {
-        let nonplanar = || format!("the {} face is curved or changes slope. Choose a flat face", chart.face.name());
+        let nonplanar = || curved(chart.face);
         let face = match &chart.surface {
             Surface::Plane { .. } => Self { origin: chart.point(anchor), normal: chart.normal(anchor), stretch: 1.0 },
             Surface::Side { axis, .. } if axis.arc().is_none() => {
@@ -99,35 +112,63 @@ impl FacePlane {
     }
 }
 
-/// A valid survey on a face whose geometry the Part meshes can represent.
-fn survey_plane(m: &Model, area: &SurveyArea) -> Result<(Chart, FacePlane), String> {
+/// The surveyed face, as the solids of its host's Parts are held against it.
+enum Seen {
+    /// One plane. `bends`: the host's solid is bent, though this face of it is flat.
+    Flat { plane: FacePlane, bends: bool },
+    /// The side of a straight wall with a batter or a survey's points: how far a point is out of the nominal side is `out`
+    /// times its way `across` from `start`, less `off`.
+    Relief { out: f64, off: f64, start: P2, across: P2 },
+}
+
+/// Whether there is something of `area` to measure: it is a survey area, no drawn item, and its rings are sound.
+fn valid(m: &Model, area: &SurveyArea) -> Result<(), String> {
     if !area.kind.is_area() {
         return Err(ui_msg!("Select a survey area to measure its overlap with Parts.").into());
     }
-    super::check(m, "survey area", area)?;
+    super::check(m, "survey area", area)
+}
+
+/// The face a valid survey lies on, where the Part meshes can represent its geometry.
+fn survey_face(m: &Model, area: &SurveyArea) -> Result<(Chart, Seen), String> {
+    valid(m, area)?;
+    let mut bends = false;
     if let Some(Element::Wall(w)) = m.elements.get(area.host) {
         let host = m.elements.id(area.host).ok_or("the survey host is missing. Restore it or select another area")?;
         if !w.profile.is_empty() {
             return Err(format!("wall {host} has an edited profile. The survey face does not include its profile cuts"));
         }
-        if matches!(area.face, crate::face::FaceId::Start | crate::face::FaceId::End)
-            && crate::walls::joined_at(m, host, area.face == crate::face::FaceId::End, None)
-        {
+        let (end, cap) = (matches!(area.face, FaceId::Start | FaceId::End), matches!(area.face, FaceId::Top | FaceId::Bottom));
+        if end && crate::walls::joined_at(m, host, area.face == FaceId::End, None) {
             return Err(format!("the surveyed end of wall {host} is hidden by a join. Choose an exposed face"));
-        }
-        if !w.shape.is_empty() {
-            return Err(format!("wall {host} has a shaped wall face. Parts cannot measure this geometry"));
         }
         if crate::walls::slant::lofted(m, host, None) {
             return Err(format!("wall {host} leans or joins a leaning wall. Parts cannot follow that face"));
+        }
+        let shaped = !w.shape.is_empty();
+        if shaped && crate::walls::Axis::of(w).arc().is_some() {
+            return Err(curved(area.face));
+        }
+        bends = m.wall_bends(host);
+        if (w.attach_base.is_some() || w.attach_top.is_some()) && shaped && (end || cap) {
+            return Err(format!(
+                "wall {host} has a shaped face and is attached to another element. Its {} face does not stay flat. Survey one of \
+                 its sides, or detach the wall",
+                area.face.name()
+            ));
         }
     }
     let chart = m
         .face_chart(area.host, area.face)
         .ok_or_else(|| format!("the survey host has no {} face now. Check its host and face", area.face.name()))?;
     let anchor = *area.outline.first().ok_or("the survey area has no outline")?;
-    let plane = FacePlane::of(&chart, anchor)?;
-    Ok((chart, plane))
+    let seen = match &chart.surface {
+        Surface::FacetedSide { axis, off, out, .. } => {
+            Seen::Relief { out: *out, off: *off, start: axis.start, across: axis.tangent(0.0).perp() }
+        }
+        _ => Seen::Flat { plane: FacePlane::of(&chart, anchor)?, bends },
+    };
+    Ok((chart, seen))
 }
 
 /// Signed area about the first vertex, to retain precision far from the project origin.
@@ -226,7 +267,7 @@ fn flat_area(pieces: &[Vec<P2>]) -> f64 {
 /// The part of the survey a wall join trimmed. A square-ended side is the same set of station
 /// strips as in the survey conflict check. Its share already inside the joined face is removed.
 fn join_trim(m: &Model, chart: &Chart, anchor: P2, survey: &[Vec<P2>], on_face: &[Vec<P2>], work: &mut usize) -> Result<f64, String> {
-    let Surface::Side { axis, off, z0, .. } = &chart.surface else { return Ok(0.0) };
+    let (Surface::Side { axis, off, z0, .. } | Surface::FacetedSide { axis, off, z0, .. }) = &chart.surface else { return Ok(0.0) };
     let Some(id) = m.elements.id(chart.element) else { return Ok(0.0) };
     let Some(wall) = m.wall(id) else { return Ok(0.0) };
     let index = m.wall_index();
@@ -253,22 +294,44 @@ fn join_trim(m: &Model, chart: &Chart, anchor: P2, survey: &[Vec<P2>], on_face: 
     Ok(trimmed.max(0.0))
 }
 
+/// The survey lies on its face, but for what a join trimmed: `on_face` is all of `survey` that does.
+fn off_face(m: &Model, chart: &Chart, anchor: P2, survey: &[Vec<P2>], on_face: &[Vec<P2>], work: &mut usize) -> Result<(), String> {
+    let own = flat_area(survey);
+    let mut outside = own - flat_area(on_face);
+    let tolerance = super::OFF_FACE.max(own * super::OFF_SHARE);
+    if outside > tolerance {
+        outside -= join_trim(m, chart, anchor, survey, on_face, work)?;
+        if outside > tolerance {
+            return Err(format!(
+                "survey area is in conflict: {outside:.0} mm² lies off its host's {} face. Edit its outline to fit the face",
+                chart.face.name()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Clip the survey to its gross planar face, then remove the host openings from what remains.
 fn patch(m: &Model, area: &SurveyArea, chart: &Chart, anchor: P2) -> Result<Vec<Vec<P2>>, String> {
     let mut work = MAX_CLIP_WORK;
+    let on_face = gross_patch(m, area, chart, anchor, &mut work)?;
+    cut_out(on_face, &chart.openings, anchor, bounds(&area.outline), &mut work)
+}
+
+/// The survey, less its holes, on its gross planar face.
+fn gross_patch(m: &Model, area: &SurveyArea, chart: &Chart, anchor: P2, work: &mut usize) -> Result<Vec<Vec<P2>>, String> {
     let survey_bounds = bounds(&area.outline);
-    let outline = convex(&area.outline, anchor, &mut work)?;
-    let survey = cut_out(outline, &area.holes, anchor, survey_bounds, &mut work)?;
-    let own = flat_area(&survey);
+    let outline = convex(&area.outline, anchor, work)?;
+    let survey = cut_out(outline, &area.holes, anchor, survey_bounds, work)?;
     let mut on_face = Vec::new();
     for ring in &chart.outline {
-        spend(&mut work, ring.len(), 1)?;
+        spend(work, ring.len(), 1)?;
         if !bounds_overlap(survey_bounds, bounds(ring)) {
             continue;
         }
-        for bound in convex(ring, anchor, &mut work)? {
+        for bound in convex(ring, anchor, work)? {
             for piece in &survey {
-                let inside = clipped(piece, &bound, &mut work)?;
+                let inside = clipped(piece, &bound, work)?;
                 if signed_area(&inside).abs() > AREA_EPS {
                     on_face.push(inside);
                     if on_face.len() > MAX_PATCH_PIECES {
@@ -278,26 +341,14 @@ fn patch(m: &Model, area: &SurveyArea, chart: &Chart, anchor: P2) -> Result<Vec<
             }
         }
     }
-    let on = flat_area(&on_face);
-    let mut outside = own - on;
-    let tolerance = super::OFF_FACE.max(own * super::OFF_SHARE);
-    if outside > tolerance {
-        outside -= join_trim(m, chart, anchor, &survey, &on_face, &mut work)?;
-        if outside > tolerance {
-            return Err(format!(
-                "survey area is in conflict: {outside:.0} mm² lies off its host's {} face. Edit its outline to fit the face",
-                chart.face.name()
-            ));
-        }
-    }
-    cut_out(on_face, &chart.openings, anchor, survey_bounds, &mut work)
+    off_face(m, chart, anchor, &survey, &on_face, work)?;
+    Ok(on_face)
 }
 
 /// A wall chart's top and bottom run to its location-line ends. The actual wall may stop
 /// earlier at a join, and a door can remove some of the bottom. Only keep coplanar caps
 /// from the same prisms as the host solid, independent of whether any Part is excluded.
 fn on_wall_cap(m: &Model, area: &SurveyArea, face: &FacePlane, anchor: P2, patch: Vec<Vec<P2>>) -> Result<Vec<Vec<P2>>, String> {
-    use crate::face::FaceId;
     if !matches!(area.face, FaceId::Top | FaceId::Bottom) || !matches!(m.elements.get(area.host), Some(Element::Wall(_))) {
         return Ok(patch);
     }
@@ -326,19 +377,17 @@ fn on_wall_cap(m: &Model, area: &SurveyArea, face: &FacePlane, anchor: P2, patch
 
 type PartTree<'a> = BTreeMap<Option<Guid>, Vec<(Id, &'a BuildingPart)>>;
 
-/// Prepare all leaf surfaces from one host. Each divided parent is regenerated once, and the same
+/// Visit the solids of all the leaf Parts of one host. Each divided parent is regenerated once, and the same
 /// outcome resolves the meshes for all its children before it is dropped.
-struct Surfaces<'a> {
+struct Leaves<'a> {
     model: &'a Model,
-    chart: &'a Chart,
-    face: FacePlane,
-    anchor: P2,
+    /// Whether the host's solid is bent.
+    bends: bool,
     children: PartTree<'a>,
-    owners: Vec<Id>,
-    facets: Vec<([P2; 3], Plane)>,
+    show: &'a mut dyn FnMut(Id, &[[P3; 3]]),
 }
 
-impl Surfaces<'_> {
+impl Leaves<'_> {
     fn visit(&mut self, parent: Option<Guid>, divided: Option<&Outcome>, depth: usize, excluded: bool) -> Result<(), String> {
         let Some(children) = self.children.remove(&parent) else { return Ok(()) };
         if depth > MAX_DEPTH {
@@ -368,7 +417,7 @@ impl Surfaces<'_> {
                 }
                 self.visit(guid, Some(&divided), depth + 1, false)?;
             } else {
-                self.add(id, &solid);
+                (self.show)(id, &solid);
             }
         }
         Ok(())
@@ -385,69 +434,116 @@ impl Surfaces<'_> {
             self.model.part_solid(part).map_err(|why| format!("Part {id}: {why}"))?
         };
         let volume = divide::volume(&mesh);
-        if mesh.iter().flatten().flatten().any(|c| !c.is_finite()) || !volume.is_finite() || volume <= 0.0 || !divide::is_closed(&mesh) {
+        // A smoothed layer may have more triangles than the division takes.
+        let closed = || divide::is_closed(&mesh) || self.bends && crate::parts::solid::closed(&mesh);
+        if mesh.iter().flatten().flatten().any(|c| !c.is_finite()) || !volume.is_finite() || volume <= 0.0 || !closed() {
             return Err(format!("Part {id} has an invalid solid. Check its host and division"));
         }
         Ok(mesh)
     }
-
-    fn add(&mut self, id: Id, solid: &[[P3; 3]]) {
-        for &tri in solid {
-            if self.face.has_triangle(tri) {
-                let uv = tri.map(|p| self.chart.uv(p) - self.anchor);
-                self.facets.push((uv, Plane::flat(0.0)));
-                self.owners.push(id);
-            }
-        }
-    }
 }
 
-/// Measure the intersection of the current net survey patch with the outward-facing meshes of the
-/// host's eligible leaf Parts. Coplanarity excludes layers set back from the surveyed face.
-pub fn measure(m: &Model, area: &SurveyArea) -> Result<Breakdown, String> {
-    let (chart, face) = survey_plane(m, area)?;
-    let anchor = *area.outline.first().ok_or("the survey area has no outline")?;
-    let stretch = face.stretch;
-    let patch = patch(m, area, &chart, anchor)?;
-    let patch = on_wall_cap(m, area, &face, anchor, patch)?;
-    let net_mm2 = flat_area(&patch) * stretch;
+/// Show the solid of every leaf Part of the area's host, less the excluded ones.
+fn leaves(m: &Model, area: &SurveyArea, bends: bool, show: &mut dyn FnMut(Id, &[[P3; 3]])) -> Result<(), String> {
     let mut children = PartTree::new();
     for id in m.parts_of(area.host) {
         if let Some(Element::Part(part)) = m.elements.get(id) {
             children.entry(part.parent).or_default().push((id, part));
         }
     }
-    let mut surfaces = Surfaces { model: m, chart: &chart, face, anchor, children, owners: Vec::new(), facets: Vec::new() };
-    surfaces.visit(None, None, 0, false)?;
-    if !surfaces.children.is_empty() {
+    let mut leaves = Leaves { model: m, bends, children, show };
+    leaves.visit(None, None, 0, false)?;
+    if !leaves.children.is_empty() {
         return Err("the host's Parts have a missing or circular parent relationship. Check the divisions".into());
     }
+    Ok(())
+}
 
-    if surfaces.facets.is_empty() || patch.is_empty() {
+fn same_surface(one: Id, other: Id) -> String {
+    format!("Part {one} and Part {other} cover the same surface. Check the solids and divisions.")
+}
+
+fn over_net() -> String {
+    ui_msg!("The Parts cover more than the net survey area. Check the solids and divisions.").into()
+}
+
+/// Measure the intersection of the current net survey patch with the outward-facing meshes of the
+/// host's eligible leaf Parts. Coplanarity excludes layers set back from the surveyed face.
+pub fn measure(m: &Model, area: &SurveyArea) -> Result<Breakdown, String> {
+    Host::new(m).measure(area)
+}
+
+/// Measures the surveys of one host. A surveyed face takes long to lay out, and so do the solids of its Parts, so one that
+/// bends keeps them from one survey to the next.
+pub(crate) struct Host<'m> {
+    model: &'m Model,
+    faces: BTreeMap<FaceId, relief::Face>,
+    /// The solids of its leaf Parts, or why they can't be had.
+    solids: Option<Result<relief::Solids, String>>,
+}
+
+impl<'m> Host<'m> {
+    pub(crate) fn new(model: &'m Model) -> Self {
+        Self { model, faces: BTreeMap::new(), solids: None }
+    }
+
+    /// [`measure`] of a survey on this host, the same for every call.
+    pub(crate) fn measure(&mut self, area: &SurveyArea) -> Result<Breakdown, String> {
+        let m = self.model;
+        let face = match self.faces.entry(area.face) {
+            Entry::Occupied(known) => {
+                valid(m, area)?;
+                known.into_mut()
+            }
+            Entry::Vacant(place) => {
+                let (chart, seen) = survey_face(m, area)?;
+                if let Seen::Flat { plane, bends: false } = &seen {
+                    return flat(m, area, &chart, plane);
+                }
+                place.insert(relief::Face::new(chart, seen))
+            }
+        };
+        relief::measure(m, area, face, &mut self.solids)
+    }
+}
+
+/// [`measure`] on a flat face of a host that does not bend.
+fn flat(m: &Model, area: &SurveyArea, chart: &Chart, face: &FacePlane) -> Result<Breakdown, String> {
+    let anchor = *area.outline.first().ok_or("the survey area has no outline")?;
+    let stretch = face.stretch;
+    let patch = patch(m, area, chart, anchor)?;
+    let patch = on_wall_cap(m, area, face, anchor, patch)?;
+    let net_mm2 = flat_area(&patch) * stretch;
+    let (mut owners, mut facets) = (Vec::new(), Vec::new());
+    leaves(m, area, false, &mut |id, solid| {
+        for tri in solid.iter().filter(|tri| face.has_triangle(**tri)) {
+            facets.push((tri.map(|p| chart.uv(p) - anchor), Plane::flat(0.0)));
+            owners.push(id);
+        }
+    })?;
+
+    if facets.is_empty() || patch.is_empty() {
         return Ok(Breakdown { net_mm2, uncovered_mm2: net_mm2, shares: Vec::new() });
     }
 
-    let index = FacetIndex::new(&surfaces.facets);
+    let index = FacetIndex::new(&facets);
     let mut work = MAX_CLIP_WORK;
     let mut quantities = BTreeMap::<Id, f64>::new();
     for region in &patch {
         for i in index.overlapping_ring(region) {
             spend(&mut work, region.len(), 3)?;
-            let (tri, _) = surfaces.facets[i];
+            let (tri, _) = facets[i];
             let clipped = super::within(region, &tri);
             let overlap = signed_area(&clipped).abs() * stretch;
             if overlap <= AREA_EPS {
                 continue;
             }
-            let owner = surfaces.owners[i];
+            let owner = owners[i];
             for j in index.overlapping_ring(&clipped).into_iter().filter(|j| *j > i) {
                 spend(&mut work, clipped.len(), 3)?;
-                let duplicate = super::within(&clipped, &surfaces.facets[j].0);
+                let duplicate = super::within(&clipped, &facets[j].0);
                 if signed_area(&duplicate).abs() * stretch > AREA_EPS {
-                    return Err(format!(
-                        "Part {owner} and Part {} cover the same surface. Check the solids and divisions.",
-                        surfaces.owners[j]
-                    ));
+                    return Err(same_surface(owner, owners[j]));
                 }
             }
             *quantities.entry(owner).or_default() += overlap;
@@ -459,7 +555,7 @@ pub fn measure(m: &Model, area: &SurveyArea) -> Result<Breakdown, String> {
         .collect();
     let covered = shares.iter().map(|share| share.area_mm2).sum::<f64>();
     if covered - net_mm2 > AREA_EPS.max(net_mm2 * 1e-10) {
-        return Err(ui_msg!("The Parts cover more than the net survey area. Check the solids and divisions.").into());
+        return Err(over_net());
     }
     let missing = net_mm2 - covered;
     let uncovered_mm2 = if missing <= AREA_EPS.max(net_mm2 * 1e-10) { 0.0 } else { missing };

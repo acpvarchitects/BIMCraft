@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crate::model::{Element, Id, Model};
+use crate::model::{Element, Guid, Id, Model};
 use crate::shared::Identity;
 
 pub(crate) const NAME: &str = bimcraft_i18n::msg!("Decay Summary");
@@ -67,13 +67,31 @@ impl Observations {
     fn measure(m: &Model) -> Self {
         let mut out = Self::default();
         let mut skipped = 0;
+        // The surveys of one host are measured one after another, since they share its face and its Parts' solids.
+        let mut hosts = BTreeMap::<Guid, Vec<Id>>::new();
         for (&id, element) in &m.elements {
-            let Element::SurveyArea(area) = element else { continue };
-            let Some(condition) = &area.condition else { continue };
-            if !area.kind.is_area() || m.parts_of(area.host).is_empty() {
+            if let Element::SurveyArea(area) = element
+                && area.condition.is_some()
+                && area.kind.is_area()
+            {
+                hosts.entry(area.host).or_default().push(id);
+            }
+        }
+        let mut measured = BTreeMap::new();
+        for (guid, surveys) in hosts {
+            if m.parts_of(guid).is_empty() {
                 continue;
             }
-            let breakdown = match super::parts::measure(m, area) {
+            let mut host = super::parts::Host::new(m);
+            for id in surveys {
+                if let Some(Element::SurveyArea(area)) = m.elements.get(id) {
+                    measured.insert(id, (area, host.measure(area)));
+                }
+            }
+        }
+        for (id, (area, made)) in measured {
+            let Some(condition) = &area.condition else { continue };
+            let breakdown = match made {
                 Ok(b) => b,
                 Err(reason) => {
                     skipped += 1;

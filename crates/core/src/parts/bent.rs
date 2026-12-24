@@ -98,8 +98,9 @@ impl Cache {
         }
     }
 
-    /// Wall `id`, bent by `shaper` if any, taken apart. Never made with the lock held.
-    pub(crate) fn get(&self, m: &Model, id: Id, shaper: Option<&Shaper>) -> Arc<Bent> {
+    /// Wall `id`, bent by its `shaper` if any, taken apart. The shaper of a surveyed face takes long to make, so it is asked for
+    /// only where the wall isn't kept. Never made with the lock held.
+    pub(crate) fn get(&self, m: &Model, id: Id, shaper: impl FnOnce() -> Option<Shaper>) -> Arc<Bent> {
         let elements = m.elements.state();
         let holds = |k: &Kept| k.elements == elements && k.types.is_of(&m.types) && k.families.is_of(&m.families);
         if let Ok(kept) = self.0.lock()
@@ -107,7 +108,7 @@ impl Cache {
         {
             return Arc::clone(bent);
         }
-        let bent = Arc::new(Bent::of(m, id, shaper));
+        let bent = Arc::new(Bent::of(m, id, shaper().as_ref()));
         if let Ok(mut kept) = self.0.lock() {
             let size = |k: &Kept| k.walls.values().map(|b| b.size()).sum::<usize>();
             if !kept.as_ref().is_some_and(|k| holds(k) && size(k) + bent.size() <= MAX_KEPT) {

@@ -442,6 +442,8 @@ mod survey_parts_tests;
 #[cfg(test)]
 mod survey_schedule_tests;
 #[cfg(test)]
+mod survey_shape_tests;
+#[cfg(test)]
 mod survey_template_tests;
 #[cfg(test)]
 mod symbol_region_tests;
