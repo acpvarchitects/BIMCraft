@@ -314,3 +314,69 @@ fn tab_in_a_sketch_steps_with_another_plan_beside_it() {
         assert_eq!(lit(&h), 1, "other first: {other_first}: the next Tab steps to the line alone");
     }
 }
+
+/// A slab under four joined lines on its outline, of `kind`.
+fn slab_under(kind: &str) -> String {
+    let at = [[-1000, -800], [1000, -800], [1000, 600], [-1000, 600]];
+    let lines: Vec<_> =
+        (0..4).map(|i| json!({"start": [at[i][0], at[i][1], 0], "end": [at[(i + 1) % 4][0], at[(i + 1) % 4][1], 0]})).collect();
+    format!(
+        "family {}",
+        json!({"name": "Slab", "category": "generic", "types": {"T": {}}, "forms": [{"profile": at, "to": 300}], kind: lines})
+    )
+}
+
+/// After the chain and the line, Tab goes on to what else lies under the pointer, and round again; Shift+Tab goes back.
+#[test]
+fn tab_in_a_familys_plan_goes_on_from_the_chain_to_the_form_under_it() {
+    use super::family_views::{editor, open, view};
+    for kind in ["model_lines", "ref_lines"] {
+        let (mut h, _) = open(&slab_under(kind), "Slab");
+        view(&mut h, Some(Which::Plan));
+        let at = editor(&h).views.screen_of([400.0, -800.0, 0.0]).expect("the plan");
+        h.hover_at(at);
+        h.run();
+        let lit = |h: &Harness<BimApp>| match editor(h).views.chain_members() {
+            chain if chain.is_empty() => editor(h).lit().into_iter().collect(),
+            chain => chain,
+        };
+        key(&mut h, Key::Tab);
+        assert_eq!(lit(&h).len(), 4, "{kind}: the chain");
+        key(&mut h, Key::Tab);
+        let line = lit(&h);
+        assert!(matches!(line.as_slice(), [Picked::ModelLine(_) | Picked::Line(_)]), "{kind}: the line alone: {line:?}");
+        key(&mut h, Key::Tab);
+        assert_eq!(lit(&h), [Picked::Form(0)], "{kind}: the slab under them");
+        shift_key(&mut h, Key::Tab);
+        assert_eq!(lit(&h), line, "{kind}: back to the line");
+        key(&mut h, Key::Tab);
+        assert_eq!(lit(&h), [Picked::Form(0)], "{kind}");
+        key(&mut h, Key::Tab);
+        assert_eq!(lit(&h).len(), 4, "{kind}: round to the chain");
+        shift_key(&mut h, Key::Tab);
+        assert_eq!(lit(&h), [Picked::Form(0)], "{kind}: and back round");
+        click_at(&mut h, at);
+        assert_eq!(editor(&h).selection.items(), [Picked::Form(0)], "{kind}: a click takes the slab");
+    }
+}
+
+/// So in {3D}, over reference lines.
+#[test]
+fn tab_in_a_familys_3d_view_goes_on_from_the_chain_to_the_form_under_it() {
+    use super::family_views::{editor, open, view};
+    let (mut h, _) = open(&slab_under("ref_lines"), "Slab");
+    view(&mut h, None);
+    let at = editor(&h).drawn_3d().expect("{3D} drawn").screen(h.state().view_rect, [400.0, -800.0, 0.0]) - vec2(0.0, 3.0);
+    h.hover_at(at);
+    h.run();
+    h.run();
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).views.chain_members().len(), 4, "the chain");
+    key(&mut h, Key::Tab);
+    assert_eq!(editor(&h).views.chain_members().len(), 1, "the line alone");
+    key(&mut h, Key::Tab);
+    assert!(editor(&h).views.chain_members().is_empty());
+    assert_eq!(editor(&h).lit(), Some(Picked::Form(0)), "the slab: {:?}", editor(&h).views.stack);
+    click_at(&mut h, at);
+    assert_eq!(editor(&h).selection.items(), [Picked::Form(0)], "a click takes the slab");
+}

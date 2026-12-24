@@ -384,6 +384,8 @@ pub(crate) struct Views {
     /// Free-selection candidates in the active view, ordered as an ordinary click picks them.
     pub(crate) stack: Vec<Picked>,
     pub(crate) stack_at: usize,
+    /// Whether Tab came to it past the chains ([`past_chains`](Self::past_chains)).
+    past_chains: bool,
     stack_key: Option<StackKey>,
     /// Tab's candidates for the reference lines and plane traces under the pointer: a chain, or one line.
     pub(crate) chain_candidates: Vec<crate::chain::Candidate<Picked>>,
@@ -457,6 +459,7 @@ impl Views {
     pub(super) fn clear_stack(&mut self) {
         self.stack.clear();
         self.stack_at = 0;
+        self.past_chains = false;
         self.stack_key = None;
     }
 
@@ -468,12 +471,14 @@ impl Views {
         };
         if !same_view || hits != self.stack {
             self.stack_at = 0;
+            self.past_chains = false;
         }
         self.stack = hits;
         self.stack_key = Some(key);
     }
 
     pub(super) fn step_stack(&mut self) {
+        self.past_chains = false;
         if self.stack.len() > 1 {
             self.stack_at = (self.stack_at + 1) % self.stack.len();
         }
@@ -694,7 +699,42 @@ const PRESELECT: Color32 = Color32::from_rgb(110, 170, 240);
 /// Work Plane > Show's tint, the project's 3D view's.
 pub(crate) const TINT: Color32 = crate::workplane::TINT;
 
+/// What Tab did with the chains under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChainStep {
+    /// It lit the first of them, or with Shift the last.
+    Begun,
+    /// It went past the last, back to the first; with Shift, past the first.
+    Round,
+}
+
 impl Views {
+    /// Where Tab goes past the chains, with nothing in hand: to what else lies under the pointer, that no chain it lights
+    /// holds, each in the stack's order, and only then round to the chains; Shift+Tab, back the same way. Called once the
+    /// stack is the pointer's.
+    pub(super) fn past_chains(&mut self, step: ChainStep, shift: bool) {
+        let chained: Vec<Picked> = self.chain_candidates.iter().flat_map(|c| c.members()).collect();
+        let n = self.stack.len();
+        // The first, which the pointer lights before any Tab, comes round last.
+        let rest: Vec<usize> =
+            (1..n).chain((n > 0).then_some(0)).filter(|i| self.stack.get(*i).is_some_and(|p| !chained.contains(p))).collect();
+        let next = match (step, rest.iter().position(|i| self.past_chains && *i == self.stack_at)) {
+            (ChainStep::Begun, Some(at)) if shift => at.checked_sub(1),
+            (ChainStep::Begun, Some(at)) => Some(at + 1),
+            (ChainStep::Begun, None) => None,
+            (ChainStep::Round, _) if shift => rest.len().checked_sub(1),
+            (ChainStep::Round, _) => Some(0),
+        };
+        self.stack_at = 0;
+        self.past_chains = false;
+        if let Some(i) = next.and_then(|at| rest.get(at)) {
+            self.chain_clear();
+            self.said = None;
+            self.stack_at = *i;
+            self.past_chains = true;
+        }
+    }
+
     /// The things Tab is lighting: a chain of reference lines or planes, or none.
     pub(crate) fn chain_members(&self) -> Vec<Picked> {
         if !self.chain_active {
@@ -719,14 +759,17 @@ impl Views {
         self.chain_view = None;
     }
 
-    pub(crate) fn chain_advance(&mut self, shift: bool) {
+    /// The next chain, or with `shift` the one before; whether that went round.
+    pub(super) fn chain_advance(&mut self, shift: bool) -> Option<ChainStep> {
         let n = self.chain_candidates.len();
         if n == 0 {
             self.chain_clear();
-            return;
+            return None;
         }
+        let round = if shift { self.chain_index == 0 } else { self.chain_index + 1 >= n };
         self.chain_index = if shift { (self.chain_index + n - 1) % n } else { (self.chain_index + 1) % n };
         self.chain_active = true;
+        round.then_some(ChainStep::Round)
     }
 
     /// The work plane of the view shown.
@@ -1731,25 +1774,21 @@ impl FamilyEditor {
                 self.views.chain_view = None;
             }
         }
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mut chain_step = None;
         if tab {
             ui.ctx().memory_mut(|m| {
                 if let Some(f) = m.focused() {
                     m.surrender_focus(f);
                 }
             });
-            let shift = ui.input(|i| i.modifiers.shift);
             if !chain_ok {
                 // A tool in hand keeps Tab; only planes on one another still step under it, as they always have.
                 if !free_selection && self.views.under.len() > 1 {
                     self.views.cycle = (self.views.cycle + 1) % self.views.under.len();
                 }
             } else if self.views.chain_active {
-                let n = self.views.chain_candidates.len();
-                if n == 0 {
-                    self.views.chain_active = false;
-                } else {
-                    self.views.chain_index = if shift { (self.views.chain_index + n - 1) % n } else { (self.views.chain_index + 1) % n };
-                }
+                chain_step = self.views.chain_advance(shift);
             } else if under_all.len() == plane_under.len() {
                 // Only planes under the pointer: Tab steps through them as it always has; with nothing in hand, the stack of
                 // everything under the pointer does (`step_stack`).
@@ -1776,6 +1815,7 @@ impl FamilyEditor {
                     self.views.chain_candidates = list;
                     self.views.chain_active = true;
                     self.views.chain_view = Some(which);
+                    chain_step = Some(ChainStep::Begun);
                 }
             }
             if let Some(candidate) = self.views.chain_candidates.get(self.views.chain_index)
@@ -2218,8 +2258,11 @@ impl FamilyEditor {
                 let hits = scene.as_ref().map(|s| s.stack(p, pins, &is_pinned)).unwrap_or_default();
                 self.views.set_stack(key, hits);
             }
-            // Tab steps the stack, unless it lit a chain of reference lines or planes.
-            if tab && !self.views.chain_active {
+            // Tab steps the stack, unless it lit a chain of reference lines or planes; past the last of them it goes on to the
+            // rest of the stack.
+            if let Some(step) = chain_step {
+                self.views.past_chains(step, shift);
+            } else if tab && !self.views.chain_active {
                 self.views.step_stack();
             }
         }
