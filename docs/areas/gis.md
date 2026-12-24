@@ -1,0 +1,94 @@
+# Map layers
+
+Parcels, roads, footprints, trees, contours: what a GIS program or a city's open data portal hands over, drawn where it is under
+the plans of a level. `import_cad` reads a map file as it reads a drawing, and the project holds it as one ([CAD
+import](cad-import.md)): a DXF in metres on the project's map system, placed by shared coordinates. So a map layer hides, snaps,
+prints on sheets, is saved and is undone as any drawing is, and there is no element, no command and no file format of its own.
+
+```
+location {"name": "Internal", "crs": "EPSG:7791", "latitude": 45, "longitude": 9}
+import_cad {"path": "parcels.geojson", "layer_by": "use"}
+cad_layers {"id": 100012, "hide": ["park"]}
+```
+
+## Where the code lives
+
+- `crates/core/src/gis.rs`: what a file holds (`Dataset`, `Feature`, `Geometry`), the coordinate rule (`route`), the layers
+  (`Layers`), the drawing's first line (`Header`), text made safe for a DXF (`clean`) and the caps.
+- `gis/geojson.rs`: GeoJSON into a `Dataset`. `gis/drawing.rs`: a `Dataset` as a DXF.
+- `crs.rs`: `same_grid`, `geographic`, `on_wgs84`, `framed`, `is_wgs84` and `east_north`, which read EPSG's proj strings.
+- `commands.rs`: `map_file` (a file to a drawing), `held_map` (one placed again) and `map_params`, called from `import_cad`.
+  `read_dxf_file` doesn't know maps, so `title_block` and `reload_cad` still refuse one.
+
+All of it is pure and offline: a map comes from a file.
+
+## Parameters
+
+A path ending in `.geojson` or `.json` is a map. It takes `name`, `level`, `view`, `layers` and `colors` as a drawing does, and:
+
+- `crs`: the EPSG code the file is in, `"EPSG:7792"` or `7792`. It wins over what the file says, and the reply notes it.
+- `layer_by`: the property whose values become layers. Without it there is one layer, named as the drawing is (`name`, else the
+  file).
+- `point_size`: how wide the circle drawn at a point is, mm: 1000 unless given, 0 for none.
+- `source`, `licence`, `date`: where the data is from, kept with the drawing and told back when it is placed again.
+
+Anything else is refused: `at`, `angle`, `units`, `scale`, `acquire` and any `position` but `shared`, since a map is placed by its
+coordinates; and `link`, which maps don't have yet. The first six above are refused for a DXF or a DWG.
+
+## Coordinates
+
+The project needs a map system (`location` with `crs`); without one the error says how to set it and names the systems for the
+file's place. One rule, `gis::route`, for whatever the file is in:
+
+1. The project's system: the file's numbers, untouched.
+2. The same grid by another name, on a frame the dataset has no shift for (WGS 84 or ETRS89 / UTM zone 32N in a project on
+   RDN2008's): untouched too. The reply names both and says that the frames may differ by decimetres or more and nothing was
+   corrected. For survey work, use a file in the project's own system.
+3. Longitude and latitude on such a frame: projected to the project's grid, and said so.
+4. Any other: refused, naming both. Convert the file in a GIS program first.
+5. None named, and numbers that can't be degrees: refused, asking for `crs`.
+
+A project whose grid counts west and south (South Africa's Lo zones) takes no map yet: the map would come in turned round. When
+degrees are projected the reply says how far to trust it: whether the two frames were taken as one, shifted, or, on a frame the
+dataset gives no shift for, left unshifted, which may be hundreds of metres off.
+
+A GeoJSON that names no system is in longitude and latitude, WGS 84 (RFC 7946). One that names it in a `crs` member, as the 2008
+specification had it, is read by that: `EPSG:n`, OGC's URN and URL of it, or CRS84; on the file, or on its features or
+geometries, as PostGIS writes it. Parts that name different systems name none: give `crs`. **Positions are always read x then y,
+east then north**, also in the systems EPSG lists north first: a file written the other way round lands in the wrong place, or
+is refused as too far.
+
+Heights are never converted. The reply gives them as the file has them (`elevations`, and `map.heights` says their reference is
+unverified); a standard GeoJSON's are metres from the WGS 84 ellipsoid, not above sea level. In plan they change nothing.
+`cad_query` and a toposolid made from the map read them the same way (`gis::rise`): metres, whatever the scale of the site's grid.
+
+## What is drawn
+
+Each line and each ring of a polygon, holes too, is a polyline, with its height when it has one and a 3D polyline when its points'
+heights differ. A point is a DXF point, which keeps its height, and a circle round it, since a plan draws nothing for a point. The
+circle is its size in the model whatever the grid's scale. Layers take their colours in turn from a fixed list; one layer alone is
+the drawing's ink.
+
+At most 64 layers: the 62 most frequent values of `layer_by` (ties by name), `_other` for the rest, which the reply counts, and
+`_none` for features without the property. What isn't drawn is counted in `map.left_out`: features with no geometry, lines of one
+point, rings of fewer than three, the heights of a line that has them at some of its points only. Of a feature's
+properties only the one the layers are named by is kept, as their names.
+
+The drawing's first line is a DXF comment, `BIMCRAFT-GIS 1` and a line of JSON: the file, the system it was in, the one it was made
+for, whether it was converted, and `source`, `licence` and `date`. Placed again (`import_cad {"cad": …}`), a drawing with that line
+goes by its coordinates, and is refused once the project is in another map system: bring its file in again. A drawing whose line is
+damaged is an ordinary drawing. An earlier version opens the project and draws the map; placed again there, it is centred as any
+drawing, since that version doesn't know the line.
+
+## Hostile files
+
+A file is up to 32 MB, 50,000 features and 500,000 points, 20,000 of them drawn as circles, collections nested up to 8 deep, and
+is read and written within the memory the machine has free (`memory.rs`): the drawing is stopped as it is written once it is
+more than a project holds (`cad::MAX_HELD`). A position that isn't two numbers or three, or is past what a drawing holds, stops
+the file with the feature it is in. Every text that reaches the DXF goes through `clean`: control characters are spaces and a
+backslash a slash, so a value can't add an entity.
+
+## Not yet
+
+Linking a map and reading it again; its attributes in `cad_query`; labels; conversion between projected systems; other formats;
+map layers in 3D and in IFC, which imports aren't in either; a box for it in the desktop.

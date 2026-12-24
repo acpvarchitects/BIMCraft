@@ -22,6 +22,8 @@ pub type DwgReader = Arc<dyn Fn(&std::path::Path) -> Result<(Vec<u8>, Vec<String
 pub const MAX_CADS: usize = 64;
 /// What a project's drawings may hold among them, bytes of DXF.
 pub const MAX_HELD: usize = 512 << 20;
+/// How much of a drawing [`Cad::head`] is.
+const HEAD: usize = 8 << 10;
 /// Entities a drawing needs before any of it counts as far from the rest: a sparse one is all bulk.
 const BULK_FROM: usize = 20;
 /// How many times the middle of a drawing's span an entity may lie beyond it before it's far from the rest.
@@ -137,6 +139,11 @@ impl Cad {
     /// Whether `bytes` are what it was read from.
     pub fn same_bytes(&self, bytes: &[u8]) -> bool {
         self.bytes.as_slice() == bytes
+    }
+
+    /// The first bytes of it, where a map's drawing says what it was made from (`gis::Header`).
+    pub(crate) fn head(&self) -> &[u8] {
+        self.bytes.get(..HEAD).unwrap_or(&self.bytes)
     }
 
     /// The box round its bulk, drawing units: what centring it and fitting a view to it go by.

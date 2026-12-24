@@ -59,6 +59,12 @@ couldn't be read. Tests make their DWG files from DXF text with the same library
 since Autodesk's are never committed; `BIMCRAFT_DWG_SAMPLES` names a folder of real ones for
 `real_drawings_where_a_folder_of_them_is_named`, and `apps/bimcraft-cli/tests/dwg.rs` drives the child.
 
+## Maps
+
+A GeoJSON file (`.geojson`, `.json`) comes in through `import_cad` too, as a DXF in metres on the project's map system that is always
+placed by shared coordinates, with parameters of its own (`crs`, `layer_by`, `point_size`, `source`, `licence`, `date`): see [map
+layers](gis.md). `import_cad` tells one held by the comment its DXF begins with; everything below is the same for it.
+
 ## The project
 
 A project holds each drawing once, by name, as a `Cad` in `Model::cads` (a library entry of kind `Cad`, so it has an id and a

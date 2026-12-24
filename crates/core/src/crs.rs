@@ -65,6 +65,60 @@ pub fn known(code: u32) -> bool {
     def(code).is_some()
 }
 
+/// The name EPSG gives code `code`, projected or not.
+pub fn name(code: u32) -> Option<String> {
+    def(code).map(|d| name_of(&d))
+}
+
+/// Whether a proj string's frame is WGS 84's as far as the dataset says: `+datum=WGS84`, or a shift of all zeros from an
+/// ellipsoid that is WGS 84's to a tenth of a millimetre. A frame the dataset gives no shift for isn't.
+fn unshifted(proj4: &str) -> bool {
+    let value = |key: &str| proj4.split_whitespace().find_map(|t| t.strip_prefix(key)?.strip_prefix('='));
+    let zero = |shift: &str| shift.split(',').all(|x| x.parse::<f64>() == Ok(0.0));
+    value("+datum") == Some("WGS84") || (matches!(value("+ellps"), Some("GRS80" | "WGS84")) && value("+towgs84").is_some_and(zero))
+}
+
+/// Whether the dataset gives a frame for code `code`, or a shift to one: without, degrees reach its grid unshifted, however far
+/// its frame is from WGS 84.
+pub fn framed(code: u32) -> bool {
+    def(code).is_some_and(|d| ["+datum=", "+towgs84=", "+nadgrids="].iter().any(|k| d.proj4.contains(k)))
+}
+
+/// Whether code `code`'s frame is WGS 84 itself, not one that is only near it.
+pub fn is_wgs84(code: u32) -> bool {
+    def(code).is_some_and(|d| d.proj4.split_whitespace().any(|t| t == "+datum=WGS84"))
+}
+
+/// Whether code `code`'s grid counts east and north, as a drawing on it does: South Africa's Lo zones count west and south.
+pub fn east_north(code: u32) -> bool {
+    def(code).is_some_and(|d| d.proj4.split_whitespace().all(|t| !t.starts_with("+axis=") || t.starts_with("+axis=en")))
+}
+
+/// Whether CRSs `a` and `b` are the same grid, their proj strings one but for the frame, and both frames unshifted from WGS 84:
+/// numbers in one are numbers in the other, to the decimetres or more the frames themselves differ by (WGS 84, ETRS89 and
+/// RDN2008 in UTM zone 32N).
+pub fn same_grid(a: u32, b: u32) -> bool {
+    let (Some(a), Some(b)) = (def(a), def(b)) else { return false };
+    let grid = |proj4: &'static str| -> std::collections::BTreeSet<&str> {
+        let frame = |t: &str| matches!(t.split('=').next(), Some("+datum" | "+ellps" | "+towgs84"));
+        proj4.split_whitespace().filter(|t| !frame(t)).collect()
+    };
+    let projected = |d: &crs_definitions::Def| !d.proj4.contains("+proj=longlat") && !d.proj4.contains("+proj=geocent");
+    projected(&a) && projected(&b) && unshifted(a.proj4) && unshifted(b.proj4) && grid(a.proj4) == grid(b.proj4)
+}
+
+/// Whether code `code`, longitude and latitude, has a frame unshifted from WGS 84 and counts from Greenwich, so its degrees are
+/// WGS 84's; none for a code that is unknown or isn't longitude and latitude.
+pub fn geographic(code: u32) -> Option<bool> {
+    let proj4 = def(code)?.proj4;
+    proj4.contains("+proj=longlat").then(|| unshifted(proj4) && !proj4.contains("+pm="))
+}
+
+/// Whether code `code`'s frame is unshifted from WGS 84, so degrees reach its grid with no datum shift.
+pub fn on_wgs84(code: u32) -> bool {
+    def(code).is_some_and(|d| unshifted(d.proj4))
+}
+
 /// The projected CRS of EPSG code `code`; else why not.
 pub fn lookup(code: u32) -> Result<Info, String> {
     let d = def(code).ok_or_else(|| format!("EPSG:{code} isn't a CRS this version knows"))?;
@@ -201,4 +255,58 @@ pub fn from_wgs84(code: u32, lon: f64, lat: f64) -> Result<(f64, f64), String> {
         return Err(format!("the longitude must be degrees from -180 to 180, not {lon}"));
     }
     Projector::new(code)?.from_wgs84(lon, lat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_grid_is_false_for_other_zones_units_and_shifted_frames() {
+        // WGS 84, ETRS89 and RDN2008 in zone 32N; RDN2008 again with its axes named north first.
+        for (a, b) in [(32632, 7791), (25832, 7791), (6707, 7791), (6708, 7792), (32633, 7792), (32632, 25832)] {
+            assert!(same_grid(a, b) && same_grid(b, a), "{a} {b}");
+        }
+        // Another zone, the other hemisphere, another projection, a shifted frame on the same zone, spherical web maps, a grid
+        // in feet, a frame with no shift given, longitude and latitude, a code there is none of.
+        for (a, b) in [
+            (32633, 7791),
+            (32732, 32632),
+            (3003, 7791),
+            (3035, 7791),
+            (23032, 32632),
+            (23032, 23032),
+            (3857, 32632),
+            (2263, 32618),
+            (9000, 7791),
+            (4326, 4258),
+            (999_999, 7791),
+        ] {
+            assert!(!same_grid(a, b) && !same_grid(b, a), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn a_grid_s_axes_and_frame_are_read_from_the_dataset() {
+        // Hartebeesthoek94 / Lo29 and Cape / Lo29 count west and south.
+        assert!(!east_north(2053) && !east_north(22289));
+        assert!([32632, 7791, 6707, 2193, 27700, 2154].into_iter().all(east_north));
+        // Xian 1980 has no shift given; Monte Mario has.
+        assert!(!framed(2365) && framed(3003) && framed(7791));
+        assert!(is_wgs84(4326) && is_wgs84(32632) && !is_wgs84(7791) && !is_wgs84(25832));
+    }
+
+    #[test]
+    fn geographic_says_which_degrees_are_wgs_84_s() {
+        for code in [4326, 4258, 6706, 4979, 4674] {
+            assert_eq!(geographic(code), Some(true), "{code}");
+        }
+        // Monte Mario and ED50 are shifted, two count from Rome and Paris, ITRF2014 has no shift given.
+        for code in [4265, 4230, 4806, 4807, 9000] {
+            assert_eq!(geographic(code), Some(false), "{code}");
+        }
+        for code in [7791, 4978, 999_999] {
+            assert_eq!(geographic(code), None, "{code}");
+        }
+    }
 }

@@ -97,6 +97,7 @@ pub fn cad_data(m: &Model, import: Id, layers: &[String]) -> Result<(Vec<[f64; 3
     };
     let cad = m.cads.get(&ci.cad).ok_or_else(|| format!("the drawing `{}` of cadimport {import} is missing", ci.cad))?;
     let place = crate::model::cad_place(ci);
+    let rise = crate::gis::rise(cad, ci);
     let keep_layer = |layer: &str| layers.is_empty() || layers.iter().any(|l| l == layer);
     let mut points: Vec<[f64; 3]> = Vec::new();
     let mut lines: Vec<Line> = Vec::new();
@@ -109,14 +110,14 @@ pub fn cad_data(m: &Model, import: Id, layers: &[String]) -> Result<(Vec<[f64; 3
             crate::dxf::Shape::Point(p) => {
                 if let crate::dxf::Z::Flat(z) = z {
                     let q = place(*p);
-                    points.push([q.0, q.1, *z * ci.scale]);
+                    points.push([q.0, q.1, *z * rise]);
                 }
             }
             crate::dxf::Shape::Line(a, b) => {
                 let zs = match z {
-                    crate::dxf::Z::Flat(z) => vec![*z * ci.scale, *z * ci.scale],
+                    crate::dxf::Z::Flat(z) => vec![*z * rise, *z * rise],
                     crate::dxf::Z::Each(each) => match each.as_slice() {
-                        [za, zb] => vec![*za * ci.scale, *zb * ci.scale],
+                        [za, zb] => vec![*za * rise, *zb * rise],
                         _ => continue,
                     },
                 };
@@ -124,8 +125,8 @@ pub fn cad_data(m: &Model, import: Id, layers: &[String]) -> Result<(Vec<[f64; 3
             }
             crate::dxf::Shape::Polyline { pts, closed } => {
                 let zs: Vec<f64> = match z {
-                    crate::dxf::Z::Flat(z) => vec![*z * ci.scale; pts.len()],
-                    crate::dxf::Z::Each(each) if each.len() == pts.len() => each.iter().map(|v| *v * ci.scale).collect(),
+                    crate::dxf::Z::Flat(z) => vec![*z * rise; pts.len()],
+                    crate::dxf::Z::Each(each) if each.len() == pts.len() => each.iter().map(|v| *v * rise).collect(),
                     crate::dxf::Z::Each(_) => continue,
                 };
                 lines.push(Line { points: pts.iter().map(|&p| place(p)).collect(), z: zs, closed: *closed });
