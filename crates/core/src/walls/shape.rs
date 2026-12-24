@@ -13,6 +13,8 @@ use super::{Axis, Plane};
 use crate::geom::{self, P2};
 use crate::model::{Function, Id, Layer, MAX_COORD, Model, Shape, Wall};
 
+#[cfg(test)]
+pub(crate) use super::shape_points::fields_made;
 use super::shape_points::{EPS, PointField};
 pub(crate) use super::shape_points::{FacetIndex, covering_plane, facet_breaks, facet_plane};
 pub use super::shape_points::{

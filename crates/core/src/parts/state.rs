@@ -104,12 +104,10 @@ enum Shape {
     Mesh(Vec<[P3; 3]>),
 }
 
-/// A part's solid, the way its main face looks, and of a part of a shaped wall (or of one ending on a shaped face), what
-/// bent it so.
+/// A part's solid, and the way its main face looks.
 struct Made {
     tris: Vec<[P3; 3]>,
     facing: Option<Facing>,
-    shaper: Option<Shaper>,
 }
 
 impl Model {
@@ -258,7 +256,8 @@ impl Model {
     /// doors and windows), for a floor's, a roof's or a ceiling's part its top (less the openings and shafts; a sloped
     /// one's measured along its slope).
     pub fn part_quantities(&self, p: &BuildingPart) -> Result<(Option<f64>, f64), String> {
-        let Made { tris, facing, shaper } = self.part_shape(p)?;
+        let Made { tris, facing } = self.part_shape(p)?;
+        let shaper = self.elements.id(p.host).and_then(|id| self.wall_shaper(id));
         let area = facing.map(|f| match &shaper {
             Some(shaper) => solid::facing_bent(&tris, &f, |q| shaper.unbent(q), |q, way| shaper.looks(q, way)),
             None => solid::facing(&tris, &f),
@@ -305,17 +304,16 @@ impl Model {
             return self.piece_shape(p, key);
         }
         let recipe = self.part_recipe(p)?;
-        let shaper = self.elements.id(p.host).filter(|_| self.part_bends(p)).and_then(|id| walls::shaper(self, id, None, &|_| true));
-        let (tris, facing) = match (recipe, &shaper) {
-            (Shape::Prisms(prisms, facing), None) if !self.part_is_voided(p) => (solid::mesh(&prisms), Some(facing)),
-            (Shape::Prisms(_, facing), shaper) => (self.bent_part(p, shaper.as_ref())?, Some(facing)),
-            (Shape::Mesh(tris), _) => (tris, None),
+        let (tris, facing) = match recipe {
+            Shape::Prisms(_, facing) if self.part_is_mesh(p) => (self.bent_part(p)?, Some(facing)),
+            Shape::Prisms(prisms, facing) => (solid::mesh(&prisms), Some(facing)),
+            Shape::Mesh(tris) => (tris, None),
         };
         if tris.is_empty() {
             let host = self.elements.get(p.host).map_or("element", Element::category);
             return Err(format!("there is nothing of it: {host} {} has no solid there; exclude it or delete it", self.shown(p.host)));
         }
-        Ok(Made { tris, facing, shaper })
+        Ok(Made { tris, facing })
     }
 
     /// Element `host`'s own coordinates, which a part's division is kept in: where it starts, at its level's elevation,
@@ -385,13 +383,23 @@ impl Model {
         Ok(Made { tris: piece.mesh.iter().map(|t| t.map(|q| frame.model(q))).collect(), ..made })
     }
 
-    /// The solid of part `p` of a wall `shaper` bends or voids cut: the whole wall's, or its layer's.
-    fn bent_part(&self, p: &BuildingPart, shaper: Option<&Shaper>) -> Result<Vec<[P3; 3]>, String> {
+    /// The solid of part `p` of a wall that bends or that voids cut: the whole wall's, or its layer's.
+    fn bent_part(&self, p: &BuildingPart) -> Result<Vec<[P3; 3]>, String> {
         let Some(id) = self.elements.id(p.host) else { return Ok(Vec::new()) };
         let layer = self.part_layer(p)?;
-        let bent = self.derived.bent_parts.get(self, id, shaper);
+        let bent = self.wall_apart(id);
         let Some((k, _)) = layer else { return Ok(bent.whole.clone()) };
         bent.layers.as_ref().map(|layers| layers.get(k).cloned().unwrap_or_default()).map_err(Clone::clone)
+    }
+
+    /// Wall `id`'s solid and its layers', bent with it if it bends: what its parts are made of, whether or not it has any.
+    pub(crate) fn wall_apart(&self, id: Id) -> std::sync::Arc<super::bent::Bent> {
+        self.derived.bent_parts.get(self, id, || self.wall_shaper(id))
+    }
+
+    /// What bends wall `id`, if it bends ([`Model::wall_bends`]).
+    pub(crate) fn wall_shaper(&self, id: Id) -> Option<Shaper> {
+        self.wall_bends(id).then(|| walls::shaper(self, id, None, &|_| true)).flatten()
     }
 
     /// Whether part `p`'s solid is triangles, no prisms: its wall bends ([`Model::part_bends`]), or a family's voids cut it.
@@ -408,7 +416,12 @@ impl Model {
     /// Whether part `p`'s wall is shaped, or ends on the face of one that is, so that the part's solid is bent with it and is
     /// no longer prisms.
     pub(crate) fn part_bends(&self, p: &BuildingPart) -> bool {
-        let Some(Element::Wall(w)) = self.elements.get(p.host) else { return false };
+        self.elements.id(p.host).is_some_and(|id| self.wall_bends(id))
+    }
+
+    /// Whether `id` is a wall that is shaped, or ends on the face of one that is ([`Model::part_bends`]).
+    pub(crate) fn wall_bends(&self, id: Id) -> bool {
+        let Some(w) = self.wall(id) else { return false };
         if !w.shape.is_empty() {
             return true;
         }
@@ -417,7 +430,6 @@ impl Model {
         }
         // Only the face touched by the cap matters. Avoid triangulating a survey point field
         // just to find out whether that face has been edited.
-        let Some(id) = self.elements.id(p.host) else { return false };
         [false, true].into_iter().any(|at_end| {
             let (_, _, on) = walls::cap_info(self, id, at_end, None, &|_| true);
             on.is_some_and(|(other, exterior)| {

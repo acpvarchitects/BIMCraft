@@ -39,15 +39,15 @@ impl Node {
         Self { bounds, contents }
     }
 
-    fn collect(&self, query: [f64; 4], found: &mut Vec<usize>) {
-        if !overlaps(self.bounds, query) {
+    fn collect(&self, meets: &impl Fn([f64; 4]) -> bool, found: &mut Vec<usize>) {
+        if !meets(self.bounds) {
             return;
         }
         match &self.contents {
-            Contents::Items(items) => found.extend(items.iter().filter(|(bounds, _)| overlaps(*bounds, query)).map(|(_, i)| *i)),
+            Contents::Items(items) => found.extend(items.iter().filter(|(bounds, _)| meets(*bounds)).map(|(_, i)| *i)),
             Contents::Branch(nodes) => {
                 for node in nodes.iter() {
-                    node.collect(query, found);
+                    node.collect(meets, found);
                 }
             }
         }
@@ -59,6 +59,10 @@ impl FacetIndex {
         Self::from_bounds(facets.iter().map(|(ring, _)| range(ring.iter().copied())))
     }
 
+    pub(crate) fn of_rings(rings: &[Vec<P2>]) -> Self {
+        Self::from_bounds(rings.iter().map(|ring| range(ring.iter().copied())))
+    }
+
     pub(super) fn from_bounds(bounds: impl Iterator<Item = [f64; 4]>) -> Self {
         let mut items: Vec<_> = bounds.zip(0..).collect();
         let root = (!items.is_empty()).then(|| Box::new(Node::make(&mut items)));
@@ -67,9 +71,13 @@ impl FacetIndex {
 
     /// Candidate facets in their original order, for [minimum station, minimum height, maximum station, maximum height].
     pub(crate) fn overlapping(&self, bounds: [f64; 4]) -> Vec<usize> {
+        self.meeting(|b| overlaps(b, bounds))
+    }
+
+    fn meeting(&self, meets: impl Fn([f64; 4]) -> bool) -> Vec<usize> {
         let mut found = Vec::new();
         if let Some(root) = &self.root {
-            root.collect(bounds, &mut found);
+            root.collect(&meets, &mut found);
         }
         found.sort_unstable();
         found
@@ -77,6 +85,31 @@ impl FacetIndex {
 
     pub(crate) fn overlapping_ring(&self, ring: &[P2]) -> Vec<usize> {
         self.overlapping(range(ring.iter().copied()))
+    }
+
+    /// Candidates for a convex ring, as [`Self::overlapping_ring`] finds them, less those that lie off one of its sides: the box
+    /// of a long strip across a face meets most of its facets, the strip itself few.
+    pub(crate) fn overlapping_convex(&self, ring: &[P2]) -> Vec<usize> {
+        // A ring of many sides is round, and its box says enough.
+        const SIDES: usize = 32;
+        if ring.len() > SIDES {
+            return self.overlapping_ring(ring);
+        }
+        let turn = if geom::area(ring) < 0.0 { -1.0 } else { 1.0 };
+        // An edge that clipping left running back on another is no side: the ring lies on the wrong side of it.
+        let sides: Vec<_> = geom::ring_edges(ring)
+            .map(|(a, b)| (a, (b - a) * turn))
+            .filter(|(a, way)| ring.iter().all(|q| way.cross(*q - *a) >= -super::EPS * way.length()))
+            .collect();
+        let bounds = range(ring.iter().copied());
+        self.meeting(|b| {
+            overlaps(b, bounds)
+                && sides.iter().all(|&(a, way)| {
+                    // The corner of the box that lies furthest in.
+                    let q = P2(if way.1 > 0.0 { b[0] } else { b[2] }, if way.0 > 0.0 { b[3] } else { b[1] });
+                    way.cross(q - a) >= -super::EPS * way.length()
+                })
+        })
     }
 
     pub(crate) fn plane(&self, facets: &[Facet], size: P2, at: P2) -> Plane {

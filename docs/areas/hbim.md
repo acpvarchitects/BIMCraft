@@ -194,15 +194,45 @@ on the same plane. It counts the current pieces of a division once and ignores t
 link. Condition, severity, outline and depth stay on the survey area. Editing the survey or dividing the host
 changes the next measurement.
 
-The calculation needs a planar face. Curved or reshaped faces, edited wall profiles, hidden wall ends, conflicted
-geometry and drawn items cannot provide this breakdown. Wall tops and bottoms follow the host prisms where a join
-or an opening removes material. An area with no Parts reports the whole net area as uncovered.
+The calculation needs a flat face or the side of a straight wall with a batter or a [surveyed face](levels-walls-roofs.md),
+faceted or smoothed. Curved faces, a curved wall with a batter, tops with several slopes, leaning walls and walls joined to
+one, edited wall profiles, hidden wall ends, conflicted geometry and drawn items cannot provide this breakdown. Wall tops
+and bottoms follow the host's solid where a join or an opening removes material. An area with no Parts reports the whole
+net area as uncovered.
+
+A shaped side is measured facet by facet, on its true slope (`survey_area/parts/relief.rs`). A Part counts where its
+surface lies on the facet, within 0.001 mm square to it, so the layer behind an excluded plaster adds nothing. The same goes
+for the other faces of a wall that has a shaped face, and for a wall that ends on one. The patch is first held against the
+host's own solid, whatever Parts are excluded. Where a join, an attachment or an opening takes that solid off the charted
+face, the command says that the face `does not follow its solid` and asks for an outline clear of it. The uncovered area
+therefore always means a gap, an exclusion or a missing Part. If a shaped wall is also attached at its base or top, only its
+sides can be measured.
+
+At a corner, or where a wall ends on another at an angle, the end of a surveyed face slides along the join, and the whole
+facet that reaches it moves. After one surveyed point the facets run from that point to the wall's ends, so a patch more than
+a metre from the join can be refused. Add points to the face near the join, at the offset it has there: the facets that reach
+the join then end at them, and the rest of the face can be measured.
+
+An opening leaves the face by its outline, the smallest convex shape around its void. Where the void is smaller than that (an
+L, a splay that narrows toward the back, a niche square to a slope), the solid shows what is left of the wall inside the
+outline, and on a shaped side `survey_parts` and the Decay Summary count it. `net_m2` is then larger than the survey area's own
+net area, which still leaves out the whole outline, as both do on a flat wall.
 
 ### Separate a piece along the survey outline
 
 Choose **Cut Part** or run `cut_survey_part {"id": 100007, "part": 100003}`. One exposed, undivided Part must
 cover the entire outline. A patch with a hole or an opening, or one that crosses a Part boundary, can still be
 measured. To cut it, first draw a simple outline inside one Part.
+
+On a shaped wall side a cut without a depth goes through the Part level and square to the wall, along the outline as drawn,
+over any number of facets. It holds the elevation area of the outline times the layer's thickness, which is measured along
+the wall's normal. A cut to a depth is square to the slope. Its floor is one plane, so an outline over several facets is cut
+from their mean plane, and only where the face departs from that plane by at most 5% of the depth. Beyond this, clear
+the depth or outline a flatter area. The 5% is a choice of this program, not a conservation standard. A cut across facets
+holds the area projected on the mean plane times the depth, slightly less than the estimate on the survey. On a wall
+that bends, the real solid decides whether the depth is too great, not the nominal thickness: a cut that comes out at the
+back under any of the outline is refused. Square to a slope, a cut that reaches an edge of the face it leans over (the
+wall's top, its base, a sill, a mitre) runs out of the Part there and holds less by a thin wedge. A smoothed Part with more triangles than a division takes is measured but not cut.
 
 The command uses the recorded depth if present. Clear it to cut through the selected Part. The cut preserves
 the inside piece and the rest of the Part and returns the same `pieces` and `deleted` fields as
@@ -389,7 +419,10 @@ On a straight battered wall, the shared chart follows the slope, one band betwee
 bends: `u` still runs along the location line and `v` straight up, while areas, perimeters and what is drawn are on the
 real surface. The wall's ends, top and bottom are as wide as the battered wall. A curved wall with a batter, and one joined
 to a leaning wall, keep their nominal faces, so a drawing there can sit above or behind the surface. A battered wall
-attached at its base or top follows the slope on its sides and keeps its nominal width at its ends, top and bottom.
+attached at its base or top follows the slope on its sides and keeps its nominal width at its ends, top and bottom. There is
+one exception: with an angle or an offset at the top and the base attached lower than the wall's own, the 3D solid leans
+from the attached base, while the chart is plumb up to the wall's own base and leans from there. A profile does the same up to
+its first height. The survey or the drawing can then lie inside the wall, its area is the chart's, and `survey_parts` refuses it.
 The drawing follows its host. Deleting the host removes the drawing. A view shows the drawing from
 the chosen detail level up. For example, **Medium** shows it in
 Medium and Fine views. Floor plans look down on top faces and reflected ceiling plans look up at bottom faces. Hiding

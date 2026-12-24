@@ -118,7 +118,9 @@ are drawn or listed; a mirrored component's frame doesn't mirror, so a division 
 
 Select a survey area to [measure its overlap with exposed Parts](hbim.md#survey-quantities-by-part).
 `survey_parts` reads the current pieces. **Cut Part** (`cut_survey_part`) takes the survey outline as a closed
-sketch on one undivided Part. It leaves the survey record on its host.
+sketch on one undivided Part. It leaves the survey record on its host. Both work on the battered and surveyed sides of
+a straight wall: without a depth the cut is level and square to the wall, with one it is square to the slope
+([the rules](hbim.md#separate-a-piece-along-the-survey-outline)).
 
 ## The heritage set
 
