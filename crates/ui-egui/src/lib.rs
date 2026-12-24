@@ -2256,7 +2256,7 @@ impl BimApp {
             attach_base: false,
             thin: false,
             constrain: false,
-            multiple: false,
+            multiple: true,
             angle: String::new(),
             rotate_copy: false,
             mirror_copy: true,

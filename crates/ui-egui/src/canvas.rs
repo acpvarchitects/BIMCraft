@@ -5739,7 +5739,7 @@ impl BimApp {
     }
 
     /// The Move and Copy tools' second point: the selection moved or copied by `to - from`. A copy
-    /// is selected afterwards; with Multiple, the tool goes on copying from the same base point.
+    /// is selected afterwards; with Multiple, the tool goes on from where it went, copying the copies.
     pub(crate) fn shift_selection(&mut self, from: P2, to: P2) {
         if self.curtain_grid_moving().is_some() {
             self.move_grid_on_plan(from, to);
@@ -5758,12 +5758,11 @@ impl BimApp {
         let params = json!({"ids": self.selection, "by": point(to - from)});
         match self.run(if copy { "copy" } else { "move" }, params) {
             None => self.tool = again,
-            Some(_) if copy && self.multiple => self.tool = again,
             Some(made) => {
                 if copy {
                     self.select_copies(&made);
                 }
-                self.tool = Tool::Modify;
+                self.tool = if copy && self.multiple { Tool::Copy(Some(to)) } else { Tool::Modify };
             }
         }
     }

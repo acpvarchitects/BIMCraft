@@ -1198,8 +1198,8 @@ stays the view's. Tests: `tests/family_copy_3d.rs`.
 
 The Modify panel's tools (`editor/modify.rs`, `family/constraints/transform.rs`), in a family that isn't adaptive. Outside sketch
 mode, in a plan or an elevation, on what is selected and the view shows (a form Temporary Hide hides stays): Move and Copy by two
-clicks, a start and an end, with Constrain (or Shift) keeping it square and Copy's Multiple making a copy at each click after
-(each from the last, which is the original copied a step further); Rotate about the middle of what it takes (found where the view
+clicks, a start and an end, with Constrain (or Shift) keeping it square and Copy's Multiple (on at first) making a copy at each click after
+(each of the last copies, from where they went); Rotate about the middle of what it takes (found where the view
 draws it) or a centre Place Centre puts, by the angle between two rays clicked (snapped as the project's Rotate) or one typed on
 the Options Bar's Angle and Enter, with Copy; Mirror - Pick Axis across a reference plane's trace, a reference line or a form's
 edge clicked, and Mirror - Draw Axis across a line drawn by two clicks, Copy on at first; Scale of reference planes and reference

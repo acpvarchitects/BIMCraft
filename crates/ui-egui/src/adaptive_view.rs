@@ -127,6 +127,8 @@ pub(crate) struct Modeller {
     pub(crate) depth: f64,
     /// Where Point Element and Line draw: Revit's Placement Plane, Ref. Level to begin with.
     pub(crate) work_plane: WorkPlane,
+    /// The Options Bar's Multiple: Copy goes on after a copy, copying the copies from where they went.
+    pub(crate) multiple: bool,
     /// Placement Plane's Pick: the next click in the view picks the plane under it.
     pub(crate) picking_plane: bool,
     /// Work Plane > Show: the work plane drawn, tinted, with a grid on it.
@@ -162,6 +164,7 @@ impl Default for Modeller {
             nav: Orbit::named("adaptive-view"),
             depth: 300.,
             work_plane: WorkPlane::default(),
+            multiple: true,
             picking_plane: false,
             show_work_plane: false,
         }
@@ -315,6 +318,9 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
         Draw::Line(_) => msg!("Click the next point; the first again closes the profile; Enter or Escape finishes it open."),
         Draw::Move { from: None, copy: false } => msg!("Move: click the point to move from."),
         Draw::Move { from: None, copy: true } => msg!("Copy: click the point to copy from."),
+        Draw::Move { copy: true, .. } if m.multiple => {
+            msg!("Copy: click where each copy goes (Multiple is on: one more copy each click). Esc stops.")
+        }
         Draw::Move { .. } => msg!("Click where it goes."),
         Draw::Rotate { start: None, .. } => msg!("Rotate: click where the angle starts, about the centre shown."),
         Draw::Rotate { .. } => msg!("Click where the angle ends."),
@@ -418,8 +424,17 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
     let selection = m.selection.clone();
     let before = d.clone();
     if let Draw::Move { from: Some(from), copy } = m.tool {
+        let by = sub(p, from);
+        // A second click on the first makes no copy on top of its original.
+        if copy && by.iter().all(|v| v.abs() < 1e-6) {
+            return Ok(());
+        }
         m.tool = Draw::Modify;
-        return shift_elements(d, m, r, sub(p, from), copy, replaying);
+        shift_elements(d, m, r, by, copy, replaying)?;
+        if copy && m.multiple {
+            m.tool = Draw::Move { from: Some(p), copy };
+        }
+        return Ok(());
     }
     let done = match &mut m.tool {
         Draw::Move { from: from @ None, .. } | Draw::Rotate { start: from @ None, .. } => {

@@ -2292,6 +2292,11 @@ impl BimApp {
                 });
                 list.response.labelled_by(l.id);
             }
+            // Copy's Multiple, as the Modify tools' of a family that isn't adaptive.
+            if matches!(ed.modeller.tool, Draw::Move { copy: true, .. }) {
+                ui.separator();
+                ui.checkbox(&mut ed.modeller.multiple, t("Multiple"));
+            }
             // How deep Create Form extrudes a closed profile.
             if lines {
                 ui.separator();

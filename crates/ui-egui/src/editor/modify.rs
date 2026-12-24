@@ -198,7 +198,7 @@ impl Default for Options {
     fn default() -> Options {
         Options {
             constrain: false,
-            multiple: false,
+            multiple: true,
             rotate_copy: false,
             angle: String::new(),
             mirror_copy: true,

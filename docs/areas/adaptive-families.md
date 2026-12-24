@@ -86,8 +86,8 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
 - **Graphics**, **Windows** (View) and **Settings** (Manage): greyed.
 - **Clipboard**, **Modify**, **Measure** (Modify, contextual): Delete; **Move**, **Copy** and **Rotate**, as Revit's: two clicks in
   the view, on points exactly or on the work plane (Move and Copy from the first to the second; Rotate about the selection's
-  centre, square to the work plane, from where the angle starts to where it ends, to the whole degree), then back to Modify,
-  the copies selected (`Definition::move_elements`, `copy_elements`, `rotate_elements`: what is selected with what it is built
+  centre, square to the work plane, from where the angle starts to where it ends, to the whole degree), then back to Modify
+  (Copy with Multiple ticked goes on, copying the copies), the copies selected (`Definition::move_elements`, `copy_elements`, `rotate_elements`: what is selected with what it is built
   on, a line's points, never a point's host; a point hosted on another moves within it, a copied placement point is numbered
   next. A copied line or form brings the points on it, onto its copy; what is drawn on a copied point's plane comes only when
   selected. A copy of a point on a line, a face, an edge or a vertex that isn't copied goes along it (from a vertex, along the

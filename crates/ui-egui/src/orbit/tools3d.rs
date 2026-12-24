@@ -254,18 +254,28 @@ impl BimApp {
                                     return;
                                 }
                                 let made = self.run(if copy { "copy" } else { "move" }, json!({"ids": self.selection, "by": by}));
-                                match made {
-                                    Some(_) if copy && self.multiple => {}
-                                    Some(made) => {
-                                        if copy {
-                                            self.select_copies(&made);
-                                        }
-                                        self.tool = Tool::Modify;
+                                if let Some(made) = made {
+                                    if copy {
+                                        self.select_copies(&made);
                                     }
-                                    None => {}
+                                    self.tool = Tool::Modify;
+                                    // Multiple: the next copy is of these, from where they went.
+                                    if copy && self.multiple {
+                                        let to: P3 = std::array::from_fn(|i| b[i] + by[i]);
+                                        self.orbit.base3 = Some(to);
+                                        self.tool = Tool::Copy(Some(P2(to[0], to[1])));
+                                    }
                                 }
                             }
-                            _ => self.shift_selection(from, at),
+                            _ => {
+                                self.shift_selection(from, at);
+                                if self.tool == Tool::Copy(Some(at)) {
+                                    self.orbit.base3 = Some(q);
+                                    if let Some(plane) = plane {
+                                        self.orbit.plane = Some((at, plane));
+                                    }
+                                }
+                            }
                         }
                     }
                     Tool::Rotate { centre, start, place } => {

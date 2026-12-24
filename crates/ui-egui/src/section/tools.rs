@@ -293,13 +293,9 @@ impl BimApp {
             Tool::Copy(None) => self.tool = Tool::Copy(Some(at)),
             // A copy as far along and up in the model as the view says: a level's only up or down.
             Tool::Copy(Some(base)) if base.dist(at) > 1e-6 => {
-                let originals = self.selection.clone();
+                // Multiple: the next copy is of these, from where they went.
                 if self.shift_in_section(view, at - base, true) {
-                    if self.multiple {
-                        self.selection = originals;
-                    } else {
-                        self.tool = Tool::Modify;
-                    }
+                    self.tool = if self.multiple { Tool::Copy(Some(at)) } else { Tool::Modify };
                 }
             }
             Tool::Level => {

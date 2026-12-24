@@ -86,6 +86,10 @@ Outline keeps its own Ctrl. Where Ctrl is the key that turns the 3D view, it tur
 locks, tags and spots that came along (`along` in the reply), and a paste counts the same way. In a section `copy` takes `view`,
 so what the view draws of its own is copied in its coordinates and the model with it. Tests: `tests/project_copy_drag.rs`.
 
+**Multiple** on the Options Bar is on until unticked, the same in the project, in a family and in the adaptive modeller: each click
+of the Copy tool copies the copies the last one made, from where they went, and a typed distance is measured from there; each is a
+step, and Escape stops. Tests: `tests/copy_multiple.rs`.
+
 ## Between BIMCraft windows
 
 The clipboard is text: a small project of its own (`bimcraft clipboard` JSON) holding what was copied, what it needs that

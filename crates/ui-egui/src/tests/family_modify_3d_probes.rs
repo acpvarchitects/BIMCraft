@@ -42,7 +42,6 @@ fn probe_copy_multiple_in_3d() {
     pick(&mut h, &[Picked::Form(0)]);
     let n = family(&h).forms.len();
     shortcut(&mut h, "CO");
-    ed(&mut h).views.modify_options.multiple = true;
     click3(&mut h, [0.0, 0.0, 0.0]);
     click3(&mut h, [0.0, 1000.0, 0.0]);
     for _ in 0..3 {
