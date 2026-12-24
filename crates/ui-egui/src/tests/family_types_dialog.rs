@@ -668,6 +668,45 @@ fn a_parameter_that_would_come_back_to_the_formula_is_not_offered_and_a_cell_com
     assert!(!h.get_by_label("Parameter Formula Height").accesskit_node().is_focused());
 }
 
+/// A family whose names begin others: `W` a parameter's, `a` a function's.
+const SHORT: &str = r#"family {"name": "Short", "category": "generic", "parameters": [{"name": "W", "value": 100}, {"name": "Width", "value": 1000}, {"name": "a", "value": 3}, {"name": "Depth", "value": 600}], "types": {"A": {}}, "forms": [{"profile": [[0, 0], ["Width", 0], ["Width", "Depth"], [0, "Depth"]], "to": 100}]}"#;
+
+fn short() -> Harness<'static, BimApp> {
+    let mut h = app(SHORT);
+    h.set_size(vec2(1800.0, 1000.0));
+    h.state_mut().edit_family("Short");
+    h.run();
+    press(&mut h, "Family Types");
+    h
+}
+
+#[test]
+fn enter_and_tab_leave_a_name_already_whole_as_it_was_typed() {
+    for (typed, other) in [("2 * W", "Width"), ("2 * a", "and(a, b)"), ("2 * W ", ""), ("2 * a ", "")] {
+        for k in [Key::Enter, Key::Tab] {
+            let mut h = short();
+            type_into(&mut h, "Parameter Formula Depth", typed);
+            assert!(other.is_empty() || offered(&h, other), "`{typed}`: what else begins so is still shown");
+            key(&mut h, k);
+            assert!(open(&h));
+            assert_eq!(formula(&h, "Depth"), typed, "{k:?}");
+            assert!(!h.get_by_label("Parameter Formula Depth").accesskit_node().is_focused(), "`{typed}`, {k:?}: any cell's");
+        }
+    }
+}
+
+#[test]
+fn an_arrow_steps_to_a_line_under_a_whole_name_and_then_enter_and_tab_take_it() {
+    for (k, step) in [(Key::Enter, Key::ArrowDown), (Key::Tab, Key::ArrowUp)] {
+        let mut h = short();
+        type_into(&mut h, "Parameter Formula Depth", "2 * W");
+        key(&mut h, step);
+        key(&mut h, k);
+        assert_eq!(formula(&h, "Depth"), "2 * Width", "{k:?}");
+        assert!(h.get_by_label("Parameter Formula Depth").accesskit_node().is_focused());
+    }
+}
+
 /// Looking at the result: with `BIMCRAFT_FORMULA_DUMP` naming a folder, the list under a formula being typed.
 #[test]
 fn formula_list_screenshot() {

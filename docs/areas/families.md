@@ -233,7 +233,8 @@ While a word of a formula is typed, a list under its cell (`editor/formula_cell.
 then the functions, each with what goes between its parentheses. A parameter whose own formula comes to read this one is not
 offered, nor are words, which a number's formula can't read. Up and Down step through it, Tab or Enter takes the line lit, a click
 the one clicked, a function leaving the caret between its parentheses; Escape closes the list and the dialog stays. The list opens
-only once something is typed in the cell, and with none open every key is the cell's own.
+only once something is typed in the cell, and with none open every key is the cell's own. Where the word is a name already, `W`
+beside a `Width`, no line is lit until an arrow steps to one, so Tab and Enter leave the formula as it was typed.
 The editor keeps text drafts (`FormText`, `ParamText`, ...) and changes the project's family only when Load into Project
 or Load into Project and Close runs a `family` command. Close Family discards the draft. Save Family and Add to Favorites
 prepare a private `Session`, so saving never implicitly loads the draft into the project. The preview is a scratch

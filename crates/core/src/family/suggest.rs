@@ -57,6 +57,9 @@ pub struct Suggestion {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestions {
     pub word: Range<usize>,
+    /// The word is a name already, a parameter's or that of a function called: the list only says what else begins as it does, and
+    /// no line is to be taken unless it was stepped to.
+    pub whole: bool,
     pub list: Vec<Suggestion>,
 }
 
@@ -142,6 +145,8 @@ pub fn suggest(formula: &str, caret: usize, own: &str, known: &[Known]) -> Optio
         .collect();
     found.sort();
     let whole: String = chars.get(word.clone())?.iter().collect();
+    // The spaces after a name are typed on the way to what follows it.
+    let whole = whole.trim_end();
     let mut list: Vec<Suggestion> = found
         .into_iter()
         .filter(|(_, _, n)| *n != whole)
@@ -161,7 +166,8 @@ pub fn suggest(formula: &str, caret: usize, own: &str, known: &[Known]) -> Optio
         };
         list.push(Suggestion { name: name.into(), takes: Some(takes), text, caret });
     }
-    (!list.is_empty()).then_some(Suggestions { word, list })
+    let whole = known.iter().any(|p| p.name == whole) || called && SIGNATURES.iter().any(|(n, _)| *n == whole);
+    (!list.is_empty()).then_some(Suggestions { word, whole, list })
 }
 
 #[cfg(test)]
@@ -210,6 +216,19 @@ mod tests {
         // Characters, not bytes; a caret past the end is at the end.
         let known = [p("Größe", "")];
         assert_eq!(suggest("2 * grö", 99, "Top", &known).unwrap().take("2 * grö", 0), Some(("2 * Größe".into(), 9)));
+    }
+
+    #[test]
+    fn a_word_that_is_a_name_already_is_whole_and_says_so() {
+        let known = [p("W", ""), p("Width", ""), p("a", ""), p("Top", ""), p("Top Step", "")];
+        let whole = |formula: &str, caret| suggest(formula, caret, "Depth", &known).map(|s| (s.whole, s.list[0].name.clone()));
+        assert_eq!(whole("2 * W", 5), Some((true, "Width".into())));
+        assert_eq!(whole("2 * a", 5), Some((true, "and".into())));
+        assert_eq!(whole("Top ", 4), Some((true, "Top Step".into())), "a space after it");
+        assert_eq!(whole("2 * w", 5), Some((false, "W".into())), "a name's case is its own");
+        assert_eq!(whole("2 * Wi", 6), Some((false, "Width".into())));
+        assert_eq!(whole("round(W)", 5), Some((true, "roundup".into())), "a function called");
+        assert_eq!(whole("round", 5), Some((false, "round".into())), "one that lacks its parentheses");
     }
 
     #[test]
