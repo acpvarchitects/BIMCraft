@@ -11,6 +11,17 @@ use crate::adaptive::divided::{CATEGORY, Grid};
 /// rounding's worth.
 const ON_FACE: f64 = 1.0;
 
+/// Whether element `id` of `m` is hosted in `host`, itself or by what it is hosted in: a window in a wall, a shared component
+/// nested in one that stands on it.
+fn hosted_in(m: &Model, id: Id, host: Id) -> bool {
+    let up = |id: Id| match m.elements.get(id) {
+        Some(Element::Nested(n)) => m.elements.id(n.host),
+        _ => m.host_of(id),
+    };
+    // Hosts are few deep; a model read from a file could have them in a ring.
+    std::iter::successors(up(id), |id| up(*id)).take(16).any(|id| id == host)
+}
+
 impl Scene {
     /// The divided surfaces of `m`, the model this scene is of, that `look` shows and whose grid covers the face of their mass
     /// at pixel `at`, over a cell or on a line: where the pointer's line of sight meets the mass nearest the camera, whatever
@@ -57,7 +68,10 @@ impl Scene {
     /// beside it (there the mass's outline is the mass's), nor over what stands flush on the face, a panel or a wall, which
     /// keeps its pick; and only within a quarter of the way across its cell on screen, so the middle of every cell stays the
     /// mass's. With the mass hidden, the lines are picked over what is behind them as an edge is, and over nothing as a line
-    /// is. Every other line and edge, as [`line_at`](Self::line_at) takes it.
+    /// is. Every other line and edge, as [`line_at`](Self::line_at) takes it, but for an edge of what the element under the
+    /// pointer is hosted in: a wall's opening stands in front of its window's glass, which keeps its pick beside the rim.
+    /// And a line that lies on the element under the pointer is picked as far on either side of it, though seen aslant the face
+    /// is nearer the camera on one: what the view shows at the line itself says so.
     pub fn line_near(
         &self,
         m: &Model,
@@ -74,23 +88,24 @@ impl Scene {
         // Whether the pointer is near enough a divided surface's lines, over the right thing, found once for each surface:
         // small cells put many of its lines within reach.
         let mut near: BTreeMap<Id, bool> = BTreeMap::new();
-        self.pointer_candidates(cam, at, reach, look).into_iter().find(|c| {
+        self.candidates_on_screen(cam, at, reach, look).into_iter().find_map(|(c, on)| {
             let grid = match (c.kind, m.elements.get(c.owner)) {
                 (PointerKind::Line, Some(Element::DividedSurface(d))) => Some(d),
                 _ => None,
             };
             let Some(d) = grid else {
-                return under.is_none_or(|(id, z)| match c.kind {
-                    PointerKind::Edge => c.owner != id && c.depth > z + slack(z),
-                    PointerKind::Line => c.depth + slack(z) >= z,
+                let taken = under.is_none_or(|(id, z)| match c.kind {
+                    PointerKind::Edge => c.owner != id && c.depth > z + slack(z) && !hosted_in(m, id, c.owner),
+                    PointerKind::Line => c.depth + slack(z) >= z || self.shows_at(cam, on, look, id),
                 });
+                return taken.then_some(c);
             };
             let mass = m.elements.id(d.mass);
             let over_mass = under.is_some_and(|(id, _)| Some(id) == mass);
             // Over its own face a line the camera sees needs no comparing in depth: seen aslant, the face under the pointer may be
             // much nearer the camera than the line a few pixels away on it.
             let in_front = over_mass || under.is_none_or(|(_, z)| c.depth > z + slack(z));
-            in_front
+            let taken = in_front
                 && *near.entry(c.owner).or_insert_with(|| {
                     if over_mass {
                         // The face of the grid under the pointer, whose lines alone bound the cell there.
@@ -99,8 +114,14 @@ impl Scene {
                     } else {
                         !mass.is_some_and(|id| look.shows(id)) && self.in_cell_reach(cam, at, look, c.owner, None)
                     }
-                })
+                });
+            taken.then_some(c)
         })
+    }
+
+    /// Whether what the view shows in front at pixel `at` is element `id`.
+    fn shows_at(&self, cam: &Camera, at: (f64, f64), look: &Look, id: Id) -> bool {
+        self.hit(cam, at, look).and_then(|(_, i)| self.tris.get(i)).is_some_and(|t| t.owner == id)
     }
 
     /// Whether divided surface `id` of `m` is one `look` shows whose grid covers its mass's face at pixel `at`
@@ -520,5 +541,81 @@ mod tests {
         let image = crate::render::section_picture(&s.model, section, view, &[]).unwrap();
         let (_, low) = view.px(P2(3000., 6200.));
         assert_eq!(image.pick_within(x + 4., f64::from(low), 6.), Some(wall));
+    }
+
+    /// Every pixel of row `y` from `x0` to `x1` where the picture shows `shown`: what a click there takes.
+    fn taken_along(m: &Model, scene: &Scene, cam: &Camera, look: &Look, y: f64, (x0, x1): (f64, f64), shown: Id) -> Vec<Id> {
+        let image = scene.render_in(cam, &[], look);
+        (0..=(x1 - x0) as usize)
+            .map(|i| (x0 + i as f64, y))
+            .filter(|at| image.pick(at.0, at.1) == Some(shown))
+            .filter_map(|at| click(m, scene, cam, look, at))
+            .collect()
+    }
+
+    #[test]
+    fn a_window_is_taken_everywhere_it_shows_though_its_walls_opening_stands_in_front_of_it() {
+        let mut s = Session::new();
+        let wall = id(&s.execute("wall", &json!({"points": [[0, 0], [5000, 0]]})).unwrap()["ids"][0]);
+        let window = id(&s.execute("window", &json!({"at": [2500, 0]})).unwrap()["id"]);
+        let scene = Scene::new(&s.model);
+        let cam = Camera { scale: 0.1, target: [2500., 0., 1600.], ..north() };
+        let look = Look::of_3d(&s.model);
+        let (x, y, _) = cam.project([2500., 0., 1600.]);
+        let taken = taken_along(&s.model, &scene, &cam, &look, y, (x - 100., x + 100.), window);
+        assert!(taken.len() > 60, "the window shows across the row: {}", taken.len());
+        assert!(taken.iter().all(|id| *id == window), "beside its opening's rim too: {taken:?}, the wall {wall}");
+
+        // A wall that is not its host, standing in front of half of it: its end is taken from beside it, over the window.
+        let front = id(&s.execute("wall", &json!({"points": [[0, -1500], [2500, -1500]]})).unwrap()["ids"][0]);
+        let scene = Scene::new(&s.model);
+        let look = Look::of_3d(&s.model);
+        let taken = taken_along(&s.model, &scene, &cam, &look, y, (x, x + 20.), window);
+        assert_eq!(taken.first(), Some(&front), "{taken:?}");
+        assert_eq!(taken.last(), Some(&window), "{taken:?}");
+    }
+
+    /// A component whose family is one model line, 2 m up from its point at `at`.
+    fn upright_line(s: &mut Session, at: [f64; 2]) -> Id {
+        let line = json!({"start": [0, 0, 0], "end": [0, 0, 2000], "host": {"plane": crate::family::CENTER_FRONT_BACK.to_string()}});
+        s.execute("family", &json!({"name": "Stroke", "category": "generic", "types": {"A": {}}, "model_lines": [line]})).unwrap();
+        id(&s.execute("component", &json!({"family": "Stroke", "at": at})).unwrap()["id"])
+    }
+
+    #[test]
+    fn a_model_line_on_a_face_seen_aslant_is_picked_as_far_on_either_side() {
+        let mut s = Session::new();
+        s.execute("type", &json!({"category": "wall", "name": "Plain", "thickness": 200})).unwrap();
+        let wall = id(&s.execute("wall", &json!({"points": [[0, 100], [5000, 100]], "type": "Plain"})).unwrap()["ids"][0]);
+        let line = upright_line(&mut s, [2500., 0.]);
+        let scene = Scene::new(&s.model);
+        let look = Look::of_3d(&s.model);
+        for azimuth in [-45., -135.] {
+            let cam = Camera { azimuth, elevation: 20., scale: 0.1, target: [2500., 0., 1000.], ..north() };
+            let (x, y, _) = cam.project([2500., 0., 1000.]);
+            for dx in [-4., 4.] {
+                assert_eq!(scene.render_in(&cam, &[], &look).pick(x + dx, y), Some(wall));
+                assert_eq!(click(&s.model, &scene, &cam, &look, (x + dx, y)), Some(line), "{dx} px beside it from {azimuth}");
+            }
+            assert_eq!(click(&s.model, &scene, &cam, &look, (x + 10., y)), Some(wall), "beyond the reach from {azimuth}");
+        }
+    }
+
+    #[test]
+    fn a_model_line_on_a_wall_behind_is_not_picked_from_over_what_stands_in_front_of_that_wall() {
+        let mut s = Session::new();
+        s.execute("type", &json!({"category": "wall", "name": "Plain", "thickness": 200})).unwrap();
+        s.execute("wall", &json!({"points": [[0, 100], [5000, 100]], "type": "Plain"})).unwrap();
+        let line = upright_line(&mut s, [2500., 0.]);
+        let made = s.execute("wall", &json!({"points": [[0, -1500], [2470, -1500]], "type": "Plain"}));
+        let front = id(&made.unwrap()["ids"][0]);
+        let scene = Scene::new(&s.model);
+        let look = Look::of_3d(&s.model);
+        let cam = Camera { scale: 0.1, target: [2500., 0., 1000.], ..north() };
+        // The front wall's end is 3 px from the line: over the wall the wall, though the line is seen beside it.
+        let (x, y, _) = cam.project([2500., 0., 1000.]);
+        assert!(scene.pointer_candidates(&cam, (x - 5., y), 6., &look).iter().any(|c| c.owner == line));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x - 5., y)), Some(front));
+        assert_eq!(click(&s.model, &scene, &cam, &look, (x + 4., y)), Some(line));
     }
 }

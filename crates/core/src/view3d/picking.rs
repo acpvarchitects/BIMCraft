@@ -325,7 +325,7 @@ impl<'a> Ray<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum PointerKind {
-    /// A model line: a family's, or a toposolid's.
+    /// A model line: a component's, as its family draws it, or one of a divided surface's grid.
     Line,
     /// An element's edge.
     Edge,
@@ -379,6 +379,17 @@ impl Scene {
     /// click, hover and Tab take near the pointer; another kind joins them by adding its own before the sort. Every one is
     /// listed: a caller that wants each once keeps the first of each [`key`](PointerCandidate::key).
     pub fn pointer_candidates(&self, cam: &Camera, at: (f64, f64), reach: f64, look: &Look) -> Vec<PointerCandidate> {
+        self.candidates_on_screen(cam, at, reach, look).into_iter().map(|(c, _)| c).collect()
+    }
+
+    /// The [`pointer_candidates`](Self::pointer_candidates), each with its point nearest the pointer, in pixels.
+    pub(super) fn candidates_on_screen(
+        &self,
+        cam: &Camera,
+        at: (f64, f64),
+        reach: f64,
+        look: &Look,
+    ) -> Vec<(PointerCandidate, (f64, f64))> {
         if look.style() == VisualStyle::Wireframe {
             return Vec::new();
         }
@@ -386,7 +397,7 @@ impl Scene {
         let pointer = P2(at.0, at.1);
         let seen = |(x, y, z): (f64, f64, f64)| self.unhidden((cam, &k), (x, y), look, z + 1.0 + 2.0 / cam.scale.max(1e-9), false);
         let line = |owner, off, depth| PointerCandidate { owner, part: None, kind: PointerKind::Line, off, depth };
-        let mut near: Vec<PointerCandidate> = self
+        let mut near: Vec<(PointerCandidate, (f64, f64))> = self
             .strokes
             .iter()
             .filter(|s| {
@@ -401,7 +412,7 @@ impl Scene {
                 let off = geom::dist_to_segment(pointer, p, q);
                 let t = geom::param_on_segment(pointer, p, q);
                 let on = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t);
-                (off <= reach && seen(on)).then(|| line(s.owner, off, on.2))
+                (off <= reach && seen(on)).then(|| (line(s.owner, off, on.2), (on.0, on.1)))
             })
             .collect();
         let faces = self.seen_near(cam, at, reach, look, false);
@@ -409,9 +420,9 @@ impl Scene {
         near.extend(self.edges_among(cam, at, reach, look, &edges, false).filter_map(|(i, _, p)| {
             let (x, y, z) = k.at(p);
             let owner = self.tris.get(i)?.owner;
-            Some(PointerCandidate { owner, part: None, kind: PointerKind::Edge, off: (x - at.0).hypot(y - at.1), depth: z })
+            Some((PointerCandidate { owner, part: None, kind: PointerKind::Edge, off: (x - at.0).hypot(y - at.1), depth: z }, (x, y)))
         }));
-        near.sort_by(|a, b| a.off.total_cmp(&b.off).then(b.depth.total_cmp(&a.depth)));
+        near.sort_by(|(a, _), (b, _)| a.off.total_cmp(&b.off).then(b.depth.total_cmp(&a.depth)));
         near
     }
 
