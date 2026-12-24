@@ -274,3 +274,103 @@ fn a_surveyed_and_leaning_wall_ends_cleanly_at_a_layered_corner() {
     }
     assert_eq!(seen, [true; 2], "each wall's structure ran through the corner once");
 }
+
+#[test]
+fn a_cut_through_a_battered_part_adds_nothing_to_its_net_area() {
+    for (way, area) in [([1.0, 0.0, 0.0], 1.0), ([-0.05, 1.0, 0.0], 1.0), ([0.0, 1.0, 0.03], 1.0), ([0.0, 1.0, 0.0], 2.0)] {
+        for top in [0, 30] {
+            let mut s = session();
+            let w = wall(&mut s, json!([[0, 0], [4000, 0]]))[0];
+            let of = parts(&mut s, w);
+            if top > 0 {
+                run(&mut s, "batter", json!({"id": w, "face": "exterior", "top": top}));
+            }
+            let (whole, volume) = measured(&s.model, of[1]);
+            run(&mut s, "divide_parts", json!({"id": of[1], "cuts": [{"cut": {"plane": {"point": [2000, 0, 1500], "normal": way}}}]}));
+            let pieces = s.model.part_divisions(of[1]);
+            assert_eq!(pieces.len(), 2);
+            let sum = pieces.iter().map(|id| measured(&s.model, *id)).fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+            // Cut parallel to the wall, the piece behind shows a face of its own, as a flat wall's does.
+            let want = if area > 1.0 { whole + 12.0 } else { whole };
+            near(sum.0, want, 1e-5, &format!("top {top}, cut {way:?}: the pieces' area"));
+            near(sum.1, volume, 1e-6, "the pieces' volume");
+        }
+    }
+}
+
+#[test]
+fn a_cut_parallel_to_a_leaning_face_shows_a_face_of_its_own() {
+    let mut s = session();
+    let w = wall(&mut s, json!([[0, 0], [4000, 0]]))[0];
+    let of = parts(&mut s, w);
+    run(&mut s, "batter", json!({"id": w, "face": "exterior", "top": 300}));
+    let (whole, _) = measured(&s.model, of[1]);
+    run(&mut s, "divide_parts", json!({"id": of[1], "cuts": [{"cut": {"plane": {"point": [0, 130, 0], "normal": [0, 1, -0.1]}}}]}));
+    let sum: f64 = s.model.part_divisions(of[1]).iter().map(|id| measured(&s.model, *id).0).sum();
+    near(sum, whole * 2.0, 1e-6, "the masonry's face and the one 100 mm behind it");
+}
+
+#[test]
+fn a_smoothed_face_is_measured_whole_and_in_pieces() {
+    let mut s = session();
+    let w = wall(&mut s, json!([[0, 0], [4000, 0]]))[0];
+    let of = parts(&mut s, w);
+    run(
+        &mut s,
+        "edit_wall_face_shape",
+        json!({"id": w, "face": "exterior", "smooth": true, "points": [
+            {"at": [900, 1400], "z": 60}, {"at": [1700, 700], "z": -25}, {"at": [3200, 2600], "z": 35}]}),
+    );
+    // The plaster's outer face, and the masonry's under it, the same surface moved in: the same area.
+    let (plaster, core) = (measured(&s.model, of[0]).0, measured(&s.model, of[1]).0);
+    assert!(plaster > 12.0, "{plaster}");
+    near(core, plaster, 1e-5, "the two faces");
+    run(&mut s, "divide_parts", json!({"id": of[0], "cuts": [{"cut": {"plane": {"point": [2100, 0, 0], "normal": [1, 0, 0.3]}}}]}));
+    let sum: f64 = s.model.part_divisions(of[0]).iter().map(|id| measured(&s.model, *id).0).sum();
+    near(sum, plaster, 1e-5, "the pieces' faces");
+}
+
+#[test]
+fn a_window_whose_family_has_its_own_void_is_cut_from_the_parts() {
+    let mut s = session();
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Holed", "category": "window", "types": {"A": {}},
+        "parameters": [{"name": "Width", "value": 1000}, {"name": "Height", "value": 1500}, {"name": "Sill Height", "value": 900}],
+        "forms": [
+            {"void": true, "plane": "xz", "profile": [[-500, 0], [500, 0], [500, 1500], [-500, 1500]], "from": -250, "to": 250},
+            {"profile": [[-500, -40], [500, -40], [500, 40], [-500, 40]], "from": 0, "to": 40, "material": ""}
+        ]}),
+    );
+    let w = wall(&mut s, json!([[0, 0], [4000, 0]]))[0];
+    let win = run(&mut s, "window", json!({"wall": w, "offset": 2000, "family": "Holed"}))["id"].as_u64().unwrap();
+    let of = parts(&mut s, w);
+    let flat: Vec<(f64, f64)> = of.iter().map(|id| measured(&s.model, *id)).collect();
+    for (k, thick) in [0.02, 0.46, 0.02].into_iter().enumerate() {
+        near(flat[k].0, 10.5, 1e-6, "the elevation less the window");
+        near(flat[k].1, 10.5 * thick, 1e-6, "the layer less the window");
+    }
+    // A plan through the window draws the plaster on either side of it, never across.
+    let tris = s.model.part_solid(part(&s.model, of[0])).unwrap();
+    assert_eq!(crate::view3d::slice_level(&tris, 1500.0).unwrap().len(), 2);
+    assert!(s.model.part_prisms(part(&s.model, of[0])).unwrap().is_none(), "cut by a void, it is no prisms");
+    run(&mut s, "batter", json!({"id": w, "face": "exterior", "top": 300}));
+    near(measured(&s.model, of[0]).0, 10.5 * 3.0_f64.hypot(0.3) / 3.0, 1e-6, "the leaning face less the window");
+    // 10.5 m² of 460 mm, and the wedge less what of it stood over the window, 165 mm on average.
+    near(measured(&s.model, of[1]).1, 10.5 * 0.46 + 1.8 - 1.5 * 0.165, 1e-6, "the masonry less the window");
+    near(measured(&s.model, of[2]).0, 10.5, 1e-6, "the far face less the window");
+    run(&mut s, "reset_wall_shape", json!({"id": w}));
+    for smooth in [false, true] {
+        run(
+            &mut s,
+            "edit_wall_face_shape",
+            json!({"id": w, "face": "exterior", "smooth": smooth, "points": [{"at": [500, 1500], "z": 20}, {"at": [2300, 1700], "z": 45}]}),
+        );
+        add_up(&s.model, w, &of);
+    }
+    // Without the window the hole is gone: nothing kept from before.
+    run(&mut s, "reset_wall_shape", json!({"id": w}));
+    run(&mut s, "delete", json!({"ids": [win]}));
+    near(measured(&s.model, of[0]).0, 12.0, 1e-9, "the elevation with no window");
+}

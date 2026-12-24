@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::solid::{self, Facing, Prism};
 use super::{BuildingPart, Heritage, Source};
 use crate::geom::{self, P2};
-use crate::model::{Ceiling, Element, Function, Id, Key, Layer, Model, Variable, Wall};
+use crate::model::{Ceiling, Element, Function, Id, Key, Layer, Model, Variable};
 use crate::view3d::P3;
 use crate::walls::shape::Shaper;
 use crate::walls::{self, Axis, Plane};
@@ -235,14 +235,14 @@ impl Model {
 
     /// The prisms part `p`'s solid is made of, side by side, never overlapping, each ring counter-clockwise or clockwise
     /// in plan as its host gives it: what [`Model::part_solid`] closes into one surface. None for a component's part,
-    /// which is triangles from the start, for a piece of a division, and for a part bent with a shaped face. For what
-    /// divides a part in plan, where a prism is easier to cut than a mesh.
+    /// which is triangles from the start, for a piece of a division, and for a part of a wall with a shaped face or cut by a
+    /// family's voids. For what divides a part in plan, where a prism is easier to cut than a mesh.
     pub fn part_prisms(&self, p: &BuildingPart) -> Result<Option<Vec<Prism>>, String> {
         if p.piece.is_some() {
             return Ok(None);
         }
         Ok(match self.part_recipe(p)? {
-            Shape::Prisms(..) if self.part_bends(p) => None,
+            Shape::Prisms(..) if self.part_is_mesh(p) => None,
             Shape::Prisms(prisms, _) => Some(prisms),
             Shape::Mesh(_) => None,
         })
@@ -260,7 +260,7 @@ impl Model {
     pub fn part_quantities(&self, p: &BuildingPart) -> Result<(Option<f64>, f64), String> {
         let Made { tris, facing, shaper } = self.part_shape(p)?;
         let area = facing.map(|f| match &shaper {
-            Some(shaper) => solid::facing_bent(&tris, &f, |q| shaper.unbent(q)),
+            Some(shaper) => solid::facing_bent(&tris, &f, |q| shaper.unbent(q), |q, way| shaper.looks(q, way)),
             None => solid::facing(&tris, &f),
         });
         Ok((area, solid::volume(&tris)))
@@ -307,8 +307,8 @@ impl Model {
         let recipe = self.part_recipe(p)?;
         let shaper = self.elements.id(p.host).filter(|_| self.part_bends(p)).and_then(|id| walls::shaper(self, id, None, &|_| true));
         let (tris, facing) = match (recipe, &shaper) {
-            (Shape::Prisms(prisms, facing), None) => (solid::mesh(&prisms), Some(facing)),
-            (Shape::Prisms(_, facing), Some(shaper)) => (self.bent_part(p, shaper)?, Some(facing)),
+            (Shape::Prisms(prisms, facing), None) if !self.part_is_voided(p) => (solid::mesh(&prisms), Some(facing)),
+            (Shape::Prisms(_, facing), shaper) => (self.bent_part(p, shaper.as_ref())?, Some(facing)),
             (Shape::Mesh(tris), _) => (tris, None),
         };
         if tris.is_empty() {
@@ -385,13 +385,24 @@ impl Model {
         Ok(Made { tris: piece.mesh.iter().map(|t| t.map(|q| frame.model(q))).collect(), ..made })
     }
 
-    /// The solid of part `p` of a wall `shaper` bends: the whole wall's, or its layer's.
-    fn bent_part(&self, p: &BuildingPart, shaper: &Shaper) -> Result<Vec<[P3; 3]>, String> {
+    /// The solid of part `p` of a wall `shaper` bends or voids cut: the whole wall's, or its layer's.
+    fn bent_part(&self, p: &BuildingPart, shaper: Option<&Shaper>) -> Result<Vec<[P3; 3]>, String> {
         let Some(id) = self.elements.id(p.host) else { return Ok(Vec::new()) };
         let layer = self.part_layer(p)?;
         let bent = self.derived.bent_parts.get(self, id, shaper);
         let Some((k, _)) = layer else { return Ok(bent.whole.clone()) };
         bent.layers.as_ref().map(|layers| layers.get(k).cloned().unwrap_or_default()).map_err(Clone::clone)
+    }
+
+    /// Whether part `p`'s solid is triangles, no prisms: its wall bends ([`Model::part_bends`]), or a family's voids cut it.
+    pub(crate) fn part_is_mesh(&self, p: &BuildingPart) -> bool {
+        self.part_bends(p) || self.part_is_voided(p)
+    }
+
+    /// Whether voids of a door's or a window's family, or of a component on its face, cut part `p`'s wall in their own shape.
+    fn part_is_voided(&self, p: &BuildingPart) -> bool {
+        let wall = self.elements.id(p.host).filter(|id| self.wall(*id).is_some());
+        wall.is_some_and(|id| !walls::host_voids_in(self, id, None).is_empty())
     }
 
     /// Whether part `p`'s wall is shaped, or ends on the face of one that is, so that the part's solid is bent with it and is
@@ -487,7 +498,9 @@ impl Model {
                         Facing::Along(vec![[out.0, out.1, 0.0]])
                     }
                 };
-                Shape::Prisms(self.wall_prisms(id, w, k), facing)
+                let prisms = walls::prisms(self, id, true);
+                let prisms = self.wall_layer(id, &prisms, k);
+                Shape::Prisms(prisms, facing)
             }
             Element::Floor(f) => {
                 self.slab_shape(self.floor_prisms(f), self.type_layers("floor", &f.type_name), self.floor_under(f).map(|u| u.1), k, false)
@@ -505,18 +518,19 @@ impl Model {
         })
     }
 
-    /// Wall `id`'s prisms (`walls::prisms`, its doors and windows cut through), or with `layer`, what of each lies between
+    /// Wall `id`'s `prisms` (`walls::prisms`, its doors and windows cut through), or with `layer`, what of each lies between
     /// that layer's two faces: across the wall from its exterior face in, as the 3D view cuts a wall into its layers, the
     /// outermost and the innermost taking whatever of the wall's ends lies past them.
-    fn wall_prisms(&self, id: Id, w: &Wall, layer: Option<usize>) -> Vec<Prism> {
+    pub(super) fn wall_layer(&self, id: Id, prisms: &[walls::Prism], layer: Option<usize>) -> Vec<Prism> {
+        let Some(w) = self.wall(id) else { return Vec::new() };
         let axis = Axis::of(w);
         let across = |q: P2| axis.project(q).1;
         let faces = walls::boundaries(self, w);
         let last = faces.len().saturating_sub(2);
-        walls::prisms(self, id, true)
-            .into_iter()
+        prisms
+            .iter()
             .filter_map(|prism| {
-                let mut ring = prism.ring;
+                let mut ring = prism.ring.clone();
                 if let Some(k) = layer {
                     if let Some(outer) = faces.get(k).filter(|_| k > 0) {
                         ring = geom::clip(&ring, |q| outer - across(q));

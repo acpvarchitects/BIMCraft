@@ -291,14 +291,29 @@ pub enum Facing {
 /// The area of the faces of `tris` that look the way `to` says, mm²: those square to it within a hundredth of a degree
 /// (a curved wall's, cut into flat pieces, within the few degrees each piece turns).
 pub fn facing(tris: &[[P3; 3]], to: &Facing) -> f64 {
-    tris.iter().filter(|t| looks(t, to, 1.0 - 1.5e-8)).map(area).sum()
+    tris.iter().filter(|t| looks(t, to, FLAT)).map(area).sum()
 }
 
-/// [`facing`] of a solid bent from a flat-faced one, `unbent` saying where a point of it was: the area as bent of the
-/// faces that looked that way before.
-pub fn facing_bent(tris: &[[P3; 3]], to: &Facing, unbent: impl Fn(P3) -> P3) -> f64 {
-    tris.iter().filter(|t| looks(&t.map(&unbent), to, ROUND)).map(area).sum()
+/// [`facing`] of a solid bent from a flat-faced one: the area of the faces that look the way `to` says, or, `bent` saying
+/// which way a face that looked along a vector looks now at a point of it, along the bent face there. A cut a few degrees
+/// off the face is no part of it. Of a curved wall, `unbent` says where a point was before: its faces that looked that way
+/// then.
+pub fn facing_bent(tris: &[[P3; 3]], to: &Facing, unbent: impl Fn(P3) -> P3, bent: impl Fn(P3, P3) -> P3) -> f64 {
+    let there = |t: &[P3; 3]| match to {
+        Facing::Along(ways) => {
+            let mid = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+            looks(t, to, FLAT) || ways.iter().any(|way| looks(t, &Facing::Along(vec![bent(mid, *way)]), FACET))
+        }
+        Facing::Round { .. } => looks(&t.map(&unbent), to, ROUND),
+    };
+    tris.iter().filter(|t| there(t)).map(area).sum()
 }
+
+/// The cosine of the hundredth of a degree a flat face may turn from its way.
+const FLAT: f64 = 1.0 - 1.5e-8;
+
+/// The cosine of the twentieth of a degree a facet of a bent face, its corners welded, may turn from its own.
+const FACET: f64 = 1.0 - 3.8e-7;
 
 /// The cosine of the few degrees a flat piece of a curved face, or of a bent one, may turn from it.
 const ROUND: f64 = 0.995;
