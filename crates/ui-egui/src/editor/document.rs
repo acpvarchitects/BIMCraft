@@ -2067,7 +2067,7 @@ impl BimApp {
                     });
                     let lit = ed.modeller.chain.len();
                     if lit > 0 && lit != chained {
-                        self.status = Status { text: crate::chain::status(lit, lit >= bimcraft_core::chain::CHAIN_MAX), error: false };
+                        self.status = Status { text: crate::chain::status(lit, ed.modeller.chain_cut), error: false };
                     }
                     if let Some(e) = draw_ui.ctx().data_mut(|w| w.remove_temp::<String>(UiId::new("adaptive-view-problem"))) {
                         self.status = Status { text: e, error: true };

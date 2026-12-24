@@ -78,8 +78,8 @@ enum Drag {
 }
 
 /// The lines joined end to end with line `id` in what the view shows, `id` among them; none when nothing joins it. A closed
-/// line has no ends to join.
-fn chain_of(r: &Evaluation, id: &str) -> Vec<String> {
+/// line has no ends to join. And whether a line of the chain was left out, past the most it holds.
+fn chain_of(r: &Evaluation, id: &str) -> (Vec<String>, bool) {
     use bimcraft_core::chain::{CHAIN_ANGLE_TOL, CHAIN_JOIN_TOL, CHAIN_MAX, ChainLine, tangent_chain3d};
     let mut lines = Vec::new();
     for (key, line) in r.order.iter().enumerate() {
@@ -89,9 +89,12 @@ fn chain_of(r: &Evaluation, id: &str) -> Vec<String> {
             lines.push(ChainLine { key, ends });
         }
     }
-    let Some(seed) = lines.iter().position(|l| r.order[l.key] == id) else { return Vec::new() };
-    let members = tangent_chain3d(&lines, seed, CHAIN_JOIN_TOL, CHAIN_ANGLE_TOL, CHAIN_MAX).members;
-    if members.len() < 2 { Vec::new() } else { members.into_iter().map(|k| r.order[k].clone()).collect() }
+    let Some(seed) = lines.iter().position(|l| r.order[l.key] == id) else { return Default::default() };
+    let chain = tangent_chain3d(&lines, seed, CHAIN_JOIN_TOL, CHAIN_ANGLE_TOL, CHAIN_MAX);
+    if chain.members.len() < 2 {
+        return Default::default();
+    }
+    (chain.members.into_iter().map(|k| r.order[k].clone()).collect(), chain.truncated)
 }
 
 /// The modelling view between frames.
@@ -106,6 +109,8 @@ pub(crate) struct Modeller {
     cycle: Option<usize>,
     /// The chain of lines Tab lit, which a click takes whole; empty, Tab is on one candidate.
     pub(crate) chain: Vec<String>,
+    /// Whether that chain goes on past the lines lit.
+    pub(crate) chain_cut: bool,
     drag: Option<Drag>,
     /// What the box being dragged would change in the selection, were it let go now.
     pub(crate) boxed: Vec<String>,
@@ -146,6 +151,7 @@ impl Default for Modeller {
             under: Vec::new(),
             cycle: None,
             chain: Vec::new(),
+            chain_cut: false,
             drag: None,
             boxed: Vec::new(),
             nav: Orbit::named("adaptive-view"),
@@ -598,10 +604,11 @@ pub(crate) fn show(
         // With Modify a line's chain comes right after the line: the first line under the pointer of each chain brings it.
         let chain_at = |m: &Modeller, i: usize| match here.get(i) {
             Some(Picked::Curve(id, _)) if matches!(m.tool, Draw::Modify) => {
-                let chain = chain_of(&seen, id);
-                if here[..i].iter().any(|hit| chain.iter().any(|id| id == hit.id())) { Vec::new() } else { chain }
+                let (chain, cut) = chain_of(&seen, id);
+                let met = here[..i].iter().any(|hit| chain.iter().any(|id| id == hit.id()));
+                if met { Default::default() } else { (chain, cut) }
             }
-            _ => Vec::new(),
+            _ => Default::default(),
         };
         let (n, i, lit) = (here.len(), m.cycle.unwrap_or(0), !m.chain.is_empty());
         if mods.shift {
@@ -611,10 +618,10 @@ pub(crate) fn show(
             } else if n > 0 {
                 let i = (i + n - 1) % n;
                 m.cycle = Some(i);
-                m.chain = chain_at(m, i);
+                (m.chain, m.chain_cut) = chain_at(m, i);
             }
         } else {
-            m.chain = if lit { Vec::new() } else { chain_at(m, i) };
+            (m.chain, m.chain_cut) = if lit { Default::default() } else { chain_at(m, i) };
             if m.chain.is_empty() && n > 1 {
                 m.cycle = Some((i + 1) % n);
             }

@@ -1833,3 +1833,28 @@ fn tab_over_a_line_lights_its_chain_and_a_click_takes_it_whole() {
     tab_at(&mut h, first);
     assert!(lit(&h).is_empty(), "Point Element hosts on one line");
 }
+
+/// A ring of as many lines as a chain holds, the most an adaptive family's nodes make, is lit whole, and the status bar says no
+/// line of it was left out.
+#[test]
+fn a_chain_of_as_many_lines_as_one_holds_is_not_said_to_be_cut() {
+    use bimcraft_core::chain::CHAIN_MAX;
+    let mut h = modelling();
+    let d = h.state_mut().active_family_mut().unwrap().adaptive.as_mut().unwrap();
+    let on = |i: f64| {
+        let (sin, cos) = (i * std::f64::consts::TAU / CHAIN_MAX as f64).sin_cos();
+        [1500.0 * cos, 1500.0 * sin, 0.0]
+    };
+    let points: Vec<String> = (0..CHAIN_MAX).map(|i| d.add_point(on(i as f64))).collect();
+    for (i, a) in points.iter().enumerate() {
+        d.add_chain(&[a.clone(), points[(i + 1) % CHAIN_MAX].clone()], false).unwrap();
+    }
+    h.run();
+    // Near enough that the middle of a line is clear of the points at its ends.
+    let m = &mut h.state_mut().active_family_mut().unwrap().modeller;
+    m.camera = m.camera.map(|c| bimcraft_core::view3d::Camera { target: on(60.5), scale: 3.0, ..c });
+    h.run();
+    tab_at(&mut h, on(60.5));
+    assert_eq!(h.state().active_family().unwrap().modeller.chain.len(), CHAIN_MAX, "{}", h.state().status.text);
+    assert!(h.state().status.text.contains("Chain: 512 lines"), "{}", h.state().status.text);
+}
