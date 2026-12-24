@@ -2875,6 +2875,7 @@ impl BimApp {
         }
         // Cut Geometry's second pick goes by the voids' outlines and places, not by what the plan draws of the components.
         let cut_candidates = self.cut_candidates().to_vec();
+        let rehosting = self.rehosting_component();
         let c = &mut self.canvas;
         // How near the cursor a dimension's reference line must be, mm.
         let near = 2.0 * f64::from(PICK) / view.scale;
@@ -2928,7 +2929,13 @@ impl BimApp {
                 Tool::TrimTo { .. } => {
                     d.pick_all(q, PICK).into_iter().find(|id| matches!(model.elements.get(id), Some(Element::DetailLine(_))))
                 }
-                Tool::PickNewHost => d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some()),
+                // A component's new host: a wall, else an upright reference plane; with neither, the face under the point.
+                Tool::PickNewHost => {
+                    let under = d.pick_all(q, PICK);
+                    let plane = |id: &Id| matches!(model.elements.get(id), Some(Element::RefPlane(p)) if p.upright());
+                    let wall = under.iter().copied().find(|id| model.wall(*id).is_some());
+                    wall.or_else(|| under.into_iter().find(|id| rehosting && plane(id)))
+                }
                 Tool::Door | Tool::Window => d.pick(q, PICK).filter(|id| model.wall(*id).is_some()),
                 Tool::Demolish | Tool::Linework => d.pick(q, PICK),
                 // Search all candidates: a non-alignable annotation must not hide a model edge.
@@ -6828,6 +6835,13 @@ impl BimApp {
         let ghost_of = |ids: &[Id], f: &dyn Fn(Pos2) -> Pos2| ghost(p, sc.place, sc.d, ids, f);
         let ghost = |f: &dyn Fn(Pos2) -> Pos2| ghost_of(&self.selection, f);
         let chain = match &self.tool {
+            Tool::PickNewHost if self.rehosting_component() => {
+                match self.rehost_in_plan(hovered, v.mm(q)).and_then(|params| self.rehost_ghost(&params)) {
+                    Ok(ghost) => sketched(&Element::Component(ghost.component)),
+                    Err(error) => label(cursor, error),
+                }
+                return;
+            }
             Tool::PickNewHost => {
                 match self.rehost_params(hovered, v.mm(q), SNAP / v.scale).and_then(|params| self.rehost_preview(&params)) {
                     Ok(scratch) => {

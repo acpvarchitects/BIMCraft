@@ -13,6 +13,7 @@ mod drag_move;
 pub(crate) mod exists;
 mod extrusion;
 mod find_replace;
+mod formula_cell;
 pub(crate) mod handle_params;
 pub(crate) mod handles3d;
 pub(crate) mod keys;
