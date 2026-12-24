@@ -3101,7 +3101,7 @@ impl FamilyEditor {
                 problem = Some(e);
             }
             self.views.edge_drag = None;
-            self.views.moving = None;
+            self.end_move();
         }
         // A parameter dragged by a handle: written as the drag left it.
         if param_let_go && self.views.end_drag.is_none() {

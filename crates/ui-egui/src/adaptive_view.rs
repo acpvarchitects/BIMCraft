@@ -129,6 +129,8 @@ pub(crate) struct Modeller {
     pub(crate) work_plane: WorkPlane,
     /// The Options Bar's Multiple: Copy goes on after a copy, copying the copies from where they went.
     pub(crate) multiple: bool,
+    /// The Options Bar's Keep host: a copy on a point or a line not copied stays on it; off, it goes on the work plane.
+    pub(crate) keep_host: bool,
     /// What the view last showed of a copy under way: the family with it, and the copies.
     #[cfg(test)]
     pub(crate) ahead: Option<(Definition, Vec<String>)>,
@@ -168,6 +170,7 @@ impl Default for Modeller {
             depth: 300.,
             work_plane: WorkPlane::default(),
             multiple: true,
+            keep_host: true,
             #[cfg(test)]
             ahead: None,
             picking_plane: false,
@@ -392,6 +395,24 @@ fn snap(picked: Option<Picked>, on_plane: Option<P3>, m: &Modeller, r: &Evaluati
     Snap { picked, position: constrained.or(raw), constrained }
 }
 
+/// How something is copied: Keep host, and with it off the reference plane drawn on (a point's plane is none).
+#[derive(Clone, Copy)]
+struct Keep {
+    host: bool,
+    plane: Option<bimcraft_core::family::PlaneRef>,
+}
+
+impl Modeller {
+    /// How the modeller copies, where it does (`copy`).
+    fn keep(&self, copy: bool) -> Option<Keep> {
+        let plane = match &self.work_plane {
+            WorkPlane::Plane(p) if !self.keep_host => Some(*p),
+            _ => None,
+        };
+        copy.then_some(Keep { host: self.keep_host, plane })
+    }
+}
+
 /// What is `selected` moved `by`, or copied that far with `copy`, the copies selected after; refused, `d` as it was and why.
 /// While an instance replays (`replaying`), what moves is held in the test placement first; a copy leaves the originals as
 /// they are (`Definition::copy_elements_with` puts the copies where they are seen).
@@ -400,12 +421,12 @@ fn shift_elements(
     selected: &mut Vec<String>,
     r: &Evaluation,
     by: P3,
-    copy: bool,
+    copy: Option<Keep>,
     replaying: bool,
 ) -> Result<(), String> {
     let before = d.clone();
-    let done = if copy {
-        d.copy_elements_with(selected, by, r, true, None).map(Some)
+    let done = if let Some(Keep { host, plane }) = copy {
+        d.copy_elements_with(selected, by, r, host, plane).map(Some)
     } else {
         if replaying {
             d.hold_in_placement(selected, r);
@@ -442,7 +463,8 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
             return Ok(());
         }
         m.tool = Draw::Modify;
-        shift_elements(d, &mut m.selection, r, by, copy, replaying)?;
+        let keep = m.keep(copy);
+        shift_elements(d, &mut m.selection, r, by, keep, replaying)?;
         if copy && m.multiple {
             m.tool = Draw::Move { from: Some(p), copy };
         }
@@ -641,10 +663,11 @@ pub(crate) fn show(
         if let Some(Drag::Copy(prior, way)) = m.drag.clone() {
             if !way.moves() {
                 m.selection = prior;
-            } else if let Err(e) =
-                shift_elements(d, &mut m.selection, &r, way.by, crate::copying::copies(crate::canvas::click_modifiers(ui)), replaying)
-            {
-                ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
+            } else {
+                let keep = m.keep(crate::copying::copies(crate::canvas::click_modifiers(ui)));
+                if let Err(e) = shift_elements(d, &mut m.selection, &r, way.by, keep, replaying) {
+                    ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
+                }
             }
             r = d.evaluate_in(values, &d.preview, project);
         }
@@ -803,7 +826,7 @@ pub(crate) fn show(
     };
     if let Some((by, copy)) = ahead.filter(|(by, _)| by.iter().any(|v| v.abs() > 1e-6)) {
         let (mut then, mut selected) = (d.clone(), m.selection.clone());
-        if shift_elements(&mut then, &mut selected, &r, by, copy, replaying).is_ok() {
+        if shift_elements(&mut then, &mut selected, &r, by, m.keep(copy), replaying).is_ok() {
             let r = then.evaluate_in(values, &then.preview, project);
             #[cfg(test)]
             {

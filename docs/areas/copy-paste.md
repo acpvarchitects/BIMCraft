@@ -95,6 +95,13 @@ picture, the box the picture shows it in (`Image::boxes`, read once a drag), in 
 A family's plan, elevation and {3D} show the copies themselves (the draft holds them until the button comes up), and the adaptive
 modeller draws a copy of the family with them in it. None of them is what the pointer snaps to. Tests: `tests/copy_preview.rs`.
 
+**Keep host** on Copy's Options Bar is on until unticked, and a Ctrl+drag goes by it as it was left; a paste, which has no Options
+Bar, always keeps the hosts. Off, it is
+`keep_host` false, with the 3D view's work plane where that is a reference plane; a plan, a section and an elevation send none,
+so the copy goes on its level. A family sends the view's work plane, the adaptive modeller its placement plane. Rotate's and
+Mirror's copies and Offset's keep their hosts. The status bar says how many locks to what wasn't copied were dropped.
+Tests: `tests/copy_hosts.rs`.
+
 ## Between BIMCraft windows
 
 The clipboard is text: a small project of its own (`bimcraft clipboard` JSON) holding what was copied, what it needs that

@@ -205,14 +205,19 @@ fn constraints_among_the_copies_come_along_and_those_to_what_stays_are_dropped()
     let lock = f.dimensions.last().unwrap();
     let edge = f.planes.last().unwrap().guid;
     assert_eq!(lock.refs, vec![DimRef::Sketch(f.forms[2].guid, f.forms[2].sketch[1].guid), DimRef::Plane(edge)]);
-    assert!(status(&h).contains("1 constraint"), "{}", status(&h));
+    assert_eq!(status(&h), "1 lock(s) to what wasn't copied no longer held and were dropped.");
     assert!(!h.state().status.error);
-    // The box alone: both are dropped, and said.
+    // The box alone: pasted elsewhere, both are dropped, and said.
     pick(&mut h, &[Picked::Form(0)]);
     ctrl_c(&mut h);
+    ctrl_v(&mut h);
+    click3(&mut h, [900.0, -1300.0, 0.0]);
+    assert_eq!((family(&h).forms.len(), family(&h).dimensions.len()), (4, dims + 1));
+    assert_eq!(status(&h), "2 lock(s) to what wasn't copied no longer held and were dropped.");
+    // In the same place both still hold: they come along, and nothing is said.
     paste(&mut h, PasteMode::SamePlace);
-    assert_eq!(family(&h).dimensions.len(), dims + 1);
-    assert!(status(&h).contains("2 constraint"), "{}", status(&h));
+    assert_eq!((family(&h).forms.len(), family(&h).dimensions.len()), (5, dims + 3), "{}", status(&h));
+    assert!(!status(&h).contains("dropped"), "{}", status(&h));
 }
 
 #[test]

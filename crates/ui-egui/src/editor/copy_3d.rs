@@ -103,7 +103,7 @@ impl FamilyEditor {
         }
         if !down {
             done = done.and(self.settle_drag(copy));
-            self.views.moving = None;
+            self.end_move();
         }
         done
     }

@@ -5755,7 +5755,10 @@ impl BimApp {
             self.tool = Tool::Modify;
             return;
         }
-        let params = json!({"ids": self.selection, "by": point(to - from)});
+        let mut params = json!({"ids": self.selection, "by": point(to - from)});
+        if copy {
+            self.host_params(&mut params);
+        }
         match self.run(if copy { "copy" } else { "move" }, params) {
             None => self.tool = again,
             Some(made) => {

@@ -3,8 +3,8 @@
 //! ([`Family::paste`], [`Family::paste_into_view`]), each paste with new GUIDs of its own, so the clipboard pastes again and
 //! again. The copies are FE-4's ([`Family::copies`]): what each is drawn on is the copy of it where that is copied too, else
 //! what the original is drawn on; a dimension comes along where every reference of it is copied, one selected or one that
-//! holds a constraint among the copies (a label, a lock, EQ, Align's lock), and one that ties what is copied to what isn't is
-//! left behind ([`Clip::dropped`] counts those). What can't be copied (a datum, the plane that defines the origin, what a
+//! holds a constraint among the copies (a label, a lock, EQ, Align's lock), and one that ties what is copied to what isn't
+//! where it still holds as pasted ([`Family::paste_by`], which counts the rest). What can't be copied (a datum, the plane that defines the origin, what a
 //! pivot turns) refuses the copy as FE-4's does. The copies are held as a family of their own, apart from the document they
 //! came from, so the clipboard stays what was copied whatever the document does after.
 //!
@@ -17,13 +17,13 @@
 //!
 //! Nothing here is saved: the clipboard is the session's, no part of a family or a step of FORMAT.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use super::constraints::{Copies, CopyRefused, Copying, DimRef, DimView, FamilyDimension};
-use super::{DATUMS, Family, PlaneRef};
+use super::{DATUMS, Family, PlaneRef, Val};
 use crate::geom::P2;
 use crate::ids::Guid;
 use crate::sketch::SketchLine;
@@ -100,8 +100,12 @@ pub struct Clip {
     /// Dimensions selected with nothing they measure: each as it was, its label, locks and EQ taken off. Only when nothing
     /// else was copied: dimensions alone are what is pasted into views.
     pub loose: Vec<FamilyDimension>,
-    /// How many constraints (labels, locks, EQ, Align's locks) between what was copied and what wasn't were left behind.
+    /// How many constraints (labels, locks, EQ, Align's locks) between what was copied and what wasn't `held` is without.
     pub dropped: usize,
+    /// Those constraints, each with which of its references were copied, named as `held` names them: [`Family::paste_by`] brings
+    /// back the ones that still hold where the paste goes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    outside: Vec<(FamilyDimension, Vec<bool>)>,
 }
 
 /// Why a paste is refused.
@@ -174,12 +178,16 @@ impl Family {
         let reporting = |l: &str| self.reporting(l);
         let names_copied = |r: &DimRef| copies.reference(self, *r).is_some();
         let mut dropped = 0;
+        let mut outside = Vec::new();
         for (k, d) in self.dimensions.iter().enumerate() {
             if copies.dimensions_of.contains(&k) || !d.constrains(&reporting) {
                 continue;
             }
             if d.refs.iter().any(names_copied) {
                 dropped += 1;
+                let to: Vec<Option<DimRef>> = d.refs.iter().map(|r| copies.reference(self, *r)).collect();
+                let refs = d.refs.iter().zip(&to).map(|(r, c)| c.unwrap_or(*r)).collect();
+                outside.push((FamilyDimension { refs, ..d.clone() }, to.iter().map(Option::is_some).collect()));
             }
         }
         let held = Family {
@@ -193,7 +201,7 @@ impl Family {
             dimensions: copies.dimensions,
             ..Family::default()
         };
-        let mut clip = Clip { held, selected: copies.selected, loose: Vec::new(), dropped };
+        let mut clip = Clip { held, selected: copies.selected, loose: Vec::new(), dropped, outside };
         if !clip.model() {
             for d in self.dimensions.iter().filter(|d| copying.dimensions.contains(&d.guid)) {
                 if d.constrains(&reporting) {
@@ -270,6 +278,24 @@ impl Family {
             }
         }
         Ok(out)
+    }
+
+    /// [`Family::paste`], for copies then moved `by` (the family's axes, mm) for `values`: a constraint between what was copied and
+    /// what wasn't comes along too, on the copies, where it still holds there, as [`Family::copies_by`]'s do. The copies, and how
+    /// many constraints were dropped.
+    pub fn paste_by(&self, clip: &Clip, values: &BTreeMap<String, Val>, by: P3) -> Result<(Copies, usize), PasteRefused> {
+        let mut out = self.paste(clip)?;
+        let outside: Vec<(FamilyDimension, Vec<bool>)> = clip
+            .outside
+            .iter()
+            .map(|(d, copied)| {
+                let refs = d.refs.iter().zip(copied);
+                let refs = refs.map(|(r, c)| c.then(|| out.reference(&clip.held, *r)).flatten().unwrap_or(*r)).collect();
+                (FamilyDimension { refs, ..d.clone() }, copied.clone())
+            })
+            .collect();
+        let dropped = self.bring_outside(&mut out, &outside, values, by);
+        Ok((out, dropped))
     }
 
     /// The clipboard's loose dimensions, each with a new GUID, drawn in `view` and measuring what they measured; refused

@@ -497,6 +497,9 @@ impl BimApp {
                 error: true,
             },
         };
+        if let Some(dropped) = reply["dropped"].as_u64().and_then(crate::copying::dropped_said) {
+            self.status.text = format!("{} {dropped}", self.status.text);
+        }
         self.selection = ids;
     }
 

@@ -183,6 +183,8 @@ impl Tool {
 pub(crate) struct Options {
     pub(crate) constrain: bool,
     pub(crate) multiple: bool,
+    /// Move's Keep host as it copies: each copy stays drawn on what its original is; off, it goes onto the work plane.
+    pub(crate) keep_host: bool,
     pub(crate) rotate_copy: bool,
     pub(crate) angle: String,
     pub(crate) mirror_copy: bool,
@@ -199,6 +201,7 @@ impl Default for Options {
         Options {
             constrain: false,
             multiple: true,
+            keep_host: true,
             rotate_copy: false,
             angle: String::new(),
             mirror_copy: true,
@@ -525,6 +528,7 @@ pub(crate) fn options_bar(ui: &mut Ui, o: &mut Options, tool: &mut Tool, units: 
             ui.checkbox(&mut o.constrain, t("Constrain"));
             if *copy {
                 ui.checkbox(&mut o.multiple, t("Multiple"));
+                crate::copying::keep_host_box(ui, &mut o.keep_host);
             }
         }
         Tool::Rotate { placing, .. } => {
@@ -1242,19 +1246,20 @@ impl FamilyEditor {
         self.selection.items().iter().copied().filter(|p| self.holds(*p) && shown.contains(p)).collect()
     }
 
-    /// Move or Copy by two clicks (`d`, the family's axes), as the drag moves or copies (`drag_move.rs`); `seen`, the pass the
+    /// Move, or Copy (`copy`, with Keep host or not), by two clicks (`d`, the family's axes), as the drag moves or copies (`drag_move.rs`); `seen`, the pass the
     /// view was drawn in.
     fn shift_taken(
         &mut self,
         shown: &[Picked],
         d: [f64; 3],
-        copy: bool,
+        copy: Option<bool>,
         (which, view, seen): (Which, bimcraft_core::render::View, u64),
     ) -> Result<(), String> {
-        let drag = self.move_drag((P2(0.0, 0.0), view, which, seen), shown, copy, None);
+        let mut drag = self.move_drag((P2(0.0, 0.0), view, which, seen), shown, copy.is_some(), None);
+        drag.keep_host = copy.unwrap_or(true);
         self.views.moving = Some(drag);
-        let done = self.drag_move_to(d, copy);
-        self.views.moving = None;
+        let done = self.drag_move_to(d, copy.is_some());
+        self.end_move();
         done
     }
 
@@ -1283,7 +1288,7 @@ impl FamilyEditor {
         as_it_was: &Family,
     ) -> Result<(), Refused> {
         let (moved, chosen, origin) = if copy {
-            let (moved, selected, origin) = self.copy_picked(items)?;
+            let (moved, selected, origin) = self.copy_picked(items, None).map(|(moved, selected, origin, _)| (moved, selected, origin))?;
             (moved, Some(selected), origin)
         } else {
             (items.to_vec(), None, Origin::default())
@@ -1430,7 +1435,7 @@ impl FamilyEditor {
                     return Some(t("Nothing selected is shown in this view.").to_string());
                 }
                 let d = space.vector(super::drag_move::delta(a, q, shift || o.constrain));
-                let done = self.shift_taken(shown, d, copy, (which, view, seen));
+                let done = self.shift_taken(shown, d, copy.then_some(o.keep_host), (which, view, seen));
                 match done {
                     Ok(()) if copy && o.multiple => {
                         // The next copy from here, of the copies just made (as copies of the originals, a step further).
@@ -1489,7 +1494,7 @@ impl FamilyEditor {
                 let d = space.vector(n * distance);
                 let selected = self.selection.items().to_vec();
                 self.selection.apply(&[hit], How::Replace);
-                if let Err(e) = self.shift_taken(&[hit], d, o.offset_copy, (which, view, seen)) {
+                if let Err(e) = self.shift_taken(&[hit], d, o.offset_copy.then_some(true), (which, view, seen)) {
                     self.selection.apply(&selected, How::Replace);
                     return Some(e);
                 }

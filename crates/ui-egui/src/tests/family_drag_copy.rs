@@ -1,7 +1,7 @@
 //! Ctrl and a drag on a selected element in a family's plan or elevation copy the selection to where it is let go:
 //! the copies (new GUIDs, formulas as they were) follow the pointer and are selected after, the originals stay,
-//! one step of the history. What holds a constraint among the copies is copied with them; a lock to what isn't copied is
-//! dropped. Ctrl as the button comes up decides between a copy and a move. A datum, and copies the family's checks refuse,
+//! one step of the history. What holds a constraint among the copies is copied with them; a lock to what isn't copied, where it
+//! still holds. Ctrl as the button comes up decides between a copy and a move. A datum, and copies the family's checks refuse,
 //! leave nothing; so do Escape and a drag back where it began.
 use super::family_drag_move::{
     A, A_LINE, CENTER_LR, DIM, EDGE, ed, ends, family, family_with, g, near, pick, plan, plan_of, points, press_and_move, shift, status,
@@ -111,7 +111,7 @@ fn a_copy_keeps_its_formulas_where_it_moves_numbers_and_a_formula_in_the_way_ref
 }
 
 #[test]
-fn a_form_and_a_plane_copy_their_align_lock_and_a_form_alone_drops_it() {
+fn a_form_and_a_plane_copy_their_align_lock_and_a_form_alone_taken_across_drops_it() {
     let mut h = plan_of(&locked(""));
     let dims = family(&h).dimensions.len();
     pick(&mut h, &[Picked::Form(0), Picked::Plane(g(EDGE))]);
@@ -138,7 +138,7 @@ fn a_form_and_a_plane_copy_their_align_lock_and_a_form_alone_drops_it() {
     h.run();
     let f = family(&h);
     assert_eq!((f.forms.len(), f.dimensions.len(), editor(&h).steps()), (2, dims, 0));
-    // A alone: its lock to Edge, which isn't copied, is dropped; the copy goes where it is let go.
+    // A alone: its lock to Edge, which isn't copied, no longer holds and is dropped; the copy goes where it is let go.
     let mut h = plan_of(&locked(""));
     pick(&mut h, &[Picked::Form(0)]);
     let a0 = points(&h, 0);
@@ -162,8 +162,8 @@ fn a_dimension_is_copied_where_all_it_measures_is_and_a_label_drives_the_copy() 
     copy_drag(&mut h, [300.0, 300.0, 0.0], [0.0, -2000.0, 0.0]);
     let f = family(&h);
     assert_eq!(f.forms.len(), 3, "{}", status(&h));
-    // DIM2 and the label come along; DIM, from a datum, doesn't.
-    assert_eq!(f.dimensions.len(), dims + 2, "{:?}", f.dimensions);
+    // DIM2 and the label come along; so does DIM, from a datum that stays, measuring from it to the copy.
+    assert_eq!(f.dimensions.len(), dims + 3, "{:?}", f.dimensions);
     let (form, edge) = (f.forms[1].guid, f.planes.last().unwrap().guid);
     let copy2 = f.dimensions.iter().find(|d| d.refs.first() == Some(&DimRef::Plane(edge))).expect("DIM2's copy");
     assert!(copy2.label.is_none() && near(copy2.at[1], -1400.0), "{copy2:?}");

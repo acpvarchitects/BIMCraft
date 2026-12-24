@@ -89,6 +89,35 @@ fn a_clip_keeps_the_constraints_among_the_copies_and_counts_those_it_leaves() {
 }
 
 #[test]
+fn a_paste_brings_a_lock_to_what_wasnt_copied_only_where_it_holds_as_the_family_stands_then() {
+    let f = family();
+    let v = f.values("A", &Default::default()).unwrap();
+    let clip = f.clip(&planes(&[RIGHT])).unwrap();
+    // Right is locked 500 from Edge, and Width labels Left to it: up its own line both hold, and come on the copy.
+    let (up, dropped) = f.paste_by(&clip, &v, [0.0, 400.0, 0.0]).unwrap();
+    assert_eq!((up.dimensions.len(), dropped), (2, 0), "{:?}", up.dimensions);
+    let right = up.planes[0].guid;
+    assert!(up.dimensions.iter().all(|d| d.refs.contains(&DimRef::Plane(right)) && !d.refs.contains(&DimRef::Plane(g(RIGHT)))));
+    // Across, neither does.
+    let (over, dropped) = f.paste_by(&clip, &v, [300.0, 0.0, 0.0]).unwrap();
+    assert_eq!((over.dimensions.len(), dropped), (0, 2));
+    // Edge moved since, or gone: its lock isn't brought back, which would pull it or name nothing.
+    let mut moved = f.clone();
+    moved.dimensions.retain(|d| d.guid != g(LOCK));
+    for p in moved.planes.iter_mut().filter(|p| p.guid == g(EDGE)) {
+        (p.start[0], p.end[0]) = (1200.0, 1200.0);
+    }
+    let mut gone = moved.clone();
+    gone.planes.retain(|p| p.guid != g(EDGE));
+    gone.dimensions.retain(|d| d.guid != g(PLAIN));
+    for with in [moved, gone] {
+        let (made, dropped) = with.paste_by(&clip, &v, [0.0, 0.0, 0.0]).unwrap();
+        assert_eq!((made.dimensions.len(), dropped), (1, 1), "{:?}", made.dimensions);
+        assert_eq!(made.dimensions[0].label.as_deref(), Some("Width"));
+    }
+}
+
+#[test]
 fn a_dimension_selected_with_what_it_measures_is_selected_in_the_paste() {
     let f = family();
     let mut c = planes(&[RIGHT, EDGE]);

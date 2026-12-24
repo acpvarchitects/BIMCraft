@@ -116,7 +116,7 @@ fn paste_said(e: &PasteRefused) -> String {
     }
 }
 
-/// What the status bar says of the constraints left behind.
+/// What the status bar says of the constraints left behind by what is pasted without them: a sketch's lines, dimensions alone.
 fn dropped_said(n: usize) -> Option<String> {
     (n > 0).then(|| tf("{} constraint(s) to what wasn't copied were dropped.", &[&n.to_string()]))
 }
@@ -342,7 +342,7 @@ impl FamilyEditor {
 
     fn paste_inner(&mut self, clip: &Clip, d: Option<[f64; 3]>, broken: &[String], sound: bool) -> Result<String, String> {
         let f = self.family()?;
-        let copies = f.paste(clip).map_err(|e| paste_said(&e))?;
+        let (copies, dropped) = f.paste_by(clip, &self.values(), d.unwrap_or_default()).map_err(|e| paste_said(&e))?;
         let (moved, chosen, _) = self.add_copies(copies, None);
         // A refusal names the copies where they are in the draft.
         let now = self.family()?;
@@ -356,7 +356,7 @@ impl FamilyEditor {
         }
         self.selection.apply(&chosen, How::Replace);
         self.views.pasting = None;
-        Ok(dropped_said(clip.dropped).unwrap_or_default())
+        Ok(crate::copying::dropped_said(dropped as u64).unwrap_or_default())
     }
 
     /// The views that can draw the clipboard's dimensions: those where they pass the family's checks.

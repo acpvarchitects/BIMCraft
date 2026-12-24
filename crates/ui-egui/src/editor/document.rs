@@ -2296,6 +2296,7 @@ impl BimApp {
             if matches!(ed.modeller.tool, Draw::Move { copy: true, .. }) {
                 ui.separator();
                 ui.checkbox(&mut ed.modeller.multiple, t("Multiple"));
+                crate::copying::keep_host_box(ui, &mut ed.modeller.keep_host);
             }
             // How deep Create Form extrudes a closed profile.
             if lines {
@@ -2418,7 +2419,7 @@ impl BimApp {
             }
             (_, false) if ed.moving() => msg!("Moving the selection: let go to put it there; Esc gives the move up."),
             (_, false) if ed.views.over_selected && ed.views.ctrl => msg!(
-                "Drag with Ctrl to copy what is selected, the copies selected after (a lock to what isn't copied is dropped); let Ctrl go to move it instead."
+                "Drag with Ctrl to copy what is selected, the copies selected after (a lock to what isn't copied stays if it still holds); let Ctrl go to move it instead."
             ),
             (Some(_), false) if ed.views.over_selected => msg!(
                 "Drag to move what is selected (what a lock, a label or a formula holds stays, and the move is refused); click to select, Ctrl to add, Shift to take away."

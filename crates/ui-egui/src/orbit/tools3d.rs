@@ -254,7 +254,11 @@ impl BimApp {
                                 if by.iter().all(|v| v.abs() <= TOL) {
                                     return;
                                 }
-                                let made = self.run(if copy { "copy" } else { "move" }, json!({"ids": self.selection, "by": by}));
+                                let mut p = json!({"ids": self.selection, "by": by});
+                                if copy {
+                                    self.host_params(&mut p);
+                                }
+                                let made = self.run(if copy { "copy" } else { "move" }, p);
                                 if let Some(made) = made {
                                     if copy {
                                         self.select_copies(&made);

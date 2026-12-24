@@ -1068,6 +1068,8 @@ pub struct BimApp {
     constrain: bool,
     /// Copy places copy after copy from the same base point.
     multiple: bool,
+    /// The Options Bar's Keep host: what is copied stays on what its original is on; off, it goes on the work plane.
+    keep_host: bool,
     /// The Options Bar's Rotate angle, Copy for Rotate and for Mirror, and Offset distance and Copy.
     angle: String,
     rotate_copy: bool,
@@ -2259,6 +2261,7 @@ impl BimApp {
             thin: false,
             constrain: false,
             multiple: true,
+            keep_host: true,
             angle: String::new(),
             rotate_copy: false,
             mirror_copy: true,
@@ -7771,6 +7774,7 @@ impl BimApp {
                 Tool::Copy(_) => {
                     ui.checkbox(&mut self.constrain, t("Constrain"));
                     ui.checkbox(&mut self.multiple, t("Multiple"));
+                    self.keep_host_option(ui);
                 }
                 Tool::Rotate { .. } => self.rotate_options(ui),
                 Tool::RotateNorth { .. } => self.rotate_north_options(ui),

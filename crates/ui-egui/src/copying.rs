@@ -15,12 +15,14 @@ use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model, TOL};
 use bimcraft_core::render::{Drawing, View};
 use bimcraft_core::view3d::Image;
+use bimcraft_i18n::msg;
 use egui::{Modifiers, Painter, PointerButton, Pos2, Rect, Response, Stroke, Ui};
 use serde_json::{Value, json};
 
 use crate::canvas::{Place as Laid, click_modifiers, ghost};
+use crate::lang::{t, tf};
 use crate::orbit::EditPoint;
-use crate::{BimApp, Sheet, Tool};
+use crate::{BimApp, Sheet, Status, Tool};
 
 /// Whether `mods` hold Ctrl (Command on a Mac), which copies.
 pub(crate) fn copies(mods: Modifiers) -> bool {
@@ -89,14 +91,39 @@ impl BimApp {
     /// says why not.
     pub(crate) fn copy_selection(&mut self, mut p: Value) -> bool {
         p["ids"] = json!(self.selection);
+        self.host_params(&mut p);
         let Some(made) = self.run("copy", p) else { return false };
         self.select_copies(&made);
         true
     }
 
     /// Select what a command that copies `made`: the copies, without the locks, tags and spots that came along with them.
+    /// The locks to what wasn't copied that no longer hold where the copies are, dropped, are said.
     pub(crate) fn select_copies(&mut self, made: &Value) {
         self.selection = copies_of(made);
+        if let Some(text) = made["dropped"].as_u64().and_then(dropped_said) {
+            self.status = Status { text, error: false };
+        }
+    }
+
+    /// Keep host off, as `copy` takes it in `p`: the 3D view's work plane where that is a reference plane, else none,
+    /// which leaves a copy on its level.
+    pub(crate) fn host_params(&self, p: &mut Value) {
+        if self.keep_host {
+            return;
+        }
+        p["keep_host"] = json!(false);
+        let m = &self.session.model;
+        if self.sheet == Sheet::View3D
+            && let Some(plane) = m.work_plane(m.default_3d()).ref_plane.and_then(|g| m.elements.id(g))
+        {
+            p["work_plane"] = json!(plane);
+        }
+    }
+
+    /// Keep host's box, for the project's tools that copy.
+    pub(crate) fn keep_host_option(&mut self, ui: &mut Ui) {
+        keep_host_box(ui, &mut self.keep_host);
     }
 
     /// Element `id`, under a press with Ctrl, added to the selection a drag takes: the one it replaces, if it wasn't in it.
@@ -346,4 +373,15 @@ pub(crate) fn copies_of(made: &Value) -> Vec<Id> {
     let ids = |key: &str| made[key].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<Id>>()).unwrap_or_default();
     let along = ids("along");
     ids("ids").into_iter().filter(|id| !along.contains(id)).collect()
+}
+
+/// The Options Bar's Keep host, wherever something is copied: on, each copy stays on what its original is on.
+pub(crate) fn keep_host_box(ui: &mut Ui, on: &mut bool) {
+    ui.checkbox(on, t(msg!("Keep host")))
+        .on_hover_text(t(msg!("Unchecked: the copies go on the current work plane instead of their hosts.")));
+}
+
+/// What the status bar says of the `n` locks a copy dropped, if any.
+pub(crate) fn dropped_said(n: u64) -> Option<String> {
+    (n > 0).then(|| tf("{} lock(s) to what wasn't copied no longer held and were dropped.", &[&n.to_string()]))
 }
