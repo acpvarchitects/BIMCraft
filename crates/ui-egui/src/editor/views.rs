@@ -264,7 +264,7 @@ pub(crate) struct Views {
     pub(super) drag: Option<(P2, View)>,
     /// Whether the hand is still within a click's few points (`select_box::still`) of where the button went down: a move of
     /// the selection and a plane's drag wait until it leaves them, so a shaky click moves nothing.
-    still: bool,
+    pub(super) still: bool,
     /// Where a plane's drag began, snapped: Shift keeps its axis from here, while `drag` follows the last frame.
     drag_origin: Option<P2>,
     /// A symbolic line, an arc, a fill, a text, a label or a dot being drawn in the plan.
@@ -1508,7 +1508,7 @@ impl FamilyEditor {
         if self.views.edge_drag.as_ref().is_some_and(|d| d.which.is_none_or(|w| stale(w, d.seen)))
             || self.views.drag3d.is_some()
             || self.views.end_drag.as_ref().is_some_and(|d| stale(d.which, d.seen))
-            || self.views.moving.as_ref().is_some_and(|d| stale(d.which, d.seen))
+            || self.views.moving.as_ref().is_some_and(|d| d.on.is_some() || stale(d.which, d.seen))
         {
             self.cancel_drags();
         }

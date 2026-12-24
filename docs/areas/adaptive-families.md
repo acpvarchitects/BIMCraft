@@ -94,6 +94,10 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
   edges that meet there), to the place nearest where it is put; where that is the original's own place, no copy is made.
   `copy_elements_with` takes Keep host: off, a copy
   on a point or a line that isn't copied is a reference point on the work plane given; one on a form stays on it).
+  A drag from a point or a line with Ctrl copies the selection as Copy's two clicks do, Ctrl as the button comes up deciding between
+  copies and a move, Escape giving it up (`Drag::Copy`).
+  A drag from a point or a line with Ctrl copies the selection as Copy's two clicks do, Ctrl as the button comes up deciding between
+  copies and a move, Escape giving it up (`Drag::Copy`).
   Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
 - **Adaptive Component** (contextual, with points selected): Make Adaptive.
 - **Draw** (contextual, with two points or more selected): Spline Through Points, a spline through them in the order selected

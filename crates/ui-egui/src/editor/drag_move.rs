@@ -92,6 +92,8 @@ pub(crate) struct MoveDrag {
     selected: Vec<Picked>,
     /// Whether it copies (Ctrl held) rather than moves: Ctrl as the button comes up decides.
     pub(super) copy: bool,
+    /// In {3D}: the work plane it goes along, and what its points snap to there. None in a plan or an elevation.
+    pub(super) on: Option<super::copy_3d::OnPlane>,
     /// A lone plane of the family's own, pressed with Ctrl: moved, it goes by its own drag, square to itself through its constraints.
     lone: Option<Guid>,
 }
@@ -241,6 +243,7 @@ impl FamilyEditor {
             last: [0.0; 3],
             selected: self.selection.items().to_vec(),
             copy,
+            on: None,
             lone,
         }
     }

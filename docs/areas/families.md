@@ -1192,6 +1192,9 @@ move up; let go where it began, it makes no copies and leaves no step, saying no
 view shows is copied. Over something selected with Ctrl held, the status bar says a drag copies it, and while copying, that
 letting Ctrl go first moves instead. The drag goes through `drag_move::delta` too, so Shift (Ortho) keeps a copy square as it keeps a move. Tests:
 `tests/family_drag_copy.rs`, `family_constraint_tests.rs`.
+In {3D} (`editor/copy_3d.rs`) Ctrl and a drag from a form, a nested instance or a connector do the same along the view's work
+plane, the pointer read through the camera and snapped to the traces the family had there as the drag began; a drag without Ctrl
+stays the view's. Tests: `tests/family_copy_3d.rs`.
 
 The Modify panel's tools (`editor/modify.rs`, `family/constraints/transform.rs`), in a family that isn't adaptive. Outside sketch
 mode, in a plan or an elevation, on what is selected and the view shows (a form Temporary Hide hides stays): Move and Copy by two

@@ -6,6 +6,7 @@ mod association;
 pub(crate) mod clipboard;
 pub(crate) mod connector_marks;
 pub(crate) mod connectors;
+mod copy_3d;
 pub(crate) mod cutting;
 pub(crate) mod dimensions;
 pub(crate) mod document;
