@@ -2142,6 +2142,26 @@ pub(crate) fn click_modifiers(ui: &Ui) -> Modifiers {
     })
 }
 
+impl Canvas {
+    /// Give up the drag moving the selection, if there is one: the selection its press replaced, if it did.
+    pub(crate) fn cancel_move(&mut self) -> Option<Option<Vec<Id>>> {
+        matches!(self.drag, Some(Drag::Move { .. })).then(|| {
+            self.drag = None;
+            self.prior.take()
+        })
+    }
+
+    /// Whether the selection is being moved by a drag.
+    pub(crate) fn moving(&self) -> bool {
+        matches!(self.drag, Some(Drag::Move { .. }))
+    }
+
+    /// Whether a drag holds one of a section's or an elevation's own grips.
+    pub(crate) fn gripped(&self) -> bool {
+        self.crop_drag.is_some() || self.callout_drag.is_some() || self.callout_mark_drag.is_some() || self.level_grip.is_some()
+    }
+}
+
 impl BimApp {
     /// Where `response` was clicked this frame: a press and release a few points apart, as egui has
     /// it. A press that travels further before the button comes up is no click to egui (a drag if
@@ -3106,6 +3126,13 @@ impl BimApp {
                 Drag::Box(o)
             } else {
                 match d.pick(o, PICK) {
+                    // With Ctrl it is added to what is selected, a member as its group, as a click with Ctrl adds it.
+                    Some(id) if crate::copying::copies(mods) => {
+                        let id = self.group_picks(&model, &[id], true).first().copied().unwrap_or(id);
+                        self.canvas.prior = self.add_to_copy(id);
+                        let base = self.snap_point(&model, level, &view, o, &[], false);
+                        Drag::Move { base }
+                    }
                     Some(id) => {
                         self.grab(id);
                         let base = self.snap_point(&model, level, &view, o, &[], false);
@@ -3163,9 +3190,15 @@ impl BimApp {
                 }
             } else if self.finish_drag() {
                 match drag {
-                    Drag::Move { base, .. } => {
-                        let by = self.dragged(&model, level, &view, base, q, &self.selection, mods.shift || self.constrain);
-                        if by.length() > 0.0 && !self.move_point(by) {
+                    Drag::Move { base } => {
+                        // Ctrl as the button comes up copies; without it, the originals move.
+                        let copy = crate::copying::copies(mods);
+                        let by = self.dragged(&model, level, &view, base, q, copy, mods.shift || self.constrain);
+                        if copy {
+                            if by.length() > TOL {
+                                self.copy_selection(json!({"by": point(by)}));
+                            }
+                        } else if by.length() > 0.0 && !self.move_point(by) {
                             // An elevation taken alone is taken by its mark, which goes apart from its line.
                             match self.selection.as_slice() {
                                 &[id] if matches!(model.elements.get(id), Some(Element::Elevation(_))) => {
@@ -3557,14 +3590,16 @@ impl BimApp {
         // A group hovered or selected: a dashed frame round its members and a cross at its origin, as Revit draws one.
         group_frames(&p, &model, &d, &lit, hover_lit);
         p.extend(self.framing_grip_shapes(&model, &view, rect));
+        self.hint_copy(ui, hovered, matches!(self.canvas.drag, Some(Drag::Move { .. })));
         match (self.canvas.drag, local) {
-            (Some(Drag::Move { base, .. }), Some(q)) => {
+            (Some(Drag::Move { base }), Some(q)) => {
                 let square = ui.input(|i| i.modifiers.shift) || self.constrain;
-                let by = self.dragged(&model, level, &view, base, q, &self.selection, square);
+                let copy = crate::copying::copies(mods);
+                let by = self.dragged(&model, level, &view, base, q, copy, square);
                 let (a, b) = (view.px(base), view.px(base + by));
                 // An elevation dragged alone: its mark as it will stand, turned round past the line it looks at.
                 let turned = match self.selection.as_slice() {
-                    &[id] => match model.elements.get(id) {
+                    &[id] if !copy => match model.elements.get(id) {
                         Some(Element::Elevation(e)) => bimcraft_core::elevation::dragged(e, true, bimcraft_core::elevation::Part::Mark, by)
                             .ok()
                             .map(Element::Elevation),
@@ -4163,12 +4198,13 @@ impl BimApp {
         params
     }
 
-    /// How far dragging the selection from `base` to the pointer at `at` moves it: the pointer snaps as the Move tool's
-    /// second point does, against the rest of the plan but never what moves (`avoid`); a lone door or window then slides to
-    /// the middle of its stretch of wall when it comes within `SNAP` px of it.
+    /// How far dragging the selection from `base` to the pointer at `at` moves it, or with `copy` its copies: the pointer snaps
+    /// as the Move tool's second point does, against the rest of the plan but never what moves (a copy's originals stay, and it
+    /// snaps to them); a lone door or window then slides to the middle of its stretch of wall when it comes within `SNAP` px of
+    /// it.
     #[allow(clippy::too_many_arguments)]
-    fn dragged(&self, m: &Model, level: Id, v: &View, base: P2, at: (f32, f32), avoid: &[Id], square: bool) -> P2 {
-        let to = self.snap_point_without(m, level, v, at, &[base], square, avoid);
+    fn dragged(&self, m: &Model, level: Id, v: &View, base: P2, at: (f32, f32), copy: bool, square: bool) -> P2 {
+        let to = self.snap_point_without(m, level, v, at, &[base], square, if copy { &[] } else { &self.selection });
         let by = to - base;
         let &[id] = self.selection.as_slice() else { return by };
         // A dimension's line moves only square to itself, as far as the drag goes that way: along it, it stays put.
@@ -4177,7 +4213,7 @@ impl BimApp {
             let off = n.perp();
             return if off.length() > 1e-9 { off * by.dot(off) } else { P2(0.0, 0.0) };
         }
-        let Some(Element::Door(o) | Element::Window(o)) = m.elements.get(id) else { return by };
+        let Some(Element::Door(o) | Element::Window(o)) = m.elements.get(id).filter(|_| !copy) else { return by };
         let Some(w) = m.wall(o.host).filter(|w| w.arc == 0.0) else { return by };
         let u = (w.end - w.start).unit();
         let moved = bimcraft_core::model::Opening { offset: o.offset + by.dot(u), ..o.clone() };
@@ -5533,7 +5569,7 @@ impl BimApp {
     fn edited(&mut self, made: Option<Value>, copied: bool) {
         let Some(made) = made else { return };
         if copied {
-            self.selection = made["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+            self.select_copies(&made);
         }
         self.tool = Tool::Modify;
     }
@@ -5725,7 +5761,7 @@ impl BimApp {
             Some(_) if copy && self.multiple => self.tool = again,
             Some(made) => {
                 if copy {
-                    self.selection = made["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+                    self.select_copies(&made);
                 }
                 self.tool = Tool::Modify;
             }

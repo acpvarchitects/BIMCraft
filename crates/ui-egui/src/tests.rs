@@ -7519,6 +7519,7 @@ mod popup;
 mod presets;
 mod printsets;
 mod profile;
+mod project_copy_drag;
 mod project_tab;
 mod project_templates;
 mod projectinfo;

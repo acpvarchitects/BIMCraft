@@ -74,6 +74,18 @@ Copy, the copies of Rotate and Mirror, and Paste take one step for this (`copy_s
   plane of the project, or onto its level. What is on a face stays on the face, and doors, windows, curtain panels and
   railings in their host.
 
+## Copying in the window
+
+**Ctrl and a drag** on an element of the project copy the selection to where it is let go (`crates/ui-egui/src/copying.rs`), in
+plans (`canvas::Drag::Move`), sections and elevations (in the view's plane, through `section_snap`) and the 3D view (the points
+the Copy tool takes there, on a face or the level's plane). An element not selected is added to the selection first. Ctrl as the
+button comes up decides: let go before it, the drag moves the originals. The model changes only then, in one step, so the
+pointer snaps to what was there when the drag began, the originals too. Escape gives the drag up and brings back the selection it
+began with; a press as quick as a click is one. Ctrl from empty space still draws the box that adds to the selection, and a wall's
+Outline keeps its own Ctrl. Where Ctrl is the key that turns the 3D view, it turns it. Afterwards the copies are selected, not the
+locks, tags and spots that came along (`along` in the reply), and a paste counts the same way. In a section `copy` takes `view`,
+so what the view draws of its own is copied in its coordinates and the model with it. Tests: `tests/project_copy_drag.rs`.
+
 ## Between BIMCraft windows
 
 The clipboard is text: a small project of its own (`bimcraft clipboard` JSON) holding what was copied, what it needs that
@@ -86,7 +98,7 @@ project's library comes over as Insert from File brings it.
 
 - `copy_to_clipboard {ids, view?}` → `{clipboard, count}`: the text, also kept by the session for a `paste` without one.
 - `cut_to_clipboard {ids, view?}` → the same, and the elements deleted.
-- `paste {clipboard?, mode, view?, levels?, views?, at?, by?, level?, keep_host?, work_plane?}` → `{ids, left_out, dropped?}`;
+- `paste {clipboard?, mode, view?, levels?, views?, at?, by?, level?, keep_host?, work_plane?}` → `{ids, left_out, along?, dropped?}`;
   `mode` is `manual` (with `by`, the move in the target view's coordinates, or `at`, where the middle goes; in a 3D view, with `level`, the level the model
   elements go onto), `current_view`, `same_place`, `levels`, `views` or
   `picked_level`.

@@ -11,7 +11,6 @@
 
 use super::*;
 use bimcraft_core::triad::{ENDS, Side};
-use serde_json::Value;
 
 /// A point an edit tool takes: where, the level plane it is on where it was taken on a face, and what it snapped to.
 #[derive(Clone, Copy, Debug)]
@@ -54,7 +53,7 @@ impl BimApp {
     /// The point the edit tool would take at pixel `at` of the 3D view showing `base`: on the plane facing the camera
     /// ([`BimApp::facing_point`]), else on the face under the cursor, snapped, the second on the first's plane; with the plane
     /// it is on and what it snapped to. Shift, or the Options Bar's Constrain, holds Move and Copy square to their base.
-    pub(super) fn edit_point(&self, base: &Model, at: Option<(f64, f64)>, shift: bool) -> Option<EditPoint> {
+    pub(crate) fn edit_point(&self, base: &Model, at: Option<(f64, f64)>, shift: bool) -> Option<EditPoint> {
         if !self.edits_3d() {
             return None;
         }
@@ -259,10 +258,7 @@ impl BimApp {
                                     Some(_) if copy && self.multiple => {}
                                     Some(made) => {
                                         if copy {
-                                            self.selection = made["ids"]
-                                                .as_array()
-                                                .map(|a| a.iter().filter_map(Value::as_u64).collect())
-                                                .unwrap_or_default();
+                                            self.select_copies(&made);
                                         }
                                         self.tool = Tool::Modify;
                                     }
