@@ -3,7 +3,7 @@
 
 use super::{Axis, EndChord, Id, Model, P2, P3, Plane, station, walls};
 use crate::{geom, model::Wall};
-use walls::shape::{Face, Shaper};
+use walls::shape::{Batter, Face, FaceShape, Shaper};
 
 type Facet = ([P2; 3], Plane);
 
@@ -35,7 +35,35 @@ pub(super) struct Side {
     pub chords: Vec<EndChord>,
 }
 
-/// The gross side in wall coordinates. A point-shaped side also needs the triangles used for measurement and fill.
+/// The displacement triangles of a battered side: one band between each two heights where it bends, the heights at which
+/// the solid bends too ([`Shaper::knots`]) and its base, below which it is plumb.
+fn batter_facets(b: &Batter, height: f64, rings: &[Vec<P2>]) -> Vec<Facet> {
+    let (lo, hi) = rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.1), hi.max(q.1)));
+    let mut levels: Vec<f64> = std::iter::once(0.0).chain(b.profile.iter().map(|p| p[0])).collect();
+    levels.retain(|v| lo + 1e-6 < *v && *v < hi - 1e-6);
+    levels.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    levels.insert(0, lo);
+    levels.push(hi);
+    let pieces: Vec<_> = rings.iter().flat_map(|ring| walls::convex_pieces(ring)).collect();
+    let mut facets = Vec::new();
+    for band in levels.windows(2) {
+        let (lo, hi) = (band[0], band[1]);
+        let (from, to) = (b.offset(lo, height), b.offset(hi, height));
+        let rise = (to - from) / (hi - lo);
+        if !rise.is_finite() {
+            continue;
+        }
+        let plane = Plane { z: from - rise * lo, g: P2(0.0, rise) };
+        for piece in &pieces {
+            let part = geom::clip(&geom::clip(piece, |q| q.1 - lo), |q| hi - q.1);
+            let Some((&a, rest)) = part.split_first() else { continue };
+            facets.extend(rest.windows(2).map(|p| [a, p[0], p[1]]).filter(|t| geom::area(t) > 1e-9).map(|t| (t, plane)));
+        }
+    }
+    facets
+}
+
+/// The gross side in wall coordinates. A shaped side also needs the triangles used for measurement and fill.
 pub(super) fn lay(m: &Model, id: Id, w: &Wall, side: Face, off: f64, jambs: impl Iterator<Item = f64>) -> Option<Side> {
     let axis = Axis::of(w);
     let len = axis.length();
@@ -154,7 +182,7 @@ pub(super) fn lay(m: &Model, id: Id, w: &Wall, side: Face, off: f64, jambs: impl
     if outline.is_empty() {
         return None;
     }
-    let authored = match field {
+    let mut authored = match field {
         Some(s) => {
             let original = s.finish_side(side, &outline, &mut facets);
             if facets.is_empty() {
@@ -164,6 +192,18 @@ pub(super) fn lay(m: &Model, id: Id, w: &Wall, side: Face, off: f64, jambs: impl
         }
         None => Vec::new(),
     };
+    if let Some(FaceShape::Batter(b)) = w.shape.face(side)
+        && axis.arc().is_none()
+        && !walls::slant::lofted(m, id, index)
+    {
+        let height = m.own_top(w) - z0;
+        facets = batter_facets(b, height, &outline);
+        if facets.is_empty() {
+            return None;
+        }
+        // The whole of the wall's own side, for what lies past a joined end or an attached edge.
+        authored = batter_facets(b, height, &[vec![P2(0.0, 0.0), P2(len, 0.0), P2(len, height), P2(0.0, height)]]);
+    }
     Some(Side { outline, facets, authored, chords })
 }
 

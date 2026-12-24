@@ -435,7 +435,8 @@ impl Chart {
     pub fn station_scale(&self) -> f64 {
         match self.surface {
             Surface::Side { k, .. } => k,
-            // FacetedSide only exists on straight walls. Shape validation rejects points and split lines on arcs.
+            // FacetedSide only exists on straight walls. Shape validation rejects points and split lines on arcs, and a
+            // battered arc keeps the nominal cylinder.
             _ => 1.0,
         }
     }
@@ -873,6 +874,9 @@ impl Model {
         let z0 = self.own_base(w);
         let up: P3 = [0.0, 0.0, 1.0];
         let attached = w.attach_base.is_some() || w.attach_top.is_some();
+        // Whether its ends, top and bottom follow the edges of its shaped faces: a batter's where its sides follow it too.
+        let shaped =
+            w.shape.has_points() || (!w.shape.is_empty() && !attached && axis.arc().is_none() && !walls::slant::lofted(self, id, None));
         // Where along the location line it is sampled: its stations, more where what it is attached to may bend.
         let stations = |s0: f64, s1: f64| -> Vec<f64> {
             if attached { (0..=32).map(|i| s0 + (s1 - s0) * f64::from(i) / 32.0).collect() } else { axis.stations(s0, s1) }
@@ -916,7 +920,7 @@ impl Model {
                 let n = if at_end { t } else { t * -1.0 };
                 let surface = Surface::Plane { origin: [o.0, o.1, z0], u: [across.0, across.1, 0.0], v: up, normal: [n.0, n.1, 0.0] };
                 let width = ext - int;
-                if w.shape.has_points() {
+                if shaped {
                     let height = self.own_top(w) - z0;
                     let edge = |side: walls::shape::Face, offset: f64, direction: f64| {
                         let mut heights = vec![0.0, height];
@@ -948,9 +952,7 @@ impl Model {
                 let at = stations(0.0, len);
                 let mut band: Vec<P2> = at.iter().map(|s| axis.at(*s, ext)).collect();
                 band.extend(at.iter().rev().map(|s| axis.at(*s, int)));
-                if w.shape.has_points()
-                    && let Some(shape) = walls::shape::Shaper::of(self, w)
-                {
+                if shaped && let Some(shape) = walls::shape::Shaper::of(self, w) {
                     band = shape.ring(&band, if top { self.own_top(w) } else { z0 });
                 }
                 let pieces = walls::wall_cap(self, w, band, top);

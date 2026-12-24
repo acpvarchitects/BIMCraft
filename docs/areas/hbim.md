@@ -385,8 +385,11 @@ A `FaceLinework` element (category `facelinework`) stores its host GUID, face an
 `(u, v)` coordinates in millimetres. An arc remains an arc when reopened. On a curved wall, anchor points use the wall's
 location-line stations. The sketch and renderer use distances along the face itself for radii, pen widths and pattern
 spacing. In 3D, pen widths and drafting patterns use the project's default drawing scale.
-On a battered wall, the shared survey chart uses the nominal wall side. The drawing can sit above or behind the
-surface where the batter changes the wall thickness with height.
+On a straight battered wall, the shared chart follows the slope, one band between each two heights where the profile
+bends: `u` still runs along the location line and `v` straight up, while areas, perimeters and what is drawn are on the
+real surface. The wall's ends, top and bottom are as wide as the battered wall. A curved wall with a batter, and one joined
+to a leaning wall, keep their nominal faces, so a drawing there can sit above or behind the surface. A battered wall
+attached at its base or top follows the slope on its sides and keeps its nominal width at its ends, top and bottom.
 The drawing follows its host. Deleting the host removes the drawing. A view shows the drawing from
 the chosen detail level up. For example, **Medium** shows it in
 Medium and Fine views. Floor plans look down on top faces and reflected ceiling plans look up at bottom faces. Hiding
