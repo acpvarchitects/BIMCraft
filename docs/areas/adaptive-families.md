@@ -177,7 +177,8 @@ Point, Placement Point (Adaptive) or Shape Handle Point (Adaptive): `set_point_t
 swaps the two: `set_number`), **Show Placement Number**, **Orients to**, **Constrained** on a shape handle, then **Show
 Reference Planes** and **Visible**, with Revit's defaults (`Node::look`). The view draws a placement point filled and numbered, a
 shape handle a filled square, a reference point a ring, and each point's three planes (light blue outlines of squares centred on it) and three axes (short light blue arrows, the gizmo's long ones when it is selected) when Show Reference Planes
-says so. A form has **Material** (Materials and Finishes), **Visible** and Solid/Void. Each number, Yes/No and material ends in
+says so. A form has **Material** (Materials and Finishes), **Visible** and Solid/Void. A curve has **Visible** alone, under
+Graphics, unticked unless it says otherwise ([visible curves](#visible-curves)). Each number, Yes/No and material ends in
 Revit's **=**, and so does each of a point's offsets and rotations in its relationship (OffsetX, OffsetY, OffsetZ, RotX, RotY,
 RotZ: Revit's single Offset and Rotation Angle are OffsetZ and RotZ, so they are not shown twice): **Associate Family
 Parameter** lists the family's parameters holding the same (a length for an offset, an angle for a rotation) and <None>; OK ties the row to the one chosen (its expression becomes the parameter's name, and the row
@@ -188,7 +189,8 @@ With several selected, as Revit's palette has them, Properties shows the first's
 one selected that has the same row (`adaptive_editor::Shared`): Point (all made placement points are numbered in the order
 selected; one that cannot be, hosted on something, is told and the rest still are), the offsets and rotations, Orients to,
 Constrained, where it is along its line (only on one hosted alike and measured the same way: a length is no normalized
-parameter), Show Placement Number, Show Reference Planes, Visible and a form's material; an **=** ties the same row of each, and
+parameter), Show Placement Number, Show Reference Planes, Visible (a curve's to the other curves alone, a point's or a form's
+to points and forms) and a form's material; an **=** ties the same row of each, and
 Delete deletes them all. A row another one selected ties to a family parameter stays tied when a value is typed, and a host or
 operation changed in the first's relationship is its own. A name, a number, a host and where each stands stay each one's own.
 Below it, **All elements and the test placement**
@@ -449,14 +451,19 @@ or a section's pick finds them. The plans' index holds only the box they reach t
 works out and places none of a component whose box misses its window. A 3D view or a section given up stops
 before working out a component's (`strokes_of`, `cancelled`). They are drawn with 4,096 segments at most in all
 (`MAX_SHOWN_SEGMENTS`), the curves past them, in the family's order, left out. As a family's model lines, a curve shown is
-not in its component's box. The code is `adaptive/visible.rs`, its tests `adaptive/curve_visible_tests.rs`. The window's
-check box for it, and the modelling view drawing hidden curves lighter, come later; until then, with a curve selected beside
-points or forms, Properties gives it neither the Visible ticked for them nor the parameter tied to theirs
-(`adaptive_editor::Shared` and `tie`, tested in `ui-egui/src/tests/adaptive_curve_visible.rs`), since it has no row to show
-it, and an element whose Operation is changed from a point or a form to a curve, or back, leaves its Visible behind
-(`Node::set_operation`). Test builds from 2026-12-14 until Visible on curves did give a curve selected beside points or forms
-their Visible, which then drew nothing; a family saved by one may show those curves now. No step of `Model::migrate` takes it
-off, since the format stays as it was: a curve drawn again has none, and the window's row, when it comes, clears it.
+not in its component's box. The code is `adaptive/visible.rs`, its tests `adaptive/curve_visible_tests.rs`.
+
+In the family document, a curve selected has its row in Properties, under Graphics (`adaptive_editor::point_properties`): a
+tick, unticked unless its Visible says otherwise, ending in Revit's **=**, which ties it to a Yes/No parameter (the tick then
+shows, greyed, what the parameter comes to) or, with <None>, unties it. With several selected, a curve's Visible, ticked or
+tied, goes to the other curves selected alone, and a point's or a form's never to a curve (`adaptive_editor::Shared` and
+`tie`): it draws the curve in every project the family is placed in, so only a curve's row changes it. The tests, the
+curve picked in the modelling view and the tick clicked, are in `ui-egui/src/tests/adaptive_curve_visible.rs`. An element
+whose Operation is changed from a point or a form to a curve, or back, leaves its Visible behind (`Node::set_operation`). The
+modelling view drawing hidden curves lighter comes later. Test builds from 2026-12-14 until Visible on curves did give a
+curve selected beside points or forms their Visible, which then drew nothing; a family saved by one may show those curves
+now. No step of `Model::migrate` takes it off, since the format stays as it was: a curve drawn again has none, and Properties
+shows such a curve's Visible ticked, which a click on the tick clears, so the curve no longer shows.
 
 ## Splines
 

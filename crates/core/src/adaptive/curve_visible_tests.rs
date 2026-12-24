@@ -566,7 +566,7 @@ fn past_the_most_bytes_of_visible_curves_a_generation_keeps_it_starts_again() {
 fn an_element_made_a_curve_or_made_from_one_leaves_its_visible_behind() {
     let world = || Operation::Point { host: Host::World { frame: Frame::default(), plane: None }, transform: Transform::default() };
     let line = || Operation::Line { a: "p1".into(), b: "p2".into() };
-    // A point shown in a project, made a line in Properties: the line, which has no Visible row, doesn't show.
+    // A point shown in a project, made a line in Properties: the line doesn't show until its own Visible is ticked.
     let mut n = element("p5", world(), Some(Expr::Number(1.0)));
     n.set_operation(line());
     assert_eq!(n.appearance.visible, None, "a point's Visible isn't the line's");

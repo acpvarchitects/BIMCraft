@@ -539,6 +539,8 @@ fn yes_no_row(ui: &mut Ui, label: &str, value: &mut Option<Expr>, shown: bool, v
         .horizontal(|ui| {
             let mut on = value.as_ref().and_then(|e| worth(e, values)).map_or(shown, |x| x != 0.);
             let r = ui.add_enabled(!tied, egui::Checkbox::without_text(&mut on)).labelled_by(l.id);
+            // Named by its label, as a screen reader reads it: a tick without text of its own is named nothing otherwise.
+            r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, !tied, on, t(label)));
             if r.changed() {
                 *value = Some(Expr::Number(if on { 1. } else { 0. }));
             }
@@ -548,6 +550,22 @@ fn yes_no_row(ui: &mut Ui, label: &str, value: &mut Option<Expr>, shown: bool, v
         .inner;
     ui.end_row();
     pressed
+}
+
+/// Element `id`'s Visible, a row of its Graphics (`yes_no_row`), `shown` what it is unless it says otherwise: Associate Family
+/// Parameter for it, when its "=" was pressed.
+fn visible_row(
+    ui: &mut Ui,
+    id: &str,
+    visible: &mut Option<Expr>,
+    shown: bool,
+    values: &BTreeMap<String, Val>,
+    params: &[(String, Holds)],
+) -> Option<Associating> {
+    if !yes_no_row(ui, msg!("Visible"), visible, shown, values) {
+        return None;
+    }
+    Some(associating(id, Field::Visible, Holds::YesNo, msg!("Visible"), visible.as_ref().and_then(formula), params))
 }
 
 /// A form's Material row, with Revit's "=" at its end; tied to a material parameter it shows the material that has, greyed.
@@ -597,8 +615,8 @@ fn measured(m: adaptive::Measurement) -> (&'static str, Holds) {
 /// of the family's `params`. A point: Constraints (its Work Plane, where it is along its line, and how it is turned as `values`
 /// evaluate it on `project`, the axes the document takes for the project's; its offsets and rotations are in its relationship,
 /// `node_properties`), Adaptive Component (Point, Number, Show Placement Number, Orients to, Constrained), Graphics (Show
-/// Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data.
-/// Associate Family Parameter, when an "=" was pressed.
+/// Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data. A curve:
+/// Graphics (Visible, off unless it says otherwise). Associate Family Parameter, when an "=" was pressed.
 pub(crate) fn point_properties(
     ui: &mut Ui,
     d: &mut Definition,
@@ -620,18 +638,23 @@ pub(crate) fn point_properties(
             });
         }
         group(ui, msg!("Graphics"), |ui| {
-            if yes_no_row(ui, msg!("Visible"), &mut node.appearance.visible, true, values) {
-                let now = match &node.appearance.visible {
-                    Some(Expr::Formula(f)) => Some(f.clone()),
-                    _ => None,
-                };
-                asked = Some(associating(id, Field::Visible, Holds::YesNo, msg!("Visible"), now.as_deref(), params));
+            if let Some(a) = visible_row(ui, id, &mut node.appearance.visible, true, values, params) {
+                asked = Some(a);
             }
         });
         group(ui, msg!("Identity Data"), |ui| {
             ui.label(t("Solid/Void"));
             ui.label(t(if node.appearance.void { "Void" } else { "Solid" }));
             ui.end_row();
+        });
+        return asked;
+    }
+    // A curve: whether it shows where the family is placed, which it doesn't unless it says so (`Node::shown_curve`).
+    if let Some(node) = d.nodes.iter_mut().find(|n| n.id == id && n.is_curve()) {
+        group(ui, msg!("Graphics"), |ui| {
+            if let Some(a) = visible_row(ui, id, &mut node.appearance.visible, false, values, params) {
+                asked = Some(a);
+            }
         });
         return asked;
     }
@@ -716,12 +739,8 @@ pub(crate) fn point_properties(
         if pick(ui, msg!("Show Reference Planes"), &mut planes, &SHOWS) {
             node.appearance.show_planes = Some(planes);
         }
-        if yes_no_row(ui, msg!("Visible"), &mut node.appearance.visible, look.visible, values) {
-            let now = match &node.appearance.visible {
-                Some(Expr::Formula(f)) => Some(f.clone()),
-                _ => None,
-            };
-            asked = Some(associating(id, Field::Visible, Holds::YesNo, msg!("Visible"), now.as_deref(), params));
+        if let Some(a) = visible_row(ui, id, &mut node.appearance.visible, look.visible, values, params) {
+            asked = Some(a);
         }
     });
     group(ui, msg!("Identity Data"), |ui| {
@@ -738,8 +757,8 @@ pub(crate) fn point_properties(
 /// Several elements selected, as Revit's palette has them: the first's rows are shown, and what Properties changes in them goes
 /// to every other one selected that has the same row: a point's kind (Point), its offsets and rotations, Orients to,
 /// Constrained, where it is along its line, and Graphics and Materials. Its name, number, host and where it stands stay each
-/// one's own. A curve has no Visible row yet, and its Visible shows it in a project: a point's or a form's Visible never goes to
-/// a curve, nor a curve's to them.
+/// one's own. A curve's Visible draws it in every project its family is placed in, so only a curve's row changes it: a
+/// curve's goes to the other curves alone, and a point's or a form's never to a curve.
 pub(crate) struct Shared {
     lead: String,
     others: Vec<String>,
