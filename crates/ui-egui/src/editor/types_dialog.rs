@@ -6,9 +6,11 @@
 //! Everything goes to the draft, so the dialog's Apply, OK and Cancel (and the document's history) take it as one.
 //! Lock (T21) locks every dimension a parameter labels, so dragging in a view can't change its value; it is greyed for a
 //! parameter that labels none or that a formula works out. Lookup tables and type catalogs are not here.
+use super::formula_cell::formula_cell;
 use super::*;
 use crate::properties::group_header;
-use bimcraft_core::family::{Group, Under, Val};
+use bimcraft_core::family::suggest::Known;
+use bimcraft_core::family::{Group, Under, Val, WALL};
 use bimcraft_core::ids::Guid;
 use bimcraft_core::model::Scope;
 use bimcraft_core::parameters::{family_kind, table};
@@ -40,6 +42,8 @@ pub(crate) struct TypesDialog {
     said: Option<String>,
     /// Why Apply or OK was refused (a formula that doesn't read), while the draft is as it was then.
     refused: Option<(super::document::Draft, String)>,
+    /// What a formula being typed may go on with, under its cell.
+    formula: super::formula_cell::List,
 }
 
 /// The Name dialog, for New Type (a copy of the type shown) or Rename Type.
@@ -322,9 +326,14 @@ fn row(
     let (units, show_units, display) = (f.units, f.show_units, &f.display);
     let h = ui.spacing().interact_size.y;
     let owner = egui::Id::new((&ed.name, ed.types.get(ed.picked).map(|(name, _)| name)));
+    let name = ed.params[i].name.trim().to_string();
+    let cell_id = egui::Id::new(("family-types-formula", &ed.name, &name));
+    // The other parameters a formula may name, worked out only for the cell typed in.
+    let typing = ui.memory(|m| m.focused()) == Some(cell_id);
+    let others = if typing { ed.params.clone() } else { Vec::new() };
+    let hosted = ed.category.hosted();
     let FamilyEditor { params, types, picked, types_dialog, dimensions, nested, images, .. } = ed;
     let p = &mut params[i];
-    let name = p.name.trim().to_string();
     if p.derived {
         ui.label(name.clone());
         let mut text = match values.get(&name) {
@@ -427,7 +436,13 @@ fn row(
         let r = ui.add_enabled_ui(false, |ui| ui.add_sized([FORMULA_W, h], TextEdit::singleline(&mut p.formula.clone())));
         r.inner.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, false, formula_label.as_str()));
     } else {
-        field(ui, formula_label, &mut p.formula, FORMULA_W);
+        let mut known: Vec<Known> =
+            others.iter().map(|o| Known { name: o.name.trim(), formula: &o.formula, kind: o.kind, of: o.original.of }).collect();
+        // A door's or a window's reads the wall's thickness too, which is no parameter of its own.
+        if hosted && known.iter().all(|k| k.name != WALL) {
+            known.push(Known { name: WALL, formula: "", kind: Holds::Length, of: None });
+        }
+        formula_cell(ui, &mut types_dialog.formula, cell_id, &formula_label, &mut p.formula, &name, &known, FORMULA_W);
     }
     let lock_label = format!("{} {name}", t("Lock"));
     // Locked, the dimensions it labels: a drag in a view that would change it is refused (T21).

@@ -228,6 +228,13 @@ parameter opens on the loaded dictionary that holds its GUID; name, Type or Inst
 draft, so it is refused with the command's reason while a formula or a form uses it; Move Up and Move Down within a group and
 Ascending and Descending sorting each group, since `Family::parameters`' order is saved and is the order every list shows.
 Lookup tables and type catalogs are not there.
+While a word of a formula is typed, a list under its cell (`editor/formula_cell.rs`) offers what it may go on with, as
+`family::suggest` finds it: the other parameters whose names hold what is typed, whatever its case, those that begin with it first,
+then the functions, each with what goes between its parentheses. A parameter whose own formula comes to read this one is not
+offered, nor are words, which a number's formula can't read. Up and Down step through it, Tab or Enter takes the line lit, a click
+the one clicked, a function leaving the caret between its parentheses; Escape closes the list and the dialog stays. The list opens
+only once something is typed in the cell, and with none open every key is the cell's own. Where the word is a name already, `W`
+beside a `Width`, no line is lit until an arrow steps to one, so Tab and Enter leave the formula as it was typed.
 The editor keeps text drafts (`FormText`, `ParamText`, ...) and changes the project's family only when Load into Project
 or Load into Project and Close runs a `family` command. Close Family discards the draft. Save Family and Add to Favorites
 prepare a private `Session`, so saving never implicitly loads the draft into the project. The preview is a scratch
@@ -2730,6 +2737,7 @@ planes, components hosted on them or on faces (Place on Face), and where a compo
 - `family/host_faces.rs` resolves the implicit wall faces for dimensions of doors and windows.
 - `family/origin.rs`: its origin, the insertion point it stands by, and its instances kept where they stand when it moves (O1).
 - `family/options.rs`: Family Category and Parameters' options.
+- `family/suggest.rs`: what a formula being typed may go on with, parameters then functions.
 - `family/views.rs`: a family's plans and elevations.
 - `family/sketch.rs`: forms' sketches. `family/handles.rs`: shape handles on a profile's edges.
 - `family/views/displayed.rs`: what a family's plan or elevation drew, which picks in it go by (GEO-2c-2e).
@@ -2762,7 +2770,8 @@ In `crates/ui-egui`, the Family Editor:
 
 - `editor.rs`: family drafts. `editor/document.rs`: the family document every family opens as. `editor/tabs.rs`: the documents open, as tabs beside the project's, and the rules for closing them.
 - `editor/association.rs`: parameter associations. `editor/extrusion.rs`: a selected form's Properties.
-- `editor/exists.rs`: Family Already Exists. `editor/types_dialog.rs`: Family Types.
+- `editor/exists.rs`: Family Already Exists. `editor/types_dialog.rs`: Family Types. `editor/formula_cell.rs`: its formula cell's
+  list of suggestions.
 - `editor/temp_hide.rs`: the document's Temporary Hide/Isolate. `editor/views.rs`: its plans and elevations.
   `editor/view_graphics.rs`: each view's graphics for the session: Visibility/Graphics, visual style, Graphic Display
   Options, View Range, Selection Box, Hide in View and Override Graphics.
