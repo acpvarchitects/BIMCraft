@@ -86,14 +86,18 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
 - **Graphics**, **Windows** (View) and **Settings** (Manage): greyed.
 - **Clipboard**, **Modify**, **Measure** (Modify, contextual): Delete; **Move**, **Copy** and **Rotate**, as Revit's: two clicks in
   the view, on points exactly or on the work plane (Move and Copy from the first to the second; Rotate about the selection's
-  centre, square to the work plane, from where the angle starts to where it ends, to the whole degree), then back to Modify,
-  the copies selected (`Definition::move_elements`, `copy_elements`, `rotate_elements`: what is selected with what it is built
+  centre, square to the work plane, from where the angle starts to where it ends, to the whole degree), then back to Modify
+  (Copy with Multiple ticked goes on, copying the copies), the copies selected (`Definition::move_elements`, `copy_elements`, `rotate_elements`: what is selected with what it is built
   on, a line's points, never a point's host; a point hosted on another moves within it, a copied placement point is numbered
   next. A copied line or form brings the points on it, onto its copy; what is drawn on a copied point's plane comes only when
   selected. A copy of a point on a line, a face, an edge or a vertex that isn't copied goes along it (from a vertex, along the
   edges that meet there), to the place nearest where it is put; where that is the original's own place, no copy is made.
   `copy_elements_with` takes Keep host: off, a copy
   on a point or a line that isn't copied is a reference point on the work plane given; one on a form stays on it).
+  A drag from a point or a line with Ctrl copies the selection as Copy's two clicks do, Ctrl as the button comes up deciding between
+  copies and a move, Escape giving it up (`Drag::Copy`).
+  A drag from a point or a line with Ctrl copies the selection as Copy's two clicks do, Ctrl as the button comes up deciding between
+  copies and a move, Escape giving it up (`Drag::Copy`).
   Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
 - **Adaptive Component** (contextual, with points selected): Make Adaptive.
 - **Draw** (contextual, with two points or more selected): Spline Through Points, a spline through them in the order selected

@@ -92,8 +92,14 @@ pub(crate) struct MoveDrag {
     selected: Vec<Picked>,
     /// Whether it copies (Ctrl held) rather than moves: Ctrl as the button comes up decides.
     pub(super) copy: bool,
+    /// In {3D}: the work plane it goes along, and what its points snap to there. None in a plan or an elevation.
+    pub(super) on: Option<super::copy_3d::OnPlane>,
     /// A lone plane of the family's own, pressed with Ctrl: moved, it goes by its own drag, square to itself through its constraints.
     lone: Option<Guid>,
+    /// Whether a copy stays drawn on what its original is (Keep host).
+    pub(super) keep_host: bool,
+    /// How many locks to what isn't copied the copies as they are now let go of.
+    dropped: usize,
 }
 
 impl MoveDrag {
@@ -241,7 +247,10 @@ impl FamilyEditor {
             last: [0.0; 3],
             selected: self.selection.items().to_vec(),
             copy,
+            on: None,
             lone,
+            keep_host: self.views.modify_options.keep_host,
+            dropped: 0,
         }
     }
 
@@ -263,7 +272,7 @@ impl FamilyEditor {
         if !d.iter().all(|v| v.is_finite()) || (drag.copy == copy && d.iter().zip(drag.last).all(|(a, b)| (a - b).abs() < 1e-9)) {
             return Ok(());
         }
-        (drag.last, drag.copy) = (d, copy);
+        (drag.last, drag.copy, drag.dropped) = (d, copy, 0);
         let drag = drag.clone();
         drag.put_back(self);
         // Back where it began: the draft exactly as it was, so the drag leaves nothing to save (a copy there makes none).
@@ -273,8 +282,8 @@ impl FamilyEditor {
         let mut chosen = None;
         let as_it_was = self.family()?;
         let done = if copy {
-            self.copy_picked(&drag.items).and_then(|(moved, selected, origin)| {
-                chosen = Some(selected);
+            self.copy_picked(&drag.items, Some((d, drag.keep_host))).and_then(|(moved, selected, origin, dropped)| {
+                chosen = Some((selected, dropped));
                 // A refusal names what is copied, not its copy, which isn't there once it is refused.
                 self.move_picked(&moved, d, &drag.broken, &Names { family: &as_it_was, origin: &origin })
             })
@@ -306,7 +315,12 @@ impl FamilyEditor {
         match (&done, chosen) {
             (Err(_), _) => drag.put_back(self),
             // The copies selected in place of what they copy.
-            (Ok(()), Some(copies)) => self.selection.apply(&copies, How::Replace),
+            (Ok(()), Some((copies, dropped))) => {
+                self.selection.apply(&copies, How::Replace);
+                if let Some(drag) = self.views.moving.as_mut() {
+                    drag.dropped = dropped;
+                }
+            }
             (Ok(()), None) => {}
         }
         done
@@ -324,10 +338,23 @@ impl FamilyEditor {
         }
     }
 
-    /// Copies of `items` made where they are (`Family::copies`) and added to the draft: what then moves (every copy,
+    /// The drag, or the tool that moves as one, over: what the copies let go of is said.
+    pub(super) fn end_move(&mut self) {
+        if let Some(said) = self.views.moving.take().filter(|d| d.copy).and_then(|d| crate::copying::dropped_said(d.dropped as u64)) {
+            self.views.said = Some(said);
+        }
+    }
+
+    /// Copies of `items` made where they are, to be moved by `to` (the family's axes; none, turned or mirrored instead) with Keep
+    /// host or not (`Family::copies_by`), and added to the draft: what then moves (every copy,
     /// the dimensions that hold constraints among them too), what is selected after (the copies of `items`), and where each
-    /// came from. A form's copy goes right after it, so a void's cuts what its original cuts; the rest go at the end.
-    pub(super) fn copy_picked(&mut self, items: &[Picked]) -> Result<(Vec<Picked>, Vec<Picked>, Origin), String> {
+    /// came from, and how many locks to what isn't copied were dropped. A form's copy goes right after it, so a void's cuts what its original cuts; the rest go at the end.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn copy_picked(
+        &mut self,
+        items: &[Picked],
+        to: Option<([f64; 3], bool)>,
+    ) -> Result<(Vec<Picked>, Vec<Picked>, Origin, usize), String> {
         let f = self.family()?;
         let mut c = Copying::default();
         for p in items {
@@ -342,12 +369,20 @@ impl FamilyEditor {
                 Picked::Dimension(g) => c.dimensions.push(g),
             }
         }
-        let copies = f.copies(&c).map_err(|r| copy_said(&r, &f))?;
+        let made = match to {
+            Some((by, keep_host)) => {
+                c.work_plane = (!keep_host).then(|| self.views.work_plane());
+                f.copies_by(&c, &self.values(), by)
+            }
+            // What is turned or mirrored holds to nothing that stays.
+            None => f.copies(&c).map(|c| (c, 0)),
+        };
+        let (copies, dropped) = made.map_err(|r| copy_said(&r, &f))?;
         let (moved, selected, origin) = self.add_copies(copies, Some(&c));
         if moved.is_empty() {
             return Err(t("Nothing selected here can be copied.").to_string());
         }
-        Ok((moved, selected, origin))
+        Ok((moved, selected, origin, dropped))
     }
 
     /// `copies` added to the draft: what then moves (every copy, the dimensions that hold constraints among them too), what is

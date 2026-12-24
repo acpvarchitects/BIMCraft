@@ -67,10 +67,9 @@ impl BimApp {
         let from: Vec<P2> = self.base().into_iter().collect();
         let mut cursor = raw.map(|q| self.section_snap(m, id, view, hovered, q, &from));
         if let (Some(base), Some(q)) = (self.base(), cursor)
-            && (ui.input(|i| i.modifiers.shift) || self.constrain && matches!(self.tool, Tool::Move(_)))
+            && (ui.input(|i| i.modifiers.shift) || self.constrain && matches!(self.tool, Tool::Move(_) | Tool::Copy(_)))
         {
-            let d = q - base;
-            cursor = Some(base + if d.0.abs() > d.1.abs() { P2(d.0, 0.0) } else { P2(0.0, d.1) });
+            cursor = Some(crate::copying::squared(base, q));
         }
         self.canvas.cursor = cursor;
         // The plan's cached snap/guide belongs to a different coordinate system.
@@ -294,17 +293,9 @@ impl BimApp {
             Tool::Copy(None) => self.tool = Tool::Copy(Some(at)),
             // A copy as far along and up in the model as the view says: a level's only up or down.
             Tool::Copy(Some(base)) if base.dist(at) > 1e-6 => {
-                let Some(plane) = drawing_plane::DrawingPlane::of(&self.session.model, view) else { return };
-                let d = plane.vector(at - base).map(|v| v.round() + 0.0);
-                let m = &self.session.model;
-                let levels = self.selection.iter().all(|id| matches!(m.elements.get(*id), Some(Element::Level(_))));
-                let by = if levels { [0.0, 0.0, d[2]] } else { d };
-                if let Some(made) = self.run("copy", json!({"ids": self.selection, "by": by}))
-                    && !self.multiple
-                {
-                    self.selection =
-                        made["ids"].as_array().map(|a| a.iter().filter_map(serde_json::Value::as_u64).collect()).unwrap_or_default();
-                    self.tool = Tool::Modify;
+                // Multiple: the next copy is of these, from where they went.
+                if self.shift_in_section(view, at - base, true) {
+                    self.tool = if self.multiple { Tool::Copy(Some(at)) } else { Tool::Modify };
                 }
             }
             Tool::Level => {

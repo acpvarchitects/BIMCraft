@@ -66,6 +66,7 @@ mod viewrange;
 pub use gpu::{features_for, limits_for, points_drawn_by};
 mod asset_manager;
 mod coordination;
+mod copying;
 mod graphics;
 mod gridtypes;
 mod groups;
@@ -799,6 +800,10 @@ pub struct BimApp {
     tab_pane: Rect,
     /// A view other than the active one is being drawn: it takes no clicks.
     passive: bool,
+    /// The Ctrl+drag of the selection in a section, an elevation or the 3D view, and what the status bar says of one (`copying.rs`).
+    pub(crate) copy_drag: Option<copying::CopyDrag>,
+    pub(crate) copy_hint: copying::Hint,
+    pub(crate) copy_boxes: Option<copying::Boxes>,
     /// A pick made on a schedule row, applied after every view has drawn, so one frame shows one selection.
     pending_pick: Option<(Vec<Id>, Modifiers)>,
     /// Each schedule row drawn this frame: its rectangle on screen and the elements it lists, so a click in a passive
@@ -1063,6 +1068,8 @@ pub struct BimApp {
     constrain: bool,
     /// Copy places copy after copy from the same base point.
     multiple: bool,
+    /// The Options Bar's Keep host: what is copied stays on what its original is on; off, it goes on the work plane.
+    keep_host: bool,
     /// The Options Bar's Rotate angle, Copy for Rotate and for Mirror, and Offset distance and Copy.
     angle: String,
     rotate_copy: bool,
@@ -2105,6 +2112,9 @@ impl BimApp {
             placements: Vec::new(),
             tab_pane: Rect::NOTHING,
             passive: false,
+            copy_drag: None,
+            copy_hint: copying::Hint::default(),
+            copy_boxes: None,
             pending_pick: None,
             schedule_rows: Vec::new(),
             docking: dock::Docking::default(),
@@ -2250,7 +2260,8 @@ impl BimApp {
             attach_base: false,
             thin: false,
             constrain: false,
-            multiple: false,
+            multiple: true,
+            keep_host: true,
             angle: String::new(),
             rotate_copy: false,
             mirror_copy: true,
@@ -3507,6 +3518,12 @@ impl BimApp {
         }
         if self.orbit.placement_drag_active() && (pressed(Modifiers::SHIFT, Key::Escape) || pressed(Modifiers::NONE, Key::Escape)) {
             self.orbit.cancel_placement_drag();
+            self.status = Status::default();
+            return;
+        }
+        // So does the selection's own drag: the first Escape gives it up, whatever Ctrl or Shift is held.
+        if self.selection_dragged() && ctx.input_mut(|i| i.pointer.primary_down() && i.consume_key(i.modifiers, Key::Escape)) {
+            self.cancel_selection_drag();
             self.status = Status::default();
             return;
         }
@@ -7757,6 +7774,7 @@ impl BimApp {
                 Tool::Copy(_) => {
                     ui.checkbox(&mut self.constrain, t("Constrain"));
                     ui.checkbox(&mut self.multiple, t("Multiple"));
+                    self.keep_host_option(ui);
                 }
                 Tool::Rotate { .. } => self.rotate_options(ui),
                 Tool::RotateNorth { .. } => self.rotate_north_options(ui),
@@ -8073,6 +8091,15 @@ impl BimApp {
             Tool::PatternCorner(None) => return msg!("Click on Bottom Left Corner"),
             Tool::PatternCorner(Some(_)) => return msg!("Click on Top Right Corner"),
             _ => {}
+        }
+        if self.tool == Tool::Modify && matches!(self.sheet, Sheet::Plan(_) | Sheet::Ceiling(_) | Sheet::Section(_) | Sheet::View3D) {
+            match self.copy_hint {
+                copying::Hint::Over => return msg!("Ctrl+drag to copy the selection; release Ctrl to move it instead."),
+                copying::Hint::Copying => {
+                    return msg!("Release to place the copies; release Ctrl first to move instead; Esc cancels.");
+                }
+                copying::Hint::None => {}
+            }
         }
         match (self.sheet, &self.tool) {
             (Sheet::View3D, Tool::Modify) => {

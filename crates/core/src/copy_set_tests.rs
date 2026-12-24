@@ -1295,3 +1295,50 @@ mod on_a_form {
         assert!(copy(&mut d, &on, [-300., -300., 0.], true).is_err(), "nowhere on the form but on the original");
     }
 }
+
+#[test]
+fn a_copy_in_a_section_takes_its_annotation_along_and_up_in_it_and_the_model_as_far() {
+    let mut s = Session::new();
+    // A section along y, so its axes are not the plan's.
+    let w = wall(&mut s, [0.0, 0.0], [0.0, 6000.0]);
+    let view = id_of(&run(&mut s, "section", json!({"start": [3000.0, -1000.0], "end": [3000.0, 7000.0]})));
+    let line = id_of(&run(&mut s, "detail_line", json!({"view": view, "start": [1000.0, 500.0], "end": [2000.0, 500.0]})));
+    let out = run(&mut s, "copy", json!({"view": view, "ids": [w, line], "by": [700.0, 300.0]}));
+    let made = ids(&out);
+    let (cw, cl) = (one_of(&s, &made, "wall"), one_of(&s, &made, "line"));
+    let Some(Element::DetailLine(l)) = s.model.elements.get(cl) else { panic!() };
+    let [a, b] = [l.curve.points()[0], l.curve.points()[1]];
+    assert!(a.dist(crate::geom::P2(1700.0, 800.0)) < 1e-6 && b.dist(crate::geom::P2(2700.0, 800.0)) < 1e-6, "{a:?} {b:?}");
+    let (was, now) = (s.model.wall(w).unwrap().clone(), s.model.wall(cw).unwrap().clone());
+    assert!(now.start.dist(was.start + crate::geom::P2(0.0, 700.0)) < 1e-6, "{:?}", now.start);
+    assert!((s.model.base_z(&now) - s.model.base_z(&was) - 300.0).abs() < 1e-6);
+    // Another view's annotation, a third number, and a plan are refused.
+    let other = id_of(&run(&mut s, "section", json!({"start": [-3000.0, 7000.0], "end": [-3000.0, -1000.0]})));
+    for p in [
+        json!({"view": other, "ids": [line], "by": [1.0, 1.0]}),
+        json!({"view": view, "ids": [line], "by": [1.0, 1.0, 1.0]}),
+        json!({"view": 100000, "ids": [w], "by": [1.0, 1.0]}),
+    ] {
+        assert!(s.execute("copy", &p).is_err(), "{p}");
+    }
+}
+
+#[test]
+fn a_copys_reply_says_which_came_along_unselected() {
+    for way in WAYS {
+        let mut s = Session::new();
+        let (a, b, d) = locked_pair(&mut s);
+        let reply = |s: &mut Session, of: &[Id]| match way {
+            Way::Copy => run(s, "copy", json!({"ids": of, "by": [0.0, 20000.0]})),
+            Way::Paste => {
+                run(s, "copy_to_clipboard", json!({"ids": of, "view": 100000}));
+                run(s, "paste", json!({"view": 100000, "by": [0.0, 40000.0]}))
+            }
+        };
+        let out = reply(&mut s, &[a, b]);
+        assert_eq!((ids(&out).len(), out["along"].as_array().map(Vec::len)), (3, Some(1)), "{way:?}: {out}");
+        // Selected, it isn't along.
+        let out = reply(&mut s, &[a, b, d]);
+        assert!(ids(&out).len() == 3 && out.get("along").is_none(), "{way:?}: {out}");
+    }
+}

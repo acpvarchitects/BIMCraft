@@ -2292,6 +2292,12 @@ impl BimApp {
                 });
                 list.response.labelled_by(l.id);
             }
+            // Copy's Multiple, as the Modify tools' of a family that isn't adaptive.
+            if matches!(ed.modeller.tool, Draw::Move { copy: true, .. }) {
+                ui.separator();
+                ui.checkbox(&mut ed.modeller.multiple, t("Multiple"));
+                crate::copying::keep_host_box(ui, &mut ed.modeller.keep_host);
+            }
             // How deep Create Form extrudes a closed profile.
             if lines {
                 ui.separator();
@@ -2408,12 +2414,12 @@ impl BimApp {
             (Some(_), false) if ed.views.pivoting.is_some() => {
                 msg!("Click the point it turns about: where two planes cross, a line's end, a point of a sketch, or anywhere.")
             }
-            (Some(_), false) if ed.copying() => {
+            (_, false) if ed.copying() => {
                 msg!("Copying the selection: let go to put the copies there, Ctrl let go first to move it instead; Esc gives it up.")
             }
-            (Some(_), false) if ed.moving() => msg!("Moving the selection: let go to put it there; Esc gives the move up."),
-            (Some(_), false) if ed.views.over_selected && ed.views.ctrl => msg!(
-                "Drag with Ctrl to copy what is selected, the copies selected after (a lock to what isn't copied is dropped); let Ctrl go to move it instead."
+            (_, false) if ed.moving() => msg!("Moving the selection: let go to put it there; Esc gives the move up."),
+            (_, false) if ed.views.over_selected && ed.views.ctrl => msg!(
+                "Drag with Ctrl to copy what is selected, the copies selected after (a lock to what isn't copied stays if it still holds); let Ctrl go to move it instead."
             ),
             (Some(_), false) if ed.views.over_selected => msg!(
                 "Drag to move what is selected (what a lock, a label or a formula holds stays, and the move is refused); click to select, Ctrl to add, Shift to take away."
@@ -3315,6 +3321,19 @@ impl BimApp {
         let input = ed.orbit.input(ui, pane, &response, cube_at.left_top(), device);
         let cube = ui.interact(cube_at.union(crate::orbit::Orbit::home_rect(pane)), UiId::new("family-viewcube"), Sense::click());
         let base = Arc::clone(&self.session.model);
+        // The selection dragged with Ctrl (`copy_3d.rs`), first of all: the picture made below is of where it leaves it.
+        ed.keep_3d(ui.ctx().cumulative_pass_nr());
+        if ed.moving()
+            && let Some(cam) = ed.orbit.camera
+        {
+            let mods = crate::canvas::click_modifiers(ui);
+            let down = ui.input(|i| i.pointer.primary_down()) && !response.drag_stopped();
+            let now = response.interact_pointer_pos().or(input.latest);
+            let cam = cam.sized(input.size.0, input.size.1, None);
+            if let Err(e) = ed.drag_copy_3d((&cam, pane), now, crate::copying::copies(mods), mods.shift, down) {
+                self.status = Status { text: e, error: true };
+            }
+        }
         ed.stage_3d(&base);
         let p = ui.painter_at(pane);
         let Some((model, scene_key)) = ed.scene3d.as_ref().map(|s| (Arc::clone(&s.model), s.key)) else {
@@ -3429,7 +3448,6 @@ impl BimApp {
         }
         // A selected form's handles, where the view shows them as the hand found it: a press on one holds it, and the
         // drag is the handle's, not the view's.
-        ed.keep_3d(ui.ctx().cumulative_pass_nr());
         let before = on_pane(cam, [w, h], pane);
         let handles = ed.handles_3d_on(&before, &cam);
         let on_handle = |p: egui::Pos2| {
@@ -3438,7 +3456,9 @@ impl BimApp {
                 .filter(|(at, ..)| at.distance(p) <= super::handles3d::REACH)
                 .min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p)))
         };
+        ed.views.ctrl = crate::copying::copies(crate::canvas::click_modifiers(ui));
         if response.drag_started_by(egui::PointerButton::Primary)
+            && !(ed.views.ctrl && ed.free_selection())
             && !ed.sketching()
             && let Some(press) = ui.input(|i| i.pointer.press_origin()).filter(|p| !crate::orbit::Orbit::on_cube(pane, *p))
             && let Some((from, per_mm, h)) = on_handle(press)
@@ -3449,6 +3469,26 @@ impl BimApp {
         }
         // While sketching, a drag from a picked line's end drags it rather than turn the view.
         let gripped = ed.sketch.as_ref().is_some_and(|s| s.sketch.drag.is_some()) || ed.holding_3d();
+        // With Ctrl, a drag from what a click there would select copies the selection, that added to it, a handle over it or not:
+        // the End's arrow stands at the middle of the top of what is selected.
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && ed.views.ctrl
+            && !gripped
+            && !input.orbit
+            && !input.alt
+            && accepts_input
+            && ed.free_selection()
+            && let Some(press) = ui.input(|i| i.pointer.press_origin()).filter(|p| !crate::orbit::Orbit::on_cube(pane, *p))
+        {
+            let under = ed.orbit.hit(&input, &cam, press).and_then(|hit| ed.scene3d.as_ref()?.part.get(&hit.id).copied());
+            let hit = super::connector_marks::pick(&ed.connector_marks(), &before, press).map(Picked::Connector).or(under.map(picked_3d));
+            if let Some(hit) = hit
+                && let Err(e) = ed.begin_copy_3d(hit, (&cam, pane), press, ui.ctx().cumulative_pass_nr())
+            {
+                self.status = Status { text: e, error: true };
+            }
+        }
+        let gripped = gripped || ed.moving();
         let quick = self.canvas.quick();
         let nav = ed.orbit.navigate(ui, &response, &input, cam, gripped, false, quick, fresh.then_some(&*scene));
         let cam = nav.cam;
@@ -3556,6 +3596,7 @@ impl BimApp {
                 Some(Picked::Connector(i)) => Some(i),
                 _ => None,
             };
+            ed.views.over_selected = lit.is_some_and(|p| ed.selection.contains(p));
             ed.views.hover3d = hover.filter(|_| ed.connector_hover.is_none()).map(|p| (p, cam, part_3d(lit)));
 
             // A quick press can precede a hover frame, or arrive at a new point. A cycled entry applies only to the same hits.

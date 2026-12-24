@@ -8165,6 +8165,19 @@ impl Image {
         seen.into_iter().filter(|(_, (all, any))| if crossing { *any } else { *all }).map(|(id, _)| id).collect()
     }
 
+    /// The box of the picture round what it shows of each element of `ids`, its least corner and its greatest, in the view points
+    /// [`in_box`](Self::in_box) takes: none for one it shows nothing of.
+    pub fn boxes(&self, ids: &BTreeSet<Id>) -> BTreeMap<Id, [(f64, f64); 2]> {
+        let mut out: BTreeMap<Id, [(f64, f64); 2]> = BTreeMap::new();
+        for (k, t) in self.hit.iter().enumerate() {
+            let Some(id) = self.owners.get(*t as usize).filter(|id| ids.contains(id)) else { continue };
+            let (x, y) = self.view_at(k);
+            let [lo, hi] = out.entry(*id).or_insert([(x, y); 2]);
+            (*lo, *hi) = ((lo.0.min(x), lo.1.min(y)), (hi.0.max(x), hi.1.max(y)));
+        }
+        out
+    }
+
     /// Every element the picture shows.
     pub fn shows(&self) -> BTreeSet<Id> {
         self.hit.iter().filter_map(|t| self.owners.get(*t as usize).copied()).filter(|id| !crate::link::is_linked(*id)).collect()

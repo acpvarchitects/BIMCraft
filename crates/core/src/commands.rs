@@ -2961,16 +2961,17 @@ pub static ALL: &[Command] = &[
         "copy",
         msg!("Copy"),
         &["CO"],
-        "{ids: [id,…], by: [dx, dy] | [dx, dy, dz], keep_host?, work_plane?} copies elements, with the doors and windows of \
+        "{ids: [id,…], by: [dx, dy] | [dx, dy, dz], view?, keep_host?, work_plane?} copies elements, with the doors and windows of \
          copied walls, `dz` mm higher \
          (lower, below none) as `move` raises them; a level is copied only up or down, as a new level that much higher, named \
-         after it. What points at an element copied with it points at the copy (a wall attached to a roof, a join, a room's \
+         after it. With a section or an elevation as `view`, `by` is [along, up] in it: its own annotation is copied in its \
+         drawing coordinates, model elements as far in the model. What points at an element copied with it points at the copy (a wall attached to a roof, a join, a room's \
          finishes), at one that isn't copied, the original. Their locks, EQ dimensions, tags and plan spots come along unselected \
          (not straight up or down, where they would be drawn over the originals'); \
          a lock or an EQ to what isn't copied only where it still holds, so no original moves: `dropped` counts the others. \
          `keep_host` false takes a copy of a component on a reference plane off it, onto `work_plane` (a reference plane) or, \
          with none, its level; one on a face stays on it, and a door, a window or a railing in its host. Returns the copies' \
-         `ids`, and `dropped` when any were",
+         `ids`, `along` (those among them that came along unselected) and `dropped`, each when there are any",
         copy,
     ),
     other(
@@ -3009,7 +3010,7 @@ pub static ALL: &[Command] = &[
          in the model; between others, its place in the view. A door or window copied without its wall goes into a wall there; \
          a tag, a dimension or a railing without what it names, measures or follows is left out, but in the project it was copied \
          from it keeps the original. The locks and tags of what is pasted come along as with `copy`, which also says what \
-         `keep_host` and `work_plane` do. Returns {ids, left_out}, and `dropped` as `copy` does",
+         `keep_host` and `work_plane` do. Returns {ids, left_out}, and `along` and `dropped` as `copy` does",
         paste,
     ),
     edit(
@@ -27095,13 +27096,17 @@ fn relocate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion, end: Option<bool>
 /// Copies of elements taken by `mo`, with the doors and windows of copied walls; the copies' ids.
 /// Copied dimensions and tags go onto the copies of what they measure and name, where there are.
 fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
-    let made = duplicate_with(c, s, ids, mo, false, &crate::copy_set::CopyOpts::default())?;
+    let made = duplicate_with(c, s, ids, mo, None, false, &crate::copy_set::CopyOpts::default())?;
     Ok(copied_json(&made))
 }
 
-/// A copy's reply: the copies' ids, and, where any were, how many constraints to what wasn't copied were dropped.
+/// A copy's reply: the copies' ids, and, where there are any, those that came along unselected and how many constraints to what
+/// wasn't copied were dropped.
 fn copied_json(made: &crate::copy_set::CopySet) -> Value {
     let mut out = json!({"ids": made.ids});
+    if !made.along.is_empty() {
+        out["along"] = json!(made.along);
+    }
     if made.dropped > 0 {
         out["dropped"] = json!(made.dropped);
     }
@@ -27109,12 +27114,14 @@ fn copied_json(made: &crate::copy_set::CopySet) -> Value {
 }
 
 /// [`duplicate`], with `opts`: the copies, their relations re-pointed by [`crate::copy_set::repoint`]. `over`: they go straight
-/// up or down, so in plan they are where the originals are, and what is drawn there of these isn't drawn over itself.
+/// up or down, so in plan they are where the originals are, and what is drawn there of these isn't drawn over itself. `drawn`:
+/// the section or the elevation they are copied in, and how what is drawn in it goes, in its own (along, up).
 pub(crate) fn duplicate_with(
     c: &str,
     s: &mut Session,
     ids: &[Id],
     mo: &Motion,
+    drawn: Option<(Guid, &Motion)>,
     over: bool,
     opts: &crate::copy_set::CopyOpts,
 ) -> Result<crate::copy_set::CopySet, String> {
@@ -27147,12 +27154,16 @@ pub(crate) fn duplicate_with(
     let hosts_copied = copying_guids.clone();
     let panel = |e: &Element| matches!(e, Element::Wall(Wall { panel_of: Some(q), .. }) if hosts_copied.contains(&q.host));
     copying_guids.extend(m.elements.iter().filter(|(_, e)| panel(e)).map(|(id, _)| m.guid(*id)));
-    let mut heads: BTreeMap<Id, P2> = tag_heads(m, ids, mo).into_iter().collect();
+    let motion = |id: Id| match drawn {
+        Some((view, own)) if m.elements.get(id).and_then(|e| m.annotation_plan(e)) == Some(view) => own,
+        _ => mo,
+    };
+    let mut heads: BTreeMap<Id, P2> = ids.iter().flat_map(|id| tag_heads(m, &[*id], motion(*id))).collect();
     let mut copies = Vec::new();
     // Dimensions and tags, copied last: they may refer to copies.
     let mut notes = Vec::new();
     for &id in ids {
-        match transformed(c, m, id, mo, &copying)? {
+        match transformed(c, m, id, motion(id), &copying)? {
             // A copied wall brings its doors and windows, a stair or a ramp its railings; see below.
             Element::Door(o) | Element::Window(o) if copying_guids.contains(&o.host) => {}
             Element::Railing(Railing { host: Some(h), .. }) if copying_guids.contains(&h) => {}
@@ -27242,6 +27253,7 @@ pub(crate) fn duplicate_with(
     let mut dims = BTreeMap::new();
     let m = s.model_mut();
     let mut made = Vec::new();
+    let mut unselected = Vec::new();
     // Each copied element's copy.
     let mut hosts = BTreeMap::new();
     for (from, mut e) in copies.into_iter().chain(hosted).chain(on_faces) {
@@ -27322,6 +27334,9 @@ pub(crate) fn duplicate_with(
         if let Some(was) = was.get(&from) {
             dims.insert(id, was.clone());
         }
+        if along.contains(&from) {
+            unselected.push(id);
+        }
         made.push(id);
     }
     // What the copies point at: the copies where both ends are copied (a wall attached to a roof copied with it, a join), else
@@ -27338,7 +27353,8 @@ pub(crate) fn duplicate_with(
     for (from, to) in groups {
         crate::groups::commands::copy_own(m, from, to).map_err(|e| bad(c, e))?;
     }
-    Ok(crate::copy_set::CopySet { ids: made, dropped })
+    unselected.retain(|id| made.contains(id));
+    Ok(crate::copy_set::CopySet { ids: made, along: unselected, dropped })
 }
 
 fn align_element(s: &mut Session, p: &Value) -> R {
@@ -28073,7 +28089,28 @@ fn move_elements(s: &mut Session, p: &Value) -> R {
 fn copy(s: &mut Session, p: &Value) -> R {
     let c = "copy";
     let ids = ids_param(c, &s.model, p)?;
-    let (by, dz) = shift_param(c, p)?;
+    let (mut by, mut dz) = shift_param(c, p)?;
+    // In a section or an elevation, `by` is along it and up: what is drawn in it goes so in its own coordinates, the rest as far
+    // in the model.
+    let mut drawn = None;
+    if !absent(p.get("view")) {
+        let view = view_param(c, &s.model, p, false)?;
+        let plane = crate::drawing_plane::DrawingPlane::of(&s.model, view)
+            .filter(|_| s.model.section_geometry(view).is_some())
+            .ok_or_else(|| bad(c, "`view` is a section or an elevation, `by` in it [along, up]: in a plan, give no `view`"))?;
+        if matches!(p.get("by"), Some(Value::Array(a)) if a.len() == 3) {
+            return Err(bad(c, "`by` in a `view` is [along, up]"));
+        }
+        let view = s.model.guid(view);
+        if let Some(id) =
+            ids.iter().find(|id| s.model.elements.get(**id).and_then(|e| s.model.annotation_plan(e)).is_some_and(|own| own != view))
+        {
+            return Err(bad(c, format!("annotation {id} belongs to another view")));
+        }
+        let in_model = plane.vector(by).map(|v| (v * 1e3).round() / 1e3 + 0.0);
+        drawn = Some((view, by));
+        (by, dz) = (P2(in_model[0], in_model[1]), in_model[2]);
+    }
     // A level copied is a new level as far above or below it.
     let (levels, ids) = levels_apart(&s.model, &ids);
     if !levels.is_empty() && (by.length() > TOL || dz == 0.0) {
@@ -28092,7 +28129,10 @@ fn copy(s: &mut Session, p: &Value) -> R {
     }
     let opts = copy_opts(c, &s.model, p)?;
     let over = dz != 0.0 && by.length() <= TOL;
-    let copied = duplicate_with(c, s, &ids, &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, over, &opts)?;
+    let own_by = drawn.map_or(by, |(_, own)| own);
+    let own = Motion { map: &|q| micron(q + own_by), slide: Some(own_by), mirror: false };
+    let drawn = drawn.map(|(view, _)| (view, &own));
+    let copied = duplicate_with(c, s, &ids, &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, drawn, over, &opts)?;
     let mut out = copied_json(&copied);
     let copies = copied.ids;
     lift(c, s, &copies, dz)?;
@@ -28244,6 +28284,9 @@ fn paste(s: &mut Session, p: &Value) -> R {
     let opts = copy_opts(c, &s.model, p)?;
     let made = crate::clipboard::paste_with(s.model_mut(), &clip, &mode, view, &opts).map_err(|e| bad(c, e))?;
     let mut out = json!({"ids": made.ids, "left_out": made.left_out});
+    if !made.along.is_empty() {
+        out["along"] = json!(made.along);
+    }
     if made.dropped > 0 {
         out["dropped"] = json!(made.dropped);
     }

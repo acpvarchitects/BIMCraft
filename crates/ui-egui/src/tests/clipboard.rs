@@ -191,6 +191,22 @@ fn ctrl_c_then_ctrl_v_pastes_what_is_selected_where_it_is_clicked() {
 }
 
 #[test]
+fn a_paste_selects_and_counts_what_was_copied_not_the_lock_that_came_along() {
+    let mut h = app("wall {\"points\": [[1000,0],[1000,2000]]}\nwall {\"points\": [[3000,0],[3000,2000]]}");
+    let w = ids(&h, "wall");
+    let d = h.state_mut().run("dimension", json!({"refs": [{"id": w[0]}, {"id": w[1]}], "at": [2000, 500]})).unwrap()["id"].clone();
+    h.state_mut().run("dimension_constraint", json!({"id": d, "locked": [0]})).unwrap();
+    h.state_mut().selection = w;
+    h.run();
+    let text = ctrl_c(&mut h);
+    ctrl_v(&mut h, &text);
+    click(&mut h, P2(6000.0, 3500.0));
+    assert_eq!((walls(&h), ids(&h, "dimension").len()), (4, 2), "{}", h.state().status.text);
+    assert_eq!(h.state().status.text, "Pasted 2 elements.");
+    assert_eq!(h.state().selection, ids(&h, "wall")[2..], "the walls");
+}
+
+#[test]
 fn ctrl_x_takes_the_selection_away_and_ctrl_v_brings_it_back_by_hand() {
     let mut h = app(BOX);
     click(&mut h, P2(4000.0, 0.0));

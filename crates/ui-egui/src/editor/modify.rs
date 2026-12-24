@@ -183,6 +183,8 @@ impl Tool {
 pub(crate) struct Options {
     pub(crate) constrain: bool,
     pub(crate) multiple: bool,
+    /// Move's Keep host as it copies: each copy stays drawn on what its original is; off, it goes onto the work plane.
+    pub(crate) keep_host: bool,
     pub(crate) rotate_copy: bool,
     pub(crate) angle: String,
     pub(crate) mirror_copy: bool,
@@ -198,7 +200,8 @@ impl Default for Options {
     fn default() -> Options {
         Options {
             constrain: false,
-            multiple: false,
+            multiple: true,
+            keep_host: true,
             rotate_copy: false,
             angle: String::new(),
             mirror_copy: true,
@@ -273,7 +276,7 @@ impl Space {
     }
 
     /// Where a point of the family's stands on the plane, and how far off it, along what the plane faces.
-    fn coords(&self, p: [f64; 3]) -> (P2, f64) {
+    pub(super) fn coords(&self, p: [f64; 3]) -> (P2, f64) {
         let d: [f64; 3] = std::array::from_fn(|k| p[k] - self.origin[k]);
         let dot = |a: [f64; 3]| d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
         (P2(dot(self.across), dot(self.up)), dot(self.toward()))
@@ -394,7 +397,7 @@ fn lit_reference(painter: &egui::Painter, cam: &bimcraft_core::view3d::Camera, k
 pub(crate) const PADLOCK_3D: (f32, f32) = (16.0, -16.0);
 
 /// How far from a reference, in pixels, a pick in {3D} takes it.
-const PICK_REACH: f32 = 6.0;
+pub(super) const PICK_REACH: f32 = 6.0;
 
 /// The turn from `from` to `to` about `centre`, degrees counter-clockwise, snapped to the Snaps' angle as the project's Rotate.
 fn turn(centre: P2, from: P2, to: P2, snaps: &bimcraft_core::snap::Snaps) -> f64 {
@@ -525,6 +528,7 @@ pub(crate) fn options_bar(ui: &mut Ui, o: &mut Options, tool: &mut Tool, units: 
             ui.checkbox(&mut o.constrain, t("Constrain"));
             if *copy {
                 ui.checkbox(&mut o.multiple, t("Multiple"));
+                crate::copying::keep_host_box(ui, &mut o.keep_host);
             }
         }
         Tool::Rotate { placing, .. } => {
@@ -697,8 +701,19 @@ impl FamilyEditor {
     }
 
     /// {3D}'s work plane: where a Modify tool's clicks land there.
-    fn work_frame_3d(&self) -> Result<bimcraft_core::family::Frame, String> {
+    pub(super) fn work_frame_3d(&self) -> Result<bimcraft_core::family::Frame, String> {
         self.plane_set().frame(&self.views.work_plane())
+    }
+
+    /// What of the selection an edit in {3D} takes: what a plan would, but a form the view hides (Hide Elements, Temporary
+    /// Hide/Isolate), which stays where it is.
+    pub(super) fn taken_in_3d(&self) -> Vec<Picked> {
+        let out_of_view = self.forms_out_of_view();
+        let shown = |p: &Picked| match p {
+            Picked::Form(i) => self.form_guid(*i).is_none_or(|g| !out_of_view.contains(&g)),
+            _ => true,
+        };
+        self.selection.items().iter().copied().filter(shown).collect()
     }
 
     /// A Modify tool in hand in {3D}: its clicks land on the view's work plane, whose frame is the tool's space as
@@ -750,31 +765,8 @@ impl FamilyEditor {
             let (x, y, _) = cam.project(p);
             (x.is_finite() && y.is_finite()).then(|| pane.min + egui::vec2(x as f32 * sx, y as f32 * sy))
         };
-        // How squarely the view looks at the plane: within two degrees of edge on, a click would land far off along it.
-        let facing = {
-            let (a, e) = (cam.azimuth.to_radians(), cam.elevation.to_radians());
-            let back = [e.cos() * a.cos(), e.cos() * a.sin(), e.sin()];
-            (back[0] * frame.z[0] + back[1] * frame.z[1] + back[2] * frame.z[2]).abs()
-        };
-        let edge_on = cam.lens.is_none() && facing < 2.0_f64.to_radians().sin();
         // The point of the plane under a point of the screen, or why there is none.
-        let at = |p: Pos2| -> Result<P2, &'static str> {
-            if edge_on {
-                return Err(msg!("The work plane is seen edge on from here: turn the view, or set another work plane."));
-            }
-            let px = (f64::from((p.x - pane.min.x) / sx), f64::from((p.y - pane.min.y) / sy));
-            let Some(q) = cam.on(px, frame.origin, frame.z) else {
-                // In perspective, over the plane's horizon: the plane isn't there.
-                return Err(match cam.lens {
-                    Some(_) => msg!("The work plane doesn't reach there: click where the plane shows."),
-                    None => msg!("The work plane is seen edge on from here: turn the view, or set another work plane."),
-                });
-            };
-            if !q.iter().all(|v| v.is_finite() && v.abs() <= bimcraft_core::model::MAX_COORD) {
-                return Err(msg!("That point of the work plane is too far off: click nearer the family, or turn the view."));
-            }
-            Ok(space.coords(q).0)
-        };
+        let at = |p: Pos2| super::copy_3d::on_plane(cam, &frame, (f64::from((p.x - pane.min.x) / sx), f64::from((p.y - pane.min.y) / sy)));
         // The point snapped on the plane to what the view shows crossing it, as a plan's is; Offset's is the side
         // clicked, as clicked.
         let traces = self.traces_3d();
@@ -785,19 +777,7 @@ impl FamilyEditor {
             let reach = at(p + egui::vec2(PICK_REACH, 0.0)).map(|r| r.dist(q)).ok().filter(|r| r.is_finite()).unwrap_or(0.0);
             Ok(if offsetting { q } else { bimcraft_core::snap::on_traces(q, &traces, reach, &snaps) })
         };
-        // What of the selection the tool takes: what a plan would, but a form the view hides (Hide Elements, Temporary
-        // Hide/Isolate), which stays where it is.
-        let out_of_view = self.forms_out_of_view();
-        let shown: Vec<Picked> = self
-            .selection
-            .items()
-            .iter()
-            .copied()
-            .filter(|p| match p {
-                Picked::Form(i) => self.form_guid(*i).is_none_or(|g| !out_of_view.contains(&g)),
-                _ => true,
-            })
-            .collect();
+        let shown = self.taken_in_3d();
         // What the tool takes, as the plane has it: each form's box, and each plane's and line's two ends. Worked out once
         // for the draft, the selection and the plane, not as the pointer moves.
         let key = self.family().ok().map(|f| {
@@ -1153,7 +1133,7 @@ impl FamilyEditor {
     /// What a Modify tool's point snaps to on {3D}'s work plane: `Family::work_plane_traces`, sized as the view draws the
     /// family, with neither what Temporary Hide/Isolate nor what the view hides for good; found again only when the family,
     /// its values, the plane or what is hidden changes.
-    fn traces_3d(&mut self) -> Traces {
+    pub(super) fn traces_3d(&mut self) -> Traces {
         let Ok(f) = self.family() else { return Default::default() };
         let values = self.values();
         let host = self.views.work_plane();
@@ -1266,19 +1246,20 @@ impl FamilyEditor {
         self.selection.items().iter().copied().filter(|p| self.holds(*p) && shown.contains(p)).collect()
     }
 
-    /// Move or Copy by two clicks (`d`, the family's axes), as the drag moves or copies (`drag_move.rs`); `seen`, the pass the
+    /// Move, or Copy (`copy`, with Keep host or not), by two clicks (`d`, the family's axes), as the drag moves or copies (`drag_move.rs`); `seen`, the pass the
     /// view was drawn in.
     fn shift_taken(
         &mut self,
         shown: &[Picked],
         d: [f64; 3],
-        copy: bool,
+        copy: Option<bool>,
         (which, view, seen): (Which, bimcraft_core::render::View, u64),
     ) -> Result<(), String> {
-        let drag = self.move_drag((P2(0.0, 0.0), view, which, seen), shown, copy, None);
+        let mut drag = self.move_drag((P2(0.0, 0.0), view, which, seen), shown, copy.is_some(), None);
+        drag.keep_host = copy.unwrap_or(true);
         self.views.moving = Some(drag);
-        let done = self.drag_move_to(d, copy);
-        self.views.moving = None;
+        let done = self.drag_move_to(d, copy.is_some());
+        self.end_move();
         done
     }
 
@@ -1307,7 +1288,7 @@ impl FamilyEditor {
         as_it_was: &Family,
     ) -> Result<(), Refused> {
         let (moved, chosen, origin) = if copy {
-            let (moved, selected, origin) = self.copy_picked(items)?;
+            let (moved, selected, origin) = self.copy_picked(items, None).map(|(moved, selected, origin, _)| (moved, selected, origin))?;
             (moved, Some(selected), origin)
         } else {
             (items.to_vec(), None, Origin::default())
@@ -1454,7 +1435,7 @@ impl FamilyEditor {
                     return Some(t("Nothing selected is shown in this view.").to_string());
                 }
                 let d = space.vector(super::drag_move::delta(a, q, shift || o.constrain));
-                let done = self.shift_taken(shown, d, copy, (which, view, seen));
+                let done = self.shift_taken(shown, d, copy.then_some(o.keep_host), (which, view, seen));
                 match done {
                     Ok(()) if copy && o.multiple => {
                         // The next copy from here, of the copies just made (as copies of the originals, a step further).
@@ -1513,7 +1494,7 @@ impl FamilyEditor {
                 let d = space.vector(n * distance);
                 let selected = self.selection.items().to_vec();
                 self.selection.apply(&[hit], How::Replace);
-                if let Err(e) = self.shift_taken(&[hit], d, o.offset_copy, (which, view, seen)) {
+                if let Err(e) = self.shift_taken(&[hit], d, o.offset_copy.then_some(true), (which, view, seen)) {
                     self.selection.apply(&selected, How::Replace);
                     return Some(e);
                 }

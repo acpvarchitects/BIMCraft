@@ -279,6 +279,27 @@ fn a_section_box_leaves_out_the_levels_it_doesnt_reach() {
     assert!(shown.contains(&levels[0]) && !shown.contains(&levels[1]), "Level 2, at 3 m, is above the box");
 }
 
+#[test]
+fn a_picture_says_the_box_it_shows_an_element_in() {
+    let mut s = Session::new();
+    let a = run(&mut s, "column", json!({"at": [0, 0], "height": 2000}))["id"].as_u64().unwrap();
+    let b = run(&mut s, "column", json!({"at": [4000, 0], "height": 2000}))["id"].as_u64().unwrap();
+    let cam = Scene::new(&s.model).fit(AZIMUTH, ELEVATION, 320, 240);
+    let image = picture(&s, &cam);
+    let of = |ids: &[u64]| image.boxes(&ids.iter().copied().collect());
+    let boxes = of(&[a, b]);
+    assert_eq!(boxes.len(), 2);
+    for id in [a, b] {
+        let [lo, hi] = boxes[&id];
+        assert!(hi.1 - lo.1 > hi.0 - lo.0, "taller than wide: {lo:?} {hi:?}");
+        // The whole of it is in that box, and in none a few points smaller.
+        assert!(image.in_box((lo.0 - 1.0, lo.1 - 1.0), (hi.0 + 1.0, hi.1 + 1.0), false).contains(&id));
+        assert!(!image.in_box((lo.0 + 3.0, lo.1), hi, false).contains(&id));
+    }
+    assert_eq!(of(&[a]).keys().collect::<Vec<_>>(), [&a], "only what is asked for");
+    assert!(of(&[999_999]).is_empty());
+}
+
 // ---------- plans that follow the box ----------
 
 use crate::render;

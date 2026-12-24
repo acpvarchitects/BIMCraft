@@ -10,7 +10,7 @@ use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::{self, Rgb, View};
 use bimcraft_core::view3d::{Image, MAX_SIDE};
-use egui::{Color32, ColorImage, Context, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2};
+use egui::{Color32, ColorImage, Context, PointerButton, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2};
 use serde_json::json;
 
 use crate::canvas::{PICK, Place, click_modifiers, color, paint};
@@ -48,7 +48,7 @@ pub struct Cut {
     /// How many times the picture went into the texture, its paper in the canvas's colour.
     #[cfg(test)]
     pub(crate) uploads: usize,
-    image: Option<Arc<Image>>,
+    pub(crate) image: Option<Arc<Image>>,
     texture: Option<TextureHandle>,
     shown: Option<Shot>,
     grid_background: bool,
@@ -659,6 +659,20 @@ impl BimApp {
         p.extend(callout);
         // A drag draws a selection box: it takes what the drawing over the picture has in it, and
         // what the picture shows.
+        // But with Ctrl from an element: the selection's copy, that element added to it.
+        let grabbing = response.drag_started_by(PointerButton::Primary)
+            && self.tool == Tool::Modify
+            && crate::copying::copies(click_modifiers(ui))
+            && self.cut.shown.as_ref().is_some_and(|(m, v, ..)| *v == id && Arc::ptr_eq(m, &model))
+            && self.sketch.is_none()
+            && !picking
+            && !self.canvas.gripped();
+        let from = ui.input(|i| i.pointer.press_origin()).filter(|_| grabbing).map(|o| (o.x - rect.min.x, o.y - rect.min.y));
+        let pressed = from.and_then(|o| pick(&self.cut, &d, o));
+        let pressed = pressed.and_then(|h| self.group_picks(&model, &[h], true).first().copied());
+        let copying = self.section_copy_drag(ui, &response, (rect, view, id), pressed, hovered);
+        let over = hovered.and_then(|h| self.group_picks(&model, &[h], true).first().copied());
+        self.hint_copy(ui, over, copying);
         let held = self.cut.image.take();
         let image = held.as_ref().filter(|_| displaying);
         let inside = |a: (f32, f32), b: (f32, f32), crossing: bool| {
@@ -677,7 +691,7 @@ impl BimApp {
             .zip(render::section_camera(&model, id, view))
             .map(|(surface, (cam, _))| crate::sketch3d::Plane { cam, rect, ppp: 1.0, surface });
         let gripped = self.sketch3d_grab(ui, &response, profile);
-        let boxed = if gripped { Vec::new() } else { self.drag_box(ui, &response, rect, shown, inside) };
+        let boxed = if gripped || copying { Vec::new() } else { self.drag_box(ui, &response, rect, shown, inside) };
         self.cut.image = held;
         p.extend(boxed);
         p.extend(datum);
@@ -746,7 +760,11 @@ impl BimApp {
         // Only edit through the model generation being displayed. A stale picture must never
         // lend a reference to geometry from a newer snapshot.
         let fresh = self.cut.shown.as_ref().is_some_and(|(m, v, ..)| *v == id && Arc::ptr_eq(m, &model));
-        if self.vertical_tools(ui, &p, rect, view, id, local, clicked.filter(|_| fresh), hovered) {
+        let edits = self.vertical_tools(ui, &p, rect, view, id, local, clicked.filter(|_| fresh), hovered);
+        // What is moved or copied, as it will stand.
+        let pixel = |(x, y): (f64, f64)| place.pos(((x / source_ppp[0]) as f32, (y / source_ppp[1]) as f32));
+        self.paint_section_ghost(&p, (&view, place), &d, displaying, &pixel);
+        if edits {
             self.context_menu(&response);
             self.nav_bar(ui, rect, id);
             return;

@@ -339,11 +339,14 @@ impl FamilyEditor {
         if self.views.drag3d.as_ref().is_some_and(|d| d.seen + 1 < pass)
             || self.views.edge_drag.as_ref().is_some_and(|d| d.which.is_some())
             || self.views.end_drag.is_some()
-            || self.views.moving.is_some()
+            || self.views.moving.as_ref().is_some_and(|d| d.on.is_none() || d.seen + 1 < pass)
         {
             self.cancel_drags();
         }
         if let Some(d) = self.views.drag3d.as_mut() {
+            d.seen = pass;
+        }
+        if let Some(d) = self.views.moving.as_mut() {
             d.seen = pass;
         }
     }

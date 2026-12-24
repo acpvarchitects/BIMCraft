@@ -73,8 +73,39 @@ enum Drag {
     Plane(String, P3, Frame),
     /// A point dragged along a gizmo axis: which, where the drag began, and where the point was then.
     Axis(String, usize, Pos2, P3),
+    /// The selection copied with Ctrl held, moved without: what it had been before the press, and the way it goes.
+    Copy(Vec<String>, Way),
     /// A selection box, from where the drag began: left to right a window, right to left a crossing.
     Box(Pos2),
+}
+
+/// The way of a [`Drag::Copy`]: from where it began, along the work plane's axes, by how much now. The pointer is read through the
+/// view as it was then (`cam`, filling `rect`): what the press selects may bring up a ribbon tab that moves it.
+#[derive(Clone, Debug)]
+struct Way {
+    start: P3,
+    frame: Frame,
+    by: P3,
+    cam: Camera,
+    rect: Rect,
+}
+
+impl Way {
+    /// To `to`, a point's own place or one of the plane through the start; with Shift square to it.
+    fn go(&mut self, to: P3, shift: bool) {
+        let mut to = to;
+        if shift {
+            let (from, local) = (self.frame.inverse_point(self.start), self.frame.inverse_point(to));
+            let p2 = |p: P3| bimcraft_core::geom::P2(p[0], p[1]);
+            let (p, _) = bimcraft_core::snap::orthogonal_step(p2(from), p2(local));
+            to = self.frame.point([p.0, p.1, from[2]]);
+        }
+        self.by = std::array::from_fn(|i| to[i] - self.start[i]);
+    }
+
+    fn moves(&self) -> bool {
+        self.by.iter().any(|v| v.abs() > 1e-6)
+    }
 }
 
 /// The modelling view between frames.
@@ -96,6 +127,13 @@ pub(crate) struct Modeller {
     pub(crate) depth: f64,
     /// Where Point Element and Line draw: Revit's Placement Plane, Ref. Level to begin with.
     pub(crate) work_plane: WorkPlane,
+    /// The Options Bar's Multiple: Copy goes on after a copy, copying the copies from where they went.
+    pub(crate) multiple: bool,
+    /// The Options Bar's Keep host: a copy on a point or a line not copied stays on it; off, it goes on the work plane.
+    pub(crate) keep_host: bool,
+    /// What the view last showed of a copy under way: the family with it, and the copies.
+    #[cfg(test)]
+    pub(crate) ahead: Option<(Definition, Vec<String>)>,
     /// Placement Plane's Pick: the next click in the view picks the plane under it.
     pub(crate) picking_plane: bool,
     /// Work Plane > Show: the work plane drawn, tinted, with a grid on it.
@@ -131,6 +169,10 @@ impl Default for Modeller {
             nav: Orbit::named("adaptive-view"),
             depth: 300.,
             work_plane: WorkPlane::default(),
+            multiple: true,
+            keep_host: true,
+            #[cfg(test)]
+            ahead: None,
             picking_plane: false,
             show_work_plane: false,
         }
@@ -272,6 +314,9 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
     if m.picking_plane {
         return msg!("Pick a plane: one of a point's planes, the level or a reference plane; Escape gives up.");
     }
+    if matches!(m.drag, Some(Drag::Copy(..))) {
+        return msg!("Copying the selection: let go to put the copies there, Ctrl let go first to move it instead; Esc gives it up.");
+    }
     match &m.tool {
         Draw::Modify => msg!(
             "Click to select, Tab for what's underneath, Ctrl adds; box: left to right inside, right to left touching; drag a point or arrow to move; Shift+middle orbits."
@@ -281,6 +326,9 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
         Draw::Line(_) => msg!("Click the next point; the first again closes the profile; Enter or Escape finishes it open."),
         Draw::Move { from: None, copy: false } => msg!("Move: click the point to move from."),
         Draw::Move { from: None, copy: true } => msg!("Copy: click the point to copy from."),
+        Draw::Move { copy: true, .. } if m.multiple => {
+            msg!("Copy: click where each copy goes (Multiple is on: one more copy each click). Esc stops.")
+        }
         Draw::Move { .. } => msg!("Click where it goes."),
         Draw::Rotate { start: None, .. } => msg!("Rotate: click where the angle starts, about the centre shown."),
         Draw::Rotate { .. } => msg!("Click where the angle ends."),
@@ -347,31 +395,85 @@ fn snap(picked: Option<Picked>, on_plane: Option<P3>, m: &Modeller, r: &Evaluati
     Snap { picked, position: constrained.or(raw), constrained }
 }
 
+/// How something is copied: Keep host, and with it off the reference plane drawn on (a point's plane is none).
+#[derive(Clone, Copy)]
+struct Keep {
+    host: bool,
+    plane: Option<bimcraft_core::family::PlaneRef>,
+}
+
+impl Modeller {
+    /// How the modeller copies, where it does (`copy`).
+    fn keep(&self, copy: bool) -> Option<Keep> {
+        let plane = match &self.work_plane {
+            WorkPlane::Plane(p) if !self.keep_host => Some(*p),
+            _ => None,
+        };
+        copy.then_some(Keep { host: self.keep_host, plane })
+    }
+}
+
+/// What is `selected` moved `by`, or copied that far with `copy`, the copies selected after; refused, `d` as it was and why.
+/// While an instance replays (`replaying`), what moves is held in the test placement first; a copy leaves the originals as
+/// they are (`Definition::copy_elements_with` puts the copies where they are seen).
+fn shift_elements(
+    d: &mut Definition,
+    selected: &mut Vec<String>,
+    r: &Evaluation,
+    by: P3,
+    copy: Option<Keep>,
+    replaying: bool,
+) -> Result<(), String> {
+    let before = d.clone();
+    let done = if let Some(Keep { host, plane }) = copy {
+        d.copy_elements_with(selected, by, r, host, plane).map(Some)
+    } else {
+        if replaying {
+            d.hold_in_placement(selected, r);
+        }
+        d.move_elements(selected, by, r).map(|()| None)
+    };
+    match done {
+        Ok(made) => {
+            if let Some(made) = made {
+                *selected = made.into_iter().filter(|id| d.nodes.iter().any(|n| &n.id == id)).collect();
+            }
+            Ok(())
+        }
+        Err(e) => {
+            *d = before;
+            Err(e)
+        }
+    }
+}
+
 /// A click of Move, Copy or Rotate at `p`: the first sets where it moves from (or where the angle starts), the second does it
 /// (Rotate about the work plane's normal `normal`, to the whole degree), and the tool goes back to Modify, as Revit's. While an
-/// instance replays (`replaying`), what Move and Rotate move is held in the test placement first, as what a drag moves is; Copy
-/// leaves the originals as they are (`Definition::copy_elements` puts the copies where they are seen).
+/// instance replays (`replaying`), what Rotate turns is held in the test placement first, as what a drag moves is.
 fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, normal: P3, replaying: bool) -> Result<(), String> {
     let sub = |a: P3, b: P3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cross = |a: P3, b: P3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let selection = m.selection.clone();
     let before = d.clone();
+    if let Draw::Move { from: Some(from), copy } = m.tool {
+        let by = sub(p, from);
+        // A second click on the first makes no copy on top of its original.
+        if copy && by.iter().all(|v| v.abs() < 1e-6) {
+            return Ok(());
+        }
+        m.tool = Draw::Modify;
+        let keep = m.keep(copy);
+        shift_elements(d, &mut m.selection, r, by, keep, replaying)?;
+        if copy && m.multiple {
+            m.tool = Draw::Move { from: Some(p), copy };
+        }
+        return Ok(());
+    }
     let done = match &mut m.tool {
         Draw::Move { from: from @ None, .. } | Draw::Rotate { start: from @ None, .. } => {
             *from = Some(p);
             return Ok(());
-        }
-        Draw::Move { from: Some(from), copy } => {
-            let by = sub(p, *from);
-            if *copy {
-                d.copy_elements(&selection, by, r).map(Some)
-            } else {
-                if replaying {
-                    d.hold_in_placement(&selection, r);
-                }
-                d.move_elements(&selection, by, r).map(|_| None)
-            }
         }
         Draw::Rotate { centre, start: Some(start) } => {
             let flat = |v: P3| sub(v, [normal[0] * dot(v, normal), normal[1] * dot(v, normal), normal[2] * dot(v, normal)]);
@@ -380,25 +482,12 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
             if replaying {
                 d.hold_in_placement(&selection, r);
             }
-            d.rotate_elements(&selection, *centre, normal, degrees, r).map(|_| None)
+            d.rotate_elements(&selection, *centre, normal, degrees, r)
         }
         _ => return Ok(()),
     };
-    match done {
-        Ok(made) => {
-            if let Some(made) = made {
-                // The copies of what was selected are selected after.
-                m.selection = made.into_iter().filter(|id| d.nodes.iter().any(|n| &n.id == id)).collect();
-            }
-            m.tool = Draw::Modify;
-            Ok(())
-        }
-        Err(e) => {
-            *d = before;
-            m.tool = Draw::Modify;
-            Err(e)
-        }
-    }
+    m.tool = Draw::Modify;
+    done.inspect_err(|_| *d = before)
 }
 
 /// The modelling view, `size` points, over definition `d` evaluated with `values` on `project`, the axes it takes for the
@@ -440,6 +529,9 @@ pub(crate) fn show(
         let (x, y, _) = cam.project(p);
         rect.min + vec2(x as f32, y as f32)
     };
+    // What a press at a point of the screen is on, `cam` the camera then.
+    let shown = hidden.seen(&r);
+    let over = |cam: &Camera, at: Pos2| shown.pick(&|p| screen_of(cam, p), px(at));
     // The gizmo of the one point selected, if it can move: its arrows' ends on screen.
     let gizmo = match m.selection.as_slice() {
         [id] if movable(d, id) => r.origin(id).map(|o| (id.clone(), o)),
@@ -466,6 +558,19 @@ pub(crate) fn show(
         // Else the view's navigation turns or pans it (below).
         m.drag = match (primary && !on_cube, m.tool == Draw::Modify, on_arrow) {
             (true, true, Some((id, k, o))) => Some(Drag::Axis(id, k, origin, o)),
+            // With Ctrl, from any element: the selection copied, that added to it.
+            (true, true, None) if crate::copying::copies(mods) && over(&cam, origin).is_some() => over(&cam, origin).and_then(|hit| {
+                let frame = m.work_plane.frame(&r, planes).unwrap_or_default();
+                let start = match &hit {
+                    Picked::Point(id) => r.origin(id),
+                    _ => cam.on(px(origin), frame.origin, frame.z),
+                }?;
+                let prior = m.selection.clone();
+                if !prior.iter().any(|id| id == hit.id()) {
+                    m.selection.push(hit.id().to_string());
+                }
+                Some(Drag::Copy(prior, Way { start, frame, by: [0.; 3], cam, rect }))
+            }),
             (true, true, None) => match hidden.seen(&r).pick(&|p| screen_of(&cam, p), px(origin)) {
                 Some(Picked::Point(id)) if movable(d, &id) => {
                     m.selection = vec![id.clone()];
@@ -482,6 +587,12 @@ pub(crate) fn show(
         };
     }
     // A box egui drags no more, its view left with the button down, is no box when the view comes back.
+    if let Some(Drag::Copy(prior, _)) = &m.drag
+        && ((!response.dragged() && !response.drag_stopped()) || ui.input(|i| i.key_pressed(Key::Escape)))
+    {
+        m.selection = prior.clone();
+        m.drag = None;
+    }
     if matches!(m.drag, Some(Drag::Box(_))) && !response.dragged() && !response.drag_stopped() {
         m.drag = None;
     }
@@ -516,6 +627,18 @@ pub(crate) fn show(
                     let _ = d.move_point(&id, &r, to);
                 }
             }
+            Drag::Copy(prior, mut way) => {
+                // To the point under the pointer, else along the plane; the originals are where they were, so nothing chases the copy.
+                let point = match over(&cam, now) {
+                    Some(Picked::Point(id)) => r.origin(&id),
+                    _ => None,
+                };
+                let then = (f64::from(now.x - way.rect.min.x), f64::from(now.y - way.rect.min.y));
+                if let Some(to) = point.or_else(|| way.cam.on(then, way.start, way.frame.z)) {
+                    way.go(to, mods.shift);
+                }
+                m.drag = Some(Drag::Copy(prior, way));
+            }
             Drag::Box(_) => {}
         }
         r = d.evaluate_in(values, &d.preview, project);
@@ -535,6 +658,18 @@ pub(crate) fn show(
             } else {
                 m.selection = taken;
             }
+        }
+        // Ctrl as the button comes up decides between copies and a move.
+        if let Some(Drag::Copy(prior, way)) = m.drag.clone() {
+            if !way.moves() {
+                m.selection = prior;
+            } else {
+                let keep = m.keep(crate::copying::copies(crate::canvas::click_modifiers(ui)));
+                if let Err(e) = shift_elements(d, &mut m.selection, &r, way.by, keep, replaying) {
+                    ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
+                }
+            }
+            r = d.evaluate_in(values, &d.preview, project);
         }
         m.drag = None;
     }
@@ -680,6 +815,33 @@ pub(crate) fn show(
     m.selection.retain(|id| d.nodes.iter().any(|n| &n.id == id));
     let r = d.evaluate_in(values, &d.preview, project);
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
+    // What is being copied, or dragged with Ctrl let go, is shown as it will stand, on a copy of the family: the family itself is
+    // changed only as the button comes up, so the pointer goes on snapping to what was there. What can't go there is shown as it is.
+    let ahead = match (&m.drag, &m.tool) {
+        (Some(Drag::Copy(_, way)), _) => Some((way.by, crate::copying::copies(crate::canvas::click_modifiers(ui)))),
+        (None, Draw::Move { from: Some(from), copy: true }) if hover.is_some() => {
+            preview.position.map(|p| (std::array::from_fn(|i| p[i] - from[i]), true))
+        }
+        _ => None,
+    };
+    if let Some((by, copy)) = ahead.filter(|(by, _)| by.iter().any(|v| v.abs() > 1e-6)) {
+        let (mut then, mut selected) = (d.clone(), m.selection.clone());
+        if shift_elements(&mut then, &mut selected, &r, by, m.keep(copy), replaying).is_ok() {
+            let r = then.evaluate_in(values, &then.preview, project);
+            #[cfg(test)]
+            {
+                m.ahead = Some((then.clone(), selected.clone()));
+            }
+            let was = std::mem::replace(&mut m.selection, selected);
+            draw(ui, rect, &cam, &then, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
+            m.selection = was;
+            return;
+        }
+    }
+    #[cfg(test)]
+    {
+        m.ahead = None;
+    }
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
 }
 

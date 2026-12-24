@@ -1174,7 +1174,9 @@ report one parameter is refused where it is set, by `family`'s `dimension` and `
 while a file that holds two still opens and warns which it reads, the last, `Family::reported_twice`; a lock; EQ; an Align lock), while one that
 reaches past the copies isn't, so a lock to what isn't copied is dropped. `Family::copies_by`, for copies then moved by a known
 vector, keeps such a constraint where it still holds after the move and counts those dropped, each lock by itself; a lock between two
-references that aren't copied stays the original's (the drag doesn't call it yet).
+references that aren't copied stays the original's. The drag and Copy call it; Rotate's and Mirror's copies take `copies`, which
+drops them all. The clipboard keeps such constraints aside (`Clip::outside`) and `Family::paste_by` brings back those that hold
+as the family stands when it is pasted; one to something gone or moved since is dropped and counted.
 `Copying::work_plane` (Keep host off) redraws the copies on that plane where they stay where they are on it: a line lying in
 it, a form or a nested instance on a plane parallel to it. Parameters aren't copied. A datum or a
 plane that defines the origin refuses the copy ("Center (Left/Right) is a datum: it isn't copied."), and so do what a pivot
@@ -1192,11 +1194,14 @@ move up; let go where it began, it makes no copies and leaves no step, saying no
 view shows is copied. Over something selected with Ctrl held, the status bar says a drag copies it, and while copying, that
 letting Ctrl go first moves instead. The drag goes through `drag_move::delta` too, so Shift (Ortho) keeps a copy square as it keeps a move. Tests:
 `tests/family_drag_copy.rs`, `family_constraint_tests.rs`.
+In {3D} (`editor/copy_3d.rs`) Ctrl and a drag from a form, a nested instance or a connector do the same along the view's work
+plane, the pointer read through the camera and snapped to the traces the family had there as the drag began; a drag without Ctrl
+stays the view's. Tests: `tests/family_copy_3d.rs`.
 
 The Modify panel's tools (`editor/modify.rs`, `family/constraints/transform.rs`), in a family that isn't adaptive. Outside sketch
 mode, in a plan or an elevation, on what is selected and the view shows (a form Temporary Hide hides stays): Move and Copy by two
-clicks, a start and an end, with Constrain (or Shift) keeping it square and Copy's Multiple making a copy at each click after
-(each from the last, which is the original copied a step further); Rotate about the middle of what it takes (found where the view
+clicks, a start and an end, with Constrain (or Shift) keeping it square and Copy's Multiple (on at first) making a copy at each click after
+(each of the last copies, from where they went); Rotate about the middle of what it takes (found where the view
 draws it) or a centre Place Centre puts, by the angle between two rays clicked (snapped as the project's Rotate) or one typed on
 the Options Bar's Angle and Enter, with Copy; Mirror - Pick Axis across a reference plane's trace, a reference line or a form's
 edge clicked, and Mirror - Draw Axis across a line drawn by two clicks, Copy on at first; Scale of reference planes and reference
