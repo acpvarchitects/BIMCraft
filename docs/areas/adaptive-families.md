@@ -304,7 +304,11 @@ middle from its mirror image. All of it is still to try against Revit by hand.
 that no surface divides yet (a run's faces are divided), ten by ten. Faces in a row that turn gently from one to the next (45
 degrees or less each, two faces or more: the facets of a curved side) are divided as one surface across the run
 (`divided::smooth_runs`), as Revit divides a curved face whole; a box's faces, which turn square, one each. However many
-surfaces one click makes, they are one undo step, all or nothing (`BimApp::run_all`). A surface is picked by its lines in the 3D view: Properties
+surfaces one click makes, they are one undo step, all or nothing (`BimApp::run_all`). A surface is picked by its lines
+(`view3d/divided_picking.rs`): in the 3D view within a pick's reach of one, over its own mass's face that it divides and nothing
+else, and only within a quarter of the way across the cell, so the middle of every cell stays the mass's however small the cells
+are on screen, and what stands flush on the face, a panel or a wall, keeps its pick. In a section, which leaves masses out, a line
+within reach is picked where the picture shows nothing. Over a cell, `Tab` offers the surface right after its mass. Properties
 gives its U Grid and V Grid (Layout, Number, Distance), Faces Spanned (`span`) and Nodes, and Modify > Surface Representation >
 Nodes shows its nodes as dots or hides them. With nodes shown, an adaptive component placed in the 3D view (Component, an adaptive family) puts each point on the
 node clicked, the one under the pointer ringed; only the nodes of faces toward the camera, of surfaces the view shows and inside

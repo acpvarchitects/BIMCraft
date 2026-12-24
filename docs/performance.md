@@ -483,7 +483,8 @@ triangles) a hover took seconds, and most hovers found nothing, the 16 nearest c
 (`view3d/screen.rs`):
 
 - the scene keeps a hierarchy of boxes over its triangles, in runs of one element, made once for every camera on its own
-  thread when the 3D view's scene is made;
+  thread when the 3D view's scene is made, and by the worker that refines a scene for its camera before it hands it over; a
+  pointer that moves meanwhile does without it (`Scene::picks_ready`), so no hover makes it, or waits for it, in the window;
 - a pick walks it nearest first along the line of sight and stops at what is in front (`Bvh::walk_nearest`);
 - the candidates are the corners and sides of the triangles in front at a pixel near the pointer: that window is drawn
   nearest first, and a box behind what every pixel of its own picture shows is never looked in;
