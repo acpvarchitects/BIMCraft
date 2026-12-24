@@ -359,3 +359,78 @@ fn in_a_section_a_grid_line_near_the_pointer_is_taken() {
     click_at(&mut h, cell);
     assert!(h.state().selection.is_empty(), "{:?}", h.state().selection);
 }
+
+/// The tower with forty drums far behind it: more triangles than the view looks through whole for a pick near the pointer.
+fn tower_among_drums() -> (Harness<'static, BimApp>, Id, Id) {
+    let (mut h, mass) = tower();
+    let drum = json!({"name": "Drum", "category": "generic", "types": {"T": {}},
+        "forms": [{"sketch": [{"centre": [0, 0], "radius": 800}], "from": 0, "to": 2000}]});
+    let s = &mut h.state_mut().session;
+    s.execute("family", &drum).unwrap();
+    for i in 0..40 {
+        s.execute("component", &json!({"family": "Drum", "type": "T", "at": [i * 2000, 60_000]})).unwrap();
+    }
+    let surface = south(&mut h, mass);
+    (h, mass, surface)
+}
+
+#[test]
+fn a_pointer_moving_over_a_big_model_never_makes_the_window_wait_for_what_picks_look_through() {
+    let (mut h, mass, surface) = tower_among_drums();
+    facing_the_south_face(&mut h);
+    let hover = crate::orbit::rgb(crate::style::canvas_pal().hover);
+    // As after an edit: the scene is in the view, and the thread beside it has not made what picks look through yet.
+    let model = Arc::clone(&h.state().session.model);
+    let scene = Arc::new(bimcraft_core::view3d::Scene::new(&model));
+    assert!(!scene.picks_ready(), "a scene big enough to need it, just made");
+    h.state_mut().orbit.scene = Some((model, Arc::clone(&scene)));
+    // It asks for another frame until that is made: frames are counted here, not run until it is still.
+    h.run_steps(3);
+    let line = h.state().screen3([4000.0, 0.0, 6500.0]);
+    let move_to = |h: &mut Harness<BimApp>, dx: f32| {
+        h.hover_at(line + vec2(dx, 0.0));
+        h.run_steps(3);
+    };
+    move_to(&mut h, 3.0);
+    assert!(!scene.picks_ready(), "the pointer beside a line");
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(mass, hover)), "what the pixel shows is lit meanwhile: {tints:?}");
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert!(!scene.picks_ready(), "Tab");
+    for tool in [Tool::Measure(None), Tool::Dimension(DimMode::Aligned, Vec::new()), Tool::SpecifyPoint, Tool::Move(None)] {
+        h.state_mut().selection = vec![mass];
+        h.state_mut().set_tool(tool.clone());
+        move_to(&mut h, 4.0);
+        move_to(&mut h, 3.0);
+        assert!(!scene.picks_ready(), "the pointer with {tool:?}");
+    }
+    h.state_mut().set_tool(Tool::Modify);
+    h.state_mut().selection.clear();
+    // Once it is made, the line near the pointer is lit without the pointer moving again.
+    move_to(&mut h, 3.0);
+    scene.ready_for_picks();
+    h.run();
+    h.run();
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(surface, hover)), "{tints:?}");
+}
+
+#[test]
+fn a_scene_refined_for_the_camera_comes_ready_for_picks() {
+    let (mut h, ..) = tower_among_drums();
+    press(&mut h, "Default 3D View");
+    h.state_mut().orbit.refines = true;
+    let c = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera =
+        Some(bimcraft_core::view3d::Camera { azimuth: 90., elevation: 0., target: [40_000., 60_000., 1000.], scale: 0.5, lens: None, ..c });
+    let scene = |h: &Harness<BimApp>| h.state().orbit.scene.as_ref().map(|(_, s)| Arc::clone(s)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while scene(&h).refined_count() == 0 {
+        assert!(std::time::Instant::now() < deadline, "the scene refined");
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // The frame that shows it, before the pointer comes near anything.
+    assert!(scene(&h).picks_ready(), "made by the worker that refined it");
+}
