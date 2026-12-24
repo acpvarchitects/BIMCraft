@@ -415,7 +415,12 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
         if fill.is_empty() {
             continue;
         }
-        let lines = visible_outline(patch.outline, patch.holes, &fill);
+        let lines = if matches!(m.elements.get(patch.id), Some(Element::SurveyArea(a)) if matches!(a.kind, crate::survey_area::SurveyKind::Crack(_)))
+        {
+            Vec::new()
+        } else {
+            visible_outline(patch.outline, patch.holes, &fill)
+        };
         visible.push((patch.id, Seen { fill, lines }, !patch.own_roof && range.under(top)));
     }
     Some(Areas { visible })

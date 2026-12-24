@@ -38,7 +38,37 @@ impl BimApp {
         let element = model.guid(id);
         let (edit, delete) = ui.horizontal_wrapped(|ui| (ui.button(t("Edit Boundary")).clicked(), ui.button(t("Delete")).clicked())).inner;
         grid(ui, ("survey-properties", element), |ui| {
-            self.survey_item_kind(ui, id, element, &area.kind, &mut fields);
+            if let SurveyKind::Crack(crack) = &area.kind {
+                ui.label(t("Kind"));
+                ui.label(t("Crack"));
+                ui.end_row();
+                let mut changes = Map::new();
+                for (key, label, value, hint) in [
+                    ("width_mm", t("Crack Width"), crack.width_mm.map(|mm| mm.to_string()), "mm"),
+                    ("direction", t("Crack Direction"), crack.direction.clone(), ""),
+                    ("evolution", t("Crack Evolution"), crack.evolution.clone(), ""),
+                    ("observed_on", t("Observed On"), crack.observed_on.clone(), "YYYY-MM-DD"),
+                ] {
+                    let label = ui.label(label);
+                    if let Some(typed) = self.field(ui, id, key, value.unwrap_or_default(), label.id, hint) {
+                        let typed = typed.trim();
+                        let v = if typed.is_empty() {
+                            Value::Null
+                        } else if key == "width_mm" {
+                            typed.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map_or_else(|| json!(typed), |v| json!(v))
+                        } else {
+                            json!(typed)
+                        };
+                        changes.insert(key.into(), v);
+                    }
+                    ui.end_row();
+                }
+                if !changes.is_empty() {
+                    fields.insert("crack".into(), Value::Object(changes));
+                }
+            } else {
+                self.survey_item_kind(ui, id, element, &area.kind, &mut fields);
+            }
             self.survey_condition(ui, id, element, area.condition.as_ref(), &mut fields);
 
             let label = ui.label(t("Severity"));
@@ -79,24 +109,25 @@ impl BimApp {
                 .labelled_by(label.id);
             ui.end_row();
 
-            let label = ui.label(t("Depth"));
-            let depth = area.depth.map_or_else(String::new, |d| model.field(d));
-            let key = "survey-depth";
-            if let Some(typed) = self.field(ui, id, key, depth.clone(), label.id, t("None")) {
-                if typed.trim().is_empty() {
-                    fields.insert("depth".into(), Value::Null);
-                } else if let Some(depth) = model.units.parse(&typed) {
-                    fields.insert("depth".into(), json!(depth));
+            if !matches!(area.kind, SurveyKind::Crack(_)) {
+                let label = ui.label(t("Depth"));
+                let depth = area.depth.map_or_else(String::new, |d| model.field(d));
+                let key = "survey-depth";
+                if let Some(typed) = self.field(ui, id, key, depth.clone(), label.id, t("None")) {
+                    if typed.trim().is_empty() {
+                        fields.insert("depth".into(), Value::Null);
+                    } else if let Some(depth) = model.units.parse(&typed) {
+                        fields.insert("depth".into(), json!(depth));
+                    } else {
+                        depth_parse_failed = true;
+                    }
                 } else {
-                    depth_parse_failed = true;
+                    // The shared field editor retains its draft while it has focus.
+                    let draft = ui.make_persistent_id(("field", id, key));
+                    depth_pending = ui.data(|data| data.get_temp::<String>(draft)).is_some_and(|typed| typed != depth);
                 }
-            } else {
-                // The shared field editor retains its draft while it has focus.
-                let draft = ui.make_persistent_id(("field", id, key));
-                depth_pending = ui.data(|data| data.get_temp::<String>(draft)).is_some_and(|typed| typed != depth);
+                ui.end_row();
             }
-            ui.end_row();
-
             for (key, label, value) in
                 [("description", t("Description"), &area.description), ("intervention", t("Intervention"), &area.intervention)]
             {
@@ -177,7 +208,7 @@ impl BimApp {
         let mut pending = show_item && !is_item;
         if show_item {
             let category = match kind {
-                SurveyKind::Area => String::new(),
+                SurveyKind::Area | SurveyKind::Crack(_) => String::new(),
                 SurveyKind::Item(category) => category.clone(),
             };
             let label = ui.label(t("Item Category"));
@@ -257,6 +288,12 @@ impl BimApp {
             ui.label(t("Face"));
             ui.label(area.face.name());
             ui.end_row();
+            if matches!(area.kind, SurveyKind::Crack(_)) {
+                ui.label(t("Crack Length"));
+                ui.label(values["length_m"].as_f64().map_or_else(|| "—".into(), |m| format!("{m} m")));
+                ui.end_row();
+                return;
+            }
             for (key, label) in [("area", t("Gross Area")), ("cut", t("Openings Area")), ("net_area", t("Net Area"))] {
                 if let Some(mm2) = values[key].as_f64() {
                     let (value, unit) = model.units.area(mm2);

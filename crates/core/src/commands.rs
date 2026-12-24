@@ -1397,7 +1397,8 @@ pub static ALL: &[Command] = &[
          one (`host`, `face` and `outline` required); with `id` it changes what is given; `id` alone shows it. Alternatively, \
          give `from_linework` (face linework id or GUID) and `item` instead of geometry to record each closed outer loop \
          and its holes as an independent item. The drawing stays in place. This form returns `ids` in sketch order. \
-         An individual record includes `source_linework` (the drawing GUID) where known. Single-area replies give its \
+         For an open path, give crack: {width_mm?, direction?, evolution?, observed_on?: YYYY-MM-DD} instead of item. \
+         The reply includes length_m. An individual record includes `source_linework` (the drawing GUID) where known. Single-area replies give its \
          `area` on the true surface (developed on a curved wall), `cut` (what openings take out), `net_area`, `cut_share`, \
          `perimeter` (its outline's and holes' length on the face, mm), `volume` (net area by `depth`), `outside` (mm² \
          off the face) and `conflict`: an outline off its face is kept and said so, never dropped. Deleted with `delete`, and with its host",

@@ -21,8 +21,9 @@ pub(crate) fn drawn(m: &Model, view: Id, category: &str) -> BTreeSet<Id> {
     let look = Look::of(m, view);
     let section = m.section_geometry(view);
     let cut = look.section_box().filter(|_| {
-        graphics::graphics_of(m, view).and_then(|g| g.resolved(m).colour_fills.get(category).map(|fill| fill.is_decay_summary(category)))
-            == Some(true)
+        graphics::graphics_of(m, view).and_then(|g| {
+            g.resolved(m).colour_fills.get(category).map(|fill| fill.is_decay_summary(category) || fill.is_crack_map(category))
+        }) == Some(true)
     });
     m.elements
         .iter()
@@ -250,6 +251,9 @@ pub(super) fn colour_fill(s: &mut Session, p: &Value) -> R {
                 row["severity"] = json!(group.severity);
                 row["estimated_m3"] = json!(group.volume_mm3.map(m3));
             }
+            if let Some(mm) = r.crack_length_mm {
+                row["length_m"] = json!(metric(mm / 1000.));
+            }
             row
         })
         .collect();
@@ -258,6 +262,9 @@ pub(super) fn colour_fill(s: &mut Session, p: &Value) -> R {
         "view": view, "name": view.and_then(|v| m.view_name(v)).unwrap_or("{3D}"), "category": cat,
         "colour_fill": fill, "available": fields, "rows": listed, "count": count, "area_m2": m2(area),
     });
+    if fill.is_some_and(|f| f.is_crack_map(&cat)) {
+        result["length_m"] = json!(metric(rows.iter().filter_map(|row| row.crack_length_mm).sum::<f64>() / 1000.));
+    }
     if summary {
         let volume: Option<f64> = rows.iter().map(|row| row.decay.as_ref()?.volume_mm3).sum();
         result["estimated_m3"] = json!(volume.filter(|_| count != 0).map(m3));

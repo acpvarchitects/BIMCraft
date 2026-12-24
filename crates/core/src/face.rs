@@ -651,6 +651,27 @@ impl Chart {
         self.lift_edges(geom::ring_edges(ring), step)
     }
 
+    /// True length of an open stroke, excluding any return edge.
+    pub fn path_length(&self, path: &[P2]) -> f64 {
+        match &self.surface {
+            Surface::FacetedSide { .. } | Surface::Plan { .. } => self
+                .lift_path(path, f64::INFINITY)
+                .windows(2)
+                .map(|w| {
+                    let delta = sub(w[1], w[0]);
+                    dot(delta, delta).sqrt()
+                })
+                .sum(),
+            _ => {
+                let k = match &self.surface {
+                    Surface::Side { k, .. } => *k,
+                    _ => 1.0,
+                };
+                path.windows(2).map(|w| ((w[1].0 - w[0].0) * k).hypot(w[1].1 - w[0].1)).sum()
+            }
+        }
+    }
+
     /// The open path a sketch previews on this face, split in the same places as its finished outline.
     pub fn lift_path(&self, path: &[P2], step: f64) -> Vec<P3> {
         // On a single plane there are no facet boundaries or arcs to subdivide.

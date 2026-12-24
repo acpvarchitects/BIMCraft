@@ -242,7 +242,7 @@ pub fn standard(m: &Model, cat: &str) -> (Option<Id>, Schedule) {
 }
 
 /// The schedules a project is offered ready-made, by the key `schedule {starter}` makes each with.
-pub const STARTERS: [&str; 2] = ["restoration-quantities", "decay-summary"];
+pub const STARTERS: [&str; 3] = ["restoration-quantities", "decay-summary", "crack-patterns"];
 
 /// What the restoration's bill of quantities is called, in the project's language.
 const RESTORATION: &str = msg!("Restoration Quantities");
@@ -255,6 +255,18 @@ const RESTORATION: &str = msg!("Restoration Quantities");
 pub fn starter(m: &Model, key: &str) -> Option<Schedule> {
     let key: String = key.trim().to_lowercase().chars().map(|c| if c == ' ' || c == '_' { '-' } else { c }).collect();
     let field = |name: &str, total: bool| Field { name: name.to_string(), total, ..Field::default() };
+    if key == "crack-patterns" {
+        return Some(Schedule {
+            name: m.language.word(msg!("Crack Patterns")).into(),
+            of: "surveyarea".into(),
+            fields: ["Id", "Crack Width", "Crack Direction", "Crack Evolution", "Observed On", "Survey", "Crack Length", "Count"]
+                .map(|name| field(name, matches!(name, "Crack Length" | "Count")))
+                .into(),
+            // An ordinary drawn item can itself be named Crack.
+            filters: vec![Filter { field: "Crack Length".into(), op: Op::HasValue, value: Value::Null }],
+            ..Schedule::default()
+        });
+    }
     if key == "decay-summary" {
         return Some(Schedule {
             name: decay_summary::schedule_name(m),
@@ -863,6 +875,11 @@ const OWN: &[(&str, usize, &[Own])] = &[
             (msg!("Host Type"), Kind::Text, From::Key("host_type")),
             (msg!("Description"), Kind::Text, From::Key("description")),
             (msg!("Intervention"), Kind::Text, From::Key("intervention")),
+            (msg!("Crack Width"), Kind::Length, From::Held("crack_width_mm")),
+            (msg!("Crack Direction"), Kind::Text, From::Key("crack_direction")),
+            (msg!("Crack Evolution"), Kind::Text, From::Key("crack_evolution")),
+            (msg!("Observed On"), Kind::Text, From::Key("observed_on")),
+            (msg!("Crack Length"), Kind::Length, From::Held("crack_length_mm")),
             (msg!("Conflict"), Kind::Text, From::Key("conflict")),
             COUNT,
         ],

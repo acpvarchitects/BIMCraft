@@ -9657,6 +9657,16 @@ impl BimApp {
                         (self.session.model.units, self.session.model.decimals, self.session.model.signs.clone());
                     let show_units = self.show_units;
                     let said = |c: &schedule::Column, v: &Value| {
+                        // General project length rounding can collapse distinct hairline cracks to zero.
+                        if sc.of == "surveyarea"
+                            && let Some(mm) = v.as_f64()
+                        {
+                            match c.heading.as_str() {
+                                "Crack Width" => return format!("{mm} mm"),
+                                "Crack Length" => return format!("{} m", mm / 1000.),
+                                _ => {}
+                            }
+                        }
                         let text = schedule::shown_style(
                             schedule::Show {
                                 units,

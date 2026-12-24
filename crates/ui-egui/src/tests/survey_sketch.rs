@@ -116,6 +116,55 @@ fn section_box_selects_boundary_lines_and_cancel_preserves_the_area() {
 }
 
 #[test]
+fn crack_draw_edit_and_measure_in_elevation() {
+    let mut h = wide(WALL);
+    let host = ids(&h, "wall")[0];
+    let view = h.state_mut().session.execute("elevation", &json!({"on":host,"at":[3000,-3000]})).unwrap()["id"].as_u64().unwrap();
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    start(&mut h);
+    press(&mut h, "Crack");
+    for q in [P2(1000., 500.), P2(2300., 500.), P2(2300., 1900.)] {
+        let at = point(&h, q);
+        click_at(&mut h, at);
+    }
+    press(&mut h, "Finish Edit Mode");
+    let (id, made) = area(&h);
+    assert!(matches!(made.kind, SurveyKind::Crack(_)));
+    assert_eq!(made.outline.len(), 3);
+    let guid = h.state().session.model.guid(id);
+    for (label, value) in
+        [("Crack Width", "0.25"), ("Crack Direction", "stepped"), ("Crack Evolution", "stable"), ("Observed On", "2026-04-15")]
+    {
+        type_into(&mut h, label, value);
+        key(&mut h, Key::Enter);
+    }
+    let (_, current) = area(&h);
+    let SurveyKind::Crack(ref crack) = current.kind else { panic!() };
+    assert_eq!(crack.width_mm, Some(0.25));
+    assert_eq!(crack.direction.as_deref(), Some("stepped"));
+    assert_eq!(crack.evolution.as_deref(), Some("stable"));
+    assert_eq!(crack.observed_on.as_deref(), Some("2026-04-15"));
+    let legend = h.state_mut().session.execute("colour_fill", &json!({"view":view,"by":"Crack Direction","legend":true})).unwrap();
+    assert_eq!(legend["count"], 1);
+    assert_eq!(legend["rows"][0]["value"], "stepped");
+    h.run();
+    press(&mut h, "Edit Boundary");
+    assert_eq!(h.state().sketch.as_ref().unwrap().lines.len(), 2);
+    press(&mut h, "Finish Edit Mode");
+    assert_eq!(area(&h).1.kind, current.kind);
+    assert_eq!(h.state().session.model.guid(id), guid);
+    press(&mut h, "View");
+    press(&mut h, "Schedules");
+    press(&mut h, "Crack Patterns");
+    assert!(matches!(h.state().sheet, Sheet::Table(_)));
+    h.get_by_label("0.25 mm");
+    h.get_by_label("stepped");
+    h.get_by_label("stable");
+    h.get_by_label("2026-04-15");
+}
+
+#[test]
 fn elevation_outline_and_hole_are_one_undo_step() {
     let mut h = wide(WALL);
     let host = ids(&h, "wall")[0];

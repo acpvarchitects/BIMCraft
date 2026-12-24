@@ -101,6 +101,7 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
             "outline",
             "holes",
             "item",
+            "crack",
             "condition",
             "severity",
             "description",
@@ -181,6 +182,23 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
     }
     if !absent(p.get("holes")) {
         a.holes = rings(c, p, "holes")?;
+    }
+    if let Some(value) = p.get("crack") {
+        if p.get("item").is_some() || source.is_some() {
+            return Err(bad(c, "a crack cannot also be a drawn item"));
+        }
+        let mut fields = match &a.kind {
+            SurveyKind::Crack(previous) => json!(previous),
+            _ => json!({}),
+        };
+        let changes = value.as_object().ok_or_else(|| bad(c, "crack must be an object"))?;
+        for (key, v) in changes {
+            fields[key] = v.clone();
+        }
+        a.kind = SurveyKind::Crack(serde_json::from_value(fields).map_err(|e| bad(c, e.to_string()))?);
+    }
+    if matches!(a.kind, SurveyKind::Crack(_)) && p.get("item").is_some() {
+        return Err(bad(c, "a crack cannot be converted to a closed survey outline"));
     }
     match p.get("item") {
         None => {}

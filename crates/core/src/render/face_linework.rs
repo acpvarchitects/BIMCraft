@@ -25,6 +25,14 @@ const MAX_HATCH: usize = 8192;
 const MAX_PATCH: usize = 131_072;
 const MIN_AREA: f64 = 1e-6;
 
+/// Symbolic ink for a crack. Its footprint is never a measured area or a physical opening.
+/// Clip each open segment to the same face and voids as linework, including periodic seams.
+pub(crate) fn crack_stroke(chart: &Chart, path: &[P2]) -> Vec<Vec<P2>> {
+    let segments = path.windows(2).flat_map(|w| clip_segment(chart, [w[0], w[1]]));
+    let triangles = segments.flat_map(|edge| decal::ribbon(&edge, 10.0));
+    PatchClip::new(chart).triangles(triangles).triangles.into_iter().map(|t| t.to_vec()).collect()
+}
+
 #[derive(Default)]
 pub(crate) struct Geometry {
     pub(crate) strokes: Vec<Arc<[P3]>>,

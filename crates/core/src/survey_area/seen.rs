@@ -230,6 +230,10 @@ impl Model {
                 Some(Cover { plane: (space[0], normal), space, edges, on_screen, own: Some(*owner) == host })
             })
             .collect();
+        let crack = matches!(a.kind, super::SurveyKind::Crack(_));
+        if crack && covers.is_empty() {
+            return Some(Seen { lines: Vec::new(), fill: flat });
+        }
         if covers.is_empty() {
             return Some(Seen { lines: flat.iter().map(|r| (r.clone(), true)).collect(), fill: flat });
         }
@@ -282,6 +286,9 @@ impl Model {
                     .filter(|p| p.len() >= 3 && geom::area(p).abs() > 1e-6)
                     .map(|p| if geom::area(&p) < 0.0 { p } else { p.into_iter().rev().collect() }),
             );
+        }
+        if crack {
+            return (!fill.is_empty()).then_some(Seen { fill, lines: Vec::new() });
         }
         // The outline: what of each edge no cover hides, joined where it runs on.
         let mut lines: Vec<(Vec<P2>, bool)> = Vec::new();

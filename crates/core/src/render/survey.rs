@@ -161,12 +161,20 @@ struct Lettering {
 fn lettered(m: &Model, fill: &ColourFill, rows: &[colour_fill::LegendRow], k: f32) -> Lettering {
     let title = m.language.word(&fill.by).to_string();
     let mut lines = vec![[title, String::new(), String::new(), String::new()]];
-    if rows.first().is_some_and(|row| row.decay.is_some()) {
+    if rows.first().is_some_and(|row| row.crack_length_mm.is_some()) {
+        lines[0][1] = m.language.word(msg!("Crack Length")).into();
+        lines[0][3] = m.language.word(msg!("Count")).into();
+    } else if rows.first().is_some_and(|row| row.decay.is_some()) {
         lines[0][1] = m.language.word(msg!("Area")).into();
         lines[0][2] = m.language.word(msg!("Estimated Volume")).into();
         lines[0][3] = m.language.word(msg!("Count")).into();
     }
     for r in rows {
+        if let Some(mm) = r.crack_length_mm {
+            let name = r.value.clone().unwrap_or_else(|| m.language.word(msg!("None")).into());
+            lines.push([name, quantity(mm / 1000., "m", 3), String::new(), r.count.to_string()]);
+            continue;
+        }
         let Some(group) = &r.decay else {
             let name = m.language.word(r.value.as_deref().unwrap_or(msg!("None")));
             lines.push([name.into(), String::new(), String::new(), String::new()]);
@@ -370,6 +378,7 @@ mod tests {
             color: [0; 3],
             count: 1,
             area,
+            crack_length_mm: None,
             decay: Some(colour_fill::DecayGroup { condition: "Crust".into(), severity: Some(2), volume_mm3 }),
         };
         // A 100 mm square, 5 mm deep, and a 50 mm square with unknown depth.
