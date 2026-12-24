@@ -1777,3 +1777,84 @@ fn a_section_of_the_catalogue_is_loaded_into_the_family_and_unloaded_unless_a_sw
     assert_eq!(names(&h), ["Frame 60x100"]);
     assert!(h.query_by_label_contains("carries profile `Frame 60x100`").is_some(), "the refusal is shown");
 }
+
+/// Tab lights every line joined end to end with the one under the pointer; a click takes them all, Ctrl adds them and Shift
+/// takes them away. A line apart, and one a tool is in hand over, chain nothing.
+#[test]
+fn tab_over_a_line_lights_its_chain_and_a_click_takes_it_whole() {
+    let mut h = modelling();
+    let d = h.state_mut().active_family_mut().unwrap().adaptive.as_mut().unwrap();
+    let at = [[0.0; 3], [1000.0, 0.0, 0.0], [1000.0, 1000.0, 0.0], [2000.0, 1000.0, 500.0], [0.0, 2000.0, 0.0], [1000.0, 2000.0, 0.0]];
+    let p = at.map(|p| d.add_point(p));
+    let chain: Vec<String> = (0..3).map(|i| d.add_chain(&p[i..i + 2], false).unwrap()).collect();
+    let apart = d.add_chain(&p[4..6], false).unwrap();
+    h.run();
+    let sorted = |ids: &[String]| {
+        let mut ids = ids.to_vec();
+        ids.sort();
+        ids
+    };
+    let lit = |h: &Harness<BimApp>| sorted(&h.state().active_family().unwrap().modeller.chain);
+    let (first, last) = ([500.0, 0.0, 0.0], [1500.0, 1000.0, 250.0]);
+    tab_at(&mut h, first);
+    assert_eq!(lit(&h), sorted(&chain), "the three lines, the last leaving the plane");
+    assert!(selected(&h).is_empty(), "Tab selects nothing");
+    assert!(h.state().status.text.contains("Chain: 3 lines"), "{}", h.state().status.text);
+    hover_model(&mut h, last);
+    assert_eq!(lit(&h).len(), 3, "kept along the chain");
+    click_model(&mut h, last, Modifiers::NONE);
+    assert_eq!(sorted(selected(&h)), sorted(&chain));
+    assert!(lit(&h).is_empty());
+    // Shift takes the chain away, Ctrl adds it to what is selected.
+    tab_at(&mut h, first);
+    click_model(&mut h, first, Modifiers::SHIFT);
+    assert!(selected(&h).is_empty());
+    let alone = [500.0, 2000.0, 0.0];
+    tab_at(&mut h, alone);
+    assert!(lit(&h).is_empty(), "nothing joins it");
+    click_model(&mut h, alone, Modifiers::NONE);
+    tab_at(&mut h, first);
+    click_model(&mut h, first, Modifiers::COMMAND | Modifiers::CTRL);
+    assert_eq!(selected(&h).len(), 4);
+    assert!(selected(&h).contains(&apart));
+    // The next Tab goes back to the line alone, Shift+Tab to its chain; Escape and leaving let it go.
+    tab_at(&mut h, first);
+    key(&mut h, Key::Tab);
+    assert!(lit(&h).is_empty());
+    shift_key(&mut h, Key::Tab);
+    assert_eq!(lit(&h).len(), 3);
+    key(&mut h, Key::Escape);
+    assert!(lit(&h).is_empty());
+    tab_at(&mut h, first);
+    hover_model(&mut h, alone);
+    assert!(lit(&h).is_empty(), "the pointer left it");
+    assert_eq!(selected(&h).len(), 4, "the selection as it was");
+    tool(&mut h, "Point");
+    tab_at(&mut h, first);
+    assert!(lit(&h).is_empty(), "Point Element hosts on one line");
+}
+
+/// A ring of as many lines as a chain holds, the most an adaptive family's nodes make, is lit whole, and the status bar says no
+/// line of it was left out.
+#[test]
+fn a_chain_of_as_many_lines_as_one_holds_is_not_said_to_be_cut() {
+    use bimcraft_core::chain::CHAIN_MAX;
+    let mut h = modelling();
+    let d = h.state_mut().active_family_mut().unwrap().adaptive.as_mut().unwrap();
+    let on = |i: f64| {
+        let (sin, cos) = (i * std::f64::consts::TAU / CHAIN_MAX as f64).sin_cos();
+        [1500.0 * cos, 1500.0 * sin, 0.0]
+    };
+    let points: Vec<String> = (0..CHAIN_MAX).map(|i| d.add_point(on(i as f64))).collect();
+    for (i, a) in points.iter().enumerate() {
+        d.add_chain(&[a.clone(), points[(i + 1) % CHAIN_MAX].clone()], false).unwrap();
+    }
+    h.run();
+    // Near enough that the middle of a line is clear of the points at its ends.
+    let m = &mut h.state_mut().active_family_mut().unwrap().modeller;
+    m.camera = m.camera.map(|c| bimcraft_core::view3d::Camera { target: on(60.5), scale: 3.0, ..c });
+    h.run();
+    tab_at(&mut h, on(60.5));
+    assert_eq!(h.state().active_family().unwrap().modeller.chain.len(), CHAIN_MAX, "{}", h.state().status.text);
+    assert!(h.state().status.text.contains("Chain: 512 lines"), "{}", h.state().status.text);
+}

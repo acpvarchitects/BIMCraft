@@ -188,9 +188,12 @@ fn build_scene(job: SceneJob, cancel: &crate::view_worker::Cancel) -> Option<Sce
         return None;
     }
     // What snapping near the pointer looks through (the Measure tool's, a 3D dimension's), made beside the view as it shows,
-    // not at the first move of the pointer over a big model.
+    // not at the first move of the pointer over a big model, which goes without it until it is made (`Scene::picks_ready`).
+    // Here where no thread can be had.
     let picks = Arc::clone(&scene);
-    let _ = std::thread::Builder::new().name("bimcraft-3d-picks".into()).spawn(move || picks.ready_for_picks());
+    if std::thread::Builder::new().name("bimcraft-3d-picks".into()).spawn(move || picks.ready_for_picks()).is_err() {
+        scene.ready_for_picks();
+    }
     Some(SceneDone { heavy, model: job.model, view: job.view, scene: Ok(scene), fitted, mesh })
 }
 
@@ -239,6 +242,12 @@ pub(crate) fn refine_scene(job: RefineJob, cancel: &crate::view_worker::Cancel) 
     let refined = match refined {
         None => None,
         Some(scene) => {
+            // Made here, the scene before still in the view and picked in: a refined scene comes at every pause of the camera,
+            // and the pointer's next move would make it in the window.
+            scene.ready_for_picks();
+            if cancel.cancelled() {
+                return None;
+            }
             let mesh = if job.card {
                 match Mesh::new_cancellable(&scene, &look, &|| cancel.cancelled()) {
                     Ok(Some(mesh)) => Some(Ok(Arc::new(mesh))),
@@ -2344,7 +2353,8 @@ impl BimApp {
             self.opening_hover(&model, on_view);
         }
         // Move, Copy, Rotate, Mirror and Level: the point a click takes.
-        let edit_point = self.edit_point(&model, on_view, shift);
+        let clicking = response.clicked() || self.canvas.quick_press().is_some();
+        let edit_point = self.edit_point(&model, on_view, shift, clicking);
         let editing = self.edits_3d();
         // An Edit Boundary begun here: its lines on the element's plane, a drag from a picked one's end holding its grip.
         let sketch_z = self.sketch_surface();
@@ -2769,13 +2779,32 @@ impl BimApp {
             ui.ctx().request_repaint();
         }
         let reach = f64::from(PICK) * f64::from(ppp);
+        // What a pick near the pointer looks through is made on another thread, seconds on a big model: until it is there the
+        // pointer lights what its pixel shows, and never makes the window wait for it. Then what is near it shows.
+        let picks_ready = scene.picks_ready();
+        if !picks_ready && hover.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        // Paint, Remove Paint and Trim act on the face under the pointer: a line has none, so a line or an edge near the pointer
+        // is not picked for them. For Attach it is only where it is of what Attach takes.
+        let lines_pick = picks_ready && !(paint || unpaint || trimming);
         let pick = |picker: &Option<Picker>, at: Pos2| {
             let (x, y) = px(at);
             // A scope box's edges are too fine and dashed to click on their pixels: near one, it is picked, unless what the
             // picture shows there stands in front of it.
             let edge = view3d::box_at(&model, &cam, &look3, (x, y), reach)
                 .filter(|(_, z)| surface(picker, &cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
-            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| picker.as_ref().and_then(|p| p.at(&cam, x, y)))
+            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| {
+                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it; a
+                // divided surface's grid line only over its mass, and not in the middle of a cell.
+                let hit = picker.as_ref().and_then(|p| p.at(&cam, x, y));
+                let under = hit.as_ref().map(|h| (h.id, surface(picker, &cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
+                let line = lines_pick.then(|| scene.line_near(&model, &cam, (x, y), reach, &look3, under)).flatten();
+                match line.map(|c| c.owner).filter(|id| !attaching || attach_target(&model, *id)) {
+                    Some(id) if hit.as_ref().is_none_or(|h| h.id != id) => Some(Hit { id, face: "" }),
+                    _ => hit,
+                }
+            })
         };
         // The view's dimensions, as the core draws them through this camera: over the picture, whichever painter drew it, and
         // picked where they are drawn.
@@ -2809,7 +2838,8 @@ impl BimApp {
         // wall, through its members; then it can take the front curtain wall's parts, then the whole wall, before the owners
         // behind it.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
-        let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) | tab;
+        let (tab_key, face_key) = crate::canvas::take_tab(self.passive, &mut self.tab_cycle, &mut self.face_cycle);
+        let tabbed = !self.passive && (tab_key | face_key | tab);
         // Tab's chain of the lines under the pointer: their axes projected as the picture shows them.
         let chaining = modify && self.sketch.is_none() && self.roof_edge_edit.is_none();
         let (chain_under, chain_lines) = if chaining && (tabbed || self.canvas.chain_active) {
@@ -2939,10 +2969,15 @@ impl BimApp {
             };
             self.nested_tab.step(target, tabbed && shown.is_some(), curtain, |at| {
                 let pixel = (f64::from(at.0 * ppp), f64::from(at.1 * ppp));
-                let overlays =
-                    point_at(rect.min + vec2(at.0, at.1)).chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp))).collect();
+                // The lines and edges near the pointer that it sees, nearest first, before what lies along its ray.
+                let near = picks_ready.then(|| scene.pointer_candidates(&cam, pixel, reach, &look3)).into_iter().flatten().map(|c| c.owner);
+                let overlays = point_at(rect.min + vec2(at.0, at.1))
+                    .chain(dims3d::pick_all(&marks, pixel, f64::from(PICK * ppp)))
+                    .chain(near)
+                    .collect();
                 let tints = shown.map_or(&[][..], |shot| shot.2.as_slice());
-                (overlays, scene.pick_all(&cam, pixel, &look3, shown_caps, tints))
+                // Over a cell of a divided surface, the surface right after its mass.
+                (overlays, scene.pick_all_divided(&model, &cam, pixel, &look3, shown_caps, tints))
             })
         } else {
             self.nested_tab.clear();
@@ -3053,7 +3088,7 @@ impl BimApp {
         let dim_pick = |at: Pos2| dim_ref(scene, &cam, px(at), surface(&o.picker, &cam, at), ppp, &look3);
         // Specify Coordinates at a Point: the corner, edge or face a click would take, as a dimension's end snaps.
         let specifying = self.tool == Tool::SpecifyPoint && sketch_z.is_none() && !picking;
-        if let Some(r) = hover.filter(|_| specifying && o.drag.is_none()).and_then(dim_pick) {
+        if let Some(r) = hover.filter(|_| specifying && picks_ready && o.drag.is_none()).and_then(dim_pick) {
             let q = on_screen(&cam, rect, ppp, r.at);
             if let Some([a, b]) = r.edge {
                 p.line_segment([on_screen(&cam, rect, ppp, a), on_screen(&cam, rect, ppp, b)], Stroke::new(3.0, pal().accent));
@@ -3098,7 +3133,7 @@ impl BimApp {
                     for r in picked {
                         p.circle_filled(screen(r.at), 3.5, pal().accent);
                     }
-                    if let Some(r) = dim_pick(at) {
+                    if let Some(r) = picks_ready.then(|| dim_pick(at)).flatten() {
                         if let Some([a, b]) = r.edge {
                             p.line_segment([screen(a), screen(b)], Stroke::new(3.0, pal().accent));
                         }
@@ -3115,7 +3150,7 @@ impl BimApp {
         let measure_pick = |at: Pos2| measure_point(scene, &cam, px(at), surface(&o.picker, &cam, at), ppp, &look3);
         if measuring {
             let screen = |q: P3| on_screen(&cam, rect, ppp, q);
-            let aim = hover.filter(|_| o.drag.is_none()).and_then(measure_pick);
+            let aim = hover.filter(|_| picks_ready && o.drag.is_none()).and_then(measure_pick);
             // The chain so far, and on to the point under the cursor while it grows.
             let growing = o.chain_done.is_none() && !o.chain.is_empty();
             match aim.filter(|_| growing) {
@@ -3673,7 +3708,7 @@ impl BimApp {
                     p.circle_filled(screen(*q), 4.0, pal().accent);
                 }
             }
-            if let Some(a) = hover.and_then(aim) {
+            if let Some(a) = hover.filter(|_| scene.picks_ready()).and_then(aim) {
                 crate::workplane::draw_aim(&p, &a, screen);
             }
             if let Some(at) = click {

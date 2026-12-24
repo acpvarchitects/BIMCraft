@@ -1348,6 +1348,11 @@ impl Mesh {
             .collect()
     }
 
+    /// Every one of those lines whole, with its owner.
+    pub(super) fn lines(&self) -> impl Iterator<Item = (Id, [P3; 2])> + '_ {
+        self.strokes.iter().map(|(id, ends, _)| (*id, *ends))
+    }
+
     /// [`marks`](Self::marks), cut to section box `cut`, as the processor's picture cuts them.
     pub fn marks_cut(&self, cam: &Camera, tints: &[(Id, Rgb)], cut: Option<(P3, P3)>) -> Vec<LevelMarks> {
         let color = |id: Id| {

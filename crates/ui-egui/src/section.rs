@@ -313,8 +313,10 @@ impl BimApp {
         // Under the cursor: what's drawn over the picture, else what the picture shows.
         let pick = |cut: &Cut, d: &render::Drawing, (x, y): (f32, f32)| {
             let (x, y) = unproject((x, y));
-            d.pick((x, y), PICK / k)
-                .or_else(|| cut.image.as_ref().filter(|_| displaying)?.pick(f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1]))
+            d.pick((x, y), PICK / k).or_else(|| {
+                let image = cut.image.as_ref().filter(|_| displaying)?;
+                image.pick_within(f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1], f64::from(PICK / k) * source_ppp[0])
+            })
         };
         // Modify and Demolish pick what is under the cursor, and the section tools take their references from it.
         let picks = matches!(
@@ -381,7 +383,7 @@ impl BimApp {
         }
         // On the selected curtain wall under the cursor, Tab goes through its parts there, on the plane the view looks at.
         // The app's input hook takes Tab out of the events and leaves a flag, Shift+Tab's apart, as for the plan.
-        let (hooked, back) = (std::mem::take(&mut self.tab_cycle), std::mem::take(&mut self.face_cycle));
+        let (hooked, back) = crate::canvas::take_tab(self.passive, &mut self.tab_cycle, &mut self.face_cycle);
         let pressed = ui.input(|i| i.key_pressed(egui::Key::Tab));
         let tab = (hooked || back || pressed) && local.is_some();
         if tab {
