@@ -321,3 +321,54 @@ fn tab_picks_a_cut_only_shared_child_at_the_section_plane() {
         assert_eq!(h.state().selection, [expected]);
     }
 }
+
+/// With a section tiled beside the 3D view, or the 3D view beside the section, drawn before it or after it, the view the
+/// pointer is over keeps what Tab has come to.
+#[test]
+fn tab_over_overlapping_instances_stays_with_another_view_beside_it() {
+    for (in_3d, other_first) in [(true, false), (true, true), (false, false), (false, true)] {
+        let what = format!("in 3D: {in_3d}, the other first: {other_first}");
+        let mut h = app(&format!(
+            "{BOXES}\n{}\n{}",
+            r#"component {"family":"Rear Box","type":"Standard","at":[5000,700]}"#,
+            r#"section {"start": [4000, -1000], "end": [7000, -1000], "depth": 4000}"#
+        ));
+        h.set_size(vec2(1800., 1000.));
+        let section = Sheet::Section(ids(&h, "section")[0]);
+        let (active, other) = if in_3d { (Sheet::View3D, section) } else { (section, Sheet::View3D) };
+        h.state_mut().open_sheet(other);
+        h.run();
+        h.state_mut().open_sheet(active);
+        h.run();
+        h.state_mut().views = if other_first { vec![other, active] } else { vec![active, other] };
+        press(&mut h, "View");
+        from_list(&mut h, "Windows", "Tile Views");
+        h.run_steps(4);
+        assert_eq!(h.state().sheet, active, "{what}");
+        let point = [5300.0, 0.0, 400.0];
+        let at = if in_3d {
+            let c = h.state().orbit.camera.unwrap();
+            h.state_mut().orbit.camera =
+                Some(bimcraft_core::view3d::Camera { azimuth: -90., elevation: 0., target: point, scale: 0.2, lens: None, ..c });
+            h.run_steps(4);
+            h.state().screen3(point)
+        } else {
+            let Sheet::Section(id) = section else { panic!("a section") };
+            let shown = h.state().canvas.view(id).unwrap();
+            let (cam, _) = bimcraft_core::render::section_camera(&h.state().session.model, id, shown).unwrap();
+            let (x, y, _) = cam.project(point);
+            h.state().canvas.rect.min + vec2(x as f32, y as f32)
+        };
+        let boxed = |name: &str| find(&h, |e| matches!(e, Element::Component(c) if c.family == name));
+        let (front, rear) = (boxed("Front Box"), boxed("Rear Box"));
+        click_at(&mut h, at);
+        assert_eq!(h.state().selection, [front], "{what}");
+        h.hover_at(at);
+        h.run();
+        key(&mut h, Key::Tab);
+        h.run_steps(3);
+        assert_eq!(h.state().nested_tab.current(), Some(rear), "{what}: the rear box stays lit");
+        click_at(&mut h, at);
+        assert_eq!(h.state().selection, [rear], "{what}: and a click takes it");
+    }
+}
