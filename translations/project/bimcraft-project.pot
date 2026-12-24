@@ -71,7 +71,7 @@ msgstr ""
 msgid "Ceiling Luminaire"
 msgstr ""
 
-#: crates/core/src/render.rs:6402
+#: crates/core/src/render.rs:6415
 msgid "Ceiling Plan"
 msgstr ""
 
@@ -158,8 +158,8 @@ msgstr ""
 msgid "Cut to Clipboard"
 msgstr ""
 
-#: crates/core/src/render.rs:8215
-#: crates/core/src/render.rs:8731
+#: crates/core/src/render.rs:8228
+#: crates/core/src/render.rs:8744
 msgid "DN"
 msgstr ""
 
@@ -607,7 +607,7 @@ msgstr ""
 msgid "Mounting Height"
 msgstr ""
 
-#: crates/core/src/render.rs:6032
+#: crates/core/src/render.rs:6045
 msgid "NOT ENCLOSED"
 msgstr ""
 
@@ -754,7 +754,7 @@ msgstr ""
 msgid "Property Line"
 msgstr ""
 
-#: crates/core/src/render.rs:6032
+#: crates/core/src/render.rs:6045
 msgid "REDUNDANT"
 msgstr ""
 
@@ -1059,8 +1059,8 @@ msgstr ""
 msgid "Type"
 msgstr ""
 
-#: crates/core/src/render.rs:8215
-#: crates/core/src/render.rs:8731
+#: crates/core/src/render.rs:8228
+#: crates/core/src/render.rs:8744
 msgid "UP"
 msgstr ""
 
