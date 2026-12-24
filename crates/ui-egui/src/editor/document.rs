@@ -2919,14 +2919,15 @@ impl BimApp {
             ed.document.options_refused = Some((Draft::of(ed), why));
             (ok, apply) = (false, false);
         }
-        let closing = cancel || r.should_close() || ok;
-        if closing {
+        // Asked once: the answer takes the Escape it is given for, so asked again it is no.
+        let cancel = cancel || r.should_close();
+        if cancel || ok {
             ed.types_closed();
             ed.document.options_refused = None;
             ed.document.category_filter.clear();
             ed.document.category_shown = false;
         }
-        if cancel || r.should_close() {
+        if cancel {
             if let Some(saved) = ed.document.dialog_saved.take() {
                 saved.restore(ed);
             }

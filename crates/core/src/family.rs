@@ -40,6 +40,7 @@ pub mod purge;
 pub(crate) mod reload;
 pub mod select;
 pub mod sketch;
+pub mod suggest;
 mod validate;
 pub mod views;
 pub mod visibility;
