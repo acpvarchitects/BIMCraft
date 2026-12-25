@@ -1443,21 +1443,27 @@ fn a_shapefile_edited_in_place_is_read_by_its_index() {
     };
     let table = names(3, &[b"a", b"b"]);
     let prj = esri(32);
-    let xs = |s: &mut Session, name: &str, f: &[u8], index: &[u8]| {
+    let said = |s: &mut Session, name: &str, f: &[u8], index: &[u8]| {
         let path = shapefile(name, &[("shp", f), ("shx", index), ("dbf", &table), ("prj", prj.as_bytes())]);
         let r = run(s, "import_cad", json!({"path": path, "name": name, "layer_by": "k", "point_size": 0}));
-        assert_eq!(notes(&r), "");
         let mut xs: Vec<i64> = points(s, &r).iter().map(|p| (p.0 / 1000.0).round() as i64).collect();
         xs.dedup();
-        (xs, layer_names(s, &r))
+        (xs, layer_names(s, &r), notes(&r))
+    };
+    let xs = |s: &mut Session, name: &str, f: &[u8], index: &[u8]| {
+        let (xs, layers, notes) = said(s, name, f, index);
+        assert_eq!(notes, "");
+        (xs, layers)
     };
     let (both, layers) = xs(&mut s, "plain", &numbered(&[1, 2], 0), &shx(&[(100, 20), (128, 20)]));
     assert_eq!((both.len(), layers.len()), (2, 2));
     // Bytes no record owns between two of them.
-    assert_eq!(xs(&mut s, "gap", &numbered(&[1, 2], 16), &shx(&[(100, 20), (144, 20)])).0, both);
+    let (gap, _, notes) = said(&mut s, "gap", &numbered(&[1, 2], 16), &shx(&[(100, 20), (144, 20)]));
+    assert!(gap == both && notes.contains("16 bytes") && notes.contains(".shx"), "{notes}");
     // The first shape written again at the end: the index has the new one first, and the old one nowhere.
-    let (again, layers) = xs(&mut s, "again", &numbered(&[1, 2, 1], 0), &shx(&[(156, 20), (128, 20)]));
+    let (again, layers, notes) = said(&mut s, "again", &numbered(&[1, 2, 1], 0), &shx(&[(156, 20), (128, 20)]));
     assert_eq!((again.len(), layers.len()), (2, 2));
+    assert!(notes.contains("28 bytes"), "{notes}");
     assert!(again.contains(&(both[0] + 200)) && again.contains(&both[1]) && !again.contains(&both[0]), "{again:?} of {both:?}");
 
     // An index that isn't this file's is passed over, and the records are read as they lie.
@@ -1485,6 +1491,30 @@ fn a_shapefile_edited_in_place_is_read_by_its_index() {
     let path = shapefile("lost", &[("shp", &numbered(&[1, 2], 16)), ("prj", prj.as_bytes())]);
     let e = fails(&mut s, "import_cad", json!({"path": path, "name": "x"}));
     assert!(e.contains("feature 2") && e.contains(".shx"), "{e}");
+}
+
+#[test]
+fn an_index_older_than_its_file_loses_no_shape() {
+    let mut s = rdn();
+    let f = shp(1, &[0.0, 100.0, 200.0].map(|x| shp_point(1, EAST + x, NORTH, &[])));
+    let (table, prj) = (names(3, &[b"a", b"b", b"c"]), esri(32));
+    let indexes = [
+        ("two", shx(&[(100, 20), (128, 20)])),
+        ("none", shx(&[])),
+        ("thrice", shx(&[(100, 20), (100, 20), (100, 20)])),
+        ("null", shx(&[(100, 20), (0, 0)])),
+        // The second within the first.
+        ("within", shx(&[(100, 20), (108, 20)])),
+    ];
+    for (name, index) in &indexes {
+        let mut files: Vec<(&str, &[u8])> = vec![("shp", &f), ("shx", index), ("prj", prj.as_bytes())];
+        let r = run(&mut s, "import_cad", json!({"path": shapefile("stale", &files), "name": name, "point_size": 0}));
+        assert_eq!((points(&s, &r).len(), notes(&r).contains(".shx")), (3, false), "{name}: {}", notes(&r));
+        files.push(("dbf", &table));
+        let p = json!({"path": shapefile("stale_named", &files), "name": format!("{name} named"), "layer_by": "k", "point_size": 0});
+        let r = run(&mut s, "import_cad", p);
+        assert_eq!((points(&s, &r).len(), layer_names(&s, &r).len(), notes(&r).as_str()), (3, 3, ""), "{name}");
+    }
 }
 
 #[test]

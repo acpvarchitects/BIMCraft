@@ -28,8 +28,8 @@ pub struct Beside<'a> {
 
 /// The features `shp` holds, each with the value of its field `layer_by` when one is asked for; or what's wrong with it.
 pub fn read(shp: &[u8], beside: &Beside, layer_by: Option<&str>, budget: &Budget) -> Result<Dataset, String> {
-    let records = records(shp, beside.shx.and_then(Result::ok))?;
-    let mut notes = Vec::new();
+    let (records, note) = records(shp, beside.shx.and_then(Result::ok))?;
+    let mut notes: Vec<String> = note.into_iter().collect();
     let says = says(shp);
     if shp.len() > says {
         notes.push(format!("its header says it is {says} bytes long and has {}: what is past them wasn't read", shp.len()));
@@ -141,17 +141,36 @@ fn says(shp: &[u8]) -> usize {
     words(u32_be(shp, 24).unwrap_or(0))
 }
 
-/// The contents of `shp`'s records, in order: where its index `shx` has them, else as they lie.
-fn records<'a>(shp: &'a [u8], shx: Option<&[u8]>) -> Result<Vec<&'a [u8]>, String> {
+/// The contents of `shp`'s records, in order: where its index `shx` has them, else as they lie; and a note on what of it no
+/// record of the index holds.
+fn records<'a>(shp: &'a [u8], shx: Option<&[u8]>) -> Result<(Vec<&'a [u8]>, Option<String>), String> {
     if shp.len() < 100 || u32_be(shp, 0) != Some(9994) {
         return Err("it isn't a Shapefile's .shp".into());
     }
     let says = says(shp);
     let whole = shp.get(..says).ok_or_else(|| format!("it is cut short: it says it is {says} bytes long and has {}", shp.len()))?;
-    if let Some(found) = shx.and_then(|shx| indexed(whole, shx)) {
-        return Ok(found);
+    let left = whole.get(100..).ok_or("it is cut short: it says it is shorter than its own header")?;
+    let Some((found, held)) = shx.and_then(|shx| indexed(whole, shx)) else { return Ok((in_line(left)?.0, None)) };
+    let loose = left.len().saturating_sub(held);
+    if loose == 0 {
+        return Ok((found, None));
     }
-    let mut left = whole.get(100..).ok_or("it is cut short: it says it is shorter than its own header")?;
+    // An index older than its file leaves out what was added since, and the records still lie in line, counted. What an editor
+    // left in the file breaks the line or the count.
+    match in_line(left) {
+        Ok((all, true)) if all.len() > found.len() => Ok((all, None)),
+        _ => Ok((
+            found,
+            Some(format!(
+                "{loose} bytes of it are in no shape its .shx lists, as an editor leaves an old shape's, and weren't read: if a shape is \
+                 missing, save it again in a GIS program"
+            )),
+        )),
+    }
+}
+
+/// The contents of the records that lie one after another in `left`, and whether they are counted, from 1 or from 0.
+fn in_line(mut left: &[u8]) -> Result<(Vec<&[u8]>, bool), String> {
     let mut out: Vec<&[u8]> = Vec::new();
     // Records are numbered from 1; some programs count from 0, or write one number in all of them.
     let first = u32_be(left, 0).unwrap_or(1);
@@ -179,11 +198,12 @@ fn records<'a>(shp: &'a [u8], shx: Option<&[u8]>) -> Result<Vec<&'a [u8]>, Strin
                 .into(),
         );
     }
-    Ok(out)
+    Ok((out, counted))
 }
 
-/// The contents of the records of `shp` in the order of its index `shx`; none when the index isn't one, or isn't this file's.
-fn indexed<'a>(shp: &'a [u8], shx: &[u8]) -> Option<Vec<&'a [u8]>> {
+/// The contents of the records of `shp` in the order of its index `shx`, and how many bytes the records are; none when the index
+/// isn't one, or isn't this file's.
+fn indexed<'a>(shp: &'a [u8], shx: &[u8]) -> Option<(Vec<&'a [u8]>, usize)> {
     if u32_be(shx, 0) != Some(9994) {
         return None;
     }
@@ -191,7 +211,8 @@ fn indexed<'a>(shp: &'a [u8], shx: &[u8]) -> Option<Vec<&'a [u8]>> {
     if !rest.is_empty() || entries.len() > MAX_FEATURES {
         return None;
     }
-    let one = |e: &[u8; 8]| {
+    let mut places = Vec::with_capacity(entries.len());
+    let mut one = |e: &[u8; 8]| {
         let (at, long) = (u32_be(e, 0)?, u32_be(e, 4)?);
         if (at, long) == (0, 0) {
             // How a shape that was never written is marked: a null one.
@@ -202,9 +223,15 @@ fn indexed<'a>(shp: &'a [u8], shx: &[u8]) -> Option<Vec<&'a [u8]>> {
         if u32_be(record, 4) != Some(long) {
             return None;
         }
-        record.get(8..)?.get(..words(long))
+        let content = record.get(8..)?.get(..words(long))?;
+        places.push((words(at), words(at) + 8 + content.len()));
+        Some(content)
     };
-    entries.iter().map(one).collect()
+    let found = entries.iter().map(&mut one).collect::<Option<Vec<_>>>()?;
+    places.sort_unstable();
+    // Two shapes can't share a byte.
+    let apart = places.iter().zip(places.iter().skip(1)).all(|(a, b)| a.1 <= b.0);
+    apart.then(|| (found, places.iter().map(|(from, to)| to - from).sum()))
 }
 
 struct Reader {

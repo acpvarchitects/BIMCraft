@@ -93,7 +93,8 @@ shape. A .prj that can't be opened is one that can't be told, and a .cpg one tha
 - Rows go with shapes by their order, null shapes and deleted rows counted, so a name never slips to the next shape. A feature
   whose row is deleted isn't drawn.
 - The .shx says where each record is, and is followed when every place it gives is a record of the .shp: a program that edits a
-  shape in place leaves dead bytes after it, or the old shape where it was. One that doesn't fit is passed over. Without one the
+  shape in place leaves dead bytes after it, or the old shape where it was. One that doesn't fit, or gives one place twice, is passed over; so is one
+  that lists fewer shapes than lie in the file in line and counted, being older than it. Bytes in no shape it lists are noted. Without one the
   records are read as they lie, and a file with dead bytes, or records numbered out of order, is refused.
 - `layer_by` takes a field of text, a number, a date (`2026-01-31`) or a logical (`true`, `false`), each written as a GeoJSON of the
   same table would have it. Empty values, and numbers too wide for their field (`****`), are `_none`.
