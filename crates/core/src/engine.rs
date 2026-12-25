@@ -313,9 +313,35 @@ pub fn touches_files(cmd: &Command, params: &Value) -> Option<Files> {
             let texture = params.get("texture").is_some_and(|t| t.get("path").is_some_and(|p| !p.is_null()));
             // The favorites are a file of their own: saving, loading or deleting one writes it, listing only reads it.
             let favorites = params.get("action").and_then(Value::as_str).is_some_and(|a| a != "list");
-            if given("path") || given("save") || given("file") || texture || favorites { Some(Files::Write) } else { None }
+            if given("path") || given("save") || given("file") || texture || favorites {
+                Some(Files::Write)
+            } else {
+                // The rules `coordinates` checks against, when they are a file's path and not the rules themselves.
+                (checks(cmd, params) && params["check"].is_string()).then_some(Files::Read)
+            }
         }
     }
+}
+
+/// Whether a call of `cmd` with `params` is `coordinates`' check, which only reads though the command changes the project.
+fn checks(cmd: &Command, params: &Value) -> bool {
+    cmd.id == "coordinates" && params.get("check").is_some_and(|v| !v.is_null())
+}
+
+/// Whether a call of `cmd` with `params` may change the project as an undo step: where a guest's window runs it, and whether one
+/// who may only look runs it, go by this.
+pub fn edits(cmd: &Command, params: &Value) -> bool {
+    cmd.undoable && !checks(cmd, params)
+}
+
+/// What an error adds where a file isn't read: that a check takes its rules without one.
+pub fn without_file(cmd: &Command, params: &Value) -> &'static str {
+    if checks(cmd, params) { ". Give `check` the rules object itself, not a path" } else { "" }
+}
+
+/// Whether `key` of `cmd` may name a file, for a [`Files::Conditional`] one whose value isn't known yet.
+pub(crate) fn may_name_file(cmd: &Command, key: &str) -> bool {
+    cmd.files == Files::Conditional && (cmd.id != "coordinates" || key == "check")
 }
 
 /// A scan's index built again on a session of its own ([`Session::rebuild_index_ahead`]): the scan, its index open, and what the
@@ -750,8 +776,9 @@ impl Session {
             && !(self.no_files && self.central_root.is_some() && crate::central::folder::files::check(cmd.id, params).is_ok())
         {
             return Err(format!(
-                "`{}` would {what}, and a dry run touches no file and keeps the history: run the script without `dry_run`",
-                cmd.id
+                "`{}` would {what}, and a dry run touches no file and keeps the history: run the script without `dry_run`{}",
+                cmd.id,
+                without_file(cmd, params)
             ));
         }
         if self.no_files && (touches_files(cmd, params).is_some() || file_key(params).is_some()) {
@@ -760,8 +787,9 @@ impl Session {
             } else {
                 return Err(format!(
                     "`{}` would read or write a file on the host's machine, which a Co-Work guest never does: the host opens, imports \
-                 and saves",
-                    cmd.id
+                 and saves{}",
+                    cmd.id,
+                    without_file(cmd, params)
                 ));
             }
         }
@@ -1366,7 +1394,13 @@ impl Session {
             commands += 1;
             part.lines += 1;
             // A command that can change the model (undo and redo included) makes the project dirty for the checks after it.
-            if matches!(id, "undo" | "redo") || find(id).is_some_and(|c| c.undoable) {
+            let may_edit = |c: &Command| {
+                let params = params.as_ref().unwrap_or(&Value::Null);
+                // A `check` that is a name may stand for nothing: then what is beside it is done.
+                let named = params.get("check").is_some_and(crate::central::is_reference);
+                edits(c, params) || (c.undoable && named && params.as_object().is_some_and(|p| p.len() > 1))
+            };
+            if matches!(id, "undo" | "redo") || find(id).is_some_and(may_edit) {
                 part.changes = true;
             }
             if let Some(name) = name {

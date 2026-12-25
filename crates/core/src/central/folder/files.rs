@@ -4,7 +4,7 @@
 use super::content::{ITEM_LIMIT, content_name_for_digest};
 use super::{LocalShare, Share, hash, hex};
 use crate::central::{Replica, folder::Folder};
-use crate::engine::{Session, find, script_line};
+use crate::engine::{Session, find, script_line, without_file};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -105,7 +105,8 @@ fn stream_digest(input: File, mut output: impl Write) -> io::Result<String> {
 pub(crate) fn check(id: &str, params: &Value) -> Result<(), String> {
     let given = |k: &str| params.get(k).is_some_and(|v| !v.is_null());
     if !permitted(id) || given("save") || given("file") || params.pointer("/texture/path").is_some() {
-        return Err(format!("the session is on a central folder and cannot run this file command: {id}"));
+        let instead = find(id).map_or("", |c| without_file(c, params));
+        return Err(format!("the session is on a central folder and cannot run this file command: {id}{instead}"));
     }
     if id == "point_cloud" && params.get("index") != Some(&Value::Bool(false)) && given("path") {
         return Err("a central folder imports scan data without writing an external index".into());

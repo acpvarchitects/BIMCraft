@@ -491,6 +491,7 @@ fn what_would_touch_a_file_or_replace_the_project_or_make_a_picture_is_refused()
     for (command, params) in [
         ("save", json!({"path": "/tmp/bimcraft-assistant-test.bimcraft"})),
         ("open", json!({"path": "/etc/passwd"})),
+        ("coordinates", json!({"check": "/etc/passwd"})),
         ("highrise", json!({})),
         ("render", json!({})),
         ("new", json!({})),
@@ -500,6 +501,11 @@ fn what_would_touch_a_file_or_replace_the_project_or_make_a_picture_is_refused()
         assert!(e.contains("file") || e.contains("picture") || e.contains("replace"), "{command}: {e}");
     }
     assert!(!std::path::Path::new("/tmp/bimcraft-assistant-test.bimcraft").exists());
+    // A check has a way without a file, and its refusal says which.
+    let mut check = |rules: Value| run(&mut s, "execute", json!({"command": "coordinates", "params": {"check": rules}}));
+    let e = check(json!("/etc/passwd")).unwrap_err();
+    assert!(e.contains("rules object"), "{e}");
+    assert_eq!(check(json!({"layers_same_crs": {"severity": "error"}})).unwrap()["findings"], json!([]));
     assert_eq!(count(&mut s, "wall"), 1, "the project is still the user's");
 }
 

@@ -620,6 +620,8 @@ mod tests {
         assert!(reaches("favorite", json!({"action": "save"})));
         assert!(reaches("save", json!({"path": "x.bimcraft"})));
         assert!(!reaches("level", json!({"elevation": 0})));
+        assert!(reaches("coordinates", json!({"check": "rules.json"})));
+        assert!(!reaches("coordinates", json!({"check": {"crs": {"severity": "error", "allowed": [7791]}}})));
     }
 
     /// The commands the hand-kept list used to miss: a new command is now covered by its mark in the core.

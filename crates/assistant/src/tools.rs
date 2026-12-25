@@ -5,7 +5,7 @@
 //! a PNG's bytes), and every answer is capped at [`MAX_RESULT`].
 
 use bimcraft_core::bridge::{self, Access, Request};
-use bimcraft_core::engine::{Session, find, touches_files};
+use bimcraft_core::engine::{Session, find, touches_files, without_file};
 use serde_json::{Value, json};
 
 use crate::{Call, MAX_RESULT, MAX_TODO_TEXT, MAX_TODOS, clip};
@@ -145,8 +145,9 @@ pub fn run(session: &mut Session, call: &Call, access: Access) -> Result<Value, 
                 }
                 if touches_files(c, &params).is_some() {
                     return Err(format!(
-                        "`{}` with those params reads or writes a file, which the assistant never does: the user opens, saves and exports from the File menu",
-                        c.id
+                        "`{}` with those params reads or writes a file, which the assistant never does: the user opens, saves and exports from the File menu{}",
+                        c.id,
+                        without_file(c, &params)
                     ));
                 }
             }

@@ -1806,3 +1806,452 @@ fn a_guest_s_shapefile_is_refused_for_what_the_guest_can_t_send() {
     }
     bring("plots.geojson", &map, json!({"path": "/home/bo/plots.geojson", "layer_by": "use"})).unwrap();
 }
+
+// ---------- the check of a project's setup and layers against rules ----------
+
+/// The invented rules the project of [`set_up`] meets.
+fn rules() -> Value {
+    json!({
+        "crs": {"severity": "error", "allowed": ["EPSG:7791", 27700]},
+        "true_north": {"severity": "error", "angle": 12.5, "tolerance": 0.25},
+        "base_at_internal_origin": {"severity": "warning"},
+        "base_height": {"severity": "warning", "min": 40_000, "max": 60_000},
+        "survey_at_shared_zero": {"severity": "info", "tolerance": 5},
+        "layers_same_crs": {"severity": "warning"},
+        "layers_need_source": {"severity": "error"},
+    })
+}
+
+/// A project 100 km north of its grid's equator, so its Survey Point can stand at the shared zero.
+const LOW: f64 = 100_000.0;
+
+fn set_up() -> Session {
+    let mut s =
+        placed(json!({"crs": "EPSG:7791", "eastings": EAST * 1000.0, "northings": LOW * 1000.0, "height": 50_000, "rotation": 12.5}));
+    survey_at_zero(&mut s);
+    s
+}
+
+fn survey_at_zero(s: &mut Session) {
+    let zero = s.model.site().to_internal([0.0; 3]);
+    run(s, "coordinates", json!({"survey": zero}));
+}
+
+/// A square plot by the origin of [`set_up`], as a map in `crs` (none: degrees), brought in as `name`.
+fn plot(s: &mut Session, name: &str, crs: Option<&str>, more: Value) -> Value {
+    let ring = if crs.is_some() { square(EAST, LOW, 20.0) } else { square(9.0, 0.9, 0.0002) };
+    let text = collection(crs, vec![feature(json!({}), "Polygon", ring)]);
+    // Tests run at once, each with a file of its own.
+    let test = std::thread::current().name().unwrap_or("check").replace(':', "-");
+    let mut p = json!({"path": write(&test, &format!("{name}.geojson"), text)});
+    p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    run(s, "import_cad", p)
+}
+
+const OWN: Option<&str> = Some("EPSG:7791");
+
+fn check(s: &mut Session, rules: Value) -> Value {
+    run(s, "coordinates", json!({"check": rules}))
+}
+
+/// The rules `r` found broken, in order.
+fn broken(r: &Value) -> Vec<&str> {
+    r["findings"].as_array().unwrap().iter().map(|f| f["rule"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn a_project_that_meets_its_rules_has_no_findings() {
+    let mut s = set_up();
+    plot(&mut s, "plots", OWN, json!({"source": "Invented Survey", "licence": "CC0", "date": "2026-01"}));
+    let r = check(&mut s, rules());
+    assert_eq!(r["findings"], json!([]), "{r}");
+    assert_eq!(r["checked"].as_array().unwrap().len(), 7, "{r}");
+    let row = &r["layers"][0];
+    assert_eq!(
+        (row["kind"].as_str(), row["file"].as_str(), row["cad"].as_str()),
+        (Some("map"), Some("plots.geojson"), Some("plots")),
+        "{r}"
+    );
+    assert_eq!(
+        (&row["file_crs"]["code"], &row["drawn_crs"]["code"], &row["converted"]),
+        (&json!(7791), &json!(7791), &json!(false)),
+        "{r}"
+    );
+    assert_eq!((&row["source"], &row["licence"], &row["date"]), (&json!("Invented Survey"), &json!("CC0"), &json!("2026-01")), "{r}");
+    assert_eq!(row["off_mm"], 0.0, "{r}");
+}
+
+#[test]
+fn each_rule_broken_alone_gives_its_own_finding() {
+    type Break = fn(&mut Session);
+    let breaks: [(&str, &str, &str, Break); 7] = [
+        ("crs", "error", "EPSG:32632", |s| {
+            run(s, "georeference", json!({"crs": "EPSG:32632"}));
+        }),
+        ("true_north", "error", "13° clockwise", |s| {
+            run(s, "georeference", json!({"rotation": 13}));
+            survey_at_zero(s);
+        }),
+        ("base_at_internal_origin", "warning", "500 mm", |s| {
+            run(s, "coordinates", json!({"base": [300, 400, 0]}));
+        }),
+        ("base_height", "warning", "70000 mm", |s| {
+            run(s, "georeference", json!({"height": 70_000}));
+            survey_at_zero(s);
+        }),
+        ("survey_at_shared_zero", "info", "100000000", |s| {
+            run(s, "coordinates", json!({"survey": [0, 0, 0]}));
+        }),
+        ("layers_same_crs", "warning", "EPSG:4326", |s| {
+            plot(s, "world", None, json!({"source": "Invented Survey"}));
+        }),
+        ("layers_need_source", "error", "`nameless`", |s| {
+            plot(s, "nameless", OWN, json!({"source": " "}));
+        }),
+    ];
+    for (rule, severity, says, change) in breaks {
+        let mut s = set_up();
+        change(&mut s);
+        let r = check(&mut s, rules());
+        assert_eq!(broken(&r), [rule], "{r}");
+        let f = &r["findings"][0];
+        assert!(f["severity"] == severity && f["found"].as_str().unwrap().contains(says), "{rule}: {f}");
+        assert!(f["fix"].as_str().is_some_and(|t| !t.is_empty()), "{f}");
+        // What it says to type mends it.
+        let typed = f["fix"].as_str().unwrap().split('`').nth(1).filter(|t| t.contains('{'));
+        assert_eq!(typed.is_some(), !matches!(rule, "base_height" | "layers_same_crs" | "layers_need_source"), "{f}");
+        if let Some(line) = typed {
+            let mut mended = s.clone();
+            mended.script(line).unwrap();
+            assert!(!broken(&check(&mut mended, rules())).contains(&rule), "{line}");
+        }
+        // Left out, a rule says nothing.
+        let mut fewer = rules();
+        fewer.as_object_mut().unwrap().remove(rule);
+        assert_eq!(check(&mut s, fewer)["findings"], json!([]), "{rule}");
+    }
+}
+
+#[test]
+fn true_north_is_compared_round_the_circle() {
+    let mut s = placed(json!({"crs": "EPSG:7791", "rotation": 359.9}));
+    let mut north = |angle: f64, tolerance: f64| {
+        let r = check(&mut s, json!({"true_north": {"severity": "error", "angle": angle, "tolerance": tolerance}}));
+        r["findings"].as_array().unwrap().is_empty()
+    };
+    assert!(north(0.1, 0.2) && north(-0.1, 0.0) && north(-0.2, 0.1) && north(359.9, 0.0) && north(180.0, 180.0));
+    assert!(!north(0.2, 0.2) && !north(0.1, 0.19));
+}
+
+#[test]
+fn without_a_map_system_the_rules_that_need_one_are_findings() {
+    let mut s = set_up();
+    plot(&mut s, "plots", OWN, json!({"source": "Invented Survey"}));
+    run(&mut s, "georeference", json!({"crs": ""}));
+    let r = check(&mut s, rules());
+    assert_eq!(broken(&r), ["crs", "layers_same_crs"], "{r}");
+    for f in r["findings"].as_array().unwrap() {
+        assert!(f["found"].as_str().unwrap().contains("no map system") && f["fix"].as_str().unwrap().contains("location"), "{f}");
+    }
+    assert!(r["layers"][0]["says"].as_str().unwrap().contains("no map system"), "{r}");
+    // A system that isn't an EPSG code can't be held against codes.
+    run(&mut s, "georeference", json!({"crs": "Town grid"}));
+    let r = check(&mut s, rules());
+    assert_eq!(broken(&r), ["crs", "layers_same_crs"], "{r}");
+    assert!(r["findings"][0]["found"].as_str().unwrap().contains("Town grid"), "{r}");
+    // A project as it starts.
+    let r = check(&mut Session::new(), rules());
+    assert!(broken(&r).contains(&"crs") && r["layers"] == json!([]), "{r}");
+}
+
+#[test]
+fn every_imported_drawing_is_listed_with_what_it_says_of_its_system() {
+    let mut s = set_up();
+    let own = plot(&mut s, "own", OWN, json!({"source": "Invented Survey"}));
+    plot(&mut s, "grid", Some("EPSG:25832"), json!({"source": "Invented Survey"}));
+    plot(&mut s, "world", None, json!({}));
+    let dxf = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n";
+    let plain = run(&mut s, "import_cad", json!({"path": write("check", "detail.dxf", dxf), "name": "a detail"}));
+    let again = run(&mut s, "import_cad", json!({"cad": "own"}));
+    let r = check(&mut s, rules());
+    let row = |name: &str| r["layers"].as_array().unwrap().iter().find(|l| l["cad"] == name).unwrap().clone();
+    let says = |name: &str| row(name)["says"].as_str().unwrap().to_string();
+    assert_eq!(r["layers"].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(row("own")["ids"], json!([own["id"], again["id"]]), "one row for a drawing placed twice: {r}");
+    assert!(says("grid").contains("one grid on two frames"), "{r}");
+    assert!(row("world")["converted"] == true && row("world")["source"].is_null() && says("world").contains("converted"), "{r}");
+    let cad = row("a detail");
+    assert_eq!((&cad["kind"], &cad["ids"], &cad["file"]), (&json!("cad"), &json!([plain["id"]]), &json!("detail.dxf")), "{r}");
+    assert!(says("a detail").contains("no declared") && cad.get("converted").is_none() && cad.get("source").is_none(), "{r}");
+    // The plain drawing breaks nothing: it declares nothing to hold a rule against.
+    assert_eq!(broken(&r), ["layers_same_crs", "layers_same_crs", "layers_need_source"], "{r}");
+    assert_eq!(r["findings"][2]["cad"], "world", "{r}");
+}
+
+#[test]
+fn a_map_drawn_for_another_system_or_left_behind_is_told() {
+    let mut s = set_up();
+    let id = plot(&mut s, "plots", OWN, json!({"source": "Invented Survey"}))["id"].clone();
+    let same = json!({"layers_same_crs": {"severity": "error"}});
+    run(&mut s, "georeference", json!({"crs": "EPSG:7792"}));
+    let r = check(&mut s, same.clone());
+    let found = r["findings"][0]["found"].as_str().unwrap();
+    assert!(broken(&r) == ["layers_same_crs"] && found.contains("made for EPSG:7791") && found.contains("now in EPSG:7792"), "{r}");
+    assert!(r["findings"][0]["ids"] == json!([id]) && r["layers"][0].get("off_mm").is_none(), "{r}");
+    // Its grid by another name.
+    run(&mut s, "georeference", json!({"crs": "EPSG:32632"}));
+    let r = check(&mut s, same.clone());
+    assert!(broken(&r) == ["layers_same_crs"] && r["findings"][0]["found"].as_str().unwrap().contains("decimetres"), "{r}");
+    // The project's place changed under it: the row says how far off it stands.
+    run(&mut s, "georeference", json!({"crs": "EPSG:7791", "eastings": EAST * 1000.0 + 3000.0}));
+    let r = check(&mut s, same);
+    assert_eq!(r["findings"], json!([]), "{r}");
+    assert!((r["layers"][0]["off_mm"].as_f64().unwrap() - 3000.0).abs() < 1.0, "{r}");
+    assert!(r["layers"][0]["says"].as_str().unwrap().contains("3000 mm"), "{r}");
+}
+
+#[test]
+fn the_system_a_fix_names_is_the_one_the_project_s_numbers_are_in() {
+    let fixes = |s: &mut Session, allowed: Value| -> Vec<String> {
+        let r = check(s, json!({"crs": {"severity": "error", "allowed": allowed}, "layers_same_crs": {"severity": "error"}}));
+        r["findings"].as_array().unwrap().iter().map(|f| f["fix"].as_str().unwrap().to_string()).collect()
+    };
+    // In zone 33, with its grid second in the list.
+    let mut s = placed(json!({"crs": "EPSG:32633", "eastings": EAST * 1000.0, "northings": LOW * 1000.0}));
+    let fix = fixes(&mut s, json!(["EPSG:7791", "EPSG:7792"]));
+    assert!(fix.len() == 1 && fix[0].contains("\"crs\":\"EPSG:7792\""), "{fix:?}");
+    // Its grid allowed on two frames, or not at all: which one isn't the check's to say, unless there is only one.
+    for allowed in [json!([7791, 7792, 25833]), json!([7791, 27700])] {
+        let fix = fixes(&mut s, allowed);
+        assert!(fix[0].contains("one of those allowed") && fix[0].contains("EPSG:…"), "{fix:?}");
+    }
+    assert!(fixes(&mut s, json!([7791, 7791]))[0].contains("\"crs\":\"EPSG:7791\""));
+    // No system, and the maps held were made for the second.
+    let mut s = set_up();
+    plot(&mut s, "plots", OWN, json!({}));
+    run(&mut s, "georeference", json!({"crs": ""}));
+    let fix = fixes(&mut s, json!([7792, 7791]));
+    assert!(fix.len() == 2 && fix.iter().all(|f| f.contains("\"crs\":\"EPSG:7791\"")), "{fix:?}");
+    let r = check(&mut s, json!({"layers_same_crs": {"severity": "error"}}));
+    assert!(r["findings"][0]["fix"].as_str().unwrap().contains("EPSG:7791"), "with no rule on the system either: {r}");
+    // Maps made for a system the rules don't allow say nothing of which it is.
+    let fix = fixes(&mut s, json!([7792, 27700]));
+    assert!(fix.iter().all(|f| f.contains("one of those allowed") && f.contains("EPSG:…")), "{fix:?}");
+}
+
+#[test]
+fn a_map_whose_file_is_in_the_project_s_present_system_is_well() {
+    let same = json!({"layers_same_crs": {"severity": "error"}});
+    let mut s = set_up();
+    plot(&mut s, "plots", Some("EPSG:32632"), json!({}));
+    let r = check(&mut s, same.clone());
+    assert_eq!(broken(&r), ["layers_same_crs"], "{r}");
+    run(&mut s, "georeference", json!({"crs": "EPSG:32632"}));
+    let r = check(&mut s, same.clone());
+    assert_eq!(r["findings"], json!([]), "{r}");
+    assert!(r["layers"][0]["says"].as_str().unwrap().contains("untouched"), "{r}");
+    // On a third frame of the grid, the file's own is the one told, and bringing it in again would mend nothing.
+    run(&mut s, "georeference", json!({"crs": "EPSG:25832"}));
+    let r = check(&mut s, same.clone());
+    let (found, fix) = (r["findings"][0]["found"].as_str().unwrap(), r["findings"][0]["fix"].as_str().unwrap());
+    assert!(found.contains("the file is in EPSG:32632") && found.contains("the project in EPSG:25832"), "{r}");
+    assert!(fix.contains("in EPSG:25832") && !fix.contains("again"), "{r}");
+    // One converted from degrees was made for the frame it was drawn on, and stays converted.
+    let mut s = set_up();
+    plot(&mut s, "world", None, json!({}));
+    run(&mut s, "georeference", json!({"crs": "EPSG:32632"}));
+    let r = check(&mut s, same);
+    let found = r["findings"][0]["found"].as_str().unwrap();
+    assert!(found.contains("converted from EPSG:4326") && found.contains("now in EPSG:32632"), "{r}");
+}
+
+#[test]
+fn what_lies_on_a_limit_is_well_whatever_the_arithmetic_leaves() {
+    let mut s = placed(json!({"crs": "EPSG:7791", "height": 100.1, "rotation": 33.3, "eastings": 5e8, "northings": 1e8}));
+    run(&mut s, "coordinates", json!({"base": [0, 0, 200.2]}));
+    assert_ne!(s.model.site().to_shared([0.0, 0.0, 200.2])[2], 300.3, "the sum isn't exact, or this tests nothing");
+    let height = |min: f64, max: f64| json!({"base_height": {"severity": "error", "min": min, "max": max}});
+    assert_eq!(check(&mut s, height(300.3, 300.3))["findings"], json!([]));
+    for (min, max) in [(300.31, 301.0), (300.0, 300.29)] {
+        assert_eq!(broken(&check(&mut s, height(min, max))), ["base_height"]);
+    }
+    // The fix, typed as it is given, clears a rule that allows nothing.
+    let zero = json!({"survey_at_shared_zero": {"severity": "error", "tolerance": 0}});
+    let r = check(&mut s, zero.clone());
+    let line = r["findings"][0]["fix"].as_str().unwrap().split('`').nth(1).unwrap().to_string();
+    s.script(&line).unwrap();
+    let r = check(&mut s, zero);
+    assert_eq!(r["findings"], json!([]), "{line}: {r}");
+}
+
+#[test]
+fn a_check_changes_nothing_and_is_no_undo_step() {
+    let mut s = set_up();
+    plot(&mut s, "world", None, json!({}));
+    run(&mut s, "coordinates", json!({"base": [1, 2, 3]}));
+    run(&mut s, "undo", json!({}));
+    let (before, text) = (std::sync::Arc::clone(&s.model), s.model.to_json().unwrap());
+    let steps = |s: &Session| (s.steps(false).len(), s.steps(true).len());
+    let was = steps(&s);
+    let path = write("check", "rules.json", rules().to_string());
+    let r = check(&mut s, rules());
+    assert_eq!(check(&mut s, json!(path)), r, "the file and the object give one reply");
+    assert!(std::sync::Arc::ptr_eq(&before, &s.model) && s.model.to_json().unwrap() == text);
+    assert_eq!(steps(&s), was, "nothing to undo, and the redo is still there");
+    // So a session that may only read runs it, from a file too.
+    s.read_only = Some("a test");
+    assert_eq!((check(&mut s, rules()), check(&mut s, json!(path))), (r.clone(), r));
+}
+
+#[test]
+fn a_check_goes_with_nothing_that_changes_the_project() {
+    let mut s = set_up();
+    for (key, v) in [
+        ("base", json!([0, 0, 0])),
+        ("survey", json!([0, 0, 0])),
+        ("move", json!("system")),
+        ("acquire", json!(100000)),
+        ("reset", json!(true)),
+    ] {
+        let e = fails(&mut s, "coordinates", json!({"check": rules(), key: v}));
+        assert!(e.contains(&format!("`{key}`")) && e.contains("only reads"), "{e}");
+    }
+    let r = run(&mut s, "coordinates", json!({"check": null}));
+    assert!(r.get("findings").is_none() && r.get("active").is_some(), "null is no check: {r}");
+}
+
+#[test]
+fn rules_that_can_t_be_used_say_what_to_fix() {
+    let mut s = set_up();
+    let north = |angle: Value, tolerance: Value| json!({"true_north": {"severity": "error", "angle": angle, "tolerance": tolerance}});
+    let codes: Vec<u32> = (1..=1000).collect();
+    for (bad, says) in [
+        (json!(5), "a rules object"),
+        (json!([]), "a rules object"),
+        (json!(true), "a rules object"),
+        (json!({"true_nort": {}}), "`true_nort`"),
+        (json!({"crs": null}), "`crs`"),
+        (json!({"crs": "EPSG:7791"}), "`crs`"),
+        (json!({"crs": {"severity": "error"}}), "`crs`: `allowed`"),
+        (json!({"crs": {"severity": "error", "allowed": []}}), "`allowed`"),
+        (json!({"crs": {"severity": "error", "allowed": codes}}), "`allowed`"),
+        (json!({"crs": {"severity": "error", "allowed": [7791, "UTM"]}}), "EPSG"),
+        (json!({"crs": {"severity": "error", "allowed": [-1]}}), "EPSG"),
+        (json!({"crs": {"severity": "error", "allowed": [0]}}), "EPSG"),
+        (json!({"crs": {"severity": "error", "allowed": [4326]}}), "longitude and latitude"),
+        (json!({"crs": {"severity": "error", "allowed": [7791, "EPSG:99999"]}}), "number 2 of `allowed` isn't a projected map system"),
+        (json!({"crs": {"severity": "error", "allowed": [4978]}}), "number 1 of `allowed` isn't a projected map system"),
+        (json!({"crs": {"allowed": [7791]}}), "`severity`"),
+        (json!({"crs": {"allowed": [7791], "severity": "fatal"}}), "error, warning or info"),
+        (json!({"crs": {"allowed": [7791], "severity": "error", "codes": 1}}), "`codes`"),
+        (north(json!(12), json!(null)), "`tolerance`"),
+        (north(json!(12), json!(f64::INFINITY)), "`tolerance`"),
+        (north(json!(12), json!(-0.1)), "from 0"),
+        (north(json!(12), json!(181)), "180"),
+        (north(json!("12"), json!(1)), "`angle`"),
+        (north(json!(f64::NAN), json!(1)), "`angle`"),
+        (north(json!(1e300), json!(1)), "360"),
+        (json!({"true_north": {"severity": "error", "angle": 12}}), "`tolerance`"),
+        (json!({"base_at_internal_origin": true}), "`base_at_internal_origin`"),
+        (json!({"base_at_internal_origin": {"severity": "error", "tolerance": -1}}), "from 0"),
+        (json!({"survey_at_shared_zero": {"severity": "error", "tolerance": 1e300}}), "`tolerance`"),
+        (json!({"base_height": {"severity": "error"}}), "`min`"),
+        (json!({"base_height": {"severity": "error", "min": 2, "max": 1}}), "`min` is above `max`"),
+        (json!({"base_height": {"severity": "error", "min": 1e300}}), "`min`"),
+        (json!({"layers_same_crs": {"severity": "error", "tolerance": 1}}), "`tolerance`"),
+    ] {
+        let e = fails(&mut s, "coordinates", json!({"check": bad}));
+        assert!(e.starts_with("coordinates: `check`") && e.contains(says), "{bad}: {e}");
+    }
+    assert_eq!(check(&mut s, json!({}))["checked"], json!([]), "no rules: the layers alone");
+}
+
+#[test]
+fn a_rules_file_that_isn_t_one_is_refused_and_never_quoted() {
+    let mut s = set_up();
+    let file = |name: &str, text: &[u8]| write("check-files", name, text);
+    let mut big = rules().to_string();
+    big.push_str(&" ".repeat(crate::gis::check::MAX_FILE as usize));
+    let deep = format!("{}{}", "[".repeat(10_000), "]".repeat(10_000));
+    for (path, says) in [
+        (file("syntax.json", b"{\n \"crs\": hidden-word\n}"), "line 2"),
+        (file("text.json", b"\"hidden-word\""), "a JSON object"),
+        (file("key.json", b"{\n\n \"hidden-word\": 1}"), "line 3"),
+        (file("inner.json", b"{\"crs\": {\"severity\": \"error\", \"allowed\": [7791],\n \"hidden-word\": 1}}"), "line 2"),
+        (file("value.json", b"{\"crs\": {\"severity\": \"hidden-word\", \"allowed\": [7791]}}"), "error, warning or info"),
+        (file("code.json", b"{\"crs\": {\"severity\": \"error\", \"allowed\": [\"hidden-word\"]}}"), "EPSG"),
+        (file("twice.json", b"{\"base_height\": {\"severity\": \"error\", \"min\": 5000},\n \"base_height\": {\"severity\": \"info\", \"min\": -1}}"), "line 2 is given twice"),
+        (file("inner-twice.json", b"{\"base_height\": {\"severity\": \"error\",\n \"min\": 1,\n \"min\": 2}}"), "line 3 is given twice"),
+        (file("stray-twice.json", b"{\"crs\": [{\"hidden-word\": 1,\n \"hidden-word\": 2}]}"), "line 2 is given twice"),
+        // The key is one of another rule's, on line 1: it is named, being no secret.
+        (
+            file(
+                "other.json",
+                b"{\"base_at_internal_origin\": {\"severity\": \"info\", \"tolerance\": 5},\n \"base_height\": {\"severity\": \"info\", \"min\": 0, \"tolerance\": 5}}",
+            ),
+            "`base_height`: `tolerance` isn't one of its keys",
+        ),
+        // Two rules with the same stray key: the one told of has its own line.
+        (
+            file(
+                "both.json",
+                b"{\"true_north\": {\"severity\": \"info\", \"angle\": 0, \"tolerance\": 5, \"hidden-word\": 1},\n \"crs\": {\"severity\": \"info\", \"allowed\": [7791], \"hidden-word\": 1}}",
+            ),
+            "`crs`: a key on line 2",
+        ),
+        (file("infinite.json", b"{\"true_north\": {\"severity\": \"error\", \"angle\": 0, \"tolerance\": 1e999}}"), "isn't JSON"),
+        (file("latin.json", b"{\"hidden-word\xe9\": 1}"), "UTF-8"),
+        (file("big.json", big.as_bytes()), "holds more than"),
+        (file("deep.json", deep.as_bytes()), "isn't JSON"),
+        (file("empty.json", b""), "isn't JSON"),
+        (file("hidden.txt", b"hidden-word"), ".json"),
+        (dir("check-files").join("none.json").to_string_lossy().into_owned(), "none.json"),
+        (String::new(), ".json"),
+    ] {
+        let e = fails(&mut s, "coordinates", json!({"check": path}));
+        assert!(e.starts_with("coordinates: `check`") && e.contains(says), "{path}: {e}");
+        assert!(!e.contains("hidden-word"), "what a file holds isn't told: {e}");
+    }
+    std::fs::create_dir_all(dir("check-files").join("folder.json")).unwrap();
+    let e = fails(&mut s, "coordinates", json!({"check": dir("check-files").join("folder.json")}));
+    assert!(e.contains("isn't a file"), "{e}");
+    // A byte order mark, as Windows' editors write, is no error; nor is a path beside the project's file.
+    file("marked.JSON", format!("\u{feff}{}", rules()).as_bytes());
+    run(&mut s, "save", json!({"path": dir("check-files").join("p.bimcraft")}));
+    assert_eq!(check(&mut s, json!("marked.JSON")), check(&mut s, rules()));
+}
+
+#[test]
+fn a_check_reads_no_file_where_a_session_may_not() {
+    use crate::central::{Replica, folder::Folder};
+    use crate::cowork::{Place, place, run_for_guest};
+    let mut s = set_up();
+    let object = json!({"check": rules()});
+    let file = json!({"check": write("check-fence", "rules.json", "hidden-word")});
+    let want = run(&mut s, "coordinates", object.clone());
+    // A guest's window reads its copy, and its own disk; what it sends the host reaches no file there.
+    assert_eq!((place("coordinates", &object), place("coordinates", &file)), (Place::Here, Place::Here));
+    assert_eq!(place("coordinates", &json!({"check": null, "base": [0, 0, 0]})), Place::Host);
+    let mut guest = |p: &Value, edit| run_for_guest(&mut s, "Bo", "coordinates", p, crate::engine::MadeIn::default(), edit);
+    for edit in [true, false] {
+        assert_eq!(guest(&object, edit).unwrap(), want, "a guest who only looks checks too");
+        let e = guest(&file, edit).unwrap_err();
+        assert!(e.contains("host's machine") && e.contains("rules object") && !e.contains("hidden-word"), "{e}");
+    }
+    assert!(guest(&json!({"base": [0, 0, 0]}), false).is_err());
+    let e = s.script_dry_run(&format!("coordinates {file}")).unwrap_err();
+    assert!(e.contains("read a file") && !e.contains("hidden-word"), "{e}");
+    s.script_dry_run(&format!("coordinates {object}")).unwrap();
+    // On a central folder, the same.
+    let root = tempfile::tempdir().unwrap();
+    let folder = Folder::create_at(root.path(), (*s.model).clone()).unwrap();
+    let mut replica = Replica::join_folder(&folder, "author").unwrap();
+    assert_eq!(replica.run("coordinates", &object).unwrap(), want);
+    assert_eq!(replica.pending(), "", "a check is nothing to send");
+    let e = replica.run("coordinates", &file).unwrap_err();
+    assert!(e.contains("central folder") && e.contains("rules object") && !e.contains("hidden-word"), "{e}");
+    // A script there may still take a drawing it made for `acquire`.
+    let dxf = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n";
+    let path = write("check-fence", "d.dxf", dxf);
+    replica.script(&format!("@d = import_cad {}\ncoordinates {{\"acquire\": \"@d\"}}", json!({"path": path}))).unwrap();
+}

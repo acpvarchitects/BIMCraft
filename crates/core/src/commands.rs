@@ -1958,11 +1958,11 @@ pub static ALL: &[Command] = &[
          lists the boards with what each feeds. A board's `12 circuits`, `24 circuits` and `36 circuits` are its size, not its slots",
         panel,
     ),
-    edit(
+    edit_files(
         "coordinates",
         ui_msg!("Coordinates"),
         &[],
-        "{base?: [x,y,z], survey?: [x,y,z], move?: point|system, acquire?: link or CAD id, reset?: true} the project's \
+        "{base?: [x,y,z], survey?: [x,y,z], move?: point|system, acquire?: link or CAD id, reset?: true, check?: rules or the path of a .json of them} the project's \
          coordinates. `reset` puts the active location back on the internal origin (shared coordinates the file's own) and both \
          points on it, and pins every link placed by base points or shared coordinates by hand where it stands, so none moves. `acquire` takes \
          the shared coordinates of a link (its id; a BIMCraft project or an IFC file) or of a CAD drawing placed in the \
@@ -1973,8 +1973,18 @@ pub static ALL: &[Command] = &[
          Base Point, the reference elevations and spot coordinates measure from; it moves no geometry. `survey` moves the Survey \
          Point: `move: point` (the default) moves it alone, so the building stays where it is in the world and the point's shared \
          coordinates change; `move: system` carries the shared system with it, so it keeps its shared coordinates and the building \
-         moves in the world",
+         moves in the world. `check`, alone, holds the project against rules and only reads: it warns, and changes nothing. Each rule \
+         is optional and has a `severity` (error, warning or info): {crs: {severity, allowed: [EPSG codes]}, true_north: {severity, \
+         angle, tolerance} (degrees; clockwise from project north to true north, as `angle` in this report, compared round the circle), \
+         base_at_internal_origin: {severity, tolerance?}, base_height: {severity, min?, max?} (the Project Base Point's shared \
+         elevation), survey_at_shared_zero: {severity, tolerance?} (the Survey Point's shared east, north and elevation all 0), \
+         layers_same_crs: {severity} (each map's file and drawing in the project's system, not converted), layers_need_source: \
+         {severity}}, lengths and their tolerances in mm (1 unless given). It replies `checked`, the rules held; `findings`, each {rule, \
+         severity, found, fix}, with the drawing's `cad` and `ids` for one about a map; and `layers`, every imported drawing: a map \
+         with what it says of where it came from, a plain CAD drawing as having no declared system. A file of rules is read on the machine \
+         that runs the command; a Co-Work guest's request to the host, a shared batch, a dry run and the assistant take the rules object only",
         coordinates,
+        Files::Conditional,
     ),
     edit(
         "location",
@@ -16153,7 +16163,13 @@ fn reset_coordinates(s: &mut Session) -> R {
 fn coordinates(s: &mut Session, p: &Value) -> R {
     use crate::coordinates::Move;
     let c = "coordinates";
-    only(c, p, &["base", "survey", "move", "acquire", "reset"])?;
+    only(c, p, &["base", "survey", "move", "acquire", "reset", "check"])?;
+    if let Some(rules) = p.get("check").filter(|v| !v.is_null()) {
+        if let Some(k) = ["base", "survey", "move", "acquire", "reset"].iter().find(|k| !absent(p.get(**k))) {
+            return Err(bad(c, format!("`check` only reads the project: give it without `{k}`, which changes it")));
+        }
+        return crate::gis::check::run(&s.model, rules, |path| beside(s, path)).map_err(|e| bad(c, e));
+    }
     if flag(c, p, "reset")? {
         return reset_coordinates(s);
     }
