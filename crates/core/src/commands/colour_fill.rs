@@ -18,8 +18,10 @@ pub(crate) fn drawn(m: &Model, view: Id, category: &str) -> BTreeSet<Id> {
     if category == "surveyarea" && m.plan_level(view).is_some() {
         return crate::render::plan_survey_ids(m, view);
     }
+    if category == "surveyarea" && m.section_geometry(view).is_some() {
+        return crate::render::section_survey_ids(m, view, None, &|| false).unwrap_or_default();
+    }
     let look = Look::of(m, view);
-    let section = m.section_geometry(view);
     let cut = look.section_box().filter(|_| {
         graphics::graphics_of(m, view).and_then(|g| {
             g.resolved(m).colour_fills.get(category).map(|fill| fill.is_decay_summary(category) || fill.is_crack_map(category))
@@ -28,9 +30,8 @@ pub(crate) fn drawn(m: &Model, view: Id, category: &str) -> BTreeSet<Id> {
     m.elements
         .iter()
         .filter(|(id, e)| graphics::category_of(m, e) == category && look.shows(**id))
-        .filter(|(_, e)| match (e, &section) {
-            (Element::SurveyArea(a), Some(v)) => !m.survey_in_section(a, v).is_empty(),
-            (Element::SurveyArea(a), None) => {
+        .filter(|(_, e)| match e {
+            Element::SurveyArea(a) => {
                 cut.is_none_or(|bounds| m.survey_decal(a).iter().any(|tri| crate::view3d::triangle_in_box(tri, bounds)))
             }
             _ => true,
@@ -263,7 +264,7 @@ pub(super) fn colour_fill(s: &mut Session, p: &Value) -> R {
         "colour_fill": fill, "available": fields, "rows": listed, "count": count, "area_m2": m2(area),
     });
     if fill.is_some_and(|f| f.is_crack_map(&cat)) {
-        result["length_m"] = json!(metric(rows.iter().filter_map(|row| row.crack_length_mm).sum::<f64>() / 1000.));
+        result["length_m"] = json!(metric(rows.iter().filter_map(|row| row.crack_length_mm).fold(0.0, |sum, mm| sum + mm) / 1000.));
     }
     if summary {
         let volume: Option<f64> = rows.iter().map(|row| row.decay.as_ref()?.volume_mm3).sum();

@@ -5282,6 +5282,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         }
     }
     let (mut over, mut clash, mut values) = (BTreeSet::new(), BTreeSet::new(), 0);
+    let mut reserved_crack_fields = BTreeSet::new();
     // The set each parameter's values came in, by category (none: the project's own): a category's values of a name come in
     // one set, the first; the others' are left out, said in `elsewhere`.
     let (mut came_in, mut elsewhere) = (HashMap::<(String, String), Option<String>>::new(), BTreeSet::new());
@@ -5298,6 +5299,10 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
                 }
                 // What a type says, its occurrences say unless they say otherwise.
                 if how.weak && el.params().is_some_and(|p| p.contains_key(name)) {
+                    continue;
+                }
+                if cat == "surveyarea" && crate::survey_area::CRACK_FIELDS.contains(&name) {
+                    reserved_crack_fields.insert(name.to_string());
                     continue;
                 }
                 let fits = PARAMETER_CATEGORIES.contains(&cat)
@@ -5508,6 +5513,9 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
     if !elsewhere.is_empty() {
         let names: Vec<&str> = elsewhere.iter().map(String::as_str).collect();
         skipped.push(format!("{}: their values of that name came in another set first", names.join(", ")));
+    }
+    for name in reserved_crack_fields {
+        skipped.push(format!("project parameter `{name}` on survey areas was left out: its name is reserved for a built-in crack field"));
     }
     if !clash.is_empty() {
         let names: Vec<&str> = clash.iter().map(String::as_str).collect();

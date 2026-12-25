@@ -563,3 +563,204 @@ fn plan_survey_respects_a_visible_component_extending_above_the_cut() {
     run(&mut s, "graphics", json!({"view":100000,"hide_elements":[cover]}));
     assert!(plan_survey_fills(&render::plan(&s.model, 100000, 900, 600), patch, at));
 }
+
+// Sum the drawn strokes, not the boundaries of a narrow filled ribbon.
+fn crack_ink(d: &render::Drawing, id: Id, expected: Option<Rgb>) -> f64 {
+    d.paint_prims()
+        .filter(|(i, _)| d.owners[*i] == Some(id))
+        .map(|(_, p)| {
+            let Prim::Line { pts, color, width, closed, .. } = p else { return 0. };
+            assert!(!closed && *width > 0.0, "an open stroke with a pen");
+            if let Some(c) = expected {
+                assert_eq!(*color, c);
+            } else {
+                assert_ne!(*color, rgb(NOT_SET));
+            }
+            pts.windows(2).map(|p| f64::from((p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)) / d.view.scale).sum::<f64>()
+        })
+        .sum()
+}
+
+#[test]
+fn crack_elevation_has_continuous_coloured_open_strokes_on_a_battered_wall() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points":[[0,0],[4000,0]],"height":3000})));
+    run(&mut s, "batter", json!({"id":w,"face":"exterior","top":300}));
+    let v = first(&run(&mut s, "elevation", json!({"on":w,"at":[2000,3000]})));
+    let mut add =
+        |points: Value| first(&run(&mut s, "survey_area", json!({"host":w,"face":"exterior","outline":points,"crack":{"width_mm":0.25}})));
+    let vertical = add(json!([[500, 500], [500, 1500]]));
+    let stepped = add(json!([[1000, 400], [1300, 400], [1300, 800], [1600, 800], [1600, 1200]]));
+    let legend = run(&mut s, "colour_fill", json!({"view":v,"by":"Crack Width","legend":true,"colors":{"0.25 mm":"#a01234"}}));
+    assert_eq!(legend["count"], 2);
+    let d = render::section(&s.model, v, render::section_fit(&s.model, v, 1600, 800));
+    for (id, length) in [(vertical, 1000.), (stepped, 1400.)] {
+        let ink = crack_ink(&d, id, Some(Rgb(160, 18, 52)));
+        assert!((ink - length).abs() < 0.1, "expected {length} mm of visible ink, got {ink}");
+    }
+}
+
+#[test]
+fn crack_fine_samples_remain_visible_until_occluded_and_the_legend_agrees() {
+    let (mut s, w, _, _, v) = surveyed();
+    let points: Vec<_> = (0..=5000).map(|i| [3000., 500. + 0.15 * f64::from(i)]).collect();
+    let id = first(&run(&mut s, "survey_area", json!({"host":w,"face":"exterior","outline":points,"crack":{"width_mm":0.25}})));
+    let legend = run(&mut s, "colour_fill", json!({"view":v,"by":"Crack Width","legend":true}));
+    assert_eq!(legend["count"], 1);
+    let draw = |s: &Session| render::section(&s.model, v, render::section_fit(&s.model, v, 1600, 800));
+    assert!((crack_ink(&draw(&s), id, None) - 750.).abs() < 0.1);
+    run(&mut s, "wall", json!({"points":[[2000,1500],[4000,1500]],"height":3000}));
+    assert!(!draw(&s).owners.contains(&Some(id)));
+    let legend = run(&mut s, "colour_fill", json!({"view":v}));
+    assert_eq!(legend["count"], 0, "{legend}");
+    assert_eq!(legend["length_m"].to_string(), "0.0");
+}
+
+#[test]
+fn crack_plan_has_default_ink_and_mapped_edges_match_the_surface_in_3d() {
+    let mut s = Session::new();
+    let f = first(&run(&mut s, "floor", json!({"boundary":[[0,0],[6000,0],[6000,3000],[0,3000]]})));
+    let id = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host":f,"face":"top","outline":[[500,500],[800,500],[800,900]],"crack":{"width_mm":0.25}}),
+    ));
+    let legend = run(&mut s, "colour_fill", json!({"view":"{3D}","by":"Crack Width","legend":true,"colors":{"0.25 mm":"#bc6123"}}));
+    assert_eq!(legend["count"], 1);
+    let look = Look::of_3d(&s.model);
+    assert_eq!(look.edge(id, Rgb(0, 0, 0)), Rgb(188, 97, 35));
+    let scene = crate::view3d::Scene::new(&s.model);
+    let mut facets = scene.facets(&look).filter(|f| f.owner == id).peekable();
+    assert!(facets.peek().is_some() && facets.all(|f| f.color == Rgb(188, 97, 35)));
+    let plan = render::plan(&s.model, 100000, 1200, 800);
+    let ink = crack_ink(&plan, id, None);
+    assert!((ink - 700.).abs() < 0.1, "{ink}");
+}
+
+#[test]
+fn crack_width_legend_sorts_numbers_and_normalises_observation_terms() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points":[[0,0],[6000,0]],"height":3000})));
+    for (x, width, term) in [(500, 0.25, "vertical"), (1500, 10., " vertical "), (2500, 2., "vertical")] {
+        run(
+            &mut s,
+            "survey_area",
+            json!({"host":w,"face":"exterior","outline":[[x,500],[x,1500]],"crack":{"width_mm":width,"direction":term}}),
+        );
+    }
+    let widths = run(&mut s, "colour_fill", json!({"view":"{3D}","by":"Crack Width"}));
+    assert_eq!(widths["rows"][1]["value"], "2 mm", "{widths}");
+    let terms = run(&mut s, "colour_fill", json!({"view":"{3D}","by":"Crack Direction"}));
+    assert_eq!(terms["rows"][0]["count"], 3, "{terms}");
+}
+
+#[test]
+fn crack_at_a_mitred_end_only_reports_a_true_overrun() {
+    let (mut s, w, _, _, _) = surveyed();
+    let mut add = |u| first(&run(&mut s, "survey_area", json!({"host":w,"face":"exterior","outline":[[5000,1000],[u,1000]],"crack":{}})));
+    let at_end = add(6000);
+    run(&mut s, "wall", json!({"points":[[6000,0],[6000,4000]],"height":3000}));
+    assert!(s.model.survey_resolved(area(&s, at_end)).conflict.is_none());
+    let over = first(&run(&mut s, "survey_area", json!({"host":w,"face":"exterior","outline":[[5000,1000],[6200,1000]],"crack":{}})));
+    assert!(s.model.survey_resolved(area(&s, over)).conflict.is_some());
+}
+
+fn crack_and_crust(plan: bool, crack_first: bool) -> (Session, Id, Id, Id) {
+    let mut s = Session::new();
+    let (host, view, face) = if plan {
+        let f = first(&run(&mut s, "floor", json!({"boundary":[[0,0],[6000,0],[6000,3000],[0,3000]]})));
+        (f, 100000, "top")
+    } else {
+        let w = first(&run(&mut s, "wall", json!({"points":[[0,0],[6000,0]],"height":3000})));
+        let v = first(&run(&mut s, "elevation", json!({"on":w,"at":[3000,3000]})));
+        (w, v, "exterior")
+    };
+    let crack = json!({"host":host,"face":face,"outline":[[1200,800],[1800,1200]],"crack":{"width_mm":2}});
+    let crust = json!({"host":host,"face":face,"outline":[[1000,500],[2000,500],[2000,1500],[1000,1500]],"condition":"crust"});
+    let inputs = if crack_first { [crack, crust] } else { [crust, crack] };
+    let [a, b] = inputs.map(|p| first(&run(&mut s, "survey_area", p)));
+    let (crack, crust) = if crack_first { (a, b) } else { (b, a) };
+    (s, view, crack, crust)
+}
+
+#[test]
+fn crack_ink_over_crust_is_independent_of_order_in_plan_and_elevation() {
+    for plan in [false, true] {
+        for crack_first in [true, false] {
+            let (mut s, view, crack, crust) = crack_and_crust(plan, crack_first);
+            let result = run(&mut s, "colour_fill", json!({"view":view,"by":"Crack Width","legend":true,"colors":{"2 mm":"#a01234"}}));
+            assert_eq!(result["count"], 1);
+            let m = &s.model;
+            let d = if plan { render::plan(m, view, 1200, 800) } else { render::section(m, view, render::section_fit(m, view, 1200, 800)) };
+            let fill = d.owners.iter().rposition(|id| *id == Some(crust)).unwrap();
+            let line = d.owners.iter().position(|id| *id == Some(crack)).unwrap();
+            assert!(line > fill, "plan={plan}, crack first={crack_first}: stroke {line} obscured by area {fill}");
+            assert!((crack_ink(&d, crack, Some(Rgb(160, 18, 52))) - 600_f64.hypot(400.)).abs() < 0.1);
+        }
+    }
+}
+
+#[test]
+fn crack_ink_over_crust_is_visible_on_the_3d_wall_in_both_orders() {
+    for crack_first in [true, false] {
+        let (mut s, _, crack, crust) = crack_and_crust(false, crack_first);
+        run(&mut s, "colour_fill", json!({"view":"{3D}","by":"Crack Width","colors":{"2 mm":"#a01234"}}));
+        let m = &s.model;
+        let look = Look::of_3d(m);
+        let scene = crate::view3d::Scene::new(m);
+        let cam = scene.fit_in(70., 20., 1500, 1000, &look);
+        let image = scene.render_in(&cam, &[], &look);
+        let ink = image.rgba.as_chunks::<4>().0.iter().filter(|px| px[..3] == [160, 18, 52]).count();
+        assert!(ink > 30, "{ink} coloured pixels over crust, crack first={crack_first}");
+        let offset = |id| m.survey_decal(area(&s, id))[0][0][1];
+        assert!(offset(crack) > offset(crust));
+    }
+}
+
+#[test]
+fn crack_length_legend_groups_by_displayed_mm_but_totals_the_measured_paths() {
+    let (mut s, w, _, _, view) = surveyed();
+    for (x, length) in [(500, 1000.), (1500, 1000.3), (2500, 1000.4), (3500, 1000.6)] {
+        run(&mut s, "survey_area", json!({"host":w,"face":"exterior","outline":[[x,500],[x,500.+length]],"crack":{}}));
+    }
+    let legend = run(&mut s, "colour_fill", json!({"view":view,"by":"Crack Length","legend":true,"colors":{"1 m":"#a01234"}}));
+    let rows = legend["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["value"], "1 m");
+    assert_eq!(rows[0]["color"], json!([160, 18, 52]));
+    assert_eq!(rows[0]["count"], 3);
+    assert_eq!(rows[0]["length_m"], 3.0007);
+    assert_eq!(rows[1]["value"], "1.001 m");
+    assert_eq!(legend["length_m"], 4.0013);
+}
+
+thread_local! {
+    pub(crate) static SECTION_SCENES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static SECTION_COVERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn crack_legend_fit_prepares_foreground_once_and_hit_testing_reuses_the_drawing() {
+    let (mut s, w, _, _, v) = surveyed();
+    for x in (1000..5000).step_by(400) {
+        run(&mut s, "survey_area", json!({"host":w,"face":"exterior","outline":[[x,400],[x,1400]],"crack":{"width_mm":2}}));
+    }
+    run(&mut s, "wall", json!({"points":[[2000,1500],[4000,1500]],"height":3000}));
+    for field in ["Crack Width", "Condition"] {
+        let map = run(&mut s, "colour_fill", json!({"view":v,"by":field,"legend":true}));
+        if field == "Crack Width" {
+            assert_eq!(map["count"], 5);
+        }
+        SECTION_SCENES.set(0);
+        SECTION_COVERS.set(0);
+        let at = render::section_fit(&s.model, v, 1600, 800);
+        assert_eq!(SECTION_SCENES.get(), 1, "{field}: a fit must not build the scene for each scale");
+        assert_eq!(SECTION_COVERS.get(), 1, "{field}: foreground shared by all paths");
+        SECTION_COVERS.set(0);
+        let drawing = render::section(&s.model, v, at);
+        assert_eq!(SECTION_COVERS.get(), 1, "{field}: preparing the foreground when painting");
+        SECTION_SCENES.set(0);
+        assert_eq!(render::legend_boxes(&s.model, v, &drawing).len(), 1);
+        assert_eq!(SECTION_SCENES.get(), 0, "legend hit testing must not rebuild the scene");
+    }
+}

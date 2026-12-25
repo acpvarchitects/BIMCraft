@@ -880,7 +880,7 @@ msgstr ""
 msgid "API key:"
 msgstr ""
 
-#: crates/core/src/sheet.rs:932
+#: crates/core/src/sheet.rs:934
 msgid "AS INDICATED"
 msgstr ""
 
@@ -2207,9 +2207,9 @@ msgstr ""
 msgid "Archive (PDF/A), version, and the document's title"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:168
-#: crates/core/src/schedule.rs:351
-#: crates/core/src/schedule.rs:411
+#: crates/core/src/render/survey.rs:185
+#: crates/core/src/schedule.rs:355
+#: crates/core/src/schedule.rs:415
 #: crates/core/src/takeoff.rs:322
 #: crates/ui-egui/src/editor.rs:332
 #: crates/ui-egui/src/parameters.rs:32
@@ -3143,7 +3143,7 @@ msgstr ""
 msgid "Bring in renamed"
 msgstr ""
 
-#: crates/core/src/model.rs:7868
+#: crates/core/src/model.rs:7880
 msgid "Bringing the project up to date"
 msgstr ""
 
@@ -3738,7 +3738,7 @@ msgstr ""
 msgid "Categories:"
 msgstr ""
 
-#: crates/core/src/schedule.rs:402
+#: crates/core/src/schedule.rs:406
 #: crates/core/src/takeoff.rs:317
 #: crates/ui-egui/src/editor/document.rs:3125
 #: crates/ui-egui/src/editor/selection.rs:203
@@ -4131,7 +4131,7 @@ msgid "Checking for updates…"
 msgstr "Kontrola aktualizací…"
 
 #: crates/core/src/commands.rs:6852
-#: crates/core/src/import.rs:5738
+#: crates/core/src/import.rs:5746
 msgid "Checking the model"
 msgstr ""
 
@@ -5726,8 +5726,8 @@ msgstr "Betonová tvárnice"
 msgid "Concrete cover by exposure class, steel ratios, bars, stirrups and skin bars, used by the reinforcement check."
 msgstr ""
 
-#: crates/core/src/schedule.rs:846
-#: crates/core/src/schedule.rs:863
+#: crates/core/src/schedule.rs:850
+#: crates/core/src/schedule.rs:867
 #: crates/ui-egui/src/survey_properties.rs:230
 msgid "Condition"
 msgstr ""
@@ -5754,7 +5754,7 @@ msgstr ""
 msgid "Confidence"
 msgstr ""
 
-#: crates/core/src/schedule.rs:883
+#: crates/core/src/schedule.rs:887
 msgid "Conflict"
 msgstr ""
 
@@ -6328,9 +6328,9 @@ msgstr "Nastavení se nepodařilo uložit: {}"
 msgid "Couldn't sketch the profile in {}"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:166
-#: crates/core/src/render/survey.rs:170
-#: crates/core/src/schedule.rs:367
+#: crates/core/src/render/survey.rs:183
+#: crates/core/src/render/survey.rs:187
+#: crates/core/src/schedule.rs:371
 #: crates/ui-egui/src/filter.rs:31
 #: crates/ui-egui/src/framing_ui.rs:528
 #: crates/ui-egui/src/linestyles/creator.rs:190
@@ -6381,33 +6381,33 @@ msgstr ""
 msgid "Coverage: {}% ({} of {} cells)"
 msgstr ""
 
-#: crates/core/src/survey_area.rs:83
+#: crates/core/src/survey_area.rs:86
 #: crates/ui-egui/src/sketch.rs:2068
 #: crates/ui-egui/src/survey_properties.rs:43
 msgid "Crack"
 msgstr ""
 
-#: crates/core/src/schedule.rs:879
+#: crates/core/src/schedule.rs:883
 #: crates/ui-egui/src/survey_properties.rs:48
 msgid "Crack Direction"
 msgstr ""
 
-#: crates/core/src/schedule.rs:880
+#: crates/core/src/schedule.rs:884
 #: crates/ui-egui/src/survey_properties.rs:49
 msgid "Crack Evolution"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:165
-#: crates/core/src/schedule.rs:882
+#: crates/core/src/render/survey.rs:182
+#: crates/core/src/schedule.rs:886
 #: crates/ui-egui/src/survey_properties.rs:292
 msgid "Crack Length"
 msgstr ""
 
-#: crates/core/src/schedule.rs:260
+#: crates/core/src/schedule.rs:249
 msgid "Crack Patterns"
 msgstr ""
 
-#: crates/core/src/schedule.rs:878
+#: crates/core/src/schedule.rs:882
 #: crates/ui-egui/src/survey_properties.rs:47
 msgid "Crack Width"
 msgstr ""
@@ -6946,8 +6946,8 @@ msgstr "Válec"
 msgid "Cyrillic Upper"
 msgstr ""
 
-#: crates/core/src/render.rs:8499
-#: crates/core/src/render.rs:9015
+#: crates/core/src/render.rs:8511
+#: crates/core/src/render.rs:9027
 msgid "DN"
 msgstr "DOLŮ"
 
@@ -7474,7 +7474,7 @@ msgstr "Sestupně"
 #: crates/core/src/materials.rs:22
 #: crates/core/src/panel_schedule.rs:267
 #: crates/core/src/panel_schedule.rs:276
-#: crates/core/src/schedule.rs:876
+#: crates/core/src/schedule.rs:880
 #: crates/ui-egui/src/parameters.rs:1056
 #: crates/ui-egui/src/parameters.rs:2046
 #: crates/ui-egui/src/standards.rs:162
@@ -7964,7 +7964,7 @@ msgstr "Doména"
 msgid "Don't"
 msgstr "Ne"
 
-#: crates/ui-egui/src/lib.rs:9926
+#: crates/ui-egui/src/lib.rs:9918
 #: crates/ui-rune/src/ui/guard.rs:69
 msgid "Don't Save"
 msgstr "Neukládat"
@@ -9238,8 +9238,8 @@ msgstr ""
 msgid "Estimated Demand (VA)"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:169
-#: crates/core/src/schedule.rs:849
+#: crates/core/src/render/survey.rs:186
+#: crates/core/src/schedule.rs:853
 msgid "Estimated Volume"
 msgstr ""
 
@@ -9573,7 +9573,7 @@ msgstr ""
 msgid "Fabric"
 msgstr "Textilie"
 
-#: crates/core/src/schedule.rs:871
+#: crates/core/src/schedule.rs:875
 #: crates/ui-egui/src/face_linework_properties.rs:119
 #: crates/ui-egui/src/survey_properties.rs:288
 #: crates/ui-egui/src/wall_face_shape.rs:654
@@ -9641,7 +9641,7 @@ msgstr ""
 msgid "Families of parallel lines: drafting ones mm on paper, the same at any scale; model ones mm in the building."
 msgstr "Skupiny rovnoběžných čar: výkresové v mm na papíře, stejné v libovolném měřítku; modelové v mm v budově."
 
-#: crates/core/src/schedule.rs:349
+#: crates/core/src/schedule.rs:353
 #: crates/ui-egui/src/editor/document.rs:969
 #: crates/ui-egui/src/parameters.rs:1687
 #: crates/ui-egui/src/parameters.rs:1748
@@ -9872,7 +9872,7 @@ msgstr ""
 msgid "Fill ODT Template"
 msgstr ""
 
-#: crates/core/src/schedule.rs:985
+#: crates/core/src/schedule.rs:989
 #: crates/ui-egui/src/face_linework_properties.rs:52
 msgid "Fill Pattern"
 msgstr ""
@@ -10700,7 +10700,7 @@ msgstr "Vzorec"
 msgid "Formula of {}"
 msgstr ""
 
-#: crates/core/src/schedule.rs:382
+#: crates/core/src/schedule.rs:386
 #: crates/ui-egui/src/properties.rs:277
 #: crates/ui-egui/src/properties.rs:458
 #: crates/ui-egui/src/properties.rs:477
@@ -10845,7 +10845,7 @@ msgstr ""
 msgid "Framing Systems"
 msgstr ""
 
-#: crates/core/src/schedule.rs:895
+#: crates/core/src/schedule.rs:899
 msgid "Framing Type"
 msgstr ""
 
@@ -11293,12 +11293,12 @@ msgstr "Přichytávání k mřížce"
 msgid "Grids start at 0, 0 in each view and rotate together."
 msgstr "Mřížky začínají v každém pohledu v bodě 0, 0 a otáčejí se společně."
 
-#: crates/core/src/schedule.rs:872
+#: crates/core/src/schedule.rs:876
 #: crates/ui-egui/src/survey_properties.rs:297
 msgid "Gross Area"
 msgstr ""
 
-#: crates/core/src/schedule.rs:828
+#: crates/core/src/schedule.rs:832
 msgid "Gross Floor Area"
 msgstr "Hrubá podlažní plocha"
 
@@ -11723,9 +11723,9 @@ msgstr ""
 msgid "Horizontal: the sweep runs along the wall at the cursor's height"
 msgstr ""
 
-#: crates/core/src/schedule.rs:639
-#: crates/core/src/schedule.rs:893
-#: crates/core/src/schedule.rs:912
+#: crates/core/src/schedule.rs:643
+#: crates/core/src/schedule.rs:897
+#: crates/core/src/schedule.rs:916
 #: crates/ui-egui/src/cowork.rs:545
 #: crates/ui-egui/src/editor/extrusion.rs:279
 #: crates/ui-egui/src/face_linework_properties.rs:110
@@ -11753,14 +11753,14 @@ msgstr "Hostitel"
 msgid "Host (xyz)"
 msgstr ""
 
-#: crates/core/src/schedule.rs:642
+#: crates/core/src/schedule.rs:646
 #: crates/ui-egui/src/steel.rs:187
 msgid "Host Mark"
 msgstr ""
 
-#: crates/core/src/schedule.rs:875
-#: crates/core/src/schedule.rs:894
-#: crates/core/src/schedule.rs:913
+#: crates/core/src/schedule.rs:879
+#: crates/core/src/schedule.rs:898
+#: crates/core/src/schedule.rs:917
 msgid "Host Type"
 msgstr ""
 
@@ -12030,7 +12030,7 @@ msgstr "Identifikační údaje"
 msgid "If you don't save it, your changes still apply to this project."
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:9922
+#: crates/ui-egui/src/lib.rs:9914
 #: crates/ui-rune/src/ui/guard.rs:61
 msgid "If you don't, the changes since it was last saved are lost."
 msgstr "Pokud tak neučiníte, změny od posledního uložení budou ztraceny."
@@ -12561,7 +12561,7 @@ msgstr "Průsečík"
 msgid "Intersection: {}, {}"
 msgstr ""
 
-#: crates/core/src/schedule.rs:877
+#: crates/core/src/schedule.rs:881
 #: crates/ui-egui/src/survey_properties.rs:132
 msgid "Intervention"
 msgstr ""
@@ -12901,8 +12901,8 @@ msgstr ""
 msgid "Kerf"
 msgstr ""
 
-#: crates/core/src/schedule.rs:901
-#: crates/core/src/schedule.rs:920
+#: crates/core/src/schedule.rs:905
+#: crates/core/src/schedule.rs:924
 #: crates/ui-egui/src/framing_ui.rs:508
 #: crates/ui-egui/src/framing_ui.rs:887
 #: crates/ui-egui/src/framing_ui.rs:902
@@ -12955,7 +12955,7 @@ msgstr ""
 msgid "Kilometres per hour"
 msgstr ""
 
-#: crates/core/src/schedule.rs:862
+#: crates/core/src/schedule.rs:866
 #: crates/ui-egui/src/codes.rs:755
 #: crates/ui-egui/src/editor/connectors.rs:245
 #: crates/ui-egui/src/framing_ui.rs:765
@@ -14345,7 +14345,7 @@ msgid "Masking Region: sketch an area that hides what's under it, in this view"
 msgstr "Maskovací oblast: načrtněte v tomto pohledu oblast, která skryje prvky pod sebou"
 
 #: crates/core/src/commands.rs:876
-#: crates/core/src/schedule.rs:919
+#: crates/core/src/schedule.rs:923
 #: crates/ui-egui/src/lib.rs:6643
 msgid "Mass"
 msgstr "Objem"
@@ -14397,8 +14397,8 @@ msgstr ""
 msgid "Matched properties: applied type '{}' to {} element(s)"
 msgstr "Shoda vlastností: použit typ '{}' na {} prvek (prvky)"
 
-#: crates/core/src/schedule.rs:413
-#: crates/core/src/schedule.rs:941
+#: crates/core/src/schedule.rs:417
+#: crates/core/src/schedule.rs:945
 #: crates/core/src/takeoff.rs:319
 #: crates/ui-egui/src/adaptive_editor.rs:501
 #: crates/ui-egui/src/adaptive_editor.rs:562
@@ -14734,7 +14734,7 @@ msgstr "Minimum"
 msgid "Minimum Angle"
 msgstr "Minimální úhel"
 
-#: crates/core/src/schedule.rs:986
+#: crates/core/src/schedule.rs:990
 #: crates/ui-egui/src/face_linework_properties.rs:78
 msgid "Minimum Detail Level"
 msgstr ""
@@ -15407,7 +15407,7 @@ msgstr ""
 msgid "N/S"
 msgstr ""
 
-#: crates/core/src/render.rs:6250
+#: crates/core/src/render.rs:6262
 msgid "NOT ENCLOSED"
 msgstr "NEUZAVŘENÝ OBVOD"
 
@@ -15780,7 +15780,7 @@ msgstr ""
 msgid "Next Unclassified"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1954
+#: crates/core/src/schedule.rs:1988
 #: crates/ui-egui/src/properties.rs:1490
 #: crates/ui-rune/src/props/panel.rs:460
 msgid "No"
@@ -15846,7 +15846,7 @@ msgstr ""
 msgid "No font with Chinese characters was found on this system: install one (such as Noto Sans CJK) and choose Chinese again."
 msgstr "V tomto systému nebylo nalezeno žádné písmo se znaky čínštiny: nainstalujte písmo (například Noto Sans CJK) a zvolte čínštinu znovu."
 
-#: crates/ui-egui/src/lib.rs:9978
+#: crates/ui-egui/src/lib.rs:9970
 msgid "No graphics card found: drawing in software, frame rate limited"
 msgstr ""
 
@@ -16014,9 +16014,9 @@ msgstr "Jmenovité"
 msgid "Non-Normalized Curve Parameter"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:240
-#: crates/core/src/render/survey.rs:174
-#: crates/core/src/render/survey.rs:179
+#: crates/core/src/commands/colour_fill.rs:241
+#: crates/core/src/render/survey.rs:196
+#: crates/core/src/render/survey.rs:202
 #: crates/ui-egui/src/adaptive_editor.rs:271
 #: crates/ui-egui/src/background.rs:20
 #: crates/ui-egui/src/curtain.rs:329
@@ -16457,7 +16457,7 @@ msgstr ""
 msgid "Now {}"
 msgstr ""
 
-#: crates/core/src/schedule.rs:435
+#: crates/core/src/schedule.rs:439
 #: crates/ui-egui/src/adaptive_editor.rs:634
 #: crates/ui-egui/src/materials.rs:869
 #: crates/ui-egui/src/parameters.rs:29
@@ -16622,7 +16622,7 @@ msgstr ""
 msgid "Oblique Scale"
 msgstr ""
 
-#: crates/core/src/schedule.rs:881
+#: crates/core/src/schedule.rs:885
 #: crates/ui-egui/src/survey_properties.rs:50
 msgid "Observed On"
 msgstr ""
@@ -16677,7 +16677,7 @@ msgid "Off: no agent can reach this window"
 msgstr "Vypnuto: žádný agent se k tomuto oknu nedostane"
 
 #: crates/core/src/commands.rs:3304
-#: crates/core/src/schedule.rs:361
+#: crates/core/src/schedule.rs:365
 #: crates/core/src/shortcuts.rs:26
 #: crates/ui-egui/src/curtain.rs:389
 #: crates/ui-egui/src/editor/nested.rs:303
@@ -17008,7 +17008,7 @@ msgid "Opening"
 msgstr "Otvor"
 
 #: crates/core/src/family.rs:336
-#: crates/core/src/schedule.rs:353
+#: crates/core/src/schedule.rs:357
 #: crates/ui-egui/src/properties.rs:228
 #: crates/ui-egui/src/properties.rs:242
 #: crates/ui-egui/src/properties.rs:442
@@ -17041,8 +17041,8 @@ msgstr ""
 msgid "Openings"
 msgstr "Otvory"
 
-#: crates/core/src/schedule.rs:352
-#: crates/core/src/schedule.rs:866
+#: crates/core/src/schedule.rs:356
+#: crates/core/src/schedule.rs:870
 #: crates/ui-egui/src/properties.rs:214
 #: crates/ui-egui/src/properties.rs:270
 #: crates/ui-egui/src/properties.rs:285
@@ -17072,7 +17072,7 @@ msgstr "Otevře stránku vydání na GitHubu. Tato verze se nemůže sama aktual
 msgid "Open…"
 msgstr "Otevřít…"
 
-#: crates/core/src/schedule.rs:363
+#: crates/core/src/schedule.rs:367
 #: crates/ui-egui/src/editor/document.rs:2936
 #: crates/ui-rune/src/family/dialogs/category.rs:301
 #: crates/ui-rune/src/family/dialogs/category.rs:329
@@ -17835,9 +17835,9 @@ msgstr ""
 msgid "Performance"
 msgstr "Výkon"
 
-#: crates/core/src/schedule.rs:430
-#: crates/core/src/schedule.rs:439
-#: crates/core/src/schedule.rs:874
+#: crates/core/src/schedule.rs:434
+#: crates/core/src/schedule.rs:443
+#: crates/core/src/schedule.rs:878
 #: crates/ui-egui/src/survey_properties.rs:306
 msgid "Perimeter"
 msgstr "Obvod"
@@ -17889,7 +17889,7 @@ msgstr "Fáze demolice"
 msgid "Phase Filter"
 msgstr "Filtr fází"
 
-#: crates/core/src/ifc.rs:3963
+#: crates/core/src/ifc.rs:4013
 msgid "Phase Filters"
 msgstr "Filtry fází"
 
@@ -18904,7 +18904,7 @@ msgstr "Jednobarevné"
 msgid "Plan"
 msgstr "Půdorys"
 
-#: crates/core/src/schedule.rs:354
+#: crates/core/src/schedule.rs:358
 #: crates/ui-egui/src/properties.rs:269
 #: crates/ui-egui/src/properties.rs:563
 #: crates/ui-rune/src/props/table.rs:81
@@ -19386,7 +19386,7 @@ msgstr ""
 msgid "Product Information"
 msgstr ""
 
-#: crates/core/src/schedule.rs:372
+#: crates/core/src/schedule.rs:376
 #: crates/ui-egui/src/editor/extrusion.rs:210
 #: crates/ui-egui/src/presets.rs:391
 #: crates/ui-egui/src/settings.rs:777
@@ -19776,7 +19776,7 @@ msgstr ""
 msgid "Query used"
 msgstr ""
 
-#: crates/core/src/render.rs:6250
+#: crates/core/src/render.rs:6262
 msgid "REDUNDANT"
 msgstr "NADBYTEČNÁ"
 
@@ -19976,7 +19976,7 @@ msgstr ""
 msgid "Reading doors and windows"
 msgstr ""
 
-#: crates/core/src/model.rs:7836
+#: crates/core/src/model.rs:7848
 msgid "Reading elements"
 msgstr ""
 
@@ -19992,7 +19992,7 @@ msgstr ""
 msgid "Reading openings"
 msgstr ""
 
-#: crates/core/src/import.rs:5362
+#: crates/core/src/import.rs:5367
 msgid "Reading properties"
 msgstr ""
 
@@ -20026,7 +20026,7 @@ msgstr ""
 msgid "Reading the points"
 msgstr ""
 
-#: crates/core/src/model.rs:7880
+#: crates/core/src/model.rs:7892
 msgid "Reading the project"
 msgstr ""
 
@@ -20054,7 +20054,7 @@ msgstr "Čte kótu a nikdy ji neřídí: délku nebo úhel"
 msgid "Rebar"
 msgstr ""
 
-#: crates/core/src/schedule.rs:384
+#: crates/core/src/schedule.rs:388
 #: crates/ui-egui/src/properties.rs:279
 #: crates/ui-egui/src/properties.rs:460
 #: crates/ui-egui/src/properties.rs:479
@@ -20068,7 +20068,7 @@ msgstr ""
 msgid "Rebar Ratio"
 msgstr ""
 
-#: crates/core/src/schedule.rs:383
+#: crates/core/src/schedule.rs:387
 #: crates/ui-egui/src/properties.rs:278
 #: crates/ui-egui/src/properties.rs:459
 #: crates/ui-egui/src/properties.rs:478
@@ -21179,7 +21179,7 @@ msgstr ""
 msgid "Riser Finish Thickness"
 msgstr ""
 
-#: crates/core/src/schedule.rs:789
+#: crates/core/src/schedule.rs:793
 msgid "Riser Height"
 msgstr "Výška stupně"
 
@@ -21203,7 +21203,7 @@ msgid "Riser:"
 msgstr ""
 
 #: crates/core/src/graphics.rs:187
-#: crates/core/src/schedule.rs:788
+#: crates/core/src/schedule.rs:792
 msgid "Risers"
 msgstr "Počet stupňů"
 
@@ -21211,8 +21211,8 @@ msgstr "Počet stupňů"
 msgid "Risers, treads, widths, landings, winders, nosings, handrails and guards of stairs."
 msgstr ""
 
-#: crates/core/src/schedule.rs:896
-#: crates/core/src/schedule.rs:915
+#: crates/core/src/schedule.rs:900
+#: crates/core/src/schedule.rs:919
 #: crates/ui-egui/src/framing_ui.rs:508
 #: crates/ui-egui/src/framing_ui.rs:528
 #: crates/ui-egui/src/framing_ui.rs:888
@@ -21334,7 +21334,7 @@ msgstr "Bod výpočtu místnosti"
 msgid "Room Finish"
 msgstr ""
 
-#: crates/core/src/schedule.rs:379
+#: crates/core/src/schedule.rs:383
 msgid "Room Name"
 msgstr ""
 
@@ -21342,7 +21342,7 @@ msgstr ""
 msgid "Room Names"
 msgstr ""
 
-#: crates/core/src/schedule.rs:378
+#: crates/core/src/schedule.rs:382
 msgid "Room Number"
 msgstr ""
 
@@ -21765,7 +21765,7 @@ msgid "Save changes in {}"
 msgstr ""
 
 #: crates/ui-egui/src/editor/tabs.rs:350
-#: crates/ui-egui/src/lib.rs:9920
+#: crates/ui-egui/src/lib.rs:9912
 #: crates/ui-rune/src/ui/family/ask.rs:95
 #: crates/ui-rune/src/ui/guard.rs:72
 msgid "Save changes to {}?"
@@ -22117,8 +22117,8 @@ msgid "Seconds"
 msgstr ""
 
 #: crates/core/src/commands.rs:2206
-#: crates/core/src/schedule.rs:897
-#: crates/core/src/schedule.rs:916
+#: crates/core/src/schedule.rs:901
+#: crates/core/src/schedule.rs:920
 #: crates/core/src/shortcuts.rs:124
 #: crates/ui-egui/src/framing_ui.rs:508
 #: crates/ui-egui/src/framing_ui.rs:528
@@ -22134,7 +22134,7 @@ msgstr "Řez"
 msgid "Section (CR): click its start, then its end; it looks to the left of the line"
 msgstr "Řez (CR): klikněte na začátek a konec řezu; pohled směřuje vlevo od čáry"
 
-#: crates/core/src/schedule.rs:373
+#: crates/core/src/schedule.rs:377
 msgid "Section Area"
 msgstr ""
 
@@ -22669,9 +22669,9 @@ msgstr "Nastavení"
 msgid "Settings…"
 msgstr "Nastavení…"
 
-#: crates/core/src/render/survey.rs:184
-#: crates/core/src/schedule.rs:847
-#: crates/core/src/schedule.rs:864
+#: crates/core/src/render/survey.rs:207
+#: crates/core/src/schedule.rs:851
+#: crates/core/src/schedule.rs:868
 #: crates/ui-egui/src/survey_properties.rs:74
 msgid "Severity"
 msgstr ""
@@ -22702,7 +22702,7 @@ msgstr ""
 msgid "Shaft Opening: click two opposite corners; it cuts the floors, ceilings and roofs it passes through"
 msgstr "Šachtový otvor: klikněte na dva protilehlé rohy; protne podlahy, podhledy a střechy, kterými prochází"
 
-#: crates/core/src/schedule.rs:643
+#: crates/core/src/schedule.rs:647
 #: crates/ui-egui/src/railingtype.rs:307
 #: crates/ui-egui/src/railingtype.rs:308
 #: crates/ui-egui/src/railingtype.rs:355
@@ -22735,11 +22735,11 @@ msgstr "Sdílená"
 msgid "Shared (the survey's, the site's)"
 msgstr ""
 
-#: crates/core/src/schedule.rs:386
+#: crates/core/src/schedule.rs:390
 msgid "Shared East"
 msgstr ""
 
-#: crates/core/src/schedule.rs:388
+#: crates/core/src/schedule.rs:392
 msgid "Shared Elevation"
 msgstr ""
 
@@ -22751,7 +22751,7 @@ msgstr "Sdílená rodina je již načtena"
 msgid "Shared Nested Instance"
 msgstr ""
 
-#: crates/core/src/schedule.rs:387
+#: crates/core/src/schedule.rs:391
 msgid "Shared North"
 msgstr ""
 
@@ -23110,7 +23110,7 @@ msgstr "Znaménko za číslem"
 msgid "Silhouettes"
 msgstr "Siluety"
 
-#: crates/core/src/schedule.rs:461
+#: crates/core/src/schedule.rs:465
 #: crates/ui-egui/src/editor.rs:2332
 #: crates/ui-egui/src/framing_diagram.rs:40
 #: crates/ui-egui/src/framing_diagram.rs:212
@@ -23323,7 +23323,7 @@ msgstr "Posuvné dveře"
 msgid "Sliding Window"
 msgstr "Posuvné okno"
 
-#: crates/core/src/schedule.rs:517
+#: crates/core/src/schedule.rs:521
 #: crates/ui-egui/src/properties.rs:3118
 #: crates/ui-egui/src/properties.rs:3251
 #: crates/ui-egui/src/reinforce.rs:111
@@ -24115,7 +24115,7 @@ msgstr "Třmínky"
 msgid "Stock"
 msgstr ""
 
-#: crates/core/src/schedule.rs:899
+#: crates/core/src/schedule.rs:903
 msgid "Stock Length"
 msgstr ""
 
@@ -24212,7 +24212,7 @@ msgstr ""
 
 #: crates/core/src/codes.rs:85
 #: crates/core/src/family.rs:457
-#: crates/core/src/schedule.rs:494
+#: crates/core/src/schedule.rs:498
 msgid "Structural"
 msgstr "Konstrukční"
 
@@ -24410,8 +24410,8 @@ msgstr "Povrch, {}°"
 msgid "Surge Protection"
 msgstr ""
 
-#: crates/core/src/schedule.rs:852
-#: crates/core/src/schedule.rs:868
+#: crates/core/src/schedule.rs:856
+#: crates/core/src/schedule.rs:872
 #: crates/ui-egui/src/survey_properties.rs:93
 msgid "Survey"
 msgstr ""
@@ -24629,7 +24629,7 @@ msgstr "Symboly"
 msgid "Synthetic Highrise"
 msgstr ""
 
-#: crates/core/src/schedule.rs:360
+#: crates/core/src/schedule.rs:364
 #: crates/ui-egui/src/classification.rs:317
 #: crates/ui-egui/src/editor/connectors.rs:243
 #: crates/ui-egui/src/editor/connectors.rs:250
@@ -26953,7 +26953,7 @@ msgstr ""
 msgid "Tint the tabs of open projects and families with up to 10 colours, assigned in the order they were opened"
 msgstr ""
 
-#: crates/core/src/schedule.rs:998
+#: crates/core/src/schedule.rs:1002
 #: crates/core/src/title_starters.rs:36
 #: crates/core/src/title_starters.rs:76
 #: crates/ui-egui/src/classification.rs:797
@@ -27175,7 +27175,7 @@ msgid "Toposolid"
 msgstr ""
 
 #: crates/core/src/takeoff.rs:326
-#: crates/ui-egui/src/lib.rs:9724
+#: crates/ui-egui/src/lib.rs:9716
 #: crates/ui-rune/src/sched.rs:192
 msgid "Total"
 msgstr "Celkem"
@@ -27230,7 +27230,7 @@ msgstr "Průhlednost"
 msgid "Transparent"
 msgstr "Průhledné"
 
-#: crates/core/src/schedule.rs:790
+#: crates/core/src/schedule.rs:794
 msgid "Tread"
 msgstr "Šířka stupně"
 
@@ -27625,8 +27625,8 @@ msgstr ""
 msgid "Typical Panel"
 msgstr ""
 
-#: crates/core/src/render.rs:8499
-#: crates/core/src/render.rs:9015
+#: crates/core/src/render.rs:8511
+#: crates/core/src/render.rs:9027
 msgid "UP"
 msgstr "NAHORU"
 
@@ -27643,7 +27643,7 @@ msgstr ""
 msgid "UTM zone on the national datum"
 msgstr ""
 
-#: crates/core/src/schedule.rs:441
+#: crates/core/src/schedule.rs:445
 #: crates/ui-egui/src/properties.rs:256
 #: crates/ui-rune/src/props/table.rs:68
 msgid "Unbounded Height"
@@ -28591,8 +28591,8 @@ msgstr ""
 msgid "Voltages"
 msgstr "Napětí"
 
-#: crates/core/src/schedule.rs:380
-#: crates/core/src/schedule.rs:918
+#: crates/core/src/schedule.rs:384
+#: crates/core/src/schedule.rs:922
 #: crates/ui-egui/src/editor.rs:333
 #: crates/ui-egui/src/parameters.rs:33
 #: crates/ui-egui/src/parts.rs:249
@@ -28793,15 +28793,15 @@ msgstr ""
 msgid "Wave"
 msgstr "Vlna"
 
-#: crates/core/src/schedule.rs:375
-#: crates/core/src/schedule.rs:638
+#: crates/core/src/schedule.rs:379
+#: crates/core/src/schedule.rs:642
 #: crates/ui-egui/src/steel.rs:195
 #: crates/ui-egui/src/steel.rs:221
 #: crates/ui-egui/src/steel.rs:274
 msgid "Weight"
 msgstr "Hmotnost"
 
-#: crates/core/src/schedule.rs:374
+#: crates/core/src/schedule.rs:378
 msgid "Weight per Metre"
 msgstr ""
 
@@ -29377,7 +29377,7 @@ msgstr ""
 msgid "Y axis"
 msgstr ""
 
-#: crates/core/src/schedule.rs:1954
+#: crates/core/src/schedule.rs:1988
 #: crates/ui-egui/src/properties.rs:1489
 #: crates/ui-rune/src/discipline/codecheck.rs:520
 msgid "Yes"
@@ -30893,10 +30893,10 @@ msgstr ""
 msgid "{} (primary)"
 msgstr "{} (hlavní)"
 
-#: crates/core/src/schedule.rs:1900
-#: crates/core/src/schedule.rs:1901
-#: crates/core/src/schedule.rs:1912
-#: crates/core/src/schedule.rs:1913
+#: crates/core/src/schedule.rs:1917
+#: crates/core/src/schedule.rs:1918
+#: crates/core/src/schedule.rs:1929
+#: crates/core/src/schedule.rs:1930
 #: crates/ui-egui/src/chain.rs:73
 #: crates/ui-egui/src/steel.rs:338
 #: crates/ui-rune/src/discipline/quantities.rs:282

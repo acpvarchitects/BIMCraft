@@ -398,6 +398,7 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
     }
     let covers = projection.covers(m, |b| patches.iter().any(|p| overlaps(b, p.bounds)), cancelled)?;
     let mut visible = Vec::new();
+    let mut cracks = Vec::new();
     for patch in patches {
         if cancelled() {
             return None;
@@ -415,19 +416,19 @@ fn make(m: &Model, key: Guid, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<A
         if fill.is_empty() {
             continue;
         }
-        let lines = if matches!(m.elements.get(patch.id), Some(Element::SurveyArea(a)) if matches!(a.kind, crate::survey_area::SurveyKind::Crack(_)))
-        {
-            Vec::new()
-        } else {
-            visible_outline(patch.outline, patch.holes, &fill)
-        };
-        visible.push((patch.id, Seen { fill, lines }, !patch.own_roof && range.under(top)));
+        let open =
+            matches!(m.elements.get(patch.id),Some(Element::SurveyArea(a)) if matches!(a.kind,crate::survey_area::SurveyKind::Crack(_)));
+        let lines = visible_outline(patch.outline, patch.holes, &fill, open);
+        let layer = if open { &mut cracks } else { &mut visible };
+        layer.push((patch.id, Seen { fill, lines }, !patch.own_roof && range.under(top)));
     }
+    // A later survey fill must not cover an earlier crack on the same face.
+    visible.extend(cracks);
     Some(Areas { visible })
 }
 
 /// Keep only the parts of each original outline edge that border a visible fill piece.
-fn visible_outline(outline: &[P2], holes: &[Vec<P2>], fill: &[Vec<P2>]) -> Vec<(Vec<P2>, bool)> {
+fn visible_outline(outline: &[P2], holes: &[Vec<P2>], fill: &[Vec<P2>], open: bool) -> Vec<(Vec<P2>, bool)> {
     let pieces: Vec<_> = fill
         .iter()
         .map(|ring| {
@@ -439,7 +440,7 @@ fn visible_outline(outline: &[P2], holes: &[Vec<P2>], fill: &[Vec<P2>]) -> Vec<(
         .collect();
     let mut lines = Vec::new();
     for ring in std::iter::once(outline).chain(holes.iter().map(Vec::as_slice)) {
-        for (a, b) in geom::ring_edges(ring) {
+        for (a, b) in geom::ring_edges(ring).take(ring.len().saturating_sub(usize::from(open))) {
             let segment = bounds(&[a, b]);
             let mut spans: Vec<_> = pieces
                 .iter()

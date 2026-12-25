@@ -179,8 +179,7 @@ impl ColourFill {
     }
 
     pub(crate) fn is_crack_map(&self, category: &str) -> bool {
-        category == "surveyarea"
-            && matches!(self.by.as_str(), "Crack Width" | "Crack Direction" | "Crack Evolution" | "Observed On" | "Crack Length")
+        category == "surveyarea" && crate::survey_area::CRACK_FIELDS.contains(&self.by.as_str())
     }
 
     /// What's wrong with it, if anything, as category `category`'s of view `who`: a field's name, no more colours than one
@@ -214,12 +213,13 @@ impl ColourFill {
             if let crate::survey_area::SurveyKind::Crack(crack) = &a.kind {
                 match self.by.as_str() {
                     "Crack Width" => return crack.width_mm.map(|mm| format!("{mm} mm")),
-                    "Crack Direction" => return crack.direction.clone(),
-                    "Crack Evolution" => return crack.evolution.clone(),
+                    "Crack Direction" => return crack.direction.as_deref().and_then(text),
+                    "Crack Evolution" => return crack.evolution.as_deref().and_then(text),
                     "Observed On" => return crack.observed_on.clone(),
                     "Crack Length" => {
                         return m.face_chart(a.host, a.face).map(|chart| {
-                            let length = crate::survey_area::decay_summary::metric(chart.path_length(&a.outline) / 1000.);
+                            // The key and its colour follow the displayed millimetre. Totals sum the original measurements.
+                            let length = chart.path_length(&a.outline).round() / 1000.;
                             format!("{length} m")
                         });
                     }
@@ -260,7 +260,7 @@ impl ColourFill {
         let severity = is_severity(&self.by);
         let mut ordered: Vec<&String> = values.iter().filter(|v| !self.colors.contains_key(*v)).collect();
         ordered.sort_by(|a, b| {
-            let (p, q) = (ColourFill::place(&Some((*a).clone())), ColourFill::place(&Some((*b).clone())));
+            let (p, q) = (self.place(&Some((*a).clone())), self.place(&Some((*b).clone())));
             p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then_with(|| crate::schedule::natural_text(&p.2, &q.2)).then_with(|| a.cmp(b))
         });
         for v in ordered {
@@ -295,12 +295,18 @@ impl ColourFill {
 
     /// Where a value comes among the others in a legend: a decay term by its place in the list, a number by what it is,
     /// then the rest in natural order; what holds none, last.
-    fn place(value: &Option<String>) -> (usize, f64, String) {
+    fn place(&self, value: &Option<String>) -> (usize, f64, String) {
         let Some(v) = value else { return (3, 0.0, String::new()) };
         if let Some(k) = Decay::NAMED.iter().position(|d| d.label() == v) {
             return (0, k as f64, String::new());
         }
-        match v.parse::<f64>() {
+        let number = match self.by.as_str() {
+            "Crack Width" => v.strip_suffix(" mm"),
+            "Crack Length" => v.strip_suffix(" m"),
+            _ => None,
+        }
+        .unwrap_or(v);
+        match number.parse::<f64>() {
             Ok(n) if n.is_finite() => (1, n, String::new()),
             _ => (2, 0.0, v.clone()),
         }
@@ -385,7 +391,7 @@ pub fn legend(m: &Model, category: &str, fill: &ColourFill, ids: &BTreeSet<Id>) 
                 .then_with(|| x.condition.cmp(&y.condition))
                 .then_with(|| x.severity.unwrap_or(u8::MAX).cmp(&y.severity.unwrap_or(u8::MAX)));
         }
-        let (p, q) = (ColourFill::place(&a.value), ColourFill::place(&b.value));
+        let (p, q) = (fill.place(&a.value), fill.place(&b.value));
         p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then_with(|| crate::schedule::natural_text(&p.2, &q.2))
     });
     out

@@ -7770,10 +7770,22 @@ impl Model {
     /// [`Model::read`], stopped with an error, before it takes more, when the process has allocated past `budget`
     /// (`memory.rs`): the values, then each element, are checked as they are read.
     pub fn read_within(text: &str, budget: &crate::memory::Budget) -> Result<(Model, Vec<String>), String> {
-        if let Some(read) = Model::read_on_every_core(text, budget)? {
-            return Ok(read);
-        }
-        Model::read_whole(text, budget)
+        Self::read_reporting_renames(text, budget, &mut BTreeMap::new())
+    }
+
+    /// The same reader for projects, links and pasted models. The open command reports renamed parameters and schedule fields.
+    pub(crate) fn read_reporting_renames(
+        text: &str,
+        budget: &crate::memory::Budget,
+        renamed: &mut BTreeMap<String, String>,
+    ) -> Result<(Model, Vec<String>), String> {
+        let (mut model, left_out) = match Self::read_on_every_core(text, budget)? {
+            Some(read) => read,
+            None => Self::read_whole(text, budget)?,
+        };
+        model.rename_legacy_crack_parameters(renamed);
+        model.rename_legacy_crack_schedule_fields(renamed);
+        Ok((model, left_out))
     }
 
     /// [`Model::read_within`] with the elements read on every core: each one strictly, and only one that fails that looked into
@@ -8050,6 +8062,171 @@ impl Model {
         // Each component's shared nested instances as elements of their own, which no file holds (T6b).
         m.sync_nested();
         Ok((m, left_out))
+    }
+
+    /// Crack fields became built-in without a format change. A project parameter previously using one of those names keeps
+    /// its identity and gets a free name in all the categories it was bound to.
+    fn rename_legacy_crack_parameters(&mut self, renamed: &mut BTreeMap<String, String>) {
+        let legacy: Vec<_> = crate::survey_area::CRACK_FIELDS
+            .into_iter()
+            .filter(|name| self.parameters.get(*name).is_some_and(|p| p.categories.iter().any(|c| c == "surveyarea")))
+            .collect();
+        if legacy.is_empty() {
+            return;
+        }
+
+        let calculated: BTreeSet<String> = self
+            .elements
+            .values()
+            .filter_map(|e| match e {
+                Element::Schedule(sc) => Some(&sc.fields),
+                _ => None,
+            })
+            .flatten()
+            .filter(|f| f.formula.is_some())
+            .map(|f| f.name.clone())
+            .collect();
+        for old in legacy {
+            let Some(p) = self.parameters.remove(old) else { continue };
+            let new = std::iter::once(format!("{old} Legacy")).chain((2..).map(|i| format!("{old} Legacy {i}"))).find(|name| {
+                !self.parameters.contains_key(name)
+                    && !calculated.contains(name)
+                    && !p.categories.iter().any(|c| crate::schedule::own_field(c, name))
+                    && (!p.categories.iter().any(|c| c == "component") || crate::parameters::family_clash(self, name, &p).is_none())
+            });
+            let Some(new) = new else {
+                self.parameters.insert(old.into(), p);
+                continue;
+            };
+            let bound = |cat: &str| p.categories.iter().any(|c| c == cat);
+            let rename = |name: &mut String| {
+                if name == old {
+                    name.clone_from(&new);
+                }
+            };
+            let rename_fill = |g: &mut Graphics| {
+                for (_, fill) in g.colour_fills.iter_mut().filter(|(cat, _)| bound(cat)) {
+                    rename(&mut fill.by);
+                }
+            };
+            self.library.renamed(&crate::library::Kind::Parameter, old, &new);
+            for b in &mut self.classification.bindings {
+                for name in std::iter::once(&mut b.parameter).chain(b.title.as_mut()) {
+                    rename(name);
+                }
+            }
+            for f in self.view_filters.values_mut().filter(|f| f.categories.iter().any(|c| bound(c))) {
+                f.rules.iter_mut().for_each(|r| rename(&mut r.field));
+            }
+            for t in self.view_templates.values_mut() {
+                rename_fill(&mut t.graphics);
+            }
+            if bound(crate::materials::CATEGORY) {
+                for material in self.materials.values_mut() {
+                    if let Some(value) = material.parameters.remove(old) {
+                        material.parameters.insert(new.clone(), value);
+                    }
+                }
+            }
+
+            let tags: Vec<_> = self
+                .elements
+                .iter()
+                .filter_map(|(id, e)| match e {
+                    Element::Tag(t)
+                        if t.label.as_deref() == Some(old) && self.elements.get(t.host).is_some_and(|host| bound(host.category())) =>
+                    {
+                        Some(*id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for id in tags {
+                if let Some(Element::Tag(t)) = self.elements.get_mut(id) {
+                    t.label = Some(new.clone());
+                }
+            }
+
+            let Self { elements, families, model_groups, detail_groups, .. } = self;
+            let members =
+                model_groups.values_mut().chain(detail_groups.values_mut()).flat_map(|t| t.members.iter_mut().map(|m| &mut m.element));
+            for e in elements.values_mut().chain(members) {
+                if let Some(g) = graphics::graphics_mut(e) {
+                    rename_fill(g);
+                }
+                if let Element::Schedule(sc) = e {
+                    if bound(&sc.category()) {
+                        sc.fields.iter_mut().filter(|f| f.formula.is_none()).for_each(|f| rename(&mut f.name));
+                        sc.filters.iter_mut().for_each(|f| rename(&mut f.field));
+                        sc.sort.iter_mut().for_each(|s| rename(&mut s.field));
+                        crate::parameters::rename_values(e, old, &new);
+                    }
+                    continue;
+                }
+                let family = e.family().and_then(|(name, _)| families.get(name));
+                let cat = if matches!(e, Element::Annotation(_)) && family.is_some_and(|f| f.is_title_block()) {
+                    "titleblock"
+                } else {
+                    e.category()
+                };
+                if bound(cat) {
+                    if family.is_some_and(|f| f.parameters.iter().any(|q| q.name == old)) {
+                        // A shared value can also drive the family itself, under its original name.
+                        if let Some(params) = e.params_mut()
+                            && let Some(value) = params.get(old).cloned()
+                        {
+                            params.insert(new.clone(), value);
+                        }
+                    } else {
+                        crate::parameters::rename_values(e, old, &new);
+                    }
+                }
+            }
+            renamed.insert(old.to_string(), new.clone());
+            self.parameters.insert(new, p);
+        }
+    }
+
+    /// Calculated fields are local to a schedule and can have the same legacy name in more than one schedule.
+    fn rename_legacy_crack_schedule_fields(&mut self, renamed: &mut BTreeMap<String, String>) {
+        let schedules: Vec<_> = self
+            .elements
+            .iter()
+            .filter_map(|(&id, e)| match e {
+                Element::Schedule(sc)
+                    if sc.category() == "surveyarea"
+                        && sc.fields.iter().any(|f| f.formula.is_some() && crate::survey_area::CRACK_FIELDS.contains(&f.name.as_str())) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .collect();
+        for id in schedules {
+            let Some(Element::Schedule(sc)) = self.elements.get_mut(id) else { continue };
+            for old in crate::survey_area::CRACK_FIELDS {
+                let Some(index) = sc.fields.iter().position(|f| f.formula.is_some() && f.name == old) else { continue };
+                let new = std::iter::once(format!("{old} Legacy")).chain((2..).map(|i| format!("{old} Legacy {i}"))).find(|name| {
+                    !self.parameters.contains_key(name)
+                        && !crate::schedule::own_field("surveyarea", name)
+                        && !sc.fields.iter().any(|f| f.name == *name)
+                });
+                let Some(new) = new else { continue };
+                let field = &mut sc.fields[index];
+                field.heading.get_or_insert_with(|| old.to_string());
+                field.name.clone_from(&new);
+                for formula in sc.fields.iter_mut().filter_map(|f| f.formula.as_mut()) {
+                    *formula = crate::parameters::rename_in_formula(formula, old, &new);
+                }
+                for name in sc.filters.iter_mut().map(|f| &mut f.field).chain(sc.sort.iter_mut().map(|s| &mut s.field)) {
+                    if name == old {
+                        name.clone_from(&new);
+                    }
+                }
+                // A qualified key also keeps the report distinct from project parameter renames.
+                renamed.insert(format!("schedule {id}: {old}"), new);
+            }
+        }
     }
 
     /// The building code as #386's files held it (its name, its stair rules changed, its own codes), taken into

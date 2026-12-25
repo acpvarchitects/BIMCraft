@@ -189,7 +189,9 @@ changes over time (for example, stable). Reuse the same spelling to group observ
 
 **View → Schedules → Crack Patterns** lists each crack once. In the view's **Colour Fill**, choose a
 crack field and enable **Legend** to group observations by value and see their count and length.
+**Crack Length** groups paths by the nearest millimetre. Totals use the original measurements.
 Each visible observation contributes its full recorded length, even if a crop shows only part of it.
+Where a crack overlaps a survey area on the same face, the stroke appears above the fill.
 An ordinary area classified as Crack remains an area.
 
 The following script uses the exterior face of a new wall.
@@ -354,6 +356,11 @@ with its date and method. A value that breaks a rule (a severity past 5, a depth
 `YYYY-MM-DD`) is left out of the area and said. The quantities are read only to check an outline from `Outline`: where
 `GrossArea` or `NetArea` differs from what the area measures on its host as it came in, the import says so. Photos never
 come back.
+
+An open crack uses `ObservationType = OpenCrack` in `BIMCraft_SurveyArea`. Its 3D polyline follows the face, and `Outline`
+keeps the open path for re-import. The annotation records the optional width, direction, evolution and observation date, and
+its `Length` is measured on the host. An item named `Crack` still uses the area mapping. A legacy `Crack` annotation with
+no shape and all four standard area and perimeter quantities set to zero is ambiguous. Import leaves it out and reports its GlobalId.
 
 A viewer can overlay the patch and the host at the same depth. In the planar control viewed in Chrome with
 Model Viewer 4.4.0, using IfcOpenShell 0.8.5 to convert the IFC to glTF, the isolated annotation showed both the

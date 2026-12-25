@@ -2099,6 +2099,9 @@ impl<'a> Each<'a> {
         let mut category = g.categories.get(cat).map_or(all.clone(), |c| c.over(&all));
         // A colour fill sits over the category's fills, under the filters and element override.
         if let Some(colour) = fill {
+            if matches!(e, Element::SurveyArea(a) if matches!(a.kind, crate::survey_area::SurveyKind::Crack(_))) {
+                category.projection.color = Some(colour);
+            }
             (category.projection.fill, category.cut.fill) = (Some(colour), Some(colour));
         }
         // A subcategory's row, over its category's: what its lines are drawn with where it says something.

@@ -9,6 +9,7 @@ mod tests;
 
 pub(crate) use batches::Cache as BatchCache;
 pub(crate) use decal::{decal, stroke_decals};
+pub(crate) use section::{Cover, covers, crack_lines};
 pub(super) use section::{Prepared, prepare, section};
 
 use std::sync::Arc;

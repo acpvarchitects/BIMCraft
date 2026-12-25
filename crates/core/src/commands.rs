@@ -4215,7 +4215,7 @@ pub static ALL: &[Command] = &[
          if given), or reads it once the project has it: the parts by Intervention_Type then Decay_Pathology, grouped, with \
          SU_Code, Host Type, Material and the totals of Net Area, Net Volume and Count. `starter: decay-summary` makes \
          Decay Summary (surveydecay), one row per condition and severity. It totals the area on exposed Parts, the estimated \
-         volume (blank where a depth is missing) and the number of classified survey areas. `template` \"stone_schedule\" makes a live \
+         volume (blank where a depth is missing) and the number of classified survey areas. `starter: crack-patterns` lists open cracks with their width, direction, evolution, observation date, survey, length and conflict. `template` \"stone_schedule\" makes a live \
          schedule of Stone survey items with their campaign, host, face, condition, severity, area, perimeter and count. \
          `name` gives it another name; custom `filters` \
          narrow the stones shown. Calling the preset again opens the saved schedule with its current settings",
@@ -6825,14 +6825,14 @@ fn open_file(s: &mut Session, p: &Value) -> R {
     let most = budget.left().unwrap_or(MAX_FILE);
     stage(ui_msg!("Unpacking the project"));
     let text = crate::bimc::unpack(bytes, most).map_err(|e| bad(c, format!("{} is not a BIMCraft project: {e}", path.display())))?;
-    let (mut m, left_out) = Model::read_within(&text, &budget).map_err(|e| match budget.check() {
+    let mut renamed = BTreeMap::new();
+    let (mut m, left_out) = Model::read_reporting_renames(&text, &budget, &mut renamed).map_err(|e| match budget.check() {
         Ok(()) => bad(c, format!("{} is not a BIMCraft project: {e}", path.display())),
         Err(_) => bad(c, format!("{}: {e}", path.display())),
     })?;
     drop(text);
     m.adopt_materials();
     // A project parameter named as a phase or a design option is held under is from before they were: it keeps its values, renamed.
-    let mut renamed = BTreeMap::new();
     if m.parameters.keys().any(|n| phasing::reserved(n) || paint::reserved(n) || massing::reserved(n)) {
         let mut t = Session::new();
         t.model = Arc::new(m);

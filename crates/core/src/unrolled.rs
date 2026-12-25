@@ -315,7 +315,8 @@ pub fn snap_segments(m: &Model, chart: &Chart, skip: Option<Id>, detail: Detail)
         match m.elements.get(id) {
             Some(Element::SurveyArea(area)) if area.host == chart.element && area.face == chart.face => {
                 for ring in std::iter::once(&area.outline).chain(&area.holes) {
-                    for (a, b) in geom::ring_edges(ring) {
+                    let open = matches!(area.kind, crate::survey_area::SurveyKind::Crack(_));
+                    for (a, b) in geom::ring_edges(ring).take(ring.len().saturating_sub(usize::from(open))) {
                         let edge = [developed_uv(chart, a), developed_uv(chart, b)];
                         segments.extend(clip.segment(edge).into_iter().map(|[a, b]| (a, b)));
                     }
@@ -362,6 +363,19 @@ mod tests {
     fn distance_3d(a: P3, b: P3) -> f64 {
         let d = sub(a, b);
         dot(d, d).sqrt()
+    }
+
+    #[test]
+    fn unrolled_crack_offers_snaps_only_on_recorded_segments() {
+        let mut s = Session::new();
+        let id = wall(&mut s, 120.);
+        let open = Unrolled::new(&s.model, s.model.guid(id), FaceId::Exterior).unwrap();
+        run(&mut s, "survey_area", json!({"host":id,"face":"exterior","outline":[[500,500],[1500,500],[1500,1500]],"crack":{}}));
+        let chart = open.chart(&s.model).unwrap();
+        let marks = snap_segments(&s.model, &chart, None, Detail::Fine);
+        let hit = |u, v| snap(&marks, developed_uv(&chart, P2(u, v)), 2., &Snaps::only(Kind::Nearest)).is_some();
+        assert!(hit(1000., 500.) && hit(1500., 1000.));
+        assert!(!hit(1000., 1000.));
     }
 
     #[test]

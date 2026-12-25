@@ -195,7 +195,11 @@ pub(super) fn survey_area(s: &mut Session, p: &Value) -> R {
         for (key, v) in changes {
             fields[key] = v.clone();
         }
-        a.kind = SurveyKind::Crack(serde_json::from_value(fields).map_err(|e| bad(c, e.to_string()))?);
+        let mut crack: crate::survey_area::Crack = serde_json::from_value(fields).map_err(|e| bad(c, e.to_string()))?;
+        for term in [&mut crack.direction, &mut crack.evolution].into_iter().flatten() {
+            *term = term.trim().to_owned();
+        }
+        a.kind = SurveyKind::Crack(crack);
     }
     if matches!(a.kind, SurveyKind::Crack(_)) && p.get("item").is_some() {
         return Err(bad(c, "a crack cannot be converted to a closed survey outline"));

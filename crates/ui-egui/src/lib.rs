@@ -9656,18 +9656,8 @@ impl BimApp {
                     let (units, decimals, signs) =
                         (self.session.model.units, self.session.model.decimals, self.session.model.signs.clone());
                     let show_units = self.show_units;
-                    let said = |c: &schedule::Column, v: &Value| {
-                        // General project length rounding can collapse distinct hairline cracks to zero.
-                        if sc.of == "surveyarea"
-                            && let Some(mm) = v.as_f64()
-                        {
-                            match c.heading.as_str() {
-                                "Crack Width" => return format!("{mm} mm"),
-                                "Crack Length" => return format!("{} m", mm / 1000.),
-                                _ => {}
-                            }
-                        }
-                        let text = schedule::shown_style(
+                    let said = |i, c: &schedule::Column, v: &Value| {
+                        let text = schedule::shown_column_style(
                             schedule::Show {
                                 units,
                                 display: &self.session.model.display,
@@ -9676,7 +9666,9 @@ impl BimApp {
                                 signs: signs.clone(),
                                 rounding: self.session.model.rounding,
                             },
-                            c.kind,
+                            &sc,
+                            i,
+                            c,
                             v,
                         );
                         if v.is_boolean() { t(&text).to_string() } else { text }
@@ -9705,8 +9697,8 @@ impl BimApp {
                             ui.end_row();
                             for ((row, ids), &selected) in table.rows.iter().zip(&table.ids).zip(&selected) {
                                 let mut cells = Rect::NOTHING;
-                                for (v, c) in row.iter().zip(&table.columns) {
-                                    let said = said(c, v);
+                                for (i, (v, c)) in row.iter().zip(&table.columns).enumerate() {
+                                    let said = said(i, c, v);
                                     let text = RichText::new(&said);
                                     let text = if v.is_number() { text.monospace() } else { text };
                                     let r = ui.add(egui::Label::new(text));
@@ -9722,7 +9714,7 @@ impl BimApp {
                                 for (i, (v, c)) in totals.iter().zip(&table.columns).enumerate() {
                                     match v {
                                         Value::Null if i == 0 => ui.label(RichText::new(t("Total")).strong()),
-                                        v => ui.monospace(RichText::new(said(c, v)).strong()),
+                                        v => ui.monospace(RichText::new(said(i, c, v)).strong()),
                                     };
                                 }
                                 ui.end_row();
