@@ -175,6 +175,38 @@ a corner, then finish the edit. Deleting the area leaves its host in place.
 Save the project before using **Add Photos…**. Choose files in the project folder or its subfolders.
 The project stores relative links. Keep those folders with the project when moving it.
 
+## Crack patterns
+
+Choose **Annotate → Region → Survey Area**, pick a face and tick **Crack** in the options bar.
+Trace a single open path, then choose **Finish Edit Mode**. Use **Edit Boundary** to change the path later.
+An L with legs of 300 and 400 mm measures 0.700 m. The stroke has a symbolic drawing width and contributes
+no surface area. Record each branch of a fork separately.
+
+In **Properties**, enter the measured **Crack Width** in millimetres. Leave it blank if unknown.
+**Crack Direction** describes the path (for example, stepped). **Crack Evolution** describes how it
+changes over time (for example, stable). Reuse the same spelling to group observations in the legend.
+**Observed On** takes a calendar date in YYYY-MM-DD form, independently of the **Survey** campaign.
+
+**View → Schedules → Crack Patterns** lists each crack once. In the view's **Colour Fill**, choose a
+crack field and enable **Legend** to group observations by value and see their count and length.
+**Crack Length** groups paths by the nearest millimetre. Totals use the original measurements.
+Each visible observation contributes its full recorded length, even if a crop shows only part of it.
+Where a crack overlaps a survey area on the same face, the stroke appears above the fill.
+An ordinary area classified as Crack remains an area.
+
+The following script uses the exterior face of a new wall.
+
+```text
+@wall = wall {"points":[[0,0],[6000,0]],"height":3000}
+survey {"name":"Spring","date":"2026-04-12","method":"visual"}
+survey_area {"host":"@wall.ids.0","face":"exterior","outline":[[500,500],[800,500],[800,900]],"survey":"Spring","crack":{"width_mm":0.25,"direction":"stepped","evolution":"stable","observed_on":"2026-04-15"}}
+schedule {"starter":"crack-patterns"}
+colour_fill {"view":"{3D}","by":"Crack Width","legend":true}
+```
+
+The project still uses fork format 10001. Earlier builds such as 477a04ab refuse projects with
+crack paths. Keep a separate copy before adding cracks if the project must open in those builds.
+
 ## Survey quantities by Part
 
 Select a survey area on a host with [Parts](parts.md). **Part Breakdown** in Properties lists the area on each
@@ -324,6 +356,11 @@ with its date and method. A value that breaks a rule (a severity past 5, a depth
 `YYYY-MM-DD`) is left out of the area and said. The quantities are read only to check an outline from `Outline`: where
 `GrossArea` or `NetArea` differs from what the area measures on its host as it came in, the import says so. Photos never
 come back.
+
+An open crack uses `ObservationType = OpenCrack` in `BIMCraft_SurveyArea`. Its 3D polyline follows the face, and `Outline`
+keeps the open path for re-import. The annotation records the optional width, direction, evolution and observation date, and
+its `Length` is measured on the host. An item named `Crack` still uses the area mapping. A legacy `Crack` annotation with
+no shape and all four standard area and perimeter quantities set to zero is ambiguous. Import leaves it out and reports its GlobalId.
 
 A viewer can overlay the patch and the host at the same depth. In the planar control viewed in Chrome with
 Model Viewer 4.4.0, using IfcOpenShell 0.8.5 to convert the IFC to glTF, the isolated annotation showed both the

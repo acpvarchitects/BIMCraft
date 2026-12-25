@@ -116,6 +116,80 @@ fn section_box_selects_boundary_lines_and_cancel_preserves_the_area() {
 }
 
 #[test]
+fn crack_draw_edit_and_measure_in_elevation() {
+    let mut h = wide(WALL);
+    let host = ids(&h, "wall")[0];
+    let view = h.state_mut().session.execute("elevation", &json!({"on":host,"at":[3000,-3000]})).unwrap()["id"].as_u64().unwrap();
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    start(&mut h);
+    press(&mut h, "Crack");
+    for q in [P2(1000., 500.), P2(2300., 500.), P2(2300., 1900.)] {
+        let at = point(&h, q);
+        click_at(&mut h, at);
+    }
+    press(&mut h, "Finish Edit Mode");
+    let (id, made) = area(&h);
+    assert!(matches!(made.kind, SurveyKind::Crack(_)));
+    assert_eq!(made.outline.len(), 3);
+    let guid = h.state().session.model.guid(id);
+    for (label, value) in
+        [("Crack Width", "0.25"), ("Crack Direction", "stepped"), ("Crack Evolution", "stable"), ("Observed On", "2026-04-15")]
+    {
+        type_into(&mut h, label, value);
+        key(&mut h, Key::Enter);
+    }
+    let (_, current) = area(&h);
+    let SurveyKind::Crack(ref crack) = current.kind else { panic!() };
+    assert_eq!(crack.width_mm, Some(0.25));
+    assert_eq!(crack.direction.as_deref(), Some("stepped"));
+    assert_eq!(crack.evolution.as_deref(), Some("stable"));
+    assert_eq!(crack.observed_on.as_deref(), Some("2026-04-15"));
+    let legend = h.state_mut().session.execute("colour_fill", &json!({"view":view,"by":"Crack Direction","legend":true})).unwrap();
+    assert_eq!(legend["count"], 1);
+    assert_eq!(legend["rows"][0]["value"], "stepped");
+    h.run();
+    press(&mut h, "Edit Boundary");
+    assert_eq!(h.state().sketch.as_ref().unwrap().lines.len(), 2);
+    press(&mut h, "Finish Edit Mode");
+    assert_eq!(area(&h).1.kind, current.kind);
+    assert_eq!(h.state().session.model.guid(id), guid);
+    press(&mut h, "View");
+    press(&mut h, "Schedules");
+    press(&mut h, "Crack Patterns");
+    assert!(matches!(h.state().sheet, Sheet::Table(_)));
+    h.get_by_label("0.25 mm");
+    h.get_by_label("stepped");
+    h.get_by_label("stable");
+    h.get_by_label("2026-04-15");
+}
+
+#[test]
+fn desktop_crack_schedule_formats_actual_fields_with_custom_headings() {
+    let mut h = app(r#"wall {"points": [[0, 0], [4000, 0]], "height": 3000}
+           batter {"id": 100002, "face": "exterior", "top": 300}
+           survey_area {"host": 100002, "face": "exterior", "outline": [[500, 500], [500, 1500]], "crack": {"width_mm": 0.25}}"#);
+    h.state_mut()
+        .session
+        .execute(
+            "schedule",
+            &json!({"name": "Crack measurements", "category": "surveyarea", "fields": [
+                {"name": "Crack Width", "heading": "Ampiezza"}, {"name": "Crack Length", "heading": "Lunghezza"},
+                {"name": "Count", "heading": "Crack Width"}]}),
+        )
+        .unwrap();
+    let id = ids(&h, "schedule")[0];
+    h.state_mut().open_sheet(Sheet::Table(id));
+    h.run();
+    h.get_by_label("Ampiezza");
+    h.get_by_label("Lunghezza");
+    h.get_by_label("0.25 mm");
+    h.get_by_label("1.005 m");
+    h.get_by_label("1");
+    assert!(h.query_by_label("1 mm").is_none(), "a numeric field merely titled Crack Width retains its own formatting");
+}
+
+#[test]
 fn elevation_outline_and_hole_are_one_undo_step() {
     let mut h = wide(WALL);
     let host = ids(&h, "wall")[0];
@@ -217,4 +291,40 @@ fn dragging_a_round_column_grip_keeps_its_turn_in_the_face_coordinates() {
     let (edited_id, edited) = area(&h);
     assert_eq!(edited_id, id);
     assert!(edited.outline.iter().any(|q| q.dist(to) < 1.0), "{:?}", edited.outline);
+}
+
+#[test]
+fn desktop_crack_ink_covers_each_open_segment_at_default_elevation_scale() {
+    fn has_stroke(shape: &egui::Shape, at: Pos2) -> bool {
+        let near = |p: Pos2, q: Pos2| {
+            let v = q - p;
+            let t = ((at - p).dot(v) / v.length_sq()).clamp(0., 1.);
+            (p + t * v).distance(at) < 1.5
+        };
+        match shape {
+            egui::Shape::LineSegment { points: [p, q], stroke } => stroke.width >= 1. && near(*p, *q),
+            egui::Shape::Path(p) => !p.closed && p.stroke.width >= 1. && p.points.windows(2).any(|s| near(s[0], s[1])),
+            egui::Shape::Vec(children) => children.iter().any(|c| has_stroke(c, at)),
+            _ => false,
+        }
+    }
+    let mut h = wide(
+        r#"wall {"points":[[0,0],[4000,0]],"height":3000}
+batter {"id":100002,"face":"exterior","top":300}
+survey_area {"host":100002,"face":"exterior","outline":[[500,500],[500,1500]],"crack":{"width_mm":0.25}}
+survey_area {"host":100002,"face":"exterior","outline":[[1000,400],[1300,400],[1300,800],[1600,800],[1600,1200]],"crack":{"width_mm":1.5}}"#,
+    );
+    let view = h.state_mut().session.execute("elevation", &json!({"on":100002,"at":[2000,3000]})).unwrap()["id"].as_u64().unwrap();
+    let legend = h.state_mut().session.execute("colour_fill", &json!({"view":view,"by":"Crack Width","legend":true})).unwrap();
+    assert_eq!(legend["count"], 2);
+    assert_eq!(bimcraft_core::graphics::scale_of(&h.state().session.model, view), 100.);
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    for uv in [P2(500., 1000.), P2(1150., 400.), P2(1300., 600.), P2(1450., 800.), P2(1600., 1000.)] {
+        let p = point(&h, uv);
+        assert!(
+            h.state().canvas.rect.contains(p) && h.output().shapes.iter().any(|s| s.clip_rect.contains(p) && has_stroke(&s.shape, p)),
+            "no screen stroke at {uv:?} ({p:?})"
+        );
+    }
 }

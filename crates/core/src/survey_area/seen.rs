@@ -194,11 +194,22 @@ fn flat_triangles(a: &SurveyArea, chart: &Chart) -> Vec<[P2; 3]> {
 }
 
 impl Model {
+    /// Open paths share the same projected foreground as the other strokes in this view.
+    pub(crate) fn crack_seen(&self, a: &SurveyArea, v: &Section, covers: &[crate::render::face_linework::Cover]) -> Option<Seen> {
+        let chart = self.face_chart(a.host, a.face)?;
+        let paths = crate::render::face_linework::crack_lines(&chart, &a.outline, v, self.elements.id(a.host), covers);
+        (!paths.is_empty()).then(|| Seen { fill: Vec::new(), lines: paths.into_iter().map(|line| (line, false)).collect() })
+    }
+
     /// Survey area `a` as section or elevation `v` sees it past what `hiding` puts in front of it ([`Seen`]): each of
     /// `hiding` a triangle its picture draws opaque, in space, and its element. None where the view doesn't see its face at
     /// all ([`Model::survey_in_section`] gives none); nothing to fill or stroke where all it sees of it is hidden. Where
     /// nothing hides any of it, its rings as they are.
     pub fn survey_seen(&self, a: &SurveyArea, v: &Section, hiding: &[(Id, [P3; 3])]) -> Option<Seen> {
+        if matches!(a.kind, super::SurveyKind::Crack(_)) {
+            let covers = crate::render::face_linework::covers(&Frame::of(v), hiding);
+            return self.crack_seen(a, v, &covers);
+        }
         let chart = self.face_chart(a.host, a.face)?;
         let rings = section_rings(a, &chart, v);
         if rings.is_empty() {

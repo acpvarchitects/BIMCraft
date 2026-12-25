@@ -2644,11 +2644,12 @@ fn solids_in_noted(
                 let tris = m.survey_decal(a);
                 if !tris.is_empty() {
                     let [r, g, b] = crate::graphics::colour_fill::NOT_SET;
-                    let color = Rgb(r, g, b);
+                    let crack = matches!(a.kind, crate::survey_area::SurveyKind::Crack(_));
+                    let color = if crack { crate::render::INK } else { Rgb(r, g, b) };
                     out.push(Solid::Mesh {
                         owner: id,
                         color,
-                        tex: 0,
+                        tex: if crack { FACE_INK } else { 0 },
                         tris,
                         caps: 0,
                         round: false,
@@ -4826,6 +4827,8 @@ impl Scene {
         look: &Look,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<Scene> {
+        #[cfg(test)]
+        crate::survey_drawn_tests::SECTION_SCENES.with(|n| n.set(n.get() + 1));
         let tris = Self::section_tris(m, work, view, look, None, cancelled)?;
         Self::section_of(m, tris, cancelled)
     }

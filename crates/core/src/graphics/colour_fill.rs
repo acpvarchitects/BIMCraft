@@ -64,6 +64,7 @@ pub struct LegendRow {
     pub color: [u8; 3],
     pub count: usize,
     pub area: f64,
+    pub(crate) crack_length_mm: Option<f64>,
     pub(crate) decay: Option<DecayGroup>,
 }
 
@@ -177,6 +178,10 @@ impl ColourFill {
         category == "surveyarea" && self.by == DECAY_FILL
     }
 
+    pub(crate) fn is_crack_map(&self, category: &str) -> bool {
+        category == "surveyarea" && crate::survey_area::CRACK_FIELDS.contains(&self.by.as_str())
+    }
+
     /// What's wrong with it, if anything, as category `category`'s of view `who`: a field's name, no more colours than one
     /// holds, a legend's corner within the model's reach. That the field is one the category has is the command's to check:
     /// a field no element holds colours every one as not set.
@@ -205,6 +210,22 @@ impl ColourFill {
     pub fn value<'m>(&self, m: &'m Model, id: Id, e: &Element, rooms: &mut Option<Rooms<'m>>) -> Option<String> {
         let text = |s: &str| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
         if let Element::SurveyArea(a) = e {
+            if let crate::survey_area::SurveyKind::Crack(crack) = &a.kind {
+                match self.by.as_str() {
+                    "Crack Width" => return crack.width_mm.map(|mm| format!("{mm} mm")),
+                    "Crack Direction" => return crack.direction.as_deref().and_then(text),
+                    "Crack Evolution" => return crack.evolution.as_deref().and_then(text),
+                    "Observed On" => return crack.observed_on.clone(),
+                    "Crack Length" => {
+                        return m.face_chart(a.host, a.face).map(|chart| {
+                            // The key and its colour follow the displayed millimetre. Totals sum the original measurements.
+                            let length = chart.path_length(&a.outline).round() / 1000.;
+                            format!("{length} m")
+                        });
+                    }
+                    _ => {}
+                }
+            }
             match self.by.as_str() {
                 "Condition" => return a.condition.as_ref().and_then(|d| text(d.label())),
                 "Severity" => return a.severity.map(|n| n.to_string()),
@@ -239,7 +260,7 @@ impl ColourFill {
         let severity = is_severity(&self.by);
         let mut ordered: Vec<&String> = values.iter().filter(|v| !self.colors.contains_key(*v)).collect();
         ordered.sort_by(|a, b| {
-            let (p, q) = (ColourFill::place(&Some((*a).clone())), ColourFill::place(&Some((*b).clone())));
+            let (p, q) = (self.place(&Some((*a).clone())), self.place(&Some((*b).clone())));
             p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then_with(|| crate::schedule::natural_text(&p.2, &q.2)).then_with(|| a.cmp(b))
         });
         for v in ordered {
@@ -274,12 +295,18 @@ impl ColourFill {
 
     /// Where a value comes among the others in a legend: a decay term by its place in the list, a number by what it is,
     /// then the rest in natural order; what holds none, last.
-    fn place(value: &Option<String>) -> (usize, f64, String) {
+    fn place(&self, value: &Option<String>) -> (usize, f64, String) {
         let Some(v) = value else { return (3, 0.0, String::new()) };
         if let Some(k) = Decay::NAMED.iter().position(|d| d.label() == v) {
             return (0, k as f64, String::new());
         }
-        match v.parse::<f64>() {
+        let number = match self.by.as_str() {
+            "Crack Width" => v.strip_suffix(" mm"),
+            "Crack Length" => v.strip_suffix(" m"),
+            _ => None,
+        }
+        .unwrap_or(v);
+        match number.parse::<f64>() {
             Ok(n) if n.is_finite() => (1, n, String::new()),
             _ => (2, 0.0, v.clone()),
         }
@@ -295,6 +322,10 @@ pub fn coloured(m: &Model, category: &str, fill: &ColourFill) -> BTreeMap<Id, (O
         .elements
         .iter()
         .filter(|(_, e)| super::category_of(m, e) == category)
+        .filter(|(_, e)| {
+            !fill.is_crack_map(category)
+                || matches!(e, Element::SurveyArea(a) if matches!(a.kind, crate::survey_area::SurveyKind::Crack(_)))
+        })
         .map(|(id, e)| {
             let value = match &measured {
                 Some(observations) => observations.rows.get(id).map(|row| row.value()),
@@ -333,6 +364,7 @@ pub fn legend(m: &Model, category: &str, fill: &ColourFill, ids: &BTreeSet<Id>) 
             color: *color,
             count: 0,
             area: 0.0,
+            crack_length_mm: fill.is_crack_map(category).then_some(0.0),
             decay: observation.map(|o| DecayGroup { condition: o.condition.clone(), severity: o.severity, volume_mm3: Some(0.0) }),
         });
         row.count += 1;
@@ -340,7 +372,13 @@ pub fn legend(m: &Model, category: &str, fill: &ColourFill, ids: &BTreeSet<Id>) 
             row.area += o.area_mm2;
             group.volume_mm3 = group.volume_mm3.zip(o.volume_mm3).map(|(sum, volume)| sum + volume);
         } else if let Some(Element::SurveyArea(a)) = m.elements.get(*id) {
-            row.area += m.survey_resolved(a).net;
+            if let Some(length) = &mut row.crack_length_mm {
+                if let Some(chart) = m.face_chart(a.host, a.face) {
+                    *length += chart.path_length(&a.outline);
+                }
+            } else {
+                row.area += m.survey_resolved(a).net;
+            }
         }
     }
     let mut out: Vec<LegendRow> = rows.into_values().collect();
@@ -353,7 +391,7 @@ pub fn legend(m: &Model, category: &str, fill: &ColourFill, ids: &BTreeSet<Id>) 
                 .then_with(|| x.condition.cmp(&y.condition))
                 .then_with(|| x.severity.unwrap_or(u8::MAX).cmp(&y.severity.unwrap_or(u8::MAX)));
         }
-        let (p, q) = (ColourFill::place(&a.value), ColourFill::place(&b.value));
+        let (p, q) = (fill.place(&a.value), fill.place(&b.value));
         p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then_with(|| crate::schedule::natural_text(&p.2, &q.2))
     });
     out

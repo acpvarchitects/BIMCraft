@@ -39,6 +39,123 @@ fn area_of(s: &Session, id: Id) -> &SurveyArea {
     }
 }
 
+#[test]
+fn crack_keeps_open_length_and_observation_on_undo_and_reopen() {
+    let mut s = Session::new();
+    let host = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})));
+    run(&mut s, "survey", json!({"name": "Spring", "date": "2026-04-12", "method": "visual"}));
+    let before = s.model.clone();
+    let crack = json!({"width_mm": 0.25, "direction": "stepped", "evolution": "stable", "observed_on": "2026-04-15"});
+    let id = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": host, "face": "exterior", "outline": [[500, 500], [800, 500], [800, 900]], "survey": "Spring", "crack": crack}),
+    ));
+    let guid = s.model.guid(id);
+    let got = run(&mut s, "survey_area", json!({"id": guid}));
+    // The closing diagonal would add 500 mm.
+    assert_eq!(got["length_m"], json!(0.7));
+    assert_eq!(got["kind"]["crack"], crack);
+    assert_eq!(got["survey"], "Spring");
+    run(&mut s, "undo", json!({}));
+    assert_eq!(*s.model, *before);
+    run(&mut s, "redo", json!({}));
+    assert_eq!(run(&mut s, "survey_area", json!({"id": guid})), got);
+    let (back, left_out) = Model::read(&s.model.to_json().unwrap()).unwrap();
+    assert!(left_out.is_empty());
+    assert_eq!(back.guid(id), guid);
+    assert_eq!(back, *s.model);
+}
+
+#[test]
+fn crack_length_follows_the_batter_in_the_record_schedule_and_legend() {
+    let mut s = Session::new();
+    let w = first(&run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "height": 3000})));
+    let vertical = run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": "exterior", "outline": [[500, 500], [500, 1500]], "crack": {"width_mm": 0.25}}),
+    );
+    let horizontal = run(
+        &mut s,
+        "survey_area",
+        json!({"host": w, "face": "exterior", "outline": [[1500, 500], [2500, 500]], "crack": {"width_mm": 0.35}}),
+    );
+    let guid = s.model.guid(first(&vertical));
+    assert_eq!(vertical["length_m"], 1.0);
+    let schedule = run(&mut s, "schedule", json!({"starter": "crack-patterns"}));
+    assert_eq!(schedule["totals"][6], 2000.0);
+    let fill = run(&mut s, "colour_fill", json!({"view": "{3D}", "by": "Crack Width", "legend": true}));
+    assert_eq!(fill["length_m"], 2.0);
+
+    // Every metre of rise adds 100 mm of offset. A level stroke stays one metre long.
+    run(&mut s, "batter", json!({"id": w, "face": "exterior", "top": 300}));
+    let slope = 1000_f64.hypot(100.0);
+    let got = run(&mut s, "survey_area", json!({"id": guid}));
+    assert!(near(got["crack_length_mm"].as_f64().unwrap(), slope, 1e-6));
+    assert!(near(got["length_m"].as_f64().unwrap(), slope / 1000.0, 5e-7));
+    assert_eq!(run(&mut s, "survey_area", json!({"id": first(&horizontal)}))["length_m"], 1.0);
+    let table = run(&mut s, "schedule", json!({"name": schedule["name"]}));
+    assert_eq!(table["id"], schedule["id"]);
+    assert!(near(table["totals"][6].as_f64().unwrap(), slope + 1000.0, 1e-6), "{table}");
+    let legend = run(&mut s, "colour_fill", json!({"view": "{3D}"}));
+    assert_eq!(legend["count"], 2);
+    assert!(near(legend["length_m"].as_f64().unwrap(), 1.0 + slope / 1000.0, 1e-9), "{legend}");
+    let row = legend["rows"].as_array().unwrap().iter().find(|r| r["value"] == "0.25 mm").unwrap();
+    assert!(near(row["length_m"].as_f64().unwrap(), slope / 1000.0, 1e-9));
+
+    // The same stroke crosses a change of slope. Its chord would miss the bend.
+    run(&mut s, "batter", json!({"id": w, "face": "exterior", "profile": [[1000, 80], [3000, 120]]}));
+    let bent = 500_f64.hypot(40.0) + 500_f64.hypot(10.0);
+    let measured = run(&mut s, "survey_area", json!({"id": guid}));
+    assert!(near(measured["crack_length_mm"].as_f64().unwrap(), bent, 1e-6));
+}
+
+#[test]
+fn crack_two_points_and_partial_edits_keep_direction_and_reject_invalid_data() {
+    let mut s = Session::new();
+    let host = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})));
+    let id = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": host, "face": "exterior", "outline": [[500, 500], [800, 900]], "crack": {"direction":"diagonal"}}),
+    ));
+    let got = run(&mut s, "survey_area", json!({"id": id, "crack": {"evolution":"progressing"}}));
+    assert_eq!(got["length_m"], json!(0.5));
+    assert_eq!(got["area_m2"], json!(0.0));
+    assert_eq!(got["kind"]["crack"]["direction"], "diagonal");
+    assert_eq!(got["kind"]["crack"]["evolution"], "progressing");
+    assert!(got["kind"]["crack"]["width_mm"].is_null());
+    let before = s.model.clone();
+    for bad in [
+        json!({"id": id, "crack": {"width_mm": -1}}),
+        json!({"id": id, "crack": {"observed_on":"2026-02-29"}}),
+        json!({"id": id, "crack": {"trend":"slow"}}),
+        json!({"id": id, "outline": [[500, 500], [800, 900], [500, 500]]}),
+        json!({"id": id, "holes": [[[510,510],[550,510],[520,540]]]}),
+    ] {
+        err(&mut s, "survey_area", bad);
+        assert_eq!(*s.model, *before);
+    }
+}
+
+#[test]
+fn crack_patterns_counts_only_open_cracks_and_keeps_unknown_width_blank() {
+    let (mut s, host, _) = crusted();
+    run(&mut s, "survey_area", json!({"host":host,"face":"exterior","item":"Crack","outline":[[50,50],[100,50],[100,100]]}));
+    for (x, crack) in
+        [(500, json!({"width_mm":0.25,"direction":"vertical","evolution":"stable","observed_on":"2026-04-15"})), (900, json!({}))]
+    {
+        run(&mut s, "survey_area", json!({"host":host,"face":"exterior","outline":[[x,500],[x,800]],"crack":crack}));
+    }
+    let table = run(&mut s, "schedule", json!({"starter":"crack-patterns"}));
+    let rows = table["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{table}");
+    assert!(rows.iter().any(|r| r[1] == 0.25 && r[2] == "vertical" && r[3] == "stable" && r[4] == "2026-04-15"));
+    assert!(rows.iter().any(|r| r[1].is_null()));
+    assert_eq!(table["totals"][6], json!(600.0), "{table}");
+}
+
 /// A metre square of black crust on the exterior of a wall 6 m long and 3 m tall, from 1 m along and 0.5 m up.
 fn crusted() -> (Session, Id, Id) {
     let mut s = Session::new();

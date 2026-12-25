@@ -8,6 +8,58 @@ use crate::render::{self, Prim, Rgb};
 
 const PLAN: Id = 100000;
 
+#[test]
+fn crack_legend_tracks_open_strokes_and_counts_only_visible_cracks() {
+    let mut s = Session::new();
+    let floor = id(&run(&mut s, "floor", json!({"boundary":[[0,0],[6000,0],[6000,3000],[0,3000]]})));
+    run(&mut s, "survey_area", json!({"host":floor,"face":"top","outline":square(4000,400),"condition":"crack"}));
+    let mut cracks = Vec::new();
+    for (x, width) in [(500, 0.25), (3000, 0.35)] {
+        cracks.push(id(&run(
+            &mut s,
+            "survey_area",
+            json!({
+                "host":floor,"face":"top","outline":[[x,500],[x+300,500],[x+300,900]],
+                "crack":{"width_mm":width,"direction":"stepped","evolution":"stable"}
+            }),
+        )));
+    }
+    let legend = run(&mut s, "colour_fill", json!({"view":PLAN,"by":"Crack Width","legend":true}));
+    assert_eq!(legend["count"], 2, "{legend}");
+    close(&legend["length_m"], 1.4);
+    assert_ne!(legend["rows"][0]["color"], legend["rows"][1]["color"]);
+    assert_eq!(legend["rows"][0]["value"], "0.25 mm");
+    let drawing = render::plan(&s.model, PLAN, 900, 600);
+    for (index, &owner) in cracks.iter().enumerate() {
+        let [r, g, b] = serde_json::from_value::<[u8; 3]>(legend["rows"][index]["color"].clone()).unwrap();
+        assert!(
+            drawing
+                .prims
+                .iter()
+                .zip(&drawing.owners)
+                .any(|(p, id)| *id == Some(owner) && matches!(p, Prim::Fill {color, ..} if *color == Rgb(r,g,b)))
+        );
+        let Some(crate::model::Element::SurveyArea(area)) = s.model.elements.get(owner) else { panic!() };
+        let triangles = s.model.survey_decal(area);
+        assert!(!triangles.is_empty());
+        // A closed triangle would paint the interior of the L.
+        let painted: f64 =
+            triangles.iter().map(|[a, b, c]| ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0).sum();
+        assert!(painted > 0. && painted < 20000., "{painted}");
+    }
+    let detail = id(&run(&mut s, "detail_view", json!({"parent":PLAN,"region":[[0,0],[2000,2000]],"name":"Detail"})));
+    let zoom = run(&mut s, "colour_fill", json!({"view":detail,"by":"Crack Direction","legend":true}));
+    assert_eq!(zoom["count"], 1);
+    close(&zoom["rows"][0]["length_m"], 0.7);
+    let grouped = run(&mut s, "colour_fill", json!({"view":"{3D}","by":"Crack Evolution","legend":true}));
+    assert_eq!(grouped["rows"][0]["count"], 2);
+    close(&grouped["rows"][0]["length_m"], 1.4);
+    run(&mut s, "section_box", json!({"view":"{3D}","on":true,"min":[0,0,-1000],"max":[2000,2000,1000]}));
+    let clipped = run(&mut s, "colour_fill", json!({"view":"{3D}"}));
+    assert_eq!(clipped["count"], 1);
+    close(&clipped["length_m"], 0.7);
+}
+
 fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|error| panic!("{command} {params}: {error}"))
 }

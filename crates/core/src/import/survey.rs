@@ -14,9 +14,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::decay::Decay;
 use crate::face::FaceId;
 use crate::geom::{self, P2};
+use crate::ifc::{SURVEY_OBSERVATION_TYPE, SURVEY_OPEN_CRACK};
 use crate::model::{Element, Guid, Id, MAX_COORD, MAX_POINTS, Model};
 use crate::step::{Entity, V};
-use crate::survey_area::{MAX_NOTE, MAX_SURVEYS, Method, SEVERITY, Survey, SurveyArea, SurveyKind};
+use crate::survey_area::{Crack, MAX_NOTE, MAX_SURVEYS, Method, SEVERITY, Survey, SurveyArea, SurveyKind};
 use crate::view3d::{P3, add, dot, mul, sub};
 
 use super::{Reader, clip, real, reference, refs, text};
@@ -114,6 +115,28 @@ fn outline_said(t: &str, mm: f64) -> Result<Rings, String> {
         return Err("its Outline has a point that isn't a number".into());
     }
     Ok((outline, holes))
+}
+
+/// Unset nominal values and blank text leave an optional field absent. Malformed values still leave out the annotation.
+fn crack_data<'a>(r: &Reader, property: impl Fn(&str) -> Option<&'a Entity>) -> Result<Crack, String> {
+    let filled = |name| property(name).filter(|p| !matches!((p.name.as_str(), p.args.get(2)), ("IFCPROPERTYSINGLEVALUE", Some(V::Null))));
+    let words = |name| {
+        filled(name)
+            .map(|p| {
+                (p.name == "IFCPROPERTYSINGLEVALUE").then(|| raw(p.args.get(2))).flatten().ok_or_else(|| format!("its {name} isn't text"))
+            })
+            .transpose()
+            .map(|value| value.filter(|word| !word.trim().is_empty()).map(str::to_string))
+    };
+    let width_mm = filled("CrackWidth")
+        .map(|p| match (p.name.as_str(), p.args.get(2)) {
+            ("IFCPROPERTYSINGLEVALUE", v @ Some(V::Typed(kind, _))) if kind == "IFCPOSITIVELENGTHMEASURE" => {
+                r.len(v).ok_or_else(|| "its crack width isn't a number".to_string())
+            }
+            _ => Err("its crack width isn't an IfcPositiveLengthMeasure".into()),
+        })
+        .transpose()?;
+    Ok(Crack { width_mm, direction: words("CrackDirection")?, evolution: words("CrackEvolution")?, observed_on: words("ObservedOn")? })
 }
 
 /// The rings that bound triangles `tris` in `(u, v)`: their edges that only one of them has, an edge split where another's
@@ -422,10 +445,41 @@ pub(super) fn read(
     annotations.sort_unstable();
     for id in annotations {
         seen.insert(id);
-        let said = |name: &str| sets.said(id, name).filter(|p| p.name == "IFCPROPERTYSINGLEVALUE").map(|p| p.args.get(2));
+        let property = |name: &str| sets.said(id, name);
+        let said = |name: &str| property(name).filter(|p| p.name == "IFCPROPERTYSINGLEVALUE").map(|p| p.args.get(2));
         let words = |name: &str| said(name).and_then(text);
         let name = who(id);
         let mut leave = |why: String| skipped.push(format!("{name}: {why}"));
+        let measured = measured.remove(&id).unwrap_or_default();
+        let kind = if property(SURVEY_OBSERVATION_TYPE).is_some() {
+            if words(SURVEY_OBSERVATION_TYPE) != Some(SURVEY_OPEN_CRACK) {
+                leave("its ObservationType is unknown or invalid".into());
+                continue;
+            }
+            if property("Depth").is_some() {
+                leave("a crack cannot have area depth".into());
+                continue;
+            }
+            match crack_data(r, property) {
+                Ok(crack) => SurveyKind::Crack(crack),
+                Err(why) => {
+                    leave(why);
+                    continue;
+                }
+            }
+        } else {
+            match words("Kind") {
+                None | Some("Survey Area") => SurveyKind::Area,
+                Some("Crack")
+                    if e(id).is_some_and(|x| text(x.args.get(4)) == Some("SurveyArea") && matches!(x.args.get(6), Some(V::Null)))
+                        && ["GrossArea", "CutArea", "NetArea", "Perimeter"].iter().all(|field| measured.get(*field) == Some(&0.0)) =>
+                {
+                    leave("ambiguous legacy Crack annotation: no shape and zero area and perimeter; it could be an open crack or a closed item".into());
+                    continue;
+                }
+                Some(k) => SurveyKind::Item(line(k)),
+            }
+        };
         let Some(face_word) = words("Face") else {
             leave("it says no face of its host".into());
             continue;
@@ -448,10 +502,6 @@ pub(super) fn read(
             continue;
         }
         let mut notes = Vec::new();
-        let kind = match words("Kind") {
-            None | Some("Survey Area") => SurveyKind::Area,
-            Some(k) => SurveyKind::Item(line(k)),
-        };
         let condition = words("Condition").map(|t| Decay::named(t).unwrap_or_else(|| Decay::Custom(line(t))));
         let severity = match said("Severity").and_then(real) {
             None => None,
@@ -513,14 +563,7 @@ pub(super) fn read(
         origin.entry(id).or_insert(new);
         made.entry(id).or_default().push(new);
         from.insert(new, name.clone());
-        out.push(Read {
-            id: new,
-            step: id,
-            name,
-            outline: said("Outline").and_then(raw).map(|t| outline_said(t, r.mm)),
-            measured: measured.remove(&id).unwrap_or_default(),
-            notes,
-        });
+        out.push(Read { id: new, step: id, name, outline: said("Outline").and_then(raw).map(|t| outline_said(t, r.mm)), measured, notes });
     }
     out
 }
@@ -533,7 +576,7 @@ pub(super) fn settle(r: &Reader, m: &mut Model, areas: Vec<Read>, skipped: &mut 
     for Read { id, step, name, outline, measured, mut notes } in areas {
         let Some(Element::SurveyArea(mut area)) = m.elements.get(id).cloned() else { continue };
         let chart = m.face_chart(area.host, area.face);
-        let shape = r.get(step).map(|x| triangles(r, x));
+        let is_crack = matches!(area.kind, SurveyKind::Crack(_));
         let mut leave = |m: &mut Model, notes: Vec<String>, why: String| {
             m.elements.remove(id);
             from.remove(&id);
@@ -553,7 +596,8 @@ pub(super) fn settle(r: &Reader, m: &mut Model, areas: Vec<Read>, skipped: &mut 
                 match crate::survey_area::check(m, "it", &candidate) {
                     Ok(()) => Some(candidate),
                     Err(why) => {
-                        notes.push(format!("its Outline isn't one an area may have ({})", why.trim_start_matches("it: ")));
+                        let kind = if is_crack { "a crack" } else { "an area" };
+                        notes.push(format!("its Outline isn't one {kind} may have ({})", why.trim_start_matches("it: ")));
                         None
                     }
                 }
@@ -564,6 +608,26 @@ pub(super) fn settle(r: &Reader, m: &mut Model, areas: Vec<Read>, skipped: &mut 
             }
             None => None,
         };
+        if is_crack {
+            let Some(crack) = drawn else {
+                leave(m, notes, "it has no usable Outline for an open crack".into());
+                continue;
+            };
+            if let Some(chart) = &chart {
+                let length = chart.path_length(&crack.outline);
+                if let Some(written) = measured.get("Length").map(|n| n * r.mm).filter(|n| (n - length).abs() > TOLERANCE) {
+                    notes.push(format!("its Length in the file is {written:.3} mm, it measures {length:.3} mm on its host as it came in"));
+                }
+            } else {
+                notes.push(format!("its host has no {} face as it came in, so its length could not be measured", crack.face.name()));
+            }
+            if let Some(slot) = m.elements.get_mut(id) {
+                *slot = Element::SurveyArea(crack);
+            }
+            skipped.extend(notes.into_iter().map(|n| format!("{name}: {n}")));
+            continue;
+        }
+        let shape = r.get(step).map(|x| triangles(r, x));
         let from_outline = drawn.is_some();
         match drawn {
             Some(candidate) => {

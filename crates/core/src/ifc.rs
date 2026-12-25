@@ -235,6 +235,9 @@ pub const PROJECT_INFO: &str = "BIMCraft_ProjectInformation";
 /// face, doesn't keep: what openings cut out of it and what lies off the face. The import reads it back by these.
 pub const SURVEY_SET: &str = "BIMCraft_SurveyArea";
 
+pub(crate) const SURVEY_OBSERVATION_TYPE: &str = "ObservationType";
+pub(crate) const SURVEY_OPEN_CRACK: &str = "OpenCrack";
+
 /// The quantities of a survey area: what it measured where its host stood when it went out.
 pub const SURVEY_QUANTITIES: &str = "BIMCraft_SurveyAreaQuantities";
 
@@ -1268,6 +1271,20 @@ impl Step {
         Some(self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
     }
 
+    /// The open centreline of a crack, lifted onto its current face in storey coordinates.
+    fn survey_curve(&mut self, points: &[P3], elevation: f64) -> Option<u64> {
+        if points.len() < 2 {
+            return None;
+        }
+        let points: Vec<u64> = points
+            .iter()
+            .map(|&[x, y, z]| self.add(format!("IFCCARTESIANPOINT(({},{},{}))", real(x), real(y), real(z - elevation))))
+            .collect();
+        let line = self.add(format!("IFCPOLYLINE(({}))", refs(&points)));
+        let rep = self.add(format!("IFCSHAPEREPRESENTATION(#{},'Annotation','Curve3D',(#{line}))", self.context));
+        Some(self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+    }
+
     fn write_triangles(&mut self, pts: &[P3], faces: &[[usize; 3]], closed: bool) -> u64 {
         // IFC2x3 writes the triangles as shell faces, each corner a point written once.
         if self.schema == Schema::Ifc2x3 {
@@ -1320,16 +1337,23 @@ impl Step {
         (storey, elevation): (u64, f64),
     ) -> u64 {
         let values = m.survey_resolved_on(a, chart);
-        let representation = chart
-            .filter(|_| values.net > 0.0)
-            .and_then(|chart| {
+        let crack = match &a.kind {
+            crate::survey_area::SurveyKind::Crack(crack) => Some(crack),
+            _ => None,
+        };
+        let shape = if crack.is_some() {
+            // The same faceted or curved centreline as the model measures and draws.
+            self.survey_curve(&values.outline, elevation)
+        } else {
+            chart.filter(|_| values.net > 0.0).and_then(|chart| {
                 let mut patch = crate::survey_area::ifc_patch(a, chart);
                 for point in patch.iter_mut().flatten() {
                     point[2] -= elevation;
                 }
                 self.survey_surface(&patch)
             })
-            .map_or_else(|| "$".to_string(), |shape| format!("#{shape}"));
+        };
+        let representation = shape.map_or_else(|| "$".to_string(), |shape| format!("#{shape}"));
         let at = self.place(Some(storey), (0., 0., 0.), None);
         let predefined = if self.schema == Schema::Ifc4x3 { ",.SURVEY." } else { "" };
         let kind = a.kind.label();
@@ -1384,7 +1408,33 @@ impl Step {
                 props.push(self.text_property("CampaignMethod", None, campaign.method.label()));
             }
         }
+        if let Some(crack) = crack {
+            props.push(self.typed_property(SURVEY_OBSERVATION_TYPE, "IFCLABEL", &s(SURVEY_OPEN_CRACK)));
+            if let Some(width) = crack.width_mm {
+                // Preserve positive widths below the general STEP writer's six-decimal rounding.
+                let mut width = width.to_string();
+                if !width.contains('.') {
+                    width.push('.');
+                }
+                props.push(self.typed_property("CrackWidth", "IFCPOSITIVELENGTHMEASURE", &width));
+            }
+            for (name, value) in [("CrackDirection", crack.direction.as_deref()), ("CrackEvolution", crack.evolution.as_deref())] {
+                if let Some(value) = value {
+                    props.push(self.text_property(name, None, value));
+                }
+            }
+            if let Some(date) = &crack.observed_on {
+                let measure = if self.schema == Schema::Ifc2x3 { "IFCIDENTIFIER" } else { "IFCDATE" };
+                props.push(self.typed_property("ObservedOn", measure, &s(date)));
+            }
+        }
         self.define(ent, SURVEY_SET, &props, (SURVEY_AREA_PROPERTIES, SURVEY_AREA_DEFINES), id);
+        if crack.is_some() {
+            if let Some(chart) = chart {
+                self.quantities(ent, SURVEY_QUANTITIES, &[("Length", "LENGTH", chart.path_length(&a.outline))], id);
+            }
+            return ent;
+        }
         // As for other host quantities, areas and volumes use the IFC unit assignment's m² and m³.
         let mut quantities = vec![
             ("GrossArea", "AREA", values.area / 1e6),

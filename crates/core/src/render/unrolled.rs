@@ -46,6 +46,16 @@ pub fn draw(m: &Model, chart: &Chart, scale: f64, detail: Detail, skip: Option<I
             continue;
         }
         let mapped = |ring: &[P2]| ring.iter().map(|p| P2(p.0 * station_scale, p.1)).collect::<Vec<_>>();
+        if matches!(area.kind, crate::survey_area::SurveyKind::Crack(_)) {
+            d.own(Some(id));
+            let pen = m.object_style("surveyarea").projection;
+            for w in mapped(&area.outline).windows(2) {
+                for edge in markings.segment([w[0], w[1]]) {
+                    d.line(&edge.map(project), pen, INK, false);
+                }
+            }
+            continue;
+        }
         let region = Region { outer: mapped(&area.outline), holes: area.holes.iter().map(|ring| mapped(ring)).collect() };
         let patch = clip.region(&region);
         incomplete |= patch.incomplete;

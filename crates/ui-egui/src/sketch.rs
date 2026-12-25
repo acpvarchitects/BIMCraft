@@ -172,6 +172,8 @@ pub struct Sketch {
     pub styled: bool,
     /// A category makes a new survey outline a drawn item.
     pub survey_item: String,
+    /// An open survey stroke, independent of any user-defined item category.
+    survey_crack: bool,
     linework: Option<LineworkOptions>,
     /// A ramp's sketch drawing its run lines (its start, its end, a landing's ends), not its sides.
     pub run: bool,
@@ -252,6 +254,7 @@ impl Sketch {
             surface: None,
             history: Vec::new(),
             survey_item: String::new(),
+            survey_crack: false,
             linework: None,
             seen_picks: BTreeMap::new(),
             seen_outlines: Vec::new(),
@@ -889,6 +892,7 @@ impl BimApp {
             history: Vec::new(),
             seen,
             survey_item: String::new(),
+            survey_crack: false,
             linework,
             seen_picks: BTreeMap::new(),
             seen_outlines: Vec::new(),
@@ -929,7 +933,11 @@ impl BimApp {
         let unrolled = self.sheet == Sheet::Unrolled && self.unrolled_face() == Some((host, face));
         let (of, lines, chart) = match element {
             Element::SurveyArea(a) => {
-                let mut lines = solver::lines_of(&a.outline, &a.holes);
+                let mut lines = if matches!(a.kind, bimcraft_core::survey_area::SurveyKind::Crack(_)) {
+                    a.outline.windows(2).map(|w| SketchLine::new(w[0], w[1])).collect()
+                } else {
+                    solver::lines_of(&a.outline, &a.holes)
+                };
                 if unrolled && chart.station_scale() != 1.0 {
                     for line in &mut lines {
                         *line = line.map(|p| bimcraft_core::unrolled::developed_uv(&chart, p));
@@ -1167,7 +1175,10 @@ impl BimApp {
             Of::Edit(id) => matches!(self.session.model.elements.get(id), Some(Element::FilledRegion(_))),
             _ => false,
         };
-        let solved = if sk.linework.as_ref().is_some_and(|a| a.fill.is_none()) {
+        let is_crack = sk.survey_crack
+            || matches!(sk.of, Of::Survey { edit: Some(id), .. }
+            if matches!(self.session.model.elements.get(id), Some(Element::SurveyArea(a)) if matches!(a.kind, bimcraft_core::survey_area::SurveyKind::Crack(_))));
+        let solved = if is_crack || sk.linework.as_ref().is_some_and(|a| a.fill.is_none()) {
             Ok(())
         } else if many {
             solver::solve(&sk.lines).map(|_| ())
@@ -1207,7 +1218,19 @@ impl BimApp {
                 ("face_linework", args)
             }
             Of::Survey { host, face, edit } => {
-                let Ok(mut region) = solver::solve_one(&sk.lines) else { return };
+                let mut region = if is_crack {
+                    match solver::open_path(&sk.lines) {
+                        Ok(outer) => geom::Region { outer, holes: Vec::new() },
+                        Err(text) => {
+                            sk.wrong = (0..sk.lines.len()).collect();
+                            self.status = Status { text: text.replace("railing", "crack"), error: true, folders: Vec::new() };
+                            return;
+                        }
+                    }
+                } else {
+                    let Ok(region) = solver::solve_one(&sk.lines) else { return };
+                    region
+                };
                 if sk.plan == Sheet::Unrolled {
                     let Some(chart) = m.face_chart(host, face) else {
                         self.status = Status { text: t("The host face is unavailable.").into(), error: true, folders: Vec::new() };
@@ -1223,7 +1246,9 @@ impl BimApp {
                 } else {
                     args["host"] = json!(host);
                     args["face"] = json!(face);
-                    if !sk.survey_item.trim().is_empty() {
+                    if is_crack {
+                        args["crack"] = json!({});
+                    } else if !sk.survey_item.trim().is_empty() {
                         args["item"] = json!(sk.survey_item.trim());
                     }
                 }
@@ -2040,10 +2065,13 @@ impl BimApp {
         if let Some(sk) = &mut self.sketch
             && matches!(sk.of, Of::Survey { edit: None, .. })
         {
-            let label = ui.label(t(msg!("Item Category")));
-            ui.add(TextEdit::singleline(&mut sk.survey_item).desired_width(140.0).hint_text(t(msg!("Survey Area"))))
-                .labelled_by(label.id)
-                .on_hover_text(t(msg!("Enter a category to draw an item, or leave it blank for a survey area.")));
+            ui.checkbox(&mut sk.survey_crack, t(msg!("Crack")));
+            if !sk.survey_crack {
+                let label = ui.label(t(msg!("Item Category")));
+                ui.add(TextEdit::singleline(&mut sk.survey_item).desired_width(140.0).hint_text(t(msg!("Survey Area"))))
+                    .labelled_by(label.id)
+                    .on_hover_text(t(msg!("Enter a category to draw an item, or leave it blank for a survey area.")));
+            }
             ui.separator();
         }
         if self.sketch.is_none() {

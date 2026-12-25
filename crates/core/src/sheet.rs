@@ -842,8 +842,8 @@ fn table_of(m: &Model, view: Option<Id>, sc: &Schedule) -> Table {
     let empty = schedule::Table::default();
     let kept = schedule::table_kept(m, view, sc).ok();
     let t = kept.as_deref().unwrap_or(&empty);
-    let said = |c: &schedule::Column, v: &serde_json::Value| {
-        let s = schedule::shown_style(
+    let said = |(i, (v, c)): (usize, (&serde_json::Value, &schedule::Column))| {
+        let s = schedule::shown_column_style(
             schedule::Show {
                 units: m.units,
                 display: &m.display,
@@ -852,14 +852,16 @@ fn table_of(m: &Model, view: Option<Id>, sc: &Schedule) -> Table {
                 signs: m.signs.clone(),
                 rounding: m.rounding,
             },
-            c.kind,
+            sc,
+            i,
+            c,
             v,
         );
         if v.is_boolean() { m.language.word(&s).to_string() } else { s }
     };
-    let mut rows: Vec<Vec<String>> = t.rows.iter().map(|r| r.iter().zip(&t.columns).map(|(v, c)| said(c, v)).collect()).collect();
+    let mut rows: Vec<Vec<String>> = t.rows.iter().map(|r| r.iter().zip(&t.columns).enumerate().map(said).collect()).collect();
     if let Some(totals) = &t.totals {
-        let mut row: Vec<String> = totals.iter().zip(&t.columns).map(|(v, c)| said(c, v)).collect();
+        let mut row: Vec<String> = totals.iter().zip(&t.columns).enumerate().map(said).collect();
         if let Some(first) = row.first_mut().filter(|f| f.is_empty()) {
             *first = m.language.word("Total").to_string();
         }
@@ -1367,6 +1369,31 @@ mod tests {
         s.execute("language", &serde_json::json!({"code": "pt"})).unwrap();
         let t = table_of(&s.model, Some(id), &sc);
         assert_eq!((t.headings[1].as_str(), t.rows[0][2].as_str(), t.rows[1][0].as_str()), ("Área", "Sim", "Total"));
+    }
+
+    #[test]
+    fn crack_patterns_on_a_sheet_prints_hairline_widths_and_rounded_lengths() {
+        let mut s = Session::new();
+        s.script(
+            r#"wall {"points": [[0, 0], [6000, 0]], "height": 3000}
+               batter {"id": 100002, "face": "exterior", "top": 300}
+               survey_area {"host": 100002, "face": "exterior", "outline": [[500, 500], [500, 1500]], "crack": {"width_mm": 0.25}}
+               survey_area {"host": 100002, "face": "exterior", "outline": [[1500, 500], [2500, 500]], "crack": {"width_mm": 1.5}}
+               survey_area {"host": 100002, "face": "exterior", "outline": [[3000, 500], [4000, 500]], "crack": {"width_mm": 4}}
+               sheet {"name": "Survey"}
+               schedule {"starter": "crack-patterns"}
+               place {"sheet": "A101", "view": "Crack Patterns", "at": [200, 150]}"#,
+        )
+        .unwrap();
+        let id = schedule::named(&s.model, "Crack Patterns").unwrap();
+        let Some(Element::Schedule(sc)) = s.model.elements.get(id) else { panic!("missing crack schedule") };
+        let t = table_of(&s.model, Some(id), sc);
+        let width = t.headings.iter().position(|h| h == "Crack Width").unwrap();
+        let length = t.headings.iter().position(|h| h == "Crack Length").unwrap();
+        assert_eq!(t.rows.iter().map(|r| r[width].as_str()).collect::<Vec<_>>(), ["0.25 mm", "1.5 mm", "4 mm", ""]);
+        assert_eq!(t.rows.iter().map(|r| r[length].as_str()).collect::<Vec<_>>(), ["1.005 m", "1 m", "1 m", "3.005 m"]);
+        let sheet = s.model.sheet_numbered("A101").unwrap();
+        assert!(draw(&s.model, sheet).is_some(), "the schedule is drawn on the sheet");
     }
 
     #[test]

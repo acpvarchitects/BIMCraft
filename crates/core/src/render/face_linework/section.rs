@@ -52,7 +52,7 @@ pub(in crate::render) fn prepare(
     Some(prepared)
 }
 
-struct Cover {
+pub(crate) struct Cover {
     owner: Id,
     projected: Vec<P2>,
     on_screen: [P2; 2],
@@ -265,6 +265,46 @@ fn fill(tri: [P3; 3], chart: &Chart, v: &Section, frame: &Frame, host: Option<Id
         .collect()
 }
 
+pub(crate) fn covers(frame: &Frame, solids: &[(Id, [P3; 3])]) -> Vec<Cover> {
+    #[cfg(test)]
+    if !solids.is_empty() {
+        crate::survey_drawn_tests::SECTION_COVERS.with(|n| n.set(n.get() + 1));
+    }
+    solids
+        .iter()
+        .filter_map(|&(owner, tri)| {
+            let plane = Depth::of(frame, tri)?;
+            let space = frame.kept(tri.to_vec(), None, None);
+            let seen: Vec<_> = space.iter().map(|p| frame.seen(*p)).collect();
+            let area = geom::area(&seen);
+            if area.abs() < EDGE_EPSILON {
+                return None;
+            }
+            let edges = geom::ring_edges(&seen).map(|(a, b)| if area > 0.0 { (a, b) } else { (b, a) }).collect();
+            Some(Cover { owner, on_screen: bounds(seen.iter().copied()), projected: seen, edges, plane })
+        })
+        .collect()
+}
+
+/// Clip the open centreline in face coordinates, then against the same crop, depth and
+/// foreground geometry as other ink on a face. No minimum projected area applies to a stroke.
+pub(crate) fn crack_lines(chart: &Chart, path: &[P2], v: &Section, host: Option<Id>, covers: &[Cover]) -> Vec<Vec<P2>> {
+    let frame = Frame::of(v);
+    let look = v.looking();
+    let mut strokes = Strokes::new(chart, v, &frame, [-look.0, -look.1, 0.0], host, covers);
+    let mut lines: Vec<Vec<P2>> = Vec::new();
+    for edge in path.windows(2).flat_map(|w| crate::face_linework::clip_segment(chart, [w[0], w[1]])) {
+        for run in strokes.path(&chart.lift_path(&edge, super::step(chart))) {
+            if let Some(last) = lines.last_mut().filter(|l| l.last().is_some_and(|p| p.dist(run[0]) < EDGE_EPSILON)) {
+                last.extend_from_slice(&run[1..]);
+            } else {
+                lines.push(run);
+            }
+        }
+    }
+    lines
+}
+
 pub(in crate::render) fn section(
     d: &mut Drawing,
     m: &Model,
@@ -278,28 +318,14 @@ pub(in crate::render) fn section(
     let frame = Frame::of(v);
     let looking = v.looking();
     let toward = [-looking.0, -looking.1, 0.0];
-    let covers: Vec<_> = hiding
-        .solids
-        .iter()
-        .filter_map(|&(owner, tri)| {
-            let plane = Depth::of(&frame, tri)?;
-            let space = frame.kept(tri.to_vec(), None, None);
-            let seen: Vec<_> = space.iter().map(|p| frame.seen(*p)).collect();
-            let area = geom::area(&seen);
-            if area.abs() < EDGE_EPSILON {
-                return None;
-            }
-            let edges = geom::ring_edges(&seen).map(|(a, b)| if area > 0.0 { (a, b) } else { (b, a) }).collect();
-            Some(Cover { owner, on_screen: bounds(seen.iter().copied()), projected: seen, edges, plane })
-        })
-        .collect();
+    let covers = &hiding.covers;
     for Prepared { id, chart, geometry: g, .. } in &hiding.drawings {
         if cancelled() {
             return None;
         }
         let Some(Element::FaceLinework(a)) = m.elements.get(*id) else { continue };
         let host = m.elements.id(a.host);
-        let mut strokes = Strokes::new(chart, v, &frame, toward, host, &covers);
+        let mut strokes = Strokes::new(chart, v, &frame, toward, host, covers);
         let lines = g.strokes.iter().flat_map(|line| strokes.path(line)).collect::<Vec<_>>();
         let hatch = g
             .hatch
@@ -307,7 +333,7 @@ pub(in crate::render) fn section(
             .flat_map(|line| strokes.path(line))
             .flat_map(|r| r.windows(2).map(|p| [p[0], p[1]]).collect::<Vec<_>>())
             .collect::<Vec<_>>();
-        let fill = g.fill.iter().flat_map(|&tri| fill(tri, chart, v, &frame, host, toward, &covers)).collect::<Vec<_>>();
+        let fill = g.fill.iter().flat_map(|&tri| fill(tri, chart, v, &frame, host, toward, covers)).collect::<Vec<_>>();
         paint(d, m, *id, a, &lines, &hatch, &fill);
     }
     Some(())

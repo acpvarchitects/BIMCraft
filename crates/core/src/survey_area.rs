@@ -41,6 +41,9 @@ pub const MAX_NOTE: usize = 4000;
 /// How many photos one area may link.
 pub const MAX_PHOTOS: usize = 64;
 
+/// Built-in observation fields shared by colour fills, project compatibility and IFC import.
+pub(crate) const CRACK_FIELDS: [&str; 5] = ["Crack Width", "Crack Direction", "Crack Evolution", "Observed On", "Crack Length"];
+
 /// How many surveys a project may hold.
 pub const MAX_SURVEYS: usize = 1000;
 
@@ -51,12 +54,23 @@ pub const OFF_SHARE: f64 = 1e-4;
 
 /// What an area is: a survey area, the default, or an item drawn on the face to be counted, of a category of the
 /// project's words (`stone`, `brick`, `painting`, `ornament`…). In files and commands `"area"` or `{"item": category}`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SurveyKind {
     #[default]
     Area,
     Item(String),
+    Crack(Crack),
+}
+
+/// One observation on an open path. The observation can postdate the campaign.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Crack {
+    pub width_mm: Option<f64>,
+    pub direction: Option<String>,
+    pub evolution: Option<String>,
+    pub observed_on: Option<String>,
 }
 
 impl SurveyKind {
@@ -69,6 +83,7 @@ impl SurveyKind {
         match self {
             SurveyKind::Area => "Survey Area",
             SurveyKind::Item(c) => c,
+            SurveyKind::Crack(_) => bimcraft_i18n::msg!("Crack"),
         }
     }
 }
@@ -170,7 +185,7 @@ pub struct SurveyArea {
     pub face: FaceId,
     #[serde(default, skip_serializing_if = "SurveyKind::is_area")]
     pub kind: SurveyKind,
-    /// Its outline, in the face's `(u, v)`, mm: a closed ring (the last point joins the first).
+    /// Face coordinates (u, v) in mm. Cracks are open paths. Other outlines are closed rings.
     pub outline: Vec<P2>,
     /// Rings inside it left out of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -240,7 +255,8 @@ impl Model {
     pub fn survey_resolved_on(&self, a: &SurveyArea, chart: Option<&Chart>) -> Resolved {
         let mut resolved = self.survey_measured_on(a, chart);
         if let Some(chart) = chart {
-            resolved.outline = chart.lift(&a.outline, STEP);
+            resolved.outline =
+                if matches!(a.kind, SurveyKind::Crack(_)) { chart.lift_path(&a.outline, STEP) } else { chart.lift(&a.outline, STEP) };
             resolved.holes = a.holes.iter().map(|h| chart.lift(h, STEP)).collect();
         }
         resolved
@@ -263,6 +279,36 @@ impl Model {
                 conflict: Some(format!("its host {} has no {} face now", self.shown(a.host), a.face.name())),
             };
         };
+        if matches!(a.kind, SurveyKind::Crack(_)) {
+            let off_face = |face: &Chart| {
+                a.outline.windows(2).any(|w| {
+                    let drawn: f64 = crate::face_linework::clip_segment(face, [w[0], w[1]]).iter().map(|[a, b]| a.dist(*b)).sum();
+                    drawn + 1e-6 < w[0].dist(w[1])
+                })
+            };
+            // Add back only the square end trimmed by a join. Openings still clip the path,
+            // as do the original attached heights, even on a wall extended at its other end.
+            let off_face = off_face(chart) && {
+                let strips = self.unjoined_strips(a, chart);
+                strips.is_empty() || {
+                    let mut full = chart.clone();
+                    full.outline.extend(strips.into_iter().map(Vec::from));
+                    off_face(&full)
+                }
+            };
+            return Resolved {
+                outline: Vec::new(),
+                holes: Vec::new(),
+                area: 0.0,
+                cut: 0.0,
+                net: 0.0,
+                cut_share: 0.0,
+                perimeter: 0.0,
+                volume: None,
+                outside: 0.0,
+                conflict: off_face.then(|| "the crack extends beyond its host face or across an opening".into()),
+            };
+        }
         let mut m: Measure = chart.measure(&a.outline, &a.holes);
         if m.outside > 1e-6 {
             m.outside = (m.outside - self.trimmed_by_joins(a, chart)).max(0.0);
@@ -295,16 +341,28 @@ impl Model {
     /// and needs no correction by the surveyor. Clip first so a real overrun at the opposite end
     /// or beyond a sloping attachment is still reported, even on a side extended by another join.
     fn trimmed_by_joins(&self, a: &SurveyArea, chart: &Chart) -> f64 {
+        let mut trimmed = 0.0;
+        for square in self.unjoined_strips(a, chart) {
+            let outline = within(&a.outline, &square);
+            if outline.len() >= 3 {
+                let holes: Vec<_> = a.holes.iter().map(|h| within(h, &square)).collect();
+                trimmed += chart.measure(&outline, &holes).outside;
+            }
+        }
+        trimmed
+    }
+
+    fn unjoined_strips(&self, a: &SurveyArea, chart: &Chart) -> Vec<[P2; 4]> {
         use crate::{face::Surface, walls};
         let (axis, off, z0) = match &chart.surface {
             Surface::Side { axis, off, z0, .. } | Surface::FacetedSide { axis, off, z0, .. } => (axis, *off, *z0),
-            _ => return 0.0,
+            _ => return Vec::new(),
         };
-        let Some(id) = self.elements.id(a.host) else { return 0.0 };
-        let Some(w) = self.wall(id) else { return 0.0 };
+        let Some(id) = self.elements.id(a.host) else { return Vec::new() };
+        let Some(w) = self.wall(id) else { return Vec::new() };
         let index = self.wall_index();
         if ![false, true].into_iter().any(|end| walls::joined_at(self, id, end, Some(&index))) {
-            return 0.0;
+            return Vec::new();
         }
         // Sample attachments as on the unjoined side. Each strip is a convex clip in (u, v).
         let n = if w.attach_base.is_some() || w.attach_top.is_some() { 32 } else { 1 };
@@ -314,18 +372,13 @@ impl Model {
             let (lo, hi) = heights(u);
             (P2(u, lo - z0), P2(u, hi - z0))
         };
-        let mut trimmed = 0.0;
-        for i in 0..n {
-            let (p, s) = edge(i);
-            let (q, r) = edge(i + 1);
-            let square = [p, q, r, s];
-            let outline = within(&a.outline, &square);
-            if outline.len() >= 3 {
-                let holes: Vec<_> = a.holes.iter().map(|h| within(h, &square)).collect();
-                trimmed += chart.measure(&outline, &holes).outside;
-            }
-        }
-        trimmed
+        (0..n)
+            .map(|i| {
+                let (p, s) = edge(i);
+                let (q, r) = edge(i + 1);
+                [p, q, r, s]
+            })
+            .collect()
     }
 }
 
@@ -354,6 +407,9 @@ fn within(p: &[P2], patch: &[P2]) -> Vec<P2> {
 /// wide, so a piece's corners lifted onto the face give a triangle that follows it. None where its outline won't
 /// triangulate (it never comes to that: [`check`] holds it to a ring that doesn't cross itself).
 fn pieces_on(a: &SurveyArea, chart: &Chart, trim: bool) -> Vec<Vec<P2>> {
+    if matches!(a.kind, SurveyKind::Crack(_)) {
+        return crate::render::face_linework::crack_stroke(chart, &a.outline);
+    }
     let Ok(t) = crate::triangulation::constrained(&a.outline, &a.holes, &[], &[]) else { return Vec::new() };
     let mut pieces: Vec<Vec<P2>> =
         t.triangles.iter().map(|tri| tri.iter().filter_map(|i| t.points.get(*i).copied()).collect::<Vec<P2>>()).collect();
@@ -477,18 +533,22 @@ fn patch_triangles(a: &SurveyArea, chart: &Chart, lift: f64, trim: bool) -> Vec<
 }
 
 impl Model {
-    /// Survey area `a` as the 3D view draws it: triangles on its host's face, [`LIFT`] mm off it, following a curved or a
-    /// sloping face, its holes and what the face's openings cut out left out. None where its face is gone.
+    /// The 3D triangles follow the host face, leaving its holes and openings out. None where the face is gone.
     pub fn survey_decal(&self, a: &SurveyArea) -> Vec<[P3; 3]> {
-        self.face_chart(a.host, a.face).map_or_else(Vec::new, |chart| patch_triangles(a, &chart, LIFT, false))
+        // As with face linework, keep the ink just above the fill, regardless of creation order.
+        let offset = if matches!(a.kind, SurveyKind::Crack(_)) { LIFT + 0.1 } else { LIFT };
+        self.face_chart(a.host, a.face).map_or_else(Vec::new, |chart| patch_triangles(a, &chart, offset, false))
     }
 
     /// Survey area `a` as section or elevation `v` sees it, in the view's own millimetres (along its line from its start, and
-    /// up): rings to fill by the non-zero rule, its outline counter-clockwise on screen and its holes and what openings cut out
+    /// up): open paths for cracks, otherwise rings to fill by the non-zero rule, its outline counter-clockwise on screen and its holes and what openings cut out
     /// of it the other way. None where its face is turned away from the view (or square to it), or lies wholly before its
     /// line or past its far clip; cut at the line and the far clip where it crosses them, and to the crop where it is cropped.
     pub fn survey_in_section(&self, a: &SurveyArea, v: &crate::model::Section) -> Vec<Vec<P2>> {
         let Some(chart) = self.face_chart(a.host, a.face) else { return Vec::new() };
+        if matches!(a.kind, SurveyKind::Crack(_)) {
+            return crate::render::face_linework::crack_lines(&chart, &a.outline, v, self.elements.id(a.host), &[]);
+        }
         let frame = seen::Frame::of(v);
         section_rings(a, &chart, v).into_iter().map(|ring| ring.into_iter().map(|p| frame.seen(p)).collect()).collect()
     }
@@ -528,8 +588,11 @@ fn wall_rings(a: &SurveyArea, chart: &Chart) -> Option<Vec<Vec<P2>>> {
 /// they are seen, each cut in space at the line, the far clip and the crop, and wound as they will be seen.
 fn section_rings(a: &SurveyArea, chart: &Chart, v: &crate::model::Section) -> Vec<Vec<P3>> {
     let looking = v.looking();
-    let n = chart.normal(geom::centroid(&a.outline));
-    if -(n[0] * looking.0 + n[1] * looking.1) < 0.05 {
+    let facing = |p| {
+        let n = chart.normal(p);
+        -(n[0] * looking.0 + n[1] * looking.1) >= 0.05
+    };
+    if !facing(geom::centroid(&a.outline)) {
         return Vec::new();
     }
     let frame = seen::Frame::of(v);
@@ -651,7 +714,29 @@ pub fn check(m: &Model, who: &str, a: &SurveyArea) -> Result<(), String> {
     {
         return Err(format!("{who}: the source drawing must be a face linework GUID"));
     }
-    check_ring(who, "outline", &a.outline)?;
+    if let SurveyKind::Crack(c) = &a.kind {
+        let path = &a.outline;
+        if !(2..=MAX_POINTS).contains(&path.len())
+            || path.first() == path.last()
+            || path.windows(2).any(|w| w[0] == w[1])
+            || path.iter().any(|q| !q.is_finite() || q.0.abs() > MAX_COORD || q.1.abs() > MAX_COORD)
+            || !a.holes.is_empty()
+            || a.depth.is_some()
+        {
+            return Err(format!("{who}: a crack needs an open path with distinct consecutive points, no holes or area depth"));
+        }
+        if c.width_mm.is_some_and(|x| !x.is_finite() || x <= 0.0 || x > MAX_COORD) {
+            return Err(format!("{who}: crack width must be positive in mm"));
+        }
+        if c.observed_on.as_deref().is_some_and(|d| !is_date(d)) {
+            return Err(format!("{who}: observed_on must be a date in YYYY-MM-DD"));
+        }
+        if [c.direction.as_ref(), c.evolution.as_ref()].into_iter().flatten().any(|t| t.trim().is_empty() || !one_line(t, MAX_TEXT)) {
+            return Err(format!("{who}: crack direction and evolution must be nonempty single lines"));
+        }
+    } else {
+        check_ring(who, "outline", &a.outline)?;
+    }
     if a.holes.len() > MAX_POINTS {
         return Err(format!("{who}: up to {MAX_POINTS} holes"));
     }
@@ -767,6 +852,17 @@ pub fn quantities_json(m: &Model, a: &SurveyArea, chart: Option<&Chart>) -> Vec<
         ("condition_name".to_string(), json!(a.condition.as_ref().map(Decay::label))),
         ("face_name".to_string(), json!(a.face.name())),
     ];
+    if let SurveyKind::Crack(crack) = &a.kind {
+        let length = chart.map(|face| face.path_length(&a.outline));
+        out.push(("crack_length_mm".into(), json!(length)));
+        out.push(("crack_width_mm".into(), json!(crack.width_mm)));
+        out.push(("crack_direction".into(), json!(crack.direction)));
+        out.push(("crack_evolution".into(), json!(crack.evolution)));
+        out.push(("observed_on".into(), json!(crack.observed_on)));
+        out.push(("kind".into(), json!(a.kind)));
+        out.push(("survey".into(), json!(a.survey)));
+        out.push(("length_m".into(), json!(length.map(|mm| fine(mm / 1000.0)))));
+    }
     if let Some(v) = r.volume {
         out.push(("volume".to_string(), json!(v)));
         // The net area as the schedule has it, by the depth: the column's volume is what its area column says, that deep.

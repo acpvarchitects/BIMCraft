@@ -1397,7 +1397,8 @@ pub static ALL: &[Command] = &[
          one (`host`, `face` and `outline` required); with `id` it changes what is given; `id` alone shows it. Alternatively, \
          give `from_linework` (face linework id or GUID) and `item` instead of geometry to record each closed outer loop \
          and its holes as an independent item. The drawing stays in place. This form returns `ids` in sketch order. \
-         An individual record includes `source_linework` (the drawing GUID) where known. Single-area replies give its \
+         For an open path, give crack: {width_mm?, direction?, evolution?, observed_on?: YYYY-MM-DD} instead of item. \
+         The reply includes length_m. An individual record includes `source_linework` (the drawing GUID) where known. Single-area replies give its \
          `area` on the true surface (developed on a curved wall), `cut` (what openings take out), `net_area`, `cut_share`, \
          `perimeter` (its outline's and holes' length on the face, mm), `volume` (net area by `depth`), `outside` (mm² \
          off the face) and `conflict`: an outline off its face is kept and said so, never dropped. Deleted with `delete`, and with its host",
@@ -4214,7 +4215,7 @@ pub static ALL: &[Command] = &[
          if given), or reads it once the project has it: the parts by Intervention_Type then Decay_Pathology, grouped, with \
          SU_Code, Host Type, Material and the totals of Net Area, Net Volume and Count. `starter: decay-summary` makes \
          Decay Summary (surveydecay), one row per condition and severity. It totals the area on exposed Parts, the estimated \
-         volume (blank where a depth is missing) and the number of classified survey areas. `template` \"stone_schedule\" makes a live \
+         volume (blank where a depth is missing) and the number of classified survey areas. `starter: crack-patterns` lists open cracks with their width, direction, evolution, observation date, survey, length and conflict. `template` \"stone_schedule\" makes a live \
          schedule of Stone survey items with their campaign, host, face, condition, severity, area, perimeter and count. \
          `name` gives it another name; custom `filters` \
          narrow the stones shown. Calling the preset again opens the saved schedule with its current settings",
@@ -6824,14 +6825,14 @@ fn open_file(s: &mut Session, p: &Value) -> R {
     let most = budget.left().unwrap_or(MAX_FILE);
     stage(ui_msg!("Unpacking the project"));
     let text = crate::bimc::unpack(bytes, most).map_err(|e| bad(c, format!("{} is not a BIMCraft project: {e}", path.display())))?;
-    let (mut m, left_out) = Model::read_within(&text, &budget).map_err(|e| match budget.check() {
+    let mut renamed = BTreeMap::new();
+    let (mut m, left_out) = Model::read_reporting_renames(&text, &budget, &mut renamed).map_err(|e| match budget.check() {
         Ok(()) => bad(c, format!("{} is not a BIMCraft project: {e}", path.display())),
         Err(_) => bad(c, format!("{}: {e}", path.display())),
     })?;
     drop(text);
     m.adopt_materials();
     // A project parameter named as a phase or a design option is held under is from before they were: it keeps its values, renamed.
-    let mut renamed = BTreeMap::new();
     if m.parameters.keys().any(|n| phasing::reserved(n) || paint::reserved(n) || massing::reserved(n)) {
         let mut t = Session::new();
         t.model = Arc::new(m);

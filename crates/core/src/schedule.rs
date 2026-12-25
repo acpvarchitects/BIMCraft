@@ -22,7 +22,7 @@ use crate::model::{Element, Id, MAX_COORD, MAX_TEXT, Model, ParameterKind, Sched
 use crate::parts::Heritage;
 use crate::phasing;
 use crate::rooms::Rooms;
-use crate::survey_area::decay_summary;
+use crate::survey_area::{SurveyKind, decay_summary};
 use crate::units::Units;
 
 /// What a field holds, and so how a schedule shows it and a formula reads it: text, a number, a
@@ -242,10 +242,13 @@ pub fn standard(m: &Model, cat: &str) -> (Option<Id>, Schedule) {
 }
 
 /// The schedules a project is offered ready-made, by the key `schedule {starter}` makes each with.
-pub const STARTERS: [&str; 2] = ["restoration-quantities", "decay-summary"];
+pub const STARTERS: [&str; 3] = ["restoration-quantities", "decay-summary", "crack-patterns"];
 
 /// What the restoration's bill of quantities is called, in the project's language.
 const RESTORATION: &str = msg!("Restoration Quantities");
+const CRACK_PATTERNS: &str = msg!("Crack Patterns");
+const CRACK_PATTERN_FIELDS: [&str; 8] =
+    ["Id", "Crack Width", "Crack Direction", "Crack Evolution", "Observed On", "Survey", "Crack Length", "Count"];
 
 /// Starter schedule `key` (in any case, spaces and underscores as hyphens), as a project of `m`'s language is given it;
 /// none of that key. `restoration-quantities` is the works' bill of quantities: the parts by what is to be done to them
@@ -255,6 +258,19 @@ const RESTORATION: &str = msg!("Restoration Quantities");
 pub fn starter(m: &Model, key: &str) -> Option<Schedule> {
     let key: String = key.trim().to_lowercase().chars().map(|c| if c == ' ' || c == '_' { '-' } else { c }).collect();
     let field = |name: &str, total: bool| Field { name: name.to_string(), total, ..Field::default() };
+    if key == "crack-patterns" {
+        return Some(Schedule {
+            name: m.language.word(CRACK_PATTERNS).into(),
+            of: "surveyarea".into(),
+            fields: CRACK_PATTERN_FIELDS
+                .into_iter()
+                .chain(["Conflict"])
+                .map(|name| field(name, matches!(name, "Crack Length" | "Count")))
+                .collect(),
+            filters: vec![Filter { field: "Crack Length".into(), op: Op::HasValue, value: Value::Null }],
+            ..Schedule::default()
+        });
+    }
     if key == "decay-summary" {
         return Some(Schedule {
             name: decay_summary::schedule_name(m),
@@ -863,6 +879,11 @@ const OWN: &[(&str, usize, &[Own])] = &[
             (msg!("Host Type"), Kind::Text, From::Key("host_type")),
             (msg!("Description"), Kind::Text, From::Key("description")),
             (msg!("Intervention"), Kind::Text, From::Key("intervention")),
+            (msg!("Crack Width"), Kind::Length, From::Held("crack_width_mm")),
+            (msg!("Crack Direction"), Kind::Text, From::Key("crack_direction")),
+            (msg!("Crack Evolution"), Kind::Text, From::Key("crack_evolution")),
+            (msg!("Observed On"), Kind::Text, From::Key("observed_on")),
+            (msg!("Crack Length"), Kind::Length, From::Held("crack_length_mm")),
             (msg!("Conflict"), Kind::Text, From::Key("conflict")),
             COUNT,
         ],
@@ -1720,9 +1741,22 @@ pub fn table(m: &Model, sc: &Schedule) -> Result<Table, String> {
     // The parts among them whose recipe no longer applies: listed, and measuring nothing.
     let mut conflicts: Vec<Id> = Vec::new();
     let mut notes = Vec::new();
+    // Recognize an existing starter by its title or its layout, including one saved before the Conflict column was added.
+    let crack_patterns = cat == "surveyarea"
+        && (sc.name.eq_ignore_ascii_case(CRACK_PATTERNS)
+            || sc.name.eq_ignore_ascii_case(m.language.word(CRACK_PATTERNS))
+            || fields.iter().filter(|f| f.name != "Conflict").map(|f| f.name.as_str()).eq(CRACK_PATTERN_FIELDS));
     for (id, e, json) in sources(m, sc, &cat, &mut notes) {
         let mut row = Row { m, e, cat: &cat, json, formulas: &formulas, done: BTreeMap::new() };
-        if sc.filters.iter().all(|f| keeps(f, &row.get(&f.field), kind_of(&f.field), m.units)) {
+        if sc.filters.iter().all(|f| {
+            // The starter lists observations of crack kind, including those whose length cannot be measured. An item
+            // drawn as an area can have the same kind label, so compare the element's variant.
+            if crack_patterns && f.field == "Crack Length" && f.op == Op::HasValue {
+                matches!(e, Element::SurveyArea(a) if matches!(&a.kind, SurveyKind::Crack(_)))
+            } else {
+                keeps(f, &row.get(&f.field), kind_of(&f.field), m.units)
+            }
+        }) {
             let cells = fields.iter().map(|f| row.get(&f.name)).collect();
             let keys = sort
                 .iter()
@@ -1921,6 +1955,23 @@ pub struct Show<'a> {
     pub show_units: bool,
     pub signs: Option<crate::dims::Signs>,
     pub rounding: Option<u8>,
+}
+
+/// A table cell as it appears on screen and on paper. Crack measurements have their own units and precision.
+pub fn shown_column_style(show: Show<'_>, sc: &Schedule, index: usize, column: &Column, v: &Value) -> String {
+    if let Some(mm) = v.as_f64()
+        && let Some(field) = sc.fields.get(index).filter(|f| f.formula.is_none())
+    {
+        match field.name.as_str() {
+            "Crack Width" if category(&sc.of) == "surveyarea" => return format!("{mm} mm"),
+            "Crack Length" if category(&sc.of) == "surveyarea" => {
+                let metres = format!("{:.3}", mm / 1000.0);
+                return format!("{} m", metres.trim_end_matches('0').trim_end_matches('.'));
+            }
+            _ => {}
+        }
+    }
+    shown_style(show, column.kind, v)
 }
 
 /// [`shown_to`] as the user's setting and the project's signs have it: with the unit beside the number, and lengths signed.

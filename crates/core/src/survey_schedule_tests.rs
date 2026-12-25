@@ -461,3 +461,58 @@ fn the_stone_schedule_leaves_multiple_named_stone_schedules_separate() {
         assert_eq!(reopened, saved);
     }
 }
+
+#[test]
+fn crack_patterns_keeps_cracks_whose_face_is_gone_with_blank_length() {
+    let mut s = Session::new();
+    let host = first(&run(&mut s, "floor", json!({"boundary": [[0, 0], [4000, 0], [5000, 2000], [3000, 4000], [0, 3000]]})));
+    let missing =
+        first(&run(&mut s, "survey_area", json!({"host": host, "face": {"side": 4}, "outline": [[100, 50], [900, 50]], "crack": {}})));
+    let kept = first(&run(&mut s, "survey_area", json!({"host": host, "face": "top", "outline": [[500, 300], [1500, 300]], "crack": {}})));
+    let ordinary = first(&run(
+        &mut s,
+        "survey_area",
+        json!({"host": host, "face": "top", "outline": [[500, 500], [800, 500], [800, 800]], "item": "Crack"}),
+    ));
+    // Save the starter before the edit so its established filter is exercised on both sides of the change.
+    let starter = run(&mut s, "schedule", json!({"starter": "crack-patterns"}));
+    let column = |table: &Value, name: &str| table["columns"].as_array().unwrap().iter().position(|v| v == name).unwrap();
+    assert_eq!(row_of(&starter, missing).unwrap()[column(&starter, "Crack Length")].as_f64(), Some(800.0));
+    run(&mut s, "modify", json!({"id": host, "boundary": [[0, 0], [4000, 0], [0, 3000]]}));
+    let table = run(&mut s, "schedule", json!({"name": starter["name"]}));
+    let row = row_of(&table, missing).unwrap_or_else(|| panic!("the still-recorded crack should be listed: {table}"));
+    let length = column(&table, "Crack Length");
+    let count = column(&table, "Count");
+    assert!(row[length].is_null(), "without a face there is no measured length: {row:?}");
+    assert_eq!(row[count].as_f64(), Some(1.0));
+    assert!(row[column(&table, "Conflict")].as_str().is_some_and(|c| c.contains("no side 4 face")), "{row:?}");
+    assert!(row_of(&table, kept).is_some());
+    assert!(row_of(&table, ordinary).is_none());
+    assert_eq!(table["totals"][length].as_f64(), Some(1000.0), "{table}");
+    assert_eq!(table["totals"][count].as_f64(), Some(2.0), "{table}");
+
+    let measured = run(
+        &mut s,
+        "schedule",
+        json!({"name": "Measured cracks", "category": "surveyarea", "fields": ["Id", "Crack Length"],
+               "filters": [{"field": "Crack Length", "op": "has-value"}]}),
+    );
+    assert_eq!(rows_by_id(&measured).into_iter().map(|(id, _)| id).collect::<Vec<_>>(), [kept]);
+}
+
+#[test]
+fn crack_patterns_reports_when_recorded_length_extends_off_the_face() {
+    let mut s = Session::new();
+    let host = first(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})));
+    let crack =
+        first(&run(&mut s, "survey_area", json!({"host": host, "face": "exterior", "outline": [[1000, 500], [5000, 500]], "crack": {}})));
+    run(&mut s, "modify", json!({"id": host, "end": [1500, 0]}));
+    let table = run(&mut s, "schedule", json!({"starter": "crack-patterns"}));
+    let column = |name| table["columns"].as_array().unwrap().iter().position(|v| v == name).unwrap();
+    let row = row_of(&table, crack).unwrap();
+    let length = column("Crack Length");
+    assert_eq!(row[length].as_f64(), Some(4000.0));
+    assert_eq!(table["totals"][length].as_f64(), Some(4000.0));
+    let conflict = column("Conflict");
+    assert!(row[conflict].as_str().is_some_and(|c| c.contains("extends beyond its host face")), "{row:?}");
+}

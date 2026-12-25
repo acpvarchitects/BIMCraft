@@ -59,6 +59,7 @@ pub(crate) use face_linework::plan::Cache as PlanFaceLineworkCache;
 pub use again::PlanKept;
 pub use spots::leader_end;
 pub(crate) use survey::plan::Cache as PlanSurveyCache;
+pub(crate) use survey::section_survey_ids;
 pub use survey::{LegendBox, legend_at, legend_boxes, legend_corner, legends_reach_3d};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -430,6 +431,8 @@ pub struct Drawing {
     pub prims: Vec<Prim>,
     /// The element each primitive draws, for picking and highlighting.
     pub owners: Vec<Option<Id>>,
+    /// The actual frames of section and 3D legends, for hit testing without rebuilding the scene.
+    legend_frames: Vec<LegendBox>,
     /// What each primitive draws of its element, for overrides.
     pub parts: Vec<Part>,
     /// The pen each stroke or pattern dot is drawn in, for [`Drawing::weigh`] to size; none for other fills, pictures, lettering and
@@ -557,6 +560,7 @@ impl Drawing {
             view,
             prims: Vec::new(),
             owners: Vec::new(),
+            legend_frames: Vec::new(),
             parts: Vec::new(),
             pens: Vec::new(),
             subs: Vec::new(),
@@ -3026,9 +3030,15 @@ pub fn section_fit_cancellable(
     let [lo, hi] = section_bare(m, work, id, cancelled)?;
     let (n, names) = (scale_of(m, id), level_names(m, id));
     let id = m.elements.id(id)?;
+    let legends = survey::section_legends(m, work, id, [lo, hi], cancelled)?;
     Some(fit_by(
         |scale| {
-            with_legends(m, id, [lo, P2(hi.0 + f64::from(annotation_of(n, scale) * names) / scale, hi.1)], scale, annotation_of(n, scale))
+            with_legends(
+                &legends,
+                [lo, P2(hi.0 + f64::from(annotation_of(n, scale) * names) / scale, hi.1)],
+                scale,
+                annotation_of(n, scale),
+            )
         },
         width,
         height,
@@ -3042,13 +3052,14 @@ pub fn section_fit_cancellable(
 pub(crate) fn section_extent(m: &Model, w: &SectionWork, id: impl Key, scale: f64, k: f32) -> Option<[P2; 2]> {
     let [lo, hi] = section_bare(m, w, id, &|| false)?;
     let id = m.elements.id(id)?;
-    Some(with_legends(m, id, [lo, P2(hi.0 + f64::from(k * level_names(m, id)) / scale, hi.1)], scale, k))
+    let legends = survey::section_legends(m, w, id, [lo, hi], &|| false)?;
+    Some(with_legends(&legends, [lo, P2(hi.0 + f64::from(k * level_names(m, id)) / scale, hi.1)], scale, k))
 }
 
 /// Box `[lo, hi]` of section or elevation `id`, grown to take in the legends it places, at `scale` px per mm with annotation
 /// laid out at `k`.
-fn with_legends(m: &Model, id: Id, [lo, hi]: [P2; 2], scale: f64, k: f32) -> [P2; 2] {
-    match survey::legends_box(m, id, scale, k) {
+fn with_legends(legends: &[survey::LegendSize], [lo, hi]: [P2; 2], scale: f64, k: f32) -> [P2; 2] {
+    match survey::legends_box(legends, scale, k) {
         Some([a, b]) => [P2(lo.0.min(a.0), lo.1.min(a.1)), P2(hi.0.max(b.0), hi.1.max(b.1))],
         None => [lo, hi],
     }
@@ -3680,6 +3691,7 @@ impl SectionOverlay {
             view: b.view,
             prims: b.prims.clone(),
             owners: b.owners.clone(),
+            legend_frames: b.legend_frames.clone(),
             parts: b.parts.clone(),
             pens: b.pens.clone(),
             subs: b.subs.clone(),
