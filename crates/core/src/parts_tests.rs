@@ -1636,6 +1636,44 @@ fn a_wall_part_is_measured_on_the_face_of_its_own_side() {
     assert_eq!(areas, [19.485, 19.365, 16.515]);
 }
 
+/// Where two layered walls meet at a square corner, the core of one runs through it and the other's stops short: of the lower
+/// GUID, drawn at random. Round a closed room each corner has one of each, and no layer has more face than it shows.
+#[test]
+fn at_a_square_corner_the_core_that_runs_through_leaves_no_layer_more_than_it_has() {
+    let mut s = Session::new();
+    run(&mut s, "material", json!({"name": "Lime", "density": 1000}));
+    run(&mut s, "material", json!({"name": "Rubble", "density": 2000}));
+    run(
+        &mut s,
+        "type",
+        json!({"category": "wall", "name": "Three", "layers": [
+            {"function": "finish", "material": "Lime", "thickness": 20},
+            {"function": "structure", "material": "Rubble", "thickness": 460},
+            {"function": "finish", "material": "Lime", "thickness": 20}
+        ]}),
+    );
+    let walls = made(&run(
+        &mut s,
+        "wall",
+        json!({"points": [[0, 0], [0, 6000], [8000, 6000], [8000, 0]], "closed": true, "type": "Three", "height": 3000}),
+    ));
+    run(&mut s, "create_parts", json!({"ids": walls}));
+    for (k, wall) in walls.iter().enumerate() {
+        let long = [6.0, 8.0][k % 2];
+        let through = |other: usize| if s.model.guid(*wall) < s.model.guid(walls[other % 4]) { 0.23 } else { -0.23 };
+        let core = (long + through(k + 1) + through(k + 3)) * 3.0;
+        // Each plaster is a trapezoid in plan: measured on its face, swept by its middle.
+        let want = [((long + 0.5) * 3.0, (long + 0.48) * 0.06), (core, core * 0.46), ((long - 0.5) * 3.0, (long - 0.48) * 0.06)];
+        let listed = run(&mut s, "parts", json!({"host": wall}));
+        let parts = listed["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        for (part, (area, volume)) in parts.iter().zip(want) {
+            assert!((part["area_m2"].as_f64().unwrap() - area).abs() < 1e-6, "wall {k}, {area} m²: {part}");
+            assert!((part["volume_m3"].as_f64().unwrap() - volume).abs() < 1e-6, "wall {k}, {volume} m³: {part}");
+        }
+    }
+}
+
 #[test]
 fn an_unknown_density_stays_unknown_on_a_parts_project_after_reopen() {
     let (mut s, wall) = historic();
