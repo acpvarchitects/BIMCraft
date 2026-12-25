@@ -875,7 +875,7 @@ impl Graphics {
     /// Whether the view colours elements by value, including any scheme from its template.
     pub(crate) fn has_colour_fills(&self, m: &Model) -> bool {
         self.controlled_by(m, Group::ColourFills)
-            .map_or_else(|| !self.colour_fills.is_empty(), |name| !m.view_templates[name].graphics.colour_fills.is_empty())
+            .map_or(!self.colour_fills.is_empty(), |name| !m.view_templates[name].graphics.colour_fills.is_empty())
     }
 
     /// Whether it hides and overrides nothing: its scale and detail level change what the drawing code draws, not what a
