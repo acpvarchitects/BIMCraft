@@ -70,7 +70,7 @@ changes. A copy is a new element: a new id and a new GUID. IFC writes the GUID a
 | A reinforced member's detail drawing (beam, column, footing, floor): sets of bars, tags, sections | [rebar detail](../../docs/areas/rebar-detail.md) |
 | IFC export or import | [looking at the result](../../docs/areas/looking-at-results.md): the IfcOpenShell checks; [grid exchange](../../docs/areas/ifc-exchange.md) |
 | Coordinates: base and survey points, locations, shared coordinates | [coordinates](../../docs/areas/coordinates.md) |
-| OpenStreetMap buildings, their shells, fetching buildings | [OSM import](../../docs/areas/osm-import.md), [geofetch](../../docs/areas/geofetch.md), [masses](../../docs/areas/massing.md#building-shell) |
+| OpenStreetMap buildings, their shells, fetching buildings, and the streets, rail, water and green round them (`osm/context.rs`) | [OSM import](../../docs/areas/osm-import.md), [geofetch](../../docs/areas/geofetch.md), [masses](../../docs/areas/massing.md#building-shell) |
 | Map files (`gis.rs`: a GeoJSON or a Shapefile as a drawing on the project's map system; `gis/geojson.rs` and `gis/shapefile.rs` read them, the latter with `gis/dbf.rs`, its table, and `gis/prj.rs`, its map system; `gis/drawing.rs` writes the DXF) | [map layers](../../docs/areas/gis.md) |
 | Autosave and recovery | [autosave](../../docs/autosave.md) |
 | The site: toposolids, toposurfaces, paths, stormwater (`site/`) | [the site](../../docs/areas/site.md), [LandXML](../../docs/areas/landxml.md) |

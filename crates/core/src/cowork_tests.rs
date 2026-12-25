@@ -658,6 +658,37 @@ fn an_element_someone_is_editing_is_theirs_and_anothers_edit_of_it_is_refused() 
     s.execute("move", &json!({"ids": [a, b], "by": [0, 1]})).unwrap();
 }
 
+#[test]
+fn a_drawing_someone_is_editing_is_not_redrawn_under_them() {
+    let mut s = Session::new();
+    let name = s.model.coordinates.active.clone();
+    s.execute("location", &json!({"name": name, "crs": "EPSG:32632", "latitude": 45, "longitude": 9})).unwrap();
+    let streets = |north: f64| {
+        json!({"context": true, "data": {"elements": [
+            {"type": "way", "id": 1, "tags": {"highway": "service"},
+             "geometry": [{"lat": 45.0, "lon": 9.0}, {"lat": north, "lon": 9.001}]},
+            // It keeps the drawing's extents, so its import's element is the same after it is redrawn.
+            {"type": "way", "id": 2, "tags": {"railway": "rail"},
+             "geometry": [{"lat": 45.0, "lon": 9.0}, {"lat": 45.01, "lon": 9.01}]},
+        ]}})
+    };
+    let r = by(&mut s, "Ana", "import_osm", streets(45.001)).unwrap();
+    let id = r["context"]["id"].as_u64().unwrap();
+    s.held.insert(s.model.elements.guid(id).unwrap(), "Ana".into());
+    let (kept, was) = (Arc::clone(&s.model), s.model.elements.get(id).cloned());
+    let e = by(&mut s, "Bo", "import_osm", streets(45.002)).unwrap_err();
+    assert!(e.contains("Ana is editing") && e.contains(&id.to_string()), "{e}");
+    assert!(Arc::ptr_eq(&kept, &s.model), "nothing of it is redrawn");
+    // Data that draws it as it is, and one beside it, change nothing of hers; and she redraws it.
+    by(&mut s, "Bo", "import_osm", streets(45.001)).unwrap();
+    let mut beside = streets(45.002);
+    beside["replace"] = json!(false);
+    by(&mut s, "Bo", "import_osm", beside).unwrap();
+    by(&mut s, "Ana", "import_osm", streets(45.002)).unwrap();
+    assert_eq!(s.model.elements.get(id).cloned(), was, "the element says nothing of what its drawing holds");
+    assert!(s.model.cads["OpenStreetMap"] != kept.cads["OpenStreetMap"]);
+}
+
 /// A PNG of `w` px square at `path`, of noise, which no packing makes small.
 fn noise_png(path: &std::path::Path, w: u32) {
     let mut x: u32 = 2_463_534_242;

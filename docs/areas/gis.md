@@ -23,7 +23,10 @@ cad_layers {"id": 100012, "hide": ["park"]}
 - `commands.rs`: `map_file` (a file to a drawing), `map_data` (its bytes, and those beside a .shp, read), `held_map` (one placed again) and `map_params`, called from `import_cad`.
   `read_dxf_file` doesn't know maps, so `title_block` and `reload_cad` still refuse one.
 
-All of it is pure and offline: a map comes from a file.
+All of it is pure and offline: a map comes from a file. `import_osm` and `fetch_osm` with `context` draw OpenStreetMap's streets,
+railways, water and green through the same writer and the same line ([OSM import](osm-import.md#streets-rail-water-and-green)):
+`osm/context.rs` makes the `Dataset`, `commands.rs`'s `map_drawing` the DXF, `by_coordinates` its place. Such a drawing's line also has
+`osm_site`, where the project stood on the map when it was drawn: by it the next import finds the drawing, and knows whether the project has moved since.
 
 ## Parameters
 

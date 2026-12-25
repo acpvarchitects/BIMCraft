@@ -240,7 +240,9 @@ the desktop wires it in slice 3.
   after their last edit of it, or `IDLE` (5 min) after it when it is. The session holds them (`Session::held`, GUID to name), and
   `Session::execute` refuses any command of anyone else's that would change one, the host's own, its agents' and the assistant's
   included, as a whole and with the model left as it was: "Bo is editing wall 100234: it is Bo's for the moment, so edit it once
-  Bo lets it go" (`cowork::leased`). An undo is refused the same way. The guests are told the leases when they change (`leases`),
+  Bo lets it go" (`cowork::leased`). An undo is refused the same way. A CAD import someone holds holds the drawing it names too:
+  redrawing or reloading that is refused, though the import's element stays equal (a central folder's check of the versions other
+  windows wrote, `validate_grants`, still compares elements only). The guests are told the leases when they change (`leases`),
   their copies hold them too, and Properties says "Bo is editing this" in Bo's colour over the selection.
 - **Guests don't wait** (slice 12). A guest's edit (`execute` or `batch` of commands that change the project, but undo, redo,
   Edit Group's and anything while a group is being edited) is made on its copy at once, as the host would make it, and sent

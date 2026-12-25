@@ -142,11 +142,13 @@ pub struct Layers {
     pub parts: bool,
     /// The entrances, doors and exits mapped as nodes.
     pub entrances: bool,
+    /// The streets, railways, water and green round the buildings: none by default.
+    pub context: crate::osm::context::Classes,
 }
 
 impl Default for Layers {
     fn default() -> Layers {
-        Layers { parts: true, entrances: true }
+        Layers { parts: true, entrances: true, context: Default::default() }
     }
 }
 
@@ -157,7 +159,7 @@ fn degrees(x: f64) -> String {
     if text == "-0" || text.is_empty() { "0".into() } else { text.into() }
 }
 
-/// The Overpass QL that asks for the buildings in the box, with their geometry.
+/// The Overpass QL that asks for the buildings in the box, and what is asked for round them, with their geometry.
 pub fn overpass_query(b: &Bbox, layers: Layers) -> String {
     let at = format!("({},{},{},{})", degrees(b.south), degrees(b.west), degrees(b.north), degrees(b.east));
     let mut q =
@@ -170,6 +172,7 @@ pub fn overpass_query(b: &Bbox, layers: Layers) -> String {
     if layers.entrances {
         q.push_str(&format!("node[\"entrance\"]{at};node[\"door\"]{at};"));
     }
+    q.push_str(&crate::osm::context::query(layers.context, &at));
     q.push_str(");out geom;");
     q
 }
@@ -566,7 +569,7 @@ mod tests {
     #[test]
     fn the_overpass_query_asks_for_buildings_in_the_box() {
         // Without parts, the outlines alone (an agent may ask for that).
-        let q = overpass_query(&block(), Layers { parts: false, entrances: false });
+        let q = overpass_query(&block(), Layers { parts: false, entrances: false, ..Layers::default() });
         assert_eq!(
             q,
             "[out:json][timeout:60][maxsize:67108864];(way[\"building\"](-23.56,-46.64,-23.54,-46.62);\
@@ -580,13 +583,13 @@ mod tests {
         assert!(with.contains("relation[\"building:part\"][\"type\"=\"multipolygon\"]"), "{with}");
         // A relation that groups an outline with its parts, too.
         assert!(with.contains("relation[\"type\"=\"building\"](-23.56,-46.64,-23.54,-46.62)"), "{with}");
-        assert!(!overpass_query(&block(), Layers { parts: false, entrances: false }).contains("type\"=\"building"));
+        assert!(!overpass_query(&block(), Layers { parts: false, entrances: false, ..Layers::default() }).contains("type\"=\"building"));
         // The entrances, doors and exits mapped as nodes, in the box; and not unless asked for.
         assert!(
             with.contains("node[\"entrance\"](-23.56,-46.64,-23.54,-46.62);node[\"door\"](-23.56,-46.64,-23.54,-46.62););out geom;"),
             "{with}"
         );
-        assert!(!overpass_query(&block(), Layers { parts: true, entrances: false }).contains("node["));
+        assert!(!overpass_query(&block(), Layers { parts: true, entrances: false, ..Layers::default() }).contains("node["));
         // Numbers are written plainly: no exponent, no trailing zeros.
         let tiny = Bbox::new(0.000_001, 0.5, 0.000_002, 1.0).unwrap();
         assert!(
@@ -594,5 +597,36 @@ mod tests {
             "{}",
             overpass_query(&tiny, Layers::default())
         );
+    }
+    #[test]
+    fn the_overpass_query_asks_for_what_is_round_the_buildings_only_when_told() {
+        use crate::osm::context::{Class, Classes};
+        // What it asked before there was anything else to ask for, to the byte.
+        let at = "(-23.56,-46.64,-23.54,-46.62)";
+        let before = format!(
+            "[out:json][timeout:60][maxsize:67108864];(way[\"building\"]{at};relation[\"building\"][\"type\"=\"multipolygon\"]{at};\
+             way[\"building:part\"]{at};relation[\"building:part\"][\"type\"=\"multipolygon\"]{at};relation[\"type\"=\"building\"]{at};\
+             way[\"man_made\"=\"column\"]{at};node[\"entrance\"]{at};node[\"door\"]{at};);out geom;"
+        );
+        assert_eq!(overpass_query(&block(), Layers::default()), before);
+        let ask = |classes: &[Class]| overpass_query(&block(), Layers { context: Classes::of(classes), ..Layers::default() });
+        assert_eq!(ask(&[]), before);
+        // Only the classes chosen, in the same box, after what it always asks.
+        let rail = ask(&[Class::Rail]);
+        let tail = format!("way[\"railway\"~\"^(rail|light_rail|narrow_gauge|subway|tram|monorail|funicular)$\"]{at};);out geom;");
+        assert_eq!(rail, before.replace(");out geom;", "") + tail.as_str());
+        let water = ask(&[Class::Water]);
+        assert!(
+            water.contains(&format!(
+                "way[\"natural\"~\"^(water)$\"]{at};relation[\"natural\"~\"^(water)$\"][\"type\"=\"multipolygon\"]{at};"
+            ))
+        );
+        assert!(water.contains(&format!("way[\"natural\"~\"^(coastline)$\"]{at};")) && !water.contains("highway"), "{water}");
+        let all = ask(&Class::ALL);
+        for key in ["highway", "railway", "waterway", "leisure", "landuse", "natural"] {
+            assert!(all.contains(&format!("way[\"{key}\"~")), "{key}: {all}");
+        }
+        // The settings, the union and `out` end with one too.
+        assert_eq!(all.matches(at).count() + 3, all.matches(';').count(), "every clause is of the box: {all}");
     }
 }
