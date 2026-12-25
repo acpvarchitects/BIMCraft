@@ -550,6 +550,7 @@ impl Model {
                     if let Some(inner) = faces.get(k + 1).filter(|_| k < last) {
                         ring = geom::clip(&ring, |q| across(q) - inner);
                     }
+                    ring = super::solid::without_spikes(ring);
                 }
                 (ring.len() >= 3 && geom::area(&ring).abs() > 1e-6).then_some(Prism { ring, bottom: prism.bottom, top: prism.top })
             })

@@ -85,6 +85,25 @@ impl Corners {
 /// A plane between two corners of an edge: its heights at the edge's start and at its end.
 type Line = (f64, f64);
 
+/// `ring` without the edges that go out along a line and back over it: what clipping leaves where an outline turns along the
+/// clip's own line, as a wall's does where its core runs through a corner. They hold nothing, but a solid raised over them has
+/// two faces back to back there, which measure as faces.
+pub(super) fn without_spikes(mut ring: Vec<P2>) -> Vec<P2> {
+    let spike = |r: &[P2]| {
+        let n = r.len();
+        let at = |i: usize| r.get(i % n).copied().unwrap_or_default();
+        (0..n).find(|&i| {
+            let (u, v) = (at(i) - at(i + n - 1), at(i + 1) - at(i));
+            let long = u.length().max(v.length());
+            u.length().min(v.length()) <= WELD || (u.dot(v) < 0.0 && u.cross(v).abs() <= WELD * long)
+        })
+    };
+    while let Some(i) = spike(&ring) {
+        ring.remove(i);
+    }
+    ring
+}
+
 /// The closed surface of `prisms`, which stand side by side and never overlap: triangles in model coordinates (mm, x
 /// east, y north, z up), each counter-clockwise seen from outside the solid, so its normal points out. A prism with no
 /// area in plan or no height anywhere is left out. None, no triangles.
