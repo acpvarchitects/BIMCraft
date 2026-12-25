@@ -323,6 +323,9 @@ fn a_check_before_an_open_leaves_a_clean_project_clean_in_the_plan() {
         plan.steps.iter().find_map(|step| if let PlanStep::File(check) = step { Some(check.saved_current.clone()) } else { None }).unwrap()
     };
     assert_eq!(saved(json!({"check": {}})), None);
+    assert_eq!(saved(json!({"check": "@rules"})), None);
+    // A name may stand for nothing, and then the line isn't a check: with something to change beside it, it may change the project.
+    assert_eq!(saved(json!({"check": "@r.crs", "base": [2000, 0, 0]})), Some(a.clone()));
     assert_eq!(saved(json!({"base": [1, 0, 0]})), Some(a));
     let _ = std::fs::remove_dir_all(dir);
 }

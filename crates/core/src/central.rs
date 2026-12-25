@@ -610,7 +610,7 @@ fn admit(batch: &Batch, root: Option<&std::path::Path>) -> Result<(), Rejected> 
 }
 
 /// A string a script reads as a reference to an earlier line's reply.
-fn is_reference(v: &Value) -> bool {
+pub(crate) fn is_reference(v: &Value) -> bool {
     v.as_str().is_some_and(|s| (s.starts_with('@') && !s.starts_with("@@")) || (s.starts_with('$') && !s.starts_with("$$")))
 }
 

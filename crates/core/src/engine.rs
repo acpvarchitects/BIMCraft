@@ -1394,7 +1394,13 @@ impl Session {
             commands += 1;
             part.lines += 1;
             // A command that can change the model (undo and redo included) makes the project dirty for the checks after it.
-            if matches!(id, "undo" | "redo") || find(id).is_some_and(|c| edits(c, params.as_ref().unwrap_or(&Value::Null))) {
+            let may_edit = |c: &Command| {
+                let params = params.as_ref().unwrap_or(&Value::Null);
+                // A `check` that is a name may stand for nothing: then what is beside it is done.
+                let named = params.get("check").is_some_and(crate::central::is_reference);
+                edits(c, params) || (c.undoable && named && params.as_object().is_some_and(|p| p.len() > 1))
+            };
+            if matches!(id, "undo" | "redo") || find(id).is_some_and(may_edit) {
                 part.changes = true;
             }
             if let Some(name) = name {
