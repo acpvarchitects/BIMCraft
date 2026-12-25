@@ -39,6 +39,9 @@ converts between the frames `Internal`, `Base` (from the Project Base Point, alo
 `Georeference::specify` solves a site so that one internal point has the shared coordinates given (Revit's Specify
 Coordinates at a Point), its rotation and scale kept.
 
+`coordinates {"check": …}` holds the map system, the two points, true north and the maps brought in against rules given with it, and only
+reads ([checking a project against rules](gis.md#checking-a-project-against-rules)).
+
 **Why the bias.** Geometry is kept near the internal origin, and map coordinates (a UTM northing is 7.5e9 mm) only ever
 pass through the transform. f64 would hold such a number to a micrometre, but the math on geometry wouldn't hold it: the
 graphics card's f32 steps are half a metre that far out, squared lengths lose their digits, and `TOL` and the
@@ -345,6 +348,7 @@ degrees, with east and north positive. Enter the UTC offset for that date, inclu
 - `convert_coordinates`: points between `internal`, `base`, `shared` and `wgs84`, of the active site or the one named.
 - `georeference {search, limit}`: map systems by code, name or place.
 - `coordinates {acquire}` and `coordinates {reset}`: Acquire Coordinates from a link or a placed drawing, Reset Coordinates.
+  `coordinates {check}`: the setup and the maps held against rules, read-only.
 - `link`: `by: manual|base|shared` and `location`; `import_cad` (`position: shared`, `acquire`) and `point_cloud`
   (`origin: shared`, `acquire`).
 - `spot_coordinate` (`type`, `end`, `leader`, `shoulder`, `host`, `origin`) and `spot_coordinate_type`; `origin` on `spot`

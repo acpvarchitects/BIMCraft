@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::engine::{REPLACES, Session, find, touches_files};
+use crate::engine::{REPLACES, Session, edits, find, touches_files};
 use crate::ids::{Changed, Guid, LINKED};
 use crate::model::{Element, Id, Model};
 
@@ -187,13 +187,14 @@ pub fn place(command: &str, params: &Value) -> Place {
         return Place::Refused(format!("`{}` would replace the project: leave the Co-Work session first", c.id));
     }
     let files = touches_files(c, params).is_some();
-    if c.undoable && files {
+    let edits = edits(c, params);
+    if edits && files {
         return Place::Refused(format!(
             "`{}` would bring a file on your machine into the project, which in a Co-Work session the host does",
             c.id
         ));
     }
-    if (c.undoable || ON_HOST.contains(&c.id)) && !files { Place::Host } else { Place::Here }
+    if (edits || ON_HOST.contains(&c.id)) && !files { Place::Host } else { Place::Here }
 }
 
 /// The whole of `m`, for a guest that joins or has lost step.
@@ -397,7 +398,7 @@ pub fn run_for_guest(
     made_in: crate::engine::MadeIn,
     edit: bool,
 ) -> Result<Value, String> {
-    may(command, edit)?;
+    may(command, params, edit)?;
     as_guest(session, guest, made_in, edit, |s| s.execute(command, params))
 }
 
@@ -410,7 +411,7 @@ pub fn batch_for_guest(
     made_in: crate::engine::MadeIn,
     edit: bool,
 ) -> Result<Vec<Value>, String> {
-    commands.iter().try_for_each(|(c, _)| may(c, edit))?;
+    commands.iter().try_for_each(|(c, p)| may(c, p, edit))?;
     as_guest(session, guest, made_in, edit, |s| s.transaction(label, |s| commands.iter().map(|(c, p)| s.execute(c, p)).collect()))
 }
 
@@ -452,7 +453,7 @@ pub fn import_for_guest(
     let c = find(command)
         .filter(|_| guest_import(command, params).is_some())
         .ok_or_else(|| format!("`{command}` isn't a file a guest imports: the host links, saves and opens"))?;
-    may(c.id, edit)?;
+    may(c.id, params, edit)?;
     let bytes = crate::texture::unbase64(bytes)
         .filter(|b| b.len() <= MAX_IMPORT)
         .ok_or_else(|| format!("the file didn't come whole, or is bigger than {} MB", MAX_IMPORT >> 20))?;
@@ -499,12 +500,12 @@ pub fn script_for_guest(
 }
 
 /// What a guest may not ask whatever its params: to replace the project, or to change it while the host lets guests only look.
-fn may(command: &str, edit: bool) -> Result<(), String> {
+fn may(command: &str, params: &Value, edit: bool) -> Result<(), String> {
     let found = find(command);
     if let Some(c) = found.filter(|c| REPLACES.contains(&c.id)) {
         return Err(format!("`{}` would replace the project the host has open: a guest leaves the session to open another", c.id));
     }
-    if !edit && found.is_none_or(|c| c.undoable || ON_HOST.contains(&c.id)) {
+    if !edit && found.is_none_or(|c| edits(c, params) || ON_HOST.contains(&c.id)) {
         return Err(format!("`{command}` would change the project, and {LOOK}"));
     }
     Ok(())

@@ -18,6 +18,7 @@ cad_layers {"id": 100012, "hide": ["park"]}
 - `gis/geojson.rs`: GeoJSON into a `Dataset`. `gis/drawing.rs`: a `Dataset` as a DXF.
 - `gis/shapefile.rs`: a Shapefile's .shp, with the files beside it (`Beside`), into a `Dataset`; `gis/dbf.rs`: its table and how
   the text of it is written; `gis/prj.rs`: the EPSG code of its .prj. What both readers do to a line and a ring is in `gis.rs`.
+- `gis/check.rs`: a project's setup and its drawings held against rules, for `coordinates` with `check`.
 - `crs.rs`: `same_grid`, `geographic`, `on_wgs84`, `framed`, `is_wgs84` and `east_north`, which read EPSG's proj strings, and
   `wkt`, its well-known text.
 - `commands.rs`: `map_file` (a file to a drawing), `map_data` (its bytes, and those beside a .shp, read), `held_map` (one placed again) and `map_params`, called from `import_cad`.
@@ -130,6 +131,68 @@ for, whether it was converted, and `source`, `licence` and `date`. Placed again 
 goes by its coordinates, and is refused once the project is in another map system: bring its file in again. A drawing whose line is
 damaged is an ordinary drawing. An earlier version opens the project and draws the map; placed again there, it is centred as any
 drawing, since that version doesn't know the line.
+
+## Checking a project against rules
+
+`coordinates` with `check` says whether the project's map system, points and true north are as an office or a client wants them, and
+which maps were converted or name no source. It only reads: no change, no undo step, and no command is stopped by what it finds.
+
+```
+coordinates {"check": "site-rules.json"}
+```
+
+```json
+{
+  "crs": {"severity": "error", "allowed": ["EPSG:7791", "EPSG:7792"]},
+  "true_north": {"severity": "error", "angle": 12.5, "tolerance": 0.25},
+  "base_at_internal_origin": {"severity": "warning"},
+  "base_height": {"severity": "warning", "min": 0, "max": 500000},
+  "layers_same_crs": {"severity": "warning"},
+  "layers_need_source": {"severity": "error"}
+}
+```
+
+`check` is that object, or the path of a `.json` file of it, a relative one beside the project's file. The numbers above are
+invented; the project ships no office's rules. A rule left out isn't checked, `{}` lists the layers alone, and each rule has its
+`severity`: `error`, `warning` or `info`. Lengths and their tolerances are mm, angles and theirs degrees; what lies on a limit is
+well, to a thousandth of a millimetre and a billionth of a degree, which is the arithmetic's.
+
+- `crs`: the active site's map system is one of `allowed`, 1 to 100 projected EPSG codes this version knows. The same grid on another
+  frame isn't, and the finding says so. The fix names a code only when it can tell which: the one on the project's own grid, the one
+  the maps were made for when the project has no system, or the only one allowed. Otherwise it leaves the code to choose, since
+  another zone's would put the project elsewhere.
+- `true_north`: the angle from project north to true north, **clockwise positive**, as `coordinates` reports it (`location.angle`), is
+  `angle` within `tolerance`, compared round the circle: 359.9 is 0.2 from 0.1. True north is the map grid's here; how far that is
+  from the pole's isn't worked out.
+- `base_at_internal_origin`: the Project Base Point is within `tolerance` (1 mm unless given) of the internal origin, height too.
+- `base_height`: the Project Base Point's **shared elevation**, the site's height plus the point's own, is from `min` to `max`. One of
+  them is enough.
+- `survey_at_shared_zero`: the Survey Point's shared east, north and elevation are all 0, within `tolerance` (1 mm unless given). For
+  shared coordinates that start near the site: a point stands within 1000 km of the project, and a map's zero is often farther.
+- `layers_same_crs`: every map's file was in the project's map system, its numbers untouched. One converted from degrees, one whose
+  file is on the same grid by another name, and one made for another grid the project has left are each a finding.
+- `layers_need_source`: every map names its `source`.
+
+The reply has `checked`, the rules held; `findings`, each with `rule`, `severity`, `found` and `fix`, and the drawing's `cad` and `ids`
+when it is about a map; and `layers`, one row for each drawing imported, however often it is placed. A map's row is what its first
+line says (`file`, `file_crs`, `drawn_crs`, `converted`, `layer_by`, `source`, `licence`, `date`), a sentence of it (`says`) and
+`off_mm`, how far it stands from where its coordinates put it now: a map keeps its place when it is moved by hand or the project's
+coordinates change after it. That is told in the row and is no rule's finding. A plain CAD drawing is listed as having no declared
+system and breaks no rule, since it has nothing to be held to. The drawings of linked models aren't looked at.
+
+Without a map system, or with one that isn't an EPSG code, `crs` can't be judged, nor `layers_same_crs` when there are maps: each is a
+finding that says so. A project that was never placed has its shared coordinates where the internal ones are, turned by 0, and the
+other rules are held to those, as the report gives them.
+
+Rules that can't be used are refused with what to fix: a key there is no rule by, a key given twice in a file, a wrong type, a
+tolerance below 0, a range the wrong way round, a file past 64 KB. **An error about a file never says what the file holds**, only the
+line and the rules' own words, since a path may name any file of the machine. The file is read on the machine that runs the command, where the engine lets a command read files at all:
+
+- a read-only session (`mcp --read-only`, a window whose agents only read) checks, from a file too;
+- a Co-Work guest's window checks its own copy and reads its own disk, also while guests may only look; what it asks of the host takes
+  the object only (`cowork::place`, `engine::edits`);
+- a project on a central folder, a dry run and the assistant take the object only, and a plugin needs the `files` permission for a
+  path (`engine::touches_files`).
 
 ## Hostile files
 

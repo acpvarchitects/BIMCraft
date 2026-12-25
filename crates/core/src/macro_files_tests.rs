@@ -310,6 +310,24 @@ fn an_error_after_open_in_a_later_file_command_leaves_the_opened_project() {
 }
 
 #[test]
+fn a_check_before_an_open_leaves_a_clean_project_clean_in_the_plan() {
+    let dir = dir("check-then-open");
+    let (a, b) = (dir.join("a.bimc"), dir.join("b.bimc"));
+    Session::new().execute("save", &json!({"path": b})).unwrap();
+    let mut s = Session::new();
+    s.execute("wall", &json!({"points": [[0, 0], [8000, 0]]})).unwrap();
+    s.execute("save", &json!({"path": a})).unwrap();
+    // Which file the open would save first: none, unless a line before it changes the project.
+    let saved = |params: Value| {
+        let plan = s.script_plan(&format!("coordinates {params}\nopen {{\"path\": {}}}", json!(b)), true).unwrap();
+        plan.steps.iter().find_map(|step| if let PlanStep::File(check) = step { Some(check.saved_current.clone()) } else { None }).unwrap()
+    };
+    assert_eq!(saved(json!({"check": {}})), None);
+    assert_eq!(saved(json!({"base": [1, 0, 0]})), Some(a));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn try_with_an_error_before_open_touches_nothing() {
     let dir = dir("try-error");
     let b = dir.join("b.bimc");

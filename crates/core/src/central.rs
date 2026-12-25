@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cowork::{Delta, ON_HOST};
-use crate::engine::{Files, MadeIn, Session, dry_run_refuses, find, script_line};
+use crate::engine::{MadeIn, Session, dry_run_refuses, find, may_name_file, script_line, without_file};
 use crate::ids::Guid;
 use crate::model::{Element, Id, Model};
 
@@ -631,10 +631,10 @@ fn admit_one(id: &str, params: &Value, script: bool, folder: bool) -> Result<(),
                 return refused(why);
             }
         } else {
-            return refused(format!("it would {what}, which a shared batch never does"));
+            return refused(format!("it would {what}, which a shared batch never does{}", without_file(c, params)));
         }
     }
-    if script && c.files == Files::Conditional && map.values().any(is_reference) {
+    if script && map.iter().any(|(k, v)| is_reference(v) && may_name_file(c, k)) {
         return refused("a reference in the params of a command that may touch a file".into());
     }
     Ok(())
