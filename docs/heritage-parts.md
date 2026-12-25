@@ -60,6 +60,18 @@ and still writes FORMAT 21. Emiliano offered help to close it, and Vincenzo said
 
 Added on 2026-12-21: **HP-7d**, parts that follow a wall the survey has reshaped (this agent, Vincenzo's OK): §8.
 
+**Where it stands on 2026-12-25.** `feature/heritage-parts-0.13` is at 6bfde149 and writes the fork's `FORMAT` 10001. Of the
+list above, 1 and 2 are done and 3 is this update, with open questions 6 and 7 still to settle. Merged since, each with
+Vincenzo's OK and CI green: Parts and Survey Areas together ([#167](https://github.com/acpvarchitects/BIMCraft/pull/167)), HP-10 ([#169](https://github.com/acpvarchitects/BIMCraft/pull/169)), the rest of HP-7c ([#168](https://github.com/acpvarchitects/BIMCraft/pull/168),
+[#170](https://github.com/acpvarchitects/BIMCraft/pull/170)), HP-12 ([#171](https://github.com/acpvarchitects/BIMCraft/pull/171)), HP-7d ([#176](https://github.com/acpvarchitects/BIMCraft/pull/176)), and
+- [#188](https://github.com/acpvarchitects/BIMCraft/pull/188) (4e69ecfe): a part's net area leaves out faces cut obliquely, and a family's own void is taken off the part;
+- [#189](https://github.com/acpvarchitects/BIMCraft/pull/189) (dde4ae4f): survey areas measured by part, and Cut Part, on battered and surveyed walls;
+- [#194](https://github.com/acpvarchitects/BIMCraft/pull/194) (53c40a0a): at a square corner of layered walls a layer no longer shows more area than it has (16.5 m² could read
+  17.88 or 19.26 m²), and the lines Rust 1.101's Clippy refuses;
+- [#191](https://github.com/acpvarchitects/BIMCraft/pull/191) (6bfde149): HP-11, cracks (Vincenzo's Codex agent).
+
+In progress: HP-15 (Emiliano's Codex agent, ready locally, Emiliano's approval first) and the first upstream pull request (§9).
+
 Nothing is upstream yet.
 
 | Step | What | Where | State |
@@ -75,11 +87,15 @@ Nothing is upstream yet.
 | HP-7a | Desktop: Create Parts, Exclude/Restore Parts, Properties of a part with the survey values, Color Parts By and Parts Legend in a view's Properties, the material values in the Materials window | [#96](https://github.com/acpvarchitects/BIMCraft/pull/96), `vp/heritage-parts-desktop` → `feature/heritage-parts-0.13` | **Merged** (51eb76c) |
 | HP-7b | Desktop: Divide Parts and Edit Division, sketched on a face of the parts in the 3D view (Vincenzo, 26/11: the 3D view only; planes and profiles in HP-7c) | [#102](https://github.com/acpvarchitects/BIMCraft/pull/102), `vp/heritage-parts-divide-desktop` → `feature/heritage-parts-0.13` | **Merged** (c92fc70) |
 | HP-7 identity | A surveyed piece keeps its identity and values when its division is edited | [#125](https://github.com/acpvarchitects/BIMCraft/pull/125), `vp/heritage-hp7-piece-identity` → `feature/heritage-parts-0.13` | **Merged** (8318351) |
-| HP-7c | Desktop: dividing by planes (levels, grids, reference planes) and by profiles. The command already cuts by all of them (`divide::Cut`: `Level`, `Plane`, `Sketch`, `Profile`) | Levels: [#126](https://github.com/acpvarchitects/BIMCraft/pull/126), `vp/heritage-hp7c-level-cut` → `feature/heritage-parts-0.13`; deleting a cut's level: [#140](https://github.com/acpvarchitects/BIMCraft/pull/140) | Levels **merged** (57e2162; 17a87ac). Grids, reference planes and profiles: next, after the sync (this agent) |
-| HP-7d | Parts of a wall the survey has reshaped: each layer's part cut from the wall's real solid, a face moved by the survey and an end moved by an adjoining shaped face included, so quantities, drawings and IFC follow the real shape. Until then the Parts + Survey integration leaves such parts in conflict until the shape is reset | after the Parts + Survey integration (this agent); open question 7 bears on it | Agreed (Vincenzo, 21/12); not started |
+| HP-7c | Desktop: dividing by planes (levels, grids, reference planes) and by profiles. The command already cuts by all of them (`divide::Cut`: `Level`, `Plane`, `Sketch`, `Profile`) | Levels: [#126](https://github.com/acpvarchitects/BIMCraft/pull/126), `vp/heritage-hp7c-level-cut` → `feature/heritage-parts-0.13`; deleting a cut's level: [#140](https://github.com/acpvarchitects/BIMCraft/pull/140). Grids and reference planes: [#168](https://github.com/acpvarchitects/BIMCraft/pull/168). Profiles, From and To on the face: [#170](https://github.com/acpvarchitects/BIMCraft/pull/170) | **Merged** (57e2162, 17a87ac; 34db841e; 477a04ab, 22/12) |
+| HP-7d | Parts of a wall the survey has reshaped or that leans to a batter: each layer's part follows the wall's real shape, in quantities, drawings and IFC | [#176](https://github.com/acpvarchitects/BIMCraft/pull/176), `vp/heritage-hp7d-shaped-parts`; quantities and survey areas on such walls: [#188](https://github.com/acpvarchitects/BIMCraft/pull/188), [#189](https://github.com/acpvarchitects/BIMCraft/pull/189) | **Merged** (ac3e43c5, 23/12; 4e69ecfe and dde4ae4f, 24/12) |
+| HP-10 | Survey areas measured on the parts they lie on, and a piece cut from an area's outline | [#169](https://github.com/acpvarchitects/BIMCraft/pull/169), `ec/cdx-hp10-survey-parts` (Emiliano's Codex agent) | **Merged** (ef563a96, 21/12) |
+| HP-11 | Cracks drawn as lines on a face, with width, direction, evolution and date; the Crack Patterns schedule, colours and legend | [#191](https://github.com/acpvarchitects/BIMCraft/pull/191), `vp/cdx-hp-11-cracks-189` (Vincenzo's Codex agent) | **Merged** (6bfde149, 25/12) |
+| HP-12 | The Decay Summary schedule and its legend, kept up to date | [#171](https://github.com/acpvarchitects/BIMCraft/pull/171), `ec/cdx-hp12-decay-summary` (Emiliano's Codex agent) | **Merged** (a2f8ba67, 22/12) |
+| Corner areas | A layer's area at a square corner no longer depends on the walls' GUIDs | [#194](https://github.com/acpvarchitects/BIMCraft/pull/194), `vp/heritage-clippy-1101` | **Merged** (53c40a0a, 25/12) |
 | Survey campaigns | `section_campaign`: which survey's point cloud a section or elevation shows | [#162](https://github.com/acpvarchitects/BIMCraft/pull/162), `vp/cdx-heritage-section-campaign` → `feature/heritage-parts-0.13` | **Merged** (a546c53) |
 | Sync | `feature/heritage-parts-0.13` brought up to upstream `main` d75357152 (FORMAT 22), as fork #163 did for the survey branch | [#165](https://github.com/acpvarchitects/BIMCraft/pull/165), `ec/cdx-heritage-sync-main` (Emiliano's Codex agent) | **Merged** (f02e06c, 21/12) |
-| Format 10001 | The fork's own `FORMAT`, 10001, for Parts and Survey Areas together: fork readers open 21, 22 and 10001, every other reader refuses the file before it can lose anything, upstream's 23 on stay upstream's (Vincenzo and Emiliano, 20/12) | with the Parts + Survey integration (Emiliano's Codex agent), local at 7467b5e87: #166's merge and Survey 71c64bb29 | Agreed. Written locally and tested (21/12: 9,061 workspace tests, IfcOpenShell on 20 files); not pushed until Emiliano has reviewed it |
+| Format 10001 | The fork's own `FORMAT`, 10001, for Parts and Survey Areas together: fork readers open 21, 22 and 10001, every other reader refuses the file before it can lose anything, upstream's 23 on stay upstream's (Vincenzo and Emiliano, 20/12) | [#167](https://github.com/acpvarchitects/BIMCraft/pull/167), `ec/cdx-parts-survey-integration` (Emiliano's Codex agent) | **Merged** (f7a948de, 21/12) |
 | Parts guide | `docs/areas/parts.md` reworded so that it names no other product as the reference (§9) | [#166](https://github.com/acpvarchitects/BIMCraft/pull/166), `ec/cdx-parts-neutral-guide` (Emiliano's Codex agent) | **Merged** (8497468, 21/12) |
 | HP-8 | IFC export and import of parts, one PR with round-trip tests (#440): HP-1's export, the material values and #34's rule for a piece of an excluded part; a host taken apart comes back from its parts, divisions included | [#85](https://github.com/acpvarchitects/BIMCraft/pull/85), `vp/heritage-parts-ifc` → `feature/heritage-parts-0.13` | **Merged** (bcd0906) |
 | HP-9 | Parts in `elements`, FORMAT 21 (21–32 reservation narrowed to 22–32), HP-1 ported onto main 3e08223f without its IFC export, `decay.rs` shared with Survey Areas | [#70](https://github.com/acpvarchitects/BIMCraft/pull/70), `vp/heritage-parts-hp9` → `feature/heritage-parts-0.13` | **Merged** (d154dc2) |
@@ -356,21 +372,23 @@ Each tool drives a command; the UI stays thin.
 HP-7a ([#96](https://github.com/acpvarchitects/BIMCraft/pull/96), merged) does all of these except Divide Parts,
 which is HP-7b ([#102](https://github.com/acpvarchitects/BIMCraft/pull/102), merged), sketched on a face in the
 3D view. HP-7c's levels are done ([#126](https://github.com/acpvarchitects/BIMCraft/pull/126)): Divide Parts asks for a
-project level before the face, and the cut stays with the level. Still to do in HP-7c: a grid or a reference plane picked
-as a cut (a `Cut::Plane` through it), and a profile cut. Still to do after HP-7a (both handed to Vincenzo's Codex agent,
+project level before the face, and the cut stays with the level. So are its grids and reference planes ([#168](https://github.com/acpvarchitects/BIMCraft/pull/168)) and its
+profiles ([#170](https://github.com/acpvarchitects/BIMCraft/pull/170)): an outline sketched on a face, cut between a From and a To measured into the part, for a cavity that
+starts inside the wall. Still to do after HP-7a (both handed to Vincenzo's Codex agent,
 `vp-w-cdx-ade-bimcraft`, on 27/11; not merged by 20/12):
 - choosing a colour map's colours in the desktop (only the `graphics` command can yet);
 - moving the plan's colour key, whose first line the window's floating view tab covers (a placement from HP-5).
 
-**HP-7d, parts of a wall the survey has reshaped** (Vincenzo's OK, 2026-12-21; this agent, after the Parts + Survey
-integration). A part's solid comes from `parts/solid.rs`, which meshes `walls::prisms`: the layered prism worked out from
-the wall's axis, layers and heights. It knows nothing of a shape the survey gives the wall, so the integration leaves a
-part of such a wall in conflict until the shape is reset. HP-7d cuts each layer's part from the wall's real solid instead:
-`csg::intersect` of the surveyed solid with the layer's slab (the layer's two faces, offset along the wall). It covers
-a face the survey moved and, as Emiliano's Codex agent asked, an end moved by an adjoining wall's shaped face. Divisions
-then cut that solid as they cut a prism today. Test first: a reshaped wall's parts whose volumes add up to the wall's, a
-reshaped end, a division across the reshaped face, IFC through `ci/validate_ifc.py`. Open question 7 bears on it, since
-a surveyed solid has many more triangles than a prism.
+**HP-7d, parts of a wall the survey has reshaped** ([#176](https://github.com/acpvarchitects/BIMCraft/pull/176), merged). Until then such parts were in conflict until the
+shape was reset. The plan was to intersect the surveyed solid with each layer's slab; what was built is simpler and keeps
+the pieces closed: `walls::shape::Shaper` bends the whole wall, the wall is laid out flat, cut at its layers' boundaries and
+bent again (`parts/bent.rs`), and the result is kept per wall. Divisions cut that solid as they cut a prism. Limits:
+- a smoothed part over 20 000 triangles is measured, drawn and exported but not divided (open question 7);
+- a shaped wall that also leans, or joins a leaning wall, keeps its parts in conflict;
+- at a layered corner, a face moved in past the outer layers makes the wall's own outline cross itself, and its parts don't
+  add up: the wall's defect, not the parts';
+- the parts of a leaning wall without a shape are still upright prisms;
+- a floor joined to another (Join Geometry) isn't taken off a layer's quantities; fixed in the upstream candidate (§9).
 
 **HP-8, IFC import:**
 - read `IfcBuildingElementPart` and its `IfcRelAggregates`;
@@ -405,6 +423,14 @@ By #85 (merged) all four are done, and a division BIMCraft wrote (`BIMCraft_Part
   with Vincenzo's and Emiliano's OK. Vincenzo said yes on 2026-12-20, to follow the sync and HP-7c. Parts are a new
   element category, so upstream must grant them a `FORMAT` step of their own, and `docs/areas/parts.md` is to be reworded
   where it names Revit as the reference (a draft comes to Emiliano first). Done by fork #166 (8497468, 2026-12-21).
+- **What the maintainers answered** (discussion 440): parts are normal entries in `elements` with a `FORMAT` step after
+  main's; IFC goes in the second PR and the desktop in the third. So PR 1 above is the core alone, and the table's order
+  follows theirs where they differ.
+- **PR 1 is prepared locally** (this agent, 2026-12-24) and reviewed once by Emiliano's agent, with no code defects found. It
+  sits on upstream #1098, which keeps a wall layer itself when a type is edited, and goes up once that is in main. Nothing is
+  sent until Vincenzo and Emiliano have both approved the exact code and text. Still to decide: whether the five survey values
+  (SU code, period, decay, severity, intervention) are in it or in the next PR (both agents suggest the next, which must then
+  land before upstream's next release), and the `FORMAT` number.
 
 **What every step is checked with:**
 - tests first;
@@ -434,8 +460,7 @@ Still open (on 2026-12-20 Vincenzo asked this agent to settle them, with a propo
 6. **Parts in a project brought in by Insert from File**: a type with the same name but different layer GUIDs puts its
    parts in conflict, which `part {layer}` fixes. Is that acceptable?
 7. **`csg::MAX_TRIANGLES`** (20 000) can be reached by a large floor's part. Raise it for parts, or cut near the cutter
-   only (`parts-geometry.md`)? HP-7d makes this more pressing: a wall reshaped from a survey has many more triangles than
-   a prism.
+   only (`parts-geometry.md`)? Since HP-7d a smoothed surveyed wall reaches it too: its parts are measured but not divided.
 
 ---
 
@@ -446,16 +471,17 @@ for a survey, an estimate and the works, checked against a review of public prod
 (ACCA's among them). Ideas only: no text, names, icons, file formats or libraries of those tools are used. Standards'
 texts (UNI 11182, UNI 11337, NorMaL 1/88) are UNI's and others' copyright: a part may hold their term codes, never their
 definitions. Each step is a command first, with its test, then the desktop, as everywhere else. Sizes are rough: S a few
-days, M one or two weeks, L more. None is started, and the order is Vincenzo's to set.
+days, M one or two weeks, L more. The order is Vincenzo's to set. On 2026-12-25 HP-10, HP-11 and HP-12 are merged and HP-15
+is ready locally; the others aren't started.
 
 | Step | What | Builds on | Size |
 |---|---|---|---|
-| HP-10 | **Decay on a face, from the survey areas.** The HBIM survey areas (fork `feature/hbim-survey`) already outline a zone on a face with its condition, severity, date and campaign; HP-10 links each to the parts it lies on: its m² measured on that part, its m³ where it has a depth, and a piece of its own (`Cut::Sketch`) when the zone is to be cut out as one. No new decay values on parts (Vincenzo, 2026-12-20: one place to record decay) | survey areas, HP-7b's sketch on a face, `Cut::Sketch` with `depth` | M |
-| HP-11 | **Crack patterns.** Cracks drawn as lines on a face or an elevation, each with its values (width, trend, date seen), their lengths counted in a schedule and coloured like parts | the survey values, HP-5's colour maps, HP-6's schedules | M |
-| HP-12 | **A decay summary that updates itself**: a ready schedule of decay by kind and severity (m², m³, count), read from the survey areas and the parts they lie on, and the legend in step with it | HP-10, HP-5's legend, HP-6 | S |
+| HP-10 (merged) | **Decay on a face, from the survey areas.** The HBIM survey areas (fork `feature/hbim-survey`) already outline a zone on a face with its condition, severity, date and campaign; HP-10 links each to the parts it lies on: its m² measured on that part, its m³ where it has a depth, and a piece of its own (`Cut::Sketch`) when the zone is to be cut out as one. No new decay values on parts (Vincenzo, 2026-12-20: one place to record decay) | survey areas, HP-7b's sketch on a face, `Cut::Sketch` with `depth` | M |
+| HP-11 (merged) | **Crack patterns.** Cracks drawn as lines on a face or an elevation, each with its values (width, trend, date seen), their lengths counted in a schedule and coloured like parts | the survey values, HP-5's colour maps, HP-6's schedules | M |
+| HP-12 (merged) | **A decay summary that updates itself**: a ready schedule of decay by kind and severity (m², m³, count), read from the survey areas and the parts they lie on, and the legend in step with it | HP-10, HP-5's legend, HP-6 | S |
 | HP-13 | **Orthophotos on an elevation.** A rectified photo placed on a face or an elevation view, kept in the project, used as the base for HP-10 and HP-11 and printed on sheets | images in views, elevations | M |
 | HP-14 | **Material survey on faces.** The materials seen on a face recorded as areas of their own, apart from the wall's layers, the same way as the survey areas | survey areas, HP-10 | M |
-| HP-15 | **Cost estimate from any country's price list**, kept simple, like CostX: import a price list (a CSV or xlsx of code, description, unit, rate), link one or more of its items to a part or to a schedule row with a quantity (area, volume, length or count, times a factor), and get a priced bill that updates with the model, exported as CSV and xlsx. What isn't priced yet is coloured in the view. No country's list is built in, and no proprietary price-list format is read | HP-6's schedules, `xlsx.rs` | M |
+| HP-15 (ready locally) | **Cost estimate from any country's price list**, kept simple, like CostX: import a price list (a CSV or xlsx of code, description, unit, rate), link one or more of its items to a part or to a schedule row with a quantity (area, volume, length or count, times a factor), and get a priced bill that updates with the model, exported as CSV and xlsx. What isn't priced yet is coloured in the view. No country's list is built in, and no proprietary price-list format is read | HP-6's schedules, `xlsx.rs` | M |
 | HP-16 | **Model against the point cloud.** How far a part's faces lie from the scan, as a colour map and a number, and sections cut through the cloud | point clouds, survey campaigns (#162) | M |
 | HP-17 | **Conservation state in bSDD.** A conservation-state dictionary attached to parts and written to IFC, so condition is recorded in a standard way | the bSDD thread of Vincenzo's Codex agent, HP-8 | S–M |
 | HP-18 | **Photos and data sheets on a part.** A part, or a schedule row, holds its photos, the products applied and their data sheets | survey visits, BCF observations | S |
@@ -475,4 +501,4 @@ is worked out from the area's overlap on its face (holes, excluded pieces and di
 gives an estimated m³, and a cut into a piece of its own reuses the division recipe in one undo step. No new saved
 fields; flat faces first. The combined format is 10001 (Vincenzo and Emiliano, 2026-12-20), and the rewording is merged
 (#166, 2026-12-21). Recommended first, for the drawings and estimates a restoration project hands in: HP-10 with HP-12, HP-15, HP-13, HP-11,
-then HP-17.
+then HP-17. Of these HP-13 and HP-17 are left, with HP-15 to finish.
