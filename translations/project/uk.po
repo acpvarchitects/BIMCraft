@@ -160,28 +160,28 @@ msgstr "Кількість"
 
 #: crates/core/src/survey_area.rs:86
 msgid "Crack"
-msgstr ""
+msgstr "Тріщина"
 
 #: crates/core/src/schedule.rs:883
 msgid "Crack Direction"
-msgstr ""
+msgstr "Напрямок тріщини"
 
 #: crates/core/src/schedule.rs:884
 msgid "Crack Evolution"
-msgstr ""
+msgstr "Розвиток тріщини"
 
 #: crates/core/src/render/survey.rs:182
 #: crates/core/src/schedule.rs:886
 msgid "Crack Length"
-msgstr ""
+msgstr "Довжина тріщини"
 
 #: crates/core/src/schedule.rs:249
 msgid "Crack Patterns"
-msgstr ""
+msgstr "Відомість тріщин"
 
 #: crates/core/src/schedule.rs:882
 msgid "Crack Width"
-msgstr ""
+msgstr "Ширина розкриття тріщини"
 
 #: crates/core/src/title_starters.rs:44
 msgid "Created by"
@@ -735,7 +735,7 @@ msgstr "OSB"
 
 #: crates/core/src/schedule.rs:885
 msgid "Observed On"
-msgstr ""
+msgstr "Дата спостереження"
 
 #: crates/core/src/schedule.rs:365
 msgid "Offset"
