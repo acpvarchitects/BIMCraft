@@ -16,18 +16,22 @@ cad_layers {"id": 100012, "hide": ["park"]}
 - `crates/core/src/gis.rs`: what a file holds (`Dataset`, `Feature`, `Geometry`), the coordinate rule (`route`), the layers
   (`Layers`), the drawing's first line (`Header`), text made safe for a DXF (`clean`) and the caps.
 - `gis/geojson.rs`: GeoJSON into a `Dataset`. `gis/drawing.rs`: a `Dataset` as a DXF.
-- `crs.rs`: `same_grid`, `geographic`, `on_wgs84`, `framed`, `is_wgs84` and `east_north`, which read EPSG's proj strings.
-- `commands.rs`: `map_file` (a file to a drawing), `held_map` (one placed again) and `map_params`, called from `import_cad`.
+- `gis/shapefile.rs`: a Shapefile's .shp, with the files beside it (`Beside`), into a `Dataset`; `gis/dbf.rs`: its table and how
+  the text of it is written; `gis/prj.rs`: the EPSG code of its .prj. What both readers do to a line and a ring is in `gis.rs`.
+- `crs.rs`: `same_grid`, `geographic`, `on_wgs84`, `framed`, `is_wgs84` and `east_north`, which read EPSG's proj strings, and
+  `wkt`, its well-known text.
+- `commands.rs`: `map_file` (a file to a drawing), `map_data` (its bytes, and those beside a .shp, read), `held_map` (one placed again) and `map_params`, called from `import_cad`.
   `read_dxf_file` doesn't know maps, so `title_block` and `reload_cad` still refuse one.
 
 All of it is pure and offline: a map comes from a file.
 
 ## Parameters
 
-A path ending in `.geojson` or `.json` is a map. It takes `name`, `level`, `view`, `layers` and `colors` as a drawing does, and:
+A path ending in `.geojson`, `.json` or `.shp` is a map, whatever the case. It takes `name`, `level`, `view`, `layers` and `colors` as a drawing does, and:
 
-- `crs`: the EPSG code the file is in, `"EPSG:7792"` or `7792`. It wins over what the file says, and the reply notes it.
-- `layer_by`: the property whose values become layers. Without it there is one layer, named as the drawing is (`name`, else the
+- `crs`: the EPSG code the file is in, `"EPSG:7792"` or `7792`. It wins over what the file says, and the reply notes it:
+  another system it names, or why its .prj couldn't be told.
+- `layer_by`: the property, a Shapefile's field, whose values become layers, named exactly, case too. Without it there is one layer, named as the drawing is (`name`, else the
   file).
 - `point_size`: how wide the circle drawn at a point is, mm: 1000 unless given, 0 for none.
 - `source`, `licence`, `date`: where the data is from, kept with the drawing and told back when it is placed again.
@@ -46,7 +50,8 @@ file's place. One rule, `gis::route`, for whatever the file is in:
    corrected. For survey work, use a file in the project's own system.
 3. Longitude and latitude on such a frame: projected to the project's grid, and said so.
 4. Any other: refused, naming both. Convert the file in a GIS program first.
-5. None named, and numbers that can't be degrees: refused, asking for `crs`.
+5. None named, and numbers that can't be degrees: refused, asking for `crs`. So is a Shapefile that names none, whatever its
+   numbers: it has no standard system.
 
 A project whose grid counts west and south (South Africa's Lo zones) takes no map yet: the map would come in turned round. When
 degrees are projected the reply says how far to trust it: whether the two frames were taken as one, shifted, or, on a frame the
@@ -57,6 +62,51 @@ specification had it, is read by that: `EPSG:n`, OGC's URN and URL of it, or CRS
 geometries, as PostGIS writes it. Parts that name different systems name none: give `crs`. **Positions are always read x then y,
 east then north**, also in the systems EPSG lists north first: a file written the other way round lands in the wrong place, or
 is refused as too far.
+
+### A Shapefile's .prj
+
+The .prj is well-known text (OGC 01-009, WKT 1), in OGC's spelling or in ESRI's, a projected system or a geographic one, with a
+system of heights beside it or none. `gis/prj.rs` gives its EPSG code when it can tell:
+
+- the EPSG code the whole system has (`AUTHORITY` of the system itself, not of its ellipsoid, frame or unit), when it is one of the
+  dataset's, unless a number of the text contradicts what the dataset has for that code. Angles are compared to a ten-millionth of a
+  degree, and GRS 80's ellipsoid and WGS 84's are one, since programs write both. The projection's name and the axes aren't
+  compared: programs spell them in too many ways;
+- else the system of its name, the two spellings folded to one (`RDN2008_UTM_Zone_32N` is `RDN2008 / UTM zone 32N`), and only when
+  the ellipsoid, the prime meridian, the frame's name, the projection, every parameter of it and the units are the dataset's for
+  that code.
+
+Any other is refused with what it calls itself, asking for `crs`: a central meridian changed under a known name, a system of a
+town's own, a code the dataset doesn't have on a name it doesn't know either, WKT 2. Datum shifts it gives (`TOWGS84`) aren't compared or used.
+
+## A Shapefile's files
+
+Read from the public ESRI Shapefile Technical Description (July 1998), dBASE's published table layout and, for the language byte, the
+table of the ASB Programmer's Guide that Shapelib's documentation publishes (codepage.html). The .shx, .dbf, .prj and .cpg are
+the files of the same name in the same folder, their extensions in any case. One without a .dbf comes in
+with a note, and is refused when `layer_by` asks for a field of it; so with a table that is damaged, can't be opened or hasn't a row for each
+shape. A .prj that can't be opened is one that can't be told, and a .cpg one that isn't there, with a note.
+
+- Shapes: null, point, multipoint, polyline and polygon, plain, with measures and with heights. Measures are never read, and may
+  be missing. A MultiPatch is counted in `left_out`. A height below -1e38 is the format's "no data": none; so
+  is one that isn't a number. What is past the length a .shp's header gives isn't read, with a note.
+- Rows go with shapes by their order, null shapes and deleted rows counted, so a name never slips to the next shape. A feature
+  whose row is deleted isn't drawn.
+- The .shx says where each record is, and is followed when every place it gives is a record of the .shp: a program that edits a
+  shape in place leaves dead bytes after it, or the old shape where it was. One that doesn't fit is passed over. Without one the
+  records are read as they lie, and a file with dead bytes, or records numbered out of order, is refused.
+- `layer_by` takes a field of text, a number, a date (`2026-01-31`) or a logical (`true`, `false`), each written as a GeoJSON of the
+  same table would have it. Empty values, and numbers too wide for their field (`****`), are `_none`.
+- Text is in the encoding the .cpg names, else in the code page of the table's language byte. When neither says, or says one there
+  is no decoder for (the DOS pages but 866), it is a guess: the byte's page if there is one, else UTF-8 when all of the table is,
+  else Windows-1252. So it is for the byte 0x57, which means only the page of the computer that wrote the table. The reply says so if
+  any accent was read that way, and what settles it: a .cpg, or, for a page there is no decoder for, text saved again in UTF-8.
+
+A project on a central folder refuses a .shp: its import copies the one file it is given, under a name of its own, and the
+others would stay behind. So does the host of a Co-Work guest's, which sends the one file too (`cowork::import_for_guest`). Bring in
+a GeoJSON.
+
+## Heights
 
 Heights are never converted. The reply gives them as the file has them (`elevations`, and `map.heights` says their reference is
 unverified); a standard GeoJSON's are metres from the WGS 84 ellipsoid, not above sea level. In plan they change nothing.
@@ -82,13 +132,15 @@ drawing, since that version doesn't know the line.
 
 ## Hostile files
 
-A file is up to 32 MB, 50,000 features and 500,000 points, 20,000 of them drawn as circles, collections nested up to 8 deep, and
-is read and written within the memory the machine has free (`memory.rs`): the drawing is stopped as it is written once it is
-more than a project holds (`cad::MAX_HELD`). A position that isn't two numbers or three, or is past what a drawing holds, stops
-the file with the feature it is in. Every text that reaches the DXF goes through `clean`: control characters are spaces and a
-backslash a slash, so a value can't add an entity.
+A file is up to 32 MB (a .shp with its .dbf), 50,000 features and 500,000 points, 20,000 of them drawn as circles, collections
+nested up to 8 deep, and is read and written within the memory the machine has free (`memory.rs`): the drawing is stopped as it is
+written once it is more than a project holds (`cad::MAX_HELD`). A position that isn't two numbers or three, or is past what a
+drawing holds, stops the file with the feature it is in. Every length and count of a Shapefile is held against the bytes there are
+before memory is taken for it. Every text that reaches the DXF goes through `clean`: control characters are spaces and a backslash
+a slash, so a value can't add an entity.
 
 ## Not yet
 
-Linking a map and reading it again; its attributes in `cad_query`; labels; conversion between projected systems; other formats;
+Linking a map and reading it again; its attributes in `cad_query`; labels; conversion between projected systems; other formats
+(GeoPackage, a zipped Shapefile);
 map layers in 3D and in IFC, which imports aren't in either; a box for it in the desktop.

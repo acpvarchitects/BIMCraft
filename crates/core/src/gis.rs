@@ -1,10 +1,13 @@
-//! Map layers brought in as drawings ([the area](../../../docs/areas/gis.md)): a map file ([`geojson`]) is read into features,
+//! Map layers brought in as drawings ([the area](../../../docs/areas/gis.md)): a map file ([`geojson`], [`shapefile`]) is read into features,
 //! put on the project's map system by one rule ([`route`]), and written as a DXF in metres ([`drawing`]), so the project
 //! holds, places, hides, snaps to and prints it as any CAD drawing. The drawing's first line is its [`Header`]: which file
 //! it came from, the system that was in and the one it was made for. All pure: the files are read by `import_cad`.
 
+pub mod dbf;
 pub mod drawing;
 pub mod geojson;
+pub mod prj;
+pub mod shapefile;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +18,7 @@ use crate::coordinates::P3;
 use crate::crs;
 use crate::model::{Georeference, MAX_COORD, MAX_TEXT};
 
-/// What a map file may be, bytes.
+/// What a map file may be, bytes, a Shapefile's table with it.
 pub const MAX_FILE: u64 = 32 << 20;
 /// The most features a map file may hold.
 pub const MAX_FEATURES: usize = 50_000;
@@ -96,6 +99,10 @@ pub struct Dataset {
     pub fields: BTreeSet<String>,
     /// What isn't drawn, counted by kind.
     pub left_out: BTreeMap<String, usize>,
+    /// What the reader says of it, for the reply: how its text was read, what beside it is missing.
+    pub notes: Vec<String>,
+    /// Why the system it gives can't be told, when its [`FileCrs`] is unknown: none when it gives none.
+    pub unnamed: Option<String>,
 }
 
 impl Dataset {
@@ -200,7 +207,75 @@ pub fn clean(text: &str, max: usize) -> String {
 
 /// Whether `path` is a map file's, by its extension.
 pub fn is_map(path: &std::path::Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("geojson") || e.eq_ignore_ascii_case("json"))
+    has_ext(path, "geojson") || has_ext(path, "json") || is_shapefile(path)
+}
+
+/// Whether `path` is a Shapefile's .shp, by its extension.
+pub fn is_shapefile(path: &std::path::Path) -> bool {
+    has_ext(path, "shp")
+}
+
+fn has_ext(path: &std::path::Path, ext: &str) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext))
+}
+
+// ---------- what the readers share ----------
+
+/// Counts one more `what` that isn't drawn.
+fn count(left_out: &mut BTreeMap<String, usize>, what: &str) {
+    *left_out.entry(what.into()).or_default() += 1;
+}
+
+/// The error of a `layer_by` no feature has, with the names there are.
+fn no_property(by: &str, fields: &BTreeSet<String>) -> String {
+    let names: Vec<&str> = fields.iter().take(40).map(String::as_str).collect();
+    let more = if fields.len() > names.len() { "…" } else { "" };
+    let there = if names.is_empty() { "none".into() } else { names.join(", ") };
+    format!("no feature has a property `{by}`; they have: {there}{more}")
+}
+
+/// A line of points `pts`: none when they are all in one place, which draws nothing.
+fn line(mut pts: Vec<Point>, left_out: &mut BTreeMap<String, usize>) -> Option<Vec<Point>> {
+    if !pts.first().is_some_and(|a| pts.iter().any(|b| !same(a, b))) {
+        if !pts.is_empty() {
+            count(left_out, "a line of one point");
+        }
+        return None;
+    }
+    level(&mut pts, left_out);
+    Some(pts)
+}
+
+/// A polygon's ring, its outline or a hole, of points `pts`, without the one that closes it.
+fn ring(mut pts: Vec<Point>, left_out: &mut BTreeMap<String, usize>) -> Option<Vec<Point>> {
+    let closed = pts.len() > 1 && pts.first().zip(pts.last()).is_some_and(|(a, b)| same(a, b));
+    if closed {
+        pts.pop();
+    }
+    let second = pts.first().and_then(|a| pts.iter().find(|p| !same(a, p)).map(|b| (a, b)));
+    if !second.is_some_and(|(a, b)| pts.iter().any(|p| !same(a, p) && !same(b, p))) {
+        count(left_out, "a ring of fewer than 3 different points");
+        return None;
+    }
+    if !closed {
+        count(left_out, "the end of a ring left open (drawn closed)");
+    }
+    level(&mut pts, left_out);
+    Some(pts)
+}
+
+/// Takes the heights off a line that has them at some of its points only.
+fn level(pts: &mut [Point], left_out: &mut BTreeMap<String, usize>) {
+    let with = pts.iter().filter(|p| p.z.is_some()).count();
+    if with > 0 && with < pts.len() {
+        pts.iter_mut().for_each(|p| p.z = None);
+        count(left_out, "the heights of a line with some missing (drawn without)");
+    }
+}
+
+/// Whether two points are one in plan.
+fn same(a: &Point, b: &Point) -> bool {
+    a.x == b.x && a.y == b.y
 }
 
 /// The layers a dataset is drawn on.

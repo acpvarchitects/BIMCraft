@@ -462,6 +462,12 @@ pub fn import_for_guest(
     if name.trim_start_matches('.').is_empty() {
         return Err("the file has no name the host can keep it by".into());
     }
+    if c.id == "import_cad" && crate::gis::is_shapefile(std::path::Path::new(&name)) {
+        return Err(format!(
+            "import_cad: {name}: a guest's import sends the host one file, and a Shapefile's .dbf and .prj would stay behind: save it as \
+             GeoJSON in a GIS program and bring that in, with `crs`"
+        ));
+    }
     // Give the temporary directory a content prefix. Importers still see the guest's sanitized file name.
     let key = crate::central::folder::content_name(&bytes, "tmp")?;
     let prefix = format!("bimcraft-cowork-{}-", &key[..12]);

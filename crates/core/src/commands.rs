@@ -552,10 +552,10 @@ pub static ALL: &[Command] = &[
          in the model, how many entities lie far from the rest (they're left out of its extents) and what was left out, with `notes` on what a DWG's read left out, \
          and `elevations`: how many of its lines, polylines and points have an elevation (z) and their range, mm, by layer \
          (`{\"count\": 0}` when none has). Most programs write a flat drawing's lines at 0, so a range that isn't all 0 is \
-         what tells a contour map. `path` may be a map: a GeoJSON file (.geojson, .json), its parcels, roads, trees or contours drawn \
-         where they are on the map system of the active location, which the project needs (`location` with `crs`). It takes `name`, \
+         what tells a contour map. `path` may be a map: a GeoJSON file (.geojson, .json) or an ESRI Shapefile (.shp, with the .shx, .dbf, .prj and .cpg \
+         beside it), its parcels, roads, trees or contours drawn where they are on the map system of the active location, which the project needs (`location` with `crs`). It takes `name`, \
          `level`, `view`, `layers`, `colors` and: `crs`, the EPSG code the file is in when it doesn't say or says it wrong; \
-         `layer_by`, the property whose values become its layers (one layer unless given); `point_size`, how wide a point's circle \
+         `layer_by`, the property (a Shapefile's field) whose values become its layers (one layer unless given); `point_size`, how wide a point's circle \
          is, mm (1000 unless given, 0 for none); `source`, `licence` and `date`, kept with it. Longitude and latitude are projected; \
          a file in another projected system than the project's is refused. `map` in the reply says the systems and whether it was \
          converted",
@@ -14227,7 +14227,7 @@ const MAP_PLACED: [&str; 6] = ["name", "level", "view", "layers", "colors", "pos
 /// Refuses what only a map file takes, for a drawing that isn't one.
 fn not_a_map(p: &Value) -> Result<(), String> {
     match MAP_ONLY.iter().find(|k| !absent(p.get(**k))) {
-        Some(k) => Err(bad("import_cad", format!("`{k}` is for a map file (.geojson, .json)"))),
+        Some(k) => Err(bad("import_cad", format!("`{k}` is for a map file (.geojson, .json, .shp)"))),
         None => Ok(()),
     }
 }
@@ -14272,6 +14272,63 @@ fn held_map(m: &Model, p: &Value, name: &str, cad: &Cad) -> Result<Option<(Vec<S
     Ok(Some((notes, gis::Report { header, site, heights, read: None })))
 }
 
+/// The file beside `path` of the same name and extension `ext`, whatever its case: the way `path`'s own is written first.
+fn sibling(path: &Path, ext: &str) -> Option<PathBuf> {
+    let upper = path.extension().is_some_and(|e| e.to_string_lossy().chars().all(char::is_uppercase));
+    let (first, second) = if upper { (ext.to_uppercase(), ext.to_string()) } else { (ext.to_string(), ext.to_uppercase()) };
+    if let Some(found) = [first, second].iter().map(|e| path.with_extension(e)).find(|p| p.is_file()) {
+        return Some(found);
+    }
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let named = |p: &PathBuf| p.file_stem() == path.file_stem() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+    std::fs::read_dir(folder).ok()?.filter_map(|e| Some(e.ok()?.path())).filter(named).filter(|p| p.is_file()).min()
+}
+
+/// What the map file at `full` holds, and the memory reading it may take: a Shapefile's with the files beside it.
+fn map_data(full: &Path, layer_by: Option<&str>) -> Result<(crate::gis::Dataset, memory::Budget), String> {
+    use crate::gis::{self, MAX_FILE, shapefile::Beside};
+    let shapefile = gis::is_shapefile(full);
+    let side = |ext: &str| shapefile.then(|| sibling(full, ext)).flatten();
+    let table = side("dbf");
+    let failed = |e: std::io::Error| format!("{}: {e}", full.display());
+    // No more than the most is read, of a file that grew since too.
+    let read = |path: &Path, most: u64| {
+        let mut bytes = Vec::new();
+        std::fs::File::open(path).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, most), &mut bytes)).map(|_| bytes)
+    };
+    let with = if table.is_some() { ", with its .dbf" } else { "" };
+    let too_big = || format!("it holds more than {MAX_FILE} bytes{with}; clip it to the site in a GIS program first");
+    let more = table.as_deref().and_then(|t| std::fs::metadata(t).ok()).map_or(0, |m| m.len());
+    let total = std::fs::metadata(full).map_err(failed)?.len().saturating_add(more);
+    if total > MAX_FILE {
+        return Err(too_big());
+    }
+    let budget = memory::Budget::start(total, memory::PROJECT)?.unwrap_or_else(memory::Budget::none);
+    let bytes = read(full, MAX_FILE + 1).map_err(failed)?;
+    // One beside it that can't be read stops only what needs it, as one that isn't there does.
+    let said = |b: std::io::Result<Vec<u8>>| b.map_err(|e| e.to_string());
+    let table = table.map(|t| said(read(&t, MAX_FILE + 1)));
+    if (bytes.len() + table.iter().flatten().map(Vec::len).sum::<usize>()) as u64 > MAX_FILE {
+        return Err(too_big());
+    }
+    let data = if shapefile {
+        // A few lines each: what is longer isn't one, and says nothing.
+        let small = |ext: &str| side(ext).map(|p| said(read(&p, 1 << 16)));
+        let (cpg, prj) = (small("cpg"), small("prj"));
+        // One that is longer is of more features than are read.
+        let shx = side("shx").map(|p| said(read(&p, 100 + 8 * gis::MAX_FEATURES as u64)));
+        fn held(side: &Option<Result<Vec<u8>, String>>) -> gis::shapefile::Side<'_> {
+            side.as_ref().map(|s| s.as_deref().map_err(String::as_str))
+        }
+        let beside = Beside { shx: held(&shx), dbf: held(&table), cpg: held(&cpg), prj: held(&prj) };
+        gis::shapefile::read(&bytes, &beside, layer_by, &budget)?
+    } else {
+        let text = std::str::from_utf8(&bytes).map_err(|_| "it isn't UTF-8 text, which GeoJSON is")?;
+        gis::geojson::read(text, layer_by, &budget)?
+    };
+    Ok((data, budget))
+}
+
 /// The map file at `path` as the DXF the project holds of it, on the active site's map system, with notes on how it got
 /// there and what the reply says of it.
 fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>, crate::gis::Report), String> {
@@ -14299,25 +14356,14 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
     let file = gis::clean(&named, MAX_TEXT);
     let at = |e: String| bad(c, format!("{file}: {e}"));
 
+    if s.central_root.is_some() && gis::is_shapefile(Path::new(path)) {
+        return Err(at("a project on a central folder takes an import's one file, and a Shapefile's .dbf and .prj would stay behind: \
+                       save it as GeoJSON in a GIS program and bring that in, with `crs`"
+            .into()));
+    }
     let mut sources = crate::central::folder::files::ImportSources::default();
     let full = if s.central_root.is_some() { sources.source(s, path).map_err(at)? } else { beside(s, path) };
-    let size = std::fs::metadata(&full).map_err(|e| bad(c, format!("{}: {e}", full.display())))?.len();
-    let too_big = || at(format!("it holds more than {} bytes; clip it to the site in a GIS program first", gis::MAX_FILE));
-    if size > gis::MAX_FILE {
-        return Err(too_big());
-    }
-    let budget = memory::Budget::start(size, memory::PROJECT).map_err(at)?.unwrap_or_else(memory::Budget::none);
-    // No more than the most is read, of a file that grew since too.
-    let mut bytes = Vec::new();
-    std::fs::File::open(&full)
-        .and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, gis::MAX_FILE + 1), &mut bytes))
-        .map_err(|e| bad(c, format!("{}: {e}", full.display())))?;
-    if bytes.len() as u64 > gis::MAX_FILE {
-        return Err(too_big());
-    }
-    let text = std::str::from_utf8(&bytes).map_err(|_| at("it isn't UTF-8 text, which GeoJSON is".into()))?;
-    let data = gis::geojson::read(text, layer_by.as_deref(), &budget).map_err(at)?;
-    drop(bytes);
+    let (data, budget) = map_data(&full, layer_by.as_deref()).map_err(at)?;
     let Some((x, y)) = data.middle() else {
         let left: Vec<String> = data.left_out.iter().map(|(what, n)| format!("{n} x {what}")).collect();
         let left = if left.is_empty() { String::new() } else { format!(" (left out: {})", left.join(", ")) };
@@ -14352,6 +14398,14 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
     let site = projector.site();
     let to = crate::crs::code(&site.crs).unwrap_or_default();
     let Some(from) = from else {
+        if let Some(why) = &data.unnamed {
+            return Err(at(format!("{why}: give `crs`, as `\"crs\": \"EPSG:7792\"`")));
+        }
+        if gis::is_shapefile(&full) {
+            return Err(at(
+                "it has no .prj beside it, so it doesn't say what map system it is in: give `crs`, as `\"crs\": \"EPSG:7792\"`".into(),
+            ));
+        }
         let why = if data.degrees() { "" } else { ", and its coordinates aren't longitude and latitude" };
         return Err(bad(c, format!("{file} doesn't say what map system it is in{why}: give `crs`, as `\"crs\": \"EPSG:7792\"`")));
     };
@@ -14367,7 +14421,7 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
         ));
     }
 
-    let mut notes = Vec::new();
+    let mut notes = data.notes.clone();
     let contradicts = match data.crs {
         FileCrs::Named(code) => code != from,
         // Its numbers alone are no word against the system given; a system it names is.
@@ -14377,6 +14431,9 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
     if contradicts {
         let says = says.map(spelled).unwrap_or_default();
         notes.push(format!("the file is in {says} by what it says; read in {}, the `crs` given", spelled(from)));
+    }
+    if let Some(why) = data.unnamed.as_ref().filter(|_| given.is_some()) {
+        notes.push(format!("{why}; read in {}, the `crs` given", spelled(from)));
     }
     match route {
         Route::Same => {}

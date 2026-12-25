@@ -65,6 +65,11 @@ pub fn known(code: u32) -> bool {
     def(code).is_some()
 }
 
+/// The well-known text of code `code`, projected or not.
+pub(crate) fn wkt(code: u32) -> Option<&'static str> {
+    def(code).map(|d| d.wkt)
+}
+
 /// The name EPSG gives code `code`, projected or not.
 pub fn name(code: u32) -> Option<String> {
     def(code).map(|d| name_of(&d))

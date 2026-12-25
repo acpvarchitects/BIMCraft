@@ -2641,6 +2641,7 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"cloud": "nope", "origin": "file", "at": [1e300, 0]}),
         json!({"path": "/nonexistent/plan.dxf", "units": "furlong", "scale": -1, "position": 3}),
         json!({"path": "/nonexistent/map.geojson", "crs": 1e300, "layer_by": [], "point_size": -1, "position": "shared"}),
+        json!({"path": "/nonexistent/map.SHP", "crs": "EPSG:7791", "layer_by": "\u{0}", "point_size": 1}),
         json!({"path": "/nonexistent/map.json", "crs": "EPSG:99999999999", "layer_by": "\n0\nLINE", "point_size": 1e300, "source": "\u{0}"}),
         json!({"cad": "nope", "crs": -1, "licence": {}, "date": 5}),
         json!({"cad": "nope", "layers": [1, null], "colors": {}, "view": "nowhere", "link": "yes"}),

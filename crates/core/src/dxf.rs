@@ -416,7 +416,7 @@ fn codepage(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
 
 /// The encoding a code page's name says, where a decoder here has one: the East Asian pages, the Windows ones and the few
 /// others. The DOS pages (437, 850, …) have no decoder here and keep the Latin-1 they always had.
-fn page(name: &str) -> Option<&'static encoding_rs::Encoding> {
+pub(crate) fn page(name: &str) -> Option<&'static encoding_rs::Encoding> {
     use encoding_rs::*;
     Some(match name.to_ascii_uppercase().as_str() {
         "ANSI_874" => WINDOWS_874,

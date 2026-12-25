@@ -61,9 +61,9 @@ since Autodesk's are never committed; `BIMCRAFT_DWG_SAMPLES` names a folder of r
 
 ## Maps
 
-A GeoJSON file (`.geojson`, `.json`) comes in through `import_cad` too, as a DXF in metres on the project's map system that is always
-placed by shared coordinates, with parameters of its own (`crs`, `layer_by`, `point_size`, `source`, `licence`, `date`): see [map
-layers](gis.md). `import_cad` tells one held by the comment its DXF begins with; everything below is the same for it.
+A GeoJSON file (`.geojson`, `.json`) or a Shapefile (`.shp`) comes in through `import_cad` too, as a DXF in metres on the project's
+map system that is always placed by shared coordinates, with parameters of its own (`crs`, `layer_by`, `point_size`, `source`,
+`licence`, `date`): see [map layers](gis.md). `import_cad` tells one held by the comment its DXF begins with; everything below is the same for it.
 
 ## The project
 
