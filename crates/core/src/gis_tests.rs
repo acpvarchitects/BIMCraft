@@ -758,3 +758,1051 @@ fn a_drawing_is_stopped_as_it_is_written_not_after() {
     let e = drawing::dxf(&data, &Layers::one(&data, "l"), &Header::default(), |p| Ok((p.x, p.y)), 0.0, room).unwrap_err();
     assert!(e.contains("too large") && largest.get() < 100_000, "{e} at {}", largest.get());
 }
+
+// ---------- Shapefiles, built byte by byte ----------
+
+/// A .shp of shape type `kind` whose records hold `contents`, numbered from 1.
+fn shp(kind: u32, contents: &[Vec<u8>]) -> Vec<u8> {
+    let mut records = Vec::new();
+    for (i, c) in contents.iter().enumerate() {
+        records.extend((i as u32 + 1).to_be_bytes());
+        records.extend((c.len() as u32 / 2).to_be_bytes());
+        records.extend(c);
+    }
+    let mut out = 9994u32.to_be_bytes().to_vec();
+    out.extend([0; 20]);
+    out.extend(((100 + records.len()) as u32 / 2).to_be_bytes());
+    out.extend(1000u32.to_le_bytes());
+    out.extend(kind.to_le_bytes());
+    out.extend([0; 64]);
+    out.extend(records);
+    out
+}
+
+fn doubles(values: &[f64]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// A point's content: `rest` is its z, its m, or both.
+fn shp_point(kind: u32, x: f64, y: f64, rest: &[f64]) -> Vec<u8> {
+    [kind.to_le_bytes().to_vec(), doubles(&[x, y]), doubles(rest)].concat()
+}
+
+/// The content of a multipoint (no parts), a polyline or a polygon: `blocks` are its z and m, each headed by its range.
+fn shp_parts(kind: u32, parts: Option<&[u32]>, pts: &[[f64; 2]], blocks: &[&[f64]]) -> Vec<u8> {
+    let mut out = kind.to_le_bytes().to_vec();
+    out.extend([0; 32]);
+    if let Some(parts) = parts {
+        out.extend((parts.len() as u32).to_le_bytes());
+    }
+    out.extend((pts.len() as u32).to_le_bytes());
+    out.extend(parts.unwrap_or_default().iter().flat_map(|p| p.to_le_bytes()));
+    out.extend(pts.iter().flat_map(|p| doubles(p)));
+    for b in blocks {
+        out.extend(doubles(&[0.0, 0.0]));
+        out.extend(doubles(b));
+    }
+    out
+}
+
+const SHP_NULL: [u8; 4] = [0; 4];
+
+/// A .dbf of `fields` (name, type, length, decimals) and `rows`, each whether it is deleted and its values, padded to length.
+fn dbf(language: u8, fields: &[(&[u8], u8, u8, u8)], rows: &[(bool, &[&[u8]])]) -> Vec<u8> {
+    let mut out = vec![3, 126, 1, 1];
+    let wide = 1 + fields.iter().map(|f| u16::from(f.2)).sum::<u16>();
+    out.extend((rows.len() as u32).to_le_bytes());
+    out.extend((33 + 32 * fields.len() as u16).to_le_bytes());
+    out.extend(wide.to_le_bytes());
+    out.extend([0; 17]);
+    out.extend([language, 0, 0]);
+    for (name, kind, len, decimals) in fields {
+        let mut f = [0; 32];
+        f[..name.len()].copy_from_slice(name);
+        (f[11], f[16], f[17]) = (*kind, *len, *decimals);
+        out.extend(f);
+    }
+    out.push(13);
+    for (deleted, values) in rows {
+        out.push(if *deleted { b'*' } else { b' ' });
+        for (v, f) in values.iter().zip(fields) {
+            let mut v = v.to_vec();
+            v.resize(f.2.into(), b' ');
+            out.extend(v);
+        }
+    }
+    out.push(26);
+    out
+}
+
+/// A table of one text field `k`, a row for each value.
+fn names(language: u8, values: &[&[u8]]) -> Vec<u8> {
+    let cells: Vec<[&[u8]; 1]> = values.iter().map(|v| [*v]).collect();
+    let rows: Vec<(bool, &[&[u8]])> = cells.iter().map(|c| (false, &c[..])).collect();
+    dbf(language, &[(b"k", b'C', 20, 0)], &rows)
+}
+
+/// The path of a Shapefile of `files`: its extensions and their bytes, all in a folder of their own.
+fn shapefile(test: &str, files: &[(&str, &[u8])]) -> String {
+    let test = format!("shp-{test}");
+    let _ = std::fs::remove_dir_all(dir(&test));
+    let paths: Vec<String> = files.iter().map(|(ext, bytes)| write(&test, &format!("plots.{ext}"), bytes)).collect();
+    paths[0].clone()
+}
+
+/// UTM zone `zone` north on RDN2008 as ESRI's programs write a .prj.
+fn esri(zone: u32) -> String {
+    format!(
+        "PROJCS[\"RDN2008_UTM_Zone_{zone}N\",GEOGCS[\"GCS_RDN2008\",DATUM[\"D_Rete_Dinamica_Nazionale_2008\",SPHEROID[\"GRS_1980\",\
+         6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"],\
+         PARAMETER[\"False_Easting\",500000.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",{}.0],\
+         PARAMETER[\"Scale_Factor\",0.9996],PARAMETER[\"Latitude_Of_Origin\",0.0],UNIT[\"Meter\",1.0]]",
+        zone * 6 - 183
+    )
+}
+
+/// The same as OGC spells it, without the authorities, or with the parts' but not the whole's.
+fn ogc(zone: u32, authority: &str) -> String {
+    format!(
+        "PROJCS[\"RDN2008 / UTM zone {zone}N\",\n  GEOGCS[\"RDN2008\",DATUM[\"Rete_Dinamica_Nazionale_2008\",SPHEROID[\"GRS 1980\",6378137,\
+         298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"1132\"]],PRIMEM[\"Greenwich\",0],\
+         UNIT[\"degree\",0.0174532925199433],AUTHORITY[\"EPSG\",\"6706\"]],PROJECTION[\"Transverse_Mercator\"],\
+         PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",{}],PARAMETER[\"scale_factor\",0.9996],\
+         PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],\
+         AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH]{authority}]",
+        zone * 6 - 183
+    )
+}
+
+/// A Shapefile of one point of the invented site.
+fn one_point() -> Vec<u8> {
+    shp(1, &[shp_point(1, EAST + 1.0, NORTH + 2.0, &[])])
+}
+
+fn layer_names(s: &Session, r: &Value) -> Vec<String> {
+    import(s, r).2.dxf().layers.iter().map(|l| l.name.clone()).collect()
+}
+
+/// What is drawn on `layer`, a word for each entity: a line's or a ring's number of points.
+fn on_layer(s: &Session, r: &Value, layer: &str) -> String {
+    let word = |sh: &Shape| match sh {
+        Shape::Polyline { pts, closed } => format!("{}{}", if *closed { "ring" } else { "line" }, pts.len()),
+        sh => crate::cad::kind(sh).to_string(),
+    };
+    let all = &import(s, r).2.dxf().entities;
+    all.iter().filter(|e| e.layer == layer).map(|e| word(&e.shape)).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn every_shape_type_is_read_plain_with_m_and_with_z() {
+    let at = |x: f64, y: f64| [EAST + x, NORTH + y];
+    let pts =
+        [at(0.0, 0.0), at(9.0, 0.0), at(9.0, 5.0), at(0.0, 5.0), at(0.0, 0.0), at(1.0, 1.0), at(1.0, 2.0), at(2.0, 1.0), at(1.0, 1.0)];
+    let z: Vec<f64> = (0..9).map(|i| 100.0 + f64::from(i)).collect();
+    // A measure of "no data" is one below -1e38: a measure is never read.
+    let m = [-1e39; 9];
+    let none: &[&[f64]] = &[];
+    let line = Some(&[0, 5][..]);
+    for (kind, content, drawn, heights) in [
+        (1, shp_point(1, pts[1][0], pts[1][1], &[]), "point circle", None),
+        (21, shp_point(21, pts[1][0], pts[1][1], &[-1e39]), "point circle", None),
+        (11, shp_point(11, pts[1][0], pts[1][1], &[7.5, -1e39]), "point circle", Some((7.5, 7.5))),
+        (11, shp_point(11, pts[1][0], pts[1][1], &[7.5]), "point circle", Some((7.5, 7.5))),
+        (8, shp_parts(8, None, &pts[..2], none), "point circle point circle", None),
+        (28, shp_parts(28, None, &pts[..2], &[&m[..2]]), "point circle point circle", None),
+        (18, shp_parts(18, None, &pts[..2], &[&z[..2], &m[..2]]), "point circle point circle", Some((100.0, 101.0))),
+        (18, shp_parts(18, None, &pts[..2], &[&z[..2]]), "point circle point circle", Some((100.0, 101.0))),
+        (3, shp_parts(3, line, &pts, none), "line5 line4", None),
+        (23, shp_parts(23, line, &pts, &[&m]), "line5 line4", None),
+        (23, shp_parts(23, line, &pts, none), "line5 line4", None),
+        (13, shp_parts(13, line, &pts, &[&z, &m]), "line5 line4", Some((100.0, 108.0))),
+        (13, shp_parts(13, line, &pts, &[&z]), "line5 line4", Some((100.0, 108.0))),
+        (5, shp_parts(5, line, &pts, none), "ring4 ring3", None),
+        (25, shp_parts(25, line, &pts, &[&m]), "ring4 ring3", None),
+        // The point that closes a ring goes, its height with it.
+        (15, shp_parts(15, line, &pts, &[&z, &m]), "ring4 ring3", Some((100.0, 107.0))),
+        (15, shp_parts(15, line, &pts, &[&z]), "ring4 ring3", Some((100.0, 107.0))),
+    ] {
+        let mut s = rdn();
+        let path = shapefile("types", &[("shp", &shp(kind, &[content])), ("prj", esri(32).as_bytes())]);
+        let r = run(&mut s, "import_cad", json!({"path": path, "name": "a"}));
+        assert_eq!(on_layer(&s, &r, "a"), drawn, "{kind}");
+        let e = &r["elevations"];
+        assert_eq!(e["min"].as_f64().zip(e["max"].as_f64()), heights.map(|(a, b)| (a * 1000.0, b * 1000.0)), "{kind}: {r}");
+        let first = points(&s, &r)[0];
+        let w = if drawn == "point circle" { P2(9000.0, 0.0) } else { P2(0.0, 0.0) };
+        assert!(first.dist(w) < 0.01, "{kind}: {first:?}");
+        assert!(r["map"]["left_out"].as_object().unwrap().is_empty(), "{kind}: {r}");
+    }
+}
+
+#[test]
+fn a_shapefile_and_a_geojson_of_the_same_things_give_the_same_drawing() {
+    let at = |x: f64, y: f64, z: f64| [EAST + x, NORTH + y, z];
+    let outer = [at(0.0, 0.0, 5.0), at(0.0, 20.0, 5.0), at(20.0, 20.0, 5.0), at(20.0, 0.0, 5.0), at(0.0, 0.0, 5.0)];
+    let hole = [at(2.0, 2.0, 5.0), at(4.0, 2.0, 5.0), at(4.0, 4.0, 5.0), at(2.0, 2.0, 5.0)];
+    let island = [at(30.0, 0.0, 6.0), at(30.0, 9.0, 7.0), at(39.0, 0.0, 8.0), at(30.0, 0.0, 6.0)];
+    let content = |kind: u32, parts: &[&[[f64; 3]]]| {
+        let all: Vec<[f64; 3]> = parts.concat();
+        let starts: Vec<u32> = parts
+            .iter()
+            .scan(0, |n, p| {
+                let at = *n;
+                *n += p.len() as u32;
+                Some(at)
+            })
+            .collect();
+        let (xy, z): (Vec<[f64; 2]>, Vec<f64>) = all.iter().map(|p| ([p[0], p[1]], p[2])).unzip();
+        shp_parts(kind, Some(&starts), &xy, &[&z])
+    };
+    let table = |rows: &[[&[u8]; 4]]| {
+        let rows: Vec<(bool, &[&[u8]])> = rows.iter().map(|r| (false, &r[..])).collect();
+        dbf(0x57, &[(b"use", b'C', 10, 0), (b"floors", b'N', 6, 0), (b"area", b'N', 9, 2), (b"listed", b'L', 1, 0)], &rows)
+    };
+    let shapes = shp(15, &[content(15, &[&outer, &hole, &island]), content(15, &[&island]), SHP_NULL.to_vec()]);
+    let rows = table(&[[b"housing", b"     3", b"   120.50", b"T"], [b"park", b"     0", b"     5.00", b"F"], [b"park", b"", b"", b"?"]]);
+    let path = shapefile("same", &[("shp", &shapes), ("dbf", &rows), ("prj", esri(32).as_bytes())]);
+    let props =
+        |using: &str, floors: Value, area: Value, listed: Value| json!({"use": using, "floors": floors, "area": area, "listed": listed});
+    let text = collection(
+        Some("EPSG:7791"),
+        vec![
+            feature(props("housing", json!(3), json!(120.5), json!(true)), "MultiPolygon", json!([[outer, hole], [island]])),
+            feature(props("park", json!(0), json!(5.0), json!(false)), "Polygon", json!([island])),
+            json!({"type": "Feature", "properties": props("park", json!(null), json!(null), json!(null)), "geometry": null}),
+        ],
+    );
+    let other = write("same", "plots.geojson", text);
+    for by in [None, Some("use"), Some("floors"), Some("area"), Some("listed")] {
+        let mut s = rdn();
+        let a = run(&mut s, "import_cad", json!({"path": path, "layer_by": by, "name": "m"}));
+        let mut t = rdn();
+        let b = run(&mut t, "import_cad", json!({"path": other, "layer_by": by, "name": "m"}));
+        let (x, y) = (import(&s, &a).2.dxf(), import(&t, &b).2.dxf());
+        assert_eq!((&x.entities, &x.layers), (&y.entities, &y.layers), "{by:?}");
+        assert_eq!(points(&s, &a), points(&t, &b));
+        for key in ["features", "fields", "left_out", "file_crs", "converted", "heights"] {
+            assert_eq!(a["map"][key], b["map"][key], "{by:?} {key}");
+        }
+    }
+}
+
+#[test]
+fn degrees_in_a_shapefile_are_projected() {
+    let mut s = rdn();
+    for (name, datum, spheroid, code) in [
+        ("GCS_WGS_1984", "D_WGS_1984", "\"WGS_1984\",6378137.0,298.257223563", 4326),
+        ("WGS 84", "WGS_1984", "\"WGS 84\",6378137,298.257223563", 4326),
+        ("GCS_ETRS_1989", "D_ETRS_1989", "\"GRS_1980\",6378137.0,298.257222101", 4258),
+        ("GCS_RDN2008", "D_Rete_Dinamica_Nazionale_2008", "\"GRS_1980\",6378137.0,298.257222101", 6706),
+        ("GCS_North_American_1983", "D_North_American_1983", "\"GRS_1980\",6378137.0,298.257222101", 4269),
+        ("GCS_Monte_Mario", "D_Monte_Mario", "\"International_1924\",6378388.0,297.0", 4265),
+    ] {
+        let prj = format!(
+            "GEOGCS[\"{name}\",DATUM[\"{datum}\",SPHEROID[{spheroid}]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]]"
+        );
+        let path = shapefile("degrees", &[("shp", &shp(1, &[shp_point(1, 9.0, 45.0, &[])])), ("prj", prj.as_bytes())]);
+        // Known, and on frames whose degrees aren't WGS 84's.
+        if let Some(name) = [(4265, "Monte Mario"), (4269, "NAD83")].iter().find(|k| k.0 == code).map(|k| k.1) {
+            let e = fails(&mut s, "import_cad", json!({"path": path}));
+            assert!(e.contains(&format!("it is in EPSG:{code} ({name})")), "{e}");
+            continue;
+        }
+        let r = run(&mut s, "import_cad", json!({"path": path}));
+        assert_eq!((r["map"]["file_crs"]["code"].as_u64(), r["map"]["converted"].as_bool()), (Some(code), Some(true)), "{name}: {r}");
+        assert!(points(&s, &r)[0].dist(P2(0.0, 400.226_552)) < 1.0, "{name}");
+        run(&mut s, "undo", json!({}));
+    }
+}
+
+#[test]
+fn a_prj_is_recognised_in_both_spellings() {
+    for (zone, code) in [(32, 7791), (33, 7792), (34, 7793)] {
+        let own = format!(",AUTHORITY[\"EPSG\",\"{code}\"]");
+        let raised =
+            format!("{},VERTCS[\"EGM96\",VDATUM[\"EGM96_Geoid\"],PARAMETER[\"Vertical_Shift\",0.0],UNIT[\"Meter\",1.0]]", esri(zone));
+        for prj in [esri(zone), ogc(zone, ""), ogc(zone, &own), raised, format!("\u{feff}{}\r\n", esri(zone).to_uppercase())] {
+            let mut s = site(code, EAST, NORTH);
+            let path = shapefile("prj", &[("shp", &one_point()), ("prj", prj.as_bytes())]);
+            let r = run(&mut s, "import_cad", json!({"path": path}));
+            assert_eq!((r["map"]["file_crs"]["code"].as_u64(), r["map"]["converted"].as_bool()), (Some(code.into()), Some(false)), "{prj}");
+            assert!(points(&s, &r)[0].dist(P2(1000.0, 2000.0)) < 0.01);
+        }
+    }
+}
+
+#[test]
+fn heights_a_prj_gives_in_feet_are_said() {
+    let shape = shp(11, &[shp_point(11, EAST, NORTH, &[100.0])]);
+    let feet = "\"NAVD88 height (ft)\",%[\"North_American_Vertical_Datum_1988\"],UNIT[\"Foot\",0.3048]]";
+    let own = ogc(32, ",AUTHORITY[\"EPSG\",\"7791\"]");
+    for (prj, said) in [
+        (format!("{},VERTCS[{}", esri(32), feet.replace('%', "VDATUM")), true),
+        (format!("COMPD_CS[\"RDN2008 + NAVD88\",{own},VERT_CS[{}]", feet.replace('%', "VERT_DATUM")), true),
+        (esri(32), false),
+    ] {
+        let mut s = rdn();
+        let r = run(&mut s, "import_cad", json!({"path": shapefile("feet", &[("shp", &shape), ("prj", prj.as_bytes())])}));
+        assert_eq!(r["map"]["file_crs"]["code"], 7791, "{r}");
+        assert_eq!(notes(&r).contains("read as metres, though its .prj gives them in another unit"), said, "{r}");
+    }
+}
+
+#[test]
+fn a_prj_that_isn_t_what_it_is_called_is_refused() {
+    let mut s = rdn();
+    let shape = one_point();
+    let ask = |s: &mut Session, prj: &[u8]| {
+        let path = shapefile("wrong", &[("shp", &shape), ("prj", prj)]);
+        let e = fails(s, "import_cad", json!({"path": path}));
+        assert!(e.contains("give `crs`, as `\"crs\": \"EPSG:7792\"`") && e.len() < 1000, "{e}");
+        // The system given wins, whatever the .prj is.
+        let r = run(s, "import_cad", json!({"path": path, "crs": 7791}));
+        assert_eq!(r["map"]["file_crs"]["code"], 7791);
+        // And the reply says why the .prj wasn't believed, as the refusal did.
+        let why = e.split_once("plots.shp: ").unwrap().1.split_once(": give `crs`").unwrap().0;
+        assert!(notes(&r).contains(&format!("{why}; read in EPSG:7791 (RDN2008 / UTM zone 32N), the `crs` given")), "{r}");
+        run(s, "undo", json!({}));
+        e
+    };
+    for (from, to) in [
+        ("Central_Meridian\",9.0", "Central_Meridian\",10.0"),
+        ("Central_Meridian\",9.0", "Central_Meridian\",1e999"),
+        ("500000.0", "inf"),
+        ("UNIT[\"Meter\",1.0]", "UNIT[\"Meter\",-infinity]"),
+        ("0.9996", "0.9998"),
+        ("500000.0", "1500000.0"),
+        ("False_Northing\",0.0", "False_Northing\",10000000.0"),
+        ("Latitude_Of_Origin\",0.0", "Latitude_Of_Origin\",NaN"),
+        ("298.257222101", "297.0"),
+        ("\"Greenwich\",0.0", "\"Rome\",12.45233333333333"),
+        ("UNIT[\"Meter\",1.0]", "UNIT[\"Foot\",0.3048]"),
+        ("Transverse_Mercator", "Lambert_Conformal_Conic"),
+        ("PARAMETER[\"Central_Meridian\",9.0],", ""),
+        ("GCS_RDN2008\",DATUM[\"D_Rete_Dinamica_Nazionale_2008", "GCS_ETRS_1989\",DATUM[\"D_ETRS_1989"),
+        ("PROJECTION[\"Transverse_Mercator\"],", "PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"Azimuth\",30.0],"),
+    ] {
+        let prj = esri(32);
+        assert!(prj.contains(from), "{from}");
+        let e = ask(&mut s, prj.replacen(from, to, 1).as_bytes());
+        assert!(e.contains("RDN2008_UTM_Zone_32N") && e.contains("EPSG:7791 (RDN2008 / UTM zone 32N)"), "{to}: {e}");
+    }
+    // A code of its own that the rest of it contradicts, one of its parts' only, and one of another authority.
+    let e = ask(&mut s, ogc(32, ",AUTHORITY[\"EPSG\",\"7792\"]").as_bytes());
+    assert!(e.contains("EPSG:7792 (RDN2008 / UTM zone 33N)"), "{e}");
+    let e = ask(&mut s, ogc(32, "").replace("RDN2008 / UTM", "Town").as_bytes());
+    assert!(e.contains("Town zone 32N"), "{e}");
+    ask(&mut s, ogc(32, ",AUTHORITY[\"ESRI\",\"7791\"]").replace("RDN2008 / UTM", "Town").as_bytes());
+    for prj in [&b""[..], b"PROJCS", b"PROJCS[", b"\xff\xfe\x00", b"+proj=utm +zone=32", b"LOCAL_CS[\"Site\",UNIT[\"metre\",1]]", b"]]]["] {
+        ask(&mut s, prj);
+    }
+    ask(&mut s, "PROJCS[".repeat(5000).as_bytes());
+    ask(&mut s, &vec![b' '; 100_000]);
+    // One that names another system than the one given is said.
+    let path = shapefile("wrong", &[("shp", &shape), ("prj", esri(33).as_bytes())]);
+    assert!(notes(&run(&mut s, "import_cad", json!({"path": path, "crs": 7791}))).contains("the file is in EPSG:7792"));
+    assert!(fails(&mut s, "import_cad", json!({"path": path, "name": "b"})).contains("doesn't convert between them"));
+}
+
+#[test]
+fn a_prj_s_other_spellings_of_known_grids() {
+    let gcs = |name: &str, datum: &str, spheroid: &str| {
+        format!("GEOGCS[\"{name}\",DATUM[\"{datum}\",SPHEROID[{spheroid}]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]]")
+    };
+    let grid = |name: &str, base: String, method: &str, params: &[(&str, f64)]| {
+        let params: String = params.iter().map(|(k, v)| format!("PARAMETER[\"{k}\",{v:?}],")).collect();
+        format!("PROJCS[\"{name}\",{base},PROJECTION[\"{method}\"],{params}UNIT[\"Meter\",1.0]]")
+    };
+    let utm =
+        [("False_Easting", 5e5), ("False_Northing", 0.0), ("Central_Meridian", 9.0), ("Scale_Factor", 0.9996), ("Latitude_Of_Origin", 0.0)];
+    let wgs = || gcs("GCS_WGS_1984", "D_WGS_1984", "\"WGS_1984\",6378137.0,298.257223563");
+    let france = [
+        ("False_Easting", 7e5),
+        ("False_Northing", 6.6e6),
+        ("Central_Meridian", 3.0),
+        ("Standard_Parallel_1", 44.0),
+        ("Standard_Parallel_2", 49.0),
+        ("Latitude_Of_Origin", 46.5),
+    ];
+    let britain = [
+        ("False_Easting", 4e5),
+        ("False_Northing", -1e5),
+        ("Central_Meridian", -2.0),
+        ("Scale_Factor", 0.9996012717),
+        ("Latitude_Of_Origin", 49.0),
+    ];
+    let swiss = [
+        ("False_Easting", 2.6e6),
+        ("False_Northing", 1.2e6),
+        ("Scale_Factor", 1.0),
+        ("Azimuth", 90.0),
+        ("Longitude_Of_Center", 7.439583333333333),
+        ("Latitude_Of_Center", 46.95240555555556),
+    ];
+    let italy = [
+        ("False_Easting", 1.5e6),
+        ("False_Northing", 0.0),
+        ("Central_Meridian", 9.0),
+        ("Scale_Factor", 0.9996),
+        ("Latitude_Of_Origin", 0.0),
+    ];
+    for (prj, code) in [
+        (grid("WGS_1984_UTM_Zone_32N", wgs(), "Transverse_Mercator", &utm), 32632),
+        (
+            grid(
+                "ETRS_1989_UTM_Zone_32N",
+                gcs("GCS_ETRS_1989", "D_ETRS_1989", "\"GRS_1980\",6378137.0,298.257222101"),
+                "Transverse_Mercator",
+                &utm,
+            ),
+            25832,
+        ),
+        (
+            grid(
+                "Monte_Mario_Italy_1",
+                gcs("GCS_Monte_Mario", "D_Monte_Mario", "\"International_1924\",6378388.0,297.0"),
+                "Transverse_Mercator",
+                &italy,
+            ),
+            3003,
+        ),
+        (
+            grid(
+                "RGF_1993_Lambert_93",
+                gcs("GCS_RGF_1993", "D_RGF_1993", "\"GRS_1980\",6378137.0,298.257222101"),
+                "Lambert_Conformal_Conic",
+                &france,
+            ),
+            2154,
+        ),
+        (
+            grid(
+                "British_National_Grid",
+                gcs("GCS_OSGB_1936", "D_OSGB_1936", "\"Airy_1830\",6377563.396,299.3249646"),
+                "Transverse_Mercator",
+                &britain,
+            ),
+            27700,
+        ),
+        (
+            grid(
+                "CH1903+_LV95",
+                gcs("GCS_CH1903+", "D_CH1903+", "\"Bessel_1841\",6377397.155,299.1528128"),
+                "Hotine_Oblique_Mercator_Azimuth_Center",
+                &swiss,
+            ),
+            2056,
+        ),
+    ] {
+        assert_eq!(crate::gis::prj::read(&prj), Ok(code), "{prj}");
+    }
+    // Its own name but another's frame.
+    let e = crate::gis::prj::read(&grid("British_National_Grid", wgs(), "Transverse_Mercator", &britain)).unwrap_err();
+    assert!(e.contains("EPSG:27700"), "{e}");
+    // Every plain grid of the dataset is found by its own definition, its codes taken off.
+    let mut seen = 0;
+    for code in (2000..33000u16).step_by(19) {
+        let Some(d) = crs_definitions::from_code(code).filter(|d| d.wkt.starts_with("PROJCS")) else { continue };
+        let bare = without_codes(d.wkt);
+        let found = crate::gis::prj::read(&bare).unwrap_or_else(|e| panic!("{code}: {e}"));
+        assert!(found == u32::from(code) || crate::crs::name(found) == crate::crs::name(code.into()), "{code} read as {found}");
+        assert_eq!(crate::gis::prj::read(d.wkt), Ok(code.into()), "by its code");
+        seen += 1;
+    }
+    assert!(seen > 150, "{seen}");
+}
+
+/// `wkt` without its AUTHORITY parts.
+fn without_codes(wkt: &str) -> String {
+    let mut parts = wkt.split(",AUTHORITY[");
+    let mut out = parts.next().unwrap().to_string();
+    for p in parts {
+        out.push_str(p.split_once(']').unwrap().1);
+    }
+    out
+}
+
+#[test]
+fn a_shapefile_without_a_prj_is_asked_for_its_system() {
+    let mut s = rdn();
+    // Numbers that could be degrees are no system either: a Shapefile has no standard one.
+    for shape in [one_point(), shp(1, &[shp_point(1, 9.0, 45.0, &[])])] {
+        let e = fails(&mut s, "import_cad", json!({"path": shapefile("noprj", &[("shp", &shape)])}));
+        assert!(e.contains("plots.shp") && e.contains("no .prj beside it") && e.contains("give `crs`"), "{e}");
+    }
+    let path = shapefile("noprj", &[("shp", &shp(1, &[shp_point(1, 9.0, 45.0, &[])]))]);
+    let r = run(&mut s, "import_cad", json!({"path": path, "crs": "EPSG:4326"}));
+    assert_eq!(r["map"]["converted"], true, "{r}");
+    assert!(!notes(&r).contains(".prj") && !notes(&r).contains("the `crs` given"), "it says nothing else: {r}");
+}
+
+#[test]
+fn layers_are_named_by_a_field_of_each_type() {
+    let mut s = rdn();
+    let fields: &[(&[u8], u8, u8, u8)] = &[
+        (b"text", b'C', 12, 0),
+        (b"whole", b'N', 8, 0),
+        (b"real", b'N', 9, 3),
+        (b"float", b'F', 20, 11),
+        (b"day", b'D', 8, 0),
+        (b"yes", b'L', 1, 0),
+        (b"memo", b'M', 10, 0),
+    ];
+    let rows: [(bool, &[&[u8]]); 4] = [
+        (false, &[b"  a\\Pb", b"      12", b"    1.500", b" 2.50000000000e+003", b"20260131", b"y", b""]),
+        (false, &[b"12", b"     -12", b"-3.000", b"2500", b"19991231", b"N", b""]),
+        (false, &[b"", b"********", b"", b"", b"00000000", b"?", b""]),
+        (false, &[b"\0\0\0\0\0\0\0\0\0\0\0\0", b"", b"", b"", b"", b" ", b""]),
+    ];
+    let shapes = shp(1, &[1.0, 2.0, 3.0, 4.0].map(|x| shp_point(1, EAST + x, NORTH, &[])));
+    let path = shapefile("fields", &[("shp", &shapes), ("dbf", &dbf(3, fields, &rows)), ("prj", esri(32).as_bytes())]);
+    for (by, want) in [
+        ("text", ["12", "a/Pb", "_none"]),
+        ("whole", ["-12", "12", "_none"]),
+        ("real", ["-3.0", "1.5", "_none"]),
+        ("day", ["1999-12-31", "2026-01-31", "_none"]),
+        ("yes", ["false", "true", "_none"]),
+    ] {
+        let r = run(&mut s, "import_cad", json!({"path": path, "layer_by": by, "name": by, "point_size": 0}));
+        assert_eq!(layer_names(&s, &r), want, "{by}");
+        assert_eq!(on_layer(&s, &r, want[1]), "point");
+        assert_eq!(r["map"]["fields"], json!(["day", "float", "memo", "real", "text", "whole", "yes"]));
+    }
+    let r = run(&mut s, "import_cad", json!({"path": path, "layer_by": "float"}));
+    assert_eq!(layer_names(&s, &r), ["2500", "2500.0", "_none"]);
+    // Names are matched as a GeoJSON's are, whole and with their case; an unknown one is told what there is.
+    for by in ["Text", "tex", "TEXT"] {
+        let e = fails(&mut s, "import_cad", json!({"path": path, "layer_by": by, "name": "x"}));
+        assert!(e.contains(&format!("no feature has a property `{by}`; they have: day, float, memo, real, text, whole, yes")), "{e}");
+    }
+    // A text of more than 255 letters has the rest of its length where a number has its decimals.
+    let mut table = dbf(3, &[(b"long", b'C', 44, 1), (b"k", b'C', 5, 0)], &[]);
+    table.truncate(table.len() - 1);
+    table[4] = 1;
+    table[10..12].copy_from_slice(&306u16.to_le_bytes());
+    table.extend([&b" "[..], &[b'x'; 300], b"after"].concat());
+    let long = shapefile("fields-long", &[("shp", &one_point()), ("dbf", &table), ("prj", esri(32).as_bytes())]);
+    let r = run(&mut s, "import_cad", json!({"path": long, "layer_by": "k", "name": "long"}));
+    assert_eq!(layer_names(&s, &r), ["after"]);
+    let e = fails(&mut s, "import_cad", json!({"path": path, "layer_by": "memo", "name": "x"}));
+    assert!(e.contains("`memo`") && e.contains("text, a number, a date or a logical"), "{e}");
+}
+
+#[test]
+fn a_table_s_accents_survive() {
+    let mut s = rdn();
+    let shapes = shp(1, &[shp_point(1, EAST, NORTH, &[]), shp_point(1, EAST + 5.0, NORTH, &[])]);
+    let prj = esri(32);
+    let mut n = 0;
+    let mut read = |table: &[u8], cpg: Option<&[u8]>| {
+        let mut files: Vec<(&str, &[u8])> = vec![("shp", &shapes), ("dbf", table), ("prj", prj.as_bytes())];
+        files.extend(cpg.map(|c| ("cpg", c)));
+        n += 1;
+        let r = run(&mut s, "import_cad", json!({"path": shapefile("accents", &files), "layer_by": "k", "name": format!("n{n}")}));
+        (layer_names(&s, &r), notes(&r))
+    };
+    let western: &[&[u8]] = &[b"Citt\xe0", b"Per\xf2 \x80"];
+    let utf8: &[&[u8]] = &["Città".as_bytes(), "Però €".as_bytes()];
+    let want = vec!["Città".to_string(), "Però €".to_string()];
+    // What a .cpg says wins over the table's language byte, which wins over a guess.
+    for (table, cpg) in [
+        (names(0x58, western), None),
+        (names(0x03, western), None),
+        (names(0xc9, western), Some(&b"1252"[..])),
+        (names(0, western), Some(b"ANSI 1252")),
+        (names(0, western), Some(b"cp1252\r\n")),
+        (names(0, western), Some(b"ISO-8859-1")),
+        (names(0, western), Some(b"88591")),
+        (names(0x57, utf8), Some(b"UTF-8")),
+        (names(0x57, utf8), Some(b"\xef\xbb\xbfutf8\n")),
+        (names(0, utf8), Some(b"65001")),
+    ] {
+        assert_eq!(read(&table, cpg), (want.clone(), String::new()), "{cpg:?}");
+    }
+    assert_eq!(read(&names(0xc9, &[b"\xcf\xe0\xf0\xea", b"x"]), None).0, ["x", "Парк"], "a Cyrillic table");
+    // Nothing says: UTF-8 when it all is, else Windows-1252, and either is said to be a guess.
+    // What settles it is a .cpg, or, when what is said is a page this can't read, text saved in one it can.
+    let (settles, again) = ("a .cpg file beside it with the encoding's name settles it", "save the Shapefile again with its text in UTF-8");
+    for (table, cpg, page, why, fix) in [
+        (names(0, western), None, "windows-1252", "doesn't say how its text is written", settles),
+        (names(0, utf8), None, "UTF-8", "doesn't say how its text is written", settles),
+        (names(0x57, western), None, "windows-1252", "the code page of the computer that wrote it", settles),
+        (names(0x57, utf8), None, "UTF-8", "the code page of the computer that wrote it", settles),
+        (names(0x6b, western), None, "windows-1252", "language byte 0x6b isn't one this version knows", settles),
+        (names(0, western), Some(&b"klingon"[..]), "windows-1252", "`klingon`", again),
+        (names(0, western), Some(b"850"), "windows-1252", "`850`", again),
+        (names(0, western), Some(b"UTF-16"), "windows-1252", "`UTF-16`", again),
+        (names(0x02, western), None, "windows-1252", "code page 850", again),
+    ] {
+        let (layers, said) = read(&table, cpg);
+        assert_eq!(layers, want);
+        assert!(said.contains("a guess") && said.contains(page) && said.contains(why), "{cpg:?}: {said}");
+        assert!(said.contains(fix) && !(fix == again && said.contains(settles)), "{cpg:?}: {said}");
+    }
+    // Plain letters are the same in all of them: nothing to say.
+    assert_eq!(read(&names(0, &[b"a", b"b"]), None), (vec!["a".into(), "b".into()], String::new()));
+    // Accents only at the end of words, where the first byte of a UTF-8 letter would be.
+    for byte in [0, 0x57] {
+        let (layers, said) = read(&names(byte, &[b"Citt\xe0", b"x"]), None);
+        assert!(layers == ["Città", "x"] && said.contains("windows-1252, a guess"), "{layers:?}: {said}");
+    }
+    // A letter cut in two at the field's end is dropped, not a guess of another page.
+    let long = "à".repeat(11);
+    let (layers, _) = read(&names(0, &[&long.as_bytes()[..20], &[b"b", &long.as_bytes()[..19]].concat()]), None);
+    assert_eq!(layers, [format!("b{}", "à".repeat(9)), "à".repeat(10)]);
+    // Text that isn't what its .cpg says.
+    let (_, said) = read(&names(0, western), Some(b"UTF-8"));
+    assert!(said.contains("isn't UTF-8"), "{said}");
+    // A field's name has accents too.
+    let table = dbf(0x57, &[(b"citt\xe0", b'C', 5, 0)], &[(false, &[b"x"]), (false, &[b"y"])]);
+    let files: &[(&str, &[u8])] = &[("shp", &shapes), ("dbf", &table), ("prj", prj.as_bytes())];
+    let r = run(&mut s, "import_cad", json!({"path": shapefile("accents", files), "layer_by": "città", "name": "field"}));
+    assert_eq!(layer_names(&s, &r), ["x", "y"]);
+}
+
+#[test]
+fn a_null_shape_or_a_deleted_row_moves_no_name() {
+    let mut s = rdn();
+    let at = |x: f64| shp_point(1, EAST + x, NORTH, &[]);
+    let patch = shp_parts(31, Some(&[0]), &[[EAST, NORTH]; 3], &[]);
+    let shapes = shp(1, &[at(1.0), SHP_NULL.to_vec(), at(3.0), patch, at(5.0)]);
+    let rows: [(bool, &[&[u8]]); 5] =
+        [(false, &[b"one"]), (false, &[b"two"]), (true, &[b"three"]), (false, &[b"four"]), (false, &[b"five"])];
+    let table = dbf(3, &[(b"k", b'C', 9, 0)], &rows);
+    let path = shapefile("order", &[("shp", &shapes), ("dbf", &table), ("prj", esri(32).as_bytes())]);
+    let r = run(&mut s, "import_cad", json!({"path": path, "layer_by": "k", "point_size": 0}));
+    let mut at: Vec<(String, f64)> = import(&s, &r)
+        .2
+        .dxf()
+        .entities
+        .iter()
+        .map(|e| (e.layer.clone(), if let Shape::Point(p) = e.shape { (p.0 - EAST).round() } else { 0.0 }))
+        .collect();
+    at.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(at, [("five".to_string(), 5.0), ("one".to_string(), 1.0)]);
+    let left = &r["map"]["left_out"];
+    assert_eq!(left["a feature with no geometry"], 1, "{r}");
+    assert_eq!(
+        (left["a feature whose row is deleted"].as_u64(), left["a MultiPatch, a surface in 3D"].as_u64()),
+        (Some(1), Some(1)),
+        "{r}"
+    );
+    // Deleted without `layer_by` too; a file of nothing else says why it draws nothing.
+    let r = run(&mut s, "import_cad", json!({"path": path, "name": "all", "point_size": 0}));
+    assert_eq!((r["entities"].as_u64(), r["map"]["features"].as_u64()), (Some(2), Some(4)));
+    let path = shapefile("order", &[("shp", &shp(31, &[shp_parts(31, Some(&[0]), &[[1.0, 2.0]], &[])])), ("prj", esri(32).as_bytes())]);
+    let e = fails(&mut s, "import_cad", json!({"path": path, "name": "patch"}));
+    assert!(e.contains("nothing to draw") && e.contains("MultiPatch"), "{e}");
+}
+
+#[test]
+fn records_out_of_order_are_refused() {
+    let mut s = rdn();
+    let numbered = |numbers: [u32; 3]| {
+        let mut f = shp(1, &[1.0, 2.0, 3.0].map(|x| shp_point(1, EAST + x, NORTH, &[])));
+        for (i, n) in numbers.iter().enumerate() {
+            f[100 + 28 * i..][..4].copy_from_slice(&n.to_be_bytes());
+        }
+        shapefile("numbers", &[("shp", &f), ("prj", esri(32).as_bytes())])
+    };
+    // Counted from 1, from 0, or not at all.
+    for numbers in [[1, 2, 3], [0, 1, 2], [0, 0, 0]] {
+        run(&mut s, "import_cad", json!({"path": numbered(numbers), "name": format!("{numbers:?}")}));
+    }
+    // A shape written again at the end, as an editor that didn't pack the file leaves it.
+    for numbers in [[1, 2, 1], [1, 3, 2], [1, 2, u32::MAX]] {
+        let e = fails(&mut s, "import_cad", json!({"path": numbered(numbers), "name": "x"}));
+        assert!(e.contains("out of order") && e.contains("save it again"), "{e}");
+    }
+}
+
+/// The .shx that says where records are: byte and length of the content, each.
+fn shx(entries: &[(usize, usize)]) -> Vec<u8> {
+    let mut f = shp(1, &[]);
+    f[24..28].copy_from_slice(&(50 + 4 * entries.len() as u32).to_be_bytes());
+    for n in entries.iter().flat_map(|(at, long)| [at / 2, long / 2]) {
+        f.extend((n as u32).to_be_bytes());
+    }
+    f
+}
+
+#[test]
+fn a_shapefile_edited_in_place_is_read_by_its_index() {
+    let mut s = rdn();
+    let numbered = |numbers: &[u32], gap: usize| {
+        // `gap` bytes left after the first record, by a shape that was longer before.
+        let mut f = shp(1, &[]);
+        for (i, n) in numbers.iter().enumerate() {
+            f.extend(n.to_be_bytes().into_iter().chain(10u32.to_be_bytes()));
+            f.extend(shp_point(1, EAST + 100.0 * i as f64, NORTH, &[]));
+            f.extend(vec![0x9f; if i == 0 { gap } else { 0 }]);
+        }
+        let words = (f.len() / 2) as u32;
+        f[24..28].copy_from_slice(&words.to_be_bytes());
+        f
+    };
+    let table = names(3, &[b"a", b"b"]);
+    let prj = esri(32);
+    let said = |s: &mut Session, name: &str, f: &[u8], index: &[u8]| {
+        let path = shapefile(name, &[("shp", f), ("shx", index), ("dbf", &table), ("prj", prj.as_bytes())]);
+        let r = run(s, "import_cad", json!({"path": path, "name": name, "layer_by": "k", "point_size": 0}));
+        let mut xs: Vec<i64> = points(s, &r).iter().map(|p| (p.0 / 1000.0).round() as i64).collect();
+        xs.dedup();
+        (xs, layer_names(s, &r), notes(&r))
+    };
+    let xs = |s: &mut Session, name: &str, f: &[u8], index: &[u8]| {
+        let (xs, layers, notes) = said(s, name, f, index);
+        assert_eq!(notes, "");
+        (xs, layers)
+    };
+    let (both, layers) = xs(&mut s, "plain", &numbered(&[1, 2], 0), &shx(&[(100, 20), (128, 20)]));
+    assert_eq!((both.len(), layers.len()), (2, 2));
+    // Bytes no record owns between two of them.
+    let (gap, _, notes) = said(&mut s, "gap", &numbered(&[1, 2], 16), &shx(&[(100, 20), (144, 20)]));
+    assert!(gap == both && notes.contains("16 bytes") && notes.contains(".shx"), "{notes}");
+    // The first shape written again at the end: the index has the new one first, and the old one nowhere.
+    let (again, layers, notes) = said(&mut s, "again", &numbered(&[1, 2, 1], 0), &shx(&[(156, 20), (128, 20)]));
+    assert_eq!((again.len(), layers.len()), (2, 2));
+    assert!(notes.contains("28 bytes"), "{notes}");
+    assert!(again.contains(&(both[0] + 200)) && again.contains(&both[1]) && !again.contains(&both[0]), "{again:?} of {both:?}");
+
+    // An index that isn't this file's is passed over, and the records are read as they lie.
+    for (i, bad) in
+        [shx(&[(100, 20), (130, 20)]), shx(&[(100, 20), (9000, 20)]), shx(&[(100, 24), (128, 20)]), shx(&[(4, 20)]), vec![1; 90]]
+            .iter()
+            .enumerate()
+    {
+        assert_eq!(xs(&mut s, &format!("bad{i}"), &numbered(&[1, 2], 0), bad).0, both);
+    }
+    // Cut or changed at any byte it is one or the other, and nothing worse.
+    let (budget, file, index) = (crate::memory::Budget::none(), numbered(&[1, 2], 0), shx(&[(100, 20), (128, 20)]));
+    let read = |index: &[u8]| {
+        let beside = crate::gis::shapefile::Beside { shx: Some(Ok(index)), ..Default::default() };
+        crate::gis::shapefile::read(&file, &beside, None, &budget)
+    };
+    for n in 0..index.len() {
+        assert_eq!(read(&index[..n]).unwrap().features.len(), 2);
+        for to in [0, 1, 0x7f, 0xff] {
+            let mut bad = index.clone();
+            bad[n] = to;
+            assert!(read(&bad).is_ok_and(|d| d.features.len() <= 2));
+        }
+    }
+    let path = shapefile("lost", &[("shp", &numbered(&[1, 2], 16)), ("prj", prj.as_bytes())]);
+    let e = fails(&mut s, "import_cad", json!({"path": path, "name": "x"}));
+    assert!(e.contains("feature 2") && e.contains(".shx"), "{e}");
+}
+
+#[test]
+fn an_index_older_than_its_file_loses_no_shape() {
+    let mut s = rdn();
+    let f = shp(1, &[0.0, 100.0, 200.0].map(|x| shp_point(1, EAST + x, NORTH, &[])));
+    let (table, prj) = (names(3, &[b"a", b"b", b"c"]), esri(32));
+    let indexes = [
+        ("two", shx(&[(100, 20), (128, 20)])),
+        ("none", shx(&[])),
+        ("thrice", shx(&[(100, 20), (100, 20), (100, 20)])),
+        ("null", shx(&[(100, 20), (0, 0)])),
+        // The second within the first.
+        ("within", shx(&[(100, 20), (108, 20)])),
+    ];
+    for (name, index) in &indexes {
+        let mut files: Vec<(&str, &[u8])> = vec![("shp", &f), ("shx", index), ("prj", prj.as_bytes())];
+        let r = run(&mut s, "import_cad", json!({"path": shapefile("stale", &files), "name": name, "point_size": 0}));
+        assert_eq!((points(&s, &r).len(), notes(&r).contains(".shx")), (3, false), "{name}: {}", notes(&r));
+        files.push(("dbf", &table));
+        let p = json!({"path": shapefile("stale_named", &files), "name": format!("{name} named"), "layer_by": "k", "point_size": 0});
+        let r = run(&mut s, "import_cad", p);
+        assert_eq!((points(&s, &r).len(), layer_names(&s, &r).len(), notes(&r).as_str()), (3, 3, ""), "{name}");
+    }
+}
+
+#[test]
+fn the_files_beside_a_shapefile_are_found_whatever_their_case() {
+    let table = names(3, &[b"lake"]);
+    let prj = esri(32);
+    for exts in [["shp", "DBF", "PRJ"], ["SHP", "dbf", "prj"], ["Shp", "Dbf", "pRj"], ["SHP", "DBF", "PRJ"]] {
+        let mut s = rdn();
+        let path = shapefile("case", &[(exts[0], &one_point()), (exts[1], &table), (exts[2], prj.as_bytes())]);
+        let r = run(&mut s, "import_cad", json!({"path": path, "layer_by": "k"}));
+        assert_eq!((layer_names(&s, &r), notes(&r).as_str()), (vec!["lake".to_string()], ""), "{exts:?}");
+    }
+    let mut s = rdn();
+    // Without its table: said, and an error when a field of it is asked for. So is a folder of its name.
+    let path = shapefile("case", &[("shp", &one_point()), ("prj", prj.as_bytes())]);
+    for folder in [false, true] {
+        if folder {
+            std::fs::create_dir(std::path::Path::new(&path).with_extension("dbf")).unwrap();
+        }
+        let r = run(&mut s, "import_cad", json!({"path": path, "name": format!("t{folder}")}));
+        assert!(notes(&r).contains("no .dbf beside it") && r["map"]["fields"] == json!([]), "{r}");
+        let e = fails(&mut s, "import_cad", json!({"path": path, "layer_by": "k", "name": "x"}));
+        assert!(e.contains("plots.shp") && e.contains("no .dbf beside it") && e.contains("`layer_by`"), "{e}");
+    }
+}
+
+#[test]
+fn a_shapefile_is_refused_on_a_central_folder() {
+    use crate::central::{Replica, folder::Folder};
+    let root = tempfile::tempdir().unwrap();
+    let folder = Folder::create_at(root.path(), (*rdn().model).clone()).unwrap();
+    let mut replica = Replica::join_folder(&folder, "author").unwrap();
+    let path = shapefile("central", &[("shp", &one_point()), ("prj", esri(32).as_bytes())]);
+    for p in [json!({"path": path}), json!({"path": path, "crs": 7791})] {
+        let e = replica.run("import_cad", &p).unwrap_err();
+        assert!(e.contains("central folder") && e.contains(".dbf") && e.contains("GeoJSON"), "{e}");
+    }
+    // A GeoJSON is one file: it comes in.
+    replica.run("import_cad", &json!({"path": write("central", "p.geojson", parcels(Some("EPSG:7791")))})).unwrap();
+}
+
+#[test]
+fn hostile_shapefiles_never_panic() {
+    use crate::gis::shapefile::{Beside, read};
+    let budget = crate::memory::Budget::none();
+    let square: Vec<[f64; 2]> = vec![[0.0, 0.0], [0.0, 9.0], [9.0, 9.0], [0.0, 0.0]];
+    let polygon = |kind| shp_parts(kind, Some(&[0]), &square, &[&[1.0; 4], &[1.0; 4]]);
+    let table = names(3, &[b"a", b"b"]);
+    let prj = esri(32);
+    let whole = shp(15, &[polygon(15), polygon(15)]);
+    let beside = Beside { dbf: Some(Ok(&table)), prj: Some(Ok(prj.as_bytes())), cpg: Some(Ok(b"UTF-8")), shx: None };
+    let good = read(&whole, &beside, Some("k"), &budget).unwrap();
+    assert_eq!(good.features.len(), 2);
+    // Cut at every byte, each of its files; then every byte of each changed.
+    for n in 0..whole.len() {
+        assert!(read(&whole[..n], &beside, Some("k"), &budget).is_err(), "{n} of its {} bytes", whole.len());
+    }
+    for n in 0..table.len() - 1 {
+        let cut = Beside { dbf: Some(Ok(&table[..n])), ..beside };
+        assert!(read(&whole, &cut, Some("k"), &budget).is_err(), "{n} bytes of the table");
+        let said = read(&whole, &cut, None, &budget).unwrap();
+        assert!(!said.notes.is_empty() && said.features.len() == 2, "{n}");
+    }
+    for n in 0..prj.len() {
+        let cut = Beside { prj: Some(Ok(&prj.as_bytes()[..n])), ..beside };
+        assert_eq!(read(&whole, &cut, None, &budget).unwrap().crs, crate::gis::FileCrs::Unknown, "{n}");
+    }
+    for to in [0, 1, 0x7f, 0x80, 0xff] {
+        for n in 0..whole.len() {
+            let mut bad = whole.clone();
+            bad[n] = to;
+            let _ = read(&bad, &beside, Some("k"), &budget);
+        }
+        for n in 0..table.len() {
+            let mut bad = table.clone();
+            bad[n] = to;
+            let _ = read(&whole, &Beside { dbf: Some(Ok(&bad)), ..beside }, Some("k"), &budget);
+        }
+    }
+    for n in 0..prj.len() {
+        let mut bad = prj.clone().into_bytes();
+        bad[n] = [0, b'[', b'"', b'9', 0xff][n % 5];
+        let _ = read(&whole, &Beside { prj: Some(Ok(&bad)), ..beside }, None, &budget);
+    }
+    // Counts that are lies, each refused before any memory is taken for it.
+    let put = |mut c: Vec<u8>, at: usize, n: u32| {
+        c[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        c
+    };
+    let long = |n: usize| shp_parts(3, Some(&[0]), &(0..n).map(|i| [i as f64, 0.0]).collect::<Vec<_>>(), &[]);
+    for (what, content, says) in [
+        ("four billion points", put(polygon(15), 40, u32::MAX), "more points than"),
+        ("four billion parts", put(polygon(15), 36, u32::MAX), "more points than"),
+        ("four billion of a multipoint", put(shp_parts(8, None, &square, &[]), 36, u32::MAX), "more points than"),
+        ("one point too many", put(shp_parts(5, Some(&[0]), &square, &[]), 40, 5), "more points than"),
+        ("a part past the end", put(polygon(15), 44, 5), "a part"),
+        ("a part from the middle", put(polygon(15), 44, 1), "a part"),
+        ("parts backwards", shp_parts(3, Some(&[0, 3, 1]), &square, &[]), "a part"),
+        ("points of no part", shp_parts(3, Some(&[]), &square, &[]), "a part"),
+        ("heights cut", shp_parts(13, Some(&[0]), &square, &[&[1.0; 2]]), "more points than"),
+        ("a point cut", shp_point(1, 1.0, 2.0, &[])[..12].to_vec(), "cut short"),
+        ("a point's height cut", shp_point(11, 1.0, 2.0, &[]), "cut short"),
+        ("a type there isn't", shp_point(99, 1.0, 2.0, &[]), "99"),
+        ("not a number", shp_point(1, f64::NAN, 2.0, &[]), "isn't a number"),
+        ("endless", shp_point(1, f64::INFINITY, 2.0, &[]), "past what a drawing holds"),
+        ("huge", shp_point(1, 1.0, -1e300, &[]), "past what a drawing holds"),
+        ("too high", shp_point(11, 1.0, 1.0, &[1e13]), "past what a drawing holds"),
+        ("too many points", long(MAX_POINTS + 1), "points; clip it to the site"),
+    ] {
+        let e = read(&shp(5, &[content]), &beside, None, &budget).unwrap_err();
+        assert!(e.contains(says) && e.contains("feature 1"), "{what}: {e}");
+    }
+    let e = read(&shp(5, &vec![SHP_NULL.to_vec(); MAX_FEATURES + 1]), &beside, None, &budget).unwrap_err();
+    assert!(e.contains("more than 50000 features"), "{e}");
+    let mut past = shp(5, &[SHP_NULL.to_vec()]);
+    past[104..108].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(read(&past, &beside, None, &budget).unwrap_err().contains("past the end"));
+    for bad in [&b""[..], b"PK\x03\x04", &[0; 200]] {
+        assert!(read(bad, &beside, None, &budget).unwrap_err().contains("isn't a Shapefile"));
+    }
+    // A false count of rows: a table that doesn't go with the shapes names no layer.
+    for count in [0, 1, 3, u32::MAX] {
+        let bad = put(table.clone(), 4, count);
+        let beside = Beside { dbf: Some(Ok(&bad)), ..beside };
+        assert!(read(&whole, &beside, Some("k"), &budget).unwrap_err().contains("rows"), "{count}");
+        assert!(read(&whole, &beside, None, &budget).unwrap().notes.concat().contains("rows"), "{count}");
+    }
+    // Heights that are "no data", or no number, are none, and a line with some of them is drawn without.
+    for none in [-1e39, f64::NAN] {
+        let z = shp(13, &[shp_parts(13, Some(&[0]), &square, &[&[1.0, none, 1.0, 1.0]])]);
+        let data = read(&z, &Beside::default(), None, &budget).unwrap();
+        assert!(!data.heights() && data.left_out.keys().any(|k| k.contains("heights")), "{none}");
+        let z = shp(11, &[shp_point(11, 1.0, 2.0, &[none]), shp_point(11, 1.0, 2.0, &[3.0])]);
+        let data = read(&z, &Beside::default(), None, &budget).unwrap();
+        assert_eq!(data.points().map(|p| p.z).collect::<Vec<_>>(), [None, Some(3.0)], "{none}");
+    }
+    // Through the command: too large with its table, though neither is alone.
+    let mut s = rdn();
+    let mut fat = table.clone();
+    fat.resize(20 << 20, b' ');
+    let mut shape = one_point();
+    shape.resize(20 << 20, 0);
+    let path = shapefile("hostile", &[("shp", &shape), ("dbf", &fat), ("prj", prj.as_bytes())]);
+    let e = fails(&mut s, "import_cad", json!({"path": path}));
+    assert!(e.contains("with its .dbf") && e.contains("clip it to the site"), "{e}");
+}
+
+#[test]
+fn a_shape_cut_at_any_word_is_refused_though_its_lengths_agree() {
+    use crate::gis::shapefile::{Beside, read};
+    let budget = crate::memory::Budget::none();
+    let pts: Vec<[f64; 2]> = vec![[0.0, 0.0], [0.0, 9.0], [9.0, 9.0], [0.0, 0.0], [1.0, 2.0], [1.0, 3.0], [2.0, 2.0], [1.0, 2.0]];
+    let (parts, eight) = (Some(&[0, 4][..]), [1.0; 8]);
+    // Each with how many bytes of it must be there: the measures at the end may be missing.
+    for (kind, content, needed) in [
+        (1, shp_point(1, 1.0, 2.0, &[]), 20),
+        (11, shp_point(11, 1.0, 2.0, &[3.0, 4.0]), 28),
+        (8, shp_parts(8, None, &pts, &[]), 40 + 8 * 16),
+        (18, shp_parts(18, None, &pts, &[&eight, &eight]), 40 + 8 * 16 + 16 + 8 * 8),
+        (3, shp_parts(3, parts, &pts, &[]), 52 + 8 * 16),
+        (5, shp_parts(5, parts, &pts, &[]), 52 + 8 * 16),
+        (25, shp_parts(25, parts, &pts, &[&eight]), 52 + 8 * 16),
+        (15, shp_parts(15, parts, &pts, &[&eight, &eight]), 52 + 8 * 16 + 16 + 8 * 8),
+    ] {
+        for n in (0..=content.len()).step_by(2) {
+            let file = shp(kind, &[content[..n].to_vec()]);
+            match read(&file, &Beside::default(), None, &budget) {
+                Ok(d) => assert!(n >= needed && d.points().count() > 0, "{kind}: {n} bytes are enough"),
+                Err(e) => assert!(n < needed && e.contains("feature 1: ") && !e.contains("end of the file"), "{kind}, {n}: {e}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shp_longer_than_its_header_says_is_noted() {
+    let mut s = rdn();
+    let mut shape = shp(1, &[1.0, 2.0, 3.0].map(|x| shp_point(1, EAST + x, NORTH, &[])));
+    shape[24..28].copy_from_slice(&((100u32 + 28) / 2).to_be_bytes());
+    let path = shapefile("longer", &[("shp", &shape), ("prj", esri(32).as_bytes())]);
+    let r = run(&mut s, "import_cad", json!({"path": path}));
+    assert_eq!(r["map"]["features"], 1);
+    assert!(notes(&r).contains("128 bytes long and has 184: what is past them wasn't read"), "{r}");
+}
+
+#[test]
+fn a_prj_s_code_is_believed_though_its_numbers_are_rounded_otherwise() {
+    use crate::gis::prj::read;
+    // As PROJ writes them: an azimuth of fewer digits, and GRS 80 where the dataset has WGS 84's ellipsoid.
+    let krovak = "PROJCS[\"S-JTSK / Krovak East North\",GEOGCS[\"S-JTSK\",DATUM[\"System_of_the_Unified_Trigonometrical_Cadastral_Network\",\
+                  SPHEROID[\"Bessel 1841\",6377397.155,299.1528128]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]],\
+                  PROJECTION[\"Krovak\"],PARAMETER[\"latitude_of_center\",49.5],PARAMETER[\"longitude_of_center\",24.8333333333333],\
+                  PARAMETER[\"azimuth\",30.2881397527778],PARAMETER[\"pseudo_standard_parallel_1\",78.5],PARAMETER[\"scale_factor\",0.9999],\
+                  PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1],AUTHORITY[\"EPSG\",\"5514\"]]";
+    let igm95 = ogc(32, ",AUTHORITY[\"EPSG\",\"3064\"]").replace("RDN2008", "IGM95").replace("Rete_Dinamica_Nazionale_2008", "IGM95");
+    assert_eq!(read(krovak), Ok(5514));
+    assert_eq!(read(&igm95), Ok(3064));
+    // Past what rounding explains, another's: ten thousandths of a degree, a millimetre in a false easting, an ellipsoid of a century ago.
+    for (text, from, to) in [
+        (krovak, "30.2881397527778", "30.28824"),
+        (&igm95, "500000", "500000.001"),
+        (&igm95, "298.257222101", "298.26"),
+        (&igm95, "\"central_meridian\",9", "\"central_meridian\",1e999"),
+        (&igm95, "\"central_meridian\",9", "\"central_meridian\",inf"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        let e = read(&text.replace(from, to)).unwrap_err();
+        assert!(e.contains("its .prj says it is EPSG:"), "{to}: {e}");
+    }
+}
+
+#[test]
+fn a_prj_s_code_isn_t_believed_without_a_frame() {
+    let e = crate::gis::prj::read(
+        "PROJCS[\"x\",PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"central_meridian\",15],AUTHORITY[\"EPSG\",\"7791\"]]",
+    );
+    assert!(e.as_ref().is_err_and(|e| e.contains("EPSG:7791")), "{e:?}");
+}
+
+#[test]
+fn a_prj_of_a_code_this_doesn_t_know_goes_by_its_name_or_is_asked_for() {
+    let mut s = rdn();
+    let known = ogc(32, ",AUTHORITY[\"EPSG\",\"102100\"]");
+    let r = run(&mut s, "import_cad", json!({"path": shapefile("code", &[("shp", &one_point()), ("prj", known.as_bytes())])}));
+    assert_eq!(r["map"]["file_crs"]["code"], 7791, "{r}");
+    let town = known.replace("RDN2008 / UTM", "Town");
+    let path = shapefile("code", &[("shp", &one_point()), ("prj", town.as_bytes())]);
+    let e = fails(&mut s, "import_cad", json!({"path": path, "name": "x"}));
+    assert!(e.contains("`Town zone 32N`, EPSG:102100") && e.contains("give `crs`"), "{e}");
+    let r = run(&mut s, "import_cad", json!({"path": path, "name": "x", "crs": 7791}));
+    assert!(notes(&r).contains("EPSG:102100") && notes(&r).contains("the `crs` given"), "{r}");
+}
+
+#[test]
+fn a_file_beside_a_shapefile_that_can_t_be_read_stops_only_what_needs_it() {
+    use crate::gis::{
+        FileCrs,
+        shapefile::{Beside, read},
+    };
+    let budget = crate::memory::Budget::none();
+    let (shape, table, prj) = (one_point(), names(0, &[b"Citt\xe0"]), esri(32));
+    let all = Beside { dbf: Some(Ok(&table)), cpg: Some(Ok(b"1252")), prj: Some(Ok(prj.as_bytes())), shx: None };
+    let no = Some(Err("it is locked"));
+    let d = read(&shape, &Beside { dbf: no, ..all }, None, &budget).unwrap();
+    assert!(d.notes.concat().contains("its .dbf can't be read (it is locked)"), "{:?}", d.notes);
+    let e = read(&shape, &Beside { dbf: no, ..all }, Some("k"), &budget).unwrap_err();
+    assert!(e.contains("its .dbf can't be read (it is locked)") && e.contains("`layer_by`"), "{e}");
+    let d = read(&shape, &Beside { prj: no, ..all }, None, &budget).unwrap();
+    assert_eq!((d.crs, d.unnamed.as_deref()), (FileCrs::Unknown, Some("its .prj can't be read (it is locked)")));
+    // The text is then a guess, and there is none to read without a table.
+    let d = read(&shape, &Beside { cpg: no, ..all }, Some("k"), &budget).unwrap();
+    assert!(d.notes.concat().contains("its .cpg can't be read (it is locked)") && d.notes.concat().contains("a guess"), "{:?}", d.notes);
+    let d = read(&shape, &Beside { cpg: no, dbf: None, ..all }, None, &budget).unwrap();
+    assert!(!d.notes.concat().contains(".cpg"), "{:?}", d.notes);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shapefile_comes_in_beside_files_no_one_may_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut s = rdn();
+    let (shape, table, prj) = (one_point(), names(3, &[b"lake"]), esri(32));
+    let path = shapefile("locked", &[("shp", &shape), ("dbf", &table), ("cpg", b"1252"), ("prj", prj.as_bytes())]);
+    for (i, ext) in ["dbf", "cpg", "prj"].into_iter().enumerate() {
+        let side = std::path::Path::new(&path).with_extension(ext);
+        std::fs::set_permissions(&side, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // The superuser may read any file: there is nothing to see then.
+        if std::fs::File::open(&side).is_ok() {
+            return;
+        }
+        let r = run(&mut s, "import_cad", json!({"path": path, "crs": 7791, "name": format!("m{i}")}));
+        assert!(notes(&r).contains(&format!("its .{ext} can't be read (")), "{ext}: {r}");
+        std::fs::set_permissions(&side, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
+#[test]
+fn a_guest_s_shapefile_is_refused_for_what_the_guest_can_t_send() {
+    let mut s = rdn();
+    let shape = crate::commands::base64(&one_point());
+    let map = crate::commands::base64(parcels(Some("EPSG:7791")).as_bytes());
+    let mut bring = |name: &str, bytes: &str, p: Value| {
+        crate::cowork::import_for_guest(&mut s, "Bo", "import_cad", &p, name, bytes, crate::engine::MadeIn::default(), true)
+    };
+    for p in [json!({"path": "/home/bo/plots.SHP"}), json!({"path": "/home/bo/plots.SHP", "crs": 7791, "layer_by": "k"})] {
+        let e = bring("plots.SHP", &shape, p).unwrap_err();
+        assert!(e.contains("plots.SHP") && e.contains("one file") && e.contains(".dbf and .prj") && e.contains("GeoJSON"), "{e}");
+        assert!(!e.contains("beside it"), "{e}");
+    }
+    bring("plots.geojson", &map, json!({"path": "/home/bo/plots.geojson", "layer_by": "use"})).unwrap();
+}

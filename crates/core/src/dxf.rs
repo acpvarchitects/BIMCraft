@@ -416,7 +416,7 @@ fn codepage(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
 
 /// The encoding a code page's name says, where a decoder here has one: the East Asian pages, the Windows ones and the few
 /// others. The DOS pages (437, 850, …) have no decoder here and keep the Latin-1 they always had.
-fn page(name: &str) -> Option<&'static encoding_rs::Encoding> {
+pub(crate) fn page(name: &str) -> Option<&'static encoding_rs::Encoding> {
     use encoding_rs::*;
     Some(match name.to_ascii_uppercase().as_str() {
         "ANSI_874" => WINDOWS_874,
@@ -1329,7 +1329,7 @@ fn de_boor(degree: usize, knots: &[f64], controls: &[(P2, f64)], u: f64) -> Opti
         }
     }
     let [x, y, w] = *d.get(degree)?;
-    (w.abs() > 1e-12).then(|| P2(x / w, y / w))
+    (w.abs() > 1e-12).then_some(P2(x / w, y / w))
 }
 
 /// The colour a multi-line text's formatting sets before its first word (`\C1;` an index, `\c255;` a true colour as

@@ -181,7 +181,8 @@ the desktop wires it in slice 3.
   machine send the file (at most `MAX_IMPORT`, 32 MB) with the command (`import`); the host writes it into a temporary folder of
   its own, runs the command on it as the guest's step and removes the folder (`cowork::import_for_guest`). Only the file's own
   name is kept, of plain characters. A link would point at that folder, so linking stays the host's, and a command that needs files
-  beside the one sent (an OBJ's MTL, a glTF's buffers) finds them missing.
+  beside the one sent (an OBJ's MTL, a glTF's buffers) finds them missing. A Shapefile, whose map system and fields are in files
+  beside it, is refused with that reason.
 
 ## Built: asking to join, and handing the session over (slice 6)
 

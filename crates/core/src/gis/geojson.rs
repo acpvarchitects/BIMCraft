@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use super::{Dataset, Feature, FileCrs, Geometry, MAX_FEATURES, MAX_FIELDS, MAX_NAME, MAX_NESTED, MAX_POINTS, Point, clean};
+use super::{
+    Dataset, Feature, FileCrs, Geometry, MAX_FEATURES, MAX_FIELDS, MAX_NAME, MAX_NESTED, MAX_POINTS, Point, clean, count, line,
+    no_property, ring,
+};
 use crate::dxf::MAX_FILE_COORD;
 use crate::memory::Budget;
 
@@ -41,12 +44,9 @@ pub fn read(text: &str, layer_by: Option<&str>, budget: &Budget) -> Result<Datas
         None => return Err("it isn't GeoJSON: it has no `type`".into()),
     }
     if let Some(by) = layer_by.filter(|_| !r.found) {
-        let names: Vec<&str> = r.fields.iter().take(40).map(String::as_str).collect();
-        let more = if r.fields.len() > names.len() { "…" } else { "" };
-        let there = if names.is_empty() { "none".into() } else { names.join(", ") };
-        return Err(format!("no feature has a property `{by}`; they have: {there}{more}"));
+        return Err(no_property(by, &r.fields));
     }
-    let mut data = Dataset { features, crs: FileCrs::Standard, fields: r.fields, left_out: r.left_out };
+    let mut data = Dataset { features, crs: FileCrs::Standard, fields: r.fields, left_out: r.left_out, notes: Vec::new(), unnamed: None };
     data.crs = match top.get("crs") {
         Some(v) if r.said.is_none_or(|inside| inside == named(v)) => named(v),
         // One part says another system than the file, or than another part.
@@ -92,7 +92,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn left(&mut self, what: &str) {
-        *self.left_out.entry(what.into()).or_default() += 1;
+        count(&mut self.left_out, what);
     }
 
     /// Takes note of the system a feature or a geometry says it is in, as the 2008 specification lets it.
@@ -206,59 +206,19 @@ impl Reader<'_> {
         list(v, "coordinates")?.iter().map(|p| self.position(p)).collect()
     }
 
-    /// A line's points: none when they are all in one place, which draws nothing.
     fn line(&mut self, v: Option<&Value>) -> Result<Option<Vec<Point>>, String> {
-        let mut pts = self.positions(v)?;
-        if !pts.first().is_some_and(|a| pts.iter().any(|b| !same(a, b))) {
-            if !pts.is_empty() {
-                self.left("a line of one point");
-            }
-            return Ok(None);
-        }
-        self.level(&mut pts);
-        Ok(Some(pts))
+        let pts = self.positions(v)?;
+        Ok(line(pts, &mut self.left_out))
     }
 
-    /// A polygon's rings, its outline and its holes, each without the point that closes it.
     fn rings(&mut self, v: Option<&Value>) -> Result<Vec<Vec<Point>>, String> {
         let mut rings = Vec::new();
-        for ring in list(v, "coordinates")? {
-            let mut pts = self.positions(Some(ring))?;
-            let closed = pts.len() > 1 && pts.first().zip(pts.last()).is_some_and(|(a, b)| same(a, b));
-            if closed {
-                pts.pop();
-            }
-            let Some(a) = pts.first() else {
-                self.left("a ring of fewer than 3 different points");
-                continue;
-            };
-            let second = pts.iter().find(|p| !same(a, p));
-            if !second.is_some_and(|b| pts.iter().any(|p| !same(a, p) && !same(b, p))) {
-                self.left("a ring of fewer than 3 different points");
-                continue;
-            }
-            if !closed {
-                self.left("the end of a ring left open (drawn closed)");
-            }
-            self.level(&mut pts);
-            rings.push(pts);
+        for r in list(v, "coordinates")? {
+            let pts = self.positions(Some(r))?;
+            rings.extend(ring(pts, &mut self.left_out));
         }
         Ok(rings)
     }
-
-    /// Takes the heights off a line that has them at some of its points only.
-    fn level(&mut self, pts: &mut [Point]) {
-        let with = pts.iter().filter(|p| p.z.is_some()).count();
-        if with > 0 && with < pts.len() {
-            pts.iter_mut().for_each(|p| p.z = None);
-            self.left("the heights of a line with some missing (drawn without)");
-        }
-    }
-}
-
-/// Whether two points are one in plan.
-fn same(a: &Point, b: &Point) -> bool {
-    a.x == b.x && a.y == b.y
 }
 
 /// The list `v` is.
