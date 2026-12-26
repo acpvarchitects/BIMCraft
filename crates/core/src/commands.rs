@@ -14247,14 +14247,19 @@ fn on_map(c: &str, s: &Session, p: &Value, path: &str) -> Result<OnMap, String> 
     Ok(OnMap { world, named, from, to, projector, notes })
 }
 
-/// The names of those of `plans`, levels and plan views, that are turned on the paper, where an image still stands upright.
+/// The names of those of `plans`, levels and plan views, that a scope box turns on the paper, where an image still stands upright.
+/// One oriented to true north turns only on a turned site, which a picture placed by its world file is refused on.
 fn turned_plans(m: &Model, plans: &[Guid]) -> Vec<String> {
     let name = |g: Guid| match m.elements.id(g).and_then(|id| m.elements.get(id)) {
         Some(Element::PlanView(v)) => v.name.clone(),
         Some(Element::Level(l)) => l.name.clone(),
         _ => g.to_string(),
     };
-    plans.iter().filter(|g| crate::render::view_angle(m, **g).abs() > 1e-6).map(|g| format!("`{}`", name(*g))).collect()
+    plans
+        .iter()
+        .filter(|g| crate::scope_box::crop_turn(m, **g).is_some_and(|a| a.abs() > 1e-6))
+        .map(|g| format!("`{}`", name(*g)))
+        .collect()
 }
 
 fn image(s: &mut Session, p: &Value) -> R {
@@ -14284,15 +14289,6 @@ fn image(s: &mut Session, p: &Value) -> R {
     };
     if shared {
         on_map_params(c, p)?;
-        if let Some(name) = view.and_then(|v| turned_plans(m, &[v]).pop()) {
-            return Err(bad(
-                c,
-                format!(
-                    "{name} is turned on the paper, by its scope box, and a picture is drawn upright there, so it wouldn't lie on the \
-                     map: give a plan that isn't turned, or take the plan off its scope box"
-                ),
-            ));
-        }
     }
     let link = flag(c, p, "link")?;
     let mut at = point_opt(c, p, "at")?.unwrap_or(P2(0.0, 0.0));
@@ -14332,6 +14328,15 @@ fn image(s: &mut Session, p: &Value) -> R {
                          counts them"
                             .into(),
                     );
+                }
+                if let Some(name) = view.and_then(|v| turned_plans(m, &[v]).pop()) {
+                    return Err(bad(
+                        c,
+                        format!(
+                            "{name} is turned on the paper, by its scope box, and a picture is drawn upright there, so it wouldn't lie on the \
+                             map: give a plan that isn't turned, or take the plan off its scope box"
+                        ),
+                    ));
                 }
                 if view.is_none() {
                     let plans: Vec<Guid> =

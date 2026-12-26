@@ -633,6 +633,16 @@ fn an_orthophoto_in_a_plan_turned_on_the_paper_is_refused_and_one_for_the_level_
     assert!(notes(&v).contains("`Wing A plan`") && notes(&v).contains("turned on the paper"), "{v}");
     // One placed by hand is taken there as before.
     run(&mut s, "image", json!({"path": path, "view": plan}));
+
+    // A plan that true north turns, on a turned site, has no scope box to blame: it is the site that is refused.
+    let mut s = placed(json!({"crs": "EPSG:7791", "eastings": EAST * 1000.0, "northings": NORTH * 1000.0, "rotation": 30}));
+    let level = s.model.levels()[0].0;
+    let plan = run(&mut s, "duplicate_view", json!({"view": level, "name": "North"}))["id"].clone();
+    run(&mut s, "graphics", json!({"view": &plan, "orientation": "true_north"}));
+    let mut there = shared(&path);
+    there["view"] = plan;
+    let e = fails(&mut s, there);
+    assert!(!e.contains("scope box") && e.contains("30"), "{e}");
 }
 
 #[test]
