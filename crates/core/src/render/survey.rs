@@ -154,11 +154,14 @@ pub(super) fn plan_legend(d: &mut Drawing, m: &Model, view: Id, drawn: &BTreeSet
     }
 }
 
+/// Where plan `view`'s survey legend stands at `scale` px per mm: two opposite corners of it, in the plan's mm. It reads
+/// upright however the plan is turned, so those lie across from each other on the screen, not along the plan's axes.
 pub(super) fn plan_legend_box(m: &Model, view: Id, scale: f64) -> Option<[P2; 2]> {
     let (fill, corner) = plan_fill(m, view)?;
     let rows = colour_fill::legend(m, "surveyarea", &fill, &super::plan_survey_ids(m, view));
     let (w, h) = size(m, &fill, &rows, 1.0);
-    Some([P2(corner.0, corner.1 - f64::from(h) / scale), P2(corner.0 + f64::from(w) / scale, corner.1)])
+    let across = P2(f64::from(w) / scale, -f64::from(h) / scale);
+    Some([corner, corner + super::turn(across, -super::view_angle(m, view))])
 }
 
 /// Plan `view`'s colour fill of survey areas in force (its template's, where it follows one), and where its legend stands.

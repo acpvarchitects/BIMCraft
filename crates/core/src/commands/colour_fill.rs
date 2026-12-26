@@ -53,7 +53,8 @@ fn default_corner(m: &Model, view: Id, rows: usize) -> P2 {
             if lo.is_finite() { lo } else { P2(0.0, 0.0) }
         }
         Some(Element::Section(_) | Element::Elevation(_) | Element::DetailView(_)) => match crate::render::crop_region(m, view) {
-            Some([lo, hi]) => P2(lo.0, hi.1),
+            // Each is drawn along its own line, a detail's too, whose region counts along its parent's.
+            Some([_, hi]) => P2(0.0, hi.1),
             None => P2(0.0, crate::render::section_heights(m, view)[1] + tall),
         },
         _ => P2(10.0, 10.0),

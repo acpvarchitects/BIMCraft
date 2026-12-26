@@ -3,7 +3,7 @@
 msgid ""
 msgstr "Project-Id-Version: BIMCraft\nLanguage: vi\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
 
-#: crates/core/src/sheet.rs:934
+#: crates/core/src/sheet.rs:965
 msgid "AS INDICATED"
 msgstr "NHƯ GHI CHÚ"
 
@@ -20,7 +20,7 @@ msgstr "Kim thu sét"
 msgid "Approved by"
 msgstr "Người duyệt"
 
-#: crates/core/src/render/survey.rs:185
+#: crates/core/src/render/survey.rs:188
 #: crates/core/src/schedule.rs:355
 #: crates/core/src/schedule.rs:415
 #: crates/core/src/takeoff.rs:322
@@ -72,7 +72,7 @@ msgstr "Danh mục"
 msgid "Ceiling Luminaire"
 msgstr "Đèn trần"
 
-#: crates/core/src/render.rs:6634
+#: crates/core/src/render.rs:6676
 msgid "Ceiling Plan"
 msgstr "Mặt bằng trần"
 
@@ -152,8 +152,8 @@ msgstr "Sao chép"
 msgid "Copy to Clipboard"
 msgstr "Sao chép vào khay nhớ tạm"
 
-#: crates/core/src/render/survey.rs:183
-#: crates/core/src/render/survey.rs:187
+#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:190
 #: crates/core/src/schedule.rs:371
 msgid "Count"
 msgstr "Số lượng"
@@ -170,7 +170,7 @@ msgstr ""
 msgid "Crack Evolution"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:182
+#: crates/core/src/render/survey.rs:185
 #: crates/core/src/schedule.rs:886
 msgid "Crack Length"
 msgstr ""
@@ -195,8 +195,8 @@ msgstr "Gạch chéo lưới"
 msgid "Cut to Clipboard"
 msgstr "Cắt vào khay nhớ tạm"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "DN"
 msgstr "XUỐNG"
 
@@ -346,7 +346,7 @@ msgstr "Dòng điện tính toán (A)"
 msgid "Estimated Demand (VA)"
 msgstr "Công suất tính toán (VA)"
 
-#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:189
 #: crates/core/src/schedule.rs:853
 msgid "Estimated Volume"
 msgstr ""
@@ -596,8 +596,8 @@ msgstr "Tầng"
 msgid "Level Schedule"
 msgstr "Bảng thống kê tầng"
 
-#: crates/core/src/sheet.rs:345
-#: crates/core/src/sheet.rs:358
+#: crates/core/src/sheet.rs:376
+#: crates/core/src/sheet.rs:389
 msgid "Line"
 msgstr ""
 
@@ -689,7 +689,7 @@ msgstr ""
 msgid "Mounting Height"
 msgstr "Chiều cao lắp đặt"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "NOT ENCLOSED"
 msgstr "KHÔNG KHÉP KÍN"
 
@@ -705,14 +705,14 @@ msgstr "Xây mới"
 msgid "No"
 msgstr "Không"
 
-#: crates/core/src/sheet.rs:346
-#: crates/core/src/sheet.rs:359
+#: crates/core/src/sheet.rs:377
+#: crates/core/src/sheet.rs:390
 msgid "No Clip"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:241
-#: crates/core/src/render/survey.rs:196
-#: crates/core/src/render/survey.rs:202
+#: crates/core/src/commands/colour_fill.rs:242
+#: crates/core/src/render/survey.rs:199
+#: crates/core/src/render/survey.rs:205
 msgid "None"
 msgstr ""
 
@@ -857,7 +857,7 @@ msgstr "Mã dự án"
 msgid "Property Line"
 msgstr "Ranh giới khu đất"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "REDUNDANT"
 msgstr "THỪA"
 
@@ -965,7 +965,7 @@ msgstr "Diện tích tiết diện"
 msgid "Sectional"
 msgstr "Cửa trượt trần"
 
-#: crates/core/src/render/survey.rs:207
+#: crates/core/src/render/survey.rs:210
 #: crates/core/src/schedule.rs:851
 #: crates/core/src/schedule.rs:868
 msgid "Severity"
@@ -1170,7 +1170,7 @@ msgstr "Tên bản vẽ"
 msgid "Toposolid"
 msgstr "Khối địa hình"
 
-#: crates/core/src/sheet.rs:866
+#: crates/core/src/sheet.rs:897
 #: crates/core/src/takeoff.rs:326
 msgid "Total"
 msgstr "Tổng"
@@ -1193,8 +1193,8 @@ msgstr "Dòng cắt (AT)"
 msgid "Type"
 msgstr "Kiểu"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "UP"
 msgstr "LÊN"
 

@@ -143,7 +143,10 @@ picture's corner), and fitting the view takes it in (a 3D view fits the model be
 desktop a legend is dragged with Modify in a plan, a section or an elevation, or the 3D view (`ui-egui/src/legend_drag.rs`): a
 press on it holds it, its outline follows the pointer, and letting go runs `colour_fill {view, category, legend}`, one step to
 undo, so the screen, the SVG and the PDF draw it where it was let go. The core says where each legend is drawn and where one
-let go stands (`render::legend_boxes`, `render::legend_at`, `render::legend_corner`). Heritage
+let go stands (`render::legend_boxes`, `render::legend_at`, `render::legend_corner`). A sheet prints the legends of the views it holds, and
+a view exported alone keeps its own; the view's frame on paper makes room for them at the viewport's scale: a plan's
+upright however the plan is turned (`plan_extent_at`), a detail's beside its region (`detail_extent_at`), and a 3D view's
+model beside or under them (`sheet::camera_of`). Heritage
 Parts' theme and rooms' colour on plans could become colour fills of `part` and `room`: the shape is the theme's, by
 category.
 

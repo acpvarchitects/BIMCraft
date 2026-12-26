@@ -2086,11 +2086,16 @@ pub fn plan(m: &Model, level: impl Key, width: u32, height: u32) -> Drawing {
 }
 
 /// What a plan of `level` takes on paper: all it shows, or cropped, its crop region and the grids'
-/// ends at its edges.
+/// ends at its edges; and its survey legend, as big as the plan's own scale makes it.
 pub(crate) fn plan_extent(m: &Model, level: impl Key) -> Vec<P2> {
     let key = m.guid(level);
+    plan_extent_at(m, key, crate::sheet::DENSITY / scale_of(m, key))
+}
+
+/// [`plan_extent`] at `scale` px of paper per mm, which its legend's size goes by: a viewport's.
+pub(crate) fn plan_extent_at(m: &Model, key: Guid, scale: f64) -> Vec<P2> {
     let mut points = match Crop::of(m, key) {
-        None => plan_shows(m, level),
+        None => plan_shows(m, key),
         Some(c) => {
             let lookup = m.lookup();
             let grids = lookup.grids().filter_map(|id| match m.elements.get(id) {
@@ -2101,7 +2106,7 @@ pub(crate) fn plan_extent(m: &Model, level: impl Key) -> Vec<P2> {
         }
     };
     if let Some(view) = m.elements.id(key)
-        && let Some(limits) = survey::plan_legend_box(m, view, crate::sheet::DENSITY / scale_of(m, key))
+        && let Some(limits) = survey::plan_legend_box(m, view, scale)
     {
         points.extend(limits);
     }
@@ -3315,7 +3320,8 @@ pub fn section_picture_and_over_with(
         &fresh
     };
     let picture = section_picture_of_in(m, w, id, view, pixels, tints);
-    let drawing = section_in(m, w, id, view, annotation(m, id, view), scale_of(m, id), picture.as_ref());
+    let mut drawing = section_in(m, w, id, view, annotation(m, id, view), scale_of(m, id), picture.as_ref());
+    section_title(&mut drawing, m, id);
     (picture, drawing)
 }
 
@@ -3591,17 +3597,30 @@ fn section_picture_of_in(m: &Model, w: &SectionWork, id: impl Key, view: View, p
 /// the solids, in poché; its levels, named past its end; the grids it crosses; its notes and spot
 /// elevations; and its name. Cropped, only what lies between its crop's heights.
 pub fn section(m: &Model, id: impl Key, view: View) -> Drawing {
-    section_in(m, &SectionWork::new(m), id, view, annotation(m, id, view), scale_of(m, id), None)
+    let mut d = section_in(m, &SectionWork::new(m), id, view, annotation(m, id, view), scale_of(m, id), None);
+    section_title(&mut d, m, id);
+    d
 }
 
 /// [`section`], over `picture`, which [`section_image`] drew (at `view`'s size or a multiple of it): what its regions keep of
 /// the picture's ink comes from there, instead of from a picture drawn again, which costs as much as the picture does.
 pub fn section_over(m: &Model, id: impl Key, view: View, picture: &Image) -> Drawing {
-    section_in(m, &SectionWork::new(m), id, view, annotation(m, id, view), scale_of(m, id), Some(picture))
+    let mut d = section_in(m, &SectionWork::new(m), id, view, annotation(m, id, view), scale_of(m, id), Some(picture));
+    section_title(&mut d, m, id);
+    d
 }
 
-/// Section or elevation `id` as `section` draws it, its annotation `k` times the size it is laid out at: a sheet's, at
-/// paper size. Its pens are the line weights' at the scale `k` and `view` make, a viewport's.
+/// Section or elevation `id`'s name in `d`, at its bottom left: on the screen and in an image. A sheet titles it under its frame.
+fn section_title(d: &mut Drawing, m: &Model, id: impl Key) {
+    let Some(v) = m.section_geometry(id) else { return };
+    d.own(None);
+    d.part(Part::Projection);
+    let at = (24.0 + font::width(&v.name, 16.0) / 2.0, d.view.height as f32 - 26.0);
+    d.text_turned(&v.name, at, 16.0, 0.0, INK);
+}
+
+/// Section or elevation `id` as `section` draws it but without its name, its annotation `k` times the size it is laid out at:
+/// a sheet's, at paper size. Its pens are the line weights' at the scale `k` and `view` make, a viewport's.
 pub fn section_at(m: &Model, id: impl Key, view: View, k: f32) -> Drawing {
     section_in(m, &SectionWork::new(m), id, view, k, f64::from(k) * sheet::DENSITY / view.scale, None)
 }
@@ -3717,7 +3736,9 @@ impl SectionOverlay {
         if let Some(image) = picture {
             d.picture(m, self.id, image);
         }
-        section_finish_cancellable(m, self.id, d, &self.hiding, cancelled)
+        let mut d = section_finish_cancellable(m, self.id, d, &self.hiding, cancelled)?;
+        section_title(&mut d, m, self.id);
+        Some(d)
     }
 }
 
@@ -4678,7 +4699,7 @@ fn section_finish_cancellable(
         return None;
     }
     let Some(v) = m.section_geometry(id) else { return Some(d) };
-    let (lookup, look, view) = (m.lookup(), Look::of(m, id), d.view);
+    let (lookup, look) = (m.lookup(), Look::of(m, id));
     // Place photos directly over the base picture, beneath cut geometry, datums and face markings.
     for photo in hiding.photos.iter().rev() {
         d.prims.insert(0, photo.clone());
@@ -4759,8 +4780,6 @@ fn section_finish_cancellable(
         m.elements.iter().filter(|(id, e)| crate::graphics::category_of(m, e) == c && look.shows(**id)).map(|(id, _)| *id).collect()
     };
     survey::legends(&mut d, m, id, &|d, p| d.view.px(p), &shown);
-    let at = (24.0 + font::width(&v.name, 16.0) / 2.0, view.height as f32 - 26.0);
-    d.text_turned(&v.name, at, 16.0, 0.0, INK);
     (!cancelled()).then_some(d)
 }
 
@@ -4772,10 +4791,15 @@ pub fn legends_3d(m: &Model, view: Id, width: u32, height: u32) -> Option<Drawin
         return None;
     }
     let mut d = Drawing::new(View { scale: 1.0, cx: 0.0, cy: 0.0, width, height, angle: 0.0 });
+    legends_over(&mut d, m, view);
+    Some(d)
+}
+
+/// [`legends_3d`], drawn into `d`, whose top left corner is the picture's.
+pub(crate) fn legends_over(d: &mut Drawing, m: &Model, view: Id) {
     let shown = |c: &str| crate::commands::colour_fill::drawn(m, view, c);
     let k = sheet::DENSITY as f32;
-    survey::legends(&mut d, m, view, &|_, p| (p.0 as f32 * k, p.1 as f32 * k), &shown);
-    Some(d)
+    survey::legends(d, m, view, &|_, p| (p.0 as f32 * k, p.1 as f32 * k), &shown);
 }
 
 /// Section or elevation `id` through `view`, as a PNG: its picture, and its drawing over it.
@@ -4788,7 +4812,8 @@ pub fn section_png_noted(m: &Model, id: impl Key, view: View) -> Result<(Vec<u8>
     let w = SectionWork::new(m);
     let image = section_picture_in(m, &w, id, view, &[]).ok_or_else(|| format!("{id} is not a section or an elevation"))?;
     let size = tiny_skia::IntSize::from_wh(image.width, image.height).ok_or("the image size is out of range")?;
-    let drawing = section_in(m, &w, id, view, annotation(m, id, view), scale_of(m, id), Some(&image));
+    let mut drawing = section_in(m, &w, id, view, annotation(m, id, view), scale_of(m, id), Some(&image));
+    section_title(&mut drawing, m, id);
     let mut pm = Pixmap::from_vec(image.rgba, size).ok_or("the image size is out of range")?;
     paint(&mut pm, &drawing, Transform::identity(), None);
     Ok((pm.encode_png().map_err(|e| e.to_string())?, drawing.notes))
@@ -5028,6 +5053,23 @@ pub(crate) fn detail_extent(m: &Model, id: impl Key) -> Option<[P2; 2]> {
         Element::DetailView(v) => Some(v.region),
         _ => None,
     }
+}
+
+/// What detail view `id` takes on paper at `scale` px per mm: its region, and the legends it places. A section's or an
+/// elevation's is drawn along its own line, which starts where its region does; `work` is asked for one of those.
+pub(crate) fn detail_extent_at<'a>(m: &Model, id: impl Key, scale: f64, work: impl FnOnce() -> &'a SectionWork) -> Option<Vec<P2>> {
+    let [mut lo, mut hi] = detail_extent(m, id)?;
+    let view = m.elements.id(id)?;
+    if m.plan_level(id).is_some() {
+        return Some([lo, hi].into_iter().chain(survey::plan_legend_box(m, view, scale).into_iter().flatten()).collect());
+    }
+    (lo.0, hi.0) = (0.0, hi.0 - lo.0);
+    let mut points = vec![lo, hi];
+    if crate::graphics::graphics_of(m, view).is_some_and(|g| g.resolved(m).colour_fills.values().any(|f| f.legend.is_some())) {
+        let legends = survey::section_legends(m, work(), view, [lo, hi], &|| false)?;
+        points.extend(survey::legends_box(&legends, scale, 1.0).into_iter().flatten());
+    }
+    Some(points)
 }
 
 /// Detail view `id` fitted into `width` x `height` px: a fragment of a plan, cropped to its region, or of a section or an
