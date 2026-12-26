@@ -414,6 +414,21 @@ Its own dependencies are byteorder (Unlicense OR MIT) and num-traits (MIT OR
 Apache-2.0). The Apache License 2.0's text is in LICENSE-APACHE.
 
 ==============================================================================
+Elevation rasters: tiff
+==============================================================================
+
+The core (bimcraft-core) decodes the strips and tiles of GeoTIFF elevation
+rasters through the tiff crate, unmodified, with its LZW and Deflate decoders
+alone:
+
+  tiff  MIT  TIFF decoding and encoding, by the image-rs developers
+    https://github.com/image-rs/image-tiff
+    https://crates.io/crates/tiff/0.11.3
+
+Its own dependencies are flate2, half and weezl (MIT OR Apache-2.0) and
+quick-error (MIT OR Apache-2.0).
+
+==============================================================================
 The plant library
 ==============================================================================
 

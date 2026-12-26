@@ -225,6 +225,8 @@ pub mod geom;
 mod georef_tests;
 pub mod gis;
 #[cfg(test)]
+mod gis_geotiff_tests;
+#[cfg(test)]
 mod gis_terrain_tests;
 #[cfg(test)]
 mod gis_tests;

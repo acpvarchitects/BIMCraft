@@ -1,6 +1,7 @@
 //! An elevation grid ([map layers](../../../../docs/areas/gis.md#an-elevation-grid)): an ESRI ASCII grid, read by the public
-//! description of the format (ArcGIS's "Esri ASCII raster format"), and the ground its cells make. A height stands at the middle
-//! of its cell, so the ground runs between cells that have one: where four together do. A cell with none is a hole in it.
+//! description of the format (ArcGIS's "Esri ASCII raster format"), and the ground its cells make, or those of a
+//! [`geotiff`](super::geotiff). A height stands at the middle of its cell, so the ground runs between cells that have one: where
+//! four together do. A cell with none is a hole in it.
 //!
 //! The text is read a word at a time, and only the cells of the part asked for are kept, so a file of any size takes no more
 //! memory than its part does.
@@ -183,12 +184,10 @@ impl<R: Read> Reader<R> {
 
     /// The heights after header `h`, every one of them read and those of `part` kept.
     pub fn cells(mut self, h: &Header, part: Part, budget: &Budget) -> Result<Cells, String> {
-        let mut z = vec![f64::NAN; part.cols * part.rows];
-        let mut unsaid = false;
+        let mut kept =
+            Kept::new(h, part, [1.0, 0.0], |mark| format!("When it marks a cell without one, the header says so: `NODATA_value {mark}`"));
         for r in 0..h.rows {
             budget.check()?;
-            // The first row of the file is the northernmost.
-            let row = (h.rows - 1 - r).checked_sub(part.row).filter(|row| *row < part.rows);
             for c in 0..h.cols {
                 if !self.next()? {
                     return Err(format!(
@@ -199,34 +198,61 @@ impl<R: Read> Reader<R> {
                         h.rows * h.cols
                     ));
                 }
-                let at = || format!("row {}, column {}", r + 1, c + 1);
-                let v = number(&self.word).ok_or_else(|| format!("{}: `{}` isn't a number", at(), shown(&self.word)))?;
-                if h.missing(v) {
-                    unsaid |= h.no_data.is_none();
-                    continue;
-                }
-                if !v.is_finite() {
-                    return Err(format!("{}: `{}` isn't a finite number", at(), shown(&self.word)));
-                }
-                if v.abs() > MAX_HEIGHT {
-                    // Whole, to be put in the header as it is.
-                    let text = super::clean(&String::from_utf8_lossy(&self.word), MAX_WORD);
-                    return Err(format!(
-                        "{}: {text} is no ground's height in metres. When it marks a cell without one, the header says so: \
-                         `NODATA_value {text}`",
-                        at()
-                    ));
-                }
-                let col = c.checked_sub(part.col).filter(|col| *col < part.cols);
-                if let Some(kept) = row.zip(col).and_then(|(row, col)| z.get_mut(row * part.cols + col)) {
-                    *kept = v;
-                }
+                let Some(v) = number(&self.word) else {
+                    return Err(format!("row {}, column {}: `{}` isn't a number", r + 1, c + 1, shown(&self.word)));
+                };
+                kept.take((r, c), v, || super::clean(&String::from_utf8_lossy(&self.word), MAX_WORD))?;
             }
         }
         if self.next()? {
             return Err(format!("it has more heights than the {} columns by {} rows its header says", h.cols, h.rows));
         }
-        Ok(Cells { cols: part.cols, rows: part.rows, z, unsaid })
+        Ok(kept.done())
+    }
+}
+
+/// The heights of a part of a grid as they are read, whatever the file: the rows from the north, as it has them.
+pub(super) struct Kept<'a> {
+    header: &'a Header,
+    part: Part,
+    /// What a number is multiplied by, and what is then added, to be metres.
+    metres: [f64; 2],
+    /// What to do about a number that is no height, given it.
+    mark: fn(&str) -> String,
+    z: Vec<f64>,
+    unsaid: bool,
+}
+
+impl<'a> Kept<'a> {
+    pub fn new(header: &'a Header, part: Part, metres: [f64; 2], mark: fn(&str) -> String) -> Kept<'a> {
+        Kept { header, part, metres, mark, z: vec![f64::NAN; part.cols * part.rows], unsaid: false }
+    }
+
+    /// Takes number `v`, at row `r` from the north and column `c`, if it is of the part; one that is no height is refused, `text`
+    /// writing it.
+    pub fn take(&mut self, (r, c): (usize, usize), v: f64, text: impl Fn() -> String) -> Result<(), String> {
+        let (h, part) = (self.header, self.part);
+        if h.missing(v) {
+            self.unsaid |= h.no_data.is_none();
+            return Ok(());
+        }
+        let z = v * self.metres[0] + self.metres[1];
+        if !z.is_finite() || z.abs() > MAX_HEIGHT {
+            // Whole, to be put in the file as it is.
+            let mark = text();
+            let is = if v.is_finite() { "is no ground's height in metres" } else { "isn't a finite number" };
+            return Err(format!("row {}, column {}: {mark} {is}. {}", r + 1, c + 1, (self.mark)(&mark)));
+        }
+        let row = (h.rows - 1 - r).checked_sub(part.row).filter(|row| *row < part.rows);
+        let col = c.checked_sub(part.col).filter(|col| *col < part.cols);
+        if let Some(kept) = row.zip(col).and_then(|(row, col)| self.z.get_mut(row * part.cols + col)) {
+            *kept = z;
+        }
+        Ok(())
+    }
+
+    pub fn done(self) -> Cells {
+        Cells { cols: self.part.cols, rows: self.part.rows, z: self.z, unsaid: self.unsaid }
     }
 }
 

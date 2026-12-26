@@ -10,7 +10,7 @@ use crate::cad::Cad;
 use crate::commands::{absent, bad, flag, hundredth, id_opt, level_param, m2, num, only, point_opt, points, ring, string, type_param};
 use crate::engine::Session;
 use crate::geom::{self, P2};
-use crate::gis::{self, grid};
+use crate::gis::{self, geotiff, grid};
 use crate::model::{Element, Id, MAX_COORD, MAX_MAP, MAX_TOPO_POINTS, Model, Shape, ShapePoint, Toposolid};
 use crate::site::surface::{Line, Options};
 
@@ -255,7 +255,19 @@ pub(crate) fn drop_straight(mut ring: Vec<P2>) -> Vec<P2> {
 enum Source {
     Data(Vec<[f64; 3]>, Vec<Line>),
     /// An elevation grid, and the file it is read from when it isn't given as text.
-    Grid(Box<dyn Read>, Option<String>),
+    Grid(Raster, Option<String>),
+}
+
+/// An elevation grid's file: an ESRI ASCII grid, or a GeoTIFF.
+enum Raster {
+    Text(Box<dyn Read>),
+    Tiff(std::fs::File),
+}
+
+/// One that is being read, what it says of itself known and its heights still to come.
+enum Open {
+    Text(grid::Reader<Box<dyn Read>>),
+    Tiff(Box<geotiff::Reader<std::fs::File>>),
 }
 
 /// The parameters an elevation grid doesn't take, which its map system and its cells answer, and those only it takes.
@@ -279,7 +291,15 @@ fn clip(c: &str, m: &Model, p: &Value) -> Result<Option<Vec<P2>>, String> {
 
 /// The map system a grid's numbers are in, by one rule with the maps' ([`gis::route`]): `given`, else what the .prj beside `path`
 /// says, and the project's own or its grid by another name. Nothing is converted. What was passed over is added to `notes`.
-fn grid_system(site: u32, path: Option<&str>, given: Option<u32>, notes: &mut Vec<String>) -> Result<u32, String> {
+/// `own` is what the file itself says, which neither of the two may contradict, and `heights` metres to the unit it gives its
+/// heights in, if it does: an ESRI ASCII grid has no words for either.
+fn grid_system(
+    site: u32,
+    path: Option<&str>,
+    given: Option<u32>,
+    (own, heights): (Option<&geotiff::System>, Option<f64>),
+    notes: &mut Vec<String>,
+) -> Result<u32, String> {
     let beside = path.and_then(|p| crate::commands::sibling(std::path::Path::new(p), "prj"));
     let mut why = None;
     let mut says = None;
@@ -292,11 +312,43 @@ fn grid_system(site: u32, path: Option<&str>, given: Option<u32>, notes: &mut Ve
                     Ok(code) => says = Some(code),
                     Err(e) => why = Some(e),
                 }
-                if gis::prj::height_unit(&text).is_some_and(|m| (m - 1.0).abs() > 1e-9) {
-                    notes.push("its heights are read as metres, though its .prj gives them in another unit".into());
+                if gis::prj::height_unit(&text).is_some_and(|m| (m - heights.unwrap_or(1.0)).abs() > 1e-9) {
+                    let read = if heights.is_none_or(|m| m == 1.0) { "read as metres" } else { "in the unit it says itself" };
+                    notes.push(format!("its heights are {read}, though its .prj gives them in another unit"));
                 }
             }
             Err(e) => why = Some(format!("the .prj beside it can't be read ({e})")),
+        }
+    }
+    if let Some(geotiff::System::Named(own)) = own {
+        // One system's codes differ by the order its axes are named in, and nothing else.
+        let bare = |code: u32| crate::crs::name(code).map(|n| n.split(" (").next().unwrap_or_default().to_string());
+        let other = |code: &u32| code != own && !(crate::crs::same_grid(*code, *own) && bare(*code) == bare(*own));
+        let own_is = format!("the file itself says it is in {}", gis::spelled(*own));
+        if let Some(given) = given.filter(other) {
+            return Err(format!(
+                "{own_is}, and the `crs` given is {}: leave `crs` out, or, if the file is wrong, save it in its right system in a GIS \
+                 program",
+                gis::spelled(given)
+            ));
+        }
+        if let Some(says) = says.filter(other) {
+            return Err(format!(
+                "{own_is}, and the .prj beside it says {}: find out which is right, and take the .prj away or save the file again in a GIS \
+                 program",
+                gis::spelled(says)
+            ));
+        }
+        if let Some(why) = why {
+            notes.push(format!("{why}; read in {}, which the file itself says", gis::spelled(*own)));
+        }
+        return placed_in(*own, site, notes);
+    }
+    if let Some(geotiff::System::Untold(own)) = own {
+        if let (None, Some(says)) = (given, says) {
+            notes.push(format!("{own}; read in {}, which its .prj says", gis::spelled(says)));
+        } else {
+            why = Some(why.map_or_else(|| own.clone(), |why| format!("{own}, and {why}")));
         }
     }
     let ask = "give `crs`, as `\"crs\": \"EPSG:7792\"`";
@@ -304,9 +356,8 @@ fn grid_system(site: u32, path: Option<&str>, given: Option<u32>, notes: &mut Ve
         (Some(code), ..) | (None, Some(code), _) => code,
         (None, None, Some(why)) => return Err(format!("{why}: {ask}")),
         (None, None, None) => {
-            return Err(format!(
-                "it doesn't say what map system it is in, which this format has no word for, and no .prj beside it does: {ask}"
-            ));
+            let format = if own.is_none() { ", which this format has no word for" } else { "" };
+            return Err(format!("it doesn't say what map system it is in{format}, and no .prj beside it does: {ask}"));
         }
     };
     let read_in = || format!("read in {}, the `crs` given", gis::spelled(from));
@@ -316,6 +367,11 @@ fn grid_system(site: u32, path: Option<&str>, given: Option<u32>, notes: &mut Ve
     if let Some(why) = why {
         notes.push(format!("{why}; {}", read_in()));
     }
+    placed_in(from, site, notes)
+}
+
+/// System `from`, once a grid in it can be placed in a project on `site`.
+fn placed_in(from: u32, site: u32, notes: &mut Vec<String>) -> Result<u32, String> {
     if crate::crs::geographic(from).is_some() {
         return Err(format!(
             "it is in {}, longitude and latitude, and a grid isn't converted: save it in EPSG:{site} in a GIS program",
@@ -339,23 +395,49 @@ struct GridGround {
     /// The site's height, mm.
     zero: f64,
     asked: usize,
+    /// Whether its heights are the file's own numbers, neither scaled nor turned from another unit.
+    plain: bool,
 }
 
 impl GridGround {
     /// Read from `file`, `path` when it is one, inside `clip`, of every `step`th cell, with what to note.
     fn read(
         m: &Model,
-        file: Box<dyn Read>,
+        file: Raster,
         path: Option<&str>,
         (given, step, clip): (Option<u32>, usize, Option<&[P2]>),
         notes: &mut Vec<String>,
     ) -> Result<GridGround, String> {
-        let mut reader = grid::Reader::new(file);
-        let header = reader.header()?;
+        let (header, open) = match file {
+            Raster::Text(file) => {
+                let mut reader = grid::Reader::new(file);
+                (reader.header()?, Open::Text(reader))
+            }
+            Raster::Tiff(file) => {
+                let reader = geotiff::Reader::open(file)?;
+                notes.extend_from_slice(reader.notes());
+                (reader.header(), Open::Tiff(Box::new(reader)))
+            }
+        };
+        // What the file says itself, and how many cells are held at once beside those kept.
+        let (own, heights, block, plain) = match &open {
+            Open::Text(_) => (None, None, 0, true),
+            Open::Tiff(reader) => (Some(&reader.system), reader.unit, reader.block(), reader.plain()),
+        };
         let projector = crate::geo::Projector::of(m)?;
         let site = projector.site();
         let site_crs = crate::crs::code(&site.crs).unwrap_or_default();
-        let file_crs = grid_system(site_crs, path, given, notes)?;
+        let file_crs = grid_system(site_crs, path, given, (own, heights), notes)?;
+        if let Open::Tiff(reader) = &open
+            && let Some(says) = reader.grid_unit
+            && crate::crs::lookup(file_crs).is_ok_and(|own| (own.to_meter - says).abs() > 1e-9)
+        {
+            return Err(format!(
+                "its geo keys count in another unit than {} does, one of {says} m: find out which system it is in, and save it again in a \
+                 GIS program",
+                gis::spelled(file_crs)
+            ));
+        }
         if !crate::crs::east_north(site_crs) {
             return Err(format!(
                 "the project's map system, {}, counts west and south, which a grid can't be placed on yet: put the project on one that \
@@ -364,7 +446,7 @@ impl GridGround {
             ));
         }
         let unit = site.map().map_or(1.0, |i| i.to_meter);
-        if unit != 1.0 {
+        if unit != 1.0 && heights.is_none() {
             notes.push("its heights are read as metres, though its grid is in another unit".into());
         }
 
@@ -400,10 +482,20 @@ impl GridGround {
         if kept > grid::MAX_CELLS {
             return Err(format!("its ground would be of {kept} cells, more than {}: {smaller}", grid::MAX_CELLS));
         }
-        let budget = crate::memory::Budget::start(kept as u64, 16)?.unwrap_or_else(crate::memory::Budget::none);
-        let cells = reader.cells(&header, part, &budget)?;
+        let budget = crate::memory::Budget::start((kept + block) as u64, 16)?.unwrap_or_else(crate::memory::Budget::none);
+        let (cells, unsaid) = match open {
+            Open::Text(reader) => (
+                reader.cells(&header, part, &budget)?,
+                "its header doesn't say what marks a cell without a height: -9999 was taken so, as the format has it",
+            ),
+            Open::Tiff(reader) => {
+                let (cells, note) = reader.cells(part, &budget)?;
+                notes.extend(note);
+                (cells, "it has no NoData value to mark a cell without a height: -9999 was taken so, as an ASCII grid's is")
+            }
+        };
         if cells.unsaid {
-            notes.push("its header doesn't say what marks a cell without a height: -9999 was taken so, as the format has it".into());
+            notes.push(unsaid.into());
         }
         let ring: Option<Vec<P2>> = clip.as_ref().map(|clip| clip.iter().map(|q| frame.from_project(*q)).collect());
         let ground = cells.ground(frame.cell, ring.as_deref(), step)?;
@@ -423,7 +515,7 @@ impl GridGround {
                 ground.blocks
             ));
         }
-        Ok(GridGround { header, cells, zero: site.height, frame, ground, file_crs, site_crs, asked: step })
+        Ok(GridGround { header, cells, zero: site.height, frame, ground, file_crs, site_crs, asked: step, plain })
     }
 
     /// The ground in the project: its outline, its openings and its points, over `base`.
@@ -628,14 +720,16 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
         let path = string(c, p, "file")?.ok_or_else(|| bad(c, "`file` must be a path"))?;
         let failed = |e: std::io::Error| bad(c, format!("{path}: {e}"));
         let mut file = std::fs::File::open(&path).map_err(failed)?;
-        // What it is is in its first word, whatever it is called.
+        // What it is is in its first bytes or its first word, whatever it is called.
         let mut head = Vec::new();
         (&mut file).take(1 << 12).read_to_end(&mut head).map_err(failed)?;
-        let grid = grid::is_grid(&head);
-        let file = std::io::Cursor::new(head).chain(file);
-        if grid {
-            Source::Grid(Box::new(file), Some(path))
+        let (tiff, grid) = (geotiff::is_tiff(&head), grid::is_grid(&head));
+        if tiff {
+            Source::Grid(Raster::Tiff(file), Some(path))
+        } else if grid {
+            Source::Grid(Raster::Text(Box::new(std::io::Cursor::new(head).chain(file))), Some(path))
         } else {
+            let file = std::io::Cursor::new(head).chain(file);
             // Read no more than the cap, whatever the file says its size is: a device, a pipe or a file of /proc says 0 and
             // may never end.
             let mut text = String::new();
@@ -654,7 +748,7 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
             return Err(bad(c, format!("`text` is more than the {MAX_FILE} bytes a points file may be")));
         }
         if grid::is_grid(text.as_bytes()) {
-            Source::Grid(Box::new(std::io::Cursor::new(text)), None)
+            Source::Grid(Raster::Text(Box::new(std::io::Cursor::new(text))), None)
         } else {
             Source::Data(parse_points(&text, order, scale).map_err(|e| bad(c, e))?, Vec::new())
         }
@@ -716,7 +810,7 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
         }
         Source::Data(points, lines) => {
             if let Some(k) = GRID_ONLY.iter().find(|k| !absent(p.get(**k))) {
-                return Err(bad(c, format!("`{k}` is for an elevation grid (an ESRI ASCII grid, .asc)")));
+                return Err(bad(c, format!("`{k}` is for an elevation grid (an ESRI ASCII grid, .asc, or a GeoTIFF)")));
             }
             (surveyed(c, s, p, (points, lines), base, boundary)?, None)
         }
@@ -781,6 +875,7 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
     };
     let (lo, hi) = s.model.toposolid_range(t);
     let point_count = t.shape.points.len();
+    let plain = grid.as_ref().is_none_or(|g| g.plain);
     let grid = grid.take().map(|g| g.told(&s.model, t, &mut notes));
     let mut reply = json!({
         "id": id,
@@ -794,7 +889,7 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
         reply["outliers"] = json!({"count": dropped.len(), "dropped": dropped});
     }
     if on_map {
-        reply["heights"] = json!(gis::HEIGHTS);
+        reply["heights"] = json!(if plain { gis::HEIGHTS } else { "turned to metres from the file's; reference unverified" });
     }
     if let Some(g) = grid {
         reply["grid"] = g;
