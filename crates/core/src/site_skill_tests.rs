@@ -136,6 +136,12 @@ fn made_up_files(dir: &Path) {
     );
     write("ground.xml", ground.as_bytes());
 
+    // A plane that falls to the south, a cell every 5 m, over more than the ground asked for.
+    let cells = |row: u32| (0..40).map(|_| format!("{:.2} ", 119.0 - 0.02 * f64::from(row))).collect::<String>() + "\n";
+    let grid: String = (0..40).map(cells).collect();
+    let head = format!("ncols 40\nnrows 40\nxllcenter {}\nyllcenter {}\ncellsize 5\nNODATA_value -9999\n", e - 100.0, n - 100.0);
+    write("terrain.asc", format!("{head}{grid}").as_bytes());
+
     let contour = |dy: f64, z: f64| feature(json!({}), "LineString", json!([[e - 30.0, n + dy, z], [e + 80.0, n + dy, z]]));
     let contours = vec![contour(-20.0, 118.0), contour(10.0, 118.5), contour(40.0, 119.5)];
     write("contours.geojson", collection(Some("EPSG:25832"), contours).as_bytes());
@@ -202,16 +208,20 @@ fn every_line_of_the_site_skill_runs_and_does_what_it_says() {
     assert_eq!((shown(layers[0], "park", "shown"), shown(layers[1], "park", "shown")), (json!(true), json!(false)));
     assert_eq!((shown(layers[2], "track", "shown"), shown(layers[2], "track", "shown_in_view")), (json!(true), json!(false)));
 
-    // The ground, each way, from 118 to 119.5 m with the site's elevation, 118.5 m, taken off: by the import, or by the offset.
+    // The ground, each way, from 118 to 119.5 m with the site's elevation, 118.5 m, taken off by the import.
     let (told, surface) = (replies(&ran, "landxml_info")[0], &replies(&ran, "landxml_import")[0]["surfaces"][0]);
     assert_eq!(
         (&told["crs"]["epsg"], &surface["category"], &surface["top"]),
         (&json!("25832"), &json!("toposolid"), &json!([-500.0, 1000.0]))
     );
-    let ground = replies(&ran, "toposolid_import")[0];
+    // It says nothing of what its heights are measured from, so the skill has the user asked.
+    says("A LandXML's reply has no `heights`");
+    let landxml = replies(&ran, "landxml_import")[0];
+    assert!(!told.to_string().contains("\"heights\"") && !landxml.to_string().contains("\"heights\""), "{landxml}");
+    let ground = replies(&ran, "Existing ground")[0];
     assert_eq!(
         (&replies(&ran, "@contours =")[0]["elevations"]["count"], &ground["top"]),
-        (&json!(3), &json!([118_000.0, 119_500.0])),
+        (&json!(3), &json!([-500.0, 1000.0])),
         "{ground}"
     );
     let grounds: Vec<(f64, f64)> = [surface, ground]
@@ -222,6 +232,16 @@ fn every_line_of_the_site_skill_runs_and_does_what_it_says() {
         })
         .collect();
     assert!(grounds.iter().all(|(lo, hi)| (lo + 500.0).abs() < 0.1 && (hi - 1000.0).abs() < 0.1), "{grounds:?}");
+
+    // The elevation grid: 70 m by 40 m of it, every cell of it on the ground, its heights unchecked.
+    let grid = replies(&ran, "terrain.asc")[0];
+    assert_eq!((&grid["area_m2"], &grid["grid"]["step"], &grid["grid"]["holes"]), (&json!(2800.0), &json!(1), &json!(0)), "{grid}");
+    assert!(grid["grid"]["largest_error"].as_f64().unwrap() < 0.02 && grid["notes"] == json!([]), "{grid}");
+    let top: Vec<f64> = grid["top"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!(top[0] > -400.0 && top[1] < 500.0 && top[0] < top[1], "{grid}");
+    for r in [grid, ground] {
+        assert_eq!(r["heights"], "as in the file; reference unverified", "{r}");
+    }
 
     // The check: nothing to say, each map where its coordinates put it, the DXF a plain drawing.
     let check = replies(&ran, "severity")[0];
@@ -284,12 +304,33 @@ fn what_the_site_skill_warns_of_is_so() {
     let e = bring(&mut s, "far.geojson", None, mark(9.0, 20.0)).unwrap_err();
     assert!(e.contains(" km from the project's origin"), "{e}");
 
-    // Heights are told as unverified; a points file on a national grid is refused.
+    // Heights are told as unverified; a points file on a national grid lands by its coordinates.
     let r = replies(&ran, "@contours =")[0];
     assert_eq!(r["map"]["heights"], "as in the file; reference unverified", "{r}");
     let points = format!("{EAST},{NORTH},118\n{},{NORTH},118\n{EAST},{},119\n", EAST + 9.0, NORTH + 9.0);
-    let e = s.execute("toposolid_import", &json!({"text": points, "position": "shared"})).unwrap_err();
-    assert!(e.contains("within 1000000000 mm"), "{e}");
+    says("with `position` `shared`: without it the points' middle goes on the origin and their place is lost");
+    let r = s.execute("toposolid_import", &json!({"text": points, "position": "shared"})).unwrap();
+    let Some(Element::Toposolid(t)) = s.model.elements.get(r["id"].as_u64().unwrap()) else { panic!("{r}") };
+    // The known point is the corner of the building the skill put it on.
+    assert!(r["top"] == json!([-500.0, 500.0]) && t.boundary.iter().any(|p| p.dist(crate::geom::P2(12_000.0, 8_000.0)) < 0.01), "{r}");
+    let r = s.execute("toposolid_import", &json!({"text": points})).unwrap();
+    assert_eq!(r["top"], json!([0.0, 1000.0]), "{r}");
+    // A plain drawing's heights stay the project's own.
+    says("It is not taken off a DXF's");
+    let path = crate::cad_tests::file("skill", "survey.dxf", &crate::cad_tests::survey(true));
+    let cad = s.execute("import_cad", &json!({"path": path, "name": "levels"})).unwrap();
+    let r = s.execute("toposolid_import", &json!({"import": cad["id"]})).unwrap();
+    assert_eq!(r["top"], json!([2_881_000.0, 2_885_000.0]), "{r}");
+    // A grid without a .prj is asked for its system; a coarser step is lighter.
+    let grid = dir.path().join("terrain.asc");
+    let e = s.execute("toposolid_import", &json!({"file": grid.to_string_lossy()})).unwrap_err();
+    assert!(e.contains("`crs`"), "{e}");
+    let mut points = |step: u32| {
+        s.execute("toposolid_import", &json!({"file": grid.to_string_lossy(), "crs": 25832, "step": step})).unwrap()["points"]
+            .as_u64()
+            .unwrap()
+    };
+    assert!(points(2) < points(1));
 
     // Another name than the active one's makes a second location, and the project stays where it was.
     let was = s.model.site().clone();

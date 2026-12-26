@@ -1509,25 +1509,31 @@ pub static ALL: &[Command] = &[
         ui_msg!("Create from Import"),
         &[],
         "{file? | text?, order?: xyz|yxz|pnezd|penzd, units?: mm|cm|m|in|ft, position?: center|origin|shared, at?: [x, y], acquire?, \
-         import?, layers?: [name,…], boundary?: [[x,y],…], simplify?, ignore_loops_under?, outliers?: {k?, sigma?}, type?, level?, \
+         import?, layers?: [name,…], boundary?: [[x,y],…] or a property line, crs?, step?, simplify?, ignore_loops_under?, outliers?: {k?, sigma?}, type?, level?, \
          name?} Revit's Toposolid > \
          Create from Import: a toposolid from a survey. \
          From a points file (`file`, a path, or its `text`): a point a line, its numbers apart by commas, semicolons, tabs or \
          spaces, in `order` (x, y, z: `xyz`; a surveyor's point number, northing, easting, elevation and description: `pnezd`), \
          in `units` (m by default); lines that aren't a point (a header, a comment) are left out. Or from placed drawing \
          `import` (a cadimport whose drawing has elevations: `elements` says which layers have them), its points, contours and \
-         breaklines, of `layers` only when given: where the drawing is placed. A points file's `position`: center (the default: \
+         breaklines, of `layers` only when given: where the drawing is placed, at the heights it is drawn at, or, for a drawing made \
+         from a map file, at the map's less the site's. Or from an elevation grid (`file` or `text`: an ESRI ASCII grid, .asc): \
+         placed by its map system, `crs` (`EPSG:7792`), else what a .prj beside the file says, which must be the project's \
+         (`location`), its heights metres less the site's. Cells without a height are holes, `boundary` clips it, `step` takes one \
+         cell in so many each way; it takes only those with type, level and name. A points file's `position`: center (the default: \
          its middle on `at`, the origin unless given, and its lowest point on `level`, its shape kept), origin (its coordinates \
          the project's, moved by `at`) or shared (its coordinates the site's, a survey's: it goes where the active location puts \
          them, turned to match, whichever `level` hosts it; `acquire: true` first sets the location from it, so its middle lands \
-         on the origin and its foot on 0, to the metre). `boundary` is in the project's coordinates. The surface keeps contours and breaklines as \
+         on the origin and its foot on 0, to the metre). `boundary` is in the project's coordinates, or a property line's id. The surface keeps contours and breaklines as \
          edges, `simplify`s contours to within that many mm (50), leaves out closed loops under `ignore_loops_under` m², and \
          says in `notes` what it did with noise (crossing contours, repeated points); it is clipped to `boundary`, else to the \
          points' hull. A survey with more corners than a toposolid holds (19,000) is simplified to fit. `outliers` ({k?, \
          sigma?}, or true) leaves out spikes and holes: a point more than `sigma` (3.0) times its `k` (8) nearest \
          neighbours' median absolute deviation off their median height, unless one of them stands at its own height (a \
          ridge, a kerb); left out or null, every point is kept. Returns id, name, points, area_m2, top and notes; `moved`, \
-         what was added to each point, mm; `acquired`, the location taken; and with `outliers`, {count, dropped: [{at, z, \
+         what was added to each point, mm; `acquired`, the location taken; `heights`, where they are a map's, that nobody checked \
+         what they are measured from; `grid`, an elevation grid's systems, columns, rows, cell (mm), step, holes, cells on the \
+         ground and largest_error, how far the furthest of them is off it, mm (at largest_error_at); and with `outliers`, {count, dropped: [{at, z, \
          median}]}",
         crate::site::import::toposolid_import,
         Files::Read,
@@ -14283,7 +14289,7 @@ fn held_map(m: &Model, p: &Value, name: &str, cad: &Cad) -> Result<Option<(Vec<S
 }
 
 /// The file beside `path` of the same name and extension `ext`, whatever its case: the way `path`'s own is written first.
-fn sibling(path: &Path, ext: &str) -> Option<PathBuf> {
+pub(crate) fn sibling(path: &Path, ext: &str) -> Option<PathBuf> {
     let upper = path.extension().is_some_and(|e| e.to_string_lossy().chars().all(char::is_uppercase));
     let (first, second) = if upper { (ext.to_uppercase(), ext.to_string()) } else { (ext.to_string(), ext.to_uppercase()) };
     if let Some(found) = [first, second].iter().map(|e| path.with_extension(e)).find(|p| p.is_file()) {

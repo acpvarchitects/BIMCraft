@@ -357,7 +357,7 @@ pub fn build(points: &[[f64; 3]], lines: &[Line], options: &Options) -> Result<S
 }
 
 /// A boundary checked: at least three corners, finite, with an area, and not crossing itself.
-fn checked_boundary(boundary: &[P2]) -> Result<Vec<P2>, String> {
+pub(crate) fn checked_boundary(boundary: &[P2]) -> Result<Vec<P2>, String> {
     let mut ring: Vec<P2> = Vec::with_capacity(boundary.len());
     for &p in boundary {
         check_point(p, 0.0)?;

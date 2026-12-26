@@ -5,11 +5,13 @@ use serde_json::{Value, json};
 
 use crate::commands::{bad, id_opt, num, only};
 use crate::engine::Session;
+use crate::geom::P2;
 use crate::model::{Element, Model, Shape, TOL, Toposolid};
 use crate::triangulation;
 
 /// Toposolid `t`'s shape with `keep` (0 to 1) of its points: those whose height strays least from the plane fitted through
-/// their neighbours are let go first; a point a split line ends at is always kept, and so is every split line.
+/// their neighbours are let go first; a point a split line ends at is always kept, and so is every split line, and so is a
+/// point at a corner of its outline or of an opening, where the ground would fall to its level without one.
 pub fn simplified(m: &Model, t: &Toposolid, keep: f64) -> Result<Shape, String> {
     if !keep.is_finite() || keep <= 0.0 || keep > 1.0 {
         return Err(format!("`keep` must be more than 0 and at most 1, got {keep}"));
@@ -20,14 +22,16 @@ pub fn simplified(m: &Model, t: &Toposolid, keep: f64) -> Result<Shape, String> 
     }
     let _ = m;
     let n = points.len();
-    let forced: Vec<bool> = points.iter().map(|p| t.shape.lines.iter().any(|l| p.at.dist(l.a) <= TOL || p.at.dist(l.b) <= TOL)).collect();
+    let corners: Vec<P2> = t.boundary.iter().chain(t.openings.iter().flatten()).copied().collect();
+    let ends = |p: P2| t.shape.lines.iter().any(|l| p.dist(l.a) <= TOL || p.dist(l.b) <= TOL);
+    let forced: Vec<bool> = points.iter().map(|p| ends(p.at) || corners.iter().any(|q| p.at.dist(*q) <= TOL)).collect();
     let forced_count = forced.iter().filter(|&&f| f).count();
     let target = ((n as f64) * keep).round().clamp(0.0, n as f64) as usize;
     let target = target.max(forced_count).min(n);
 
     let ats: Vec<_> = points.iter().map(|p| p.at).collect();
     let lines: Vec<_> = t.shape.lines.iter().map(|l| (l.a, l.b)).collect();
-    let tri = triangulation::constrained(&t.boundary, &[], &ats, &lines)?;
+    let tri = triangulation::constrained(&t.boundary, &t.openings, &ats, &lines)?;
 
     // Which corner each shape point is, and each corner's height (0 for a boundary corner with no shape point).
     let mut corner_of = vec![None; n];
@@ -35,12 +39,12 @@ pub fn simplified(m: &Model, t: &Toposolid, keep: f64) -> Result<Shape, String> 
     let mut has_point = vec![false; tri.points.len()];
     // The triangulation's corners by where they are, on a grid of TOL: each point's found in its cell or one beside it,
     // never by a search through them all (a survey has thousands).
-    let cell = |q: crate::geom::P2| ((q.0 / TOL).round() as i64, (q.1 / TOL).round() as i64);
+    let cell = |q: P2| ((q.0 / TOL).round() as i64, (q.1 / TOL).round() as i64);
     let mut corners: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::with_capacity(tri.points.len());
     for (c, q) in tri.points.iter().enumerate() {
         corners.entry(cell(*q)).or_insert(c);
     }
-    let corner = |q: crate::geom::P2| {
+    let corner = |q: P2| {
         let (x, y) = cell(q);
         (-1..=1)
             .flat_map(|dx| (-1..=1).map(move |dy| (x + dx, y + dy)))

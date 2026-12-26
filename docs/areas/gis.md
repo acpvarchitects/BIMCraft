@@ -21,13 +21,15 @@ An agent sets up a site and brings its maps in by the skill
 - `gis/geojson.rs`: GeoJSON into a `Dataset`. `gis/drawing.rs`: a `Dataset` as a DXF.
 - `gis/shapefile.rs`: a Shapefile's .shp, with the files beside it (`Beside`), into a `Dataset`; `gis/dbf.rs`: its table and how
   the text of it is written; `gis/prj.rs`: the EPSG code of its .prj. What both readers do to a line and a ring is in `gis.rs`.
+- `gis/grid.rs`: an ESRI ASCII grid (`Reader`: its `Header`, then its `Cells`), where it lies (`Frame`) and the ground its cells
+  make (`Ground`), for `toposolid_import` (`site/import.rs`, `GridGround`).
 - `gis/check.rs`: a project's setup and its drawings held against rules, for `coordinates` with `check`.
 - `crs.rs`: `same_grid`, `geographic`, `on_wgs84`, `framed`, `is_wgs84` and `east_north`, which read EPSG's proj strings, and
   `wkt`, its well-known text.
 - `commands.rs`: `map_file` (a file to a drawing), `map_data` (its bytes, and those beside a .shp, read), `held_map` (one placed again) and `map_params`, called from `import_cad`.
   `read_dxf_file` doesn't know maps, so `title_block` and `reload_cad` still refuse one.
 
-All of it is pure and offline: a map comes from a file.
+All of it is pure and offline: a map comes from a file. The tests are `gis_tests.rs`, and `gis_terrain_tests.rs` for terrain.
 
 ## Parameters
 
@@ -116,6 +118,55 @@ a GeoJSON.
 Heights are never converted. The reply gives them as the file has them (`elevations`, and `map.heights` says their reference is
 unverified); a standard GeoJSON's are metres from the WGS 84 ellipsoid, not above sea level. In plan they change nothing.
 `cad_query` and a toposolid made from the map read them the same way (`gis::rise`): metres, whatever the scale of the site's grid.
+
+A **toposolid made from a map** (`toposolid_import {"import": id}`) has the height of the site as it is now taken off them, as a points
+file placed by shared coordinates has, so ground at 120 m on a site whose zero is at 118 m stands at 2 m. Its reply says the same of
+their reference (`heights`). Only a drawing with a map's first line is read so. **Any other drawing, a DXF or a DWG placed by shared
+coordinates too, keeps the heights it is drawn at**: its file doesn't say what they are measured from.
+
+## An elevation grid
+
+`toposolid_import` makes ground of an ESRI ASCII grid, `file` or its `text`: the form most terrain models can be saved in.
+
+```
+toposolid_import {"file": "terrain.asc", "crs": "EPSG:25832", "boundary": 100034, "step": 2}
+```
+
+It is read by the format's public description (ArcGIS, *Esri ASCII raster format*) and known by its first word, `ncols` or another of its
+header's, not by its name, since points files are called .asc too. The header's keys may come in any order and case, the heights in
+lines of any length, the northernmost row first.
+
+- **Its place.** `xllcorner` and `yllcorner` are the outer corner of the lower left cell, `xllcenter` and `yllcenter` its middle, half a
+  cell in; a height stands at the middle of its cell. The file names no map system: `crs` gives it, else a .prj of the same name
+  beside a `file`. Neither, or a .prj that can't be told, is refused, asking for `crs`. Then rules 1, 2 and 4 of
+  [Coordinates](#coordinates) hold. Longitude and latitude are refused too: a grid isn't converted. The numbers are the map
+  system's unit, the heights metres.
+- **Heights**: less the site's, as above.
+- **Cells without a height** are holes, never height zero: those with the number the header gives as `NODATA_value`, or, when it gives
+  none, the format's own -9999, which a note then says. A number that isn't finite, or is over 9 km up or down, is refused with its
+  row and column: it is a mark the header doesn't give.
+- **Ground is where four cells together have a height**, so it runs from the middle of one to the middle of the next and stops round
+  a hole. A hole is an opening of the toposolid, or a bay in its outline at the edge. Two that meet at a corner are made one, and one
+  whose corner the boundary passes through is joined to what is outside: ground may not touch itself, so it stops a cell short. Where
+  holes part the ground, the largest piece is kept and a note says how much was left out. Past 4,000 edges they are drawn to 2, 4 or
+  more cells, never into a hole, and a note says so.
+- **`boundary`**, an outline in the project's coordinates or the id of a property line, clips it exactly: the heights along the cut are
+  worked out between the four cells round each place. What of the boundary has no height is told in a note.
+- **`step`** takes one cell in so many each way, the edges and holes as they were. More are passed over when a toposolid couldn't hold
+  them: first by a wider step, to the 20,000 points a triangulation takes, then, when more than 19,000 are left, by
+  [Simplify](site.md#simplify). A step is a whole number, so just past the limit it is 2 and only a quarter of the cells is kept, some
+  5,000: a `boundary` a little smaller keeps them all.
+
+`position`, `at`, `acquire`, `order`, `units`, `layers`, `simplify`, `ignore_loops_under` and `outliers` are for other sources and are
+refused, but `position: shared`, which it is anyway.
+
+The reply has `grid`: its systems, `columns`, `rows`, `cell` (mm in the project), the `step` taken, `holes`, `cells`, how many of those read
+stand on the ground, and `largest_error`, how far the furthest of them lies above or below it, mm, with `largest_error_at`. That is measured
+on the ground as the model has it, against every cell read, those passed over too.
+
+A file is up to 256 MB and is read a word at a time, only the cells round `boundary` kept: up to 16 million, over 10 km at most. A `file` is
+read where the command's others are: not on a central folder, in a dry run, by the assistant or by a Co-Work guest. A plugin needs
+the `files` permission. The .prj is only looked for beside a `file`.
 
 ## What is drawn
 
@@ -224,6 +275,7 @@ a slash, so a value can't add an entity.
 
 ## Not yet
 
+Elevation grids in the desktop's Create from Import, whose box sends what only a points file takes; GeoTIFF and other rasters.
 Linking a map and reading it again; its attributes in `cad_query`; labels; conversion between projected systems; other formats
 (GeoPackage, a zipped Shapefile);
 map layers in 3D and in IFC, which imports aren't in either; a box for it in the desktop.

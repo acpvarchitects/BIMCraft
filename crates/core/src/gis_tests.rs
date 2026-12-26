@@ -13,12 +13,12 @@ use crate::gis::{Header, MAX_FEATURES, MAX_MARKS, MAX_POINTS};
 use crate::model::{CadImport, Element, Id, cad_place};
 use crate::render::{self, Rgb};
 
-fn run(s: &mut Session, id: &str, p: Value) -> Value {
+pub(crate) fn run(s: &mut Session, id: &str, p: Value) -> Value {
     s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"))
 }
 
 /// The error a command is refused with, the model as it was.
-fn fails(s: &mut Session, id: &str, p: Value) -> String {
+pub(crate) fn fails(s: &mut Session, id: &str, p: Value) -> String {
     let before = s.model.to_json().unwrap();
     match s.execute(id, &p) {
         Ok(v) => panic!("{id} {p} was taken: {v}"),
@@ -35,7 +35,7 @@ fn dir(test: &str) -> PathBuf {
     dir
 }
 
-fn write(test: &str, name: &str, text: impl AsRef<[u8]>) -> String {
+pub(crate) fn write(test: &str, name: &str, text: impl AsRef<[u8]>) -> String {
     let path = dir(test).join(name);
     std::fs::write(&path, text).unwrap();
     path.to_string_lossy().into_owned()
@@ -46,7 +46,7 @@ fn site(code: u32, east: f64, north: f64) -> Session {
     placed(json!({"crs": format!("EPSG:{code}"), "eastings": east * 1000.0, "northings": north * 1000.0}))
 }
 
-fn placed(georeference: Value) -> Session {
+pub(crate) fn placed(georeference: Value) -> Session {
     let mut s = Session::new();
     run(&mut s, "georeference", georeference);
     s
@@ -103,7 +103,7 @@ fn points(s: &Session, r: &Value) -> Vec<P2> {
     cad.dxf().entities.iter().flat_map(|e| each(&e.shape)).map(at).collect()
 }
 
-fn notes(r: &Value) -> String {
+pub(crate) fn notes(r: &Value) -> String {
     r["notes"].as_array().map_or(String::new(), |a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))
 }
 
