@@ -520,7 +520,7 @@ impl Cells {
             .filter(|(_, _, w)| *w > 0.0)
             .filter_map(|(c, r, w)| self.at(*c, *r).map(|z| (z * w, *w)))
             .fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
-        (weight > 0.0).then(|| sum / weight)
+        (weight > 0.0).then_some(sum / weight)
     }
 
     /// The cells in blocks of `size`, each whole when every cell in it and round its edge has a height. `empty` is how many
