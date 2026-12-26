@@ -409,6 +409,8 @@ pub mod shared;
 mod shared_parameter_tests;
 pub mod shared_parameters;
 pub mod sheet;
+#[cfg(test)]
+mod sheet_view_tests;
 pub mod shell;
 #[cfg(test)]
 mod shell_tests;

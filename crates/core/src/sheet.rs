@@ -12,7 +12,7 @@ use bimcraft_i18n::msg;
 use crate::geom::P2;
 use crate::graphics::{self, Look};
 use crate::language::Language;
-use crate::model::{Element, Guid, Id, Key, Model, Schedule, Viewport};
+use crate::model::{Element, Guid, Id, Key, Model, Schedule, View3D, Viewport};
 use crate::pen::Pen;
 use crate::render::{self, Drawing, PAPER, Part, Prim, Rgb, View};
 use crate::{font, schedule, table, view3d};
@@ -61,11 +61,14 @@ fn framing_in(m: &Model, work: &Work, view: impl Key, scale: f64) -> Option<View
     let angle = render::view_angle(m, view);
     let pts: Vec<P2> = match m.elements.get(view)? {
         // A plan turned to true north takes the paper it turned takes: its points as they lie on the sheet.
-        Element::Level(_) | Element::PlanView(_) => render::plan_extent(m, view).into_iter().map(|p| turn(p, angle)).collect(),
+        Element::Level(_) | Element::PlanView(_) => render::plan_extent_at(m, view, k).into_iter().map(|p| turn(p, angle)).collect(),
         Element::Section(_) | Element::Elevation(_) => {
             render::section_extent(m, work.get_or_init(|| render::SectionWork::new(m)), view, k, 1.0)?.to_vec()
         }
-        Element::DetailView(_) => render::detail_extent(m, view)?.into_iter().map(|p| turn(p, angle)).collect(),
+        Element::DetailView(_) => {
+            let points = render::detail_extent_at(m, view, k, || work.get_or_init(|| render::SectionWork::new(m)))?;
+            points.into_iter().map(|p| turn(p, angle)).collect()
+        }
         Element::Schedule(sc) => {
             let (width, height) = table_size(&sc.name, &table_of(m, m.elements.id(view), sc));
             return Some(View { angle: 0.0, scale: 1.0, cx: 0.0, cy: 0.0, width, height });
@@ -80,7 +83,7 @@ fn framing_in(m: &Model, work: &Work, view: impl Key, scale: f64) -> Option<View
             return Some(View { angle: 0.0, scale: k, cx: 0.0, cy: 0.0, width, height });
         }
         Element::View3D(v) => {
-            let cam = view3d::camera_of(m, v, k, ROOM * DENSITY, &Look::of(m, view));
+            let cam = camera_of(m, v, k, &Look::of(m, view));
             return Some(View { angle: 0.0, scale: k, cx: 0.0, cy: 0.0, width: cam.width, height: cam.height });
         }
         _ => return None,
@@ -92,6 +95,34 @@ fn framing_in(m: &Model, work: &Work, view: impl Key, scale: f64) -> Option<View
     let side = |d: f64| ((d * k + 2.0 * ROOM * DENSITY).ceil().clamp(1.0, f64::from(u32::MAX))) as u32;
     let c = turn(P2((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0), -angle);
     Some(View { angle, scale: k, cx: c.0, cy: c.1, width: side(hi.0 - lo.0), height: side(hi.1 - lo.1) })
+}
+
+/// How 3D view `v` looks at the model on paper, `scale` px per mm: `ROOM` mm around the model, and clear of the legends in the
+/// picture's top left corner, beside them or under them, whichever takes less paper. A perspective is the user's own framing:
+/// its legends go over it, on a picture no smaller than they are.
+fn camera_of(m: &Model, v: &View3D, scale: f64, look: &Look) -> view3d::Camera {
+    let room = ROOM * DENSITY;
+    let mut cam = view3d::camera_of(m, v, scale, room, look);
+    let (right, down) = look.legend_room();
+    if right <= 0.0 || down <= 0.0 {
+        return cam;
+    }
+    let side = |d: f64| d.ceil().clamp(1.0, f64::from(view3d::MAX_SIDE)) as u32;
+    let (w, h) = (f64::from(cam.width), f64::from(cam.height));
+    let (wide, tall) = (w.max(right + room), h.max(down + room));
+    if v.lens().is_some() {
+        let (width, height) = (side(wide), side(tall));
+        return view3d::placed_camera(v, width, height).unwrap_or(view3d::Camera { width, height, ..cam });
+    }
+    let (beside, under) = ((w + right, tall), (wide, h + down));
+    let ((w, h), (dx, dy)) =
+        if beside.0 * beside.1 <= under.0 * under.1 { (beside, (right / 2.0, 0.0)) } else { (under, (0.0, down / 2.0)) };
+    (cam.width, cam.height) = (side(w), side(h));
+    let (_, x, y) = cam.axes();
+    for (i, t) in cam.target.iter_mut().enumerate() {
+        *t += (y[i] * dy - x[i] * dx) / cam.scale;
+    }
+    cam
 }
 
 /// `p` turned `angle` degrees counter-clockwise about the origin.
@@ -1012,7 +1043,7 @@ fn view_into(
         }
         Some(Element::View3D(v)) => {
             let look = Look::of(m, id);
-            let cam = view3d::camera_of(m, v, view.scale, ROOM * DENSITY, &look);
+            let cam = camera_of(m, v, view.scale, &look);
             let mut img = scene.get_or_insert_with(|| view3d::Scene::new(m)).render_in(&cam, &[], &look);
             // What its section box cuts, filled.
             if look.section_box().is_some() {
@@ -1025,6 +1056,10 @@ fn view_into(
                 inner.own(Some(mk.owner));
                 inner.push(Prim::Line { pts: mk.pts, width: mk.width, color: mk.color, dash: None, closed: false });
             }
+            // And its legends over those.
+            if let Some(view) = m.elements.id(id) {
+                render::legends_over(&mut inner, m, view);
+            }
             inner
         }
         _ => return None,
@@ -1034,13 +1069,13 @@ fn view_into(
             d.notes.push(note);
         }
     }
-    // Its own title, owned by no element, gives way to the viewport's.
+    // All of it: what no element draws too (its legends, the photos on its faces, a hidden door's opening).
     for ((prim, owner), part) in inner.prims.into_iter().zip(inner.owners).zip(inner.parts) {
         if let Some(owner) = owner {
             drawn.push((d.prims.len(), owner));
-            d.part(part);
-            d.push(prim.moved(ox, oy));
         }
+        d.part(part);
+        d.push(prim.moved(ox, oy));
     }
     Some(true)
 }

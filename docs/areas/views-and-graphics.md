@@ -779,7 +779,7 @@ detail isn't placed in a ceiling plan (its members are the floor plan's): the co
 group holding a ceiling plan's annotation. A snap doesn't know which of the two drawings it is asked in, and takes the annotation of both. A dependent view (`parent`) follows
 its parent's view range and graphics (`plan_source`; `graphics`, `scale`, `detail` and `visual_style` refuse it, naming the parent), has a crop
 of its own and draws its parent's annotation as well as its own. Deleting a view deletes what is annotated in it and its dependents; a level
-takes its plan views with it. A project that has none writes the same file as before. A plan's own name, lettered at its bottom left, is in the drawings that make an image (`plan`, `ceiling_plan`: `titled`), not in the window's (`draw`, `draw_ceiling`) or a sheet's (`draw_at`), where the tab and the viewport's title say it. The desktop: View > Duplicate View, DP, and the Project
+takes its plan views with it. A project that has none writes the same file as before. A plan's own name, lettered at its bottom left, is in the drawings that make an image (`plan`, `ceiling_plan`: `titled`), not in the window's (`draw`, `draw_ceiling`) or a sheet's (`draw_at`), where the tab and the viewport's title say it. A section's or an elevation's (`section_title`) is on the screen and in an image too, not in what a sheet draws (`section_at`). So a sheet prints all a view draws (`sheet::view_into`), what no element owns included: colour fills' legends, the photos on faces, a hidden door's opening, the cut walls' union. The desktop: View > Duplicate View, DP, and the Project
 Browser's right-click, which also has Delete for a plan view; `Sheet::Plan` and `Sheet::Ceiling` hold the key.
 
 Sections also accept plain `duplicate_view` (the default mode): **Project Browser > right-click a section > Duplicate**.
@@ -879,7 +879,7 @@ allowed for. Lines are cut by the rings and the masks as they are, never by bool
 the corners an outline can have): only the model's filled patterns are, by the pieces of the area they reach. The pieces of a
 polyline that meet stay one line, so its corners keep their joins, and a dashed line's dashes stay where they were (the dashes of
 the cycle a piece begins in are solid lines of their own). A section's ink belongs to the region that keeps it (`Part::Pattern`),
-so a sheet's viewport, which keeps what an element owns, has it. A caller that has the section's picture (the desktop's, a sheet's,
+so a pick on it finds the region. A caller that has the section's picture (the desktop's, a sheet's,
 `section_png`'s) hands it in (`render::section_over`, `section_at_over`), at the view's size or a multiple of it (a screen with more
 pixels to the point), and the ink is the picture's own pixels, as runs: a row of a pixel's height, and a run of up to two pixels
 that sits on one of the row above (the edge of a tall wall) joined to it as one vertical line, so 200 walls 20 m tall at 4000 x 2600

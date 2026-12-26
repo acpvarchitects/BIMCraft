@@ -3,7 +3,7 @@
 msgid ""
 msgstr "Project-Id-Version: BIMCraft\nLanguage: nl\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: crates/core/src/sheet.rs:934
+#: crates/core/src/sheet.rs:965
 msgid "AS INDICATED"
 msgstr "ZOALS AANGEGEVEN"
 
@@ -20,7 +20,7 @@ msgstr "Bliksemafleider"
 msgid "Approved by"
 msgstr "Goedgekeurd door"
 
-#: crates/core/src/render/survey.rs:185
+#: crates/core/src/render/survey.rs:188
 #: crates/core/src/schedule.rs:355
 #: crates/core/src/schedule.rs:415
 #: crates/core/src/takeoff.rs:322
@@ -72,7 +72,7 @@ msgstr "Categorie"
 msgid "Ceiling Luminaire"
 msgstr "Plafondarmatuur"
 
-#: crates/core/src/render.rs:6634
+#: crates/core/src/render.rs:6676
 msgid "Ceiling Plan"
 msgstr "Plafondplattegrond"
 
@@ -152,8 +152,8 @@ msgstr "Kopie"
 msgid "Copy to Clipboard"
 msgstr "Kopiëren naar klembord"
 
-#: crates/core/src/render/survey.rs:183
-#: crates/core/src/render/survey.rs:187
+#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:190
 #: crates/core/src/schedule.rs:371
 msgid "Count"
 msgstr "Aantal"
@@ -170,7 +170,7 @@ msgstr ""
 msgid "Crack Evolution"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:182
+#: crates/core/src/render/survey.rs:185
 #: crates/core/src/schedule.rs:886
 msgid "Crack Length"
 msgstr ""
@@ -195,8 +195,8 @@ msgstr "Kruisarcering"
 msgid "Cut to Clipboard"
 msgstr "Knippen naar klembord"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "DN"
 msgstr "DN"
 
@@ -346,7 +346,7 @@ msgstr "Geschatte stroom (A)"
 msgid "Estimated Demand (VA)"
 msgstr "Geschat vermogen (VA)"
 
-#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:189
 #: crates/core/src/schedule.rs:853
 msgid "Estimated Volume"
 msgstr ""
@@ -596,8 +596,8 @@ msgstr "Niveau"
 msgid "Level Schedule"
 msgstr "Niveaustaat"
 
-#: crates/core/src/sheet.rs:345
-#: crates/core/src/sheet.rs:358
+#: crates/core/src/sheet.rs:376
+#: crates/core/src/sheet.rs:389
 msgid "Line"
 msgstr ""
 
@@ -689,7 +689,7 @@ msgstr ""
 msgid "Mounting Height"
 msgstr "Montagehoogte"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "NOT ENCLOSED"
 msgstr "NIET OMSLOTEN"
 
@@ -705,14 +705,14 @@ msgstr "Nieuwbouw"
 msgid "No"
 msgstr "Nee"
 
-#: crates/core/src/sheet.rs:346
-#: crates/core/src/sheet.rs:359
+#: crates/core/src/sheet.rs:377
+#: crates/core/src/sheet.rs:390
 msgid "No Clip"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:241
-#: crates/core/src/render/survey.rs:196
-#: crates/core/src/render/survey.rs:202
+#: crates/core/src/commands/colour_fill.rs:242
+#: crates/core/src/render/survey.rs:199
+#: crates/core/src/render/survey.rs:205
 msgid "None"
 msgstr ""
 
@@ -857,7 +857,7 @@ msgstr "Projectnr."
 msgid "Property Line"
 msgstr "Perceelgrens"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "REDUNDANT"
 msgstr "OVERBODIG"
 
@@ -965,7 +965,7 @@ msgstr "Doorsnedeoppervlakte"
 msgid "Sectional"
 msgstr "Sectionaal"
 
-#: crates/core/src/render/survey.rs:207
+#: crates/core/src/render/survey.rs:210
 #: crates/core/src/schedule.rs:851
 #: crates/core/src/schedule.rs:868
 msgid "Severity"
@@ -1170,7 +1170,7 @@ msgstr "Titel"
 msgid "Toposolid"
 msgstr "Toposolid"
 
-#: crates/core/src/sheet.rs:866
+#: crates/core/src/sheet.rs:897
 #: crates/core/src/takeoff.rs:326
 msgid "Total"
 msgstr "Totaal"
@@ -1193,8 +1193,8 @@ msgstr "Afschakelstroom"
 msgid "Type"
 msgstr "Type"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "UP"
 msgstr "OMHOOG"
 

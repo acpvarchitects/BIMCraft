@@ -3,7 +3,7 @@
 msgid ""
 msgstr "Project-Id-Version: BIMCraft\nLanguage: ru\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
 
-#: crates/core/src/sheet.rs:934
+#: crates/core/src/sheet.rs:965
 msgid "AS INDICATED"
 msgstr "ПО УКАЗАНИЮ"
 
@@ -20,7 +20,7 @@ msgstr "Молниеприёмник"
 msgid "Approved by"
 msgstr "Утвердил"
 
-#: crates/core/src/render/survey.rs:185
+#: crates/core/src/render/survey.rs:188
 #: crates/core/src/schedule.rs:355
 #: crates/core/src/schedule.rs:415
 #: crates/core/src/takeoff.rs:322
@@ -72,7 +72,7 @@ msgstr "Категория"
 msgid "Ceiling Luminaire"
 msgstr "Потолочный светильник"
 
-#: crates/core/src/render.rs:6634
+#: crates/core/src/render.rs:6676
 msgid "Ceiling Plan"
 msgstr "План потолка"
 
@@ -152,8 +152,8 @@ msgstr "Копия"
 msgid "Copy to Clipboard"
 msgstr "Копировать в буфер обмена"
 
-#: crates/core/src/render/survey.rs:183
-#: crates/core/src/render/survey.rs:187
+#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:190
 #: crates/core/src/schedule.rs:371
 msgid "Count"
 msgstr "Количество"
@@ -170,7 +170,7 @@ msgstr ""
 msgid "Crack Evolution"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:182
+#: crates/core/src/render/survey.rs:185
 #: crates/core/src/schedule.rs:886
 msgid "Crack Length"
 msgstr ""
@@ -195,8 +195,8 @@ msgstr "Перекрёстная штриховка"
 msgid "Cut to Clipboard"
 msgstr "Вырезать в буфер обмена"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "DN"
 msgstr "ВНИЗ"
 
@@ -346,7 +346,7 @@ msgstr "Расчётный ток (А)"
 msgid "Estimated Demand (VA)"
 msgstr "Расчётная мощность (В·А)"
 
-#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:189
 #: crates/core/src/schedule.rs:853
 msgid "Estimated Volume"
 msgstr ""
@@ -596,8 +596,8 @@ msgstr "Уровень"
 msgid "Level Schedule"
 msgstr "Ведомость уровней"
 
-#: crates/core/src/sheet.rs:345
-#: crates/core/src/sheet.rs:358
+#: crates/core/src/sheet.rs:376
+#: crates/core/src/sheet.rs:389
 msgid "Line"
 msgstr ""
 
@@ -689,7 +689,7 @@ msgstr ""
 msgid "Mounting Height"
 msgstr "Высота установки"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "NOT ENCLOSED"
 msgstr "НЕ ЗАМКНУТО"
 
@@ -705,14 +705,14 @@ msgstr "Новое строительство"
 msgid "No"
 msgstr "Нет"
 
-#: crates/core/src/sheet.rs:346
-#: crates/core/src/sheet.rs:359
+#: crates/core/src/sheet.rs:377
+#: crates/core/src/sheet.rs:390
 msgid "No Clip"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:241
-#: crates/core/src/render/survey.rs:196
-#: crates/core/src/render/survey.rs:202
+#: crates/core/src/commands/colour_fill.rs:242
+#: crates/core/src/render/survey.rs:199
+#: crates/core/src/render/survey.rs:205
 msgid "None"
 msgstr ""
 
@@ -857,7 +857,7 @@ msgstr "Номер проекта"
 msgid "Property Line"
 msgstr "Граница участка"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "REDUNDANT"
 msgstr "ИЗБЫТОЧНОЕ"
 
@@ -965,7 +965,7 @@ msgstr "Площадь сечения"
 msgid "Sectional"
 msgstr "Секционная"
 
-#: crates/core/src/render/survey.rs:207
+#: crates/core/src/render/survey.rs:210
 #: crates/core/src/schedule.rs:851
 #: crates/core/src/schedule.rs:868
 msgid "Severity"
@@ -1170,7 +1170,7 @@ msgstr "Заголовок"
 msgid "Toposolid"
 msgstr "Топотело"
 
-#: crates/core/src/sheet.rs:866
+#: crates/core/src/sheet.rs:897
 #: crates/core/src/takeoff.rs:326
 msgid "Total"
 msgstr "Итого"
@@ -1193,8 +1193,8 @@ msgstr "Расцепитель"
 msgid "Type"
 msgstr "Тип"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "UP"
 msgstr "ВВЕРХ"
 

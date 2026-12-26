@@ -881,7 +881,7 @@ msgstr "Clave de API"
 msgid "API key:"
 msgstr "Clave de API:"
 
-#: crates/core/src/sheet.rs:934
+#: crates/core/src/sheet.rs:965
 msgid "AS INDICATED"
 msgstr ""
 
@@ -2208,7 +2208,7 @@ msgstr ""
 msgid "Archive (PDF/A), version, and the document's title"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:185
+#: crates/core/src/render/survey.rs:188
 #: crates/core/src/schedule.rs:355
 #: crates/core/src/schedule.rs:415
 #: crates/core/src/takeoff.rs:322
@@ -6329,8 +6329,8 @@ msgstr "No se pudo guardar el ajuste: {}"
 msgid "Couldn't sketch the profile in {}"
 msgstr "No se pudo bosquejar el perfil en {}"
 
-#: crates/core/src/render/survey.rs:183
-#: crates/core/src/render/survey.rs:187
+#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:190
 #: crates/core/src/schedule.rs:371
 #: crates/ui-egui/src/filter.rs:31
 #: crates/ui-egui/src/framing_ui.rs:528
@@ -6398,7 +6398,7 @@ msgstr ""
 msgid "Crack Evolution"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:182
+#: crates/core/src/render/survey.rs:185
 #: crates/core/src/schedule.rs:886
 #: crates/ui-egui/src/survey_properties.rs:292
 msgid "Crack Length"
@@ -6947,8 +6947,8 @@ msgstr "Cilindro"
 msgid "Cyrillic Upper"
 msgstr ""
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "DN"
 msgstr "BAJA"
 
@@ -9239,7 +9239,7 @@ msgstr ""
 msgid "Estimated Demand (VA)"
 msgstr ""
 
-#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:189
 #: crates/core/src/schedule.rs:853
 msgid "Estimated Volume"
 msgstr ""
@@ -15408,7 +15408,7 @@ msgstr ""
 msgid "N/S"
 msgstr "N/S"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "NOT ENCLOSED"
 msgstr "NO DELIMITADA"
 
@@ -16015,9 +16015,9 @@ msgstr "Nominal"
 msgid "Non-Normalized Curve Parameter"
 msgstr ""
 
-#: crates/core/src/commands/colour_fill.rs:241
-#: crates/core/src/render/survey.rs:196
-#: crates/core/src/render/survey.rs:202
+#: crates/core/src/commands/colour_fill.rs:242
+#: crates/core/src/render/survey.rs:199
+#: crates/core/src/render/survey.rs:205
 #: crates/ui-egui/src/adaptive_editor.rs:271
 #: crates/ui-egui/src/background.rs:20
 #: crates/ui-egui/src/curtain.rs:329
@@ -19777,7 +19777,7 @@ msgstr ""
 msgid "Query used"
 msgstr "Consulta usada"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "REDUNDANT"
 msgstr "REDUNDANTE"
 
@@ -22670,7 +22670,7 @@ msgstr "Configuración"
 msgid "Settings…"
 msgstr "Configuración…"
 
-#: crates/core/src/render/survey.rs:207
+#: crates/core/src/render/survey.rs:210
 #: crates/core/src/schedule.rs:851
 #: crates/core/src/schedule.rs:868
 #: crates/ui-egui/src/survey_properties.rs:74
@@ -27626,8 +27626,8 @@ msgstr ""
 msgid "Typical Panel"
 msgstr ""
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "UP"
 msgstr "SUBE"
 

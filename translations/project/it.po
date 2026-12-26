@@ -3,7 +3,7 @@
 msgid ""
 msgstr "Project-Id-Version: BIMCraft\nLanguage: it\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
 
-#: crates/core/src/sheet.rs:934
+#: crates/core/src/sheet.rs:965
 msgid "AS INDICATED"
 msgstr "COME INDICATO"
 
@@ -20,7 +20,7 @@ msgstr "Bocchetta aria"
 msgid "Approved by"
 msgstr "Approvato"
 
-#: crates/core/src/render/survey.rs:185
+#: crates/core/src/render/survey.rs:188
 #: crates/core/src/schedule.rs:355
 #: crates/core/src/schedule.rs:415
 #: crates/core/src/takeoff.rs:322
@@ -72,7 +72,7 @@ msgstr "Categoria"
 msgid "Ceiling Luminaire"
 msgstr "Plafoniera"
 
-#: crates/core/src/render.rs:6634
+#: crates/core/src/render.rs:6676
 msgid "Ceiling Plan"
 msgstr "Pianta dei controsoffitti"
 
@@ -152,8 +152,8 @@ msgstr "Copia"
 msgid "Copy to Clipboard"
 msgstr "Copia negli appunti"
 
-#: crates/core/src/render/survey.rs:183
-#: crates/core/src/render/survey.rs:187
+#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:190
 #: crates/core/src/schedule.rs:371
 msgid "Count"
 msgstr "Numero"
@@ -170,7 +170,7 @@ msgstr "Andamento della fessura"
 msgid "Crack Evolution"
 msgstr "Evoluzione della fessura"
 
-#: crates/core/src/render/survey.rs:182
+#: crates/core/src/render/survey.rs:185
 #: crates/core/src/schedule.rs:886
 msgid "Crack Length"
 msgstr "Lunghezza della fessura"
@@ -195,8 +195,8 @@ msgstr "Tratteggio incrociato"
 msgid "Cut to Clipboard"
 msgstr "Taglia negli appunti"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "DN"
 msgstr "GIÙ"
 
@@ -346,7 +346,7 @@ msgstr "Corrente stimata (A)"
 msgid "Estimated Demand (VA)"
 msgstr "Potenza assorbita stimata (VA)"
 
-#: crates/core/src/render/survey.rs:186
+#: crates/core/src/render/survey.rs:189
 #: crates/core/src/schedule.rs:853
 msgid "Estimated Volume"
 msgstr "Volume stimato"
@@ -596,8 +596,8 @@ msgstr "Piano"
 msgid "Level Schedule"
 msgstr "Abaco piani"
 
-#: crates/core/src/sheet.rs:345
-#: crates/core/src/sheet.rs:358
+#: crates/core/src/sheet.rs:376
+#: crates/core/src/sheet.rs:389
 msgid "Line"
 msgstr "Linea"
 
@@ -689,7 +689,7 @@ msgstr "Modifica risvolti"
 msgid "Mounting Height"
 msgstr "Altezza di installazione"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "NOT ENCLOSED"
 msgstr "NON CHIUSA"
 
@@ -705,14 +705,14 @@ msgstr "Nuova costruzione"
 msgid "No"
 msgstr "No"
 
-#: crates/core/src/sheet.rs:346
-#: crates/core/src/sheet.rs:359
+#: crates/core/src/sheet.rs:377
+#: crates/core/src/sheet.rs:390
 msgid "No Clip"
 msgstr "Nessun taglio"
 
-#: crates/core/src/commands/colour_fill.rs:241
-#: crates/core/src/render/survey.rs:196
-#: crates/core/src/render/survey.rs:202
+#: crates/core/src/commands/colour_fill.rs:242
+#: crates/core/src/render/survey.rs:199
+#: crates/core/src/render/survey.rs:205
 msgid "None"
 msgstr "Nessuno"
 
@@ -857,7 +857,7 @@ msgstr "Progetto n."
 msgid "Property Line"
 msgstr "Confine di proprietà"
 
-#: crates/core/src/render.rs:6262
+#: crates/core/src/render.rs:6304
 msgid "REDUNDANT"
 msgstr "RIDONDANTE"
 
@@ -965,7 +965,7 @@ msgstr "Area della sezione"
 msgid "Sectional"
 msgstr "Sezionale"
 
-#: crates/core/src/render/survey.rs:207
+#: crates/core/src/render/survey.rs:210
 #: crates/core/src/schedule.rs:851
 #: crates/core/src/schedule.rs:868
 msgid "Severity"
@@ -1170,7 +1170,7 @@ msgstr "Titolo"
 msgid "Toposolid"
 msgstr "Terreno"
 
-#: crates/core/src/sheet.rs:866
+#: crates/core/src/sheet.rs:897
 #: crates/core/src/takeoff.rs:326
 msgid "Total"
 msgstr "Totale"
@@ -1193,8 +1193,8 @@ msgstr "Taratura"
 msgid "Type"
 msgstr "Tipo"
 
-#: crates/core/src/render.rs:8511
-#: crates/core/src/render.rs:9027
+#: crates/core/src/render.rs:8553
+#: crates/core/src/render.rs:9069
 msgid "UP"
 msgstr "SU"
 
