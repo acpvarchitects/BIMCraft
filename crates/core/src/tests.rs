@@ -2618,6 +2618,7 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"dissociate": true, "offset": -1e300}),
         json!({"family": "Generic", "form": 1, "host": "Reference Line 99 : Vertical"}),
         json!({"system": 5, "level": [], "tolerance": 1e300}),
+        json!({"text": "ncols 3\nnrows 1000000000\nxllcorner 1e300\nyllcorner -1\ncellsize 1e-300\n1 nan", "crs": "EPSG:7791", "step": 1e300, "boundary": 5}),
         json!({"path": 5}),
         json!({"ops": "x", "dry_run": 5}),
         json!({"ops": [{"op": "rename", "names": ["x"], "prefix": 1e300}, {"op": "zap"}, 5, {"op": "duplicate", "name": []}]}),

@@ -8,6 +8,7 @@ pub mod check;
 pub mod dbf;
 pub mod drawing;
 pub mod geojson;
+pub mod grid;
 pub mod prj;
 pub mod shapefile;
 
@@ -46,6 +47,8 @@ const NONE: &str = "_none";
 pub const WGS84: u32 = 4326;
 /// What the drawing's first line begins with, its version in it.
 const MARKER: &str = "BIMCRAFT-GIS 1 ";
+/// What a reply says of a map file's heights: nobody checked what they are measured from.
+pub const HEIGHTS: &str = "as in the file; reference unverified";
 
 /// A position as its file gives it: x is east or longitude, y north or latitude, whatever order EPSG lists them in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,6 +183,11 @@ pub fn one_grid(file: u32, site: u32) -> String {
         spelled(file),
         spelled(site)
     )
+}
+
+/// Map system `code` as a reply gives it.
+pub fn system(code: u32) -> Value {
+    json!({"code": code, "name": crs::name(code)})
 }
 
 /// The system `v`, a `crs` parameter, names: `EPSG:7792`, or its number.
@@ -392,12 +400,11 @@ pub struct Report {
 impl Report {
     pub fn json(&self) -> Value {
         let h = &self.header;
-        let system = |code: u32| json!({"code": code, "name": crs::name(code)});
         let mut out = json!({
             "file_crs": system(h.source_crs),
             "site_crs": system(self.site),
             "converted": h.converted,
-            "heights": if self.heights { "as in the file; reference unverified" } else { "none" },
+            "heights": if self.heights { HEIGHTS } else { "none" },
             "source": h.source, "licence": h.licence, "date": h.date,
         });
         if let Some((features, fields, left_out)) = &self.read {

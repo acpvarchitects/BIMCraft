@@ -1,6 +1,6 @@
 ---
 name: bimcraft-site-context
-description: Set up a BIMCraft project's site and bring in its map context - map system (EPSG), shared coordinates, survey and base points, true north, then parcels, roads, buildings and terrain from GeoJSON, Shapefile, DXF, LandXML or OpenStreetMap, with their sources and licences, and a check of the result. Use when the user asks to georeference or locate a project, set its coordinates, or add GIS, cadastre, open data, map or site context. Not for writing scripts or buttons (bimcraft-pyaddins).
+description: Set up a BIMCraft project's site and bring in its map context - map system (EPSG), shared coordinates, survey and base points, true north, then parcels, roads, buildings and terrain from GeoJSON, Shapefile, DXF, LandXML, elevation grids or OpenStreetMap, with their sources and licences, and a check of the result. Use when the user asks to georeference or locate a project, set its coordinates, or add GIS, cadastre, open data, map or site context. Not for writing scripts or buttons (bimcraft-pyaddins).
 ---
 
 # A project's site and its map context
@@ -155,7 +155,7 @@ plan is for when it is not clear. Maps are drawn in plans, not in 3D or IFC.
 
 ## 7. Terrain
 
-One of the two, by what the user has. A **LandXML** surface, first told, then brought in as ground to edit:
+One of the three, by what the user has. A **LandXML** surface, first told, then brought in as ground to edit:
 
 ```bimcraft
 landxml_info {"file": "/data/site/ground.xml"}
@@ -165,22 +165,34 @@ landxml_import {"file": "/data/site/ground.xml", "position": "shared", "as": "to
 - `crs` is what the file says of its map system; it is never converted. When it is not the project's, or null, stop and ask.
 - `position` must be `shared`: the default puts the surface's middle on the origin and loses its place.
 
+**An elevation grid** (a terrain model as an ESRI ASCII grid, .asc), clipped to the site:
+
+```bimcraft
+toposolid_import {"file": "/data/site/terrain.asc", "crs": "EPSG:25832", "boundary": [[-10000, -10000], [60000, -10000], [60000, 30000], [-10000, 30000]], "name": "Terrain model"}
+```
+
+- The file never says its map system, and nothing is converted: a .prj beside it may, else give `crs` as its publisher states it.
+- `boundary` is in the project's own coordinates, or the id of a property line. Without one a large grid is thinned hard.
+- Read `grid` in the reply: `largest_error` is the most any cell read lies off the ground, mm. When it is too much for the drawing,
+  take a smaller `boundary`. `step` 2 keeps every second cell each way, for ground lighter to work with.
+- Cells without a height are holes in the ground (`holes`), and `notes` says what else has none. Do not fill them in by hand.
+- A grid in another format (GeoTIFF) is not read: have it saved as .asc in a GIS program, in the project's map system.
+
 **Contours or height points in a map file**, whose heights are in its geometry (the reply's `elevations` counts them):
 
 ```bimcraft
 @contours = import_cad {"path": "/data/site/contours.geojson", "source": "Invented City open data", "licence": "CC BY 4.0", "date": "2026-01-31"}
-@ground = toposolid_import {"import": "@contours", "name": "Existing ground"}
-modify {"id": "@ground", "offset": -118500}
+toposolid_import {"import": "@contours", "name": "Existing ground"}
 ```
 
-- `toposolid_import` takes a drawing's heights for the project's own and does not take the site's elevation off. The last line does:
-  `offset` is minus the `height` of `georeference`. Leave it out when that is 0.
-- The same command reads a text file of points (`file`), but refuses coordinates more than 1000 km from the map system's zero, as
-  most northings are. Have the points saved as LandXML or as a map file with heights, never with digits cut off by hand.
+- The site's elevation is taken off a map's heights, as it is off a grid's. It is not taken off a DXF's: those heights are read as
+  the project's own, so ask what they are measured from, and lower the ground (`modify` with `offset`) when it is the map's zero.
+- The same command reads a text file of points (`file`) in the project's map system, with `position` `shared`: without it the points'
+  middle goes on the origin and their place is lost.
 
-For both, `top` is the lowest and highest ground in the project's own millimetres (before the `offset`). Ask the user whether it
-fits the building: a jump of tens of metres usually means heights from the ellipsoid. An elevation raster is not read: have contours
-or points made from it in a GIS program.
+For all, `top` is the lowest and highest ground in the project's own millimetres (a LandXML's is in each of `surfaces`). For a grid and a
+map file `heights` says that nobody checked what they are measured from. A LandXML's reply has no `heights`, and nobody checked them
+either: ask the user. Ask too whether `top` fits the building: a jump of tens of metres usually means heights from the ellipsoid.
 
 ## 8. Check, then look
 
@@ -196,8 +208,8 @@ render {"view": "Level 1", "path": "/data/site/plan.png"}
 - In `layers`, `off_mm` is how far a map stands from where its coordinates put it now. Above 1, it was moved by hand or the location
   changed after it came in: ask which is right. To put it back, delete it and bring it in again.
 - `off_mm` is in plan, and for maps only: the check does not see that a DXF, the terrain or the OpenStreetMap buildings are left
-  behind. After any change of the location, height included, delete the DXF drawings and the terrain and bring them in again (with the
-  new `offset`). `import_osm` or `fetch_osm` run again moves the same buildings.
+  behind. After any change of the location, height included, delete the DXF drawings and the terrain and bring them in again.
+  `import_osm` or `fetch_osm` run again moves the same buildings.
 - Look at the plan: do parcels, roads, buildings and the survey agree with each other and with the building? Things turned or a few
   metres apart are a wrong angle or system, not something to nudge by hand.
 
