@@ -2557,6 +2557,8 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"elevation": "high"}),
         json!({"cloud": "x", "path": 5, "index": "maybe"}),
         json!({"path": "/nowhere/scan.las", "index": true}),
+        json!({"path": "/nowhere/ortho.png", "position": "shared", "crs": 1e300, "at": [0, 0], "width": -1}),
+        json!({"path": "/nowhere/ortho.jpg", "position": "shared", "crs": "EPSG:7791"}),
         json!({"elevation": 1e300}),
         json!({"crs": "EPSG:31983", "eastings": 1e300, "rotation": "x", "scale": -1, "clear": "yes", "map_zone": 5}),
         json!({"crs": "EPSG:31983", "northings": 1e12, "height": -1e12, "rotation": 359, "scale": 1e-300, "description": "a\nb"}),
