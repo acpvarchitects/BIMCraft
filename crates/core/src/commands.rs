@@ -566,19 +566,25 @@ pub static ALL: &[Command] = &[
         "image",
         ui_msg!("Image"),
         &[],
-        "{path | picture, name?, level?, view?, at?: [x, y], width?, link?, page?, front?, snaps?} places a picture (optional file stem `name`) in the plans of `level` (the \
+        "{path | picture, name?, level?, view?, at?: [x, y], width?, position?, crs?, link?, page?, front?, snaps?} places a picture (optional file stem `name`) in the plans of `level` (the \
          first unless given), or with `view` (a plan) in that view only, as Revit's Insert > Image and Insert > PDF. A PDF's \
          `page` (the first unless given) is drawn over white at up to 150 dpi and 4096 px a side, and placed at its paper's \
          size at the plan's scale unless `width` says, so a drawing made at that scale lies true. A PNG or JPEG file (`path`, taken into \
          the project as it is, a JPEG staying a JPEG, halved to fit 4096 px a side; one picture for the same file) or a picture the project holds (`picture`, its \
          id from `assets`). Its middle stands on `at` (the origin unless given), `width` mm across (10 mm a pixel unless \
          given), as tall as its pixels say; it is drawn under the model, as a CAD import is, and moves and copies as any \
-         element. `link: true` keeps its file, which `reload_image` and Manage Links read again. `front: true` draws it over \
+         element. `position: shared` places an orthophoto or a scanned map where it lies on the map system of the active location, which \
+         the project needs (`location` with `crs`), at its true size: a PNG or JPEG file with its world file beside it (.pgw, .jgw or \
+         .wld, or .pngw, .jpgw, .jpegw), in the system its .prj says or `crs`, its EPSG code. It takes `name`, `level`, `view` and \
+         `front`, not `at` or `width`. A picture is never turned or warped: a world file that turns it or has pixels that aren't \
+         square, another map system and a project turned from its map are refused, saying what to do. `link: true` keeps its file, which `reload_image` and Manage Links read again. `front: true` draws it over \
          the model. `snaps: true` (a PDF's, `modify` sets it after) snaps to its lines and its shapes' edges, their ends and \
          middles, as a CAD import's; its letters aren't snapped to. A PDF's text is drawn in the \
          fonts it embeds; one it only names, if of a standard family (Arial or Helvetica, Times New Roman, Courier New), in \
          this computer's font of it or one of the same widths (Liberation), else in a stand-in. Returns `id`, `picture`, `size` (px), `width` and `height` \
-         (mm), and `missing_fonts`, the fonts drawn in a stand-in, when there are any",
+         (mm), and `missing_fonts`, the fonts drawn in a stand-in, when there are any; with `position`, also `at`, `extents` (its lower \
+         left and upper right corners in the model, mm), `map` (the systems, the world file, the file's `pixels` and its corners on \
+         the map) and `notes`",
         image,
         Files::Read,
     ),
@@ -9937,7 +9943,7 @@ fn background(s: &mut Session, p: &Value) -> R {
                     if ext(std::path::Path::new(&path)) == "pdf" {
                         return Err(bad(c, "a background is a PNG or JPEG picture, not a PDF"));
                     }
-                    let (pic, _) = read_picture(c, s, &path, None, None)?;
+                    let pic = read_picture(c, s, &path, None, None)?.picture;
                     let id = pic.id();
                     picture = Some(pic);
                     id
@@ -14065,15 +14071,20 @@ fn reload_mesh(s: &mut Session, p: &Value) -> R {
 /// A PDF's page read: its drawing, and its size on paper, mm.
 type PdfRead = (crate::pdf_in::PdfDoc, [f64; 2]);
 
+/// A picture's file read.
+struct PictureRead {
+    picture: crate::texture::Picture,
+    /// Its page, when it is a PDF's.
+    pdf: Option<PdfRead>,
+    /// The file's own width and height, px, before it was halved to fit.
+    size: [usize; 2],
+    /// Whether it is a JPEG that asks to be shown turned ([`texture::shown_turned`]).
+    turned: bool,
+}
+
 /// The picture of the PNG or JPEG file at `path`, as the project would hold it; of a PDF, a picture of its page `page` (the
 /// first unless given), and the page read as a drawing.
-fn read_picture(
-    c: &str,
-    s: &Session,
-    path: &str,
-    page: Option<u32>,
-    stem: Option<&str>,
-) -> Result<(crate::texture::Picture, Option<PdfRead>), String> {
+fn read_picture(c: &str, s: &Session, path: &str, page: Option<u32>, stem: Option<&str>) -> Result<PictureRead, String> {
     let mut sources = crate::central::folder::files::ImportSources::default();
     let full = if s.central_root.is_some() { sources.source(s, path)? } else { beside(s, path) };
     let pdf = ext(&full) == "pdf";
@@ -14095,9 +14106,11 @@ fn read_picture(
         let n = usize::try_from(page.unwrap_or(1)).unwrap_or(usize::MAX);
         let (picture, mm, _) = crate::pdf_in::page(&name, bytes.clone(), n).map_err(at)?;
         let doc = crate::pdf_in::PdfDoc::new(&name, bytes, page.unwrap_or(1)).map_err(at)?;
-        return Ok((picture, Some((doc, mm))));
+        let size = picture.size().into();
+        return Ok(PictureRead { picture, pdf: Some((doc, mm)), size, turned: false });
     }
-    Ok((Picture::import_at(&name, &bytes, texture::MAX_PLACED_SIDE).map_err(at)?, None))
+    let (picture, size) = Picture::import_sized(&name, &bytes, texture::MAX_PLACED_SIDE).map_err(at)?;
+    Ok(PictureRead { picture, pdf: None, size, turned: texture::shown_turned(&bytes) })
 }
 
 /// `page`, a PDF's page from 1, if given.
@@ -14112,6 +14125,118 @@ fn page_param(c: &str, p: &Value) -> Result<Option<u32>, String> {
     }
 }
 
+/// What an image placed by its world file doesn't take, and why.
+fn on_map_params(c: &str, p: &Value) -> Result<(), String> {
+    // A `link` or `snaps` that is false asks for nothing, as one left out.
+    let asks = |k: &str, v: &Value| !v.is_null() && !(matches!(k, "link" | "snaps") && *v == Value::Bool(false));
+    let taken = ["path", "name", "level", "view", "front", "position", "crs"];
+    let Some(k) = p.as_object().and_then(|o| o.iter().find(|(k, v)| asks(k, v) && !taken.contains(&k.as_str())).map(|(k, _)| k)) else {
+        return Ok(());
+    };
+    Err(bad(
+        c,
+        match k.as_str() {
+            "at" | "width" => format!("`{k}` isn't for `position`: shared, which places a picture by its world file"),
+            "link" => "a picture placed by its world file can't be linked yet: reading it again wouldn't place it again".into(),
+            "page" | "snaps" => format!("`{k}` is a PDF's, which has no world file"),
+            "source" | "licence" | "date" => format!("a picture keeps no `{k}`: write it on the sheet, in a text note"),
+            "picture" => "a `picture` the project holds has no world file beside it: give its file again, as `path`".into(),
+            k => format!("`{k}` isn't one of its parameters with `position`: shared"),
+        },
+    ))
+}
+
+/// How a picture's file lies on the project's map: what the files beside it say, before it is read.
+struct OnMap {
+    world: crate::gis::world_file::WorldFile,
+    /// The world file's name.
+    named: String,
+    /// The EPSG codes of the map system it is in, and of the project's.
+    from: u32,
+    to: u32,
+    projector: crate::geo::Projector,
+    notes: Vec<String>,
+}
+
+/// The world file and the map system of the picture at `path`, for `image` with `position`: shared. The files beside the picture
+/// are read only where it is: they have its name, and a central folder's import, which copies one file, has none.
+fn on_map(c: &str, s: &Session, p: &Value, path: &str) -> Result<OnMap, String> {
+    use crate::gis::{self, Route, spelled, world_file};
+    let named = Path::new(path).file_name().map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned());
+    let file = gis::clean(&named, MAX_TEXT);
+    let at = |e: String| bad(c, format!("{file}: {e}"));
+    let given = crs_given(c, p)?;
+    let names = world_file::extensions(&ext(Path::new(path)));
+    if names.is_empty() {
+        return Err(at("`position`: shared is for a PNG or a JPEG with a world file beside it; save it as one in a GIS program".into()));
+    }
+    if s.central_root.is_some() {
+        return Err(at(
+            "a project on a central folder takes an import's one file, and the picture's world file and .prj would stay behind: \
+                       place it with `at`, its middle, and `width`"
+                .into(),
+        ));
+    }
+    let full = beside(s, path);
+    let mut found: Vec<(String, world_file::WorldFile)> = Vec::new();
+    for side in siblings(&full, names) {
+        let name = gis::clean(&side.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()), MAX_TEXT);
+        let bytes = read_up_to(&side, world_file::MAX_FILE + 1).map_err(|e| at(format!("{name} beside it can't be read: {e}")))?;
+        let world = world_file::read(&bytes).map_err(|e| at(format!("{name} beside it {e}")))?;
+        if let Some((other, _)) = found.first().filter(|(_, first)| *first != world) {
+            return Err(at(format!("{other} and {name} beside it don't agree on where it lies: keep the right one")));
+        }
+        found.push((name, world));
+    }
+    let Some((named, world)) = found.into_iter().next() else {
+        let names: Vec<String> = names.iter().map(|n| format!(".{n}")).collect();
+        return Err(at(format!(
+            "it has no world file beside it ({}), so it doesn't say where it lies: save it with one in a GIS program, or place it with \
+             `at`, its middle, and `width`",
+            names.join(", ")
+        )));
+    };
+
+    let prj = sibling(&full, "prj").map(|side| {
+        let bytes = read_up_to(&side, 1 << 16).map_err(|e| format!("its .prj can't be read ({e})"))?;
+        gis::prj::read(&String::from_utf8_lossy(&bytes))
+    });
+    let from = given.or(prj.as_ref().and_then(|p| p.as_ref().ok().copied()));
+    if let Some(code) = from.filter(|code| !crate::crs::known(*code)) {
+        return Err(at(format!("EPSG:{code} isn't a CRS this version knows")));
+    }
+    let projector = crate::geo::Projector::of(&s.model)
+        .map_err(|e| bad(c, format!("{e}{}", from.map_or_else(String::new, |code| format!("; this file is in {}", spelled(code))))))?;
+    let to = crate::crs::code(&projector.site().crs).unwrap_or_default();
+    let Some(from) = from else {
+        let why = match prj {
+            Some(Err(why)) => why,
+            _ => "it has no .prj beside it, and a world file doesn't say what map system it is in".into(),
+        };
+        return Err(at(format!("{why}: give `crs`, as `\"crs\": \"EPSG:7792\"`")));
+    };
+    let mut notes = Vec::new();
+    match gis::route(from, to).map_err(at)? {
+        Route::Same => {}
+        Route::SameGrid => notes.push(gis::one_grid(from, to)),
+        Route::Project => {
+            return Err(at(format!(
+                "it is in {}, longitude and latitude, and the project in {}: a picture is never warped from one to the other. Save it in \
+                 EPSG:{to} in a GIS program",
+                spelled(from),
+                spelled(to)
+            )));
+        }
+    }
+    east_and_north(c, to)?;
+    match prj {
+        Some(Ok(says)) if says != from => notes.push(gis::read_as_given(says, from)),
+        Some(Err(why)) => notes.push(gis::told_by_crs(&why, from)),
+        _ => {}
+    }
+    Ok(OnMap { world, named, from, to, projector, notes })
+}
+
 fn image(s: &mut Session, p: &Value) -> R {
     let c = "image";
     let m = &s.model;
@@ -14124,9 +14249,26 @@ fn image(s: &mut Session, p: &Value) -> R {
         }
         (level, Some(plan.unwrap_or(level)))
     };
+    // Where its world file puts it, when it is placed by one: none for a picture placed by hand.
+    let shared = match string(c, p, "position")?.as_deref() {
+        None => false,
+        Some("shared") => true,
+        Some(o) => {
+            return Err(bad(
+                c,
+                format!(
+                    "`position` is shared (where the picture's world file puts it on the project's map) or not given (its middle on `at`), not {o}"
+                ),
+            ));
+        }
+    };
+    if shared {
+        on_map_params(c, p)?;
+    }
     let link = flag(c, p, "link")?;
-    let at = point_opt(c, p, "at")?.unwrap_or(P2(0.0, 0.0));
+    let mut at = point_opt(c, p, "at")?.unwrap_or(P2(0.0, 0.0));
     let page = page_param(c, p)?;
+    let mut lies = None;
     let (picture, path, paper) = match (string(c, p, "path")?, string(c, p, "picture")?) {
         (Some(_), Some(_)) => return Err(bad(c, "give `path`, a PNG or JPEG file, or `picture`, one the project holds; not both")),
         (None, None) => return Err(bad(c, "give `path`, a PNG or JPEG file, or `picture`, the id of one the project holds")),
@@ -14138,7 +14280,33 @@ fn image(s: &mut Session, p: &Value) -> R {
             (held, None, None)
         }
         (Some(path), None) => {
-            let (picture, pdf) = read_picture(c, s, &path, page, string(c, p, "name")?.as_deref())?;
+            let map = if shared { Some(on_map(c, s, p, &path)?) } else { None };
+            let PictureRead { picture, pdf, size, turned } = read_picture(c, s, &path, page, string(c, p, "name")?.as_deref())?;
+            if let Some(mut map) = map {
+                let site = map.projector.site();
+                let unit = site.map().map_or(1.0, |i| i.to_meter);
+                let held = picture.size().into();
+                let place = map.world.place(&map.named, size, held, site, unit).map_err(|e| bad(c, format!("{}: {e}", picture.name())))?;
+                if size != held {
+                    let cut = match place.cut {
+                        [0, 0] => String::new(),
+                        [x, y] => format!(", without {x} px at its right and {y} at its foot, which don't fill one pixel of those kept"),
+                    };
+                    map.notes.push(format!(
+                        "its {} by {} px were halved to {} by {} to fit{cut}; it lies at its file's true place and size",
+                        size[0], size[1], held[0], held[1]
+                    ));
+                }
+                if turned {
+                    map.notes.push(
+                        "its orientation tag asks for it to be shown turned: it is drawn as its pixels are stored, which is how a world file \
+                         counts them"
+                            .into(),
+                    );
+                }
+                at = place.at;
+                lies = Some((map, size, place));
+            }
             (picture, link.then_some(path), pdf)
         }
     };
@@ -14148,10 +14316,11 @@ fn image(s: &mut Session, p: &Value) -> R {
     };
     let (w, h) = picture.size();
     // A PDF's page at its paper's size at the plan's scale, so a drawing made at that scale lies true; a picture, 10 mm a pixel.
-    let width = match (num(c, p, "width")?, paper) {
-        (Some(w), _) => w,
-        (None, Some([mm, _])) => mm * crate::graphics::scale_of(&s.model, view.unwrap_or(level)),
-        (None, None) => w as f64 * 10.0,
+    let width = match (num(c, p, "width")?, paper, &lies) {
+        (_, _, Some((_, _, place))) => place.width,
+        (Some(w), ..) => w,
+        (None, Some([mm, _]), None) => mm * crate::graphics::scale_of(&s.model, view.unwrap_or(level)),
+        (None, None, None) => w as f64 * 10.0,
     };
     let page = paper.map(|_| page.unwrap_or(1));
     let id = picture.id();
@@ -14170,6 +14339,18 @@ fn image(s: &mut Session, p: &Value) -> R {
     let mut out = json!({"id": new, "picture": id, "size": [w, h], "width": width, "height": height});
     if !missing.is_empty() {
         out["missing_fonts"] = json!(missing);
+    }
+    if let Some((map, size, place)) = lies {
+        let system = |code: u32| json!({"code": code, "name": crate::crs::name(code)});
+        out["at"] = json!(place.at);
+        out["extents"] = json!(place.extents);
+        out["map"] = json!({
+            "file_crs": system(map.from), "site_crs": system(map.to), "converted": false, "world_file": map.named, "pixels": size,
+            "extents": place.on_map,
+        });
+        if !map.notes.is_empty() {
+            out["notes"] = json!(map.notes);
+        }
     }
     Ok(out)
 }
@@ -14201,7 +14382,7 @@ fn reload_image(s: &mut Session, p: &Value) -> R {
     // A PDF's page: the one asked for, else the one it was.
     let pdf = ext(Path::new(&path)) == "pdf";
     let page = if pdf { page_param(c, p)?.or(was_page).or(Some(1)) } else { page_param(c, p)? };
-    let (picture, pdf) = read_picture(c, s, &path, page, None)?;
+    let PictureRead { picture, pdf, .. } = read_picture(c, s, &path, page, None)?;
     let new = picture.id();
     let m = s.model_mut();
     m.images.entry(new.clone()).or_insert(picture);
@@ -14294,6 +14475,53 @@ fn sibling(path: &Path, ext: &str) -> Option<PathBuf> {
     std::fs::read_dir(folder).ok()?.filter_map(|e| Some(e.ok()?.path())).filter(named).filter(|p| p.is_file()).min()
 }
 
+/// Every file beside `path` of the same name and one of the extensions `exts`, whatever its case: first the one [`sibling`] finds
+/// for each, in their order, then any other whose name differs only in its case, which some file systems keep apart.
+fn siblings(path: &Path, exts: &[&str]) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = exts.iter().filter_map(|e| sibling(path, e)).collect();
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let named = |p: &PathBuf| {
+        p.file_stem() == path.file_stem() && p.extension().is_some_and(|e| exts.iter().any(|ext| e.eq_ignore_ascii_case(ext)))
+    };
+    let mut others: Vec<PathBuf> = std::fs::read_dir(folder)
+        .map(|files| files.filter_map(|e| Some(e.ok()?.path())).filter(|p| named(p) && !found.contains(p) && p.is_file()).collect())
+        .unwrap_or_default();
+    others.sort();
+    found.append(&mut others);
+    found
+}
+
+/// The first `most` bytes of `path`: no more is read, of a file that grew since it was measured too.
+fn read_up_to(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, most), &mut bytes)).map(|_| bytes)
+}
+
+/// The system the `crs` parameter of a file placed on the map gives, if it is given.
+fn crs_given(c: &str, p: &Value) -> Result<Option<u32>, String> {
+    match p.get("crs").filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(v) => crate::gis::crs_param(v)
+            .map(Some)
+            .ok_or_else(|| bad(c, format!("`crs` is the EPSG code the file is in, as `\"crs\": \"EPSG:7792\"`, not {v}"))),
+    }
+}
+
+/// Refuses a project whose map system, `to`, counts west and south.
+fn east_and_north(c: &str, to: u32) -> Result<(), String> {
+    if crate::crs::east_north(to) {
+        return Ok(());
+    }
+    Err(bad(
+        c,
+        format!(
+            "the project's map system, {}, counts west and south, which a map can't be drawn on yet: put the project on one that \
+             counts east and north, such as its zone on WGS 84 (`location` with `crs`)",
+            crate::gis::spelled(to)
+        ),
+    ))
+}
+
 /// What the map file at `full` holds, and the memory reading it may take: a Shapefile's with the files beside it.
 fn map_data(full: &Path, layer_by: Option<&str>) -> Result<(crate::gis::Dataset, memory::Budget), String> {
     use crate::gis::{self, MAX_FILE, shapefile::Beside};
@@ -14301,11 +14529,6 @@ fn map_data(full: &Path, layer_by: Option<&str>) -> Result<(crate::gis::Dataset,
     let side = |ext: &str| shapefile.then(|| sibling(full, ext)).flatten();
     let table = side("dbf");
     let failed = |e: std::io::Error| format!("{}: {e}", full.display());
-    // No more than the most is read, of a file that grew since too.
-    let read = |path: &Path, most: u64| {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, most), &mut bytes)).map(|_| bytes)
-    };
     let with = if table.is_some() { ", with its .dbf" } else { "" };
     let too_big = || format!("it holds more than {MAX_FILE} bytes{with}; clip it to the site in a GIS program first");
     let more = table.as_deref().and_then(|t| std::fs::metadata(t).ok()).map_or(0, |m| m.len());
@@ -14314,19 +14537,19 @@ fn map_data(full: &Path, layer_by: Option<&str>) -> Result<(crate::gis::Dataset,
         return Err(too_big());
     }
     let budget = memory::Budget::start(total, memory::PROJECT)?.unwrap_or_else(memory::Budget::none);
-    let bytes = read(full, MAX_FILE + 1).map_err(failed)?;
+    let bytes = read_up_to(full, MAX_FILE + 1).map_err(failed)?;
     // One beside it that can't be read stops only what needs it, as one that isn't there does.
     let said = |b: std::io::Result<Vec<u8>>| b.map_err(|e| e.to_string());
-    let table = table.map(|t| said(read(&t, MAX_FILE + 1)));
+    let table = table.map(|t| said(read_up_to(&t, MAX_FILE + 1)));
     if (bytes.len() + table.iter().flatten().map(Vec::len).sum::<usize>()) as u64 > MAX_FILE {
         return Err(too_big());
     }
     let data = if shapefile {
         // A few lines each: what is longer isn't one, and says nothing.
-        let small = |ext: &str| side(ext).map(|p| said(read(&p, 1 << 16)));
+        let small = |ext: &str| side(ext).map(|p| said(read_up_to(&p, 1 << 16)));
         let (cpg, prj) = (small("cpg"), small("prj"));
         // One that is longer is of more features than are read.
-        let shx = side("shx").map(|p| said(read(&p, 100 + 8 * gis::MAX_FEATURES as u64)));
+        let shx = side("shx").map(|p| said(read_up_to(&p, 100 + 8 * gis::MAX_FEATURES as u64)));
         fn held(side: &Option<Result<Vec<u8>, String>>) -> gis::shapefile::Side<'_> {
             side.as_ref().map(|s| s.as_deref().map_err(String::as_str))
         }
@@ -14345,13 +14568,7 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
     use crate::gis::{self, FileCrs, Route, spelled};
     let c = "import_cad";
     map_params(p, &[&["path"][..], &MAP_PLACED[..], &MAP_ONLY[..]].concat())?;
-    let given = match p.get("crs") {
-        Some(v) if !v.is_null() => Some(
-            gis::crs_param(v)
-                .ok_or_else(|| bad(c, format!("`crs` is the EPSG code the file is in, as `\"crs\": \"EPSG:7792\"`, not {v}")))?,
-        ),
-        _ => None,
-    };
+    let given = crs_given(c, p)?;
     let layer_by = string(c, p, "layer_by")?;
     let mark = num(c, p, "point_size")?.unwrap_or(gis::MARK);
     if !(0.0..=gis::MAX_MARK).contains(&mark) {
@@ -14420,16 +14637,7 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
         return Err(bad(c, format!("{file} doesn't say what map system it is in{why}: give `crs`, as `\"crs\": \"EPSG:7792\"`")));
     };
     let route = gis::route(from, to).map_err(at)?;
-    if !crate::crs::east_north(to) {
-        return Err(bad(
-            c,
-            format!(
-                "the project's map system, {}, counts west and south, which a map can't be drawn on yet: put the project on one that \
-                 counts east and north, such as its zone on WGS 84 (`location` with `crs`)",
-                spelled(to)
-            ),
-        ));
-    }
+    east_and_north(c, to)?;
 
     let mut notes = data.notes.clone();
     let contradicts = match data.crs {
@@ -14439,11 +14647,10 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
         FileCrs::Unknown => false,
     };
     if contradicts {
-        let says = says.map(spelled).unwrap_or_default();
-        notes.push(format!("the file is in {says} by what it says; read in {}, the `crs` given", spelled(from)));
+        notes.extend(says.map(|says| gis::read_as_given(says, from)));
     }
     if let Some(why) = data.unnamed.as_ref().filter(|_| given.is_some()) {
-        notes.push(format!("{why}; read in {}, the `crs` given", spelled(from)));
+        notes.push(gis::told_by_crs(why, from));
     }
     match route {
         Route::Same => {}

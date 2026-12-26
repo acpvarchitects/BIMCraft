@@ -18,11 +18,12 @@ cad_layers {"id": 100012, "hide": ["park"]}
 - `gis/geojson.rs`: GeoJSON into a `Dataset`. `gis/drawing.rs`: a `Dataset` as a DXF.
 - `gis/shapefile.rs`: a Shapefile's .shp, with the files beside it (`Beside`), into a `Dataset`; `gis/dbf.rs`: its table and how
   the text of it is written; `gis/prj.rs`: the EPSG code of its .prj. What both readers do to a line and a ring is in `gis.rs`.
+- `gis/world_file.rs`: a picture's world file, and where it puts the picture (`WorldFile::place`), for `image` with `position`: shared.
 - `gis/check.rs`: a project's setup and its drawings held against rules, for `coordinates` with `check`.
 - `crs.rs`: `same_grid`, `geographic`, `on_wgs84`, `framed`, `is_wgs84` and `east_north`, which read EPSG's proj strings, and
   `wkt`, its well-known text.
 - `commands.rs`: `map_file` (a file to a drawing), `map_data` (its bytes, and those beside a .shp, read), `held_map` (one placed again) and `map_params`, called from `import_cad`.
-  `read_dxf_file` doesn't know maps, so `title_block` and `reload_cad` still refuse one.
+  `read_dxf_file` doesn't know maps, so `title_block` and `reload_cad` still refuse one. `on_map` reads the files beside a picture for `image`.
 
 All of it is pure and offline: a map comes from a file.
 
@@ -131,6 +132,62 @@ for, whether it was converted, and `source`, `licence` and `date`. Placed again 
 goes by its coordinates, and is refused once the project is in another map system: bring its file in again. A drawing whose line is
 damaged is an ordinary drawing. An earlier version opens the project and draws the map; placed again there, it is centred as any
 drawing, since that version doesn't know the line.
+
+## Orthophotos and scanned maps
+
+`image` with `position`: shared places a PNG or a JPEG by the world file beside it, at its true place and size, under the
+drawings and the model of its level's plans.
+
+```
+image {"path": "ortho.jpg", "position": "shared", "crs": "EPSG:7791"}
+import_cad {"path": "parcels.geojson"}
+```
+
+It takes `name`, `level`, `view` and `front` as any image does, and `crs`. `at` and `width` are refused, since the world file
+gives them, and so are `link`, `page`, `snaps` and `picture`, a picture the project holds: it has no file beside it. Without
+`position` nothing beside the picture is read, and `image` is as it always was.
+
+- **The world file** has the picture's name, in the same folder, and the extension `.pgw`, `.pngw` or `.wld` for a PNG,
+  `.jgw`, `.jpgw`, `.jpegw` or `.wld` for a JPEG, in any case. When there are several, by two extensions or by two cases of
+  one, they must say the same. It is six lines, one number on each, with a point for the decimals: a pixel's width, two turns,
+  its height, below zero, and the east and north of the **centre** of the upper left pixel, in the map system's unit, feet
+  too. So the picture's corner is half a pixel out from that point.
+- **The map system** is `crs`, else what the .prj beside the picture says, read as a Shapefile's is; a world file names none,
+  and with neither the picture is refused, asking for `crs`. The rule is `gis::route`'s, but a picture is never warped: the
+  project's own system and the same grid by another name, said so, come in; longitude and latitude and any other system are
+  refused. Save the picture in the project's system in a GIS program.
+- **The true size** is worked out from the pixels of the file. A project keeps a picture halved until it fits 4096 px a side,
+  and each pixel kept is then 2 by 2 of the file's, or 4 by 4, and so on. A side that doesn't divide loses its last columns or
+  rows, fewer than one pixel of those kept, and what is left stays where it is; `notes` says both. The site's scale, a grid's
+  scale factor, is followed.
+- **An image holds no angle**, so it is refused, with what to do, when the world file turns or mirrors it, when its pixels
+  aren't square, and when the site is turned from the map, by half a turn too. What moves no corner by more than a tenth of a
+  pixel is taken for rounding.
+- Refused too: a picture more than 10 km across in the project, one that lands past what a model reaches, and any `image`
+  refuses (16 million pixels, 32 MB, a JPEG 8192 px a side). Clip it to the site first.
+- A JPEG whose orientation tag asks for it to be shown turned is drawn as its pixels are stored, as every image here is, and as
+  a world file is taken to count them; `notes` says so.
+
+The reply has `at`, `width` and `height`, `extents` (its lower left and upper right corners in the model, mm), and `map`:
+`file_crs` and `site_crs`, `converted`, always false, the `world_file` it was placed by, the file's own `pixels`, and its
+corners on the map, `extents`, in the map system's unit.
+
+What it doesn't do:
+
+- **Source, licence and date aren't kept.** An image has no place for them and giving it one would change the file format, so
+  the parameters are refused. Write them on the sheet, in a text note, or keep them in the name of the file.
+- **Nothing says afterwards that a picture was placed by its coordinates**, nor in what system, so `coordinates` with `check`
+  neither lists it nor holds it to a rule. It keeps its place when it is moved by hand or the project's coordinates change:
+  bring its file in again.
+- `reload_image` with another file keeps the picture's middle and width, and reads no world file.
+- A picture stands upright on the paper in a view turned on it, as every image does, so there it no longer lies with a map
+  layer.
+- A `.png.aux.xml`, a GeoTIFF and a world file inside a picture's own data aren't read.
+
+A project on a central folder refuses it, as it does a Shapefile: its import copies one file and the others would stay behind.
+The files beside a picture are read only where the picture is: `image` reads a file whatever its parameters (`Files::Read`), so
+a dry run, the assistant, a Co-Work guest and a plugin without the `files` permission don't run it at all. **What isn't a
+world file is refused by its line, and never quoted.**
 
 ## Checking a project against rules
 
