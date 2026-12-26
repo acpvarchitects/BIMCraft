@@ -8,6 +8,7 @@ pub mod check;
 pub mod dbf;
 pub mod drawing;
 pub mod geojson;
+pub mod grid;
 pub mod prj;
 pub mod shapefile;
 pub mod world_file;
@@ -47,6 +48,8 @@ const NONE: &str = "_none";
 pub const WGS84: u32 = 4326;
 /// What the drawing's first line begins with, its version in it.
 const MARKER: &str = "BIMCRAFT-GIS 1 ";
+/// What a reply says of a map file's heights: nobody checked what they are measured from.
+pub const HEIGHTS: &str = "as in the file; reference unverified";
 
 /// A position as its file gives it: x is east or longitude, y north or latitude, whatever order EPSG lists them in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,6 +196,11 @@ pub fn told_by_crs(why: &str, given: u32) -> String {
     format!("{why}; read in {}, the `crs` given", spelled(given))
 }
 
+/// Map system `code` as a reply gives it.
+pub fn system(code: u32) -> Value {
+    json!({"code": code, "name": crs::name(code)})
+}
+
 /// The system `v`, a `crs` parameter, names: `EPSG:7792`, or its number.
 pub fn crs_param(v: &Value) -> Option<u32> {
     match v {
@@ -235,7 +243,7 @@ fn has_ext(path: &std::path::Path, ext: &str) -> bool {
 // ---------- what the readers share ----------
 
 /// Counts one more `what` that isn't drawn.
-fn count(left_out: &mut BTreeMap<String, usize>, what: &str) {
+pub(crate) fn count(left_out: &mut BTreeMap<String, usize>, what: &str) {
     *left_out.entry(what.into()).or_default() += 1;
 }
 
@@ -248,7 +256,7 @@ fn no_property(by: &str, fields: &BTreeSet<String>) -> String {
 }
 
 /// A line of points `pts`: none when they are all in one place, which draws nothing.
-fn line(mut pts: Vec<Point>, left_out: &mut BTreeMap<String, usize>) -> Option<Vec<Point>> {
+pub(crate) fn line(mut pts: Vec<Point>, left_out: &mut BTreeMap<String, usize>) -> Option<Vec<Point>> {
     if !pts.first().is_some_and(|a| pts.iter().any(|b| !same(a, b))) {
         if !pts.is_empty() {
             count(left_out, "a line of one point");
@@ -260,7 +268,7 @@ fn line(mut pts: Vec<Point>, left_out: &mut BTreeMap<String, usize>) -> Option<V
 }
 
 /// A polygon's ring, its outline or a hole, of points `pts`, without the one that closes it.
-fn ring(mut pts: Vec<Point>, left_out: &mut BTreeMap<String, usize>) -> Option<Vec<Point>> {
+pub(crate) fn ring(mut pts: Vec<Point>, left_out: &mut BTreeMap<String, usize>) -> Option<Vec<Point>> {
     let closed = pts.len() > 1 && pts.first().zip(pts.last()).is_some_and(|(a, b)| same(a, b));
     if closed {
         pts.pop();
@@ -300,13 +308,20 @@ pub struct Layers {
     pub of: Vec<usize>,
     /// How many values went to `_other`.
     pub other: usize,
+    /// Each layer's colour, a standard index: one without takes the next of the drawing's own list.
+    pub colors: Vec<u8>,
 }
 
 impl Layers {
     /// One layer named `name`.
     pub fn one(data: &Dataset, name: &str) -> Layers {
         let name = clean(name, MAX_NAME);
-        Layers { names: vec![if name.is_empty() { "Map".into() } else { name }], of: vec![0; data.features.len()], other: 0 }
+        Layers {
+            names: vec![if name.is_empty() { "Map".into() } else { name }],
+            of: vec![0; data.features.len()],
+            other: 0,
+            colors: Vec::new(),
+        }
     }
 
     /// One for each of the most frequent values (ties by name), one for the rest and one for the features without a value.
@@ -337,7 +352,7 @@ impl Layers {
             })
             .map(|i| i.copied().unwrap_or(0))
             .collect();
-        Layers { names, of, other }
+        Layers { names, of, other, colors: Vec::new() }
     }
 }
 
@@ -364,6 +379,34 @@ pub struct Header {
     pub licence: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    /// For what `import_osm` drew round its buildings, where the project stood on the map then: such a drawing is replaced by
+    /// the next import, and stays where it is in the project as long as the project stands there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub osm_site: Option<Stand>,
+}
+
+/// Where a project stands on its map system: what of its [`Georeference`] places a drawing in plan.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stand {
+    pub eastings: f64,
+    pub northings: f64,
+    pub rotation: f64,
+    pub scale: f64,
+}
+
+impl Stand {
+    pub fn of(site: &Georeference) -> Stand {
+        Stand { eastings: site.eastings, northings: site.northings, rotation: site.rotation, scale: site.scale }
+    }
+
+    /// Whether it is where `other` is, to what a file's numbers may lose: a hundredth of a millimetre.
+    pub fn is(&self, other: &Stand) -> bool {
+        let near = |a: f64, b: f64, by: f64| (a - b).abs() <= by;
+        near(self.eastings, other.eastings, 0.01)
+            && near(self.northings, other.northings, 0.01)
+            && near(self.rotation, other.rotation, 1e-9)
+            && near(self.scale, other.scale, 1e-12)
+    }
 }
 
 impl Header {
@@ -403,12 +446,11 @@ pub struct Report {
 impl Report {
     pub fn json(&self) -> Value {
         let h = &self.header;
-        let system = |code: u32| json!({"code": code, "name": crs::name(code)});
         let mut out = json!({
             "file_crs": system(h.source_crs),
             "site_crs": system(self.site),
             "converted": h.converted,
-            "heights": if self.heights { "as in the file; reference unverified" } else { "none" },
+            "heights": if self.heights { HEIGHTS } else { "none" },
             "source": h.source, "licence": h.licence, "date": h.date,
         });
         if let Some((features, fields, left_out)) = &self.read {

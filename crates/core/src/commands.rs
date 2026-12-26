@@ -949,11 +949,11 @@ pub static ALL: &[Command] = &[
         "fetch_osm",
         ui_msg!("Fetch OpenStreetMap"),
         &[],
-        "{bbox? | radius?, level?, level_height?, default_height?, parts?, entrances?, detail?, replace?} fetches the buildings of an \
+        "{bbox? | radius?, level?, level_height?, default_height?, parts?, entrances?, context?, detail?, replace?} fetches the buildings of an \
          area from OpenStreetMap (Overpass) and makes them as `import_osm` does: `bbox` [south, west, north, east] degrees, or \
          `radius` metres each way round the project's origin (1000 by default); at most 25 km². The project's site must have a \
          map system and a place (`location` with `crs`, `latitude` and `longitude`). Needs a build with network access (the desktop app has it); without one, fetch the Overpass JSON elsewhere and \
-         give it to `import_osm` as `data`. The reply is `import_osm`'s, with `fetched` (the box, its area, the bytes, and whether they \
+         give it to `import_osm` as `data`. `context` also asks for the streets, railways, water and green of the box, cut to it. The reply is `import_osm`'s, with `fetched` (the box, its area, the bytes, and whether they \
          came from the cache) and the credit OpenStreetMap's licence asks for",
         fetch_osm,
     ),
@@ -961,7 +961,7 @@ pub static ALL: &[Command] = &[
         "import_osm",
         ui_msg!("Import OpenStreetMap"),
         &[],
-        "{path | data, bbox?, level?, level_height?, default_height?, parts?, entrances?, detail?, replace?} brings the buildings of an \
+        "{path | data, bbox?, level?, level_height?, default_height?, parts?, entrances?, context?, detail?, replace?} brings the buildings of an \
          OpenStreetMap file in as masses on the ground: `path` (relative to the project's folder) or `data` (the text, or Overpass's \
          JSON itself) of Overpass JSON (`[out:json]`, with `out geom;` or with `out body; >; out skel qt;`) or OSM XML. The project \
          's site must have a map system and a place first (`location` with `crs`, `latitude` and `longitude`). A mass for each closed way and multipolygon tagged `building`, from `height` (\"12\", \
@@ -972,7 +972,11 @@ pub static ALL: &[Command] = &[
          level is. A building with courtyards is cut into masses that \
          leave them open. Entrances, doors and exits (`entrances`, true) are kept on the building they lie on, as `OSM Entrances`. Each keeps its `OSM Id` (way/123), `OSM Building`, `OSM Name` and `OSM Levels` as parameters; with `replace` (by \
          default) importing again updates a mass in place, keeping its id, and what you added to it. `detail` [\"way/123\", …] (up \
-         to 200) also makes the shell of those masses (`building_shell`). Reports what was made, updated and skipped, and why. Data \
+         to 200) also makes the shell of those masses (`building_shell`). `context`, true or a list of `roads`, `rail`, `water`, \
+         `green` (none by default), also draws those of the data as one CAD drawing under the plans of the level, a layer for \
+         each: centrelines of streets, railways and rivers, outlines of water and parks, cut to `bbox`, tunnels left out; with \
+         `replace` importing again redraws it in place, its id, where it was moved to and its hidden layers kept, and it then holds only what is \
+         asked for, in this area alone (`replace` false draws one area beside another). The reply's `context` has its `id`, `cad`, `features` by class, `left_out` and `map` (source, licence, date). Reports what was made, updated and skipped, and why. Data \
          (c) OpenStreetMap contributors, under the ODbL",
         import_osm,
         Files::Read,
@@ -1515,25 +1519,31 @@ pub static ALL: &[Command] = &[
         ui_msg!("Create from Import"),
         &[],
         "{file? | text?, order?: xyz|yxz|pnezd|penzd, units?: mm|cm|m|in|ft, position?: center|origin|shared, at?: [x, y], acquire?, \
-         import?, layers?: [name,…], boundary?: [[x,y],…], simplify?, ignore_loops_under?, outliers?: {k?, sigma?}, type?, level?, \
+         import?, layers?: [name,…], boundary?: [[x,y],…] or a property line, crs?, step?, simplify?, ignore_loops_under?, outliers?: {k?, sigma?}, type?, level?, \
          name?} Revit's Toposolid > \
          Create from Import: a toposolid from a survey. \
          From a points file (`file`, a path, or its `text`): a point a line, its numbers apart by commas, semicolons, tabs or \
          spaces, in `order` (x, y, z: `xyz`; a surveyor's point number, northing, easting, elevation and description: `pnezd`), \
          in `units` (m by default); lines that aren't a point (a header, a comment) are left out. Or from placed drawing \
          `import` (a cadimport whose drawing has elevations: `elements` says which layers have them), its points, contours and \
-         breaklines, of `layers` only when given: where the drawing is placed. A points file's `position`: center (the default: \
+         breaklines, of `layers` only when given: where the drawing is placed, at the heights it is drawn at, or, for a drawing made \
+         from a map file, at the map's less the site's. Or from an elevation grid (`file` or `text`: an ESRI ASCII grid, .asc): \
+         placed by its map system, `crs` (`EPSG:7792`), else what a .prj beside the file says, which must be the project's \
+         (`location`), its heights metres less the site's. Cells without a height are holes, `boundary` clips it, `step` takes one \
+         cell in so many each way; it takes only those with type, level and name. A points file's `position`: center (the default: \
          its middle on `at`, the origin unless given, and its lowest point on `level`, its shape kept), origin (its coordinates \
          the project's, moved by `at`) or shared (its coordinates the site's, a survey's: it goes where the active location puts \
          them, turned to match, whichever `level` hosts it; `acquire: true` first sets the location from it, so its middle lands \
-         on the origin and its foot on 0, to the metre). `boundary` is in the project's coordinates. The surface keeps contours and breaklines as \
+         on the origin and its foot on 0, to the metre). `boundary` is in the project's coordinates, or a property line's id. The surface keeps contours and breaklines as \
          edges, `simplify`s contours to within that many mm (50), leaves out closed loops under `ignore_loops_under` m², and \
          says in `notes` what it did with noise (crossing contours, repeated points); it is clipped to `boundary`, else to the \
          points' hull. A survey with more corners than a toposolid holds (19,000) is simplified to fit. `outliers` ({k?, \
          sigma?}, or true) leaves out spikes and holes: a point more than `sigma` (3.0) times its `k` (8) nearest \
          neighbours' median absolute deviation off their median height, unless one of them stands at its own height (a \
          ridge, a kerb); left out or null, every point is kept. Returns id, name, points, area_m2, top and notes; `moved`, \
-         what was added to each point, mm; `acquired`, the location taken; and with `outliers`, {count, dropped: [{at, z, \
+         what was added to each point, mm; `acquired`, the location taken; `heights`, where they are a map's, that nobody checked \
+         what they are measured from; `grid`, an elevation grid's systems, columns, rows, cell (mm), step, holes, cells on the \
+         ground and largest_error, how far the furthest of them is off it, mm (at largest_error_at); and with `outliers`, {count, dropped: [{at, z, \
          median}]}",
         crate::site::import::toposolid_import,
         Files::Read,
@@ -14228,7 +14238,7 @@ fn on_map(c: &str, s: &Session, p: &Value, path: &str) -> Result<OnMap, String> 
             )));
         }
     }
-    east_and_north(c, to)?;
+    counts_east_north(to).map_err(|e| bad(c, e))?;
     match prj {
         Some(Ok(says)) if says != from => notes.push(gis::read_as_given(says, from)),
         Some(Err(why)) => notes.push(gis::told_by_crs(&why, from)),
@@ -14341,11 +14351,10 @@ fn image(s: &mut Session, p: &Value) -> R {
         out["missing_fonts"] = json!(missing);
     }
     if let Some((map, size, place)) = lies {
-        let system = |code: u32| json!({"code": code, "name": crate::crs::name(code)});
         out["at"] = json!(place.at);
         out["extents"] = json!(place.extents);
         out["map"] = json!({
-            "file_crs": system(map.from), "site_crs": system(map.to), "converted": false, "world_file": map.named, "pixels": size,
+            "file_crs": crate::gis::system(map.from), "site_crs": crate::gis::system(map.to), "converted": false, "world_file": map.named, "pixels": size,
             "extents": place.on_map,
         });
         if !map.notes.is_empty() {
@@ -14464,7 +14473,7 @@ fn held_map(m: &Model, p: &Value, name: &str, cad: &Cad) -> Result<Option<(Vec<S
 }
 
 /// The file beside `path` of the same name and extension `ext`, whatever its case: the way `path`'s own is written first.
-fn sibling(path: &Path, ext: &str) -> Option<PathBuf> {
+pub(crate) fn sibling(path: &Path, ext: &str) -> Option<PathBuf> {
     let upper = path.extension().is_some_and(|e| e.to_string_lossy().chars().all(char::is_uppercase));
     let (first, second) = if upper { (ext.to_uppercase(), ext.to_string()) } else { (ext.to_string(), ext.to_uppercase()) };
     if let Some(found) = [first, second].iter().map(|e| path.with_extension(e)).find(|p| p.is_file()) {
@@ -14507,21 +14516,6 @@ fn crs_given(c: &str, p: &Value) -> Result<Option<u32>, String> {
     }
 }
 
-/// Refuses a project whose map system, `to`, counts west and south.
-fn east_and_north(c: &str, to: u32) -> Result<(), String> {
-    if crate::crs::east_north(to) {
-        return Ok(());
-    }
-    Err(bad(
-        c,
-        format!(
-            "the project's map system, {}, counts west and south, which a map can't be drawn on yet: put the project on one that \
-             counts east and north, such as its zone on WGS 84 (`location` with `crs`)",
-            crate::gis::spelled(to)
-        ),
-    ))
-}
-
 /// What the map file at `full` holds, and the memory reading it may take: a Shapefile's with the files beside it.
 fn map_data(full: &Path, layer_by: Option<&str>) -> Result<(crate::gis::Dataset, memory::Budget), String> {
     use crate::gis::{self, MAX_FILE, shapefile::Beside};
@@ -14560,6 +14554,78 @@ fn map_data(full: &Path, layer_by: Option<&str>) -> Result<(crate::gis::Dataset,
         gis::geojson::read(text, layer_by, &budget)?
     };
     Ok((data, budget))
+}
+
+/// An error when map system `code` counts west and south, which a map can't be drawn on yet.
+fn counts_east_north(code: u32) -> Result<(), String> {
+    if crate::crs::east_north(code) {
+        return Ok(());
+    }
+    Err(format!(
+        "the project's map system, {}, counts west and south, which a map can't be drawn on yet: put the project on one that \
+         counts east and north, such as its zone on WGS 84 (`location` with `crs`)",
+        crate::gis::spelled(code)
+    ))
+}
+
+/// What a reply says of how numbers in system `from` got to `to`, the project's, by `route`: nothing when they are in it.
+fn routed(route: crate::gis::Route, from: u32, to: u32) -> Option<String> {
+    use crate::gis::{Route, one_grid, spelled};
+    match route {
+        Route::Same => None,
+        Route::SameGrid => Some(one_grid(from, to)),
+        Route::Project => {
+            let shift = if !crate::crs::framed(to) {
+                "; this version knows no shift to the frame the project's system is on, so none was made: on an old frame the map may \
+                 be off by hundreds of metres"
+            } else if !crate::crs::on_wgs84(to) {
+                "; the project's system is on another frame, and the shift to it is good to a metre or so at best"
+            } else if !(crate::crs::is_wgs84(from) && crate::crs::is_wgs84(to)) {
+                "; their frames were taken as one, though they may differ by decimetres or more"
+            } else {
+                ""
+            };
+            Some(format!("its longitudes and latitudes ({}) were converted to {}{shift}", spelled(from), spelled(to)))
+        }
+    }
+}
+
+/// How many bytes of drawings project `m` has room for, once those of `freed` bytes are gone.
+fn cads_left(m: &Model, freed: usize) -> usize {
+    crate::cad::MAX_HELD.saturating_sub(m.cads.values().map(Cad::len).sum::<usize>().saturating_sub(freed))
+}
+
+/// Map `data` as the DXF the project holds, on `site`, by `route`; `mark` is how wide a point's circle is, mm. Stopped, as it
+/// is written, past `most` bytes.
+fn map_drawing(
+    data: &crate::gis::Dataset,
+    layers: &crate::gis::Layers,
+    header: &crate::gis::Header,
+    (route, site): (crate::gis::Route, &crate::model::Georeference),
+    mark: f64,
+    budget: &memory::Budget,
+    most: usize,
+) -> Result<Vec<u8>, String> {
+    use crate::gis::{self, Route};
+    // Metres to a unit of the file's grid: its numbers are the project's own when that is 1.
+    let unit = site.map().map_or(1.0, |i| i.to_meter);
+    // Placed, the drawing is divided by the grid's scale: a point's circle is drawn that much larger, to be its size in the model.
+    let mark = mark / 1000.0 * site.scale;
+    // Written a feature at a time, and stopped once it is more than the project can hold or the machine has room for.
+    let room = |bytes: usize| match bytes > most {
+        true => Err(format!("as a drawing it takes more than the {most} bytes the project has left for them; clip it to the site first")),
+        false => budget.check(),
+    };
+    match route {
+        Route::Project => {
+            let grid = crate::crs::Projector::new(header.target_crs)?;
+            // To the micron: past it are digits of the arithmetic, not of the place.
+            let metres = |mm: f64| (mm * 1000.0).round() / 1e6;
+            let place = |q: &gis::Point| grid.from_wgs84(q.x, q.y).map(|(e, n)| (metres(e), metres(n)));
+            gis::drawing::dxf(data, layers, header, place, mark, room)
+        }
+        Route::Same | Route::SameGrid => gis::drawing::dxf(data, layers, header, |q: &gis::Point| Ok((q.x * unit, q.y * unit)), mark, room),
+    }
 }
 
 /// The map file at `path` as the DXF the project holds of it, on the active site's map system, with notes on how it got
@@ -14637,7 +14703,7 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
         return Err(bad(c, format!("{file} doesn't say what map system it is in{why}: give `crs`, as `\"crs\": \"EPSG:7792\"`")));
     };
     let route = gis::route(from, to).map_err(at)?;
-    east_and_north(c, to)?;
+    counts_east_north(to).map_err(|e| bad(c, e))?;
 
     let mut notes = data.notes.clone();
     let contradicts = match data.crs {
@@ -14652,23 +14718,7 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
     if let Some(why) = data.unnamed.as_ref().filter(|_| given.is_some()) {
         notes.push(gis::told_by_crs(why, from));
     }
-    match route {
-        Route::Same => {}
-        Route::SameGrid => notes.push(gis::one_grid(from, to)),
-        Route::Project => {
-            let shift = if !crate::crs::framed(to) {
-                "; this version knows no shift to the frame the project's system is on, so none was made: on an old frame the map may \
-                 be off by hundreds of metres"
-            } else if !crate::crs::on_wgs84(to) {
-                "; the project's system is on another frame, and the shift to it is good to a metre or so at best"
-            } else if !(crate::crs::is_wgs84(from) && crate::crs::is_wgs84(to)) {
-                "; their frames were taken as one, though they may differ by decimetres or more"
-            } else {
-                ""
-            };
-            notes.push(format!("its longitudes and latitudes ({}) were converted to {}{shift}", spelled(from), spelled(to)));
-        }
-    }
+    notes.extend(routed(route, from, to));
     let heights = data.heights();
     if heights && data.crs == FileCrs::Standard && !contradicts {
         notes.push(
@@ -14714,31 +14764,21 @@ fn map_file(s: &Session, p: &Value, path: &str) -> Result<(Vec<u8>, Vec<String>,
         source,
         licence,
         date,
+        osm_site: None,
     };
-    // Placed, the drawing is divided by the grid's scale: a point's circle is drawn that much larger, to be its size in the model.
-    let mark = mark / 1000.0 * site.scale;
-    // Written a feature at a time, and stopped once it is more than the project can hold or the machine has room for.
-    let held: usize = s.model.cads.values().map(Cad::len).sum();
-    let most = crate::cad::MAX_HELD.saturating_sub(held);
-    let room = |bytes: usize| match bytes > most {
-        true => Err(format!("as a drawing it takes more than the {most} bytes the project has left for them; clip it to the site first")),
-        false => budget.check(),
-    };
-    let bytes = match route {
-        Route::Project => {
-            let grid = crate::crs::Projector::new(to).map_err(at)?;
-            // To the micron: past it are digits of the arithmetic, not of the place.
-            let metres = |mm: f64| (mm * 1000.0).round() / 1e6;
-            let place = |q: &gis::Point| grid.from_wgs84(q.x, q.y).map(|(e, n)| (metres(e), metres(n)));
-            gis::drawing::dxf(&data, &layers, &header, place, mark, room)
-        }
-        Route::Same | Route::SameGrid => {
-            gis::drawing::dxf(&data, &layers, &header, |q: &gis::Point| Ok((q.x * unit, q.y * unit)), mark, room)
-        }
-    }
-    .map_err(at)?;
+    let bytes = map_drawing(&data, &layers, &header, (route, site), mark, &budget, cads_left(&s.model, 0)).map_err(at)?;
     let gis::Dataset { features, fields, left_out, .. } = data;
     Ok((bytes, notes, gis::Report { header, site: to, heights, read: Some((features.len(), fields, left_out)) }))
+}
+
+/// Where `site` puts a drawing whose coordinates are the map's, `scale` mm to its unit: the drawing's `middle`, the point of
+/// the plan it goes on, its angle and its scale there.
+fn by_coordinates(site: &crate::model::Georeference, middle: P2, scale: f64) -> Result<(P2, P2, f64, f64), String> {
+    let here = site.to_internal([middle.0 * scale, middle.1 * scale, 0.0]);
+    if !(here[0].abs() <= MAX_COORD && here[1].abs() <= MAX_COORD) {
+        return Err(far_message(here));
+    }
+    Ok((middle, P2(here[0], here[1]), -site.rotation, scale / site.scale))
 }
 
 fn import_cad(s: &mut Session, p: &Value) -> R {
@@ -14876,11 +14916,7 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
                 site.check().map_err(|e| bad(c, e))?;
                 acquired = Some(site.location(s.model.coordinates.survey));
             }
-            let here = site.to_internal(q);
-            if !(here[0].abs() <= MAX_COORD && here[1].abs() <= MAX_COORD) {
-                return Err(bad(c, far_message(here)));
-            }
-            (middle, P2(here[0], here[1]), -site.rotation, scale / site.scale)
+            by_coordinates(&site, middle, scale).map_err(|e| bad(c, e))?
         }
         Some(o) => {
             return Err(bad(
@@ -17902,9 +17938,190 @@ fn read_text_file(s: &Session, c: &str, path: &str) -> Result<String, String> {
     std::fs::read_to_string(&full).map_err(|e| bad(c, format!("{}: {e}", full.display())))
 }
 
+/// The classes `context` asks for: none when it isn't given or is false, all for true.
+fn osm_classes(c: &str, p: &Value) -> Result<crate::osm::context::Classes, String> {
+    use crate::osm::context::{Class, Classes};
+    let wrong = |v: &Value| {
+        let shown: String = v.to_string().chars().take(60).collect();
+        let names = Class::ALL.map(Class::name).join(", ");
+        bad(c, format!("`context` is true, or a list of one or more of {names}, got {shown}"))
+    };
+    match p.get("context") {
+        None | Some(Value::Null | Value::Bool(false)) => Ok(Classes::default()),
+        Some(Value::Bool(true)) => Ok(Classes::ALL),
+        Some(v @ Value::Array(a)) if !a.is_empty() => {
+            let named = |v: &Value| Class::ALL.into_iter().find(|k| v.as_str() == Some(k.name()));
+            let classes: Vec<Class> = a.iter().map(named).collect::<Option<_>>().ok_or_else(|| wrong(v))?;
+            Ok(Classes::of(&classes))
+        }
+        Some(v) => Err(wrong(v)),
+    }
+}
+
+/// Whose the data of a drawing of OpenStreetMap's is, and its licence, as the drawing's first line keeps them.
+const OSM_SOURCE: &str = "OpenStreetMap contributors";
+const OSM_LICENCE: &str = "Open Database Licence (ODbL) 1.0, https://www.openstreetmap.org/copyright";
+/// What such a drawing is called, with a number after it when that is taken.
+const OSM_DRAWING: &str = "OpenStreetMap";
+
+/// The first import, by id, of a drawing `import_osm` made round its buildings, and the drawing's name and first line.
+fn osm_context(m: &Model) -> Option<(Id, String, crate::gis::Header)> {
+    let made: BTreeMap<&str, crate::gis::Header> = m
+        .cads
+        .iter()
+        .filter_map(|(n, cad)| Some((n.as_str(), crate::gis::Header::read(cad.head()).filter(|h| h.osm_site.is_some())?)))
+        .collect();
+    if made.is_empty() {
+        return None;
+    }
+    let placed = m.elements.iter().filter_map(|(id, e)| if let Element::CadImport(ci) = e { Some((*id, ci)) } else { None });
+    let (id, ci) = placed.filter(|(_, ci)| made.contains_key(ci.cad.as_str())).min_by_key(|(id, _)| *id)?;
+    Some((id, ci.cad.clone(), made.get(ci.cad.as_str())?.clone()))
+}
+
+/// What `import_osm` is asked to draw round the buildings.
+struct OsmContext<'a> {
+    classes: crate::osm::context::Classes,
+    /// What it is cut to: south, west, north, east.
+    bbox: Option<[f64; 4]>,
+    /// The file it is read from, by name.
+    file: &'a str,
+    level: Guid,
+    /// The level was given, not taken for want of one.
+    level_given: bool,
+    replace: bool,
+}
+
+/// Draws what is round the buildings of `osm`, one map drawing with a layer for each class, in place of the one an import drew
+/// before (`replace`) or as another. What `import_osm` says of it, and whether anything was drawn.
+fn draw_osm_context(s: &mut Session, osm: &crate::osm::Osm, o: &OsmContext) -> Result<(Value, bool), String> {
+    use crate::gis::{self, Route, Stand};
+    let projector = crate::geo::Projector::of(&s.model)?;
+    let site = projector.site().clone();
+    let to = crate::crs::code(&site.crs).unwrap_or_default();
+    counts_east_north(to)?;
+    let before = if o.replace { osm_context(&s.model) } else { None };
+    if before.is_none() && s.model.cads.len() >= crate::cad::MAX_CADS {
+        return Err(format!(
+            "the project holds {} CAD drawings already, and `context` draws one more; delete the imports of one first",
+            crate::cad::MAX_CADS
+        ));
+    }
+    let data = crate::osm::context::read(osm, o.classes, o.bbox, &|(lon, lat)| projector.point(lon, lat).is_ok());
+    let layers = crate::osm::context::layers(&data);
+    let mut count: BTreeMap<&str, usize> = o.classes.iter().map(|k| (k.name(), 0)).collect();
+    for k in data.features.iter().filter_map(|f| f.layer.as_deref()) {
+        if let Some(n) = count.get_mut(k) {
+            *n += 1;
+        }
+    }
+    if data.features.is_empty() {
+        // An empty answer takes nothing away, as it takes no mass away.
+        let (id, cad) = before.map_or((None, None), |(id, cad, _)| (Some(id), Some(cad)));
+        let kept = if id.is_some() { ": the drawing there was is kept as it was" } else { "" };
+        let note = format!("the data has nothing to draw of what `context` asks for{kept}");
+        return Ok((json!({"id": id, "cad": cad, "updated": false, "features": count, "left_out": data.left_out, "notes": [note]}), false));
+    }
+    let stand = Stand::of(&site);
+    let header = gis::Header {
+        version: env!("CARGO_PKG_VERSION").into(),
+        file: gis::clean(o.file, MAX_TEXT),
+        source_crs: gis::WGS84,
+        target_crs: to,
+        converted: true,
+        layer_by: None,
+        source: Some(OSM_SOURCE.into()),
+        licence: Some(OSM_LICENCE.into()),
+        date: osm.date.clone(),
+        osm_site: Some(stand),
+    };
+    let budget = memory::Budget::start(0, memory::PROJECT)?.unwrap_or_else(memory::Budget::none);
+    let freed = before.as_ref().and_then(|(_, n, _)| s.model.cads.get(n)).map_or(0, Cad::len);
+    let bytes = map_drawing(&data, &layers, &header, (Route::Project, &site), 0.0, &budget, cads_left(&s.model, freed))?;
+    let cad = Cad::new(OSM_DRAWING, None, bytes)?;
+    let (bulk, far) = (cad.bulk().unwrap_or_default(), cad.far());
+    let (origin, at, angle, scale) = by_coordinates(&site, (bulk[0] + bulk[1]) * 0.5, 1000.0)?;
+    let mut notes: Vec<String> = routed(Route::Project, gis::WGS84, to).into_iter().collect();
+    if far > 0 {
+        notes.push(format!("{far} of its lines lie far from the rest: they're drawn where they are, and left out of its extents"));
+    }
+    // On one grid the numbers of the two compare. Past a metre: the ends of what is cut to a box move by less.
+    let old = before.as_ref().filter(|(.., old)| old.target_crs == to).and_then(|(_, n, _)| s.model.cads.get(n)?.bulk());
+    if old.is_some_and(|[lo, hi]| lo.0 < bulk[0].0 - 1.0 || lo.1 < bulk[0].1 - 1.0 || hi.0 > bulk[1].0 + 1.0 || hi.1 > bulk[1].1 + 1.0) {
+        notes.push(
+            "the drawing it takes the place of reached outside this one: what was drawn there is gone (`replace: false` draws an \
+             area beside another)"
+                .into(),
+        );
+    }
+    let updated = before.is_some();
+    let m = s.model_mut();
+    let (id, name) = match before {
+        Some((id, name, old)) => {
+            m.cads.insert(name.clone(), cad);
+            // Its lines are on the map, so where the project hasn't moved on it each import of the drawing stays as it is placed.
+            let stands = old.target_crs == to && old.osm_site.is_some_and(|was| was.is(&stand));
+            let placed: Vec<Id> = if stands {
+                Vec::new()
+            } else {
+                m.elements.iter().filter(|(_, e)| matches!(e, Element::CadImport(ci) if ci.cad == name)).map(|(id, _)| *id).collect()
+            };
+            for i in placed {
+                if let Some(Element::CadImport(ci)) = m.elements.get_mut(i) {
+                    (ci.origin, ci.at, ci.angle, ci.scale) = (origin, at, angle, scale);
+                }
+            }
+            if !stands {
+                notes.push("the project has moved on the map since it was drawn: it was placed again by its coordinates".into());
+            }
+            if let Some(Element::CadImport(ci)) = m.elements.get_mut(id) {
+                if o.level_given && ci.view.is_none() {
+                    ci.level = o.level;
+                }
+                let there = CadImport { origin, at, angle, scale, ..ci.clone() };
+                let (is, would) = (crate::model::cad_place(ci), crate::model::cad_place(&there));
+                if bulk.iter().any(|q| is(*q).dist(would(*q)) > 1.0) {
+                    notes.push("it was moved in the project by hand, and stays there: its lines are off the buildings by as much".into());
+                }
+            }
+            (id, name)
+        }
+        None => {
+            let taken = |n: &String| m.cads.contains_key(n);
+            let name = std::iter::once(OSM_DRAWING.to_string())
+                .chain((2..=crate::cad::MAX_CADS + 1).map(|i| format!("{OSM_DRAWING} {i}")))
+                .find(|n| !taken(n))
+                .ok_or("the project has a drawing of every name this one could have: rename one first")?;
+            m.cads.insert(name.clone(), cad);
+            let import = CadImport {
+                cad: name.clone(),
+                level: o.level,
+                at,
+                origin,
+                scale,
+                angle,
+                view: None,
+                hidden: BTreeSet::new(),
+                colors: Colors::Preserve,
+            };
+            (m.insert(Element::CadImport(import)), name)
+        }
+    };
+    let map = gis::Report { header, site: to, heights: false, read: None }.json();
+    let said = json!({
+        "id": id, "cad": name, "updated": updated, "features": count, "left_out": data.left_out, "notes": notes, "map": map,
+    });
+    Ok((said, true))
+}
+
 fn import_osm(s: &mut Session, p: &Value) -> R {
+    import_osm_in(s, p, None)
+}
+
+/// [`import_osm`], what `context` draws cut to `fetched`, the box the data was fetched for, unless `bbox` is given.
+fn import_osm_in(s: &mut Session, p: &Value, fetched: Option<[f64; 4]>) -> R {
     let c = "import_osm";
-    only(c, p, &["path", "data", "bbox", "level", "level_height", "default_height", "parts", "entrances", "detail", "replace"])?;
+    only(c, p, &["path", "data", "bbox", "level", "level_height", "default_height", "parts", "entrances", "context", "detail", "replace"])?;
     let text = match (p.get("path").filter(|v| !v.is_null()), p.get("data").filter(|v| !v.is_null())) {
         (Some(_), Some(_)) => return Err(bad(c, "give `path` or `data`, not both")),
         (None, None) => return Err(bad(c, "`path`, an OpenStreetMap file, or `data`, its text or Overpass's JSON, is required")),
@@ -17968,6 +18185,7 @@ fn import_osm(s: &mut Session, p: &Value) -> R {
         Some(v) => return Err(bad(c, format!("`replace` must be true or false, got {v}"))),
         None => true,
     };
+    let classes = osm_classes(c, p)?;
     let detail: Vec<String> = match p.get("detail") {
         v if absent(v) => Vec::new(),
         Some(Value::Array(a)) if a.len() <= MAX_DETAIL && a.iter().all(Value::is_string) => {
@@ -18270,8 +18488,24 @@ fn import_osm(s: &mut Session, p: &Value) -> R {
         }
         detail_report = Some(report);
     }
+    // What is round the buildings, when it is asked for.
+    let context = if classes.is_empty() {
+        None
+    } else {
+        let path = p.get("path").and_then(Value::as_str);
+        let file = path.map(|t| Path::new(t).file_name().map_or_else(|| t.to_string(), |f| f.to_string_lossy().into_owned()));
+        let asked = OsmContext {
+            classes,
+            bbox: options.bbox.or(fetched),
+            file: file.as_deref().unwrap_or(OSM_DRAWING),
+            level,
+            level_given: !absent(p.get("level")),
+            replace,
+        };
+        Some(draw_osm_context(s, &osm, &asked).map_err(|why| bad(c, format!("`context`: {why}")))?)
+    };
     // The data's credit, kept in the project itself so it goes with the file and its IFC: the licence asks it of what is published.
-    if made + updated > 0 {
+    if made + updated > 0 || context.as_ref().is_some_and(|(_, drawn)| *drawn) {
         credit_data(s.model_mut(), OSM_CREDIT, "OpenStreetMap contributors").map_err(|why| bad(c, why))?;
     }
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
@@ -18292,6 +18526,9 @@ fn import_osm(s: &mut Session, p: &Value) -> R {
     });
     if let Some(d) = detail_report {
         out["detail"] = d;
+    }
+    if let Some((said, _)) = context {
+        out["context"] = said;
     }
     Ok(out)
 }
@@ -18324,7 +18561,7 @@ fn fetch_bbox(c: &str, p: &Value, m: &Model) -> Result<crate::geo::Bbox, String>
 
 fn fetch_osm(s: &mut Session, p: &Value) -> R {
     let c = "fetch_osm";
-    only(c, p, &["bbox", "radius", "level", "level_height", "default_height", "parts", "entrances", "detail", "replace"])?;
+    only(c, p, &["bbox", "radius", "level", "level_height", "default_height", "parts", "entrances", "context", "detail", "replace"])?;
     // Asking is not enough for these: neither may make this machine reach the network.
     if s.no_files || s.read_only.is_some() {
         return Err(bad(c, "a Co-Work guest and a session that may only read never fetch: the project's owner imports from OpenStreetMap"));
@@ -18338,7 +18575,7 @@ fn fetch_osm(s: &mut Session, p: &Value) -> R {
     };
     // What goes on to the import, checked now, by importing nothing: a refusal should not cost a fetch.
     let mut forward = serde_json::Map::new();
-    for key in ["level", "level_height", "default_height", "parts", "entrances", "detail", "replace"] {
+    for key in ["level", "level_height", "default_height", "parts", "entrances", "context", "detail", "replace"] {
         if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
             forward.insert(key.into(), v.clone());
         }
@@ -18347,7 +18584,11 @@ fn fetch_osm(s: &mut Session, p: &Value) -> R {
     check.insert("data".into(), json!({"elements": []}));
     import_osm(s, &Value::Object(check)).map_err(|why| why.replacen("import_osm", c, 1))?;
     let bbox = fetch_bbox(c, p, &s.model)?;
-    let layers = crate::geo::Layers { parts: flag_or(c, p, "parts", true)?, entrances: flag_or(c, p, "entrances", true)? };
+    let layers = crate::geo::Layers {
+        parts: flag_or(c, p, "parts", true)?,
+        entrances: flag_or(c, p, "entrances", true)?,
+        context: osm_classes(c, p)?,
+    };
     let query = crate::geo::overpass_query(&bbox, layers);
     let reply = geo.overpass(&bbox, &query).map_err(|why| bad(c, why))?;
     if reply.text.len() as u64 > MAX_FILE {
@@ -18355,7 +18596,7 @@ fn fetch_osm(s: &mut Session, p: &Value) -> R {
     }
     let bytes = reply.text.len();
     forward.insert("data".into(), json!(reply.text));
-    let mut out = import_osm(s, &Value::Object(forward)).map_err(|why| why.replacen("import_osm", c, 1))?;
+    let mut out = import_osm_in(s, &Value::Object(forward), Some(bbox.as_array())).map_err(|why| why.replacen("import_osm", c, 1))?;
     out["fetched"] = json!({"bbox": bbox.as_array(), "area_km2": bbox.area_km2(), "bytes": bytes, "cached": reply.cached, "query": query});
     out["attribution"] = json!(geo.attribution("osm"));
     Ok(out)

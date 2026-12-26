@@ -599,7 +599,8 @@ Not done yet: re-triangulating only round the point that changed, and a drag's p
 ## Simplify
 
 `simplify_toposolid {id, keep}` keeps `keep` % of the points, those whose height differs most from the plane through their
-neighbours first; split lines and their ends stay.
+neighbours first; split lines and their ends stay, and the points at the corners of its outline and its openings, where the ground
+would fall to its level without one.
 
 ## Create from Import
 
@@ -607,7 +608,8 @@ neighbours first; split lines and their ends stay.
 cm, m, in or ft) or a CAD import's points, lines and polylines at their elevations (`layers` to pick some), through #454's
 surface: contours kept as edges and simplified within `simplify` mm, closed loops under `ignore_loops_under` m² left out,
 clipped to `boundary`, its outline the toposolid's. A toposolid takes up to `MAX_TOPO_POINTS` (19,000) points, as Revit's
-20,000; more are simplified to it.
+20,000; more are simplified to it. An ESRI ASCII grid (.asc) makes ground too, placed by its map system:
+[elevation grids](gis.md#an-elevation-grid).
 
 A points file is placed by `position` (`site/import.rs`, `place`), as Import CAD's Positioning: `center` (the default) puts
 its middle on `at` (the origin) and its lowest point on `level`, so a survey in a map's coordinates, kilometres off and a
@@ -615,8 +617,12 @@ hundred metres up, lands where the views look; `origin` takes its coordinates as
 active site's (`Georeference::to_internal`: turned, scaled in plan), so they land at the site's heights whichever level
 hosts the toposolid (the level's elevation comes off each point). `acquire: true` with `shared` first sets the site from
 the survey, its middle and foot rounded to the metre (`Georeference::acquire`), so it lands on the origin and the next
-survey of the site follows. A drawing's points are where the drawing is placed, so `position` is refused with `import`.
-`boundary` is in the project's coordinates.
+survey of the site follows. A points file's coordinates are read as far as a map goes (`MAX_MAP`) and held against what a
+model reaches (`MAX_COORD`) once placed, so a national grid's northings, over 1000 km from its zero, come in by `shared` as
+they are. A drawing's points are where the drawing is placed, so `position` is refused with `import`. Its heights are the
+project's own, as it is drawn; a drawing made from a map file has the map's, so the site's height is taken off them
+([map layers](gis.md#heights)). With a map's, or `shared`, the reply's `heights` says that their reference is unverified.
+`boundary` is in the project's coordinates, or is a property line, by its id or GUID.
 
 **Outliers.** `outliers: {k?, sigma?}` (or `true`) leaves spikes and holes out before the surface is made
 (`import::outliers`): a point whose height is more than `sigma` (3.0) times its `k` (8) nearest neighbours' median

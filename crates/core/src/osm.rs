@@ -1,12 +1,14 @@
 //! OpenStreetMap data: Overpass JSON (the `out geom` form, which carries the geometry on each way, and the plain form, whose ways
 //! name nodes) and OSM XML, read into one shape, and the buildings found in it: closed ways and multipolygon relations tagged
 //! `building`, their outlines in longitude and latitude, their heights, and why anything was left out. No I/O and no model:
-//! `import_osm` projects the outlines and makes the masses. What a file holds is hostile: sizes are capped, coordinates are
+//! `import_osm` projects the outlines and makes the masses. What is round them ([`context`]) comes as a map's features. What a file holds is hostile: sizes are capped, coordinates are
 //! checked, and a feature that cannot be a building is counted, not a failure.
 //!
 //! Data (c) OpenStreetMap contributors, under the Open Database Licence (ODbL).
 
-use std::collections::{BTreeMap, HashMap};
+pub mod context;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::geom::P2;
 
@@ -41,6 +43,24 @@ struct Way {
     too_long: bool,
 }
 
+impl Way {
+    /// Takes in what another telling of the same way says. A file may tell one more than once, as `out body; >; out skel qt;`
+    /// does with its tags and then bare, as a relation's member: what the other doesn't say stays as it is.
+    fn learn(&mut self, other: Way) {
+        if !other.tags.is_empty() {
+            self.tags = other.tags;
+        }
+        // Its points are the geometry it carries, else its nodes: nodes alone add nothing to a geometry there is.
+        if !other.inline.is_empty() || (self.inline.is_empty() && !other.refs.is_empty()) {
+            self.too_long = other.too_long;
+            self.inline = other.inline;
+            if !other.refs.is_empty() {
+                self.refs = other.refs;
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Member {
     kind: String,
@@ -53,6 +73,20 @@ struct Member {
 struct Relation {
     members: Vec<Member>,
     tags: Tags,
+    /// It has more members than are read.
+    too_many: bool,
+}
+
+impl Relation {
+    /// Takes in what another telling of the same relation says, as [`Way::learn`] does.
+    fn learn(&mut self, other: Relation) {
+        if !other.tags.is_empty() {
+            self.tags = other.tags;
+        }
+        if !other.members.is_empty() {
+            (self.members, self.too_many) = (other.members, other.too_many);
+        }
+    }
 }
 
 /// What a file holds: its nodes, ways and relations.
@@ -63,6 +97,8 @@ pub struct Osm {
     entrances: Vec<(i64, LonLat, Tags)>,
     ways: BTreeMap<i64, Way>,
     relations: BTreeMap<i64, Relation>,
+    /// When the data is of, as Overpass says it (`2026-01-31T10:00:00Z`): none in a file that doesn't say.
+    pub date: Option<String>,
 }
 
 /// What to make of the buildings.
@@ -185,6 +221,19 @@ pub fn parse(text: &str) -> Result<Osm, String> {
     }
 }
 
+/// `text` when it is a day, or a time of one, as Overpass writes it: `2026-01-31T10:00:00Z`.
+fn timestamp(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (day, time) = text.split_once('T').map_or((text, None), |(d, t)| (d, Some(t)));
+    let digits = |t: &str, n: usize| t.len() == n && t.bytes().all(|b| b.is_ascii_digit());
+    let number = |t: &str, n: usize| if digits(t, n) { t.parse::<u32>().ok() } else { None };
+    let mut parts = day.split('-');
+    let (year, month, date) = (number(parts.next()?, 4)?, number(parts.next()?, 2)?, number(parts.next()?, 2)?);
+    let day_ok = parts.next().is_none() && year >= 2004 && (1..=12).contains(&month) && (1..=31).contains(&date);
+    let time_ok = time.is_none_or(|t| t.len() <= 9 && t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b':' | b'Z')));
+    (day_ok && time_ok).then(|| text.to_string())
+}
+
 fn json_tags(v: Option<&serde_json::Value>) -> Tags {
     v.and_then(serde_json::Value::as_object)
         .map(|o| o.iter().filter_map(|(k, v)| Some((clip(k, 64), clip(v.as_str()?, MAX_TAG)))).take(MAX_TAGS).collect())
@@ -228,7 +277,8 @@ fn from_json(text: &str) -> Result<Osm, String> {
     if elements.len() > MAX_ELEMENTS {
         return Err(format!("it has {} elements; at most {MAX_ELEMENTS} are read", elements.len()));
     }
-    let mut osm = Osm::default();
+    let date = v.get("osm3s").and_then(|o| o.get("timestamp_osm_base")).and_then(Value::as_str).and_then(timestamp);
+    let mut osm = Osm { date, ..Osm::default() };
     for el in elements {
         let Some(id) = el.get("id").and_then(Value::as_i64) else { continue };
         match el.get("type").and_then(Value::as_str) {
@@ -240,18 +290,17 @@ fn from_json(text: &str) -> Result<Osm, String> {
             Some("way") => {
                 let refs = el.get("nodes").and_then(Value::as_array);
                 let (inline, long) = json_geometry(el.get("geometry"));
-                osm.ways.insert(
-                    id,
-                    Way {
-                        refs: refs.map(|a| a.iter().take(MAX_WAY_POINTS).filter_map(Value::as_i64).collect()).unwrap_or_default(),
-                        inline,
-                        tags: json_tags(el.get("tags")),
-                        too_long: long || refs.is_some_and(|a| a.len() > MAX_WAY_POINTS),
-                    },
-                );
+                let way = Way {
+                    refs: refs.map(|a| a.iter().take(MAX_WAY_POINTS).filter_map(Value::as_i64).collect()).unwrap_or_default(),
+                    inline,
+                    tags: json_tags(el.get("tags")),
+                    too_long: long || refs.is_some_and(|a| a.len() > MAX_WAY_POINTS),
+                };
+                osm.ways.entry(id).or_default().learn(way);
             }
             Some("relation") => {
                 let members = el.get("members").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                let too_many = members.len() > MAX_MEMBERS;
                 let members = members
                     .iter()
                     .take(MAX_MEMBERS)
@@ -264,7 +313,7 @@ fn from_json(text: &str) -> Result<Osm, String> {
                         })
                     })
                     .collect();
-                osm.relations.insert(id, Relation { members, tags: json_tags(el.get("tags")) });
+                osm.relations.entry(id).or_default().learn(Relation { members, tags: json_tags(el.get("tags")), too_many });
             }
             _ => {}
         }
@@ -306,6 +355,9 @@ fn from_xml(text: &str) -> Result<Osm, String> {
         if count > MAX_ELEMENTS {
             return Err(format!("it has more than {MAX_ELEMENTS} elements"));
         }
+        if el.has_tag_name("meta") {
+            osm.date = el.attribute("osm_base").and_then(timestamp);
+        }
         let Some(id) = int(el, "id") else { continue };
         match el.tag_name().name() {
             "node" => {
@@ -315,9 +367,10 @@ fn from_xml(text: &str) -> Result<Osm, String> {
             }
             "way" => {
                 let (refs, inline, too_long) = nds(el);
-                osm.ways.insert(id, Way { refs, inline, tags: tags(el), too_long });
+                osm.ways.entry(id).or_default().learn(Way { refs, inline, tags: tags(el), too_long });
             }
             "relation" => {
+                let too_many = el.children().filter(|c| c.has_tag_name("member")).nth(MAX_MEMBERS).is_some();
                 let members = el
                     .children()
                     .filter(|c| c.has_tag_name("member"))
@@ -331,7 +384,7 @@ fn from_xml(text: &str) -> Result<Osm, String> {
                         })
                     })
                     .collect();
-                osm.relations.insert(id, Relation { members, tags: tags(el) });
+                osm.relations.entry(id).or_default().learn(Relation { members, tags: tags(el), too_many });
             }
             _ => {}
         }
@@ -420,30 +473,65 @@ fn clean(points: &[LonLat]) -> Result<Vec<LonLat>, String> {
     Ok(ring)
 }
 
-/// Pieces of outline joined end to end, in either direction, into closed rings; how many pieces were left over.
-fn join(mut pieces: Vec<Vec<LonLat>>) -> (Vec<Vec<LonLat>>, usize) {
-    let (mut rings, mut open) = (Vec::new(), 0);
-    pieces.retain(|p| p.len() >= 2);
-    while let Some(mut ring) = pieces.pop() {
-        loop {
-            if ring.len() >= 4 && ring.first().map(|p| key(*p)) == ring.last().map(|p| key(*p)) {
-                rings.push(ring);
-                break;
-            }
-            let Some(end) = ring.last().map(|p| key(*p)) else { break };
-            if let Some(i) = pieces.iter().position(|p| p.first().map(|q| key(*q)) == Some(end)) {
-                ring.extend(pieces.remove(i).into_iter().skip(1));
-            } else if let Some(i) = pieces.iter().position(|p| p.last().map(|q| key(*q)) == Some(end)) {
-                let mut piece = pieces.remove(i);
-                piece.reverse();
-                ring.extend(piece.into_iter().skip(1));
-            } else {
-                open += 1;
-                break;
-            }
+/// What [`join`] makes of pieces of outline.
+#[derive(Debug, Default)]
+struct Joined {
+    /// The closed rings.
+    rings: Vec<Vec<LonLat>>,
+    /// How many lines were left over, that close into none.
+    open: usize,
+    /// The pieces that went into the rings, by their places in what was given.
+    used: Vec<usize>,
+}
+
+/// Pieces of outline joined end to end, in either direction, into closed rings. The pieces are found by their ends, so an
+/// outline of thousands is no more work than its points.
+fn join(pieces: Vec<Vec<LonLat>>) -> Joined {
+    type Ends = HashMap<(i64, i64), BTreeSet<usize>>;
+    let mut joined = Joined::default();
+    let (mut firsts, mut lasts) = (Ends::new(), Ends::new());
+    let ends = |p: &[LonLat]| p.first().map(|a| key(*a)).zip(p.last().map(|b| key(*b)));
+    // One of fewer than two points joins nothing.
+    let mut pieces: Vec<Option<Vec<LonLat>>> = pieces.into_iter().map(|p| Some(p).filter(|p| p.len() >= 2)).collect();
+    for (i, p) in pieces.iter().enumerate() {
+        if let Some((a, b)) = p.as_deref().and_then(ends) {
+            firsts.entry(a).or_default().insert(i);
+            lasts.entry(b).or_default().insert(i);
         }
     }
-    (rings, open)
+    let count = pieces.len();
+    // Takes piece `i`, so nothing finds it again.
+    let mut take = |i: usize, firsts: &mut Ends, lasts: &mut Ends| -> Option<Vec<LonLat>> {
+        let piece = pieces.get_mut(i)?.take()?;
+        let (a, b) = ends(&piece)?;
+        firsts.entry(a).or_default().remove(&i);
+        lasts.entry(b).or_default().remove(&i);
+        Some(piece)
+    };
+    let least = |ends: &Ends, at: (i64, i64)| ends.get(&at).and_then(|s| s.first().copied());
+    for i in (0..count).rev() {
+        let Some(mut ring) = take(i, &mut firsts, &mut lasts) else { continue };
+        let mut of = vec![i];
+        while let Some((start, end)) = ends(&ring) {
+            if ring.len() >= 4 && start == end {
+                joined.rings.push(ring);
+                joined.used.append(&mut of);
+                break;
+            }
+            let next = least(&firsts, end).map(|i| (i, false)).or_else(|| least(&lasts, end).map(|i| (i, true)));
+            let Some((i, mut piece, backwards)) = next.and_then(|(i, backwards)| Some((i, take(i, &mut firsts, &mut lasts)?, backwards)))
+            else {
+                joined.open += 1;
+                break;
+            };
+            if backwards {
+                piece.reverse();
+            }
+            ring.extend(piece.into_iter().skip(1));
+            of.push(i);
+        }
+    }
+    joined
 }
 
 fn inside(ring: &[LonLat], p: LonLat) -> bool {
@@ -683,12 +771,12 @@ pub fn buildings(osm: &Osm, o: &Options) -> Found {
             skip(&mut found, "it has no outer way");
             continue;
         }
-        let (rings, open) = join(outers);
+        let Joined { rings, open, .. } = join(outers);
         if open > 0 && rings.is_empty() {
             skip(&mut found, "its outer ways do not close into an outline");
             continue;
         }
-        let holes: Vec<Vec<LonLat>> = join(inners).0.iter().filter_map(|h| clean(h).ok()).collect();
+        let holes: Vec<Vec<LonLat>> = join(inners).rings.iter().filter_map(|h| clean(h).ok()).collect();
         let mut n = 0;
         for ring in rings {
             match clean(&ring) {
@@ -1018,6 +1106,59 @@ mod tests {
         );
         let f = found(&[open]);
         assert!(f.buildings.is_empty() && f.skipped[0].why.contains("close"), "{:?}", f.skipped);
+    }
+
+    #[test]
+    fn pieces_found_by_their_ends_join_as_pieces_compared_one_by_one_do() {
+        // The outlines of buildings, corner for corner in the order they always had: every piece looked at for each end.
+        fn slowly(mut pieces: Vec<Vec<LonLat>>) -> (Vec<Vec<LonLat>>, usize) {
+            let (mut rings, mut open) = (Vec::new(), 0);
+            pieces.retain(|p| p.len() >= 2);
+            while let Some(mut ring) = pieces.pop() {
+                loop {
+                    let end = ring.last().map(|p| key(*p));
+                    if ring.len() >= 4 && ring.first().map(|p| key(*p)) == end {
+                        rings.push(ring);
+                        break;
+                    }
+                    if let Some(i) = pieces.iter().position(|p| p.first().map(|q| key(*q)) == end) {
+                        ring.extend(pieces.remove(i).into_iter().skip(1));
+                    } else if let Some(i) = pieces.iter().position(|p| p.last().map(|q| key(*q)) == end) {
+                        let mut piece = pieces.remove(i);
+                        piece.reverse();
+                        ring.extend(piece.into_iter().skip(1));
+                    } else {
+                        open += 1;
+                        break;
+                    }
+                }
+            }
+            (rings, open)
+        }
+        // Pieces between a few places, so that many meet at each: some close, some are left over.
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let (mut closed, mut left) = (0, 0);
+        for places in 2..14 {
+            for _ in 0..60 {
+                let pieces: Vec<Vec<LonLat>> = (0..next(24))
+                    .map(|_| (0..1 + next(5)).map(|_| (next(places) as f64 * 1e-3, next(2) as f64 * 1e-3)).collect())
+                    .collect();
+                let (is, was) = (join(pieces.clone()), slowly(pieces.clone()));
+                // The pieces said to be in the rings are as many lines as the rings have, each named once.
+                let sides = |lines: &[Vec<LonLat>]| lines.iter().map(|l| l.len() - 1).sum::<usize>();
+                let used: BTreeSet<usize> = is.used.iter().copied().collect();
+                let of: Vec<Vec<LonLat>> = used.iter().map(|i| pieces[*i].clone()).collect();
+                assert_eq!((used.len(), sides(&of)), (is.used.len(), sides(&is.rings)));
+                closed += is.rings.len();
+                left += is.open;
+                assert_eq!((is.rings, is.open), was);
+            }
+        }
+        assert!(closed > 500 && left > 500, "{closed} closed, {left} left over");
     }
 
     #[test]

@@ -3,13 +3,13 @@
 `import_osm` brings the buildings of an OpenStreetMap file into the project as masses standing at a level. The code is
 `crates/core/src/osm.rs` (pure: reads files, finds buildings; no model, no I/O), `import_osm` in `commands.rs` (projects,
 makes the masses) and `geo::Projector` (the active site's way between WGS84 and the plan); the tests are `osm.rs` and
-`osm_import_tests.rs`. Buildings stand at their level, whatever the ground is (a [toposolid](site.md) is not read); the project's site must have a map system and
+`osm_import_tests.rs`. With `context` it also draws [what is round them](#streets-rail-water-and-green) (`osm/context.rs`). Buildings stand at their level, whatever the ground is (a [toposolid](site.md) is not read); the project's site must have a map system and
 a place first (`location {name, crs, latitude, longitude}`, Manage > Location: [coordinates](coordinates.md)). Project north is the site's:
 grid north unless the site is turned, so a building drawn along latitude and longitude lies a little turned in plan, by the grid's
 convergence there.
 
 Data (c) OpenStreetMap contributors, under the Open Database Licence (ODbL). The command's reply says so; keep it with anything
-published from the data. An import that makes or updates a mass also keeps the credit in the project: the text project parameter
+published from the data. An import that makes or updates a mass, or draws what is round them, also keeps the credit in the project: the text project parameter
 `Data Attribution`, declared for the project and set on its information (`project_info`), so it is saved with the file and exported
 to IFC with the project's parameters. The credit is added after what the parameter says already, once (an import that finds
 "OpenStreetMap contributors" there adds nothing), in the import's own undo step; with no room left in its 256 characters the import is
@@ -20,7 +20,8 @@ refused, saying so. No OSM data is kept in the repository: tests build their fil
 `osm::parse` takes the text and looks at its first character: `{` is Overpass JSON, `<` OSM XML.
 
 - **Overpass JSON** (`[out:json]`): the `out geom;` form, whose ways and relation members carry their points, and the plain
-  `out body; >; out skel qt;` form, whose ways name nodes (the nodes may come after the ways).
+  `out body; >; out skel qt;` form, whose ways name nodes (the nodes may come after the ways). It tells a relation's ways again without
+  their tags: what a second telling of a way or a relation doesn't say stays as the first said it, here and in XML.
 - **OSM XML**: the same two ways (nodes first and `nd ref`, or `nd` with `lat` and `lon` from `out geom`). Read with `roxmltree`
   (pure Rust, no unsafe), with DTDs refused and a limit on nodes.
 
@@ -96,16 +97,62 @@ characters. The reply counts `entrances` (placed), `entrances_by_kind`, `entranc
 20) and `entrances_dropped` (what did not fit the parameter). Bad numbers (`1e999`, `-1`, `tall`) leave the number out, not the entrance.
 `building_shell` then cuts each into the wall nearest it as a door ([masses](massing.md#building-shell)).
 
+## Streets, rail, water and green
+
+`context` (`import_osm {"path": "block.json", "context": true}`, or a list of `roads`, `rail`, `water` and `green`) also draws what
+is round the buildings, under the plans of the level, as one [map drawing](gis.md): a `CadImport` named `OpenStreetMap`, with a
+layer for each class that has anything, which `cad_layers` hides, and which snaps, prints and is saved as any drawing. It is off
+by default, and then the model, the reply and what Overpass is asked are what they were. A file with no building is no error.
+
+What makes each class is `TABLE` in `osm/context.rs`, for the file and for the Overpass query alike:
+
+| Layer | Drawn as an outline | Drawn as a line |
+|---|---|---|
+| `roads` | the `highway`s beside, when closed with `area=yes` or a multipolygon | `highway` = `motorway`, `trunk`, `primary`, `secondary`, `tertiary` and their `_link`s, `unclassified`, `residential`, `living_street`, `pedestrian`, `service`, `road`, `track` |
+| `rail` | | `railway` = `rail`, `light_rail`, `narrow_gauge`, `subway`, `tram`, `monorail`, `funicular` |
+| `water` | `natural=water`, `waterway` = `riverbank`, `dock`, `landuse` = `reservoir`, `basin` | `waterway` = `river`, `stream`, `canal`, `drain`, `ditch`; `natural=coastline` |
+| `green` | `leisure` = `park`, `garden`, `common`, `nature_reserve`, `golf_course`, `landuse` = `forest`, `grass`, `meadow`, `recreation_ground`, `village_green`, `cemetery`, `allotments`, `natural` = `wood`, `scrub`, `heath`, `grassland` | |
+
+- **One class each**: what is in two of the classes asked for goes to the first of roads, rail, water, green.
+- **Lines are centrelines**, whatever `width` or `lanes` say. Areas are outlines, not filled.
+- **Under the ground is left out**, and counted: a `tunnel` (a culvert too) other than `building_passage`, and `location=underground`.
+- **Multipolygons**: the outer ways are joined into rings, and the islands are rings too. A ring that doesn't close in the file is
+  counted and not drawn; the others of its relation are. A way that is drawn by a multipolygon of its class isn't drawn again, and an
+  open side tagged as the area it belongs to isn't counted again.
+- **Cut to the box**: a way that crosses the box comes from Overpass whole, and may go on for kilometres; what is drawn is cut to
+  the box of the fetch, or to `bbox`. An area cut so is the pieces of its outline that lie inside, as open lines: no edge is drawn
+  along the box. An area that goes all round the box has none, and is counted as outside it. Without a box nothing is cut.
+- **The sea is its shore**: a coastline is drawn as a line, and nothing says which side of it the water is.
+- **Not read**: footways, cycleways, paths and steps; roads and railways not built, disused or abandoned; platforms; rivers that are only a
+  `waterway` relation (their ways are read by their own tags); multipolygons whose tags are on their outer way alone (drawn as that
+  way, without the islands); names, widths and heights.
+
+It goes to the plan by the map layers' own route (WGS 84 to the project's map system, then shared coordinates), so it lines up with the
+masses to the millimetre; and as map layers it is refused where the grid counts west and south. The drawing's first line keeps the source, OpenStreetMap's
+contributors, the licence (ODbL), and the time the data is of when the file says it (Overpass's `osm3s`, or `meta` in its XML):
+otherwise no date is told.
+
+**Importing again** with `context` redraws the drawing in place: same id and GUID, level (unless `level` is given), hidden layers and colours. It
+stays where it was moved to by hand, and the reply says that it is off the buildings; when the project itself has been given another
+place on the map since, it is placed by its coordinates again, as the masses are. It then holds what this import asked for and no more: a
+shorter list takes the other layers away, and a hidden one that comes back is still hidden. Another area takes the place of the first one's streets, though the masses of both stay; the reply says so when the
+drawing there was reached outside the new one. To have both, draw the second with `replace: false`. Data with nothing of it leaves the drawing as it was, and so
+does an import without `context`. `replace: false` draws another, `OpenStreetMap 2`; the next import redraws the one with the lowest id.
+
+The reply's `context` has the drawing's `id` and `cad`, `updated`, `features` (how many of each class), `left_out` (what isn't
+drawn, counted by why), `notes`, and `map` as `import_cad` gives it. The caps are a map's: 50,000 features and 500,000 points, the
+multipolygons first and then the ways, each by id; what is past them is counted in `left_out`, not an error.
+
 ## Checking it
 
 `bimcraft-cli run --cmd 'location {"name": "Internal", "crs": "EPSG:32723", "latitude": ..., "longitude": ...}' --cmd 'import_osm {"path": "block.json"}' --save /tmp/block.ifc` and `python
-ci/validate_ifc.py /tmp/block.ifc`; masses export as `IfcBuildingElementProxy`. Look at the plan PNG (`--save x.png`).
+ci/validate_ifc.py /tmp/block.ifc`; masses export as `IfcBuildingElementProxy`. Look at the plan PNG (`--save x.png`). With `context`, give the
+view a site plan's scale first (`scale {"view": "Level 1", "scale": 1000}`): at 1 : 100 a whole site's lines are too thin to see.
 
 Fetching a box from Overpass instead of a file is `fetch_osm` ([geofetch](geofetch.md)), which runs this import on what it fetches.
 
 ## Not yet
 
 Doors mapped as ways, steps and ramps at entrances, which way a door swings, and moving the doors when the mass moves
-(`update_by_face` leaves them). Roads, water and land use (a CAD-style drawing with layers is the likely route: the CAD import holds thousands of polylines as one
-element with layer visibility, as [map layers](gis.md) are); the other roof shapes; and a shell for a whole district in one go (a pitched roof is laid out
+(`update_by_face` leaves them). Footpaths, streets as wide as they are, and a box for `context` in the desktop; the other roof shapes; and a shell for a whole district in one go (a pitched roof is laid out
 again by every check after it, so thousands would slow every edit: a cache of roof faces would come first).

@@ -225,6 +225,8 @@ pub mod geom;
 mod georef_tests;
 pub mod gis;
 #[cfg(test)]
+mod gis_terrain_tests;
+#[cfg(test)]
 mod gis_tests;
 pub mod gltf;
 pub mod glue;
@@ -420,6 +422,8 @@ pub mod shell;
 mod shell_tests;
 pub mod shortcuts;
 pub mod site;
+#[cfg(test)]
+mod site_skill_tests;
 #[cfg(test)]
 mod site_tests;
 pub mod skeleton;

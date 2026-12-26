@@ -494,11 +494,14 @@ fn points_files_are_read_in_any_order_and_unit() {
     // A surveyor's file: point number, northing, easting, elevation, description.
     assert_eq!(parse_points("7,100,200,5.5,TREE\n", Order::Pnezd, 1000.0), Ok(vec![[200000.0, 100000.0, 5500.0]]));
     assert_eq!(parse_points("7,200,100,5.5,TREE\n", Order::Penzd, 1000.0), Ok(vec![[200000.0, 100000.0, 5500.0]]));
-    // No point at all, and a point no model can hold, are refused, saying where.
+    // A national grid's numbers are read as they are: placing them is what brings them within a model's reach.
+    assert_eq!(parse_points("500020,5538650.125,118.5\n", Order::Xyz, 1000.0), Ok(vec![[500_020_000.0, 5_538_650_125.0, 118_500.0]]));
+    // No point at all, and a point on no map, are refused, saying where.
     assert!(parse_points("", Order::Xyz, 1.0).is_err_and(|e| e.contains("no points")));
     assert!(parse_points("X,Y,Z\n", Order::Xyz, 1.0).is_err_and(|e| e.contains("no points")));
     assert!(parse_points("0,0,0\n1,2,inf\n", Order::Xyz, 1.0).is_err_and(|e| e.contains("line 2")));
     assert!(parse_points("1,2,1e20\n", Order::Xyz, 1000.0).is_err_and(|e| e.contains("line 1")));
+    assert!(parse_points("1,1e11,2\n", Order::Xyz, 1000.0).is_err_and(|e| e.contains("line 1")));
 }
 
 /// A points file of a 10 m grid, a point every 2.5 m, on the plane 100 m + 0.1 x, in metres.
@@ -643,6 +646,24 @@ fn a_toposolid_comes_from_a_drawings_contours() {
     // Of the contours' layer only: 10 m by 4 m.
     let r = run(&mut s, "toposolid_import", json!({"import": cad, "layers": ["TOPO"]}));
     assert_eq!((r["area_m2"].clone(), r["top"].clone()), (json!(40.0), json!([2881000.0, 2885000.0])));
+}
+
+#[test]
+fn simplifying_keeps_the_height_of_every_corner_of_the_outline() {
+    // A plateau a metre up, a bump in its middle: its flat corners say the least of its shape, and without one the ground
+    // would fall to the level there.
+    let mut s = plain();
+    let mut text = String::new();
+    for i in 0..=10 {
+        for j in 0..=10 {
+            let bump = if (3..=7).contains(&i) && (3..=7).contains(&j) { f64::from(i * j % 5) } else { 0.0 };
+            text += &format!("{i},{j},{}\n", 1.0 + bump);
+        }
+    }
+    let t = id(&run(&mut s, "toposolid_import", json!({"text": text, "position": "origin"})));
+    let r = run(&mut s, "simplify_toposolid", json!({"id": t, "keep": 20}));
+    assert_eq!(r["kept"], 24, "{r}");
+    assert_eq!(element(&mut s, t)["top"][0], 1000.0);
 }
 
 #[test]

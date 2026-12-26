@@ -6,10 +6,12 @@ use std::io::Read;
 
 use serde_json::{Value, json};
 
+use crate::cad::Cad;
 use crate::commands::{absent, bad, flag, hundredth, id_opt, level_param, m2, num, only, point_opt, points, ring, string, type_param};
 use crate::engine::Session;
 use crate::geom::{self, P2};
-use crate::model::{Element, Id, MAX_COORD, MAX_TOPO_POINTS, Model, Shape, ShapePoint, Toposolid};
+use crate::gis::{self, grid};
+use crate::model::{Element, Id, MAX_COORD, MAX_MAP, MAX_TOPO_POINTS, Model, Shape, ShapePoint, Toposolid};
 use crate::site::surface::{Line, Options};
 
 /// The most bytes of a points file read, and the most points it gives.
@@ -39,7 +41,8 @@ impl Order {
     }
 }
 
-/// The points `text` (a points file) gives, each [x, y, z] in its own units times `scale`, in `order`.
+/// The points `text` (a points file) gives, each [x, y, z] in its own units times `scale`, in `order`: in plan anywhere on a map,
+/// since a national grid's numbers are past what a model holds until [`place`] takes the site's off.
 pub fn parse_points(text: &str, order: Order, scale: f64) -> Result<Vec<[f64; 3]>, String> {
     let mut points: Vec<[f64; 3]> = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -68,16 +71,16 @@ pub fn parse_points(text: &str, order: Order, scale: f64) -> Result<Vec<[f64; 3]
                 _ => continue,
             },
         };
-        let check = |v: f64| -> Result<f64, String> {
+        let check = |v: f64, most: f64| -> Result<f64, String> {
             let scaled = v * scale;
-            if scaled.is_finite() && scaled.abs() <= MAX_COORD {
+            if scaled.is_finite() && scaled.abs() <= most {
                 Ok(scaled)
             } else {
-                Err(format!("line {number}: {v} is not a finite coordinate within {MAX_COORD} mm"))
+                Err(format!("line {number}: {v} is not a finite coordinate within {most} mm"))
             }
         };
         let [vx, vy, vz] = raw;
-        let point = [check(vx)?, check(vy)?, check(vz)?];
+        let point = [check(vx, MAX_MAP)?, check(vy, MAX_MAP)?, check(vz, MAX_COORD)?];
         if points.len() >= MAX_FILE_POINTS {
             return Err(format!("more than {MAX_FILE_POINTS} points"));
         }
@@ -89,8 +92,14 @@ pub fn parse_points(text: &str, order: Order, scale: f64) -> Result<Vec<[f64; 3]
     Ok(points)
 }
 
+/// Whether drawing `cad` was made from a map file.
+fn is_map(cad: &Cad) -> bool {
+    gis::Header::read(cad.head()).is_some()
+}
+
 /// What placed drawing `import` (a `cadimport`) gives a terrain, in the project's mm: its points with an elevation, and its
-/// lines with one (contours and breaklines), of `layers` only when any are named.
+/// lines with one (contours and breaklines), of `layers` only when any are named. A map's heights are the map's, so the site's is
+/// taken off them; any other drawing's are the project's own, as it is drawn.
 pub fn cad_data(m: &Model, import: Id, layers: &[String]) -> Result<(Vec<[f64; 3]>, Vec<Line>), String> {
     let Some(Element::CadImport(ci)) = m.elements.get(import) else {
         return Err(format!("{import} is not a cadimport"));
@@ -98,6 +107,8 @@ pub fn cad_data(m: &Model, import: Id, layers: &[String]) -> Result<(Vec<[f64; 3
     let cad = m.cads.get(&ci.cad).ok_or_else(|| format!("the drawing `{}` of cadimport {import} is missing", ci.cad))?;
     let place = crate::model::cad_place(ci);
     let rise = crate::gis::rise(cad, ci);
+    let zero = if is_map(cad) { m.site().height } else { 0.0 };
+    let height = |z: f64| z * rise - zero;
     let keep_layer = |layer: &str| layers.is_empty() || layers.iter().any(|l| l == layer);
     let mut points: Vec<[f64; 3]> = Vec::new();
     let mut lines: Vec<Line> = Vec::new();
@@ -110,14 +121,14 @@ pub fn cad_data(m: &Model, import: Id, layers: &[String]) -> Result<(Vec<[f64; 3
             crate::dxf::Shape::Point(p) => {
                 if let crate::dxf::Z::Flat(z) = z {
                     let q = place(*p);
-                    points.push([q.0, q.1, *z * rise]);
+                    points.push([q.0, q.1, height(*z)]);
                 }
             }
             crate::dxf::Shape::Line(a, b) => {
                 let zs = match z {
-                    crate::dxf::Z::Flat(z) => vec![*z * rise, *z * rise],
+                    crate::dxf::Z::Flat(z) => vec![height(*z), height(*z)],
                     crate::dxf::Z::Each(each) => match each.as_slice() {
-                        [za, zb] => vec![*za * rise, *zb * rise],
+                        [za, zb] => vec![height(*za), height(*zb)],
                         _ => continue,
                     },
                 };
@@ -125,8 +136,8 @@ pub fn cad_data(m: &Model, import: Id, layers: &[String]) -> Result<(Vec<[f64; 3
             }
             crate::dxf::Shape::Polyline { pts, closed } => {
                 let zs: Vec<f64> = match z {
-                    crate::dxf::Z::Flat(z) => vec![*z * rise; pts.len()],
-                    crate::dxf::Z::Each(each) if each.len() == pts.len() => each.iter().map(|v| *v * rise).collect(),
+                    crate::dxf::Z::Flat(z) => vec![height(*z); pts.len()],
+                    crate::dxf::Z::Each(each) if each.len() == pts.len() => each.iter().map(|v| height(*v)).collect(),
                     crate::dxf::Z::Each(_) => continue,
                 };
                 lines.push(Line { points: pts.iter().map(|&p| place(p)).collect(), z: zs, closed: *closed });
@@ -240,100 +251,247 @@ pub(crate) fn drop_straight(mut ring: Vec<P2>) -> Vec<P2> {
     ring
 }
 
-/// `toposolid_import`: a toposolid from a points file or a placed drawing.
-pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
-    let c = "toposolid_import";
-    only(
-        c,
-        p,
-        &[
-            "file",
-            "text",
-            "order",
-            "units",
-            "import",
-            "layers",
-            "position",
-            "at",
-            "acquire",
-            "boundary",
-            "simplify",
-            "ignore_loops_under",
-            "outliers",
-            "type",
-            "level",
-            "name",
-        ],
-    )?;
-    let given = |key: &str| !matches!(p.get(key), None | Some(Value::Null));
-    let (has_file, has_text, has_import) = (given("file"), given("text"), given("import"));
-    let sources = usize::from(has_file) + usize::from(has_text) + usize::from(has_import);
-    if sources == 0 {
-        return Err(bad(c, "give `file`, `text` or `import`"));
+/// Where a toposolid's ground comes from, once its file is open.
+enum Source {
+    Data(Vec<[f64; 3]>, Vec<Line>),
+    /// An elevation grid, and the file it is read from when it isn't given as text.
+    Grid(Box<dyn Read>, Option<String>),
+}
+
+/// The parameters an elevation grid doesn't take, which its map system and its cells answer, and those only it takes.
+const NOT_A_GRID_S: [&str; 9] = ["position", "at", "acquire", "order", "units", "layers", "simplify", "ignore_loops_under", "outliers"];
+const GRID_ONLY: [&str; 2] = ["crs", "step"];
+
+/// The outline `boundary` clips the ground to, in the project's plan: points, or a property line by its id or GUID.
+fn clip(c: &str, m: &Model, p: &Value) -> Result<Option<Vec<P2>>, String> {
+    match p.get("boundary") {
+        v if absent(v) => Ok(None),
+        Some(Value::Number(_) | Value::String(_)) => {
+            let key = id_opt(c, p, "boundary")?;
+            match key.and_then(|k| m.elements.get(k)) {
+                Some(Element::PropertyLine(line)) => Ok(Some(ring(line.points.clone()))),
+                _ => Err(bad(c, "`boundary` is an outline [[x, y], …] or the id of a property line")),
+            }
+        }
+        _ => points(c, p, "boundary").map(|b| Some(ring(b))),
     }
-    if sources > 1 {
-        return if has_import {
-            Err(bad(c, "give one of `file`, `text` or `import`, not `import` with another"))
-        } else {
-            Err(bad(c, "give `file` or `text`, not both"))
-        };
+}
+
+/// The map system a grid's numbers are in, by one rule with the maps' ([`gis::route`]): `given`, else what the .prj beside `path`
+/// says, and the project's own or its grid by another name. Nothing is converted. What was passed over is added to `notes`.
+fn grid_system(site: u32, path: Option<&str>, given: Option<u32>, notes: &mut Vec<String>) -> Result<u32, String> {
+    let beside = path.and_then(|p| crate::commands::sibling(std::path::Path::new(p), "prj"));
+    let mut why = None;
+    let mut says = None;
+    if let Some(prj) = beside {
+        let mut bytes = Vec::new();
+        match std::fs::File::open(prj).and_then(|f| f.take(1 << 16).read_to_end(&mut bytes)) {
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&bytes);
+                match gis::prj::read(&text) {
+                    Ok(code) => says = Some(code),
+                    Err(e) => why = Some(e),
+                }
+                if gis::prj::height_unit(&text).is_some_and(|m| (m - 1.0).abs() > 1e-9) {
+                    notes.push("its heights are read as metres, though its .prj gives them in another unit".into());
+                }
+            }
+            Err(e) => why = Some(format!("the .prj beside it can't be read ({e})")),
+        }
     }
-    let order_name = string(c, p, "order")?.unwrap_or_else(|| "xyz".to_string());
-    let order = Order::named(&order_name).ok_or_else(|| bad(c, format!("`order` is xyz, yxz, pnezd or penzd, not `{order_name}`")))?;
-    let unit_name = string(c, p, "units")?.unwrap_or_else(|| "m".to_string());
-    let scale = match unit_name.to_ascii_lowercase().as_str() {
-        "mm" => 1.0,
-        "cm" => 10.0,
-        "m" => 1000.0,
-        "in" => 25.4,
-        "ft" => 304.8,
-        _ => return Err(bad(c, format!("`units` is mm, cm, m, in or ft, not `{unit_name}`"))),
+    let ask = "give `crs`, as `\"crs\": \"EPSG:7792\"`";
+    let from = match (given, says, &why) {
+        (Some(code), ..) | (None, Some(code), _) => code,
+        (None, None, Some(why)) => return Err(format!("{why}: {ask}")),
+        (None, None, None) => {
+            return Err(format!(
+                "it doesn't say what map system it is in, which this format has no word for, and no .prj beside it does: {ask}"
+            ));
+        }
     };
-    let (data_points, data_lines): (Vec<[f64; 3]>, Vec<Line>) = if has_file {
-        let path = string(c, p, "file")?.ok_or_else(|| bad(c, "`file` must be a path"))?;
-        // Read no more than the cap, whatever the file says its size is: a device, a pipe or a file of /proc says 0 and
-        // may never end.
-        let mut text = String::new();
-        std::fs::File::open(&path)
-            .and_then(|f| f.take(MAX_FILE + 1).read_to_string(&mut text))
-            .map_err(|e| bad(c, format!("{path}: {e}")))?;
-        if text.len() as u64 > MAX_FILE {
-            return Err(bad(c, format!("{path} is more than the {MAX_FILE} bytes a points file may be")));
+    let read_in = || format!("read in {}, the `crs` given", gis::spelled(from));
+    if let Some(says) = says.filter(|says| *says != from) {
+        notes.push(format!("the file is in {} by what its .prj says; {}", gis::spelled(says), read_in()));
+    }
+    if let Some(why) = why {
+        notes.push(format!("{why}; {}", read_in()));
+    }
+    if crate::crs::geographic(from).is_some() {
+        return Err(format!(
+            "it is in {}, longitude and latitude, and a grid isn't converted: save it in EPSG:{site} in a GIS program",
+            gis::spelled(from)
+        ));
+    }
+    if gis::route(from, site)? == gis::Route::SameGrid {
+        notes.push(gis::one_grid(from, site));
+    }
+    Ok(from)
+}
+
+/// The ground a grid made, and what the reply says of it once it stands in the model.
+struct GridGround {
+    header: grid::Header,
+    cells: grid::Cells,
+    frame: grid::Frame,
+    ground: grid::Ground,
+    file_crs: u32,
+    site_crs: u32,
+    /// The site's height, mm.
+    zero: f64,
+    asked: usize,
+}
+
+impl GridGround {
+    /// Read from `file`, `path` when it is one, inside `clip`, of every `step`th cell, with what to note.
+    fn read(
+        m: &Model,
+        file: Box<dyn Read>,
+        path: Option<&str>,
+        (given, step, clip): (Option<u32>, usize, Option<&[P2]>),
+        notes: &mut Vec<String>,
+    ) -> Result<GridGround, String> {
+        let mut reader = grid::Reader::new(file);
+        let header = reader.header()?;
+        let projector = crate::geo::Projector::of(m)?;
+        let site = projector.site();
+        let site_crs = crate::crs::code(&site.crs).unwrap_or_default();
+        let file_crs = grid_system(site_crs, path, given, notes)?;
+        if !crate::crs::east_north(site_crs) {
+            return Err(format!(
+                "the project's map system, {}, counts west and south, which a grid can't be placed on yet: put the project on one that \
+                 counts east and north (`location` with `crs`)",
+                gis::spelled(site_crs)
+            ));
         }
-        let points = parse_points(&text, order, scale).map_err(|e| bad(c, format!("{path}: {e}")))?;
-        (points, Vec::new())
-    } else if has_text {
-        let text = match p.get("text") {
-            Some(Value::String(t)) => t.clone(),
-            _ => return Err(bad(c, "`text` must be the points file's text")),
-        };
-        if text.len() as u64 > MAX_FILE {
-            return Err(bad(c, format!("`text` is more than the {MAX_FILE} bytes a points file may be")));
+        let unit = site.map().map_or(1.0, |i| i.to_meter);
+        if unit != 1.0 {
+            notes.push("its heights are read as metres, though its grid is in another unit".into());
         }
-        let text_points = parse_points(&text, order, scale).map_err(|e| bad(c, e))?;
-        (text_points, Vec::new())
-    } else {
-        let key = id_opt(c, p, "import")?.ok_or_else(|| bad(c, "`import` must be a cadimport's id or GUID"))?;
-        let import = s.model.elements.id(key).ok_or_else(|| bad(c, format!("no element {key}")))?;
-        let layers: Vec<String> = match p.get("layers") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(a)) if a.len() <= crate::model::MAX_HIDDEN => a
-                .iter()
-                .map(|v| match v {
-                    Value::String(name) if name.chars().count() <= crate::model::MAX_TEXT => Ok(name.clone()),
-                    _ => Err(bad(c, format!("`layers` lists layers by name, not {v}"))),
-                })
-                .collect::<Result<Vec<String>, String>>()?,
-            Some(v) => {
-                return Err(bad(c, format!("`layers` is a list of layer names, of up to {}, not {v}", crate::model::MAX_HIDDEN)));
+
+        // The part of it the clip lies on, and nothing more, is kept.
+        let whole = grid::Frame::new(site, &header, (0, 0), unit)?;
+        let clip = clip.map(crate::site::surface::checked_boundary).transpose()?;
+        let part = match &clip {
+            None => grid::Part::whole(&header),
+            Some(clip) => {
+                let ring: Vec<P2> = clip.iter().map(|q| whole.from_project(*q)).collect();
+                grid::Part::round(&header, &ring, whole.cell).ok_or_else(|| {
+                    let [a, _, b, _] = whole.corners(grid::Part::whole(&header)).map(|p| whole.to_project(p));
+                    format!(
+                        "the boundary lies outside the grid, whose corners are at ({:.0}, {:.0}) and ({:.0}, {:.0}) in the project: check \
+                         where the project is (`location`) and the file's `crs`",
+                        a.0, a.1, b.0, b.1
+                    )
+                })?
             }
         };
-        let (points, lines) = cad_data(&s.model, import, &layers).map_err(|e| bad(c, e))?;
-        (points, lines)
-    };
-    let level = level_param(c, &s.model, p, "level")?;
-    let base = s.model.elevation(level);
-    let (data_points, placed) = if has_import {
+        let frame = grid::Frame::new(site, &header, (part.col, part.row), unit)?;
+        let corners = frame.corners(part);
+        if clip.is_none() {
+            let mm = |v: f64, n: usize| (v + (n - 1) as f64 * header.cell) * unit;
+            gis::reaches(site, [P2(header.x * unit, header.y * unit), P2(mm(header.x, header.cols), mm(header.y, header.rows))])?;
+        }
+        let smaller = if clip.is_some() { "give a smaller `boundary`" } else { "clip it with `boundary`" };
+        let [_, _, far, _] = corners;
+        if far.0.max(far.1) > crate::triangulation::MAX_ACROSS {
+            return Err(format!("its ground would be {:.1} km across, more than 10 km: {smaller}", far.0.max(far.1) / 1e6));
+        }
+        let kept = part.cols.saturating_mul(part.rows);
+        if kept > grid::MAX_CELLS {
+            return Err(format!("its ground would be of {kept} cells, more than {}: {smaller}", grid::MAX_CELLS));
+        }
+        let budget = crate::memory::Budget::start(kept as u64, 16)?.unwrap_or_else(crate::memory::Budget::none);
+        let cells = reader.cells(&header, part, &budget)?;
+        if cells.unsaid {
+            notes.push("its header doesn't say what marks a cell without a height: -9999 was taken so, as the format has it".into());
+        }
+        let ring: Option<Vec<P2>> = clip.as_ref().map(|clip| clip.iter().map(|q| frame.from_project(*q)).collect());
+        let ground = cells.ground(frame.cell, ring.as_deref(), step)?;
+        let (pieces, area) = ground.left_out;
+        if pieces > 0 {
+            let s = if pieces == 1 { "" } else { "s" };
+            notes.push(format!("{pieces} smaller piece{s} of ground apart from it left out, {} m² in all", m2(area)));
+        }
+        let bare = ring.map_or(0.0, |r| geom::area(&r).abs() - ground.area() - area);
+        if bare > 1e4 {
+            notes.push(format!("{} m² of the boundary has no ground: the grid has no heights there, or none beside them", m2(bare)));
+        }
+        if ground.blocks > 1 {
+            notes.push(format!(
+                "its holes and edges have too many corners for one ground: they are drawn to {} cells, and the ground stops up to that \
+                 short of them",
+                ground.blocks
+            ));
+        }
+        Ok(GridGround { header, cells, zero: site.height, frame, ground, file_crs, site_crs, asked: step })
+    }
+
+    /// The ground in the project: its outline, its openings and its points, over `base`.
+    fn shape(&self, base: f64) -> (Vec<P2>, Vec<Vec<P2>>, Vec<ShapePoint>) {
+        let placed = |r: &Vec<P2>| r.iter().map(|p| self.frame.to_project(*p)).collect::<Vec<P2>>();
+        let points = self.ground.points.iter();
+        let points =
+            points.map(|(p, z)| ShapePoint { at: self.frame.to_project(*p), z: z * 1000.0 - self.zero - base, ..Default::default() });
+        (placed(&self.ground.outline), self.ground.holes.iter().map(placed).collect(), points.collect())
+    }
+
+    /// What the reply says of it: how far the furthest of its cells lies from the top of `t`, as the model has it.
+    fn told(&self, m: &Model, t: &Toposolid, notes: &mut Vec<String>) -> Value {
+        let faces = m.toposolid_faces(t);
+        let rings: Vec<Vec<P2>> = faces.iter().map(|(r, _)| r.iter().map(|q| self.frame.from_project(*q)).collect()).collect();
+        let off = |i: usize, p: P2, z: f64| {
+            let q = self.frame.to_project(p);
+            faces.get(i).map_or(0.0, |(_, plane)| plane.at(q) - (z * 1000.0 - self.zero))
+        };
+        let (cells, most, at) = self.cells.furthest(self.frame.cell, &rings, off);
+        // Never less than it is.
+        let most = ((most - 1e-6).max(0.0) * 100.0).ceil() / 100.0;
+        if self.ground.step > self.asked {
+            notes.push(format!(
+                "one cell in {} each way was taken, for the {MAX_TOPO_POINTS} points a toposolid holds: the largest error is {most} mm; a \
+                 smaller `boundary` keeps more of them",
+                self.ground.step
+            ));
+        }
+        json!({
+            "file_crs": gis::system(self.file_crs),
+            "site_crs": gis::system(self.site_crs),
+            "columns": self.header.cols,
+            "rows": self.header.rows,
+            "cell": hundredth(self.frame.cell),
+            "step": self.ground.step,
+            "holes": self.ground.holes.len(),
+            "cells": cells,
+            "largest_error": most,
+            "largest_error_at": at.filter(|_| most > 0.0).map(|p| self.frame.to_project(p)).map(|q| [hundredth(q.0), hundredth(q.1)]),
+        })
+    }
+}
+
+/// What a toposolid is made from: its outline, its openings and its points, over its level.
+struct Made {
+    outline: Vec<P2>,
+    openings: Vec<Vec<P2>>,
+    points: Vec<ShapePoint>,
+    notes: Vec<String>,
+    placed: Placed,
+    /// The outliers left out, for the reply.
+    dropped: Vec<Value>,
+    /// Whether its heights are a map's, the site's taken off them.
+    on_map: bool,
+}
+
+/// The ground of a survey's or a drawing's points and lines, by the terrain surface: placed, its outliers left out and clipped.
+fn surveyed(
+    c: &str,
+    s: &Session,
+    p: &Value,
+    (data_points, data_lines): (Vec<[f64; 3]>, Vec<Line>),
+    base: f64,
+    boundary: Option<Vec<P2>>,
+) -> Result<Made, String> {
+    let given = |key: &str| !absent(p.get(key));
+    let (data_points, placed) = if given("import") {
         if given("position") || given("at") || p.get("acquire").is_some_and(|v| v != &Value::Bool(false)) {
             return Err(bad(c, "a drawing's points are where the drawing is placed: `position`, `at` and `acquire` are for a points file"));
         }
@@ -384,10 +542,6 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
             (kept, dropped)
         }
     };
-    let boundary = match p.get("boundary") {
-        None | Some(Value::Null) => None,
-        _ => Some(ring(points(c, p, "boundary")?)),
-    };
     let simplify = num(c, p, "simplify")?.unwrap_or(50.0);
     if !(simplify.is_finite() && simplify >= 0.0) {
         return Err(bad(
@@ -406,7 +560,169 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
     let surface = crate::site::surface::build(&data_points, &data_lines, &Options { simplify, ignore_loops_under, boundary })
         .map_err(|e| bad(c, e))?;
     let outline = surface_outline(&surface).map_err(|e| bad(c, e))?;
-    let area = m2(geom::area(&outline).abs());
+    let mut points: Vec<ShapePoint> = Vec::with_capacity(surface.points.len());
+    for (i, &at) in surface.points.iter().enumerate() {
+        let z = surface.z.get(i).copied().ok_or_else(|| bad(c, "a surface point has no elevation"))?;
+        points.push(ShapePoint { at, z: z - base, ..Default::default() });
+    }
+    let drawn = id_opt(c, p, "import")?.and_then(|k| match s.model.elements.get(k) {
+        Some(Element::CadImport(ci)) => s.model.cads.get(&ci.cad),
+        _ => None,
+    });
+    let on_map = drawn.map_or_else(|| p.get("position").and_then(Value::as_str) == Some("shared"), is_map);
+    Ok(Made { outline, openings: Vec::new(), points, notes: surface.notes, placed, dropped, on_map })
+}
+
+/// `toposolid_import`: a toposolid from a points file, an elevation grid or a placed drawing.
+pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
+    let c = "toposolid_import";
+    only(
+        c,
+        p,
+        &[
+            "file",
+            "text",
+            "order",
+            "units",
+            "import",
+            "layers",
+            "position",
+            "at",
+            "acquire",
+            "boundary",
+            "crs",
+            "step",
+            "simplify",
+            "ignore_loops_under",
+            "outliers",
+            "type",
+            "level",
+            "name",
+        ],
+    )?;
+    let given = |key: &str| !matches!(p.get(key), None | Some(Value::Null));
+    let (has_file, has_text, has_import) = (given("file"), given("text"), given("import"));
+    let sources = usize::from(has_file) + usize::from(has_text) + usize::from(has_import);
+    if sources == 0 {
+        return Err(bad(c, "give `file`, `text` or `import`"));
+    }
+    if sources > 1 {
+        return if has_import {
+            Err(bad(c, "give one of `file`, `text` or `import`, not `import` with another"))
+        } else {
+            Err(bad(c, "give `file` or `text`, not both"))
+        };
+    }
+    let order_name = string(c, p, "order")?.unwrap_or_else(|| "xyz".to_string());
+    let order = Order::named(&order_name).ok_or_else(|| bad(c, format!("`order` is xyz, yxz, pnezd or penzd, not `{order_name}`")))?;
+    let unit_name = string(c, p, "units")?.unwrap_or_else(|| "m".to_string());
+    let scale = match unit_name.to_ascii_lowercase().as_str() {
+        "mm" => 1.0,
+        "cm" => 10.0,
+        "m" => 1000.0,
+        "in" => 25.4,
+        "ft" => 304.8,
+        _ => return Err(bad(c, format!("`units` is mm, cm, m, in or ft, not `{unit_name}`"))),
+    };
+    let source = if has_file {
+        let path = string(c, p, "file")?.ok_or_else(|| bad(c, "`file` must be a path"))?;
+        let failed = |e: std::io::Error| bad(c, format!("{path}: {e}"));
+        let mut file = std::fs::File::open(&path).map_err(failed)?;
+        // What it is is in its first word, whatever it is called.
+        let mut head = Vec::new();
+        (&mut file).take(1 << 12).read_to_end(&mut head).map_err(failed)?;
+        let grid = grid::is_grid(&head);
+        let file = std::io::Cursor::new(head).chain(file);
+        if grid {
+            Source::Grid(Box::new(file), Some(path))
+        } else {
+            // Read no more than the cap, whatever the file says its size is: a device, a pipe or a file of /proc says 0 and
+            // may never end.
+            let mut text = String::new();
+            file.take(MAX_FILE + 1).read_to_string(&mut text).map_err(failed)?;
+            if text.len() as u64 > MAX_FILE {
+                return Err(bad(c, format!("{path} is more than the {MAX_FILE} bytes a points file may be")));
+            }
+            Source::Data(parse_points(&text, order, scale).map_err(|e| bad(c, format!("{path}: {e}")))?, Vec::new())
+        }
+    } else if has_text {
+        let text = match p.get("text") {
+            Some(Value::String(t)) => t.clone(),
+            _ => return Err(bad(c, "`text` must be the points file's text")),
+        };
+        if text.len() as u64 > MAX_FILE {
+            return Err(bad(c, format!("`text` is more than the {MAX_FILE} bytes a points file may be")));
+        }
+        if grid::is_grid(text.as_bytes()) {
+            Source::Grid(Box::new(std::io::Cursor::new(text)), None)
+        } else {
+            Source::Data(parse_points(&text, order, scale).map_err(|e| bad(c, e))?, Vec::new())
+        }
+    } else {
+        let key = id_opt(c, p, "import")?.ok_or_else(|| bad(c, "`import` must be a cadimport's id or GUID"))?;
+        let import = s.model.elements.id(key).ok_or_else(|| bad(c, format!("no element {key}")))?;
+        let layers: Vec<String> = match p.get("layers") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(a)) if a.len() <= crate::model::MAX_HIDDEN => a
+                .iter()
+                .map(|v| match v {
+                    Value::String(name) if name.chars().count() <= crate::model::MAX_TEXT => Ok(name.clone()),
+                    _ => Err(bad(c, format!("`layers` lists layers by name, not {v}"))),
+                })
+                .collect::<Result<Vec<String>, String>>()?,
+            Some(v) => {
+                return Err(bad(c, format!("`layers` is a list of layer names, of up to {}, not {v}", crate::model::MAX_HIDDEN)));
+            }
+        };
+        let (points, lines) = cad_data(&s.model, import, &layers).map_err(|e| bad(c, e))?;
+        Source::Data(points, lines)
+    };
+    let level = level_param(c, &s.model, p, "level")?;
+    let base = s.model.elevation(level);
+    let boundary = clip(c, &s.model, p)?;
+    let idle = |k: &str| match p.get(k) {
+        Some(Value::Bool(false)) => true,
+        Some(Value::String(at)) => k == "position" && at == "shared",
+        v => absent(v),
+    };
+    let (made, mut grid) = match source {
+        Source::Grid(file, path) => {
+            if let Some(k) = NOT_A_GRID_S.iter().find(|k| !idle(k)) {
+                return Err(bad(
+                    c,
+                    format!("`{k}` isn't for an elevation grid: its map system places it, in metres, and its cells are its points"),
+                ));
+            }
+            let crs = match p.get("crs") {
+                Some(v) if !v.is_null() => Some(
+                    gis::crs_param(v)
+                        .ok_or_else(|| bad(c, format!("`crs` is the EPSG code the file is in, as `\"crs\": \"EPSG:7792\"`, not {v}")))?,
+                ),
+                _ => None,
+            };
+            let step = match p.get("step") {
+                Some(v) if !v.is_null() => v
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| bad(c, format!("`step` takes one cell in so many each way: a whole number from 1, not {v}")))?,
+                _ => 1,
+            };
+            let mut notes = Vec::new();
+            let read = GridGround::read(&s.model, file, path.as_deref(), (crs, step, boundary.as_deref()), &mut notes);
+            let read = read.map_err(|e| bad(c, path.map_or_else(|| e.clone(), |path| format!("{path}: {e}"))))?;
+            let (outline, openings, points) = read.shape(base);
+            (Made { outline, openings, points, notes, placed: Placed::default(), dropped: Vec::new(), on_map: true }, Some(read))
+        }
+        Source::Data(points, lines) => {
+            if let Some(k) = GRID_ONLY.iter().find(|k| !absent(p.get(**k))) {
+                return Err(bad(c, format!("`{k}` is for an elevation grid (an ESRI ASCII grid, .asc)")));
+            }
+            (surveyed(c, s, p, (points, lines), base, boundary)?, None)
+        }
+    };
+    let Made { outline, openings, points: shape_points, mut notes, placed, dropped, on_map } = made;
+    let area = m2(geom::area(&outline).abs() - openings.iter().map(|o| geom::area(o).abs()).sum::<f64>());
     let m = &s.model;
     let type_name = type_param(c, p, m, "toposolid")?;
     let name = match string(c, p, "name")? {
@@ -424,18 +740,12 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
             (1..).map(|k| format!("{word} {k}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
         }
     };
-    let mut shape_points: Vec<ShapePoint> = Vec::with_capacity(surface.points.len());
-    for (i, &at) in surface.points.iter().enumerate() {
-        let z = surface.z.get(i).copied().ok_or_else(|| bad(c, "a surface point has no elevation"))?;
-        shape_points.push(ShapePoint { at, z: z - base, ..Default::default() });
-    }
     let n = shape_points.len();
-    let mut notes = surface.notes;
     let mut solid = Toposolid {
         type_name,
         level,
         boundary: outline,
-        openings: Vec::new(),
+        openings,
         offset: 0.0,
         shape: Shape { points: shape_points, lines: Vec::new() },
         interval: 1000.0,
@@ -471,6 +781,7 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
     };
     let (lo, hi) = s.model.toposolid_range(t);
     let point_count = t.shape.points.len();
+    let grid = grid.take().map(|g| g.told(&s.model, t, &mut notes));
     let mut reply = json!({
         "id": id,
         "name": name,
@@ -481,6 +792,12 @@ pub fn toposolid_import(s: &mut Session, p: &Value) -> Result<Value, String> {
     });
     if !absent(p.get("outliers")) && p.get("outliers") != Some(&Value::Bool(false)) {
         reply["outliers"] = json!({"count": dropped.len(), "dropped": dropped});
+    }
+    if on_map {
+        reply["heights"] = json!(gis::HEIGHTS);
+    }
+    if let Some(g) = grid {
+        reply["grid"] = g;
     }
     if let Some(d) = placed.moved {
         reply["moved"] = json!(d.map(hundredth));
@@ -615,6 +932,7 @@ pub fn place(points: Vec<[f64; 3]>, how: Placing) -> Result<(Vec<[f64; 3]>, Plac
     let middle = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
     let shared_only = |what: &str| format!("`{what}` takes the site from the survey: give it with `position`: shared");
     let mut placed = Placed::default();
+    let centred = matches!(how.position.as_deref(), None | Some("center" | "centre"));
     let out: Vec<[f64; 3]> = match how.position.as_deref() {
         None | Some("center" | "centre") => {
             if how.acquire {
@@ -658,11 +976,20 @@ pub fn place(points: Vec<[f64; 3]>, how: Placing) -> Result<(Vec<[f64; 3]>, Plac
         }
     };
     if let Some(q) = out.iter().find(|q| !q.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORD)) {
-        return Err(format!(
-            "it would land at [{:.0}, {:.0}, {:.0}] mm, past the {MAX_COORD} mm a model reaches: place it by its middle \
-             (`position`: center), or set the site (`georeference`) and place it by shared coordinates",
-            q[0], q[1], q[2]
-        ));
+        let past = format!("it would land at [{:.0}, {:.0}, {:.0}] mm, past the {MAX_COORD} mm a model reaches", q[0], q[1], q[2]);
+        return Err(if !centred {
+            format!(
+                "{past}: place it by its middle (`position`: center), or set the site (`georeference`) and place it by shared coordinates"
+            )
+        } else if [2.0, 2.0, 1.0].iter().zip(lo.iter().zip(&hi)).any(|(most, (lo, hi))| hi - lo > most * MAX_COORD) {
+            format!(
+                "it is too far across for a model, which reaches {MAX_COORD} mm from its origin: its points run from {:.0} to {:.0} in x, from \
+                 {:.0} to {:.0} in y and from {:.0} to {:.0} in z, mm. Look for a coordinate that is mistyped, or for `units` that aren't the file's",
+                lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]
+            )
+        } else {
+            format!("{past}: give `at`, where its middle goes, nearer the origin")
+        });
     }
     Ok((out, placed))
 }

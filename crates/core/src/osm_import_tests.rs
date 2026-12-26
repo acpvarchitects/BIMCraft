@@ -664,3 +664,537 @@ fn the_projects_information_keeps_openstreetmaps_credit_once_in_the_same_undo_st
     let ifc = crate::ifc::export(&s.model);
     assert!(ifc.contains("'Data Attribution',$,IFCTEXT('Survey (c) Topo Ltd; Data (c) OpenStreetMap contributors"), "on the project");
 }
+
+// ---------- what is round the buildings (`context`) ----------
+
+/// A line of points moved from `HOME` by degrees.
+fn from_home(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    points.iter().map(|(e, n)| (HOME.0 + e, HOME.1 + n)).collect()
+}
+
+fn member(way: i64, role: &str, points: &[(f64, f64)]) -> String {
+    format!(r#"{{"type":"way","ref":{way},"role":"{role}","geometry":[{}]}}"#, geometry(points))
+}
+
+fn relation(id: i64, members: &[String], tags: &str) -> String {
+    format!(r#"{{"type":"relation","id":{id},"members":[{}],"tags":{{"type":"multipolygon",{tags}}}}}"#, members.join(","))
+}
+
+/// A street, a railway, a river, a lake in two halves (one of them mapped backwards) with an island, and a park.
+fn surroundings() -> Vec<String> {
+    let lake = square(0.002, 0.0, 100.0);
+    let back: Vec<_> = lake[2..].iter().rev().copied().collect();
+    vec![
+        way(11, &from_home(&[(0.0, -0.001), (0.001, -0.001), (0.002, -0.0012)]), r#""highway":"residential""#),
+        way(12, &from_home(&[(0.0, -0.002), (0.003, -0.002)]), r#""railway":"rail""#),
+        way(13, &from_home(&[(0.0, -0.003), (0.003, -0.0031)]), r#""waterway":"river""#),
+        relation(
+            21,
+            &[member(1, "outer", &lake[..3]), member(2, "outer", &back), member(3, "inner", &square(0.0023, 0.0003, 20.0))],
+            r#""natural":"water""#,
+        ),
+        way(14, &square(0.004, 0.0, 80.0), r#""leisure":"park""#),
+    ]
+}
+
+/// The drawing import `id` places: each entity's layer, its points in the project and whether it is closed.
+fn drawing(s: &Session, id: &Value) -> Vec<(String, Vec<crate::geom::P2>, bool)> {
+    let Some(Element::CadImport(ci)) = s.model.elements.get(id.as_u64().unwrap()) else { panic!("{id} is no import") };
+    let place = crate::model::cad_place(ci);
+    let entity = |e: &crate::dxf::Entity| match &e.shape {
+        crate::dxf::Shape::Polyline { pts, closed, .. } => (e.layer.clone(), pts.iter().map(|q| place(*q)).collect(), *closed),
+        other => panic!("{other:?}"),
+    };
+    s.model.cads[&ci.cad].dxf().entities.iter().map(entity).collect()
+}
+
+fn imports(s: &Session) -> Vec<u64> {
+    s.model.elements.iter().filter(|(_, e)| matches!(e, Element::CadImport(_))).map(|(id, _)| *id).collect()
+}
+
+/// How many of the classes' features the reply says were drawn: roads, rail, water, green.
+fn drawn(r: &Value) -> [u64; 4] {
+    ["roads", "rail", "water", "green"].map(|k| r["context"]["features"][k].as_u64().unwrap_or(99))
+}
+
+#[test]
+fn streets_rail_water_and_parks_come_as_one_drawing_with_a_layer_each_where_they_are() {
+    let mut s = placed();
+    let mut elements = surroundings();
+    elements.push(way(1, &square(0.0, 0.0, 20.0), r#""building":"house","height":"12""#));
+    let steps = s.history().len();
+    let r = run(&mut s, "import_osm", json!({"data": file(&elements), "context": true}));
+    assert_eq!((r["made"].clone(), drawn(&r)), (json!(1), [1, 1, 1 + 1, 1]), "{r}");
+    assert_eq!((imports(&s).len(), r["context"]["updated"].clone(), r["context"]["left_out"].clone()), (1, json!(false), json!({})));
+    let all = drawing(&s, &r["context"]["id"]);
+    let layers: Vec<&str> = all.iter().map(|(l, ..)| l.as_str()).collect();
+    assert_eq!(layers, ["water", "water", "roads", "rail", "water", "green"], "the lake's outline and its island, then the ways");
+    let closed: Vec<bool> = all.iter().map(|(.., c)| *c).collect();
+    assert_eq!(closed, [true, true, false, false, false, true]);
+    // Each point where the projector puts it, as a building's corners are, to the millimetre.
+    let p = projector(&s);
+    let at = |points: &[(f64, f64)]| points.iter().map(|(lon, lat)| p.point(*lon, *lat).unwrap()).collect::<Vec<_>>();
+    for (k, points) in [
+        (2, from_home(&[(0.0, -0.001), (0.001, -0.001), (0.002, -0.0012)])),
+        (5, square(0.004, 0.0, 80.0)[..4].to_vec()),
+        (1, square(0.0023, 0.0003, 20.0)[..4].to_vec()),
+    ] {
+        let want = at(&points);
+        assert_eq!(all[k].1.len(), want.len());
+        assert!(all[k].1.iter().zip(&want).all(|(g, w)| g.dist(*w) < 1.0), "{:?} against {want:?}", all[k].1);
+    }
+    assert_eq!(all[0].1.len(), 4, "the lake's two halves are one ring");
+    // The credit and the licence, in the reply and at the head of the drawing; no date, as the data gives none.
+    let map = &r["context"]["map"];
+    assert!(map["source"].as_str().unwrap().contains("OpenStreetMap contributors") && map["licence"].as_str().unwrap().contains("ODbL"));
+    assert_eq!(map["date"], Value::Null);
+    assert_eq!(s.history().len(), steps + 1, "one undo step");
+    run(&mut s, "undo", json!({}));
+    assert_eq!((masses(&s).len(), imports(&s).len(), s.model.cads.len(), credit(&s)), (0, 0, 0, None));
+}
+
+#[test]
+fn without_context_the_model_and_the_reply_are_what_they_were() {
+    let mut elements = surroundings();
+    elements.push(way(1, &square(0.0, 0.0, 20.0), r#""building":"house","height":"12""#));
+    for p in [json!({"data": file(&elements)}), json!({"data": file(&elements), "context": false})] {
+        let mut s = placed();
+        let r = run(&mut s, "import_osm", p);
+        let keys: Vec<&String> = r.as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            [
+                "attribution",
+                "courtyards_filled",
+                "defaulted_height",
+                "entrances",
+                "entrances_by_kind",
+                "entrances_dropped",
+                "entrances_unplaced",
+                "entrances_unplaced_list",
+                "ids",
+                "ids_truncated",
+                "made",
+                "outlines_kept",
+                "outlines_replaced",
+                "pieces",
+                "pieces_of",
+                "skipped",
+                "skipped_by_reason",
+                "skipped_list",
+                "updated"
+            ]
+        );
+        assert_eq!((r["skipped"].clone(), imports(&s).len(), s.model.cads.len()), (json!(0), 0, 0));
+        // The house, where it is and as tall as its tag says.
+        let houses = masses(&s);
+        assert_eq!((r["made"].clone(), houses.len(), houses[0].1.height), (json!(1), 1, 12000.0));
+        let p = projector(&s);
+        let corners = &square(0.0, 0.0, 20.0)[..4];
+        let near = |q: &crate::geom::P2| corners.iter().any(|(lon, lat)| p.point(*lon, *lat).unwrap().dist(*q) < 1.0);
+        assert!(houses[0].1.boundary.len() == 4 && houses[0].1.boundary.iter().all(near), "{:?}", houses[0].1.boundary);
+        // With `context` there is a drawing more, and the rest of the reply and of the masses is the same.
+        let mut with = placed();
+        let mut said = run(&mut with, "import_osm", json!({"data": file(&elements), "context": true}));
+        assert!(said.as_object_mut().unwrap().remove("context").is_some());
+        assert_eq!(said, r);
+        let of = |s: &Session| {
+            let one = |(id, m): (u64, crate::model::Mass)| (id, m.boundary, m.height, m.base_offset, m.params);
+            (masses(s).into_iter().map(one).collect::<Vec<_>>(), s.model.parameters.clone())
+        };
+        assert_eq!(of(&with), of(&s));
+    }
+}
+
+#[test]
+fn a_way_repeated_without_its_tags_keeps_them() {
+    // `out body; >; out skel qt;` tells a relation's ways once with their tags, for what they are, and again bare, as its members.
+    let park = square(0.0, 0.0, 100.0);
+    let house = square(0.002, 0.0, 20.0);
+    let place = |i: usize| if i < 4 { park[i] } else { house[i - 4] };
+    let ways = [(10, "1,2,3", "highway", "residential"), (11, "3,4,1", "waterway", "stream"), (12, "5,6,7,8,5", "building", "house")];
+    let json = |bare_first: bool| {
+        let told: Vec<String> =
+            ways.iter().map(|(id, n, k, v)| format!(r#"{{"type":"way","id":{id},"nodes":[{n}],"tags":{{"{k}":"{v}"}}}}"#)).collect();
+        let bare = ways.iter().map(|(id, n, ..)| format!(r#"{{"type":"way","id":{id},"nodes":[{n}]}}"#));
+        let members = r#"{"type":"way","ref":10,"role":"outer"},{"type":"way","ref":11,"role":"outer"}"#;
+        let park = format!(r#""id":20,"members":[{members}]"#);
+        let whole = format!(r#"{{"type":"relation",{park},"tags":{{"type":"multipolygon","leisure":"park"}}}}"#);
+        let nodes = (0..8).map(|i| format!(r#"{{"type":"node","id":{},"lat":{},"lon":{}}}"#, i + 1, place(i).1, place(i).0));
+        let mut all: Vec<String> = told.into_iter().chain([whole]).chain(nodes).chain(bare).collect();
+        all.push(format!(r#"{{"type":"relation",{park}}}"#));
+        if bare_first {
+            all.reverse();
+        }
+        file(&all)
+    };
+    let xml = {
+        let nodes: String = (0..8).map(|i| format!(r#"<node id="{}" lat="{}" lon="{}"/>"#, i + 1, place(i).1, place(i).0)).collect();
+        let nd = |n: &str| n.split(',').map(|i| format!(r#"<nd ref="{i}"/>"#)).collect::<String>();
+        let told: String = ways.iter().map(|(id, n, k, v)| format!(r#"<way id="{id}">{}<tag k="{k}" v="{v}"/></way>"#, nd(n))).collect();
+        let bare: String = ways.iter().map(|(id, n, ..)| format!(r#"<way id="{id}">{}</way>"#, nd(n))).collect();
+        let members = r#"<member type="way" ref="10" role="outer"/><member type="way" ref="11" role="outer"/>"#;
+        let park = format!(r#"<relation id="20">{members}<tag k="type" v="multipolygon"/><tag k="leisure" v="park"/></relation>"#);
+        format!(r#"<osm version="0.6">{told}{park}{nodes}{bare}<relation id="20">{members}</relation></osm>"#)
+    };
+    for (what, data) in [("json", json(false)), ("the bare ones first", json(true)), ("xml", xml)] {
+        let r = run(&mut placed(), "import_osm", json!({"data": data, "context": true}));
+        assert_eq!((r["made"].clone(), drawn(&r), r["context"]["left_out"].clone()), (json!(1), [1, 0, 1, 1], json!({})), "{what}: {r}");
+    }
+}
+
+#[test]
+fn a_neighbouring_area_that_takes_the_first_ones_place_says_so() {
+    let area = |id: i64, east: f64| {
+        file(&[
+            way(id, &square(east, 0.0, 20.0), r#""building":"house""#),
+            way(id + 1, &from_home(&[(east, -0.001), (east + 0.001, -0.001)]), r#""highway":"residential""#),
+        ])
+    };
+    let mut s = placed();
+    run(&mut s, "import_osm", json!({"data": area(1, 0.0), "context": true}));
+    let gone = |r: &Value| r["context"]["notes"].to_string().contains("what was drawn there is gone");
+    // The same area again takes nothing away.
+    let r = run(&mut s, "import_osm", json!({"data": area(1, 0.0), "context": true}));
+    assert!(!gone(&r), "{r}");
+    let r = run(&mut s, "import_osm", json!({"data": area(3, 0.02), "context": true}));
+    assert!(gone(&r) && r["context"]["notes"].to_string().contains("`replace: false`"), "{r}");
+    assert_eq!((masses(&s).len(), imports(&s).len(), drawing(&s, &r["context"]["id"]).len()), (2, 1, 1));
+    // Beside it, nothing is lost and nothing is said.
+    let r = run(&mut s, "import_osm", json!({"data": area(1, 0.0), "context": true, "replace": false}));
+    assert!(!gone(&r), "{r}");
+    assert_eq!(imports(&s).len(), 2);
+}
+
+#[test]
+fn a_second_import_redraws_the_same_element_where_it_is() {
+    let mut s = placed();
+    let r = run(&mut s, "import_osm", json!({"data": file(&surroundings()), "context": true}));
+    assert_eq!(r["made"], 0, "no building, and no error");
+    let id = r["context"]["id"].clone();
+    let n = id.as_u64().unwrap();
+    let guid = s.model.guid(n);
+    let first = drawing(&s, &id);
+    run(&mut s, "cad_layers", json!({"id": id, "hide": ["rail", "green"]}));
+    let level = s.model.levels()[1].0;
+    // The street goes on further now: the middle of the drawing is elsewhere, and what didn't change is where it was.
+    let mut more = surroundings();
+    more[0] = way(11, &from_home(&[(0.0, -0.001), (0.001, -0.001), (0.02, -0.0012)]), r#""highway":"residential""#);
+    let r = run(&mut s, "import_osm", json!({"data": file(&more), "context": true}));
+    assert_eq!((&r["context"]["id"], &r["context"]["updated"], s.model.guid(n)), (&id, &json!(true), guid), "{r}");
+    assert_eq!((imports(&s).len(), s.model.cads.len()), (1, 1));
+    let now = drawing(&s, &id);
+    assert!(now[5].1.iter().zip(&first[5].1).all(|(a, b)| a.dist(*b) < 0.01));
+    let hidden = |s: &Session| {
+        let Some(Element::CadImport(ci)) = s.model.elements.get(n) else { panic!() };
+        (ci.hidden.iter().cloned().collect::<Vec<_>>(), ci.level)
+    };
+    assert_eq!(hidden(&s).0, ["green", "rail"]);
+    assert!(!r["context"]["notes"].to_string().contains("moved"), "{r}");
+    // Moved by hand, it stays moved, and the reply says so; a level given takes it there.
+    run(&mut s, "move", json!({"ids": [id], "by": [5000, 0]}));
+    let r = run(&mut s, "import_osm", json!({"data": file(&more), "context": true, "level": level}));
+    let moved = drawing(&s, &id);
+    assert!(moved[5].1.iter().zip(&first[5].1).all(|(a, b)| a.dist(*b + crate::geom::P2(5000.0, 0.0)) < 0.01));
+    assert!(r["context"]["notes"].to_string().contains("moved in the project by hand"), "{r}");
+    assert_eq!(hidden(&s).1, s.model.guid(level));
+    // Fewer classes: the drawing holds what is asked for now, and a hidden layer that is gone is still hidden when it is back.
+    let r = run(&mut s, "import_osm", json!({"data": file(&more), "context": ["roads"]}));
+    assert_eq!((&r["context"]["id"], &r["context"]["features"]), (&id, &json!({"roads": 1})), "{r}");
+    assert!(drawing(&s, &id).iter().all(|(l, ..)| l == "roads"));
+    run(&mut s, "import_osm", json!({"data": file(&more), "context": true}));
+    assert_eq!((hidden(&s).0, drawing(&s, &id).len()), (vec!["green".to_string(), "rail".into()], 6));
+    // Nothing of it in the data takes nothing away; without `context` it isn't touched.
+    let before = drawing(&s, &id);
+    let r = run(&mut s, "import_osm", json!({"data": two_houses(), "context": true}));
+    assert_eq!((&r["context"]["id"], &r["context"]["updated"], &r["made"]), (&id, &json!(false), &json!(2)), "{r}");
+    assert!(r["context"]["notes"].to_string().contains("kept as it was"), "{r}");
+    run(&mut s, "import_osm", json!({"data": file(&surroundings())}));
+    assert_eq!(drawing(&s, &id), before);
+    // `replace: false` draws another; the next import redraws the first.
+    let r = run(&mut s, "import_osm", json!({"data": file(&more), "context": true, "replace": false}));
+    assert_eq!((imports(&s).len(), r["context"]["cad"].as_str()), (2, Some("OpenStreetMap 2")), "{r}");
+    let r = run(&mut s, "import_osm", json!({"data": file(&more), "context": true}));
+    assert_eq!((&r["context"]["id"], imports(&s).len()), (&id, 2));
+}
+
+#[test]
+fn a_project_moved_on_the_map_since_has_its_drawing_placed_again() {
+    let mut s = placed();
+    let r = run(&mut s, "import_osm", json!({"data": file(&surroundings()), "context": true}));
+    let id = r["context"]["id"].clone();
+    let name = s.model.coordinates.active.clone();
+    let crs = s.model.site().crs.clone();
+    run(&mut s, "location", json!({"name": name, "crs": crs, "latitude": HOME.1 + 0.001, "longitude": HOME.0, "angle": 20}));
+    let r = run(&mut s, "import_osm", json!({"data": file(&surroundings()), "context": true}));
+    assert!(r["context"]["notes"].to_string().contains("placed again by its coordinates"), "{r}");
+    let (lon, lat) = square(0.004, 0.0, 80.0)[0];
+    assert!(drawing(&s, &id)[5].1[0].dist(projector(&s).point(lon, lat).unwrap()) < 1.0, "in line with the buildings again");
+}
+
+#[test]
+fn the_context_s_credit_and_date_are_there_after_save_and_open() {
+    let mut s = placed();
+    let dated = file(&surroundings()).replace("\"version\":0.6", r#""osm3s":{"timestamp_osm_base":"2026-01-31T10:00:00Z"}"#);
+    let r = run(&mut s, "import_osm", json!({"data": dated, "context": true}));
+    assert_eq!(r["context"]["map"]["date"], "2026-01-31T10:00:00Z");
+    assert!(credit(&s).unwrap().contains("ODbL"), "credited though no mass was made");
+    let dir = tempfile::tempdir().unwrap();
+    let native = dir.path().join("context.bimcraft").to_string_lossy().into_owned();
+    run(&mut s, "save", json!({"path": native}));
+    let mut again = Session::new();
+    run(&mut again, "open", json!({"path": native}));
+    let header = crate::gis::Header::read(again.model.cads["OpenStreetMap"].head()).unwrap();
+    assert_eq!(header.date.as_deref(), Some("2026-01-31T10:00:00Z"));
+    assert!(header.source.unwrap().contains("OpenStreetMap contributors") && header.licence.unwrap().contains("ODbL"));
+    // It is still the drawing an import redraws, and it can be placed again as any map is.
+    let r = run(&mut again, "import_osm", json!({"data": dated, "context": true}));
+    assert_eq!((r["context"]["updated"].clone(), imports(&again).len()), (json!(true), 1), "{r}");
+    assert!(!r["context"]["notes"].to_string().contains("moved"), "{r}");
+    let r = run(&mut again, "import_cad", json!({"cad": "OpenStreetMap"}));
+    assert!(r["map"]["licence"].as_str().unwrap().contains("ODbL"), "{r}");
+    // A date that isn't one isn't told.
+    for bad in ["soon", "2026-13-01", "2026-01-31T<b>", "2026-01-31-01", ""] {
+        let text = dated.replace("2026-01-31T10:00:00Z", bad);
+        let mut s = placed();
+        let r = run(&mut s, "import_osm", json!({"data": text, "context": true}));
+        assert_eq!(r["context"]["map"]["date"], Value::Null, "{bad}");
+    }
+    // Overpass's XML says it too.
+    let xml = r#"<osm version="0.6"><meta osm_base="2026-02-01T00:00:00Z"/><way id="5"><nd ref="1" lat="-23.55" lon="-46.63"/><nd ref="2" lat="-23.551" lon="-46.63"/><tag k="highway" v="service"/></way></osm>"#;
+    let r = run(&mut placed(), "import_osm", json!({"data": xml, "context": ["roads"]}));
+    assert_eq!((drawn(&r)[0], r["context"]["map"]["date"].as_str()), (1, Some("2026-02-01T00:00:00Z")), "{r}");
+}
+
+#[test]
+fn a_class_is_told_by_its_tags_and_a_feature_goes_to_one() {
+    let line = from_home(&[(0.0, 0.0), (0.001, 0.0), (0.001, 0.001)]);
+    let ring = square(0.0, 0.0, 50.0);
+    let one = |points: &[(f64, f64)], tags: &str, context: Value| {
+        let mut s = placed();
+        let r = run(&mut s, "import_osm", json!({"data": file(&[way(5, points, tags)]), "context": context}));
+        let shape = if r["context"]["id"].is_null() { None } else { Some(drawing(&s, &r["context"]["id"])[0].2) };
+        (drawn(&r).map(|n| if n == 99 { 0 } else { n }), shape, r["context"]["left_out"].clone())
+    };
+    let all = json!(true);
+    for (points, tags, want, closed) in [
+        (&line, r#""highway":"motorway_link""#, [1, 0, 0, 0], false),
+        (&line, r#""highway":"footway""#, [0; 4], false),
+        (&line, r#""highway":"proposed""#, [0; 4], false),
+        // A roundabout is a line; a square mapped as an area is its outline.
+        (&ring, r#""highway":"residential","junction":"roundabout""#, [1, 0, 0, 0], false),
+        (&ring, r#""highway":"pedestrian","area":"yes""#, [1, 0, 0, 0], true),
+        (&line, r#""railway":"tram""#, [0, 1, 0, 0], false),
+        (&line, r#""railway":"abandoned""#, [0; 4], false),
+        (&line, r#""natural":"coastline""#, [0, 0, 1, 0], false),
+        (&line, r#""natural":"water","waterway":"canal""#, [0, 0, 1, 0], false),
+        (&ring, r#""natural":"water","waterway":"canal""#, [0, 0, 1, 0], true),
+        (&ring, r#""landuse":"forest""#, [0, 0, 0, 1], true),
+        (&ring, r#""landuse":"residential""#, [0; 4], false),
+        // In two classes: roads, rail, water, green, the first of those asked for.
+        (&line, r#""highway":"residential","railway":"tram""#, [1, 0, 0, 0], false),
+        (&ring, r#""natural":"water","leisure":"park""#, [0, 0, 1, 0], true),
+        (&line, r#""highway":"primary","tunnel":"building_passage""#, [1, 0, 0, 0], false),
+        (&line, r#""highway":"primary","tunnel":"no""#, [1, 0, 0, 0], false),
+    ] {
+        let (n, shape, left) = one(points, tags, all.clone());
+        assert_eq!((n, shape.unwrap_or(false), left), (want, closed, json!({})), "{tags}");
+    }
+    assert_eq!(one(&ring, r#""natural":"water","leisure":"park""#, json!(["green"])).0, [0, 0, 0, 1]);
+    // Under the ground: not drawn, and told.
+    for tags in [
+        r#""highway":"primary","tunnel":"yes""#,
+        r#""waterway":"stream","tunnel":"culvert""#,
+        r#""railway":"subway","location":"underground""#,
+    ] {
+        let (n, _, left) = one(&line, tags, all.clone());
+        assert_eq!((n, left), ([0; 4], json!({"underground (a tunnel or a culvert)": 1})), "{tags}");
+    }
+}
+
+#[test]
+fn an_outline_that_doesn_t_close_is_counted_and_never_drawn_closed() {
+    let lake = square(0.0, 0.0, 100.0);
+    let island = square(0.0002, 0.0002, 20.0);
+    let import = |elements: &[String]| {
+        let mut s = placed();
+        let r = run(&mut s, "import_osm", json!({"data": file(elements), "context": true}));
+        let n = if r["context"]["id"].is_null() { 0 } else { drawing(&s, &r["context"]["id"]).len() };
+        (n, r["context"]["left_out"].clone())
+    };
+    let water = r#""natural":"water""#;
+    // A way, and a multipolygon with a side missing from it.
+    let open = "an area whose outline isn't closed in the file";
+    assert_eq!(import(&[way(1, &lake[..4], water)]), (0, json!({open: 1})));
+    assert_eq!(import(&[relation(1, &[member(1, "outer", &lake[..3])], water)]), (0, json!({open: 1})));
+    // The island doesn't close, the lake does.
+    let (n, left) = import(&[relation(1, &[member(1, "outer", &lake), member(2, "inner", &island[..3])], water)]);
+    assert_eq!((n, left), (1, json!({"a ring of an area that isn't closed in the file (its other rings are drawn)": 1})));
+    // A member that isn't in the file, a relation naming itself, and one of nothing.
+    let absent = r#"{"type":"way","ref":99,"role":"inner"}"#.to_string();
+    let itself = r#"{"type":"relation","ref":1,"role":"outer"}"#.to_string();
+    let (n, left) = import(&[relation(1, &[member(1, "outer", &lake), absent, itself.clone()], water)]);
+    assert_eq!((n, left), (1, json!({"a line of an area's outline missing from the file (its whole rings are drawn)": 1})));
+    assert_eq!(import(&[relation(1, &[itself], water)]).0, 0);
+    // An outline tagged as its relation is comes once.
+    assert_eq!(import(&[way(1, &lake, water), relation(1, &[member(1, "outer", &lake)], water)]), (1, json!({})));
+    // So does one with an island, or a piece of another ring, that isn't in the file, or whose island doesn't close.
+    let partial = json!({"a line of an area's outline missing from the file (its whole rings are drawn)": 1});
+    let absent = || r#"{"type":"way","ref":99,"role":"inner"}"#.to_string();
+    let bare = |id: i64, role: &str| format!(r#"{{"type":"way","ref":{id},"role":"{role}"}}"#);
+    assert_eq!(import(&[way(1, &lake, water), relation(9, &[bare(1, "outer"), absent()], water)]), (1, partial.clone()));
+    let halves = [way(1, &lake[..3], water), way(2, &lake[2..], water)];
+    let two = |third: String| [halves[0].clone(), halves[1].clone(), relation(9, &[bare(1, "outer"), bare(2, "outer"), third], water)];
+    assert_eq!(import(&two(absent())), (1, partial));
+    let ring = json!({"a ring of an area that isn't closed in the file (its other rings are drawn)": 1});
+    let mut with_island = two(bare(3, "inner")).to_vec();
+    with_island.push(way(3, &island[..3], water));
+    assert_eq!(import(&with_island), (1, ring));
+    // An open lake is counted once, not again for each of its sides, nor for one whose nodes aren't in the file.
+    let sides =
+        |tags: &str| [way(1, &lake[..2], tags), way(2, &lake[1..3], tags), relation(9, &[bare(1, "outer"), bare(2, "outer")], water)];
+    assert_eq!(import(&sides(water)), (0, json!({open: 1})));
+    let lost = r#"{"type":"way","id":2,"nodes":[1,2],"tags":{"natural":"water"}}"#.to_string();
+    let r = relation(9, &[bare(1, "outer"), bare(2, "outer")], water);
+    assert_eq!(import(&[way(1, &lake[..3], water), lost, r]), (0, json!({open: 1})));
+    // Its sides that are lines of their own are still drawn as lines.
+    assert_eq!(import(&sides(r#""waterway":"river""#)), (2, json!({open: 1})));
+    // Two lakes touching at a corner are two rings, whatever order their sides come in.
+    let two = [&lake[..3], &lake[2..]].map(<[_]>::to_vec);
+    let other: Vec<_> = lake.iter().map(|(x, y)| (2.0 * lake[2].0 - x, 2.0 * lake[2].1 - y)).collect();
+    let members: Vec<String> = two.iter().chain([&other]).enumerate().map(|(i, p)| member(i as i64, "outer", p)).collect();
+    assert_eq!(import(&[relation(1, &members, water)]).0, 2);
+}
+
+#[test]
+fn context_is_cut_to_the_box_with_no_edge_along_it() {
+    let mut s = placed();
+    // A box 200 m or so each way from HOME; a park half in it, a street through it twice, a lake round it and a road elsewhere.
+    let d = 0.002;
+    let bbox = json!([HOME.1 - d, HOME.0 - d, HOME.1 + d, HOME.0 + d]);
+    let elements = [
+        way(1, &from_home(&[(0.0, 0.0), (0.004, 0.0), (0.004, 0.001), (0.0, 0.001), (0.0, 0.0)]), r#""leisure":"park""#),
+        way(2, &from_home(&[(-0.004, -0.001), (0.004, -0.001), (0.004, -0.0015), (-0.004, -0.0015)]), r#""highway":"service""#),
+        way(3, &from_home(&[(-0.1, -0.1), (0.1, -0.1), (0.1, 0.1), (-0.1, 0.1), (-0.1, -0.1)]), r#""natural":"water""#),
+        way(4, &from_home(&[(0.01, 0.01), (0.02, 0.01)]), r#""highway":"service""#),
+        way(5, &square(-0.001, 0.0005, 30.0), r#""leisure":"garden""#),
+        // It only touches the box's corner.
+        way(6, &from_home(&[(d, d), (0.01, 0.01)]), r#""highway":"service""#),
+    ];
+    let r = run(&mut s, "import_osm", json!({"data": file(&elements), "context": true, "bbox": bbox}));
+    assert_eq!(drawn(&r), [1, 0, 0, 2], "{r}");
+    assert_eq!(r["context"]["left_out"], json!({"outside the box": 3}));
+    let all = drawing(&s, &r["context"]["id"]);
+    let shapes: Vec<(&str, usize, bool)> = all.iter().map(|(l, p, c)| (l.as_str(), p.len(), *c)).collect();
+    // The park's edges in the box, in two lines from where it starts; the street's two runs; the garden whole.
+    assert_eq!(shapes, [("green", 2, false), ("green", 3, false), ("roads", 2, false), ("roads", 2, false), ("green", 4, true)], "{all:?}");
+    let p = projector(&s);
+    let edge = p.point(HOME.0 + d, HOME.1).unwrap();
+    assert!(all[0].1[1].dist(edge) < 1.0, "cut on the box's edge: {:?} against {edge:?}", all[0].1);
+}
+
+#[test]
+fn what_is_past_a_map_s_caps_is_left_out_and_counted() {
+    use crate::gis::{MAX_FEATURES, MAX_POINTS};
+    let mut s = placed();
+    let short = |i: usize| way(i as i64, &from_home(&[(0.0, i as f64 * 1e-8), (0.001, 0.0)]), r#""highway":"service""#);
+    let many: Vec<String> = (0..MAX_FEATURES + 7).map(short).collect();
+    let r = run(&mut s, "import_osm", json!({"data": file(&many), "context": true}));
+    assert_eq!(drawn(&r)[0] as usize, MAX_FEATURES);
+    assert_eq!(r["context"]["left_out"], json!({"past the most a map holds": 7}));
+    // Ways of the most points one may have: as many as the points a map holds.
+    let nodes: Vec<String> = (0..20_000)
+        .map(|i| {
+            format!(r#"{{"type":"node","id":{},"lat":{},"lon":{}}}"#, i + 1, HOME.1 + f64::from(i % 2) * 1e-5, HOME.0 + f64::from(i) * 1e-7)
+        })
+        .collect();
+    let refs = (1..=20_000).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    let long = |i: i64| format!(r#"{{"type":"way","id":{i},"nodes":[{refs}],"tags":{{"waterway":"river"}}}}"#);
+    let fit = MAX_POINTS / 20_000;
+    let elements: Vec<String> = nodes.into_iter().chain((0..fit as i64 + 2).map(long)).collect();
+    let r = run(&mut s, "import_osm", json!({"data": file(&elements), "context": true}));
+    assert_eq!((drawn(&r)[2] as usize, r["context"]["left_out"].clone()), (fit, json!({"past the most a map holds": 2})));
+}
+
+#[test]
+fn hostile_context_is_counted_not_trusted_and_takes_no_long_time() {
+    let start = std::time::Instant::now();
+    let mut s = placed();
+    let base = surroundings();
+    let mut elements = base.clone();
+    elements.extend([
+        // Off the Earth, with no geometry, of one point, with nodes that aren't there.
+        r#"{"type":"way","id":31,"geometry":[{"lat":1e999,"lon":0},{"lat":0,"lon":0}],"tags":{"highway":"service"}}"#
+            .replace("1e999", "91"),
+        r#"{"type":"way","id":32,"geometry":[null,{"lat":-23.55,"lon":-46.63}],"tags":{"highway":"service"}}"#.into(),
+        r#"{"type":"way","id":33,"nodes":[1,2,3],"tags":{"highway":"service"}}"#.into(),
+        r#"{"type":"way","id":34,"tags":{"highway":"service"}}"#.into(),
+        way(35, &from_home(&[(0.0, 0.0), (0.0, 0.0)]), r#""highway":"service""#),
+        // The other side of the Earth.
+        way(36, &[(120.0, 40.0), (120.1, 40.0)], r#""highway":"service""#),
+        way(37, &from_home(&[(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]), r#""natural":"water""#),
+        relation(38, &[], r#""natural":"water""#),
+    ]);
+    let r = run(&mut s, "import_osm", json!({"data": file(&elements), "context": true}));
+    assert_eq!(drawn(&r), [1, 1, 2, 1], "{r}");
+    let left: u64 = r["context"]["left_out"].as_object().unwrap().values().map(|n| n.as_u64().unwrap()).sum();
+    assert_eq!(left, 8, "every one of them is told: {r}");
+    assert!(crate::model::Model::read(&s.model.to_json().unwrap()).is_ok());
+    // An outline of 2,000 pieces shuffled, in many relations, and relations that all name one long way.
+    let n = 2000usize;
+    let corner = |i: usize| {
+        let a = (i % n) as f64 / n as f64 * std::f64::consts::TAU;
+        (HOME.0 + 0.01 * a.cos(), HOME.1 + 0.01 * a.sin())
+    };
+    let sides: Vec<String> = (0..n).map(|i| i * 7919 % n).map(|i| member(i as i64, "outer", &[corner(i), corner(i + 1)])).collect();
+    let rings: Vec<String> = (0..40).map(|i| relation(i, &sides, r#""natural":"water""#)).collect();
+    let r = run(&mut s, "import_osm", json!({"data": file(&rings), "context": true}));
+    assert_eq!((drawn(&r)[2], drawing(&s, &r["context"]["id"])[0].1.len()), (40, n), "{r}");
+    let long: Vec<(f64, f64)> = (0..20_000).map(corner).collect();
+    let mut one = vec![way(1, &long, r#""note":"x""#)];
+    let bare = r#"{"type":"way","ref":1,"role":"outer"}"#.to_string();
+    one.extend((0..3000).map(|i| relation(i, std::slice::from_ref(&bare), r#""natural":"water""#)));
+    let r = run(&mut s, "import_osm", json!({"data": file(&one), "context": true}));
+    assert!(r["context"]["left_out"]["past the most a map holds"].as_u64().unwrap() > 2700, "{r}");
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+#[test]
+fn context_is_refused_with_what_it_takes_and_where_a_map_can_t_be_drawn() {
+    let mut s = placed();
+    for v in [json!("roads"), json!([]), json!(["roads", "trees"]), json!([1]), json!(1), json!({"roads": true})] {
+        let e = refused(&mut s, json!({"data": two_houses(), "context": v}));
+        assert!(e.contains("`context` is true, or a list of one or more of roads, rail, water, green"), "{v}: {e}");
+    }
+    // A grid that counts west and south, with nothing left half made.
+    let mut lo = Session::new();
+    let name = lo.model.coordinates.active.clone();
+    run(&mut lo, "location", json!({"name": name, "crs": "EPSG:2048", "latitude": -33.9, "longitude": 18.4}));
+    let e = refused(&mut lo, json!({"data": two_houses(), "context": true}));
+    assert!(e.contains("counts west and south"), "{e}");
+    assert_eq!((masses(&lo).len(), credit(&lo)), (0, None));
+}
+
+#[test]
+fn the_context_is_drawn_under_the_masses_in_its_colours() {
+    let mut s = placed();
+    let mut elements = surroundings();
+    elements.push(way(1, &square(0.0, 0.0, 60.0), r#""building":"house","height":"12""#));
+    run(&mut s, "import_osm", json!({"data": file(&elements), "context": true}));
+    let level = s.model.levels()[0].0;
+    // At a scale its pens are some pixels wide at, so each colour is seen whole.
+    run(&mut s, "scale", json!({"view": level, "scale": 5000}));
+    let count = |s: &Session, is: fn(u8, u8, u8) -> bool| {
+        let png = crate::render::png(&crate::render::plan(&s.model, level, 800, 800)).unwrap();
+        let pm = tiny_skia::Pixmap::decode_png(&png).unwrap();
+        pm.pixels().iter().map(|p| p.demultiply()).filter(|p| is(p.red(), p.green(), p.blue())).count()
+    };
+    // A mass's own line is a paler blue, 80 apart.
+    let blue = |r: u8, _: u8, b: u8| b > r.saturating_add(90);
+    let green = |r: u8, g: u8, b: u8| g > r.saturating_add(90) && g > b.saturating_add(90);
+    let (water, park) = (count(&s, blue), count(&s, green));
+    assert!(water > 100 && park > 50, "{water} {park}");
+    let id = imports(&s)[0];
+    run(&mut s, "cad_layers", json!({"id": id, "hide": ["water"]}));
+    assert_eq!((count(&s, blue), count(&s, green)), (0, park), "a class is hidden as a layer is");
+}
