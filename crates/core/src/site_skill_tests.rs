@@ -90,14 +90,21 @@ impl GeoSource for Fake {
     }
 }
 
-/// Two buildings, one with no height in the data.
+/// Two buildings, one with no height in the data, and round them a street, a stream and a park.
 fn buildings() -> String {
     let house = |id: u32, lon: f64, tags: Value| {
         let at = |dx: f64, dy: f64| json!({"lon": lon + dx, "lat": 50.0004 + dy});
         let ring = [at(0.0, 0.0), at(0.0002, 0.0), at(0.0002, 0.0001), at(0.0, 0.0001), at(0.0, 0.0)];
         json!({"type": "way", "id": id, "geometry": ring, "tags": tags})
     };
-    let ways = [house(1, 9.0002, json!({"building": "house", "height": "9"})), house(2, 9.0006, json!({"building": "yes"}))];
+    let line = |id: u32, lat: f64, tags: Value| json!({"type": "way", "id": id, "tags": tags, "geometry": [{"lon": 9.0, "lat": lat}, {"lon": 9.001, "lat": lat}]});
+    let ways = [
+        house(1, 9.0002, json!({"building": "house", "height": "9"})),
+        house(2, 9.0006, json!({"building": "yes"})),
+        line(3, 50.0003, json!({"highway": "residential"})),
+        line(4, 50.0006, json!({"waterway": "stream"})),
+        house(5, 9.0009, json!({"leisure": "park"})),
+    ];
     json!({"version": 0.6, "elements": ways}).to_string()
 }
 
@@ -200,6 +207,12 @@ fn every_line_of_the_site_skill_runs_and_does_what_it_says() {
     assert_eq!((asked, &fetched["made"], &fetched["defaulted_height"]), (1, &json!(2), &json!(1)), "{fetched}");
     assert_eq!((&read["made"], &read["updated"], &read["skipped"]), (&json!(0), &json!(2), &json!(0)), "{read}");
     assert!([fetched, read].iter().all(|r| r["attribution"].as_str().unwrap().contains("OpenStreetMap contributors")));
+    // What is round them: one drawing, which the second import drew again with what it asked for and no more.
+    says("holds only the classes the last import asked for");
+    let (first, again) = (&fetched["context"], &read["context"]);
+    assert_eq!((&first["updated"], &again["updated"], &first["id"]), (&json!(false), &json!(true), &again["id"]), "{first} {again}");
+    let counts = |c: &Value| ["roads", "water", "green"].map(|k| c["features"][k].as_u64());
+    assert_eq!((counts(first), counts(again)), ([Some(1); 3], [Some(1), Some(1), None]), "{first} {again}");
 
     // The layers hidden everywhere and in one view.
     says("with `view` also `shown_in_view`, which is the one to read for that view");
@@ -243,11 +256,14 @@ fn every_line_of_the_site_skill_runs_and_does_what_it_says() {
         assert_eq!(r["heights"], "as in the file; reference unverified", "{r}");
     }
 
-    // The check: nothing to say, each map where its coordinates put it, the DXF a plain drawing.
+    // The check: nothing but that OpenStreetMap's degrees were converted, each map where its coordinates put it, the DXF a plain drawing.
     let check = replies(&ran, "severity")[0];
-    assert_eq!((check["checked"].as_array().unwrap().len(), &check["findings"]), (5, &json!([])), "{check}");
+    assert_eq!(check["checked"].as_array().unwrap().len(), 5, "{check}");
     let maps: Vec<&Value> = check["layers"].as_array().unwrap().iter().filter(|l| l["kind"] == "map").collect();
-    assert_eq!((maps.len(), check["layers"].as_array().unwrap().len()), (3, 4), "{check}");
+    says("`layers_same_crs` always finds the OpenStreetMap drawing");
+    let found: Vec<_> = check["findings"].as_array().unwrap().iter().map(|f| (&f["rule"], &f["cad"])).collect();
+    assert_eq!(found, [(&json!("layers_same_crs"), &json!("OpenStreetMap"))], "{check}");
+    assert_eq!((maps.len(), check["layers"].as_array().unwrap().len()), (4, 5), "{check}");
     assert!(maps.iter().all(|l| l["off_mm"].as_f64().unwrap() < 0.01), "{check}");
 
     let picture = tiny_skia::Pixmap::decode_png(&std::fs::read(dir.path().join("plan.png")).unwrap()).unwrap();
@@ -457,7 +473,7 @@ fn what_the_site_skill_says_a_changed_location_leaves_behind_is_so() {
     s.execute("location", &json!({"name": "Internal", "shift": [0, 0, 3000]})).unwrap();
     let r = check(&mut s);
     let maps: Vec<&Value> = r["layers"].as_array().unwrap().iter().filter(|l| l["kind"] == "map").collect();
-    assert!(maps.len() == 3 && maps.iter().all(|l| l["off_mm"].as_f64().unwrap() < 0.01) && r["findings"] == json!([]), "{r}");
+    assert!(maps.len() == 4 && maps.iter().all(|l| l["off_mm"].as_f64().unwrap() < 0.01) && r["findings"] == json!([]), "{r}");
     assert_eq!(grounds(&s), was);
 
     // Another place: the DXF, the ground and the buildings stay too, and the check lists drawings alone, the DXF with no `off_mm`.
@@ -465,14 +481,26 @@ fn what_the_site_skill_says_a_changed_location_leaves_behind_is_so() {
     s.execute("location", &json!({"name": "Internal", "shift": [2000, 0, 0]})).unwrap();
     let r = check(&mut s);
     let layers = r["layers"].as_array().unwrap();
-    assert!(layers.len() == 4 && layers.iter().all(|l| l["cad"].is_string()), "{r}");
+    assert!(layers.len() == 5 && layers.iter().all(|l| l["cad"].is_string()), "{r}");
     assert!(layers.iter().find(|l| l["kind"] == "cad").unwrap().get("off_mm").is_none(), "{r}");
     assert_eq!((s.model.cad_box(id("survey.dxf")), masses(&s)), (drawn, stood.clone()));
 
-    // The same buildings brought in again are moved, not doubled.
-    says("`import_osm` or `fetch_osm` run again moves the same buildings");
-    let r = s.execute("import_osm", &json!({"path": dir.path().join("buildings.json").to_string_lossy()})).unwrap();
+    // The same buildings brought in again are moved, not doubled, and what is round them only when it is asked for.
+    says("`import_osm` or `fetch_osm` run again moves the same buildings, and the drawing round them when `context` is given again");
+    let osm = |s: &mut Session| {
+        let r = check(s);
+        let of = |l: &&Value| l["cad"].as_str().is_some_and(|c| c.starts_with("OpenStreetMap"));
+        let found: Vec<f64> = r["layers"].as_array().unwrap().iter().filter(of).map(|l| l["off_mm"].as_f64().unwrap()).collect();
+        assert_eq!(found.len(), 1, "{r}");
+        found[0]
+    };
+    let mut again = json!({"path": dir.path().join("buildings.json").to_string_lossy()});
+    let r = s.execute("import_osm", &again).unwrap();
     assert!(r["updated"] == 2 && masses(&s).len() == 2 && masses(&s) != stood, "{r}");
+    assert!((osm(&mut s) - 2000.0).abs() < 1.0);
+    again["context"] = json!(["roads", "water"]);
+    s.execute("import_osm", &again).unwrap();
+    assert!(osm(&mut s) < 1.0);
 }
 
 #[test]
