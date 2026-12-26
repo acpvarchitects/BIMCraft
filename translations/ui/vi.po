@@ -8037,7 +8037,7 @@ msgstr ""
 msgid "Density: `{}` is not kg/m³"
 msgstr ""
 
-#: crates/core/src/commands.rs:24026
+#: crates/core/src/commands.rs:24057
 msgid "Dependent"
 msgstr "Phụ thuộc"
 
@@ -8143,7 +8143,7 @@ msgstr "Tách đỉnh/chân"
 msgid "Detach Top/Base: the tops and bases of the walls and columns their own again"
 msgstr ""
 
-#: crates/core/src/commands.rs:23819
+#: crates/core/src/commands.rs:23850
 #: crates/ui-egui/src/draw.rs:713
 #: crates/ui-egui/src/editor/document.rs:900
 #: crates/ui-egui/src/editor/document.rs:945
@@ -21190,7 +21190,7 @@ msgid "Properties over the Project Browser on the left, every panel and tool sho
 msgstr ""
 
 #: crates/core/src/commands.rs:1024
-#: crates/core/src/commands.rs:15181
+#: crates/core/src/commands.rs:15212
 #: crates/ui-egui/src/site/toposolid.rs:111
 msgid "Property Line"
 msgstr ""
@@ -29308,7 +29308,7 @@ msgid "Topology: {} ({} triangles)"
 msgstr ""
 
 #: crates/core/src/commands.rs:1074
-#: crates/core/src/commands.rs:15264
+#: crates/core/src/commands.rs:15295
 #: crates/core/src/site/graded.rs:97
 #: crates/core/src/site/import.rs:731
 #: crates/core/src/site/split.rs:329
@@ -30130,7 +30130,7 @@ msgstr ""
 msgid "Unlock alignment"
 msgstr ""
 
-#: crates/core/src/commands.rs:24399
+#: crates/core/src/commands.rs:24430
 msgid "Unnamed"
 msgstr "Chưa đặt tên"
 

@@ -111,7 +111,8 @@ Use the city's, region's or state's own data, already clipped to the site, and O
   A project on a central folder refuses a Shapefile: ask for GeoJSON.
 - An **orthophoto or a scanned map** (PNG or JPEG with its world file, such as .pgw or .jgw, beside it) goes under the plan by `image` with
   `position` shared, and `crs` when it has no .prj. It must be in the project's map system, and the project not turned from its map, as
-  this example's is: otherwise it is refused, never fitted by eye. The picture keeps no source, and the check does not see it: put
+  this example's is: otherwise it is refused, never fitted by eye. In a plan turned by its scope box it does not lie on the map: `notes`
+  names the plans turned now, and nothing warns of one turned later. The picture keeps no source, and the check does not see it: put
   its source, licence and date in your report, and delete it and bring it in again after a change of the location.
 
 Read each map's reply. Its systems, `converted`, `heights` and `left_out` are under `map`:

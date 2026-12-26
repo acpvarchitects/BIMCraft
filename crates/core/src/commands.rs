@@ -577,7 +577,7 @@ pub static ALL: &[Command] = &[
          the project needs (`location` with `crs`), at its true size: a PNG or JPEG file with its world file beside it (.pgw, .jgw or \
          .wld, or .pngw, .jpgw, .jpegw), in the system its .prj says or `crs`, its EPSG code. It takes `name`, `level`, `view` and \
          `front`, not `at` or `width`. A picture is never turned or warped: a world file that turns it or has pixels that aren't \
-         square, another map system and a project turned from its map are refused, saying what to do. `link: true` keeps its file, which `reload_image` and Manage Links read again. `front: true` draws it over \
+         square, another map system, a project turned from its map and a plan turned on the paper are refused, saying what to do. `link: true` keeps its file, which `reload_image` and Manage Links read again. `front: true` draws it over \
          the model. `snaps: true` (a PDF's, `modify` sets it after) snaps to its lines and its shapes' edges, their ends and \
          middles, as a CAD import's; its letters aren't snapped to. A PDF's text is drawn in the \
          fonts it embeds; one it only names, if of a standard family (Arial or Helvetica, Times New Roman, Courier New), in \
@@ -14247,6 +14247,16 @@ fn on_map(c: &str, s: &Session, p: &Value, path: &str) -> Result<OnMap, String> 
     Ok(OnMap { world, named, from, to, projector, notes })
 }
 
+/// The names of those of `plans`, levels and plan views, that are turned on the paper, where an image still stands upright.
+fn turned_plans(m: &Model, plans: &[Guid]) -> Vec<String> {
+    let name = |g: Guid| match m.elements.id(g).and_then(|id| m.elements.get(id)) {
+        Some(Element::PlanView(v)) => v.name.clone(),
+        Some(Element::Level(l)) => l.name.clone(),
+        _ => g.to_string(),
+    };
+    plans.iter().filter(|g| crate::render::view_angle(m, **g).abs() > 1e-6).map(|g| format!("`{}`", name(*g))).collect()
+}
+
 fn image(s: &mut Session, p: &Value) -> R {
     let c = "image";
     let m = &s.model;
@@ -14274,6 +14284,15 @@ fn image(s: &mut Session, p: &Value) -> R {
     };
     if shared {
         on_map_params(c, p)?;
+        if let Some(name) = view.and_then(|v| turned_plans(m, &[v]).pop()) {
+            return Err(bad(
+                c,
+                format!(
+                    "{name} is turned on the paper, by its scope box, and a picture is drawn upright there, so it wouldn't lie on the \
+                     map: give a plan that isn't turned, or take the plan off its scope box"
+                ),
+            ));
+        }
     }
     let link = flag(c, p, "link")?;
     let mut at = point_opt(c, p, "at")?.unwrap_or(P2(0.0, 0.0));
@@ -14313,6 +14332,18 @@ fn image(s: &mut Session, p: &Value) -> R {
                          counts them"
                             .into(),
                     );
+                }
+                if view.is_none() {
+                    let plans: Vec<Guid> =
+                        std::iter::once(level).chain(m.plan_views(level).into_iter().map(|(id, _)| m.guid(id))).collect();
+                    let turned = turned_plans(m, &plans);
+                    if !turned.is_empty() {
+                        let more = if turned.len() > 5 { format!(" and {} more", turned.len() - 5) } else { String::new() };
+                        map.notes.push(format!(
+                            "it doesn't lie on the map in {}{more}, turned on the paper by a scope box: a picture is drawn upright there",
+                            turned[..turned.len().min(5)].join(", ")
+                        ));
+                    }
                 }
                 at = place.at;
                 lies = Some((map, size, place));

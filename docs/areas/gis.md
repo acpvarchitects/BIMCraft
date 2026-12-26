@@ -239,8 +239,9 @@ What it doesn't do:
   neither lists it nor holds it to a rule. It keeps its place when it is moved by hand or the project's coordinates change:
   bring its file in again.
 - `reload_image` with another file keeps the picture's middle and width, and reads no world file.
-- A picture stands upright on the paper in a view turned on it, as every image does, so there it no longer lies with a map
-  layer.
+- **A picture stands upright in a plan turned on the paper** by its scope box, as every image does, so there it doesn't lie with a map
+  layer. Such a plan as `view` is refused; a picture for the whole level comes in, and `notes` names the plans it doesn't lie true in.
+  Nothing warns of a plan turned afterwards.
 - A `.png.aux.xml`, a GeoTIFF and a world file inside a picture's own data aren't read.
 
 A project on a central folder refuses it, as it does a Shapefile: its import copies one file and the others would stay behind.

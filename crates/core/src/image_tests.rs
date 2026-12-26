@@ -611,6 +611,31 @@ fn an_orthophoto_lies_with_a_map_layer_of_the_same_place() {
 }
 
 #[test]
+fn an_orthophoto_in_a_plan_turned_on_the_paper_is_refused_and_one_for_the_level_says_so() {
+    let path = files("turned-plan", &[("site.png", &png(40, 30)), ("site.pgw", world(0.5, EAST + 10.25, NORTH + 24.75).as_bytes())]);
+    let mut s = on_map();
+    let level = s.model.levels()[0].0;
+    let wing = run(&mut s, "scope_box", json!({"min": [0, 0], "max": [10000, 8000], "name": "Wing A"}))["id"].clone();
+    let plan = run(&mut s, "duplicate_view", json!({"view": level, "name": "Wing A plan"}))["id"].clone();
+    run(&mut s, "modify", json!({"ids": [&plan], "scope_box": &wing}));
+    let mut there = shared(&path);
+    there["view"] = plan.clone();
+
+    // A box that stands straight turns nothing.
+    for p in [&there, &shared(&path)] {
+        assert!(!notes(&run(&mut s, "image", p.clone())).contains("turned on the paper"));
+    }
+    run(&mut s, "rotate", json!({"ids": [&wing], "angle": 30, "about": [5000, 4000]}));
+    let e = fails(&mut s, there);
+    assert!(e.contains("`Wing A plan` is turned on the paper") && e.contains("scope box"), "{e}");
+    // The level's own plan is straight: the picture comes in, and the reply names the plan it doesn't lie true in.
+    let v = run(&mut s, "image", shared(&path));
+    assert!(notes(&v).contains("`Wing A plan`") && notes(&v).contains("turned on the paper"), "{v}");
+    // One placed by hand is taken there as before.
+    run(&mut s, "image", json!({"path": path, "view": plan}));
+}
+
+#[test]
 fn an_orthophoto_shrunk_on_import_keeps_its_true_width() {
     let mut s = on_map();
     // Halved twice: each pixel kept is 4 by 4 of the file's.
