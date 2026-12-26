@@ -285,7 +285,13 @@ impl Picture {
     /// [`Picture::import`], kept at most `side` px a side. A file that fits is kept as it came, byte for byte: a JPEG stays
     /// a JPEG, as small as it was. One halved to fit is written again as what it was, a JPEG (at quality 90) or a PNG.
     pub fn import_at(name: &str, bytes: &[u8], side: usize) -> Result<Picture, String> {
+        Picture::import_sized(name, bytes, side).map(|(picture, _)| picture)
+    }
+
+    /// [`Picture::import_at`], with the file's own width and height, px, before it was halved to fit.
+    pub fn import_sized(name: &str, bytes: &[u8], side: usize) -> Result<(Picture, [usize; 2]), String> {
         let full = decode(bytes)?;
+        let size = [full.w, full.h];
         let whole = full.w.max(full.h) <= side;
         let base = shrunk_to(full, side);
         let file = if whole {
@@ -300,7 +306,8 @@ impl Picture {
             let size = tiny_skia::IntSize::from_wh(base.w as u32, base.h as u32).ok_or("it has no size")?;
             tiny_skia::Pixmap::from_vec(rgba, size).ok_or("it has no size")?.encode_png().map_err(|e| e.to_string())?
         };
-        Ok(Picture { name: name.chars().take(MAX_TEXT).collect(), png: Arc::new(file), levels: Arc::new(chain(base)) })
+        let name = name.chars().take(MAX_TEXT).collect();
+        Ok((Picture { name, png: Arc::new(file), levels: Arc::new(chain(base)) }, size))
     }
 
     /// The same, kept at most `side` px a side ([`MAX_SIDE`] at most): an image fill's at [`FILL_MAX_SIDE`].
@@ -424,6 +431,26 @@ fn shrunk_to(mut level: Level, side: usize) -> Level {
 /// Whether `bytes` are a JPEG's.
 fn is_jpeg(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+}
+
+/// Whether `bytes` are a JPEG's whose orientation tag (Exif 2.32, 0x0112, in the first directory of its TIFF) asks for it to be
+/// shown turned or mirrored. BIMCraft draws a picture as its pixels are stored, whatever this says.
+pub fn shown_turned(bytes: &[u8]) -> bool {
+    let tag = || {
+        let mut decoder = JpegDecoder::new(ZCursor::new(bytes));
+        decoder.decode_headers().ok()?;
+        let exif = decoder.exif()?;
+        let big = exif.starts_with(b"MM");
+        let short = |at: usize| {
+            let b = [*exif.get(at)?, *exif.get(at.checked_add(1)?)?];
+            Some(usize::from(if big { u16::from_be_bytes(b) } else { u16::from_le_bytes(b) }))
+        };
+        let (a, b) = (short(4)?, short(6)?);
+        let first = if big { a << 16 | b } else { b << 16 | a };
+        let entries = (0..short(first)?).map(|i| first.saturating_add(2 + i * 12));
+        entries.take_while(|at| *at < exif.len()).find(|at| short(*at) == Some(0x0112)).and_then(|at| short(at + 8))
+    };
+    is_jpeg(bytes) && tag().is_some_and(|o| (2..=8).contains(&o))
 }
 
 /// Whether `w` by `h` px is a size to take.
