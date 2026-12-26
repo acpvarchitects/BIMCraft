@@ -125,11 +125,12 @@ Read each map's reply. Its systems, `converted`, `heights` and `left_out` are un
 
 ## 5. OpenStreetMap, where there is nothing official
 
-It brings buildings only, as masses standing on a level, not on the terrain. One of the two:
+It brings buildings, as masses standing on a level, not on the terrain, and with `context` what is round them: `roads`, `rail`, `water`
+and `green`, as one drawing in plan with a layer for each. One of the two:
 
 ```bimcraft
-fetch_osm {"radius": 300}
-import_osm {"path": "/data/site/buildings.json", "bbox": [49.998, 8.997, 50.003, 9.004]}
+fetch_osm {"radius": 300, "context": true}
+import_osm {"path": "/data/site/buildings.json", "bbox": [49.998, 8.997, 50.003, 9.004], "context": ["roads", "water"]}
 ```
 
 - `fetch_osm` is the one command here that reaches the network, and only in the desktop app (`mcp --connect`). It sends the area's
@@ -140,6 +141,11 @@ import_osm {"path": "/data/site/buildings.json", "bbox": [49.998, 8.997, 50.003,
   the wording, and the project keeps it too.
 - `made`, `updated` and `skipped` count the buildings. `defaulted_height` counts those with no height in the data, drawn 6 m high:
   tell the user. Volunteers draw the outlines: they are context, not survey.
+- Give `context` true for all four classes, or a list without those the official data already has, so that no street is drawn twice.
+  Streets, railways and streams are centrelines, not widths. The reply's `context` has the drawing's `id` for step 6, `features` for
+  each class, `left_out` and `notes`.
+- There is one such drawing: importing again redraws it, and it holds only the classes the last import asked for. For a second area
+  give `replace` false, or its streets take the place of the first one's.
 
 ## 6. Layers
 
@@ -205,11 +211,13 @@ render {"view": "Level 1", "path": "/data/site/plan.png"}
 
 - It only reads. Each of `findings` has a `rule`, its `severity`, what was `found` and a `fix`. Do not run a `fix` that changes the
   location without asking: a finding may be the survey's business.
+- `layers_same_crs` always finds the OpenStreetMap drawing, as its longitudes and latitudes were converted: that is expected of context.
+  Report it, and do not take the drawing out for it.
 - In `layers`, `off_mm` is how far a map stands from where its coordinates put it now. Above 1, it was moved by hand or the location
   changed after it came in: ask which is right. To put it back, delete it and bring it in again.
 - `off_mm` is in plan, and for maps only: the check does not see that a DXF, the terrain or the OpenStreetMap buildings are left
   behind. After any change of the location, height included, delete the DXF drawings and the terrain and bring them in again.
-  `import_osm` or `fetch_osm` run again moves the same buildings.
+  `import_osm` or `fetch_osm` run again moves the same buildings, and the drawing round them when `context` is given again.
 - Look at the plan: do parcels, roads, buildings and the survey agree with each other and with the building? Things turned or a few
   metres apart are a wrong angle or system, not something to nudge by hand.
 
