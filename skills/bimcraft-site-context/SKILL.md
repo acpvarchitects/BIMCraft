@@ -106,7 +106,9 @@ Use the city's, region's or state's own data, already clipped to the site, and O
   names none). Read `unit` and `extents` in the reply: stop when `unit` says the file says something else and nobody confirmed it, or
   when `extents`, in the project's own millimetres, are not on the site. An error that it lands past what a model reaches usually
   means the wrong unit or map system: do not take its advice to use `acquire`.
-- A Shapefile needs its .dbf and .prj beside it. A project on a central folder refuses one: ask for GeoJSON.
+- A **Shapefile**'s .prj says its map system; without one, give `crs` as above, once the publisher has confirmed the system. Its
+  .dbf holds the properties, which `layer_by` needs: when it is missing, ask for it. Keep both beside the .shp, under the same name.
+  A project on a central folder refuses a Shapefile: ask for GeoJSON.
 
 Read each map's reply. Its systems, `converted`, `heights` and `left_out` are under `map`:
 
