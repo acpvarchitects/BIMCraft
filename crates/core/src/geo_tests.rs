@@ -214,7 +214,7 @@ fn fetch_osm_reports_the_query_it_asked_with() {
         let asked = fake.asked.lock().unwrap();
         let (bbox, query) = &asked[0];
         assert_eq!(r["fetched"]["query"], json!(query), "parts {parts}");
-        assert_eq!(*query, crate::geo::overpass_query(bbox, crate::geo::Layers { parts, entrances: true }));
+        assert_eq!(*query, crate::geo::overpass_query(bbox, crate::geo::Layers { parts, ..Default::default() }));
         assert_eq!(query.contains("building:part"), parts);
     }
 }
@@ -253,4 +253,36 @@ impl GeoSource for TileFake {
     fn tile(&self, _: u8, _: u32, _: u32) -> Result<crate::geo::Tile, String> {
         Ok(crate::geo::Tile { rgba: vec![1, 2, 3, 255], side: 1, cached: true })
     }
+}
+
+#[test]
+fn fetch_osm_asks_for_the_context_chosen_and_cuts_it_to_the_box() {
+    use crate::osm::context::{Class, Classes};
+    // A street from far west of the box to far east of it.
+    let street = way(7, &[(HOME.0 - 0.05, HOME.1), (HOME.0 + 0.05, HOME.1)], r#""highway":"residential""#);
+    let reply = format!(r#"{{"osm3s":{{"timestamp_osm_base":"2026-01-31T10:00:00Z"}},"elements":[{street}]}}"#);
+    let fake = Arc::new(Fake::new(reply));
+    let mut s = session(fake.clone());
+    // Refused before anything is asked of the network.
+    for p in [json!({"context": "roads"}), json!({"context": ["trees"]}), json!({"context": []}), json!({"context": 1})] {
+        let e = refused(&mut s, "fetch_osm", p.clone());
+        assert!(e.contains("fetch_osm: `context` is true, or a list of one or more of roads, rail, water, green"), "{p}: {e}");
+    }
+    assert!(fake.asked.lock().unwrap().is_empty());
+    let steps = s.history().len();
+    let r = run(&mut s, "fetch_osm", json!({"radius": 500, "context": ["roads", "water"]}));
+    let (bbox, query) = fake.asked.lock().unwrap()[0].clone();
+    let layers = crate::geo::Layers { context: Classes::of(&[Class::Water, Class::Roads]), ..Default::default() };
+    assert_eq!(query, crate::geo::overpass_query(&bbox, layers));
+    assert!(query.contains("highway") && query.contains("waterway") && !query.contains("railway") && !query.contains("leisure"), "{query}");
+    assert_eq!((&r["made"], &r["context"]["features"]), (&json!(0), &json!({"roads": 1, "water": 0})), "{r}");
+    assert_eq!(r["context"]["map"]["date"], "2026-01-31T10:00:00Z", "{r}");
+    let [lo, hi] = s.model.cad_box(r["context"]["id"].as_u64().unwrap()).unwrap();
+    assert!((hi.0 - lo.0 - 1e6).abs() < 5e3, "a kilometre of it, the box's: {lo:?} {hi:?}");
+    assert_eq!(s.history().len(), steps + 1, "one undo step");
+    // Without `context`, the query and the reply are as they were.
+    let r = run(&mut s, "fetch_osm", json!({"radius": 500}));
+    assert!(r.get("context").is_none());
+    let asked = fake.asked.lock().unwrap();
+    assert_eq!(asked[1].1, crate::geo::overpass_query(&asked[1].0, crate::geo::Layers::default()));
 }

@@ -21,11 +21,17 @@ before anyone is asked, so a refusal costs no fetch.
 ## Buildings
 
 `fetch_osm` writes the query (`geo::overpass_query`: ways and multipolygon relations tagged `building`, `building:part`, `man_made=column`,
-`type=building` relations, and entrance and door nodes), asks `GeoSource::overpass`, and runs `import_osm` on the text.
+`type=building` relations, and entrance and door nodes; with `context`, the ways and multipolygons of the classes chosen too, by the
+same table the import reads them by, in the same box, from the same server), asks `GeoSource::overpass`, and runs `import_osm` on the text.
 `geofetch::overpass::Overpass` posts it as a form, asks a busy server (429, 502, 503, 504) again twice after the pause it gives (1 to
 30 s), refuses a reply that is not JSON with an `elements` list or that says the query ran out of time or memory (an error that says to
 use a smaller box, never kept), and keeps a good one a day. The default server is `overpass-api.de`; the user may name another (https,
 a host name, no port), added to the allow-list by name.
+
+`context` (true, or a list of `roads`, `rail`, `water`, `green`) draws [what is round the buildings](osm-import.md#streets-rail-water-and-green),
+cut to the box: Overpass sends a way that crosses it whole. Without it the query is what it was, to the byte (a test holds its text), so a
+reply kept in the cache still answers it. The box's limit is the same; a dense box with every class is a larger reply,
+and where Overpass runs out of time or memory on it the error says to use a smaller box.
 
 ## Credits and terms
 
@@ -85,4 +91,4 @@ a box, a graticule); `Prefetched` hands `tile` on to the real fetcher.
 
 Elevation and terrain from it, and aerial imagery (both left out to keep this to buildings); a bundled world outline for the picker with
 no network (it has its lines of latitude and longitude instead: the outline would have to come from a public-domain dataset such as
-Natural Earth, checked in); tiles from a server of the user's own. Roads, water and land use.
+Natural Earth, checked in); tiles from a server of the user's own.

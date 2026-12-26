@@ -29,7 +29,13 @@ pub fn dxf(
     out.push_str("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1021\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n");
     out.push_str("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n");
     for (i, name) in layers.names.iter().enumerate() {
-        let color = if layers.names.len() == 1 { INK } else { COLORS.get(i % COLORS.len()).copied().unwrap_or(INK) };
+        let color = if let Some(own) = layers.colors.get(i) {
+            *own
+        } else if layers.names.len() == 1 {
+            INK
+        } else {
+            COLORS.get(i % COLORS.len()).copied().unwrap_or(INK)
+        };
         let _ = write!(out, "0\nLAYER\n2\n{name}\n70\n0\n62\n{color}\n6\nContinuous\n370\n{WEIGHT}\n");
     }
     out.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");

@@ -3270,6 +3270,19 @@ fn hostile_params_never_panic_or_break_the_model() {
     // The project placed, for import_osm, with a fake fetcher, for fetch_osm: last too, so that no id the payloads name moves.
     crate::geo_tests::locate(&mut base, -46.6333, -23.5505);
     base.geo = Some(crate::geo_tests::sweep_fetcher());
+    // What `context` draws round the buildings, and what it can't be.
+    let park = json!({"elements": [
+        {"type": "way", "id": 1, "tags": {"leisure": "park"}, "geometry": [{"lat": -23.55, "lon": -46.63}, {"lat": 91, "lon": 1e300}]},
+        {"type": "way", "id": 2, "tags": {"highway": "service"}, "geometry": [{"lat": -23.55, "lon": -46.63}, {"lat": -23.551, "lon": -46.63}]},
+        {"type": "relation", "id": 3, "tags": {"type": "multipolygon", "natural": "water"}, "members": [{"type": "relation", "ref": 3, "role": "outer"}]}
+    ]});
+    targeted.extend([
+        ("import_osm", json!({"data": park, "context": true})),
+        ("import_osm", json!({"data": park, "context": ["roads"], "replace": false, "bbox": [-23.5505, -46.64, -23.55, -46.62]})),
+        ("import_osm", json!({"data": park, "context": [null, 1e300]})),
+        ("fetch_osm", json!({"context": true, "radius": 300})),
+        ("fetch_osm", json!({"context": vec!["roads"; 100_000], "radius": 1e300})),
+    ]);
     // The default 3D view's silhouettes and ambient shadows on, last so that no id moves: every picture of it draws them.
     let _ = base.execute("graphic_display_options", &json!({"edges": false, "silhouette": 4, "ambient_shadows": true}));
     // A roof over a rectangle with a slope of its own on each edge, last so that no id moves, and the

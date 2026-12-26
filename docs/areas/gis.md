@@ -31,6 +31,11 @@ An agent sets up a site and brings its maps in by the skill
 
 All of it is pure and offline: a map comes from a file. The tests are `gis_tests.rs`, and `gis_terrain_tests.rs` for terrain.
 
+`import_osm` and `fetch_osm` with `context` draw OpenStreetMap's streets,
+railways, water and green through the same writer and the same line ([OSM import](osm-import.md#streets-rail-water-and-green)):
+`osm/context.rs` makes the `Dataset`, `commands.rs`'s `map_drawing` the DXF, `by_coordinates` its place. Such a drawing's line also has
+`osm_site`, where the project stood on the map when it was drawn: by it the next import finds the drawing, and knows whether the project has moved since.
+
 ## Parameters
 
 A path ending in `.geojson`, `.json` or `.shp` is a map, whatever the case. It takes `name`, `level`, `view`, `layers` and `colors` as a drawing does, and:
