@@ -11,6 +11,9 @@ import_cad {"path": "parcels.geojson", "layer_by": "use"}
 cad_layers {"id": 100012, "hide": ["park"]}
 ```
 
+An agent sets up a site and brings its maps in by the skill
+[bimcraft-site-context](../../skills/bimcraft-site-context/SKILL.md) ([below](#the-skill-for-agents)).
+
 ## Where the code lives
 
 - `crates/core/src/gis.rs`: what a file holds (`Dataset`, `Feature`, `Geometry`), the coordinate rule (`route`), the layers
@@ -193,6 +196,22 @@ line and the rules' own words, since a path may name any file of the machine. Th
   the object only (`cowork::place`, `engine::edits`);
 - a project on a central folder, a dry run and the assistant take the object only, and a plugin needs the `files` permission for a
   path (`engine::touches_files`).
+
+## The skill for agents
+
+[skills/bimcraft-site-context/SKILL.md](../../skills/bimcraft-site-context/SKILL.md) is the order an agent works in: read the present
+location, agree the map system and a known point with the user, set them, official data before OpenStreetMap, layers, terrain, the
+check and a look at the plan, with how to read each reply, when to stop and ask, and what to report. Its example is invented and it
+holds no office's rules: an office gives its own to `check`.
+
+`site_skill_tests.rs` takes the command lines from the file itself, those of its blocks marked `bimcraft`, and runs them in order on
+made-up files, `fetch_osm` with a fetcher that answers from memory. It holds every name in backticks to a command, a word of the
+notes on the parameters of those commands or a field of a reply, which catches most renames, not all, and tries what the skill warns
+of. So a change to a command the skill uses changes the skill with it, and a new line goes in such a block.
+
+`bimcraft-cli skill install` doesn't install it: that command, its marker and the desktop's Install Skill are for
+[PyAddins](pyaddins.md) alone. To use it, copy the folder `skills/bimcraft-site-context` into `~/.claude/skills` (Claude Code) or
+`~/.agents/skills` (Codex).
 
 ## Hostile files
 

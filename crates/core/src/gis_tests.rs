@@ -60,12 +60,12 @@ fn rdn() -> Session {
     site(7791, EAST, NORTH)
 }
 
-fn feature(properties: Value, kind: &str, coordinates: Value) -> Value {
+pub(crate) fn feature(properties: Value, kind: &str, coordinates: Value) -> Value {
     json!({"type": "Feature", "properties": properties, "geometry": {"type": kind, "coordinates": coordinates}})
 }
 
 /// A collection in the system `crs` names (none for one that names none).
-fn collection(crs: Option<&str>, features: Vec<Value>) -> String {
+pub(crate) fn collection(crs: Option<&str>, features: Vec<Value>) -> String {
     let mut c = json!({"type": "FeatureCollection", "features": features});
     if let Some(name) = crs {
         c["crs"] = json!({"type": "name", "properties": {"name": name}});
@@ -74,7 +74,7 @@ fn collection(crs: Option<&str>, features: Vec<Value>) -> String {
 }
 
 /// A square of `side` from `x`, `y`, closed as GeoJSON closes a ring.
-fn square(x: f64, y: f64, side: f64) -> Value {
+pub(crate) fn square(x: f64, y: f64, side: f64) -> Value {
     json!([[[x, y], [x + side, y], [x + side, y + side], [x, y + side], [x, y]]])
 }
 
@@ -762,7 +762,7 @@ fn a_drawing_is_stopped_as_it_is_written_not_after() {
 // ---------- Shapefiles, built byte by byte ----------
 
 /// A .shp of shape type `kind` whose records hold `contents`, numbered from 1.
-fn shp(kind: u32, contents: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn shp(kind: u32, contents: &[Vec<u8>]) -> Vec<u8> {
     let mut records = Vec::new();
     for (i, c) in contents.iter().enumerate() {
         records.extend((i as u32 + 1).to_be_bytes());
@@ -789,7 +789,7 @@ fn shp_point(kind: u32, x: f64, y: f64, rest: &[f64]) -> Vec<u8> {
 }
 
 /// The content of a multipoint (no parts), a polyline or a polygon: `blocks` are its z and m, each headed by its range.
-fn shp_parts(kind: u32, parts: Option<&[u32]>, pts: &[[f64; 2]], blocks: &[&[f64]]) -> Vec<u8> {
+pub(crate) fn shp_parts(kind: u32, parts: Option<&[u32]>, pts: &[[f64; 2]], blocks: &[&[f64]]) -> Vec<u8> {
     let mut out = kind.to_le_bytes().to_vec();
     out.extend([0; 32]);
     if let Some(parts) = parts {
@@ -808,7 +808,7 @@ fn shp_parts(kind: u32, parts: Option<&[u32]>, pts: &[[f64; 2]], blocks: &[&[f64
 const SHP_NULL: [u8; 4] = [0; 4];
 
 /// A .dbf of `fields` (name, type, length, decimals) and `rows`, each whether it is deleted and its values, padded to length.
-fn dbf(language: u8, fields: &[(&[u8], u8, u8, u8)], rows: &[(bool, &[&[u8]])]) -> Vec<u8> {
+pub(crate) fn dbf(language: u8, fields: &[(&[u8], u8, u8, u8)], rows: &[(bool, &[&[u8]])]) -> Vec<u8> {
     let mut out = vec![3, 126, 1, 1];
     let wide = 1 + fields.iter().map(|f| u16::from(f.2)).sum::<u16>();
     out.extend((rows.len() as u32).to_le_bytes());
