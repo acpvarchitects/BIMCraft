@@ -2,7 +2,7 @@
 //! put on the project's map system by one rule ([`route`]), and written as a DXF in metres ([`drawing`]), so the project
 //! holds, places, hides, snaps to and prints it as any CAD drawing. The drawing's first line is its [`Header`]: which file
 //! it came from, the system that was in and the one it was made for. All pure: the files are read by `import_cad`.
-//! [`check`] holds a project's setup and its maps against rules given.
+//! [`check`] holds a project's setup and its maps against rules given; [`world_file`] says where a picture lies.
 
 pub mod check;
 pub mod dbf;
@@ -11,6 +11,7 @@ pub mod geojson;
 pub mod grid;
 pub mod prj;
 pub mod shapefile;
+pub mod world_file;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -183,6 +184,16 @@ pub fn one_grid(file: u32, site: u32) -> String {
         spelled(file),
         spelled(site)
     )
+}
+
+/// What a reply says of a file that says it is in system `says` read in `given`, the `crs` parameter.
+pub fn read_as_given(says: u32, given: u32) -> String {
+    format!("the file is in {} by what it says; read in {}, the `crs` given", spelled(says), spelled(given))
+}
+
+/// What a reply says of a file whose system can't be told, for the reason `why`, read in `given`, the `crs` parameter.
+pub fn told_by_crs(why: &str, given: u32) -> String {
+    format!("{why}; read in {}, the `crs` given", spelled(given))
 }
 
 /// Map system `code` as a reply gives it.
