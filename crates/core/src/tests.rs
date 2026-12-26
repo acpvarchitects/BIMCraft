@@ -141,6 +141,8 @@ fn a_conditional_command_says_which_parameters_reach_the_disk() {
     assert!(given("render", json!({"path": "plan.png"})), "a picture written to a path");
     assert!(!given("render", json!({})), "the default is a picture in the reply");
     assert!(given("material", json!({"texture": {"kind": "image", "path": "oak.png"}})), "a texture read from a file");
+    assert!(given("coordinates", json!({"check": "rules.json"})), "rules read from a file");
+    assert!(!given("coordinates", json!({"check": {}})) && !given("coordinates", json!({"base": [0, 0, 0]})), "rules given as they are");
     assert!(!given("material", json!({"texture": {"kind": "image", "image": "aGVsbG8="}})), "a texture given as bytes");
     assert!(given("family", json!({"save": "door.json"})), "a family written to a file");
     assert!(given("family", json!({"path": "door.json"})), "a family read from a file");
@@ -2644,6 +2646,12 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"path": "/nonexistent/map.SHP", "crs": "EPSG:7791", "layer_by": "\u{0}", "point_size": 1}),
         json!({"path": "/nonexistent/map.json", "crs": "EPSG:99999999999", "layer_by": "\n0\nLINE", "point_size": 1e300, "source": "\u{0}"}),
         json!({"cad": "nope", "crs": -1, "licence": {}, "date": 5}),
+        json!({"check": "/nonexistent/rules.json"}),
+        json!({"check": {"crs": {"severity": "error", "allowed": [1e300, "EPSG:"]}, "true_north": []}}),
+        json!({"check": {"crs": {"severity": "error", "allowed": [4294967295u32]}}}),
+        json!({"check": {"true_north": {"severity": "info", "angle": -360, "tolerance": 0}, "base_height": {"severity": "error", "max": -1e13},
+            "base_at_internal_origin": {"severity": "error", "tolerance": 0}, "survey_at_shared_zero": {"severity": "error", "tolerance": 0},
+            "crs": {"severity": "error", "allowed": [7791]}, "layers_same_crs": {"severity": "info"}, "layers_need_source": {"severity": "info"}}}),
         json!({"cad": "nope", "layers": [1, null], "colors": {}, "view": "nowhere", "link": "yes"}),
         json!({"id": 100002, "hide": "x", "show": [[]], "reach": -1}),
         json!({"id": 100002, "level": [], "start": "x"}),
