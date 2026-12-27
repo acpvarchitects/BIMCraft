@@ -7988,7 +7988,7 @@ fn ground_layers(d: &mut Drawing, m: &Model, t: &crate::model::Toposolid, rings:
         }
         let plan = |s: f64| start + u * s;
         let mid = plan((s0 + s1) / 2.0);
-        let Some((_, plane)) = tops.iter().find(|(ring, _)| crate::site::ground::in_convex(ring, mid)) else { continue };
+        let Some((_, plane)) = crate::site::ground::first(&tops, mid) else { continue };
         // The top, and where each layer starts under it, at each end of the piece: straight between them.
         let ends = [s0, s1].map(|s| {
             let top = plane.at(plan(s)) + lift;

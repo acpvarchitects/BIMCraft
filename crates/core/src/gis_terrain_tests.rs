@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::engine::Session;
 use crate::geom::{self, P2};
 use crate::gis_tests::{collection, fails, feature, notes, placed, run, write};
-use crate::model::{Element, MAX_TOPO_POINTS, Toposolid};
+use crate::model::{Element, MAX_TOPO_POINTS, ShapePoint, SplitLine, Toposolid};
 
 const EAST: f64 = 500_000.0;
 const NORTH: f64 = 4_982_950.0;
@@ -640,4 +640,198 @@ fn a_grid_is_read_from_a_file_only_where_a_session_may() {
     let mut replica = Replica::join_folder(&folder, "author").unwrap();
     let e = replica.run("toposolid_import", &file).unwrap_err();
     assert!(e.contains("central folder"), "{e}");
+}
+
+// ---------- what reads the ground of a turned grid ----------
+
+/// A grid's columns and rows of 5 m cells, as [`turned`] has them.
+const CELLS: (usize, usize) = (40, 33);
+
+/// A smooth ground of 5 m cells on a site turned `rotation` degrees, whose rows and columns run askew of the project's axes: its
+/// triangulation has hairline triangles along them, hundreds of metres long and thinner than a millimetre.
+fn turned(rotation: f64) -> (Session, Value) {
+    let mut s = high(rotation);
+    let r = run(&mut s, "toposolid_import", text(&asc(CELLS, (0.0, 0.0), 5.0, "", |x, y| Some(rolling(x, y)))));
+    (s, r)
+}
+
+/// The middles of its cells, in the project, and how high the formula has the ground there, mm in the project's z.
+fn middles(s: &Session) -> Vec<(P2, f64)> {
+    let cells = (0..CELLS.0).flat_map(|c| (0..CELLS.1).map(move |r| (c as f64 * 5.0, r as f64 * 5.0)));
+    cells.map(|(x, y)| (in_project(s, x, y), (rolling(x, y) - HIGH) * 1e3)).collect()
+}
+
+/// The place `x` east and `y` north of the site, metres, in the project.
+fn in_project(s: &Session, x: f64, y: f64) -> P2 {
+    let [a, b, _] = s.model.site().to_internal([(EAST + x) * 1e3, (NORTH + y) * 1e3, 0.0]);
+    P2(a, b)
+}
+
+/// How high the formula has the ground at `q`, mm in the project's z.
+fn formula(s: &Session, q: P2) -> f64 {
+    let [e, n, _] = s.model.site().to_shared([q.0, q.1, 0.0]);
+    (rolling(e / 1e3 - EAST, n / 1e3 - NORTH) - HIGH) * 1e3
+}
+
+const TURNS: [f64; 6] = [0.0, 17.0, 30.0, 45.0, 72.5, -112.5];
+
+#[test]
+fn a_cell_s_middle_reads_its_own_height_however_the_site_is_turned() {
+    let mut wrong = Vec::new();
+    for rotation in TURNS {
+        let (mut s, r) = turned(rotation);
+        let cells = middles(&s);
+        let at: Vec<[f64; 2]> = cells.iter().map(|(q, _)| [q.0, q.1]).collect();
+        // Read by `ground_at`, alone and among all the ground there is; and through a toposurface of the same points.
+        let points: Vec<[f64; 3]> = ground(&s, &r).shape.points.iter().map(|p| [p.at.0, p.at.1, p.z]).collect();
+        let surface = run(&mut s, "toposurface", json!({"points": points}));
+        for (who, id) in [("toposolid", &r["id"]), ("toposurface", &surface["id"])] {
+            let read = run(&mut s, "ground_at", json!({"points": at, "id": id}));
+            let off = read["points"].as_array().unwrap().iter().zip(&cells).map(|(got, (_, z))| match got["z"].as_f64() {
+                Some(got) => (got - z).abs(),
+                None => f64::INFINITY,
+            });
+            let off: Vec<f64> = off.filter(|d| *d > 5.0).collect();
+            if !off.is_empty() {
+                wrong.push(format!(
+                    "{who} at {rotation}: {} of {}, by up to {:.0} mm",
+                    off.len(),
+                    cells.len(),
+                    off.iter().fold(0.0, |a, b| b.max(a))
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn what_stands_on_a_turned_grid_stands_on_its_ground() {
+    let mut wrong = Vec::new();
+    for rotation in TURNS {
+        let (mut s, r) = turned(rotation);
+        // Scattered things, and a row of them down each edge: each at the ground's height, within what a 5 m cell bends.
+        let kinds = json!([{"family": "Chair"}]);
+        let p = json!({"families": kinds, "host": r["id"], "pattern": "grid", "spacing": 9000, "inset": 0});
+        let ids: Vec<u64> = serde_json::from_value(run(&mut s, "scatter", p)["ids"].clone()).unwrap();
+        assert!(ids.len() > 300, "{}", ids.len());
+        let ring = ground(&s, &r).boundary.clone();
+        let line: Vec<[f64; 2]> = ring.iter().map(|q| [q.0, q.1]).collect();
+        let row = run(&mut s, "hedge", json!({"plant": "Chair", "line": line, "spacing": 5000, "host": r["id"]}));
+        let ids: Vec<u64> = ids.into_iter().chain(serde_json::from_value::<Vec<u64>>(row["ids"].clone()).unwrap()).collect();
+        let off = ids.iter().filter_map(|id| match s.model.elements.get(*id) {
+            Some(Element::Component(c)) => Some((c.offset - formula(&s, c.at)).abs()),
+            _ => None,
+        });
+        let worst = off.fold(0.0, f64::max);
+        if worst > 30.0 {
+            wrong.push(format!("scattered at {rotation}: {worst:.0} mm"));
+        }
+        // Walls: along a row of cells, along the edges of the ground, and across it; read at every metre of each.
+        let on = crate::site::ground::Ground::of(&s.model, None);
+        let (w, e, n) = (0.0, 195.0, 160.0);
+        let edges = [((w, 0.0), (e, 0.0)), ((e, 0.0), (e, n)), ((e, n), (w, n)), ((w, n), (w, 0.0))];
+        for (a, b) in edges.into_iter().chain([((w, 80.0), (e, 80.0)), ((3.0, 7.0), (190.0, 121.0))]) {
+            let (from, to) = (in_project(&s, a.0, a.1), in_project(&s, b.0, b.1));
+            let line = match crate::site::retaining::under(&on, from, to) {
+                Ok(line) => line,
+                Err(q) => {
+                    wrong.push(format!("a wall {a:?} to {b:?} at {rotation}: no ground at {q:?}"));
+                    continue;
+                }
+            };
+            let along = (to - from).unit();
+            let mut worst = 0f64;
+            for w in line.windows(2) {
+                let ((s0, z0), (s1, z1)) = (w[0], w[1]);
+                for k in 0..=8 {
+                    let t = f64::from(k) / 8.0;
+                    worst = worst.max((z0 + (z1 - z0) * t - formula(&s, from + along * (s0 + (s1 - s0) * t))).abs());
+                }
+            }
+            if worst > 30.0 {
+                wrong.push(format!("a wall {a:?} to {b:?} at {rotation}: {worst:.0} mm"));
+            }
+        }
+        // The ground's own corners, its outline's middles and its points still find it.
+        let t = ground(&s, &r);
+        let edges = geom::ring_edges(&t.boundary).flat_map(|(a, b)| [a, (a + b) * 0.5]);
+        let (mut lost, mut worst) = (0, 0f64);
+        for q in edges.chain(t.shape.points.iter().map(|p| p.at)) {
+            match on.height(q) {
+                Some(z) => worst = worst.max((z - formula(&s, q)).abs()),
+                None => lost += 1,
+            }
+        }
+        if lost > 0 || worst > 30.0 {
+            wrong.push(format!("the ground's own points at {rotation}: {lost} with none, the others by up to {worst:.0} mm"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_thin_steep_piece_decides_neither_a_spot_nor_the_shape_tools_reading() {
+    // Level ground with a split line across it, and 1.4 mm to one side of the line a point 3 m down: a hairline triangle between
+    // the line and the point, all but upright.
+    let mut s = Session::new();
+    let mut wrong = Vec::new();
+    let square = json!([[0, 0], [10000, 0], [10000, 10000], [0, 10000]]);
+    for side in [1.0, -1.0] {
+        let id = run(&mut s, "toposolid", json!({"boundary": square}))["id"].as_u64().unwrap();
+        let (west, east) = (P2(2000.0, 5000.0), P2(8000.0, 5000.0));
+        let point = |at: P2, z: f64| ShapePoint { at, z, ..Default::default() };
+        let shape = s.model_mut().elements.get_mut(id).and_then(Element::shape_mut).unwrap();
+        shape.points = vec![point(west, 0.0), point(east, 0.0), point(P2(5000.0, 5000.0 + 1.4 * side), -3000.0)];
+        shape.lines = vec![SplitLine { a: west, b: east, ..Default::default() }];
+        let f = s.model.shapeable(id).unwrap();
+        assert!(s.model.floor_faces(&f).iter().any(|(ring, _)| geom::area(ring).abs() < 4300.0), "no hairline piece");
+        let level = s.model.floor_top(&f).at(P2(0.0, 0.0));
+        let on = crate::site::ground::Ground::of(&s.model, Some(id));
+        for q in [P2(5000.0, 5000.0 - 0.5 * side), P2(4000.0, 5000.0 - 0.2 * side), P2(5000.0, 5000.0), P2(6000.0, 5000.0 - 0.8 * side)] {
+            for (who, got) in [
+                ("the ground", on.height(q)),
+                ("a spot slope's plane", s.model.top_plane_at(id, q).map(|p| p.at(q))),
+                ("the shape tools", Some(level + s.model.shape_height(&f, q))),
+            ] {
+                if got.is_none_or(|got| (got - level).abs() > 1.0) {
+                    wrong.push(format!("{who} at {q:?}: {got:?}, not {level}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_higher_ground_with_a_finely_divided_rim_is_read_up_to_its_edge() {
+    // A round ground of 240 points, 12 m over a level one: along some of its rim every piece within a millimetre is a hairline.
+    let mut s = Session::new();
+    run(&mut s, "toposolid", json!({"boundary": [[0, -6000], [12000, -6000], [12000, 10000], [0, 10000]]}));
+    let (c, radius, n) = (P2(6010.407640085654, 1767.7669529663688), 1800.0, 240);
+    let part = std::f64::consts::TAU / f64::from(n);
+    let round = |a: f64, r: f64| c + P2(a.cos(), a.sin()) * r;
+    let rim: Vec<[f64; 3]> = (0..n)
+        .map(|i| f64::from(i) * part)
+        .map(|a| (round(a, radius), 12_000.0 + 300.0 * (2.0 * a).sin()))
+        .map(|(q, z)| [q.0, q.1, z])
+        .collect();
+    let upper = run(&mut s, "toposolid", json!({"points": rim}))["id"].as_u64().unwrap();
+    // Beside each corner of the rim and between two, one to three millimetres inside the straight edges.
+    let mut asked = vec![P2(6745.769490979217, 3409.1724317782773)];
+    for i in 0..n {
+        for t in [0.02, 0.09, 0.25, 0.5, 0.75, 0.91, 0.98] {
+            let edge = radius * (part / 2.0).cos() / ((t - 0.5) * part).cos();
+            asked.extend([1.05, 1.35, 1.7, 2.2, 3.0].map(|d| round((f64::from(i) + t) * part, edge - d)));
+        }
+    }
+    let on = crate::site::ground::Ground::of(&s.model, None);
+    let under: Vec<_> =
+        asked.iter().map(|q| (*q, on.at(*q))).filter(|(_, at)| at.is_none_or(|(id, z, _)| id != upper || z < 11_600.0)).collect();
+    assert!(under.is_empty(), "{} of {} read the ground under it: {:?}", under.len(), asked.len(), under.first());
+    // Water falls on it there too, not on the ground under it.
+    let net = crate::site::flow::Net::of(&s.model, None).unwrap();
+    let falls = |q: &P2| net.piece_at(*q).and_then(|i| net.of.get(i as usize).copied());
+    let through: Vec<_> = asked.iter().filter(|q| falls(q) != Some(upper)).collect();
+    assert!(through.is_empty(), "water runs under it at {} of {}: {:?}", through.len(), asked.len(), through.first());
 }

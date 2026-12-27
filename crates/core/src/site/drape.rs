@@ -11,7 +11,7 @@ use crate::commands::{absent, bad, element_id, hundredth, num, only};
 use crate::engine::Session;
 use crate::geom::{self, P2};
 use crate::model::{Element, Floor, Id, MAX_SHAPE_POINTS, MAX_SPLIT_LINES, Model, Shape, ShapePoint, SplitLine, TOL, Toposolid};
-use crate::site::ground::in_convex;
+use crate::site::ground::{highest, in_ring};
 use crate::site::topo::Piece;
 
 /// What a floor's shape is, laid on a ground: its points and lines, and what was done to fit them.
@@ -60,12 +60,7 @@ pub fn draped(m: &Model, ground: &[Piece], boundary: &[P2], openings: &[Vec<P2>]
         })
         .collect();
     // The ground's height at a point: the highest piece over it.
-    let height = |q: P2| {
-        near.iter()
-            .filter(|(ring, _)| in_convex(ring, q))
-            .map(|(_, plane)| plane.at(q))
-            .fold(None, |best: Option<f64>, z| Some(best.map_or(z, |b| b.max(z))))
-    };
+    let height = |q: P2| highest(near.iter().map(|piece| ((), *piece)), q).map(|(_, z, _)| z);
     let mut points: BTreeMap<(i64, i64), ShapePoint> = BTreeMap::new();
     let mut put = |q: P2, z: f64| {
         let over = z + lift - base;
@@ -297,7 +292,7 @@ pub fn shape_by_topography(s: &mut Session, p: &Value) -> Result<Value, String> 
     }
     let base = m.floor_top(&f).z;
     let d = draped(m, &ground, &f.boundary, &f.openings, (base, over), &f.shape);
-    if d.shape.points.len() == f.shape.points.iter().filter(|x| !ground.iter().any(|(ring, _)| in_convex(ring, x.at))).count() {
+    if d.shape.points.len() == f.shape.points.iter().filter(|x| !ground.iter().any(|(ring, _)| in_ring(ring, x.at))).count() {
         return Err(bad(c, format!("{id} lies nowhere over the toposolid: there is no ground to follow")));
     }
     finish(s, c, id, d)

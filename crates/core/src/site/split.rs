@@ -14,7 +14,7 @@ use crate::commands::{bad, element_id, flag, only, points};
 use crate::engine::Session;
 use crate::geom::{self, P2};
 use crate::model::{Element, Id, MAX_POINTS, MAX_SPLIT_LINES, Model, Shape, ShapePoint, SplitLine, TOL, Toposolid};
-use crate::site::ground::in_convex;
+use crate::site::ground::{first, in_ring};
 use crate::site::topo::{self, Piece};
 
 /// The least a piece is, mm² in plan: a square metre.
@@ -233,7 +233,7 @@ pub fn cut(boundary: &[P2], holes: &[Vec<P2>], chain: &[P2], closed: bool) -> Re
 
 /// The old top at `q`, mm in the project's z: the plane of the piece it lies in, the nearest's past them all.
 fn height(old: &[Piece], q: P2) -> Option<f64> {
-    old.iter().find(|(ring, _)| in_convex(ring, q)).map(|(_, plane)| plane.at(q)).or_else(|| {
+    first(old, q).map(|(z, _)| z).or_else(|| {
         let near = |ring: &[P2]| geom::ring_edges(ring).map(|(a, b)| geom::dist_to_segment(q, a, b)).fold(f64::INFINITY, f64::min);
         old.iter().min_by(|a, b| near(&a.0).total_cmp(&near(&b.0))).map(|(_, plane)| plane.at(q))
     })
@@ -246,7 +246,7 @@ fn folded(chain: &[P2], closed: bool, old: &[Piece], lines: &[SplitLine]) -> (Ve
     let mut crossed: Vec<(P2, P2)> = Vec::new();
     for (ring, _) in old {
         let through =
-            line.iter().any(|(a, b)| in_convex(ring, (*a + *b) * 0.5) || geom::ring_edges(ring).any(|(c, d)| hit(*a, *b, c, d).is_some()));
+            line.iter().any(|(a, b)| in_ring(ring, (*a + *b) * 0.5) || geom::ring_edges(ring).any(|(c, d)| hit(*a, *b, c, d).is_some()));
         if through {
             crossed.extend(geom::ring_edges(ring));
         }

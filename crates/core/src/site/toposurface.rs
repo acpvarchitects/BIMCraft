@@ -330,14 +330,10 @@ impl Index {
         found
     }
 
-    /// The one of `pieces` (those it was made of) over `q`, where one is.
-    pub fn piece<'a>(&self, pieces: &'a [Piece], q: P2) -> Option<&'a Piece> {
-        self.cells
-            .get(&self.cell(q))
-            .into_iter()
-            .flatten()
-            .filter_map(|i| pieces.get(*i as usize))
-            .find(|(ring, _)| crate::site::ground::in_convex(ring, q))
+    /// How high the one of `pieces` (those it was made of) over `q` stands there, and its plane, where one is.
+    pub fn at(&self, pieces: &[Piece], q: P2) -> Option<(f64, Plane)> {
+        let near = self.cells.get(&self.cell(q)).into_iter().flatten();
+        crate::site::ground::first(near.filter_map(|i| pieces.get(*i as usize)), q)
     }
 }
 
@@ -356,7 +352,7 @@ pub struct Kept {
 impl Kept {
     /// How high the surface stands over `q`, where it does.
     pub fn height(&self, q: P2) -> Option<f64> {
-        self.index.piece(&self.pieces, q).map(|(_, plane)| plane.at(q))
+        self.index.at(&self.pieces, q).map(|(z, _)| z)
     }
 
     /// Its contour lines every `interval` mm from the project's zero, lowest first: every fifth a Primary Contour, the

@@ -19114,7 +19114,7 @@ msgid "Patch Panels"
 msgstr "Комутаційні панелі"
 
 #: crates/core/src/commands.rs:1431
-#: crates/core/src/site/path.rs:664
+#: crates/core/src/site/path.rs:659
 #: crates/ui-egui/src/editor/extrusion.rs:214
 #: crates/ui-egui/src/editor/types_dialog.rs:604
 #: crates/ui-rune/src/discipline/linkset.rs:134
@@ -26849,7 +26849,7 @@ msgid "Temporary dimension {}"
 msgstr "Тимчасовий вимір {}"
 
 #: crates/core/src/commands.rs:1483
-#: crates/core/src/site/path.rs:841
+#: crates/core/src/site/path.rs:836
 msgid "Terrace"
 msgstr ""
 
@@ -29312,7 +29312,7 @@ msgstr "Топологія: {} ({} трикутники)"
 #: crates/core/src/site/graded.rs:97
 #: crates/core/src/site/import.rs:731
 #: crates/core/src/site/split.rs:329
-#: crates/core/src/site/toposurface.rs:797
+#: crates/core/src/site/toposurface.rs:793
 #: crates/ui-egui/src/properties.rs:207
 #: crates/ui-egui/src/properties.rs:294
 #: crates/ui-egui/src/site/toposolid.rs:89
@@ -29328,7 +29328,7 @@ msgid "Toposolid: sketch its boundary on the plan's level, or click points with 
 msgstr ""
 
 #: crates/core/src/commands.rs:1590
-#: crates/core/src/site/toposurface.rs:576
+#: crates/core/src/site/toposurface.rs:572
 #: crates/ui-egui/src/lib.rs:8221
 msgid "Toposurface"
 msgstr ""

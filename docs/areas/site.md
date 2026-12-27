@@ -681,6 +681,15 @@ the ground's edge every one of them is null, which is no error: a script asks ab
 the ground. `site::ground::Ground` holds the tops once and answers for many points; Scatter, Hedge and the retaining
 wall stand on it, and `Ground::breaks` tells where a line crosses from one flat piece of a top to the next.
 
+Which piece answers for a point is one rule (`site::ground::pick`, by `highest` or `first`), the same for a spot slope, a
+curb, a path's top, a floor laid on the ground, water and a toposurface. A spot elevation reads the solids drawn instead,
+only those it lies in (`view3d::tops_at`). A piece the point lies in answers, and one it lies
+within a millimetre of only where that one stands a step from it, read at its own edge; where two pieces meet at a step
+the higher is the ground. A triangulation leaves hairline triangles between points that all but line up, as a grid's rows
+do on a turned site: thinner than about a millimetre and as long as the ground, their planes at times nearly upright. One
+answers only where no other piece of its own top does, and never past its ends. Tops are weighed each on its own, and the
+highest answer is the ground: a higher top's edge of hairlines alone still stands over the ground under it.
+
 ### Scatter
 
 `scatter {boundary, families, density, seed?, min_spacing?, host?, rotate?, …}` scatters components over an area: rocks,

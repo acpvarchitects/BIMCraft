@@ -449,13 +449,15 @@ impl Net {
         }
     }
 
-    /// The piece over `q`, the highest where they lie over each other.
+    /// The piece over `q`, the highest where they lie over each other: each element's top asked on its own.
     pub fn piece_at(&self, q: P2) -> Option<u32> {
-        self.index
-            .near(q, q)
-            .into_iter()
-            .filter(|i| crate::site::ground::in_convex(self.ring(*i), q))
-            .max_by(|a, b| self.plane(*a).at(q).total_cmp(&self.plane(*b).at(q)))
+        let mut near = self.index.near(q, q);
+        // The pieces of one element are one after the other.
+        near.sort_unstable();
+        near.chunk_by(|a, b| self.of.get(*a as usize) == self.of.get(*b as usize))
+            .filter_map(|top| crate::site::ground::highest(top.iter().filter_map(|i| Some((*i, self.pieces.get(*i as usize)?))), q))
+            .reduce(|best, top| if top.1 > best.1 { top } else { best })
+            .map(|(i, ..)| i)
     }
 
     /// Where the line from `q` along `d` leaves convex `ring`: the edge and the point.
