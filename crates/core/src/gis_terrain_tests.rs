@@ -831,7 +831,7 @@ fn a_higher_ground_with_a_finely_divided_rim_is_read_up_to_its_edge() {
     assert!(under.is_empty(), "{} of {} read the ground under it: {:?}", under.len(), asked.len(), under.first());
     // Water falls on it there too, not on the ground under it.
     let net = crate::site::flow::Net::of(&s.model, None).unwrap();
-    let falls = |q: &P2| net.piece_at(*q).and_then(|i| net.of.get(i as usize).copied());
+    let falls = |q: &P2| net.piece_at(*q).and_then(|(i, _)| net.of.get(i as usize).copied());
     let through: Vec<_> = asked.iter().filter(|q| falls(q) != Some(upper)).collect();
     assert!(through.is_empty(), "water runs under it at {} of {}: {:?}", through.len(), asked.len(), through.first());
 }

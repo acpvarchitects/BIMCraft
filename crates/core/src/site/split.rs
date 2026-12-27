@@ -233,7 +233,7 @@ pub fn cut(boundary: &[P2], holes: &[Vec<P2>], chain: &[P2], closed: bool) -> Re
 
 /// The old top at `q`, mm in the project's z: the plane of the piece it lies in, the nearest's past them all.
 fn height(old: &[Piece], q: P2) -> Option<f64> {
-    first(old, q).map(|(z, _)| z).or_else(|| {
+    first(old, q).map(|(_, z)| z).or_else(|| {
         let near = |ring: &[P2]| geom::ring_edges(ring).map(|(a, b)| geom::dist_to_segment(q, a, b)).fold(f64::INFINITY, f64::min);
         old.iter().min_by(|a, b| near(&a.0).total_cmp(&near(&b.0))).map(|(_, plane)| plane.at(q))
     })

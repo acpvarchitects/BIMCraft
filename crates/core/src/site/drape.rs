@@ -11,7 +11,7 @@ use crate::commands::{absent, bad, element_id, hundredth, num, only};
 use crate::engine::Session;
 use crate::geom::{self, P2};
 use crate::model::{Element, Floor, Id, MAX_SHAPE_POINTS, MAX_SPLIT_LINES, Model, Shape, ShapePoint, SplitLine, TOL, Toposolid};
-use crate::site::ground::{highest, in_ring};
+use crate::site::ground::{highest_of, in_ring};
 use crate::site::topo::Piece;
 
 /// What a floor's shape is, laid on a ground: its points and lines, and what was done to fit them.
@@ -41,8 +41,8 @@ fn meeting(a: P2, b: P2, c: P2, d: P2) -> Option<f64> {
 }
 
 /// The shape a floor of `boundary` and `openings`, its flat top at `base`, takes to lie `lift` mm over `ground`; `own`
-/// are the floor's points now, kept where no ground lies under them.
-pub fn draped(m: &Model, ground: &[Piece], boundary: &[P2], openings: &[Vec<P2>], (base, lift): (f64, f64), own: &Shape) -> Draped {
+/// are the floor's points now, kept where no ground lies under them. `ground` is each top of it apart (`cutfill::tops`).
+pub fn draped(m: &Model, ground: &[Vec<Piece>], boundary: &[P2], openings: &[Vec<P2>], (base, lift): (f64, f64), own: &Shape) -> Draped {
     let on_edge = |ring: &[P2], q: P2| geom::ring_edges(ring).any(|(a, b)| geom::dist_to_segment(q, a, b) <= TOL);
     let inside =
         |q: P2| (geom::contains(boundary, q) || on_edge(boundary, q)) && !openings.iter().any(|o| geom::contains(o, q) && !on_edge(o, q));
@@ -50,17 +50,15 @@ pub fn draped(m: &Model, ground: &[Piece], boundary: &[P2], openings: &[Vec<P2>]
     let (lo, hi) = boundary.iter().fold((P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY)), |(lo, hi), q| {
         (P2(lo.0.min(q.0), lo.1.min(q.1)), P2(hi.0.max(q.0), hi.1.max(q.1)))
     });
-    let near: Vec<&Piece> = ground
-        .iter()
-        .filter(|(ring, _)| {
-            let (a, b) = ring.iter().fold((P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY)), |(a, b), q| {
-                (P2(a.0.min(q.0), a.1.min(q.1)), P2(b.0.max(q.0), b.1.max(q.1)))
-            });
-            a.0 <= hi.0 + TOL && b.0 >= lo.0 - TOL && a.1 <= hi.1 + TOL && b.1 >= lo.1 - TOL
-        })
-        .collect();
+    let by_it = |(ring, _): &&Piece| {
+        let (a, b) = ring.iter().fold((P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY)), |(a, b), q| {
+            (P2(a.0.min(q.0), a.1.min(q.1)), P2(b.0.max(q.0), b.1.max(q.1)))
+        });
+        a.0 <= hi.0 + TOL && b.0 >= lo.0 - TOL && a.1 <= hi.1 + TOL && b.1 >= lo.1 - TOL
+    };
+    let near: Vec<Vec<&Piece>> = ground.iter().map(|top| top.iter().filter(by_it).collect()).collect();
     // The ground's height at a point: the highest piece over it.
-    let height = |q: P2| highest(near.iter().map(|piece| ((), *piece)), q).map(|(_, z, _)| z);
+    let height = |q: P2| highest_of(near.iter().map(|top| top.iter().copied()), q).map(|(_, z)| z);
     let mut points: BTreeMap<(i64, i64), ShapePoint> = BTreeMap::new();
     let mut put = |q: P2, z: f64| {
         let over = z + lift - base;
@@ -78,7 +76,7 @@ pub fn draped(m: &Model, ground: &[Piece], boundary: &[P2], openings: &[Vec<P2>]
         }
     }
     // Every vertex of the ground inside it.
-    for (ring, plane) in &near {
+    for (ring, plane) in near.iter().flatten() {
         for q in ring.iter().filter(|q| inside(**q)) {
             put(*q, plane.at(*q));
         }
@@ -87,7 +85,7 @@ pub fn draped(m: &Model, ground: &[Piece], boundary: &[P2], openings: &[Vec<P2>]
     // ground ends under the floor.
     type Edge = ((i64, i64), (i64, i64));
     let mut edges: BTreeMap<Edge, (P2, P2, usize)> = BTreeMap::new();
-    for (ring, _) in &near {
+    for (ring, _) in near.iter().flatten() {
         for (a, b) in geom::ring_edges(ring) {
             let k = if key(a) <= key(b) { (key(a), key(b)) } else { (key(b), key(a)) };
             edges.entry(k).or_insert((a, b, 0)).2 += 1;
@@ -190,14 +188,14 @@ fn thinned(m: &Model, boundary: &[P2], openings: &[Vec<P2>], shape: Shape, most:
 }
 
 /// The toposolid a drape command names, and its ground: its own top and its sub-divisions'.
-fn ground_of(c: &str, m: &Model, p: &Value) -> Result<(Id, Vec<Piece>), String> {
+fn ground_of(c: &str, m: &Model, p: &Value) -> Result<(Id, Vec<Vec<Piece>>), String> {
     let id = element_id(
         c,
         m,
         p.get("toposolid").filter(|v| !v.is_null()).ok_or_else(|| bad(c, "`toposolid`, the ground to follow, is required"))?,
     )?;
     match m.elements.get(id) {
-        Some(Element::Toposolid(t)) if t.host.is_none() => Ok((id, crate::site::cutfill::ground(m, t))),
+        Some(Element::Toposolid(t)) if t.host.is_none() => Ok((id, crate::site::cutfill::tops(m, t))),
         Some(Element::Toposolid(_)) => Err(bad(c, format!("{id} is a sub-division: name its toposolid, whose ground it is part of"))),
         _ => Err(bad(c, format!("`toposolid`: {id} is not a toposolid"))),
     }
@@ -292,7 +290,7 @@ pub fn shape_by_topography(s: &mut Session, p: &Value) -> Result<Value, String> 
     }
     let base = m.floor_top(&f).z;
     let d = draped(m, &ground, &f.boundary, &f.openings, (base, over), &f.shape);
-    if d.shape.points.len() == f.shape.points.iter().filter(|x| !ground.iter().any(|(ring, _)| in_ring(ring, x.at))).count() {
+    if d.shape.points.len() == f.shape.points.iter().filter(|x| !ground.iter().flatten().any(|(ring, _)| in_ring(ring, x.at))).count() {
         return Err(bad(c, format!("{id} lies nowhere over the toposolid: there is no ground to follow")));
     }
     finish(s, c, id, d)

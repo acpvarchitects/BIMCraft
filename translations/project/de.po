@@ -193,8 +193,8 @@ msgstr ""
 msgid "Cut to Clipboard"
 msgstr ""
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "DN"
 msgstr "AB"
 
@@ -1247,11 +1247,11 @@ msgstr ""
 #: crates/core/src/site/graded.rs:97
 #: crates/core/src/site/import.rs:731
 #: crates/core/src/site/split.rs:329
-#: crates/core/src/site/toposurface.rs:793
+#: crates/core/src/site/toposurface.rs:797
 msgid "Toposolid"
 msgstr ""
 
-#: crates/core/src/site/toposurface.rs:572
+#: crates/core/src/site/toposurface.rs:576
 msgid "Toposurface"
 msgstr ""
 
@@ -1281,8 +1281,8 @@ msgstr ""
 msgid "Type"
 msgstr "Typ"
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "UP"
 msgstr "AUF"
 

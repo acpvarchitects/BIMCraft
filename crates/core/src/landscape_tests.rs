@@ -601,3 +601,30 @@ fn a_retaining_wall_refuses_what_it_cannot_follow() {
     let ground = all(&mut s, "toposolid")[0]["id"].clone();
     assert!(no(&mut s, json!({"walls": [ground], "top_offset": 1000})).contains("not a wall"));
 }
+
+#[test]
+fn a_floor_laid_on_the_ground_meets_a_raised_edge_as_the_ground_does() {
+    let mut s = Session::new();
+    // Level to x = 5 m and rising from there, and a raised part that begins half a millimetre before the fold.
+    let ground = id(&run(
+        &mut s,
+        "toposolid",
+        json!({"boundary": [[0, 0], [10000, 0], [10000, 10000], [0, 10000]],
+            "points": [[0, 0, 0], [5000, 0, 0], [10000, 0, 500], [0, 10000, 0], [5000, 10000, 0], [10000, 10000, 500]]}),
+    ));
+    run(
+        &mut s,
+        "subdivide",
+        json!({"id": ground, "boundary": [[4999.5, 2000], [8000, 2000], [8000, 8000], [4999.5, 8000]], "offset": 500}),
+    );
+    // A corner of the floor 0.6 mm before it, more than a millimetre from the fold.
+    let corner = crate::geom::P2(4998.9, 5000.0);
+    let on = crate::site::ground::Ground::of(&s.model, None).height(corner).unwrap();
+    assert!((on - 500.0).abs() < 0.01, "{on}");
+    let r = run(
+        &mut s,
+        "floor_from_toposolid",
+        json!({"toposolid": ground, "boundary": [[1000, 5000], [4998.9, 5000], [4998.9, 7000], [1000, 7000]]}),
+    );
+    assert_eq!(r["top"], json!([0.0, 500.0]), "{r}");
+}

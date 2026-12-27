@@ -449,15 +449,15 @@ impl Net {
         }
     }
 
-    /// The piece over `q`, the highest where they lie over each other: each element's top asked on its own.
-    pub fn piece_at(&self, q: P2) -> Option<u32> {
-        let mut near = self.index.near(q, q);
-        // The pieces of one element are one after the other.
-        near.sort_unstable();
+    /// The piece over `q`, the highest where they lie over each other: each element's top asked on its own. With where on it
+    /// water that falls on `q` starts: there, or at its edge when `q` is within a hair beside it.
+    pub fn piece_at(&self, q: P2) -> Option<(u32, P2)> {
+        // In their order: the pieces of one element are one after the other.
+        let near = self.index.round(q);
         near.chunk_by(|a, b| self.of.get(*a as usize) == self.of.get(*b as usize))
             .filter_map(|top| crate::site::ground::highest(top.iter().filter_map(|i| Some((*i, self.pieces.get(*i as usize)?))), q))
             .reduce(|best, top| if top.1 > best.1 { top } else { best })
-            .map(|(i, ..)| i)
+            .and_then(|(i, ..)| Some((i, crate::site::ground::foot(self.ring(i), q)?)))
     }
 
     /// Where the line from `q` along `d` leaves convex `ring`: the edge and the point.
@@ -985,7 +985,7 @@ impl Net {
         (lo.0 <= hi.0 && lo.1 <= hi.1).then_some((lo, hi))
     }
 
-    /// The points of a grid `spacing` mm apart that lie on the surface, each with its piece: `most` at the most, the grid
+    /// The points of a grid `spacing` mm apart that lie on the surface, as [`piece_at`](Self::piece_at) has them, each with its piece: `most` at the most, the grid
     /// widened until it holds no more. With the spacing used.
     pub fn seeds(&self, spacing: f64, most: usize) -> (Vec<(P2, u32)>, f64) {
         let Some((lo, hi)) = self.extent() else { return (Vec::new(), spacing) };
@@ -1002,9 +1002,9 @@ impl Net {
             for x in x0..x1 {
                 let q = P2((x as f64 + 0.5) * step, (y as f64 + 0.5) * step);
                 if out.len() < most
-                    && let Some(i) = self.piece_at(q)
+                    && let Some((i, on)) = self.piece_at(q)
                 {
-                    out.push((q, i));
+                    out.push((on, i));
                 }
             }
         }
@@ -1066,8 +1066,8 @@ pub fn drains(m: &Model, net: &Net, radius: Option<f64>) -> Vec<Drain> {
         if m.families.get(&c.family).is_none_or(|f| f.category != Category::Drain) {
             continue;
         }
-        let Some(on) = net.piece_at(c.at) else { continue };
-        let (z, ground) = (m.elevation(c.level) + c.offset, net.plane(on).at(c.at));
+        let Some((piece, on)) = net.piece_at(c.at) else { continue };
+        let (z, ground) = (m.elevation(c.level) + c.offset, net.plane(piece).at(on));
         if !z.is_finite() || (z - ground).abs() > DRAIN_REACH {
             continue;
         }
@@ -1078,4 +1078,40 @@ pub fn drains(m: &Model, net: &Net, radius: Option<f64>) -> Vec<Drain> {
         out.push(Drain { id: *id, at: c.at, z: ground, radius: radius.unwrap_or(own) });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn water_beside_a_steep_piece_starts_at_its_edge() {
+        // Falling 3 m over 3 mm to its edge at x = 499.25: read on along its plane, 0.75 mm past it is 750 mm under it.
+        let corners = [[496.25, 0.0, 3000.0], [499.25, 0.0, 0.0], [499.25, 4000.0, 0.0]];
+        let ring = corners.iter().map(|p| P2(p[0], p[1])).collect();
+        let pieces = vec![(ring, Plane::of(&corners).expect("no upright piece"))];
+        let mut net = Net { index: Index::of(&pieces), of: vec![100_000], area: vec![6000.0], pieces, ..Net::default() };
+        net.sides = vec![net.across(0)];
+        let at_edge = |p: &[f64; 3]| (p[0] - 499.25).abs() < 1e-6 && p[2].abs() < 1e-3;
+        let (paths, _) = net.paths(&[], 1000.0);
+        assert_eq!(paths.len(), 4);
+        assert!(paths.iter().all(|(line, end)| line.iter().all(at_edge) && matches!(end, End::Edge(..) | End::Rim)), "{paths:?}");
+        let arrows = net.arrows(1000.0);
+        assert!(arrows.len() == 4 && arrows.iter().all(|(p, ..)| at_edge(p)), "{arrows:?}");
+        // A drain level with the edge stands on the ground there, and takes the water that starts beside it.
+        let mut s = crate::engine::Session::new();
+        s.execute("component", &serde_json::json!({"family": "Floor Drain", "at": [500, 500]})).unwrap();
+        let drains = drains(&s.model, &net, None);
+        assert!(drains.len() == 1 && drains[0].z.abs() < 1e-3 && drains[0].at == P2(500.0, 500.0), "{drains:?}");
+        assert_eq!(net.paths(&drains, 1000.0).0.iter().filter(|(_, end)| *end == End::Drain(0)).count(), 1);
+    }
+
+    #[test]
+    fn water_finds_the_ground_within_a_hair_of_its_edge_wherever_the_grid_begins() {
+        let square = [[0.0, 0.0], [1000.0, 0.0], [1000.0, 1000.0], [0.0, 1000.0]];
+        let pieces = vec![(square.iter().map(|p| P2(p[0], p[1])).collect(), Plane::flat(100.0))];
+        let net = Net { index: Index::of(&pieces), of: vec![100_000], area: vec![1e6], pieces, ..Net::default() };
+        assert!(net.piece_at(P2(-0.5, 500.0)).is_some() && net.piece_at(P2(500.0, -0.5)).is_some());
+        assert!(net.piece_at(P2(-1.5, 500.0)).is_none());
+    }
 }

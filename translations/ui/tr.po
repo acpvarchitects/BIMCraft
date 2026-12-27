@@ -7544,8 +7544,8 @@ msgstr "Silindir"
 msgid "Cyrillic Upper"
 msgstr "Kiril Büyük Harf"
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "DN"
 msgstr "İN"
 
@@ -29312,7 +29312,7 @@ msgstr "Topoloji: {} ({} üçgen)"
 #: crates/core/src/site/graded.rs:97
 #: crates/core/src/site/import.rs:731
 #: crates/core/src/site/split.rs:329
-#: crates/core/src/site/toposurface.rs:793
+#: crates/core/src/site/toposurface.rs:797
 #: crates/ui-egui/src/properties.rs:207
 #: crates/ui-egui/src/properties.rs:294
 #: crates/ui-egui/src/site/toposolid.rs:89
@@ -29328,7 +29328,7 @@ msgid "Toposolid: sketch its boundary on the plan's level, or click points with 
 msgstr ""
 
 #: crates/core/src/commands.rs:1590
-#: crates/core/src/site/toposurface.rs:572
+#: crates/core/src/site/toposurface.rs:576
 #: crates/ui-egui/src/lib.rs:8221
 msgid "Toposurface"
 msgstr ""
@@ -29832,8 +29832,8 @@ msgstr "Virgülle ayrılmış tipler (boş: tümü):"
 msgid "Typical Panel"
 msgstr ""
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "UP"
 msgstr "ÇIK"
 

@@ -124,8 +124,8 @@ fn outline(c: &str, t: &Toposolid, line: &[P2], width: f64) -> Result<Vec<P2>, S
 
 /// The shape a hardscape of `f` takes on its ground: the ground's top inside its outline, raised by `lift`.
 fn laid(m: &Model, ground: &Toposolid, f: &Floor, lift: f64) -> Shape {
-    let pieces = crate::site::cutfill::ground(m, ground);
-    drape::draped(m, &pieces, &f.boundary, &f.openings, (m.floor_top(f).z, lift), &Shape::default()).shape
+    let tops = crate::site::cutfill::tops(m, ground);
+    drape::draped(m, &tops, &f.boundary, &f.openings, (m.floor_top(f).z, lift), &Shape::default()).shape
 }
 
 /// Whether two shapes fold a top the same way: their points and lines, whatever ids they have.

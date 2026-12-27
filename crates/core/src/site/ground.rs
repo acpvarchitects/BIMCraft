@@ -20,25 +20,33 @@ pub struct Ground {
 
 /// Two tops nearer in height than this at their shared edge meet there; further, one stands a step over the other, mm.
 const STEP: f64 = 0.1;
+/// How far from every edge of a hairline piece a point is truly in it, mm: a file has its points to a hundredth, so nearer one
+/// may be on either side.
+const INSIDE: f64 = 0.01;
+
+/// The point of simple `ring` nearest `q`: `q` itself in it, else one of its edge.
+pub(crate) fn nearest(ring: &[P2], q: P2) -> P2 {
+    if geom::contains(ring, q) {
+        return q;
+    }
+    let edges = geom::ring_edges(ring).map(|(a, b)| a + (b - a) * geom::param_on_segment(q, a, b));
+    edges.min_by(|a, b| a.dist(q).total_cmp(&b.dist(q))).unwrap_or(q)
+}
 
 /// The point of simple `ring` a height is read at for `q`: `q` itself in it or on its edge, the nearest point of its edge
 /// within a hair ([`TOL`]) of it, so a point on an edge two pieces share is in one of them. None further off, however near
 /// the line of an edge `q` lies: a hairline piece has nothing to say past its ends.
-fn foot(ring: &[P2], q: P2) -> Option<P2> {
+pub(crate) fn foot(ring: &[P2], q: P2) -> Option<P2> {
     let wide = (P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY));
     let (lo, hi) = ring.iter().fold(wide, |(lo, hi), p| (P2(lo.0.min(p.0), lo.1.min(p.1)), P2(hi.0.max(p.0), hi.1.max(p.1))));
     let by_it = q.0 >= lo.0 - TOL && q.1 >= lo.1 - TOL && q.0 <= hi.0 + TOL && q.1 <= hi.1 + TOL;
     if ring.len() < 3 || !by_it {
         return None;
     }
-    if geom::contains(ring, q) {
-        return Some(q);
-    }
-    let edges = geom::ring_edges(ring).map(|(a, b)| a + (b - a) * geom::param_on_segment(q, a, b));
-    let on = edges.min_by(|a, b| a.dist(q).total_cmp(&b.dist(q)))?;
+    let on = nearest(ring, q);
     let away = on.dist(q);
     // Off it by a rounding is on it.
-    if away <= 1e-6 { Some(q) } else { (away <= TOL).then_some(on) }
+    if away <= 1e-6 { Some(q) } else { (away < TOL).then_some(on) }
 }
 
 /// Whether `q` is in `ring`, or within a hair of its edge.
@@ -63,7 +71,7 @@ struct Answer<T> {
 
 /// The one of `pieces` that says how the ground stands at `q`, the one `before` puts first where several do. A piece `q`
 /// is in answers before one it is only within a hair of, unless that one stands a step from it there; a hairline piece
-/// only where there is no other. A piece `q` is beside is read at its edge, never on along its plane.
+/// only where there is no other, or where `q` is truly in it. A piece `q` is beside is read at its edge, never on along its plane.
 fn pick<'a, T: Copy>(
     pieces: impl IntoIterator<Item = (T, &'a Piece)>,
     q: P2,
@@ -80,7 +88,8 @@ fn pick<'a, T: Copy>(
         }
         let [solid, thin] = &mut over;
         let [solid_by, thin_by] = &mut beside;
-        let (best, by) = if hairline(ring) { (thin, thin_by) } else { (solid, solid_by) };
+        let truly_in = || on == q && geom::ring_edges(ring).all(|(a, b)| geom::dist_to_segment(q, a, b) > INSIDE);
+        let (best, by) = if hairline(ring) && !truly_in() { (thin, thin_by) } else { (solid, solid_by) };
         if on != q {
             by.push((found, on));
         } else if best.as_ref().is_none_or(|b| before(&found, b)) {
@@ -100,10 +109,17 @@ pub(crate) fn highest<'a, T: Copy>(pieces: impl IntoIterator<Item = (T, &'a Piec
     pick(pieces, q, |a, b| a.z > b.z)
 }
 
-/// The first of `pieces` at `q`, how high and its plane, for a top whose pieces lie nowhere over each other. The rules
+/// The highest at `q` of `tops` that may lie over each other or stand a step apart, each asked on its own: the piece, and
+/// how high.
+pub(crate) fn highest_of<'a, T: IntoIterator<Item = &'a Piece>>(tops: impl IntoIterator<Item = T>, q: P2) -> Option<(&'a Piece, f64)> {
+    let each = tops.into_iter().filter_map(|top| highest(top.into_iter().map(|piece| (piece, piece)), q));
+    each.map(|(piece, z, _)| (piece, z)).reduce(|best, top| if top.1 > best.1 { top } else { best })
+}
+
+/// The first of `pieces` at `q` and how high it is there, for a top whose pieces lie nowhere over each other. The rules
 /// are [`pick`]'s.
-pub(crate) fn first<'a>(pieces: impl IntoIterator<Item = &'a Piece>, q: P2) -> Option<(f64, Plane)> {
-    pick(pieces.into_iter().map(|piece| ((), piece)), q, |a, b| a.place < b.place).map(|(_, z, plane)| (z, plane))
+pub(crate) fn first<'a>(pieces: impl IntoIterator<Item = &'a Piece>, q: P2) -> Option<(&'a Piece, f64)> {
+    pick(pieces.into_iter().map(|piece| (piece, piece)), q, |a, b| a.place < b.place).map(|(piece, z, _)| (piece, z))
 }
 
 impl Ground {
@@ -152,12 +168,17 @@ impl Ground {
     /// The ground at `q`: the toposolid (or sub-division) whose top is highest there, how high, mm in the project's z,
     /// and that top's plane. None where no toposolid lies under `q`.
     pub fn at(&self, q: P2) -> Option<(Id, f64, Plane)> {
+        self.piece(q).map(|(id, (_, plane), z)| (id, z, *plane))
+    }
+
+    /// [`at`](Self::at), with the piece that answers.
+    pub(crate) fn piece(&self, q: P2) -> Option<(Id, &Piece, f64)> {
         let near =
             self.tops.iter().filter(|(_, [lo, hi], _)| q.0 >= lo.0 - TOL && q.1 >= lo.1 - TOL && q.0 <= hi.0 + TOL && q.1 <= hi.1 + TOL);
         // Each top on its own: a hairline piece gives way to its own top's others, never to a lower top under it.
-        let solids = near.filter_map(|(id, _, pieces)| highest(pieces.iter().map(|piece| (*id, piece)), q));
-        let surfaces = self.surfaces.iter().filter_map(|(id, kept)| kept.index.at(&kept.pieces, q).map(|(z, plane)| (*id, z, plane)));
-        solids.chain(surfaces).reduce(|best, top| if top.1 > best.1 { top } else { best })
+        let solids = near.filter_map(|(id, _, pieces)| highest_of([pieces], q).map(|(piece, z)| (*id, piece, z)));
+        let surfaces = self.surfaces.iter().filter_map(|(id, kept)| kept.index.at(&kept.pieces, q).map(|(piece, z)| (*id, piece, z)));
+        solids.chain(surfaces).reduce(|best, top| if top.2 > best.2 { top } else { best })
     }
 
     /// How high the ground stands at `q`, mm in the project's z.
@@ -397,5 +418,46 @@ mod tests {
             assert_eq!(g.at(P2(700.0, -2.0)).map(|(id, z, _)| (id, z)), Some((100_000, 100.0)));
             g.tops.reverse();
         }
+    }
+
+    #[test]
+    fn a_point_well_inside_a_thin_piece_is_on_it() {
+        // 1.5 mm wide at one end, and 3 m up there: a part of the ground all the same, where the point is truly in it.
+        let g = of(&[
+            [[0.0, 0.0, 3000.0], [6000.0, 0.0, 0.0], [0.0, 1.5, 0.0]],
+            [[0.0, 1.5, 0.0], [6000.0, 0.0, 0.0], [6000.0, 2000.0, 0.0]],
+            [[0.0, 1.5, 0.0], [6000.0, 2000.0, 0.0], [0.0, 2000.0, 0.0]],
+        ]);
+        assert!(near(g.height(P2(100.0, 1.1)), 750.0), "{:?}", g.height(P2(100.0, 1.1)));
+        assert!(near(g.height(P2(100.0, 1.6)), 0.0), "{:?}", g.height(P2(100.0, 1.6)));
+        // Its edge is at y = 1.475 there: 0.015 mm in it is in it, and 0.005 mm is a rounding, which its neighbour answers for.
+        assert!(near(g.height(P2(100.0, 1.46)), 30.0), "{:?}", g.height(P2(100.0, 1.46)));
+        assert!(near(g.height(P2(100.0, 1.47)), 0.0), "{:?}", g.height(P2(100.0, 1.47)));
+    }
+
+    #[test]
+    fn the_ground_under_a_line_beside_a_steep_piece_is_its_edges() {
+        let steep = of(&[[[0.0, 0.0, 0.0], [3.0, 0.0, 3000.0], [0.0, 4000.0, 0.0]]]);
+        // Alongside, and at a slant to its edge.
+        for (a, b) in [(-0.5, -0.5), (-0.2, -0.8), (-0.8, -0.2)] {
+            let line = crate::site::retaining::under(&steep, P2(a, 1000.0), P2(b, 2000.0)).unwrap();
+            assert!(!line.is_empty() && line.iter().all(|(_, z)| z.abs() < 0.01), "{a} {b}: {line:?}");
+        }
+        // Over a step it has both its sides.
+        let mut pieces = level((0.0, 0.0), (1000.0, 1000.0), 100.0).to_vec();
+        pieces.extend(level((1000.0, 0.0), (2000.0, 1000.0), 900.0));
+        let line = crate::site::retaining::under(&of(&pieces), P2(500.0, 300.0), P2(1500.0, 300.0)).unwrap();
+        assert_eq!(line, [(0.0, 100.0), (500.0, 100.0), (500.0, 900.0), (1000.0, 900.0)]);
+    }
+
+    #[test]
+    fn a_surface_is_found_within_a_hair_of_its_edge_wherever_its_grid_begins() {
+        let level = of(&level((0.0, 0.0), (1000.0, 1000.0), 100.0)).tops.remove(0).2;
+        let kept =
+            crate::site::toposurface::Kept { index: crate::site::toposurface::Index::of(&level), pieces: level, ..Default::default() };
+        for q in [P2(-0.5, 500.0), P2(500.0, -0.5), P2(1000.5, 500.0), P2(500.0, 1000.5)] {
+            assert_eq!(kept.height(q), Some(100.0), "{q:?}");
+        }
+        assert_eq!(kept.height(P2(-1.5, 500.0)), None);
     }
 }

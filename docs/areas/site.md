@@ -687,8 +687,8 @@ only those it lies in (`view3d::tops_at`). A piece the point lies in answers, an
 within a millimetre of only where that one stands a step from it, read at its own edge; where two pieces meet at a step
 the higher is the ground. A triangulation leaves hairline triangles between points that all but line up, as a grid's rows
 do on a turned site: thinner than about a millimetre and as long as the ground, their planes at times nearly upright. One
-answers only where no other piece of its own top does, and never past its ends. Tops are weighed each on its own, and the
-highest answer is the ground: a higher top's edge of hairlines alone still stands over the ground under it.
+answers only where no other piece of its own top does, or for a point more than 0.01 mm inside it, and never past its ends. Tops are weighed each on its own, and the
+highest answer is the ground, a sub-division's apart from its host's: a higher top's edge of hairlines alone still stands over the ground under it.
 
 ### Scatter
 

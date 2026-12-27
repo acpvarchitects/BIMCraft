@@ -28,11 +28,12 @@ pub struct CutFill {
 
 /// A ground's top as it is built: toposolid `t`'s own pieces and its sub-divisions'.
 pub fn ground(m: &Model, t: &Toposolid) -> Vec<Piece> {
-    let mut out = topo::top(m, t);
-    for sub in topo::subdivisions_of(m, t) {
-        out.extend(topo::top(m, sub));
-    }
-    out
+    tops(m, t).into_iter().flatten().collect()
+}
+
+/// [`ground`], each top apart: a sub-division may stand a step over its host.
+pub fn tops(m: &Model, t: &Toposolid) -> Vec<Vec<Piece>> {
+    std::iter::once(topo::top(m, t)).chain(topo::subdivisions_of(m, t).into_iter().map(|sub| topo::top(m, sub))).collect()
 }
 
 /// The box of a ring in plan.

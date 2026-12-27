@@ -11197,7 +11197,7 @@ impl Model {
             return 0.0;
         }
         let top = self.floor_top(f);
-        crate::site::ground::first(&self.floor_faces(f), q).map_or(0.0, |(z, _)| z - top.at(q))
+        crate::site::ground::first(&self.floor_faces(f), q).map_or(0.0, |(_, z)| z - top.at(q))
     }
 
     /// A shaped floor's points with the heights shape editing labels them with in plan: each above (negative, below) the
@@ -12722,12 +12722,12 @@ impl Model {
             Element::Roof(r) => self.roof_prisms(r).into_iter().find(|(ring, ..)| near(ring)).map(|(_, _, top)| top),
             // The ground there: the toposolid's own facet, or its sub-division's, the highest where two meet.
             Element::Toposolid(t) => {
-                let pieces = crate::site::cutfill::ground(self, t);
-                crate::site::ground::highest(pieces.iter().map(|piece| ((), piece)), q).map(|(_, _, plane)| plane)
+                let tops = crate::site::cutfill::tops(self, t);
+                crate::site::ground::highest_of(&tops, q).map(|((_, plane), _)| *plane)
             }
             Element::Toposurface(t) => {
                 let kept = self.toposurface_kept(t);
-                kept.index.at(&kept.pieces, q).map(|(_, plane)| plane)
+                kept.index.at(&kept.pieces, q).map(|((_, plane), _)| *plane)
             }
             _ => None,
         }
