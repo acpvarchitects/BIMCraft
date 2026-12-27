@@ -20,8 +20,8 @@ pub struct Ground {
 
 /// Two tops nearer in height than this at their shared edge meet there; further, one stands a step over the other, mm.
 const STEP: f64 = 0.1;
-/// How far from every edge of a hairline piece a point is truly in it, mm: a file has its points to a hundredth, so nearer one
-/// may be on either side.
+/// How much nearer a point is to a hairline piece than to any other when it is that one's, mm: a file has its points to a
+/// hundredth, so with another as near it may be on either.
 const INSIDE: f64 = 0.01;
 
 /// The point of simple `ring` nearest `q`: `q` itself in it, else one of its edge.
@@ -61,52 +61,48 @@ fn hairline(ring: &[P2]) -> bool {
     geom::area(ring).abs() <= TOL * round / 2.0
 }
 
-/// A piece that answers for a point: what its caller knows it by, the height there, its plane, and its place among them.
+/// A piece that answers for a point: what its caller knows it by, where it is read, how far from the point that is, the height
+/// there, its plane, its place among them, and whether it is a hairline.
 struct Answer<T> {
     of: T,
+    on: P2,
+    off: f64,
     z: f64,
     plane: Plane,
     place: usize,
+    thin: bool,
 }
 
-/// The one of `pieces` that says how the ground stands at `q`, the one `before` puts first where several do. A piece `q`
-/// is in answers before one it is only within a hair of, unless that one stands a step from it there; a hairline piece
-/// only where there is no other, or where `q` is truly in it. A piece `q` is beside is read at its edge, never on along its plane.
+/// The one of `pieces` that says how the ground stands at `q`: the nearest, the one `before` puts first where several are
+/// as near. A hairline piece gives way to another as near but for [`INSIDE`]. With `steps`, one within a hair of `q` that
+/// stands a step from the nearest there is weighed by `before` too. A piece `q` is beside is read at its edge, never on
+/// along its plane.
 fn pick<'a, T: Copy>(
     pieces: impl IntoIterator<Item = (T, &'a Piece)>,
     q: P2,
+    steps: bool,
     before: impl Fn(&Answer<T>, &Answer<T>) -> bool,
 ) -> Option<(T, f64, Plane)> {
-    // The best piece `q` is in, and those it is beside, each with where: the hairline ones apart.
-    let mut over: [Option<Answer<T>>; 2] = [None, None];
-    let mut beside: [Vec<(Answer<T>, P2)>; 2] = [Vec::new(), Vec::new()];
-    for (place, (of, (ring, plane))) in pieces.into_iter().enumerate() {
-        let Some(on) = foot(ring, q) else { continue };
-        let found = Answer { of, z: plane.at(on), plane: *plane, place };
-        if !found.z.is_finite() {
-            continue;
-        }
-        let [solid, thin] = &mut over;
-        let [solid_by, thin_by] = &mut beside;
-        let truly_in = || on == q && geom::ring_edges(ring).all(|(a, b)| geom::dist_to_segment(q, a, b) > INSIDE);
-        let (best, by) = if hairline(ring) && !truly_in() { (thin, thin_by) } else { (solid, solid_by) };
-        if on != q {
-            by.push((found, on));
-        } else if best.as_ref().is_none_or(|b| before(&found, b)) {
-            *best = Some(found);
-        }
-    }
-    over.into_iter().zip(beside).find_map(|(over, beside)| {
-        let under = over.as_ref().map(|o| o.plane);
-        let apart = beside.into_iter().filter(|(b, on)| under.is_none_or(|p| (b.z - p.at(*on)).abs() > STEP)).map(|(b, _)| b);
-        over.into_iter().chain(apart).reduce(|best, b| if before(&b, &best) { b } else { best }).map(|a| (a.of, a.z, a.plane))
-    })
+    let found = pieces.into_iter().enumerate().filter_map(|(place, (of, (ring, plane)))| {
+        let on = foot(ring, q)?;
+        Some(Answer { of, on, off: on.dist(q), z: plane.at(on), plane: *plane, place, thin: hairline(ring) })
+    });
+    let near: Vec<Answer<T>> = found.filter(|a| a.z.is_finite()).collect();
+    let least = |thin: bool| near.iter().filter(|a| a.thin == thin).map(|a| a.off).fold(f64::INFINITY, f64::min);
+    let (solid, hair) = (least(false), least(true));
+    let thin = hair + INSIDE < solid;
+    let as_near = if thin { hair } else { solid } + 1e-6;
+    let first = |best, a| if before(a, best) { a } else { best };
+    let nearest = near.iter().filter(|a| a.thin == thin && a.off <= as_near).reduce(first)?;
+    let apart = |a: &&Answer<T>| steps && (thin || !a.thin) && a.off > as_near && (a.z - nearest.plane.at(a.on)).abs() > STEP;
+    let a = near.iter().filter(apart).fold(nearest, first);
+    Some((a.of, a.z, a.plane))
 }
 
 /// The highest of `pieces` of one top at `q`, each told by what it is given with: which, how high, and its plane. The
 /// rules are [`pick`]'s; tops that lie over each other are asked each on its own, as [`Ground::at`] does.
 pub(crate) fn highest<'a, T: Copy>(pieces: impl IntoIterator<Item = (T, &'a Piece)>, q: P2) -> Option<(T, f64, Plane)> {
-    pick(pieces, q, |a, b| a.z > b.z)
+    pick(pieces, q, true, |a, b| a.z > b.z)
 }
 
 /// The highest at `q` of `tops` that may lie over each other or stand a step apart, each asked on its own: the piece, and
@@ -116,10 +112,10 @@ pub(crate) fn highest_of<'a, T: IntoIterator<Item = &'a Piece>>(tops: impl IntoI
     each.map(|(piece, z, _)| (piece, z)).reduce(|best, top| if top.1 > best.1 { top } else { best })
 }
 
-/// The first of `pieces` at `q` and how high it is there, for a top whose pieces lie nowhere over each other. The rules
-/// are [`pick`]'s.
+/// The nearest of `pieces` at `q`, the first where several are as near, and how high it is there: for a top whose pieces
+/// lie nowhere over each other. The rules are [`pick`]'s.
 pub(crate) fn first<'a>(pieces: impl IntoIterator<Item = &'a Piece>, q: P2) -> Option<(&'a Piece, f64)> {
-    pick(pieces.into_iter().map(|piece| (piece, piece)), q, |a, b| a.place < b.place).map(|(piece, z, _)| (piece, z))
+    pick(pieces.into_iter().map(|piece| (piece, piece)), q, false, |a, b| a.place < b.place).map(|(piece, z, _)| (piece, z))
 }
 
 impl Ground {
@@ -211,6 +207,13 @@ impl Ground {
                         out.push(past);
                     }
                     let e = P2(d.0 - c.0, d.1 - c.1);
+                    // Within a hair of an edge the ground is read at the nearest of it: past where that is its end, on there.
+                    for end in [*c, *d] {
+                        let s = (end - a).dot(e) / u.dot(e);
+                        if s > 1e-3 && s < len - 1e-3 && (a + u * s).dist(end) <= TOL {
+                            out.push(s);
+                        }
+                    }
                     // Where the line through a and b meets the edge's: none when they run alike.
                     let cross = u.0 * e.1 - u.1 * e.0;
                     if cross.abs() < 1e-12 {
@@ -433,6 +436,10 @@ mod tests {
         // Its edge is at y = 1.475 there: 0.015 mm in it is in it, and 0.005 mm is a rounding, which its neighbour answers for.
         assert!(near(g.height(P2(100.0, 1.46)), 30.0), "{:?}", g.height(P2(100.0, 1.46)));
         assert!(near(g.height(P2(100.0, 1.47)), 0.0), "{:?}", g.height(P2(100.0, 1.47)));
+        // Its other edge is the ground's own, with no neighbour across it: on it, within a rounding and past it by a hair.
+        for (x, y, z) in [(3000.0, 0.0, 1500.0), (3000.0, 0.007, 1486.0), (3000.0, -0.007, 1500.0), (4500.0, -0.3, 750.0)] {
+            assert!(near(g.height(P2(x, y)), z), "{x} {y}: {:?}, not {z}", g.height(P2(x, y)));
+        }
     }
 
     #[test]
@@ -442,6 +449,17 @@ mod tests {
         for (a, b) in [(-0.5, -0.5), (-0.2, -0.8), (-0.8, -0.2)] {
             let line = crate::site::retaining::under(&steep, P2(a, 1000.0), P2(b, 2000.0)).unwrap();
             assert!(!line.is_empty() && line.iter().all(|(_, z)| z.abs() < 0.01), "{a} {b}: {line:?}");
+        }
+        // Round the end of its edge: what is read along the line is the ground's height, on the edge's end and off it.
+        let (a, b) = (P2(-0.5, -0.6), P2(2.0, -0.1));
+        let line = crate::site::retaining::under(&steep, a, b).unwrap();
+        let len = a.dist(b);
+        for k in 0..=100 {
+            let s = len * f64::from(k) / 100.0;
+            let w = line.windows(2).find(|w| s <= w[1].0 + 1e-6).unwrap();
+            let z = w[0].1 + (w[1].1 - w[0].1) * (s - w[0].0) / (w[1].0 - w[0].0);
+            let on = steep.height(a + (b - a) * (s / len)).unwrap();
+            assert!((z - on).abs() < 1.0, "{s}: {z}, not {on}: {line:?}");
         }
         // Over a step it has both its sides.
         let mut pieces = level((0.0, 0.0), (1000.0, 1000.0), 100.0).to_vec();

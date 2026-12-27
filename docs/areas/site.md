@@ -683,12 +683,14 @@ wall stand on it, and `Ground::breaks` tells where a line crosses from one flat 
 
 Which piece answers for a point is one rule (`site::ground::pick`, by `highest` or `first`), the same for a spot slope, a
 curb, a path's top, a floor laid on the ground, water and a toposurface. A spot elevation reads the solids drawn instead,
-only those it lies in (`view3d::tops_at`). A piece the point lies in answers, and one it lies
-within a millimetre of only where that one stands a step from it, read at its own edge; where two pieces meet at a step
-the higher is the ground. A triangulation leaves hairline triangles between points that all but line up, as a grid's rows
-do on a turned site: thinner than about a millimetre and as long as the ground, their planes at times nearly upright. One
-answers only where no other piece of its own top does, or for a point more than 0.01 mm inside it, and never past its ends. Tops are weighed each on its own, and the
-highest answer is the ground, a sub-division's apart from its host's: a higher top's edge of hairlines alone still stands over the ground under it.
+only those it lies in (`view3d::tops_at`). The nearest piece answers, one the point lies in before any, and none a
+millimetre away or more; beside a piece, its height is read at its own edge. A triangulation leaves hairline triangles
+between points that all but line up, as a grid's rows do on a turned site: thinner than about a millimetre and as long as
+the ground, their planes at times nearly upright. One gives way to a broader piece as near, to 0.01 mm, which is how
+finely a file has its points. Where a piece within a millimetre stands a step from the nearest, the higher is the ground
+(`highest`); a toposurface, a shaped floor, Split Toposolid and a section's layers take the nearest (`first`). Tops are
+weighed each on its own, a sub-division's apart from its host's, and the highest answer is the ground: a higher top's edge
+of hairlines alone still stands over the ground under it.
 
 ### Scatter
 

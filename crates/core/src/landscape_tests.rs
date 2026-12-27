@@ -628,3 +628,19 @@ fn a_floor_laid_on_the_ground_meets_a_raised_edge_as_the_ground_does() {
     );
     assert_eq!(r["top"], json!([0.0, 500.0]), "{r}");
 }
+
+#[test]
+fn a_spot_beside_a_raised_edge_reads_the_slope_of_what_is_highest_there() {
+    let mut s = Session::new();
+    let ground = id(&run(
+        &mut s,
+        "toposolid",
+        json!({"boundary": [[0, 0], [10000, 0], [10000, 10000], [0, 10000]],
+            "points": [[0, 0, 0], [5000, 0, 100], [10000, 0, 600], [0, 10000, 0], [5000, 10000, 100], [10000, 10000, 600]]}),
+    ));
+    // Level, over a slope, and beginning half a millimetre before the slope's fold.
+    let edge = json!([[4999.5, 2000], [8000, 2000], [8000, 8000], [4999.5, 8000]]);
+    run(&mut s, "subdivide", json!({"id": ground, "boundary": edge, "flat_top": 900}));
+    let slope = |x: f64| s.model.top_plane_at(ground as crate::model::Id, crate::geom::P2(x, 5000.0)).unwrap().g.length();
+    assert!(slope(4998.9) < 1e-9 && (slope(4990.0) - 0.02).abs() < 1e-9, "{} {}", slope(4998.9), slope(4990.0));
+}
