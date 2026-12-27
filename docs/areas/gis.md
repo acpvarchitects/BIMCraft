@@ -198,7 +198,7 @@ toposolid_import {"file": "terrain.tif", "boundary": 100034}
   an .asc; when they describe one of their own without a code, too, and a note says so. Whoever gives it, the unit the keys count in must
   be the system's. Longitude and latitude are refused.
 - **Cells without a height** are those with exactly the file's NoData value (`GDAL_NODATA`, `nan` too), or, when it has none and its
-  numbers aren't scaled, -9999, with a note. A number that isn't finite and isn't that value is refused, with its row and column. So is
+  numbers are metres as they are, -9999, with a note; in feet or scaled, -9999 is a height, with a note too. A number that isn't finite and isn't that value is refused, with its row and column. So is
   a file that marks them by a mask, and one with images inside its raster's own (SubIFDs), which could be one.
 - **A strip or a tile the file leaves out**, both its place and its length 0, is made of its NoData value, so of holes; without one it is
   made of zeros, scaled as any number, as GDAL has it. A note says which. With only one of the two 0 it is damaged.

@@ -483,7 +483,7 @@ impl<R: Read + Seek> Reader<R> {
         let keys = Keys::read(&mut tags)?;
         let (system, grid_unit) = keys.system()?;
         let place = Place::read(&mut tags, &plan, keys.points)?;
-        let Heights { metres, unit, scaled, notes } = heights(&mut tags, &keys)?;
+        let Heights { metres, unit, notes } = heights(&mut tags, &keys)?;
         plan.notes.extend(notes);
         let no_data = match tags.text(NO_DATA, 64)? {
             Some(t) if !t.trim().is_empty() => {
@@ -491,8 +491,8 @@ impl<R: Read + Seek> Reader<R> {
                 // As one of its cells would have it: a float has fewer digits than the text.
                 Mark::Exact(if plan.float { f64::from(mark as f32) } else { mark })
             }
-            // The habit of files that don't say is a height no ground has, which a number to be scaled isn't.
-            _ if scaled => Mark::Nothing,
+            // The habit of files that don't say is a height no ground has in metres, which a number to be scaled or turned to them isn't.
+            _ if metres != [1.0, 0.0] => Mark::Nothing,
             _ => Mark::Unsaid,
         };
         let header = Header { cols: plan.cols, rows: plan.rows, x: place.x, y: place.y, cell: place.cell, no_data };
@@ -907,8 +907,6 @@ fn named(text: &str) -> &'static [f64] {
 struct Heights {
     metres: [f64; 2],
     unit: Option<f64>,
-    /// Whether the file scales its numbers or adds to them, its unit apart.
-    scaled: bool,
     notes: Vec<String>,
 }
 
@@ -946,8 +944,7 @@ fn heights<R: Read + Seek>(tags: &mut Tags<R>, keys: &Keys) -> Result<Heights, S
         (None, None) => None,
     };
     let mut notes = Vec::new();
-    let scaled = [scale, offset] != [1.0, 0.0];
-    if scaled {
+    if [scale, offset] != [1.0, 0.0] {
         notes.push(format!("its heights are its numbers times {scale} plus {offset}, as its GDAL metadata says"));
     }
     match (unit, vertical) {
@@ -961,5 +958,5 @@ fn heights<R: Read + Seek>(tags: &mut Tags<R>, keys: &Keys) -> Result<Heights, S
         _ => {}
     }
     let by = unit.unwrap_or(1.0);
-    Ok(Heights { metres: [scale * by, offset * by], unit, scaled, notes })
+    Ok(Heights { metres: [scale * by, offset * by], unit, notes })
 }

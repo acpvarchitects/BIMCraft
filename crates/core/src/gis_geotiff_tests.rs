@@ -561,12 +561,34 @@ fn a_number_near_the_nodata_value_or_a_scaled_one_like_it_is_a_height() {
     assert!((r["top"][0].as_f64().unwrap() + 99_999.95).abs() < 0.02, "{r}");
     let r = import(&mut s, "near.tif", &scaled.clone().with(no_data("-10000")).file(one(-10_000.0)), json!({}));
     assert_eq!(r["grid"]["holes"], 1, "{r}");
-    // -9999 is no more than a habit of files whose numbers are heights as they are: of scaled ones it is 20.01 m.
+    // -9999 is no more than a habit of files whose numbers are metres as they are: of scaled ones it is 20.01 m, and told.
     let signed = Raster { kind: Kind::Signed, ..scaled.clone() };
     for file in [scaled.file(one(-9999.0)), signed.file(one(-9999.0))] {
         let r = import(&mut s, "near.tif", &file, json!({}));
         assert_eq!((&r["grid"]["holes"], &r["top"][0]), (&json!(0), &json!(-99_990.0)), "{r}");
-        assert!(!notes(&r).contains("-9999"), "{r}");
+        assert!(notes(&r).contains("-9999") && notes(&r).contains("taken as heights"), "{r}");
+    }
+}
+
+#[test]
+fn a_height_in_feet_like_the_habitual_mark_is_a_hole_only_when_the_file_says_so() {
+    let mut s = high(0.0);
+    let deep = |v: f64| move |c: usize, r: usize| if (c, r) == (4, 4) { v } else { 400.0 };
+    for (codes, foot) in [((4099, 9002), 0.3048), ((4099, 9003), 1200.0 / 3937.0), ((4096, 6360), 1200.0 / 3937.0)] {
+        let feet = raster(9, 9).with(keys(&[(1024, 1), (3072, 7791), codes]));
+        // The mark itself, and a number next to it that an ASCII grid's would take in.
+        for (v, told) in [(-9999.0, true), (-9_998.995_117_187_5, false)] {
+            let r = import(&mut s, "deep.tif", &feet.clone().file(deep(v)), json!({}));
+            assert_eq!(r["grid"]["holes"], 0, "{codes:?} {v}: {r}");
+            assert!((r["top"][0].as_f64().unwrap() - (v * foot - 120.0) * 1e3).abs() < 0.02, "{codes:?} {v}: {r}");
+            assert_eq!(notes(&r).contains("taken as heights"), told, "{codes:?} {v}: {r}");
+        }
+        let marked = feet.with(no_data("-9999"));
+        for (v, holes) in [(-9999.0, 1), (-9_998.995_117_187_5, 0)] {
+            let r = import(&mut s, "deep.tif", &marked.clone().file(deep(v)), json!({}));
+            assert_eq!(r["grid"]["holes"], holes, "{codes:?} {v}: {r}");
+            assert!(!notes(&r).contains("-9999"), "{codes:?} {v}: {r}");
+        }
     }
 }
 

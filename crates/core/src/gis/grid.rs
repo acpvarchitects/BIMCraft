@@ -50,7 +50,7 @@ pub enum Mark {
     Written(f64),
     /// To the last digit, as a cell holds it.
     Exact(f64),
-    /// No number: every one is a height.
+    /// No number: every one is a height, the format's own mark too, which is told.
     Nothing,
 }
 
@@ -258,6 +258,7 @@ impl<'a> Kept<'a> {
             self.unsaid |= h.no_data == Mark::Unsaid;
             return Ok(());
         }
+        self.unsaid |= h.no_data == Mark::Nothing && v == NO_DATA;
         let z = v * self.metres[0] + self.metres[1];
         if !z.is_finite() || z.abs() > MAX_HEIGHT {
             // Whole, to be put in the file as it is.
@@ -352,7 +353,7 @@ pub struct Cells {
     cols: usize,
     rows: usize,
     z: Vec<f64>,
-    /// Whether a cell was left without a height by the format's own mark, the header saying none.
+    /// Whether it has the format's own mark, the file giving none: a cell without a height, or by `Mark::Nothing` a height.
     pub unsaid: bool,
 }
 

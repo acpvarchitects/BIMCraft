@@ -491,7 +491,13 @@ impl GridGround {
             Open::Tiff(reader) => {
                 let (cells, note) = reader.cells(part, &budget)?;
                 notes.extend(note);
-                (cells, "it has no NoData value to mark a cell without a height: -9999 was taken so, as an ASCII grid's is")
+                let told = if header.no_data == grid::Mark::Nothing {
+                    "it has numbers of -9999 and no NoData value: they were taken as heights, since its numbers are scaled or in feet. If \
+                     they mark cells without a height, give it the NoData value -9999 in a GIS program"
+                } else {
+                    "it has no NoData value to mark a cell without a height: -9999 was taken so, as an ASCII grid's is"
+                };
+                (cells, told)
             }
         };
         if cells.unsaid {
