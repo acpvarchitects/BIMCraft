@@ -41,6 +41,19 @@ pub fn is_grid(head: &[u8]) -> bool {
     KEYS.iter().any(|k| word.eq_ignore_ascii_case(k.as_bytes()))
 }
 
+/// The number that marks a cell without a height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    /// The file doesn't say: the format's own.
+    Unsaid,
+    /// As the header writes it, with fewer digits than its cells at times.
+    Written(f64),
+    /// To the last digit, as a cell holds it.
+    Exact(f64),
+    /// No number: every one is a height.
+    Nothing,
+}
+
 /// What a grid's header says: how many cells, where the middle of its lower left one is and how wide each is, in its map
 /// system's unit, and the number that marks a cell without a height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,14 +63,20 @@ pub struct Header {
     pub x: f64,
     pub y: f64,
     pub cell: f64,
-    pub no_data: Option<f64>,
+    pub no_data: Mark,
 }
 
 impl Header {
     /// Whether height `v` marks a cell without one. One no ground has is written with fewer digits than the header's at times.
     fn missing(&self, v: f64) -> bool {
-        let mark = self.no_data.unwrap_or(NO_DATA);
-        v == mark || (mark.is_nan() && v.is_nan()) || (mark.is_finite() && mark.abs() > MAX_HEIGHT && (v - mark).abs() <= mark.abs() * 1e-6)
+        let (mark, exact) = match self.no_data {
+            Mark::Unsaid => (NO_DATA, false),
+            Mark::Written(mark) => (mark, false),
+            Mark::Exact(mark) => (mark, true),
+            Mark::Nothing => return false,
+        };
+        let near = || !exact && mark.is_finite() && mark.abs() > MAX_HEIGHT && (v - mark).abs() <= mark.abs() * 1e-6;
+        v == mark || (mark.is_nan() && v.is_nan()) || near()
     }
 }
 
@@ -178,8 +197,11 @@ impl<R: Read> Reader<R> {
             (None, None) => Err(missing(&format!("`{corner}` or `{centre}`"))),
         };
         let (x, y) = (start("xllcorner", "xllcenter")?, start("yllcorner", "yllcenter")?);
-        let mark = |t: &String| t.parse::<f64>().map_err(|_| format!("its `NODATA_value` isn't a number: {t}"));
-        Ok(Header { cols, rows, x, y, cell, no_data: said.get("nodata_value").map(mark).transpose()? })
+        let no_data = match said.get("nodata_value") {
+            Some(t) => Mark::Written(t.parse().map_err(|_| format!("its `NODATA_value` isn't a number: {t}"))?),
+            None => Mark::Unsaid,
+        };
+        Ok(Header { cols, rows, x, y, cell, no_data })
     }
 
     /// The heights after header `h`, every one of them read and those of `part` kept.
@@ -233,7 +255,7 @@ impl<'a> Kept<'a> {
     pub fn take(&mut self, (r, c): (usize, usize), v: f64, text: impl Fn() -> String) -> Result<(), String> {
         let (h, part) = (self.header, self.part);
         if h.missing(v) {
-            self.unsaid |= h.no_data.is_none();
+            self.unsaid |= h.no_data == Mark::Unsaid;
             return Ok(());
         }
         let z = v * self.metres[0] + self.metres[1];

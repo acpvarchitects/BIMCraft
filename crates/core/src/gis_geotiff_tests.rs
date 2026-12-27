@@ -546,6 +546,30 @@ fn a_geotiff_in_feet_is_placed_in_feet_and_its_heights_by_what_it_says() {
 
 // ---------- its heights ----------
 
+/// Numbers that are hundredths of a metre above 120 m.
+const SCALED: &str = "<Item name=\"SCALE\" sample=\"0\" role=\"scale\">0.01</Item>\
+                      <Item name=\"OFFSET\" sample=\"0\" role=\"offset\">120</Item>";
+
+#[test]
+fn a_number_near_the_nodata_value_or_a_scaled_one_like_it_is_a_height() {
+    let mut s = high(0.0);
+    let one = |v: f64| move |c: usize, r: usize| if (c, r) == (4, 4) { v } else { 100.0 };
+    let scaled = raster(9, 9).with(metadata(SCALED));
+    // Five steps of a float from the mark: 20.00005 m, 100 m under the site.
+    let r = import(&mut s, "near.tif", &scaled.clone().with(no_data("-10000")).file(one(-9_999.995_117_187_5)), json!({}));
+    assert_eq!(r["grid"]["holes"], 0, "{r}");
+    assert!((r["top"][0].as_f64().unwrap() + 99_999.95).abs() < 0.02, "{r}");
+    let r = import(&mut s, "near.tif", &scaled.clone().with(no_data("-10000")).file(one(-10_000.0)), json!({}));
+    assert_eq!(r["grid"]["holes"], 1, "{r}");
+    // -9999 is no more than a habit of files whose numbers are heights as they are: of scaled ones it is 20.01 m.
+    let signed = Raster { kind: Kind::Signed, ..scaled.clone() };
+    for file in [scaled.file(one(-9999.0)), signed.file(one(-9999.0))] {
+        let r = import(&mut s, "near.tif", &file, json!({}));
+        assert_eq!((&r["grid"]["holes"], &r["top"][0]), (&json!(0), &json!(-99_990.0)), "{r}");
+        assert!(!notes(&r).contains("-9999"), "{r}");
+    }
+}
+
 #[test]
 fn a_cell_without_a_height_is_a_hole_whatever_marks_it() {
     let gap = |mark: f64| move |c: usize, r: usize| if (c, r) == (4, 4) { mark } else { tilted(c, r) };
@@ -586,11 +610,18 @@ fn a_cell_without_a_height_is_a_hole_whatever_marks_it() {
     }
     let e = refused(&mut s, "gap.tif", &raster(9, 9).with(no_data("none")).file(tilted), json!({}));
     assert!(e.contains("NoData") && e.contains("none"), "{e}");
-    // A strip or a tile that isn't in the file has no heights: its cells are holes, not zeros or the file's first bytes.
-    let sparse = Raster { tiled: true, block: (16, 16), sparse: vec![0], ..raster(40, 40) }.file(|_, _| 121.0);
-    let r = import(&mut s, "sparse.tif", &sparse, json!({}));
+    // A strip or a tile that isn't in the file is made of its NoData value: its cells are holes.
+    let sparse = Raster { tiled: true, block: (16, 16), sparse: vec![0], ..raster(40, 40) };
+    let r = import(&mut s, "sparse.tif", &sparse.clone().with(no_data("-9999")).file(|_, _| 121.0), json!({}));
     assert_eq!((&r["grid"]["cells"], &r["top"]), (&json!(1600 - 256), &json!([1000.0, 1000.0])), "{r}");
     assert!(notes(&r).contains("1 of the 9 tiles"), "{r}");
+    // Without one it is made of zeros, as GDAL's description of sparse files has it, scaled as any number is; and that is told.
+    let r = import(&mut s, "sparse.tif", &sparse.clone().file(|_, _| 121.0), json!({}));
+    assert_eq!((&r["grid"]["cells"], &r["grid"]["holes"]), (&json!(1600), &json!(0)), "{r}");
+    assert_eq!(r["top"], json!([-120_000.0, 1000.0]), "{r}");
+    assert!(notes(&r).contains("1 of the 9 tiles") && notes(&r).contains("no NoData value"), "{r}");
+    let r = import(&mut s, "sparse.tif", &sparse.with(metadata(SCALED)).file(|_, _| 100.0), json!({}));
+    assert_eq!((&r["grid"]["cells"], &r["top"]), (&json!(1600), &json!([0.0, 1000.0])), "{r}");
     // One it says only the place or only the length of is damaged, not left out.
     let whole = Raster { block: (0, 1), ..raster(5, 5) };
     for (tag, words) in [(273, "how long it is but not where"), (279, "where it is but not how long")] {
@@ -649,8 +680,24 @@ fn a_scale_an_offset_and_a_unit_of_the_heights_are_applied_or_refused() {
     };
     let e = refused(&mut s, "scaled.tif", &feet(9001, "ft"), json!({}));
     assert!(e.contains("different units"), "{e}");
-    let r = import(&mut s, "scaled.tif", &feet(9002, "foot"), json!({}));
-    assert_eq!(r["top"], json!([1920.0, 1920.0]), "{r}");
+    // 400 ft are 121.92 m; US survey feet make them 0.2 mm more.
+    for (unit, text) in
+        [(9002, "foot"), (9002, " FT "), (9002, "international foot"), (9003, "feet"), (9003, "US survey foot"), (9003, "ftUS")]
+    {
+        let r = import(&mut s, "scaled.tif", &feet(unit, text), json!({}));
+        let top = r["top"][0].as_f64().unwrap();
+        assert!((top - 1920.0).abs() < 1.0, "{unit} {text}: {r}");
+    }
+    // Another unit, one of the other foot, and a word that isn't known, are no agreement.
+    for (unit, text) in [(9002, "cm"), (9003, "cm"), (9002, "US survey foot"), (9003, "international foot"), (9002, "fathom"), (9002, "m")]
+    {
+        let e = refused(&mut s, "scaled.tif", &feet(unit, text), json!({}));
+        assert!(e.contains("different units") && e.contains(text), "{unit} {text}: {e}");
+    }
+    // Nor with a system of heights that is in feet itself.
+    let system = raster(5, 5).with(keys(&[(1024, 1), (3072, 7791), (4096, 6360)])).with(item("unittype", "cm")).file(|_, _| 400.0);
+    let e = refused(&mut s, "scaled.tif", &system, json!({}));
+    assert!(e.contains("different units"), "{e}");
     // A .prj beside it that gives the heights another unit than they are read in is told.
     let vertical = "VERT_CS[\"Heights\",VERT_DATUM[\"Heights\",2005],UNIT[\"foot\",0.3048],AXIS[\"Up\",UP]]";
     write("geotiff", "up.prj", format!("COMPD_CS[\"Both\",{},{vertical}]", crate::crs::wkt(7791).unwrap()));
@@ -710,6 +757,9 @@ fn overviews_are_passed_over_other_images_told_and_a_mask_refused() {
     assert!(r["points"] == 81 && notes(&r).contains("1 more image"), "{r}");
     let e = refused(&mut s, "views.tif", &own.file_of(&tilted, &[small(1), small(4)]).0, json!({}));
     assert!(e.contains("mask") && e.contains("NoData"), "{e}");
+    // Images inside its own, which could be a mask, aren't looked at: told, not passed over.
+    let e = refused(&mut s, "views.tif", &own.clone().with((330, Long(vec![8]))).file(tilted), json!({}));
+    assert!(e.contains("SubIFDs") && e.contains("mask"), "{e}");
     // One whose directory is past the end of the file: the raster is whole all the same, and it is told.
     let (mut file, next) = own.file_of(&tilted, &[]);
     file[next[1]..next[1] + 4].copy_from_slice(&4_000_000u32.to_le_bytes());

@@ -13,7 +13,7 @@ use quick_xml::{XmlVersion, events::BytesStart, events::Event};
 use tiff::decoder::{Decoder, DecodingResult, Limits, ifd::Value};
 use tiff::tags::Tag;
 
-use super::grid::{Cells, Header, Kept, MAX_CELLS, MAX_FILE, Part};
+use super::grid::{Cells, Header, Kept, MAX_CELLS, MAX_FILE, Mark, Part};
 use crate::memory::Budget;
 
 /// The most strips or tiles of a raster, and the most cells of all those its ground is read from.
@@ -51,6 +51,7 @@ const TILE_WIDTH: u16 = 322;
 const TILE_LENGTH: u16 = 323;
 const TILES: u16 = 324;
 const TILE_BYTES: u16 = 325;
+const INSIDE: u16 = 330;
 const EXTRA_SAMPLES: u16 = 338;
 const FORMAT: u16 = 339;
 const SUBSAMPLING: u16 = 530;
@@ -237,6 +238,13 @@ impl Plan {
         };
         let first = Directory::read(file, order, start)?;
         let mut plan = Plan::of(&first)?;
+        if first.entries.contains_key(&INSIDE) {
+            return Err(
+                "it holds images inside its raster's own (SubIFDs, tag 330), which aren't read, and one may be a mask of the cells \
+                        without a height: save it again in a GIS program, with a NoData value"
+                    .into(),
+            );
+        }
 
         // The rest of the chain, each once: overviews are left alone, and a mask says which cells have no height.
         let mut seen = HashSet::from([start]);
@@ -475,15 +483,17 @@ impl<R: Read + Seek> Reader<R> {
         let keys = Keys::read(&mut tags)?;
         let (system, grid_unit) = keys.system()?;
         let place = Place::read(&mut tags, &plan, keys.points)?;
-        let Heights { metres, unit, notes } = heights(&mut tags, &keys)?;
+        let Heights { metres, unit, scaled, notes } = heights(&mut tags, &keys)?;
         plan.notes.extend(notes);
         let no_data = match tags.text(NO_DATA, 64)? {
             Some(t) if !t.trim().is_empty() => {
                 let mark = t.trim().parse::<f64>().map_err(|_| format!("its NoData value isn't a number: {}", super::clean(&t, 24)))?;
                 // As one of its cells would have it: a float has fewer digits than the text.
-                Some(if plan.float { f64::from(mark as f32) } else { mark })
+                Mark::Exact(if plan.float { f64::from(mark as f32) } else { mark })
             }
-            _ => None,
+            // The habit of files that don't say is a height no ground has, which a number to be scaled isn't.
+            _ if scaled => Mark::Nothing,
+            _ => Mark::Unsaid,
         };
         let header = Header { cols: plan.cols, rows: plan.rows, x: place.x, y: place.y, cell: place.cell, no_data };
         Ok(Reader { decoder: tags.decoder, order, plan, header, system, grid_unit, unit, metres })
@@ -519,7 +529,7 @@ impl<R: Read + Seek> Reader<R> {
         let [places, lengths] = if tiled { [TILES, TILE_BYTES] } else { [STRIPS, STRIP_BYTES] };
         let (places, lengths) = (table(places)?, table(lengths)?);
         let what = if tiled { "tile" } else { "strip" };
-        // Where one is and how long: none for one the file leaves out, which has no cell with a height.
+        // Where one is and how long: none for one the file leaves out, whose every number is its NoData value, or 0 without one.
         let find = |n: usize| {
             let half = |has: &str| Err(format!("its {what} {} of {} is damaged: the file says {has}", n + 1, places.len()));
             match (places.get(n).copied().unwrap_or(0), lengths.get(n).copied().unwrap_or(0)) {
@@ -546,13 +556,22 @@ impl<R: Read + Seek> Reader<R> {
                  give a smaller `boundary`, or save it in tiles in a GIS program"
             ));
         }
+        let zeros = !matches!(self.header.no_data, Mark::Exact(_));
         let mut kept = Kept::new(&self.header, part, self.metres, |mark| {
             format!("When it marks a cell without one, the file says so: give it the NoData value {mark} in a GIS program")
         });
         for (j, i) in self.plan.blocks(&rows, &columns) {
             budget.check()?;
             let n = j * across + i;
-            let Some(at) = find(n)? else { continue };
+            let Some(at) = find(n)? else {
+                if zeros {
+                    let within = |r: &std::ops::Range<usize>, k: usize, n: usize| r.start.max(k * n)..r.end.min((k + 1) * n);
+                    for r in within(&rows, j, tall) {
+                        within(&columns, i, wide).try_for_each(|c| kept.take((r, c), 0.0, || "0".into()))?;
+                    }
+                }
+                continue;
+            };
             let failed = |e: String| format!("its {what} {} of {} can't be read, so it is cut short or damaged ({e})", n + 1, places.len());
             // The last ones are read as far as the raster's last row.
             let height = tall.min(self.header.rows - j * tall);
@@ -570,8 +589,13 @@ impl<R: Read + Seek> Reader<R> {
                 _ => Err(failed("other numbers than it says".into())),
             }?;
         }
-        let note = (out > 0)
-            .then(|| format!("the file leaves out {out} of the {all} {what}s its ground is read from: their cells have no height"));
+        let are = if zeros {
+            let z = self.metres[1];
+            format!("with no NoData value their cells are 0 in it, {z} m high. If they have no height, give it a NoData value")
+        } else {
+            "their cells have no height".into()
+        };
+        let note = (out > 0).then(|| format!("the file leaves out {out} of the {all} {what}s its ground is read from: {are}"));
         Ok((kept.done(), note))
     }
 }
@@ -866,17 +890,30 @@ fn role(e: &BytesStart) -> Result<Option<String>, String> {
     Ok(role.filter(|_| first))
 }
 
+/// The units `text` may mean, metres to each: a foot that doesn't say which is either, and a word not known here is none.
+fn named(text: &str) -> &'static [f64] {
+    let word: String = text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
+    match word.as_str() {
+        "m" | "metre" | "metres" | "meter" | "meters" => &[1.0],
+        "ft" | "foot" | "feet" => &[0.3048, SURVEY_FOOT],
+        "internationalfoot" | "internationalfeet" | "footinternational" => &[0.3048],
+        "ussurveyfoot" | "ussurveyfeet" | "surveyfoot" | "surveyfeet" | "usfoot" | "usfeet" | "footus" | "ftus" | "usft" => &[SURVEY_FOOT],
+        _ => &[],
+    }
+}
+
 /// How a raster's numbers are heights: what they are multiplied by and what is then added to be metres, metres to their unit when it
 /// says one, and what to note of it.
 struct Heights {
     metres: [f64; 2],
     unit: Option<f64>,
+    /// Whether the file scales its numbers or adds to them, its unit apart.
+    scaled: bool,
     notes: Vec<String>,
 }
 
 fn heights<R: Read + Seek>(tags: &mut Tags<R>, keys: &Keys) -> Result<Heights, String> {
     let (scale, offset, text) = metadata(tags)?;
-    let metre = |t: &str| ["m", "metre", "metres", "meter", "meters"].iter().any(|m| t.eq_ignore_ascii_case(m));
     let key = match keys.code(VERTICAL_UNIT) {
         None | Some(0) => None,
         Some(n) => {
@@ -897,19 +934,20 @@ fn heights<R: Read + Seek>(tags: &mut Tags<R>, keys: &Keys) -> Result<Heights, S
         _ => "its geo keys say".into(),
     };
     let unit = match (key.or(feet), text.as_deref()) {
-        (Some(unit), Some(t)) if metre(t) != (unit == 1.0) => {
+        (Some(unit), Some(t)) if !named(t).contains(&unit) => {
             return Err(format!(
                 "its geo keys and its GDAL metadata (`{t}`) give its heights in different units: save it with heights in metres"
             ));
         }
         (Some(unit), _) => Some(unit),
-        (None, Some(t)) if metre(t) => Some(1.0),
+        (None, Some(t)) if named(t) == [1.0] => Some(1.0),
         // A foot is two: the text alone doesn't say which.
         (None, Some(t)) => return Err(format!("its heights are in `{t}`, by its GDAL metadata: save it with heights in metres")),
         (None, None) => None,
     };
     let mut notes = Vec::new();
-    if [scale, offset] != [1.0, 0.0] {
+    let scaled = [scale, offset] != [1.0, 0.0];
+    if scaled {
         notes.push(format!("its heights are its numbers times {scale} plus {offset}, as its GDAL metadata says"));
     }
     match (unit, vertical) {
@@ -923,5 +961,5 @@ fn heights<R: Read + Seek>(tags: &mut Tags<R>, keys: &Keys) -> Result<Heights, S
         _ => {}
     }
     let by = unit.unwrap_or(1.0);
-    Ok(Heights { metres: [scale * by, offset * by], unit, notes })
+    Ok(Heights { metres: [scale * by, offset * by], unit, scaled, notes })
 }

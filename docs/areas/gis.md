@@ -197,12 +197,14 @@ toposolid_import {"file": "terrain.tif", "boundary": 100034}
   frame too; one whose code only names the axes in the other order is the same. When the keys say none, `crs` or the .prj gives it, as for
   an .asc; when they describe one of their own without a code, too, and a note says so. Whoever gives it, the unit the keys count in must
   be the system's. Longitude and latitude are refused.
-- **Cells without a height** are those with the file's NoData value (`GDAL_NODATA`, `nan` too), or, when it has none, -9999, with a note;
-  and every cell of a strip or a tile the file leaves out, both its place and its length 0, with a note; with one of them 0 it is damaged.
-  A number that isn't finite and isn't that value is refused, with its row and column. So is a file that marks them by a mask.
+- **Cells without a height** are those with exactly the file's NoData value (`GDAL_NODATA`, `nan` too), or, when it has none and its
+  numbers aren't scaled, -9999, with a note. A number that isn't finite and isn't that value is refused, with its row and column. So is
+  a file that marks them by a mask, and one with images inside its raster's own (SubIFDs), which could be one.
+- **A strip or a tile the file leaves out**, both its place and its length 0, is made of its NoData value, so of holes; without one it is
+  made of zeros, scaled as any number, as GDAL has it. A note says which. With only one of the two 0 it is damaged.
 - **Heights**: the scale and the offset of GDAL's metadata are applied, and feet, when the vertical unit key says which or the system of
   heights is one of EPSG's in feet (5702, 6360, 8228), are turned to metres, each with a note; `heights` in the reply says it too. A unit
-  only the metadata names, another unit and a scale in the file's place are refused. Another system of heights named without a unit is
+  only the metadata names, one there that isn't the keys', another unit and a scale in the file's place are refused. Another system of heights named without a unit is
   read as metres, with a note to check it. Without any of these heights are metres, as an .asc's.
 - **Other images** in the file are passed over: overviews silently, others with a note. Directories that lead back to one another are
   refused.
