@@ -14817,6 +14817,14 @@ fn opening(s: &mut Session, p: &Value, is_door: bool) -> R {
     Ok(json!({"id": id, "host": host, "offset": offset, "mark": mark}))
 }
 
+/// The component `p` asks for, before it is in the model: what the `component` command inserts (on a level, a reference plane
+/// or a face, as its `host` says) and the engine then takes onto its host at its point (`Model::unsettled`), and what the
+/// desktop shows a click of the Component tool would place before it.
+pub fn component_of(m: &Model, p: &Value) -> Result<Component, String> {
+    let c = work_plane::build_component(m, p)?;
+    Ok(m.settled(&c, Some(None), None).unwrap_or(c))
+}
+
 /// The door or window `p` asks for, before it is in the model: what the `door` and `window` commands insert, and what
 /// the desktop sketches under the cursor.
 pub fn opening_of(m: &Model, p: &Value, is_door: bool) -> Result<Element, String> {

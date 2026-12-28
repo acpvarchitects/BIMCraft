@@ -25,7 +25,7 @@
 //! alone. The project's tools (grips, the section box, shape editing, sketching, dimensions, the work plane) stay in
 //! `BimApp::view3d`, between them.
 
-mod openings;
+pub(crate) mod openings;
 mod placement;
 mod tools3d;
 use placement::PlacementDrag;
@@ -2206,9 +2206,7 @@ impl BimApp {
                         text: t("Annotation symbols go on a sheet or a flat view: open one from the Project Browser.").into(),
                         error: true,
                     };
-                } else if let Some((family, ty)) = self.placing() {
-                    let p = json!({"family": family, "type": ty, "at": [at.0, at.1], "level": plane.level, "offset": plane.offset,
-                                   "angle": self.component_angle});
+                } else if let Some(p) = self.drawn_params(q, plane) {
                     self.place_component(p, plane.z);
                 }
             }
@@ -3266,10 +3264,22 @@ impl BimApp {
             Some(([f.at.0, f.at.1, plane.z], plane, f))
         };
         // Over a node an adaptive point would go on, the node shows it (`divided::paint_nodes`), not a point on a face: one the
-        // view draws, and nothing it shows stands in front of.
+        // view draws, and nothing it shows stands in front of. So does another instance's adaptive point within reach, which
+        // the next point goes on (`place_preview.rs` shows it there): the points a click snaps to, kept for the model.
         let drawn = |at: Pos2| surface(&o.picker, &cam, at).map(|u| (u.id, u.at));
         let nodes = crate::divided::Nodes::new(&model, &cam, &look3, &screen, &drawn);
-        let on_node = |at: &Pos2| adaptive3d && nodes.at(&model, &cam, *at).is_some();
+        let snaps = if adaptive3d { self.place_preview.snaps(&model) } else { Default::default() };
+        let near_point = |at: Pos2| {
+            snaps
+                .iter()
+                .map(|(_, q)| (*q, screen(*q).distance(at)))
+                .filter(|(_, d)| d.is_finite() && *d <= crate::divided::REACH)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(q, _)| q)
+        };
+        let on_node = |at: &Pos2| adaptive3d && (nodes.at(&model, &cam, *at).is_some() || near_point(*at).is_some());
+        // What the Component tool would place is drawn here, under the marks (`placing_preview_3d`).
+        let ghost_slot = p.add(egui::Shape::Noop);
         if let Some((q, plane, found)) = hover.filter(|at| drawing && o.drag.is_none() && !on_node(at)).and_then(|at| aimed(&o.picker, at))
             && let at = screen(q)
             && at.is_finite()
@@ -3475,10 +3485,11 @@ impl BimApp {
         });
         // Place on Face: the face under the click, of what hosts components, by its role.
         let on_face = drawing && placing_on_face;
-        let face_target = click.filter(|_| on_face).map(|at| {
+        let face_under = |at: Pos2| {
             let under = o.picker.as_ref().and_then(|k| k.surface(Some(scene), &cam, px(at)));
             under.and_then(|u| Some((u.id, model.face_role(u.id, u.at, u.normal)?, u.at)))
-        });
+        };
+        let face_target = click.filter(|_| on_face).map(face_under);
         let target = click.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
         // An adaptive component's next point: the node shown under the click, else another instance's point within reach,
         // else where a drawing tool's point goes, else the point of the face under the click.
@@ -3486,13 +3497,7 @@ impl BimApp {
             if let Some((q, node)) = nodes.at(&model, &cam, at) {
                 return Some((q, Some(node), crate::divided::node_level(&model, node.0)));
             }
-            let near = BimApp::adaptive_snaps(&model)
-                .into_iter()
-                .map(|q| (q, screen(q).distance(at)))
-                .filter(|(_, d)| d.is_finite() && *d <= crate::divided::REACH)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(q, _)| q);
-            match (near, target) {
+            match (near_point(at), target) {
                 (Some(q), _) => Some((q, None, None)),
                 (None, Some((q, plane, _))) => Some((*q, None, Some(plane.level))),
                 (None, None) => surface(&o.picker, &cam, at).map(|s| (s.at, None, None)),
@@ -3504,7 +3509,11 @@ impl BimApp {
         let ahead = hover.filter(|at| placing_tool && o.drag.is_none() && rect.contains(*at) && sketch_z.is_none() && !picking);
         let target_ahead = ahead.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
         let adaptive_ahead = ahead.filter(|_| adaptive3d).and_then(|at| adaptive_at(at, target_ahead.as_ref()));
-        let component_ahead = target_ahead.filter(|_| !adaptive3d).map(|(q, plane, _)| (q, plane.level, plane.offset));
+        let component_ahead = match ahead.filter(|_| !adaptive3d) {
+            Some(at) if on_face => face_under(at).map(|(id, face, q)| crate::place_preview::Spot::Face(id, face, q)),
+            Some(_) => target_ahead.map(|(q, plane, _)| crate::place_preview::Spot::Plane(q, plane)),
+            None => None,
+        };
         let roof_edge_hit =
             click.and_then(|at| self.roof_edge_edit.as_ref().and_then(|edit| edit.hit(at, |q| on_screen(&cam, rect, ppp, q))));
         if let Some(edit) = &self.roof_edge_edit {
@@ -3624,8 +3633,9 @@ impl BimApp {
         }
         // The opening the Door or Window tool would place, as a shadow.
         self.paint_opening(&p, &screen);
-        // What the Component tool would place: its next adaptive point and the instance stretched to it, or the component.
-        self.placing_preview_3d(&p, &screen, adaptive_ahead, component_ahead);
+        // What the Component tool would place: its next adaptive point and the instance stretched to it, or the component, see-
+        // through under the marks.
+        self.placing_preview_3d(&p, ghost_slot, &screen, adaptive_ahead, component_ahead);
         // The edit tool's point, the shadow of what it would move and the line to it; on a plane facing the camera, a word saying so.
         if editing {
             self.paint_edit(&p, edit_point, &screen);

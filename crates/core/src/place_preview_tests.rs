@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use crate::adaptive::{Definition, Frame, Plane, WorkPlane, four_point_panel};
 use crate::engine::Session;
 use crate::family::{PlaneRef, Planes, REF_LEVEL};
-use crate::geom::P2;
 use crate::model::{Component, Element, Model};
 use crate::place_preview::{self, Ghost, Point};
 use crate::view3d::P3;
@@ -114,17 +113,43 @@ fn a_preview_of_what_cannot_be_placed_is_none_and_never_a_panic() {
     let on = place_preview::adaptive(&s.model, "Panel", "A", Some(level), &[], ok).expect("on the level given");
     assert_eq!(on.level, s.model.guid(level));
     // A component of a family that isn't there, or a type it hasn't: nothing to draw.
-    let c = place_preview::component(&s.model, "Box", "T", level, P2(0., 0.), None, 0.).expect("a box");
+    let c = crate::component_of(&s.model, &json!({"family": "Box", "type": "T", "at": [0, 0], "level": level})).expect("a box");
     assert_eq!(place_preview::ghost(&s.model, &Component { family: "Nothing".into(), ..c.clone() }), Ghost::default());
     assert_eq!(place_preview::ghost(&s.model, &Component { type_name: "X".into(), ..c }), Ghost::default());
+    // What the component command can't place shows nothing: a point out of range or not a number (JSON has none: null), a
+    // height out of range, a type or a family or a level that isn't one.
+    let nothing = |extra: Value| {
+        let mut p = json!({"family": "Box", "type": "T", "at": [0., 0.], "level": level});
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            p[k.as_str()] = v.clone();
+        }
+        crate::component_of(&s.model, &p).map_or(true, |c| place_preview::ghost(&s.model, &c) == Ghost::default())
+    };
     for bad in [f64::NAN, f64::NEG_INFINITY, 1e12] {
-        assert!(place_preview::component(&s.model, "Box", "T", level, P2(bad, 0.), None, 0.).is_none(), "at {bad}");
-        assert!(place_preview::component(&s.model, "Box", "T", level, P2(0., 0.), Some(bad), 0.).is_none(), "offset {bad}");
-        assert!(place_preview::component(&s.model, "Box", "T", level, P2(0., 0.), None, bad).is_none(), "angle {bad}");
+        assert!(nothing(json!({"at": [bad, 0.]})), "at {bad}");
     }
-    assert!(place_preview::component(&s.model, "Box", "X", level, P2(0., 0.), None, 0.).is_none());
-    assert!(place_preview::component(&s.model, "Nothing", "T", level, P2(0., 0.), None, 0.).is_none());
-    assert!(place_preview::component(&s.model, "Box", "T", 999_997, P2(0., 0.), None, 0.).is_none(), "a level that isn't one");
+    assert!(nothing(json!({"offset": 1e12})));
+    assert!(nothing(json!({"type": "X"})));
+    assert!(nothing(json!({"family": "Nothing"})));
+    assert!(nothing(json!({"level": 999_997})), "a level that isn't one");
+    assert!(!nothing(json!({})), "a box where it can stand");
+}
+
+#[test]
+fn a_family_numbering_a_point_past_every_other_previews_nothing_and_never_panics() {
+    // Numbers need only differ and not be 0: a file may number a point u32::MAX, and the next is never past it.
+    let mut d = four_point_panel();
+    for n in &mut d.nodes {
+        if let crate::adaptive::Operation::Point { host: crate::adaptive::Host::Adaptive { number, .. }, .. } = &mut n.operation
+            && *number == 4
+        {
+            *number = u32::MAX;
+        }
+    }
+    assert_eq!(d.next_number(), u32::MAX);
+    let mut s = Session::new();
+    run(&mut s, "family", json!({"name": "Odd", "types": {"A": {}}, "adaptive": d}));
+    assert_eq!(place_preview::adaptive(&s.model, "Odd", "A", None, &[], free([0., 0., 0.])), None);
 }
 
 #[test]
@@ -132,11 +157,11 @@ fn a_loadable_preview_stands_as_the_component_command_stands_it_and_its_ghost_is
     let mut s = project();
     let level = s.model.levels()[0].0;
     for offset in [Some(500.), None] {
-        let c = place_preview::component(&s.model, "Box", "T", level, P2(3000., 4000.), offset, 30.).expect("a preview");
         let mut p = json!({"family": "Box", "type": "T", "at": [3000., 4000.], "level": level, "angle": 30.});
         if let Some(o) = offset {
             p["offset"] = json!(o);
         }
+        let c = crate::component_of(&s.model, &p).expect("a preview");
         let made = run(&mut s, "component", p);
         let made = placed(&s, &made["id"]);
         let key = |c: &Component| (c.family.clone(), c.type_name.clone(), c.level, c.at, c.angle, c.offset, c.mirrored, c.host.is_none());
@@ -146,6 +171,57 @@ fn a_loadable_preview_stands_as_the_component_command_stands_it_and_its_ghost_is
         // A box: its twelve edges, and none across its faces.
         assert_eq!(g.edges.len(), 12, "{:?}", g.edges);
     }
+}
+
+#[test]
+fn a_hosted_preview_stands_on_the_plane_or_the_face_the_component_command_hosts_it_on() {
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Sign", "types": {"A": {}}, "options": {"work_plane_based": true, "always_vertical": false},
+               "forms": [{"profile": [[0, 0], [600, 0], [600, 600], [0, 600]], "to": 50}]}),
+    );
+    run(&mut s, "reference_plane", json!({"name": "Ramp", "start": [0, 0, 0], "end": [8000, 0, 0], "up": [0, 0.866_025_403_784_438_6, 0.5]}));
+    let floor = run(&mut s, "floor", json!({"boundary": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], "offset": 300}));
+    for host in [json!({"plane": "Ramp"}), json!({"face": {"element": floor["id"], "face": "top"}})] {
+        let p = json!({"family": "Sign", "type": "A", "at": [2000., 3000., 300.], "angle": 15., "host": host});
+        let c = crate::component_of(&s.model, &p).unwrap_or_else(|e| panic!("{host}: {e}"));
+        let made = run(&mut s, "component", p);
+        let made = placed(&s, &made["id"]);
+        assert_eq!(c.host, made.host, "{host}");
+        assert_eq!((c.level, c.at, c.offset, c.angle, c.tilt), (made.level, made.at, made.offset, made.angle, made.tilt), "{host}");
+        let g = place_preview::ghost(&s.model, &c);
+        assert!(!g.tris.is_empty(), "{host}");
+        assert_eq!(g.tris, triangles(&s.model, &made), "{host}");
+    }
+}
+
+#[test]
+fn a_shape_is_built_once_and_placed_wherever_the_component_stands() {
+    let s = project();
+    let level = s.model.levels()[0].0;
+    let at = |x: f64, y: f64, angle: f64, offset: f64| {
+        crate::component_of(&s.model, &json!({"family": "Box", "type": "T", "at": [x, y], "level": level, "angle": angle, "offset": offset}))
+            .expect("a box")
+    };
+    let first = at(0., 0., 0., 0.);
+    let shape = place_preview::Shape::of(&s.model, &first);
+    // Moved, turned, raised: the same shape, placed where it now stands.
+    for c in [first.clone(), at(3000., -2000., 30., 0.), at(-500., 700., 200., 1200.)] {
+        assert!(shape.fits(&s.model, &c));
+        assert_eq!(shape.ghost(&s.model, &c), place_preview::ghost(&s.model, &c));
+        assert_eq!(shape.pieces(&s.model, &c), s.model.component_pieces(&c));
+        let tris = triangles(&s.model, &c);
+        let creases: Vec<[P3; 2]> = crate::family::sketch::creases(&tris).into_iter().map(|(a, b)| [a, b]).collect();
+        let g = shape.ghost(&s.model, &c);
+        assert_eq!(g.edges.len(), creases.len());
+        assert!(g.edges.iter().all(|[a, b]| creases.iter().any(|[p, q]| near(*a, *p) && near(*b, *q) || near(*a, *q) && near(*b, *p))));
+    }
+    // Mirrored, or another type, or another family: another shape.
+    assert!(!shape.fits(&s.model, &Component { mirrored: true, ..first.clone() }));
+    assert!(!shape.fits(&s.model, &Component { type_name: "X".into(), ..first.clone() }));
+    assert!(!shape.fits(&s.model, &Component { family: "Panel".into(), ..first }));
 }
 
 #[test]

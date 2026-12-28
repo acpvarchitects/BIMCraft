@@ -237,13 +237,7 @@ impl Evaluation {
             return None;
         }
         // As `add_point_on` draws it: square onto the plane, in its axes (on a point's plane, at an offset in it).
-        let f = match plane {
-            WorkPlane::Plane(r) => Frame::from(planes.frame(r).ok()?),
-            WorkPlane::Point { point, plane } => match self.values.get(point.as_str()) {
-                Some(Evaluated::Point { frame }) => plane_of(*frame, *plane),
-                _ => return None,
-            },
-        };
+        let f = plane.frame(self, planes)?;
         let local = f.inverse_point(at);
         let p = f.point([local[0], local[1], 0.]);
         p.iter().all(|v| v.is_finite()).then_some(p)
@@ -354,7 +348,9 @@ impl Definition {
             })
             .max()
             .unwrap_or(0)
-            + 1
+            // A file may number a point u32::MAX (`check` asks only that the numbers differ and none is 0): the next is that
+            // number again, which `check` refuses as taken, and never wraps round to 0.
+            .saturating_add(1)
     }
 
     /// Point `id` made a placement point, numbered next as Revit numbers them: in the order they are made adaptive. It is

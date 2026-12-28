@@ -161,9 +161,18 @@ fn a_components_ghost_stands_in_the_3d_view_where_a_click_places_it() {
     h.state_mut().set_tool(Tool::Component);
     h.state_mut().component_angle = 30.0;
     h.run();
+    // Moved about, the crate is built once and only stood where the pointer is.
+    let mut built = None;
+    for p in [[2500.0, 4500.0, 500.0], [3500.0, 4200.0, 500.0], [3000.0, 4000.0, 500.0]] {
+        let at = h.state().screen3(p);
+        h.hover_at(at);
+        h.run();
+        let reach = h.state().place_preview.reach.get().expect("drawn");
+        assert!(reach.expand(2.0).contains(at), "the crate drawn, {reach:?}, from its point at the pointer {at:?}");
+        let builds = h.state().place_preview.shape_builds.get();
+        assert_eq!(*built.get_or_insert(builds), builds, "built once, not again as the pointer moves");
+    }
     let at = h.state().screen3([3000.0, 4000.0, 500.0]);
-    h.hover_at(at);
-    h.run();
     let ghost = h.state().place_preview.component.borrow().clone().expect("the component shown at the pointer");
     assert!(h.state().place_preview.painted.get() > 0, "see-through, on screen");
     click_at(&mut h, at);

@@ -240,12 +240,17 @@ A selected column or component, and the Column and Component tools' sketches, sh
 line or grid east, north, west and south (`Model::clearances`, which finds them in the core; `standing_dimensions` draws them); a typed one runs
 `move` by the difference along that way.
 In the 3D view the Component tool shows the component a click would place, see-through at the pointer, standing as the click would stand
-it on the face under the pointer: its level, its offset and the angle (`place_preview::component` and `place_preview::ghost` in the core,
-painted by `place_preview.rs` in the faint blue of the Door and Window tools' shadow, its faces filled and its folds drawn, so the two
-previews read alike), as Revit shows the family at the cursor before the click [unverified]. A work plane-based family that the click
-hosts on a face (Place on Face) or on a reference plane (Placement Plane) stands otherwise, and there no component shows yet. An
-adaptive family shows its next point and the instance stretched to the pointer, in a plan and in the 3D view
-([adaptive families](adaptive-families.md#placing-and-reshaping-instances)).
+it: on the face under the pointer at its level, its offset and the angle; a work plane-based family hosted on the face under the pointer
+(Place on Face) or on its Placement Plane. The click's own parameters build it (`BimApp::drawn_params`, `component_params`,
+`on_face_params`) through the `component` command's builder, taken onto its host as the engine takes the component the command made
+(`bimcraft_core::component_of`, `Model::settled`); `place_preview::Shape` builds the family once
+and places it as the pointer moves, and `place_preview.rs` paints it under the view's marks in the faint blue of the Door and Window tools'
+shadow (`orbit/openings.rs`), its faces filled and its creases drawn, so the two previews read alike, as Revit shows the family at the
+cursor before the click [unverified]. An adaptive family shows its next point and the instance stretched to the pointer, in a plan and in
+the 3D view ([adaptive families](adaptive-families.md#placing-and-reshaping-instances)). In the Family Editor, Create > Component shows the
+nested instance a click would place, in a plan or an elevation, on the view's work plane where the click would put it (`nested::on_plane`),
+drawn as the view draws one in the paste's accent, once for the draft, the family in hand, the view and the plane, and only moved as the
+pointer moves (`Views::nested_ghost`).
 A selected straight wall shows, besides its length, how far its centre line stands from the nearest parallel wall centre line or grid on
 each side, square to it from its middle (`Model::wall_clearances`; `wall_dimensions` draws them a little along it): a typed one moves the
 wall by the difference, the walls joined to it stretching (`move`).

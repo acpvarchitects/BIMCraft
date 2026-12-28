@@ -325,7 +325,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 
 | Revit | BIMCraft today | Status |
 |---|---|---|
-| Click points in order, preview under the cursor | click points, in a plan or in the 3D view; before each click the next point shows where it would go, and from the first click on the instance stretched to the pointer, the points not clicked at it (`place_preview`) | same, to try in Revit |
+| Click points in order, preview under the cursor | click points, in a plan or in the 3D view; before each click the next point shows where it would go, and the instance stretched to the pointer, the points not clicked at it (before the first click all of them) (`place_preview`) | same, to try in Revit |
 | Esc after k points places with k | Esc forgets the points | **differs** |
 | Clicks host on faces, edges, points, nodes | snaps to other instances' points; in the 3D view a click on a node shown puts the point on it (`hosts`), one on a face puts it there unhosted | differs: faces and edges don't host |
 | The order of the clicks sets which way an extrusion points (§1.9) | an extrusion keeps the side of its points' loop that the family gives it: clicked the other way round, a panel turns over | same, to try in Revit |

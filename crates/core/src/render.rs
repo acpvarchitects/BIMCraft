@@ -2256,6 +2256,17 @@ fn plan_shows_among(m: &Model, key: Guid, among: bool) -> Vec<P2> {
 /// An element that isn't in the model yet, drawn as a plan would draw it, its primitives owned
 /// by `id`: what a tool previews. Annotation, doors, windows, columns, components, stairs, ramps, railings, roofs and masses only.
 pub fn sketch(m: &Model, view: View, id: Id, e: &Element) -> Drawing {
+    let pieces = match e {
+        Element::Component(c) => m.component_pieces(c),
+        _ => Vec::new(),
+    };
+    sketch_with(m, view, id, e, &pieces)
+}
+
+/// [`sketch`] of `e` with a component's solids given, placed as [`Model::component_pieces`] places them (`pieces`, unread for
+/// anything else): what a preview that keeps a family's solids between frames draws again as the view pans or zooms, building
+/// the family no more (`place_preview::Shape::pieces`).
+pub fn sketch_with(m: &Model, view: View, id: Id, e: &Element, pieces: &[crate::family::Piece]) -> Drawing {
     let mut d = Drawing::new(view);
     d.owner = Some(id);
     // Annotation as big as the view it will be in draws it.
@@ -2293,7 +2304,7 @@ pub fn sketch(m: &Model, view: View, id: Id, e: &Element) -> Drawing {
             }
         }
         Element::Component(c) => {
-            component(&mut d, m, &m.component_pieces(c), false, |_, _, _| {});
+            component(&mut d, m, pieces, false, |_, _, _| {});
             for ([a, b], sub) in m.component_model_lines(c, Some(d.detail), true) {
                 d.sub(sub);
                 d.line(&[P2(a[0], a[1]), P2(b[0], b[1])], BY_CATEGORY, INK, false);

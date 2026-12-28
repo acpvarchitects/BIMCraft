@@ -29,25 +29,46 @@ impl BimApp {
         Some(d.next_number() - 1).filter(|n| *n > 0)
     }
 
-    /// Every adaptive instance's adaptive points in the project: what a click snaps to.
-    pub(crate) fn adaptive_snaps(m: &Model) -> Vec<[f64; 3]> {
+    /// The family and type the Component tool places chosen as `pair`, from the Type Selector or Type Properties while it is in
+    /// hand: the points clicked so far for an adaptive instance are the family's they were clicked for, so another family starts
+    /// its points again, as Escape does, and shows nothing kept of the one before; another type of the same family goes on
+    /// with them.
+    pub(crate) fn place_type(&mut self, pair: Option<(String, String)>) {
+        if pair.as_ref().map(|(f, _)| f) != self.component.as_ref().map(|(f, _)| f) {
+            self.adaptive_clicks.clear();
+            self.adaptive_hosts.clear();
+            self.place_preview.forget();
+        }
+        self.component = pair;
+    }
+
+    /// Every adaptive instance's adaptive points in the project, each with the instance it is of: what a click snaps to. The
+    /// Component tool's preview keeps them for the model (`PlacePreview::snaps`).
+    pub(crate) fn adaptive_snaps(m: &Model) -> Vec<(Id, [f64; 3])> {
         m.elements
-            .values()
-            .filter_map(|e| match e {
-                Element::Component(c) => Some(m.adaptive_points(c)),
+            .iter()
+            .filter_map(|(id, e)| match e {
+                Element::Component(c) => {
+                    let id = *id;
+                    Some(m.adaptive_points(c).into_iter().map(move |(_, f)| (id, f.origin)))
+                }
                 _ => None,
             })
             .flatten()
-            .map(|(_, f)| f.origin)
             .collect()
     }
 
     /// Another adaptive instance's point within reach of pixel `at` of plan `v`, the nearest: where a click there puts the next
     /// point, and where the Component tool shows it before the click.
     pub(crate) fn adaptive_near(m: &Model, v: &View, at: (f32, f32)) -> Option<[f64; 3]> {
-        Self::adaptive_snaps(m)
-            .into_iter()
-            .map(|p| (p, v.px(P2(p[0], p[1]))))
+        Self::adaptive_near_in(&Self::adaptive_snaps(m), v, at).map(|(_, p)| p)
+    }
+
+    /// Of `snaps` (`adaptive_snaps`), the point within reach of pixel `at` of plan `v`, the nearest, and the instance it is of.
+    pub(crate) fn adaptive_near_in(snaps: &[(Id, [f64; 3])], v: &View, at: (f32, f32)) -> Option<(Id, [f64; 3])> {
+        snaps
+            .iter()
+            .map(|(id, p)| ((*id, *p), v.px(P2(p[0], p[1]))))
             .map(|(p, q)| (p, (q.0 - at.0).hypot(q.1 - at.1)))
             .filter(|(_, d)| *d <= REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1))

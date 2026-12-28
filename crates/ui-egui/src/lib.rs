@@ -7890,7 +7890,17 @@ impl BimApp {
 
     /// A component placed with `params` (and its Placement Plane, for a work plane-based family placed in plan at height
     /// `z`): with Rotate after placement, it is selected and Rotate starts about its point.
-    pub(crate) fn place_component(&mut self, mut params: Value, z: f64) {
+    pub(crate) fn place_component(&mut self, params: Value, z: f64) {
+        match self.component_params(params, z) {
+            Ok(params) => self.place_made(params),
+            Err(text) => self.status = Status { text, error: true },
+        }
+    }
+
+    /// What [`place_component`](Self::place_component) runs `component` with for `params` and height `z`: a work plane-based
+    /// family hosted on the face under its point with Place on Face, or on the reference plane chosen as its Placement Plane;
+    /// else `params` as they are. Where Place on Face finds no face, what to say.
+    pub(crate) fn component_params(&self, mut params: Value, z: f64) -> Result<Value, String> {
         if self.placing_on_work_plane() && self.place_on_face {
             // On the face under the point: a ceiling plan's ceiling, a plan's floor or roof.
             let at = params["at"].as_array().and_then(|a| Some(P2(a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
@@ -7899,16 +7909,14 @@ impl BimApp {
             let Some((id, face)) = found else {
                 let text =
                     if ceiling { t("There's no ceiling here to place it on.") } else { t("There's no floor or roof here to place it on.") };
-                self.status = Status { text: text.into(), error: true };
-                return;
+                return Err(text.into());
             };
             params["host"] = json!({"face": {"element": id, "face": face.name()}});
             if let Some(o) = params.as_object_mut() {
                 o.remove("offset");
                 o.remove("level");
             }
-            self.place_made(params);
-            return;
+            return Ok(params);
         }
         if self.placing_on_work_plane()
             && let Some(g) = self.placement_plane.filter(|g| self.placement_planes().iter().any(|(p, _)| p == g))
@@ -7923,15 +7931,22 @@ impl BimApp {
                 o.remove("offset");
             }
         }
-        self.place_made(params);
+        Ok(params)
     }
 
     /// Place on Face in the 3D view: the component on face `face` of element `id`, at point `at` there.
     pub(crate) fn place_component_on_face(&mut self, id: Id, face: bimcraft_core::model::FaceRole, at: [f64; 3]) {
-        let Some((family, ty)) = self.placing() else { return };
-        let params = json!({"family": family, "type": ty, "at": at.map(|v| (v * 1e3).round() / 1e3 + 0.0),
-                            "angle": self.component_angle, "host": {"face": {"element": id, "face": face.name()}}});
-        self.place_made(params);
+        if let Some(params) = self.on_face_params(id, face, at) {
+            self.place_made(params);
+        }
+    }
+
+    /// What [`place_component_on_face`](Self::place_component_on_face) runs `component` with: the family's type hosted on
+    /// face `face` of element `id`, at point `at` there to the micron, turned as the tool turns it. None with no family to place.
+    pub(crate) fn on_face_params(&self, id: Id, face: bimcraft_core::model::FaceRole, at: [f64; 3]) -> Option<Value> {
+        let (family, ty) = self.placing()?;
+        Some(json!({"family": family, "type": ty, "at": at.map(|v| (v * 1e3).round() / 1e3 + 0.0),
+                    "angle": self.component_angle, "host": {"face": {"element": id, "face": face.name()}}}))
     }
 
     /// `component` run with `params`; with Rotate after placement, what it made is selected and Rotate starts about it.

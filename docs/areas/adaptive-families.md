@@ -166,7 +166,8 @@ Its tools:
   it under the cursor [unverified].
 - **Line**: clicks on points (or on the work plane, which places one) draw a chain through them; a click on the first point again
   closes it into a profile, Enter, Escape or a right click finish it open (`add_chain`). Before each click the point it would
-  take shows at the pointer the same way, and the line being drawn runs to it.
+  take shows at the pointer the same way (with Shift, held square to the point before), and the line being drawn runs to it,
+  not to the pointer.
 - **Make Adaptive** is a toggle, as Revit's: the points selected are made placement points, numbered next in the order they are
   made adaptive and oriented to their host (Revit orients a new one to the instance: [Orients to](#frame-convention)), so the
   points of a panel on a curved surface stand square to it each where it is; if all of them are adaptive already, they go back
@@ -278,13 +279,19 @@ on the level or, within 10 px, exactly on another adaptive instance's point; the
 adaptive point, numbered; a drag moves that point over the plan at its height (`adaptive_move`, one undo step), and the form
 follows.
 
-Before each click the next point shows where the click would put it, numbered as the points clicked are; from the first click
-on, the instance shows stretched to the pointer, every point not clicked yet standing at it, as Revit's preview follows the
-cursor [unverified]. The core builds it as `adaptive_place` would (`place_preview::adaptive`): a plan sketches it as it draws a
-component (`render::sketch`), the 3D view draws it see-through (`place_preview::ghost`), and the window works it out again only
-when the points, the view or the model change (`crates/ui-egui/src/place_preview.rs`). The point shown is the click's own
-choice, worked out by the same calls (in a plan another instance's point within reach, `BimApp::adaptive_near`, else
-`snap_point` at the level's height; in the 3D view the node, another instance's point, the face). Points that
+Before each click the next point shows where the click would put it, numbered as the points clicked are, and the instance
+shows stretched to the pointer, every point not clicked yet standing at it (before the first click all of them, so a one-point
+family stands there whole), as Revit's preview follows the cursor [unverified]. The core builds it as `adaptive_place` would
+(`place_preview::adaptive`): a plan sketches it as it draws a component (`render::sketch_with`), the 3D view draws it see-through,
+under the points clicked (`place_preview::Shape::ghost`). The point shown is the click's own choice, worked out by the same calls:
+in a plan another instance's point within reach (`BimApp::adaptive_near_in`), marked as a plan marks an endpoint snap and named,
+else the plan's snap at the level's height, shown as every placing tool shows it (`found`: its marker, guides and dwell); in the
+3D view the node, another instance's point (no point on the face is drawn beside it then), the face. What the window keeps
+between frames (`crates/ui-egui/src/place_preview.rs`): every adaptive instance's points, which a click snaps to, worked out once
+for each model (an edit or an undo makes another); the instance's solids, built again only when its points, family, type or
+parameters change (`place_preview::Shape`, keyed as `Model::shape_key` keys a component's geometry); a plan's sketch of them,
+drawn again when the view pans or zooms, from the solids kept. Another family chosen in the Type Selector or Type Properties
+while points are clicked starts its points again, as Escape does; another type of the same family keeps them. Points that
 coincide are normal: a shape they squash (the four-point panel's profile, a side of no length while its third and fourth points
 are both at the pointer) draws nothing until they part, and the points show alone.
 

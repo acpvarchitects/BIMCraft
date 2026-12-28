@@ -143,8 +143,8 @@ fn over_a_node_in_3d_the_next_point_shows_on_it_numbered_and_the_panel_follows_t
     h.state_mut().set_tool(Tool::Component);
     h.run();
     let g = grid(&h, surface);
-    for (k, (u, v)) in [(2, 3), (3, 3), (3, 4), (2, 4)].into_iter().enumerate() {
-        let node = g.point(u, v).unwrap();
+    let nodes = [(2, 3), (3, 3), (3, 4), (2, 4)].map(|(u, v)| g.point(u, v).unwrap());
+    for (k, node) in nodes.into_iter().enumerate() {
         let at = h.state().screen3(node);
         h.hover_at(at);
         h.run();
@@ -152,7 +152,27 @@ fn over_a_node_in_3d_the_next_point_shows_on_it_numbered_and_the_panel_follows_t
         assert_eq!(n, k as u32 + 1);
         assert!((0..3).all(|i| (shown[i] - node[i]).abs() < 1e-6), "point {n} shown at {shown:?}, its node at {node:?}");
         if k == 3 {
-            assert!(h.state().place_preview.painted.get() > 0, "the panel stretched to the pointer, see-through");
+            // The panel stretched to the pointer: on the three nodes clicked and the one under the pointer, drawn see-through
+            // over them, under the points clicked.
+            let c = h.state().place_preview.component.borrow().clone().expect("the panel shown");
+            let m = &h.state().session.model;
+            for (n, f) in m.adaptive_points(&c) {
+                let want = nodes[n as usize - 1];
+                assert!((0..3).all(|i| (f.origin[i] - want[i]).abs() < 1e-6), "point {n} of the panel shown at {:?}, not {want:?}", f.origin);
+            }
+            assert!(h.state().place_preview.painted.get() > 0, "see-through");
+            let reach = h.state().place_preview.reach.get().expect("drawn");
+            for node in nodes {
+                let s = h.state().screen3(node);
+                assert!(reach.expand(4.0).contains(s), "the panel drawn, {reach:?}, reaches its node at {s:?}");
+            }
+            let shapes = super::adaptive_modelling::painted_shapes(&h);
+            let shadow = crate::orbit::openings::SHADOW;
+            let fill = egui::Color32::from_rgba_unmultiplied(shadow.r(), shadow.g(), shadow.b(), crate::orbit::openings::SHADOW_ALPHA);
+            let ghost = shapes.iter().position(|s| matches!(s, egui::Shape::Mesh(m) if m.vertices.first().is_some_and(|v| v.color == fill)));
+            let first = h.state().screen3(nodes[0]);
+            let dot = shapes.iter().position(|s| matches!(s, egui::Shape::Circle(c) if c.radius == 4.0 && c.center.distance(first) < 0.5));
+            assert!(matches!((ghost, dot), (Some(g), Some(d)) if g < d), "the panel under the point clicked: {ghost:?}, {dot:?}");
         }
         click_at(&mut h, at);
     }
@@ -161,6 +181,117 @@ fn over_a_node_in_3d_the_next_point_shows_on_it_numbered_and_the_panel_follows_t
     h.hover_at(pos2(5., 5.));
     h.run();
     assert_eq!(h.state().place_preview.next.get(), None);
+}
+
+/// The 3D view looking north at the mass's south face from 30 degrees up, the ground before it in sight.
+fn facing_south(h: &mut Harness<BimApp>) {
+    let c = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera = Some(bimcraft_core::view3d::Camera {
+        azimuth: -90.,
+        elevation: 30.,
+        target: [3000., -1500., 2500.],
+        scale: f64::from(c.height) / 16_000.,
+        lens: None,
+        ..c
+    });
+    h.run();
+}
+
+/// What the 3D view shows a click of the Component tool would make: the next adaptive point and its number, and the instance.
+fn next_3d(h: &Harness<BimApp>) -> Option<([f64; 3], u32, bimcraft_core::model::Component)> {
+    let (at, n) = h.state().place_preview.next.get()?;
+    Some((at, n, h.state().place_preview.component.borrow().clone()?))
+}
+
+/// Whether the last frame drew a drawing tool's diamond (a point the click would take on a face) within 12 px of `at`.
+fn diamond_near(h: &Harness<BimApp>, at: egui::Pos2) -> bool {
+    super::adaptive_modelling::painted_shapes(h).iter().any(|s| match s {
+        egui::Shape::Path(p) if p.closed && p.points.len() == 4 => {
+            let mid = p.points.iter().fold(egui::Vec2::ZERO, |a, q| a + q.to_vec2()) / 4.0;
+            mid.to_pos2().distance(at) < 12.0 && p.points.iter().all(|q| (q.distance(mid.to_pos2()) - 6.0).abs() < 0.01)
+        }
+        _ => false,
+    })
+}
+
+#[test]
+fn in_3d_the_next_point_goes_on_a_face_without_nodes_or_on_the_lowest_levels_plane_and_the_panel_takes_the_level_shown() {
+    let (mut h, _) = tower();
+    press(&mut h, "Default 3D View");
+    facing_south(&mut h);
+    h.state_mut().component = Some(("Panel".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    let level = h.state().session.model.levels()[0].0;
+    // Two points on the mass's south face, where no surface is divided, and two on the ground before it, where nothing is.
+    let points = [[2000., 0., 3000.], [4000., 0., 3000.], [4000., -3000., 0.], [2000., -3000., 0.]];
+    let mut shown = Vec::new();
+    for (k, p) in points.into_iter().enumerate() {
+        let at = h.state().screen3(p);
+        h.hover_at(at);
+        h.run();
+        let (q, n, c) = next_3d(&h).unwrap_or_else(|| panic!("point {} shown before its click", k + 1));
+        assert_eq!(n, k as u32 + 1);
+        assert!((0..3).all(|i| (q[i] - p[i]).abs() < 60.), "point {n} shown at {q:?}, the pointer over {p:?}");
+        if p[2] == 0. {
+            assert!(q[2].abs() < 1e-9, "on the lowest level's plane: {q:?}");
+            assert_eq!(c.level, h.state().session.model.guid(level), "the instance on that level");
+        } else {
+            assert!(q[1].abs() < 1e-6, "on the face: {q:?}");
+        }
+        shown.push((q, c.level));
+        click_at(&mut h, at);
+    }
+    let m = &h.state().session.model;
+    let placed: Vec<_> = m.elements.values().filter_map(|e| if let Element::Component(c) = e { Some(c.clone()) } else { None }).collect();
+    assert_eq!(placed.len(), 1, "the fourth click places it: {}", h.state().status.text);
+    for ((n, f), (q, _)) in m.adaptive_points(&placed[0]).into_iter().zip(&shown) {
+        assert!((0..3).all(|i| (f.origin[i] - q[i]).abs() < 1e-6), "point {n} placed at {:?}, shown at {q:?}", f.origin);
+    }
+    assert_eq!(Some(placed[0].level), shown.last().map(|(_, l)| *l), "on the level shown");
+    // The next panel's first point over that one's third: on it, and no point on the ground drawn beside it.
+    let third = m.adaptive_points(&placed[0])[2].1.origin;
+    let pointer = h.state().screen3(third) + vec2(4., -3.);
+    h.hover_at(pointer);
+    h.run();
+    let (q, n, _) = next_3d(&h).expect("the next point shown");
+    assert_eq!((q, n), (third, 1), "on the other's point");
+    assert!(!diamond_near(&h, pointer), "no point on the face drawn beside it");
+    // Off it, on the ground: the point a drawing tool takes there.
+    let ground = h.state().screen3([1000., -2000., 0.]);
+    h.hover_at(ground);
+    h.run();
+    assert!(diamond_near(&h, ground), "the point on the ground drawn");
+}
+
+#[test]
+fn in_3d_a_one_point_family_stands_whole_at_the_pointer_before_its_click() {
+    let mut h = super::adaptive_modelling::placing_a_post("");
+    let mass = json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "height": 9000});
+    h.state_mut().session.execute("mass", &mass).unwrap();
+    press(&mut h, "Default 3D View");
+    facing_south(&mut h);
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    let p = [3000., -3000., 0.];
+    let at = h.state().screen3(p);
+    h.hover_at(at);
+    h.run();
+    let (q, n, c) = next_3d(&h).expect("its point shown");
+    assert_eq!((n, c.family.as_str()), (1, "Post"), "the post shown whole before its click");
+    assert!((0..2).all(|i| (q[i] - p[i]).abs() < 60.) && q[2].abs() < 1e-9, "{q:?}");
+    assert!(h.state().place_preview.painted.get() > 0, "see-through");
+    let reach = h.state().place_preview.reach.get().expect("drawn");
+    for corner in [[q[0] - 200., q[1] - 200., 0.], [q[0] + 200., q[1] + 200., 1000.]] {
+        let s = h.state().screen3(corner);
+        assert!(reach.expand(2.0).contains(s), "the post drawn, {reach:?}, reaches its corner {corner:?} at {s:?}");
+    }
+    click_at(&mut h, at);
+    let m = &h.state().session.model;
+    let placed: Vec<_> = m.elements.values().filter_map(|e| if let Element::Component(c) = e { Some(c.clone()) } else { None }).collect();
+    assert_eq!(placed.len(), 1, "its one click places it: {}", h.state().status.text);
+    let point = m.adaptive_points(&placed[0])[0].1.origin;
+    assert!((0..3).all(|i| (point[i] - q[i]).abs() < 1e-6), "placed at {point:?}, shown at {q:?}");
 }
 
 #[test]

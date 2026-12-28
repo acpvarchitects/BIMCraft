@@ -304,6 +304,13 @@ pub(crate) struct Views {
     /// A paste following the pointer: the copies' strokes in the view and those that hold it, and what they were drawn for
     /// (the draft, the clipboard, the view): drawn again only when one of those changes, not as the pointer moves.
     pub(crate) paste_ghost: Option<(u64, PasteGhost)>,
+    /// Create > Component's instance before the click: its strokes in the view (mm) as they stand with it at a view point, that
+    /// point, and what they were drawn for (the draft, the family and type in hand, the view, the work plane): drawn again only
+    /// when one of those changes; the pointer only moves them.
+    pub(crate) nested_ghost: Option<(u64, (P2, Vec<[P2; 2]>))>,
+    /// Where that instance would stand this frame, as a click would place it: on the work plane, its point on it and its offset
+    /// from it (`nested::on_plane`). None while nothing is shown.
+    pub(crate) nested_shown: Option<(PlaneRef, (f64, f64), f64)>,
     /// How many times a cache above was worked out: what a test reads to see it kept as the pointer moves.
     #[cfg(test)]
     pub(crate) cache_builds: u32,
@@ -2361,6 +2368,57 @@ impl FamilyEditor {
                     painter.line_segment([screen(at_view(*p) + d), screen(at_view(*q) + d)], stroke);
                 }
             }
+        }
+        // Create > Component (T6a) before the click: the instance where a click would place it on the view's work plane
+        // (`nested::on_plane`, as the click asks), drawn as the view draws a nested instance, in the paste's accent.
+        self.views.nested_shown = None;
+        // A click places it only when no other tool of the view's has it first (the order the click asks them in, below).
+        let component_click = self.views.pasting.is_none()
+            && self.views.picking.is_none()
+            && self.views.pivoting.is_none()
+            && self.views.modify.is_none()
+            && self.views.measuring.is_none()
+            && self.views.cutting.is_none()
+            && self.views.drawing.is_none();
+        if editable
+            && component_click
+            && let (Some((name, ty)), Some(h), Some(f)) = (self.placing.clone(), response.hover_pos(), family.as_ref())
+            && let host = self.views.work_plane()
+            && let q = at_view(h)
+            && let Some((at, offset)) = bimcraft_core::family::nested::on_plane(f, &host, c.staged.from_view(which, q))
+        {
+            // Drawn once for the draft, the family in hand, the view and the plane, its origin at the pointer: as the pointer
+            // moves, the instance and its strokes move with it.
+            let view_now = (which, view.scale, view.cx, view.cy, view.width, view.height, view.angle, pane.min, self.views.detail);
+            let key = key_of(&[f, &name, &ty], &[&values, &view_now, &host]);
+            let (from, edges) = match self.views.nested_ghost.take() {
+                Some((k, kept)) if k == key => kept,
+                _ => {
+                    let mut trial = f.clone();
+                    trial.nested_instances.push(bimcraft_core::family::NestedInstance {
+                        family: name,
+                        type_name: ty,
+                        host,
+                        at: [bimcraft_core::family::Expr::Number(at.0), bimcraft_core::family::Expr::Number(at.1)],
+                        offset: bimcraft_core::family::Expr::Number(offset),
+                        ..Default::default()
+                    });
+                    let last = fv::Part::Nested(trial.nested_instances.len() - 1);
+                    let edges = fv::draft_outline_edges(&trial, &values, &c.staged, which, last).into_iter().map(|(a, b)| [a, b]).collect();
+                    #[cfg(test)]
+                    {
+                        self.views.cache_builds += 1;
+                    }
+                    (q, edges)
+                }
+            };
+            let d = q - from;
+            let stroke = Stroke::new(1.5, crate::style::canvas_pal().accent.gamma_multiply(0.8));
+            for [a, b] in &edges {
+                painter.line_segment([screen(*a + d), screen(*b + d)], stroke);
+            }
+            self.views.nested_ghost = Some((key, (from, edges)));
+            self.views.nested_shown = Some((host, (at.0, at.1), offset));
         }
         let chosen = self.selected_line().or_else(|| self.selected_plane());
         let turning = match self.views.grip {
