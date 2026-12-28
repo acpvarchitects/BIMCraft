@@ -12,6 +12,16 @@ use crate::geom::{P2, SelectBox};
 use crate::view3d::{P3, add, dot, mul, sub};
 use std::collections::BTreeSet;
 
+/// `placement` with each frame and binding under the number `to` gives its number, those it gives none left out.
+fn renumber(placement: &Placement, to: impl Fn(u32) -> Option<u32>) -> Placement {
+    Placement {
+        frames: placement.frames.iter().filter_map(|(k, f)| Some((to(*k)?, *f))).collect(),
+        context: placement.context.clone(),
+        bindings: placement.bindings.iter().filter_map(|(k, b)| Some((to(*k)?, b.clone()))).collect(),
+        handles: placement.handles.clone(),
+    }
+}
+
 /// What the pointer is over in a picture of an evaluation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Picked {
@@ -363,7 +373,7 @@ impl Definition {
     }
 
     /// Takes point `id`'s number away, if it is a placement point, closing up the numbers after it and the test placement's
-    /// frames; the number it had.
+    /// frames and bindings; the number it had.
     fn unnumber(&mut self, id: &str) -> Result<Option<u32>, String> {
         let node = self.nodes.iter().find(|n| n.id == id).ok_or_else(|| format!("No element `{id}`"))?;
         let Operation::Point { host: Host::Adaptive { number, .. }, .. } = node.operation else { return Ok(None) };
@@ -374,11 +384,11 @@ impl Definition {
                 *k -= 1;
             }
         }
-        self.preview.frames = std::mem::take(&mut self.preview.frames)
-            .into_iter()
-            .filter(|(k, _)| *k != number)
-            .map(|(k, f)| (if k > number { k - 1 } else { k }, f))
-            .collect();
+        self.preview = renumber(&self.preview, |k| match k.cmp(&number) {
+            std::cmp::Ordering::Less => Some(k),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(k - 1),
+        });
         Ok(Some(number))
     }
 
@@ -410,7 +420,7 @@ impl Definition {
     }
 
     /// Placement point `id` numbered `number`, as typing it in Revit does: the point that had it takes `id`'s, the two
-    /// swapping (with their frames in the test placement). Numbers run 1 to the number of placement points.
+    /// swapping (with their frames and bindings in the test placement). Numbers run 1 to the number of placement points.
     pub fn set_number(&mut self, id: &str, number: u32) -> Result<(), String> {
         let from = self.number(id).ok_or_else(|| format!("`{id}` is not a placement point"))?;
         let count = self.next_number() - 1;
@@ -426,13 +436,15 @@ impl Definition {
                 }
             }
         }
-        let (a, b) = (self.preview.frames.remove(&from), self.preview.frames.remove(&number));
-        if let Some(f) = a {
-            self.preview.frames.insert(number, f);
-        }
-        if let Some(f) = b {
-            self.preview.frames.insert(from, f);
-        }
+        self.preview = renumber(&self.preview, |k| {
+            Some(if k == from {
+                number
+            } else if k == number {
+                from
+            } else {
+                k
+            })
+        });
         Ok(())
     }
 

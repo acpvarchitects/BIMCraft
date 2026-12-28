@@ -255,3 +255,21 @@ fn the_pointer_is_over_points_then_lines_then_forms_each_nearest_first() {
     assert_eq!(r.pick_all(&plan, (500., -400.)), [Picked::Form(upper), Picked::Form(form)]);
     assert!(r.pick_all(&plan, (3000., 3000.)).is_empty());
 }
+
+#[test]
+fn a_point_renumbered_or_unnumbered_takes_its_test_frame_and_its_binding_with_it() {
+    let bound = |n: u128| ContextHost { component: crate::ids::Guid::from_u128(n), host: Host::Frame { point: "p".into() } };
+    // Drawn 3, 1, 2, 4: p[2] is number 1, p[0] number 2, p[1] number 3, p[3] number 4.
+    let (mut d, p, ..) = drawn();
+    d.preview.frames = [(1, Frame::at([1000., 800., 500.])), (3, Frame::at([1000., 0., 300.]))].into();
+    d.preview.bindings = [(1, bound(1)), (3, bound(3))].into();
+    d.set_number(&p[2], 3).unwrap();
+    assert_eq!((d.number(&p[2]), d.number(&p[1])), (Some(3), Some(1)));
+    assert_eq!(d.preview.frames[&3].origin, [1000., 800., 500.], "the frame goes with p[2]");
+    assert_eq!(d.preview.bindings, [(3, bound(1)), (1, bound(3))].into(), "and so does what it was captured from");
+    // p[0], number 2, made a reference point: 3 and 4 close up, with their frames and bindings.
+    d.set_point_type(&p[0], PointType::Reference).unwrap();
+    assert_eq!(d.number(&p[2]), Some(2));
+    assert_eq!(d.preview.frames[&2].origin, [1000., 800., 500.]);
+    assert_eq!(d.preview.bindings, [(2, bound(1)), (1, bound(3))].into());
+}
