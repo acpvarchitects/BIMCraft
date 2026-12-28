@@ -25,6 +25,28 @@ rectangles becomes one choice among several:
 - lozenges;
 - and others of the same kind.
 
+Those are his examples, not the list: he asked us to add what is missing, hexagons for one. The list we propose, each named
+by its cell, for him to cut or extend:
+
+| Tessellation | A cell | Nodes of a cell |
+|---|---|---|
+| Rectangles (today's) | a rectangle of the grid | 4 |
+| Rectangles, every other one | the same, alternate cells left empty or given a second panel | 4 |
+| Bond, half step | a rectangle, each course shifted by half a cell | 4, and 2 more where the courses above and below meet its sides |
+| Bond, third step (and quarter) | the same, shifted by a third (a quarter) | as above |
+| Lozenges (diagrid) | a rhombus standing on a corner | 4 |
+| Triangles, one diagonal | half a rectangle, every diagonal the same way | 3 |
+| Triangles, alternating | half a rectangle, the diagonals alternating (a diamond pattern) | 3 |
+| Triangles in rows | near-equilateral triangles, each row shifted by half | 3 |
+| Hexagons | a hexagon, honeycomb | 6 |
+| Octagons and squares | an octagon, with a small square in each gap | 8, and 4 |
+| Chevrons (zigzag) | a parallelogram, leaning the other way in each course | 4 |
+| Herringbone | a rectangle two or three cells long, turned a quarter each time | 4, and more where neighbours meet its sides |
+
+Two things follow from the list. Some tessellations have **two cell shapes** (octagons and squares), so they take two panel
+families. And in a bond a neighbour's corner lands **partway along a side**: whether that is a node of the cell is question 1
+below.
+
 A tessellation says where the nodes are and which nodes make a cell. The counts and spacing a divided surface has today stay
 its own; the tessellation is what the lines between them do.
 
@@ -81,7 +103,8 @@ optional fields an older version skips, or asks for a format step.
 
 For Cristiano, when the work starts:
 
-1. Which tessellations come first, and for each bond its shift (half, third, …)? Are triangles and hexagons among the others?
+1. Of the list in section 1, which come first, and is anything missing or not wanted? In a bond or a herringbone, is the place
+   where a neighbour's corner meets a side a fixed point of the panel (six points for a half-step brick) or not (four)?
 2. Is a panel family made for one cell shape (four nodes for a rectangle or a lozenge, six for a hexagon, …) and usable on
    every tessellation with that shape, or for one tessellation only?
 3. The two lines of section 2 marked as still ours: are they right?
