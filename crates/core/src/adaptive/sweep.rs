@@ -211,7 +211,7 @@ pub(super) fn axes_named(stations: &[(P3, P3)], closed: bool, rail: Option<&str>
         let prev = if k > 0 { Some(k - 1) } else { closed.then_some(n - 1) };
         let next = if k + 1 < n { Some(k + 1) } else { closed.then_some(0) };
         let towards = |q: usize| unit(sub(p, stations[q].0)).map_err(|_| fault("has a zero-length segment", k));
-        let d0 = prev.map(&towards).transpose()?;
+        let d0 = prev.map(towards).transpose()?;
         let d1 = next.map(|q| towards(q).map(|d| mul(d, -1.))).transpose()?;
         let (along, across_turn, wider) = match (d0, d1) {
             (Some(a), Some(b)) => {
