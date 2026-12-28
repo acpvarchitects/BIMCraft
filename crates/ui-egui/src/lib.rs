@@ -1775,7 +1775,8 @@ fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, 
     r.on_hover_text(tip)
 }
 
-/// A small ribbon button: an icon alone, as in Revit's Modify panel; its name in its tooltip.
+/// A small ribbon button: an icon alone, as in Revit's Modify panel; its name in its tooltip. In a Draw panel's gallery
+/// ([`ribbon::gallery`]) it is as high as a stacked button.
 pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str) -> Response {
     if ribbon::left_out(label) {
         return ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
@@ -1789,7 +1790,9 @@ pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, t
     }
     let (label, tip) = (t(label), t(tip));
     let tip = crate::shortcuts::tip_with_shortcuts(name, tip);
-    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 25.0), Sense::click());
+    // In a Draw panel's gallery as high as the stacked buttons beside it, with their icon's size and corners (`ribbon::gallery`).
+    let (high, side, corner) = if ribbon::in_gallery() { (ribbon::GALLERY_ROW, 14.0, 3.0) } else { (25.0, 19.0, 6.0) };
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, high), Sense::click());
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(WidgetType::Button, enabled, active, label));
     let (fill, stroke, ink) = match (active, r.hovered() && enabled) {
@@ -1798,8 +1801,8 @@ pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, t
         (false, false) => (Color32::TRANSPARENT, Stroke::NONE, if enabled { pal().icon } else { pal().icon.gamma_multiply(0.35) }),
     };
     let stroke = if r.has_focus() { style::focus_ring() } else { stroke };
-    ui.painter().rect(rect, 6.0, fill, stroke, StrokeKind::Inside);
-    icons::paint(ui.painter(), icon, Rect::from_center_size(rect.center(), vec2(19.0, 19.0)), ink);
+    ui.painter().rect(rect, corner, fill, stroke, StrokeKind::Inside);
+    icons::paint(ui.painter(), icon, Rect::from_center_size(rect.center(), vec2(side, side)), ink);
     if ribbon::editing_tools() {
         return edit_tool(ui, r, rect, name);
     }

@@ -8721,6 +8721,7 @@ mod fly;
 mod highlight3d;
 mod industrial_doors;
 mod nested_families;
+mod options_card_shift;
 mod plan_window;
 mod preview_visibility;
 mod select_instances;

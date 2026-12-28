@@ -2093,7 +2093,10 @@ impl BimApp {
                     }
                 }
             });
-            ui.vertical(|ui| {
+            // The gallery's rows as high as stacked buttons (`ribbon::gallery`): the panel no higher than a big button, so the
+            // ribbon keeps its height and the view never moves as the sketch's tab comes and goes, or as Axis Line takes the
+            // gallery down to one row.
+            ribbon::gallery(ui, |ui| {
                 let mut shapes: Vec<Shape> = if s.axis_tool { vec![Shape::Line] } else { GALLERY.to_vec() };
                 shapes.push(Shape::PickLines);
                 for row in shapes.chunks(4) {
