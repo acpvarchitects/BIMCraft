@@ -2616,16 +2616,25 @@ impl BimApp {
         // What Cut Geometry's second pick can take is worked out again on the model this makes.
         self.cut_candidates = None;
         let params = &self.in_ceiling(id, params);
+        let steps = matches!(id, "undo" | "redo");
+        let held = if steps { self.type_in_hand() } else { None };
         let result = match &mut self.cowork {
             Some(cowork::Live::Guest(joined)) => joined.exec(&mut self.session, id, params),
             _ => self.session.execute(id, params),
         };
-        if let (Err(e), true) = (&result, matches!(id, "undo" | "redo")) {
+        if let (Err(e), true) = (&result, steps) {
             self.light_refused(e);
         }
         // A mark names what stood when it was made: undo or redo can take that away or move it.
-        if matches!(id, "undo" | "redo") && result.is_ok() {
+        if steps && result.is_ok() {
             self.canvas.guides_reset();
+        }
+        // The family or type being placed went with the step (the load that started its placement undone): its placement ends,
+        // rather than going on with another nobody chose.
+        if let (Some((family, ty)), true) = (held, result.is_ok())
+            && !self.session.model.families.get(&family).is_some_and(|f| f.types.contains_key(&ty))
+        {
+            self.set_tool(Tool::Modify);
         }
         // A change that would break a group from inside: the window asks what to do (Ungroup, Create New Type, Cancel).
         if let Err(e) = &result {
@@ -8544,6 +8553,21 @@ impl BimApp {
             .clone()
             .filter(|(f, t)| m.families.get(f).is_some_and(|f| fits(f) && f.types.contains_key(t)))
             .or_else(|| m.families.iter().filter(|(_, f)| fits(f)).find_map(|(n, f)| f.types.keys().next().map(|t| (n.clone(), t.clone()))))
+    }
+
+    /// The family and type the tool in hand places: the Component tool's, a fixture tool's, or Door's or Window's when it is a
+    /// family's.
+    fn type_in_hand(&self) -> Option<(String, String)> {
+        let opening = |category| {
+            let (family, ty) = self.opening_pick(category);
+            family.zip(ty)
+        };
+        match self.tool {
+            Tool::Component | Tool::Fixture(_) => self.placing(),
+            Tool::Door => opening("door"),
+            Tool::Window => opening("window"),
+            _ => None,
+        }
     }
 
     /// The annotation family and type the Symbol tool places, when what it picked is one.

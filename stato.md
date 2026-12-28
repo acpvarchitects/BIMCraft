@@ -4,7 +4,10 @@ Aggiornato: 2026-12-28. Locale: niente push, niente PR.
 **Fatto (`a695c1435`):** Load into Project porta davanti il progetto e comincia a piazzare la famiglia nuova; con «and Close»
 chiude anche il documento; dove un clic non la piazza, la mostra nel Project Browser; un rifiuto si legge sopra la vista;
 Save As dà alla famiglia il nome del file e il caricamento la aggiunge accanto a quella di partenza (deciso da Emiliano).
-Prova: `tests/family_load_into_project.rs` (17 test); 883 test della finestra passati, clippy e fmt puliti.
+Dopo una revisione a contesto pulito (4 problemi confermati, corretti): Save, Save As e Favorites di una famiglia non del
+progetto scrivono solo quella, anche se il progetto ne ha una con lo stesso nome; un rifiuto sparisce quando la famiglia è
+corretta o salvata; annullare il caricamento chiude il piazzamento.
+Prova: `tests/family_load_into_project.rs` (23 test); 942 test della finestra passati, clippy e fmt puliti.
 **Aperto:** **da provare** nel programma; tutta la suite del workspace non rifatta; Make Family Adaptive lascia nella famiglia
 la scatola di partenza, che resta all'origine del progetto (trovato, non corretto).
 

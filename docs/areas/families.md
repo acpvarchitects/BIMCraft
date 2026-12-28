@@ -187,7 +187,8 @@ forward at the project's tab the document was opened from (one made or opened ov
 over Family1, at that one's), else the project's last, and leaves the document open and clean behind it; Load into Project
 and Close does the same and closes the document. A family the project hadn't is then placed at once with
 its first type, as from the Project Browser: Modify | Place Component (an adaptive family's points clicked in number order),
-or Place Door or Place Window for a door's or a window's; Escape ends it. Where no click would place it (an annotation in the
+or Place Door or Place Window for a door's or a window's; Escape ends it, and so does the project's Undo of the load, which
+takes the family being placed away (`BimApp::exec`). Where no click would place it (an annotation in the
 3D view, a model's family on a sheet, any in a section, an elevation or a schedule, or in the middle of the project's sketch),
 no tool starts and the Project Browser, opened if it was closed, shows it among the families. An overwrite,
 a load that changes nothing and a renamed family bring the project forward placing nothing; the test placement's Place
@@ -196,7 +197,8 @@ brought forward while the question was open stays in front (`BimApp::loaded_into
 the project (File > New, Open, Close or quitting asked about it, and Load into Project and Close was the answer) loads the
 family and places nothing: the project's own question follows. Revit says nothing else on a load:
 the project in front, and the placement, are the cue. Why a load was refused (the `family` command's words, or that a family
-needs a name) is said where it is seen, once: over the document's view, adaptive or not, until the draft changes; never only
+needs a name) is said where it is seen, once: over the document's view, adaptive or not, until the draft changes, is saved or
+is loaded, as why a Save or Add to Favorites was refused is; never only
 at the foot of a palette, as an adaptive family's Properties had it. Edit Family on a family whose document is open, or opening
 a file that is, brings that document forward: a family is never open twice. A new blank family is "Family1", "Family2" and so
 on. A nested family's document (Edit Family in a family) reads Load into Family; it loads into the document it came from. A
@@ -207,7 +209,9 @@ saved from a family tab. Save writes to the document's file once it has one (ope
 `FamilyDoc::path`) and asks otherwise; Save As always asks, and names the family after the file it is saved to, as Revit's family
 is named by its file: saved as PALO.bimf, the document and what Load into Project loads are PALO (in its history too, so the
 name is no step of its own). A family the project has of the file's name is put aside only in Save As's own session, never in
-the project's. Saved under another name than the project's family it was opened from, the document is another family, as
+the project's. A document that isn't a family of the project's (new, opened from a file, or saved under another name) is saved
+as it stands, on Save, Save As and Add to Favorites: nothing of a family of its name the project has goes into the file
+(`saving_session`). Saved under another name than the project's family it was opened from, the document is another family, as
 Revit's Save As makes it: no longer that one, nor its instance's, so Load into Project loads it beside it, and it stays as it was
 (`FamilyEditor::saved_as_named`); a new Family name typed in Properties still renames the project's family on load. Either
 leaves the document clean. Find (Ctrl+K) on a family tab lists the document's own commands

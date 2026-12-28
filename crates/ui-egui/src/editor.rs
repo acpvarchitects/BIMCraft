@@ -1094,8 +1094,7 @@ impl FamilyEditor {
         self.replay.map(|(_, project, _)| project).unwrap_or_default()
     }
 
-    /// Why it can't be made, if something said so.
-    /// What Load into Project was refused for, while the draft is as it was then, else why it can't be tried.
+    /// What a load or a save was refused for, while the draft is as it was then, else why it can't be tried.
     pub(crate) fn problem(&self) -> Option<&str> {
         self.document.refused.as_deref().or(self.problem.as_deref())
     }
@@ -2060,7 +2059,7 @@ impl BimApp {
                         ed.replay = None;
                     }
                 }
-                Err(e) => ed.problem = Some(e.to_string()),
+                Err(e) => ed.document.refused = Some(e.to_string()),
             }
         }
         if load {
@@ -2072,8 +2071,7 @@ impl BimApp {
         // Save and Favorites use a private Session: neither implicitly loads the draft into the project.
         if save || favorite {
             let prepared = ed.command(&base).and_then(|p| {
-                let mut draft = Session::new();
-                draft.model = Arc::clone(&base);
+                let mut draft = saving_session(&base, ed.original.is_some());
                 draft.execute("family", &p)?;
                 Ok(draft)
             });
@@ -2106,11 +2104,11 @@ impl BimApp {
                                 ed.saved_as(saved);
                                 self.status = Status { text: tf("Saved {} to your Favorites", &[&name]), error: false }
                             }
-                            Err(e) => ed.problem = Some(e),
+                            Err(e) => ed.document.refused = Some(e),
                         }
                     }
                 }
-                Err(e) => ed.problem = Some(e),
+                Err(e) => ed.document.refused = Some(e),
             }
         }
         // Made the project's: Load into Project does it, and so does placing the test frames, which places the family's. A
@@ -2144,6 +2142,22 @@ impl BimApp {
             self.ask_close_family(doc, tabs::Then::Nothing);
         }
     }
+}
+
+/// The session of its own a family document is saved from, which never touches project `base`. A family of the project's
+/// (`projects`) is changed there as the project has it. Any other, new or opened from a file, is defined whole, in a session
+/// with the project's materials and pictures but none of its families: one of the same name the project has would lend it the
+/// types, symbols and points it hasn't.
+fn saving_session(base: &Arc<Model>, projects: bool) -> Session {
+    let mut draft = Session::new();
+    if projects {
+        draft.model = Arc::clone(base);
+    } else {
+        let m = draft.model_mut();
+        m.families.clear();
+        m.preview_library(base);
+    }
+    draft
 }
 
 /// Family `name` of session `draft` saved to file `path` under the file's name, as Revit's family is named by its file: saved

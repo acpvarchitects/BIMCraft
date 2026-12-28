@@ -642,6 +642,173 @@ fn a_projects_family_saved_as_another_file_is_another_family_and_loads_beside_th
     assert_eq!(defined(&h, "Reload"), was, "the project's Reload is as it was, under its name");
 }
 
+/// PALO in the project, with two types and a symbolic line the families saved under its name here haven't.
+fn project_with_palo(h: &mut Harness<BimApp>) -> Value {
+    let made = h.state_mut().run(
+        "family",
+        json!({"name":"PALO","parameters":[{"name":"Width","kind":"length","value":100}],"types":{"A":{"Width":150},"B":{"Width":300}},
+               "forms":[{"profile":[[0,0],["Width",0],["Width",20],[0,20]],"to":50}],
+               "symbols":[{"line":[[0,0],[100,100]]}]}),
+    );
+    assert!(made.is_some(), "{}", h.state().status.text);
+    h.run();
+    let palo = defined(h, "PALO").expect("the project's PALO");
+    assert_eq!(palo["symbols"].as_array().map(Vec::len), Some(1), "PALO has its symbolic line: {palo}");
+    palo
+}
+
+/// The family file `name` in `dir` holds: its name, its types' names, and how many forms and symbols it has.
+fn held(dir: &std::path::Path, name: &str) -> (String, Vec<String>, usize, usize) {
+    let file = dir.join(bimcraft_core::files::file_name(name, bimcraft_core::files::FAMILY));
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let count = |k: &str| v[k].as_array().map_or(0, Vec::len);
+    let types = v["types"].as_object().map(|t| t.keys().cloned().collect()).unwrap_or_default();
+    (v["name"].as_str().unwrap_or_default().to_string(), types, count("forms"), count("symbols"))
+}
+
+/// A new family saved under the name of one the project has: the file holds the document's family alone, on Save As, on every
+/// Save after it and in the Favorites; the project's is as it was; and Load into Project asks, as for any family it has.
+#[test]
+fn a_new_family_saved_under_a_name_the_project_has_is_saved_whole_and_leaves_the_projects_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = project();
+    h.state_mut().favorites_path = Some(dir.path().join("favorites.json"));
+    let palo = project_with_palo(&mut h);
+    let (_, first) = new_generic(&mut h);
+    let forms = h.state().active_family().unwrap().draft_family().unwrap().forms.len();
+    let want = ("PALO".to_string(), vec![first.clone()], forms, 0);
+    save_family_as(&mut h, dir.path(), "PALO");
+    assert_eq!(held(dir.path(), "PALO"), want, "Save As: the document's family");
+    // Edited and saved to the same file.
+    h.state_mut().active_family_mut().unwrap().set_formula("Width", "Depth + 1");
+    h.run();
+    assert!(h.state().active_family().unwrap().unsaved(), "an edit to save");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run();
+    let ed = h.state().active_family().unwrap();
+    assert!(!ed.unsaved(), "saved: {:?}, {}", ed.problem(), h.state().status.text);
+    assert_eq!(held(dir.path(), "PALO"), want, "Save: the document's family, nothing of the project's");
+    let text = std::fs::read_to_string(dir.path().join(bimcraft_core::files::file_name("PALO", bimcraft_core::files::FAMILY))).unwrap();
+    assert!(text.contains("Depth + 1"), "with the edit");
+    // Add to Favorites keeps the same family.
+    h.state_mut().active_family_mut().unwrap().ask.favorite = true;
+    h.run();
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("favorites.json")).unwrap()).unwrap();
+    let kept = &kept["families"]["PALO"]["family"];
+    let types: Vec<String> = kept["types"].as_object().expect("PALO in the Favorites").keys().cloned().collect();
+    assert_eq!((types, kept["symbols"].as_array().map_or(0, Vec::len)), (vec![first], 0), "the Favorites' too");
+    assert_eq!(defined(&h, "PALO"), Some(palo.clone()), "the project's PALO is as it was");
+    press(&mut h, "Load into Project");
+    assert!(h.query_by_label(EXISTS).is_some(), "the project has PALO otherwise: Family Already Exists asks");
+    assert_eq!(defined(&h, "PALO"), Some(palo), "and nothing is loaded before the answer");
+}
+
+/// A family of the project's saved under the name of another it has: the file holds the document's, and neither changes.
+#[test]
+fn a_projects_family_saved_under_the_name_of_another_leaves_both_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = project();
+    let palo = project_with_palo(&mut h);
+    let made = h.state_mut().run(
+        "family",
+        json!({"name":"Reload","parameters":[{"name":"Width","kind":"length","value":100}],"types":{"R":{}},
+        "forms":[{"profile":[[0,0],["Width",0],["Width",20]],"to":50}]}),
+    );
+    assert!(made.is_some(), "{}", h.state().status.text);
+    let reload = defined(&h, "Reload");
+    h.state_mut().edit_family("Reload");
+    h.run();
+    let want = ("PALO".to_string(), vec!["R".to_string()], 1, 0);
+    save_family_as(&mut h, dir.path(), "PALO");
+    assert_eq!(held(dir.path(), "PALO"), want);
+    h.state_mut().active_family_mut().unwrap().set_formula("Width", "60 + 60");
+    h.run();
+    assert!(h.state().active_family().unwrap().unsaved(), "an edit to save");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run();
+    assert!(!h.state().active_family().unwrap().unsaved(), "saved");
+    assert_eq!(held(dir.path(), "PALO"), want, "saved again: the document's alone");
+    assert_eq!((defined(&h, "PALO"), defined(&h, "Reload")), (Some(palo), reload), "the project's two are as they were");
+    press(&mut h, "Load into Project");
+    assert!(h.query_by_label(EXISTS).is_some(), "Family Already Exists asks about PALO");
+}
+
+/// An adaptive family saved as PALO, then its name cleared and Ctrl+S pressed: refused, and said over the view.
+fn save_refused(h: &mut Harness<BimApp>, dir: &std::path::Path) {
+    new_generic(h);
+    make_family_adaptive(h);
+    save_family_as(h, dir, "PALO");
+    h.get_by_label("Family name").focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    h.run();
+    h.get_by_label("Close Family").focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run();
+    refusal_seen(h, "needs a name");
+}
+
+/// Why an adaptive family wasn't saved goes once the draft is mended, as why it wasn't loaded does.
+#[test]
+fn a_refused_save_of_an_adaptive_family_is_said_until_the_draft_is_mended() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = project();
+    save_refused(&mut h, dir.path());
+    type_into(&mut h, "Family name", "PALO 2");
+    h.get_by_label("Close Family").focus();
+    h.run();
+    assert_eq!(said_at(&h, "needs a name"), [], "mended: no longer said");
+}
+
+/// Mended and saved with the name's field still typed in: the save going in takes away what the last one was refused for.
+#[test]
+fn a_save_that_goes_in_takes_away_why_the_last_was_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = project();
+    save_refused(&mut h, dir.path());
+    type_into(&mut h, "Family name", "PALO 2");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run();
+    assert_eq!(held(dir.path(), "PALO").0, "PALO 2", "saved");
+    assert_eq!(said_at(&h, "needs a name"), [], "no longer said");
+}
+
+/// Undo of the load whose family is being placed: the family goes, and its placement ends with it, rather than going on with
+/// another family nobody chose.
+#[test]
+fn undoing_the_load_of_the_family_being_placed_ends_its_placement() {
+    for (kind, tool, at) in [("Generic", Tool::Component, P2(2000.0, 1000.0)), ("Door", Tool::Door, P2(4000.0, 0.0))] {
+        let mut h = app(BOX);
+        h.set_size(vec2(1800., 1000.));
+        h.run();
+        new_family_of(&mut h, kind);
+        let name = h.state().active_family().expect("the family's document").title().to_string();
+        press(&mut h, "Load into Project and Close");
+        assert_eq!(h.state().tool, tool, "{kind}: being placed");
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert!(!families(&h).contains(&name), "{kind}: the load undone");
+        assert_eq!(h.state().tool, Tool::Modify, "{kind}: its placement ended");
+        click(&mut h, at);
+        assert_eq!(placed(&h), [], "{kind}: a click places nothing");
+    }
+}
+
+/// Undo of anything else leaves the placement going: the last instance placed goes, its family stays in hand.
+#[test]
+fn undoing_an_instance_leaves_its_family_being_placed() {
+    let (mut h, _) = project();
+    let (name, first) = new_generic(&mut h);
+    press(&mut h, "Load into Project and Close");
+    click(&mut h, P2(2000.0, 1000.0));
+    assert_eq!(placed(&h).len(), 1, "{}", h.state().status.text);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!((placed(&h), h.state().tool.clone(), h.state().placing()), (vec![], Tool::Component, Some((name, first))));
+}
+
 /// Renamed in the document first and then saved under that name, it is another family all the same: the project's stays.
 #[test]
 fn a_projects_family_renamed_then_saved_under_that_name_leaves_the_projects_alone() {

@@ -102,8 +102,11 @@ pub(crate) struct State {
     mark: Option<Draft>,
     /// The draft when the dialog open was, which its Cancel goes back to.
     pub(super) dialog_saved: Option<Draft>,
-    /// What Load into Project was refused for: said until the draft changes.
+    /// What Load into Project, Save, Add to Favorites or an edit was refused for: said until the draft changes, or is saved
+    /// or loaded.
     pub(super) refused: Option<String>,
+    /// What part of an edit was refused for, the rest of it made: said once that edit is a step, until the next.
+    refused_in_step: Option<String>,
     /// The draft as it was opened, last saved to a file or the Favorites, or last loaded into the project: any other has
     /// unsaved changes.
     clean: Option<Draft>,
@@ -395,6 +398,7 @@ impl FamilyEditor {
     /// The draft `d` was saved or loaded into the project: changes are counted from it.
     pub(super) fn saved_as(&mut self, d: Draft) {
         self.document.clean = Some(d);
+        self.document.refused = None;
     }
 
     /// The draft `d` was saved to a file, the family named `name` after it, as Revit's family is named by its file: the
@@ -419,6 +423,7 @@ impl FamilyEditor {
         }
         d.name = name.to_string();
         s.clean = Some(d);
+        s.refused = None;
     }
 
     /// Whether Preview Visibility is on: the preview shows the family as placed.
@@ -472,7 +477,7 @@ impl FamilyEditor {
             return;
         };
         if ask.undo || ask.redo {
-            self.document.refused = None;
+            (self.document.refused, self.document.refused_in_step) = (None, None);
             // An edit not made a step yet is one now, and the first undone.
             let mut current = now;
             if mark != current {
@@ -500,13 +505,20 @@ impl FamilyEditor {
         if mark != now {
             self.document.revision = self.document.revision.wrapping_add(1);
             ctx.request_repaint();
-            // What was refused is no longer what is there.
-            self.document.refused = None;
+            // What was refused is no longer what is there, but for what this very step was refused in part.
+            self.document.refused = self.document.refused_in_step.take();
+            // Nothing works out anew why an adaptive family can't be tried in {3D}: what was said before it was made adaptive,
+            // or in another view, goes with the change.
+            if self.adaptive.is_some() && self.views.shown.is_none() {
+                self.problem = None;
+            }
             if self.document.undo.len() >= STEPS {
                 self.document.undo.remove(0);
             }
             self.document.undo.push(mark);
             self.document.redo.clear();
+        } else {
+            self.document.refused_in_step = None;
         }
         self.document.mark = Some(now);
     }
@@ -1895,7 +1907,8 @@ impl BimApp {
                 });
             }
             if let Some(e) = shared.and_then(|s| s.apply(d)) {
-                ed.problem = Some(e);
+                // Said at once, and still once the change it gave the others is a step.
+                (ed.document.refused, ed.document.refused_in_step) = (Some(e.clone()), Some(e));
             }
             if !delete.is_empty() {
                 d.remove(&delete);
