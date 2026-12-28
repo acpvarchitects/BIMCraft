@@ -1096,7 +1096,13 @@ impl FamilyEditor {
 
     /// What a load or a save was refused for, while the draft is as it was then, else why it can't be tried.
     pub(crate) fn problem(&self) -> Option<&str> {
-        self.document.refused.as_deref().or(self.problem.as_deref())
+        self.document.refused.as_ref().map(|(_, why)| why.as_str()).or(self.problem.as_deref())
+    }
+
+    /// The project's family this document is of, by its name there; none for a new one, one opened from a file, or one nested
+    /// in another family, which isn't the project's of the same name.
+    fn of_project(&self) -> Option<&str> {
+        self.original.as_deref().filter(|_| !self.into_host)
     }
 
     /// A new door or window starts with three solids and a host opening constrained by Width and Height.
@@ -1186,11 +1192,15 @@ impl FamilyEditor {
                 let v = map.remove(k).unwrap_or_else(|| json!([]));
                 map.insert(key.into(), v);
             }
+            // The lists a family isn't written with when empty, said too: the last one taken off goes from the family.
+            for k in ["model_lines", "dimensions", "symbols", "connectors", "nested", "nested_instances"] {
+                map.entry(k).or_insert_with(|| json!([]));
+            }
         }
-        match &self.original {
+        match self.of_project() {
             Some(was) => {
                 p["name"] = json!(was);
-                if *was != self.name.trim() {
+                if was != self.name.trim() {
                     p["rename"] = json!(self.name.trim());
                 }
                 // A type that's gone from the editor goes from the family: `types` merge into the family's.
@@ -2059,7 +2069,7 @@ impl BimApp {
                         ed.replay = None;
                     }
                 }
-                Err(e) => ed.document.refused = Some(e.to_string()),
+                Err(e) => ed.refuse(e.to_string()),
             }
         }
         if load {
@@ -2071,7 +2081,7 @@ impl BimApp {
         // Save and Favorites use a private Session: neither implicitly loads the draft into the project.
         if save || favorite {
             let prepared = ed.command(&base).and_then(|p| {
-                let mut draft = saving_session(&base, ed.original.is_some());
+                let mut draft = saving_session(&base, ed.of_project().is_some());
                 draft.execute("family", &p)?;
                 Ok(draft)
             });
@@ -2104,11 +2114,11 @@ impl BimApp {
                                 ed.saved_as(saved);
                                 self.status = Status { text: tf("Saved {} to your Favorites", &[&name]), error: false }
                             }
-                            Err(e) => ed.document.refused = Some(e),
+                            Err(e) => ed.refuse(e),
                         }
                     }
                 }
-                Err(e) => ed.document.refused = Some(e),
+                Err(e) => ed.refuse(e),
             }
         }
         // Made the project's: Load into Project does it, and so does placing the test frames, which places the family's. A
@@ -2123,7 +2133,7 @@ impl BimApp {
                     self.nest_family(name, family, exists::After::IntoHost { doc, close: ok });
                 }
                 Err(e) => {
-                    ed.document.refused = Some(e);
+                    ed.refuse(e);
                     self.put_family_of(doc, ed);
                 }
             }
@@ -2145,9 +2155,9 @@ impl BimApp {
 }
 
 /// The session of its own a family document is saved from, which never touches project `base`. A family of the project's
-/// (`projects`) is changed there as the project has it. Any other, new or opened from a file, is defined whole, in a session
-/// with the project's materials and pictures but none of its families: one of the same name the project has would lend it the
-/// types, symbols and points it hasn't.
+/// (`projects`) is changed there as the project has it. Any other, new, opened from a file or nested in another, is defined
+/// whole, in a session with the project's materials, their pictures and fill patterns, but none of its families: one of the
+/// same name the project has would lend it the types, symbols and points it hasn't.
 fn saving_session(base: &Arc<Model>, projects: bool) -> Session {
     let mut draft = Session::new();
     if projects {

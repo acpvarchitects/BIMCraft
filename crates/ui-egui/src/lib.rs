@@ -2617,7 +2617,7 @@ impl BimApp {
         self.cut_candidates = None;
         let params = &self.in_ceiling(id, params);
         let steps = matches!(id, "undo" | "redo");
-        let held = if steps { self.type_in_hand() } else { None };
+        let held = if steps { self.type_in_hand() } else { None }.map(|(f, ty)| (self.family_type_guid(&f, &ty), f, ty));
         let result = match &mut self.cowork {
             Some(cowork::Live::Guest(joined)) => joined.exec(&mut self.session, id, params),
             _ => self.session.execute(id, params),
@@ -2629,12 +2629,15 @@ impl BimApp {
         if steps && result.is_ok() {
             self.canvas.guides_reset();
         }
-        // The family or type being placed went with the step (the load that started its placement undone): its placement ends,
-        // rather than going on with another nobody chose.
-        if let (Some((family, ty)), true) = (held, result.is_ok())
+        // The type being placed went with the step: there under another name (its rename undone), it goes on being placed; gone
+        // (the load that started its placement undone), its placement ends, rather than going on with another nobody chose.
+        if let (Some((guid, family, ty)), true) = (held, result.is_ok())
             && !self.session.model.families.get(&family).is_some_and(|f| f.types.contains_key(&ty))
         {
-            self.set_tool(Tool::Modify);
+            match guid.and_then(|g| self.family_type_of(g)) {
+                Some(now) => self.hold_type(now),
+                None => self.set_tool(Tool::Modify),
+            }
         }
         // A change that would break a group from inside: the window asks what to do (Ungroup, Create New Type, Cancel).
         if let Err(e) = &result {
@@ -8568,6 +8571,31 @@ impl BimApp {
             Tool::Window => opening("window"),
             _ => None,
         }
+    }
+
+    /// The tool in hand places this family's type from now on.
+    fn hold_type(&mut self, (family, ty): (String, String)) {
+        let category = match self.tool {
+            Tool::Door => "door",
+            Tool::Window => "window",
+            _ => {
+                self.component = Some((family, ty));
+                return;
+            }
+        };
+        self.opening_families.insert(category, family);
+        self.types.insert(category, ty);
+    }
+
+    /// The GUID of type `ty` of `family`, which it keeps when it, or its family, is renamed.
+    fn family_type_guid(&self, family: &str, ty: &str) -> Option<bimcraft_core::ids::Guid> {
+        self.session.model.library.guid(&bimcraft_core::library::Kind::FamilyType, &format!("{family}: {ty}"))
+    }
+
+    /// The family and type of GUID `guid`, by their names now; none once it is gone.
+    fn family_type_of(&self, guid: bimcraft_core::ids::Guid) -> Option<(String, String)> {
+        let mut types = self.session.model.families.iter().flat_map(|(n, f)| f.types.keys().map(move |t| (n, t)));
+        types.find(|(n, t)| self.family_type_guid(n, t) == Some(guid)).map(|(n, t)| (n.clone(), t.clone()))
     }
 
     /// The annotation family and type the Symbol tool places, when what it picked is one.

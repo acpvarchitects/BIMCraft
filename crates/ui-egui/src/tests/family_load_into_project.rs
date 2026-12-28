@@ -395,6 +395,7 @@ fn said_at(h: &Harness<BimApp>, part: &str) -> Vec<(Place, egui::Rect)> {
 /// Says why a load was refused where the eye is, over the view or in the status bar: the refusal's text, `part` of it. It is
 /// said once, in the document's card over its view, as for a family that isn't adaptive, and stays while the view is drawn
 /// again.
+#[track_caller]
 fn refusal_seen(h: &mut Harness<BimApp>, part: &str) {
     let at = said_at(h, part);
     assert!(
@@ -851,4 +852,176 @@ fn load_into_project_and_close_on_the_way_out_of_the_project_loads_and_places_no
     assert!(app.session.model.families.contains_key("Leaving"), "loaded: {}", app.status.text);
     assert_eq!((app.families.len(), app.tool.clone(), app.component.clone()), (0, Tool::Modify, None), "closed, nothing placed");
     assert!(h.query_by_label(&format!("Save changes to {}?", app.session.model.name)).is_some(), "then the project's question");
+}
+
+/// Save As, Save and Add to Favorites of a new family all write it, whatever the project's materials are drawn with.
+fn saved_everywhere(h: &mut Harness<BimApp>, what: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    h.state_mut().favorites_path = Some(dir.path().join("favorites.json"));
+    let (_, first) = new_generic(h);
+    let said = |h: &Harness<BimApp>| h.state().active_family().and_then(|ed| ed.problem().map(str::to_string));
+    let drawn = said(h);
+    press(h, "File");
+    h.get_by(|n| n.label().is_some_and(|l| l.starts_with("Save Family As"))).click();
+    h.run();
+    let tx = crate::dialog::BEGUN.with(|b| b.borrow_mut().pop());
+    assert!(tx.is_some(), "{what}: Save Family As asks where; said instead: {:?}", said(h));
+    tx.unwrap().send(Some(vec![dir.path().join(bimcraft_core::files::file_name("PALO", bimcraft_core::files::FAMILY))])).unwrap();
+    h.run();
+    assert_eq!(held(dir.path(), "PALO"), ("PALO".to_string(), vec![first], 1, 0), "{what}: Save As");
+    h.state_mut().active_family_mut().unwrap().set_formula("Width", "Depth + 1");
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run();
+    assert_eq!((said(h), h.state().active_family().unwrap().unsaved()), (None, false), "{what}: Save");
+    h.state_mut().active_family_mut().unwrap().ask.favorite = true;
+    h.run();
+    assert_eq!(said(h), None, "{what}: Add to Favorites");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("favorites.json")).unwrap()).unwrap();
+    assert!(kept["families"]["PALO"].is_object(), "{what}: kept: {kept}");
+    assert_eq!(drawn, None, "{what}: and it was drawn when made");
+}
+
+/// A material of the project's drawn with a fill pattern of the project's own, which the family doesn't use, keeps no family
+/// from being saved or drawn.
+#[test]
+fn a_new_family_is_saved_in_a_project_whose_materials_name_a_fill_pattern_of_its_own() {
+    let mut h = app(r#"fill_pattern {"name": "My Hatch", "lines": [{"angle": 30, "spacing": 4}]}
+material {"name": "Ballast", "cut": "My Hatch", "surface": "My Hatch"}"#);
+    h.set_size(vec2(1800., 1000.));
+    h.run();
+    saved_everywhere(&mut h, "a pattern of its own");
+}
+
+/// Nor does a project in another language, whose fill patterns have other names than the English ones.
+#[test]
+fn a_new_family_is_saved_in_a_project_in_another_language() {
+    let mut h = app(r#"new {"language": "pt"}
+material {"name": "Lastro", "cut": "Areia"}"#);
+    h.set_size(vec2(1800., 1000.));
+    h.run();
+    saved_everywhere(&mut h, "a project in Portuguese");
+}
+
+/// A project with a Handle with a symbolic line, and a Cabinet that nests one alike and places it.
+const NESTING: &str = r#"family {"name": "Handle", "category": "generic", "types": {"H": {}}, "forms": [{"profile": [[0, 0], [40, 0], [40, 20]], "to": 30}], "symbols": [{"line": [[0, 0], [100, 100]]}]}
+family {"name": "Cabinet", "category": "furniture", "types": {"C": {}}, "forms": [{"profile": [[0, 0], [600, 0], [600, 400]], "to": 800}]}
+family {"name": "Cabinet", "nest": {"name": "Handle", "definition": {"category": "generic", "types": {"H": {}}, "forms": [{"profile": [[0, 0], [40, 0], [40, 20]], "to": 30}], "symbols": [{"line": [[0, 0], [100, 100]]}]}}}
+family {"name": "Cabinet", "nested_instance": {"family": "Handle", "type": "H", "at": [100, 50]}}"#;
+
+/// A nested family's document is not the project's family of the same name: what was deleted in it isn't saved with it, and
+/// the project's stays as it was.
+#[test]
+fn a_nested_familys_document_is_saved_without_what_the_projects_family_of_its_name_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(NESTING);
+    h.set_size(vec2(1800., 1000.));
+    h.run();
+    let was = defined(&h, "Handle");
+    h.state_mut().edit_family("Cabinet");
+    h.run();
+    h.state_mut().active_family_mut().unwrap().open_nested = Some("Handle".into());
+    h.run();
+    let ed = h.state_mut().active_family_mut().unwrap();
+    assert!(ed.into_host && ed.title() == "Handle", "the nested Handle's own document");
+    ed.remove_symbol(0);
+    h.run();
+    save_family_as(&mut h, dir.path(), "Handle");
+    assert_eq!(held(dir.path(), "Handle"), ("Handle".to_string(), vec!["H".to_string()], 1, 0), "without the line deleted");
+    // Saved under another name, it renames nothing, and is saved as it stands.
+    save_family_as(&mut h, dir.path(), "Knob");
+    assert_eq!(held(dir.path(), "Knob"), ("Knob".to_string(), vec!["H".to_string()], 1, 0));
+    assert_eq!(defined(&h, "Handle"), was, "the project's Handle is as it was");
+}
+
+/// The last symbolic line, or the last nested family, deleted in the document of a family of the project's isn't saved with it.
+#[test]
+fn the_last_part_deleted_from_a_projects_family_is_not_saved_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(NESTING);
+    h.set_size(vec2(1800., 1000.));
+    h.run();
+    h.state_mut().edit_family("Handle");
+    h.run();
+    h.state_mut().active_family_mut().unwrap().remove_symbol(0);
+    h.run();
+    save_family_as(&mut h, dir.path(), "Handle");
+    assert_eq!(held(dir.path(), "Handle"), ("Handle".to_string(), vec!["H".to_string()], 1, 0), "without the line deleted");
+    h.state_mut().edit_family("Cabinet");
+    h.run();
+    let ed = h.state_mut().active_family_mut().unwrap();
+    assert_eq!((ed.nested.len(), ed.nested_instances.len()), (1, 1));
+    ed.nested_instances.clear();
+    ed.nested.clear();
+    h.run();
+    save_family_as(&mut h, dir.path(), "Cabinet");
+    let file = dir.path().join(bimcraft_core::files::file_name("Cabinet", bimcraft_core::files::FAMILY));
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!((v.get("nested"), v.get("nested_instances")), (None, None), "nothing nested any more");
+    let project = &h.state().session.model.families;
+    assert_eq!((project["Handle"].symbols.len(), project["Cabinet"].nested.len()), (1, 1), "the project's are as they were");
+}
+
+/// Refused with the name's field still typed in, a save says why until the name is mended: only leaving the field mends nothing.
+#[test]
+fn a_refusal_stays_when_the_field_is_only_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = project();
+    new_generic(&mut h);
+    make_family_adaptive(&mut h);
+    save_family_as(&mut h, dir.path(), "PALO");
+    h.get_by_label("Family name").focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run();
+    refusal_seen(&mut h, "needs a name");
+    h.get_by_label("Close Family").focus();
+    h.run();
+    refusal_seen(&mut h, "needs a name");
+    type_into(&mut h, "Family name", "PALO 2");
+    assert_eq!(said_at(&h, "needs a name"), [], "mended, the field still typed in");
+}
+
+/// What was refused for a formula goes as soon as the formula is mended in Family Types, not when the dialog closes.
+#[test]
+fn a_refusal_goes_once_its_cause_is_mended_in_a_dialog_still_open() {
+    let (mut h, _) = project();
+    new_generic(&mut h);
+    make_family_adaptive(&mut h);
+    h.state_mut().active_family_mut().unwrap().set_formula("Width", "Nope + 1");
+    h.run();
+    press(&mut h, "Load into Project");
+    press(&mut h, "Create");
+    press(&mut h, "Family Types");
+    let said = |h: &Harness<BimApp>| h.state().active_family().and_then(|ed| ed.problem().map(str::to_string));
+    assert!(said(&h).is_some_and(|p| p.contains("Nope")), "{:?}", said(&h));
+    h.state_mut().active_family_mut().unwrap().set_formula("Width", "");
+    h.run();
+    assert!(h.state().active_family().unwrap().modal(), "Family Types is still open");
+    assert_eq!(said(&h), None, "mended: no longer said");
+}
+
+/// Undo of a type's rename while it is being placed: the type is there under the name it had, and its placement goes on.
+#[test]
+fn undoing_the_rename_of_the_type_being_placed_leaves_it_being_placed() {
+    let (mut h, _) = project();
+    let (name, first) = new_generic(&mut h);
+    press(&mut h, "Load into Project and Close");
+    assert_eq!(h.state().placing(), Some((name.clone(), first.clone())));
+    // Renamed in the Project Browser, its row in sight.
+    type_into(&mut h, "Search the Project Browser", &name);
+    let row = crate::browser::Ren::Type { category: None, family: Some(name.clone()), name: first.clone() };
+    h.state_mut().begin_browser_rename(Some(row));
+    h.run();
+    type_into(&mut h, "New name", "Renamed");
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(h.state().placing(), Some((name.clone(), "Renamed".to_string())), "the tool follows the rename: {}", h.state().status.text);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(h.state().session.model.families[&name].types.contains_key(&first), "the rename undone");
+    assert_eq!((h.state().tool.clone(), h.state().placing()), (Tool::Component, Some((name, first))), "still being placed");
 }

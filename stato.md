@@ -1,13 +1,17 @@
 # Stato — Load into Project (branch `cld/load-into-project`, sopra `ca310c1eb`)
 
-Aggiornato: 2026-12-28. Locale: niente push, niente PR.
+Aggiornato: 2026-12-29. PR aperta dal fork; le correzioni della seconda revisione sono solo in locale, da mandare.
 **Fatto (`a695c1435`):** Load into Project porta davanti il progetto e comincia a piazzare la famiglia nuova; con «and Close»
 chiude anche il documento; dove un clic non la piazza, la mostra nel Project Browser; un rifiuto si legge sopra la vista;
 Save As dà alla famiglia il nome del file e il caricamento la aggiunge accanto a quella di partenza (deciso da Emiliano).
 Dopo una revisione a contesto pulito (4 problemi confermati, corretti): Save, Save As e Favorites di una famiglia non del
 progetto scrivono solo quella, anche se il progetto ne ha una con lo stesso nome; un rifiuto sparisce quando la famiglia è
 corretta o salvata; annullare il caricamento chiude il piazzamento.
-Prova: `tests/family_load_into_project.rs` (23 test); 942 test della finestra passati, clippy e fmt puliti.
+Dopo una seconda revisione (5 problemi, ognuno riprodotto con un test e corretto): si salva anche dove i materiali del progetto
+usano campiture proprie o in un'altra lingua; il documento di una famiglia annidata non prende niente da quella del progetto con
+lo stesso nome; l'ultima linea simbolica o famiglia annidata cancellata non torna nel file; un rifiuto resta se si lascia solo
+il campo e sparisce appena corretto; annullare il cambio di nome del tipo che si sta piazzando non chiude il piazzamento.
+Prova: `tests/family_load_into_project.rs` (30 test); 943 test della finestra passati, scelti per nome; clippy e fmt puliti.
 **Aperto:** **da provare** nel programma; tutta la suite del workspace non rifatta; Make Family Adaptive lascia nella famiglia
 la scatola di partenza, che resta all'origine del progetto (trovato, non corretto).
 

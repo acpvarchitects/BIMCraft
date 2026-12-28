@@ -239,7 +239,7 @@ impl BimApp {
                 true
             }
             Err(e) => {
-                ed.document.refused = Some(e);
+                ed.refuse(e);
                 false
             }
         }
@@ -317,13 +317,13 @@ impl BimApp {
             Err(e) => {
                 // A draft that doesn't read as a family (no name, a formula naming what isn't there): said over the document's
                 // view until the draft changes.
-                ed.document.refused = Some(e);
+                ed.refuse(e);
                 return;
             }
         };
         let name = ed.name.trim().to_string();
         // Renamed in the document, it renames the project's family: nothing of that name is overwritten.
-        let renamed = ed.original.as_deref().is_some_and(|was| was != name);
+        let renamed = ed.of_project().is_some_and(|was| was != name);
         // The family as the document would open it from the project: the same draft, so loading it changes nothing.
         let same = base.families.get(&name).and_then(|f| FamilyEditor::of(&name, f).family().ok()).is_some_and(|f| f == family);
         let mut loading = if renamed {
@@ -392,7 +392,7 @@ impl BimApp {
             // Said in the document, over its view, adaptive or not, and once: not in the status's box over the view's corner
             // too, unless another tab came forward while a question was open. Kept apart from what the preview says, which is
             // worked out again every frame, so drawing it never hides this.
-            ed.document.refused = Some(self.status.text.clone());
+            ed.refuse(self.status.text.clone());
             if self.active_doc() == Some(doc) {
                 self.status = Status::default();
             }

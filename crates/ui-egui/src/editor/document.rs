@@ -102,11 +102,9 @@ pub(crate) struct State {
     mark: Option<Draft>,
     /// The draft when the dialog open was, which its Cancel goes back to.
     pub(super) dialog_saved: Option<Draft>,
-    /// What Load into Project, Save, Add to Favorites or an edit was refused for: said until the draft changes, or is saved
-    /// or loaded.
-    pub(super) refused: Option<String>,
-    /// What part of an edit was refused for, the rest of it made: said once that edit is a step, until the next.
-    refused_in_step: Option<String>,
+    /// What Load into Project, Save, Add to Favorites or part of an edit was refused for, and the draft it was refused in: said
+    /// until the draft is another, or is saved or loaded.
+    pub(super) refused: Option<(Draft, String)>,
     /// The draft as it was opened, last saved to a file or the Favorites, or last loaded into the project: any other has
     /// unsaved changes.
     clean: Option<Draft>,
@@ -390,6 +388,11 @@ impl FamilyEditor {
         Draft::of(self)
     }
 
+    /// The draft as it is now was refused for `why`: said over its view until the draft changes.
+    pub(super) fn refuse(&mut self, why: String) {
+        self.document.refused = Some((self.draft(), why));
+    }
+
     /// The draft made `d` again, as Undo makes a step: what a refused drag puts back.
     pub(super) fn put_back(&mut self, d: Draft) {
         d.restore(self);
@@ -470,6 +473,11 @@ impl FamilyEditor {
         // What the frame took away from the draft goes from the selection too (FE-1).
         self.prune_selection();
         let now = Draft::of(self);
+        // What was refused is no longer what is there: at once, in a field still typed in or a dialog still open too.
+        if self.document.refused.as_ref().is_some_and(|(d, _)| *d != now) {
+            self.document.refused = None;
+            ctx.request_repaint();
+        }
         let Some(mark) = self.document.mark.take() else {
             // The document's first frame: the draft as it was opened.
             self.document.clean.get_or_insert_with(|| now.clone());
@@ -477,7 +485,7 @@ impl FamilyEditor {
             return;
         };
         if ask.undo || ask.redo {
-            (self.document.refused, self.document.refused_in_step) = (None, None);
+            self.document.refused = None;
             // An edit not made a step yet is one now, and the first undone.
             let mut current = now;
             if mark != current {
@@ -505,8 +513,6 @@ impl FamilyEditor {
         if mark != now {
             self.document.revision = self.document.revision.wrapping_add(1);
             ctx.request_repaint();
-            // What was refused is no longer what is there, but for what this very step was refused in part.
-            self.document.refused = self.document.refused_in_step.take();
             // Nothing works out anew why an adaptive family can't be tried in {3D}: what was said before it was made adaptive,
             // or in another view, goes with the change.
             if self.adaptive.is_some() && self.views.shown.is_none() {
@@ -517,8 +523,6 @@ impl FamilyEditor {
             }
             self.document.undo.push(mark);
             self.document.redo.clear();
-        } else {
-            self.document.refused_in_step = None;
         }
         self.document.mark = Some(now);
     }
@@ -1872,6 +1876,7 @@ impl BimApp {
         }
         // The axes it takes for the project's: the family's own, or a replayed instance's.
         let project = ed.project();
+        let mut refused = None;
         if let Some(d) = ed.adaptive.as_mut() {
             let mut delete = Vec::new();
             // Several selected, as Revit's palette: the first's rows, what is changed in them going to every one selected
@@ -1906,16 +1911,17 @@ impl BimApp {
                     }
                 });
             }
-            if let Some(e) = shared.and_then(|s| s.apply(d)) {
-                // Said at once, and still once the change it gave the others is a step.
-                (ed.document.refused, ed.document.refused_in_step) = (Some(e.clone()), Some(e));
-            }
+            refused = shared.and_then(|s| s.apply(d));
             if !delete.is_empty() {
                 d.remove(&delete);
                 ed.modeller.selection.retain(|id| !delete.contains(id));
             }
             ui.add_space(8.0);
             crate::adaptive_editor::diagnostics(ui, &d.evaluate_in(&values, &d.preview, project));
+        }
+        // Refused for some of the points selected, the change made to the others: said until the next change.
+        if let Some(why) = refused {
+            ed.refuse(why);
         }
         // Why it can't be loaded is said over the view, as for a family that isn't adaptive, not down here below the fold.
         if let Some(a) = ui
