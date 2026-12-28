@@ -1,6 +1,6 @@
 # Stato — Load into Project (branch `cld/load-into-project`, sopra `ca310c1eb`)
 
-Aggiornato: 2026-12-29. PR aperta dal fork; le correzioni della seconda revisione sono solo in locale, da mandare.
+Aggiornato: 2026-12-29. PR #206 sul fork, con le correzioni della seconda revisione e i lint di Rust 1.101.
 **Fatto (`a695c1435`):** Load into Project porta davanti il progetto e comincia a piazzare la famiglia nuova; con «and Close»
 chiude anche il documento; dove un clic non la piazza, la mostra nel Project Browser; un rifiuto si legge sopra la vista;
 Save As dà alla famiglia il nome del file e il caricamento la aggiunge accanto a quella di partenza (deciso da Emiliano).
