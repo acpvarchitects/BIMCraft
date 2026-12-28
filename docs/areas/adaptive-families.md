@@ -183,7 +183,9 @@ points as the test placement (see Context capture). Selecting an adaptive instan
 instance remembered; **Replay Instance** takes its placement as the project evaluates it (`Model::adaptive_placement`: its own
 frames, or the project's test placement of the family for an instance placed without; a frame for every placement point, numbered
 as the document numbers its points, `Definition::renumbered`), its type and instance parameters. **Apply to Instance** gives it the
-frames edited (`modify`, in its own axes), **Place Instance** places another on them (`adaptive_place`, the frames taken as
+frames edited (`modify`, in its own axes) and no other: the document's other edits load with the test placement the family has in
+the project, and nothing loads when there are none; with the instance gone, the replay ends. The replay is a step of the
+document's history: undone, the document no longer replays. **Place Instance** places another on them (`adaptive_place`, the frames taken as
 the project's, each adaptive point without a test frame of its own getting the definition's: `Definition::completed`). The test
 placement and each instance's placement are independent snapshots; saving a family keeps its test placement and never changes an
 instance's.
