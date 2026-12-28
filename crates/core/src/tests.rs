@@ -3694,6 +3694,8 @@ fn hostile_params_never_panic_or_break_the_model() {
     targeted.extend(crate::rebar_detail_tests::sweep_payloads(&mut base));
     // A graphical column schedule, and its command's payloads.
     targeted.extend(crate::column_schedule_tests::sweep_payloads(&mut base));
+    // A wall and a floor taken apart into parts, and what is asked of them (`parts_quantity_tests::sweep_payloads`).
+    targeted.extend(crate::parts_quantity_tests::sweep_payloads(&mut base));
     let hostile: Vec<Value> = hostile.into_iter().chain(finishes).collect();
     // Each command against each value, on a copy of the same session; the commands shared out between the cores, and in CI between
     // jobs too (`sweep_shard`): the first shard also runs the rest of the test, after the commands.
@@ -3839,8 +3841,13 @@ fn hostile_params_never_panic_or_break_the_model() {
 }
 
 /// Draws every level's plan and ceiling plan, and every section and elevation, at the smallest size, which builds all that
-/// they hold.
+/// they hold; and works out every part from its host as the command left it.
 fn draw_plans(m: &Model) {
+    for e in m.elements.values() {
+        if let crate::model::Element::Part(p) = e {
+            let _ = m.part_quantities(p);
+        }
+    }
     for (level, _) in m.levels() {
         for d in [crate::render::plan(m, level, 16, 16), crate::render::ceiling_plan(m, level, 16, 16)] {
             let _ = crate::render::png(&d);
@@ -7841,7 +7848,8 @@ fn a_file_of_a_format_past_this_one_is_refused_as_newer() {
     // 59 whether a narrow number moves outside, on the dimension type.
     // 60 is revision systems, of which one is current, and a sheet list's Revision Register.
     // 61 the parameters every project has from the start named before one has a value: Manufacturer, Fire Rating, a room's Department.
-    assert_eq!(FORMAT, 61);
+    // 62 is parts of building elements, an element older versions do not know.
+    assert_eq!(FORMAT, 62);
     let mut s = Session::new();
     house(&mut s);
     let v = serde_json::to_value(&*s.model).unwrap();

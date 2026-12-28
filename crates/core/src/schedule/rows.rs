@@ -140,7 +140,14 @@ pub(super) fn stand_for(m: &Model, sc: &Schedule, cat: &str) -> Vec<Id> {
         let cats: BTreeSet<&str> = cats.iter().map(String::as_str).collect();
         return m.elements.iter().filter(|(_, e)| cats.iter().any(|c| m.filed_under(e, c))).map(|(id, _)| *id).collect();
     }
-    m.elements.iter().filter(|(_, e)| m.filed_under(e, cat) && of_system(m, e)).map(|(id, _)| *id).collect()
+    m.elements.iter().filter(|(_, e)| stands(m, sc, e, cat)).map(|(id, _)| *id).collect()
+}
+
+/// Whether `sc` of category `cat` has a row of element `e`, before its filters. An excluded part has none, but where the schedule
+/// filters by it.
+fn stands(m: &Model, sc: &Schedule, e: &Element, cat: &str) -> bool {
+    let left_out = matches!(e, Element::Part(p) if p.excluded) && !sc.filters.iter().any(|f| f.field == "Excluded");
+    m.filed_under(e, cat) && of_system(m, e) && !left_out
 }
 
 /// Whether element `e` is listed as far as revision systems go: a cloud of another than the current one isn't.
@@ -226,7 +233,7 @@ impl Maker<'_> {
     /// Whether element `id` is one it has a row of, before its filters.
     fn has(&self, id: Id) -> bool {
         let Some(e) = self.m.elements.get(id) else { return false };
-        if self.cat == MULTI { listed(self.sc).iter().any(|c| self.m.filed_under(e, c)) } else { self.m.filed_under(e, self.cat) }
+        if self.cat == MULTI { listed(self.sc).iter().any(|c| self.m.filed_under(e, c)) } else { stands(self.m, self.sc, e, self.cat) }
     }
 
     /// How row `a` stands to `b`, by its sort fields alone.
