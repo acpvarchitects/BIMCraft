@@ -794,7 +794,8 @@ pub(crate) struct FamilyEditor {
     pub(crate) adaptive: Option<bimcraft_core::adaptive::Definition>,
     /// The adaptive modelling view's camera, tool and selection.
     pub(crate) modeller: crate::adaptive_view::Modeller,
-    replay: Option<bimcraft_core::model::Id>,
+    /// The instance whose placement it replays, by its GUID: a project undo hands ids out again.
+    replay: Option<bimcraft_core::ids::Guid>,
     preview_params: BTreeMap<String, Value>,
     /// Associate Family Parameter, open on a row of Properties its "=" was pressed on.
     pub(crate) associating: Option<crate::adaptive_editor::Associating>,
@@ -847,8 +848,8 @@ pub(crate) struct FamilyEditor {
     pub(crate) ask: Asked,
     /// The dialog its ribbon opened, if any.
     pub(crate) dialog: Option<DocDialog>,
-    /// The instance it was opened from (Edit Family on it), whose placement Replay Instance takes.
-    source: Option<bimcraft_core::model::Id>,
+    /// The instance it was opened from (Edit Family on it), whose placement Replay Instance takes, by its GUID.
+    source: Option<bimcraft_core::ids::Guid>,
     /// Its plans and elevations (`views.rs`): which one shows, and what each keeps for the session.
     pub(crate) views: views::Views,
     /// A form being sketched (F5, `editor/sketch.rs`): no part of the draft until Finish.
@@ -1336,7 +1337,7 @@ impl FamilyEditor {
     }
 
     /// The instance it was opened on, replaying its placement, if any.
-    pub(crate) fn replaying(&self) -> Option<bimcraft_core::model::Id> {
+    pub(crate) fn replaying(&self) -> Option<bimcraft_core::ids::Guid> {
         self.replay
     }
 
@@ -2595,7 +2596,7 @@ impl BimApp {
                 _ => None,
             }) && editor.adaptive.is_some()
             {
-                editor.source = Some(id);
+                editor.source = self.session.model.elements.guid(id);
                 editor.picked = editor.types.iter().position(|(n, _)| n == &c.type_name).unwrap_or(0);
             }
             self.open_family_document(editor, None);
