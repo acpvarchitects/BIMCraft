@@ -1099,10 +1099,116 @@ fn a_section_is_refused_while_the_family_draws_forms_of_its_own_beside_its_adapt
         assert!(s.model.component_pieces(c).len() > 1, "{name}: drawn beside the box");
         let e = faces::section(&s.model, g, 50.).unwrap_err();
         assert!(matches!(e, FaceError::Unbuilt { .. }) && !e.is_missing(), "{name}: {e}");
-        assert!(e.to_string().contains(name) && e.to_string().contains("beside its adaptive forms"), "{name}: {e}");
+        let said = e.to_string();
+        assert!(said.contains(name) && said.contains("beside its adaptive forms"), "{name}: {e}");
+        // It builds, and is drawn: the message doesn't say otherwise, and says what to do.
+        assert!(!said.contains("doesn't build") && said.contains("take them out of the family"), "{name}: {e}");
         // The box's own faces are what they were.
         let f = faces::face(&s.model, &FaceRef { instance: g, form: "box".into(), face: curve("k1") }).unwrap();
         assert!(close(at(&f, 0.5, 0.5).point, [1000., 400., 250.]), "{name}");
+    }
+}
+
+/// How many pieces the project draws component `g` with.
+fn drawn(s: &Session, g: Guid) -> usize {
+    let Some(Element::Component(c)) = s.model.elements.get(g) else { panic!("no component") };
+    s.model.component_pieces(c).len()
+}
+
+#[test]
+fn a_section_is_had_while_what_the_family_has_of_its_own_beside_its_adaptive_forms_draws_no_solid() {
+    // The box, with a plinth of the family's own that shows while `Plinth` is on, or with nested families that draw no solid:
+    // one of symbols alone, one of a void alone, and a stake hidden. The project draws the box alone, and the section is the
+    // box's, its footprint 1000 by 800.
+    let mut s = Session::new();
+    let square = |size: f64| json!([[0, 0], [size, 0], [size, size], [0, size]]);
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Podium", "types": {"A": {}}, "adaptive": box_family(),
+               "parameters": [{"name": "Plinth", "kind": "yesno", "instance": true, "value": false},
+                              {"name": "Depth", "kind": "length", "instance": true, "value": 100}],
+               "forms": [{"profile": square(2000.), "to": "Depth", "visible": "Plinth"}]}),
+    );
+    let generic = |more: Value| {
+        let mut f = json!({"category": "generic", "types": {"S": {}}});
+        f.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        f
+    };
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Marked", "types": {"A": {}}, "adaptive": box_family(),
+               "nested": [{"name": "Mark", "family": generic(json!({"symbols": [{"line": [[0, 0], [100, 0]]}]}))},
+                          {"name": "Hollow", "family": generic(json!({"forms": [{"void": true, "profile": square(100.), "to": 1000}]}))},
+                          {"name": "Stake", "family": generic(json!({"forms": [{"profile": square(100.), "to": 1000}]}))}],
+               "nested_instances": [{"family": "Mark", "type": "S", "at": [2000, 0]},
+                                    {"family": "Hollow", "type": "S", "at": [2000, 0]},
+                                    {"family": "Stake", "type": "S", "at": [2000, 0], "visible": 0}]}),
+    );
+    let footprint = |s: &Session, g: Guid| -> Result<f64, FaceError> {
+        Ok(faces::section(&s.model, g, 50.)?.regions.iter().map(|r| crate::geom::area(&r.outer)).sum())
+    };
+    for name in ["Podium", "Marked"] {
+        let g = place(&mut s, name, [0., 0.], false);
+        assert_eq!(drawn(&s, g), 1, "{name}: the box alone is drawn");
+        let area = footprint(&s, g).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!((area - 800_000.).abs() < 1e-6, "{name}: {area}");
+    }
+    // The plinth shown, the project draws it beside the box, and the section is refused; hidden again, the section is had.
+    let g = place(&mut s, "Podium", [10000., 0.], false);
+    let id = s.model.elements.id(g).unwrap();
+    run(&mut s, "modify", json!({"id": id, "params": {"Plinth": true}}));
+    assert_eq!(drawn(&s, g), 2);
+    let e = footprint(&s, g).unwrap_err();
+    assert!(matches!(e, FaceError::Unbuilt { .. }) && e.to_string().contains("beside its adaptive forms"), "{e}");
+    run(&mut s, "modify", json!({"id": id, "params": {"Plinth": false}}));
+    assert!(footprint(&s, g).is_ok_and(|area| (area - 800_000.).abs() < 1e-6));
+    // Shown with no depth, the plinth doesn't build, and the project draws none of the component (a model the checks refuse,
+    // set here by hand): the section is refused still, saying so.
+    if let Some(Element::Component(c)) = s.model_mut().elements.get_mut(id) {
+        c.params.extend([("Plinth".to_string(), json!(true)), ("Depth".to_string(), json!(0))]);
+    }
+    assert_eq!(drawn(&s, g), 0);
+    let e = footprint(&s, g).unwrap_err();
+    assert!(matches!(e, FaceError::Unbuilt { .. }) && e.to_string().contains("the project draws none of it"), "{e}");
+}
+
+#[test]
+fn a_component_cut_by_cut_geometry_is_cut_in_its_section_as_the_project_draws_it() {
+    // The box, and the box turned and mirrored, each with a void family's square void 200 by 200 standing through its middle,
+    // which Cut Geometry cuts it by: the project draws each with a hole there, and the section has it too.
+    let mut s = Session::new();
+    load(&mut s, "Box", &box_family());
+    run(
+        &mut s,
+        "family",
+        json!({"name": "Notch", "category": "generic", "types": {"A": {}}, "options": {"cut_with_voids_when_loaded": true},
+               "forms": [{"void": true, "profile": [[-100, -100], [100, -100], [100, 100], [-100, 100]], "from": -100, "to": 700}]}),
+    );
+    for (at, angle, mirrored) in [([0., 0.], 0., false), ([5000., 0.], 30., true)] {
+        let g = place_turned(&mut s, "Box", at, angle, mirrored);
+        // The box's middle, (500, 400) in its own axes: mirrored across its x, then turned, then moved to its point.
+        let (x, y) = (500., if mirrored { -400. } else { 400. });
+        let (sin, cos) = f64::to_radians(angle).sin_cos();
+        let middle = [at[0] + x * cos - y * sin, at[1] + x * sin + y * cos];
+        let notch = run(&mut s, "component", json!({"family": "Notch", "at": middle}))["id"].clone();
+        let id = s.model.elements.id(g).unwrap();
+        run(&mut s, "cut_geometry", json!({"target": id, "cutter": notch}));
+        let Some(Element::Component(c)) = s.model.elements.get(g) else { panic!("no component") };
+        let tris: Vec<[P3; 3]> = s.model.component_pieces(c).into_iter().flat_map(|p| p.tris).collect();
+        let cut = faces::section(&s.model, g, 250.).unwrap();
+        assert_eq!(cut.regions.len(), 1, "{cut:?}");
+        let region = &cut.regions[0];
+        assert_eq!(region.holes.len(), 1, "the void's hole, as the project draws it: {region:?}");
+        let (outer, hole) = (crate::geom::area(&region.outer), crate::geom::area(&region.holes[0]));
+        assert!((outer - 800_000.).abs() < 1e-3 && (hole + 40_000.).abs() < 1e-3, "{outer}, {hole}");
+        // On the triangles the project draws it with, the hole's walls among them.
+        assert!(region.outer.iter().chain(&region.holes[0]).all(|p| off_mesh([p.0, p.1, 250.], &tris) < 1e-6), "{region:?}");
+        // Uncut, it is whole again.
+        run(&mut s, "uncut_geometry", json!({"target": id, "cutter": notch}));
+        let cut = faces::section(&s.model, g, 250.).unwrap();
+        assert!(cut.regions.len() == 1 && cut.regions[0].holes.is_empty(), "{cut:?}");
     }
 }
 
@@ -1157,8 +1263,11 @@ fn a_polyline_segment_along_a_revolves_axis_is_told_apart_from_a_segment_it_hasn
     let g = place(&mut s, "Cone", [0., 0.], false);
     assert_eq!(faces::faces(&s.model, g, "turn").unwrap(), vec![segment("poly", "a0", "c"), segment("poly", "c", "a1")]);
     let missing = |face: FaceId| faces::face(&s.model, &FaceRef { instance: g, form: "turn".into(), face }).unwrap_err();
-    for e in [missing(segment("poly", "a1", "a0")), missing(segment("poly", "a0", "a1"))] {
-        assert!(e.is_missing() && e.to_string().contains("along the revolve's axis"), "{e}");
+    // Said of the segment named, either way round, not of the polyline, whose other segments make faces.
+    for (a, b) in [("a1", "a0"), ("a0", "a1")] {
+        let e = missing(segment("poly", a, b));
+        let said = format!("`poly` between `{a}` and `{b}` lies along the revolve's axis");
+        assert!(e.is_missing() && e.to_string().contains(&said), "{e}");
     }
     let e = missing(segment("poly", "c", "zz"));
     assert!(e.is_missing() && e.to_string().contains("no segment between `c` and `zz`"), "{e}");

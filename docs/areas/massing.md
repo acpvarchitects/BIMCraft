@@ -68,11 +68,16 @@ the contract between the two sides, the family side's and the project side's:
   piece an outline (counter-clockwise seen from above) and the holes inside it (clockwise). It is the cut just above `z`, what
   stands on that elevation: a level at the component's base cuts its footprint, and one at its very top cuts nothing (Revit's mass
   floors, unverified). A corner within a millionth of a millimetre of `z` is at it, so a level and a height that meet only to
-  within rounding still meet (2438.4 + 2590.8 is a hair over 5029.2). Voids are cut out first and forms that overlap are joined;
-  surfaces (a patch, an open extrusion) have no area in plan and are left out, and so are forms the family hides. A section needs
-  every form: when one doesn't build where the component stands, or a void doesn't cut, it is refused (`Unbuilt`) rather than
-  drawn without it. So is a section of a component whose family draws forms or nested families of its own beside its adaptive
-  forms, as the project does: a section doesn't cut those yet (the adaptive forms' faces are still had).
+  within rounding still meet (2438.4 + 2590.8 is a hair over 5029.2). It is the component as the project draws it: voids are cut
+  out first, the family's and then those of the components that cut it by Cut Geometry (`cut_geometry`), as the project cuts
+  them (`project_geometry::cut_pieces`; uncut, it is whole again), and forms that overlap are joined; surfaces (a patch, an open
+  extrusion) have no area in plan and are left out, and so are forms the family hides. A section needs every form: when one
+  doesn't build where the component stands, or a void doesn't cut, it is refused (`Unbuilt`) rather than drawn without it. So is
+  a section of a component whose family draws solids of its own beside its adaptive forms for its values, as the project builds
+  them (`Family::own_pieces`): its own forms or nested families, where their Visible shows them and they draw a solid (a form it
+  hides, a void, a nested family of symbols alone draw none). A section doesn't cut those yet (the adaptive forms' faces are
+  still had); the message says to take them out of the family or draw them as its adaptive forms. Where the family fails to
+  build them, the project draws none of the component, and the section is refused too.
 - **A face**, `faces::face(model, &reference)`: its boundary loops, and `Face::at(u, v)`, the point at surface coordinates `u` and
   `v` (each from 0 to 1) with the face's normal there (out of the solid; on a surface, toward the side its triangles face) and the
   way `u` runs. A side's `u` runs along the piece that makes it, the way that curve is drawn whichever way the profile's chain runs
@@ -81,8 +86,9 @@ the contract between the two sides, the family side's and the project side's:
   one), or on a sweep along a path of several curves, from the start to the end of the one its side runs along, evenly over the
   rows the form is built of. An end's or a surface's `u` and `v` run across the box of its outline seen
   square to it, `u` along the family's X as it lies in the face; a place in the box that isn't on the face is refused. A face is the
-  form's own surface, before voids cut it, and as finely as the form is drawn: straight between the points the form is built of,
-  every point `at` gives lies on the form's own triangles, also where a void cuts the form away. A void has no faces of its own
+  form's own surface, before voids cut it (the family's, or those that cut the component by Cut Geometry), and as finely as the
+  form is drawn: straight between the points the form is built of, every point `at` gives lies on the form's own triangles, also
+  where a void cuts the form away. A void has no faces of its own
   (`Missing`), and a form the family hides where the component stands has none there now (`Unbuilt`, as a view leaves it out;
   Revit's hidden forms, unverified). Only the form named need build. `faces::faces(model, instance, form)` lists the names a
   form's faces have now, its ends first, then its sides as its profile runs.
@@ -134,10 +140,10 @@ the contract between the two sides, the family side's and the project side's:
 - **Never a guess.** A reference resolves to its face, or says why not: `Missing` (the form or the face isn't there: the family
   has no such form now, it is a void, or the form has no such face; its component gone is `NoInstance`), `Ambiguous` (more than
   one face answers to the name), the component isn't a placed instance (`NotAComponent`) of an adaptive family (`NotAdaptive`),
-  or it doesn't build where it stands (`Unbuilt`: its family isn't loaded or doesn't evaluate, its values give the form no
-  shape, or the family hides the form there; for a section, any form, a void that doesn't cut, or forms or nested families of
-  the family's own beside its adaptive forms). `Unbuilt` may build again when the component's values or its family change, so
-  what stands on the face waits rather than lets go. `FaceError::is_missing` and
+  or what is asked can't be had as it stands (`Unbuilt`: its family isn't loaded or doesn't evaluate, its values give the form
+  no shape, or the family hides the form there; for a section, any form that doesn't build, a void that doesn't cut, or solids
+  the family draws of its own beside its adaptive forms, or fails to build). What is `Unbuilt` may be had again when the
+  component's values or its family change, so what stands on the face waits rather than lets go. `FaceError::is_missing` and
   `is_ambiguous` tell the two a project acts on apart.
 
 ## Building shell
