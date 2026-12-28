@@ -683,6 +683,116 @@ fn replay_instance_never_takes_another_instance_that_came_to_have_the_id_of_the_
 }
 
 #[test]
+fn a_point_without_a_frame_in_the_replay_dragged_there_moves_that_instance_alone() {
+    // Reset test placement to definition frames, pressed while the first copy replays, leaves the replay no frame of any point:
+    // point 1 dragged then is held in the replay where the family has it and moved there, not in the family, so Apply to
+    // Instance loads nothing, the first copy takes point 1 where it was dragged and the second keeps it where it stood.
+    let mut h = panel_on_a_test_placement();
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let family = h.state().session.model.families["Adaptive panel"].clone();
+    let second_at = point_of(&h, second, "p1");
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    press(&mut h, "All elements and the test placement");
+    press(&mut h, "Simulate placement frames");
+    press(&mut h, "Reset test placement to definition frames");
+    let frames = |h: &Harness<BimApp>| definition(h).preview.frames.into_keys().collect::<Vec<_>>();
+    assert!(frames(&h).is_empty() && h.state().active_family().is_some_and(|ed| ed.replaying().is_some()));
+    let from = shown_at(&h, "p1");
+    drag_model(&mut h, from, vec2(80., 0.));
+    let to = shown_at(&h, "p1");
+    assert!((0..3).any(|k| (to[k] - from[k]).abs() > 1.), "the drag moves point 1: {from:?} to {to:?}");
+    assert_eq!(frames(&h), [1], "held in the replay, the point dragged alone");
+    press(&mut h, "Create");
+    press(&mut h, "Apply to Instance");
+    assert!(h.query_by_label("Overwrite the existing version").is_none(), "nothing of the family changed, nothing asked");
+    assert_eq!(h.state().session.model.families["Adaptive panel"], family, "the family is as it was");
+    assert_eq!(point_of(&h, second, "p1"), second_at, "the other copy keeps point 1 where it stood");
+    assert_eq!(point_of(&h, first, "p1"), Some(to), "the copy replayed takes it where it was dragged");
+}
+
+/// The four-point panel with a shape handle `h` beside it, loaded as "Adaptive panel".
+fn panel_with_a_handle() -> Harness<'static, BimApp> {
+    use bimcraft_core::adaptive::{Frame, Node};
+    let mut h = app("");
+    h.set_size(vec2(1800., 1000.));
+    let mut panel = bimcraft_core::adaptive::four_point_panel();
+    panel.nodes.push(Node {
+        id: "h".into(),
+        name: "Shape handle point".into(),
+        operation: Operation::Point {
+            host: Host::Handle { frame: Frame::at([600., -500., 0.]), orients: Default::default(), constrained: Default::default() },
+            transform: Default::default(),
+        },
+        appearance: Default::default(),
+    });
+    h.state_mut().session.execute("family", &json!({"name": "Adaptive panel", "types": {"A": {}}, "adaptive": panel})).unwrap();
+    h
+}
+
+#[test]
+fn a_shape_handle_moved_with_move_while_an_instance_replays_moves_that_instance_alone() {
+    // As a drag does: Move takes the handle held in the replay, so Apply to Instance loads nothing and the other copy keeps it.
+    let mut h = panel_with_a_handle();
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let family = h.state().session.model.families["Adaptive panel"].clone();
+    let second_at = point_of(&h, second, "h");
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    let from = shown_at(&h, "h");
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.modeller.selection = vec!["h".into()];
+        ed.modeller.tool = Draw::Move { from: Some(from), copy: false };
+    }
+    h.run();
+    click_model(&mut h, [from[0] + 300., from[1], from[2]], Modifiers::NONE);
+    let to = shown_at(&h, "h");
+    assert!((0..3).any(|k| (to[k] - from[k]).abs() > 1.), "Move moves the handle: {from:?} to {to:?}");
+    press(&mut h, "Create");
+    press(&mut h, "Apply to Instance");
+    assert!(h.query_by_label("Overwrite the existing version").is_none(), "nothing of the family changed, nothing asked");
+    assert_eq!(h.state().session.model.families["Adaptive panel"], family, "the family is as it was");
+    assert_eq!(point_of(&h, second, "h"), second_at, "the other copy keeps the handle where the family has it");
+    assert_eq!(point_of(&h, first, "h"), Some(to), "the copy replayed takes it where it was moved");
+}
+
+#[test]
+fn a_shape_handle_dragged_while_an_instance_replays_moves_that_instance_alone() {
+    // A shape handle beside the panel, where the family has it until an instance drags it. Dragged while the first copy
+    // replays, it is held in the replay where it stood and moved there, not in the family, so Apply to Instance loads nothing,
+    // the first copy takes the handle where it was dragged and the second keeps it where the family has it.
+    let mut h = panel_with_a_handle();
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let family = h.state().session.model.families["Adaptive panel"].clone();
+    let (first_at, second_at) = (point_of(&h, first, "h"), point_of(&h, second, "h"));
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    let from = shown_at(&h, "h");
+    drag_model(&mut h, from, vec2(80., 0.));
+    let to = shown_at(&h, "h");
+    assert!((0..3).any(|k| (to[k] - from[k]).abs() > 1.), "the drag moves the handle: {from:?} to {to:?}");
+    press(&mut h, "Create");
+    press(&mut h, "Apply to Instance");
+    assert!(h.query_by_label("Overwrite the existing version").is_none(), "nothing of the family changed, nothing asked");
+    assert_eq!(h.state().session.model.families["Adaptive panel"], family, "the family is as it was");
+    assert_eq!(point_of(&h, second, "h"), second_at, "the other copy keeps the handle where the family has it");
+    assert_eq!(point_of(&h, first, "h"), Some(to), "the copy replayed takes it where it was dragged");
+    assert_ne!(point_of(&h, first, "h"), first_at);
+}
+
+#[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();
     tool(&mut h, "Point");

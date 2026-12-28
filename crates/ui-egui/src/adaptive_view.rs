@@ -102,6 +102,9 @@ pub(crate) struct Modeller {
     pub(crate) show_work_plane: bool,
     /// The view house's colours, the window's (House Colors).
     pub(crate) house: crate::view_house::Colours,
+    /// While the document replays an instance: what is moved is held in the test placement first
+    /// (`Definition::hold_in_placement`), so it moves the instance's frame and never the family's own.
+    pub(crate) replaying: bool,
 }
 
 impl Modeller {
@@ -136,6 +139,7 @@ impl Default for Modeller {
             picking_plane: false,
             show_work_plane: false,
             house: Default::default(),
+            replaying: false,
         }
     }
 }
@@ -357,6 +361,7 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
     let cross = |a: P3, b: P3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let selection = m.selection.clone();
     let before = d.clone();
+    let replaying = m.replaying;
     let done = match &mut m.tool {
         Draw::Move { from: from @ None, .. } | Draw::Rotate { start: from @ None, .. } => {
             *from = Some(p);
@@ -364,12 +369,22 @@ fn transform_click(d: &mut Definition, m: &mut Modeller, r: &Evaluation, p: P3, 
         }
         Draw::Move { from: Some(from), copy } => {
             let by = sub(p, *from);
-            if *copy { d.copy_elements(&selection, by, r).map(Some) } else { d.move_elements(&selection, by, r).map(|_| None) }
+            if *copy {
+                d.copy_elements(&selection, by, r).map(Some)
+            } else {
+                if replaying {
+                    d.hold_in_placement(&selection, r);
+                }
+                d.move_elements(&selection, by, r).map(|_| None)
+            }
         }
         Draw::Rotate { centre, start: Some(start) } => {
             let flat = |v: P3| sub(v, [normal[0] * dot(v, normal), normal[1] * dot(v, normal), normal[2] * dot(v, normal)]);
             let (u, v) = (flat(sub(*start, *centre)), flat(sub(p, *centre)));
             let degrees = dot(cross(u, v), normal).atan2(dot(u, v)).to_degrees().round();
+            if replaying {
+                d.hold_in_placement(&selection, r);
+            }
             d.rotate_elements(&selection, *centre, normal, degrees, r).map(|_| None)
         }
         _ => return Ok(()),
@@ -475,6 +490,9 @@ pub(crate) fn show(
     if response.dragged()
         && let (Some(drag), Some(now)) = (m.drag.clone(), latest)
     {
+        if let (true, Drag::Plane(id, ..) | Drag::Axis(id, ..)) = (m.replaying, &drag) {
+            d.hold_in_placement(std::slice::from_ref(id), &r);
+        }
         match drag {
             Drag::Plane(id, start, frame) => {
                 if let Some(mut to) = cam.on(px(now), start, frame.z) {

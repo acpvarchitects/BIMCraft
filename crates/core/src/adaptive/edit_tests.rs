@@ -281,3 +281,20 @@ fn a_point_renumbered_or_unnumbered_takes_its_test_frame_and_its_binding_with_it
     };
     assert_eq!(d.renumbered(&was, &placement), d.preview);
 }
+
+#[test]
+fn a_point_and_a_shape_handle_held_in_the_test_placement_stand_where_they_did() {
+    let (mut d, p, ..) = drawn();
+    let handle = d.add_point([500., -400., 0.]);
+    d.set_point_type(&handle, PointType::ShapeHandle).unwrap();
+    // Point 1 raised: the instance's axes are not the family's, so a handle stands elsewhere than its family frame.
+    d.preview.frames = [(1, Frame::at([1000., 800., 900.]))].into();
+    let r = d.evaluate(&Default::default(), &d.preview);
+    assert!(r.instance != Frame::at([0.; 3]), "the instance is turned: {:?}", r.instance);
+    let (point, at) = (r.origin(&p[0]).unwrap(), r.origin(&handle).unwrap());
+    d.hold_in_placement(&[p[0].clone(), handle.clone()], &r);
+    assert!(d.preview.frames.contains_key(&2) && d.preview.handles.contains_key(&handle), "{:?}", d.preview);
+    let held = d.evaluate(&Default::default(), &d.preview);
+    near(held.origin(&p[0]).unwrap(), point);
+    near(held.origin(&handle).unwrap(), at);
+}

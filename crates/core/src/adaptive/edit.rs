@@ -467,6 +467,30 @@ impl Definition {
         out
     }
 
+    /// While an instance is replayed in the family's document: the placement points and shape handles among `ids` and what
+    /// moves with them (as [`Definition::move_elements`] takes them) that the test placement holds no frame of, held in it
+    /// where they stand in `evaluation`, so that moving them moves the instance's frames and never the family's own.
+    pub fn hold_in_placement(&mut self, ids: &[String], evaluation: &Evaluation) {
+        let taken = self.closure(ids);
+        let moving: BTreeSet<String> = self.free_points(&taken).map(|n| n.id.clone()).collect();
+        let i = evaluation.instance;
+        let Definition { nodes, preview, .. } = self;
+        for n in nodes.iter().filter(|n| moving.contains(&n.id)) {
+            match &n.operation {
+                // Where the evaluation has it without a frame of its own: the family's.
+                Operation::Point { host: Host::Adaptive { number, frame, .. }, .. } => {
+                    preview.frames.entry(*number).or_insert(*frame);
+                }
+                // Where the family has it in the instance's axes.
+                Operation::Point { host: Host::Handle { frame, .. }, .. } => {
+                    let at = Frame { origin: i.point(frame.origin), x: i.vector(frame.x), y: i.vector(frame.y), z: i.vector(frame.z) };
+                    preview.handles.entry(n.id.clone()).or_insert(at);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// A line through `points` in order (two make a line, more a polyline, `closed` back to the first); its id.
     pub fn add_chain(&mut self, points: &[String], closed: bool) -> Result<String, String> {
         for p in points {
