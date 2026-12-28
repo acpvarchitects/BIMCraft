@@ -339,6 +339,88 @@ fn edit_family_on_a_deformed_instance_shows_the_family_straight_until_it_is_repl
     assert!(z[2] < 0.999 && z[2] > 0.9, "{z:?}");
 }
 
+/// The copy `component` places with `params`.
+fn placed(h: &mut Harness<BimApp>, params: serde_json::Value) -> bimcraft_core::model::Id {
+    let r = h.state_mut().session.execute("component", &params).unwrap();
+    serde_json::from_value(r["id"].clone()).unwrap()
+}
+
+/// Where the project evaluates point `point` of adaptive copy `id`.
+fn point_of(h: &Harness<BimApp>, id: bimcraft_core::model::Id, point: &str) -> Option<[f64; 3]> {
+    let m = &h.state().session.model;
+    let Some(Element::Component(c)) = m.elements.get(id) else { return None };
+    m.component_adaptive_evaluation(c).ok().and_then(|r| r.origin(point))
+}
+
+/// A window with the four-point panel, its test placement's point 3 at 740.
+fn panel_on_a_test_placement() -> Harness<'static, BimApp> {
+    let mut h = app("");
+    h.set_size(vec2(1800., 1000.));
+    let mut panel = serde_json::to_value(bimcraft_core::adaptive::four_point_panel()).unwrap();
+    panel["preview"] = json!({"frames": {"3": {"origin": [1200, 900, 740]}}});
+    h.state_mut().session.execute("family", &json!({"name": "Adaptive panel", "types": {"A": {}}, "adaptive": panel})).unwrap();
+    h
+}
+
+/// Where the family document shows point `point`, as it evaluates its test placement.
+fn shown_at(h: &Harness<BimApp>, point: &str) -> [f64; 3] {
+    let ed = h.state().active_family().unwrap();
+    let d = ed.adaptive.as_ref().unwrap();
+    d.evaluate(&ed.values(), &d.preview).origin(point).unwrap()
+}
+
+#[test]
+fn replay_instance_of_a_copy_on_its_familys_test_placement_shows_it_where_the_project_does() {
+    // A copy placed without frames of its own stands on its family's test placement, here with point 3 raised 500 over the
+    // frame the family defines it on. Replayed, the document takes that test placement, the project's (with a frame for each
+    // point), not the family's frames nor its own test placement as edited and not loaded (point 3 at 1000): point for point it
+    // evaluates what the project does, point 3 at 740, not at 240 nor at 1000.
+    let mut h = panel_on_a_test_placement();
+    let id = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    h.state_mut().selection = vec![id];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    if let Some(d) = h.state_mut().active_family_mut().and_then(|ed| ed.adaptive.as_mut()) {
+        d.preview.frames.insert(3, bimcraft_core::adaptive::Frame::at([1200., 900., 1000.]));
+    }
+    press(&mut h, "Replay Instance");
+    let ed = h.state().active_family().unwrap();
+    assert!(ed.replaying().is_some());
+    let d = ed.adaptive.as_ref().unwrap();
+    let document = d.evaluate(&ed.values(), &d.preview);
+    let m = &h.state().session.model;
+    let Some(Element::Component(c)) = m.elements.get(id) else { panic!("the copy") };
+    assert!(c.adaptive.is_none(), "the copy stands on the family's test placement");
+    let project = m.component_adaptive_evaluation(c).unwrap();
+    assert_eq!(project.origin("p3"), Some([1200., 900., 740.]), "the project draws point 3 where the test placement has it");
+    for point in ["p1", "p2", "p3", "p4"] {
+        let (a, b) = (document.origin(point).unwrap(), project.origin(point).unwrap());
+        assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-9), "{point}: the document has {a:?}, the project {b:?}");
+    }
+}
+
+#[test]
+fn replay_instance_after_points_are_renumbered_in_the_document_shows_each_point_where_the_project_has_it() {
+    // Point 3 numbered 4 in the document before the copy, placed with frames of its own (point 3 at 1000), is replayed: its
+    // frame of point 3 goes to the point the document numbers 4, so point 3 is shown at 1000 as in the project.
+    let mut h = panel_on_a_test_placement();
+    let own = json!({"frames": {"3": {"origin": [1200, 900, 1000]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own}));
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    if let Some(d) = h.state_mut().active_family_mut().and_then(|ed| ed.adaptive.as_mut()) {
+        d.set_number("p3", 4).unwrap();
+    }
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    for p in ["p1", "p2", "p3", "p4"] {
+        assert_eq!(Some(shown_at(&h, p)), point_of(&h, first, p), "{p}");
+    }
+}
+
 #[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();

@@ -272,4 +272,12 @@ fn a_point_renumbered_or_unnumbered_takes_its_test_frame_and_its_binding_with_it
     assert_eq!(d.number(&p[2]), Some(2));
     assert_eq!(d.preview.frames[&2].origin, [1000., 800., 500.]);
     assert_eq!(d.preview.bindings, [(2, bound(1)), (1, bound(3))].into());
+    // The placement as it was before both edits, numbered as the definition is now, comes out the same.
+    let (was, ..) = drawn();
+    let placement = Placement {
+        frames: [(1, Frame::at([1000., 800., 500.])), (3, Frame::at([1000., 0., 300.]))].into(),
+        bindings: [(1, bound(1)), (3, bound(3))].into(),
+        ..Default::default()
+    };
+    assert_eq!(d.renumbered(&was, &placement), d.preview);
 }
