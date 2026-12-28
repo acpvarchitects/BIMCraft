@@ -1307,7 +1307,11 @@ impl FamilyEditor {
         let Some(id) = self.source else { return false };
         let Some(bimcraft_core::model::Element::Component(c)) = model.elements.get(id) else { return false };
         let Some(d) = self.adaptive.as_mut() else { return false };
-        d.preview = c.adaptive.clone().unwrap_or_default();
+        // As the project evaluates it: its own frames, or the test placement of the project's family (not this document's, which
+        // may hold edits not loaded yet), with a frame for every placement point; numbered as this document numbers its points.
+        let placement = model.adaptive_placement(c).or_else(|| c.adaptive.clone()).unwrap_or_default();
+        let family = model.families.get(&c.family).and_then(|f| f.adaptive.as_ref());
+        d.preview = family.map_or_else(|| placement.clone(), |f| d.renumbered(f, &placement));
         self.replay = Some(id);
         self.preview_params = c.params.clone();
         self.picked = self.types.iter().position(|(n, _)| n == &c.type_name).unwrap_or(0);

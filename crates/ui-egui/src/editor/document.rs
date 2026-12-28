@@ -132,8 +132,9 @@ pub(crate) struct State {
     /// What Load into Project was refused for: said until the draft changes.
     pub(super) refused: Option<String>,
     /// The draft as it was opened, last saved to a file or the Favorites, or last loaded into the project: any other has
-    /// unsaved changes.
+    /// unsaved changes, but for the one Replay Instance made of it (`replayed`).
     clean: Option<Draft>,
+    replayed: Option<Draft>,
     /// Revit's Preview Visibility: the preview shows the family as placed, the forms its type hides left out, rather than
     /// ghosted. The view's own: no part of the draft, so neither saved nor a step of its history.
     pub(super) preview_visibility: bool,
@@ -421,6 +422,12 @@ impl FamilyEditor {
     /// The draft `d` was saved or loaded into the project: changes are counted from it.
     pub(super) fn saved_as(&mut self, d: Draft) {
         self.document.clean = Some(d);
+        self.document.replayed = None;
+    }
+
+    /// Replay Instance done on a draft without unsaved changes (`clean`): what it shows is the instance's, not a change to save.
+    pub(super) fn replayed(&mut self, clean: bool) {
+        self.document.replayed = clean.then(|| Draft::of(self));
     }
 
     /// Whether Preview Visibility is on: the preview shows the family as placed.
@@ -430,7 +437,10 @@ impl FamilyEditor {
 
     /// Whether the draft has changes not saved or loaded into the project since it was opened.
     pub(crate) fn unsaved(&self) -> bool {
-        self.document.clean.as_ref().is_some_and(|clean| *clean != Draft::of(self))
+        self.document.clean.as_ref().is_some_and(|clean| {
+            let now = Draft::of(self);
+            *clean != now && self.document.replayed.as_ref() != Some(&now)
+        })
     }
 
     /// Whether a dialog of the document's is open: Family Types, Family Category and Parameters, or an association.
@@ -1675,7 +1685,10 @@ impl BimApp {
         });
         if replay {
             let model = Arc::clone(&self.session.model);
-            ed.replay_from(&model);
+            let clean = !ed.unsaved();
+            if ed.replay_from(&model) {
+                ed.replayed(clean);
+            }
         }
     }
 

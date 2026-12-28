@@ -180,7 +180,9 @@ core's to say. `Evaluation::pick_all` returns the points, lines and forms in Tab
 
 On the Create tab's Test Placement panel, with adaptive instances selected in the project, **Capture Placement** takes their
 points as the test placement (see Context capture). Selecting an adaptive instance and choosing Edit Family opens it with that
-instance remembered; **Replay Instance** takes its own placement, type and instance parameters, **Apply to Instance** gives it the
+instance remembered; **Replay Instance** takes its placement as the project evaluates it (`Model::adaptive_placement`: its own
+frames, or the project's test placement of the family for an instance placed without; a frame for every placement point, numbered
+as the document numbers its points, `Definition::renumbered`), its type and instance parameters. **Apply to Instance** gives it the
 frames edited (`modify`, in its own axes), **Place Instance** places another on them (`adaptive_place`, the frames taken as
 the project's, each adaptive point without a test frame of its own getting the definition's: `Definition::completed`). The test
 placement and each instance's placement are independent snapshots; saving a family keeps its test placement and never changes an

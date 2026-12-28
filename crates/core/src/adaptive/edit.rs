@@ -10,7 +10,7 @@ use super::{
 use crate::family::{Expr, PlaneRef, Planes, REF_LEVEL};
 use crate::geom::{P2, SelectBox};
 use crate::view3d::{P3, add, dot, mul, sub};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `placement` with each frame and binding under the number `to` gives its number, those it gives none left out.
 fn renumber(placement: &Placement, to: impl Fn(u32) -> Option<u32>) -> Placement {
@@ -446,6 +446,25 @@ impl Definition {
             })
         });
         Ok(())
+    }
+
+    /// Its placement points' ids and numbers.
+    fn numbers(&self) -> impl Iterator<Item = (&str, u32)> + '_ {
+        self.nodes.iter().filter_map(|n| match &n.operation {
+            Operation::Point { host: Host::Adaptive { number, .. }, .. } => Some((n.id.as_str(), *number)),
+            _ => None,
+        })
+    }
+
+    /// `placement`, a placement of `old` (this definition before its points were renumbered or made something else), numbered
+    /// as this definition numbers its points: each frame and binding goes to the number its point has here; those of points
+    /// that are no longer placement points are left out, and so are the frames of points that are no longer shape handles.
+    pub fn renumbered(&self, old: &Definition, placement: &Placement) -> Placement {
+        let was: BTreeMap<u32, &str> = old.numbers().map(|(id, k)| (k, id)).collect();
+        let here: BTreeMap<&str, u32> = self.numbers().collect();
+        let mut out = renumber(placement, |k| was.get(&k).and_then(|id| here.get(id)).copied());
+        out.handles.retain(|id, _| self.point_type(id) == Some(PointType::ShapeHandle));
+        out
     }
 
     /// A line through `points` in order (two make a line, more a polyline, `closed` back to the first); its id.
