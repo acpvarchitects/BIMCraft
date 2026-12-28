@@ -1,3 +1,15 @@
+# Stato — Load into Project (branch `cld/load-into-project`, sopra `ca310c1eb`)
+
+Aggiornato: 2026-12-28. Locale: niente push, niente PR.
+**Fatto (`a695c1435`):** Load into Project porta davanti il progetto e comincia a piazzare la famiglia nuova; con «and Close»
+chiude anche il documento; dove un clic non la piazza, la mostra nel Project Browser; un rifiuto si legge sopra la vista;
+Save As dà alla famiglia il nome del file e il caricamento la aggiunge accanto a quella di partenza (deciso da Emiliano).
+Prova: `tests/family_load_into_project.rs` (17 test); 883 test della finestra passati, clippy e fmt puliti.
+**Aperto:** **da provare** nel programma; tutta la suite del workspace non rifatta; Make Family Adaptive lascia nella famiglia
+la scatola di partenza, che resta all'origine del progetto (trovato, non corretto).
+
+---
+
 # Stato — forme separate (`cld/adaptive-form-tools`, PR #173 sopra #159; i pulsanti su `cld/adaptive-forms-panel`)
 
 Aggiornato: 2026-12-23. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
