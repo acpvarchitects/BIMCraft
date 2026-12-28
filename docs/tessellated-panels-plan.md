@@ -35,17 +35,23 @@ A panel for a tessellated surface is a variant of the adaptive component and wor
 1. **Its adaptive points are fixed.** They are the nodes of one cell of the chosen tessellation; the author does not add,
    remove or reorder them.
 2. **Besides the points it has border lines and a surface** (a conceptual surface: the cell itself). In the family they are
-   there to host on. Once the panel is placed, the border lines and the surface take the shape of the host surface under them,
-   so everything hosted on them follows the host surface:
+   there to host on. Once the panel is placed they follow the host surface, so everything hosted on them does:
    - a point hosted on a **border line** always has its **y perpendicular to the host surface**;
    - a point hosted on the **surface** always has its **z along the host surface's normal**.
 
-Our reading, to confirm with Cristiano:
+Decided with Cristiano on 2026-12-28:
 
-- A border line of a placed panel lies on the host surface between its two nodes (it is not the straight chord), and the
-  panel's surface is the piece of the host surface inside those borders.
-- For a point on a border line, z runs along the line, y is the host surface's normal there, and x lies in the surface,
-  across the line. For a point on the surface, z is the normal and x and y lie in the surface.
+- **A border line is the chord**, straight between its two nodes. **The surface's edge is the curve exactly on the host
+  surface** between the same nodes, and it hosts points as a line does. So the author has both: the chord, and the true curve.
+  The panel's surface is the piece of the host surface inside those edges.
+- For a point on a border line, z runs along the line, y is the host surface's normal, and x lies across the line, in the
+  surface. For a point on the surface, z is the normal and x and y lie in the surface.
+
+Still ours, not his: a point on the surface's edge has the same frame as one on a border line, along the curve; and a point on
+a chord takes the normal of the surface at the matching place along the edge under it.
+
+He expects the two, the border line and the surface's edge between the same nodes, to be hard for a user to tell apart. How
+the modeller shows which one is under the pointer (their names, how each is drawn, Tab between them) is part of step 2.
 
 ## 3. At the edge of the tessellation
 
@@ -78,7 +84,7 @@ For Cristiano, when the work starts:
 1. Which tessellations come first, and for each bond its shift (half, third, …)? Are triangles and hexagons among the others?
 2. Is a panel family made for one cell shape (four nodes for a rectangle or a lozenge, six for a hexagon, …) and usable on
    every tessellation with that shape, or for one tessellation only?
-3. The frames in section 2: is our reading right?
+3. The two lines of section 2 marked as still ours: are they right?
 4. The sweep's choice at a cut edge: is it set in the family, on each placed panel, or on the divided surface? And what makes
    a cut panel large enough: an area, a shortest side, or simply that the geometry can be built?
 5. Do the panels there are today (four, six and nine points, framed) stay as they are beside these, or become panels of the
