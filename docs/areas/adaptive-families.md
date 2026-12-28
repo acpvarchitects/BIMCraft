@@ -182,7 +182,9 @@ On the Create tab's Test Placement panel, with adaptive instances selected in th
 points as the test placement (see Context capture). Selecting an adaptive instance and choosing Edit Family opens it with that
 instance remembered; **Replay Instance** takes its placement as the project evaluates it (`Model::adaptive_placement`: its own
 frames, or the project's test placement of the family for an instance placed without; a frame for every placement point, numbered
-as the document numbers its points, `Definition::renumbered`), its type and instance parameters. **Apply to Instance** gives it the
+as the document numbers its points, `Definition::renumbered`), its type and instance parameters. While it replays, a point or a
+shape handle dragged, moved or rotated in the modelling view moves the instance's frame, never the family's own
+(`Definition::hold_in_placement`). **Apply to Instance** gives it the
 frames edited (`modify`, in its own axes) and no other: the document's other edits load with the test placement the family has in
 the project, and nothing loads when there are none; with the instance gone, the replay ends. The replay is a step of the
 document's history: undone, the document no longer replays. **Place Instance** places another on them (`adaptive_place`, the frames taken as
