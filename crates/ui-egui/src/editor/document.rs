@@ -399,18 +399,23 @@ impl FamilyEditor {
 
     /// The draft `d` was saved to a file, the family named `name` after it, as Revit's family is named by its file: the
     /// document, what it was saved as and every step of its history are of that name, so the name is no step of its own and
-    /// leaves nothing unsaved. Saved under another name it is another family, as Revit's Save As makes it: no longer the
-    /// project's it was opened from, which Load into Project then leaves as it is (the new one loads beside it), nor the
-    /// family of the instance it was opened on.
+    /// leaves nothing unsaved. Under another name than the project's family it was opened from, it is another family, as
+    /// Revit's Save As makes it: Load into Project then leaves that one as it is (the new one loads beside it), and the
+    /// document no longer replays an instance of it, undone or not.
     pub(super) fn saved_as_named(&mut self, mut d: Draft, name: &str) {
-        if d.name.trim() != name {
+        let another = self.original.as_deref().is_some_and(|was| was != name);
+        if another {
             (self.original, self.source, self.replay) = (None, None, None);
+            d.replay = None;
         }
         self.name = name.to_string();
         let s = &mut self.document;
         let steps = s.undo.iter_mut().chain(&mut s.redo).chain(&mut s.mark).chain(&mut s.dialog_saved);
         for step in steps.chain(s.options_refused.iter_mut().map(|(step, _)| step)) {
             step.name = name.to_string();
+            if another {
+                step.replay = None;
+            }
         }
         d.name = name.to_string();
         s.clean = Some(d);

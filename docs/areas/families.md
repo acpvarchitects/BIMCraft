@@ -186,8 +186,10 @@ quitting, ask about each document before the project's own question. Load into P
 forward at the project's tab the document was opened from (one made or opened over another family's document, as Family2
 over Family1, at that one's), else the project's last, and leaves the document open and clean behind it; Load into Project
 and Close does the same and closes the document. A family the project hadn't is then placed at once with
-its first type, as from the Project Browser: Modify | Place Component (an adaptive family's points clicked in number order, an
-annotation's in a view that takes it), or Place Door or Place Window for a door's or a window's; Escape ends it. An overwrite,
+its first type, as from the Project Browser: Modify | Place Component (an adaptive family's points clicked in number order),
+or Place Door or Place Window for a door's or a window's; Escape ends it. Where no click would place it (an annotation in the
+3D view, a model's family on a sheet, any in a section, an elevation or a schedule, or in the middle of the project's sketch),
+no tool starts and the Project Browser, opened if it was closed, shows it among the families. An overwrite,
 a load that changes nothing and a renamed family bring the project forward placing nothing; the test placement's Place
 Instance and Apply to Instance stay in the document, as does Cancel in Family Already Exists, which loads nothing; a tab
 brought forward while the question was open stays in front (`BimApp::loaded_into_project`). A document closed on the way out of
@@ -205,8 +207,8 @@ saved from a family tab. Save writes to the document's file once it has one (ope
 `FamilyDoc::path`) and asks otherwise; Save As always asks, and names the family after the file it is saved to, as Revit's family
 is named by its file: saved as PALO.bimf, the document and what Load into Project loads are PALO (in its history too, so the
 name is no step of its own). A family the project has of the file's name is put aside only in Save As's own session, never in
-the project's. Saved under another name, the document is another family, as Revit's Save As makes it: no longer the project's
-it was opened from, nor its instance's, so Load into Project loads it beside that one, which stays as it was
+the project's. Saved under another name than the project's family it was opened from, the document is another family, as
+Revit's Save As makes it: no longer that one, nor its instance's, so Load into Project loads it beside it, and it stays as it was
 (`FamilyEditor::saved_as_named`); a new Family name typed in Properties still renames the project's family on load. Either
 leaves the document clean. Find (Ctrl+K) on a family tab lists the document's own commands
 (Delete, Align and Aligned Dimension in a plan or an elevation, Temporary Hide/Isolate, Zoom to Fit in {3D}), the window's

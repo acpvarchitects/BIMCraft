@@ -251,6 +251,56 @@ fn load_into_project_of_a_new_door_family_places_it_with_place_door_in_a_wall() 
     assert_eq!(placed(&h), [(name, first)], "{}", h.state().status.text);
 }
 
+/// The start page's New Family loads into the blank project behind it, which comes forward the same way.
+#[test]
+fn load_into_project_and_close_of_a_family_from_the_start_page_shows_the_blank_project_placing_it() {
+    let (mut h, project_view) = project();
+    from_the_start_page(&mut h);
+    let ed = h.state().active_family().expect("the family's document");
+    let (name, first) = (ed.title().to_string(), ed.draft_family().unwrap().types.keys().next().cloned().unwrap());
+    press(&mut h, "Load into Project and Close");
+    assert!(!h.state().home.shown, "the project, not the start page");
+    assert_eq!(seen(&h, &name), placing(&name, &first, &project_view, None, 0));
+}
+
+/// A family no click places in the project's view in front (an annotation in the 3D view, a model's family on a schedule): the
+/// project comes forward all the same with no tool in hand, and the Project Browser, opened if it was closed, shows it.
+#[test]
+fn a_family_no_click_places_in_the_projects_view_is_shown_in_the_project_browser() {
+    use crate::dock::Palette;
+    let schedule = Sheet::Schedule(bimcraft_core::schedule::VIEWS[0].0);
+    for (kind, view, button) in [
+        ("Generic Annotation", Sheet::View3D, "Load into Project"),
+        ("Generic Annotation", Sheet::View3D, "Load into Project and Close"),
+        ("Generic", schedule, "Load into Project"),
+    ] {
+        let (mut h, _) = project();
+        h.state_mut().open_sheet(view);
+        h.state_mut().show_palette(Palette::Browser, false);
+        h.run();
+        let project_view = front(&h);
+        new_family_of(&mut h, kind);
+        let name = h.state().active_family().expect("the family's document").title().to_string();
+        press(&mut h, button);
+        let documents = usize::from(button == "Load into Project");
+        let want = Seen {
+            in_project: true,
+            front: project_view,
+            tool: Tool::Modify,
+            component: None,
+            adaptive_points: None,
+            place_component_tab: false,
+            documents,
+        };
+        assert_eq!(seen(&h, &name), want, "{kind}, {button}");
+        assert!(h.state().docking.shown(Palette::Browser), "{kind}: the Project Browser is open");
+        assert_eq!(h.state().browser_reveal.as_deref(), Some(name.as_str()));
+        // The document's tab reads the name too: the browser's row is the one in its palette.
+        let browser = h.state().browser_rect;
+        assert!(h.query_all_by_label(&name).any(|n| browser.contains(n.rect().center())), "{kind}: {name} is listed, in sight");
+    }
+}
+
 /// How wide instance `id` is in plan, to the millimetre: what its family's type makes of it.
 fn width(h: &Harness<BimApp>, id: Id) -> f64 {
     let m = &h.state().session.model;
@@ -590,6 +640,27 @@ fn a_projects_family_saved_as_another_file_is_another_family_and_loads_beside_th
     press(&mut h, "Load into Project");
     assert_eq!(seen(&h, "Reload 2"), placing("Reload 2", "A", &project_view, None, 1), "{}", h.state().status.text);
     assert_eq!(defined(&h, "Reload"), was, "the project's Reload is as it was, under its name");
+}
+
+/// Renamed in the document first and then saved under that name, it is another family all the same: the project's stays.
+#[test]
+fn a_projects_family_renamed_then_saved_under_that_name_leaves_the_projects_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = project();
+    let made =
+        h.state_mut().run("family", json!({"name":"Reload","types":{"A":{}},"forms":[{"profile":[[0,0],[100,0],[100,20]],"to":50}]}));
+    assert!(made.is_some(), "{}", h.state().status.text);
+    let was = defined(&h, "Reload");
+    h.state_mut().edit_family("Reload");
+    h.run();
+    type_into(&mut h, "Family name", "Reload 2");
+    h.get_by_label("Close Family").focus();
+    h.run();
+    save_family_as(&mut h, dir.path(), "Reload 2");
+    assert!(!h.state().active_family().unwrap().unsaved(), "saved");
+    press(&mut h, "Load into Project");
+    assert!(defined(&h, "Reload 2").is_some(), "{}", h.state().status.text);
+    assert_eq!(defined(&h, "Reload"), was, "the project's Reload is as it was");
 }
 
 /// File > New with a changed family's document open asks about it first. Load into Project and Close there loads it and

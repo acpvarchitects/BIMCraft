@@ -10,6 +10,8 @@
 //! Project from a nested family's document opened by Edit Family) asks the same, against that family's nested families.
 use super::tabs::DocId;
 use super::*;
+use crate::Sheet;
+use crate::dock::Palette;
 use std::collections::VecDeque;
 use std::path::Path;
 
@@ -383,13 +385,17 @@ impl BimApp {
             Some(p) => self.run("family", p).is_some(),
         };
         self.family_decided = Some(std::mem::take(&mut loading.decided));
-        let After::Document { close, place, apply_placement, .. } = loading.after else {
+        let After::Document { doc, close, place, apply_placement } = loading.after else {
             return;
         };
         if !made {
             // Said in the document, over its view, adaptive or not, and once: not in the status's box over the view's corner
-            // too. Kept apart from what the preview says, which is worked out again every frame, so drawing it never hides this.
-            ed.document.refused = Some(std::mem::take(&mut self.status).text);
+            // too, unless another tab came forward while a question was open. Kept apart from what the preview says, which is
+            // worked out again every frame, so drawing it never hides this.
+            ed.document.refused = Some(self.status.text.clone());
+            if self.active_doc() == Some(doc) {
+                self.status = Status::default();
+            }
             return;
         }
         // The document and the project's family are one name: the one the load put it under.
@@ -424,29 +430,46 @@ impl BimApp {
     pub(super) fn loaded_into_project(&mut self, doc: DocId, loaded: Loaded) {
         let in_front = self.active_doc() == Some(doc);
         let back_to = self.doc(doc).map(|d| d.back_to);
-        if loaded.close {
-            // Its tabs go, and the one it was opened from comes back.
-            self.close_family_document(doc);
-        } else if loaded.forward
+        if loaded.forward
             && in_front
             && let Some(sheet) = back_to.and_then(|b| self.project_view(b))
         {
             self.open_sheet(sheet);
         }
-        // Only on the project's own view (not the start page), never in the middle of its sketch, and not while the project
-        // itself is being left (File > New, Open, Close or quitting, which closed the document on the way).
-        let project = self.active_doc().is_none() && !self.home.shown && self.sketch.is_none() && !self.leaving_project(doc);
-        if loaded.forward && loaded.new && in_front && project {
-            self.start_placing(&loaded.name);
+        if loaded.close {
+            self.close_family_document(doc);
+        }
+        // Only on the project's own view (not the start page), and not while the project itself is being left (File > New,
+        // Open, Close or quitting, which closed the document on the way).
+        let project = self.active_doc().is_none() && !self.home.shown && !self.leaving_project(doc);
+        if loaded.forward && loaded.new && in_front && project && !self.start_placing(&loaded.name) {
+            // Nothing to click it into here: the Project Browser, in front, shows it among the families (`reveal_family`).
+            self.show_palette(Palette::Browser, true);
+            self.docking.activate(Palette::Browser);
+        }
+    }
+
+    /// Whether a click in the project's view in front places a family of `category`: a model's in a plan or the 3D view, an
+    /// annotation's in a plan or on a sheet.
+    fn placed_by_a_click(&self, category: Category) -> bool {
+        match self.sheet {
+            Sheet::Plan(_) | Sheet::Ceiling(_) => true,
+            Sheet::View3D => !category.is_annotation(),
+            Sheet::Paper(_) => category.is_annotation(),
+            Sheet::Section(_) | Sheet::Schedule(_) | Sheet::Table(_) | Sheet::Family(..) => false,
         }
     }
 
     /// Family `name`, just loaded into the project, placed with its first type, as Revit starts placing a family loaded from
     /// its editor: Modify | Place Component (an adaptive family's points then clicked in number order), or, for a door's or a
-    /// window's family, which stands in a wall, Place Door or Place Window with its type.
-    fn start_placing(&mut self, name: &str) {
-        let Some(f) = self.session.model.families.get(name) else { return };
-        let Some(first) = f.types.keys().next().cloned() else { return };
+    /// window's family, which stands in a wall, Place Door or Place Window with its type. False, and no tool started, where no
+    /// click would place it: in a view that doesn't take it, or in the middle of the project's sketch.
+    fn start_placing(&mut self, name: &str) -> bool {
+        let Some(f) = self.session.model.families.get(name) else { return false };
+        let Some(first) = f.types.keys().next().cloned() else { return false };
+        if self.sketch.is_some() || !self.placed_by_a_click(f.category) {
+            return false;
+        }
         let opening = match f.category {
             Category::Door => Some(("door", Tool::Door)),
             Category::Window => Some(("window", Tool::Window)),
@@ -463,6 +486,7 @@ impl BimApp {
                 self.set_tool(Tool::Component);
             }
         }
+        true
     }
 
     /// Load Family's load done: the Component tool takes the family and its first type.
