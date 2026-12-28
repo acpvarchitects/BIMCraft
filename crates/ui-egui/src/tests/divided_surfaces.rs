@@ -262,3 +262,175 @@ fn box_in_3d(h: &mut Harness<BimApp>, a: Pos2, b: Pos2, name: &str) -> Vec<Id> {
     assert_eq!(lit, taken, "{name}: what is lit is what is taken");
     taken
 }
+
+/// The 3D view looking north at the south face, the whole tower in view.
+fn facing_the_south_face(h: &mut Harness<BimApp>) {
+    press(h, "Default 3D View");
+    let c = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera = Some(bimcraft_core::view3d::Camera {
+        azimuth: -90.,
+        elevation: 0.,
+        target: [3000., 0., 4500.],
+        scale: f64::from(c.height) / 11_000.,
+        lens: None,
+        ..c
+    });
+    h.run();
+    h.run();
+}
+
+#[test]
+fn in_3d_a_grid_line_near_the_pointer_is_lit_and_taken_and_tab_over_a_cell_offers_its_surface() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    facing_the_south_face(&mut h);
+    let hover = crate::orbit::rgb(crate::style::canvas_pal().hover);
+    // Three points beside the u line 4 m along, halfway up a cell: the picture shows the mass there.
+    let beside = h.state().screen3([4000.0, 0.0, 6500.0]) + vec2(3.0, 0.0);
+    h.hover_at(beside);
+    h.run();
+    h.run();
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(surface, hover)), "the surface lit under the pointer: {tints:?}");
+    assert!(!tints.iter().any(|(id, _)| *id == mass), "not its mass: {tints:?}");
+    click_at(&mut h, beside);
+    assert_eq!(h.state().selection, [surface], "a click beside its line takes the surface");
+    // In the middle of a cell no line is near: the mass, and Tab offers the surface on it.
+    let cell = h.state().screen3([4500.0, 0.0, 6500.0]);
+    click_at(&mut h, cell);
+    assert_eq!(h.state().selection, [mass], "the middle of a cell takes the mass");
+    h.hover_at(cell);
+    h.run();
+    h.run();
+    key(&mut h, Key::Tab);
+    assert_eq!(h.state().nested_tab.current(), Some(surface), "Tab over a cell steps to the divided surface");
+    click_at(&mut h, cell);
+    assert_eq!(h.state().selection, [surface], "Tab and a click take it");
+}
+
+#[test]
+fn paint_beside_a_grid_line_paints_the_wall_flush_on_the_face() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    // A wall along the face, its outer face 20 mm in front of the grid, as a wall made by face stands.
+    let s = &mut h.state_mut().session;
+    s.execute("type", &json!({"category": "wall", "name": "Skin", "thickness": 200})).unwrap();
+    let wall =
+        s.execute("wall", &json!({"points": [[0, 80], [6000, 80]], "height": 9000, "type": "Skin"})).unwrap()["ids"][0].as_u64().unwrap();
+    h.run();
+    topmost(&mut h, "Modify");
+    press(&mut h, "Paint");
+    assert_eq!(h.state().tool, Tool::Paint);
+    facing_the_south_face(&mut h);
+    let hover = crate::orbit::rgb(crate::style::canvas_pal().hover);
+    // Beside a grid line: a line has no face to paint, so Paint lights and paints the wall the pointer is over.
+    let beside = h.state().screen3([4000.0, 0.0, 6500.0]) + vec2(3.0, 0.0);
+    h.hover_at(beside);
+    h.run();
+    h.run();
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(wall, hover)) && !tints.iter().any(|(id, _)| *id == surface), "{tints:?}");
+    click_at(&mut h, beside);
+    assert!(!h.state().status.error, "{}", h.state().status.text);
+    assert!(field(&h, wall, "params").get("Paint").is_some(), "{}", field(&h, wall, "params"));
+}
+
+#[test]
+fn in_a_section_a_grid_line_near_the_pointer_is_taken() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    let made = h.state_mut().session.execute("section", &json!({"start": [-1000, -3000], "end": [7000, -3000], "depth": 6000}));
+    let view = made.unwrap()["id"].as_u64().unwrap();
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    h.run();
+    let on = |h: &Harness<BimApp>, x: f64, z: f64| {
+        let m = &h.state().session.model;
+        let shown = h.state().canvas.view(view).unwrap();
+        let (cam, _) = bimcraft_core::render::section_camera(m, view, shown).unwrap();
+        let (x, y, _) = cam.project([x, 0.0, z]);
+        h.state().canvas.rect.min + vec2(x as f32, y as f32)
+    };
+    let beside = on(&h, 4000.0, 6500.0) + vec2(3.0, 0.0);
+    click_at(&mut h, beside);
+    assert_eq!(h.state().selection, [surface], "a click beside its line takes the surface");
+    // A section leaves the mass out: in the middle of a cell there is nothing to take.
+    let cell = on(&h, 4500.0, 6500.0);
+    click_at(&mut h, cell);
+    assert!(h.state().selection.is_empty(), "{:?}", h.state().selection);
+}
+
+/// The tower with forty drums far behind it: more triangles than the view looks through whole for a pick near the pointer.
+fn tower_among_drums() -> (Harness<'static, BimApp>, Id, Id) {
+    let (mut h, mass) = tower();
+    let drum = json!({"name": "Drum", "category": "generic", "types": {"T": {}},
+        "forms": [{"sketch": [{"centre": [0, 0], "radius": 800}], "from": 0, "to": 2000}]});
+    let s = &mut h.state_mut().session;
+    s.execute("family", &drum).unwrap();
+    for i in 0..40 {
+        s.execute("component", &json!({"family": "Drum", "type": "T", "at": [i * 2000, 60_000]})).unwrap();
+    }
+    let surface = south(&mut h, mass);
+    (h, mass, surface)
+}
+
+#[test]
+fn a_pointer_moving_over_a_big_model_never_makes_the_window_wait_for_what_picks_look_through() {
+    let (mut h, mass, surface) = tower_among_drums();
+    facing_the_south_face(&mut h);
+    let hover = crate::orbit::rgb(crate::style::canvas_pal().hover);
+    // As after an edit: the scene is in the view, and the thread beside it has not made what picks look through yet.
+    let model = Arc::clone(&h.state().session.model);
+    let scene = Arc::new(bimcraft_core::view3d::Scene::new(&model));
+    assert!(!scene.picks_ready(), "a scene big enough to need it, just made");
+    h.state_mut().orbit.scene = Some((model, Arc::clone(&scene)));
+    // It asks for another frame until that is made: frames are counted here, not run until it is still.
+    h.run_steps(3);
+    let line = h.state().screen3([4000.0, 0.0, 6500.0]);
+    let move_to = |h: &mut Harness<BimApp>, dx: f32| {
+        h.hover_at(line + vec2(dx, 0.0));
+        h.run_steps(3);
+    };
+    move_to(&mut h, 3.0);
+    assert!(!scene.picks_ready(), "the pointer beside a line");
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(mass, hover)), "what the pixel shows is lit meanwhile: {tints:?}");
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert!(!scene.picks_ready(), "Tab");
+    for tool in [Tool::Measure(None), Tool::Dimension(DimMode::Aligned, Vec::new()), Tool::SpecifyPoint, Tool::Move(None)] {
+        h.state_mut().selection = vec![mass];
+        h.state_mut().set_tool(tool.clone());
+        move_to(&mut h, 4.0);
+        move_to(&mut h, 3.0);
+        assert!(!scene.picks_ready(), "the pointer with {tool:?}");
+    }
+    h.state_mut().set_tool(Tool::Modify);
+    h.state_mut().selection.clear();
+    // Once it is made, the line near the pointer is lit without the pointer moving again.
+    move_to(&mut h, 3.0);
+    scene.ready_for_picks();
+    h.run();
+    h.run();
+    let tints = h.state().orbit.tints_shown();
+    assert!(tints.contains(&(surface, hover)), "{tints:?}");
+}
+
+#[test]
+fn a_scene_refined_for_the_camera_comes_ready_for_picks() {
+    let (mut h, ..) = tower_among_drums();
+    press(&mut h, "Default 3D View");
+    h.state_mut().orbit.refines = true;
+    let c = h.state().orbit.camera.unwrap();
+    h.state_mut().orbit.camera =
+        Some(bimcraft_core::view3d::Camera { azimuth: 90., elevation: 0., target: [40_000., 60_000., 1000.], scale: 0.5, lens: None, ..c });
+    let scene = |h: &Harness<BimApp>| h.state().orbit.scene.as_ref().map(|(_, s)| Arc::clone(s)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while scene(&h).refined_count() == 0 {
+        assert!(std::time::Instant::now() < deadline, "the scene refined");
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // The frame that shows it, before the pointer comes near anything.
+    assert!(scene(&h).picks_ready(), "made by the worker that refined it");
+}

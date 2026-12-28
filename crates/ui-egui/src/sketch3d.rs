@@ -266,7 +266,10 @@ impl BimApp {
             self.sketch3d_click(&m, &plane, at, under, click_modifiers(ui));
         }
         // Tab's chain of sketch lines in {3D}, as in a plan; the view says whether Tab was pressed, the input hook having it.
-        if let Some(sk) = self.sketch.as_mut() {
+        // The pointer is the active view's: a view beside it leaves the chain alone.
+        if !self.passive
+            && let Some(sk) = self.sketch.as_mut()
+        {
             let reach = plane.mm(f64::from(PICK));
             if matches!(self.tool, Tool::Modify) {
                 if tab {
