@@ -16,11 +16,13 @@ here is copied from Autodesk (the root rules).
 
 **Read, in order:** this page; `crates/core/src/adaptive/mod.rs` (the definition, `Host`, `Operation`, `Placement`, the
 evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
-local/project conversions), `adaptive/chain.rs` (curves joined into the chains forms are made of), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
+local/project conversions), `adaptive/chain.rs` (curves joined into the chains forms are made of), `adaptive/draw.rs` (the Draw
+panel's Rectangle and Inscribed Polygon, made of points and lines), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
 (sweeps and the profiles loaded for them), `adaptive/blend.rs` (swept blends), `adaptive/revolve.rs` (revolves), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
 `adaptive/sample.rs` (the ready-made panels); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
 `adaptive_evaluate` in `commands.rs`; `Model::component_axes`, `adaptive_placement`, `adaptive_points` in `model.rs`. In the
-desktop: `adaptive_view.rs` (the modelling view and its tools, the Forms panel's among them), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
+desktop: `adaptive_view.rs` (the modelling view and its tools, the Forms panel's among them), `adaptive_draw.rs` (the Draw panel's
+Rectangle, Inscribed Polygon and Spline Through Points, called from the view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
 (placing and grips in a plan), and `editor/document.rs`, the family document every family opens as, with its ribbon (the
 Forms panel is `forms_panel`, and its Mode panel `form_tool_mode_panel`).
 
@@ -51,7 +53,7 @@ point, the view's buttons by label).
    ready-made one; the others are under [ready-made panels](#ready-made-panels)). The family opens as a document of its own,
    taking the window.
 2. Create > **Point Element**: click four points on the work plane. **Line**: click them in turn and the first again, closing
-   a profile.
+   a profile. Or **Rectangle**: click two opposite corners, which makes the four points and the four lines at once.
 3. **Extrusion** (the Forms panel) with the profile selected. **Modify**: select the points (Ctrl adds) in the order they should
    be numbered; on **Modify | Reference Points**, **Make Adaptive**. Drag a gizmo arrow to see the form follow. Four lines
    drawn one by one round the points are the same profile; with nothing selected, Extrusion waits for them: click each, then
@@ -82,9 +84,10 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
 - **Select** (Create, Modify, contextual): Modify.
 - **Properties** (the same): the palette, **Family Category and Parameters** and **Family Types** (dialogs, as Revit's: the
   name and category; the parameters and the types).
-- **Draw** (Create, and the contextual tab while drawing): Model, Reference, Plane, then the gallery: Line and Point Element
-  work; Rectangle, Inscribed Polygon, Circle, Center-ends Arc, Spline, Ellipse, Spline Through Points, Pick Lines, Pick Faces
-  are greyed, as are Reference and Plane (Spline Through Points works on points selected, below).
+- **Draw** (Create, and the contextual tab while drawing): Model, Reference, Plane, then the gallery: Line, Rectangle,
+  Inscribed Polygon, Spline Through Points and Point Element work, the middle three as the project's Draw panel's
+  ([the Draw panel's shapes](#the-draw-panels-shapes)); Circle, Center-ends Arc, Spline, Ellipse, Pick Lines, Pick Faces are
+  greyed, as are Reference and Plane (Spline Through Points also works on points selected, below).
 - **Work Plane** (the same): **Set** picks the work plane in the view (as Placement Plane's Pick), **Show** draws it (tinted,
   with a grid); Viewer is greyed.
 - **Model**, **Datum** (Create): greyed (Component, Model Text, Level, Reference Plane).
@@ -163,11 +166,18 @@ Its tools:
   while the pointer is there.
 - **Line**: clicks on points (or on the work plane, which places one) draw a chain through them; a click on the first point again
   closes it into a profile, Enter, Escape or a right click finish it open (`add_chain`).
+- **Rectangle** and **Inscribed Polygon**, the project's tools: two opposite corners, or the centre and a corner (with the
+  Options Bar's Radius, the centre alone), make a reference point at each corner and a line from each corner to the next, one
+  closed loop for the forms ([the Draw panel's shapes](#the-draw-panels-shapes)).
+- **Spline Through Points** from the gallery: clicks on points (or on the work plane, which places one), as Line's; Enter,
+  Escape or a right click finish the spline open through two points or more, a click on the first point again closes it
+  through three or more (`add_spline`).
 - **Make Adaptive** is a toggle, as Revit's: the points selected are made placement points, numbered next in the order they are
   made adaptive and oriented to their host (Revit orients a new one to the instance: [Orients to](#frame-convention)), so the
   points of a panel on a curved surface stand square to it each where it is; if all of them are adaptive already, they go back
   to reference points and the higher numbers close up (`make_adaptive`, `make_reference`).
-- **Spline Through Points**: a spline through the points selected, in the order selected, then selected itself (`add_spline`).
+- **Spline Through Points** on the contextual tab, with two points or more selected: a spline through them, in the order
+  selected, then selected itself (`add_spline`).
 - **The Forms panel's tools** take curves (lines, polylines, splines, Beziers) and join those that meet end to end into runs,
   whichever way each was drawn ([chains](#chains), `chain::groups`): four lines drawn one by one round a square are one
   closed loop, built as the closed polyline through their points, and a spline is a profile as a polyline is, closed or open.
@@ -409,7 +419,9 @@ framed panels (`adaptive/curved_tests.rs`), new adaptive points oriented to thei
 `adaptive/chain_tests.rs`), sweeps of a section drawn in the family (`adaptive/section_tests.rs`), revolves
 (`adaptive/revolve_tests.rs`), swept blends ([swept blends](#swept-blends), `adaptive/blend_tests.rs`), and, by choice, the
 Forms panel in place of Create Form: Extrusion, Patch, Loft, Sweep, Revolve, Swept Blend and their voids, of curves selected
-or picked (`tests/adaptive_modelling.rs`). These forms are still to try by hand in the window.
+or picked (`tests/adaptive_modelling.rs`). These forms are still to try by hand in the window. Then, on 2026-12-24: the Draw
+panel's Rectangle, Inscribed Polygon and Spline Through Points, the project's tools making points and lines ([the Draw panel's
+shapes](#the-draw-panels-shapes), `adaptive/draw_tests.rs`, `tests/adaptive_draw.rs`), also to try by hand.
 
 Next: the order of work in [adaptive-revit-parity.md](../adaptive-revit-parity.md), the study of how Revit does it (with its
 defaults, observed in Revit 2025) and where each tool here differs. What is left of step 1: Mirrored and Flipped, and dragging shape handles in a project;
@@ -491,6 +503,45 @@ loop of 256 points, not 2048, and an open one through 33 points is cut into 7 pi
 tools take splines as profiles, and a loft through three or more runs smoothly from one to the next ([geometry](#geometry-and-topology));
 a sweep may run along one ([sweeps](#sweeps)). In JSON a spline is `{"kind": "spline", "points": ["p1", "p2", "p3"], "closed":
 false}`; `Definition::add_spline` makes one, named Spline or Closed spline, as Spline Through Points does in the window.
+
+## The Draw panel's shapes
+
+Rectangle, Inscribed Polygon and Spline Through Points in the Draw gallery are the project's tools: the same buttons, icons,
+tips, prompts and Options Bar fields (`crate::draw` in the window), and the same geometry, worked out in the work plane's axes by
+the core's `draw::make` (and through it `curves::polygon`). Only what a click makes differs: in an adaptive family a corner is a
+reference point and a side a line between two of them (`adaptive/draw.rs`: `Definition::add_rectangle`, `add_polygon`; the
+window's half is `adaptive_draw.rs`, which the modelling view calls for these tools' clicks, keys, prompts and preview).
+
+- **Clicks** (`Click`) are points of the family or places. A point clicked that lies on the work plane is the corner there; a
+  point off the plane, or a place, gives a new corner where it falls square onto the plane, as Point Element places one. A
+  polygon's centre is no element.
+- **Corners.** Each new corner is made as Point Element makes one (`add_point_on`): on Ref. Level or another of the family's
+  planes, a free reference point in the plane's axes; on a point's plane, a point hosted on that plane at an offset in it, so
+  the whole shape follows the point when it moves or turns. A rectangle's sides run along the work plane's axes; a polygon's
+  first corner is at the second click or, with Radius, that far along the plane's X from the centre.
+- **Lines.** A line (`Operation::Line`) from each corner to the next, the last back to the first, sharing the corners:
+  [chains](#chains) take them as one closed loop, so Extrusion, Patch and the other forms make one form of them. The lines are
+  selected and the tool stays in hand.
+- **All or nothing.** Every corner is worked out and checked before anything is added. A side of 1 mm or less, a click or a
+  corner out of range (past 1e9 mm, or not a number), the wrong number of clicks, a point or a work plane that isn't there, or
+  more than the family's 1024 elements (`MAX_NODES`) change nothing; the status bar says why, in the core's words, and the last
+  click is taken back, as the project's Draw panel does. A shape is one step of the document's history: one Undo takes it all
+  back.
+- **Options Bar.** Inscribed Polygon's Sides and Radius are the project's fields, read as the project reads them: Sides a whole
+  number from 3 to 360, fewer taken as 3 and more as 360 (2 draws a triangle); Radius, ticked, a length in the project's units,
+  and the polygon drawn from its centre alone. What can't be read shows in the error colour, and a click says so and makes
+  nothing. What is typed is kept while the window is open.
+- **Make Adaptive** takes the corners of a shape drawn on Ref. Level, where they are, numbered in the order made adaptive. The
+  corners of a shape drawn on a point's plane are hosted on it and stay so: Make Adaptive refuses them with its message for a
+  hosted point (only a point on the work plane can be made adaptive).
+- **Preview.** While a shape is drawn the view shows what the next click makes, from the same geometry (`shape_outline`): the
+  rectangle or polygon with the pointer as its next click or, while that makes nothing, the lines from click to click and on to
+  the pointer. Spline Through Points shows the spline through the points clicked and on through the pointer, closed while the
+  pointer is on its first point.
+- **Escape and the right click.** Rectangle and Inscribed Polygon: either lets go of the clicks made, and Escape with none puts
+  the tool down. Spline Through Points, as Line's chain: Enter, Escape or a right click finish the spline open through two
+  points or more, and Escape with fewer puts the tool down; it asks with Line's prompts, since Escape finishes rather than
+  cancels here.
 
 ## Chains
 

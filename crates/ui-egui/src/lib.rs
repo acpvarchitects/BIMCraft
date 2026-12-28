@@ -9,6 +9,7 @@ use crate::popup::Modal;
 
 use bimcraft_i18n::msg;
 
+mod adaptive_draw;
 mod adaptive_editor;
 mod adaptive_place;
 mod adaptive_view;
