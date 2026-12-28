@@ -63,7 +63,8 @@ fn a_changed_family_asks_and_overwrite_the_existing_version_keeps_the_projects_v
     assert_eq!(f.types["A"]["Width"], json!(150), "and its type's value");
     assert_eq!(steps(&h), before + 1, "one undo step");
     assert_eq!(h.state().family_decided.as_ref().and_then(|d| d.overwrite), Some(Overwrite::Version));
-    assert!(h.state().active_family().is_some(), "Load into Project leaves the document open");
+    // Load into Project brings the project forward and leaves the document open behind it.
+    family_tab(&mut h, "Reload");
     // Undone, the project's family is as it was.
     press(&mut h, "Close Family");
     h.state_mut().session.execute("undo", &json!({})).unwrap();
@@ -82,6 +83,7 @@ fn overwrite_the_existing_version_and_its_parameter_values_takes_the_familys_val
     assert!(f.types.contains_key("A"));
     assert_eq!(steps(&h), before + 1);
     assert_eq!(h.state().family_decided.as_ref().and_then(|d| d.overwrite), Some(Overwrite::VersionAndValues));
+    family_tab(&mut h, "Reload");
     assert!(!h.state().active_family().unwrap().unsaved(), "loaded: nothing unsaved");
 }
 
@@ -113,6 +115,8 @@ fn an_identical_family_loads_as_a_no_op_without_asking() {
     assert!(!asked(&h, EXISTS), "nothing would change: nothing to ask");
     assert_eq!(steps(&h), before, "no undo step");
     assert_eq!(h.state().session.model.to_json().unwrap(), was);
+    // The project comes forward all the same, as Revit's does.
+    family_tab(&mut h, "Reload");
     press(&mut h, "Load into Project and Close");
     assert!(h.state().active_family().is_none(), "the load went ahead, a no-op: the document closes");
     assert_eq!(steps(&h), before);

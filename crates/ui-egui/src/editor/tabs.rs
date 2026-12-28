@@ -30,7 +30,8 @@ pub(crate) struct FamilyDoc {
     pub(crate) ed: Option<FamilyEditor>,
     /// The document it was opened from by Edit Family on a nested family, which Load into Family loads into.
     pub(crate) host: Option<DocId>,
-    /// The tab it was opened from, which Load into Project and Close goes back to.
+    /// The tab it was opened from, which closing it goes back to; Load into Project goes back to it when it is the project's
+    /// (`BimApp::project_view`), else to the project's last view.
     pub(crate) back_to: Sheet,
     /// The file it was opened from, if it was.
     pub(crate) path: Option<PathBuf>,
@@ -172,12 +173,12 @@ impl BimApp {
         }
     }
 
-    /// Document `id` saved to file `path` as draft `saved`: clean as against it, and its file from now on, which Save writes
-    /// to without asking. Nothing, when it was closed meanwhile.
-    pub(super) fn family_saved_to(&mut self, id: DocId, saved: super::document::Draft, path: PathBuf) {
+    /// Document `id` saved to file `path` as draft `saved`, the family named `name` after the file (Save As): clean as against
+    /// it, and its file from now on, which Save writes to without asking. Nothing, when it was closed meanwhile.
+    pub(super) fn family_saved_to(&mut self, id: DocId, saved: super::document::Draft, path: PathBuf, name: &str) {
         let Some(d) = self.doc_mut(id) else { return };
         if let Some(ed) = d.ed.as_mut() {
-            ed.saved_as(saved);
+            ed.saved_as_named(saved, name);
         }
         d.path = Some(path);
     }
@@ -251,6 +252,21 @@ impl BimApp {
             Then::Close(id, then) => self.ask_close_family(id, *then),
             Then::Pending(p) => self.pending_after_documents(p),
         }
+    }
+
+    /// Whether document `id` is being closed on the way out of the project: File > New, Open, Close or quitting asked about it
+    /// ("Save changes to {family}?"), and the project's own question follows.
+    pub(super) fn leaving_project(&self, id: DocId) -> bool {
+        self.doc_closing.as_ref().is_some_and(|c| c.doc == id && !matches!(c.then, Then::Nothing))
+    }
+
+    /// The project's view a family document opened from `back_to` comes back to (Load into Project): that one while it is
+    /// still open, docked or floating, else the project's last docked one.
+    pub(crate) fn project_view(&self, back_to: Sheet) -> Option<Sheet> {
+        let project = |s: &Sheet| !matches!(s, Sheet::Family(..));
+        Some(back_to)
+            .filter(|s| project(s) && (self.views.contains(s) || self.floats(*s)))
+            .or_else(|| self.views.iter().rev().copied().find(project))
     }
 
     /// Document `id` closed without a question: its tabs gone, and the tab it was opened from (its host's, for a nested

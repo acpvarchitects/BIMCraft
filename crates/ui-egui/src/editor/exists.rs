@@ -89,6 +89,22 @@ pub(crate) struct Loading {
     after: After,
     /// The family loaded into a family (`After::Nest`, `After::IntoHost`), in place of a command.
     nest: Option<Family>,
+    /// The project hasn't a family of the name: once it is loaded from a document, its placement starts.
+    new: bool,
+}
+
+/// Load into Project from a family document gone in, done once the document is back in its place (`loaded_into_project`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Loaded {
+    /// The family's name in the project.
+    name: String,
+    /// Load into Project and Close: the document closes.
+    close: bool,
+    /// Load into Project itself, which brings the project forward; the test placement's Place Instance and Apply to Instance
+    /// stay in the document.
+    forward: bool,
+    /// The project hadn't the family: its placement starts.
+    new: bool,
 }
 
 /// What a load decided: the project's family overwritten how (none: not asked), and each shared nested family's version.
@@ -142,6 +158,7 @@ impl BimApp {
             decided: Decided { name: name.to_string(), ..Decided::default() },
             after,
             nest: None,
+            new: !exists,
         }
     }
 
@@ -184,6 +201,7 @@ impl BimApp {
             decided: Decided { name, ..Decided::default() },
             after,
             nest: Some(family),
+            new: false,
         };
         if loading.questions.is_empty() {
             self.end_family_load(loading);
@@ -295,6 +313,8 @@ impl BimApp {
         let (legacy, family, definition) = match prepared {
             Ok(p) => p,
             Err(e) => {
+                // A draft that doesn't read as a family (no name, a formula naming what isn't there): said over the document's
+                // view until the draft changes.
                 ed.document.refused = Some(e);
                 return;
             }
@@ -306,6 +326,7 @@ impl BimApp {
         let same = base.families.get(&name).and_then(|f| FamilyEditor::of(&name, f).family().ok()).is_some_and(|f| f == family);
         let mut loading = if renamed {
             let questions = self.shared_conflicts(&legacy, true).into_iter().map(Question::SharedNested).collect();
+            // The project's family renamed: not a new one, so nothing is placed.
             Loading {
                 name: name.clone(),
                 command: Some(legacy),
@@ -313,6 +334,7 @@ impl BimApp {
                 decided: Decided { name, ..Decided::default() },
                 after,
                 nest: None,
+                new: false,
             }
         } else {
             self.plan_family_load(&name, json!({"definition": definition, "name": name}), legacy, same, after)
@@ -365,8 +387,8 @@ impl BimApp {
             return;
         };
         if !made {
-            // Said in the document; the box over the view's corner would lie on its buttons. Kept apart from what the
-            // preview says, which is worked out again every frame, so drawing it never hides this.
+            // Said in the document, over its view, adaptive or not, and once: not in the status's box over the view's corner
+            // too. Kept apart from what the preview says, which is worked out again every frame, so drawing it never hides this.
             ed.document.refused = Some(std::mem::take(&mut self.status).text);
             return;
         }
@@ -390,7 +412,57 @@ impl BimApp {
                 );
             }
         }
-        ed.document.loaded_to_close = close;
+        // What follows is the window's, once the document is back in its place (`loaded_into_project`).
+        ed.document.loaded = Some(Loaded { name: loading.name.clone(), close, forward: !place && !apply_placement, new: loading.new });
+    }
+
+    /// Load into Project from document `doc` gone in, as Revit's: the project comes forward at the view the document was
+    /// opened from, and a family it hadn't is placed at once with its first type; Load into Project and Close closes the
+    /// document too. Revit says nothing else: the project in front, and the placement, are the cue. The test placement's
+    /// Place Instance and Apply to Instance stay in the document, and a tab brought forward while a question was answered
+    /// stays in front.
+    pub(super) fn loaded_into_project(&mut self, doc: DocId, loaded: Loaded) {
+        let in_front = self.active_doc() == Some(doc);
+        let back_to = self.doc(doc).map(|d| d.back_to);
+        if loaded.close {
+            // Its tabs go, and the one it was opened from comes back.
+            self.close_family_document(doc);
+        } else if loaded.forward
+            && in_front
+            && let Some(sheet) = back_to.and_then(|b| self.project_view(b))
+        {
+            self.open_sheet(sheet);
+        }
+        // Only on the project's own view (not the start page), never in the middle of its sketch, and not while the project
+        // itself is being left (File > New, Open, Close or quitting, which closed the document on the way).
+        let project = self.active_doc().is_none() && !self.home.shown && self.sketch.is_none() && !self.leaving_project(doc);
+        if loaded.forward && loaded.new && in_front && project {
+            self.start_placing(&loaded.name);
+        }
+    }
+
+    /// Family `name`, just loaded into the project, placed with its first type, as Revit starts placing a family loaded from
+    /// its editor: Modify | Place Component (an adaptive family's points then clicked in number order), or, for a door's or a
+    /// window's family, which stands in a wall, Place Door or Place Window with its type.
+    fn start_placing(&mut self, name: &str) {
+        let Some(f) = self.session.model.families.get(name) else { return };
+        let Some(first) = f.types.keys().next().cloned() else { return };
+        let opening = match f.category {
+            Category::Door => Some(("door", Tool::Door)),
+            Category::Window => Some(("window", Tool::Window)),
+            _ => None,
+        };
+        match opening {
+            Some((category, tool)) => {
+                self.opening_families.insert(category, name.to_string());
+                self.types.insert(category, first);
+                self.set_tool(tool);
+            }
+            None => {
+                self.component = Some((name.to_string(), first));
+                self.set_tool(Tool::Component);
+            }
+        }
     }
 
     /// Load Family's load done: the Component tool takes the family and its first type.
@@ -515,8 +587,9 @@ impl BimApp {
         }
     }
 
-    /// A load answered: run it from the document it came from, whichever tab is active (closing it on Load into Project and
-    /// Close, when it went in), or for the Component tool. That document closed meanwhile, nothing is loaded anywhere.
+    /// A load answered: run it from the document it came from, whichever tab is active (then, when it went in, the project
+    /// forward, or the document closed on Load into Project and Close), or for the Component tool. That document closed
+    /// meanwhile, nothing is loaded anywhere.
     fn end_family_load(&mut self, mut loading: Loading) {
         match loading.after {
             After::Component => self.finish_component_load(loading),
@@ -537,10 +610,10 @@ impl BimApp {
             After::Document { doc, .. } => {
                 let Some(mut ed) = self.take_family_of(doc) else { return self.document_closed() };
                 self.finish_family_load(&mut ed, &mut loading);
-                let closed = std::mem::take(&mut ed.document.loaded_to_close);
+                let loaded = ed.document.loaded.take();
                 self.put_family_of(doc, ed);
-                if closed {
-                    self.close_family_document(doc);
+                if let Some(loaded) = loaded {
+                    self.loaded_into_project(doc, loaded);
                 }
             }
         }

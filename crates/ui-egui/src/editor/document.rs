@@ -112,8 +112,9 @@ pub(crate) struct State {
     pub(super) preview_visibility: bool,
     /// Temporary Hide/Isolate: what the view hides for now (`temp_hide.rs`). The view's own, as Preview Visibility.
     pub(super) temp: super::temp_hide::Temp,
-    /// Load into Project and Close went in: the document closes once the frame's work is done.
-    pub(super) loaded_to_close: bool,
+    /// Load into Project went in: the project comes forward (the document closes on Load into Project and Close) once the
+    /// frame's work is done.
+    pub(super) loaded: Option<super::exists::Loaded>,
     /// Why Family Category and Parameters' Apply or OK was refused, while the draft is as it was then.
     options_refused: Option<(Draft, String)>,
     /// What Family Category and Parameters' category list is filtered by, and whether the list has been shown since it opened.
@@ -394,6 +395,25 @@ impl FamilyEditor {
     /// The draft `d` was saved or loaded into the project: changes are counted from it.
     pub(super) fn saved_as(&mut self, d: Draft) {
         self.document.clean = Some(d);
+    }
+
+    /// The draft `d` was saved to a file, the family named `name` after it, as Revit's family is named by its file: the
+    /// document, what it was saved as and every step of its history are of that name, so the name is no step of its own and
+    /// leaves nothing unsaved. Saved under another name it is another family, as Revit's Save As makes it: no longer the
+    /// project's it was opened from, which Load into Project then leaves as it is (the new one loads beside it), nor the
+    /// family of the instance it was opened on.
+    pub(super) fn saved_as_named(&mut self, mut d: Draft, name: &str) {
+        if d.name.trim() != name {
+            (self.original, self.source, self.replay) = (None, None, None);
+        }
+        self.name = name.to_string();
+        let s = &mut self.document;
+        let steps = s.undo.iter_mut().chain(&mut s.redo).chain(&mut s.mark).chain(&mut s.dialog_saved);
+        for step in steps.chain(s.options_refused.iter_mut().map(|(step, _)| step)) {
+            step.name = name.to_string();
+        }
+        d.name = name.to_string();
+        s.clean = Some(d);
     }
 
     /// Whether Preview Visibility is on: the preview shows the family as placed.
@@ -1879,9 +1899,7 @@ impl BimApp {
             ui.add_space(8.0);
             crate::adaptive_editor::diagnostics(ui, &d.evaluate_in(&values, &d.preview, project));
         }
-        if let Some(p) = ed.problem() {
-            ui.label(RichText::new(p).color(pal().error));
-        }
+        // Why it can't be loaded is said over the view, as for a family that isn't adaptive, not down here below the fold.
         if let Some(a) = ui
             .collapsing(t("All elements and the test placement"), |ui| {
                 crate::adaptive_editor::show(ui, &mut ed.adaptive, &values, &params, project)
@@ -2309,9 +2327,9 @@ impl BimApp {
             ui.painter().rect_filled(banner, 3.0, super::PREVIEW_FRAME);
             ui.put(banner, egui::Label::new(RichText::new(text).font(font).color(Color32::WHITE).strong()).selectable(false));
         }
-        // Why a family that isn't adaptive can't be tried or loaded, in the view under its tab (a dialog open says it itself).
-        if ed.adaptive.is_none()
-            && ed.dialog.is_none()
+        // Why the family can't be tried or loaded, adaptive or not, in the view under its tab, where it is seen (a dialog open
+        // says it itself).
+        if ed.dialog.is_none()
             && let Some(problem) = ed.problem()
         {
             let room = self.work.shrink(12.0);

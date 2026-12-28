@@ -2091,10 +2091,11 @@ impl BimApp {
                             .add_filter(t("BIMCraft family"), &[bimcraft_core::files::FAMILY])
                             .set_file_name(bimcraft_core::files::file_name(&name, bimcraft_core::files::FAMILY));
                         self.ask_file(ctx, dialog, true, move |app, path| {
-                            match draft.execute("family", &json!({"name":name,"save":path.to_string_lossy()})) {
+                            match save_named_by_file(&mut draft, &name, &path) {
                                 // Still open, the document that saved has nothing unsaved but what changed meanwhile, whichever
-                                // tab is active, and Save writes to this file from now on; closed, the file is all there is.
-                                Ok(_) => app.family_saved_to(doc, saved, path),
+                                // tab is active, is named after the file, and Save writes to this file from now on; closed, the
+                                // file is all there is.
+                                Ok(named) => app.family_saved_to(doc, saved, path, &named),
                                 Err(text) => app.status = Status { text, error: true },
                             }
                         });
@@ -2133,16 +2134,38 @@ impl BimApp {
         if !cancel && (apply || ok || place_adaptive || apply_placement) {
             self.load_draft(&mut ed, exists::After::Document { doc, close: ok, place: place_adaptive, apply_placement });
         }
-        // Loaded and closed: its tabs go, and the one it was opened from comes back (a nested family's, the family under it).
-        // Close Family asks first while it has unsaved changes.
-        let loaded = std::mem::take(&mut ed.document.loaded_to_close);
+        // Loaded: the project comes forward at the view the document was opened from, placing a family it hadn't; and closed,
+        // the document's tabs go. Close Family asks first while it has unsaved changes.
+        let loaded = ed.document.loaded.take();
         self.put_family_of(doc, ed);
-        if loaded {
-            self.close_family_document(doc);
+        if let Some(loaded) = loaded {
+            self.loaded_into_project(doc, loaded);
         } else if cancel {
             self.ask_close_family(doc, tabs::Then::Nothing);
         }
     }
+}
+
+/// Family `name` of session `draft` saved to file `path` under the file's name, as Revit's family is named by its file: saved
+/// as PALO.bimf, it is PALO. `draft` is a session of its own, which never touches the project: the family is renamed there
+/// first, and a family of the file's name the project has is put aside there. The name it was saved under.
+fn save_named_by_file(draft: &mut Session, name: &str, path: &std::path::Path) -> Result<String, String> {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().trim().to_string()).filter(|s| !s.is_empty());
+    let stem = stem.unwrap_or_else(|| name.to_string());
+    if stem != name {
+        let families = &draft.model.families;
+        // One of the names `stem (1)`… is free: there are fewer families than names tried. None, and the rename says why.
+        let aside = families
+            .contains_key(&stem)
+            .then(|| (1..=families.len() + 1).map(|k| format!("{stem} ({k})")).find(|n| !families.contains_key(n)))
+            .flatten();
+        if let Some(aside) = aside {
+            draft.execute("family", &json!({"name": stem, "rename": aside}))?;
+        }
+        draft.execute("family", &json!({"name": name, "rename": stem}))?;
+    }
+    draft.execute("family", &json!({"name": stem, "save": path.to_string_lossy()}))?;
+    Ok(stem)
 }
 
 #[cfg(test)]
