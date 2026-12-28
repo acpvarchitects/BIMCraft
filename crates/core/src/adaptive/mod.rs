@@ -44,6 +44,16 @@ mod smooth_tests;
 #[cfg(test)]
 mod spline_tests;
 #[cfg(test)]
+mod loft_repro_tests;
+#[cfg(test)]
+mod forms_loft_tests;
+#[cfg(test)]
+mod forms_extrude_tests;
+#[cfg(test)]
+mod forms_sweep_tests;
+#[cfg(test)]
+mod forms_revolve_patch_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::family::{Expr, Piece, PlaneRef, Planes, Val};
