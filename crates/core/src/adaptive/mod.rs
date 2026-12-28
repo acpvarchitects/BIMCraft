@@ -6,6 +6,10 @@ pub(crate) mod blend_tests;
 pub mod chain;
 #[cfg(test)]
 mod chain_tests;
+mod draw;
+#[cfg(test)]
+mod draw_tests;
+pub use draw::{Click, shape_outline};
 mod edit;
 #[cfg(test)]
 mod edit_tests;
