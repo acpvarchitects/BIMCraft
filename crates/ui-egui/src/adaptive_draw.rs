@@ -41,7 +41,7 @@ impl Fields {
         ctx.data_mut(|d| d.get_temp_mut_or_default::<Fields>(Fields::key()).clone())
     }
 
-    /// As typed, what can't be read taken as its default: what the preview shows.
+    /// As typed, what can't be read taken as its default.
     fn read(&self) -> Options {
         let radius = crate::draw::radius(self.radius_on, &self.radius, self.units);
         Options { sides: crate::draw::sides(&self.sides), radius, offset: 0. }
@@ -80,13 +80,19 @@ pub(crate) fn button(ui: &mut Ui, m: &mut Modeller, shape: Shape) -> bool {
 }
 
 /// The Options Bar's Sides and Radius while the tool in hand takes them, the project's fields (`draw::shape_fields`), read in
-/// the project's `units`.
-pub(crate) fn options_bar(ui: &mut Ui, m: &Modeller, units: Units) {
+/// the project's `units`. Radius ticked once the centre is clicked makes the polygon of its next click alone, so the click held is
+/// let go: the prompt and the preview then ask for the centre, as the next click takes it.
+pub(crate) fn options_bar(ui: &mut Ui, m: &mut Modeller, units: Units) {
     let Some(shape) = in_hand(&m.tool).filter(|s| crate::draw::sized(*s)) else { return };
     let mut f = Fields::of(ui.ctx());
     f.units = units;
     ui.separator();
     crate::draw::shape_fields(ui, shape, &mut f.sides, &mut f.radius_on, &mut f.radius, units);
+    if let Draw::Shape { clicks, .. } = &mut m.tool
+        && clicks.len() >= shape.clicks(&f.read())
+    {
+        clicks.clear();
+    }
     ui.ctx().data_mut(|d| d.insert_temp(Fields::key(), f));
 }
 
@@ -108,7 +114,7 @@ fn said(ui: &Ui, done: Result<(), String>) {
     crate::adaptive_view::said(ui, done);
 }
 
-/// Clicks on points no more there (taken back by Undo) let go.
+/// Clicks on points no more there (taken back by Undo) let go, and no point left twice in a row.
 fn forget_gone(d: &Definition, m: &mut Modeller) {
     let there = |id: &String| d.nodes.iter().any(|n| &n.id == id);
     match &mut m.tool {
@@ -116,7 +122,11 @@ fn forget_gone(d: &Definition, m: &mut Modeller) {
             Click::Point(id) => there(id),
             Click::At(_) => true,
         }),
-        Draw::Through(points) => points.retain(there),
+        // The point between two clicks on the same one gone, that one is there once.
+        Draw::Through(points) => {
+            points.retain(there);
+            points.dedup();
+        }
         _ => {}
     }
 }
@@ -154,13 +164,11 @@ pub(crate) fn click(
             });
             let wanted = shape.clicks(&options);
             if clicks.len() < wanted {
-                return;
+                return said(ui, Ok(()));
             }
-            // Its last clicks: Radius ticked since the first leaves one over.
-            let used = &clicks[clicks.len() - wanted..];
             let made = match shape {
-                Shape::Rectangle => d.add_rectangle(&m.work_plane, used, r, planes),
-                _ => d.add_polygon(&m.work_plane, used, &options, r, planes),
+                Shape::Rectangle => d.add_rectangle(&m.work_plane, clicks, r, planes),
+                _ => d.add_polygon(&m.work_plane, clicks, &options, r, planes),
             };
             match made {
                 Ok(lines) => {
@@ -176,6 +184,10 @@ pub(crate) fn click(
             }
         }
         Draw::Through(points) => {
+            let closes = points.len() >= 3 && point.is_some() && points.first() == point.as_ref();
+            if points.len() >= spline::MAX_POINTS && !closes {
+                return said(ui, Err(format!("A spline runs through at most {} points", spline::MAX_POINTS)));
+            }
             let id = match (point, position) {
                 (Some(id), _) => id,
                 (None, Some(p)) => match d.add_point_on(&m.work_plane, p, r, planes) {
@@ -184,15 +196,18 @@ pub(crate) fn click(
                 },
                 (None, None) => return,
             };
-            if points.len() >= 3 && points.first() == Some(&id) {
+            if closes {
                 let made = d.add_spline(points, true);
                 points.clear();
                 if let Ok(spline) = &made {
                     m.selection = vec![spline.clone()];
                 }
                 said(ui, made.map(|_| ()));
-            } else if points.last() != Some(&id) {
-                points.push(id);
+            } else {
+                if points.last() != Some(&id) {
+                    points.push(id);
+                }
+                said(ui, Ok(()));
             }
         }
         _ => {}
@@ -228,6 +243,16 @@ pub(crate) fn finish(ui: &Ui, d: &mut Definition, m: &mut Modeller, enter: bool,
     }
 }
 
+/// The points the spline through `points` and on to the pointer at `cursor` is shown through, and whether it is shown closed: with
+/// the pointer on its first point, once there are three, closed; on its last, where a click adds nothing, as it is.
+fn shown(mut points: Vec<P3>, cursor: P3) -> (Vec<P3>, bool) {
+    let closed = points.len() >= 3 && points.first() == Some(&cursor);
+    if !closed && points.last() != Some(&cursor) {
+        points.push(cursor);
+    }
+    (points, closed)
+}
+
 /// What the next click would make with the pointer at `pointer` (`r` as the view evaluates the family, `at` where a model point
 /// shows), in the selection's colour: a shape's outline (`shape_outline`, what the click makes), or the spline through the
 /// points clicked and on through the pointer, closed when the pointer is on its first point.
@@ -236,16 +261,16 @@ pub(crate) fn preview(p: &Painter, at: &dyn Fn(P3) -> Pos2, r: &Evaluation, plan
     let ink = Stroke::new(1.0, crate::style::canvas_pal().accent);
     match &m.tool {
         Draw::Shape { shape, clicks } => {
-            let options = Fields::of(p.ctx()).read();
+            // What the Options Bar holds can't be read: the click makes nothing.
+            let Ok(options) = Fields::of(p.ctx()).options(*shape) else { return };
             for [a, b] in shape_outline(*shape, &m.work_plane, clicks, cursor, &options, r, planes) {
                 p.line_segment([at(a), at(b)], ink);
             }
         }
         Draw::Through(points) if !points.is_empty() => {
-            let mut through: Vec<P3> = points.iter().filter_map(|id| r.origin(id)).collect();
-            let closed = through.len() >= 3 && through.first() == Some(&cursor);
-            if !closed {
-                through.push(cursor);
+            let (through, closed) = shown(points.iter().filter_map(|id| r.origin(id)).collect(), cursor);
+            if through.len() < 2 {
+                return;
             }
             let mut line: Vec<Pos2> = spline::samples(&through, closed).into_iter().map(at).collect();
             if closed && let Some(first) = line.first().copied() {
@@ -254,5 +279,20 @@ pub(crate) fn preview(p: &Painter, at: &dyn Fn(P3) -> Pos2, r: &Evaluation, plan
             p.add(egui::Shape::line(line, ink));
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::shown;
+
+    #[test]
+    fn a_spline_is_shown_as_the_next_click_makes_it() {
+        let (a, b, c, d) = ([0.; 3], [100., 0., 0.], [100., 100., 0.], [0., 100., 0.]);
+        assert_eq!(shown(vec![a, b], c), (vec![a, b, c], false), "on to the pointer");
+        assert_eq!(shown(vec![a, b, c], c), (vec![a, b, c], false), "the pointer still on the point just clicked: no stub");
+        assert_eq!(shown(vec![a, b, c], a), (vec![a, b, c], true), "back on the first: closed");
+        assert_eq!(shown(vec![a, b], a), (vec![a, b, a], false), "two points close nothing");
+        assert_eq!(shown(vec![a, b, c], d), (vec![a, b, c, d], false));
     }
 }

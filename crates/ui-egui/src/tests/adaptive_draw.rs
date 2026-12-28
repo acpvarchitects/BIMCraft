@@ -183,6 +183,25 @@ fn inscribed_polygon_with_radius_is_one_click() {
 }
 
 #[test]
+fn radius_ticked_after_the_centre_asks_for_the_centre_again() {
+    let mut h = modelling();
+    tool(&mut h, "Inscribed Polygon");
+    click_model(&mut h, [-1000., 0., 0.]);
+    assert_eq!(asks(&h), "Click where a corner goes. Esc cancels.");
+    // With Radius the centre alone makes it: the one clicked before is let go, so the prompt and the preview say what the next
+    // click makes.
+    press(&mut h, "Radius:");
+    type_role(&mut h, Role::TextInput, "Radius", "600");
+    assert_eq!(in_hand(&h), Draw::Shape { shape: Shape::Inscribed, clicks: Vec::new() });
+    assert_eq!(asks(&h), "Click the centre.");
+    click_model(&mut h, [1000., 0., 0.]);
+    let d = definition(&h);
+    assert_eq!((points(&d), lines(&d).len()), (6, 6), "one hexagon: {:?}", d.nodes);
+    let first = corners(&d, &lines(&d))[0].1;
+    assert!(near(first, [1600., 0., 0.]), "round the centre clicked last: {first:?}");
+}
+
+#[test]
 fn spline_through_points_from_the_gallery() {
     let mut h = modelling();
     tool(&mut h, "Spline Through Points");
@@ -245,6 +264,70 @@ fn one_undo_takes_back_the_whole_rectangle() {
     assert_eq!(definition(&h).nodes.len(), 8);
     tool(&mut h, "Undo");
     assert!(definition(&h).nodes.is_empty(), "corners and lines in one step: {:?}", definition(&h).nodes);
+}
+
+#[test]
+fn keys_typed_in_sides_stay_in_the_field() {
+    let mut h = modelling();
+    tool(&mut h, "Inscribed Polygon");
+    click_model(&mut h, [0., 0., 0.]);
+    click_model(&mut h, [0., 1000., 0.]);
+    let made = selection(&h);
+    assert_eq!(made.len(), 6, "the polygon drawn is selected");
+    // Delete takes a digit out of the field, the pointer still over the view: never the lines selected.
+    type_into(&mut h, "Sides:", "5");
+    key(&mut h, Key::Delete);
+    assert_eq!(lines(&definition(&h)), made, "Delete in Sides left the lines alone");
+    // Escape leaves the field: the centre clicked is kept, and the tool.
+    click_model(&mut h, [-1200., 0., 0.]);
+    type_into(&mut h, "Sides:", "5");
+    key(&mut h, Key::Escape);
+    assert!(matches!(in_hand(&h), Draw::Shape { ref clicks, .. } if clicks.len() == 1), "{:?}", in_hand(&h));
+    // The next Escape, over the view, is the tool's.
+    key(&mut h, Key::Escape);
+    assert_eq!(in_hand(&h), Draw::Shape { shape: Shape::Inscribed, clicks: Vec::new() });
+}
+
+#[test]
+fn escape_out_of_picking_a_plane_keeps_the_shape_begun() {
+    let mut h = modelling();
+    tool(&mut h, "Rectangle");
+    click_model(&mut h, [0., 0., 0.]);
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.modeller.picking_plane = true;
+    }
+    key(&mut h, Key::Escape);
+    assert_eq!(h.state().active_family().map(|e| e.modeller.picking_plane), Some(false), "Escape gives up the pick");
+    assert!(matches!(in_hand(&h), Draw::Shape { ref clicks, .. } if clicks.len() == 1), "and only that: {:?}", in_hand(&h));
+}
+
+#[test]
+fn undo_in_a_spline_never_leaves_a_point_twice_in_a_row() {
+    let mut h = modelling();
+    tool(&mut h, "Point Element");
+    click_model(&mut h, [0., 0., 0.]);
+    let first = definition(&h).nodes[0].id.clone();
+    tool(&mut h, "Spline Through Points");
+    for p in [[0., 0., 0.], [1000., 0., 0.], [0., 0., 0.]] {
+        click_model(&mut h, p);
+    }
+    assert!(matches!(in_hand(&h), Draw::Through(ref p) if p.len() == 3), "{:?}", in_hand(&h));
+    tool(&mut h, "Undo");
+    assert_eq!(in_hand(&h), Draw::Through(vec![first]), "the point between gone, the first is there once");
+    key(&mut h, Key::Enter);
+    assert_eq!(definition(&h).nodes.len(), 1, "no spline of one point: {:?}", definition(&h).nodes);
+}
+
+#[test]
+fn a_click_that_works_clears_the_error_before_it() {
+    let mut h = modelling();
+    tool(&mut h, "Inscribed Polygon");
+    type_into(&mut h, "Sides:", "x");
+    click_model(&mut h, [0., 0., 0.]);
+    assert!(h.state().status.error, "Sides can't be read: {}", h.state().status.text);
+    type_into(&mut h, "Sides:", "5");
+    click_model(&mut h, [0., 0., 0.]);
+    assert!(!h.state().status.error, "{}", h.state().status.text);
 }
 
 #[test]

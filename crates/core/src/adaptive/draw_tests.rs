@@ -389,3 +389,21 @@ fn a_rectangle_has_the_corners_the_projects_rectangle_has_from_the_same_clicks()
         assert!(near([s.0, s.1, 0.], m[0]) && near([e.0, e.1, 0.], m[1]), "{c:?} in the project, {m:?} here");
     }
 }
+
+#[test]
+fn a_spline_past_its_points_and_a_point_past_the_element_cap_are_refused() {
+    let mut d = Definition::default();
+    let ids: Vec<String> = (0..257).map(|k| d.add_point([f64::from(k) * 100., 0., 0.])).collect();
+    let e = d.add_spline(&ids, false).unwrap_err();
+    assert!(e.contains("256"), "{e}");
+    assert!(d.add_spline(&ids[..256], false).is_ok());
+    while d.nodes.len() < MAX_NODES {
+        d.add_point([0., 100. * d.nodes.len() as f64, 0.]);
+    }
+    let full = d.clone();
+    let r = evaluated(&d);
+    let e = d.add_point_on(&level(), [0.; 3], &r, Planes::default()).unwrap_err();
+    assert!(e.contains(&MAX_NODES.to_string()), "{e}");
+    assert!(d.add_spline(&ids[..3], false).is_err());
+    assert_eq!(d, full, "nothing added past the cap");
+}

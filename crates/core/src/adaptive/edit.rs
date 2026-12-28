@@ -258,6 +258,9 @@ impl Definition {
         if !at.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
             return Err("The point would be out of range".into());
         }
+        if self.nodes.len() >= super::MAX_NODES {
+            return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
+        }
         match plane {
             WorkPlane::Plane(r) => {
                 let f = Frame::from(planes.frame(r)?);
@@ -523,6 +526,12 @@ impl Definition {
         }
         if points.len() < 2 || (closed && points.len() < 3) {
             return Err("A spline needs two points, a closed one three".into());
+        }
+        if points.len() > super::spline::MAX_POINTS {
+            return Err(format!("A spline runs through at most {} points", super::spline::MAX_POINTS));
+        }
+        if self.nodes.len() >= super::MAX_NODES {
+            return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
         }
         Ok(self.push("spline", if closed { "Closed spline" } else { "Spline" }, Operation::Spline { points: points.to_vec(), closed }))
     }

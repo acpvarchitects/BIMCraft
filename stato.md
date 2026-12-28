@@ -3,7 +3,10 @@
 Aggiornato: 2026-12-24. Richiesta di Cristiano: gli strumenti grigi del pannello Draw delle adattive devono essere gli stessi
 comandi della famiglia generica.
 
-**Fatto (commit locale, non spinto):** Rectangle, Inscribed Polygon e Spline Through Points accesi nel pannello Draw, con
+**Ripreso il 2026-12-28** su `vp/cld-adaptive-draw-shapes`, sopra `cld/options-chip-shift`: Radius spuntato dopo il clic sul
+centro ora lascia quel clic e richiede il centro (prima suggerimento e anteprima non dicevano ciò che il clic faceva).
+
+**Fatto:** Rectangle, Inscribed Polygon e Spline Through Points accesi nel pannello Draw, con
 pulsanti, icone, suggerimenti, richieste nella barra di stato e campi Sides/Radius del progetto (2 lati diventano un
 triangolo, come nel progetto). Rettangolo e poligono fanno un punto per angolo e una linea da un angolo al successivo, un
 loop chiuso per le forme; sul piano di un punto gli angoli sono ospitati su quel piano e lo seguono; un punto cliccato sul

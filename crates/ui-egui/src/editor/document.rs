@@ -2393,7 +2393,7 @@ impl BimApp {
                 });
                 list.response.labelled_by(l.id);
                 // Inscribed Polygon's Sides and Radius, the project's Draw panel's.
-                crate::adaptive_draw::options_bar(ui, &ed.modeller, units);
+                crate::adaptive_draw::options_bar(ui, &mut ed.modeller, units);
             }
             // How deep Extrusion extrudes the lines selected, or the ones it picks; not while another form tool picks them.
             if (lines && !matches!(ed.modeller.tool, Draw::Form { .. })) || extruding {

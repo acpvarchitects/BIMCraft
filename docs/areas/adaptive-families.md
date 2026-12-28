@@ -529,19 +529,22 @@ window's half is `adaptive_draw.rs`, which the modelling view calls for these to
   back.
 - **Options Bar.** Inscribed Polygon's Sides and Radius are the project's fields, read as the project reads them: Sides a whole
   number from 3 to 360, fewer taken as 3 and more as 360 (2 draws a triangle); Radius, ticked, a length in the project's units,
-  and the polygon drawn from its centre alone. What can't be read shows in the error colour, and a click says so and makes
+  and the polygon drawn from its centre alone (ticked after the centre is clicked, it lets that click go and asks for the centre
+  again). What can't be read shows in the error colour, and a click says so and makes
   nothing. What is typed is kept while the window is open.
 - **Make Adaptive** takes the corners of a shape drawn on Ref. Level, where they are, numbered in the order made adaptive. The
   corners of a shape drawn on a point's plane are hosted on it and stay so: Make Adaptive refuses them with its message for a
   hosted point (only a point on the work plane can be made adaptive).
 - **Preview.** While a shape is drawn the view shows what the next click makes, from the same geometry (`shape_outline`): the
   rectangle or polygon with the pointer as its next click or, while that makes nothing, the lines from click to click and on to
-  the pointer. Spline Through Points shows the spline through the points clicked and on through the pointer, closed while the
-  pointer is on its first point.
+  the pointer; nothing while the Options Bar can't be read. Spline Through Points shows the spline through the points clicked and
+  on through the pointer, closed while the pointer is on its first point. Shift keeps its next point square to the last, as
+  Line's.
 - **Escape and the right click.** Rectangle and Inscribed Polygon: either lets go of the clicks made, and Escape with none puts
   the tool down. Spline Through Points, as Line's chain: Enter, Escape or a right click finish the spline open through two
   points or more, and Escape with fewer puts the tool down; it asks with Line's prompts, since Escape finishes rather than
-  cancels here.
+  cancels here. A spline takes at most 256 points. Escape and Delete typed in a field of the Options Bar stay the field's, and
+  Escape while a work plane is being picked gives up the pick only, whatever the tool.
 
 ## Chains
 

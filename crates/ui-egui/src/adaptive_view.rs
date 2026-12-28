@@ -515,13 +515,13 @@ fn orthogonal_cursor(p: P3, m: &Modeller, r: &Evaluation, planes: Planes, shift:
     }
     let from = match &m.tool {
         Draw::Move { from: Some(from), .. } => *from,
-        Draw::Line(chain) => r.origin(chain.last()?)?,
+        Draw::Line(chain) | Draw::Through(chain) => r.origin(chain.last()?)?,
         _ => return None,
     };
     let frame = m.work_plane.frame(r, planes)?;
     let (from, to) = (frame.inverse_point(from), frame.inverse_point(p));
     let (to, _) = bimcraft_core::snap::orthogonal_step(bimcraft_core::geom::P2(from[0], from[1]), bimcraft_core::geom::P2(to[0], to[1]));
-    let height = if matches!(m.tool, Draw::Line(_)) { 0.0 } else { from[2] };
+    let height = if matches!(m.tool, Draw::Line(_) | Draw::Through(_)) { 0.0 } else { from[2] };
     Some(frame.point([to.0, to.1, height]))
 }
 
@@ -860,9 +860,17 @@ pub(crate) fn show(
     // Finishing a chain open: Enter, Escape or a right click; Escape again back to Modify.
     // Undo is the family document's, through its history.
     let (enter, escape, delete) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape), i.key_pressed(Key::Delete)));
-    if m.picking_plane && escape {
+    // A field being typed in keeps its Escape and Delete, the pointer over the view or not: Escape has already taken the
+    // keyboard from it by now, so where the keyboard was the frame before counts too.
+    let typing = ui.ctx().text_edit_focused();
+    let typed = ui.ctx().data_mut(|w| std::mem::replace(w.get_temp_mut_or_default::<bool>(egui::Id::new("adaptive-view-typing")), typing));
+    let (escape, delete) = (escape && !typing && !typed, delete && !typing && !typed);
+    // Escape out of picking a plane gives up the pick, and only that.
+    let gave_up = m.picking_plane && escape;
+    if gave_up {
         m.picking_plane = false;
     }
+    let escape = escape && !gave_up;
     let finish = enter || ((escape || response.secondary_clicked()) && hover.is_some());
     if let Draw::Form { .. } = m.tool {
         // A tool of the Forms panel: Enter takes the curves picked, Escape steps back.
@@ -901,6 +909,8 @@ pub(crate) fn show(
         }
     }
     let r = d.evaluate_in(values, &d.preview, project);
+    // A shape or a spline is previewed only where a click would draw: not over the ViewCube, a card or while picking a plane.
+    let hover = if matches!(m.tool, Draw::Shape { .. } | Draw::Through(_)) { element_hover } else { hover };
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
 }
