@@ -443,6 +443,199 @@ fn undo_past_replay_instance_ends_the_replay_so_apply_never_gives_the_instance_t
     assert_eq!(point_of(&h, first, "p3"), Some([1200., 900., 1000.]), "and the copy keeps its own");
 }
 
+/// The panel made 90 thick in its document: an edit of the family's own.
+fn thicken(h: &mut Harness<BimApp>) {
+    if let Some(d) = h.state_mut().active_family_mut().and_then(|ed| ed.adaptive.as_mut()) {
+        for n in &mut d.nodes {
+            if let Operation::Extrude { distance, .. } = &mut n.operation {
+                *distance = bimcraft_core::family::Expr::Number(90.);
+            }
+        }
+    }
+    h.run();
+}
+
+/// Whether [`thicken`]'s edit is in `d`.
+fn is_thick(d: &Definition) -> bool {
+    let thick = bimcraft_core::family::Expr::Number(90.);
+    d.nodes.iter().any(|n| matches!(&n.operation, Operation::Extrude { distance, .. } if *distance == thick))
+}
+
+#[test]
+fn apply_to_instance_after_an_edited_replay_loads_the_edit_with_the_familys_own_test_placement() {
+    // Two copies placed without frames of their own stand on the family's test placement, point 3 at 740. The first is
+    // replayed, its point 3 raised to 900 and the panel made 90 thick, and applied: the family loads 90 thick with the test
+    // placement it had, so the second copy stays where it stood, and the first alone takes the placement, as frames of its own.
+    let mut h = panel_on_a_test_placement();
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let test_placement = h.state().session.model.families["Adaptive panel"].adaptive.as_ref().map(|a| a.preview.clone());
+    let second_at = point_of(&h, second, "p3");
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    if let Some(d) = h.state_mut().active_family_mut().and_then(|ed| ed.adaptive.as_mut()) {
+        d.preview.frames.insert(3, bimcraft_core::adaptive::Frame::at([1200., 900., 900.]));
+    }
+    thicken(&mut h);
+    press(&mut h, "Apply to Instance");
+    press(&mut h, "Overwrite the existing version");
+    let family = h.state().session.model.families["Adaptive panel"].adaptive.as_ref().unwrap();
+    assert!(is_thick(family), "the edit is loaded");
+    assert_eq!(Some(&family.preview), test_placement.as_ref(), "the family keeps its test placement");
+    assert!(second_at.is_some_and(|p| p[2] == 740.), "{second_at:?}");
+    assert_eq!(point_of(&h, second, "p3"), second_at, "the other copy stays on the family's test placement");
+    assert_eq!(point_of(&h, first, "p3"), Some([1200., 900., 900.]), "the copy replayed takes the placement");
+}
+
+#[test]
+fn apply_to_instance_of_a_replay_left_as_it_was_loads_nothing_and_moves_no_other_copy() {
+    // The first copy has frames of its own, point 3 at 1000; the second stands on the family's test placement, point 3 at
+    // 740. The first replayed and applied as it was changes nothing of the family: nothing is asked, and the second copy
+    // stays where it stood, not on the first's frames.
+    let mut h = panel_on_a_test_placement();
+    let own = json!({"frames": {"3": {"origin": [1200, 900, 1000]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let family = h.state().session.model.families["Adaptive panel"].clone();
+    let second_at = point_of(&h, second, "p3");
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    press(&mut h, "Apply to Instance");
+    assert!(h.query_by_label("Overwrite the existing version").is_none(), "nothing to load, nothing asked");
+    assert_eq!(h.state().session.model.families["Adaptive panel"], family, "the family is as it was");
+    assert_eq!(point_of(&h, second, "p3"), second_at, "the other copy stays on the family's test placement");
+    assert_eq!(point_of(&h, first, "p3"), Some([1200., 900., 1000.]), "the copy replayed keeps its frames");
+}
+
+#[test]
+fn apply_to_instance_once_the_instance_replayed_is_deleted_keeps_the_familys_test_placement() {
+    // The first copy, with frames of its own (point 3 at 1000), is replayed and then deleted in the project: Apply to Instance
+    // has no instance to give the placement to, and the family keeps its test placement. Nothing is asked, and the second
+    // copy, placed without frames of its own, stays where it stood (point 3 at 740), not on the first's frames.
+    let mut h = panel_on_a_test_placement();
+    let own = json!({"frames": {"3": {"origin": [1200, 900, 1000]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let family = h.state().session.model.families["Adaptive panel"].clone();
+    let second_at = point_of(&h, second, "p3");
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    h.state_mut().selection.clear();
+    h.state_mut().session.execute("delete", &json!({"ids": [first]})).unwrap();
+    h.run();
+    press(&mut h, "Apply to Instance");
+    assert!(h.query_by_label("Overwrite the existing version").is_none(), "nothing to load, nothing asked");
+    assert_eq!(h.state().session.model.families["Adaptive panel"], family, "the family keeps its test placement");
+    assert_eq!(point_of(&h, second, "p3"), second_at, "the other copy stays where it stood");
+    let kept = family.adaptive.as_ref().map(|a| &a.preview);
+    assert_eq!(h.state().active_family().and_then(|ed| ed.adaptive.as_ref()).map(|d| &d.preview), kept, "and the document shows it");
+    // Undone back to the replay, it is still of the instance that is gone: Apply to Instance gives nothing to anything.
+    h.state_mut().family_undo();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Apply to Instance").is_some(), "undone, it replays again");
+    press(&mut h, "Apply to Instance");
+    assert!(h.query_by_label("Overwrite the existing version").is_none());
+    assert_eq!(point_of(&h, second, "p3"), second_at, "the other copy still stands where it stood");
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_none() && ed.problem.is_none()));
+}
+
+#[test]
+fn apply_to_instance_after_points_are_renumbered_in_a_replay_keeps_the_test_placement_on_its_points() {
+    // Point 3 numbered 4 while the first copy replays, as Properties' Number does: the two points swap numbers, and the test
+    // placement's frame goes with point 3. Applied, the family loads its points renumbered with its own test placement
+    // numbered the same way, so the second copy, placed without frames of its own, keeps its shape: point 3 stays at 740 and
+    // point 4 where the family has it. The third, placed with frames of its own, keeps them by number: a
+    // renumbering is a change of the family's, and its frame 3 now places point 4.
+    let mut h = panel_on_a_test_placement();
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let own = json!({"frames": {"3": {"origin": [1200, 900, 1000]}}});
+    let third = placed(&mut h, json!({"family": "Adaptive panel", "at": [9000, 0], "adaptive": own}));
+    let points = |h: &Harness<BimApp>, id: bimcraft_core::model::Id| ["p1", "p2", "p3", "p4"].map(|p| point_of(h, id, p));
+    let (first_at, second_at) = (points(&h, first), points(&h, second));
+    let own_frames = |h: &Harness<BimApp>| match h.state().session.model.elements.get(third) {
+        Some(Element::Component(c)) => c.adaptive.clone(),
+        _ => None,
+    };
+    let third_frames = own_frames(&h);
+    assert!(second_at[2].is_some_and(|p| p[2] == 740.), "{second_at:?}");
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    if let Some(d) = h.state_mut().active_family_mut().and_then(|ed| ed.adaptive.as_mut()) {
+        d.set_number("p3", 4).unwrap();
+    }
+    h.run();
+    press(&mut h, "Apply to Instance");
+    press(&mut h, "Overwrite the existing version");
+    let family = h.state().session.model.families["Adaptive panel"].adaptive.clone().unwrap();
+    assert_eq!((family.number("p3"), family.number("p4")), (Some(4), Some(3)), "the numbers are loaded");
+    assert_eq!(points(&h, second), second_at, "the other copy keeps its shape");
+    assert_eq!(own_frames(&h), third_frames, "the one with frames of its own keeps them, by number");
+    assert_eq!(point_of(&h, third, "p4"), Some([1200., 900., 1000.]), "so its frame 3 places point 4 now");
+    assert_eq!(points(&h, first), first_at, "and so does the copy replayed");
+}
+
+/// A drag in the modelling view from model point `from`, `by` points across the screen, with the Modify tool.
+fn drag_model(h: &mut Harness<BimApp>, from: [f64; 3], by: egui::Vec2) {
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.modeller.tool = Draw::Modify;
+    }
+    h.run();
+    let a = h.state().active_family().unwrap().modeller.screen(from);
+    h.hover_at(a);
+    h.run();
+    h.event(Event::PointerButton { pos: a, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run();
+    for t in [0.25, 0.5, 0.75, 1.0] {
+        h.hover_at(a + by * t);
+        h.run();
+    }
+    h.event(Event::PointerButton { pos: a + by, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run();
+}
+
+#[test]
+fn a_point_dragged_while_an_instance_replays_moves_that_instance_alone() {
+    // The first copy, placed without frames of its own, replays on the family's test placement, with a frame for each point
+    // though the family gives one to point 3 only. Point 1 dragged in the modelling view moves the replay's frame of it, not
+    // the family's own, so Apply to Instance loads nothing, the first copy takes point 1 where it was dragged and the second
+    // copy keeps it where the family has it.
+    let mut h = panel_on_a_test_placement();
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    let family = h.state().session.model.families["Adaptive panel"].clone();
+    let (first_at, second_at) = (point_of(&h, first, "p1"), point_of(&h, second, "p1"));
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    let from = shown_at(&h, "p1");
+    drag_model(&mut h, from, vec2(80., 0.));
+    let to = shown_at(&h, "p1");
+    assert!((0..3).any(|k| (to[k] - from[k]).abs() > 1.), "the drag moves point 1: {from:?} to {to:?}");
+    press(&mut h, "Create");
+    press(&mut h, "Apply to Instance");
+    assert!(h.query_by_label("Overwrite the existing version").is_none(), "nothing of the family changed, nothing asked");
+    assert_eq!(h.state().session.model.families["Adaptive panel"], family, "the family is as it was");
+    assert_eq!(point_of(&h, second, "p1"), second_at, "the other copy keeps point 1 where the family has it");
+    assert_eq!(point_of(&h, first, "p1"), Some(to), "the copy replayed takes it where it was dragged");
+    assert_ne!(point_of(&h, first, "p1"), first_at);
+}
+
 #[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();

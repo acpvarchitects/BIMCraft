@@ -267,13 +267,30 @@ impl BimApp {
             ed.original = None;
         }
         if ed.source.is_some_and(|id| !base.elements.contains_key(id)) {
-            (ed.source, ed.replay) = (None, None);
+            ed.source = None;
         }
+        // Apply to Instance gives the test placement to the instance replayed alone: the family loads with the test placement it
+        // has in the project (numbered as the document numbers its points), which its instances placed without frames of their
+        // own stand on, so none of them moves, and a replay applied as it was loads nothing.
+        let applying = matches!(after, After::Document { apply_placement: true, .. }) && ed.replay.is_some();
+        if ed.replay.is_some_and(|id| !base.elements.contains_key(id)) {
+            ed.replay = None;
+        }
+        let kept = ed.original.as_ref().and_then(|was| base.families.get(was)).and_then(|f| f.adaptive.as_ref()).filter(|_| applying);
+        let replayed = kept.zip(ed.adaptive.as_mut()).map(|(kept, d)| {
+            let held = d.renumbered(kept, &kept.preview);
+            std::mem::replace(&mut d.preview, held)
+        });
         let prepared = ed.command(&base).and_then(|legacy| {
             let family = ed.stored()?;
             let definition = serde_json::to_value(&family).map_err(|e| e.to_string())?;
             Ok((legacy, family, definition))
         });
+        // The document keeps the placement it replays, which the instance then takes (`finish_family_load`); with the instance
+        // gone, it keeps the family's.
+        if let (Some(replayed), Some(d), Some(_)) = (replayed, ed.adaptive.as_mut(), ed.replay) {
+            d.preview = replayed;
+        }
         let (legacy, family, definition) = match prepared {
             Ok(p) => p,
             Err(e) => {
