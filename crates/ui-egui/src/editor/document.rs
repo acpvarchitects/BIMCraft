@@ -167,6 +167,10 @@ pub(super) struct Draft {
     connectors: Vec<super::connectors::ConnectorText>,
     adaptive: Option<Definition>,
     picked: usize,
+    /// The instance replayed, with its instance parameters: undone past Replay Instance, the document no longer replays it, so
+    /// Apply to Instance never gives it the test placement that undo brought back.
+    replay: Option<bimcraft_core::model::Id>,
+    preview_params: BTreeMap<String, Value>,
     /// Its reference planes: drawn and moved in its plans and elevations.
     planes: Vec<RefPlane>,
     /// Its reference lines: drawn, pivoted and deleted in its plans and elevations.
@@ -209,6 +213,8 @@ impl Draft {
             connectors: ed.connectors.clone(),
             adaptive: ed.adaptive.clone(),
             picked: ed.picked,
+            replay: ed.replay,
+            preview_params: ed.preview_params.clone(),
             planes: ed.planes.clone(),
             lines: ed.lines.clone(),
             model_lines: ed.model_lines.clone(),
@@ -243,6 +249,8 @@ impl Draft {
         ed.connectors = self.connectors;
         ed.adaptive = self.adaptive;
         ed.picked = self.picked;
+        ed.replay = self.replay;
+        ed.preview_params = self.preview_params;
         ed.planes = self.planes;
         ed.lines = self.lines;
         ed.model_lines = self.model_lines;

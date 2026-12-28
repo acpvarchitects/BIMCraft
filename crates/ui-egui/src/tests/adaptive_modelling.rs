@@ -422,6 +422,28 @@ fn replay_instance_after_points_are_renumbered_in_the_document_shows_each_point_
 }
 
 #[test]
+fn undo_past_replay_instance_ends_the_replay_so_apply_never_gives_the_instance_the_familys_placement() {
+    // The copy, placed with frames of its own (point 3 at 1000), replayed and the replay undone: the document shows the
+    // family's test placement again and no longer replays, so there is no Apply to Instance to give the copy that placement.
+    let mut h = panel_on_a_test_placement();
+    let own = json!({"frames": {"3": {"origin": [1200, 900, 1000]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own}));
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    assert!(h.query_by_label("Apply to Instance").is_some());
+    h.state_mut().family_undo();
+    h.run();
+    h.run();
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_none()), "undone, it no longer replays");
+    assert!(h.query_by_label("Apply to Instance").is_none());
+    assert_eq!(shown_at(&h, "p3")[2], 740., "the family's test placement");
+    assert_eq!(point_of(&h, first, "p3"), Some([1200., 900., 1000.]), "and the copy keeps its own");
+}
+
+#[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();
     tool(&mut h, "Point");
