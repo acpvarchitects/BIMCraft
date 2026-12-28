@@ -54,7 +54,7 @@ impl BimApp {
     /// The point the edit tool would take at pixel `at` of the 3D view showing `base`: on the plane facing the camera
     /// ([`BimApp::facing_point`]), else on the face under the cursor, snapped, the second on the first's plane; with the plane
     /// it is on and what it snapped to. Shift, or the Options Bar's Constrain, holds Move and Copy square to their base.
-    pub(super) fn edit_point(&self, base: &Model, at: Option<(f64, f64)>, shift: bool) -> Option<EditPoint> {
+    pub(super) fn edit_point(&self, base: &Model, at: Option<(f64, f64)>, shift: bool, clicking: bool) -> Option<EditPoint> {
         if !self.edits_3d() {
             return None;
         }
@@ -62,7 +62,7 @@ impl BimApp {
         let (cam, at) = (o.camera?, at?);
         let square = shift || (self.constrain && matches!(self.tool, Tool::Move(_) | Tool::Copy(_)));
         if let Some((origin, normal, _)) = self.facing_now() {
-            return self.facing_point(base, &cam, at, (origin, normal), square);
+            return self.facing_point(base, &cam, at, (origin, normal), (square, clicking));
         }
         let scene = o.scene.as_ref().map(|(_, s)| s.as_ref());
         let under = o.picker.as_ref().and_then(|p| p.surface(scene, &cam, at));
@@ -90,7 +90,15 @@ impl BimApp {
     /// within the snap's reach, else a point of an edge within a pick's, each taken onto the plane; its height a level's where it
     /// comes within the snap's reach of one; else to 10 mm along the plane and up. With `square`, from Move's or Copy's base
     /// only along or only up, whichever it is farther.
-    fn facing_point(&self, base: &Model, cam: &Camera, at: (f64, f64), (origin, normal): (P3, P3), square: bool) -> Option<EditPoint> {
+    /// A pointer that only moves (not `clicking`) snaps to no corner or edge until what they are found through is made.
+    fn facing_point(
+        &self,
+        base: &Model,
+        cam: &Camera,
+        at: (f64, f64),
+        (origin, normal): (P3, P3),
+        (square, clicking): (bool, bool),
+    ) -> Option<EditPoint> {
         let o = &self.orbit;
         let raw = cam.on(at, origin, normal)?;
         let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -107,7 +115,7 @@ impl BimApp {
         let mm_per_px = 1000.0 / (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
         let reach = SNAP * f64::from(o.ppp) * mm_per_px;
         let look = o.look(base);
-        let scene = o.scene.as_ref().map(|(_, s)| s.as_ref());
+        let scene = o.scene.as_ref().map(|(_, s)| s.as_ref()).filter(|s| clicking || s.picks_ready());
         let mut snap = None;
         let mut q = match scene.and_then(|s| s.corner_near(cam, at, SNAP * f64::from(o.ppp), &look)) {
             Some(c) => {

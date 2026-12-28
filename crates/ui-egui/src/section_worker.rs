@@ -144,7 +144,7 @@ fn on_card(
         }
         if drawer.draw_capped(&card.mesh, &cam, &[], render::PAPER, Some(cut), None).ok()? {
             let back = drawer.read_back().ok()?;
-            return Some(Some(Image::from_card(back.width, back.height, back.rgba, &back.ids, &card.mesh, &card.faces)));
+            return Some(Some(card.picture((cam, cut), (back.width, back.height), back.rgba, &back.ids)));
         }
     }
     None
@@ -348,6 +348,40 @@ component {"family":"Desk","type":"1400 x 700","at":[30000,3000],"angle":37,"off
         let zoomed =
             renderer.render(Request { view: Some(View { scale: view.scale * 1.5, ..view }), ..edited }, &Cancel::default()).unwrap();
         near(&zoomed);
+    }
+
+    #[test]
+    fn a_pan_drawn_on_the_card_picks_a_divided_surfaces_lines_as_the_processors_picture_does() {
+        let Some(device) = crate::gpu::headless_device() else {
+            eprintln!("no graphics adapter here: the card's lines are not picked");
+            return;
+        };
+        let mut s = bimcraft_core::engine::Session::new();
+        let mut made = |name: &str, params: serde_json::Value| s.execute(name, &params).unwrap();
+        let mass = made("mass", json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "height": 9000}))["id"].clone();
+        let surface =
+            made("divide_surface", json!({"mass": mass, "faces": [0], "u": {"number": 6}, "v": {"number": 9}}))["ids"][0].as_u64();
+        let id = made("section", json!({"start": [-1000, -3000], "end": [7000, -3000], "depth": 6000}))["id"].as_u64().unwrap();
+        let first = Request { model: Arc::clone(&s.model), id, view: None, card: Some(device), ..request_with_desks() };
+        let mut renderer = Renderer::default();
+        let frame = renderer.render(first.clone(), &Cancel::default()).unwrap();
+        let view = View { scale: frame.view.scale * 1.7, cx: frame.view.cx + 700.0, ..frame.view };
+        let panned = renderer.render(Request { view: Some(view), ..first }, &Cancel::default()).unwrap();
+        assert!(renderer.card.as_ref().is_some_and(|c| c.made.is_some()), "the pan is drawn from the card's scene");
+        let theirs = panned.image.as_ref().unwrap();
+        let ours = render::section_picture(&s.model, id, panned.pixels, &[]).unwrap();
+        let (mut lines, mut missed) = (0, 0);
+        for y in (0..ours.height).step_by(7) {
+            for x in 0..ours.width {
+                let at = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                if ours.pick(at.0, at.1) == surface {
+                    lines += 1;
+                    missed += usize::from(theirs.pick_within(at.0, at.1, 2.0) != surface);
+                }
+            }
+        }
+        assert!(lines > 100, "the grid is in the view: {lines}");
+        assert_eq!(missed, 0, "of {lines} pixels of its lines");
     }
 
     #[test]
