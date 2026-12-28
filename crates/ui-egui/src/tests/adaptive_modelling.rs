@@ -637,6 +637,52 @@ fn a_point_dragged_while_an_instance_replays_moves_that_instance_alone() {
 }
 
 #[test]
+fn apply_to_instance_never_reaches_another_instance_that_came_to_have_the_id_of_the_one_replayed() {
+    // The copy replayed (point 3 at 1000) is undone in the project, and another placed after it takes its id. It is not the one
+    // the document replays: Apply to Instance leaves it its own frames, point 3 at 600.
+    let mut h = panel_on_a_test_placement();
+    let own = |z: f64| json!({"frames": {"3": {"origin": [1200, 900, z]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own(1000.)}));
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    h.state_mut().selection.clear();
+    h.state_mut().session.execute("undo", &json!({})).unwrap();
+    let other = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0], "adaptive": own(600.)}));
+    assert_eq!(other, first, "the id is handed out again");
+    h.run();
+    press(&mut h, "Apply to Instance");
+    if h.query_by_label("Overwrite the existing version").is_some() {
+        press(&mut h, "Overwrite the existing version");
+    }
+    assert_eq!(point_of(&h, other, "p3"), Some([1200., 900., 600.]), "the other instance keeps its frames");
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_none()), "and the replay is over");
+}
+
+#[test]
+fn replay_instance_never_takes_another_instance_that_came_to_have_the_id_of_the_one_edited() {
+    // The copy the document was opened on is undone in the project, and another placed after it takes its id: there is nothing
+    // to replay, and the document keeps the family's test placement, point 3 at 740.
+    let mut h = panel_on_a_test_placement();
+    let own = |z: f64| json!({"frames": {"3": {"origin": [1200, 900, z]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own(1000.)}));
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    h.state_mut().selection.clear();
+    h.state_mut().session.execute("undo", &json!({})).unwrap();
+    let other = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0], "adaptive": own(600.)}));
+    assert_eq!(other, first, "the id is handed out again");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    assert_eq!(shown_at(&h, "p3")[2], 740., "the family's test placement");
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_none()));
+}
+
+#[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();
     tool(&mut h, "Point");

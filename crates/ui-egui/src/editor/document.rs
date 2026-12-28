@@ -169,7 +169,7 @@ pub(super) struct Draft {
     picked: usize,
     /// The instance replayed, with its instance parameters: undone past Replay Instance, the document no longer replays it, so
     /// Apply to Instance never gives it the test placement that undo brought back.
-    replay: Option<bimcraft_core::model::Id>,
+    replay: Option<bimcraft_core::ids::Guid>,
     preview_params: BTreeMap<String, Value>,
     /// Its reference planes: drawn and moved in its plans and elevations.
     planes: Vec<RefPlane>,
@@ -1978,7 +1978,7 @@ impl BimApp {
             ui.add_space(6.0);
             if selected.is_empty() {
                 identity(ui, &mut ed.name, &category);
-                if let Some(id) = ed.replay {
+                if let Some(id) = ed.replay.and_then(|guid| self.session.model.elements.id(guid)) {
                     ui.label(
                         RichText::new(tf("Replaying instance {} with its exact parameters and placement", &[&id.to_string()]))
                             .color(pal().muted),

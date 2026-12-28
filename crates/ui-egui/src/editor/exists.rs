@@ -266,14 +266,14 @@ impl BimApp {
         if ed.original.as_ref().is_some_and(|was| !base.families.contains_key(was)) {
             ed.original = None;
         }
-        if ed.source.is_some_and(|id| !base.elements.contains_key(id)) {
+        if ed.source.is_some_and(|guid| !base.elements.contains_key(guid)) {
             ed.source = None;
         }
         // Apply to Instance gives the test placement to the instance replayed alone: the family loads with the test placement it
         // has in the project (numbered as the document numbers its points), which its instances placed without frames of their
         // own stand on, so none of them moves, and a replay applied as it was loads nothing.
         let applying = matches!(after, After::Document { apply_placement: true, .. }) && ed.replay.is_some();
-        if ed.replay.is_some_and(|id| !base.elements.contains_key(id)) {
+        if ed.replay.is_some_and(|guid| !base.elements.contains_key(guid)) {
             ed.replay = None;
         }
         let kept = ed.original.as_ref().and_then(|was| base.families.get(was)).and_then(|f| f.adaptive.as_ref()).filter(|_| applying);
@@ -384,7 +384,7 @@ impl BimApp {
         ed.document.refused = None;
         ed.saved_as(ed.draft());
         if let Some(d) = &ed.adaptive {
-            if apply_placement && let Some(id) = ed.replay {
+            if apply_placement && let Some(id) = ed.replay.and_then(|guid| self.session.model.elements.id(guid)) {
                 self.run("modify", json!({"id":id,"adaptive":d.preview}));
             }
             // The test frames are taken as the project's, so a captured context builds where it was captured.
