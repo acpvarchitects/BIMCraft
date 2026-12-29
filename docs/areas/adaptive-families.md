@@ -111,7 +111,12 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
   centre, square to the work plane, from where the angle starts to where it ends, to the whole degree), then back to Modify,
   the copies selected (`Definition::move_elements`, `copy_elements`, `rotate_elements`: what is selected with what it is built
   on, a line's points, never a point's host; a point hosted on another moves within it, a copied placement point is numbered
-  next). Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
+  next. A copied line or form brings the points on it, onto its copy; what is drawn on a copied point's plane comes only when
+  selected. A copy of a point on a line, a face, an edge or a vertex that isn't copied goes along it (from a vertex, along the
+  edges that meet there), to the place nearest where it is put; where that is the original's own place, no copy is made.
+  `copy_elements_with` takes Keep host: off, a copy
+  on a point or a line that isn't copied is a reference point on the work plane given; one on a form stays on it).
+  Align, Offset, the Mirrors, Trim/Extend, Split, Paste and Measure are greyed.
 - **Adaptive Component** (contextual, with points selected): Make Adaptive.
 - **Draw** (contextual, with two points or more selected): Spline Through Points, a spline through them in the order selected
   ([splines](#splines)).
@@ -208,6 +213,8 @@ Its tools:
 - **Modify** selects the highlighted candidate on a click. Ctrl or Shift toggles it in the selection. Where several elements overlap,
   Tab steps through the points and then the lines in order of distance from the pointer, followed by forms from front to back at that pixel.
   The candidate chosen with Tab stays highlighted while the same elements remain under the pointer, even if their order changes.
+  With Modify, the Tab after a line lights [its chain](views-and-graphics.md#tab-and-a-lines-chain), every line joined to it end to end, before going on to what is underneath;
+  a click takes the chain whole, in the order its lines were drawn, Ctrl adds it, Shift takes it away. Lines are joined where a form joins them, their ends within 0.01 mm. Shift+Tab steps back.
   Moving to a different set starts at its first candidate. Placement Plane’s Pick and the ViewCube handle their own hover.
   An already selected candidate keeps its selection colour.
   Point Element cycles through points to snap to and lines to host on. Line, Move, Copy and Rotate cycle through points and
@@ -353,7 +360,11 @@ middle from its mirror image. All of it is still to try against Revit by hand.
 that no surface divides yet (a run's faces are divided), ten by ten. Faces in a row that turn gently from one to the next (45
 degrees or less each, two faces or more: the facets of a curved side) are divided as one surface across the run
 (`divided::smooth_runs`), as Revit divides a curved face whole; a box's faces, which turn square, one each. However many
-surfaces one click makes, they are one undo step, all or nothing (`BimApp::run_all`). A surface is picked by its lines in the 3D view: Properties
+surfaces one click makes, they are one undo step, all or nothing (`BimApp::run_all`). A surface is picked by its lines
+(`view3d/divided_picking.rs`): in the 3D view within a pick's reach of one, over its own mass's face that it divides and nothing
+else, and only within a quarter of the way across the cell, so the middle of every cell stays the mass's however small the cells
+are on screen, and what stands flush on the face, a panel or a wall, keeps its pick. In a section, which leaves masses out, a line
+within reach is picked where the picture shows nothing. Over a cell, `Tab` offers the surface right after its mass. Properties
 gives its U Grid and V Grid (Layout, Number, Distance), Faces Spanned (`span`) and Nodes, and Modify > Surface Representation >
 Nodes shows its nodes as dots or hides them. With nodes shown, an adaptive component placed in the 3D view (Component, an adaptive family) puts each point on the
 node clicked, the one under the pointer ringed; only the nodes of faces toward the camera, of surfaces the view shows and inside

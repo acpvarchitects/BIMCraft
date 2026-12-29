@@ -121,7 +121,9 @@ The core caches what it works out from the model and keeps the whole computation
 
 Also mapped here, for the root's word budget: `project_geometry.rs`, Cut Geometry's picks; `render/joins.rs`, section joins;
 `render/family_elevation.rs`, a family's elevation and what it drew, for its picks (GEO-2c-2e);
-`view3d/refine.rs`, a 3D scene refined for its camera ([families](../../docs/areas/families.md), GEO-2c-2b).
+`view3d/refine.rs`, a 3D scene refined for its camera ([families](../../docs/areas/families.md), GEO-2c-2b);
+`view3d/picking.rs`, the lines and edges near the pointer, and what lies along its line of sight; `view3d/divided_picking.rs`,
+the same for a divided surface's grid ([views and graphics](../../docs/areas/views-and-graphics.md#a-pick-near-the-pointer)).
 
 A new element kind or field reaches it in three places: its rules in `Model::check_element` (or the project rules round it), its
 references in `visit_refs!` (the lookup follows them both ways), and anything a cache reads that the element's own change doesn't
