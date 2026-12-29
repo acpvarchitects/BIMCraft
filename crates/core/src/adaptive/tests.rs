@@ -185,7 +185,7 @@ fn loft_accepts_three_ordered_profiles() {
         }
         let id = format!("c{section}");
         nodes.push(node(&id, Operation::Polyline { points: ids, closed: true }));
-        profiles.push(id);
+        profiles.push(Chain::from(id));
     }
     nodes.push(node("loft", Operation::Loft { profiles }));
     let report = Definition { nodes, ..Definition::default() }.evaluate(&BTreeMap::new(), &Placement::default());

@@ -1558,9 +1558,11 @@ impl BimApp {
                 }
             });
         });
+        let values = ed.values();
+        let project = ed.project();
         if let Some(void) = made
             && let Some(d) = ed.adaptive.as_mut()
-            && let Err(e) = adaptive_view::create_form(d, &mut ed.modeller, lines, void)
+            && let Err(e) = adaptive_view::create_form(d, &mut ed.modeller, &values, project, lines, void)
         {
             self.status = Status { text: e, error: true };
         }

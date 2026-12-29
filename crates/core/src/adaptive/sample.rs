@@ -52,6 +52,11 @@ fn names(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
 }
 
+/// A loft's profiles, one curve each.
+fn chains(ids: &[&str]) -> Vec<Chain> {
+    ids.iter().map(|s| Chain::from(*s)).collect()
+}
+
 /// A point on point `on`, `offset` mm along its X, Y and Z.
 fn offset(id: &str, on: &str, offset: P3) -> Node {
     node(
@@ -78,7 +83,7 @@ pub fn six_point_panel() -> Definition {
     let mut nodes: Vec<Node> = rows.into_iter().map(|(n, at)| placement(n, at, OrientsTo::Host)).collect();
     nodes.push(node("base", Operation::Spline { points: names(&["p1", "p2", "p3"]), closed: false }));
     nodes.push(node("top", Operation::Spline { points: names(&["p6", "p5", "p4"]), closed: false }));
-    nodes.push(node("panel", Operation::Loft { profiles: names(&["base", "top"]) }));
+    nodes.push(node("panel", Operation::Loft { profiles: chains(&["base", "top"]) }));
     Definition { nodes, ..Definition::default() }
 }
 
@@ -102,7 +107,7 @@ pub fn nine_point_panel() -> Definition {
     nodes.push(node("base", Operation::Spline { points: names(&["p1", "p2", "p3"]), closed: false }));
     nodes.push(node("middle", Operation::Spline { points: names(&["p8", "p9", "p4"]), closed: false }));
     nodes.push(node("top", Operation::Spline { points: names(&["p7", "p6", "p5"]), closed: false }));
-    nodes.push(node("panel", Operation::Loft { profiles: names(&["base", "middle", "top"]) }));
+    nodes.push(node("panel", Operation::Loft { profiles: chains(&["base", "middle", "top"]) }));
     Definition { nodes, ..Definition::default() }
 }
 
@@ -143,11 +148,14 @@ pub fn frame_panel_loft() -> Definition {
         nodes.push(node(&format!("s{i}"), Operation::Polyline { points: corner.to_vec(), closed: true }));
     }
     for i in 1..=4 {
-        nodes.push(node(&format!("member{i}"), Operation::Loft { profiles: vec![format!("s{i}"), format!("s{}", i % 4 + 1)] }));
+        nodes.push(node(
+            &format!("member{i}"),
+            Operation::Loft { profiles: vec![format!("s{i}").into(), format!("s{}", i % 4 + 1).into()] },
+        ));
     }
     nodes.push(node("glass top", Operation::Polyline { points: names(&["g1t", "g2t", "g3t", "g4t"]), closed: true }));
     nodes.push(node("glass bottom", Operation::Polyline { points: names(&["g1b", "g2b", "g3b", "g4b"]), closed: true }));
-    nodes.push(node("glass", Operation::Loft { profiles: names(&["glass top", "glass bottom"]) }));
+    nodes.push(node("glass", Operation::Loft { profiles: chains(&["glass top", "glass bottom"]) }));
     Definition { nodes, ..Definition::default() }
 }
 
@@ -168,7 +176,7 @@ pub fn frame_panel_sweep() -> Definition {
         nodes.push(offset(&format!("g{i}"), &format!("p{i}"), [sx * GLASS_INSET, sy * GLASS_INSET, -GLASS / 2.]));
     }
     nodes.push(node("border", Operation::Polyline { points: names(&["p1", "p2", "p3", "p4"]), closed: true }));
-    nodes.push(node("frame", Operation::Sweep { path: "border".into(), profile: frame_profile().name }));
+    nodes.push(node("frame", Operation::Sweep { path: "border".into(), profile: frame_profile().name, section: None }));
     nodes.push(node("glass outline", Operation::Polyline { points: names(&["g1", "g2", "g3", "g4"]), closed: true }));
     nodes.push(node("glass", Operation::Extrude { chain: "glass outline".into(), distance: Expr::Number(GLASS), direction: None }));
     Definition { nodes, profiles: vec![frame_profile()], ..Definition::default() }
