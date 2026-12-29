@@ -206,7 +206,7 @@ Its tools:
   Tab steps through the points and then the lines in order of distance from the pointer, followed by forms from front to back at that pixel.
   The candidate chosen with Tab stays highlighted while the same elements remain under the pointer, even if their order changes.
   With Modify, the Tab after a line lights [its chain](views-and-graphics.md#tab-and-a-lines-chain), every line joined to it end to end, before going on to what is underneath;
-  a click takes the chain whole, Ctrl adds it, Shift takes it away. Shift+Tab steps back.
+  a click takes the chain whole, in the order its lines were drawn, Ctrl adds it, Shift takes it away. Lines are joined where a form joins them, their ends within 0.01 mm. Shift+Tab steps back.
   Moving to a different set starts at its first candidate. Placement Plane’s Pick and the ViewCube handle their own hover.
   An already selected candidate keeps its selection colour.
   Point Element cycles through points to snap to and lines to host on. Line, Move, Copy and Rotate cycle through points and

@@ -110,9 +110,12 @@ enum Drag {
 }
 
 /// The lines joined end to end with line `id` in what the view shows, `id` among them; none when nothing joins it. A closed
-/// line has no ends to join. And whether a line of the chain was left out, past the most it holds.
+/// line has no ends to join. Two ends meet where a form joins them, and the lines come in the order they were drawn, whichever
+/// of them `id` is: a form walks its profile from the first. And whether a line of the chain was left out, past the most it
+/// holds.
 fn chain_of(r: &Evaluation, id: &str) -> (Vec<String>, bool) {
-    use bimcraft_core::chain::{CHAIN_ANGLE_TOL, CHAIN_JOIN_TOL, CHAIN_MAX, ChainLine, tangent_chain3d};
+    use bimcraft_core::adaptive::chain::JOIN_TOL;
+    use bimcraft_core::chain::{CHAIN_ANGLE_TOL, CHAIN_MAX, ChainLine, tangent_chain3d};
     let mut lines = Vec::new();
     for (key, line) in r.order.iter().enumerate() {
         if let Some(Evaluated::Curve { curve }) = r.values.get(line)
@@ -122,10 +125,11 @@ fn chain_of(r: &Evaluation, id: &str) -> (Vec<String>, bool) {
         }
     }
     let Some(seed) = lines.iter().position(|l| r.order[l.key] == id) else { return Default::default() };
-    let chain = tangent_chain3d(&lines, seed, CHAIN_JOIN_TOL, CHAIN_ANGLE_TOL, CHAIN_MAX);
+    let mut chain = tangent_chain3d(&lines, seed, JOIN_TOL, CHAIN_ANGLE_TOL, CHAIN_MAX);
     if chain.members.len() < 2 {
         return Default::default();
     }
+    chain.members.sort_unstable();
     (chain.members.into_iter().map(|k| r.order[k].clone()).collect(), chain.truncated)
 }
 

@@ -2389,3 +2389,38 @@ fn a_chain_of_as_many_lines_as_one_holds_is_not_said_to_be_cut() {
     assert_eq!(h.state().active_family().unwrap().modeller.chain.len(), CHAIN_MAX, "{}", h.state().status.text);
     assert!(h.state().status.text.contains("Chain: 512 lines"), "{}", h.state().status.text);
 }
+
+/// Tab joins two lines where a form does: ends half a millimetre apart, which a form leaves open, light no chain.
+#[test]
+fn tab_lights_a_chain_only_where_a_form_joins_the_lines() {
+    let mut h = modelling();
+    let d = h.state_mut().active_family_mut().unwrap().adaptive.as_mut().unwrap();
+    let mut line = |a: [f64; 3], b: [f64; 3]| {
+        let ends = [d.add_point(a), d.add_point(b)];
+        d.add_chain(&ends, false).unwrap()
+    };
+    line([0.0; 3], [1000.0, 0.0, 0.0]);
+    line([1000.5, 0.0, 0.0], [1000.5, 1000.0, 0.0]);
+    let near = [line([0.0, 1500.0, 0.0], [1000.0, 1500.0, 0.0]), line([1000.005, 1500.0, 0.0], [1000.005, 2500.0, 0.0])];
+    h.run();
+    let lit = |h: &Harness<BimApp>| h.state().active_family().unwrap().modeller.chain.clone();
+    tab_at(&mut h, [500.0, 0.0, 0.0]);
+    assert!(lit(&h).is_empty(), "half a millimetre apart: {:?}", lit(&h));
+    tab_at(&mut h, [500.0, 1500.0, 0.0]);
+    assert_eq!(lit(&h), near, "within a form's reach");
+}
+
+/// A chain is taken in the order its lines were drawn, whichever of them the pointer was over: a loft pairs its loops from their
+/// first lines, so two loops drawn alike and taken from different sides don't twist.
+#[test]
+fn a_chain_taken_with_tab_keeps_the_order_its_lines_were_drawn_in() {
+    let mut h = modelling();
+    let lines = four_lines(&mut h);
+    for id in [&lines[2], &lines[0], &lines[3]] {
+        select_nothing(&mut h);
+        let at = middle(&h, id);
+        tab_at(&mut h, at);
+        click_model(&mut h, at, Modifiers::NONE);
+        assert_eq!(selected(&h), lines.as_slice(), "from `{id}`");
+    }
+}
