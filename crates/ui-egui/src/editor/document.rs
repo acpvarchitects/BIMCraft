@@ -2365,7 +2365,14 @@ impl BimApp {
         if ed.dialog.is_none()
             && let Some(problem) = ed.problem()
         {
-            let room = self.work.shrink(12.0);
+            // Below the Options Bar while it is up: the bar floats over the view's top left and would cover it.
+            let bar = self.options_rect;
+            let mut room = self.work.shrink(12.0);
+            if bar.is_positive() {
+                room.min.y = room.top().max(bar.bottom() + 6.0).min(room.bottom());
+                // As low as the ViewCube then: short of it.
+                room.max.x = room.right().min(crate::orbit::Orbit::cube_rect(self.work).left() - 6.0).max(room.left());
+            }
             ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
                 crate::style::card([true; 4]).inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
                     ui.label(RichText::new(problem).color(pal().error));

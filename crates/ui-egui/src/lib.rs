@@ -7492,8 +7492,13 @@ impl BimApp {
     /// view's top left, so the view never moves when it comes and goes, and taking the clicks that land on it.
     fn options_bar(&mut self, ctx: &Context) {
         if self.family_doc() {
+            let was = self.options_rect;
             if !self.family_has_options() {
                 self.options_rect = Rect::NOTHING;
+                // A refusal told in the view stands below the bar, and is drawn before it: drawn again as the bar goes.
+                if was.is_positive() {
+                    ctx.request_repaint();
+                }
                 return;
             }
             let g = f32::from(style::gap());
@@ -7506,6 +7511,9 @@ impl BimApp {
                 .fixed_pos(pos2(view.left() + g, top + g))
                 .show(ctx, |ui| frame.show(ui, |ui| self.family_options(ui)).inner);
             self.options_rect = if shown.inner { shown.response.rect } else { Rect::NOTHING };
+            if (self.options_rect.is_positive(), self.options_rect.bottom()) != (was.is_positive(), was.bottom()) {
+                ctx.request_repaint();
+            }
             return;
         }
         // Nothing to set: Modify, and a paste being placed.
