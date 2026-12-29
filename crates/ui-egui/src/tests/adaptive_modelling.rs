@@ -792,6 +792,118 @@ fn a_shape_handle_dragged_while_an_instance_replays_moves_that_instance_alone() 
     assert_ne!(point_of(&h, first, "h"), first_at);
 }
 
+/// A window where the first of two copies, with frames of its own (point 3 at 1000), replays in the family's document, the panel
+/// made 90 thick there; the second stands on the family's test placement, point 3 at 740. The two copies.
+fn an_edited_replay() -> (Harness<'static, BimApp>, bimcraft_core::model::Id, bimcraft_core::model::Id) {
+    let mut h = panel_on_a_test_placement();
+    let own = json!({"frames": {"3": {"origin": [1200, 900, 1000]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+    h.state_mut().selection = vec![first];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    thicken(&mut h);
+    (h, first, second)
+}
+
+/// The test placement's frame of point 3 in the project's family `name`.
+fn test_frame(h: &Harness<BimApp>, name: &str) -> Option<[f64; 3]> {
+    h.state().session.model.families[name].adaptive.as_ref().and_then(|d| d.preview.frames.get(&3)).map(|f| f.origin)
+}
+
+/// The adaptive copies of the project but `known`.
+fn placed_since(h: &Harness<BimApp>, known: &[bimcraft_core::model::Id]) -> Vec<bimcraft_core::model::Id> {
+    let components = h.state().session.model.elements.iter().filter(|(_, e)| matches!(e, Element::Component(_)));
+    components.map(|(id, _)| *id).filter(|id| !known.contains(id)).collect()
+}
+
+#[test]
+fn load_into_project_while_an_instance_replays_moves_no_copy() {
+    // Load into Project, and Load into Project and Close, load the edit with the family's own test placement, not the one
+    // replayed: the second copy, on it, stays at 740. The document left open still shows the replay.
+    for button in ["Load into Project", "Load into Project and Close"] {
+        let (mut h, first, second) = an_edited_replay();
+        press(&mut h, button);
+        press(&mut h, "Overwrite the existing version");
+        assert!(is_thick(h.state().session.model.families["Adaptive panel"].adaptive.as_ref().unwrap()), "{button}: the edit is loaded");
+        assert_eq!(point_of(&h, second, "p3"), Some([1200., 900., 740.]), "{button}: the other copy stays where it stood");
+        assert_eq!(test_frame(&h, "Adaptive panel"), Some([1200., 900., 740.]), "{button}: the family keeps its test placement");
+        assert_eq!(point_of(&h, first, "p3"), Some([1200., 900., 1000.]), "{button}: the copy replayed keeps its frames");
+        if button == "Load into Project" {
+            assert_eq!(shown_at(&h, "p3")[2], 1000., "the document still shows the replay");
+            assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_some() && !ed.unsaved()));
+        }
+    }
+}
+
+#[test]
+fn place_instance_while_an_instance_replays_places_what_is_shown_and_moves_no_copy() {
+    // The new copy stands as the replay shows it, point 3 at 1000; the family loads with its own test placement, so the second
+    // copy stays at 740. So it does with the copy replayed deleted in the project meanwhile.
+    for deleted in [false, true] {
+        let (mut h, first, second) = an_edited_replay();
+        if deleted {
+            h.state_mut().selection.clear();
+            h.state_mut().session.execute("delete", &json!({"ids": [first]})).unwrap();
+            h.run();
+        }
+        let shown = ["p1", "p2", "p3", "p4"].map(|p| Some(shown_at(&h, p)));
+        assert_eq!(shown[2].map(|p| p[2]), Some(1000.));
+        press(&mut h, "Place Instance");
+        press(&mut h, "Overwrite the existing version");
+        assert_eq!(point_of(&h, second, "p3"), Some([1200., 900., 740.]), "the other copy stays where it stood (deleted: {deleted})");
+        assert_eq!(test_frame(&h, "Adaptive panel"), Some([1200., 900., 740.]), "the family keeps its test placement");
+        let new = placed_since(&h, &[first, second]);
+        assert_eq!(new.len(), 1, "one copy placed");
+        assert_eq!(["p1", "p2", "p3", "p4"].map(|p| point_of(&h, new[0], p)), shown, "where the document shows it (deleted: {deleted})");
+    }
+}
+
+#[test]
+fn a_family_saved_while_an_instance_replays_keeps_its_own_test_placement() {
+    // Saved to a file (asked for, then in place) and to the Favorites, the family has its own test placement, point 3 at 740,
+    // with the edit; the document still shows the replay.
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, ..) = an_edited_replay();
+    let path = dir.path().join("Adaptive panel.bimf");
+    let frame = |d: Option<&Definition>| d.filter(|d| is_thick(d)).and_then(|d| d.preview.frames.get(&3)).map(|f| f.origin);
+    let own = Some([1200., 900., 740.]);
+    h.state_mut().family_save(true);
+    h.run();
+    let tx = crate::dialog::BEGUN.with(|b| b.borrow_mut().pop()).expect("a dialog was begun");
+    tx.send(Some(vec![path.clone()])).unwrap();
+    h.run();
+    assert_eq!(frame(crate::editor::read_family_file(&path).unwrap().1.adaptive.as_ref()), own, "saved as");
+    std::fs::remove_file(&path).unwrap();
+    h.state_mut().family_save(false);
+    h.run();
+    assert_eq!(frame(crate::editor::read_family_file(&path).unwrap().1.adaptive.as_ref()), own, "saved in place");
+    let favorites = dir.path().join("favorites.json");
+    h.state_mut().favorites_path = Some(favorites.clone());
+    press(&mut h, "Insert");
+    press(&mut h, "Add to Favorites");
+    let kept = bimcraft_core::favorites::Favorites::read(&favorites).unwrap();
+    assert_eq!(frame(kept.families["Adaptive panel"].family.adaptive.as_ref()), own, "added to the Favorites");
+    assert_eq!(shown_at(&h, "p3")[2], 1000., "the document still shows the replay");
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_some()));
+}
+
+#[test]
+fn a_family_the_project_no_longer_has_loads_from_a_replay_with_the_test_placement_its_document_had() {
+    // The project's family renamed while its document replays the first copy: it loads as a new family, which takes the test
+    // placement the document had before the replay, point 3 at 740, not the first copy's frames.
+    let (mut h, first, second) = an_edited_replay();
+    h.state_mut().session.execute("family", &json!({"name": "Adaptive panel", "rename": "Renamed"})).unwrap();
+    h.run();
+    press(&mut h, "Load into Project");
+    assert_eq!(test_frame(&h, "Adaptive panel"), Some([1200., 900., 740.]), "the test placement the document had");
+    assert_eq!(shown_at(&h, "p3")[2], 1000., "the document still shows the replay");
+    assert_eq!(point_of(&h, first, "p3"), Some([1200., 900., 1000.]));
+    assert_eq!(point_of(&h, second, "p3"), Some([1200., 900., 740.]));
+}
+
 #[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();
