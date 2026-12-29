@@ -1,3 +1,16 @@
+# Stato — anteprima del piazzamento (`cld/placement-preview`, sopra #177)
+
+Aggiornato: 2026-12-29. Prima del clic, il comando Component mostra in trasparenza il componente (o il prossimo punto adattivo e
+la forma tirata fino al puntatore), in pianta e nel 3D. Ripreso da un altro agente di Cristiano (il PC remoto è fermo) e allineato a #177.
+**Corretto dopo la revisione:** i punti cliccati seguono la famiglia per cui sono stati cliccati (cambio di tipo, annulla, famiglia
+ricaricata); il cerchio di attesa non resta acceso passando al punto di un'altra istanza; nel 3D si calcola una volta sola dove punta
+il mouse e non si disegna più l'anteprima dopo che il clic ha cambiato comando. Prova: cinque test nuovi in
+`tests/adaptive_modelling.rs`, visti fallire prima. Una seconda revisione ha aggiunto: rinominare la famiglia non fa perdere i punti;
+un punto cliccato su un nodo resta dov'è se la superficie suddivisa sparisce (due test, scritti insieme alla correzione).
+**Aperto:** una famiglia adattiva pesante si ricalcola a ogni movimento del mouse (non misurato). Tutto **da provare** nel programma.
+
+---
+
 # Stato — Load into Project (branch `cld/load-into-project`, sopra `ca310c1eb`)
 
 Aggiornato: 2026-12-29. PR #206 sul fork, con le correzioni della seconda revisione e i lint di Rust 1.101.

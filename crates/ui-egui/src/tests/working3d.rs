@@ -152,6 +152,38 @@ fn the_wall_tool_and_a_component_draw_on_a_floors_top_in_the_3d_view_and_stand_o
     }
 }
 
+#[test]
+fn a_components_ghost_stands_in_the_3d_view_where_a_click_places_it() {
+    let family = r#"family {"name": "Crate", "category": "generic", "types": {"T": {}}, "forms": [{"profile": [[0, 0], [600, 0], [600, 400], [0, 400]], "to": 900}]}"#;
+    let mut h = app(&format!("{BOX}\nfloor {{\"offset\": 500}}\n{family}"));
+    shortcut(&mut h, "3D");
+    h.state_mut().component = Some(("Crate".into(), "T".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.state_mut().component_angle = 30.0;
+    h.run();
+    // Moved about, the crate is built once and only stood where the pointer is.
+    let mut built = None;
+    for p in [[2500.0, 4500.0, 500.0], [3500.0, 4200.0, 500.0], [3000.0, 4000.0, 500.0]] {
+        let at = h.state().screen3(p);
+        h.hover_at(at);
+        h.run();
+        let reach = h.state().place_preview.reach.get().expect("drawn");
+        assert!(reach.expand(2.0).contains(at), "the crate drawn, {reach:?}, from its point at the pointer {at:?}");
+        let builds = h.state().place_preview.shape_builds.get();
+        assert_eq!(*built.get_or_insert(builds), builds, "built once, not again as the pointer moves");
+    }
+    let at = h.state().screen3([3000.0, 4000.0, 500.0]);
+    let ghost = h.state().place_preview.component.borrow().clone().expect("the component shown at the pointer");
+    assert!(h.state().place_preview.painted.get() > 0, "see-through, on screen");
+    click_at(&mut h, at);
+    let m = &h.state().session.model;
+    let placed: Vec<_> = m.elements.values().filter_map(|e| if let Element::Component(c) = e { Some(c) } else { None }).collect();
+    let c = placed.first().unwrap_or_else(|| panic!("no component: {}", h.state().status.text));
+    let key = |c: &bimcraft_core::model::Component| (c.family.clone(), c.type_name.clone(), c.level, c.at, c.angle, c.offset);
+    assert_eq!(key(&ghost), key(c), "the ghost stood where the click placed it");
+    assert!((c.offset - 500.0).abs() < 1e-6 && c.angle == 30.0, "on the floor's top, turned: {c:?}");
+}
+
 /// The runs of `category` in the model, as they are.
 fn runs(h: &Harness<BimApp>, category: &str) -> Vec<bimcraft_core::model::Run> {
     let m = &h.state().session.model;

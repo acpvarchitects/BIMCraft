@@ -71,7 +71,7 @@ msgstr "Kategoria"
 msgid "Ceiling Luminaire"
 msgstr "Oprawa sufitowa"
 
-#: crates/core/src/render.rs:6415
+#: crates/core/src/render.rs:6426
 msgid "Ceiling Plan"
 msgstr "Rzut sufitów"
 
@@ -158,8 +158,8 @@ msgstr "Kreskowanie krzyżowe"
 msgid "Cut to Clipboard"
 msgstr ""
 
-#: crates/core/src/render.rs:8228
-#: crates/core/src/render.rs:8744
+#: crates/core/src/render.rs:8239
+#: crates/core/src/render.rs:8755
 msgid "DN"
 msgstr "W DÓŁ"
 
@@ -186,7 +186,7 @@ msgstr ""
 msgid "Demand Factor"
 msgstr ""
 
-#: crates/core/src/commands.rs:21313
+#: crates/core/src/commands.rs:21321
 msgid "Dependent"
 msgstr "Zależny"
 
@@ -204,7 +204,7 @@ msgid "Desk"
 msgstr "Biurko"
 
 #: crates/core/src/commands/rebar_detail.rs:163
-#: crates/core/src/commands.rs:21106
+#: crates/core/src/commands.rs:21114
 msgid "Detail"
 msgstr ""
 
@@ -281,9 +281,9 @@ msgstr "Instalacja oświetleniowa"
 msgid "Electrical Power"
 msgstr "Instalacja elektryczna – zasilanie"
 
-#: crates/core/src/commands.rs:20945
-#: crates/core/src/commands.rs:20973
-#: crates/core/src/commands.rs:27253
+#: crates/core/src/commands.rs:20953
+#: crates/core/src/commands.rs:20981
+#: crates/core/src/commands.rs:27261
 msgid "Elevation"
 msgstr "Widok elewacji"
 
@@ -564,7 +564,7 @@ msgstr "Oznaczenie"
 msgid "Masking"
 msgstr "Maskowanie"
 
-#: crates/core/src/commands.rs:15086
+#: crates/core/src/commands.rs:15094
 #: crates/core/src/schedule.rs:743
 msgid "Mass"
 msgstr "Bryła"
@@ -595,7 +595,7 @@ msgid "Membrane"
 msgstr "Membrana"
 
 #: crates/core/src/commands.rs:5691
-#: crates/core/src/commands.rs:25377
+#: crates/core/src/commands.rs:25385
 #: crates/core/src/curtain.rs:135
 #: crates/core/src/family.rs:4638
 #: crates/core/src/model.rs:9119
@@ -607,7 +607,7 @@ msgstr "Metal"
 msgid "Mounting Height"
 msgstr "Wysokość montażu"
 
-#: crates/core/src/render.rs:6045
+#: crates/core/src/render.rs:6056
 msgid "NOT ENCLOSED"
 msgstr "NIEZAMKNIĘTY OBSZAR"
 
@@ -754,7 +754,7 @@ msgstr ""
 msgid "Property Line"
 msgstr ""
 
-#: crates/core/src/render.rs:6045
+#: crates/core/src/render.rs:6056
 msgid "REDUNDANT"
 msgstr "NADMIAROWE"
 
@@ -801,7 +801,7 @@ msgstr ""
 msgid "Roof tiles"
 msgstr "Dachówki"
 
-#: crates/core/src/commands.rs:16465
+#: crates/core/src/commands.rs:16473
 msgid "Room"
 msgstr "Pomieszczenie"
 
@@ -847,8 +847,8 @@ msgstr "Jastrych"
 msgid "Seat Height"
 msgstr "Wysokość siedziska"
 
-#: crates/core/src/commands.rs:20833
-#: crates/core/src/commands.rs:27252
+#: crates/core/src/commands.rs:20841
+#: crates/core/src/commands.rs:27260
 #: crates/core/src/schedule.rs:721
 #: crates/core/src/schedule.rs:740
 msgid "Section"
@@ -1059,8 +1059,8 @@ msgstr ""
 msgid "Type"
 msgstr "Typ"
 
-#: crates/core/src/render.rs:8228
-#: crates/core/src/render.rs:8744
+#: crates/core/src/render.rs:8239
+#: crates/core/src/render.rs:8755
 msgid "UP"
 msgstr "W GÓRĘ"
 
@@ -1072,7 +1072,7 @@ msgstr "Wysokość nieograniczona"
 msgid "Unclassified"
 msgstr ""
 
-#: crates/core/src/commands.rs:21692
+#: crates/core/src/commands.rs:21700
 msgid "Unnamed"
 msgstr "Bez nazwy"
 

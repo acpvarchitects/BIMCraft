@@ -635,6 +635,67 @@ fn the_status_bars_two_toggles_in_each_state() {
     }
 }
 
+/// Create > Component shows the instance a click would place before the click: where the click would place it on the
+/// view's work plane, drawn as the view draws one, following the pointer; Escape or the pointer off the view, nothing.
+#[test]
+fn component_shows_the_nested_instance_a_click_would_place_where_it_would_place_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = plan();
+    let doc = h.state().active_doc().expect("a family document");
+    h.state_mut().nest_family_file(doc, &small_file(dir.path()));
+    h.run();
+    let start = |h: &mut Harness<BimApp>| {
+        editor_mut(h).component_tool();
+        editor_mut(h).placing = Some(("Small".into(), "Long".into()));
+        h.run();
+    };
+    start(&mut h);
+    let at = editor(&h).views.screen_of([0.0, -400.0, 0.0]).expect("the floor plan shows");
+    h.hover_at(at);
+    h.run();
+    let (host, shown, offset) = editor(&h).views.nested_shown.expect("the instance shown at the pointer before the click");
+    assert!(shown.0.abs() < 5.0 && (shown.1 + 400.0).abs() < 5.0, "{shown:?}");
+    // Drawn as the view draws Long, 300 by 100, its corner at the pointer and its far corner 300 east and 100 north of it.
+    let accent = crate::style::canvas_pal().accent.gamma_multiply(0.8);
+    let strokes: Vec<_> = super::family_box_select::painted_lines(&h).into_iter().filter(|(.., c)| *c == accent).collect();
+    let far = editor(&h).views.screen_of([shown.0 + 300.0, shown.1 + 100.0, 0.0]).unwrap();
+    let near = editor(&h).views.screen_of([shown.0, shown.1, 0.0]).unwrap();
+    for corner in [near, far] {
+        assert!(
+            strokes.iter().any(|(a, b, _)| a.distance(corner) < 1.0 || b.distance(corner) < 1.0),
+            "a corner at {corner:?}: {strokes:?}"
+        );
+    }
+    // The pointer moved: the instance with it, drawn once and only moved.
+    let built = editor(&h).views.cache_builds;
+    let to = editor(&h).views.screen_of([500.0, -700.0, 0.0]).unwrap();
+    h.hover_at(to);
+    h.run();
+    assert_eq!(editor(&h).views.cache_builds, built, "moved, not drawn again");
+    let (_, moved, _) = editor(&h).views.nested_shown.expect("shown at the pointer");
+    assert!((moved.0 - 500.0).abs() < 5.0 && (moved.1 + 700.0).abs() < 5.0, "{moved:?}");
+    // The click places it where it was shown.
+    click_at(&mut h, to);
+    let placed = editor(&h).nested_instances.last().cloned().expect("an instance placed");
+    let micron = |x: f64| Expr::Number((x * 1000.0).round() / 1000.0);
+    assert_eq!((placed.host, placed.at, placed.offset), (host, [micron(moved.0), micron(moved.1)], micron(offset)));
+    assert!(editor(&h).views.nested_shown.is_none(), "placed: the tool done");
+    // Escape puts the tool down; the pointer off the view shows nothing.
+    start(&mut h);
+    h.hover_at(at);
+    h.run();
+    assert!(editor(&h).views.nested_shown.is_some());
+    key(&mut h, Key::Escape);
+    assert!(editor(&h).views.nested_shown.is_none(), "Escape");
+    start(&mut h);
+    h.hover_at(at);
+    h.run();
+    assert!(editor(&h).views.nested_shown.is_some());
+    h.hover_at(pos2(5.0, 5.0));
+    h.run();
+    assert!(editor(&h).views.nested_shown.is_none(), "the pointer off the view");
+}
+
 /// A reference plane or a reference line is clicked before a nested instance's edge, as before a form's: an instance
 /// aligned to a plane leaves the plane beside it to be clicked, Select Elements by Face on or off.
 #[test]

@@ -112,6 +112,53 @@ fn place_on_face_in_the_3d_view_puts_it_on_the_wall_face_clicked() {
     assert!((field(&h, c, "offset").as_f64().unwrap() - 1500.0).abs() < 20.0, "where it was clicked");
 }
 
+/// Where a component stands and what hosts it: what its ghost before a click and the component the click made must share.
+fn standing(c: &bimcraft_core::model::Component) -> impl PartialEq + std::fmt::Debug {
+    (c.family.clone(), c.type_name.clone(), c.level, c.at, c.offset, c.angle, c.tilt, c.host)
+}
+
+/// The component the 3D view shows a click of the Component tool would place, and that it was drawn.
+fn ghost(h: &Harness<BimApp>) -> bimcraft_core::model::Component {
+    let c = h.state().place_preview.component.borrow().clone().unwrap_or_else(|| panic!("nothing shown: {:?}", h.state().status));
+    assert!(h.state().place_preview.painted.get() > 0, "see-through, on screen");
+    c
+}
+
+#[test]
+fn in_the_3d_view_a_work_plane_based_family_shows_on_the_face_or_the_placement_plane_its_click_puts_it_on() {
+    // Place on Face: on the south wall's outer face under the pointer.
+    let mut h = app(&format!("{BOX}\n{SIGN}"));
+    shortcut(&mut h, "3D");
+    placing_sign(&mut h);
+    press(&mut h, "Place on Face");
+    let at = h.state().screen3([5000.0, -100.0, 1500.0]);
+    h.hover_at(at);
+    h.run();
+    let shown = ghost(&h);
+    assert!(shown.host.is_some(), "hosted on the face: {shown:?}");
+    click_at(&mut h, at);
+    let c = *ids(&h, "component").last().unwrap_or_else(|| panic!("nothing placed: {:?}", h.state().status));
+    let Some(Element::Component(placed)) = h.state().session.model.elements.get(c).cloned() else { panic!("a component") };
+    assert_eq!(standing(&shown), standing(&placed), "shown where the click put it");
+    // On its Placement Plane, the reference plane Ramp: hosted on it over the point clicked on the floor.
+    let mut h = app(&format!("{BOX}\nfloor {{\"offset\": 500}}\n{SIGN}"));
+    shortcut(&mut h, "3D");
+    placing_sign(&mut h);
+    let ramp = h.state().placement_planes()[0].0;
+    h.state_mut().placement_plane = Some(ramp);
+    h.run();
+    let at = h.state().screen3([3000.0, 4000.0, 500.0]);
+    h.hover_at(at);
+    h.run();
+    let shown = ghost(&h);
+    assert!(shown.host.is_some(), "hosted on the plane: {shown:?}");
+    click_at(&mut h, at);
+    let c = *ids(&h, "component").last().unwrap_or_else(|| panic!("nothing placed: {:?}", h.state().status));
+    assert_eq!(field(&h, c, "work_plane"), json!("Reference Plane : Ramp"));
+    let Some(Element::Component(placed)) = h.state().session.model.elements.get(c).cloned() else { panic!("a component") };
+    assert_eq!(standing(&shown), standing(&placed), "shown where the click put it");
+}
+
 #[test]
 fn rp_starts_the_reference_plane_tool_as_revits_does() {
     let mut h = app(BOX);

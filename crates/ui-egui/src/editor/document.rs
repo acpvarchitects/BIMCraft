@@ -2189,7 +2189,11 @@ impl BimApp {
                     child
                 });
                 let draw_ui = clipped.as_mut().unwrap_or(ui);
+                // Create > Component's instance shows only where a plan or an elevation draws it (`view_2d`).
+                ed.views.nested_shown = None;
                 if let Some(which) = view {
+                    // The modelling view isn't the one shown: nothing of its tool shows at the pointer.
+                    ed.modeller.placing = None;
                     let base = Arc::clone(&self.session.model);
                     if let Some(e) = ed.view_2d(draw_ui, &base, which, tile, self.thin, accepts_input) {
                         self.status = Status { text: e, error: true };

@@ -536,7 +536,7 @@ pub struct Canvas {
     pub(crate) dwell: Cell<Option<crate::guide_refs::Dwell>>,
     /// Where the ring is drawn this frame, and how much of it: the plan is painted over the preview, so the ring
     /// waits for the pass after it.
-    dwell_view: Cell<Option<(Pos2, f32)>>,
+    pub(crate) dwell_view: Cell<Option<(Pos2, f32)>>,
     /// Where a mark was just made, and the element it is of: until the pointer leaves that element (or moves off a place
     /// that is not one), the ring must not take the mark back.
     dwell_quiet: Cell<Option<(Option<Id>, Pos2)>>,
@@ -1338,7 +1338,7 @@ fn group_frames(p: &Painter, m: &Model, d: &Shown, lit: &[Id], hovered: usize) {
 
 /// The selected elements' outlines taken by `f` (on screen): where a move, a turn or a mirror
 /// puts them.
-fn ghost(p: &Painter, place: Place, d: &Drawing, selected: &[Id], f: &dyn Fn(Pos2) -> Pos2) {
+pub(crate) fn ghost(p: &Painter, place: Place, d: &Drawing, selected: &[Id], f: &dyn Fn(Pos2) -> Pos2) {
     let stroke = Stroke::new(1.0, pal().accent);
     let at = |q: &(f32, f32)| f(place.pos(*q));
     let selected: HashSet<Id> = selected.iter().copied().collect();
@@ -1791,7 +1791,8 @@ fn corner_arc(c: Pos2, a: Vec2, b: Vec2, look: GuideLook) -> Vec<Shape> {
 /// What a preview draws on: the canvas, the model and its drawing, the level and the view.
 struct Scene<'a> {
     p: &'a Painter,
-    m: &'a Model,
+    /// Shared, so what a preview works out of it can be kept for it (`place_preview.rs`).
+    m: &'a Arc<Model>,
     d: &'a Drawing,
     /// Where the drawing's own pixels go.
     place: Place,
@@ -6117,7 +6118,8 @@ impl BimApp {
     /// click and type: the wall turns about that end. Dragging one, the element as it would stand,
     /// with its ruler.
     #[allow(clippy::too_many_arguments)]
-    fn grip_overlay(&mut self, ui: &mut Ui, m: &Model, v: &View, rect: Rect, level: Id, d: &Drawing, place: Place) {
+    fn grip_overlay(&mut self, ui: &mut Ui, model: &Arc<Model>, v: &View, rect: Rect, level: Id, d: &Drawing, place: Place) {
+        let m: &Model = model;
         let Some(id) = self.gripped() else {
             self.angle_edit = None;
             return;
@@ -6132,7 +6134,7 @@ impl BimApp {
         if let (Some(start), Some(q)) = (held, ui.input(|i| i.pointer.latest_pos())) {
             let (mods, q) = (ui.input(|i| i.modifiers), (q.x - rect.min.x, q.y - rect.min.y));
             let (found, to) = self.grip_target(m, level, v, (ends, start), q, mods);
-            let sc = Scene { p: &p, m, d, place, level, key: level, v };
+            let sc = Scene { p: &p, m: model, d, place, level, key: level, v };
             // The element as it would stand: its outline, and the ruler from the end that stays.
             let moved_ends = if start { (to, ends.1) } else { (ends.0, to) };
             let ring: Vec<P2> = match &wall {
@@ -6958,7 +6960,8 @@ impl BimApp {
     /// What the tool would do at pixel `q`: a chain's next segment, the room a click would bound,
     /// where a move, turn or mirror puts the selection, the line Align or Offset would use.
     fn preview(&self, sc: &Scene, q: (f32, f32), hovered: Option<Id>, shift: bool) {
-        let (p, m, v, level, key) = (sc.p, sc.m, sc.v, sc.level, sc.key);
+        let (p, v, level, key) = (sc.p, sc.v, sc.level, sc.key);
+        let m: &Model = sc.m;
         let origin = p.clip_rect().min;
         let cursor = pos(origin, q);
         let refined = self.refined_guides();
@@ -7543,10 +7546,35 @@ impl BimApp {
                 return;
             }
             Tool::Component | Tool::Fixture(_) => {
-                // An adaptive instance shows only the points clicked for it (`adaptive_overlay`), until its last places it.
-                if self.adaptive_count().is_none()
-                    && let Some((family, type_name)) = self.placing()
-                {
+                // An adaptive instance: its next point where the click would put it (`adaptive_click`'s choice), and the instance
+                // stretched to it (`place_preview.rs`). On another instance's point within reach, that point marked as a snap
+                // is, with its name; else the plan's snap, marked as every placing tool's is.
+                if self.adaptive_count().is_some() {
+                    let snaps = self.place_preview.snaps(sc.m);
+                    let at = match BimApp::adaptive_near_in(&snaps, v, q) {
+                        Some((id, at)) => {
+                            // Not on a reference of the plan's own: no ring, and the next rest starts its own fill.
+                            self.canvas.dwell.set(None);
+                            self.canvas.dwell_view.set(None);
+                            let s = sc.screen(P2(at[0], at[1]));
+                            let name = match m.elements.get(id) {
+                                Some(e) => {
+                                    tf("{} of {} {}", &[t("Adaptive Point"), &crate::lang::category(e.category(), false), &id.to_string()])
+                                }
+                                None => t("Adaptive Point").to_string(),
+                            };
+                            snap_mark(p, s, None, Kind::Endpoint, Lock::Free, GuideLook::of(p, refined), name);
+                            at
+                        }
+                        None => {
+                            let f = self.found(sc, q, &[], false);
+                            [f.0, f.1, m.elevation(level)]
+                        }
+                    };
+                    self.adaptive_preview_plan(p, v, level, at);
+                    return;
+                }
+                if let Some((family, type_name)) = self.placing() {
                     let at = self.found(sc, q, &[], false);
                     let angle = self.component_angle;
                     let c = Component {

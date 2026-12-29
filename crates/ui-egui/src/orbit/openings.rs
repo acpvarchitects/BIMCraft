@@ -9,8 +9,13 @@ use bimcraft_core::model::Element;
 use bimcraft_core::walls::{self, Axis};
 use serde_json::Value;
 
-/// The colour of a shadow of what a click would make: a grey-blue, filled faintly, edged stronger.
-pub(super) const SHADOW: Color32 = Color32::from_rgb(70, 120, 190);
+/// The colour of a shadow of what a click would make: a grey-blue, filled faintly, edged stronger. The Component tool's
+/// shadow of what it would place is drawn alike (`place_preview.rs`).
+pub(crate) const SHADOW: Color32 = Color32::from_rgb(70, 120, 190);
+/// How faintly a shadow's faces are filled: their alpha.
+pub(crate) const SHADOW_ALPHA: u8 = 46;
+/// How wide a shadow's edges are, px.
+pub(crate) const SHADOW_EDGE: f32 = 1.5;
 
 /// The opening a click in the 3D view would make: what `door` or `window` would be given, and the eight corners of the box it
 /// would fill (the near face's four, then the far face's), where it can say.
@@ -30,12 +35,12 @@ pub(super) fn paint_ghost(p: &egui::Painter, corners: &[P3; 8], screen: &dyn Fn(
     if at.iter().any(|q| !q.is_finite()) {
         return;
     }
-    let fill = Color32::from_rgba_unmultiplied(SHADOW.r(), SHADOW.g(), SHADOW.b(), 46);
+    let fill = Color32::from_rgba_unmultiplied(SHADOW.r(), SHADOW.g(), SHADOW.b(), SHADOW_ALPHA);
     for f in FACES {
         p.add(egui::Shape::convex_polygon(f.iter().map(|i| at[*i]).collect(), fill, Stroke::NONE));
     }
     for (a, b) in EDGES {
-        p.line_segment([at[a], at[b]], Stroke::new(1.5, SHADOW));
+        p.line_segment([at[a], at[b]], Stroke::new(SHADOW_EDGE, SHADOW));
     }
 }
 

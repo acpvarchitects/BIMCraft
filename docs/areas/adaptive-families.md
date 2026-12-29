@@ -170,9 +170,14 @@ Its tools:
 - **Point Element**: a click on the work plane places a reference point on it (`Definition::add_point_on`); a click on a line
   places a point hosted on it, at the parameter clicked (`add_hosted_point`); a click within 8 px of a point snaps onto it,
   exactly where it falls on the work plane (on that point's own plane, on it at no offset), a square round it showing the snap
-  while the pointer is there.
+  while the pointer is there. Before the click the point it would make shows at the pointer, exactly where the click would
+  put it (on the work plane, on the line, or on the point under the pointer), drawn as a reference point is (a hosted one
+  smaller) in the accent of what isn't made yet (`Evaluation::point_on`, `point_on_curve`; `Modeller::placing`), as Revit shows
+  it under the cursor [unverified].
 - **Line**: clicks on points (or on the work plane, which places one) draw a chain through them; a click on the first point again
-  closes it into a profile, Enter, Escape or a right click finish it open (`add_chain`).
+  closes it into a profile, Enter, Escape or a right click finish it open (`add_chain`). Before each click the point it would
+  take shows at the pointer the same way (with Shift, held square to the point before), and the line being drawn runs to it,
+  not to the pointer.
 - **Rectangle** and **Inscribed Polygon**, the project's tools: two opposite corners, or the centre and a corner (with the
   Options Bar's Radius, the centre alone), make a reference point at each corner and a line from each corner to the next, one
   closed loop for the forms ([the Draw panel's shapes](#the-draw-panels-shapes)).
@@ -293,6 +298,24 @@ on the level or, within 10 px, exactly on another adaptive instance's point; the
 adaptive point, numbered; a drag moves that point over the plan at its height (`adaptive_move`, one undo step), and the form
 follows.
 
+Before each click the next point shows where the click would put it, numbered as the points clicked are, and the instance
+shows stretched to the pointer, every point not clicked yet standing at it (before the first click all of them, so a one-point
+family stands there whole), as Revit's preview follows the cursor [unverified]. The core builds it as `adaptive_place` would
+(`place_preview::adaptive`): a plan sketches it as it draws a component (`render::sketch_with`), the 3D view draws it see-through,
+under the points clicked (`place_preview::Shape::ghost`). The point shown is the click's own choice, worked out by the same calls:
+in a plan another instance's point within reach (`BimApp::adaptive_near_in`), marked as a plan marks an endpoint snap and named,
+else the plan's snap at the level's height, shown as every placing tool shows it (`found`: its marker, guides and dwell); in the
+3D view the node, another instance's point (no point on the face is drawn beside it then), the face. What the window keeps
+between frames (`crates/ui-egui/src/place_preview.rs`): every adaptive instance's points, which a click snaps to, worked out once
+for each model (an edit or an undo makes another; those of a few models at once, as each view may draw its own); the instance's solids, built again only when its points, family, type or
+parameters change (`place_preview::Shape`, keyed as `Model::shape_key` keys a component's geometry); a plan's sketch of them,
+drawn again when the view pans or zooms, from the solids kept. The points clicked are the
+family's they were clicked for (`BimApp::check_adaptive_clicks`, once a frame): another family chosen, the family gone with an
+undo, or loaded again with another count of points starts them again, as Escape does; another type of the
+same family keeps them, and so does a rename. A point clicked on a node whose divided surface is then gone stays where it was clicked. Points that
+coincide are normal: a shape they squash (the four-point panel's profile, a side of no length while its third and fourth points
+are both at the pointer) draws nothing until they part, and the points show alone.
+
 ## Divided surfaces
 
 A divided surface (`dividedsurface`, `adaptive/divided.rs`) is Revit's Divide Surface on a side face of a mass: a grid of lines
@@ -370,7 +393,8 @@ are on screen, and what stands flush on the face, a panel or a wall, keeps its p
 within reach is picked where the picture shows nothing. Over a cell, `Tab` offers the surface right after its mass. Properties
 gives its U Grid and V Grid (Layout, Number, Distance), Faces Spanned (`span`) and Nodes, and Modify > Surface Representation >
 Nodes shows its nodes as dots or hides them. With nodes shown, an adaptive component placed in the 3D view (Component, an adaptive family) puts each point on the
-node clicked, the one under the pointer ringed; only the nodes of faces toward the camera, of surfaces the view shows and inside
+node clicked, the one under the pointer ringed, and before the click the next point shows on it, numbered, the instance
+stretched to it see-through; only the nodes of faces toward the camera, of surfaces the view shows and inside
 its section box, are shown and taken, and a node the picture shows something more than 50 mm in front of is not taken, unless
 that is an adaptive component (a panel already on the nodes) or the node's own face as the 3D view draws it
 (`divided::shows_own_face`). A twisted face is drawn in flat strips (`massing::side`) that stand off the ruled surface its nodes

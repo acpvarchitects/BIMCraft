@@ -138,9 +138,16 @@ fn on_face(c: &str, m: &Model, element: Guid, face: FaceRole, given: (bool, P3))
 
 /// The `component` command: a family's type placed on a level, or on a reference plane (`host`).
 pub(super) fn component(s: &mut Session, p: &Value) -> R {
+    let comp = build_component(&s.model, p)?;
+    let id = s.model_mut().insert(Element::Component(comp));
+    Ok(json!({"id": id}))
+}
+
+/// The component the `component` command makes of `p` in `m`, before it is in the model: what the command inserts, and what a
+/// placing tool shows before its click ([`super::component_of`]).
+pub(super) fn build_component(m: &Model, p: &Value) -> Result<Component, String> {
     let c = "component";
     only(c, p, &["family", "type", "at", "level", "angle", "offset", "mirrored", "params", "adaptive", "host"])?;
-    let m = &s.model;
     let family = string(c, p, "family")?.ok_or_else(|| bad(c, "`family` is required; `inspect` lists the families"))?;
     let f = m.families.get(&family).ok_or_else(|| {
         let names: Vec<&str> = m.families.keys().map(String::as_str).collect();
@@ -252,8 +259,7 @@ pub(super) fn component(s: &mut Session, p: &Value) -> R {
             comp
         }
     };
-    let id = s.model_mut().insert(Element::Component(comp));
-    Ok(json!({"id": id}))
+    Ok(comp)
 }
 
 /// `edit_work_plane`: a family's form or reference line put on another of its planes, or the project's components put on a

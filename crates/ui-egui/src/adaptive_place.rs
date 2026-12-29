@@ -6,6 +6,8 @@
 //! one undo step).
 use bimcraft_core::adaptive::Frame;
 use bimcraft_core::geom::P2;
+use bimcraft_core::ids::Guid;
+use bimcraft_core::library::Kind;
 use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::View;
 use egui::{Align2, FontId, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui, vec2};
@@ -29,17 +31,65 @@ impl BimApp {
         Some(d.next_number() - 1).filter(|n| *n > 0)
     }
 
-    /// Every adaptive instance's adaptive points in the project: what a click snaps to.
-    pub(crate) fn adaptive_snaps(m: &Model) -> Vec<[f64; 3]> {
+    /// The family and type the Component tool places chosen as `pair`, from the Type Selector or Type Properties while it is in
+    /// hand: another family starts its adaptive points again, another type of the same family goes on with them
+    /// ([`Self::check_adaptive_clicks`]).
+    pub(crate) fn place_type(&mut self, pair: Option<(String, String)>) {
+        self.component = pair;
+        self.check_adaptive_clicks();
+    }
+
+    /// The family the Component tool places and how many adaptive points it has: what points clicked are clicked for.
+    fn adaptive_of(&self) -> Option<(Guid, u32)> {
+        let n = self.adaptive_count()?;
+        let (family, _) = self.placing()?;
+        self.session.model.library.guid(&Kind::Family, &family).map(|guid| (guid, n))
+    }
+
+    /// Lets the points clicked go, as Escape does, once the tool places another family than the one they were clicked for, or
+    /// that family has another count of points: chosen, loaded again, or gone with an undo. A point clicked on a node of a
+    /// divided surface that is gone stays where it was clicked, on nothing.
+    pub(crate) fn check_adaptive_clicks(&mut self) {
+        let elements = &self.session.model.elements;
+        self.adaptive_hosts.retain(|_, (surface, _, _)| elements.contains_key(*surface));
+        if !self.adaptive_clicks.is_empty() && self.adaptive_for != self.adaptive_of() {
+            self.adaptive_clicks.clear();
+            self.adaptive_hosts.clear();
+            self.place_preview.forget();
+        }
+    }
+
+    /// Every adaptive instance's adaptive points in the project, each with the instance it is of: what a click snaps to. The
+    /// Component tool's preview keeps them for the model (`PlacePreview::snaps`).
+    pub(crate) fn adaptive_snaps(m: &Model) -> Vec<(Id, [f64; 3])> {
         m.elements
-            .values()
-            .filter_map(|e| match e {
-                Element::Component(c) => Some(m.adaptive_points(c)),
+            .iter()
+            .filter_map(|(id, e)| match e {
+                Element::Component(c) => {
+                    let id = *id;
+                    Some(m.adaptive_points(c).into_iter().map(move |(_, f)| (id, f.origin)))
+                }
                 _ => None,
             })
             .flatten()
-            .map(|(_, f)| f.origin)
             .collect()
+    }
+
+    /// Another adaptive instance's point within reach of pixel `at` of plan `v`, the nearest: where a click there puts the next
+    /// point, and where the Component tool shows it before the click.
+    pub(crate) fn adaptive_near(m: &Model, v: &View, at: (f32, f32)) -> Option<[f64; 3]> {
+        Self::adaptive_near_in(&Self::adaptive_snaps(m), v, at).map(|(_, p)| p)
+    }
+
+    /// Of `snaps` (`adaptive_snaps`), the point within reach of pixel `at` of plan `v`, the nearest, and the instance it is of.
+    pub(crate) fn adaptive_near_in(snaps: &[(Id, [f64; 3])], v: &View, at: (f32, f32)) -> Option<(Id, [f64; 3])> {
+        snaps
+            .iter()
+            .map(|(id, p)| ((*id, *p), v.px(P2(p[0], p[1]))))
+            .map(|(p, q)| (p, (q.0 - at.0).hypot(q.1 - at.1)))
+            .filter(|(_, d)| *d <= REACH)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(p, _)| p)
     }
 
     /// The next adaptive point at pixel `at` of plan `v` on `level`: another instance's point within reach, else where the
@@ -48,14 +98,7 @@ impl BimApp {
         if self.adaptive_count().is_none() {
             return;
         }
-        let near = Self::adaptive_snaps(m)
-            .into_iter()
-            .map(|p| (p, v.px(P2(p[0], p[1]))))
-            .map(|(p, q)| (p, (q.0 - at.0).hypot(q.1 - at.1)))
-            .filter(|(_, d)| *d <= REACH)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(p, _)| p);
-        let p = near.unwrap_or_else(|| {
+        let p = Self::adaptive_near(m, v, at).unwrap_or_else(|| {
             let q = self.snap_point(m, level, v, at, &[], false);
             [q.0, q.1, m.elevation(level)]
         });
@@ -68,6 +111,8 @@ impl BimApp {
     pub(crate) fn adaptive_point(&mut self, p: [f64; 3], node: Option<(Id, u32, u32)>, level: Option<Id>) {
         let Some(n) = self.adaptive_count() else { return };
         let Some((family, ty)) = self.placing() else { return };
+        self.check_adaptive_clicks();
+        self.adaptive_for = self.adaptive_of();
         self.adaptive_clicks.push(p);
         let done = self.adaptive_clicks.len() as u32;
         if let Some(node) = node {
