@@ -3265,7 +3265,10 @@ fn later_small(ui: &mut Ui, icon: Icon, label: &str) {
     ui.add_enabled_ui(false, |ui| crate::small_button(ui, icon, label, false, msg!("Not in BIMCraft yet")));
 }
 
-/// Revit's Draw panel: what a line is (Model, Reference, Plane) over the gallery of what draws, Line and Point Element working.
+/// Revit's Draw panel: what a line is (Model, Reference, Plane) beside the gallery of what draws, Line and Point Element working.
+/// The gallery's three rows stand beside Model, Reference and Plane, as high as they are (`ribbon::gallery`): the panel is no
+/// higher than a big button, so the ribbon is as high on Create as on every other tab, and the view under it never moves as the
+/// contextual tab comes and goes.
 fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
     ribbon::panel(ui, msg!("Draw"), |ui| {
         crate::stacked(ui, |ui| {
@@ -3275,8 +3278,8 @@ fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
             });
             ui.add_enabled_ui(false, |ui| crate::stacked_button(ui, Icon::Level, msg!("Plane"), false, msg!("Not in BIMCraft yet")));
         });
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+        ribbon::gallery(ui, |ui| {
+            crate::clipboard::row(ui, |ui| {
                 let line = matches!(ed.modeller.tool, Draw::Line(_));
                 let tip = msg!("Line: click points, or the work plane, in turn; the first again closes a profile");
                 if crate::small_button(ui, Icon::Line, "Line", line, tip).clicked() {
@@ -3287,13 +3290,13 @@ fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
                 later_small(ui, Icon::Inscribed, msg!("Inscribed Polygon"));
                 later_small(ui, Icon::Circle, "Circle");
             });
-            ui.horizontal(|ui| {
+            crate::clipboard::row(ui, |ui| {
                 later_small(ui, Icon::CentreArc, msg!("Center-ends Arc"));
                 later_small(ui, Icon::Spline, "Spline");
                 later_small(ui, Icon::Ellipse, "Ellipse");
                 later_small(ui, Icon::FitSpline, msg!("Spline Through Points"));
             });
-            ui.horizontal(|ui| {
+            crate::clipboard::row(ui, |ui| {
                 let tip = msg!("Point Element: click the work plane for a reference point, or a line for one hosted on it");
                 if crate::small_button(ui, Icon::PointElement, msg!("Point Element"), ed.modeller.tool == Draw::Point, tip).clicked() {
                     ed.modeller.tool = Draw::Point;
