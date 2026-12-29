@@ -202,6 +202,11 @@ pub(crate) fn sweep_payloads(base: &mut Session) -> Vec<(&'static str, Value)> {
         ("paste", json!({"clipboard": text, "mode": "manual", "view": 100000, "by": [f64::MAX, f64::MAX]})),
         ("paste", json!({"clipboard": text, "view": 100000, "at": [5e8, -5e8]})),
         ("paste", json!({"clipboard": text, "mode": "zap"})),
+        ("paste", json!({"clipboard": text, "mode": "same_place", "keep_host": "x"})),
+        ("paste", json!({"clipboard": text, "mode": "same_place", "keep_host": false, "work_plane": 100000})),
+        ("paste", json!({"clipboard": text, "view": 100000, "by": [100, 100], "keep_host": false})),
+        ("copy", json!({"ids": all, "by": [100, 100], "keep_host": false, "work_plane": 1})),
+        ("copy", json!({"ids": all, "by": [100, 100], "keep_host": 5})),
     ];
     for view in base.model.elements.keys().copied().collect::<Vec<_>>() {
         if crate::clipboard::Frame::of(&base.model, view).is_some() {

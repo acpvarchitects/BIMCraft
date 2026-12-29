@@ -287,14 +287,16 @@ fn panels(n: usize, failing: usize) -> Session {
 fn one_thread_and_eight_draw_the_same_plan() {
     let view = View { angle: 0.0, scale: 0.08, cx: 7000.0, cy: 4000.0, width: 1600, height: 1000 };
     let one = cg::with_threads(1, || render::draw(&panels(60, 0).model, LEVEL, view));
-    let s = panels(60, 0);
-    let eight = cg::with_threads(8, || {
-        let d = render::draw(&s.model, LEVEL, view);
-        assert!(cg::build_threads() > 1, "built on several threads");
-        d
+    let picture = render::png(&one);
+    // On a busy machine one worker may do every build before another wakes: new models, built afresh, until two shared one's.
+    let shared = (0..50).any(|_| {
+        let s = panels(60, 0);
+        let (eight, threads) = cg::with_threads(8, || (render::draw(&s.model, LEVEL, view), cg::build_threads()));
+        assert!(same(&one, &eight));
+        assert_eq!(picture, render::png(&eight));
+        threads > 1
     });
-    assert!(same(&one, &eight));
-    assert_eq!(render::png(&one), render::png(&eight));
+    assert!(shared, "built on several threads");
 }
 
 /// A build that fails is no geometry, on one thread or eight; and one that panics panics the drawing the same way.

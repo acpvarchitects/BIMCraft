@@ -2156,6 +2156,7 @@ impl BimApp {
                         self.status = Status { text, error: false };
                     }
                 } else if let Some(d) = ed.adaptive.as_mut() {
+                    let chained = ed.modeller.chain.len();
                     draw_ui.scope_builder(UiBuilder::new().max_rect(tile), |ui| {
                         let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
                         adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, project, replaying, tile.size(), &hidden);
@@ -2163,6 +2164,10 @@ impl BimApp {
                     // A tool of the Forms panel that went on in the view clears what the status bar said; a problem says why.
                     if draw_ui.ctx().data_mut(|w| w.remove_temp::<bool>(UiId::new("adaptive-view-fine"))).is_some() {
                         self.status = Status::default();
+                    }
+                    let lit = ed.modeller.chain.len();
+                    if lit > 0 && lit != chained {
+                        self.status = Status { text: crate::chain::status(lit, ed.modeller.chain_cut), error: false };
                     }
                     if let Some(e) = draw_ui.ctx().data_mut(|w| w.remove_temp::<String>(UiId::new("adaptive-view-problem"))) {
                         self.status = Status { text: e, error: true };
@@ -3525,17 +3530,17 @@ impl BimApp {
                 ed.views.chain_clear();
             }
         }
-        let mut chain_tabbed = false;
+        let (mut chain_tabbed, mut chain_step) = (false, None);
         if tab && ed.views.modify.is_none() && !ed.sketching() && (ed.views.chain_active || !line_under.is_empty()) {
             if ed.views.chain_active {
-                ed.views.chain_advance(shift);
+                chain_step = ed.views.chain_advance(shift);
             } else if !line_under.is_empty() {
                 let list = crate::chain::candidates3d(&line_under, 64, |_| chain_lines.clone());
                 ed.views.chain_start3d(list, shift);
+                chain_step = Some(super::views::ChainStep::Begun);
             }
-            let n = ed.views.chain_members().len();
-            if n > 1 {
-                ed.views.said = Some(crate::chain::status(n, false));
+            if let Some(chain) = ed.views.chain_candidates.get(ed.views.chain_index).filter(|c| c.is_chain()) {
+                ed.views.said = Some(crate::chain::status(chain.members().len(), chain.truncated()));
             }
             chain_tabbed = ed.views.chain_active;
         }
@@ -3647,7 +3652,9 @@ impl BimApp {
                         let hits = hits_at(ed, p, picture);
                         ed.views.set_stack(key, hits);
                     }
-                    if !chain_tabbed && response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+                    if let Some(step) = chain_step {
+                        ed.views.past_chains(step, shift);
+                    } else if !chain_tabbed && response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
                         ui.ctx().memory_mut(|m| {
                             if let Some(f) = m.focused() {
                                 m.surrender_focus(f);

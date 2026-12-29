@@ -224,6 +224,7 @@ impl Family {
             connectors: (0..h.connectors.len()).collect(),
             nested: (0..h.nested_instances.len()).collect(),
             dimensions: h.dimensions.iter().map(|d| d.guid).collect(),
+            work_plane: None,
         };
         // Copied once already, so nothing in it is a datum, the origin's plane or what a pivot turns.
         let mut out = h.copies(&all).map_err(|_| PasteRefused::Kind)?;
