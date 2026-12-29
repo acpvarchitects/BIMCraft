@@ -200,7 +200,7 @@ family and places nothing: the project's own question follows. Revit says nothin
 the project in front, and the placement, are the cue. Why a load was refused (the `family` command's words, or that a family
 needs a name) is said where it is seen, once: over the document's view, adaptive or not, until the draft changes (at once, in a
 field still typed in or a dialog still open; only leaving a field changes nothing: `FamilyEditor::refuse`), is saved or
-is loaded, as why a Save or Add to Favorites was refused is; never only
+is loaded, as why a Save or Add to Favorites was refused is; below the Options Bar while a tool or a selection keeps it up; never only
 at the foot of a palette, as an adaptive family's Properties had it. Edit Family on a family whose document is open, or opening
 a file that is, brings that document forward: a family is never open twice. A new blank family is "Family1", "Family2" and so
 on. A nested family's document (Edit Family in a family) reads Load into Family; it loads into the document it came from. A

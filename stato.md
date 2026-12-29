@@ -1,3 +1,11 @@
+# Stato — il rifiuto sotto la barra delle opzioni (`cld/refusal-below-options-bar`, sopra #204, #206 e #207)
+
+Aggiornato: 2026-12-29. In un documento di famiglia, con uno strumento di disegno in mano, il messaggio che dice perché Load into
+Project è stato rifiutato finiva dietro la Options Bar. Ora sta sotto la barra, senza coprire il ViewCube, e risale quando la barra si chiude. Prova:
+`a_refused_load_says_why_clear_of_the_options_bar_of_the_tool_in_hand`, visto fallire prima. **Da provare** nel programma.
+
+---
+
 # Stato — Load into Project (branch `cld/load-into-project`, sopra `ca310c1eb`)
 
 Aggiornato: 2026-12-29. PR #206 sul fork, con le correzioni della seconda revisione e i lint di Rust 1.101.

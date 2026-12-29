@@ -427,6 +427,33 @@ fn a_refused_load_of_a_new_adaptive_family_says_why_over_the_view_or_in_the_stat
     refusal_seen(&mut h, "Nope");
 }
 
+/// While a draw tool is in hand its Options Bar floats over the view's top left: the refusal stands clear of it, and comes back up
+/// once the bar is gone.
+#[test]
+fn a_refused_load_says_why_clear_of_the_options_bar_of_the_tool_in_hand() {
+    let (mut h, _) = project();
+    new_generic(&mut h);
+    make_family_adaptive(&mut h);
+    let ed = h.state_mut().active_family_mut().expect("the family's document");
+    // Long enough to run the view's whole width.
+    ed.set_formula("Width", &format!("Nope_{} + 1", "long_".repeat(40)));
+    ed.modeller.tool = crate::adaptive_view::Draw::Line(Vec::new());
+    h.run();
+    press(&mut h, "Load into Project");
+    refusal_seen(&mut h, "Nope");
+    let bar = h.state().options_rect;
+    assert!(bar.is_positive(), "Line's options are up");
+    let (_, said) = said_at(&h, "Nope").remove(0);
+    assert!(!said.intersects(bar), "the refusal {said:?} under the Options Bar {bar:?}");
+    let cube = crate::orbit::Orbit::cube_rect(h.state().active_family().expect("the family's document").modeller.rect);
+    assert!(!said.intersects(cube), "the refusal {said:?} over the ViewCube {cube:?}");
+    h.state_mut().active_family_mut().expect("the family's document").modeller.tool = crate::adaptive_view::Draw::Modify;
+    h.run();
+    assert!(!h.state().options_rect.is_positive(), "no options with Modify");
+    let (_, up) = said_at(&h, "Nope").remove(0);
+    assert!(up.top() < said.top(), "back under the tabs: {up:?}, it was at {said:?}");
+}
+
 /// A new adaptive family whose name was cleared in Properties isn't loaded, and says why over the view or in the status bar.
 #[test]
 fn a_new_adaptive_family_with_no_name_says_why_it_isnt_loaded_over_the_view_or_in_the_status_bar() {
