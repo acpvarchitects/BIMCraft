@@ -17,6 +17,28 @@ la scatola di partenza, che resta all'origine del progetto (trovato, non corrett
 
 ---
 
+# Stato — pannello Draw delle adattive, PR1 (`cld/adaptive-draw-shapes`, sopra `cld/adaptive-forms-panel` a `ca310c1eb`)
+
+Aggiornato: 2026-12-24. Richiesta di Cristiano: gli strumenti grigi del pannello Draw delle adattive devono essere gli stessi
+comandi della famiglia generica.
+
+**Ripreso il 2026-12-28** su `vp/cld-adaptive-draw-shapes`, sopra `cld/options-chip-shift`: Radius spuntato dopo il clic sul
+centro ora lascia quel clic e richiede il centro (prima suggerimento e anteprima non dicevano ciò che il clic faceva).
+
+**Fatto:** Rectangle, Inscribed Polygon e Spline Through Points accesi nel pannello Draw, con
+pulsanti, icone, suggerimenti, richieste nella barra di stato e campi Sides/Radius del progetto (2 lati diventano un
+triangolo, come nel progetto). Rettangolo e poligono fanno un punto per angolo e una linea da un angolo al successivo, un
+loop chiuso per le forme; sul piano di un punto gli angoli sono ospitati su quel piano e lo seguono; un punto cliccato sul
+piano diventa l'angolo; tutto o niente; un Undo toglie tutta la forma; Make Adaptive prende gli angoli su Ref. Level e
+rifiuta quelli ospitati. Prova: `crates/core/src/adaptive/draw_tests.rs` e `crates/ui-egui/src/tests/adaptive_draw.rs`.
+Nessuna parola nuova nei cataloghi.
+**Aperto:** Circle, Center-ends Arc, Spline, Ellipse, Pick Lines, Pick Faces ancora grigi (PR successive del piano). Il
+suggerimento «Not in BIMCraft yet» dei pulsanti grigi non compare (egui non mostra il suggerimento di un pulsante
+disattivato): difetto più vecchio, da decidere. Tutto **da provare** nel programma; chiudere Spline Through Points sul
+primo punto è una scelta nostra, da confrontare con Revit.
+
+---
+
 # Stato — forme separate (`cld/adaptive-form-tools`, PR #173 sopra #159; i pulsanti su `cld/adaptive-forms-panel`)
 
 Aggiornato: 2026-12-29. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.

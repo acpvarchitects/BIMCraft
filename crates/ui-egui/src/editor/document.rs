@@ -600,7 +600,7 @@ fn context(ed: &FamilyEditor) -> Option<&'static str> {
     let m = &ed.modeller;
     match m.tool {
         Draw::Point => return Some(msg!("Modify | Place Reference Point")),
-        Draw::Line(_) => return Some(msg!("Modify | Place Lines")),
+        Draw::Line(_) | Draw::Shape { .. } | Draw::Through(_) => return Some(msg!("Modify | Place Lines")),
         // A tool of the Forms panel picks lines, as many as it needs, with Finish and Cancel by them.
         Draw::Form { .. } => return Some(msg!("Modify | Lines")),
         Draw::Modify | Draw::Move { .. } | Draw::Rotate { .. } => {}
@@ -2439,6 +2439,8 @@ impl BimApp {
                     }
                 });
                 list.response.labelled_by(l.id);
+                // Inscribed Polygon's Sides and Radius, the project's Draw panel's.
+                crate::adaptive_draw::options_bar(ui, &mut ed.modeller, units);
             }
             // How deep Extrusion extrudes the lines selected, or the ones it picks; not while another form tool picks them.
             if (lines && !matches!(ed.modeller.tool, Draw::Form { .. })) || extruding {
@@ -3307,7 +3309,8 @@ fn later_small(ui: &mut Ui, icon: Icon, label: &str) {
     ui.add_enabled_ui(false, |ui| crate::small_button(ui, icon, label, false, msg!("Not in BIMCraft yet")));
 }
 
-/// Revit's Draw panel: what a line is (Model, Reference, Plane) beside the gallery of what draws, Line and Point Element working.
+/// Revit's Draw panel: what a line is (Model, Reference, Plane) beside the gallery of what draws, Line, Rectangle, Inscribed
+/// Polygon, Spline Through Points (`adaptive_draw.rs`) and Point Element working.
 /// The gallery's three rows stand beside Model, Reference and Plane, as high as they are (`ribbon::gallery`): the panel is no
 /// higher than a big button, so the ribbon is as high on Create as on every other tab, and the view under it never moves as the
 /// contextual tab comes and goes.
@@ -3328,15 +3331,20 @@ fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
                     ed.modeller.tool = Draw::Line(Vec::new());
                     ed.last_tool = None;
                 }
-                later_small(ui, Icon::Rectangle, "Rectangle");
-                later_small(ui, Icon::Inscribed, msg!("Inscribed Polygon"));
+                for shape in [bimcraft_core::draw::Shape::Rectangle, bimcraft_core::draw::Shape::Inscribed] {
+                    if crate::adaptive_draw::button(ui, &mut ed.modeller, shape) {
+                        ed.last_tool = None;
+                    }
+                }
                 later_small(ui, Icon::Circle, "Circle");
             });
             crate::clipboard::row(ui, |ui| {
                 later_small(ui, Icon::CentreArc, msg!("Center-ends Arc"));
                 later_small(ui, Icon::Spline, "Spline");
                 later_small(ui, Icon::Ellipse, "Ellipse");
-                later_small(ui, Icon::FitSpline, msg!("Spline Through Points"));
+                if crate::adaptive_draw::button(ui, &mut ed.modeller, bimcraft_core::draw::Shape::FitSpline) {
+                    ed.last_tool = None;
+                }
             });
             crate::clipboard::row(ui, |ui| {
                 let tip = msg!("Point Element: click the work plane for a reference point, or a line for one hosted on it");
