@@ -46,13 +46,22 @@ impl BimApp {
         self.session.model.library.guid(&Kind::Family, &family).map(|guid| (guid, n))
     }
 
-    /// Lets the points clicked go, as Escape does, once the tool places another family than the one they were clicked for, or
-    /// that family has another count of points: chosen, loaded again, or gone with an undo. A point clicked on a node of a
-    /// divided surface that is gone stays where it was clicked, on nothing.
+    /// What the status says once `done` of a family's `n` adaptive points are clicked: which to click next.
+    fn next_point_note(done: usize, n: u32) -> String {
+        tf("Adaptive point {} placed: click point {} of {}.", &[&done.to_string(), &(done + 1).to_string(), &n.to_string()])
+    }
+
+    /// Lets the points clicked go, and the status's note asking for the next, as Escape does, once the tool places another
+    /// family than the one they were clicked for, or that family has another count of points: chosen, loaded again, or gone with
+    /// an undo. A point clicked on a node of a divided surface that is gone stays where it was clicked, on nothing.
     pub(crate) fn check_adaptive_clicks(&mut self) {
         let elements = &self.session.model.elements;
         self.adaptive_hosts.retain(|_, (surface, _, _)| elements.contains_key(*surface));
         if !self.adaptive_clicks.is_empty() && self.adaptive_for != self.adaptive_of() {
+            // Only that note: the status may say something else by now.
+            if self.adaptive_for.is_some_and(|(_, n)| self.status.text == Self::next_point_note(self.adaptive_clicks.len(), n)) {
+                self.status = Status::default();
+            }
             self.adaptive_clicks.clear();
             self.adaptive_hosts.clear();
             self.place_preview.forget();
@@ -119,10 +128,7 @@ impl BimApp {
             self.adaptive_hosts.insert(done, node);
         }
         if done < n {
-            self.status = Status {
-                text: tf("Adaptive point {} placed: click point {} of {}.", &[&done.to_string(), &(done + 1).to_string(), &n.to_string()]),
-                error: false,
-            };
+            self.status = Status { text: Self::next_point_note(self.adaptive_clicks.len(), n), error: false };
             return;
         }
         let frames: serde_json::Map<String, serde_json::Value> = std::mem::take(&mut self.adaptive_clicks)
