@@ -6,8 +6,8 @@
 //! work plane-based family, hosted on the face under it (Place on Face) or on its Placement Plane.
 //!
 //! The core builds each as the click's command would (`bimcraft_core::place_preview`, `bimcraft_core::component_of`); this
-//! paints it, and keeps three things between frames. For the model shown, every adaptive instance's points, which a click
-//! snaps to (worked out again only for another model: an edit, an undo). For the model it was built in, the shape of the
+//! paints it, and keeps three things between frames. For each of the last few models shown, every adaptive instance's
+//! points, which a click snaps to (worked out again only for another model: an edit, an undo). For the model it was built in, the shape of the
 //! component shown, its family built at its type and parameters ([`Shape`]): a loadable family's is built once while the
 //! pointer moves it; an adaptive one's points are part of its shape, so it is built again as they move. For that component, the
 //! 3D view's see-through ghost of the shape placed, and for it and the view, a plan's sketch: a pan or a zoom sketches it
@@ -62,6 +62,12 @@ impl<T> Kept<T> {
     }
 }
 
+/// Every adaptive instance's points in a model, with the instance each is of.
+type Snaps = Rc<Vec<(Id, P3)>>;
+
+/// How many models' points are kept at once: a plan and a 3D view tiled draw two when one hides elements for now.
+const SNAPS_KEPT: usize = 4;
+
 /// Whether `kept` was made for `model`: its weak pointer keeps the model's place, so no other model takes it.
 fn of_model(kept: &Weak<Model>, model: &Arc<Model>) -> bool {
     std::ptr::eq(kept.as_ptr(), Arc::as_ptr(model))
@@ -78,8 +84,8 @@ pub(crate) struct PlacePreview {
     pub(crate) painted: Cell<usize>,
     /// Where on screen what was painted of it reaches.
     pub(crate) reach: Cell<Option<Rect>>,
-    /// Every adaptive instance's points in a model, with the instance each is of, and the model.
-    snaps: RefCell<Option<(Weak<Model>, Rc<Vec<(Id, P3)>>)>>,
+    /// The points a click snaps to in each model shown, the newest last.
+    snaps: RefCell<Vec<(Weak<Model>, Snaps)>>,
     /// The shape of the component shown, and the model it was built in.
     shape: RefCell<Option<(Weak<Model>, Rc<Shape>)>>,
     sketch: RefCell<Option<Kept<Option<Drawing>>>>,
@@ -101,28 +107,30 @@ impl PlacePreview {
         self.reach.set(None);
     }
 
-    /// Another tool, another family, or Escape: nothing shown, and nothing kept.
+    /// Another tool, points clicked let go, or Escape: nothing shown, and nothing kept.
     pub(crate) fn forget(&self) {
         self.begin_frame();
-        *self.snaps.borrow_mut() = None;
+        self.snaps.borrow_mut().clear();
         *self.shape.borrow_mut() = None;
         *self.sketch.borrow_mut() = None;
         *self.ghost.borrow_mut() = None;
     }
 
     /// Every adaptive instance's adaptive points in `model`, with the instance each is of: what a click of the Component tool
-    /// snaps to (`BimApp::adaptive_snaps`), kept until the model is another.
-    pub(crate) fn snaps(&self, model: &Arc<Model>) -> Rc<Vec<(Id, P3)>> {
+    /// snaps to (`BimApp::adaptive_snaps`), kept while the model is.
+    pub(crate) fn snaps(&self, model: &Arc<Model>) -> Snaps {
         let mut kept = self.snaps.borrow_mut();
-        if let Some((m, snaps)) = kept.as_ref()
-            && of_model(m, model)
-        {
+        if let Some((_, snaps)) = kept.iter().find(|(m, _)| of_model(m, model)) {
             return Rc::clone(snaps);
+        }
+        kept.retain(|(m, _)| m.strong_count() > 0);
+        if kept.len() >= SNAPS_KEPT {
+            kept.remove(0);
         }
         let snaps = Rc::new(BimApp::adaptive_snaps(model));
         #[cfg(test)]
         self.snap_builds.set(self.snap_builds.get() + 1);
-        *kept = Some((Arc::downgrade(model), Rc::clone(&snaps)));
+        kept.push((Arc::downgrade(model), Rc::clone(&snaps)));
         snaps
     }
 

@@ -6,6 +6,8 @@
 //! one undo step).
 use bimcraft_core::adaptive::Frame;
 use bimcraft_core::geom::P2;
+use bimcraft_core::ids::Guid;
+use bimcraft_core::library::Kind;
 use bimcraft_core::model::{Element, Id, Model};
 use bimcraft_core::render::View;
 use egui::{Align2, FontId, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui, vec2};
@@ -30,16 +32,31 @@ impl BimApp {
     }
 
     /// The family and type the Component tool places chosen as `pair`, from the Type Selector or Type Properties while it is in
-    /// hand: the points clicked so far for an adaptive instance are the family's they were clicked for, so another family starts
-    /// its points again, as Escape does, and shows nothing kept of the one before; another type of the same family goes on
-    /// with them.
+    /// hand: another family starts its adaptive points again, another type of the same family goes on with them
+    /// ([`Self::check_adaptive_clicks`]).
     pub(crate) fn place_type(&mut self, pair: Option<(String, String)>) {
-        if pair.as_ref().map(|(f, _)| f) != self.component.as_ref().map(|(f, _)| f) {
+        self.component = pair;
+        self.check_adaptive_clicks();
+    }
+
+    /// The family the Component tool places and how many adaptive points it has: what points clicked are clicked for.
+    fn adaptive_of(&self) -> Option<(Guid, u32)> {
+        let n = self.adaptive_count()?;
+        let (family, _) = self.placing()?;
+        self.session.model.library.guid(&Kind::Family, &family).map(|guid| (guid, n))
+    }
+
+    /// Lets the points clicked go, as Escape does, once the tool places another family than the one they were clicked for, or
+    /// that family has another count of points: chosen, loaded again, or gone with an undo. A point clicked on a node of a
+    /// divided surface that is gone stays where it was clicked, on nothing.
+    pub(crate) fn check_adaptive_clicks(&mut self) {
+        let elements = &self.session.model.elements;
+        self.adaptive_hosts.retain(|_, (surface, _, _)| elements.contains_key(*surface));
+        if !self.adaptive_clicks.is_empty() && self.adaptive_for != self.adaptive_of() {
             self.adaptive_clicks.clear();
             self.adaptive_hosts.clear();
             self.place_preview.forget();
         }
-        self.component = pair;
     }
 
     /// Every adaptive instance's adaptive points in the project, each with the instance it is of: what a click snaps to. The
@@ -94,6 +111,8 @@ impl BimApp {
     pub(crate) fn adaptive_point(&mut self, p: [f64; 3], node: Option<(Id, u32, u32)>, level: Option<Id>) {
         let Some(n) = self.adaptive_count() else { return };
         let Some((family, ty)) = self.placing() else { return };
+        self.check_adaptive_clicks();
+        self.adaptive_for = self.adaptive_of();
         self.adaptive_clicks.push(p);
         let done = self.adaptive_clicks.len() as u32;
         if let Some(node) = node {

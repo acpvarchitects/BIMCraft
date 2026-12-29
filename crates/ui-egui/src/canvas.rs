@@ -536,7 +536,7 @@ pub struct Canvas {
     pub(crate) dwell: Cell<Option<crate::guide_refs::Dwell>>,
     /// Where the ring is drawn this frame, and how much of it: the plan is painted over the preview, so the ring
     /// waits for the pass after it.
-    dwell_view: Cell<Option<(Pos2, f32)>>,
+    pub(crate) dwell_view: Cell<Option<(Pos2, f32)>>,
     /// Where a mark was just made, and the element it is of: until the pointer leaves that element (or moves off a place
     /// that is not one), the ring must not take the mark back.
     dwell_quiet: Cell<Option<(Option<Id>, Pos2)>>,
@@ -7553,6 +7553,9 @@ impl BimApp {
                     let snaps = self.place_preview.snaps(sc.m);
                     let at = match BimApp::adaptive_near_in(&snaps, v, q) {
                         Some((id, at)) => {
+                            // Not on a reference of the plan's own: no ring, and the next rest starts its own fill.
+                            self.canvas.dwell.set(None);
+                            self.canvas.dwell_view.set(None);
                             let s = sc.screen(P2(at[0], at[1]));
                             let name = match m.elements.get(id) {
                                 Some(e) => {

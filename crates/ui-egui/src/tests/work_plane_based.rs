@@ -114,7 +114,7 @@ fn place_on_face_in_the_3d_view_puts_it_on_the_wall_face_clicked() {
 
 /// Where a component stands and what hosts it: what its ghost before a click and the component the click made must share.
 fn standing(c: &bimcraft_core::model::Component) -> impl PartialEq + std::fmt::Debug {
-    (c.family.clone(), c.type_name.clone(), c.level, c.at, c.offset, c.angle, c.tilt, c.host.clone())
+    (c.family.clone(), c.type_name.clone(), c.level, c.at, c.offset, c.angle, c.tilt, c.host)
 }
 
 /// The component the 3D view shows a click of the Component tool would place, and that it was drawn.

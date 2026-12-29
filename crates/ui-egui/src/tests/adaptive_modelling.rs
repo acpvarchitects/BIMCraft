@@ -2777,7 +2777,8 @@ fn another_family_chosen_in_the_type_selector_while_placing_starts_its_points_ag
     assert_eq!(h.state().adaptive_clicks.len(), 2);
     // The rail chosen: the panel's points are not the rail's, so it starts at its point 1, and shows the rail.
     press(&mut h, "Type Selector");
-    press(&mut h, "Rail: A");
+    // It may lie below the list's fold.
+    browse(&mut h, "Rail: A");
     assert_eq!(h.state().component, Some(("Rail".into(), "A".into())));
     assert!(h.state().adaptive_clicks.is_empty(), "the panel's points let go: {:?}", h.state().adaptive_clicks);
     hover_plan(&mut h, P2(1000., 1000.));
@@ -2800,7 +2801,7 @@ fn another_family_chosen_in_the_type_selector_while_placing_starts_its_points_ag
     // Another type of the same family keeps the point clicked.
     click(&mut h, P2(6000., 0.));
     press(&mut h, "Type Selector");
-    press(&mut h, "Rail: B");
+    browse(&mut h, "Rail: B");
     assert_eq!(h.state().component, Some(("Rail".into(), "B".into())));
     assert_eq!(h.state().adaptive_clicks.len(), 1, "the rail's point kept for its other type");
 }
@@ -2884,4 +2885,103 @@ fn in_a_plan_a_view_changed_sketches_the_instance_shown_again_without_building_i
     let zoomed = h.state().place_preview.reach.get().expect("sketched again");
     assert!(zoomed.width() > reach.width() * 1.5, "drawn at the new scale: {reach:?}, then {zoomed:?}");
     assert_eq!(h.state().place_preview.shape_builds.get(), built, "not built again");
+}
+
+/// The Rail family, two points and types A and B, loaded as `name`.
+fn load_rail(h: &mut Harness<BimApp>, name: &str) {
+    let rail = json!({"name": name, "types": {"A": {}, "B": {}}, "adaptive": two_point()});
+    h.state_mut().session.execute("family", &rail).unwrap();
+    h.run();
+}
+
+#[test]
+fn another_type_keeps_the_points_of_a_family_the_tool_took_by_itself() {
+    let mut h = placing_the_panel();
+    // Nothing chosen: the tool places the first family there is.
+    load_rail(&mut h, "A rail");
+    h.state_mut().component = None;
+    h.run();
+    assert_eq!(h.state().placing(), Some(("A rail".into(), "A".into())));
+    click(&mut h, P2(0., 0.));
+    h.state_mut().place_type(Some(("A rail".into(), "B".into())));
+    h.run();
+    assert_eq!(h.state().adaptive_clicks.len(), 1, "another type of the same family");
+}
+
+#[test]
+fn renaming_the_family_in_hand_keeps_its_points() {
+    let mut h = placing_the_panel();
+    click(&mut h, P2(0., 0.));
+    // Its row in the Project Browser, where F2 opens the name.
+    press(&mut h, "List Families");
+    type_into(&mut h, "Search the Project Browser", "Adaptive panel");
+    h.state_mut().begin_browser_rename(Some(crate::browser::Ren::Family("Adaptive panel".into())));
+    h.run();
+    type_into(&mut h, "New name", "Glass panel");
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(h.state().placing(), Some(("Glass panel".into(), "A".into())), "{}", h.state().status.text);
+    assert_eq!(h.state().adaptive_clicks.len(), 1, "the same family under another name");
+}
+
+#[test]
+fn points_clicked_go_with_the_family_an_undo_takes_away() {
+    let mut h = placing_the_panel();
+    load_rail(&mut h, "Rail");
+    h.state_mut().component = Some(("Rail".into(), "A".into()));
+    click(&mut h, P2(0., 0.));
+    assert_eq!(h.state().adaptive_clicks.len(), 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(!h.state().session.model.families.contains_key("Rail"), "undone: {}", h.state().status.text);
+    assert_eq!(h.state().placing(), Some(("Adaptive panel".into(), "A".into())));
+    assert!(h.state().adaptive_clicks.is_empty(), "the rail's point is not the panel's");
+}
+
+#[test]
+fn points_clicked_go_when_their_family_comes_back_with_another_count() {
+    let mut h = placing_the_panel();
+    click(&mut h, P2(0., 0.));
+    click(&mut h, P2(3000., 0.));
+    let post = json!({"name": "Adaptive panel", "types": {"A": {}}, "adaptive": one_point()});
+    h.state_mut().session.execute("family", &post).unwrap();
+    h.run();
+    assert_eq!(h.state().adaptive_count(), Some(1));
+    assert!(h.state().adaptive_clicks.is_empty(), "two points clicked for a family of one");
+    click(&mut h, P2(1000., 1000.));
+    assert_eq!(instances(&h).len(), 1, "one click places it: {}", h.state().status.text);
+}
+
+#[test]
+fn a_mark_filling_stops_when_the_next_point_goes_on_another_instances() {
+    let mut h = placing_the_panel();
+    panel_at(&mut h, [[5000., 0., 0.], [7000., 0., 0.], [7000., 2000., 0.], [5000., 2000., 0.]]);
+    let filling = crate::guide_refs::Dwell {
+        key: crate::guide_refs::PinKey::Point { x: 0, y: 0, kind: 0, id: None },
+        from: (0., 0.),
+        start: 0.,
+        marked: false,
+    };
+    h.state().canvas.dwell.set(Some(filling));
+    h.state().canvas.dwell_view.set(Some((pos2(50., 50.), 0.5)));
+    let on = h.state().screen(P2(7000., 2000.)) + vec2(3., 2.);
+    h.hover_at(on);
+    h.run();
+    assert_eq!(next_point(&h), Some(([7000., 2000., 0.], 1)), "on the other's point");
+    assert!(h.state().canvas.dwell.get().is_none(), "the mark stops filling");
+    assert!(h.state().canvas.dwell_view.get().is_none(), "and its ring goes");
+}
+
+#[test]
+fn the_points_a_click_snaps_to_are_kept_for_each_view_s_model() {
+    // A plan and a 3D view tiled, one with elements hidden for now, draw two models: neither puts the other's points out.
+    let h = placing_the_panel();
+    let preview = crate::place_preview::PlacePreview::default();
+    let one = h.state().session.model.clone();
+    let two = std::sync::Arc::new((*one).clone());
+    for _ in 0..3 {
+        preview.snaps(&one);
+        preview.snaps(&two);
+    }
+    assert_eq!(preview.snap_builds.get(), 2);
 }

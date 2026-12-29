@@ -295,10 +295,12 @@ in a plan another instance's point within reach (`BimApp::adaptive_near_in`), ma
 else the plan's snap at the level's height, shown as every placing tool shows it (`found`: its marker, guides and dwell); in the
 3D view the node, another instance's point (no point on the face is drawn beside it then), the face. What the window keeps
 between frames (`crates/ui-egui/src/place_preview.rs`): every adaptive instance's points, which a click snaps to, worked out once
-for each model (an edit or an undo makes another); the instance's solids, built again only when its points, family, type or
+for each model (an edit or an undo makes another; those of a few models at once, as each view may draw its own); the instance's solids, built again only when its points, family, type or
 parameters change (`place_preview::Shape`, keyed as `Model::shape_key` keys a component's geometry); a plan's sketch of them,
-drawn again when the view pans or zooms, from the solids kept. Another family chosen in the Type Selector or Type Properties
-while points are clicked starts its points again, as Escape does; another type of the same family keeps them. Points that
+drawn again when the view pans or zooms, from the solids kept. The points clicked are the
+family's they were clicked for (`BimApp::check_adaptive_clicks`, once a frame): another family chosen, the family gone with an
+undo, or loaded again with another count of points starts them again, as Escape does; another type of the
+same family keeps them, and so does a rename. A point clicked on a node whose divided surface is then gone stays where it was clicked. Points that
 coincide are normal: a shape they squash (the four-point panel's profile, a side of no length while its third and fourth points
 are both at the pointer) draws nothing until they part, and the points show alone.
 

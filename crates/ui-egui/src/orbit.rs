@@ -3356,7 +3356,10 @@ impl BimApp {
         let on_node = |at: &Pos2| adaptive3d && (nodes.at(&model, &cam, *at).is_some() || near_point(*at).is_some());
         // What the Component tool would place is drawn here, under the marks (`placing_preview_3d`).
         let ghost_slot = p.add(egui::Shape::Noop);
-        if let Some((q, plane, found)) = hover.filter(|at| drawing && o.drag.is_none() && !on_node(at)).and_then(|at| aimed(&o.picker, at))
+        // Where the pointer aims, worked out once a frame: the mark under it and what the Component tool shows there.
+        let mut aimed_ahead = None;
+        if let Some((q, plane, found)) =
+            hover.filter(|at| drawing && o.drag.is_none() && !on_node(at)).and_then(|at| *aimed_ahead.insert(aimed(&o.picker, at)))
             && let at = screen(q)
             && at.is_finite()
         {
@@ -3583,7 +3586,7 @@ impl BimApp {
         // Before the click, the same choices under the pointer: what the Component tool shows there (`place_preview.rs`).
         let placing_tool = matches!(self.tool, Tool::Component | Tool::Fixture(_));
         let ahead = hover.filter(|at| placing_tool && o.drag.is_none() && rect.contains(*at) && sketch_z.is_none() && !picking);
-        let target_ahead = ahead.filter(|_| drawing && !on_face).and_then(|at| aimed(&o.picker, at));
+        let target_ahead = ahead.filter(|_| drawing && !on_face).and_then(|at| aimed_ahead.take().unwrap_or_else(|| aimed(&o.picker, at)));
         let adaptive_ahead = ahead.filter(|_| adaptive3d).and_then(|at| adaptive_at(at, target_ahead.as_ref()));
         let component_ahead = match ahead.filter(|_| !adaptive3d) {
             Some(at) if on_face => face_under(at).map(|(id, face, q)| crate::place_preview::Spot::Face(id, face, q)),
@@ -3710,8 +3713,10 @@ impl BimApp {
         // The opening the Door or Window tool would place, as a shadow.
         self.paint_opening(&p, &screen);
         // What the Component tool would place: its next adaptive point and the instance stretched to it, or the component, see-
-        // through under the marks.
-        self.placing_preview_3d(&p, ghost_slot, &screen, adaptive_ahead, component_ahead);
+        // through under the marks. Not once the click has put another tool in hand.
+        if matches!(self.tool, Tool::Component | Tool::Fixture(_)) {
+            self.placing_preview_3d(&p, ghost_slot, &screen, adaptive_ahead, component_ahead);
+        }
         // The edit tool's point, the shadow of what it would move and the line to it; on a plane facing the camera, a word saying so.
         if editing {
             self.paint_edit(&p, edit_point, &screen);

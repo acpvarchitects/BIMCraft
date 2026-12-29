@@ -22,6 +22,9 @@ use bimcraft_core::render::{Drawing, Rgb, View};
 /// A paste's strokes on screen: all of them, and those of what has a size of its own, whose middle the pointer holds.
 pub(crate) type PasteGhost = (Vec<[egui::Pos2; 2]>, Vec<[egui::Pos2; 2]>);
 
+/// A nested instance's strokes in a view, mm, and the view point they stand at.
+pub(crate) type NestedGhost = (P2, Vec<[P2; 2]>);
+
 /// What a point in a family's view snaps to: planes' traces, and the edges of reference lines, symbols and forms.
 type SnapTargets = (Vec<(P2, P2)>, Vec<(P2, P2)>);
 
@@ -310,7 +313,7 @@ pub(crate) struct Views {
     /// Create > Component's instance before the click: its strokes in the view (mm) as they stand with it at a view point, that
     /// point, and what they were drawn for (the draft, the family and type in hand, the view, the work plane): drawn again only
     /// when one of those changes; the pointer only moves them.
-    pub(crate) nested_ghost: Option<(u64, (P2, Vec<[P2; 2]>))>,
+    pub(crate) nested_ghost: Option<(u64, NestedGhost)>,
     /// Where that instance would stand this frame, as a click would place it: on the work plane, its point on it and its offset
     /// from it (`nested::on_plane`). None while nothing is shown.
     pub(crate) nested_shown: Option<(PlaneRef, (f64, f64), f64)>,

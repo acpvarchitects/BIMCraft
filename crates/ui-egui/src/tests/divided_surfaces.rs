@@ -135,6 +135,35 @@ fn a_panels_points_clicked_on_nodes_in_3d_stand_on_them_out_of_the_mass() {
 }
 
 #[test]
+fn a_point_clicked_on_a_node_stays_there_when_an_undo_takes_the_surface_and_the_panel_is_placed() {
+    let (mut h, mass) = tower();
+    let surface = south(&mut h, mass);
+    press(&mut h, "Default 3D View");
+    h.state_mut().component = Some(("Panel".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    let g = grid(&h, surface);
+    let on = g.point(2, 3).unwrap();
+    let at = h.state().screen3(on);
+    click_at(&mut h, at);
+    assert_eq!(h.state().adaptive_hosts.len(), 1, "on its node: {}", h.state().status.text);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(surfaces(&h).is_empty(), "the surface is undone: {}", h.state().status.text);
+    assert_eq!((h.state().adaptive_clicks.len(), h.state().adaptive_hosts.len()), (1, 0));
+    for (u, v) in [(3, 3), (3, 4), (2, 4)] {
+        let at = h.state().screen3(g.point(u, v).unwrap());
+        click_at(&mut h, at);
+    }
+    let placed = panels(&h);
+    assert_eq!(placed.len(), 1, "the fourth click places it: {}", h.state().status.text);
+    let m = &h.state().session.model;
+    let Some(Element::Component(c)) = m.elements.get(placed[0]) else { panic!("a component") };
+    let first = m.adaptive_points(c)[0].1.origin;
+    assert!((0..3).all(|i| (first[i] - on[i]).abs() < 1e-6), "{first:?}, clicked at {on:?}");
+}
+
+#[test]
 fn over_a_node_in_3d_the_next_point_shows_on_it_numbered_and_the_panel_follows_the_pointer() {
     let (mut h, mass) = tower();
     let surface = south(&mut h, mass);

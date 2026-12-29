@@ -1429,6 +1429,8 @@ pub struct BimApp {
     window_flip_facing: bool,
     /// An adaptive component's points clicked so far, in the project, before the last one places it.
     pub(crate) adaptive_clicks: Vec<[f64; 3]>,
+    /// The family those points were clicked for, by its GUID, which a rename keeps, and how many points it had.
+    pub(crate) adaptive_for: Option<(bimcraft_core::ids::Guid, u32)>,
     /// The nodes of divided surfaces those points were clicked on, by the point's number: the surface, its u and v.
     pub(crate) adaptive_hosts: BTreeMap<u32, (Id, u32, u32)>,
     /// What the Component tool shows before its click: the next adaptive point, the component as it would stand.
@@ -2464,6 +2466,7 @@ impl BimApp {
             rehost: None,
             window_flip_facing: false,
             adaptive_clicks: Vec::new(),
+            adaptive_for: None,
             adaptive_hosts: BTreeMap::new(),
             place_preview: Default::default(),
             cut_candidates: None,
@@ -2937,6 +2940,8 @@ impl BimApp {
         }
         self.keys(&ctx);
         self.family_keys(&ctx);
+        // After an undo or an agent's command, before anything shows the points clicked.
+        self.check_adaptive_clicks();
         self.os_requests(&ctx);
         self.dialog_answered(&ctx);
         self.watch_window(&ctx);
