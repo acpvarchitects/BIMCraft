@@ -313,8 +313,10 @@ impl BimApp {
         // Under the cursor: what's drawn over the picture, else what the picture shows.
         let pick = |cut: &Cut, d: &render::Drawing, (x, y): (f32, f32)| {
             let (x, y) = unproject((x, y));
-            d.pick((x, y), PICK / k)
-                .or_else(|| cut.image.as_ref().filter(|_| displaying)?.pick(f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1]))
+            d.pick((x, y), PICK / k).or_else(|| {
+                let image = cut.image.as_ref().filter(|_| displaying)?;
+                image.pick_within(f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1], f64::from(PICK / k) * source_ppp[0])
+            })
         };
         // Modify and Demolish pick what is under the cursor, and the section tools take their references from it.
         let picks = matches!(
@@ -381,7 +383,7 @@ impl BimApp {
         }
         // On the selected curtain wall under the cursor, Tab goes through its parts there, on the plane the view looks at.
         // The app's input hook takes Tab out of the events and leaves a flag, Shift+Tab's apart, as for the plan.
-        let (hooked, back) = (std::mem::take(&mut self.tab_cycle), std::mem::take(&mut self.face_cycle));
+        let (hooked, back) = crate::canvas::take_tab(self.passive, &mut self.tab_cycle, &mut self.face_cycle);
         let pressed = ui.input(|i| i.key_pressed(egui::Key::Tab));
         let tab = (hooked || back || pressed) && local.is_some();
         if tab {
@@ -494,14 +496,21 @@ impl BimApp {
                 hover_lit.push(id);
             }
         }
-        let lit_hover = crate::curtain::tinted_hover(&model, &self.selection, hovered);
+        // While a selection box is dragged, what it would take is lit, not what lies under the pointer.
+        let boxing = self.boxing(ui);
+        let boxed: std::collections::HashSet<Id> = self.canvas.boxed.iter().copied().filter(|_| boxing).collect();
+        let lit: Vec<Id> = lit.into_iter().filter(|id| !boxed.contains(id)).collect();
+        if boxing {
+            hover_lit.clone_from(&self.canvas.boxed);
+        }
+        let lit_hover = crate::curtain::tinted_hover(&model, &self.selection, hovered).filter(|_| !boxing);
         let mut tints: Vec<(Id, Rgb)> = lit
             .iter()
             .map(|id| (*id, rgb(canvas_pal().accent)))
             .chain(
                 hover_lit
                     .iter()
-                    .filter(|h| !lit.contains(h) && !(self.selection.contains(h) && crate::curtain::is_curtain(&model, **h)))
+                    .filter(|h| boxing || !lit.contains(h) && !(self.selection.contains(h) && crate::curtain::is_curtain(&model, **h)))
                     .map(|h| (*h, rgb(canvas_pal().hover))),
             )
             .collect();
@@ -557,6 +566,9 @@ impl BimApp {
             .is_some_and(|pipeline| self.cut.retained.paint(ui.ctx(), pipeline, &p, place, rect.min, &d, &lit, lit_hover, self.thin));
         if !kept {
             paint(&p, place, &d, &lit, lit_hover, self.thin, &[]);
+        }
+        if boxing {
+            crate::canvas::paint_hovered(&p, place, &d, &boxed, self.thin);
         }
         self.nested_tab.draw(&p, |q| place.pos(((q.0 / source_ppp[0]) as f32, (q.1 / source_ppp[1]) as f32)));
         crate::nested_tab::outline(&p, &nested, hovered, &self.selection, &|q| place.pos(q));
@@ -660,13 +672,14 @@ impl BimApp {
             found.dedup();
             found
         };
+        let shown = ([Arc::as_ptr(&d) as usize, image.map_or(0, |i| Arc::as_ptr(i) as usize)], view);
         // Edit Profile sketched here: its lines on the wall's face, a drag from a picked line's end holding its grip, not a box.
         let profile = self
             .sketch_face_in(Sheet::Section(id))
             .zip(render::section_camera(&model, id, view))
             .map(|(surface, (cam, _))| crate::sketch3d::Plane { cam, rect, ppp: 1.0, surface });
         let gripped = self.sketch3d_grab(ui, &response, profile);
-        let boxed = if gripped { Vec::new() } else { self.drag_box(ui, &response, rect, inside) };
+        let boxed = if gripped { Vec::new() } else { self.drag_box(ui, &response, rect, shown, inside) };
         self.cut.image = held;
         p.extend(boxed);
         p.extend(datum);
