@@ -1547,10 +1547,11 @@ impl BimApp {
             }
             let rect = ui.available_rect_before_wrap();
             // It draws with nothing of what the hand is doing in the active view, takes no clicks, and what drawing it
-            // leaves behind (a camera fitted, the cursor) is put back as the active view had it.
+            // leaves behind (a camera fitted, the cursor, no Tab under a pointer it hasn't) is put back as the active view had it.
             let rest = self.canvas.at_rest();
             let (canvas, view_rect) = (std::mem::replace(&mut self.canvas, rest), self.view_rect);
             let active = std::mem::replace(&mut self.sheet, sheet);
+            let tabbed = std::mem::take(&mut self.nested_tab);
             self.passive = true;
             ui.scope(|ui| {
                 ui.disable();
@@ -1558,7 +1559,7 @@ impl BimApp {
                 self.view_body(ui);
             });
             self.passive = false;
-            (self.sheet, self.canvas, self.view_rect) = (active, canvas, view_rect);
+            (self.sheet, self.canvas, self.view_rect, self.nested_tab) = (active, canvas, view_rect, tabbed);
             let activate = ui.interact(rect, ui.id().with("activate"), Sense::click());
             if activate.clicked() {
                 // A schedule row under the first click both makes the view active and picks what the row lists; a click

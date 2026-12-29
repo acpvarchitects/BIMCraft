@@ -291,6 +291,9 @@ pub(crate) struct Views {
     pub(crate) handles3d_shown: Vec<(egui::Pos2, super::handles3d::Handle3d)>,
     /// The selection being dragged to move it (FE-7, `drag_move.rs`).
     pub(super) moving: Option<super::drag_move::MoveDrag>,
+    /// What the selection box being dragged would change in the selection, were it let go now.
+    #[cfg(test)]
+    pub(crate) boxed: Vec<super::select_box::Picked>,
     /// A Modify tool in hand (FE-8, `modify.rs`): Move, Copy, Rotate, Mirror, Scale or Offset, with what has been clicked.
     pub(crate) modify: Option<super::modify::Modifying>,
     /// Where a Modify tool in hand in {3D} would put the forms it takes (FE-24): their boxes, for the picture to draw with
@@ -388,6 +391,8 @@ pub(crate) struct Views {
     /// Free-selection candidates in the active view, ordered as an ordinary click picks them.
     pub(crate) stack: Vec<Picked>,
     pub(crate) stack_at: usize,
+    /// Whether Tab came to it past the chains ([`past_chains`](Self::past_chains)).
+    past_chains: bool,
     stack_key: Option<StackKey>,
     /// Tab's candidates for the reference lines and plane traces under the pointer: a chain, or one line.
     pub(crate) chain_candidates: Vec<crate::chain::Candidate<Picked>>,
@@ -461,6 +466,7 @@ impl Views {
     pub(super) fn clear_stack(&mut self) {
         self.stack.clear();
         self.stack_at = 0;
+        self.past_chains = false;
         self.stack_key = None;
     }
 
@@ -472,12 +478,14 @@ impl Views {
         };
         if !same_view || hits != self.stack {
             self.stack_at = 0;
+            self.past_chains = false;
         }
         self.stack = hits;
         self.stack_key = Some(key);
     }
 
     pub(super) fn step_stack(&mut self) {
+        self.past_chains = false;
         if self.stack.len() > 1 {
             self.stack_at = (self.stack_at + 1) % self.stack.len();
         }
@@ -549,6 +557,71 @@ fn ref_plane_chains(planes: &[RefPlane], st: &Staged, which: Which) -> Vec<bimcr
             Some(ChainLine { key: Picked::Plane(p.guid), ends: ChainEnds::of_line(a, b)? })
         })
         .collect()
+}
+
+/// The model lines and the symbolic lines and arcs a view draws, which Tab chains: each only with its own kind.
+#[derive(Default)]
+struct OwnLines {
+    model: Vec<(Guid, [f64; 3], [f64; 3])>,
+    /// A symbol's place in the family's list, its line as drawn, and whether that is an arc's.
+    symbols: Vec<(usize, Vec<P2>, bool)>,
+}
+
+impl OwnLines {
+    /// Those within `reach` mm of `q` in `which`, nearest first: the model lines, then the symbols.
+    fn at(&self, staged: &Staged, which: Which, q: P2, reach: f64) -> (Vec<Picked>, Vec<Picked>) {
+        use bimcraft_core::geom::dist_to_segment;
+        let nearest = |all: Vec<(f64, Picked)>| {
+            let mut near: Vec<(f64, Picked)> = all.into_iter().filter(|(d, _)| *d <= reach).collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            near.into_iter().map(|(_, p)| p).collect::<Vec<_>>()
+        };
+        let model = self
+            .model
+            .iter()
+            .map(|(g, a, b)| (dist_to_segment(q, staged.to_view(which, *a), staged.to_view(which, *b)), Picked::ModelLine(*g)));
+        let symbols = self
+            .symbols
+            .iter()
+            .map(|(i, pts, _)| (pts.windows(2).map(|w| dist_to_segment(q, w[0], w[1])).fold(f64::INFINITY, f64::min), Picked::Symbol(*i)));
+        (nearest(model.collect()), nearest(symbols.collect()))
+    }
+
+    fn model_chains(&self) -> Vec<bimcraft_core::chain::ChainLine<Picked, [f64; 3]>> {
+        use bimcraft_core::chain::{ChainEnds, ChainLine};
+        self.model
+            .iter()
+            .filter_map(|(g, a, b)| Some(ChainLine { key: Picked::ModelLine(*g), ends: ChainEnds::of_segment(*a, *b)? }))
+            .collect()
+    }
+
+    fn symbol_chains(&self) -> Vec<bimcraft_core::chain::ChainLine<Picked>> {
+        use bimcraft_core::chain::ChainLine;
+        self.symbols.iter().filter_map(|(i, pts, arc)| Some(ChainLine { key: Picked::Symbol(*i), ends: stroke_ends(pts, *arc)? })).collect()
+    }
+}
+
+/// The ends of a symbol's line or arc as drawn, and the ways it leaves them: an arc's own, not its first and last chords'.
+/// None for one that closes on itself.
+fn stroke_ends(pts: &[P2], arc: bool) -> Option<bimcraft_core::chain::ChainEnds> {
+    let (&a, &b) = (pts.first()?, pts.last()?);
+    if a.dist(b) <= bimcraft_core::chain::CHAIN_JOIN_TOL {
+        return None;
+    }
+    let apart = |from: P2, to: &P2| from.dist(*to) > bimcraft_core::chain::CHAIN_JOIN_TOL;
+    let (mut ta, mut tb) = ((*pts.iter().find(|p| apart(a, p))? - a).unit(), (*pts.iter().rev().find(|p| apart(b, p))? - b).unit());
+    if arc
+        && pts.len() > 2
+        && let Some((centre, ..)) = fit_arc(a, pts[pts.len() / 2], b)
+    {
+        let along = |at: P2, chord: P2| {
+            let r = (at - centre).unit();
+            let t = P2(-r.1, r.0);
+            if t.dot(chord) < 0.0 { t * -1.0 } else { t }
+        };
+        (ta, tb) = (along(a, ta), along(b, tb));
+    }
+    Some(bimcraft_core::chain::ChainEnds { a, b, ta, tb, closed: false })
 }
 
 /// A view drawn: what it was drawn of, its scratch model, its frame and drawing (to pick in) and its picture.
@@ -633,7 +706,42 @@ const PRESELECT: Color32 = Color32::from_rgb(110, 170, 240);
 /// Work Plane > Show's tint, the project's 3D view's.
 pub(crate) const TINT: Color32 = crate::workplane::TINT;
 
+/// What Tab did with the chains under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChainStep {
+    /// It lit the first of them, or with Shift the last.
+    Begun,
+    /// It went past the last, back to the first; with Shift, past the first.
+    Round,
+}
+
 impl Views {
+    /// Where Tab goes past the chains, with nothing in hand: to what else lies under the pointer, that no chain it lights
+    /// holds, each in the stack's order, and only then round to the chains; Shift+Tab, back the same way. Called once the
+    /// stack is the pointer's.
+    pub(super) fn past_chains(&mut self, step: ChainStep, shift: bool) {
+        let chained: Vec<Picked> = self.chain_candidates.iter().flat_map(|c| c.members()).collect();
+        let n = self.stack.len();
+        // The first, which the pointer lights before any Tab, comes round last.
+        let rest: Vec<usize> =
+            (1..n).chain((n > 0).then_some(0)).filter(|i| self.stack.get(*i).is_some_and(|p| !chained.contains(p))).collect();
+        let next = match (step, rest.iter().position(|i| self.past_chains && *i == self.stack_at)) {
+            (ChainStep::Begun, Some(at)) if shift => at.checked_sub(1),
+            (ChainStep::Begun, Some(at)) => Some(at + 1),
+            (ChainStep::Begun, None) => None,
+            (ChainStep::Round, _) if shift => rest.len().checked_sub(1),
+            (ChainStep::Round, _) => Some(0),
+        };
+        self.stack_at = 0;
+        self.past_chains = false;
+        if let Some(i) = next.and_then(|at| rest.get(at)) {
+            self.chain_clear();
+            self.said = None;
+            self.stack_at = *i;
+            self.past_chains = true;
+        }
+    }
+
     /// The things Tab is lighting: a chain of reference lines or planes, or none.
     pub(crate) fn chain_members(&self) -> Vec<Picked> {
         if !self.chain_active {
@@ -658,14 +766,17 @@ impl Views {
         self.chain_view = None;
     }
 
-    pub(crate) fn chain_advance(&mut self, shift: bool) {
+    /// The next chain, or with `shift` the one before; whether that went round.
+    pub(super) fn chain_advance(&mut self, shift: bool) -> Option<ChainStep> {
         let n = self.chain_candidates.len();
         if n == 0 {
             self.chain_clear();
-            return;
+            return None;
         }
+        let round = if shift { self.chain_index == 0 } else { self.chain_index + 1 >= n };
         self.chain_index = if shift { (self.chain_index + n - 1) % n } else { (self.chain_index + 1) % n };
         self.chain_active = true;
+        round.then_some(ChainStep::Round)
     }
 
     /// The work plane of the view shown.
@@ -1346,6 +1457,38 @@ impl FamilyEditor {
         None
     }
 
+    /// The family's own lines as `which` draws them ([`OwnLines`]): its model lines where the type shown puts them, and in a plan
+    /// its symbolic lines and arcs.
+    fn own_lines(&self, which: Which) -> OwnLines {
+        use bimcraft_core::family::Mark;
+        let Ok(family) = self.family() else { return OwnLines::default() };
+        let values = self.values();
+        let flexed = family.flexed(&values).unwrap_or(std::borrow::Cow::Borrowed(&family));
+        let model = flexed.model_lines.iter().filter(|l| !self.plane_hidden(l.guid)).map(|l| (l.guid, l.start, l.end)).collect();
+        let mut symbols = Vec::new();
+        if matches!(which, Which::Plan | Which::Ceiling) {
+            let is_line = |i: usize| flexed.symbols.get(i).is_some_and(|s| !s.line.is_empty() || s.arc.is_some());
+            let strokes: Vec<(usize, Vec<P2>)> = if flexed.is_annotation() {
+                let marks = bimcraft_core::family::annotation::marks_indexed(&flexed, &values).unwrap_or_default();
+                marks.into_iter().filter_map(|(i, m)| if let PaperMark::Line { pts, .. } = m { Some((i, pts)) } else { None }).collect()
+            } else {
+                (0..flexed.symbols.len())
+                    .filter(|i| is_line(*i))
+                    .filter_map(|i| match flexed.symbol_mark(i, &values, Some(self.views.detail)) {
+                        Ok(Some(Mark::Line(pts))) => Some((i, pts)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            symbols = strokes
+                .into_iter()
+                .filter(|(i, pts)| is_line(*i) && pts.len() > 1)
+                .map(|(i, pts)| (i, pts, flexed.symbols[i].arc.is_some()))
+                .collect();
+        }
+        OwnLines { model, symbols }
+    }
+
     /// The plan's next tool takes its clicks: any other drawing, dimension or Modify tool lets go.
     fn begin_plan_tool(&mut self) {
         self.views.symbol = None;
@@ -1614,7 +1757,11 @@ impl FamilyEditor {
             .filter_map(|i| self.lines.get(i).map(|l| Picked::Line(l.guid)))
             .collect();
         let plane_under: Vec<Picked> = under.iter().map(|g| Picked::Plane(*g)).collect();
-        let under_all: Vec<Picked> = line_under.iter().chain(&plane_under).copied().collect();
+        let tab = response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab));
+        // The model lines and the symbolic lines too, read only while Tab looks for a chain or one is lit.
+        let own = if editable && (tab || self.views.chain_active) { self.own_lines(which) } else { OwnLines::default() };
+        let (model_under, symbol_under) = here.map(|q| own.at(&c.staged, which, q, reach)).unwrap_or_default();
+        let under_all: Vec<Picked> = line_under.iter().chain(&model_under).chain(&symbol_under).chain(&plane_under).copied().collect();
         // A chain stays while the pointer moves along it, and goes when it leaves, another view shows or a tool takes over.
         let chain_ok = editable
             && self.views.modify.is_none()
@@ -1634,27 +1781,22 @@ impl FamilyEditor {
                 self.views.chain_view = None;
             }
         }
-        let tab = response.hovered() && ui.input(|i| i.key_pressed(egui::Key::Tab));
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mut chain_step = None;
         if tab {
             ui.ctx().memory_mut(|m| {
                 if let Some(f) = m.focused() {
                     m.surrender_focus(f);
                 }
             });
-            let shift = ui.input(|i| i.modifiers.shift);
             if !chain_ok {
                 // A tool in hand keeps Tab; only planes on one another still step under it, as they always have.
                 if !free_selection && self.views.under.len() > 1 {
                     self.views.cycle = (self.views.cycle + 1) % self.views.under.len();
                 }
             } else if self.views.chain_active {
-                let n = self.views.chain_candidates.len();
-                if n == 0 {
-                    self.views.chain_active = false;
-                } else {
-                    self.views.chain_index = if shift { (self.views.chain_index + n - 1) % n } else { (self.views.chain_index + 1) % n };
-                }
-            } else if line_under.is_empty() {
+                chain_step = self.views.chain_advance(shift);
+            } else if under_all.len() == plane_under.len() {
                 // Only planes under the pointer: Tab steps through them as it always has; with nothing in hand, the stack of
                 // everything under the pointer does (`step_stack`).
                 if !free_selection && self.views.under.len() > 1 {
@@ -1663,6 +1805,9 @@ impl FamilyEditor {
             } else {
                 let line_lines = ref_line_chains(&self.lines);
                 let mut list = crate::chain::candidates3d(&line_under, 64, |_| line_lines.clone());
+                let (model_lines, symbol_lines) = (own.model_chains(), own.symbol_chains());
+                list.extend(crate::chain::candidates3d(&model_under, 64, |_| model_lines.clone()));
+                list.extend(crate::chain::candidates(&symbol_under, 64, |_| symbol_lines.clone()));
                 // Planes under the same pointer come after the lines: their chains and their singles.
                 let plane_lines = ref_plane_chains(&self.planes, &c.staged, which);
                 list.extend(crate::chain::candidates(&plane_under, 64, |_| plane_lines.clone()));
@@ -1677,6 +1822,7 @@ impl FamilyEditor {
                     self.views.chain_candidates = list;
                     self.views.chain_active = true;
                     self.views.chain_view = Some(which);
+                    chain_step = Some(ChainStep::Begun);
                 }
             }
             if let Some(candidate) = self.views.chain_candidates.get(self.views.chain_index)
@@ -1708,6 +1854,19 @@ impl FamilyEditor {
                                 [screen(c.staged.to_view(which, l.start)), screen(c.staged.to_view(which, l.end))],
                                 Stroke::new(2.0, PRESELECT),
                             );
+                        }
+                    }
+                    Picked::ModelLine(g) => {
+                        if let Some((_, a, b)) = own.model.iter().find(|(l, ..)| *l == g) {
+                            painter.line_segment(
+                                [screen(c.staged.to_view(which, *a)), screen(c.staged.to_view(which, *b))],
+                                Stroke::new(2.0, PRESELECT),
+                            );
+                        }
+                    }
+                    Picked::Symbol(i) => {
+                        if let Some((_, pts, _)) = own.symbols.iter().find(|(s, ..)| *s == i) {
+                            painter.add(egui::Shape::line(pts.iter().map(|p| screen(*p)).collect(), Stroke::new(2.0, PRESELECT)));
                         }
                     }
                     _ => {}
@@ -2106,8 +2265,11 @@ impl FamilyEditor {
                 let hits = scene.as_ref().map(|s| s.stack(p, pins, &is_pinned)).unwrap_or_default();
                 self.views.set_stack(key, hits);
             }
-            // Tab steps the stack, unless it lit a chain of reference lines or planes.
-            if tab && !self.views.chain_active {
+            // Tab steps the stack, unless it lit a chain of reference lines or planes; past the last of them it goes on to the
+            // rest of the stack.
+            if let Some(step) = chain_step {
+                self.views.past_chains(step, shift);
+            } else if tab && !self.views.chain_active {
                 self.views.step_stack();
             }
         }
@@ -2949,6 +3111,24 @@ impl FamilyEditor {
             let taken: Vec<Picked> = scene.in_box(from, to).into_iter().filter(|p| pins || !is_pinned(*p)).collect();
             self.selection.apply(&taken, super::select_box::How::of(crate::canvas::click_modifiers(ui)));
         }
+        // While the box is dragged, what letting it go here would take is lit.
+        let lit = match (self.selection.dragged(ui), scene.as_ref()) {
+            (Some((from, to)), Some(scene)) => {
+                let taken: Vec<Picked> = scene.in_box(from, to).into_iter().filter(|p| pins || !is_pinned(*p)).collect();
+                let how = super::select_box::How::of(crate::canvas::click_modifiers(ui));
+                let lit = self.selection.changed_by(&taken, how);
+                let stroke = Stroke::new(2.5, crate::style::canvas_pal().hover);
+                painter.extend(lit.iter().flat_map(|p| scene.pieces(*p)).map(|s| egui::Shape::line_segment(s, stroke)));
+                lit
+            }
+            _ => Vec::new(),
+        };
+        #[cfg(test)]
+        {
+            self.views.boxed = lit;
+        }
+        #[cfg(not(test))]
+        drop(lit);
         // The view's ways in the family's axes, for the move below (the view's drawing isn't read past here).
         let (across, up) = (c.staged.vector(which, P2(1.0, 0.0)), c.staged.vector(which, P2(0.0, 1.0)));
         // A press on an element and a drag: one not selected is selected first, alone or with Ctrl added; then the
@@ -3210,8 +3390,11 @@ impl FamilyEditor {
         let select = select.map(|hit| hit.filter(|p| pins || !is_pinned(*p)));
         if let Some(hit) = select {
             let mods = crate::canvas::click_modifiers(ui);
-            let chain = self.views.chain_members();
-            if !chain.is_empty() && hit.is_some_and(|h| chain.contains(&h)) {
+            // What Tab lit is taken whole wherever the pointer is on it, though something else there would be picked first.
+            let mut chain = self.views.chain_members();
+            let on_it = chain.iter().any(|p| hit == Some(*p) || under_all.contains(p));
+            chain.retain(|p| pins || !is_pinned(*p));
+            if on_it && !chain.is_empty() {
                 self.selection.apply(&chain, super::select_box::How::of(mods));
                 self.views.chain_clear();
             } else {

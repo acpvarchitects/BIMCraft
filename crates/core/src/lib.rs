@@ -50,6 +50,8 @@ pub mod cloud;
 #[cfg(test)]
 mod cloud_tests;
 pub mod codes;
+// Its tests of file sizes stand beside what they test.
+#[allow(clippy::items_after_test_module)]
 mod commands;
 #[cfg(test)]
 mod component_dims_tests;
@@ -65,6 +67,9 @@ pub mod coordinates;
 mod coordinates_io_tests;
 #[cfg(test)]
 mod coordinates_tests;
+pub mod copy_set;
+#[cfg(test)]
+mod copy_set_tests;
 pub mod cowork;
 #[cfg(test)]
 mod cowork_tests;

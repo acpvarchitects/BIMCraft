@@ -182,7 +182,11 @@ fn a_hosted_preview_stands_on_the_plane_or_the_face_the_component_command_hosts_
         json!({"name": "Sign", "types": {"A": {}}, "options": {"work_plane_based": true, "always_vertical": false},
                "forms": [{"profile": [[0, 0], [600, 0], [600, 600], [0, 600]], "to": 50}]}),
     );
-    run(&mut s, "reference_plane", json!({"name": "Ramp", "start": [0, 0, 0], "end": [8000, 0, 0], "up": [0, 0.866_025_403_784_438_6, 0.5]}));
+    run(
+        &mut s,
+        "reference_plane",
+        json!({"name": "Ramp", "start": [0, 0, 0], "end": [8000, 0, 0], "up": [0, 0.866_025_403_784_438_6, 0.5]}),
+    );
     let floor = run(&mut s, "floor", json!({"boundary": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], "offset": 300}));
     for host in [json!({"plane": "Ramp"}), json!({"face": {"element": floor["id"], "face": "top"}})] {
         let p = json!({"family": "Sign", "type": "A", "at": [2000., 3000., 300.], "angle": 15., "host": host});
@@ -202,8 +206,11 @@ fn a_shape_is_built_once_and_placed_wherever_the_component_stands() {
     let s = project();
     let level = s.model.levels()[0].0;
     let at = |x: f64, y: f64, angle: f64, offset: f64| {
-        crate::component_of(&s.model, &json!({"family": "Box", "type": "T", "at": [x, y], "level": level, "angle": angle, "offset": offset}))
-            .expect("a box")
+        crate::component_of(
+            &s.model,
+            &json!({"family": "Box", "type": "T", "at": [x, y], "level": level, "angle": angle, "offset": offset}),
+        )
+        .expect("a box")
     };
     let first = at(0., 0., 0., 0.);
     let shape = place_preview::Shape::of(&s.model, &first);

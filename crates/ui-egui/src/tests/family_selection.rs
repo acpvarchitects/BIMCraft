@@ -661,7 +661,10 @@ fn component_shows_the_nested_instance_a_click_would_place_where_it_would_place_
     let far = editor(&h).views.screen_of([shown.0 + 300.0, shown.1 + 100.0, 0.0]).unwrap();
     let near = editor(&h).views.screen_of([shown.0, shown.1, 0.0]).unwrap();
     for corner in [near, far] {
-        assert!(strokes.iter().any(|(a, b, _)| a.distance(corner) < 1.0 || b.distance(corner) < 1.0), "a corner at {corner:?}: {strokes:?}");
+        assert!(
+            strokes.iter().any(|(a, b, _)| a.distance(corner) < 1.0 || b.distance(corner) < 1.0),
+            "a corner at {corner:?}: {strokes:?}"
+        );
     }
     // The pointer moved: the instance with it, drawn once and only moved.
     let built = editor(&h).views.cache_builds;
