@@ -106,6 +106,16 @@ fn new_family_of(h: &mut Harness<BimApp>, name: &str) {
     press_near(h, "OK", "Category:");
 }
 
+/// The document of the project's family `name` in front again, by a click on its tab: Load into Project brings the project
+/// forward, as Revit's does, and leaves the document open behind it.
+fn family_tab(h: &mut Harness<BimApp>, name: &str) {
+    assert!(h.state().active_family().is_none(), "Load into Project brought the project forward");
+    let doc = h.state().doc_of_family(name).unwrap_or_else(|| panic!("{name}'s document is still open"));
+    let tab = h.state().tab_rects.iter().rev().find(|(s, _)| matches!(s, Sheet::Family(d, _) if *d == doc)).map(|(_, r)| r.center());
+    click_at(h, tab.unwrap_or_else(|| panic!("{name}'s tab")));
+    assert_eq!(h.state().active_doc(), Some(doc), "{name}'s document is in front again");
+}
+
 /// Ctrl+N (Cmd+N) as the File menu reads it out: what the window's context makes of the shortcut, which a test's context
 /// spells the same on every system.
 fn cmd_n(h: &Harness<BimApp>) -> String {
@@ -7283,6 +7293,8 @@ fn the_family_editor_edits_a_family_says_what_wont_build_and_starts_a_new_one_of
     press(&mut h, "Overwrite the existing version and its parameter values");
     let thickness = |h: &Harness<BimApp>| h.state().session.model.families["Table"].types["1200 x 800"]["Thickness"].clone();
     assert_eq!(thickness(&h), json!(55.0));
+    // The project came forward; the table's document is open behind it.
+    family_tab(&mut h, "Table");
     // A formula naming what isn't there is refused, said in the window; the project's family is as it was.
     press(&mut h, "Family Types");
     type_into(&mut h, "Parameter Formula Thickness", "Nope + 1");
@@ -7441,6 +7453,7 @@ fn the_massing_tab_makes_floors_walls_a_floor_and_a_roof_from_the_selected_mass(
     assert_eq!(h.state().tool, Tool::Mass(Vec::new()));
 }
 
+mod adaptive_draw;
 mod adaptive_modelling;
 mod align;
 mod annotation_views;
@@ -8509,6 +8522,7 @@ fn adaptive_family_editor_reopens_exact_failed_instance_and_keeps_valid_dependen
     let r = h.state().session.model.component_adaptive_evaluation(c).unwrap();
     assert!(r.failed());
     assert!(r.values.contains_key("p1"));
+    family_tab(&mut h, "Adaptive panel");
     press(&mut h, "Close Family");
     assert!(h.state().active_family().is_none());
 }
@@ -8675,6 +8689,7 @@ mod family_handles_3d;
 mod family_hide_override;
 mod family_icons;
 mod family_keys;
+mod family_load_into_project;
 mod family_manage;
 mod family_measure;
 mod family_model_line;
@@ -8722,6 +8737,7 @@ mod fly;
 mod highlight3d;
 mod industrial_doors;
 mod nested_families;
+mod options_card_shift;
 mod plan_window;
 mod preview_visibility;
 mod select_instances;

@@ -1196,6 +1196,35 @@ fn point_made_adaptive_with_several_selected_goes_to_every_one_that_can_be() {
     assert_eq!(d.point_type(&ids[1]), Some(PointType::Reference));
 }
 
+/// A point that can't be made adaptive with the others selected is told over the view, though the others were changed, until
+/// the draft changes again.
+#[test]
+fn the_point_refused_among_several_made_adaptive_is_told_until_the_next_change() {
+    let mut h = modelling();
+    let (d, ids) = three_points();
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.adaptive = Some(d);
+        if let Some(n) = ed.adaptive.as_mut().and_then(|d| d.nodes.iter_mut().find(|n| n.id == ids[1])) {
+            n.operation = Operation::Point { host: Host::Frame { point: ids[0].clone() }, transform: Default::default() };
+        }
+        ed.modeller.selection = ids.clone();
+    }
+    h.run();
+    let said = |h: &Harness<BimApp>| h.state().active_family().and_then(|ed| ed.problem().map(str::to_string));
+    assert_eq!(said(&h), None);
+    choose(&mut h, "Point", "Placement Point (Adaptive)");
+    for _ in 0..3 {
+        h.run();
+    }
+    assert_eq!(definition(&h).number(&ids[2]), Some(2), "the others are adaptive");
+    assert!(said(&h).is_some_and(|p| p.contains("is hosted")), "the one refused is told: {:?}", said(&h));
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        set_offset_z(ed.adaptive.as_mut().expect("adaptive"), &ids[0], bimcraft_core::family::Expr::Number(100.));
+    }
+    h.run();
+    assert_eq!(said(&h), None, "gone with the next change");
+}
+
 #[test]
 fn pick_takes_a_points_plane_even_with_a_reference_plane_in_front_of_it_as_in_revit() {
     let mut h = modelling();

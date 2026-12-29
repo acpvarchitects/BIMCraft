@@ -898,7 +898,12 @@ picked (a contextual tab comes last of all) is scrolled into view; the Options B
 steps under it where a drop-down (which doesn't wrap) still reaches over it (`BimApp::nav_corner`); and a stack of palettes standing over another leaves it `dock::LAST_MIN`, so its last card never runs under the status bar,
 even when the window was brought down from a taller one. Nothing is fitted to a size below that: the window is asked not to go there.
 
-The ribbon's panels (`ribbon.rs`). A panel's name stands under its tools. While some of them are out of sight, handed over to
+The ribbon's panels (`ribbon.rs`). A panel's name stands under its tools, which stand no higher than a big button (60 points), as
+Revit's do: small buttons in two rows at most (`clipboard::row`), stacked buttons three high (`stacked`), and a family's Draw panel's
+gallery in three rows as high as the stacked buttons beside it (`ribbon::gallery`, where a small button is a stacked button's
+height). A taller panel makes the ribbon taller on its tab alone, and the view under it moves as that tab comes and goes, a
+contextual tab with a selection among them (`tests/options_card_shift.rs`: an adaptive family's point selected, a family's sketch
+begun). While some of them are out of sight, handed over to
 make room, the name is a button (named `Build ▾` for screen readers) whose list (`ribbon::list`) draws the panel's tools as
 rows: `ribbon::listing` turns `big_button` and `small_button` into `list_row`. With every tool in sight the name is painted and
 no button, since a list would only say again what stands over it (UI-5); a tool's own choices (Void Forms, Cut, Join) drop

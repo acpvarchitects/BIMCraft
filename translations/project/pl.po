@@ -598,7 +598,7 @@ msgstr "Membrana"
 #: crates/core/src/commands.rs:25385
 #: crates/core/src/curtain.rs:135
 #: crates/core/src/family.rs:4638
-#: crates/core/src/model.rs:9118
+#: crates/core/src/model.rs:9119
 #: crates/core/src/quantities.rs:112
 msgid "Metal"
 msgstr "Metal"

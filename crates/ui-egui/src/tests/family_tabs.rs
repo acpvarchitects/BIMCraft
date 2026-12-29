@@ -125,6 +125,8 @@ fn load_into_project_keeps_the_tab_open_and_the_document_clean() {
     h.run();
     rename(&mut h, "Box D");
     press(&mut h, "Load into Project");
+    // The project comes forward, as Revit's does; the document is open behind it.
+    family_tab(&mut h, "Box D");
     assert_eq!(active_title(&h).as_deref(), Some("Box D"), "still open");
     assert!(!h.state().active_family().unwrap().unsaved(), "nothing left to load");
     assert!(h.state().session.model.families.contains_key("Box D"));

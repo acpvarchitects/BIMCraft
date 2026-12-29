@@ -44,6 +44,13 @@ pub(crate) enum Draw {
         void: bool,
         first: Option<Vec<String>>,
     },
+    /// Rectangle or Inscribed Polygon of the Draw panel, and its clicks so far (`adaptive_draw.rs`).
+    Shape {
+        shape: bimcraft_core::draw::Shape,
+        clicks: Vec<bimcraft_core::adaptive::Click>,
+    },
+    /// Spline Through Points of the Draw panel, and the points clicked so far (`adaptive_draw.rs`).
+    Through(Vec<String>),
 }
 
 /// What a tool of the Forms panel makes of the curves picked (`Definition::add_extrusion_in` and the others).
@@ -70,7 +77,9 @@ fn takes(tool: &Draw, hit: &Picked) -> bool {
     match tool {
         Draw::Modify => true,
         Draw::Point => matches!(hit, Picked::Point(_) | Picked::Curve(_, _)),
-        Draw::Line(_) | Draw::Move { .. } | Draw::Rotate { .. } => matches!(hit, Picked::Point(_)),
+        Draw::Line(_) | Draw::Move { .. } | Draw::Rotate { .. } | Draw::Shape { .. } | Draw::Through(_) => {
+            matches!(hit, Picked::Point(_))
+        }
         // Curves, but not the rail (or the profile) already taken.
         Draw::Form { first, .. } => {
             matches!(hit, Picked::Curve(id, _) if first.as_ref().is_none_or(|taken| !taken.contains(id)))
@@ -466,9 +475,9 @@ pub(crate) fn form_escape(m: &mut Modeller) {
     }
 }
 
-/// What a tool of the Forms panel came to in the view, for the status bar (the family document reads it): the error, or
-/// nothing wrong.
-fn said(ui: &Ui, done: Result<(), String>) {
+/// What a tool of the Forms panel (or the Draw panel's, `adaptive_draw.rs`) came to in the view, for the status bar (the family
+/// document reads it): the error, or nothing wrong.
+pub(crate) fn said(ui: &Ui, done: Result<(), String>) {
     ui.ctx().data_mut(|w| match done {
         Ok(()) => w.insert_temp(egui::Id::new("adaptive-view-fine"), true),
         Err(e) => w.insert_temp(egui::Id::new("adaptive-view-problem"), e),
@@ -512,6 +521,7 @@ pub(crate) fn prompt(m: &Modeller) -> &'static str {
         Draw::Move { .. } => msg!("Click where it goes."),
         Draw::Rotate { start: None, .. } => msg!("Rotate: click where the angle starts, about the centre shown."),
         Draw::Rotate { .. } => msg!("Click where the angle ends."),
+        Draw::Shape { .. } | Draw::Through(_) => crate::adaptive_draw::prompt(&m.tool),
     }
 }
 
@@ -542,13 +552,13 @@ fn orthogonal_cursor(p: P3, m: &Modeller, r: &Evaluation, planes: Planes, shift:
     }
     let from = match &m.tool {
         Draw::Move { from: Some(from), .. } => *from,
-        Draw::Line(chain) => r.origin(chain.last()?)?,
+        Draw::Line(chain) | Draw::Through(chain) => r.origin(chain.last()?)?,
         _ => return None,
     };
     let frame = m.work_plane.frame(r, planes)?;
     let (from, to) = (frame.inverse_point(from), frame.inverse_point(p));
     let (to, _) = bimcraft_core::snap::orthogonal_step(bimcraft_core::geom::P2(from[0], from[1]), bimcraft_core::geom::P2(to[0], to[1]));
-    let height = if matches!(m.tool, Draw::Line(_)) { 0.0 } else { from[2] };
+    let height = if matches!(m.tool, Draw::Line(_) | Draw::Through(_)) { 0.0 } else { from[2] };
     Some(frame.point([to.0, to.1, height]))
 }
 
@@ -902,6 +912,8 @@ pub(crate) fn show(
                 },
                 _ => {}
             }
+        } else if let Draw::Shape { .. } | Draw::Through(_) = m.tool {
+            crate::adaptive_draw::click(ui, d, m, target.picked, target.position, &r, planes);
         } else {
             match &mut m.tool {
                 // The chain Tab lit, whole: Ctrl adds it, Shift takes it away.
@@ -956,16 +968,24 @@ pub(crate) fn show(
                         }
                     }
                 }
-                Draw::Move { .. } | Draw::Rotate { .. } | Draw::Form { .. } => {}
+                Draw::Move { .. } | Draw::Rotate { .. } | Draw::Form { .. } | Draw::Shape { .. } | Draw::Through(_) => {}
             }
         }
     }
     // Finishing a chain open: Enter, Escape or a right click; Escape again back to Modify.
     // Undo is the family document's, through its history.
     let (enter, escape, delete) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape), i.key_pressed(Key::Delete)));
-    if m.picking_plane && escape {
+    // A field being typed in keeps its Escape and Delete, the pointer over the view or not: Escape has already taken the
+    // keyboard from it by now, so where the keyboard was the frame before counts too.
+    let typing = ui.ctx().text_edit_focused();
+    let typed = ui.ctx().data_mut(|w| std::mem::replace(w.get_temp_mut_or_default::<bool>(egui::Id::new("adaptive-view-typing")), typing));
+    let (escape, delete) = (escape && !typing && !typed, delete && !typing && !typed);
+    // Escape out of picking a plane gives up the pick, and only that.
+    let gave_up = m.picking_plane && escape;
+    if gave_up {
         m.picking_plane = false;
     }
+    let escape = escape && !gave_up;
     if escape {
         m.chain.clear();
     }
@@ -977,6 +997,9 @@ pub(crate) fn show(
         } else if escape && hover.is_some() {
             form_escape(m);
         }
+    } else if let Draw::Shape { .. } | Draw::Through(_) = m.tool {
+        let over = |key: bool| key && hover.is_some();
+        crate::adaptive_draw::finish(ui, d, m, enter, over(escape), over(response.secondary_clicked()));
     } else if finish && let Draw::Line(chain) = &mut m.tool {
         if chain.len() >= 2 {
             if let Ok(line) = d.add_chain(chain, false) {
@@ -1007,6 +1030,8 @@ pub(crate) fn show(
     // What a click of Point Element or Line would make there, shown at the pointer before it (`draw`): with the tool, the
     // family and the work plane as this frame leaves them.
     m.placing = element_hover.filter(|_| !m.picking_plane).and_then(|_| placing(d, &r, m, &preview, planes));
+    // A shape or a spline is previewed only where a click would draw: not over the ViewCube, a card or while picking a plane.
+    let hover = if matches!(m.tool, Draw::Shape { .. } | Draw::Through(_)) { element_hover } else { hover };
     let hover = preview.constrained.map(|p| to_screen(&cam, p)).or(hover);
     draw(ui, rect, &cam, d, planes, &r, m, preview.picked.as_ref().map(Picked::id), hover, lit.as_ref(), hidden);
 }
@@ -1263,6 +1288,12 @@ fn draw(
     {
         p.line_segment([at(last), to], Stroke::new(1.0, accent));
     }
+    // A shape or a spline being drawn: what the next click makes, the pointer on the point under it or on the work plane.
+    let pointer = hovered.and_then(|id| all.origin(id)).or_else(|| {
+        let h = hover?;
+        cam.on((f64::from(h.x - rect.min.x), f64::from(h.y - rect.min.y)), plane.origin, plane.z)
+    });
+    crate::adaptive_draw::preview(&p, &at, all, planes, m, pointer);
     // The points: a placement point filled and numbered, a shape handle a filled square, a reference point a ring, a hosted
     // one a small ring; each with its own planes and axes when Show Reference Planes says so.
     for id in &r.order {
@@ -1301,7 +1332,7 @@ fn draw(
             }
         }
         // The snap a click would take, drawing: a square round the point under the pointer.
-        if matches!(m.tool, Draw::Point | Draw::Line(_)) && hovered == Some(id.as_str()) {
+        if matches!(m.tool, Draw::Point | Draw::Line(_) | Draw::Shape { .. } | Draw::Through(_)) && hovered == Some(id.as_str()) {
             p.rect_stroke(Rect::from_center_size(s, vec2(14.0, 14.0)), 0.0, Stroke::new(1.5, cp.hover), StrokeKind::Outside);
         }
         match (number(d, id), d.point_type(id)) {
@@ -1385,6 +1416,8 @@ mod cycle_tests {
             Draw::Move { from: None, copy: false },
             Draw::Move { from: None, copy: true },
             Draw::Rotate { centre: [0.; 3], start: None },
+            Draw::Shape { shape: bimcraft_core::draw::Shape::Rectangle, clicks: vec![] },
+            Draw::Through(vec![]),
         ] {
             assert_eq!(accepts(tool), [true, false, false]);
         }

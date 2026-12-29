@@ -31,7 +31,8 @@ fn family_editor_selects_vertical_gate_operations_and_save_reopen_keeps_them() {
             press(&mut h, VERSION);
         }
         assert_eq!(h.state().session.model.families["Single Door"].operation.unwrap().name(), operation);
-        // The dialog shows it again, and a change it doesn't keep is put back by Cancel.
+        // The dialog shows it again, back in the document, and a change it doesn't keep is put back by Cancel.
+        family_tab(&mut h, "Single Door");
         press(&mut h, "Family Category and Parameters");
         assert_eq!(combo_value(&h, "Operation"), label, "the family displays its operation");
         choose(&mut h, "Operation", "Swing");

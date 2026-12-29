@@ -283,7 +283,8 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Draw on Work Plane / Draw on Face | Point on the plane, or on a line | differs |
 | 3D Snapping, Chain | Line clicks points | differs |
 | Model / Reference lines, Is Reference Line | one kind of line | missing |
-| Spline Through Points | Spline Through Points on the points selected, beside Line, Polyline and Bezier (Bezier is ours) | differs: not yet in the Draw gallery |
+| Spline Through Points | in the Draw gallery: points clicked (one placed where the work plane is clicked), Enter finishes it, the first point again closes it; also on the points selected; beside Line, Polyline and Bezier (Bezier is ours) | differs: closing on the first point is ours, to check against Revit |
+| Rectangle, Inscribed Polygon (the Draw gallery) | the project's tools: a reference point at each corner and a line from each corner to the next, one closed loop; on a point's plane the corners are hosted on it | to check against Revit |
 
 ### 2.2 Points
 
@@ -372,7 +373,9 @@ The data comes first: every interface step stands on it.
    - Work Plane Set / Show, with the plane under the cursor.
    - Each point's three planes, pickable.
    - Draw on Work Plane / Draw on Face; 3D Snapping and Chain.
-   - Model and reference lines; Spline Through Points.
+   - Model and reference lines. Spline Through Points, Rectangle and Inscribed Polygon are in the Draw gallery since
+     2026-12-24, the project's tools; the rest of the gallery (Circle, Center-ends Arc, Spline, Ellipse, Pick Lines, Pick
+     Faces) is still greyed.
    - Properties grouped and named as Revit's.
 3. **The forms.** Done on 2026-12-22, by choice as a tool for each form rather than Revit's one Create Form (§2.3): a surface
    from an open line, extrusion, patch, loft, sweep, revolve and swept blend, of curves joined where they meet. Left:

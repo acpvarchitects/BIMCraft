@@ -10,6 +10,7 @@ pub(crate) use bimcraft_core::draw::{Shape, element_curve};
 use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, TOL};
 use bimcraft_core::sketch::SketchLine;
+use bimcraft_core::units::Units;
 use bimcraft_core::walls;
 use egui::{Painter, PointerButton, Pos2, Rect, Response, Shape as Paint, Stroke, StrokeKind, TextEdit, Ui, vec2};
 use serde_json::{Value, json};
@@ -52,6 +53,75 @@ enum Field {
 fn field(text: &mut String, width: f32, bad: bool) -> TextEdit<'_> {
     let edit = TextEdit::singleline(text).desired_width(width);
     if bad { edit.text_color(pal().error) } else { edit }
+}
+
+/// The Options Bar's Sides as typed, read: a whole number of sides from 3 to [`draw::MAX_SIDES`], fewer taken as 3 and more as
+/// the most; 6 when it is no whole number.
+pub(crate) fn sides(text: &str) -> usize {
+    text.trim().parse::<usize>().unwrap_or(6).clamp(3, draw::MAX_SIDES)
+}
+
+/// The Options Bar's Radius as typed in `units`, read while it is ticked (`on`): a length longer than the tolerance.
+pub(crate) fn radius(on: bool, text: &str, units: Units) -> Option<f64> {
+    on.then(|| units.parse(text)).flatten().filter(|r| *r > TOL)
+}
+
+/// Whether `shape` takes the Options Bar's Radius (and a polygon its Sides).
+pub(crate) fn sized(shape: Shape) -> bool {
+    matches!(shape, Shape::Inscribed | Shape::Circumscribed | Shape::Circle | Shape::Fillet)
+}
+
+/// The first of Sides and Radius (while ticked, `radius_on`) that `shape` takes and can't read as typed in `units`, and what is
+/// in it.
+fn unreadable_size<'a>(shape: Shape, sides: &'a str, radius_on: bool, radius: &'a str, units: Units) -> Option<(Field, &'a str)> {
+    let length = |text: &str| units.parse(text).is_none_or(|v| !v.is_finite() || v <= 0.0);
+    let polygon = matches!(shape, Shape::Inscribed | Shape::Circumscribed);
+    if polygon && sides.trim().parse::<usize>().is_err() {
+        return Some((Field::Sides, sides));
+    }
+    if radius_on && sized(shape) && length(radius) {
+        return Some((Field::Radius, radius));
+    }
+    None
+}
+
+/// What the status bar says of a field of the Options Bar that holds `text`, which can't be read: its label, and why.
+fn unreadable_said(field: Field, text: &str) -> String {
+    let (label, said) = match field {
+        Field::Sides => ("Sides:", tf("`{}` is not a number of sides", &[text.trim()])),
+        Field::Radius => ("Radius:", tf("`{}` is not a length", &[text.trim()])),
+        Field::Offset => ("Offset:", tf("`{}` is not a length", &[text.trim()])),
+        Field::Width => ("Width:", tf("`{}` is not a length", &[text.trim()])),
+        Field::ArcLength => ("Arc Length:", tf("`{}` is not a length", &[text.trim()])),
+    };
+    format!("{} {said}", t(label))
+}
+
+/// What's wrong with Sides and Radius as typed for `shape`, as the project's Options Bar says it: a click that would make
+/// something from them makes nothing. For a tool with an Options Bar of its own (the adaptive family editor's).
+pub(crate) fn size_error(shape: Shape, sides: &str, radius_on: bool, radius: &str, units: Units) -> Option<String> {
+    unreadable_size(shape, sides, radius_on, radius, units).map(|(field, text)| unreadable_said(field, text))
+}
+
+/// The Options Bar's Sides (a polygon's) and Radius (a tick and a length), for the shapes that take them, `bad` in the error
+/// colour.
+fn size_fields(ui: &mut Ui, shape: Shape, sides: &mut String, radius_on: &mut bool, radius: &mut String, bad: Option<Field>) {
+    if matches!(shape, Shape::Inscribed | Shape::Circumscribed) {
+        let l = ui.label(t("Sides:"));
+        ui.add(field(sides, 40.0, bad == Some(Field::Sides))).labelled_by(l.id);
+    }
+    if sized(shape) {
+        ui.checkbox(radius_on, t("Radius:"));
+        let r = ui.add_enabled(*radius_on, field(radius, 70.0, bad == Some(Field::Radius)));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, t("Radius")));
+    }
+}
+
+/// The project's Sides and Radius fields for a tool with an Options Bar of its own (the adaptive family editor's), what it
+/// can't read as typed in `units` in the error colour.
+pub(crate) fn shape_fields(ui: &mut Ui, shape: Shape, sides: &mut String, radius_on: &mut bool, radius: &mut String, units: Units) {
+    let bad = unreadable_size(shape, sides, *radius_on, radius, units).map(|(f, _)| f);
+    size_fields(ui, shape, sides, radius_on, radius, bad);
 }
 
 /// What Align lined up: element `id`'s line, now along `reference`, the line of element `to` where one was picked.
@@ -263,8 +333,8 @@ impl BimApp {
     /// The Options Bar's settings, read from what's typed.
     pub(crate) fn draw_options(&self) -> Options {
         let units = self.session.model.units;
-        let sides = self.drawing.sides.trim().parse::<usize>().unwrap_or(6).clamp(3, draw::MAX_SIDES);
-        let radius = self.drawing.radius_on.then(|| units.parse(&self.drawing.radius)).flatten().filter(|r| *r > TOL);
+        let sides = sides(&self.drawing.sides);
+        let radius = radius(self.drawing.radius_on, &self.drawing.radius, units);
         let offset = units.parse(&self.drawing.offset).filter(|o| o.is_finite()).unwrap_or(0.0);
         let offset = if self.drawing.offset_flip { -offset } else { offset };
         Options { sides, radius, offset }
@@ -275,12 +345,8 @@ impl BimApp {
     fn unreadable(&self) -> Option<(Field, &str)> {
         let (shape, d, units) = (self.shape(), &self.drawing, self.session.model.units);
         let length = |text: &str| units.parse(text).is_none_or(|v| !v.is_finite() || v <= 0.0);
-        let polygon = matches!(shape, Shape::Inscribed | Shape::Circumscribed);
-        if polygon && d.sides.trim().parse::<usize>().is_err() {
-            return Some((Field::Sides, &d.sides));
-        }
-        if d.radius_on && (polygon || matches!(shape, Shape::Circle | Shape::Fillet)) && length(&d.radius) {
-            return Some((Field::Radius, &d.radius));
+        if let Some(size) = unreadable_size(shape, &d.sides, d.radius_on, &d.radius, units) {
+            return Some(size);
         }
         // A blank Offset is none; one that isn't a length (it may be negative, to the other side) is a mistake.
         let offsets = shape.takes_offset();
@@ -300,14 +366,7 @@ impl BimApp {
     /// What's wrong with the Options Bar for the shape in hand: which field, and what's in it.
     pub(crate) fn options_error(&self) -> Option<String> {
         let (field, text) = self.unreadable()?;
-        let (label, said) = match field {
-            Field::Sides => ("Sides:", tf("`{}` is not a number of sides", &[text.trim()])),
-            Field::Radius => ("Radius:", tf("`{}` is not a length", &[text.trim()])),
-            Field::Offset => ("Offset:", tf("`{}` is not a length", &[text.trim()])),
-            Field::Width => ("Width:", tf("`{}` is not a length", &[text.trim()])),
-            Field::ArcLength => ("Arc Length:", tf("`{}` is not a length", &[text.trim()])),
-        };
-        Some(format!("{} {said}", t(label)))
+        Some(unreadable_said(field, text))
     }
 
     /// Whether the Options Bar holds something unreadable for the shape in hand, said in the status bar: a click that would
@@ -376,15 +435,8 @@ impl BimApp {
         let shape = self.shape();
         // What the shape can't read is in the error colour.
         let bad = self.unreadable().map(|(f, _)| f);
-        if matches!(shape, Shape::Inscribed | Shape::Circumscribed) {
-            let l = ui.label(t("Sides:"));
-            ui.add(field(&mut self.drawing.sides, 40.0, bad == Some(Field::Sides))).labelled_by(l.id);
-        }
-        if matches!(shape, Shape::Inscribed | Shape::Circumscribed | Shape::Circle | Shape::Fillet) {
-            ui.checkbox(&mut self.drawing.radius_on, t("Radius:"));
-            let r = ui.add_enabled(self.drawing.radius_on, field(&mut self.drawing.radius, 70.0, bad == Some(Field::Radius)));
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, t("Radius")));
-        }
+        let d = &mut self.drawing;
+        size_fields(ui, shape, &mut d.sides, &mut d.radius_on, &mut d.radius, bad);
         // A detail arc or circle can mark its centre, as Revit's Center Mark Visible.
         let round = matches!(shape, Shape::Circle | Shape::Arc | Shape::CentreArc | Shape::TangentArc);
         if round && self.target() == Some(Target::Detail) {
@@ -627,8 +679,14 @@ impl BimApp {
     /// What the status bar asks for next with the shape in hand, or None for Line (each tool says its own).
     pub(crate) fn shape_prompt(&self) -> Option<&'static str> {
         let shape = self.shape();
-        let n = self.points().map_or(0, Vec::len);
-        let radius = self.draw_options().radius.is_some();
+        let n = if shape == Shape::Fillet { self.drawing.fillet.len() } else { self.points().map_or(0, Vec::len) };
+        Self::draw_prompt(shape, n, self.draw_options().radius.is_some())
+    }
+
+    /// What the status bar asks for next with `shape`, `n` points clicked (Fillet Arc: `n` lines picked), `radius` whether the
+    /// Options Bar's Radius sizes it: None for Line (each tool says its own). The project's tools and the adaptive family
+    /// editor's Draw panel ask alike.
+    pub(crate) fn draw_prompt(shape: Shape, n: usize, radius: bool) -> Option<&'static str> {
         Some(match (shape, n) {
             (Shape::Line, _) => return None,
             (Shape::Rectangle, 0) => msg!("Click a corner of the rectangle."),
@@ -646,7 +704,7 @@ impl BimApp {
             (Shape::CentreArc, _) => msg!("Click where the arc ends, the shorter way round. Esc cancels."),
             (Shape::TangentArc, 0) => msg!("Click the end of a line: the arc leaves it the way the line ran."),
             (Shape::TangentArc, _) => msg!("Click where the arc ends. Esc cancels."),
-            (Shape::Fillet, _) => match self.drawing.fillet.len() {
+            (Shape::Fillet, _) => match n {
                 0 => msg!("Pick the first line to round."),
                 1 => msg!("Pick the second line."),
                 _ => msg!("Click to size the arc. Esc cancels."),
