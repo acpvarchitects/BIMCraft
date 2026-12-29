@@ -77,6 +77,17 @@ connected to the host by their aggregation, not by a group.
 A computed framing that the wall, floor or roof still has is written as before; a plugin that materializes it should `unframe`
 the host, since the core does not guess which of the two is the one to export. IfcOpenShell reads both.
 
+## Door and window openings
+
+An `IfcOpeningElement` is placed relative to its wall. Its `IfcDoor` or `IfcWindow` is placed relative to the opening,
+matching the `IfcRelVoidsElement` and `IfcRelFillsElement` relationships. A family with its own host cutter exports
+that shape in the opening. The solid forms, when present, belong to the door or window. A family consisting of only
+a host cutter still exports the filling with its placement and leaves the filling's geometry unset.
+
+Closed meshes use triangulated face sets in IFC4 and IFC4.3 and faceted B-reps in IFC2x3. On a slanted wall the
+host cutter follows the wall's lean. The filling follows the lean when slanted and stands upright at the opening's
+mid-height wall offset otherwise.
+
 ## Wall reveals
 
 Each reveal that cuts its wall (`Wall::reveals`) is an `IfcOpeningElement` of predefined type `RECESS`, its object type too, so

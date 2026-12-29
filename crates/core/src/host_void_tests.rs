@@ -24,6 +24,10 @@ fn id_of(v: Value) -> Id {
 /// 500, `Void Depth` (an instance length, 400 unless given) deep across the wall, listed first so it cuts none of the
 /// window's own forms; then a sill board.
 fn arched(s: &mut Session) {
+    arched_category(s, "window");
+}
+
+fn arched_category(s: &mut Session, category: &str) {
     let mut profile = vec![json!([-500, 0]), json!([500, 0])];
     for k in 0..=16 {
         let a = std::f64::consts::PI * f64::from(k) / 16.0;
@@ -32,7 +36,7 @@ fn arched(s: &mut Session) {
     run(
         s,
         "family",
-        json!({"name": "Arched", "category": "window", "types": {"A": {}},
+        json!({"name": "Arched", "category": category, "types": {"A": {}},
             "parameters": [{"name": "Width", "value": 1000}, {"name": "Height", "value": 1500}, {"name": "Sill Height", "value": 900},
                 {"name": "Void Depth", "instance": true, "value": 400}],
             "forms": [
@@ -222,6 +226,148 @@ fn opening_items(text: &str) -> Vec<String> {
             e.split('=').nth(1).unwrap().split('(').next().unwrap().to_string()
         })
         .collect()
+}
+
+const FILLING_SCHEMAS: [crate::ifc::Schema; 3] = [crate::ifc::Schema::Ifc2x3, crate::ifc::Schema::Ifc4, crate::ifc::Schema::Ifc4x3];
+
+fn check_filling_placement(file: &crate::step::File) -> (&crate::step::Entity, &crate::step::Entity) {
+    use crate::step::V;
+
+    let get = |value: &V| match value {
+        V::Ref(id) => &file.entities[id],
+        _ => panic!("expected an IFC reference, got {value:?}"),
+    };
+    let relation = |name| file.entities.values().find(|e| e.name == name).unwrap();
+    let voids = relation("IFCRELVOIDSELEMENT");
+    let fills = relation("IFCRELFILLSELEMENT");
+    assert_eq!(voids.args[5], fills.args[4], "the filling uses the void in its wall");
+    let wall = get(&voids.args[4]);
+    let opening = get(&fills.args[4]);
+    let filling = get(&fills.args[5]);
+    assert_eq!(get(&opening.args[5]).args[0], wall.args[5], "the opening is placed relative to its wall");
+    assert_eq!(get(&filling.args[5]).args[0], opening.args[5], "the filling is placed relative to its opening");
+    for (&id, placement) in &file.entities {
+        if placement.name == "IFCLOCALPLACEMENT" {
+            let owners = file.entities.values().filter(|e| e.args.get(5) == Some(&V::Ref(id))).count();
+            assert_eq!(owners, 1, "owners of placement #{id}");
+        }
+    }
+    (opening, filling)
+}
+
+fn body_kind(file: &crate::step::File, product: &crate::step::Entity) -> String {
+    use crate::step::V;
+
+    let get = |value: &V| match value {
+        V::Ref(id) => &file.entities[id],
+        _ => panic!("expected an IFC reference, got {value:?}"),
+    };
+    let V::List(reps) = &get(&product.args[6]).args[2] else { panic!("expected representations") };
+    let rep = reps.iter().map(get).find(|r| r.args.get(1) == Some(&V::Str("Body".into()))).unwrap();
+    let V::Str(kind) = &rep.args[2] else { panic!("expected a representation type") };
+    kind.clone()
+}
+
+fn check_filling(category: &str, shaped: bool) {
+    use crate::ifc::{Origin, export_as};
+    use crate::step;
+
+    let mut s = Session::new();
+    run(&mut s, "wall", json!({"points":[[1000, 1000], [1000, 7000]], "height":3000}));
+    let mut params = json!({"at":[1000, 4200], "sill":0});
+    if shaped {
+        arched_category(&mut s, category);
+        params["family"] = json!("Arched");
+    }
+    let id = run(&mut s, category, params)["id"].as_u64().unwrap();
+    let width = s.model.opening_type(&s.model.elements[&id]).unwrap().width;
+    let centre = [1000.0, 4200.0 - if shaped { 0.0 } else { width / 2.0 }, 0.0];
+    for schema in FILLING_SCHEMAS {
+        let text = export_as(&s.model, Origin::Internal, schema);
+        let file = step::parse(text.as_bytes()).unwrap();
+        let (opening, filling) = check_filling_placement(&file);
+        let kind = if !shaped {
+            "SweptSolid"
+        } else if schema == crate::ifc::Schema::Ifc2x3 {
+            "Brep"
+        } else {
+            "Tessellation"
+        };
+        assert_eq!(body_kind(&file, opening), kind);
+        assert_eq!(body_kind(&file, filling), kind);
+        assert_eq!(crate::import::ifc_product_to_world(&file, opening)([0.0; 3]), centre);
+        assert_eq!(crate::import::ifc_product_to_world(&file, filling)([0.0; 3]), centre);
+    }
+}
+
+#[test]
+fn ifc_rectangular_filling_uses_the_opening_as_its_parent() {
+    for category in ["door", "window"] {
+        check_filling(category, false);
+    }
+}
+
+#[test]
+fn ifc_shaped_filling_uses_the_opening_as_its_parent() {
+    for category in ["door", "window"] {
+        check_filling(category, true);
+    }
+}
+
+#[test]
+fn ifc_preserves_the_shaped_opening_and_filling_geometry_on_a_slanted_wall() {
+    use crate::ifc::{Origin, Schema, export_as};
+
+    for slanted in [true, false] {
+        let mut s = Session::new();
+        arched(&mut s);
+        run(
+            &mut s,
+            "family",
+            json!({"name":"Arched",
+            "ref_planes":[{"start":[-1000,0,150],"end":[1000,0,150],"up":[0,1,0],"defines_origin":true}]}),
+        );
+        let wall = run(&mut s, "wall", json!({"points":[[1000,1000],[1000,7000]],"height":3000,"slant":-15,"base_offset":200}))["ids"][0]
+            .as_u64()
+            .unwrap();
+        let id = run(&mut s, "window", json!({"wall":wall,"offset":3200,"family":"Arched","slanted":slanted}))["id"].as_u64().unwrap();
+        let e = &s.model.elements[&id];
+        let opening_points: Vec<_> = s.model.opening_voids(e).into_iter().flatten().flatten().collect();
+        let filling_points: Vec<_> = s.model.opening_pieces(e).into_iter().flat_map(|p| p.tris.into_iter().flatten()).collect();
+        for schema in [Schema::Ifc2x3, Schema::Ifc4] {
+            let file = crate::step::parse(export_as(&s.model, Origin::Internal, schema).as_bytes()).unwrap();
+            let (opening, filling) = check_filling_placement(&file);
+            for (product, expected) in [(opening, &opening_points), (filling, &filling_points)] {
+                let actual: Vec<_> = crate::import::ifc_product_body(&file, product).into_iter().flatten().collect();
+                let covers =
+                    |a: &[[f64; 3]], b: &[[f64; 3]]| a.iter().all(|p| b.iter().any(|q| p.iter().zip(q).all(|(x, y)| (x - y).abs() < 0.01)));
+                assert!(
+                    !actual.is_empty() && covers(&actual, expected) && covers(expected, &actual),
+                    "{schema:?} {}, slanted={slanted}",
+                    product.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ifc_void_only_families_leave_the_filling_representation_unset() {
+    use crate::ifc::{Origin, export_as};
+    use crate::step::{self, V};
+
+    let mut s = Session::new();
+    arched(&mut s);
+    let solid = s.model.families["Arched"].forms[1].guid;
+    run(&mut s, "family", json!({"name":"Arched","delete_form":[solid]}));
+    let wall = run(&mut s, "wall", json!({"points":[[0,0],[6000,0]],"height":3000}))["ids"][0].as_u64().unwrap();
+    run(&mut s, "window", json!({"wall":wall,"offset":3000,"family":"Arched"}));
+    for schema in FILLING_SCHEMAS {
+        let file = step::parse(export_as(&s.model, Origin::Internal, schema).as_bytes()).unwrap();
+        let (opening, filling) = check_filling_placement(&file);
+        assert!(matches!(opening.args[6], V::Ref(_)), "the opening carries the void's body");
+        assert_eq!(filling.args[6], V::Null);
+    }
 }
 
 #[test]

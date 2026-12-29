@@ -125,3 +125,7 @@ hedge {"name": "East Hedge", "line": [[30000,-3000],[45000,-3000]], "plant": {"f
 # A vault that goes flat, open through its ridge, and a level ceiling: a shell round each slope, and an extrusion.
 ceiling {"boundary":[[0,60000],[8000,60000],[8000,66000],[0,66000]],"offset":2400,"slopes":[30,0,30,0],"flat_at":3400,"openings":[[[3000,62000],[4000,62000],[4000,64000],[3000,64000]]]}
 ceiling {"boundary":[[10000,60000],[18000,60000],[18000,66000],[10000,66000]],"offset":2400}
+# A hosted family with only a void. The opening has geometry and the window filling has only a placement.
+family {"name":"Void opening","category":"window","types":{"A":{}},"parameters":[{"name":"Width","value":1000},{"name":"Height","value":1200}],"forms":[{"void":true,"cuts":"host","plane":"xz","profile":[[-500,0],[500,0],[500,1200],[-500,1200]],"from":-300,"to":300}]}
+wall {"points":[[90000,0],[94500,0]],"height":3000}
+window {"at":[92000,0],"sill":900,"family":"Void opening"}
