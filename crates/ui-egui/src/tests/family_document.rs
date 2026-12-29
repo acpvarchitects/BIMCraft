@@ -107,6 +107,8 @@ fn equals_associates_a_form_property_and_can_create_and_remove_a_parameter() {
     let f = &h.state().session.model.families["Family1"];
     assert_eq!(f.forms[0].to, bimcraft_core::family::Expr::Formula("Overall height".into()));
     assert!(f.parameters.iter().any(|p| p.name == "Overall height" && p.kind == bimcraft_core::family::Kind::Length));
+    // New to the project, it is being placed there; back to its document.
+    family_tab(&mut h, "Family1");
     associate(&mut h, "Associate Family Parameter: Extrusion End");
     press(&mut h, "<None>");
     press(&mut h, "OK");
@@ -457,10 +459,12 @@ fn the_unsaved_mark_is_the_active_documents() {
     assert!(!marked(&h), "the family saved");
     rename(&mut h, "Kitchen Table");
     assert!(marked(&h), "edited again");
-    // Loaded into the project: the family has nothing unsaved, the project has.
+    // Loaded into the project: the project comes forward with its mark, and the family has nothing unsaved.
     press(&mut h, "Load into Project");
     assert!(h.state().session.model.families.contains_key("Kitchen Table"));
     assert!(h.state().dirty());
+    assert!(marked(&h), "the project's changes, in front");
+    family_tab(&mut h, "Kitchen Table");
     assert!(!marked(&h), "the family loaded");
     // Closed: the project's mark.
     press(&mut h, "Close Family");

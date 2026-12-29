@@ -171,6 +171,7 @@ fn temporary_hide_is_not_saved_no_step_and_no_unsaved_change_and_goes_with_the_f
     assert_eq!(f.forms.len(), 2);
     assert!(f.forms[0].visible.is_none());
     // Closed and opened again: nothing hidden.
+    family_tab(&mut h, "Cabinet");
     press(&mut h, "Close Family");
     h.state_mut().edit_family("Cabinet");
     h.run();

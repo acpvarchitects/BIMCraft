@@ -296,12 +296,14 @@ fn ctrl_s_on_a_family_tab_saves_the_family_and_never_the_project() {
     assert!(no_dialog_begun());
     assert_eq!(name_in(&file), "Box L");
     assert!(!unsaved(&h, doc));
-    // Ctrl+Shift+S asks.
+    // Ctrl+Shift+S asks; saved as Box M, the family is Box M, as Revit's family is named by its file.
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
     h.run();
     let other = dir.path().join("Box M.json");
     answer(&mut h, &other);
-    assert_eq!(name_in(&other), "Box L");
+    assert_eq!(name_in(&other), "Box M");
+    assert_eq!(h.state().family_of(doc).map(|ed| ed.title().to_string()).as_deref(), Some("Box M"));
+    assert!(!unsaved(&h, doc), "the name the file gave it leaves nothing unsaved");
     assert_eq!(std::fs::read(&project).unwrap(), held);
     assert!(h.state().dirty());
 }

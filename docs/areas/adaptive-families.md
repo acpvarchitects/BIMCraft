@@ -60,8 +60,10 @@ point, the view's buttons by label).
    and **Sweep**. Or press **Sweep** with nothing selected, click the rail, Enter, click the section's lines, Enter. **Revolve**
    takes a profile and its axis selected together, or the profile picked the same way, then a click on its axis; **Swept
    Blend** a rail and two sections or more, the same.
-5. **Load into Project and Close**, then in a plan **Component** (CM) with the family: click its adaptive points in order;
-   select the instance and drag its numbered grips.
+5. **Load into Project and Close** (or **Load into Project**, which leaves the document open behind the project): the project
+   comes forward at the view the family was opened from, and a family it hadn't is being placed at once, as in Revit
+   (Modify | Place Component): click its adaptive points in order. Later, **Component** (CM) with the family places more.
+   Select the instance and drag its numbered grips. A load refused says why over the family's view.
 
 `samples/adaptive-panel.json` (the project's Load Family, then Edit Family; a family document's Insert > Load Family nests it, T6a) is a ready panel with four adaptive points on the family's axes (two raised), a warped
 extrusion, a reference line and a point hosted on it; `bimcraft-cli run --script

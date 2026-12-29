@@ -102,8 +102,9 @@ pub(crate) struct State {
     mark: Option<Draft>,
     /// The draft when the dialog open was, which its Cancel goes back to.
     pub(super) dialog_saved: Option<Draft>,
-    /// What Load into Project was refused for: said until the draft changes.
-    pub(super) refused: Option<String>,
+    /// What Load into Project, Save, Add to Favorites or part of an edit was refused for, and the draft it was refused in: said
+    /// until the draft is another, or is saved or loaded.
+    pub(super) refused: Option<(Draft, String)>,
     /// The draft as it was opened, last saved to a file or the Favorites, or last loaded into the project: any other has
     /// unsaved changes.
     clean: Option<Draft>,
@@ -112,8 +113,9 @@ pub(crate) struct State {
     pub(super) preview_visibility: bool,
     /// Temporary Hide/Isolate: what the view hides for now (`temp_hide.rs`). The view's own, as Preview Visibility.
     pub(super) temp: super::temp_hide::Temp,
-    /// Load into Project and Close went in: the document closes once the frame's work is done.
-    pub(super) loaded_to_close: bool,
+    /// Load into Project went in: the project comes forward (the document closes on Load into Project and Close) once the
+    /// frame's work is done.
+    pub(super) loaded: Option<super::exists::Loaded>,
     /// Why Family Category and Parameters' Apply or OK was refused, while the draft is as it was then.
     options_refused: Option<(Draft, String)>,
     /// What Family Category and Parameters' category list is filtered by, and whether the list has been shown since it opened.
@@ -386,6 +388,11 @@ impl FamilyEditor {
         Draft::of(self)
     }
 
+    /// The draft as it is now was refused for `why`: said over its view until the draft changes.
+    pub(super) fn refuse(&mut self, why: String) {
+        self.document.refused = Some((self.draft(), why));
+    }
+
     /// The draft made `d` again, as Undo makes a step: what a refused drag puts back.
     pub(super) fn put_back(&mut self, d: Draft) {
         d.restore(self);
@@ -394,6 +401,32 @@ impl FamilyEditor {
     /// The draft `d` was saved or loaded into the project: changes are counted from it.
     pub(super) fn saved_as(&mut self, d: Draft) {
         self.document.clean = Some(d);
+        self.document.refused = None;
+    }
+
+    /// The draft `d` was saved to a file, the family named `name` after it, as Revit's family is named by its file: the
+    /// document, what it was saved as and every step of its history are of that name, so the name is no step of its own and
+    /// leaves nothing unsaved. Under another name than the project's family it was opened from, it is another family, as
+    /// Revit's Save As makes it: Load into Project then leaves that one as it is (the new one loads beside it), and the
+    /// document no longer replays an instance of it, undone or not.
+    pub(super) fn saved_as_named(&mut self, mut d: Draft, name: &str) {
+        let another = self.original.as_deref().is_some_and(|was| was != name);
+        if another {
+            (self.original, self.source, self.replay) = (None, None, None);
+            d.replay = None;
+        }
+        self.name = name.to_string();
+        let s = &mut self.document;
+        let steps = s.undo.iter_mut().chain(&mut s.redo).chain(&mut s.mark).chain(&mut s.dialog_saved);
+        for step in steps.chain(s.options_refused.iter_mut().map(|(step, _)| step)) {
+            step.name = name.to_string();
+            if another {
+                step.replay = None;
+            }
+        }
+        d.name = name.to_string();
+        s.clean = Some(d);
+        s.refused = None;
     }
 
     /// Whether Preview Visibility is on: the preview shows the family as placed.
@@ -440,6 +473,11 @@ impl FamilyEditor {
         // What the frame took away from the draft goes from the selection too (FE-1).
         self.prune_selection();
         let now = Draft::of(self);
+        // What was refused is no longer what is there: at once, in a field still typed in or a dialog still open too.
+        if self.document.refused.as_ref().is_some_and(|(d, _)| *d != now) {
+            self.document.refused = None;
+            ctx.request_repaint();
+        }
         let Some(mark) = self.document.mark.take() else {
             // The document's first frame: the draft as it was opened.
             self.document.clean.get_or_insert_with(|| now.clone());
@@ -475,8 +513,11 @@ impl FamilyEditor {
         if mark != now {
             self.document.revision = self.document.revision.wrapping_add(1);
             ctx.request_repaint();
-            // What was refused is no longer what is there.
-            self.document.refused = None;
+            // Nothing works out anew why an adaptive family can't be tried in {3D}: what was said before it was made adaptive,
+            // or in another view, goes with the change.
+            if self.adaptive.is_some() && self.views.shown.is_none() {
+                self.problem = None;
+            }
             if self.document.undo.len() >= STEPS {
                 self.document.undo.remove(0);
             }
@@ -1835,6 +1876,7 @@ impl BimApp {
         }
         // The axes it takes for the project's: the family's own, or a replayed instance's.
         let project = ed.project();
+        let mut refused = None;
         if let Some(d) = ed.adaptive.as_mut() {
             let mut delete = Vec::new();
             // Several selected, as Revit's palette: the first's rows, what is changed in them going to every one selected
@@ -1869,9 +1911,7 @@ impl BimApp {
                     }
                 });
             }
-            if let Some(e) = shared.and_then(|s| s.apply(d)) {
-                ed.problem = Some(e);
-            }
+            refused = shared.and_then(|s| s.apply(d));
             if !delete.is_empty() {
                 d.remove(&delete);
                 ed.modeller.selection.retain(|id| !delete.contains(id));
@@ -1879,9 +1919,11 @@ impl BimApp {
             ui.add_space(8.0);
             crate::adaptive_editor::diagnostics(ui, &d.evaluate_in(&values, &d.preview, project));
         }
-        if let Some(p) = ed.problem() {
-            ui.label(RichText::new(p).color(pal().error));
+        // Refused for some of the points selected, the change made to the others: said until the next change.
+        if let Some(why) = refused {
+            ed.refuse(why);
         }
+        // Why it can't be loaded is said over the view, as for a family that isn't adaptive, not down here below the fold.
         if let Some(a) = ui
             .collapsing(t("All elements and the test placement"), |ui| {
                 crate::adaptive_editor::show(ui, &mut ed.adaptive, &values, &params, project)
@@ -2314,9 +2356,9 @@ impl BimApp {
             ui.painter().rect_filled(banner, 3.0, super::PREVIEW_FRAME);
             ui.put(banner, egui::Label::new(RichText::new(text).font(font).color(Color32::WHITE).strong()).selectable(false));
         }
-        // Why a family that isn't adaptive can't be tried or loaded, in the view under its tab (a dialog open says it itself).
-        if ed.adaptive.is_none()
-            && ed.dialog.is_none()
+        // Why the family can't be tried or loaded, adaptive or not, in the view under its tab, where it is seen (a dialog open
+        // says it itself).
+        if ed.dialog.is_none()
             && let Some(problem) = ed.problem()
         {
             let room = self.work.shrink(12.0);

@@ -216,7 +216,8 @@ fn enable_cutting_in_views_is_by_category_unless_said_and_sections_show_it_once_
     press(&mut h, "Load into Project");
     press(&mut h, VERSION);
     assert!(box_cut(&h), "told to be cut, a section cuts it");
-    // Off, then back to the category's rule.
+    // Off, then back to the category's rule, in the document behind the project Load into Project brought forward.
+    family_tab(&mut h, "Box");
     dialog(&mut h);
     tick(&mut h, "Enable Cutting in Views");
     press(&mut h, "OK");
@@ -224,6 +225,7 @@ fn enable_cutting_in_views_is_by_category_unless_said_and_sections_show_it_once_
     press(&mut h, "Load into Project");
     press(&mut h, VERSION);
     assert!(!box_cut(&h));
+    family_tab(&mut h, "Box");
     dialog(&mut h);
     tick(&mut h, "By Category");
     press(&mut h, "OK");

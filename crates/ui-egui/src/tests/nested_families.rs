@@ -80,6 +80,7 @@ fn a_family_loaded_into_a_family_is_placed_associated_and_loaded_into_the_projec
     let x = f.pieces(&v).unwrap().iter().flat_map(|p| p.tris.iter().flatten()).map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
     assert!((x - 1500.0).abs() < 3.0, "the box reaches 300 + 1200: {x}");
     // Delete takes the instance away; the family it placed stays loaded.
+    family_tab(&mut h, "Cabinet");
     h.state_mut().active_family_mut().unwrap().select_nested(Some(0));
     h.run();
     press(&mut h, "Delete");

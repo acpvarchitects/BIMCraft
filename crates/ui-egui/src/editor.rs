@@ -1094,10 +1094,15 @@ impl FamilyEditor {
         self.replay.map(|(_, project, _)| project).unwrap_or_default()
     }
 
-    /// Why it can't be made, if something said so.
-    /// What Load into Project was refused for, while the draft is as it was then, else why it can't be tried.
+    /// What a load or a save was refused for, while the draft is as it was then, else why it can't be tried.
     pub(crate) fn problem(&self) -> Option<&str> {
-        self.document.refused.as_deref().or(self.problem.as_deref())
+        self.document.refused.as_ref().map(|(_, why)| why.as_str()).or(self.problem.as_deref())
+    }
+
+    /// The project's family this document is of, by its name there; none for a new one, one opened from a file, or one nested
+    /// in another family, which isn't the project's of the same name.
+    fn of_project(&self) -> Option<&str> {
+        self.original.as_deref().filter(|_| !self.into_host)
     }
 
     /// A new door or window starts with three solids and a host opening constrained by Width and Height.
@@ -1187,11 +1192,15 @@ impl FamilyEditor {
                 let v = map.remove(k).unwrap_or_else(|| json!([]));
                 map.insert(key.into(), v);
             }
+            // The lists a family isn't written with when empty, said too: the last one taken off goes from the family.
+            for k in ["model_lines", "dimensions", "symbols", "connectors", "nested", "nested_instances"] {
+                map.entry(k).or_insert_with(|| json!([]));
+            }
         }
-        match &self.original {
+        match self.of_project() {
             Some(was) => {
                 p["name"] = json!(was);
-                if *was != self.name.trim() {
+                if was != self.name.trim() {
                     p["rename"] = json!(self.name.trim());
                 }
                 // A type that's gone from the editor goes from the family: `types` merge into the family's.
@@ -2060,7 +2069,7 @@ impl BimApp {
                         ed.replay = None;
                     }
                 }
-                Err(e) => ed.problem = Some(e.to_string()),
+                Err(e) => ed.refuse(e.to_string()),
             }
         }
         if load {
@@ -2072,8 +2081,7 @@ impl BimApp {
         // Save and Favorites use a private Session: neither implicitly loads the draft into the project.
         if save || favorite {
             let prepared = ed.command(&base).and_then(|p| {
-                let mut draft = Session::new();
-                draft.model = Arc::clone(&base);
+                let mut draft = saving_session(&base, ed.of_project().is_some());
                 draft.execute("family", &p)?;
                 Ok(draft)
             });
@@ -2091,10 +2099,11 @@ impl BimApp {
                             .add_filter(t("BIMCraft family"), &[bimcraft_core::files::FAMILY])
                             .set_file_name(bimcraft_core::files::file_name(&name, bimcraft_core::files::FAMILY));
                         self.ask_file(ctx, dialog, true, move |app, path| {
-                            match draft.execute("family", &json!({"name":name,"save":path.to_string_lossy()})) {
+                            match save_named_by_file(&mut draft, &name, &path) {
                                 // Still open, the document that saved has nothing unsaved but what changed meanwhile, whichever
-                                // tab is active, and Save writes to this file from now on; closed, the file is all there is.
-                                Ok(_) => app.family_saved_to(doc, saved, path),
+                                // tab is active, is named after the file, and Save writes to this file from now on; closed, the
+                                // file is all there is.
+                                Ok(named) => app.family_saved_to(doc, saved, path, &named),
                                 Err(text) => app.status = Status { text, error: true },
                             }
                         });
@@ -2105,11 +2114,11 @@ impl BimApp {
                                 ed.saved_as(saved);
                                 self.status = Status { text: tf("Saved {} to your Favorites", &[&name]), error: false }
                             }
-                            Err(e) => ed.problem = Some(e),
+                            Err(e) => ed.refuse(e),
                         }
                     }
                 }
-                Err(e) => ed.problem = Some(e),
+                Err(e) => ed.refuse(e),
             }
         }
         // Made the project's: Load into Project does it, and so does placing the test frames, which places the family's. A
@@ -2124,7 +2133,7 @@ impl BimApp {
                     self.nest_family(name, family, exists::After::IntoHost { doc, close: ok });
                 }
                 Err(e) => {
-                    ed.document.refused = Some(e);
+                    ed.refuse(e);
                     self.put_family_of(doc, ed);
                 }
             }
@@ -2133,16 +2142,54 @@ impl BimApp {
         if !cancel && (apply || ok || place_adaptive || apply_placement) {
             self.load_draft(&mut ed, exists::After::Document { doc, close: ok, place: place_adaptive, apply_placement });
         }
-        // Loaded and closed: its tabs go, and the one it was opened from comes back (a nested family's, the family under it).
-        // Close Family asks first while it has unsaved changes.
-        let loaded = std::mem::take(&mut ed.document.loaded_to_close);
+        // Loaded: the project comes forward at the view the document was opened from, placing a family it hadn't; and closed,
+        // the document's tabs go. Close Family asks first while it has unsaved changes.
+        let loaded = ed.document.loaded.take();
         self.put_family_of(doc, ed);
-        if loaded {
-            self.close_family_document(doc);
+        if let Some(loaded) = loaded {
+            self.loaded_into_project(doc, loaded);
         } else if cancel {
             self.ask_close_family(doc, tabs::Then::Nothing);
         }
     }
+}
+
+/// The session of its own a family document is saved from, which never touches project `base`. A family of the project's
+/// (`projects`) is changed there as the project has it. Any other, new, opened from a file or nested in another, is defined
+/// whole, in a session with the project's materials, their pictures and fill patterns, but none of its families: one of the
+/// same name the project has would lend it the types, symbols and points it hasn't.
+fn saving_session(base: &Arc<Model>, projects: bool) -> Session {
+    let mut draft = Session::new();
+    if projects {
+        draft.model = Arc::clone(base);
+    } else {
+        let m = draft.model_mut();
+        m.families.clear();
+        m.preview_library(base);
+    }
+    draft
+}
+
+/// Family `name` of session `draft` saved to file `path` under the file's name, as Revit's family is named by its file: saved
+/// as PALO.bimf, it is PALO. `draft` is a session of its own, which never touches the project: the family is renamed there
+/// first, and a family of the file's name the project has is put aside there. The name it was saved under.
+fn save_named_by_file(draft: &mut Session, name: &str, path: &std::path::Path) -> Result<String, String> {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().trim().to_string()).filter(|s| !s.is_empty());
+    let stem = stem.unwrap_or_else(|| name.to_string());
+    if stem != name {
+        let families = &draft.model.families;
+        // One of the names `stem (1)`… is free: there are fewer families than names tried. None, and the rename says why.
+        let aside = families
+            .contains_key(&stem)
+            .then(|| (1..=families.len() + 1).map(|k| format!("{stem} ({k})")).find(|n| !families.contains_key(n)))
+            .flatten();
+        if let Some(aside) = aside {
+            draft.execute("family", &json!({"name": stem, "rename": aside}))?;
+        }
+        draft.execute("family", &json!({"name": name, "rename": stem}))?;
+    }
+    draft.execute("family", &json!({"name": stem, "save": path.to_string_lossy()}))?;
+    Ok(stem)
 }
 
 #[cfg(test)]
