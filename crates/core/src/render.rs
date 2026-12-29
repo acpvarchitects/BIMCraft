@@ -3373,6 +3373,19 @@ impl SectionCard {
         let (cam, clip) = section_camera(m, id, view)?;
         Some(view3d::card_view(&cam, &clip, self.pivot))
     }
+
+    /// The picture the card drew through `cam` cut to `cut` ([`through`](Self::through)), read back `width` by `height`: its
+    /// pixels, and each one's plane and element ([`view3d::Image::from_card`]); and, over no element, the model line or the
+    /// divided surface's line it shows, which a card's picture doesn't say, found through that camera.
+    pub fn picture(
+        &self,
+        (cam, cut): (Camera, (view3d::P3, view3d::P3)),
+        (width, height): (u32, u32),
+        rgba: Vec<u8>,
+        ids: &[[u32; 2]],
+    ) -> Image {
+        Image::from_card(width, height, rgba, ids, &self.mesh, &self.faces).with_lines_of(&self.mesh, &cam, cut)
+    }
 }
 
 /// The side, px, of the view a section's card is made through: its fitted view, which shows all it does.

@@ -335,12 +335,15 @@ With Modify (and in a sketch, a family document's plan or elevation, and the 3D 
 line under the pointer: every line joined to it at a shared end, corners included, the whole rectangle or closed contour at once
 (`bimcraft_core::chain::tangent_chain`, `Canvas::chain_candidates`). Where three or more lines meet, the chain takes the
 straightest continuation and does not branch; a T junction or a crossing in the middle joins nothing. A chain keeps to its
-own category, so a detail line never joins a wall or a grid, a reference line never joins a plane, and only what the view
-draws is in it. The first `Tab` lights the chain, the next the line alone and the next line's chain, `Shift+Tab` steps back,
+own category, so a detail line never joins a wall or a grid, a reference line, a model line and a symbolic line of a family
+never join one another or a plane, and only what the view draws is in it. The first `Tab` lights the chain, the next the line alone and the next line's chain, `Shift+Tab` steps back,
 and the status bar says `Chain: 4 lines`, with the keys that step and take it. A door, a window or a group under a line is
 a candidate too: when one is nearest, `Tab` steps to the next element beneath it as before and the hovered one closes the
 cycle, so `Tab` reaches both the chain and what lies beneath it, and the old order of the elements underneath is kept. A chain cut at the cap (`CHAIN_MAX`, 512
-lines) says so rather than looking whole. A click or Enter takes the whole chain (Ctrl adds, Shift removes); `Esc`, a click
+lines) says so rather than looking whole. In a family's views, with nothing in hand, `Tab` goes on after the last of these to
+what else lies under the pointer, a form under four joined lines, and then round to the chain (`editor::views::Views::past_chains`).
+In a 3D view and in a section `Tab` steps through what lies along the line of sight ([views and graphics](views-and-graphics.md#a-pick-near-the-pointer)),
+and a view tiled beside the active one leaves it alone (`BimApp::view_pane`). A click or Enter takes the whole chain (Ctrl adds, Shift removes); `Esc`, a click
 or the pointer leaving it lets the light go, the selection untouched. Without `Tab` a click still takes one line. A marked wall is that same line: `Q` and a rest mark exactly what the tag names, and one
 wall lends one edge pin — marking another of its faces moves the pin (`Marked::Moved`) rather than spending a second of
 the three — while a point marked at a corner is a reference of its own. A marked edge lends its own line (a `Collinear`
@@ -385,9 +388,16 @@ and the middle button alone pans. Alt (Option on a Mac) and the primary button a
 mouse don't have (`Orbit::navigate`, issue 459). The user's orbit key — Settings > Graphics, ⌘ on a Mac by default — and the primary
 button turn the view, one key, for the same reason a trackpad can't make the middle button's Shift-and-middle gesture
 (`OrbitModifier`). A primary drag alone never moves the camera: in Modify an uncaptured drag is a
-selection box, as in a plan, adding to the selection with Shift held (the family editor's views have no box, so there it still orbits, `Orbit::hand_orbits`); it takes levels by what of
+selection box, as in a plan, adding to the selection with Ctrl held and taking from it with Shift (the family editor's views have no box, so there it still orbits, `Orbit::hand_orbits`); it takes levels by what of
 them is drawn, the far edges of each plane and its head (`Orbit::select`, drawn by `canvas::box_shapes`), which picks what `Scene::in_box` finds: from the left what lies wholly
-inside, from the right what it touches, by where the model is rather than what's in front, so what's behind is boxed too.
+inside, from the right what it touches, by where the model is rather than what's in front, so what's behind is boxed too. What is drawn as lines (a component's model lines, a divided surface's grid)
+is boxed by them, as the section box leaves them.
+While a selection box is dragged, what letting it go there would change is lit in the hover colour, in every view that boxes: what
+it adds to the selection, or with Shift what it takes away (in a sketch in a plan Shift adds, as Ctrl does), a group by its members
+and, in a railing's Edit Hosts, the one host it picks (`canvas::box_lights`). Each view finds it with what the release calls
+(`Drawing::in_box`, `Scene::in_box`, a family's `in_box`), so the preview and the selection can't differ, and asks again only when
+the box, the camera or what is shown changed. It is lit once the button has been down longer than a click takes (`Canvas::holds`); in a
+family's views and the adaptive modeller, as soon as the box is dragged past the few pixels a click may move, asked each frame.
 
 On a sheet, Rotate (RO) turns the selected viewports and sheet notes about the middle of the selection (a viewport's
 `at`): the Options Bar's Angle and Enter, or two clicks, give the angle; Place Centre moves the centre; Space and

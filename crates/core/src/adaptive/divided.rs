@@ -758,15 +758,6 @@ pub(crate) fn stands_on(e: &Element, gone: &BTreeSet<Guid>) -> bool {
     matches!(e, Element::Component(c) if c.adaptive.as_ref().is_some_and(|a| a.hosts.values().any(|h| gone.contains(&h.surface()))))
 }
 
-/// A copy's points stand on no node: put where its original's were, it would stand on them too.
-pub(crate) fn detach(e: &mut Element) {
-    if let Element::Component(c) = e
-        && let Some(a) = &mut c.adaptive
-    {
-        a.hosts.clear();
-    }
-}
-
 /// Mass `mass`, of `n` corners, mirrored in place, runs its outline round the other way: a divided surface on its face `f` is
 /// on face `n - 2 - f` now, the same face (one across a run of faces begins at what was its last). Its nodes are counted
 /// from that face's first corner, so the points on them keep their numbers and face out of the mass as before, along it from
