@@ -121,6 +121,26 @@ fn filter_counts_the_selection_by_kind_and_keeps_the_kinds_checked() {
 }
 
 #[test]
+fn filter_lists_the_model_lines_selected_and_keeps_them() {
+    let mut h = plan();
+    let guid = bimcraft_core::ids::Guid::new();
+    let line = bimcraft_core::family::ModelLine { guid, start: [1700.0, -1000.0, 0.0], end: [1700.0, 1000.0, 0.0], ..Default::default() };
+    editor_mut(&mut h).model_lines.push(line);
+    let both = [Picked::Form(0), Picked::ModelLine(guid)];
+    editor_mut(&mut h).selection.apply(&both, crate::editor::select_box::How::of(Modifiers::NONE));
+    h.run();
+    press(&mut h, "Filter");
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Model Lines").is_some(), "listed");
+    h.get_by_label("Total selected items: 2");
+    press(&mut h, "OK");
+    assert_eq!(selected(&h), set(both.to_vec()), "everything checked, everything kept");
+    press(&mut h, "Filter");
+    pick(&mut h, Role::CheckBox, "Extrusions");
+    press(&mut h, "OK");
+    assert_eq!(selected(&h), vec![Picked::ModelLine(guid)]);
+}
+
+#[test]
 fn filter_does_nothing_with_nothing_selected_and_none_of_the_commands_work_while_a_form_is_sketched() {
     let mut h = plan();
     let before = project(&h);

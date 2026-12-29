@@ -108,6 +108,7 @@ impl FamilyEditor {
             connectors: self.connectors.iter().map(connectors::ConnectorText::connector).collect(),
             planes: self.planes.clone(),
             lines: self.lines.clone(),
+            model_lines: self.model_lines.clone(),
             dimensions: self.dimensions.clone(),
             nested: self.nested.clone(),
             nested_instances: self.nested_instances.clone(),
