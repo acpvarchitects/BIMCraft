@@ -796,6 +796,9 @@ pub(crate) struct FamilyEditor {
     pub(crate) modeller: crate::adaptive_view::Modeller,
     /// The instance whose placement it replays, by its GUID: a project undo hands ids out again.
     replay: Option<bimcraft_core::ids::Guid>,
+    /// The definition as it was when the replay began: its test placement is the family's own where the project has no such
+    /// family to say it.
+    unreplayed: Option<bimcraft_core::adaptive::Definition>,
     preview_params: BTreeMap<String, Value>,
     /// Associate Family Parameter, open on a row of Properties its "=" was pressed on.
     pub(crate) associating: Option<crate::adaptive_editor::Associating>,
@@ -1076,6 +1079,7 @@ impl FamilyEditor {
             adaptive: f.adaptive.clone(),
             modeller: Default::default(),
             replay: None,
+            unreplayed: None,
             preview_params: BTreeMap::new(),
             associating: None,
             symbols: f
@@ -1314,6 +1318,9 @@ impl FamilyEditor {
         // may hold edits not loaded yet), with a frame for every placement point; numbered as this document numbers its points.
         let placement = model.adaptive_placement(c).or_else(|| c.adaptive.clone()).unwrap_or_default();
         let family = model.families.get(&c.family).and_then(|f| f.adaptive.as_ref());
+        if self.replay.is_none() {
+            self.unreplayed = Some(d.clone());
+        }
         d.preview = family.map_or_else(|| placement.clone(), |f| d.renumbered(f, &placement));
         self.replay = Some(id);
         self.preview_params = c.params.clone();
@@ -1536,6 +1543,29 @@ impl FamilyEditor {
     pub(crate) fn stored(&self) -> Result<Family, String> {
         let f = self.family()?;
         Ok(if f.is_profile() { Family::from_profile_twin(f) } else { f })
+    }
+
+    /// The family's own test placement, while the document replays an instance: the one its family has in `project`, numbered as
+    /// the document numbers its points, or, where the project has no such family, the one the document had when the replay
+    /// began. None when it replays nothing: the document's is the family's.
+    fn own_placement(&self, project: &Model) -> Option<bimcraft_core::adaptive::Placement> {
+        self.replay?;
+        let d = self.adaptive.as_ref()?;
+        let family = self.original.as_ref().and_then(|was| project.families.get(was)).and_then(|f| f.adaptive.as_ref());
+        family.or(self.unreplayed.as_ref()).map(|f| d.renumbered(f, &f.preview))
+    }
+
+    /// What `make` makes of the draft to load or save it: with the family's own test placement ([`FamilyEditor::own_placement`]),
+    /// which its instances placed without frames of their own stand on, never that of the instance replayed, which the document
+    /// then shows again.
+    fn with_own_placement<T>(&mut self, project: &Model, make: impl FnOnce(&FamilyEditor) -> T) -> T {
+        let own = self.own_placement(project);
+        let replayed = own.zip(self.adaptive.as_mut()).map(|(own, d)| std::mem::replace(&mut d.preview, own));
+        let made = make(self);
+        if let (Some(replayed), Some(d)) = (replayed, self.adaptive.as_mut()) {
+            d.preview = replayed;
+        }
+        made
     }
 
     /// The `family` command's parameters making the project's family what's typed: its name, its own and the type it drops.
@@ -2961,7 +2991,7 @@ impl BimApp {
         }
         // Save and Favorites use a private Session: neither implicitly loads the draft into the project.
         if save || favorite {
-            let prepared = ed.command(&base).and_then(|p| {
+            let prepared = ed.with_own_placement(&base, |ed| ed.command(&base)).and_then(|p| {
                 let mut draft = Session::new();
                 draft.model = Arc::clone(&base);
                 draft.execute("family", &p)?;

@@ -190,7 +190,10 @@ the project, and nothing loads when there are none; with the instance gone, the 
 document's history: undone, the document no longer replays. **Place Instance** places another on them (`adaptive_place`, the frames taken as
 the project's, each adaptive point without a test frame of its own getting the definition's: `Definition::completed`). The test
 placement and each instance's placement are independent snapshots; saving a family keeps its test placement and never changes an
-instance's.
+instance's. So while an instance replays, however the family is loaded (Load into Project, and Close, Apply to Instance, Place
+Instance) or saved (to a file or the Favorites), it keeps its own test placement and no instance on it moves
+(`FamilyEditor::with_own_placement`): the one the project's family has, or, where the project has no such family, the one the
+document had when the replay began. To make an instance's placement the family's, Capture Placement takes it.
 
 ## Placing and reshaping instances
 

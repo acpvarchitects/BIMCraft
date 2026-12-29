@@ -10111,9 +10111,11 @@ fn adaptive_family_editor_reopens_exact_failed_instance_and_keeps_valid_dependen
     assert!(h.query_by_label("Load into Project").is_some());
     press(&mut h, "Replay Instance");
     assert!(h.query_all_by_label_contains("Replaying instance").count() > 0);
+    let family = h.state().session.model.families["Adaptive panel"].clone();
     press(&mut h, "Load into Project");
-    // The replayed placement is the family's preview: the project has the family otherwise.
-    press(&mut h, "Overwrite the existing version");
+    // The replayed placement is the instance's, not the family's test placement: nothing to load, nothing asked.
+    assert!(h.query_by_label("Overwrite the existing version").is_none());
+    assert_eq!(h.state().session.model.families["Adaptive panel"], family);
     let Element::Component(c) = &h.state().session.model.elements[&id] else { panic!() };
     assert_eq!(c.adaptive.as_ref(), Some(&p));
     let r = h.state().session.model.component_adaptive_evaluation(c).unwrap();
