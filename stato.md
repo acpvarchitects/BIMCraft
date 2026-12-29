@@ -11,6 +11,26 @@ un punto cliccato su un nodo resta dov'è se la superficie suddivisa sparisce (d
 
 ---
 
+# Stato — Filter nelle famiglie adattive (`cld/adaptive-filter`, sopra `cld/adaptive-forms-panel` a `2f99165ad`)
+
+Aggiornato: 2026-12-29 (ripreso da un altro agente di Cristiano, il PC remoto è fermo; base unita; una revisione a contesto pulito,
+solo lettura, senza difetti nel filtro). Primo PR del piano «nelle adattive tutto ciò che hanno le famiglie normali» (richiesta di Cristiano).
+**Fatto:** Filter sulla selezione della
+vista di modellazione, con lo strumento Modify in mano: il pulsante Filter delle schede (da due selezionati), FF, l'imbuto
+della barra di stato e Trova. Categorie come nell'ambiente concettuale di Revit: le forme, piene o vuote, sotto la categoria
+della famiglia (Generic), le curve «Reference Lines», ogni punto «Reference Points». Delete sopra un dialogo aperto sulla
+vista non cancella più la selezione sotto. Prova: `tests/adaptive_filter.rs` (2 test, falliti prima del codice e passati
+dopo), il test nuovo in `family/select.rs`, i 110 test `filter`/`adaptive` della finestra, clippy e fmt.
+**Corretto anche un difetto più vecchio:** nelle famiglie normali Filter non elencava le linee di modello e OK le toglieva dalla
+selezione. Prova: `filter_lists_the_model_lines_selected_and_keeps_them`, visto fallire prima della correzione. Il 2026-12-29: 161 test
+della finestra e 22 del nucleo scelti per nome.
+**Parola nuova:** «Reference Points», approvata da Emiliano il 2026-12-29 (riferito in chat dal suo agente); nei cataloghi, da tradurre.
+**Aperto:** superfici
+suddivise, componenti annidati, quote e piani di riferimento non si selezionano ancora nella vista di modellazione; Select
+Previous e Select by ID restano delle famiglie non adattive. Tutto **da provare** nel programma.
+
+---
+
 # Stato — Load into Project (branch `cld/load-into-project`, sopra `ca310c1eb`)
 
 Aggiornato: 2026-12-29. PR #206 sul fork, con le correzioni della seconda revisione e i lint di Rust 1.101.

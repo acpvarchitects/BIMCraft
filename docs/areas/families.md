@@ -1103,10 +1103,13 @@ the selection go. What goes from the draft another way (undone, redone, changed 
 has no box: a drag there turns the view, as before.
 
 FE-20: the selection's commands, over that one set (`editor/selection.rs`; what each finds
-is the core's, `family/select.rs`). None has a key of its own in the family yet; Find (Ctrl+K) lists each on a family's tab
-where it works (`BimApp::family_find_actions`, `family_find_action`), and one with nothing to work on (Filter with nothing
-selected, Select Previous with no selection before this one, any of them while a form is sketched or in an adaptive family)
-does nothing. None is a step of the document's history, and nothing reaches the project.
+is the core's, `family/select.rs`), and in an adaptive family Filter alone, over its modelling view's selection. Filter,
+Select Previous, Select by ID and Select Elements by Face have the family's keys (FF, PR, ID and BF: the keys, below), IDs of
+Selection and Drag Elements on Selection none; Find (Ctrl+K) lists each on a family's tab where it works
+(`BimApp::family_find_actions`, `family_find_action`), and one with nothing to work on (Filter with nothing selected, Select
+Previous with no selection before this one, any of them while a form is sketched, and in an adaptive family Filter while a
+tool other than Modify is in hand and the others always) does nothing. None is a step of the document's history, and nothing
+reaches the project.
 
 - **Filter** (the Select panel's Filter on Modify | Multi-Select; the status bar's funnel, which on a
   family's tab counts and filters the family's selection, never the project's) lists the kinds the selection holds, each with
@@ -1114,7 +1117,11 @@ does nothing. None is a step of the document's history, and nothing reaches the 
   apart, a file's Meshes), Reference Planes, Reference Lines, Dimensions, Symbols, Connectors and Nested Instances, in that
   order whatever the language (`Kind::rank`; sorted by name, a translation would reorder them). Each is checked to keep or
   cleared to leave out, with Check All and Check None, and OK keeps what is checked selected (`select::kept`). The list is
-  the project's Filter's own (`filter::checklist`).
+  the project's Filter's own (`filter::checklist`). In an adaptive family the kinds are Revit's categories in its conceptual
+  design environment (`select::adaptive_groups`, `adaptive_kept`, by the node's operation: `adaptive_kind`): its forms, solid
+  or void, under the family's category (the Family Category dialog's word, `category_label`), its curves Reference Lines,
+  and its points, whatever their type, and where two meet, Reference Points, in that order; it opens while the modelling
+  view's Modify tool is in hand ([adaptive families](adaptive-families.md)).
 - **Select Previous** brings back the selection as it was before it was last let go (Escape, Modify, a click on nothing) or
   replaced by another (a click, a box, Filter, Select by ID): one set (`Selection::previous`), kept in step with the draft as
   the selection is, so what was deleted since is skipped; an undo or a redo follows each thing of it to where the step puts it
@@ -1148,8 +1155,8 @@ does nothing. None is a step of the document's history, and nothing reaches the 
   is taken by neither. It is greyed where Select Elements by Face is ({3D}, where a drag turns the view, and while a form is
   sketched), and a tool in hand takes the drag either way.
 
-Tests: `tests/family_box_select.rs`, `tests/family_selection.rs`; the core's in `family/select.rs`, `family/views.rs` and
-`geom.rs`.
+Tests: `tests/family_box_select.rs`, `tests/family_selection.rs`, `tests/adaptive_filter.rs` (an adaptive family's Filter);
+the core's in `family/select.rs`, `family/views.rs` and `geom.rs`.
 
 **Drag to move** (`editor/drag_move.rs`, `family/constraints/moving.rs`): in a plan or an elevation, with no tool in hand, a press on an element
 (what a click there would select and the box doesn't begin on, `Scene::under`; a dimension's line; a selected symbol's strokes) and a
@@ -2812,8 +2819,8 @@ In `crates/ui-egui`, the Family Editor:
 - `editor/origin_mark.rs`: the insertion point's mark over plans and elevations and, as a point in space, {3D}; Defines Origin ticked on a plane.
 - `editor/lit3d.rs`: {3D} staged for the project's 3D view (`FamilyScene`), its selection and hover highlight. `editor/visibility.rs`: Family Element Visibility Settings.
 - `editor/select_box.rs`: the selection, one set (FE-1), and the box a plan or an elevation selects with, window or crossing.
-- `editor/selection.rs`: the selection's commands (FE-20): Filter, Select Previous, Select by ID, IDs of Selection, Select
-  Elements by Face and Drag Elements on Selection.
+- `editor/selection.rs`: the selection's commands (FE-20): Filter (an adaptive family's too), Select Previous, Select by ID,
+  IDs of Selection, Select Elements by Face and Drag Elements on Selection.
 - `editor/purge.rs`: Manage > Purge Unused in the family document (FE-19).
 - `editor/drag_move.rs`: the selection moved by a drag, or copied with Ctrl.
 - `editor/modify.rs`: the Modify panel's tools, in a plan, an elevation and a sketch.

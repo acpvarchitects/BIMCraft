@@ -7454,6 +7454,7 @@ fn the_massing_tab_makes_floors_walls_a_floor_and_a_roof_from_the_selected_mass(
 }
 
 mod adaptive_draw;
+mod adaptive_filter;
 mod adaptive_modelling;
 mod align;
 mod annotation_views;
