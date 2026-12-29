@@ -1,7 +1,7 @@
 # Stato — il piazzamento segue la famiglia (`cld/placement-follows-family`, sopra #208, #209 e #210)
 
 Aggiornato: 2026-12-29. Due difetti trovati nella revisione delle tre PR insieme, ciascuno con un test visto fallire prima:
-- Scelta un'altra famiglia adattiva a metà piazzamento, restava la scritta che chiede il punto dopo della famiglia di prima.
+- Scelta un'altra famiglia adattiva o un altro strumento a metà piazzamento, restava la scritta che chiede il punto dopo della famiglia di prima.
 - Rinominata nel suo documento la famiglia che si sta piazzando, Load into Project passava a un'altra famiglia e perdeva i punti.
 
 **Da provare** nel programma. Resta fuori: una rinomina fatta da un agente (non passa da `BimApp::exec`) a metà piazzamento.

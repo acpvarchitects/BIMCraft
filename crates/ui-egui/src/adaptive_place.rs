@@ -58,14 +58,19 @@ impl BimApp {
         let elements = &self.session.model.elements;
         self.adaptive_hosts.retain(|_, (surface, _, _)| elements.contains_key(*surface));
         if !self.adaptive_clicks.is_empty() && self.adaptive_for != self.adaptive_of() {
-            // Only that note: the status may say something else by now.
-            if self.adaptive_for.is_some_and(|(_, n)| self.status.text == Self::next_point_note(self.adaptive_clicks.len(), n)) {
-                self.status = Status::default();
-            }
-            self.adaptive_clicks.clear();
-            self.adaptive_hosts.clear();
-            self.place_preview.forget();
+            self.forget_adaptive_clicks();
         }
+    }
+
+    /// Lets the points clicked go, what is shown from them, and the note asking for the next: only that note, as the status may
+    /// say something else by now.
+    pub(crate) fn forget_adaptive_clicks(&mut self) {
+        if self.adaptive_for.is_some_and(|(_, n)| self.status.text == Self::next_point_note(self.adaptive_clicks.len(), n)) {
+            self.status = Status::default();
+        }
+        self.adaptive_clicks.clear();
+        self.adaptive_hosts.clear();
+        self.place_preview.forget();
     }
 
     /// Every adaptive instance's adaptive points in the project, each with the instance it is of: what a click snaps to. The

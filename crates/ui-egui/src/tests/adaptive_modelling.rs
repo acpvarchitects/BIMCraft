@@ -2849,6 +2849,14 @@ fn another_family_chosen_while_placing_takes_away_the_note_asking_for_the_next_p
     browse(&mut h, "Rail: A");
     assert!(h.state().adaptive_clicks.is_empty());
     assert_eq!(h.state().status.text, "", "no note of the panel's points");
+    // Another tool chosen lets the points go, and the note with them.
+    click(&mut h, P2(0., 0.));
+    assert_eq!(h.state().status.text, "Adaptive point 1 placed: click point 2 of 2.");
+    h.state_mut().set_tool(Tool::Wall(Vec::new()));
+    h.run();
+    assert_eq!(h.state().status.text, "", "no note of the rail's points with Wall in hand");
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
     // Loaded again with another count by an agent, past the window: the points go, and what the status says of it stays.
     click(&mut h, P2(0., 0.));
     h.state_mut().status = crate::Status { text: "Said by another".into(), error: true };

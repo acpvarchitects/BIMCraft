@@ -4166,9 +4166,7 @@ impl BimApp {
             self.cancel_roof_edge_edit();
         }
         self.rehost = None;
-        self.adaptive_clicks.clear();
-        self.adaptive_hosts.clear();
-        self.place_preview.forget();
+        self.forget_adaptive_clicks();
         self.cut_candidates = None;
         if !matches!(tool, Tool::Paste | Tool::PickLevel) {
             self.pasting = None;
