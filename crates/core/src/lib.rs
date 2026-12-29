@@ -67,6 +67,9 @@ pub mod coordinates;
 mod coordinates_io_tests;
 #[cfg(test)]
 mod coordinates_tests;
+pub mod copy_set;
+#[cfg(test)]
+mod copy_set_tests;
 pub mod cowork;
 #[cfg(test)]
 mod cowork_tests;

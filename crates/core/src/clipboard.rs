@@ -12,9 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::copy_set::CopyOpts;
 use crate::geom::P2;
 use crate::lines::DetailLine;
-use crate::model::{Dimension, Element, Finish, Guid, HostRef, Id, Model, Note, Spot, TOL, Tag};
+use crate::model::{Component, Dimension, Element, Finish, Guid, HostRef, Id, Model, Note, Spot, TOL, Tag};
 use crate::walls::Axis;
 
 /// What a clipboard's text says it is.
@@ -283,9 +284,12 @@ fn taken(m: &Model, ids: &[Id]) -> Result<(BTreeSet<Id>, Vec<String>), String> {
 pub fn copy(m: &Model, ids: &[Id], view: Option<Id>) -> Result<Copied, String> {
     let (take, left_out) = taken(m, ids)?;
     // What they point at goes too, so a paste knows where a door was in its wall, and the levels, so it knows their heights.
+    // So do the constraints and the tags of what is copied (`copy_set::carried`), which a paste brings along unselected.
+    let hosts: BTreeSet<Guid> = take.iter().map(|id| m.guid(*id)).collect();
     let mut keep: BTreeSet<Id> = take.clone();
-    for id in &take {
-        for g in m.elements.get(*id).map(Element::refs).unwrap_or_default() {
+    keep.extend(m.elements.iter().filter(|(_, e)| crate::copy_set::carried(m, e, &hosts)).map(|(id, _)| *id));
+    for id in keep.clone() {
+        for g in m.elements.get(id).map(Element::refs).unwrap_or_default() {
             if let Some(r) = m.elements.id(g) {
                 keep.insert(r);
             }
@@ -404,6 +408,9 @@ pub struct Pasted {
     pub ids: Vec<Id>,
     /// What wasn't pasted, and why.
     pub left_out: Vec<String>,
+    /// How many constraints to what wasn't copied (a lock, EQ, Align's lock) no longer held where the paste put them, and were
+    /// dropped (`copy_set::settle`).
+    pub dropped: usize,
 }
 
 impl Clip {
@@ -511,6 +518,12 @@ struct Target {
 /// Paste `clip` into `to`, in view `view` (the open view: a level's plan, a plan view, a section, an elevation, a sheet or a
 /// 3D view), as `mode` says. Unchecked: the engine checks the model after the command.
 pub fn paste(to: &mut Model, clip: &Clip, mode: &Mode, view: Option<Id>) -> Result<Pasted, String> {
+    paste_with(to, clip, mode, view, &CopyOpts::default())
+}
+
+/// [`paste`], with `opts`: the pasted elements' relations re-pointed by [`crate::copy_set::repoint`], their constraints and tags
+/// brought along, as a copy's are.
+pub fn paste_with(to: &mut Model, clip: &Clip, mode: &Mode, view: Option<Id>, opts: &CopyOpts) -> Result<Pasted, String> {
     let here = view.and_then(|v| Some((to.elements.guid(v)?, Frame::of(to, v)?)));
     if view.is_some() && here.is_none() {
         return Err("paste into a plan, a section, an elevation, a sheet or a 3D view".into());
@@ -628,9 +641,10 @@ pub fn paste(to: &mut Model, clip: &Clip, mode: &Mode, view: Option<Id>) -> Resu
     let models = !matches!(mode, Mode::Views(_));
     let mut out = Pasted::default();
     for t in &targets {
-        let one = paste_one(to, clip, t, models)?;
+        let one = paste_one(to, clip, t, models, opts)?;
         out.ids.extend(one.ids);
         out.left_out.extend(one.left_out);
+        out.dropped += one.dropped;
     }
     if out.ids.is_empty() {
         return Err(match out.left_out.first() {
@@ -682,7 +696,7 @@ fn nearest_level(m: &Model, z: f64) -> Option<Id> {
 }
 
 /// One paste of `clip` into `to`, at `t`: the model elements with `models`, the view-specific ones where `t` has a view.
-fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pasted, String> {
+fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool, opts: &CopyOpts) -> Result<Pasted, String> {
     let from = &clip.model;
     let asked: BTreeSet<Id> = clip.source.ids.iter().copied().collect();
     let asked_guids: BTreeSet<Guid> = asked.iter().map(|id| from.guid(*id)).collect();
@@ -752,31 +766,51 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
             Err(_) => {}
         }
     }
-    // What a pasted element points at that wasn't copied: a tie it drops, or what it can't be without.
+    // What a pasted element points at that wasn't copied: in the same project, the original it keeps (`copy_set`); else a tie
+    // it drops, or what it can't be without.
+    let same = clip.source.project == to.uid;
     let mut kept = Vec::new();
+    // The joins and Cut Geometry to originals not copied, which Insert's engine leaves behind: put back after it.
+    let mut outside_ties: Vec<(Id, Vec<Guid>, Vec<Guid>)> = Vec::new();
+    // What is attached to an original not copied, and whether it goes to another level: looked at again once it is there.
+    let mut attached: Vec<(Id, bool)> = Vec::new();
     for (id, mut e) in staged {
         // A group's copy places its members anew (`groups::keep`), never the original's.
         crate::groups::commands::as_copy(&mut e);
-        let here = |g: &Guid| t.in_place && to.elements.contains_key(*g);
+        let here = |g: &Guid| same && to.elements.contains_key(*g);
         let copied = |g: &Guid| asked_guids.contains(g);
+        // On another level than its original's: what only makes sense beside the original (a finish, a joined roof, a stair, the
+        // face of a wall that ends below) isn't there.
+        let level = from.elements.get(id).and_then(|e| from.level_of(e).or_else(|| to.level_of(e).filter(|_| same)));
+        let elsewhere = match (&e, &t.view) {
+            (Element::Tag(_) | Element::Spot(_), Some((_, Frame::Plan { level: l, .. }))) => level.is_some_and(|was| was != *l),
+            _ => level.is_some_and(|l| t.levels.get(&l).is_some_and(|now| *now != Some(l))),
+        };
+        let beside = |g: &Guid| !elsewhere && here(g);
         let mut need = None;
         match &mut e {
             Element::Wall(w) => {
                 for at in [&mut w.attach_top, &mut w.attach_base] {
                     *at = at.filter(|g| copied(g) || here(g));
                 }
+                if [w.attach_top, w.attach_base].iter().flatten().any(|g| !copied(g)) {
+                    attached.push((id, elsewhere));
+                }
             }
             Element::Column(c) | Element::StructuralColumn(c) | Element::Footing(c) => {
                 for at in [&mut c.attach_top, &mut c.attach_base] {
                     *at = at.filter(|g| copied(g) || here(g));
                 }
+                if [c.attach_top, c.attach_base].iter().flatten().any(|g| !copied(g)) {
+                    attached.push((id, elsewhere));
+                }
             }
-            Element::Roof(r) => r.join = r.join.filter(|g| copied(g) || here(g)),
+            Element::Roof(r) => r.join = r.join.filter(|g| copied(g) || beside(g)),
             Element::Room(r) => {
                 for f in [&mut r.floor, &mut r.ceiling] {
                     if let Finish::Connected(g) = f
                         && !copied(g)
-                        && !here(g)
+                        && !beside(g)
                     {
                         *f = Finish::None;
                     }
@@ -794,7 +828,7 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
                 }
                 if let Some(h) = c.host
                     && !copied(&h.host.guid())
-                    && !here(&h.host.guid())
+                    && !(here(&h.host.guid()) && (!elsewhere || reaches(to, c)))
                 {
                     need = Some("its host wasn't copied");
                 }
@@ -804,14 +838,21 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
                     wp.ref_plane = wp.ref_plane.filter(|g| copied(g) || here(g));
                 }
             }
-            Element::Railing(r) if r.host.is_some_and(|h| !copied(&h) && !here(&h)) => {
+            Element::Railing(r) if r.host.is_some_and(|h| !copied(&h) && !beside(&h)) => {
                 need = Some("it goes with its stair or ramp; copy that too")
             }
-            Element::Rebar(r) if r.host.is_some_and(|h| !copied(&h) && !here(&h)) => {
+            Element::Rebar(r) if r.host.is_some_and(|h| !copied(&h) && !beside(&h)) => {
                 need = Some("it goes with the element it reinforces; copy that too")
             }
-            Element::Tag(tg) if !copied(&tg.host) && !here(&tg.host) => need = Some("it goes with what it names; copy that too"),
-            Element::Spot(s) if s.host.is_some_and(|h| !copied(&h) && !here(&h)) => {
+            // Of what is pasted with it, or of the original where that is on the level of the view it goes into.
+            Element::Tag(tg) if !(copied(&tg.host) && (models || !same)) && !beside(&tg.host) => {
+                need = Some("it goes with what it names; copy that too")
+            }
+            // Of what goes to another level than the open plan's: into the plan of that level.
+            Element::Tag(tg) if elsewhere && t.view.as_ref().is_some_and(|(_, f)| level.is_some_and(|l| !lands_in(t, l, f))) => {
+                tg.view = None
+            }
+            Element::Spot(s) if s.host.is_some_and(|h| !copied(&h) && !beside(&h)) => {
                 need = Some("it goes with what it measures; copy that too")
             }
             Element::Dimension(d) if d.refs.iter().any(|r| !copied(&r.target()) && !here(&r.target())) => {
@@ -825,11 +866,15 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
             leave(id, &e, why.into());
             continue;
         }
-        if !matches!(e, Element::Wall(_))
-            && let Some(cuts) = e.void_cuts_mut()
-        {
-            cuts.retain(&copied);
+        if let Some(cuts) = e.void_cuts_mut() {
+            cuts.retain(|g| copied(g) || here(g));
         }
+        if let Some(list) = e.joined_by_mut() {
+            list.retain(|g| copied(g) || here(g));
+        }
+        let outside = |list: &[Guid]| list.iter().copied().filter(|g| !copied(g)).collect::<Vec<_>>();
+        let cuts = if matches!(e, Element::Wall(_)) { Vec::new() } else { outside(e.void_cuts().unwrap_or_default()) };
+        outside_ties.push((id, outside(e.joined_by()), cuts));
         // Whatever else it points at must be copied with it or be this project's.
         if let Some(g) = e.refs().into_iter().find(|g| !copied(g) && !to.elements.contains_key(*g)) {
             leave(
@@ -845,8 +890,25 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
         kept.push((id, e));
     }
     if kept.is_empty() {
-        return Ok(Pasted { ids: Vec::new(), left_out });
+        return Ok(Pasted { ids: Vec::new(), left_out, dropped: 0 });
     }
+    // A tag of what isn't pasted with it goes where the paste puts it: its head moved, not what it names.
+    let pasted_too: BTreeSet<Guid> = kept.iter().map(|(id, _)| from.guid(*id)).collect();
+    for (id, e) in &mut kept {
+        if let (Element::Tag(tg), Some((_, frame))) = (e, &t.view)
+            && !pasted_too.contains(&tg.host)
+            && let Some(now) = to.anchor(tg.host)
+        {
+            let was = from.anchor(tg.host).unwrap_or(now);
+            let shift = from.elements.get(*id).and_then(|e| clip.frame_of(e)).map_or(P2(0.0, 0.0), |f| f.to(frame)) + t.view_by;
+            tg.offset = crate::geom::micron(was + tg.offset + shift - now);
+        }
+    }
+    // The constraints and the tags of what is pasted, copied without being selected.
+    let mut dropped = 0;
+    let along = if models { brought_along(to, clip, t, &asked, &kept, &mut dropped) } else { Vec::new() };
+    let along_ids: BTreeSet<Id> = along.iter().map(|(id, _)| *id).collect();
+    kept.extend(along);
     // Brought in as Insert from File brings elements: what they point at among themselves follows them.
     let mut src = from.clone();
     let ids: Vec<Id> = kept.iter().map(|(id, _)| *id).collect();
@@ -854,10 +916,205 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool) -> Result<Pa
         src.elements.insert(id, e);
     }
     let made = crate::insert::insert(to, &src, &ids)?;
-    let pasted: Vec<Id> = ids.iter().filter_map(|id| made.ids.get(id).copied()).collect();
+    let mut pasted: Vec<Id> = ids.iter().filter_map(|id| made.ids.get(id).copied()).collect();
+    for (id, joins, cuts) in outside_ties {
+        let Some(e) = made.ids.get(&id).and_then(|new| to.elements.get_mut(*new)) else { continue };
+        let put_back = |list: Option<&mut Vec<Guid>>, back: Vec<Guid>| {
+            if let Some(list) = list {
+                for g in back {
+                    if !list.contains(&g) {
+                        list.push(g);
+                    }
+                }
+            }
+        };
+        put_back(e.joined_by_mut(), joins);
+        put_back(e.void_cuts_mut(), cuts);
+    }
+    let map = crate::copy_set::map_of(from, to, ids.iter().filter_map(|id| Some((*id, *made.ids.get(id)?))));
+    crate::copy_set::repoint(to, &map, opts);
+    let copies: BTreeSet<Guid> = map.values().copied().collect();
+    for (id, elsewhere) in attached {
+        if let Some(new) = made.ids.get(&id) {
+            fit_attachments(to, *new, &copies, elsewhere.then(|| from.elements.get(id)).flatten().and_then(|e| height(from, e)));
+        }
+    }
+    let dims = ids
+        .iter()
+        .filter_map(|id| match from.elements.get(*id) {
+            Some(Element::Dimension(d)) => Some((*made.ids.get(id)?, crate::copy_set::CopiedFrom::new(from, d, along_ids.contains(id)))),
+            _ => None,
+        })
+        .collect();
+    dropped += crate::copy_set::settle(to, &mut pasted, &copies, &dims);
     renumber(to, &pasted);
     left_out.extend(made.left_out);
-    Ok(Pasted { ids: pasted, left_out })
+    Ok(Pasted { ids: pasted, left_out, dropped })
+}
+
+/// Whether component `c`, pasted on another level than its original's, is still on its host there: on a wall that goes up past
+/// it, on an upright plane; not on the floor or the wall of the level it left.
+fn reaches(to: &Model, c: &Component) -> bool {
+    let z = |c: &Component| to.elevation(c.level) + c.offset;
+    to.onto_host(c).is_some_and(|(on, within)| within && (z(&on) - z(c)).abs() <= 1.0)
+}
+
+/// Whether what is on level `level` of the clipboard's project goes to the level `frame` is a plan of.
+fn lands_in(t: &Target, level: Guid, frame: &Frame) -> bool {
+    matches!(frame, Frame::Plan { level: l, .. } if t.levels.get(&level).copied().flatten() == Some(*l))
+}
+
+/// How tall wall or column `e` of `m` stands, from its lowest base to its highest top: attached as it is, or by its own
+/// constraints where those make it taller.
+fn height(m: &Model, e: &Element) -> Option<f64> {
+    let tall = |e: &Element| crate::walls::standing(m, e).map(|s| s.tall);
+    Some(tall(e)?.max(tall(&detached(e, true, true, &BTreeSet::new()))?))
+}
+
+/// Wall or column `e` with its attached top, its attached base, or both, let go where that isn't to one of `copies`.
+fn detached(e: &Element, top: bool, base: bool, copies: &BTreeSet<Guid>) -> Element {
+    let mut e = e.clone();
+    let ties = match &mut e {
+        Element::Wall(w) => [&mut w.attach_top, &mut w.attach_base],
+        Element::Column(c) | Element::StructuralColumn(c) | Element::Footing(c) => [&mut c.attach_top, &mut c.attach_base],
+        _ => return e,
+    };
+    for (at, off) in ties.into_iter().zip([top, base]) {
+        *at = at.filter(|g| !off || copies.contains(g));
+    }
+    e
+}
+
+/// Pasted wall or column `id`'s attachments to roofs and floors that weren't copied (not among `copies`), let go where they
+/// can't hold it: where its top would come out below its base. On another level than its original's, which stood `was` tall,
+/// also where they aren't over or under it in plan, or would run it on through a storey (a top left attached to the roof two levels up).
+fn fit_attachments(to: &mut Model, id: Id, copies: &BTreeSet<Guid>, was: Option<f64>) {
+    let without = |e: &Element, top: bool, base: bool| detached(e, top, base, copies);
+    let Some(e) = to.elements.get(id) else { return };
+    let mut fitted = e.clone();
+    let standing = |e: &Element| crate::walls::standing(to, e);
+    if was.is_some()
+        && let Some(s) = standing(&fitted)
+    {
+        fitted = without(&fitted, !s.reached[0], !s.reached[1]);
+    }
+    let holds = |e: &Element| match (standing(e), was) {
+        (Some(s), Some(was)) => s.least > TOL && s.tall <= was + TOL,
+        (Some(s), None) => s.tall > TOL,
+        (None, _) => true,
+    };
+    if !holds(&fitted) {
+        fitted = [(true, false), (false, true)]
+            .into_iter()
+            .map(|(top, base)| without(&fitted, top, base))
+            .find(|e| holds(e))
+            .unwrap_or_else(|| without(&fitted, true, true));
+    }
+    if fitted != *e {
+        to.elements.insert(id, fitted);
+    }
+}
+
+/// A dimension, a tag or a spot that comes along with what is pasted: its level and the view it is in where it was copied,
+/// and whether it stays in that view.
+#[derive(Clone, Copy)]
+struct Along<'a> {
+    id: Id,
+    e: &'a Element,
+    level: Option<Guid>,
+    view: Option<Guid>,
+    stays: bool,
+}
+
+impl<'a> Along<'a> {
+    fn dimension(&self) -> Option<&'a Dimension> {
+        match self.e {
+            Element::Dimension(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+/// The constrained dimensions, the tags and the spots of `clip` that weren't selected (not among `asked`) and are of what is
+/// pasted (`kept`), as they are pasted with it (`copy_set::carried`). On its own level of the same project each stays in the
+/// view it is in, as a copy's does. On another level, or in another project, they go into the open plan where that is of
+/// their level here, else into the plan of their level; those of one view of theirs only ([`shown_in`]), as the others would
+/// be drawn over them. A constraint in another view comes too, unless one that comes already is the same. One that measures to
+/// what is neither pasted nor this project's, or whose level this project hasn't, stays behind; a constraint among those is
+/// counted in `dropped`.
+fn brought_along(
+    to: &Model,
+    clip: &Clip,
+    t: &Target,
+    asked: &BTreeSet<Id>,
+    kept: &[(Id, Element)],
+    dropped: &mut usize,
+) -> Vec<(Id, Element)> {
+    let from = &clip.model;
+    let pasted: BTreeSet<Guid> = kept.iter().map(|(id, _)| from.guid(*id)).collect();
+    let same = clip.source.project == to.uid;
+    let there = |g: &Guid| pasted.contains(g) || same && to.elements.contains_key(*g);
+    let by = t.model_by;
+    let map = |q: P2| q + by;
+    let mo = crate::commands::Motion { map: &map, slide: Some(by), mirror: false };
+    let along: Vec<Along> = from
+        .elements
+        .iter()
+        .filter(|(id, e)| !asked.contains(id) && crate::copy_set::carried(from, e, &pasted))
+        .map(|(&id, e)| {
+            let (level, view) = (from.level_of(e), view_of(from, e));
+            let stays = same
+                && view.is_some_and(|v| to.elements.contains_key(v))
+                && level.is_some_and(|l| t.levels.get(&l).copied().flatten() == Some(l));
+            Along { id, e, level, view, stays }
+        })
+        .collect();
+    let mut views: BTreeMap<Guid, BTreeSet<Guid>> = BTreeMap::new();
+    for x in along.iter().filter(|x| !x.stays) {
+        if let (Some(l), Some(v)) = (x.level, x.view) {
+            views.entry(l).or_default().insert(v);
+        }
+    }
+    let shown: BTreeSet<Guid> = views.iter().filter_map(|(l, views)| shown_in(clip, *l, views)).collect();
+    let (first, others): (Vec<Along>, Vec<Along>) = along.into_iter().partition(|x| x.stays || x.view.is_some_and(|v| shown.contains(&v)));
+    let constraints: Vec<&Dimension> = first.iter().filter_map(|x| x.dimension()).collect();
+    let others = others.into_iter().filter(|x| x.dimension().is_some_and(|d| !constraints.iter().any(|c| same_constraint(from, c, d))));
+    let mut out: Vec<(Id, Element)> = Vec::new();
+    for Along { id, e, level, stays, .. } in first.iter().copied().chain(others) {
+        let placed = || {
+            if let Element::Dimension(d) = e
+                && !d.refs.iter().all(|r| there(&r.target()))
+            {
+                return None;
+            }
+            let level = t.levels.get(&level?).copied().flatten()?;
+            let mut e = crate::commands::transformed("paste", from, id, &mo, asked).ok()?;
+            match &t.view {
+                _ if stays => {}
+                Some((view, frame @ Frame::Plan { level: l, .. })) if *l == level => into_view(&mut e, *view, frame),
+                _ => into_view(&mut e, level, &Frame::Plan { level, elevation: to.elevation(level) }),
+            }
+            Some(e)
+        };
+        match placed() {
+            Some(e) => out.push((id, e)),
+            None => *dropped += usize::from(matches!(e, Element::Dimension(_))),
+        }
+    }
+    out
+}
+
+/// Which of the views `views` of level `level` its tags are taken from, for a paste that puts them all into one plan: the view
+/// the copy was made in, else the level's own plan, else the first.
+fn shown_in(clip: &Clip, level: Guid, views: &BTreeSet<Guid>) -> Option<Guid> {
+    clip.source.view.into_iter().chain([level]).find(|v| views.contains(v)).or_else(|| views.first().copied())
+}
+
+/// Whether `a` and `b` hold the same references the same way: one constraint shown in two views.
+fn same_constraint(m: &Model, a: &Dimension, b: &Dimension) -> bool {
+    let locks = |d: &Dimension| d.locked.iter().map(|l| l.length).collect::<Vec<_>>();
+    let (x, y) = (crate::constraints::held(m, a), crate::constraints::held(m, b));
+    a.equal == b.equal && locks(a) == locks(b) && x.len() == y.len() && x.iter().all(|r| y.contains(r))
 }
 
 /// Door or window `o` of `from`, whose wall wasn't copied, in a wall of `to` where it comes to be: moved `by`, on the
