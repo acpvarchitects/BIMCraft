@@ -555,7 +555,7 @@ pub fn smooth_runs(ms: &Mass, taken: &BTreeSet<usize>) -> Vec<Vec<usize>> {
         let (a, b) = (ring[k], ring[(k + 1) % n]);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let l = dx.hypot(dy);
-        (l > 0.0).then(|| (dx / l, dy / l))
+        (l > 0.0).then_some((dx / l, dy / l))
     };
     // Whether face k - 1 turns gently into face k, at corner k.
     let gentle: Vec<bool> = (0..n)
@@ -756,15 +756,6 @@ pub(crate) fn keep(s: &mut Session, before: &Model, verified: bool) {
 /// Whether element `e` has a point on a node of a divided surface in `gone`.
 pub(crate) fn stands_on(e: &Element, gone: &BTreeSet<Guid>) -> bool {
     matches!(e, Element::Component(c) if c.adaptive.as_ref().is_some_and(|a| a.hosts.values().any(|h| gone.contains(&h.surface()))))
-}
-
-/// A copy's points stand on no node: put where its original's were, it would stand on them too.
-pub(crate) fn detach(e: &mut Element) {
-    if let Element::Component(c) = e
-        && let Some(a) = &mut c.adaptive
-    {
-        a.hosts.clear();
-    }
 }
 
 /// Mass `mass`, of `n` corners, mirrored in place, runs its outline round the other way: a divided surface on its face `f` is
