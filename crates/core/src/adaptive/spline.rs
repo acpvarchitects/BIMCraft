@@ -13,6 +13,9 @@ pub const SPLINE_STEPS: usize = 8;
 /// The most points a spline is drawn and built with, whatever it runs through: a long spline's spans are cut into fewer pieces.
 pub const MAX_SAMPLES: usize = 256;
 
+/// The most points a spline (or a polyline) runs through.
+pub const MAX_POINTS: usize = 256;
+
 /// How many pieces each of a spline's `spans` is cut into: [`SPLINE_STEPS`], fewer where that would draw it with more than
 /// [`MAX_SAMPLES`] points, an open one's last point counted; one at the least (the polyline through its points).
 pub fn steps(spans: usize, closed: bool) -> usize {

@@ -6,6 +6,10 @@ pub(crate) mod blend_tests;
 pub mod chain;
 #[cfg(test)]
 mod chain_tests;
+mod draw;
+#[cfg(test)]
+mod draw_tests;
+pub use draw::{Click, shape_outline};
 mod edit;
 #[cfg(test)]
 mod edit_tests;
@@ -1477,7 +1481,7 @@ fn evaluate_operation(
         Operation::Polyline { points, closed } | Operation::Spline { points, closed } => {
             let spline = matches!(node.operation, Operation::Spline { .. });
             let what = if spline { "Spline" } else { "Polyline" };
-            if points.len() < 2 || points.len() > 256 {
+            if points.len() < 2 || points.len() > spline::MAX_POINTS {
                 return Err(format!("{what} needs 2 to 256 point references"));
             }
             let controls = points.iter().map(|id| point(report, id)).collect::<Result<Vec<_>, _>>()?;

@@ -9,6 +9,7 @@ use crate::popup::Modal;
 
 use bimcraft_i18n::msg;
 
+mod adaptive_draw;
 mod adaptive_editor;
 mod adaptive_place;
 mod adaptive_view;
@@ -1775,7 +1776,8 @@ fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, 
     r.on_hover_text(tip)
 }
 
-/// A small ribbon button: an icon alone, as in Revit's Modify panel; its name in its tooltip.
+/// A small ribbon button: an icon alone, as in Revit's Modify panel; its name in its tooltip. In a Draw panel's gallery
+/// ([`ribbon::gallery`]) it is as high as a stacked button.
 pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str) -> Response {
     if ribbon::left_out(label) {
         return ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
@@ -1789,7 +1791,9 @@ pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, t
     }
     let (label, tip) = (t(label), t(tip));
     let tip = crate::shortcuts::tip_with_shortcuts(name, tip);
-    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 25.0), Sense::click());
+    // In a Draw panel's gallery as high as the stacked buttons beside it, with their icon's size and corners (`ribbon::gallery`).
+    let (high, side, corner) = if ribbon::in_gallery() { (ribbon::GALLERY_ROW, 14.0, 3.0) } else { (25.0, 19.0, 6.0) };
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, high), Sense::click());
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(WidgetType::Button, enabled, active, label));
     let (fill, stroke, ink) = match (active, r.hovered() && enabled) {
@@ -1798,8 +1802,8 @@ pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, t
         (false, false) => (Color32::TRANSPARENT, Stroke::NONE, if enabled { pal().icon } else { pal().icon.gamma_multiply(0.35) }),
     };
     let stroke = if r.has_focus() { style::focus_ring() } else { stroke };
-    ui.painter().rect(rect, 6.0, fill, stroke, StrokeKind::Inside);
-    icons::paint(ui.painter(), icon, Rect::from_center_size(rect.center(), vec2(19.0, 19.0)), ink);
+    ui.painter().rect(rect, corner, fill, stroke, StrokeKind::Inside);
+    icons::paint(ui.painter(), icon, Rect::from_center_size(rect.center(), vec2(side, side)), ink);
     if ribbon::editing_tools() {
         return edit_tool(ui, r, rect, name);
     }
@@ -2616,16 +2620,28 @@ impl BimApp {
         // What Cut Geometry's second pick can take is worked out again on the model this makes.
         self.cut_candidates = None;
         let params = &self.in_ceiling(id, params);
+        let steps = matches!(id, "undo" | "redo");
+        let held = if steps { self.type_in_hand() } else { None }.map(|(f, ty)| (self.family_type_guid(&f, &ty), f, ty));
         let result = match &mut self.cowork {
             Some(cowork::Live::Guest(joined)) => joined.exec(&mut self.session, id, params),
             _ => self.session.execute(id, params),
         };
-        if let (Err(e), true) = (&result, matches!(id, "undo" | "redo")) {
+        if let (Err(e), true) = (&result, steps) {
             self.light_refused(e);
         }
         // A mark names what stood when it was made: undo or redo can take that away or move it.
-        if matches!(id, "undo" | "redo") && result.is_ok() {
+        if steps && result.is_ok() {
             self.canvas.guides_reset();
+        }
+        // The type being placed went with the step: there under another name (its rename undone), it goes on being placed; gone
+        // (the load that started its placement undone), its placement ends, rather than going on with another nobody chose.
+        if let (Some((guid, family, ty)), true) = (held, result.is_ok())
+            && !self.session.model.families.get(&family).is_some_and(|f| f.types.contains_key(&ty))
+        {
+            match guid.and_then(|g| self.family_type_of(g)) {
+                Some(now) => self.hold_type(now),
+                None => self.set_tool(Tool::Modify),
+            }
         }
         // A change that would break a group from inside: the window asks what to do (Ungroup, Create New Type, Cancel).
         if let Err(e) = &result {
@@ -8544,6 +8560,46 @@ impl BimApp {
             .clone()
             .filter(|(f, t)| m.families.get(f).is_some_and(|f| fits(f) && f.types.contains_key(t)))
             .or_else(|| m.families.iter().filter(|(_, f)| fits(f)).find_map(|(n, f)| f.types.keys().next().map(|t| (n.clone(), t.clone()))))
+    }
+
+    /// The family and type the tool in hand places: the Component tool's, a fixture tool's, or Door's or Window's when it is a
+    /// family's.
+    fn type_in_hand(&self) -> Option<(String, String)> {
+        let opening = |category| {
+            let (family, ty) = self.opening_pick(category);
+            family.zip(ty)
+        };
+        match self.tool {
+            Tool::Component | Tool::Fixture(_) => self.placing(),
+            Tool::Door => opening("door"),
+            Tool::Window => opening("window"),
+            _ => None,
+        }
+    }
+
+    /// The tool in hand places this family's type from now on.
+    fn hold_type(&mut self, (family, ty): (String, String)) {
+        let category = match self.tool {
+            Tool::Door => "door",
+            Tool::Window => "window",
+            _ => {
+                self.component = Some((family, ty));
+                return;
+            }
+        };
+        self.opening_families.insert(category, family);
+        self.types.insert(category, ty);
+    }
+
+    /// The GUID of type `ty` of `family`, which it keeps when it, or its family, is renamed.
+    fn family_type_guid(&self, family: &str, ty: &str) -> Option<bimcraft_core::ids::Guid> {
+        self.session.model.library.guid(&bimcraft_core::library::Kind::FamilyType, &format!("{family}: {ty}"))
+    }
+
+    /// The family and type of GUID `guid`, by their names now; none once it is gone.
+    fn family_type_of(&self, guid: bimcraft_core::ids::Guid) -> Option<(String, String)> {
+        let mut types = self.session.model.families.iter().flat_map(|(n, f)| f.types.keys().map(move |t| (n, t)));
+        types.find(|(n, t)| self.family_type_guid(n, t) == Some(guid)).map(|(n, t)| (n.clone(), t.clone()))
     }
 
     /// The annotation family and type the Symbol tool places, when what it picked is one.
