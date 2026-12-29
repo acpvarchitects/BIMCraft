@@ -19,7 +19,13 @@ la scatola di partenza, che resta all'origine del progetto (trovato, non corrett
 
 # Stato — forme separate (`cld/adaptive-form-tools`, PR #173 sopra #159; i pulsanti su `cld/adaptive-forms-panel`)
 
-Aggiornato: 2026-12-23. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
+Aggiornato: 2026-12-29. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
+
+**Allineato il 2026-12-29** (un altro agente di Cristiano, il PC remoto è fermo): dentro `cld/adaptive-divided-surface` con #181, #186, i lint
+Rust 1.101 e tre correzioni di test. Dopo la revisione delle unioni, corretto Tab nell'editor adattivo: unisce le linee dove le unisce una
+forma (0,01 mm, prima 1 mm) e le prende nell'ordine in cui sono disegnate. Prova: due test nuovi visti fallire prima; 362 test del nucleo e
+395 della finestra scelti per nome. Un test delle nuvole di punti (`save_as_offers_to_move_or_copy…`) fallisce a volte con il PC
+carico, da solo passa. **In attesa di Cristiano:** unire #204, #206 e #207; provare la build.
 
 **Fatto nel nucleo (#173):** curve unite in catene (le 4 linee separate ora fanno un loop chiuso), Extrusion, Patch, Loft,
 Sweep con sezione disegnata, Revolve; Create Form usa le catene e i valori del tipo. Prova: `adaptive/chain_tests.rs`,
