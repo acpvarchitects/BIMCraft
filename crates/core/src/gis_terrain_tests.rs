@@ -9,24 +9,24 @@ use crate::geom::{self, P2};
 use crate::gis_tests::{collection, fails, feature, notes, placed, run, write};
 use crate::model::{Element, MAX_TOPO_POINTS, Toposolid};
 
-const EAST: f64 = 500_000.0;
-const NORTH: f64 = 4_982_950.0;
+pub(crate) const EAST: f64 = 500_000.0;
+pub(crate) const NORTH: f64 = 4_982_950.0;
 /// How high the site's zero is, metres.
-const HIGH: f64 = 120.0;
+pub(crate) const HIGH: f64 = 120.0;
 
 /// A project 120 m up, its x axis turned `rotation` degrees from the map's east.
-fn high(rotation: f64) -> Session {
+pub(crate) fn high(rotation: f64) -> Session {
     placed(json!({"crs": "EPSG:7791", "eastings": EAST * 1e3, "northings": NORTH * 1e3, "height": HIGH * 1e3, "rotation": rotation}))
 }
 
 /// A tilted plane, metres above the map's zero, `x` east and `y` north of the site.
-fn plane(x: f64, y: f64) -> f64 {
+pub(crate) fn plane(x: f64, y: f64) -> f64 {
     118.0 + 0.1 * x + 0.05 * y
 }
 
 /// An ESRI ASCII grid of `cols` by `rows` cells of `cell` metres, the middle of its lower left one `x`, `y` from the site: each
 /// cell's height, none for a cell without. `more` is what its header has besides.
-fn asc((cols, rows): (usize, usize), (x, y): (f64, f64), cell: f64, more: &str, z: impl Fn(f64, f64) -> Option<f64>) -> String {
+pub(crate) fn asc((cols, rows): (usize, usize), (x, y): (f64, f64), cell: f64, more: &str, z: impl Fn(f64, f64) -> Option<f64>) -> String {
     let mut text = format!("ncols {cols}\nnrows {rows}\nxllcenter {:.3}\nyllcenter {:.3}\ncellsize {cell}\n{more}", EAST + x, NORTH + y);
     for r in (0..rows).rev() {
         for c in 0..cols {
@@ -45,12 +45,12 @@ fn text(grid: &str) -> Value {
     json!({"text": grid, "crs": 7791})
 }
 
-fn with(mut p: Value, more: Value) -> Value {
+pub(crate) fn with(mut p: Value, more: Value) -> Value {
     p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     p
 }
 
-fn ground<'s>(s: &'s Session, r: &Value) -> &'s Toposolid {
+pub(crate) fn ground<'s>(s: &'s Session, r: &Value) -> &'s Toposolid {
     match s.model.elements.get(r["id"].as_u64().unwrap()) {
         Some(Element::Toposolid(t)) => t,
         e => panic!("{e:?}"),
@@ -58,12 +58,12 @@ fn ground<'s>(s: &'s Session, r: &Value) -> &'s Toposolid {
 }
 
 /// The ground's height, metres on the map, `x` east and `y` north of the site; none where there is none.
-fn height(s: &mut Session, r: &Value, x: f64, y: f64) -> Option<f64> {
+pub(crate) fn height(s: &mut Session, r: &Value, x: f64, y: f64) -> Option<f64> {
     let [a, b, _] = s.model.site().to_internal([(EAST + x) * 1e3, (NORTH + y) * 1e3, 0.0]);
     run(s, "ground_at", json!({"at": [a, b], "id": r["id"]}))["points"][0]["z"].as_f64().map(|z| z / 1e3 + HIGH)
 }
 
-fn near(a: Option<f64>, b: f64) -> bool {
+pub(crate) fn near(a: Option<f64>, b: f64) -> bool {
     a.is_some_and(|a| (a - b).abs() < 1e-4)
 }
 
@@ -628,6 +628,7 @@ fn a_grid_is_read_from_a_file_only_where_a_session_may() {
     use crate::central::{Replica, folder::Folder};
     use crate::cowork::{Place, place};
     let grid = asc((3, 3), (0.0, 0.0), 5.0, "", |x, y| Some(plane(x, y)));
+    // A GeoTIFF is `file` too, which is refused by the parameter and not by what is in it.
     let file = json!({"file": write("terrain-fence", "g.asc", &grid), "crs": 7791});
     let command = crate::engine::find("toposolid_import").unwrap();
     assert_eq!(crate::engine::touches_files(command, &file), Some(crate::engine::Files::Read));

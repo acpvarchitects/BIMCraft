@@ -1527,9 +1527,11 @@ pub static ALL: &[Command] = &[
          in `units` (m by default); lines that aren't a point (a header, a comment) are left out. Or from placed drawing \
          `import` (a cadimport whose drawing has elevations: `elements` says which layers have them), its points, contours and \
          breaklines, of `layers` only when given: where the drawing is placed, at the heights it is drawn at, or, for a drawing made \
-         from a map file, at the map's less the site's. Or from an elevation grid (`file` or `text`: an ESRI ASCII grid, .asc): \
-         placed by its map system, `crs` (`EPSG:7792`), else what a .prj beside the file says, which must be the project's \
-         (`location`), its heights metres less the site's. Cells without a height are holes, `boundary` clips it, `step` takes one \
+         from a map file, at the map's less the site's. Or from an elevation grid (`file` or `text`: an ESRI ASCII grid, .asc; \
+         or `file`: a GeoTIFF of one band of heights, north up, uncompressed or with LZW or Deflate compression): \
+         placed by its map system, the one a GeoTIFF names, else `crs` (`EPSG:7792`), else what a .prj beside the file says, \
+         which must be the project's (`location`), its heights metres (a GeoTIFF's by the scale and the unit it gives) less the site's. \
+         Cells without a height are holes, `boundary` clips it, `step` takes one \
          cell in so many each way; it takes only those with type, level and name. A points file's `position`: center (the default: \
          its middle on `at`, the origin unless given, and its lowest point on `level`, its shape kept), origin (its coordinates \
          the project's, moved by `at`) or shared (its coordinates the site's, a survey's: it goes where the active location puts \

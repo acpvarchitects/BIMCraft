@@ -86,6 +86,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 ttf-parser = { version = "0.25", features = ["gvar-alloc"] }
 # Point clouds: LAZ, LAS compressed by LASzip, and COPC, read by the laz crate (Apache-2.0), without its `parallel` feature.
 laz = { version = "0.14", default-features = false }
+# Elevation rasters: a GeoTIFF's strips and tiles, decoded; no JPEG, fax, WebP or Zstandard.
+tiff = { version = "0.11.3", default-features = false, features = ["lzw", "deflate"] }
 
 # egui-winit gives the window an empty X11 WM_CLASS instance (`with_name(app_id, "")`), which
 # GNOME Shell matches to any launcher whose `StartupWMClass=` is empty (Remmina's Flatpak one is).

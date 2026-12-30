@@ -24,13 +24,14 @@ An agent sets up a site and brings its maps in by the skill
 - `gis/world_file.rs`: a picture's world file, and where it puts the picture (`WorldFile::place`), for `image` with `position`: shared.
 - `gis/grid.rs`: an ESRI ASCII grid (`Reader`: its `Header`, then its `Cells`), where it lies (`Frame`) and the ground its cells
   make (`Ground`), for `toposolid_import` (`site/import.rs`, `GridGround`).
+- `gis/geotiff.rs`: a GeoTIFF (`Reader`), its directories checked first (`Plan`), into the same `Header` and `Cells`.
 - `gis/check.rs`: a project's setup and its drawings held against rules, for `coordinates` with `check`.
 - `crs.rs`: `same_grid`, `geographic`, `on_wgs84`, `framed`, `is_wgs84` and `east_north`, which read EPSG's proj strings, and
   `wkt`, its well-known text.
 - `commands.rs`: `map_file` (a file to a drawing), `map_data` (its bytes, and those beside a .shp, read), `held_map` (one placed again) and `map_params`, called from `import_cad`.
   `read_dxf_file` doesn't know maps, so `title_block` and `reload_cad` still refuse one. `on_map` reads the files beside a picture for `image`.
 
-All of it is pure and offline: a map comes from a file. The tests are `gis_tests.rs`, and `gis_terrain_tests.rs` for terrain.
+All of it is pure and offline: a map comes from a file. The tests are `gis_tests.rs`, `gis_terrain_tests.rs` for terrain and `gis_geotiff_tests.rs` for GeoTIFFs.
 
 `import_osm` and `fetch_osm` with `context` draw OpenStreetMap's streets,
 railways, water and green through the same writer and the same line ([OSM import](osm-import.md#streets-rail-water-and-green)):
@@ -132,7 +133,8 @@ coordinates too, keeps the heights it is drawn at**: its file doesn't say what t
 
 ## An elevation grid
 
-`toposolid_import` makes ground of an ESRI ASCII grid, `file` or its `text`: the form most terrain models can be saved in.
+`toposolid_import` makes ground of an ESRI ASCII grid, `file` or its `text`: the form most terrain models can be saved in. A `file` may
+also be [a GeoTIFF](#a-geotiff), of which the rest of this holds but for what is said there.
 
 ```
 toposolid_import {"file": "terrain.asc", "crs": "EPSG:25832", "boundary": 100034, "step": 2}
@@ -173,6 +175,41 @@ on the ground as the model has it, against every cell read, those passed over to
 A file is up to 256 MB and is read a word at a time, only the cells round `boundary` kept: up to 16 million, over 10 km at most. A `file` is
 read where the command's others are: not on a central folder, in a dry run, by the assistant or by a Co-Work guest. A plugin needs
 the `files` permission. The .prj is only looked for beside a `file`.
+
+### A GeoTIFF
+
+The form geoportals publish terrain models in. It is known by its first four bytes, not by its name, and read by the public
+descriptions of TIFF 6.0 and BigTIFF, OGC's GeoTIFF standard (19-008r4) and the GDAL project's pages for its two tags. The `tiff` crate
+decodes its strips and tiles; `Plan` reads the directories before it and checks every size in them, and each strip or tile is given to it
+as a small file of its own (`Block`), whole.
+
+```
+toposolid_import {"file": "terrain.tif", "boundary": 100034}
+```
+
+- **What is read**: one band of 32-bit floating point or 16-bit whole numbers, in strips or tiles, uncompressed or with LZW or Deflate
+  compression, with the horizontal and the floating point predictor, which uncompressed numbers may not have. Anything else is refused by
+  its name, with what to save.
+- **Its place** is a cell size and a tie point (`ModelPixelScale`, `ModelTiepoint`), or a `ModelTransformation` that only scales and
+  shifts. Turned, sheared, upside down or not square, it is refused, and so is one with control points alone or a .tfw. A cell is an area
+  unless the file says `PixelIsPoint`: the two lie half a cell apart.
+- **Its map system** is the EPSG code its keys name. A `crs` or a .prj beside it that says another is refused, the same grid on another
+  frame too; one whose code only names the axes in the other order is the same. When the keys say none, `crs` or the .prj gives it, as for
+  an .asc; when they describe one of their own without a code, too, and a note says so. Whoever gives it, the unit the keys count in must
+  be the system's. Longitude and latitude are refused.
+- **Cells without a height** are those with exactly the file's NoData value (`GDAL_NODATA`, `nan` too), or, when it has none and its
+  numbers are metres as they are, -9999, with a note; in feet or scaled, -9999 is a height, with a note too. A number that isn't finite and isn't that value is refused, with its row and column. So is
+  a file that marks them by a mask, and one with images inside its raster's own (SubIFDs), which could be one.
+- **A strip or a tile the file leaves out**, both its place and its length 0, is made of its NoData value, so of holes; without one it is
+  made of zeros, scaled as any number, as GDAL has it. A note says which. With only one of the two 0 it is damaged.
+- **Heights**: the scale and the offset of GDAL's metadata are applied, and feet, when the vertical unit key says which or the system of
+  heights is one of EPSG's in feet (5702, 6360, 8228), are turned to metres, each with a note; `heights` in the reply says it too. A unit
+  only the metadata names, one there that isn't the keys', another unit and a scale in the file's place are refused. Another system of heights named without a unit is
+  read as metres, with a note to check it. Without any of these heights are metres, as an .asc's.
+- **Other images** in the file are passed over: overviews silently, others with a note. Directories that lead back to one another are
+  refused.
+- **Only the strips and tiles `boundary` lies on** are read, one at a time, so what is wrong in the rest isn't seen, and the file may be
+  of any size. They may be of 134 million cells and 256 MB of the file in all, each of 16 million cells, and 262,144 in the file.
 
 ## What is drawn
 
@@ -338,7 +375,7 @@ a slash, so a value can't add an entity.
 
 ## Not yet
 
-Elevation grids in the desktop's Create from Import, whose box sends what only a points file takes; GeoTIFF and other rasters.
+Elevation grids in the desktop's Create from Import, whose box sends what only a points file takes; other rasters than GeoTIFF, and a GeoTIFF's mask.
 Linking a map and reading it again; its attributes in `cad_query`; labels; conversion between projected systems; other formats
 (GeoPackage, a zipped Shapefile);
 map layers in 3D and in IFC, which imports aren't in either; a box for it in the desktop.

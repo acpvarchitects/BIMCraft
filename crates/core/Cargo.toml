@@ -37,6 +37,7 @@ laz = { workspace = true, optional = true }
 ttf-parser = { workspace = true }
 proj4rs = { workspace = true }
 crs-definitions = { workspace = true }
+tiff = { workspace = true }
 
 zip = { workspace = true }
 quick-xml = { version = "0.41", features = ["serialize"] }

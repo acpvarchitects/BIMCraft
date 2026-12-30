@@ -19,7 +19,7 @@ parameters.
 - Lengths and shared coordinates are millimetres, angles degrees. x is east, y north, z up.
 - A file is in other units: a map file's coordinates are in its map system's unit (metres for most, feet for some, degrees for
   longitude and latitude; `crs` in the reply of `coordinates` has the project's `unit`), and its heights are always read as metres.
-  When they are in feet, stop and have the file converted.
+  When they are in feet, stop and have the file converted; only a GeoTIFF that says so has them turned to metres, and `notes` tells.
 - Give absolute paths. The files are read on the machine BIMCraft runs on.
 - Give `script` `atomic` true: when a line fails nothing of it stays, so correct it and run it whole again. Without it the lines
   before the failing one stay done, and the reply does not give their ids.
@@ -176,18 +176,20 @@ landxml_import {"file": "/data/site/ground.xml", "position": "shared", "as": "to
 - `crs` is what the file says of its map system; it is never converted. When it is not the project's, or null, stop and ask.
 - `position` must be `shared`: the default puts the surface's middle on the origin and loses its place.
 
-**An elevation grid** (a terrain model as an ESRI ASCII grid, .asc), clipped to the site:
+**An elevation grid** (a terrain model as an ESRI ASCII grid, .asc, or a GeoTIFF, .tif), clipped to the site:
 
 ```bimcraft
 toposolid_import {"file": "/data/site/terrain.asc", "crs": "EPSG:25832", "boundary": [[-10000, -10000], [60000, -10000], [60000, 30000], [-10000, 30000]], "name": "Terrain model"}
 ```
 
-- The file never says its map system, and nothing is converted: a .prj beside it may, else give `crs` as its publisher states it.
+- An .asc never says its map system: a .prj beside it may, else give `crs` as its publisher states it. A GeoTIFF names its own, so leave
+  `crs` out; one that says another is refused. Nothing is converted.
 - `boundary` is in the project's own coordinates, or the id of a property line. Without one a large grid is thinned hard.
 - Read `grid` in the reply: `largest_error` is the most any cell read lies off the ground, mm. When it is too much for the drawing,
   take a smaller `boundary`. `step` 2 keeps every second cell each way, for ground lighter to work with.
 - Cells without a height are holes in the ground (`holes`), and `notes` says what else has none. Do not fill them in by hand.
-- A grid in another format (GeoTIFF) is not read: have it saved as .asc in a GIS program, in the project's map system.
+- A GeoTIFF is read when it is one band of heights with north up. One that is not is refused with what to
+  change. A grid in another format is not read. Have either saved again in a GIS program, in the project's map system.
 
 **Contours or height points in a map file**, whose heights are in its geometry (the reply's `elevations` counts them):
 

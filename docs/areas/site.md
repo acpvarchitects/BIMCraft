@@ -608,7 +608,7 @@ would fall to its level without one.
 cm, m, in or ft) or a CAD import's points, lines and polylines at their elevations (`layers` to pick some), through #454's
 surface: contours kept as edges and simplified within `simplify` mm, closed loops under `ignore_loops_under` m² left out,
 clipped to `boundary`, its outline the toposolid's. A toposolid takes up to `MAX_TOPO_POINTS` (19,000) points, as Revit's
-20,000; more are simplified to it. An ESRI ASCII grid (.asc) makes ground too, placed by its map system:
+20,000; more are simplified to it. An ESRI ASCII grid (.asc) or a GeoTIFF makes ground too, placed by its map system:
 [elevation grids](gis.md#an-elevation-grid).
 
 A points file is placed by `position` (`site/import.rs`, `place`), as Import CAD's Positioning: `center` (the default) puts

@@ -8,6 +8,7 @@ pub mod check;
 pub mod dbf;
 pub mod drawing;
 pub mod geojson;
+pub mod geotiff;
 pub mod grid;
 pub mod prj;
 pub mod shapefile;
