@@ -591,26 +591,56 @@ fn band(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>
     }
     Mesh { vertices, faces, closed: false }.checked()
 }
+/// How near each other, of the whole, a spline's place along a loft's profiles gives way to a corner's.
+const SAME_PLACE: f64 = 1e-6;
+
 /// The parameters every profile of a loft is sampled at: the union of each one's own (a polyline's corners, each of its spans
-/// cut into `cut`; a spline's [`spline::steps`] a span; a Bezier's 64; a circle's, an arc's or an ellipse's [`super::Conic::steps`]), so every corner is kept even where the profiles have
-/// different numbers of points; a closed loft's without its last, which is its first.
+/// cut into `cut`; a Bezier's 64; a circle's, an arc's or an ellipse's [`super::Conic::steps`]), so every corner is kept even where
+/// the profiles have different numbers of points; and the splines' [`spline::steps`] a span, where on the mean of them their
+/// spans fall. How many there are goes by the profiles' numbers of points alone, so a loft that flexes keeps its faces, and
+/// what is hosted on them. A closed loft's without its last, which is its first.
 fn correspondence(profiles: &[Curve], closed: bool, cut: usize) -> Result<Vec<f64>, String> {
-    let mut parameters = vec![0.];
+    // Apart: the parameters themselves, and the splines' by their spans, each as long as the next.
+    let (mut parameters, mut by_span) = (vec![0.], Vec::new());
+    let mut splines: Vec<Vec<f64>> = Vec::new();
+    let even = |n: usize| (1..=n).map(move |i| i as f64 / n as f64);
     for c in profiles {
         let spans = spline::spans(c.controls.len(), c.closed);
-        let n = if let Some(conic) = &c.conic {
-            conic.steps()
+        if let Some(conic) = &c.conic {
+            parameters.extend(even(conic.steps()));
         } else if c.bezier {
-            64
+            parameters.extend(even(64));
         } else if c.spline {
-            spans * spline::steps(spans, c.closed)
+            let origins: Vec<P3> = c.controls.iter().map(|f| f.origin).collect();
+            splines.push(spline::Spline::through(&origins, c.closed).at_points());
+            by_span.extend(even(spans * spline::steps(spans, c.closed)));
         } else {
-            spans * cut
-        };
-        parameters.extend((1..=n).map(|i| i as f64 / n as f64));
+            parameters.extend(even(spans * cut));
+        }
     }
-    parameters.sort_by(f64::total_cmp);
-    parameters.dedup_by(|a, b| (*a - *b).abs() < 1e-10);
+    parameters.push(1.);
+    let tidy = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 1e-10);
+    };
+    tidy(&mut parameters);
+    tidy(&mut by_span);
+    // Where a place counted by spans is along the splines, on the mean of them.
+    let along = |s: f64| {
+        let one = |at: &Vec<f64>| {
+            let q = s * at.len().saturating_sub(1) as f64;
+            let i = (q.floor() as usize).min(at.len().saturating_sub(2));
+            lerp1(at[i], at[i + 1], q - i as f64)
+        };
+        splines.iter().map(one).sum::<f64>() / splines.len().max(1) as f64
+    };
+    let corners = parameters.clone();
+    // A spline is smooth, so its places give way to a corner beside them.
+    parameters.extend(by_span.into_iter().map(along).filter(|t| {
+        let i = corners.partition_point(|c| c < t);
+        corners[i.saturating_sub(1)..(i + 1).min(corners.len())].iter().all(|c| (c - t).abs() > SAME_PLACE)
+    }));
+    tidy(&mut parameters);
     if closed {
         parameters.pop();
     }
@@ -618,6 +648,31 @@ fn correspondence(profiles: &[Curve], closed: bool, cut: usize) -> Result<Vec<f6
         return Err("Loft correspondence exceeds 256 samples per profile".into());
     }
     Ok(parameters)
+}
+/// A fraction `f` of the way from `a` to `b`.
+fn lerp1(a: f64, b: f64, f: f64) -> f64 {
+    a + (b - a) * f
+}
+/// How far apart a loft's profiles are, each from the next, as the splines across it are spaced: the mean of the distances
+/// between their points at the same place, read at even places along them, both ends of each straight span and three times a
+/// curved one. What Revit 2024 spaces a loft's profiles by (measured on lines, squares and splines through three points).
+pub(super) fn apart(profiles: &[Curve]) -> Vec<f64> {
+    let places = profiles
+        .iter()
+        .map(|c| {
+            // A circle, an arc or an ellipse by its quarters, or its ends.
+            let spans = if c.bezier { 1 } else { spline::spans(c.controls.len(), c.closed) };
+            spans * if c.bends() { 3 } else { 1 }
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let read = |c: &Curve| -> Vec<P3> {
+        let walk = c.walk();
+        (0..if c.closed { places } else { places + 1 }).map(|i| walk.point(i as f64 / places as f64)).collect()
+    };
+    let read: Vec<Vec<P3>> = profiles.iter().map(read).collect();
+    read.windows(2).map(|w| w[0].iter().zip(&w[1]).map(|(a, b)| norm(sub(*b, *a))).sum::<f64>() / w[0].len().max(1) as f64).collect()
 }
 /// Whether two rows of a loft, point for point, bound a cell whose corners don't lie in one plane (its middle more than
 /// [`WARP_TOL`] off the diagonal its two triangles fold along).
@@ -632,22 +687,23 @@ fn twisted(rows: &[Vec<P3>], closed: bool) -> bool {
     })
 }
 /// A loft's rows: its profiles' (`rows`), and `cut` - 1 more in each gap between two of them: straight from one profile's point
-/// to the next's, or, `smooth`, along the spline through all the profiles' points at that place.
-fn across(rows: &[Vec<P3>], cut: usize, smooth: bool) -> Vec<Vec<P3>> {
+/// to the next's, or, with `gaps` (how far apart the profiles are, [`apart`]), along the spline through all the profiles' points
+/// at that place.
+fn across(rows: &[Vec<P3>], cut: usize, gaps: Option<&[f64]>) -> Vec<Vec<P3>> {
     if cut <= 1 || rows.len() < 2 {
         return rows.to_vec();
     }
     let n = rows[0].len();
-    let columns: Vec<Vec<P3>> = (0..n).map(|i| rows.iter().map(|r| r[i]).collect()).collect();
+    let columns: Vec<spline::Spline> =
+        gaps.map(|gaps| (0..n).map(|i| spline::Spline::spaced(rows.iter().map(|r| r[i]).collect(), gaps)).collect()).unwrap_or_default();
     let mut out = Vec::with_capacity((rows.len() - 1) * cut + 1);
     for g in 0..rows.len() - 1 {
         for s in 0..cut {
             let f = s as f64 / cut as f64;
-            out.push(
-                (0..n)
-                    .map(|i| if smooth { spline::span(&columns[i], false, g, f).0 } else { lerp(rows[g][i], rows[g + 1][i], f) })
-                    .collect(),
-            );
+            out.push(match columns.as_slice() {
+                [] => (0..n).map(|i| lerp(rows[g][i], rows[g + 1][i], f)).collect(),
+                smooth => smooth.iter().map(|c| c.within(g, f).0).collect(),
+            });
         }
     }
     out.push(rows[rows.len() - 1].clone());
@@ -701,10 +757,9 @@ fn begun_together(profiles: &[Curve]) -> Vec<Curve> {
 }
 
 /// The surface or solid through `profiles` in order: each point of one joined to the point at the same place along the next
-/// (by the fraction of its spans, every profile's corners kept). Between profiles that are all splines, circles, arcs or
-/// ellipses, three or more, it runs along the spline through them, so a loft through them is smooth both ways; between others,
-/// straight. Where a cell between
-/// two profiles is twisted or a closed loft's end loop isn't flat, it is cut finer ([`WARP_STEPS`] each way, a loft through
+/// (by its parameter, every profile's corners kept). Through three profiles or more, of whatever lines they are, it runs along
+/// the spline through them, as Revit's, so it is smooth from one to the next; between two, straight. Where a cell between two
+/// profiles is twisted or a closed loft's end loop isn't flat, it is cut finer ([`WARP_STEPS`] each way, a loft through
 /// two straight lines then being the curved surface a four-point panel spans), its ends' faces the surfaces their four corners
 /// span ([`coons`]); a loft that can't be (an end loop without four corners) is built as before, its ends flat.
 pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
@@ -720,8 +775,9 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
     }
     let begun = begun_together(profiles);
     let profiles = begun.as_slice();
-    let sample =
-        |parameters: &[f64]| -> Vec<Vec<P3>> { profiles.iter().map(|c| parameters.iter().map(|t| c.point(*t)).collect()).collect() };
+    let sample = |parameters: &[f64]| -> Vec<Vec<P3>> {
+        profiles.iter().map(|c| c.walk()).map(|c| parameters.iter().map(|t| c.point(*t)).collect()).collect()
+    };
     let plain = correspondence(profiles, closed, 1)?;
     let rows = sample(&plain);
     let ends = [&profiles[0], &profiles[profiles.len() - 1]];
@@ -738,7 +794,7 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
 /// (where it runs smoothly [`SPLINE_STEPS`], or half as many, and half again, while the budget has no room for them); a closed one's ends are the faces its end loops span: cut finer, the
 /// surfaces their four corners span ([`coons`]); else flat.
 fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool, cut: usize) -> Result<Mesh, String> {
-    let smooth = profiles.len() >= 3 && profiles.iter().all(|c| c.spline || c.conic.is_some());
+    let smooth = profiles.len() >= 3;
     let fits = |between: usize| parameters.len() * (rows.len().saturating_sub(1) * between + 1) <= MAX_VERTICES;
     let mut between = if smooth { SPLINE_STEPS } else { cut.max(1) };
     while smooth && between > 1 && !fits(between) {
@@ -747,7 +803,8 @@ fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool
     if !fits(between) {
         return Err(BUDGET.into());
     }
-    let rows = across(rows, between, smooth);
+    let gaps = smooth.then(|| apart(profiles));
+    let rows = across(rows, between, gaps.as_deref());
     let (n, count) = (parameters.len(), rows.len());
     if n < 2 || count < 2 {
         return Err("A loft needs two profiles of two points each".into());

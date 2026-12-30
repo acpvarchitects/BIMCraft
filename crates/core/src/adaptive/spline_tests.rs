@@ -252,7 +252,7 @@ fn a_loft_between_two_open_splines_through_33_points_each_builds_through_their_s
     // A point hosted on the near one where one of its samples is drawn.
     let drawn = spline::samples(&row(0.).collect::<Vec<_>>(), false);
     let k = drawn.len() / 3;
-    let on = d.add_hosted_point("near", k as f64 / (drawn.len() - 1) as f64).unwrap();
+    let on = d.add_hosted_point("near", curve(&evaluated(&d), "near").marks()[k]).unwrap();
     // Built: eight pieces a span and the last point would sample each profile 257 times, more than a loft takes.
     let r = evaluated(&d);
     assert!(drawn.len() <= spline::MAX_SAMPLES, "{} samples", drawn.len());
@@ -263,5 +263,204 @@ fn a_loft_between_two_open_splines_through_33_points_each_builds_through_their_s
     assert_eq!(mesh.vertices.len(), 2 * drawn.len());
     for (v, p) in mesh.vertices.iter().zip(&drawn) {
         near(*v, *p, 1e-6);
+    }
+}
+
+/// Numbers three by three, as points.
+fn threes(of: &[f64]) -> Vec<P3> {
+    of.chunks(3).map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+#[test]
+fn a_spline_through_points_at_uneven_distances_is_revits() {
+    // Curves by points made in Revit 2024: their points, their length and where they are at each quarter of their parameter.
+    let measured: [(&[f64], f64, &[f64]); 5] = [
+        (
+            &[0., 0., 0., 1000., 500., 0., 4000., 0., 300.],
+            4273.484142,
+            &[931.75, 478.062, -1.828, 1909.0001, 637.416, 47.5626, 2931.75, 478.062, 148.172],
+        ),
+        (
+            &[0., 0., 0., 1000., 500., 0., 4000., 0., 300., 4500., 2000., 0.],
+            6528.789761,
+            &[1461.8982, 491.1512, 36.9896, 3103.4597, 95.0528, 222.1828, 4318.2914, 151.428, 296.2846],
+        ),
+        (
+            &[0., 0., 0., 1000., 0., 0., 2000., 1000., 0., 3000., 1000., 0.],
+            3541.460414,
+            &[882.5825, -70.0825, 0., 1500., 500., 0., 2117.4175, 1070.0825, 0.],
+        ),
+        (
+            &[0., 0., 0., 500., 800., 0., 3000., 700., 200., 3300., -900., 0., 7000., 0., 0.],
+            10856.101909,
+            &[1862.432, 1164.6394, 130.135, 3297.7737, -214.9676, 107.8244, 3499.824, -2107.0962, -253.0006],
+        ),
+        (
+            &[0., 0., 0., 1000., 300., 0., 1500., 2000., 500., 5000., 1500., 0., 5400., 1000., 0., 9000., 3000., 1000.],
+            13121.963308,
+            &[1475.9934, 1961.6271, 492.2751, 4260.8438, 2017.9548, 115.1144, 5960.3325, 120.0285, 241.0786],
+        ),
+    ];
+    for (through, length, quarters) in measured {
+        let through = threes(through);
+        let numbers: Vec<u32> = (1..).take(through.len()).collect();
+        let mut nodes = points(&through);
+        nodes.push(node("s", Operation::Spline { points: ids(&numbers), closed: false }));
+        let c = curve(&evaluated(&Definition { nodes, ..Definition::default() }), "s");
+        for (k, want) in threes(quarters).into_iter().enumerate() {
+            near(c.point((k + 1) as f64 / 4.), want, 1e-3);
+        }
+        // It runs through each of its points, and turns there without a kink.
+        for (t, p) in spline::Spline::through(&through, false).at_points().into_iter().zip(&through) {
+            near(c.point(t), *p, 1e-6);
+            if t > 0. && t < 1. {
+                let (a, b) = (c.tangent(t - 1e-9).unwrap(), c.tangent(t + 1e-9).unwrap());
+                assert!(dot(a, b) > 1. - 1e-9, "a kink at {p:?}");
+            }
+        }
+        let walk = c.walk();
+        let fine: Vec<P3> = (0..=20_000).map(|i| walk.point(i as f64 / 20_000.)).collect();
+        let long: f64 = fine.windows(2).map(|w| norm(sub(w[1], w[0]))).sum();
+        assert!((long - length).abs() < 1e-5 * length, "{long} mm long, {length} in Revit");
+        // Not normalized, its parameter is in mm of the distances between its points, as Revit's.
+        let apart: f64 = through.windows(2).map(|w| norm(sub(w[1], w[0]))).sum();
+        let at = CurveLocation { measurement: Measurement::NonNormalizedCurveParameter, value: Expr::Number(apart / 4.), from_end: false };
+        assert!((c.parameter(&at, &BTreeMap::new()).unwrap() - 0.25).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn a_length_along_a_spline_is_measured_from_its_start_whatever_the_distances_between_its_points() {
+    let at = [[0., 0., 0.], [1000., 500., 0.], [4000., 0., 300.]];
+    let mut nodes = points(&at);
+    nodes.push(node("s", Operation::Spline { points: ids(&[1, 2, 3]), closed: false }));
+    let c = curve(&evaluated(&Definition { nodes, ..Definition::default() }), "s");
+    let half = CurveLocation { measurement: Measurement::NormalizedSegmentLength, value: Expr::Number(0.5), from_end: false };
+    let t = c.parameter(&half, &BTreeMap::new()).unwrap();
+    let walk = c.walk();
+    let long = |a: f64, b: f64| -> f64 {
+        let at = |i: i32| walk.point(a + (b - a) * f64::from(i) / 5000.);
+        (0..5000).map(|i| norm(sub(at(i + 1), at(i)))).sum()
+    };
+    assert!((long(0., t) - long(t, 1.)).abs() < 1., "{} and {}", long(0., t), long(t, 1.));
+}
+
+#[test]
+fn a_closed_spline_bends_as_smoothly_at_its_first_point_as_at_the_others() {
+    let at = [[0., 0., 0.], [3000., 0., 0.], [3500., 1000., 200.], [0., 2500., 0.], [-400., 2000., 0.]];
+    let s = spline::Spline::through(&at, true);
+    // How its direction changes, by the same step either side of each point: as much before as after, so its bend goes on.
+    let h = 1e-4;
+    for t in s.at_points() {
+        let wrap = |t: f64| t.rem_euclid(1.);
+        let (a, b, c) = (s.at(wrap(t - h)).1, s.at(wrap(t)).1, s.at(wrap(t + h)).1);
+        assert!(norm(sub(sub(c, b), sub(b, a))) < 0.02 * norm(sub(c, a)).max(1e-9), "at {t}: {a:?} {b:?} {c:?}");
+    }
+    near(s.at(0.).0, at[0], 1e-9);
+    near(s.at(1.).0, at[0], 1e-9);
+}
+
+#[test]
+fn a_spline_being_drawn_with_a_point_twice_over_is_never_infinite() {
+    for at in [vec![], vec![[1., 2., 3.]], vec![[1., 2., 3.]; 2], vec![[0.; 3], [5., 0., 0.], [5., 0., 0.], [9., 9., 0.]], vec![[7.; 3]; 5]]
+    {
+        for closed in [false, true] {
+            let drawn = spline::samples(&at, closed);
+            assert!(drawn.iter().flatten().all(|v| v.is_finite()), "{at:?}, closed {closed}: {drawn:?}");
+        }
+    }
+}
+
+/// A loft through `profiles`, each a curve `of` makes through its points (`c0`, `c1`, …).
+fn lofted_through(profiles: &[&[P3]], of: impl Fn(Vec<String>) -> Operation) -> Evaluation {
+    let mut nodes = points(&profiles.concat());
+    let mut next = 1..;
+    let mut names = Vec::new();
+    for (k, p) in profiles.iter().enumerate() {
+        let numbers: Vec<u32> = next.by_ref().take(p.len()).collect();
+        nodes.push(node(&format!("c{k}"), of(ids(&numbers))));
+        names.push(chain::Chain::from(format!("c{k}")));
+    }
+    nodes.push(node("loft", Operation::Loft { profiles: names }));
+    evaluated(&Definition { nodes, ..Definition::default() })
+}
+
+fn area(mesh: &Mesh) -> f64 {
+    mesh.triangles().iter().map(|t| norm(cross(sub(t[1], t[0]), sub(t[2], t[0]))) / 2.).sum()
+}
+
+#[test]
+fn a_loft_through_three_profiles_of_straight_lines_is_smooth_as_revits() {
+    // Squares 1 m, 1.6 m and 0.6 m wide at 0, 1 and 4 m, lofted in Revit 2024: 8.234771 m³ and 24.456321 m².
+    let square = |r: f64, z: f64| [[-r, -r, z], [r, -r, z], [r, r, z], [-r, r, z]];
+    let (a, b, c) = (square(500., 0.), square(800., 1000.), square(300., 4000.));
+    let r = lofted_through(&[&a, &b, &c], |points| Operation::Polyline { points, closed: true });
+    let mesh = form(&r, "loft");
+    assert!(mesh.closed);
+    let volume = mesh.signed_volume() / 1e9;
+    assert!((volume / 8.234771384 - 1.).abs() < 0.003, "{volume} m³");
+    let skin = area(&mesh) / 1e6;
+    assert!((skin / 24.456321 - 1.).abs() < 0.002, "{skin} m²");
+    // It bulges past its widest profile, where a straight loft is never wider than it.
+    let widest = mesh.vertices.iter().map(|v| v[0]).fold(0., f64::max);
+    assert!((widest - 862.).abs() < 5., "{widest}");
+    // Its corners stay sharp, all the way along.
+    assert!(mesh.vertices.iter().filter(|v| (v[0] - v[1]).abs() < 1e-6 && v[0] > 0.).count() > 2 * spline::SPLINE_STEPS);
+
+    // Through three straight lines, a sheet of 8.510495 m² in Revit.
+    let line = |y: f64, z: f64| [[0., y, z], [2000., y, z]];
+    let (a, b, c) = (line(0., 0.), line(1000., 500.), line(4000., 0.));
+    let sheet = form(&lofted_through(&[&a, &b, &c], |points| Operation::Polyline { points, closed: false }), "loft");
+    let skin = area(&sheet) / 1e6;
+    assert!((skin / 8.510495 - 1.).abs() < 0.002, "{skin} m²");
+
+    // Between two it is still straight: 2.613333 m³ exactly.
+    let (a, b) = (square(500., 0.), square(300., 4000.));
+    let two = form(&lofted_through(&[&a, &b], |points| Operation::Polyline { points, closed: true }), "loft");
+    assert!((two.signed_volume() - 7.84e9 / 3.).abs() < 1., "{}", two.signed_volume());
+}
+
+#[test]
+fn a_loft_spaces_its_profiles_as_revit_does() {
+    // Three splines through points at uneven distances, the profiles 1 and 3 m apart. In Revit 2024 the loft's grid runs, a
+    // quarter of the way along each spline and by eighths across, through these.
+    let rows = [
+        [[0., 0., 0.], [500., 0., 300.], [3000., 0., 0.]],
+        [[0., 1000., 500.], [500., 1000., 900.], [3000., 1000., 500.]],
+        [[0., 4000., 0.], [500., 4000., 100.], [3000., 4000., 0.]],
+    ];
+    let r = lofted_through(&[&rows[0], &rows[1], &rows[2]], |points| Operation::Spline { points, closed: false });
+    let profiles: Vec<Curve> = (0..3).map(|k| curve(&r, &format!("c{k}"))).collect();
+    let gaps = geometry::apart(&profiles);
+    let quarter = spline::Spline::spaced(profiles.iter().map(|c| c.point(0.25)).collect(), &gaps);
+    let revit = threes(&[
+        671.2819, 0., 368.4263, 645.1494, 452.7616, 704.6316, 628.9191, 919.0199, 936.3817, 622.591, 1398.7749, 1063.6767, 626.1652,
+        1892.0265, 1086.5165, 639.6417, 2398.7749, 1004.9011, 663.0204, 2919.0199, 818.8306, 696.3013, 3452.7616, 528.305, 739.4845, 4000.,
+        133.3242,
+    ]);
+    for (k, want) in revit.into_iter().enumerate() {
+        near(quarter.at(k as f64 / 8.).0, want, 0.01);
+    }
+    let skin = area(&form(&r, "loft")) / 1e6;
+    assert!((skin / 14.085592 - 1.).abs() < 0.003, "{skin} m²");
+}
+
+#[test]
+fn a_loft_between_long_splines_spaced_differently_still_builds() {
+    // 64 points each, the far row's bunched towards one end.
+    let row = |y: f64, power: f64| -> Vec<P3> { (0..64).map(|k| [10_000. * (f64::from(k) / 63.).powf(power), y, 0.]).collect() };
+    let mesh = form(&lofted_through(&[&row(0., 1.), &row(1000., 1.5)], |points| Operation::Spline { points, closed: false }), "loft");
+    assert!((area(&mesh) / 1e6 - 10.).abs() < 1e-6, "{}", area(&mesh));
+}
+
+#[test]
+fn a_loft_through_splines_keeps_its_faces_when_its_points_move() {
+    let build = |middle: f64, far: f64| {
+        let (a, b) = ([[0., 0., 0.], [middle, 0., 300.], [3000., 0., 0.]], [[0., 1000., 0.], [far, 1000., 200.], [3000., 1000., 0.]]);
+        form(&lofted_through(&[&a, &b], |points| Operation::Spline { points, closed: false }), "loft")
+    };
+    let faces = build(1500., 1500.).faces;
+    for (middle, far) in [(400., 1500.), (2500., 700.), (900., 900.)] {
+        assert_eq!(build(middle, far).faces, faces, "a point hosted on it would let go");
     }
 }

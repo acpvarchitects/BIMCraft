@@ -156,7 +156,8 @@ pub enum Orientation {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Measurement {
-    /// The line's own parameter: mm along a straight line, 0 to the number of segments along a polyline, 0..1 on a Bezier.
+    /// The line's own parameter: mm along a straight line, mm of the straight distances between its points along a spline, 0 to
+    /// the number of segments along a polyline, 0..1 on a Bezier.
     NonNormalizedCurveParameter,
     /// That parameter as a fraction, 0..1.
     #[default]
@@ -651,48 +652,32 @@ impl Curve {
     fn origins(&self) -> Vec<P3> {
         self.controls.iter().map(|f| f.origin).collect()
     }
-    /// The span parameter `t` (0..1 over the whole curve) falls in, and how far along it.
-    fn locate(&self, t: f64) -> (usize, f64) {
-        let segments = self.spans().max(1);
-        let q = (t.clamp(0., 1.) * segments as f64).min(segments as f64);
-        let index = (q.floor() as usize).min(segments - 1);
-        (index, q - index as f64)
+    /// It fitted, to read many places along it: a spline is worked out from all its points, once.
+    pub(crate) fn walk(&self) -> Walk<'_> {
+        Walk { curve: self, spline: self.spline.then(|| spline::Spline::through(&self.origins(), self.closed)) }
     }
     pub fn point(&self, t: f64) -> P3 {
-        if let Some(c) = &self.conic {
-            return c.point(t);
-        }
-        if self.bezier {
-            let p = &self.controls;
-            let u = 1. - t;
-            return add(
-                add(mul(p[0].origin, u * u * u), mul(p[1].origin, 3. * u * u * t)),
-                add(mul(p[2].origin, 3. * u * t * t), mul(p[3].origin, t * t * t)),
-            );
-        }
-        let (index, f) = self.locate(t);
-        if self.spline {
-            return spline::span(&self.origins(), self.closed, index, f).0;
-        }
-        add(mul(self.controls[index].origin, 1. - f), mul(self.controls[(index + 1) % self.controls.len()].origin, f))
+        self.walk().point(t)
     }
     fn tangent(&self, t: f64) -> Result<P3, String> {
-        if let Some(c) = &self.conic {
-            return unit(c.tangent(t));
+        self.walk().tangent(t)
+    }
+    /// The parameters it is drawn and built with a point at, from 0 to 1 (a closed one's 1 its first point again).
+    pub(crate) fn marks(&self) -> Vec<f64> {
+        let even = |n: usize| (0..=n).map(|i| i as f64 / n as f64).collect();
+        match &self.conic {
+            Some(c) => even(c.steps()),
+            None if self.bezier => even(64),
+            None if self.spline => spline::Spline::through(&self.origins(), self.closed).marks(spline::steps(self.spans(), self.closed)),
+            None => even(self.spans().max(1)),
         }
-        if self.bezier {
-            let p = &self.controls;
-            let u = 1. - t;
-            return unit(add(
-                add(mul(sub(p[1].origin, p[0].origin), 3. * u * u), mul(sub(p[2].origin, p[1].origin), 6. * u * t)),
-                mul(sub(p[3].origin, p[2].origin), 3. * t * t),
-            ));
+    }
+    /// The parameter a fraction `f` of the way along piece `piece` of it as it is drawn ([`Curve::samples`]).
+    fn drawn_at(marks: &[f64], piece: usize, f: f64) -> f64 {
+        match (marks.get(piece), marks.get(piece + 1)) {
+            (Some(a), Some(b)) => a + (b - a) * f,
+            _ => 1.,
         }
-        let (i, f) = self.locate(t);
-        if self.spline {
-            return unit(spline::span(&self.origins(), self.closed, i, f).1);
-        }
-        unit(sub(self.controls[(i + 1) % self.controls.len()].origin, self.controls[i].origin))
     }
     /// Where a sweep's profile stands along it, and the up there: a polyline's controls and their Z; any other curve's
     /// points as they are drawn, the up turned from one control's Z to the next's.
@@ -700,18 +685,12 @@ impl Curve {
         if !self.bends() {
             return Ok(self.controls.iter().map(|f| (f.origin, f.z)).collect());
         }
-        let steps = match &self.conic {
-            Some(c) => c.steps(),
-            None if self.bezier => 64,
-            None => self.spans() * spline::steps(self.spans(), self.closed),
-        };
-        let count = if self.closed { steps } else { steps + 1 };
-        (0..count)
-            .map(|k| {
-                let t = k as f64 / steps as f64;
-                Ok((self.point(t), self.normals(t)?.0))
-            })
-            .collect()
+        let mut marks = self.marks();
+        if self.closed {
+            marks.pop();
+        }
+        let walk = self.walk();
+        marks.into_iter().map(|t| Ok((walk.point(t), walk.normals(t)?.0))).collect()
     }
     /// Its two ends and the ways it leaves them, for Tab's chain of lines ([`crate::chain`]); none for a closed one, which has no
     /// free ends.
@@ -727,16 +706,7 @@ impl Curve {
         Some(crate::chain::ChainEnds { a, b, ta: self.tangent(0.).ok()?, tb: mul(self.tangent(1.).ok()?, -1.), closed: false })
     }
     fn normals(&self, t: f64) -> Result<(P3, P3, bool), String> {
-        let (a, b, f) = if self.bezier {
-            (self.controls[0], self.controls[3], t)
-        } else {
-            let n = if self.closed { self.controls.len() } else { self.controls.len() - 1 };
-            let q = t * n as f64;
-            let i = (q.floor() as usize).min(n - 1);
-            (self.controls[i], self.controls[(i + 1) % self.controls.len()], q - i as f64)
-        };
-        let (z, fallback) = frame::interpolate_normal(a.z, b.z, f)?;
-        Ok((z, add(mul(a.x, 1. - f), mul(b.x, f)), fallback))
+        self.walk().normals(t)
     }
     pub fn samples(&self) -> Vec<P3> {
         if let Some(c) = &self.conic {
@@ -776,12 +746,14 @@ impl Curve {
                 return Ok(flip(value));
             }
             Measurement::NonNormalizedCurveParameter => {
-                // A straight line's parameter runs along it in mm, a polyline's over its segments, a Bezier's 0..1, and
-                // a circle's, an arc's or an ellipse's the radians turned.
+                // A straight line's parameter runs along it in mm, a spline's over the distances between its points in mm, a
+                // polyline's over its segments, a Bezier's 0..1, and a circle's, an arc's or an ellipse's the radians turned.
                 let domain = if let Some(c) = &self.conic {
                     c.sweep
                 } else if self.bezier {
                     1.
+                } else if self.spline {
+                    spline::Spline::through(&self.origins(), self.closed).total()
                 } else if self.controls.len() == 2 && !self.closed {
                     norm(sub(self.controls[1].origin, self.controls[0].origin))
                 } else if self.closed {
@@ -799,8 +771,9 @@ impl Curve {
                     return Err("A chord length is not negative".into());
                 }
                 // The first place, from the end measured from, that far away in a straight line.
-                let start = self.point(flip(0.));
-                let chord = |t: f64| norm(sub(self.point(flip(t)), start));
+                let walk = self.walk();
+                let start = walk.point(flip(0.));
+                let chord = |t: f64| norm(sub(walk.point(flip(t)), start));
                 const STEPS: usize = 1024;
                 let mut previous = 0.;
                 for i in 1..=STEPS {
@@ -829,24 +802,27 @@ impl Curve {
             }
             Measurement::SegmentLength | Measurement::NormalizedSegmentLength => {}
         }
-        let n = if let Some(c) = &self.conic {
+        // Where it is measured, along a fine polyline: a straight line and a polyline from corner to corner.
+        let even = |n: usize| (0..=n).map(|i| i as f64 / n as f64).collect::<Vec<f64>>();
+        let marks = if let Some(c) = &self.conic {
             // Round a circle or an arc the parameter runs as the length does; an ellipse is measured along a fine polyline.
             if let Some(r) = c.radius() {
                 let total = r * c.sweep;
                 return self.along(value, total, location).map(|d| (d / total).clamp(0., 1.));
             }
-            2048
+            even(2048)
         } else if self.bezier {
-            256
+            even(256)
         } else if self.spline {
-            // A spline's spans are curved: measured along a fine polyline of each.
-            self.spans().max(1) * 32
+            spline::Spline::through(&self.origins(), self.closed).marks(32)
         } else {
-            self.spans().max(1)
+            even(self.spans().max(1))
         };
+        let n = marks.len() - 1;
+        let walk = self.walk();
         let mut lengths = vec![0.];
         for i in 1..=n {
-            lengths.push(lengths[i - 1] + norm(sub(self.point(i as f64 / n as f64), self.point((i - 1) as f64 / n as f64))));
+            lengths.push(lengths[i - 1] + norm(sub(walk.point(marks[i]), walk.point(marks[i - 1]))));
         }
         let total = lengths[n];
         if total < EPS {
@@ -855,7 +831,82 @@ impl Curve {
         let distance = self.along(value, total, location)?;
         let i = (1..=n).find(|i| lengths[*i] >= distance).unwrap_or(n);
         let span = lengths[i] - lengths[i - 1];
-        Ok(((i - 1) as f64 + if span < EPS { 0. } else { (distance - lengths[i - 1]) / span }) / n as f64)
+        Ok(Self::drawn_at(&marks, i - 1, if span < EPS { 0. } else { (distance - lengths[i - 1]) / span }))
+    }
+}
+/// A curve being read at one place after another ([`Curve::walk`]).
+pub(crate) struct Walk<'a> {
+    curve: &'a Curve,
+    spline: Option<spline::Spline>,
+}
+impl Walk<'_> {
+    /// The span parameter `t` (0..1 over the whole curve) falls in, and how far along it.
+    fn locate(&self, t: f64) -> (usize, f64) {
+        if let Some(s) = &self.spline {
+            return s.locate(t);
+        }
+        let segments = self.curve.spans().max(1);
+        let q = (t.clamp(0., 1.) * segments as f64).min(segments as f64);
+        let index = (q.floor() as usize).min(segments - 1);
+        (index, q - index as f64)
+    }
+    pub(crate) fn point(&self, t: f64) -> P3 {
+        let c = self.curve;
+        if let Some(conic) = &c.conic {
+            return conic.point(t);
+        }
+        if let Some(s) = &self.spline {
+            return s.at(t).0;
+        }
+        let p = &c.controls;
+        if c.bezier {
+            let u = 1. - t;
+            return add(
+                add(mul(p[0].origin, u * u * u), mul(p[1].origin, 3. * u * u * t)),
+                add(mul(p[2].origin, 3. * u * t * t), mul(p[3].origin, t * t * t)),
+            );
+        }
+        let (i, f) = self.locate(t);
+        add(mul(p[i].origin, 1. - f), mul(p[(i + 1) % p.len()].origin, f))
+    }
+    fn tangent(&self, t: f64) -> Result<P3, String> {
+        let c = self.curve;
+        if let Some(conic) = &c.conic {
+            return unit(conic.tangent(t));
+        }
+        if let Some(s) = &self.spline {
+            return unit(s.at(t).1);
+        }
+        let p = &c.controls;
+        if c.bezier {
+            let u = 1. - t;
+            return unit(add(
+                add(mul(sub(p[1].origin, p[0].origin), 3. * u * u), mul(sub(p[2].origin, p[1].origin), 6. * u * t)),
+                mul(sub(p[3].origin, p[2].origin), 3. * t * t),
+            ));
+        }
+        let (i, _) = self.locate(t);
+        unit(sub(p[(i + 1) % p.len()].origin, p[i].origin))
+    }
+    /// The up along it at `t`, turned from one control's Z to the next's; the X between theirs; and whether the two ups were
+    /// opposite, so that it had to be chosen.
+    fn normals(&self, t: f64) -> Result<(P3, P3, bool), String> {
+        let c = self.curve;
+        let (a, b, f) = if c.bezier {
+            (c.controls[0], c.controls[3], t)
+        } else {
+            let (i, f) = if self.spline.is_some() {
+                self.locate(t)
+            } else {
+                let n = if c.closed { c.controls.len() } else { c.controls.len() - 1 };
+                let q = t * n as f64;
+                let i = (q.floor() as usize).min(n - 1);
+                (i, q - i as f64)
+            };
+            (c.controls[i], c.controls[(i + 1) % c.controls.len()], f)
+        };
+        let (z, fallback) = frame::interpolate_normal(a.z, b.z, f)?;
+        Ok((z, add(mul(a.x, 1. - f), mul(b.x, f)), fallback))
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
