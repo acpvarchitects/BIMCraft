@@ -194,8 +194,8 @@ msgstr ""
 msgid "Cut to Clipboard"
 msgstr "Wytnij do schowka"
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "DN"
 msgstr "W DÓŁ"
 
@@ -821,7 +821,7 @@ msgstr "Wklej"
 msgid "Patch Panel"
 msgstr "Panel krosowy"
 
-#: crates/core/src/site/path.rs:664
+#: crates/core/src/site/path.rs:659
 msgid "Path"
 msgstr ""
 
@@ -1214,7 +1214,7 @@ msgstr "Stół"
 msgid "Tee"
 msgstr "Trójnik"
 
-#: crates/core/src/site/path.rs:841
+#: crates/core/src/site/path.rs:836
 msgid "Terrace"
 msgstr ""
 
@@ -1282,8 +1282,8 @@ msgstr "Prąd wyzwalania"
 msgid "Type"
 msgstr "Typ"
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "UP"
 msgstr "W GÓRĘ"
 

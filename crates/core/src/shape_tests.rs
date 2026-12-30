@@ -1203,3 +1203,24 @@ fn a_shapes_folding_lines_are_its_creases_no_split_line_makes_and_they_can_be_pi
     ends.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(ends, [P2(4000.0, 3000.0), P2(8000.0, 0.0)]);
 }
+
+#[test]
+fn a_point_added_in_a_thin_facet_keeps_the_height_it_has() {
+    let mut s = Session::new();
+    let f = run(&mut s, "floor", json!({"boundary": [[0, 0], [6000, 0], [6000, 2000], [0, 2000], [0, 1.5]]}))["id"].as_u64().unwrap();
+    run(&mut s, "add_split_line", json!({"id": f, "a": [0, 1.5], "b": [6000, 0]}));
+    run(&mut s, "add_point", json!({"id": f, "at": [0, 0], "z": 3000}));
+    // In the facet, beside it, and on the floor's own edge, which is the facet's.
+    for (at, z) in [([100.0, 1.1], 750.0), ([100.0, 1.6], 0.0), ([3000.0, 0.0], 1500.0)] {
+        let floor = s.model.elements.values().find_map(|e| if let crate::model::Element::Floor(f) = e { Some(f) } else { None }).unwrap();
+        let read = s.model.shape_height(floor, P2(at[0], at[1]));
+        assert!((read - z).abs() < 0.01, "{at:?}: {read}");
+    }
+    // A point added with no height takes the one the top has.
+    for (at, z) in [([100.0, 1.1], 750.0), ([3000.0, 0.0], 1500.0)] {
+        run(&mut s, "add_point", json!({"id": f, "at": at}));
+        let floor = s.model.elements.values().find_map(|e| if let crate::model::Element::Floor(f) = e { Some(f) } else { None }).unwrap();
+        let put = floor.shape.points.iter().find(|p| p.at == P2(at[0], at[1])).unwrap();
+        assert!((put.z - z).abs() < 0.01, "{at:?}: {}", put.z);
+    }
+}

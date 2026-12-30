@@ -11197,8 +11197,7 @@ impl Model {
             return 0.0;
         }
         let top = self.floor_top(f);
-        let near = |r: &[P2]| geom::contains(r, q) || geom::ring_edges(r).any(|(a, b)| geom::dist_to_segment(q, a, b) <= TOL);
-        self.floor_faces(f).iter().find(|(r, _)| near(r)).map_or(0.0, |(_, plane)| plane.at(q) - top.at(q))
+        crate::site::ground::first(&self.floor_faces(f), q).map_or(0.0, |(_, z)| z - top.at(q))
     }
 
     /// A shaped floor's points with the heights shape editing labels them with in plan: each above (negative, below) the
@@ -12713,20 +12712,22 @@ impl Model {
     }
 
     /// The plane of floor or roof `id`'s top over plan point `q`: of the piece over it, or within a millimetre of one.
+    /// It tells how the top slopes there; how high the ground stands at `q`, beside a piece too, is [`Ground::at`]'s.
+    ///
+    /// [`Ground::at`]: crate::site::ground::Ground::at
     pub fn top_plane_at(&self, id: impl Key, q: P2) -> Option<walls::Plane> {
         let near = |r: &[P2]| geom::contains(r, q) || geom::ring_edges(r).any(|(a, b)| geom::dist_to_segment(q, a, b) <= TOL);
         match self.elements.get(id)? {
             Element::Floor(f) => self.floor_faces(f).into_iter().find(|(r, _)| near(r)).map(|(_, p)| p),
             Element::Roof(r) => self.roof_prisms(r).into_iter().find(|(ring, ..)| near(ring)).map(|(_, _, top)| top),
             // The ground there: the toposolid's own facet, or its sub-division's, the highest where two meet.
-            Element::Toposolid(t) => crate::site::cutfill::ground(self, t)
-                .into_iter()
-                .filter(|(r, _)| near(r))
-                .map(|(_, p)| p)
-                .max_by(|a, b| a.at(q).total_cmp(&b.at(q))),
+            Element::Toposolid(t) => {
+                let tops = crate::site::cutfill::tops(self, t);
+                crate::site::ground::highest_of(&tops, q).map(|((_, plane), _)| *plane)
+            }
             Element::Toposurface(t) => {
                 let kept = self.toposurface_kept(t);
-                kept.index.piece(&kept.pieces, q).map(|(_, plane)| *plane)
+                kept.index.at(&kept.pieces, q).map(|((_, plane), _)| *plane)
             }
             _ => None,
         }

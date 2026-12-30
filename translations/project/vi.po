@@ -194,8 +194,8 @@ msgstr ""
 msgid "Cut to Clipboard"
 msgstr "Cắt vào khay nhớ tạm"
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "DN"
 msgstr "XUỐNG"
 
@@ -821,7 +821,7 @@ msgstr "Dán"
 msgid "Patch Panel"
 msgstr "Patch panel"
 
-#: crates/core/src/site/path.rs:664
+#: crates/core/src/site/path.rs:659
 msgid "Path"
 msgstr ""
 
@@ -1214,7 +1214,7 @@ msgstr "Bàn"
 msgid "Tee"
 msgstr "Tê"
 
-#: crates/core/src/site/path.rs:841
+#: crates/core/src/site/path.rs:836
 msgid "Terrace"
 msgstr ""
 
@@ -1282,8 +1282,8 @@ msgstr "Dòng cắt (AT)"
 msgid "Type"
 msgstr "Kiểu"
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "UP"
 msgstr "LÊN"
 

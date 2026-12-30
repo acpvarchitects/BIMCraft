@@ -2230,6 +2230,33 @@ fn a_section_through_a_hump_draws_its_profile_and_layers() {
 }
 
 #[test]
+fn a_section_along_a_thin_facet_lays_its_layers_under_that_facet() {
+    let mut s = plain();
+    run(&mut s, "material", json!({"name": "Topsoil", "color": [120, 90, 60]}));
+    two_layers(&mut s, "Topsoil", "Concrete");
+    // A facet along the ground's edge, 1.5 mm wide at one end and 3 m up there, the ground level behind it.
+    let edge = json!([[0, 0], [6000, 0], [6000, 2000], [0, 2000], [0, 1.5]]);
+    let points = json!([[0, 0, 3000], [6000, 0, 0], [6000, 2000, 0], [0, 2000, 0], [0, 1.5, 0]]);
+    let ground = id(&run(&mut s, "toposolid", json!({"boundary": edge, "points": points, "type": "Two"})));
+    // Westward, it is read 0.013 mm to the south of its line: 0.007 mm in from the edge, and well in.
+    for y in [0.007, 0.1] {
+        let sec = id(&run(&mut s, "section", json!({"start": [7000, y + 0.013], "end": [-1000, y + 0.013]})));
+        let view = crate::render::section_fit(&s.model, sec, 1600, 800);
+        let d = crate::render::section(&s.model, sec, view);
+        let seams = lines_of(&d, ground, crate::render::Part::Pattern);
+        let top = |x: f64| 3000.0 * (1.0 - x / 6000.0 - y / 1.5);
+        for x in [1000.0, 3000.0, 4500.0] {
+            let want = view.px(P2(7000.0 - x, top(x) - 100.0));
+            let on = seams.iter().flat_map(|l| l.windows(2)).any(|w| {
+                let (a, b) = if w[0].0 <= w[1].0 { (w[0], w[1]) } else { (w[1], w[0]) };
+                (a.0..=b.0).contains(&want.0) && (a.1 + (b.1 - a.1) * (want.0 - a.0) / (b.0 - a.0).max(1e-3) - want.1).abs() <= 1.0
+            });
+            assert!(on, "{y} {x}: {want:?} on none of {seams:?}");
+        }
+    }
+}
+
+#[test]
 fn a_section_draws_fill_under_a_floor_in_the_structural_layers() {
     let mut s = plain();
     // A finish of 100 over two structural layers of 200: the fill under the floor, 500 deep, is the two, the seam between

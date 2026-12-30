@@ -7543,8 +7543,8 @@ msgstr "Válec"
 msgid "Cyrillic Upper"
 msgstr ""
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "DN"
 msgstr "DOLŮ"
 
@@ -19113,7 +19113,7 @@ msgid "Patch Panels"
 msgstr "Propojovací panely"
 
 #: crates/core/src/commands.rs:1431
-#: crates/core/src/site/path.rs:664
+#: crates/core/src/site/path.rs:659
 #: crates/ui-egui/src/editor/extrusion.rs:214
 #: crates/ui-egui/src/editor/types_dialog.rs:604
 #: crates/ui-rune/src/discipline/linkset.rs:134
@@ -26848,7 +26848,7 @@ msgid "Temporary dimension {}"
 msgstr "Dočasná kóta {}"
 
 #: crates/core/src/commands.rs:1483
-#: crates/core/src/site/path.rs:841
+#: crates/core/src/site/path.rs:836
 msgid "Terrace"
 msgstr ""
 
@@ -29831,8 +29831,8 @@ msgstr ""
 msgid "Typical Panel"
 msgstr ""
 
-#: crates/core/src/render.rs:8712
-#: crates/core/src/render.rs:9228
+#: crates/core/src/render.rs:8714
+#: crates/core/src/render.rs:9230
 msgid "UP"
 msgstr "NAHORU"
 

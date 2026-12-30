@@ -375,12 +375,7 @@ pub fn stretches(m: &Model, t: &Toposolid) -> Vec<Stretch> {
     }
     // The path's top along its edge: the piece of it there, or the ground beside it where the edge is the outline's.
     let own = topo::top(m, t);
-    let height = |q: P2| {
-        own.iter()
-            .filter(|(ring, _)| crate::site::ground::in_convex(ring, q))
-            .map(|(_, plane)| plane.at(q))
-            .fold(None, |best: Option<f64>, z| Some(best.map_or(z, |b| b.max(z))))
-    };
+    let height = |q: P2| crate::site::ground::highest(own.iter().map(|piece| ((), piece)), q).map(|(_, z, _)| z);
     // Where curbs stop: the other sub-divisions of the same toposolid (a crossing path, a paved area).
     let others: Vec<&Toposolid> = topo::subdivisions_of(m, host).into_iter().filter(|x| !std::ptr::eq(*x, t) && *x != t).collect();
     let stops = |q: P2| others.iter().any(|o| geom::contains(&o.boundary, q));

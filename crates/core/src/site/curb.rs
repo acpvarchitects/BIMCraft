@@ -41,12 +41,7 @@ fn host(c: &str, m: &Model, id: Id) -> Result<Host, String> {
 impl Host {
     /// How high its top is at `q`, a point of its outline: of the piece `q` is in or on, the highest where pieces meet.
     fn height(&self, q: P2) -> Option<f64> {
-        let near = |ring: &[P2]| geom::contains(ring, q) || geom::ring_edges(ring).any(|(a, b)| geom::dist_to_segment(q, a, b) <= TOL);
-        self.top
-            .iter()
-            .filter(|(ring, _)| near(ring))
-            .map(|(_, plane)| plane.at(q))
-            .fold(None, |best: Option<f64>, z| Some(best.map_or(z, |b| b.max(z))))
+        crate::site::ground::highest(self.top.iter().map(|piece| ((), piece)), q).map(|(_, z, _)| z)
     }
 
     /// Where along edge a–b (0 to 1) its top may change slope: where the edge meets an edge of a piece of the top.
@@ -295,4 +290,26 @@ pub fn on_edge(m: &Model, id: Id, edge: usize) -> Vec<Id> {
     let Ok(h) = host("curb", m, id) else { return Vec::new() };
     let n = h.ring.len();
     along(m, h.ring[edge % n], h.ring[(edge + 1) % n])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hairline_piece_along_the_edge_holds_no_curb_over_a_dip() {
+        // Three corners of an edge all but in line, the middle one 3 m down, the ground falling to it from either side: the
+        // hairline triangle between them runs straight over the dip.
+        let corners = [[0.0, 0.0, 0.0], [5000.0, 0.01, -3000.0], [10_000.0, 0.0, 0.0], [5000.0, 9000.0, -3000.0]];
+        let piece = |i: [usize; 3]| {
+            let tri = i.map(|k| corners[k]);
+            (tri.iter().map(|p| P2(p[0], p[1])).collect::<Vec<P2>>(), Plane::of(&tri).expect("no upright piece"))
+        };
+        let ring = corners.iter().map(|p| P2(p[0], p[1])).collect();
+        let h = Host { ring, level: Default::default(), top: vec![piece([0, 2, 1]), piece([0, 1, 3]), piece([1, 2, 3])] };
+        for (x, z) in [(0.0, 0.0), (2500.0, -1500.0), (5000.0, -3000.0), (10_000.0, 0.0)] {
+            let got = h.height(P2(x, 0.0));
+            assert!(got.is_some_and(|got| (got - z).abs() < 0.1), "{x}: {got:?}, not {z}");
+        }
+    }
 }

@@ -15,7 +15,7 @@ use crate::engine::Session;
 use crate::geom::P2;
 use crate::ids::Guid;
 use crate::model::{Element, Id, MAX_COORD, MAX_POINTS, Model};
-use crate::site::ground::{Ground, toposolid_opt};
+use crate::site::ground::{Ground, nearest, toposolid_opt};
 
 /// The most level runs one retaining wall has, the shortest a run is, mm, and how close the ground is read beside one.
 pub const MAX_RUNS: usize = 500;
@@ -70,11 +70,11 @@ pub fn under(ground: &Ground, a: P2, b: P2) -> Result<Line, P2> {
     let mut out: Line = Vec::new();
     for w in ground.breaks(a, b).windows(2) {
         let (Some(s0), Some(s1)) = (w.first().copied(), w.get(1).copied()) else { continue };
-        // One plane holds between two breaks: the one under the stretch's middle, read out to its ends.
+        // One piece holds between two breaks: the one under the stretch's middle, read out to its ends, at its edge where the
+        // line runs a hair beside it.
         let mid = at((s0 + s1) / 2.0);
-        let (_, _, plane) = ground.at(mid).ok_or(mid)?;
-        out.push((s0, hundredth(plane.at(at(s0)))));
-        out.push((s1, hundredth(plane.at(at(s1)))));
+        let (_, (ring, plane), _) = ground.piece(mid).ok_or(mid)?;
+        out.extend([s0, s1].map(|s| (s, hundredth(plane.at(nearest(ring, at(s)))))));
     }
     Ok(tidy(out))
 }

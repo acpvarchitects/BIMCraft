@@ -7988,10 +7988,12 @@ fn ground_layers(d: &mut Drawing, m: &Model, t: &crate::model::Toposolid, rings:
         }
         let plan = |s: f64| start + u * s;
         let mid = plan((s0 + s1) / 2.0);
-        let Some((_, plane)) = tops.iter().find(|(ring, _)| crate::site::ground::in_convex(ring, mid)) else { continue };
+        let Some(((ring, plane), _)) = crate::site::ground::first(&tops, mid) else { continue };
+        // Beside the piece by a hair, it is read at its edge.
+        let aside = crate::site::ground::nearest(ring, mid) - mid;
         // The top, and where each layer starts under it, at each end of the piece: straight between them.
         let ends = [s0, s1].map(|s| {
-            let top = plane.at(plan(s)) + lift;
+            let top = plane.at(plan(s) + aside) + lift;
             let depth = level.map_or(total, |under| (top - under.at(plan(s))).max(total));
             let down = Variable::bounds(variable, layers, depth);
             (top, down)
