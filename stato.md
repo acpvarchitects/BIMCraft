@@ -5,7 +5,7 @@ alle adattive). Cerchio ed ellisse stanno attorno a un punto, nel suo piano, e l
 legano a un parametro con «=». L'arco passa per tre punti, quindi resta attaccato alle linee disegnate dai suoi estremi. Estrusione,
 Patch, Loft, Sweep, Revolve e Swept Blend li prendono come profili; un punto si appoggia sulla curva vera.
 Prova: 244 test `adaptive` del core e 19 di `adaptive_draw` nella finestra passano (2026-12-30); una revisione a contesto pulito ha trovato 13
-difetti, corretti. Clippy, cataloghi e gruppi larghi di test: non ancora eseguiti su questo commit.
+difetti, corretti. Clippy pulito su `434ab05a8`; cataloghi aggiornati, nessuna traduzione persa.
 **Formato:** resta 21, come per le spline: una versione precedente rifiuta una famiglia che ne contiene uno. Nessuna parola nuova.
 **Aperto:** Spline, Pick Lines e Pick Faces restano grigi. Tutto **da provare** nel programma.
 
