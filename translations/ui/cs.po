@@ -2346,11 +2346,11 @@ msgstr ""
 msgid "At the start and end"
 msgstr ""
 
-#: crates/core/src/model.rs:5748
+#: crates/core/src/model.rs:5751
 msgid "At wall centre line"
 msgstr "V ose stěny"
 
-#: crates/core/src/model.rs:5749
+#: crates/core/src/model.rs:5752
 msgid "At wall finish"
 msgstr "Na povrchové úpravě stěny"
 
@@ -3035,7 +3035,7 @@ msgstr ""
 msgid "Branch Panel"
 msgstr ""
 
-#: crates/core/src/model.rs:6666
+#: crates/core/src/model.rs:6669
 msgid "Brick"
 msgstr "Cihla"
 
@@ -3051,7 +3051,7 @@ msgstr ""
 msgid "Bring in renamed"
 msgstr ""
 
-#: crates/core/src/model.rs:7592
+#: crates/core/src/model.rs:7595
 msgid "Bringing the project up to date"
 msgstr ""
 
@@ -3780,7 +3780,7 @@ msgstr ""
 msgid "Centreline"
 msgstr ""
 
-#: crates/core/src/model.rs:6674
+#: crates/core/src/model.rs:6677
 msgid "Ceramic tile"
 msgstr "Keramická dlažba"
 
@@ -5538,7 +5538,7 @@ msgstr "Koncepční objem"
 msgid "Concrete"
 msgstr "Beton"
 
-#: crates/core/src/model.rs:6668
+#: crates/core/src/model.rs:6671
 msgid "Concrete block"
 msgstr "Betonová tvárnice"
 
@@ -5860,7 +5860,7 @@ msgstr ""
 msgid "Copies the file into the same folder, so each project has its own. It takes {} more on the disk."
 msgstr ""
 
-#: crates/core/src/model.rs:6682
+#: crates/core/src/model.rs:6685
 msgid "Copper"
 msgstr "Měď"
 
@@ -5997,15 +5997,15 @@ msgstr ""
 msgid "Core"
 msgstr ""
 
-#: crates/core/src/model.rs:717
+#: crates/core/src/model.rs:720
 msgid "Core Centreline"
 msgstr "Osa nosné části"
 
-#: crates/core/src/model.rs:720
+#: crates/core/src/model.rs:723
 msgid "Core Face: Exterior"
 msgstr "Nosná vrstva: vnější"
 
-#: crates/core/src/model.rs:721
+#: crates/core/src/model.rs:724
 msgid "Core Face: Interior"
 msgstr "Nosná vrstva: vnitřní"
 
@@ -7750,11 +7750,11 @@ msgstr "Tečkovaná"
 msgid "Double Door"
 msgstr "Dvoukřídlé dveře"
 
-#: crates/core/src/model.rs:5415
+#: crates/core/src/model.rs:5418
 msgid "Double Sliding"
 msgstr "Dvoukřídlé posuvné"
 
-#: crates/core/src/model.rs:5413
+#: crates/core/src/model.rs:5416
 msgid "Double Swing"
 msgstr "Dvoukřídlé otočné"
 
@@ -8133,7 +8133,7 @@ msgstr "Zemnič (EG): zemnicí tyč zaražená pod úroveň v místě kliknutí;
 msgid "Earthing Electrodes"
 msgstr "Zemniče"
 
-#: crates/core/src/model.rs:3175
+#: crates/core/src/model.rs:3178
 #: crates/ui-egui/src/coordinates.rs:576
 #: crates/ui-egui/src/coordinates.rs:793
 #: crates/ui-rune/src/discipline/underlayset.rs:145
@@ -9757,11 +9757,11 @@ msgstr ""
 msgid "Finish Edit Mode: the profile, closed into loops, back to the sweep"
 msgstr ""
 
-#: crates/core/src/model.rs:718
+#: crates/core/src/model.rs:721
 msgid "Finish Face: Exterior"
 msgstr "Líc povrchové úpravy: Exteriér"
 
-#: crates/core/src/model.rs:719
+#: crates/core/src/model.rs:722
 msgid "Finish Face: Interior"
 msgstr "Líc povrchové úpravy: Interiér"
 
@@ -9864,7 +9864,7 @@ msgstr ""
 msgid "Fit to page"
 msgstr ""
 
-#: crates/core/src/model.rs:5417
+#: crates/core/src/model.rs:5420
 msgid "Fixed"
 msgstr "Pevné"
 
@@ -10151,7 +10151,7 @@ msgstr ""
 msgid "Folder: open the scripts folder in your file manager"
 msgstr ""
 
-#: crates/core/src/model.rs:5416
+#: crates/core/src/model.rs:5419
 msgid "Folding"
 msgstr "Skládací"
 
@@ -10739,11 +10739,11 @@ msgstr "Grafická karta"
 msgid "Graphics follow parent view {}"
 msgstr "Grafika se řídí nadřazeným pohledem {}"
 
-#: crates/core/src/model.rs:6705
+#: crates/core/src/model.rs:6708
 msgid "Grass"
 msgstr ""
 
-#: crates/core/src/model.rs:6707
+#: crates/core/src/model.rs:6710
 msgid "Gravel"
 msgstr ""
 
@@ -10929,10 +10929,10 @@ msgstr ""
 msgid "Guides from the whole model"
 msgstr ""
 
-#: crates/core/src/model.rs:6673
-#: crates/core/src/model.rs:6792
-#: crates/core/src/model.rs:6794
-#: crates/core/src/model.rs:6805
+#: crates/core/src/model.rs:6676
+#: crates/core/src/model.rs:6795
+#: crates/core/src/model.rs:6797
+#: crates/core/src/model.rs:6808
 msgid "Gypsum board"
 msgstr "Sádrokarton"
 
@@ -13523,7 +13523,7 @@ msgstr "Hledání relací v této síti…"
 msgid "Low"
 msgstr ""
 
-#: crates/core/src/model.rs:6727
+#: crates/core/src/model.rs:6730
 msgid "MDF"
 msgstr ""
 
@@ -13769,7 +13769,7 @@ msgstr ""
 msgid "Map {}"
 msgstr ""
 
-#: crates/core/src/model.rs:6738
+#: crates/core/src/model.rs:6741
 msgid "Marble"
 msgstr ""
 
@@ -13778,7 +13778,7 @@ msgid "Margin"
 msgstr ""
 
 #: crates/core/src/materials.rs:21
-#: crates/core/src/model.rs:2377
+#: crates/core/src/model.rs:2380
 #: crates/ui-egui/src/steel.rs:188
 msgid "Mark"
 msgstr "Označení"
@@ -14877,7 +14877,7 @@ msgstr ""
 msgid "NOT ENCLOSED"
 msgstr "NEUZAVŘENÝ OBVOD"
 
-#: crates/core/src/model.rs:2378
+#: crates/core/src/model.rs:2381
 #: crates/ui-egui/src/adaptive_editor.rs:779
 #: crates/ui-egui/src/adaptive_editor.rs:1086
 #: crates/ui-egui/src/cad.rs:89
@@ -15588,7 +15588,7 @@ msgstr ""
 msgid "Normalized Segment Length"
 msgstr ""
 
-#: crates/core/src/model.rs:3173
+#: crates/core/src/model.rs:3176
 #: crates/ui-egui/src/coordinates.rs:576
 #: crates/ui-egui/src/coordinates.rs:793
 #: crates/ui-rune/src/discipline/underlayset.rs:145
@@ -16006,8 +16006,8 @@ msgstr ""
 msgid "OK"
 msgstr "OK"
 
-#: crates/core/src/model.rs:6726
-#: crates/core/src/model.rs:6803
+#: crates/core/src/model.rs:6729
+#: crates/core/src/model.rs:6806
 msgid "OSB"
 msgstr ""
 
@@ -17124,7 +17124,7 @@ msgstr "Vzory se zobrazují v půdorysech, půdorysech podhledů, řezech a vypl
 msgid "Patterns from a PAT file, AutoCAD's and Revit's"
 msgstr "Vzory ze souboru PAT, z AutoCADu a Revitu"
 
-#: crates/core/src/model.rs:6716
+#: crates/core/src/model.rs:6719
 msgid "Paving"
 msgstr ""
 
@@ -17796,10 +17796,10 @@ msgstr ""
 msgid "Pin can't hold it there: {}"
 msgstr ""
 
-#: crates/core/src/model.rs:6725
-#: crates/core/src/model.rs:6786
-#: crates/core/src/model.rs:6793
-#: crates/core/src/model.rs:6804
+#: crates/core/src/model.rs:6728
+#: crates/core/src/model.rs:6789
+#: crates/core/src/model.rs:6796
+#: crates/core/src/model.rs:6807
 msgid "Pine"
 msgstr ""
 
@@ -19235,7 +19235,7 @@ msgstr ""
 msgid "Reading doors and windows"
 msgstr ""
 
-#: crates/core/src/model.rs:7560
+#: crates/core/src/model.rs:7563
 msgid "Reading elements"
 msgstr ""
 
@@ -19285,7 +19285,7 @@ msgstr ""
 msgid "Reading the points"
 msgstr ""
 
-#: crates/core/src/model.rs:7604
+#: crates/core/src/model.rs:7607
 msgid "Reading the project"
 msgstr ""
 
@@ -20483,7 +20483,7 @@ msgstr ""
 msgid "Roll back"
 msgstr ""
 
-#: crates/core/src/model.rs:5419
+#: crates/core/src/model.rs:5422
 msgid "Roller"
 msgstr ""
 
@@ -20527,7 +20527,7 @@ msgstr ""
 msgid "Roof slope change"
 msgstr ""
 
-#: crates/core/src/model.rs:6675
+#: crates/core/src/model.rs:6678
 msgid "Roof tiles"
 msgstr "Střešní tašky"
 
@@ -21247,7 +21247,7 @@ msgstr ""
 msgid "Scope Box: click two opposite corners in a plan; put grids, levels and views on it in Properties, and they follow it"
 msgstr ""
 
-#: crates/core/src/model.rs:6671
+#: crates/core/src/model.rs:6674
 msgid "Screed"
 msgstr "Potěr"
 
@@ -21406,7 +21406,7 @@ msgstr ""
 msgid "Section: {}"
 msgstr "Řez: {}"
 
-#: crates/core/src/model.rs:5418
+#: crates/core/src/model.rs:5421
 msgid "Sectional"
 msgstr ""
 
@@ -22276,9 +22276,9 @@ msgstr "Strany"
 msgid "Sides:"
 msgstr "Strany:"
 
-#: crates/core/src/model.rs:6730
-#: crates/core/src/model.rs:6791
-#: crates/core/src/model.rs:6801
+#: crates/core/src/model.rs:6733
+#: crates/core/src/model.rs:6794
+#: crates/core/src/model.rs:6804
 msgid "Siding"
 msgstr ""
 
@@ -22498,7 +22498,7 @@ msgstr ""
 msgid "Slanted with Wall"
 msgstr ""
 
-#: crates/core/src/model.rs:5414
+#: crates/core/src/model.rs:5417
 msgid "Sliding"
 msgstr "Posuvné"
 
@@ -22783,7 +22783,7 @@ msgstr ""
 msgid "Source: {}"
 msgstr ""
 
-#: crates/core/src/model.rs:3174
+#: crates/core/src/model.rs:3177
 msgid "South"
 msgstr "Jih"
 
@@ -23622,7 +23622,7 @@ msgstr ""
 msgid "Swept Blends"
 msgstr ""
 
-#: crates/core/src/model.rs:5412
+#: crates/core/src/model.rs:5415
 msgid "Swing"
 msgstr "Otočné"
 
@@ -26439,7 +26439,7 @@ msgstr "Dvě položky ({}) mají stejný název: {}."
 msgid "Two- and three-key shortcuts are typed plainly, W then A for Wall. A combination runs only as it is assigned here: Ctrl+D does nothing until it is."
 msgstr ""
 
-#: crates/core/src/model.rs:2379
+#: crates/core/src/model.rs:2382
 #: crates/core/src/takeoff.rs:318
 #: crates/ui-egui/src/adaptive_editor.rs:1006
 #: crates/ui-egui/src/editor/dimensions.rs:1173
@@ -27617,7 +27617,7 @@ msgstr "Stěna (WA): každé kliknutí vytvoří stěnu; klávesa Enter nebo Esc
 msgid "Wall Centre Line"
 msgstr ""
 
-#: crates/core/src/model.rs:716
+#: crates/core/src/model.rs:719
 msgid "Wall Centreline"
 msgstr "Osa stěny"
 
@@ -27721,7 +27721,7 @@ msgstr ""
 msgid "Waste:"
 msgstr ""
 
-#: crates/core/src/model.rs:6723
+#: crates/core/src/model.rs:6726
 msgid "Water"
 msgstr ""
 
@@ -27742,7 +27742,7 @@ msgstr "Hmotnost"
 msgid "Weight per Metre"
 msgstr ""
 
-#: crates/core/src/model.rs:3176
+#: crates/core/src/model.rs:3179
 msgid "West"
 msgstr "Západ"
 
@@ -28166,7 +28166,7 @@ msgstr "Mezera vynášecí čáry od prvku"
 msgid "Witness Line Length"
 msgstr "Délka vynášecí čáry"
 
-#: crates/core/src/model.rs:6714
+#: crates/core/src/model.rs:6717
 msgid "Wood"
 msgstr ""
 

@@ -1,3 +1,22 @@
+# Stato — Spline e Loft come in Revit (`cld/adaptive-spline-as-revit`, sopra `cld/adaptive-draw-curves`)
+
+Aggiornato: 2026-12-30. Prova chiesta da Cristiano: dieci famiglie adattive di Revit, misurate in Revit 2024 e rifatte in BIMCraft
+dalle sole misure (nessun file di Autodesk nel repository). Due differenze vere, corrette qui:
+- **Spline Through Points** passava per i punti ma, con punti a distanze diverse, si scostava da Revit fino a 184 mm su 17 m: ora è la
+  stessa curva (prove con i numeri di Revit in `spline_tests.rs`), e con lei i parametri dei punti appoggiati.
+- **Loft** per tre o più profili di linee dritte andava dritto da uno all'altro: ora è liscio, coi profili distanziati e gli estremi come
+  in Revit (misurato con tre e quattro profili). Un punto appoggiato a una faccia di un Loft così, già salvato, va riappoggiato.
+Prova (`63c1cf88f`, 2026-12-30): 4.740 dei 4.742 (gli altri due, lentissimi in locale, a parte: uno la CI lo esegue solo su Linux) test del core passano, 145 `adaptive` della finestra, Clippy pulito. Confronto con Revit:
+dieci famiglie tra 0 e 0,5% di volume e area (cerchi di 64 lati), traliccio curvo da 184 a 9 mm; 471 istanze in tre progetti uguali.
+Due revisioni a contesto pulito: difetti corretti, tra cui un Loft di molti archi quasi uguali che si scostava di 300 mm.
+**Formato:** resta 21, ma una famiglia già salvata con una spline o con un Loft di tre o più profili cambia forma. Nessuna parola nuova.
+**In attesa di Emiliano:** va bene tenere il formato 21 e considerare la forma nuova una correzione? Non unire prima della risposta.
+**Aperto (differenze trovate, non corrette):** le adattive non hanno parametri Reporting (una lunghezza letta dal modello, da cui ne
+dipendono altre); uno Sweep gira la sezione lungo un tratto dritto per seguire la Z dei punti (3° sul traliccio provato), Revit no; un
+punto appoggiato a una linea ha gli assi girati diversamente. Non misurato: come Revit chiude una spline. Tutto **da provare**.
+
+---
+
 # Stato — Circle, Center-ends Arc ed Ellipse nelle adattive (`cld/adaptive-draw-curves`, sopra `cld/adaptive-forms-panel` a `93f747d51`)
 
 Aggiornato: 2026-12-30. I tre pulsanti grigi del pannello Draw ora disegnano (richiesta di Cristiano: continuare con ciò che manca
