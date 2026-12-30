@@ -555,7 +555,7 @@ pub fn smooth_runs(ms: &Mass, taken: &BTreeSet<usize>) -> Vec<Vec<usize>> {
         let (a, b) = (ring[k], ring[(k + 1) % n]);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let l = dx.hypot(dy);
-        (l > 0.0).then(|| (dx / l, dy / l))
+        (l > 0.0).then_some((dx / l, dy / l))
     };
     // Whether face k - 1 turns gently into face k, at corner k.
     let gentle: Vec<bool> = (0..n)

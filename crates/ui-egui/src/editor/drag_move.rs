@@ -96,7 +96,7 @@ pub(crate) struct MoveDrag {
     pub(super) on: Option<super::copy_3d::OnPlane>,
     /// A lone plane of the family's own, pressed with Ctrl: moved, it goes by its own drag, square to itself through its constraints.
     lone: Option<Guid>,
-    /// Whether a copy stays drawn on what its original is (Keep host).
+    /// Whether a copy stays drawn on what its original is: the Copy tool's Keep host, and always for a Ctrl+drag.
     pub(super) keep_host: bool,
     /// How many locks to what isn't copied the copies as they are now let go of.
     dropped: usize,
@@ -249,7 +249,7 @@ impl FamilyEditor {
             copy,
             on: None,
             lone,
-            keep_host: self.views.modify_options.keep_host,
+            keep_host: true,
             dropped: 0,
         }
     }

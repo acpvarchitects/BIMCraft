@@ -586,6 +586,19 @@ impl Curve {
             })
             .collect()
     }
+    /// Its two ends and the ways it leaves them, for Tab's chain of lines ([`crate::chain`]); none for a closed one, which has no
+    /// free ends.
+    pub fn chain_ends(&self) -> Option<crate::chain::ChainEnds<P3>> {
+        let least = if self.bezier { 4 } else { 2 };
+        if self.closed || self.controls.len() < least {
+            return None;
+        }
+        let (a, b) = (self.point(0.), self.point(1.));
+        if norm(sub(b, a)) <= crate::chain::CHAIN_JOIN_TOL {
+            return None;
+        }
+        Some(crate::chain::ChainEnds { a, b, ta: self.tangent(0.).ok()?, tb: mul(self.tangent(1.).ok()?, -1.), closed: false })
+    }
     fn normals(&self, t: f64) -> Result<(P3, P3, bool), String> {
         let (a, b, f) = if self.bezier {
             (self.controls[0], self.controls[3], t)

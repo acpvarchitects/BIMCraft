@@ -86,12 +86,21 @@ enum Step {
     Gone,
 }
 
+/// How a copy was asked for: by the Copy tool, which goes by its Keep host, or by a Ctrl+drag, which always keeps the hosts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Copying {
+    Tool,
+    Drag,
+}
+
 impl BimApp {
-    /// Copy the selection by `p` (`by`, and a section's `view`) and select the copies. Whether it was done; else the status bar
-    /// says why not.
-    pub(crate) fn copy_selection(&mut self, mut p: Value) -> bool {
+    /// Copy the selection by `p` (`by`, and a section's `view`) and select the copies, `how` they were asked for. Whether it was
+    /// done; else the status bar says why not.
+    pub(crate) fn copy_selection(&mut self, mut p: Value, how: Copying) -> bool {
         p["ids"] = json!(self.selection);
-        self.host_params(&mut p);
+        if how == Copying::Tool {
+            self.host_params(&mut p);
+        }
         let Some(made) = self.run("copy", p) else { return false };
         self.select_copies(&made);
         true
@@ -227,7 +236,7 @@ impl BimApp {
             }
             Step::Done(drag, copy) => {
                 if let Place::Vertical { base, to } = take(self, drag).place {
-                    self.shift_in_section(id, to - base, copy);
+                    self.shift_in_section(id, to - base, copy.then_some(Copying::Drag));
                 }
                 true
             }
@@ -286,17 +295,17 @@ impl BimApp {
         }
     }
 
-    /// Copy (`copy`) or move the selection by `by` (along, up) in section or elevation `view`, to the millimetre: a level's only
+    /// Copy (`copy`, how) or move the selection by `by` (along, up) in section or elevation `view`, to the millimetre: a level's only
     /// up or down. Whether it was done; by nothing, it isn't.
-    pub(crate) fn shift_in_section(&mut self, view: Id, by: P2, copy: bool) -> bool {
+    pub(crate) fn shift_in_section(&mut self, view: Id, by: P2, copy: Option<Copying>) -> bool {
         let by = self.section_way(by);
         if by.length() <= TOL {
             return false;
         }
         let m = &self.session.model;
         let annotation = self.selection.iter().filter_map(|id| m.elements.get(*id)).any(|e| m.annotation_plan(e).is_some());
-        if copy {
-            return self.copy_selection(json!({"view": view, "by": [by.0, by.1]}));
+        if let Some(how) = copy {
+            return self.copy_selection(json!({"view": view, "by": [by.0, by.1]}), how);
         }
         // What the view draws of its own moves in its coordinates; model elements anywhere in the model.
         let p = match DrawingPlane::of(m, view) {
@@ -310,23 +319,23 @@ impl BimApp {
     /// second point in `model`, as the view shows it, and, let go, done. Whether it has the pointer.
     pub(crate) fn copy_drag_3d(&mut self, ui: &Ui, model: &Model, at: Option<(f64, f64)>) -> bool {
         let shift = click_modifiers(ui).shift;
-        let take = |app: &mut BimApp, mut drag: CopyDrag| {
+        let take = |app: &mut BimApp, mut drag: CopyDrag, clicking: bool| {
             if let Place::Space { pressed, base, to } = &mut drag.place {
                 if base.is_none() {
-                    *base = app.as_copy_tool(None, |app| app.edit_point(model, Some(*pressed), false));
+                    *base = app.as_copy_tool(None, |app| app.edit_point(model, Some(*pressed), false, true));
                 }
-                *to = base.and_then(|b| app.as_copy_tool(Some(b), |app| app.edit_point(model, at, shift)));
+                *to = base.and_then(|b| app.as_copy_tool(Some(b), |app| app.edit_point(model, at, shift, clicking)));
             }
             drag
         };
         match self.copy_drag_step(ui) {
             Step::Held(drag) => {
-                let drag = take(self, drag);
+                let drag = take(self, drag, false);
                 self.copy_drag = Some(drag);
                 true
             }
             Step::Done(drag, copy) => {
-                if let Place::Space { base: Some(a), to: Some(b), .. } = take(self, drag).place {
+                if let Place::Space { base: Some(a), to: Some(b), .. } = take(self, drag, true).place {
                     let by = [b.at[0] - a.at[0], b.at[1] - a.at[1], b.at[2] - a.at[2]];
                     let facing = self.as_copy_tool(Some(a), |app| app.facing_now().is_some());
                     self.shift_in_space(by, facing, copy);
@@ -345,7 +354,7 @@ impl BimApp {
             return false;
         }
         if copy {
-            return self.copy_selection(json!({"by": by}));
+            return self.copy_selection(json!({"by": by}), Copying::Drag);
         }
         self.run("move", json!({"ids": self.selection, "by": by})).is_some()
     }

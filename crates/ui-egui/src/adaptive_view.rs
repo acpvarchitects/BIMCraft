@@ -108,6 +108,26 @@ impl Way {
     }
 }
 
+/// The lines joined end to end with line `id` in what the view shows, `id` among them; none when nothing joins it. A closed
+/// line has no ends to join. And whether a line of the chain was left out, past the most it holds.
+fn chain_of(r: &Evaluation, id: &str) -> (Vec<String>, bool) {
+    use bimcraft_core::chain::{CHAIN_ANGLE_TOL, CHAIN_JOIN_TOL, CHAIN_MAX, ChainLine, tangent_chain3d};
+    let mut lines = Vec::new();
+    for (key, line) in r.order.iter().enumerate() {
+        if let Some(Evaluated::Curve { curve }) = r.values.get(line)
+            && let Some(ends) = curve.chain_ends()
+        {
+            lines.push(ChainLine { key, ends });
+        }
+    }
+    let Some(seed) = lines.iter().position(|l| r.order[l.key] == id) else { return Default::default() };
+    let chain = tangent_chain3d(&lines, seed, CHAIN_JOIN_TOL, CHAIN_ANGLE_TOL, CHAIN_MAX);
+    if chain.members.len() < 2 {
+        return Default::default();
+    }
+    (chain.members.into_iter().map(|k| r.order[k].clone()).collect(), chain.truncated)
+}
+
 /// The modelling view between frames.
 pub(crate) struct Modeller {
     pub(crate) camera: Option<Camera>,
@@ -118,6 +138,10 @@ pub(crate) struct Modeller {
     pub(crate) under: Vec<String>,
     /// None follows the nearest candidate; a complete turn with Tab explicitly chooses the first again.
     cycle: Option<usize>,
+    /// The chain of lines Tab lit, which a click takes whole; empty, Tab is on one candidate.
+    pub(crate) chain: Vec<String>,
+    /// Whether that chain goes on past the lines lit.
+    pub(crate) chain_cut: bool,
     drag: Option<Drag>,
     /// What the box being dragged would change in the selection, were it let go now.
     pub(crate) boxed: Vec<String>,
@@ -164,6 +188,8 @@ impl Default for Modeller {
             selection: Vec::new(),
             under: Vec::new(),
             cycle: None,
+            chain: Vec::new(),
+            chain_cut: false,
             drag: None,
             boxed: Vec::new(),
             nav: Orbit::named("adaptive-view"),
@@ -402,8 +428,13 @@ struct Keep {
     plane: Option<bimcraft_core::family::PlaneRef>,
 }
 
+impl Keep {
+    /// As a Ctrl+drag copies, whatever the box says: each copy stays on what its original is on.
+    const HOST: Keep = Keep { host: true, plane: None };
+}
+
 impl Modeller {
-    /// How the modeller copies, where it does (`copy`).
+    /// How the Copy tool copies, where it does (`copy`).
     fn keep(&self, copy: bool) -> Option<Keep> {
         let plane = match &self.work_plane {
             WorkPlane::Plane(p) if !self.keep_host => Some(*p),
@@ -664,7 +695,7 @@ pub(crate) fn show(
             if !way.moves() {
                 m.selection = prior;
             } else {
-                let keep = m.keep(crate::copying::copies(crate::canvas::click_modifiers(ui)));
+                let keep = crate::copying::copies(crate::canvas::click_modifiers(ui)).then_some(Keep::HOST);
                 if let Err(e) = shift_elements(d, &mut m.selection, &r, way.by, keep, replaying) {
                     ui.ctx().data_mut(|w| w.insert_temp(egui::Id::new("adaptive-view-problem"), e));
                 }
@@ -694,6 +725,15 @@ pub(crate) fn show(
         m.cycle = cycle_at(&here, &m.under, m.cycle);
         m.under = here.iter().map(|hit| hit.id().to_owned()).collect();
     }
+    // A chain Tab lit stays while the pointer moves along it, and goes when it leaves it, one of its lines goes or a tool is taken.
+    if !m.chain.is_empty() {
+        let on = |i: &usize| here.get(*i).is_some_and(|hit| m.chain.iter().any(|id| id == hit.id()));
+        let kept = matches!(m.tool, Draw::Modify) && m.chain.iter().all(|id| seen.values.contains_key(id));
+        match m.cycle.filter(on).or_else(|| (0..here.len()).find(on)).filter(|_| kept) {
+            Some(i) => m.cycle = Some(i),
+            None => m.chain.clear(),
+        }
+    }
     // A window over the view keeps its Tab. Over the view, give back the focus egui assigned to a widget for this key.
     if element_hover.is_some() && ui.input(|i| i.key_pressed(Key::Tab)) {
         ui.ctx().memory_mut(|mem| {
@@ -701,8 +741,30 @@ pub(crate) fn show(
                 mem.surrender_focus(id);
             }
         });
-        if here.len() > 1 {
-            m.cycle = Some((m.cycle.unwrap_or(0) + 1) % here.len());
+        // With Modify a line's chain comes right after the line: the first line under the pointer of each chain brings it.
+        let chain_at = |m: &Modeller, i: usize| match here.get(i) {
+            Some(Picked::Curve(id, _)) if matches!(m.tool, Draw::Modify) => {
+                let (chain, cut) = chain_of(&seen, id);
+                let met = here[..i].iter().any(|hit| chain.iter().any(|id| id == hit.id()));
+                if met { Default::default() } else { (chain, cut) }
+            }
+            _ => Default::default(),
+        };
+        let (n, i, lit) = (here.len(), m.cycle.unwrap_or(0), !m.chain.is_empty());
+        if mods.shift {
+            // Back from a chain to its line, or to the candidate before, by its chain.
+            if lit {
+                m.chain.clear();
+            } else if n > 0 {
+                let i = (i + n - 1) % n;
+                m.cycle = Some(i);
+                (m.chain, m.chain_cut) = chain_at(m, i);
+            }
+        } else {
+            (m.chain, m.chain_cut) = if lit { Default::default() } else { chain_at(m, i) };
+            if m.chain.is_empty() && n > 1 {
+                m.cycle = Some((i + 1) % n);
+            }
         }
     }
     let plane = m.work_plane.frame(&r, planes).unwrap_or_default();
@@ -736,6 +798,7 @@ pub(crate) fn show(
         let mods = crate::canvas::click_modifiers(ui);
         let target = snap(taken(candidates_at(at), &m.under, m.cycle), on_plane(at), m, &r, planes, mods.shift);
         let work_plane = m.work_plane.clone();
+        let chain = std::mem::take(&mut m.chain);
         if let Draw::Move { .. } | Draw::Rotate { .. } = m.tool {
             if let Some(p) = target.position
                 && let Err(e) = transform_click(d, m, &r, p, plane.z, replaying)
@@ -744,6 +807,17 @@ pub(crate) fn show(
             }
         } else {
             match &mut m.tool {
+                // The chain Tab lit, whole: Ctrl adds it, Shift takes it away.
+                Draw::Modify if !chain.is_empty() => {
+                    if mods.shift && !mods.ctrl {
+                        m.selection.retain(|id| !chain.contains(id));
+                    } else {
+                        if !mods.ctrl {
+                            m.selection.clear();
+                        }
+                        m.selection.extend(chain.into_iter().filter(|id| !m.selection.contains(id)).collect::<Vec<_>>());
+                    }
+                }
                 Draw::Modify => match target.picked {
                     Some(p) if mods.ctrl || mods.shift => {
                         let id = p.id().to_string();
@@ -795,6 +869,9 @@ pub(crate) fn show(
     if m.picking_plane && escape {
         m.picking_plane = false;
     }
+    if escape {
+        m.chain.clear();
+    }
     let finish = enter || ((escape || response.secondary_clicked()) && hover.is_some());
     if finish && let Draw::Line(chain) = &mut m.tool {
         if chain.len() >= 2 {
@@ -818,15 +895,15 @@ pub(crate) fn show(
     // What is being copied, or dragged with Ctrl let go, is shown as it will stand, on a copy of the family: the family itself is
     // changed only as the button comes up, so the pointer goes on snapping to what was there. What can't go there is shown as it is.
     let ahead = match (&m.drag, &m.tool) {
-        (Some(Drag::Copy(_, way)), _) => Some((way.by, crate::copying::copies(crate::canvas::click_modifiers(ui)))),
+        (Some(Drag::Copy(_, way)), _) => Some((way.by, crate::copying::copies(crate::canvas::click_modifiers(ui)).then_some(Keep::HOST))),
         (None, Draw::Move { from: Some(from), copy: true }) if hover.is_some() => {
-            preview.position.map(|p| (std::array::from_fn(|i| p[i] - from[i]), true))
+            preview.position.map(|p| (std::array::from_fn(|i| p[i] - from[i]), m.keep(true)))
         }
         _ => None,
     };
-    if let Some((by, copy)) = ahead.filter(|(by, _)| by.iter().any(|v| v.abs() > 1e-6)) {
+    if let Some((by, keep)) = ahead.filter(|(by, _)| by.iter().any(|v| v.abs() > 1e-6)) {
         let (mut then, mut selected) = (d.clone(), m.selection.clone());
-        if shift_elements(&mut then, &mut selected, &r, by, m.keep(copy), replaying).is_ok() {
+        if shift_elements(&mut then, &mut selected, &r, by, keep, replaying).is_ok() {
             let r = then.evaluate_in(values, &then.preview, project);
             #[cfg(test)]
             {
@@ -887,7 +964,7 @@ fn draw(
         rect.min + vec2(x as f32, y as f32)
     };
     let tone = |id: &str, base: Color32| {
-        if m.boxed.iter().any(|s| s == id) {
+        if m.boxed.iter().chain(&m.chain).any(|s| s == id) {
             hover_ink
         } else if m.selection.iter().any(|s| s == id) {
             accent

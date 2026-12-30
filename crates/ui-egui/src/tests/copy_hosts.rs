@@ -57,13 +57,13 @@ fn keep_host_is_on_and_off_it_takes_a_copy_off_its_plane_onto_its_level_in_a_pla
     h.run();
     click(&mut h, P2(4500.0, 3500.0));
     assert_eq!(planes(&h), [on(), on(), None], "{}", h.state().status.text);
-    // A Ctrl+drag goes by the box too; a paste, which has none, stays on the host.
+    // A Ctrl+drag stays on the host whatever the box says; so does a paste.
     key(&mut h, Key::Escape);
     key(&mut h, Key::Escape);
     signs(&mut h);
     let (a, b) = (h.state().screen(P2(1000.0, 1500.0)), h.state().screen(P2(1000.0, 3500.0)));
     copy_drag(&mut h, a, b);
-    assert_eq!(planes(&h), [on(), on(), None, None], "{}", h.state().status.text);
+    assert_eq!(planes(&h), [on(), on(), None, on()], "{}", h.state().status.text);
     signs(&mut h);
     h.event(Event::Copy);
     h.run();
@@ -71,7 +71,8 @@ fn keep_host_is_on_and_off_it_takes_a_copy_off_its_plane_onto_its_level_in_a_pla
     h.event(Event::Paste(text));
     h.run();
     click(&mut h, P2(2500.0, 2500.0));
-    assert_eq!(planes(&h), [on(), on(), None, None, on()], "{}", h.state().status.text);
+    assert_eq!(planes(&h), [on(), on(), None, on(), on()], "{}", h.state().status.text);
+    assert!(!h.state().keep_host, "the box stays as it was left");
 }
 
 #[test]
@@ -113,6 +114,19 @@ wall {"points": [[0, 0], [9000, 0]], "height": 3000}"#,
         )
         .collect();
     assert_eq!(hosts, [true, true], "{}", h.state().status.text);
+}
+
+#[test]
+fn in_3d_a_ctrl_drag_keeps_the_host_with_the_box_off() {
+    let mut h = app(SIGN);
+    signs(&mut h);
+    press(&mut h, "Default 3D View");
+    h.state_mut().run("work_plane", json!({"name": "Other"})).expect("the plane");
+    h.state_mut().keep_host = false;
+    h.run();
+    let (a, b) = (h.state().screen3([1500.0, 1500.0, 1000.0]), h.state().screen3([5500.0, 1500.0, 1000.0]));
+    copy_drag(&mut h, a, b);
+    assert_eq!(planes(&h), [Some("Raised".into()), Some("Raised".into())], "{}", h.state().status.text);
 }
 
 /// Two walls 2 m apart along y, the distance between them locked.
@@ -202,11 +216,11 @@ fn a_familys_copy_goes_on_the_work_plane_with_keep_host_off() {
     let f = family(&h);
     assert_eq!((f.forms.len(), f.forms[2].host), (4, PlaneRef::Plane(REF_LEVEL)), "{}", status(&h));
     assert_eq!(f.forms[0].host, PlaneRef::Plane(g(up)), "the original stays on its own");
-    // And a drag goes by the same box.
+    // A Ctrl+drag stays on the host whatever the box says.
     ed(&mut h).views.modify = None;
     pick(&mut h, &[Picked::Form(0)]);
     family_copy_drag(&mut h, [300.0, 300.0, 0.0], [-1500.0, 0.0, 0.0]);
-    assert_eq!(family(&h).forms[1].host, PlaneRef::Plane(REF_LEVEL), "{}", status(&h));
+    assert_eq!(family(&h).forms[1].host, PlaneRef::Plane(g(up)), "{}", status(&h));
 }
 
 #[test]
@@ -258,4 +272,12 @@ fn an_adaptive_copy_leaves_the_line_with_keep_host_off_and_on_says_where_there_i
     assert_eq!(made.len(), n + 1, "{}", h.state().status.text);
     let Operation::Point { host, .. } = &made[n].operation else { panic!("{:?}", made[n]) };
     assert!(matches!(host, Host::World { plane: Some(PlaneRef::Plane(p)), .. } if *p == REF_LEVEL), "{host:?}");
+    // A Ctrl+drag keeps it on its line though the box is off: square off the line there is no place for it there.
+    let m = &mut h.state_mut().active_family_mut().unwrap().modeller;
+    (m.selection, m.tool) = (vec![on.clone()], Draw::Modify);
+    h.run();
+    assert!(!h.state().active_family().unwrap().modeller.keep_host, "the box is still off");
+    let (a, b) = (screen(&h, [500.0, 0.0, 0.0]), screen(&h, [500.0, -900.0, 0.0]));
+    copy_drag(&mut h, a, b);
+    assert_eq!(nodes(&h).len(), n + 1, "{}", h.state().status.text);
 }
