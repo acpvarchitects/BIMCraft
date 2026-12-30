@@ -8,7 +8,7 @@ use super::*;
 use crate::adaptive_view::Draw;
 use bimcraft_core::adaptive::{Definition, Evaluated, Operation};
 use bimcraft_core::draw::Shape;
-use bimcraft_core::family::Category;
+use bimcraft_core::family::{Category, Expr};
 use egui_kittest::kittest::NodeT;
 
 /// The app with a new family open on its Adaptive tab, made adaptive, on a screen wide enough for the view.
@@ -48,7 +48,8 @@ fn click_model(h: &mut Harness<BimApp>, p: [f64; 3]) {
 }
 
 /// The Draw panel's tools, on the Create tab.
-const DRAW: [&str; 5] = ["Line", "Rectangle", "Inscribed Polygon", "Spline Through Points", "Point Element"];
+const DRAW: [&str; 8] =
+    ["Line", "Rectangle", "Inscribed Polygon", "Circle", "Center-ends Arc", "Ellipse", "Spline Through Points", "Point Element"];
 
 /// A button of the family document's ribbon (or the title bar's Undo), as a user finds it: the Draw panel's on the Create tab, the
 /// rest on the tab in front, else on the Create tab.
@@ -330,6 +331,111 @@ fn a_click_that_works_clears_the_error_before_it() {
     assert!(!h.state().status.error, "{}", h.state().status.text);
 }
 
+/// The one curve of `d` that is no line, and what it is.
+fn curve(d: &Definition) -> (String, Operation) {
+    let curves: Vec<_> = d.nodes.iter().filter(|n| n.is_curve()).collect();
+    assert_eq!(curves.len(), 1, "{:?}", d.nodes);
+    (curves[0].id.clone(), curves[0].operation.clone())
+}
+
+#[test]
+fn a_circle_by_two_clicks_extrudes_and_its_radius_is_tied_to_a_parameter() {
+    let mut h = modelling();
+    tool(&mut h, "Circle");
+    assert_eq!(in_hand(&h), Draw::Shape { shape: Shape::Circle, clicks: Vec::new() });
+    assert_eq!(asks(&h), "Click the centre.");
+    click_model(&mut h, [0., 0., 0.]);
+    assert_eq!(asks(&h), "Click a point on the circle. Esc cancels.");
+    click_model(&mut h, [1000., 0., 0.]);
+    let d = definition(&h);
+    let (id, made) = curve(&d);
+    assert_eq!((points(&d), selection(&h)), (1, vec![id.clone()]), "a point at its centre, the circle selected");
+    assert!(matches!(made, Operation::Circle { radius: Expr::Number(r), .. } if (r - 1000.).abs() < 10.), "{made:?}");
+    assert_eq!(in_hand(&h), Draw::Shape { shape: Shape::Circle, clicks: Vec::new() }, "the tool stays in hand");
+    key(&mut h, Key::Escape);
+    assert_eq!(in_hand(&h), Draw::Modify, "Escape with nothing clicked puts the tool down");
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.modeller.selection = vec![id.clone()];
+    }
+    h.run();
+    // Properties > Dimensions: the radius typed, then tied to a new parameter.
+    type_role(&mut h, Role::TextInput, "Radius", "400");
+    assert!(matches!(curve(&definition(&h)).1, Operation::Circle { radius: Expr::Number(r), .. } if r == 400.));
+    let label = "Associate Family Parameter: Radius";
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    press(&mut h, label);
+    press(&mut h, "New Parameter");
+    type_into(&mut h, "Name:", "Pipe Radius");
+    press(&mut h, "OK");
+    press(&mut h, "OK");
+    assert!(matches!(curve(&definition(&h)).1, Operation::Circle { radius: Expr::Formula(f), .. } if f == "Pipe Radius"));
+    tool(&mut h, "Extrusion");
+    let d = definition(&h);
+    assert_eq!(d.nodes.iter().filter(|n| n.is_form()).count(), 1, "{:?}", d.nodes);
+    assert!(!h.state().status.error, "{}", h.state().status.text);
+}
+
+#[test]
+fn a_circle_with_radius_set_is_one_click() {
+    let mut h = modelling();
+    tool(&mut h, "Circle");
+    press(&mut h, "Radius:");
+    type_role(&mut h, Role::TextInput, "Radius", "600");
+    click_model(&mut h, [0., 0., 0.]);
+    assert!(matches!(curve(&definition(&h)).1, Operation::Circle { radius: Expr::Number(r), .. } if r == 600.));
+}
+
+#[test]
+fn a_center_ends_arc_starts_at_the_point_clicked() {
+    let mut h = modelling();
+    tool(&mut h, "Point Element");
+    click_model(&mut h, [1000., 0., 0.]);
+    let point = definition(&h).nodes[0].id.clone();
+    tool(&mut h, "Center-ends Arc");
+    assert_eq!(asks(&h), "Click the arc's centre.");
+    click_model(&mut h, [0., 0., 0.]);
+    click_model(&mut h, [1000., 0., 0.]);
+    assert_eq!(definition(&h).nodes.len(), 1, "nothing until its end");
+    click_model(&mut h, [0., 1000., 0.]);
+    let d = definition(&h);
+    let (id, made) = curve(&d);
+    assert!(matches!(made, Operation::Arc { ref start, .. } if *start == point), "{made:?}");
+    assert_eq!((points(&d), selection(&h)), (3, vec![id]));
+    // Ends in one line from the centre make nothing: said, the click taken back, the others kept.
+    click_model(&mut h, [0., 0., 0.]);
+    click_model(&mut h, [800., 0., 0.]);
+    click_model(&mut h, [800., 0., 0.]);
+    assert!(h.state().status.error);
+    assert_eq!(definition(&h), d);
+    assert!(matches!(in_hand(&h), Draw::Shape { ref clicks, .. } if clicks.len() == 2), "{:?}", in_hand(&h));
+}
+
+#[test]
+fn an_ellipse_by_three_clicks_has_its_two_radii_in_properties() {
+    let mut h = modelling();
+    tool(&mut h, "Ellipse");
+    for p in [[0., 0., 0.], [1200., 0., 0.], [0., 500., 0.]] {
+        click_model(&mut h, p);
+    }
+    let (id, made) = curve(&definition(&h));
+    let sizes = |made: &Operation| match made {
+        Operation::Ellipse { radii: [Expr::Number(a), Expr::Number(b)], rotation: Expr::Number(turn), .. } => [*a, *b, *turn],
+        other => panic!("{other:?}"),
+    };
+    let [a, b, turn] = sizes(&made);
+    assert!((a - 1200.).abs() < 10. && (b - 500.).abs() < 10. && turn.abs() < 1., "{made:?}");
+    key(&mut h, Key::Escape);
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.modeller.selection = vec![id];
+    }
+    h.run();
+    type_role(&mut h, Role::TextInput, "Radius Y", "700");
+    type_role(&mut h, Role::TextInput, "Rotation", "30");
+    let [_, b, turn] = sizes(&curve(&definition(&h)).1);
+    assert_eq!((b, turn), (700., 30.));
+}
+
 #[test]
 fn the_tools_still_grey_say_so() {
     let h = modelling();
@@ -338,10 +444,10 @@ fn the_tools_still_grey_say_so() {
         assert!(!found.is_empty(), "no {label}");
         found.iter().all(|grey| *grey)
     };
-    for label in ["Rectangle", "Inscribed Polygon", "Spline Through Points", "Line", "Point Element"] {
+    for label in DRAW {
         assert!(!greyed(label), "{label} draws");
     }
-    for label in ["Circle", "Center-ends Arc", "Spline", "Ellipse", "Pick Lines", "Pick Faces"] {
+    for label in ["Spline", "Pick Lines", "Pick Faces"] {
         assert!(greyed(label), "{label} is not in BIMCraft yet");
     }
 }

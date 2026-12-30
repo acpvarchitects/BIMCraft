@@ -336,6 +336,9 @@ pub fn sweep_open(stations: &[(P3, P3)], closed: bool, line: &[[f64; 2]]) -> Res
 /// of its size across it (about three degrees).
 const SQUARE_TOL: f64 = 0.05;
 
+/// How much wider a mitre is than its profile where a path turns little: a turn of 30 degrees, 1 / cos 15°.
+const GENTLE: f64 = 1.0353;
+
 /// Where a section drawn in the family is read ([`section_of`]): the point of the station of the path whose axes it is read in
 /// (the nearer end of its piece), and the axes, its x across the path and its y up it, square to the piece of the path it is
 /// drawn square to; that piece, the way it runs, and the section's foot on it: the point of the piece nearest the section's
@@ -481,23 +484,37 @@ fn read_on(who: &str, stations: &[(P3, P3)], axes: &[Axes], points: &[P3], k: us
         return Err("A sweep's path needs two points".into());
     };
     let (a, b) = (a.0, b.0);
+    let foot = add(a, mul(sub(b, a), t));
     let way = unit(sub(b, a)).unwrap_or(here.along);
+    // Its points in axes square to `way`, their up `y`; how far they spread along it; and their size across it.
+    let read = |way: P3, y: P3| {
+        let x = cross(y, way);
+        let mut drawn = Vec::with_capacity(points.len());
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in points {
+            let r = sub(*p, here.origin);
+            drawn.push([dot(r, x), dot(r, y)]);
+            let h = dot(r, way);
+            (low, high) = (low.min(h), high.max(h));
+        }
+        let (lo, hi) = drawn.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), q| {
+            ([lo[0].min(q[0]), lo[1].min(q[1])], [hi[0].max(q[0]), hi[1].max(q[1])])
+        });
+        (drawn, high - low, (hi[0] - lo[0]).hypot(hi[1] - lo[1]))
+    };
+    let square = |spread: f64, size: f64| size.is_finite() && spread.is_finite() && size > EPS && spread <= SQUARE_TOL * size;
     let y = carry(here.y, here.along, way);
-    let x = cross(y, way);
-    let mut drawn = Vec::with_capacity(points.len());
-    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-    for p in points {
-        let r = sub(*p, here.origin);
-        drawn.push([dot(r, x), dot(r, y)]);
-        let h = dot(r, way);
-        (low, high) = (low.min(h), high.max(h));
+    let (drawn, spread, size) = read(way, y);
+    if !square(spread, size) && here.wider <= GENTLE && norm(sub(foot, here.origin)) <= JOIN_TOL {
+        // Where the path turns little, as a curve does from piece to piece, a section at a station may be square to the way the
+        // path runs through it, halfway round the turn, rather than to either piece: where a tight curve's pieces turn most,
+        // that is what square to the curve is.
+        let (drawn, spread, size) = read(here.along, here.y);
+        if square(spread, size) {
+            return Ok((drawn, Reading { origin: here.origin, x: here.x, y: here.y, piece: k, way: here.along, t, foot }));
+        }
     }
-    let (lo, hi) = drawn.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), q| {
-        ([lo[0].min(q[0]), lo[1].min(q[1])], [hi[0].max(q[0]), hi[1].max(q[1])])
-    });
-    let size = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
-    let spread = high - low;
-    if !size.is_finite() || !spread.is_finite() || size <= EPS || spread > SQUARE_TOL * size {
+    if !square(spread, size) {
         return Err(format!(
             "{who} isn't square to the rail where it is drawn: its points spread {} mm along the rail, across a size of {} mm. \
              Draw it on a plane square to the rail",
@@ -505,8 +522,7 @@ fn read_on(who: &str, stations: &[(P3, P3)], axes: &[Axes], points: &[P3], k: us
             round(size)
         ));
     }
-    let foot = add(a, mul(sub(b, a), t));
-    Ok((drawn, Reading { origin: here.origin, x, y, piece: k, way, t, foot }))
+    Ok((drawn, Reading { origin: here.origin, x: cross(y, way), y, piece: k, way, t, foot }))
 }
 
 /// A profile's rules for section `drawn`, named `who`: a loop's ([`check_rings`]) when `closed`, else a line's of points in

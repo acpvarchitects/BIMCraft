@@ -158,12 +158,18 @@ pub fn kind(family: &Family, p: Picked) -> Option<Kind> {
 }
 
 /// What node `id` of the adaptive family `d` is, for Filter, as Revit's conceptual design environment lists it: a point of
-/// any type, or where two meet, a reference point; a line, a polyline, a spline or a Bezier, a reference line; a form,
+/// any type, or where two meet, a reference point; a line, a circle or any other curve, a reference line; a form,
 /// solid or void, one of the family's. None where `d` hasn't it.
 pub fn adaptive_kind(d: &Definition, id: &str) -> Option<Kind> {
     Some(match d.nodes.iter().find(|n| n.id == id)?.operation {
         Operation::Point { .. } | Operation::Intersection { .. } => Kind::ReferencePoint,
-        Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. } => Kind::ReferenceLine,
+        Operation::Line { .. }
+        | Operation::Polyline { .. }
+        | Operation::Bezier { .. }
+        | Operation::Spline { .. }
+        | Operation::Circle { .. }
+        | Operation::Arc { .. }
+        | Operation::Ellipse { .. } => Kind::ReferenceLine,
         Operation::Patch { .. }
         | Operation::Extrude { .. }
         | Operation::Loft { .. }

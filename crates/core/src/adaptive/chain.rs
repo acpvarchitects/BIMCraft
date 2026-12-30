@@ -1,5 +1,5 @@
-//! Curves joined into chains, as Revit's Create Form takes the lines selected: lines, polylines, splines and Beziers that meet
-//! end to end make one profile, open or closed, whichever way each was drawn. They are joined where the family is evaluated,
+//! Curves joined into chains, as Revit's Create Form takes the lines selected: lines, polylines, arcs, splines and Beziers that
+//! meet end to end make one profile, open or closed, whichever way each was drawn. They are joined where the family is evaluated,
 //! since where their ends are changes with its parameters and placement. Two ends meet when they are within [`JOIN_TOL`] of
 //! each other (a point the two curves share is exactly there); a curve closed already stands alone. Detail:
 //! [adaptive families](../../../../docs/areas/adaptive-families.md#chains).
@@ -129,7 +129,7 @@ fn evaluated(ids: &[String], evaluation: &Evaluation) -> Result<Vec<Curve>, Stri
             }
             match evaluation.values.get(id) {
                 Some(Evaluated::Curve { curve }) if !curve.controls.is_empty() => Ok(curve.clone()),
-                _ => Err(format!("`{id}` is not an evaluated curve: a form is made of lines, polylines, splines or Beziers")),
+                _ => Err(format!("`{id}` is not an evaluated curve: a form is made of lines, arcs, circles, ellipses, splines or Beziers")),
             }
         })
         .collect()
@@ -262,10 +262,10 @@ fn join_all(ids: &[String], curves: &[Curve]) -> Result<Joined, String> {
     Ok(Joined { runs, partner })
 }
 
-/// A piece's points as frames, as it runs: a line's or a polyline's own points; a spline's or a Bezier's as it is drawn, each
+/// A piece's points as frames, as it runs: a line's or a polyline's own points; any other curve's as it is drawn, each
 /// with the up its stations have and X along it.
 fn frames(c: &Curve) -> Result<Vec<Frame>, String> {
-    if !(c.bezier || c.spline) {
+    if !c.bends() {
         return Ok(c.controls.clone());
     }
     let stations = c.stations()?;
@@ -308,7 +308,7 @@ fn composite(curves: &[Curve], order: &[(usize, bool)], closed: bool) -> Result<
             return Err(format!("The chain has a zero-length segment at {}", place(a)));
         }
     }
-    Ok(Curve { controls, closed, bezier: false, spline: false })
+    Ok(Curve { controls, closed, bezier: false, spline: false, conic: None })
 }
 
 /// The nearest two free ends of different runs: where the curves come nearest to joining.
@@ -342,7 +342,16 @@ fn nearest_gap(curves: &[Curve], joined: &Joined) -> Option<Gap> {
 /// curve as it is; several are walked end to end, each turned round where it runs the other way: a loop when they close,
 /// round from the first; open, the way the first was drawn. Refused when they branch, or don't join into one run (saying where they come nearest).
 pub fn join(ids: &[String], evaluation: &Evaluation) -> Result<Curve, String> {
-    let curves = evaluated(ids, evaluation)?;
+    join_coarser(ids, evaluation, 0)
+}
+
+/// As [`join`], its circles, arcs and ellipses drawn with their pieces halved in number `halved` times
+/// ([`super::Conic::coarser`]).
+pub fn join_coarser(ids: &[String], evaluation: &Evaluation, halved: u32) -> Result<Curve, String> {
+    let mut curves = evaluated(ids, evaluation)?;
+    for c in &mut curves {
+        c.conic = c.conic.map(|conic| conic.coarser(halved));
+    }
     if let [one] = curves.as_slice() {
         return Ok(one.clone());
     }

@@ -1,6 +1,6 @@
 //! The adaptive family editor's Draw panel shapes, the project's Draw panel's own (`crate::draw`: their icons, names, tips,
-//! prompts and Options Bar): Rectangle and Inscribed Polygon, whose clicks the core makes points and lines of
-//! (`bimcraft_core::adaptive::Definition::add_rectangle` and `add_polygon`), and Spline Through Points, which takes or makes a
+//! prompts and Options Bar): Rectangle, Inscribed Polygon, Circle, Center-ends Arc and Ellipse, whose clicks the core makes
+//! points and curves of (`bimcraft_core::adaptive::Definition::add_rectangle` and its like), and Spline Through Points, which takes or makes a
 //! point at each click as Line does and a spline through them (`Definition::add_spline`). The modelling view
 //! (`adaptive_view.rs`) calls in here for these tools' clicks, keys, prompts and previews. Detail:
 //! [adaptive families](../../../docs/areas/adaptive-families.md#the-draw-panels-shapes).
@@ -65,7 +65,7 @@ fn in_hand(tool: &Draw) -> Option<Shape> {
     }
 }
 
-/// The Draw panel's button for `shape` (Rectangle, Inscribed Polygon or Spline Through Points), as the project's Draw panel has
+/// The Draw panel's button for `shape` (one of those here), as the project's Draw panel has
 /// it, lit while its tool is in hand: clicked, that tool picked up afresh. Whether it was clicked.
 pub(crate) fn button(ui: &mut Ui, m: &mut Modeller, shape: Shape) -> bool {
     let on = in_hand(&m.tool) == Some(shape);
@@ -80,7 +80,7 @@ pub(crate) fn button(ui: &mut Ui, m: &mut Modeller, shape: Shape) -> bool {
 }
 
 /// The Options Bar's Sides and Radius while the tool in hand takes them, the project's fields (`draw::shape_fields`), read in
-/// the project's `units`. Radius ticked once the centre is clicked makes the polygon of its next click alone, so the click held is
+/// the project's `units`. Radius ticked once the centre is clicked makes the polygon or circle of its next click alone, so the click held is
 /// let go: the prompt and the preview then ask for the centre, as the next click takes it.
 pub(crate) fn options_bar(ui: &mut Ui, m: &mut Modeller, units: Units) {
     let Some(shape) = in_hand(&m.tool).filter(|s| crate::draw::sized(*s)) else { return };
@@ -96,8 +96,7 @@ pub(crate) fn options_bar(ui: &mut Ui, m: &mut Modeller, units: Units) {
     ui.ctx().data_mut(|d| d.insert_temp(Fields::key(), f));
 }
 
-/// What the tool in hand asks for, as the status bar says it: the project's Draw panel's prompts for Rectangle and Inscribed
-/// Polygon, and Line's for Spline Through Points, which clicks, closes and finishes as Line does.
+/// What the tool in hand asks for, as the status bar says it: the project's Draw panel's prompts for a shape, and Line's for Spline Through Points, which clicks, closes and finishes as Line does.
 pub(crate) fn prompt(tool: &Draw) -> &'static str {
     match tool {
         Draw::Shape { shape, clicks } => crate::BimApp::draw_prompt(*shape, clicks.len(), false).unwrap_or_default(),
@@ -131,7 +130,7 @@ fn forget_gone(d: &Definition, m: &mut Modeller) {
     }
 }
 
-/// A click in the modelling view with Rectangle, Inscribed Polygon or Spline Through Points in hand: on the point `picked`,
+/// A click in the modelling view with a shape or Spline Through Points in hand: on the point `picked`,
 /// else at `position` on the work plane, `r` as the view evaluates `d` and `planes` the family's planes. A shape is made on its
 /// last click, its points and lines all at once (one step of the history), and selected, the tool staying in hand; what can't be
 /// made, or an Options Bar it can't read, is said in the status bar, and the click taken back. Spline Through Points takes the
@@ -168,12 +167,15 @@ pub(crate) fn click(
             }
             let made = match shape {
                 Shape::Rectangle => d.add_rectangle(&m.work_plane, clicks, r, planes),
+                Shape::Circle => d.add_circle(&m.work_plane, clicks, &options, r, planes),
+                Shape::CentreArc => d.add_arc(&m.work_plane, clicks, r, planes),
+                Shape::Ellipse => d.add_ellipse(&m.work_plane, clicks, r, planes),
                 _ => d.add_polygon(&m.work_plane, clicks, &options, r, planes),
             };
             match made {
-                Ok(lines) => {
+                Ok(curves) => {
                     clicks.clear();
-                    m.selection = lines;
+                    m.selection = curves;
                     said(ui, Ok(()));
                 }
                 // Clicks that make nothing (a side of no length): the last taken back, as the project's Draw panel does.

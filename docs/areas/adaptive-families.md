@@ -17,12 +17,12 @@ here is copied from Autodesk (the root rules).
 **Read, in order:** this page; `crates/core/src/adaptive/mod.rs` (the definition, `Host`, `Operation`, `Placement`, the
 evaluator), `adaptive/edit.rs` (every modelling edit and the pointer queries `Evaluation::pick_all` and `pick`), `adaptive/frame.rs` (frames and their
 local/project conversions), `adaptive/chain.rs` (curves joined into the chains forms are made of), `adaptive/draw.rs` (the Draw
-panel's Rectangle and Inscribed Polygon, made of points and lines), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
+panel's shapes, made of points and curves), `adaptive/conic.rs` (circles, arcs and ellipses), `adaptive/geometry.rs` (meshes), `adaptive/spline.rs` (splines through points), `adaptive/sweep.rs`
 (sweeps and the profiles loaded for them), `adaptive/blend.rs` (swept blends), `adaptive/revolve.rs` (revolves), `adaptive/divided.rs` (divided surfaces, `divide_surface` and `repeat`),
 `adaptive/sample.rs` (the ready-made panels); the commands `adaptive_capture`, `adaptive_place`, `adaptive_move`,
 `adaptive_evaluate` in `commands.rs`; `Model::component_axes`, `adaptive_placement`, `adaptive_points` in `model.rs`. In the
 desktop: `adaptive_view.rs` (the modelling view and its tools, the Forms panel's among them), `adaptive_draw.rs` (the Draw panel's
-Rectangle, Inscribed Polygon and Spline Through Points, called from the view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
+shapes and Spline Through Points, called from the view), `adaptive_editor.rs` (Properties and the element list), `adaptive_place.rs`
 (placing and grips in a plan), and `editor/document.rs`, the family document every family opens as, with its ribbon (the
 Forms panel is `forms_panel`, and its Mode panel `form_tool_mode_panel`).
 
@@ -87,7 +87,7 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
   adaptive has it: [families](families.md)). It counts the modelling view's selection by Revit's categories there, each checked
   to keep, Check All and Check None, and OK keeps what is checked selected: the forms, solid or void, a surface or a solid,
   under the family's category (as the Family Category dialog names it, Generic for a generic family), the curves (lines,
-  polylines, splines, Bezier curves) Reference Lines, and every point, reference, placement or shape handle, and where two
+  polylines, circles, arcs, ellipses, splines, Bezier curves) Reference Lines, and every point, reference, placement or shape handle, and where two
   meet, Reference Points, in that order whatever the language (`select::adaptive_groups`, `adaptive_kept`). FF, the status
   bar's funnel and Find's Filter Selection open it too, with one thing selected as well, while the Modify tool is in hand: a
   tool of the Forms panel picks curves of its own, and Filter waits for it (`FamilyEditor::filters`). Select Previous and
@@ -95,8 +95,8 @@ BIMCraft does not have yet shows greyed where Revit has it ("Not in BIMCraft yet
 - **Properties** (the same): the palette, **Family Category and Parameters** and **Family Types** (dialogs, as Revit's: the
   name and category; the parameters and the types).
 - **Draw** (Create, and the contextual tab while drawing): Model, Reference, Plane, then the gallery: Line, Rectangle,
-  Inscribed Polygon, Spline Through Points and Point Element work, the middle three as the project's Draw panel's
-  ([the Draw panel's shapes](#the-draw-panels-shapes)); Circle, Center-ends Arc, Spline, Ellipse, Pick Lines, Pick Faces are
+  Inscribed Polygon, Circle, Center-ends Arc, Ellipse, Spline Through Points and Point Element work, all but the first and the
+  last as the project's Draw panel's ([the Draw panel's shapes](#the-draw-panels-shapes)); Spline, Pick Lines, Pick Faces are
   greyed, as are Reference and Plane (Spline Through Points also works on points selected, below).
 - **Work Plane** (the same): **Set** picks the work plane in the view (as Placement Plane's Pick), **Show** draws it (tinted,
   with a grid); Viewer is greyed.
@@ -198,7 +198,7 @@ Its tools:
   to reference points and the higher numbers close up (`make_adaptive`, `make_reference`).
 - **Spline Through Points** on the contextual tab, with two points or more selected: a spline through them, in the order
   selected, then selected itself (`add_spline`).
-- **The Forms panel's tools** take curves (lines, polylines, splines, Beziers) and join those that meet end to end into runs,
+- **The Forms panel's tools** take curves (lines, polylines, circles, arcs, ellipses, splines, Beziers) and join those that meet end to end into runs,
   whichever way each was drawn ([chains](#chains), `chain::groups`): four lines drawn one by one round a square are one
   closed loop, built as the closed polyline through their points, and a spline is a profile as a polyline is, closed or open.
 - **Extrusion**, **Patch** and **Loft** (and Void Extrusion, Void Loft): the curves selected, in the order selected, made into
@@ -468,7 +468,7 @@ framed panels (`adaptive/curved_tests.rs`), new adaptive points oriented to thei
 Forms panel in place of Create Form: Extrusion, Patch, Loft, Sweep, Revolve, Swept Blend and their voids, of curves selected
 or picked (`tests/adaptive_modelling.rs`). These forms are still to try by hand in the window. Then, on 2026-12-24: the Draw
 panel's Rectangle, Inscribed Polygon and Spline Through Points, the project's tools making points and lines ([the Draw panel's
-shapes](#the-draw-panels-shapes), `adaptive/draw_tests.rs`, `tests/adaptive_draw.rs`), also to try by hand.
+shapes](#the-draw-panels-shapes), `adaptive/draw_tests.rs`, `tests/adaptive_draw.rs`), also to try by hand. Then, on 2026-12-30: Circle, Center-ends Arc and Ellipse ([these](#circles-arcs-and-ellipses), `adaptive/conic_tests.rs`), also to try by hand.
 
 Next: the order of work in [adaptive-revit-parity.md](../adaptive-revit-parity.md), the study of how Revit does it (with its
 defaults, observed in Revit 2025) and where each tool here differs. What is left of step 1: Mirrored and Flipped, and dragging shape handles in a project;
@@ -521,7 +521,7 @@ A definition supplies default frames for numbered adaptive points and a separate
 
 ## Reference curves and orientation
 
-Line, ordered open/closed Polyline and Spline ([splines](#splines)), and cubic Bezier refer to actual point IDs, including references across branches. The measurement types are Revit's: NonNormalizedCurveParameter (mm along a straight line, 0 to the number of segments along a polyline or a spline, 0..1 on a Bezier), NormalizedCurveParameter (that as a fraction, uniform by segment for polylines), SegmentLength (mm along the line), NormalizedSegmentLength (the arc length fraction), ChordLength (mm in a straight line from the end measured from: the first place that far), and Angle, refused since no line here is an arc; files read the old names `parameter`, `normalized_length` and `distance` as these. From-end reverses measurement without reversing the curve tangent. Polyline arc lengths are exact. Bezier arc length uses a deterministic 256-interval chord table; it is an approximation, not a promised absolute tolerance. Bezier preview uses 64 intervals.
+Line, ordered open/closed Polyline and Spline ([splines](#splines)), cubic Bezier, and circles, arcs and ellipses ([these](#circles-arcs-and-ellipses)) refer to actual point IDs, including references across branches. The measurement types are Revit's: NonNormalizedCurveParameter (mm along a straight line, 0 to the number of segments along a polyline or a spline, 0..1 on a Bezier), NormalizedCurveParameter (that as a fraction, uniform by segment for polylines), SegmentLength (mm along the line), NormalizedSegmentLength (the arc length fraction), ChordLength (mm in a straight line from the end measured from: the first place that far), and Angle (degrees from the start of a circle or an arc, refused on any other line); files read the old names `parameter`, `normalized_length` and `distance` as these. From-end reverses measurement without reversing the curve tangent. Polyline arc lengths are exact. Bezier arc length uses a deterministic 256-interval chord table; it is an approximation, not a promised absolute tolerance. Bezier preview uses 64 intervals.
 
 Curve-hosted points choose their orientation explicitly:
 
@@ -551,13 +551,46 @@ tools take splines as profiles, and a loft through three or more runs smoothly f
 a sweep may run along one ([sweeps](#sweeps)). In JSON a spline is `{"kind": "spline", "points": ["p1", "p2", "p3"], "closed":
 false}`; `Definition::add_spline` makes one, named Spline or Closed spline, as Spline Through Points does in the window.
 
+## Circles, arcs and ellipses
+
+These are single curves (`adaptive/conic.rs`), drawn by Circle, Center-ends Arc and Ellipse.
+
+- **A circle** (`{"kind": "circle", "centre": "p1", "plane": "xy", "radius": 100}`) stands about a point, in one of that point's
+  three planes, and moves and turns with it. Its radius is a number or a formula, so Properties ties it to a family parameter.
+- **An ellipse** (`{"kind": "ellipse", "centre": "p1", "plane": "xy", "radii": [200, 100], "rotation": 0}`) is the same with two
+  radii and the angle, in degrees, its first axis is turned from the plane's X.
+- **An arc** (`{"kind": "arc", "start": "p1", "through": "p2", "end": "p3"}`) runs from one point through another to a third.
+  Its ends are always its points, so lines drawn from them stay joined to it whatever moves; it has no centre or radius of its
+  own to type. Three points in a line, or two in one place, give a diagnostic and no arc.
+
+Rotate turns them with what they stand on. A point rotated keeps its own axes, so an ellipse lying square to the axis turned about
+turns its angle instead (tied to a formula, it refuses), and a circle or an ellipse standing any other way turns its point's
+axes. One whose centre is on a line or a form that is rotated turns with that, once. Where the axes to turn belong to something
+that isn't selected, Rotate says so and changes nothing.
+
+A radius of 0.01 mm or less, or past 1e9 mm, gives a diagnostic too. A whole turn is drawn and built with 64 straight pieces, and
+an arc with the first of 4, 8, 16, 32 or 64 that turns no more a piece (`Conic::steps`), so arcs of different lengths fall
+together in a loft. Every tool of the Forms panel takes them; three or more of them, or of them and splines, loft smoothly. A
+revolve's axis is still a straight line.
+
+A circle or an ellipse has no corner to begin at, so a loft begins it, and runs it round, where it lies nearest the profile
+beside it (`geometry::begun_together`): turning one, or drawing it on the other side of its plane, doesn't twist the form. A form
+past the geometry budget is built coarser before it is refused: a smooth loft with fewer rows between its profiles, a sweep or a
+swept blend with 32, then 16, pieces a turn (`within_budget`).
+
+A point hosted on one stands on the true curve, not on a chord. Its parameter not normalized is in radians, and Angle, in
+degrees from the start, works on a circle and an arc. Lengths round a circle or an arc are exact; an ellipse's are measured
+along 2048 pieces.
+
+They are in FORMAT 21: an older reader of 21 refuses a family that holds one.
+
 ## The Draw panel's shapes
 
-Rectangle, Inscribed Polygon and Spline Through Points in the Draw gallery are the project's tools: the same buttons, icons,
+Rectangle, Inscribed Polygon, Circle, Center-ends Arc, Ellipse and Spline Through Points in the Draw gallery are the project's tools: the same buttons, icons,
 tips, prompts and Options Bar fields (`crate::draw` in the window), and the same geometry, worked out in the work plane's axes by
 the core's `draw::make` (and through it `curves::polygon`). Only what a click makes differs: in an adaptive family a corner is a
-reference point and a side a line between two of them (`adaptive/draw.rs`: `Definition::add_rectangle`, `add_polygon`; the
-window's half is `adaptive_draw.rs`, which the modelling view calls for these tools' clicks, keys, prompts and preview).
+reference point and a side a line between two of them, and a circle, an arc or an ellipse is one curve on points
+(`adaptive/draw.rs`: `Definition::add_rectangle`, `add_polygon`, `add_circle`, `add_arc`, `add_ellipse`; the window's half is `adaptive_draw.rs`, which the modelling view calls for these tools' clicks, keys, prompts and preview).
 
 - **Clicks** (`Click`) are points of the family or places. A point clicked that lies on the work plane is the corner there; a
   point off the plane, or a place, gives a new corner where it falls square onto the plane, as Point Element places one. A
@@ -569,6 +602,12 @@ window's half is `adaptive_draw.rs`, which the modelling view calls for these to
 - **Lines.** A line (`Operation::Line`) from each corner to the next, the last back to the first, sharing the corners:
   [chains](#chains) take them as one closed loop, so Extrusion, Patch and the other forms make one form of them. The lines are
   selected and the tool stays in hand.
+- **Circle and Ellipse** make a point at the centre and the curve about it. A point clicked for the centre is the centre itself
+  when one of its planes lies in the work plane, and the curve is drawn in that plane; else a new centre is made there on the
+  work plane. The clicks after the centre only give the radii: no point is made there.
+- **Center-ends Arc** makes a point at the start, one half way along and one at the end, the shorter way round from the start; the
+  centre clicked is no element. A start or an end clicked on a point of the work plane takes that point, the end only if it
+  lies on the arc.
 - **All or nothing.** Every corner is worked out and checked before anything is added. A side of 1 mm or less, a click or a
   corner out of range (past 1e9 mm, or not a number), the wrong number of clicks, a point or a work plane that isn't there, or
   more than the family's 1024 elements (`MAX_NODES`) change nothing; the status bar says why, in the core's words, and the last
@@ -577,17 +616,17 @@ window's half is `adaptive_draw.rs`, which the modelling view calls for these to
 - **Options Bar.** Inscribed Polygon's Sides and Radius are the project's fields, read as the project reads them: Sides a whole
   number from 3 to 360, fewer taken as 3 and more as 360 (2 draws a triangle); Radius, ticked, a length in the project's units,
   and the polygon drawn from its centre alone (ticked after the centre is clicked, it lets that click go and asks for the centre
-  again). What can't be read shows in the error colour, and a click says so and makes
+  again). Circle has the same Radius. What can't be read shows in the error colour, and a click says so and makes
   nothing. What is typed is kept while the window is open.
 - **Make Adaptive** takes the corners of a shape drawn on Ref. Level, where they are, numbered in the order made adaptive. The
   corners of a shape drawn on a point's plane are hosted on it and stay so: Make Adaptive refuses them with its message for a
   hosted point (only a point on the work plane can be made adaptive).
 - **Preview.** While a shape is drawn the view shows what the next click makes, from the same geometry (`shape_outline`): the
-  rectangle or polygon with the pointer as its next click or, while that makes nothing, the lines from click to click and on to
+  shape with the pointer as its next click or, while that makes nothing, the lines from click to click and on to
   the pointer; nothing while the Options Bar can't be read. Spline Through Points shows the spline through the points clicked and
   on through the pointer, closed while the pointer is on its first point. Shift keeps its next point square to the last, as
   Line's.
-- **Escape and the right click.** Rectangle and Inscribed Polygon: either lets go of the clicks made, and Escape with none puts
+- **Escape and the right click.** Every shape but Spline Through Points: either lets go of the clicks made, and Escape with none puts
   the tool down. Spline Through Points, as Line's chain: Enter, Escape or a right click finish the spline open through two
   points or more, and Escape with fewer puts the tool down; it asks with Line's prompts, since Escape finishes rather than
   cancels here. A spline takes at most 256 points. Escape and Delete typed in a field of the Options Bar stay the field's, and
@@ -596,7 +635,7 @@ window's half is `adaptive_draw.rs`, which the modelling view calls for these to
 ## Chains
 
 A form is made of a chain of curves (`Chain`, `adaptive/chain.rs`): one curve's id, or the ids of several lines, polylines,
-splines and Beziers that meet end to end, so four lines drawn round a rectangle are one closed profile, as Revit's Create Form
+arcs, splines and Beziers that meet end to end, so four lines drawn round a rectangle are one closed profile, as Revit's Create Form
 takes them. In JSON a chain of one curve is its id, as before chains (`"chain": "outline"`), and of several a list
 (`"chain": ["l1", "l2", "l3", "l4"]`); either reads, and one id is written as a string. Extrude's and Patch's `chain`, each of
 Loft's `profiles`, Sweep's `path` and its `section` ([sweeps](#sweeps)), Swept Blend's `path` and each of its `sections`

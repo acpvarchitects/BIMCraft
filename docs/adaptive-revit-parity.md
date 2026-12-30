@@ -374,8 +374,8 @@ The data comes first: every interface step stands on it.
    - Each point's three planes, pickable.
    - Draw on Work Plane / Draw on Face; 3D Snapping and Chain.
    - Model and reference lines. Spline Through Points, Rectangle and Inscribed Polygon are in the Draw gallery since
-     2026-12-24, the project's tools; the rest of the gallery (Circle, Center-ends Arc, Spline, Ellipse, Pick Lines, Pick
-     Faces) is still greyed.
+     2026-12-24, the project's tools, and Circle, Center-ends Arc and Ellipse since 2026-12-30; the rest of the gallery
+     (Spline, Pick Lines, Pick Faces) is still greyed.
    - Properties grouped and named as Revit's.
 3. **The forms.** Done on 2026-12-22, by choice as a tool for each form rather than Revit's one Create Form (§2.3): a surface
    from an open line, extrusion, patch, loft, sweep, revolve and swept blend, of curves joined where they meet. Left:
