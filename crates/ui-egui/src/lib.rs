@@ -2628,7 +2628,7 @@ impl BimApp {
         self.cut_candidates = None;
         let params = &self.in_ceiling(id, params);
         let steps = matches!(id, "undo" | "redo");
-        let held = if steps { self.type_in_hand() } else { None }.map(|(f, ty)| (self.family_type_guid(&f, &ty), f, ty));
+        let held = if steps || id == "family" { self.type_in_hand() } else { None }.map(|(f, ty)| (self.family_type_guid(&f, &ty), f, ty));
         let result = match &mut self.cowork {
             Some(cowork::Live::Guest(joined)) => joined.exec(&mut self.session, id, params),
             _ => self.session.execute(id, params),
@@ -2640,14 +2640,16 @@ impl BimApp {
         if steps && result.is_ok() {
             self.canvas.guides_reset();
         }
-        // The type being placed went with the step: there under another name (its rename undone), it goes on being placed; gone
-        // (the load that started its placement undone), its placement ends, rather than going on with another nobody chose.
+        // The type being placed went with the step, or with a load that renamed its family: there under another name, it goes on
+        // being placed; gone (the load that started its placement undone), its placement ends, rather than going on with another
+        // nobody chose.
         if let (Some((guid, family, ty)), true) = (held, result.is_ok())
             && !self.session.model.families.get(&family).is_some_and(|f| f.types.contains_key(&ty))
         {
             match guid.and_then(|g| self.family_type_of(g)) {
                 Some(now) => self.hold_type(now),
-                None => self.set_tool(Tool::Modify),
+                None if steps => self.set_tool(Tool::Modify),
+                None => {}
             }
         }
         // A change that would break a group from inside: the window asks what to do (Ungroup, Create New Type, Cancel).
@@ -4164,9 +4166,7 @@ impl BimApp {
             self.cancel_roof_edge_edit();
         }
         self.rehost = None;
-        self.adaptive_clicks.clear();
-        self.adaptive_hosts.clear();
-        self.place_preview.forget();
+        self.forget_adaptive_clicks();
         self.cut_candidates = None;
         if !matches!(tool, Tool::Paste | Tool::PickLevel) {
             self.pasting = None;

@@ -967,7 +967,7 @@ msgstr ""
 msgid "Adaptive Point"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_place.rs:123
+#: crates/ui-egui/src/adaptive_place.rs:51
 #: crates/ui-rune/src/app/family/adaptive/project.rs:40
 msgid "Adaptive point {} placed: click point {} of {}."
 msgstr ""
@@ -1259,7 +1259,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:885
 #: crates/ui-egui/src/curtain.rs:801
-#: crates/ui-egui/src/lib.rs:2738
+#: crates/ui-egui/src/lib.rs:2740
 msgid "Add/Remove Segments"
 msgstr ""
 
@@ -1542,11 +1542,11 @@ msgstr ""
 msgid "Alignment Guides"
 msgstr "Vodítka zarovnání"
 
-#: crates/ui-egui/src/lib.rs:3215
+#: crates/ui-egui/src/lib.rs:3217
 msgid "Alignment guides off"
 msgstr "Vodítka zarovnání vypnuta"
 
-#: crates/ui-egui/src/lib.rs:3215
+#: crates/ui-egui/src/lib.rs:3217
 msgid "Alignment guides on"
 msgstr "Vodítka zarovnání zapnuta"
 
@@ -3321,9 +3321,9 @@ msgid "Calculated Value…"
 msgstr "Vypočítaná hodnota…"
 
 #: crates/core/src/commands.rs:2119
-#: crates/ui-egui/src/lib.rs:2768
-#: crates/ui-egui/src/lib.rs:2849
-#: crates/ui-egui/src/lib.rs:2854
+#: crates/ui-egui/src/lib.rs:2770
+#: crates/ui-egui/src/lib.rs:2851
+#: crates/ui-egui/src/lib.rs:2856
 #: crates/ui-egui/src/lib.rs:6472
 #: crates/ui-rune/src/views.rs:357
 msgid "Callout"
@@ -6200,7 +6200,7 @@ msgstr ""
 msgid "Create Circuit: the selected devices on the selected distribution board, behind one breaker"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2780
+#: crates/ui-egui/src/lib.rs:2782
 msgid "Create Extrusion Roof"
 msgstr "Vytvořit střechu vysunutím"
 
@@ -6209,7 +6209,7 @@ msgstr "Vytvořit střechu vysunutím"
 msgid "Create Filled Region Boundary"
 msgstr "Vytvořit hranici vyplněné oblasti"
 
-#: crates/ui-egui/src/lib.rs:2782
+#: crates/ui-egui/src/lib.rs:2784
 msgid "Create Floor"
 msgstr "Vytvořit podlahu"
 
@@ -6245,7 +6245,7 @@ msgstr ""
 msgid "Create Masking Region Boundary"
 msgstr "Vytvořit hranici maskovací oblasti"
 
-#: crates/ui-egui/src/lib.rs:2785
+#: crates/ui-egui/src/lib.rs:2787
 msgid "Create Mass"
 msgstr "Vytvořit objem"
 
@@ -6280,11 +6280,11 @@ msgstr ""
 msgid "Create Property Line Sketch"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2778
+#: crates/ui-egui/src/lib.rs:2780
 msgid "Create Railing Path"
 msgstr "Vytvořit trasu zábradlí"
 
-#: crates/ui-egui/src/lib.rs:2777
+#: crates/ui-egui/src/lib.rs:2779
 msgid "Create Ramp"
 msgstr "Vytvořit rampu"
 
@@ -6292,7 +6292,7 @@ msgstr "Vytvořit rampu"
 msgid "Create Ramp Sketch"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2779
+#: crates/ui-egui/src/lib.rs:2781
 msgid "Create Roof Footprint"
 msgstr "Vytvořit půdorysnou stopu střechy"
 
@@ -6302,7 +6302,7 @@ msgstr "Vytvořit půdorysnou stopu střechy"
 msgid "Create Schedules"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2784
+#: crates/ui-egui/src/lib.rs:2786
 msgid "Create Shaft Opening"
 msgstr "Vytvořit šachtový otvor"
 
@@ -6323,7 +6323,7 @@ msgstr ""
 msgid "Create Similar: select one element that has a tool"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2776
+#: crates/ui-egui/src/lib.rs:2778
 msgid "Create Stair"
 msgstr "Vytvořit schodiště"
 
@@ -13863,7 +13863,7 @@ msgstr "Objemy"
 msgid "Match Properties"
 msgstr "Shoda vlastností"
 
-#: crates/ui-egui/src/lib.rs:4115
+#: crates/ui-egui/src/lib.rs:4117
 msgid "Match Properties: source type '{}' selected. Select target elements and press MA again."
 msgstr "Shoda vlastností: vybrán zdrojový typ '{}'. Vyberte cílové prvky a znovu stiskněte klávesy MA."
 
@@ -13875,7 +13875,7 @@ msgstr ""
 msgid "Match whole word only"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:4121
+#: crates/ui-egui/src/lib.rs:4123
 msgid "Matched properties: applied type '{}' to {} element(s)"
 msgstr "Shoda vlastností: použit typ '{}' na {} prvek (prvky)"
 
@@ -14395,10 +14395,10 @@ msgstr "Modely"
 #: crates/ui-egui/src/editor/document.rs:1539
 #: crates/ui-egui/src/editor/sketch.rs:2136
 #: crates/ui-egui/src/editor/sketch.rs:2143
-#: crates/ui-egui/src/lib.rs:2703
-#: crates/ui-egui/src/lib.rs:2788
-#: crates/ui-egui/src/lib.rs:2806
-#: crates/ui-egui/src/lib.rs:2807
+#: crates/ui-egui/src/lib.rs:2705
+#: crates/ui-egui/src/lib.rs:2790
+#: crates/ui-egui/src/lib.rs:2808
+#: crates/ui-egui/src/lib.rs:2809
 #: crates/ui-egui/src/lib.rs:5968
 #: crates/ui-rune/src/ui/family/sketch.rs:176
 msgid "Modify"
@@ -14826,7 +14826,7 @@ msgstr ""
 msgid "Mullions"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2807
+#: crates/ui-egui/src/lib.rs:2809
 msgid "Multi-Select"
 msgstr "Vícenásobný výběr"
 
@@ -15611,7 +15611,7 @@ msgid "North / South Indicator"
 msgstr ""
 
 #: crates/core/src/commands.rs:1907
-#: crates/ui-egui/src/lib.rs:2764
+#: crates/ui-egui/src/lib.rs:2766
 #: crates/ui-egui/src/lib.rs:6331
 msgid "North Arrow"
 msgstr ""
@@ -16343,7 +16343,7 @@ msgstr ""
 msgid "Open a plan to pick the pattern's lines in: detail lines are drawn in plans."
 msgstr "Otevřete půdorys, ve kterém vyberete čáry vzoru: čáry detailu se kreslí v půdorysech."
 
-#: crates/ui-egui/src/lib.rs:4160
+#: crates/ui-egui/src/lib.rs:4162
 msgid "Open a plan to place a north arrow"
 msgstr ""
 
@@ -17276,7 +17276,7 @@ msgstr "Vybrat čáry: klikněte na čáru, stěnu nebo osnovu pro kreslení pod
 
 #: crates/core/src/commands.rs:86
 #: crates/ui-egui/src/context.rs:117
-#: crates/ui-egui/src/lib.rs:2742
+#: crates/ui-egui/src/lib.rs:2744
 #: crates/ui-egui/src/lib.rs:6915
 msgid "Pick New Host"
 msgstr ""
@@ -17890,7 +17890,7 @@ msgstr "Umístit kabelový žlab"
 msgid "Place Cabling"
 msgstr "Umístit kabeláž"
 
-#: crates/ui-egui/src/lib.rs:2783
+#: crates/ui-egui/src/lib.rs:2785
 msgid "Place Ceiling"
 msgstr "Umístit podhled"
 
@@ -17901,12 +17901,12 @@ msgstr "Umístit podhled"
 msgid "Place Centre"
 msgstr "Umístit střed"
 
-#: crates/ui-egui/src/lib.rs:2772
+#: crates/ui-egui/src/lib.rs:2774
 #: crates/ui-egui/src/orbit.rs:2277
 msgid "Place Column"
 msgstr "Umístit sloup"
 
-#: crates/ui-egui/src/lib.rs:2774
+#: crates/ui-egui/src/lib.rs:2776
 #: crates/ui-egui/src/orbit.rs:2279
 msgid "Place Component"
 msgstr "Umístit komponentu"
@@ -17915,7 +17915,7 @@ msgstr "Umístit komponentu"
 msgid "Place Conduit"
 msgstr "Umístit trubku elektroinstalace"
 
-#: crates/ui-egui/src/lib.rs:2737
+#: crates/ui-egui/src/lib.rs:2739
 msgid "Place Curtain Grid"
 msgstr ""
 
@@ -17924,11 +17924,11 @@ msgid "Place Data Outlet"
 msgstr "Umístit datovou zásuvku"
 
 #: crates/core/src/commands.rs:3309
-#: crates/ui-egui/src/lib.rs:2755
+#: crates/ui-egui/src/lib.rs:2757
 msgid "Place Detail Group"
 msgstr "Umístit skupinu detailu"
 
-#: crates/ui-egui/src/lib.rs:2760
+#: crates/ui-egui/src/lib.rs:2762
 msgid "Place Detail Lines"
 msgstr "Umístit čáry detailu"
 
@@ -17936,11 +17936,11 @@ msgstr "Umístit čáry detailu"
 msgid "Place Device"
 msgstr "Umístit zařízení"
 
-#: crates/ui-egui/src/lib.rs:2750
+#: crates/ui-egui/src/lib.rs:2752
 msgid "Place Dimensions"
 msgstr "Umístit kóty"
 
-#: crates/ui-egui/src/lib.rs:2743
+#: crates/ui-egui/src/lib.rs:2745
 msgid "Place Door"
 msgstr "Umístit dveře"
 
@@ -17968,7 +17968,7 @@ msgstr "Umístit elektrické zařízení"
 msgid "Place Framing Member"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2748
+#: crates/ui-egui/src/lib.rs:2750
 msgid "Place Grid"
 msgstr "Umístit osnovu"
 
@@ -17985,7 +17985,7 @@ msgstr ""
 msgid "Place Instance: a new instance of the family on the test placement, in the project"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2758
+#: crates/ui-egui/src/lib.rs:2760
 msgid "Place Insulation"
 msgstr "Umístit tepelnou izolaci"
 
@@ -17993,11 +17993,11 @@ msgstr "Umístit tepelnou izolaci"
 msgid "Place Isolated Footing"
 msgstr "Umístit základovou patku"
 
-#: crates/ui-egui/src/lib.rs:2753
+#: crates/ui-egui/src/lib.rs:2755
 msgid "Place Legend"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2747
+#: crates/ui-egui/src/lib.rs:2749
 msgid "Place Level"
 msgstr "Umístit podlaží"
 
@@ -18015,7 +18015,7 @@ msgid "Place Members: make or change framing members by key, as `framing_members
 msgstr ""
 
 #: crates/core/src/commands.rs:3319
-#: crates/ui-egui/src/lib.rs:2756
+#: crates/ui-egui/src/lib.rs:2758
 msgid "Place Model Group"
 msgstr ""
 
@@ -18023,7 +18023,7 @@ msgstr ""
 msgid "Place Model Group: the model group on the Options Bar where you click, on this level"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2754
+#: crates/ui-egui/src/lib.rs:2756
 msgid "Place Note Block"
 msgstr ""
 
@@ -18051,24 +18051,24 @@ msgstr "Umístit zařizovací předmět"
 msgid "Place Rack"
 msgstr "Umístit rozvaděč"
 
-#: crates/ui-egui/src/lib.rs:2749
+#: crates/ui-egui/src/lib.rs:2751
 msgid "Place Reference Plane"
 msgstr "Umístit referenční rovinu"
 
-#: crates/ui-egui/src/lib.rs:2757
+#: crates/ui-egui/src/lib.rs:2759
 msgid "Place Repeating Detail"
 msgstr "Umístit opakovaný detail"
 
 #: crates/ui-egui/src/contour.rs:47
-#: crates/ui-egui/src/lib.rs:2759
+#: crates/ui-egui/src/lib.rs:2761
 msgid "Place Revision Cloud"
 msgstr "Umístit revizní obláček"
 
-#: crates/ui-egui/src/lib.rs:2745
+#: crates/ui-egui/src/lib.rs:2747
 msgid "Place Room"
 msgstr "Umístit místnost"
 
-#: crates/ui-egui/src/lib.rs:2746
+#: crates/ui-egui/src/lib.rs:2748
 msgid "Place Room Separation"
 msgstr "Umístit oddělovač místností"
 
@@ -18076,11 +18076,11 @@ msgstr "Umístit oddělovač místností"
 msgid "Place Structural Column"
 msgstr "Umístit konstrukční sloup"
 
-#: crates/ui-egui/src/lib.rs:2751
+#: crates/ui-egui/src/lib.rs:2753
 msgid "Place Text"
 msgstr "Umístit text"
 
-#: crates/ui-egui/src/lib.rs:2752
+#: crates/ui-egui/src/lib.rs:2754
 msgid "Place TextTable"
 msgstr ""
 
@@ -18093,7 +18093,7 @@ msgstr "Umístit pohled"
 msgid "Place Voice Outlet"
 msgstr "Umístit telefonní zásuvku"
 
-#: crates/ui-egui/src/lib.rs:2739
+#: crates/ui-egui/src/lib.rs:2741
 #: crates/ui-egui/src/orbit.rs:2276
 msgid "Place Wall"
 msgstr "Umístit stěnu"
@@ -18102,7 +18102,7 @@ msgstr "Umístit stěnu"
 msgid "Place Wall Footing"
 msgstr "Umístit základový pás"
 
-#: crates/ui-egui/src/lib.rs:2744
+#: crates/ui-egui/src/lib.rs:2746
 msgid "Place Window"
 msgstr "Umístit okno"
 
@@ -21230,7 +21230,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:1028
 #: crates/core/src/scope_box.rs:664
-#: crates/ui-egui/src/lib.rs:2769
+#: crates/ui-egui/src/lib.rs:2771
 #: crates/ui-egui/src/lib.rs:6496
 #: crates/ui-egui/src/properties.rs:307
 msgid "Scope Box"
@@ -21575,7 +21575,7 @@ msgstr ""
 msgid "Select a wall, floor, roof, framing system or framing member first."
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:4099
+#: crates/ui-egui/src/lib.rs:4101
 msgid "Select an element first to match its properties"
 msgstr "Nejprve vyberte prvek pro převzetí jeho vlastností"
 
@@ -22640,7 +22640,7 @@ msgstr ""
 msgid "Snap tolerance"
 msgstr "Tolerance přichycení"
 
-#: crates/ui-egui/src/lib.rs:3991
+#: crates/ui-egui/src/lib.rs:3993
 #: crates/ui-rune/src/snapping.rs:108
 msgid "Snap: {} (next point)"
 msgstr "Přichycení: {} (další bod)"
@@ -22657,7 +22657,7 @@ msgstr "Přichycení"
 msgid "Snaps Off"
 msgstr "Vypnout přichycení"
 
-#: crates/ui-egui/src/lib.rs:3992
+#: crates/ui-egui/src/lib.rs:3994
 #: crates/ui-rune/src/snapping.rs:109
 msgid "Snaps off (next point)"
 msgstr "Přichycení vypnuto (další bod)"
@@ -22955,7 +22955,7 @@ msgid "Spot Elevations"
 msgstr ""
 
 #: crates/core/src/commands.rs:1995
-#: crates/ui-egui/src/lib.rs:2762
+#: crates/ui-egui/src/lib.rs:2764
 #: crates/ui-egui/src/lib.rs:6254
 msgid "Spot Slope"
 msgstr "Kóta sklonu"
@@ -24275,7 +24275,7 @@ msgid "That shape makes no wall."
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:3070
-#: crates/ui-egui/src/lib.rs:3873
+#: crates/ui-egui/src/lib.rs:3875
 msgid "That shortcut has nothing to do here"
 msgstr ""
 
@@ -25181,7 +25181,7 @@ msgstr ""
 msgid "The section each role's members take, by role."
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:4104
+#: crates/ui-egui/src/lib.rs:4106
 msgid "The selected element has no type to match"
 msgstr "Vybraný prvek nemá žádný odpovídající typ"
 
@@ -25745,7 +25745,7 @@ msgstr ""
 msgid "This project has no level."
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:3183
+#: crates/ui-egui/src/lib.rs:3185
 msgid "This project has no levels. Add one with the Level tool."
 msgstr "Tento projekt nemá žádná podlaží. Přidejte podlaží pomocí nástroje Podlaží."
 
@@ -29243,7 +29243,7 @@ msgstr "odsazení: odsadí přímé stěny"
 msgid "on this network, none"
 msgstr "v této síti žádné"
 
-#: crates/ui-egui/src/lib.rs:3197
+#: crates/ui-egui/src/lib.rs:3199
 msgid "open a sheet to drop a schedule on it"
 msgstr ""
 
@@ -29382,11 +29382,11 @@ msgstr ""
 msgid "select a point, a corner or an edge first"
 msgstr "nejprve vyberte bod, roh nebo hranu"
 
-#: crates/ui-egui/src/lib.rs:4074
+#: crates/ui-egui/src/lib.rs:4076
 msgid "select an element that has a type first"
 msgstr "nejprve vyberte prvek, který má typ"
 
-#: crates/ui-egui/src/lib.rs:4052
+#: crates/ui-egui/src/lib.rs:4054
 msgid "select one element to create one like it first"
 msgstr "nejprve vyberte jeden prvek k vytvoření podobného"
 

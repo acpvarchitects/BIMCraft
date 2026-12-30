@@ -2835,6 +2835,72 @@ fn another_family_chosen_in_the_type_selector_while_placing_starts_its_points_ag
     assert_eq!(h.state().adaptive_clicks.len(), 1, "the rail's point kept for its other type");
 }
 
+/// The points clicked let go with the family they were clicked for, the note asking for the next of them goes too: it named a
+/// point of a family no longer in hand. A note of anything else stays.
+#[test]
+fn another_family_chosen_while_placing_takes_away_the_note_asking_for_the_next_point() {
+    let mut h = placing_the_panel();
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "types": {"A": {}}, "adaptive": two_point()})).unwrap();
+    h.run();
+    click(&mut h, P2(0., 0.));
+    click(&mut h, P2(3000., 0.));
+    assert_eq!(h.state().status.text, "Adaptive point 2 placed: click point 3 of 4.");
+    press(&mut h, "Type Selector");
+    browse(&mut h, "Rail: A");
+    assert!(h.state().adaptive_clicks.is_empty());
+    assert_eq!(h.state().status.text, "", "no note of the panel's points");
+    // Another tool chosen lets the points go, and the note with them.
+    click(&mut h, P2(0., 0.));
+    assert_eq!(h.state().status.text, "Adaptive point 1 placed: click point 2 of 2.");
+    h.state_mut().set_tool(Tool::Wall(Vec::new()));
+    h.run();
+    assert_eq!(h.state().status.text, "", "no note of the rail's points with Wall in hand");
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    // Loaded again with another count by an agent, past the window: the points go, and what the status says of it stays.
+    click(&mut h, P2(0., 0.));
+    h.state_mut().status = crate::Status { text: "Said by another".into(), error: true };
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "adaptive": one_point()})).unwrap();
+    h.run();
+    assert!(h.state().adaptive_clicks.is_empty());
+    assert_eq!(h.state().status.text, "Said by another");
+}
+
+/// The family being placed renamed in its document and loaded: the same family, so its placement goes on under the new name
+/// with the points clicked, rather than with the project's first family.
+#[test]
+fn the_family_being_placed_renamed_in_its_document_and_loaded_goes_on_being_placed_with_its_points() {
+    let mut h = placing_the_panel();
+    h.set_size(vec2(1800., 1000.));
+    h.state_mut().session.execute("family", &json!({"name": "Aaa", "types": {"A": {}}, "adaptive": two_point()})).unwrap();
+    h.run();
+    click(&mut h, P2(0., 0.));
+    click(&mut h, P2(3000., 0.));
+    let clicked = h.state().adaptive_clicks.clone();
+    assert_eq!(clicked.len(), 2);
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    type_into(&mut h, "Family name", "Glass panel");
+    h.get_by_label("Close Family").focus();
+    h.run();
+    press(&mut h, "Load into Project");
+    let families = &h.state().session.model.families;
+    assert!(families.contains_key("Glass panel") && !families.contains_key("Adaptive panel"), "{}", h.state().status.text);
+    assert_eq!(h.state().placing(), Some(("Glass panel".into(), "A".into())), "still the panel in hand");
+    assert_eq!(h.state().adaptive_clicks, clicked, "its points kept");
+    click(&mut h, P2(3000., 3000.));
+    click(&mut h, P2(0., 3000.));
+    let placed: Vec<String> = h
+        .state()
+        .session
+        .model
+        .elements
+        .values()
+        .filter_map(|e| if let Element::Component(c) = e { Some(c.family.clone()) } else { None })
+        .collect();
+    assert_eq!(placed, ["Glass panel"], "{}", h.state().status.text);
+}
+
 /// A one-point family: a post 400 square and 1000 tall, its point in the middle of its foot.
 fn one_point() -> Definition {
     use bimcraft_core::adaptive::{Appearance, Frame, Node, OrientsTo, Transform};

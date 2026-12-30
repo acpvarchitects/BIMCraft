@@ -968,7 +968,7 @@ msgstr ""
 msgid "Adaptive Point"
 msgstr ""
 
-#: crates/ui-egui/src/adaptive_place.rs:123
+#: crates/ui-egui/src/adaptive_place.rs:51
 #: crates/ui-rune/src/app/family/adaptive/project.rs:40
 msgid "Adaptive point {} placed: click point {} of {}."
 msgstr ""
@@ -1260,7 +1260,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:885
 #: crates/ui-egui/src/curtain.rs:801
-#: crates/ui-egui/src/lib.rs:2738
+#: crates/ui-egui/src/lib.rs:2740
 msgid "Add/Remove Segments"
 msgstr ""
 
@@ -1543,11 +1543,11 @@ msgstr ""
 msgid "Alignment Guides"
 msgstr "Guías de alineación"
 
-#: crates/ui-egui/src/lib.rs:3215
+#: crates/ui-egui/src/lib.rs:3217
 msgid "Alignment guides off"
 msgstr "Guías de alineación desactivadas"
 
-#: crates/ui-egui/src/lib.rs:3215
+#: crates/ui-egui/src/lib.rs:3217
 msgid "Alignment guides on"
 msgstr "Guías de alineación activadas"
 
@@ -3322,9 +3322,9 @@ msgid "Calculated Value…"
 msgstr "Valor calculado…"
 
 #: crates/core/src/commands.rs:2119
-#: crates/ui-egui/src/lib.rs:2768
-#: crates/ui-egui/src/lib.rs:2849
-#: crates/ui-egui/src/lib.rs:2854
+#: crates/ui-egui/src/lib.rs:2770
+#: crates/ui-egui/src/lib.rs:2851
+#: crates/ui-egui/src/lib.rs:2856
 #: crates/ui-egui/src/lib.rs:6472
 #: crates/ui-rune/src/views.rs:357
 msgid "Callout"
@@ -6201,7 +6201,7 @@ msgstr ""
 msgid "Create Circuit: the selected devices on the selected distribution board, behind one breaker"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2780
+#: crates/ui-egui/src/lib.rs:2782
 msgid "Create Extrusion Roof"
 msgstr "Crear cubierta por extrusión"
 
@@ -6210,7 +6210,7 @@ msgstr "Crear cubierta por extrusión"
 msgid "Create Filled Region Boundary"
 msgstr "Crear contorno de región rellena"
 
-#: crates/ui-egui/src/lib.rs:2782
+#: crates/ui-egui/src/lib.rs:2784
 msgid "Create Floor"
 msgstr "Crear piso"
 
@@ -6246,7 +6246,7 @@ msgstr ""
 msgid "Create Masking Region Boundary"
 msgstr "Crear contorno de región de máscara"
 
-#: crates/ui-egui/src/lib.rs:2785
+#: crates/ui-egui/src/lib.rs:2787
 msgid "Create Mass"
 msgstr "Crear masa"
 
@@ -6281,11 +6281,11 @@ msgstr ""
 msgid "Create Property Line Sketch"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2778
+#: crates/ui-egui/src/lib.rs:2780
 msgid "Create Railing Path"
 msgstr "Crear recorrido del barandal"
 
-#: crates/ui-egui/src/lib.rs:2777
+#: crates/ui-egui/src/lib.rs:2779
 msgid "Create Ramp"
 msgstr "Crear rampa"
 
@@ -6293,7 +6293,7 @@ msgstr "Crear rampa"
 msgid "Create Ramp Sketch"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2779
+#: crates/ui-egui/src/lib.rs:2781
 msgid "Create Roof Footprint"
 msgstr "Crear perímetro de cubierta"
 
@@ -6303,7 +6303,7 @@ msgstr "Crear perímetro de cubierta"
 msgid "Create Schedules"
 msgstr "Crear tablas"
 
-#: crates/ui-egui/src/lib.rs:2784
+#: crates/ui-egui/src/lib.rs:2786
 msgid "Create Shaft Opening"
 msgstr "Crear abertura de ducto"
 
@@ -6324,7 +6324,7 @@ msgstr ""
 msgid "Create Similar: select one element that has a tool"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2776
+#: crates/ui-egui/src/lib.rs:2778
 msgid "Create Stair"
 msgstr "Crear escalera"
 
@@ -13864,7 +13864,7 @@ msgstr "Volumetría"
 msgid "Match Properties"
 msgstr "Igualar propiedades"
 
-#: crates/ui-egui/src/lib.rs:4115
+#: crates/ui-egui/src/lib.rs:4117
 msgid "Match Properties: source type '{}' selected. Select target elements and press MA again."
 msgstr "Igualar propiedades: tipo de origen '{}' seleccionado. Seleccione los elementos de destino y presione MA nuevamente."
 
@@ -13876,7 +13876,7 @@ msgstr ""
 msgid "Match whole word only"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:4121
+#: crates/ui-egui/src/lib.rs:4123
 msgid "Matched properties: applied type '{}' to {} element(s)"
 msgstr "Propiedades igualadas: tipo '{}' aplicado a {} elemento(s)"
 
@@ -14396,10 +14396,10 @@ msgstr "Modelos"
 #: crates/ui-egui/src/editor/document.rs:1539
 #: crates/ui-egui/src/editor/sketch.rs:2136
 #: crates/ui-egui/src/editor/sketch.rs:2143
-#: crates/ui-egui/src/lib.rs:2703
-#: crates/ui-egui/src/lib.rs:2788
-#: crates/ui-egui/src/lib.rs:2806
-#: crates/ui-egui/src/lib.rs:2807
+#: crates/ui-egui/src/lib.rs:2705
+#: crates/ui-egui/src/lib.rs:2790
+#: crates/ui-egui/src/lib.rs:2808
+#: crates/ui-egui/src/lib.rs:2809
 #: crates/ui-egui/src/lib.rs:5968
 #: crates/ui-rune/src/ui/family/sketch.rs:176
 msgid "Modify"
@@ -14827,7 +14827,7 @@ msgstr ""
 msgid "Mullions"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2807
+#: crates/ui-egui/src/lib.rs:2809
 msgid "Multi-Select"
 msgstr "Selección múltiple"
 
@@ -15612,7 +15612,7 @@ msgid "North / South Indicator"
 msgstr "Indicador Norte / Sur"
 
 #: crates/core/src/commands.rs:1907
-#: crates/ui-egui/src/lib.rs:2764
+#: crates/ui-egui/src/lib.rs:2766
 #: crates/ui-egui/src/lib.rs:6331
 msgid "North Arrow"
 msgstr ""
@@ -16344,7 +16344,7 @@ msgstr ""
 msgid "Open a plan to pick the pattern's lines in: detail lines are drawn in plans."
 msgstr "Abra una planta para elegir las líneas del patrón: las líneas de detalle se dibujan en plantas."
 
-#: crates/ui-egui/src/lib.rs:4160
+#: crates/ui-egui/src/lib.rs:4162
 msgid "Open a plan to place a north arrow"
 msgstr ""
 
@@ -17277,7 +17277,7 @@ msgstr "Designar líneas: haga clic en una línea, un muro o una rejilla para di
 
 #: crates/core/src/commands.rs:86
 #: crates/ui-egui/src/context.rs:117
-#: crates/ui-egui/src/lib.rs:2742
+#: crates/ui-egui/src/lib.rs:2744
 #: crates/ui-egui/src/lib.rs:6915
 msgid "Pick New Host"
 msgstr ""
@@ -17891,7 +17891,7 @@ msgstr "Colocar bandeja portacables"
 msgid "Place Cabling"
 msgstr "Colocar cableado"
 
-#: crates/ui-egui/src/lib.rs:2783
+#: crates/ui-egui/src/lib.rs:2785
 msgid "Place Ceiling"
 msgstr "Colocar cielo raso"
 
@@ -17902,12 +17902,12 @@ msgstr "Colocar cielo raso"
 msgid "Place Centre"
 msgstr "Colocar centro"
 
-#: crates/ui-egui/src/lib.rs:2772
+#: crates/ui-egui/src/lib.rs:2774
 #: crates/ui-egui/src/orbit.rs:2277
 msgid "Place Column"
 msgstr "Colocar columna"
 
-#: crates/ui-egui/src/lib.rs:2774
+#: crates/ui-egui/src/lib.rs:2776
 #: crates/ui-egui/src/orbit.rs:2279
 msgid "Place Component"
 msgstr "Colocar componente"
@@ -17916,7 +17916,7 @@ msgstr "Colocar componente"
 msgid "Place Conduit"
 msgstr "Colocar tubo conduit"
 
-#: crates/ui-egui/src/lib.rs:2737
+#: crates/ui-egui/src/lib.rs:2739
 msgid "Place Curtain Grid"
 msgstr ""
 
@@ -17925,11 +17925,11 @@ msgid "Place Data Outlet"
 msgstr "Colocar punto de datos"
 
 #: crates/core/src/commands.rs:3309
-#: crates/ui-egui/src/lib.rs:2755
+#: crates/ui-egui/src/lib.rs:2757
 msgid "Place Detail Group"
 msgstr "Colocar grupo de detalle"
 
-#: crates/ui-egui/src/lib.rs:2760
+#: crates/ui-egui/src/lib.rs:2762
 msgid "Place Detail Lines"
 msgstr "Colocar líneas de detalle"
 
@@ -17937,11 +17937,11 @@ msgstr "Colocar líneas de detalle"
 msgid "Place Device"
 msgstr "Colocar dispositivo"
 
-#: crates/ui-egui/src/lib.rs:2750
+#: crates/ui-egui/src/lib.rs:2752
 msgid "Place Dimensions"
 msgstr "Colocar cotas"
 
-#: crates/ui-egui/src/lib.rs:2743
+#: crates/ui-egui/src/lib.rs:2745
 msgid "Place Door"
 msgstr "Colocar puerta"
 
@@ -17969,7 +17969,7 @@ msgstr "Colocar equipo eléctrico"
 msgid "Place Framing Member"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2748
+#: crates/ui-egui/src/lib.rs:2750
 msgid "Place Grid"
 msgstr "Colocar eje"
 
@@ -17986,7 +17986,7 @@ msgstr ""
 msgid "Place Instance: a new instance of the family on the test placement, in the project"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2758
+#: crates/ui-egui/src/lib.rs:2760
 msgid "Place Insulation"
 msgstr "Colocar aislamiento"
 
@@ -17994,11 +17994,11 @@ msgstr "Colocar aislamiento"
 msgid "Place Isolated Footing"
 msgstr "Colocar zapata aislada"
 
-#: crates/ui-egui/src/lib.rs:2753
+#: crates/ui-egui/src/lib.rs:2755
 msgid "Place Legend"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2747
+#: crates/ui-egui/src/lib.rs:2749
 msgid "Place Level"
 msgstr "Colocar nivel"
 
@@ -18016,7 +18016,7 @@ msgid "Place Members: make or change framing members by key, as `framing_members
 msgstr ""
 
 #: crates/core/src/commands.rs:3319
-#: crates/ui-egui/src/lib.rs:2756
+#: crates/ui-egui/src/lib.rs:2758
 msgid "Place Model Group"
 msgstr "Colocar grupo de modelos"
 
@@ -18024,7 +18024,7 @@ msgstr "Colocar grupo de modelos"
 msgid "Place Model Group: the model group on the Options Bar where you click, on this level"
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:2754
+#: crates/ui-egui/src/lib.rs:2756
 msgid "Place Note Block"
 msgstr ""
 
@@ -18052,24 +18052,24 @@ msgstr "Colocar aparato sanitario"
 msgid "Place Rack"
 msgstr "Colocar rack"
 
-#: crates/ui-egui/src/lib.rs:2749
+#: crates/ui-egui/src/lib.rs:2751
 msgid "Place Reference Plane"
 msgstr "Colocar plano de referencia"
 
-#: crates/ui-egui/src/lib.rs:2757
+#: crates/ui-egui/src/lib.rs:2759
 msgid "Place Repeating Detail"
 msgstr "Colocar detalle repetido"
 
 #: crates/ui-egui/src/contour.rs:47
-#: crates/ui-egui/src/lib.rs:2759
+#: crates/ui-egui/src/lib.rs:2761
 msgid "Place Revision Cloud"
 msgstr "Colocar nube de revisión"
 
-#: crates/ui-egui/src/lib.rs:2745
+#: crates/ui-egui/src/lib.rs:2747
 msgid "Place Room"
 msgstr "Colocar habitación"
 
-#: crates/ui-egui/src/lib.rs:2746
+#: crates/ui-egui/src/lib.rs:2748
 msgid "Place Room Separation"
 msgstr "Colocar separación de habitaciones"
 
@@ -18077,11 +18077,11 @@ msgstr "Colocar separación de habitaciones"
 msgid "Place Structural Column"
 msgstr "Colocar columna estructural"
 
-#: crates/ui-egui/src/lib.rs:2751
+#: crates/ui-egui/src/lib.rs:2753
 msgid "Place Text"
 msgstr "Colocar texto"
 
-#: crates/ui-egui/src/lib.rs:2752
+#: crates/ui-egui/src/lib.rs:2754
 msgid "Place TextTable"
 msgstr ""
 
@@ -18094,7 +18094,7 @@ msgstr "Colocar vista"
 msgid "Place Voice Outlet"
 msgstr "Colocar punto de voz"
 
-#: crates/ui-egui/src/lib.rs:2739
+#: crates/ui-egui/src/lib.rs:2741
 #: crates/ui-egui/src/orbit.rs:2276
 msgid "Place Wall"
 msgstr "Colocar muro"
@@ -18103,7 +18103,7 @@ msgstr "Colocar muro"
 msgid "Place Wall Footing"
 msgstr "Colocar zapata corrida"
 
-#: crates/ui-egui/src/lib.rs:2744
+#: crates/ui-egui/src/lib.rs:2746
 msgid "Place Window"
 msgstr "Colocar ventana"
 
@@ -21231,7 +21231,7 @@ msgstr ""
 
 #: crates/core/src/commands.rs:1028
 #: crates/core/src/scope_box.rs:664
-#: crates/ui-egui/src/lib.rs:2769
+#: crates/ui-egui/src/lib.rs:2771
 #: crates/ui-egui/src/lib.rs:6496
 #: crates/ui-egui/src/properties.rs:307
 msgid "Scope Box"
@@ -21576,7 +21576,7 @@ msgstr ""
 msgid "Select a wall, floor, roof, framing system or framing member first."
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:4099
+#: crates/ui-egui/src/lib.rs:4101
 msgid "Select an element first to match its properties"
 msgstr "Seleccione un elemento primero para igualar sus propiedades"
 
@@ -22641,7 +22641,7 @@ msgstr ""
 msgid "Snap tolerance"
 msgstr "Tolerancia de ajuste"
 
-#: crates/ui-egui/src/lib.rs:3991
+#: crates/ui-egui/src/lib.rs:3993
 #: crates/ui-rune/src/snapping.rs:108
 msgid "Snap: {} (next point)"
 msgstr "Referencia: {} (próximo punto)"
@@ -22658,7 +22658,7 @@ msgstr "Referencias"
 msgid "Snaps Off"
 msgstr "Desactivar referencias"
 
-#: crates/ui-egui/src/lib.rs:3992
+#: crates/ui-egui/src/lib.rs:3994
 #: crates/ui-rune/src/snapping.rs:109
 msgid "Snaps off (next point)"
 msgstr "Referencias desactivadas (próximo punto)"
@@ -22956,7 +22956,7 @@ msgid "Spot Elevations"
 msgstr ""
 
 #: crates/core/src/commands.rs:1995
-#: crates/ui-egui/src/lib.rs:2762
+#: crates/ui-egui/src/lib.rs:2764
 #: crates/ui-egui/src/lib.rs:6254
 msgid "Spot Slope"
 msgstr "Cota de pendiente"
@@ -24276,7 +24276,7 @@ msgid "That shape makes no wall."
 msgstr ""
 
 #: crates/ui-egui/src/editor/document.rs:3070
-#: crates/ui-egui/src/lib.rs:3873
+#: crates/ui-egui/src/lib.rs:3875
 msgid "That shortcut has nothing to do here"
 msgstr ""
 
@@ -25182,7 +25182,7 @@ msgstr ""
 msgid "The section each role's members take, by role."
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:4104
+#: crates/ui-egui/src/lib.rs:4106
 msgid "The selected element has no type to match"
 msgstr "El elemento seleccionado no tiene tipo para igualar"
 
@@ -25746,7 +25746,7 @@ msgstr ""
 msgid "This project has no level."
 msgstr ""
 
-#: crates/ui-egui/src/lib.rs:3183
+#: crates/ui-egui/src/lib.rs:3185
 msgid "This project has no levels. Add one with the Level tool."
 msgstr "Este proyecto no tiene niveles. Agrega uno con la herramienta Nivel."
 
@@ -29244,7 +29244,7 @@ msgstr "desfase: solo desfasa muros rectos"
 msgid "on this network, none"
 msgstr "en esta red, ninguna"
 
-#: crates/ui-egui/src/lib.rs:3197
+#: crates/ui-egui/src/lib.rs:3199
 msgid "open a sheet to drop a schedule on it"
 msgstr ""
 
@@ -29383,11 +29383,11 @@ msgstr ""
 msgid "select a point, a corner or an edge first"
 msgstr "selecciona primero un punto, una esquina o un borde"
 
-#: crates/ui-egui/src/lib.rs:4074
+#: crates/ui-egui/src/lib.rs:4076
 msgid "select an element that has a type first"
 msgstr "selecciona primero un elemento que tenga un tipo"
 
-#: crates/ui-egui/src/lib.rs:4052
+#: crates/ui-egui/src/lib.rs:4054
 msgid "select one element to create one like it first"
 msgstr "selecciona primero un elemento para crear otro igual"
 
