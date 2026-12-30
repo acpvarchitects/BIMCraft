@@ -591,67 +591,106 @@ fn band(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>
     }
     Mesh { vertices, faces, closed: false }.checked()
 }
-/// How near each other, of the whole, a spline's place along a loft's profiles gives way to a corner's.
+/// How near each other, of the whole, a place along a loft's profiles is taken for a spline's point.
 const SAME_PLACE: f64 = 1e-6;
 
 /// The parameters every profile of a loft is sampled at: the union of each one's own (a polyline's corners, each of its spans
-/// cut into `cut`; a Bezier's 64; a circle's, an arc's or an ellipse's [`super::Conic::steps`]), so every corner is kept even where
-/// the profiles have different numbers of points; and the splines' [`spline::steps`] a span, where on the mean of them their
-/// spans fall. How many there are goes by the profiles' numbers of points alone, so a loft that flexes keeps its faces, and
-/// what is hosted on them. A closed loft's without its last, which is its first.
+/// cut into `cut`; a Bezier's 64; a circle's, an arc's or an ellipse's [`super::Conic::steps`]; a spline's [`spline::steps`] a span),
+/// so every corner is kept even where the profiles have different numbers of points. A spline's are counted as if its spans
+/// were even; those no other line needs then move to where the spans fall ([`moved`]). So how many there are goes by the
+/// profiles' numbers of points alone, and a loft that flexes keeps its faces and what is hosted on them. A closed loft's
+/// without its last, which is its first.
 fn correspondence(profiles: &[Curve], closed: bool, cut: usize) -> Result<Vec<f64>, String> {
-    // Apart: the parameters themselves, and the splines' by their spans, each as long as the next.
-    let (mut parameters, mut by_span) = (vec![0.], Vec::new());
+    // Those that stay where they are, and all of them.
+    let (mut fixed, mut parameters) = (vec![0., 1.], vec![0., 1.]);
     let mut splines: Vec<Vec<f64>> = Vec::new();
-    let even = |n: usize| (1..=n).map(move |i| i as f64 / n as f64);
     for c in profiles {
         let spans = spline::spans(c.controls.len(), c.closed);
-        if let Some(conic) = &c.conic {
-            parameters.extend(even(conic.steps()));
+        let n = if let Some(conic) = &c.conic {
+            conic.steps()
         } else if c.bezier {
-            parameters.extend(even(64));
+            64
         } else if c.spline {
-            let origins: Vec<P3> = c.controls.iter().map(|f| f.origin).collect();
-            splines.push(spline::Spline::through(&origins, c.closed).at_points());
-            by_span.extend(even(spans * spline::steps(spans, c.closed)));
+            splines.push(spline::Spline::through(&c.origins(), c.closed).at_points());
+            spans * spline::steps(spans, c.closed)
         } else {
-            parameters.extend(even(spans * cut));
+            spans * cut
+        };
+        let even = |n: usize| (1..n).map(move |i| i as f64 / n as f64);
+        parameters.extend(even(n));
+        // A polyline is straight between its corners: only they have to stay.
+        match (c.spline, c.bends()) {
+            (true, _) => {}
+            (_, true) => fixed.extend(even(n)),
+            _ => fixed.extend(even(spans)),
         }
     }
-    parameters.push(1.);
-    let tidy = |v: &mut Vec<f64>| {
-        v.sort_by(f64::total_cmp);
-        v.dedup_by(|a, b| (*a - *b).abs() < 1e-10);
-    };
-    tidy(&mut parameters);
-    tidy(&mut by_span);
-    // Where a place counted by spans is along the splines, on the mean of them.
-    let along = |s: f64| {
-        let one = |at: &Vec<f64>| {
-            let q = s * at.len().saturating_sub(1) as f64;
-            let i = (q.floor() as usize).min(at.len().saturating_sub(2));
-            lerp1(at[i], at[i + 1], q - i as f64)
-        };
-        splines.iter().map(one).sum::<f64>() / splines.len().max(1) as f64
-    };
-    let corners = parameters.clone();
-    // A spline is smooth, so its places give way to a corner beside them.
-    parameters.extend(by_span.into_iter().map(along).filter(|t| {
-        let i = corners.partition_point(|c| c < t);
-        corners[i.saturating_sub(1)..(i + 1).min(corners.len())].iter().all(|c| (c - t).abs() > SAME_PLACE)
-    }));
-    tidy(&mut parameters);
+    for list in [&mut fixed, &mut parameters] {
+        list.sort_by(f64::total_cmp);
+        list.dedup_by(|a, b| (*a - *b).abs() < 1e-10);
+    }
+    if parameters.len() - usize::from(closed) > 256 {
+        return Err("Loft correspondence exceeds 256 samples per profile".into());
+    }
+    if !splines.is_empty() {
+        parameters = moved(&parameters, &fixed, &splines);
+    }
     if closed {
         parameters.pop();
     }
-    if parameters.len() > 256 {
-        return Err("Loft correspondence exceeds 256 samples per profile".into());
-    }
     Ok(parameters)
 }
-/// A fraction `f` of the way from `a` to `b`.
-fn lerp1(a: f64, b: f64, f: f64) -> f64 {
-    a + (b - a) * f
+/// A place along a loft's profiles they are sampled at.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// Anywhere will do.
+    Free,
+    /// Another line's own, where it stays.
+    Fixed,
+    /// On a point of a spline.
+    Point,
+}
+/// A loft's `parameters`, those that aren't `fixed` moved to where its `splines` (the parameters of each one's points) need
+/// them: with no other line among the profiles, where on the mean of the splines their spans fall; then the nearest free one
+/// onto each point of each spline, so the loft runs through it. It comes from between the same two fixed ones, so there are as
+/// many between any two of those as there were; and where a place already on a point is nearer, that one does for both, or
+/// splines with points almost beside each other would leave the rest of the loft bare. No two are alike; they come in order.
+fn moved(parameters: &[f64], fixed: &[f64], splines: &[Vec<f64>]) -> Vec<f64> {
+    let is_fixed = |t: f64| fixed.iter().any(|f| (f - t).abs() < 1e-10);
+    let mut held: Vec<(f64, Place)> = parameters.iter().map(|t| (*t, if is_fixed(*t) { Place::Fixed } else { Place::Free })).collect();
+    // A straight line has no place of its own but its ends', and so leaves the splines theirs.
+    if fixed.len() == 2 {
+        for (t, _) in held.iter_mut().filter(|p| p.1 == Place::Free) {
+            let on = |at: &Vec<f64>| {
+                let q = *t * at.len().saturating_sub(1) as f64;
+                let i = q.floor() as usize;
+                let from = at.get(i).copied().unwrap_or(1.);
+                from + (at.get(i + 1).copied().unwrap_or(1.) - from) * (q - i as f64)
+            };
+            *t = splines.iter().map(on).sum::<f64>() / splines.len() as f64;
+        }
+    }
+    for at in splines {
+        for knot in at.iter().skip(1).take(at.len().saturating_sub(2)) {
+            let next = fixed.partition_point(|f| f <= knot);
+            let (low, high) = (next.checked_sub(1).and_then(|i| fixed.get(i)), fixed.get(next));
+            let (Some(low), Some(high)) = (low, high) else { continue };
+            let nearest = |place: Place, held: &[(f64, Place)]| {
+                let of = held.iter().enumerate().filter(|(_, p)| p.1 == place && (place != Place::Free || (p.0 > *low && p.0 < *high)));
+                of.map(|(i, p)| (i, (p.0 - knot).abs())).min_by(|a, b| a.1.total_cmp(&b.1))
+            };
+            if nearest(Place::Fixed, &held).is_some_and(|(_, far)| far <= SAME_PLACE) {
+                continue;
+            }
+            let Some((free, far)) = nearest(Place::Free, &held) else { continue };
+            if nearest(Place::Point, &held).is_none_or(|(_, there)| there > far.max(SAME_PLACE)) {
+                held[free] = (*knot, Place::Point);
+            }
+        }
+    }
+    let mut out: Vec<f64> = held.into_iter().map(|p| p.0).collect();
+    out.sort_by(f64::total_cmp);
+    out
 }
 /// How far apart a loft's profiles are, each from the next, as the splines across it are spaced: the mean of the distances
 /// between their points at the same place, read at even places along them, both ends of each straight span and three times a
@@ -758,8 +797,8 @@ fn begun_together(profiles: &[Curve]) -> Vec<Curve> {
 
 /// The surface or solid through `profiles` in order: each point of one joined to the point at the same place along the next
 /// (by its parameter, every profile's corners kept). Through three profiles or more, of whatever lines they are, it runs along
-/// the spline through them, as Revit's, so it is smooth from one to the next; between two, straight. Where a cell between two
-/// profiles is twisted or a closed loft's end loop isn't flat, it is cut finer ([`WARP_STEPS`] each way, a loft through
+/// the spline through them, as Revit's, so it is smooth from one to the next (and, as Revit's, passes through itself where that
+/// spline swings past the middle of a much narrower profile); between two, straight. Where a cell of it is twisted or a closed loft's end loop isn't flat, it is cut finer ([`WARP_STEPS`] each way, a loft through
 /// two straight lines then being the curved surface a four-point panel spans), its ends' faces the surfaces their four corners
 /// span ([`coons`]); a loft that can't be (an end loop without four corners) is built as before, its ends flat.
 pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
@@ -781,7 +820,9 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
     let plain = correspondence(profiles, closed, 1)?;
     let rows = sample(&plain);
     let ends = [&profiles[0], &profiles[profiles.len() - 1]];
-    let warped = twisted(&rows, closed) || (closed && ends.iter().any(|c| !flat(&c.samples())));
+    // Three or more join along splines, which may twist between profiles that don't.
+    let built = if profiles.len() >= 3 { across(&rows, SPLINE_STEPS, Some(&apart(profiles))) } else { rows.clone() };
+    let warped = twisted(&built, closed) || (closed && ends.iter().any(|c| !flat(&c.samples())));
     if warped
         && let Ok(parameters) = correspondence(profiles, closed, WARP_STEPS)
         && let Ok(mesh) = lofted(profiles, &sample(&parameters), &parameters, closed, WARP_STEPS)

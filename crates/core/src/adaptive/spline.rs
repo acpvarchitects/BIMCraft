@@ -4,7 +4,7 @@
 //! open one's first two spans are one cubic, and its last two (de Boor's "not-a-knot" ends), so a spline through three points is
 //! a parabola and one through two the straight line between them; a closed one goes round without a seam. Measured in Revit
 //! 2024 on curves by points of three to six points: the same directions at every point to 1e-8. A loft through three profiles
-//! or more runs from one to the next along such splines too (`geometry::loft`). Detail:
+//! or more runs from one to the next along such splines too (`geometry::loft`), but ending as [`Spline::spaced`] says. Detail:
 //! [adaptive families](../../../../docs/areas/adaptive-families.md#splines).
 
 use super::frame::norm;
@@ -43,6 +43,18 @@ pub struct Spline {
     slopes: Vec<P3>,
 }
 
+/// How a spline ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ends {
+    /// Its first two spans one cubic, and its last two: a curve through points.
+    OneCubic,
+    /// Leaving its first point as the parabola through its first three does, and reaching its last as that through its last
+    /// three: across a loft.
+    Parabola,
+    /// Back at its first point, bending on through it.
+    Closed,
+}
+
 impl Spline {
     /// The spline through `points`, spaced by the straight distances between them.
     pub fn through(points: &[P3], closed: bool) -> Spline {
@@ -51,16 +63,17 @@ impl Spline {
             points.push(first);
         }
         let gaps = points.windows(2).map(|w| norm(sub(w[1], w[0]))).collect();
-        Spline::fit(points, gaps, closed)
+        Spline::fit(points, gaps, if closed { Ends::Closed } else { Ends::OneCubic })
     }
 
     /// The open spline through `points`, its parameter running `gaps` from each to the next, whatever the distances are: what
-    /// keeps the splines across a loft in step.
+    /// keeps the splines across a loft in step. It ends as the parabolas through its first three points and its last three do, as
+    /// those of Revit 2024's lofts (measured on lofts of three squares and of four).
     pub fn spaced(points: Vec<P3>, gaps: &[f64]) -> Spline {
-        Spline::fit(points, gaps.to_vec(), false)
+        Spline::fit(points, gaps.to_vec(), Ends::Parabola)
     }
 
-    fn fit(points: Vec<P3>, mut gaps: Vec<f64>, closed: bool) -> Spline {
+    fn fit(points: Vec<P3>, mut gaps: Vec<f64>, ends: Ends) -> Spline {
         gaps.resize(points.len().saturating_sub(1), 1.);
         // Two points in one place are refused before a family is built; a line still being drawn may have them.
         let least = (gaps.iter().copied().fold(0., f64::max) * 1e-9).max(1e-9);
@@ -74,7 +87,11 @@ impl Spline {
             so_far += gaps.get(i).copied().unwrap_or(0.);
         }
         let chords: Vec<P3> = points.windows(2).zip(&gaps).map(|(w, g)| mul(sub(w[1], w[0]), 1. / g)).collect();
-        let slopes = if closed && gaps.len() >= 3 { round(&gaps, &chords) } else { open(&gaps, &chords) };
+        let slopes = match ends {
+            Ends::Closed if gaps.len() >= 3 => round(&gaps, &chords),
+            Ends::Parabola if gaps.len() >= 3 => between_parabolas(&gaps, &chords),
+            _ => open(&gaps, &chords),
+        };
         Spline { points, knots, slopes }
     }
 
@@ -150,6 +167,21 @@ fn open(gaps: &[f64], chords: &[P3]) -> Vec<P3> {
             let middle = mul(add(mul(chords[0], gaps[1]), mul(chords[1], gaps[0])), 1. / (gaps[0] + gaps[1]));
             return vec![sub(mul(chords[0], 2.), middle), middle, sub(mul(chords[1], 2.), middle)];
         }
+        3 => {
+            // One cubic, from Newton's divided differences: solved as below, a short span between two long ones would leave
+            // the difference of two nearly equal numbers.
+            let (a, b, c) = (gaps[0], gaps[1], gaps[2]);
+            let near = mul(sub(chords[1], chords[0]), 1. / (a + b));
+            let far = mul(sub(chords[2], chords[1]), 1. / (b + c));
+            let turn = mul(sub(far, near), 1. / (a + b + c));
+            let slope = |chord: P3, bend: P3, by: f64, turned: f64| add(add(chord, mul(bend, by)), mul(turn, turned));
+            return vec![
+                slope(chords[0], near, -a, a * (a + b)),
+                slope(chords[0], near, a, -a * b),
+                slope(chords[2], far, -c, -c * b),
+                slope(chords[2], far, c, c * (b + c)),
+            ];
+        }
         _ => {}
     }
     // Three slopes in a row in each equation, but two in the first and the last.
@@ -157,6 +189,16 @@ fn open(gaps: &[f64], chords: &[P3]) -> Vec<P3> {
     let mut rows = vec![(0., gaps[1], gaps[0] + gaps[1], end(gaps[0], gaps[1], chords[0], chords[1]))];
     rows.extend((1..n).map(|i| smooth(gaps[i - 1], gaps[i], chords[i - 1], chords[i])));
     rows.push((gaps[n - 1] + gaps[n - 2], gaps[n - 2], 0., end(gaps[n - 1], gaps[n - 2], chords[n - 1], chords[n - 2])));
+    in_turn(&rows)
+}
+
+/// The same for a spline of three spans or more that ends as parabolas do ([`Ends::Parabola`]).
+fn between_parabolas(gaps: &[f64], chords: &[P3]) -> Vec<P3> {
+    let n = gaps.len();
+    let end = |a: f64, b: f64, near: P3, next: P3| sub(near, mul(sub(next, near), a / (a + b)));
+    let mut rows = vec![(0., 1., 0., end(gaps[0], gaps[1], chords[0], chords[1]))];
+    rows.extend((1..n).map(|i| smooth(gaps[i - 1], gaps[i], chords[i - 1], chords[i])));
+    rows.push((0., 1., 0., end(gaps[n - 1], gaps[n - 2], chords[n - 1], chords[n - 2])));
     in_turn(&rows)
 }
 

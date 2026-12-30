@@ -112,7 +112,7 @@ impl Evaluation {
                         .enumerate()
                         .filter_map(|(i, segment)| {
                             let (fraction, distance) = on_segment(xy(segment[0])?, xy(segment[1])?, at);
-                            (distance <= REACH).then_some((distance, Curve::drawn_at(&marks, i, fraction)))
+                            (distance <= REACH).then_some((distance, super::Curve::drawn_at(&marks, i, fraction)))
                         })
                         .min_by(|a, b| a.0.total_cmp(&b.0));
                     if let Some((distance, parameter)) = nearest {
