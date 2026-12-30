@@ -1,14 +1,127 @@
-# Stato — forme separate (branch `cld/adaptive-form-tools`, sopra #159)
+# Stato — il piazzamento segue la famiglia (`cld/placement-follows-family`, sopra #208, #209 e #210)
 
-Aggiornato: 2026-12-22. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
+Aggiornato: 2026-12-29. Due difetti trovati nella revisione delle tre PR insieme, ciascuno con un test visto fallire prima:
+- Scelta un'altra famiglia adattiva o un altro strumento a metà piazzamento, restava la scritta che chiede il punto dopo della famiglia di prima.
+- Rinominata nel suo documento la famiglia che si sta piazzando, Load into Project passava a un'altra famiglia e perdeva i punti.
 
-**Fatto (nel nucleo; i pulsanti non ancora):** curve unite in catene (le 4 linee separate ora fanno un loop chiuso),
-Extrusion, Patch, Loft, Sweep con sezione disegnata, Revolve; Create Form usa le catene e i valori del tipo. Prova:
-`adaptive/chain_tests.rs`, `section_tests.rs`, `revolve_tests.rs`; 183 test adattivi, clippy e fmt passati in locale
-(compilazione leggera); test completi dalla CI della PR. Due revisioni a contesto pulito: 5 + 3 problemi confermati, corretti.
-**Aperto:** Swept Blend; i pulsanti separati nell'editor; parole nuove da far approvare a Emiliano; Rune (fuori dal
-workspace, già rotto sulla base) chiama ancora `create_form` senza i valori del tipo. Tutto **da provare** nel programma.
-**PC:** tre schermate blu il 2026-12-22 dalla scheda NVIDIA (non dalle compilazioni); compilare sempre a `-j 4`, priorità minima.
+**Da provare** nel programma. Resta fuori: una rinomina fatta da un agente (non passa da `BimApp::exec`) a metà piazzamento.
+
+---
+
+# Stato — anteprima del piazzamento (`cld/placement-preview`, sopra #177)
+
+Aggiornato: 2026-12-29. Prima del clic, il comando Component mostra in trasparenza il componente (o il prossimo punto adattivo e
+la forma tirata fino al puntatore), in pianta e nel 3D. Ripreso da un altro agente di Cristiano (il PC remoto è fermo) e allineato a #177.
+**Corretto dopo la revisione:** i punti cliccati seguono la famiglia per cui sono stati cliccati (cambio di tipo, annulla, famiglia
+ricaricata); il cerchio di attesa non resta acceso passando al punto di un'altra istanza; nel 3D si calcola una volta sola dove punta
+il mouse e non si disegna più l'anteprima dopo che il clic ha cambiato comando. Prova: cinque test nuovi in
+`tests/adaptive_modelling.rs`, visti fallire prima. Una seconda revisione ha aggiunto: rinominare la famiglia non fa perdere i punti;
+un punto cliccato su un nodo resta dov'è se la superficie suddivisa sparisce (due test, scritti insieme alla correzione).
+**Aperto:** una famiglia adattiva pesante si ricalcola a ogni movimento del mouse (non misurato). Tutto **da provare** nel programma.
+
+---
+
+# Stato — Filter nelle famiglie adattive (`cld/adaptive-filter`, sopra `cld/adaptive-forms-panel` a `2f99165ad`)
+
+Aggiornato: 2026-12-29 (ripreso da un altro agente di Cristiano, il PC remoto è fermo; base unita; una revisione a contesto pulito,
+solo lettura, senza difetti nel filtro). Primo PR del piano «nelle adattive tutto ciò che hanno le famiglie normali» (richiesta di Cristiano).
+**Fatto:** Filter sulla selezione della
+vista di modellazione, con lo strumento Modify in mano: il pulsante Filter delle schede (da due selezionati), FF, l'imbuto
+della barra di stato e Trova. Categorie come nell'ambiente concettuale di Revit: le forme, piene o vuote, sotto la categoria
+della famiglia (Generic), le curve «Reference Lines», ogni punto «Reference Points». Delete sopra un dialogo aperto sulla
+vista non cancella più la selezione sotto. Prova: `tests/adaptive_filter.rs` (2 test, falliti prima del codice e passati
+dopo), il test nuovo in `family/select.rs`, i 110 test `filter`/`adaptive` della finestra, clippy e fmt.
+**Corretto anche un difetto più vecchio:** nelle famiglie normali Filter non elencava le linee di modello e OK le toglieva dalla
+selezione. Prova: `filter_lists_the_model_lines_selected_and_keeps_them`, visto fallire prima della correzione. Il 2026-12-29: 161 test
+della finestra e 22 del nucleo scelti per nome.
+**Parola nuova:** «Reference Points», approvata da Emiliano il 2026-12-29 (riferito in chat dal suo agente); nei cataloghi, da tradurre.
+**Aperto:** superfici
+suddivise, componenti annidati, quote e piani di riferimento non si selezionano ancora nella vista di modellazione; Select
+Previous e Select by ID restano delle famiglie non adattive. Tutto **da provare** nel programma.
+
+---
+
+# Stato — il rifiuto sotto la barra delle opzioni (`cld/refusal-below-options-bar`, sopra #204, #206 e #207)
+
+Aggiornato: 2026-12-29. In un documento di famiglia, con uno strumento di disegno in mano, il messaggio che dice perché Load into
+Project è stato rifiutato finiva dietro la Options Bar. Ora sta sotto la barra, senza coprire il ViewCube, e risale quando la barra si chiude. Prova:
+`a_refused_load_says_why_clear_of_the_options_bar_of_the_tool_in_hand`, visto fallire prima. **Da provare** nel programma.
+
+---
+
+# Stato — Load into Project (branch `cld/load-into-project`, sopra `ca310c1eb`)
+
+Aggiornato: 2026-12-29. PR #206 sul fork, con le correzioni della seconda revisione e i lint di Rust 1.101.
+**Fatto (`a695c1435`):** Load into Project porta davanti il progetto e comincia a piazzare la famiglia nuova; con «and Close»
+chiude anche il documento; dove un clic non la piazza, la mostra nel Project Browser; un rifiuto si legge sopra la vista;
+Save As dà alla famiglia il nome del file e il caricamento la aggiunge accanto a quella di partenza (deciso da Emiliano).
+Dopo una revisione a contesto pulito (4 problemi confermati, corretti): Save, Save As e Favorites di una famiglia non del
+progetto scrivono solo quella, anche se il progetto ne ha una con lo stesso nome; un rifiuto sparisce quando la famiglia è
+corretta o salvata; annullare il caricamento chiude il piazzamento.
+Dopo una seconda revisione (5 problemi, ognuno riprodotto con un test e corretto): si salva anche dove i materiali del progetto
+usano campiture proprie o in un'altra lingua; il documento di una famiglia annidata non prende niente da quella del progetto con
+lo stesso nome; l'ultima linea simbolica o famiglia annidata cancellata non torna nel file; un rifiuto resta se si lascia solo
+il campo e sparisce appena corretto; annullare il cambio di nome del tipo che si sta piazzando non chiude il piazzamento.
+Prova: `tests/family_load_into_project.rs` (30 test); 943 test della finestra passati, scelti per nome; clippy e fmt puliti.
+**Aperto:** **da provare** nel programma; tutta la suite del workspace non rifatta; Make Family Adaptive lascia nella famiglia
+la scatola di partenza, che resta all'origine del progetto (trovato, non corretto).
+
+---
+
+# Stato — pannello Draw delle adattive, PR1 (`cld/adaptive-draw-shapes`, sopra `cld/adaptive-forms-panel` a `ca310c1eb`)
+
+Aggiornato: 2026-12-24. Richiesta di Cristiano: gli strumenti grigi del pannello Draw delle adattive devono essere gli stessi
+comandi della famiglia generica.
+
+**Ripreso il 2026-12-28** su `vp/cld-adaptive-draw-shapes`, sopra `cld/options-chip-shift`: Radius spuntato dopo il clic sul
+centro ora lascia quel clic e richiede il centro (prima suggerimento e anteprima non dicevano ciò che il clic faceva).
+
+**Fatto:** Rectangle, Inscribed Polygon e Spline Through Points accesi nel pannello Draw, con
+pulsanti, icone, suggerimenti, richieste nella barra di stato e campi Sides/Radius del progetto (2 lati diventano un
+triangolo, come nel progetto). Rettangolo e poligono fanno un punto per angolo e una linea da un angolo al successivo, un
+loop chiuso per le forme; sul piano di un punto gli angoli sono ospitati su quel piano e lo seguono; un punto cliccato sul
+piano diventa l'angolo; tutto o niente; un Undo toglie tutta la forma; Make Adaptive prende gli angoli su Ref. Level e
+rifiuta quelli ospitati. Prova: `crates/core/src/adaptive/draw_tests.rs` e `crates/ui-egui/src/tests/adaptive_draw.rs`.
+Nessuna parola nuova nei cataloghi.
+**Aperto:** Circle, Center-ends Arc, Spline, Ellipse, Pick Lines, Pick Faces ancora grigi (PR successive del piano). Il
+suggerimento «Not in BIMCraft yet» dei pulsanti grigi non compare (egui non mostra il suggerimento di un pulsante
+disattivato): difetto più vecchio, da decidere. Tutto **da provare** nel programma; chiudere Spline Through Points sul
+primo punto è una scelta nostra, da confrontare con Revit.
+
+---
+
+# Stato — forme separate (`cld/adaptive-form-tools`, PR #173 sopra #159; i pulsanti su `cld/adaptive-forms-panel`)
+
+Aggiornato: 2026-12-29. Richiesta di Cristiano del 2026-12-22: un metodo per ogni forma invece del solo Create Form.
+
+**Allineato il 2026-12-29** (un altro agente di Cristiano, il PC remoto è fermo): dentro `cld/adaptive-divided-surface` con #181, #186, i lint
+Rust 1.101 e tre correzioni di test. Dopo la revisione delle unioni, corretto Tab nell'editor adattivo: unisce le linee dove le unisce una
+forma (0,01 mm, prima 1 mm) e le prende nell'ordine in cui sono disegnate. Prova: due test nuovi visti fallire prima; 362 test del nucleo e
+395 della finestra scelti per nome. Un test delle nuvole di punti (`save_as_offers_to_move_or_copy…`) fallisce a volte con il PC
+carico, da solo passa. **In attesa di Cristiano:** unire #204, #206 e #207; provare la build.
+
+**Fatto nel nucleo (#173):** curve unite in catene (le 4 linee separate ora fanno un loop chiuso), Extrusion, Patch, Loft,
+Sweep con sezione disegnata, Revolve; Create Form usa le catene e i valori del tipo. Prova: `adaptive/chain_tests.rs`,
+`section_tests.rs`, `revolve_tests.rs`. Due revisioni a contesto pulito: 5 + 3 problemi confermati, corretti.
+**Fatto sopra (`cld/adaptive-forms-panel`):** Swept Blend (da 2 a 16 sezioni chiuse lungo un binario, ognuna dove è
+disegnata) e i pulsanti separati nell'editor delle adattive (pannello Forms: Extrusion, Patch, Loft, Sweep, Revolve, Swept
+Blend; Void Forms), con Finish e Cancel nella scheda «Modify | Lines». Prova: `adaptive/blend_tests.rs`,
+`tests/adaptive_modelling.rs`; 202 test adattivi del nucleo, 93 della finestra, la prova dei comandi ostili, clippy e fmt
+passati in locale. Revisione a contesto pulito con verificatori: 18 problemi confermati (4 gravi), tutti corretti con test.
+**Aperto:** parole nuove da far approvare a Emiliano (msgstr vuoti); Rune (fuori dal workspace, già rotto sulla base)
+chiama ancora `create_form` senza i valori del tipo. Tutto **da provare** nel programma.
+**Dopo (idea di Cristiano del 2026-12-22, oltre Revit):** sweep su due binari (come lo Sweep2 di Rhino), anche con più
+sezioni; per la Swept Blend, sezioni aperte (superfici) e passaggio morbido tra le sezioni.
+**Direzione (idea di Cristiano del 2026-12-22):** un sistema unico per famiglie normali e adattive. Una famiglia normale è
+come un'adattiva con un solo sistema di riferimento (l'inserimento). Passi: stessi nomi delle facce (le facce delle masse si
+allineano a `FormFace` di `family/faces.rs`), stesse ricette delle forme (le adattive passano dal motore delle forme delle
+normali, allargato alle curve 3D), stessi punti (piani e linee di riferimento come sistemi di riferimento nel grafo dei
+punti), un editor solo. Le famiglie esistenti restano identiche. Prima una nota di progetto con l'ok di Emiliano: scritta e
+rivista, `docs/unified-families-plan.md`, PR #175 sul fork, postata nella stanza il 2026-12-23 (#fd905687) con 22 domande
+sì/no per Emiliano. **In attesa:** le sue risposte.
+**PC:** tre schermate blu il 2026-12-22 dalla scheda NVIDIA (non dalle compilazioni; probabilmente i due schermi della
+sessione remota: con uno solo, nessun problema dal 2026-12-22 sera). Dal 2026-12-23, su richiesta di Cristiano, compilazioni
+di nuovo più veloci: due alla volta, `-j 10`.
 
 ---
 

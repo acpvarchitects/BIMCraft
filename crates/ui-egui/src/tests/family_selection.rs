@@ -23,7 +23,7 @@ fn editor_mut<'a>(h: &'a mut Harness<'_, BimApp>) -> &'a mut crate::editor::Fami
 }
 
 /// The project as a file holds it, and what it has selected and open: what the family document's commands must leave be.
-fn project(h: &Harness<BimApp>) -> (String, Vec<Id>, bool) {
+pub(super) fn project(h: &Harness<BimApp>) -> (String, Vec<Id>, bool) {
     let app = h.state();
     let dialogs = app.selection_filter.is_some() || app.select_by_id.is_some() || app.ids_of_selection.is_some();
     (app.session.model.to_json().unwrap(), app.selection.clone(), dialogs)
@@ -57,7 +57,7 @@ fn manage(h: &mut Harness<BimApp>) {
 }
 
 /// Whether the Filter dialog is open.
-fn filtering(h: &Harness<BimApp>) -> bool {
+pub(super) fn filtering(h: &Harness<BimApp>) -> bool {
     h.query_by_label("Check All").is_some()
 }
 
@@ -118,6 +118,26 @@ fn filter_counts_the_selection_by_kind_and_keeps_the_kinds_checked() {
     press(&mut h, "OK");
     assert!(selected(&h).is_empty(), "nothing checked, nothing kept");
     assert_eq!(project(&h), before, "nothing of it reaches the project");
+}
+
+#[test]
+fn filter_lists_the_model_lines_selected_and_keeps_them() {
+    let mut h = plan();
+    let guid = bimcraft_core::ids::Guid::new();
+    let line = bimcraft_core::family::ModelLine { guid, start: [1700.0, -1000.0, 0.0], end: [1700.0, 1000.0, 0.0], ..Default::default() };
+    editor_mut(&mut h).model_lines.push(line);
+    let both = [Picked::Form(0), Picked::ModelLine(guid)];
+    editor_mut(&mut h).selection.apply(&both, crate::editor::select_box::How::of(Modifiers::NONE));
+    h.run();
+    press(&mut h, "Filter");
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Model Lines").is_some(), "listed");
+    h.get_by_label("Total selected items: 2");
+    press(&mut h, "OK");
+    assert_eq!(selected(&h), set(both.to_vec()), "everything checked, everything kept");
+    press(&mut h, "Filter");
+    pick(&mut h, Role::CheckBox, "Extrusions");
+    press(&mut h, "OK");
+    assert_eq!(selected(&h), vec![Picked::ModelLine(guid)]);
 }
 
 #[test]
@@ -294,19 +314,22 @@ fn place(h: &mut Harness<BimApp>, type_name: &str, at: [f64; 3]) {
     h.run();
 }
 
+/// Select Previous and Select by ID are a family's that isn't adaptive, for now: Find leaves them out of an adaptive family
+/// and their keys do nothing there. Its Filter is `adaptive_filter.rs`'s.
 #[test]
-fn the_selections_commands_are_not_an_adaptive_familys() {
+fn select_previous_and_select_by_id_are_not_an_adaptive_familys() {
     let (mut h, points, _) = super::family_temporary_hide::adaptive();
     editor_mut(&mut h).modeller.selection = vec![points[0].clone()];
     h.run();
     assert!(painted_text(&h).contains(&":1".to_string()), "the status bar counts the point selected");
-    for name in ["Filter Selection", "Select Previous", "Select by ID"] {
+    for (name, keys) in [("Select Previous", "PR"), ("Select by ID", "ID")] {
+        assert!(!h.state().family_find_actions().contains(&name), "Find leaves {name} out");
         command(&mut h, name);
+        shortcut(&mut h, keys);
         assert!(!filtering(&h) && h.query_by_label("Add to the selection").is_none(), "{name} in an adaptive family");
         assert_eq!(editor(&h).modeller.selection.len(), 1, "{name}");
         assert_eq!(h.state().tool, Tool::Modify, "{name}: no project tool");
     }
-    assert_eq!(h.query_all_by_label("Filter").count(), 0);
 }
 
 /// Select Elements by Face: on, a face selects what it is of, by a click and by a crossing box drawn inside it;
@@ -633,6 +656,67 @@ fn the_status_bars_two_toggles_in_each_state() {
         view(&mut h, None);
         shot(&mut h, "greyed-3d");
     }
+}
+
+/// Create > Component shows the instance a click would place before the click: where the click would place it on the
+/// view's work plane, drawn as the view draws one, following the pointer; Escape or the pointer off the view, nothing.
+#[test]
+fn component_shows_the_nested_instance_a_click_would_place_where_it_would_place_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = plan();
+    let doc = h.state().active_doc().expect("a family document");
+    h.state_mut().nest_family_file(doc, &small_file(dir.path()));
+    h.run();
+    let start = |h: &mut Harness<BimApp>| {
+        editor_mut(h).component_tool();
+        editor_mut(h).placing = Some(("Small".into(), "Long".into()));
+        h.run();
+    };
+    start(&mut h);
+    let at = editor(&h).views.screen_of([0.0, -400.0, 0.0]).expect("the floor plan shows");
+    h.hover_at(at);
+    h.run();
+    let (host, shown, offset) = editor(&h).views.nested_shown.expect("the instance shown at the pointer before the click");
+    assert!(shown.0.abs() < 5.0 && (shown.1 + 400.0).abs() < 5.0, "{shown:?}");
+    // Drawn as the view draws Long, 300 by 100, its corner at the pointer and its far corner 300 east and 100 north of it.
+    let accent = crate::style::canvas_pal().accent.gamma_multiply(0.8);
+    let strokes: Vec<_> = super::family_box_select::painted_lines(&h).into_iter().filter(|(.., c)| *c == accent).collect();
+    let far = editor(&h).views.screen_of([shown.0 + 300.0, shown.1 + 100.0, 0.0]).unwrap();
+    let near = editor(&h).views.screen_of([shown.0, shown.1, 0.0]).unwrap();
+    for corner in [near, far] {
+        assert!(
+            strokes.iter().any(|(a, b, _)| a.distance(corner) < 1.0 || b.distance(corner) < 1.0),
+            "a corner at {corner:?}: {strokes:?}"
+        );
+    }
+    // The pointer moved: the instance with it, drawn once and only moved.
+    let built = editor(&h).views.cache_builds;
+    let to = editor(&h).views.screen_of([500.0, -700.0, 0.0]).unwrap();
+    h.hover_at(to);
+    h.run();
+    assert_eq!(editor(&h).views.cache_builds, built, "moved, not drawn again");
+    let (_, moved, _) = editor(&h).views.nested_shown.expect("shown at the pointer");
+    assert!((moved.0 - 500.0).abs() < 5.0 && (moved.1 + 700.0).abs() < 5.0, "{moved:?}");
+    // The click places it where it was shown.
+    click_at(&mut h, to);
+    let placed = editor(&h).nested_instances.last().cloned().expect("an instance placed");
+    let micron = |x: f64| Expr::Number((x * 1000.0).round() / 1000.0);
+    assert_eq!((placed.host, placed.at, placed.offset), (host, [micron(moved.0), micron(moved.1)], micron(offset)));
+    assert!(editor(&h).views.nested_shown.is_none(), "placed: the tool done");
+    // Escape puts the tool down; the pointer off the view shows nothing.
+    start(&mut h);
+    h.hover_at(at);
+    h.run();
+    assert!(editor(&h).views.nested_shown.is_some());
+    key(&mut h, Key::Escape);
+    assert!(editor(&h).views.nested_shown.is_none(), "Escape");
+    start(&mut h);
+    h.hover_at(at);
+    h.run();
+    assert!(editor(&h).views.nested_shown.is_some());
+    h.hover_at(pos2(5.0, 5.0));
+    h.run();
+    assert!(editor(&h).views.nested_shown.is_none(), "the pointer off the view");
 }
 
 /// A reference plane or a reference line is clicked before a nested instance's edge, as before a form's: an instance

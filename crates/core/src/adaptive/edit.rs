@@ -228,6 +228,40 @@ impl Evaluation {
             _ => None,
         }
     }
+
+    /// Where the reference point [`Definition::add_point_on`] would draw on work plane `plane` at `at` stands, as this
+    /// evaluation has the points and `planes` the family's planes: what Point Element shows at the pointer before its click.
+    /// None where it would draw none.
+    pub fn point_on(&self, plane: &WorkPlane, at: P3, planes: Planes) -> Option<P3> {
+        if !at.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
+            return None;
+        }
+        // As `add_point_on` draws it: square onto the plane, in its axes (on a point's plane, at an offset in it).
+        let f = plane.frame(self, planes)?;
+        let local = f.inverse_point(at);
+        let p = f.point([local[0], local[1], 0.]);
+        p.iter().all(|v| v.is_finite()).then_some(p)
+    }
+
+    /// Where the reference point [`Definition::add_hosted_point`] would host on curve `curve` at normalized parameter `t`
+    /// stands, evaluated: what Point Element shows over a line before its click. None for no curve there, or a `t` that
+    /// isn't finite.
+    pub fn point_on_curve(&self, curve: &str, t: f64) -> Option<P3> {
+        let Some(Evaluated::Curve { curve: c }) = self.values.get(curve) else { return None };
+        // A Bezier has its four controls, any other line two or more: what the evaluation's own hosted points stand on.
+        let controls = c.controls.len();
+        if !t.is_finite() || if c.bezier { controls != 4 } else { controls < 2 } {
+            return None;
+        }
+        // As the evaluation stands the point `add_hosted_point` makes: at the parameter, framed along the line.
+        let location =
+            CurveLocation { measurement: Measurement::NormalizedCurveParameter, value: Expr::Number(t.clamp(0., 1.)), from_end: false };
+        let u = c.parameter(&location, &BTreeMap::new()).ok()?;
+        let origin = c.point(u);
+        let (normal, _, _) = c.normals(u).ok()?;
+        Frame::from_tangent(origin, c.tangent(u).ok()?, normal).ok()?;
+        origin.iter().all(|v| v.is_finite()).then_some(origin)
+    }
 }
 
 impl Definition {
@@ -257,6 +291,9 @@ impl Definition {
     pub fn add_point_on(&mut self, plane: &WorkPlane, at: P3, evaluation: &Evaluation, planes: Planes) -> Result<String, String> {
         if !at.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
             return Err("The point would be out of range".into());
+        }
+        if self.nodes.len() >= super::MAX_NODES {
+            return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
         }
         match plane {
             WorkPlane::Plane(r) => {
@@ -314,7 +351,9 @@ impl Definition {
             })
             .max()
             .unwrap_or(0)
-            + 1
+            // A file may number a point u32::MAX (`check` asks only that the numbers differ and none is 0): the next is that
+            // number again, which `check` refuses as taken, and never wraps round to 0.
+            .saturating_add(1)
     }
 
     /// Point `id` made a placement point, numbered next as Revit numbers them: in the order they are made adaptive. It is
@@ -524,6 +563,12 @@ impl Definition {
         if points.len() < 2 || (closed && points.len() < 3) {
             return Err("A spline needs two points, a closed one three".into());
         }
+        if points.len() > super::spline::MAX_POINTS {
+            return Err(format!("A spline runs through at most {} points", super::spline::MAX_POINTS));
+        }
+        if self.nodes.len() >= super::MAX_NODES {
+            return Err(format!("Adaptive family exceeds {} nodes", super::MAX_NODES));
+        }
         Ok(self.push("spline", if closed { "Closed spline" } else { "Spline" }, Operation::Spline { points: points.to_vec(), closed }))
     }
 
@@ -615,6 +660,64 @@ impl Definition {
         let before = self.clone();
         let operation = Operation::Sweep { path: rail.into(), profile: String::new(), section: Some(section.into()) };
         let id = self.push_form(if void { "Void sweep" } else { "Sweep" }, operation, void);
+        self.kept(before, vec![id.clone()], values, project).map(|_| id)
+    }
+
+    /// Revit's Swept Blend, the rail and the sections picked apart: the curves `sections`, split into the runs that meet end to
+    /// end ([`super::chain`]), each a closed loop drawn in the family square to the rail, the curves `rail` (joined end to end,
+    /// open); two to [`super::blend::MAX_SECTIONS`] of them. The form blends from each to the next in the order they stand
+    /// along the rail ([`super::blend`]), a solid (`void`, a void). Evaluated as it is made, and taken back with the
+    /// evaluation's error when it fails (a section not square to the rail or crossing itself, two standing at one point of the
+    /// rail, too many points). Its id. Evaluated with no parameter values and the project's axes the family's: a family whose
+    /// points read its parameters makes it with [`Definition::add_swept_blend_in`].
+    pub fn add_swept_blend(&mut self, rail: &[String], sections: &[String], void: bool) -> Result<String, String> {
+        self.add_swept_blend_in(&BTreeMap::new(), Frame::default(), rail, sections, void)
+    }
+
+    /// As [`Definition::add_swept_blend`], evaluated with the type's parameter `values` and the project's axes `project` in the
+    /// family's ([`Definition::evaluate_in`]), as the modelling view shows the family.
+    pub fn add_swept_blend_in(
+        &mut self,
+        values: &BTreeMap<String, Val>,
+        project: Frame,
+        rail: &[String],
+        sections: &[String],
+        void: bool,
+    ) -> Result<String, String> {
+        if rail.is_empty() {
+            return Err("Pick the rail to blend along: one or more lines that meet end to end".into());
+        }
+        if sections.is_empty() {
+            return Err("Pick the sections to blend: two or more closed loops drawn square to the rail".into());
+        }
+        if rail.len() > super::MAX_NODES || sections.len() > super::MAX_NODES {
+            return Err(format!("A rail or the sections join at most {} curves", super::MAX_NODES));
+        }
+        let curve = |id: &String| self.is_curve(id);
+        if let Some(id) = rail.iter().chain(sections).find(|id| !curve(id)) {
+            return Err(format!("`{id}` is not a line: a swept blend's rail and sections are lines, polylines, splines or Beziers"));
+        }
+        if let Some(both) = sections.iter().find(|id| rail.contains(id)) {
+            return Err(format!("`{both}` is picked as both rail and section: draw the sections apart from the rail"));
+        }
+        let mut seen = BTreeSet::new();
+        if let Some(twice) = sections.iter().find(|id| !seen.insert(id.as_str())) {
+            return Err(format!("`{twice}` is picked twice: pick each curve of the sections once"));
+        }
+        let groups = super::chain::groups(sections, &self.here(values, project))?;
+        if let Some(g) = groups.iter().find(|g| !g.closed) {
+            return Err(match (g.curves.as_slice(), g.gap) {
+                ([one], _) => format!("`{one}` is open: a swept blend's sections are closed loops, so close it"),
+                (_, Some(gap)) => format!("A section doesn't close: {}. Join its ends to make a loop", gap.describe()),
+                _ => "A section doesn't close into a loop: a swept blend's sections are closed loops".into(),
+            });
+        }
+        if groups.len() < 2 || groups.len() > super::blend::MAX_SECTIONS {
+            return Err(super::blend::section_count(groups.len()));
+        }
+        let before = self.clone();
+        let operation = Operation::SweptBlend { path: rail.into(), sections: groups.into_iter().map(|g| g.curves.into()).collect() };
+        let id = self.push_form(if void { "Void swept blend" } else { "Swept blend" }, operation, void);
         self.kept(before, vec![id.clone()], values, project).map(|_| id)
     }
 
@@ -1051,6 +1154,9 @@ impl Definition {
                 Operation::Patch { chain } | Operation::Extrude { chain, .. } => chain.0.iter_mut().for_each(rename),
                 Operation::Sweep { path, section, .. } => {
                     path.0.iter_mut().chain(section.iter_mut().flat_map(|s| s.0.iter_mut())).for_each(rename)
+                }
+                Operation::SweptBlend { path, sections } => {
+                    path.0.iter_mut().chain(sections.iter_mut().flat_map(|s| s.0.iter_mut())).for_each(rename)
                 }
                 Operation::Loft { profiles } => profiles.iter_mut().flat_map(|c| c.0.iter_mut()).for_each(rename),
                 Operation::Revolve { profile, axis, .. } => {

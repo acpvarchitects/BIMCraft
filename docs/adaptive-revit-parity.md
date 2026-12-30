@@ -283,7 +283,8 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Draw on Work Plane / Draw on Face | Point on the plane, or on a line | differs |
 | 3D Snapping, Chain | Line clicks points | differs |
 | Model / Reference lines, Is Reference Line | one kind of line | missing |
-| Spline Through Points | Spline Through Points on the points selected, beside Line, Polyline and Bezier (Bezier is ours) | differs: not yet in the Draw gallery |
+| Spline Through Points | in the Draw gallery: points clicked (one placed where the work plane is clicked), Enter finishes it, the first point again closes it; also on the points selected; beside Line, Polyline and Bezier (Bezier is ours) | differs: closing on the first point is ours, to check against Revit |
+| Rectangle, Inscribed Polygon (the Draw gallery) | the project's tools: a reference point at each corner and a line from each corner to the next, one closed loop; on a point's plane the corners are hosted on it | to check against Revit |
 
 ### 2.2 Points
 
@@ -305,8 +306,8 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 
 | Revit | BIMCraft today | Status |
 |---|---|---|
-| Create Form works out the form from the selection | Create Solid/Void Form: one loop extruded by Depth, two or more lofted | differs |
-| Surface from an open line, sweep, swept blend, revolve | a sweep of a loaded profile (typed, or a steel section) along a line, polyline, Bezier or spline, mitred at turns; no surface from an open line, swept blend or revolve | differs: the sweep is set in the element list, not by Create Form; the rest missing |
+| Create Form works out the form from the selection | the Forms panel instead, as a family that isn't adaptive has it: Extrusion, Patch, Loft, Sweep, Revolve and Swept Blend, and Void Forms' void of each but Patch. The curves are joined where they meet end to end, so four lines drawn round a square are one loop. Extrusion, Patch and Loft make their form of the curves selected at once, Sweep and Swept Blend of one open run and its closed loops selected, and Revolve of one run and one straight line apart from it, its axis; otherwise a tool picks its curves in the view: the rail (Revolve's profile), Enter, then the section or sections (Revolve's axis, clicked) | differs, by choice: a tool for each form, where Revit has one Create Form |
+| Surface from an open line, sweep, swept blend, revolve | an extrusion of an open run is a surface; a sweep of a section drawn in the family square to the rail (closed, a solid; open, a surface) or of a loaded profile (typed, or a steel section, set in the element list), along a line, polyline, Bezier or spline, mitred at turns; a revolve of a profile about a straight line in its plane, all the way round or between two angles; a swept blend of 2 to 16 closed sections along an open rail, corners blending into corners where the sections have as many | differs: a revolve's angles are typed in the element list; a swept blend's sections are closed loops only |
 | Extrusion height dragged with the 3D control | Depth in Properties | differs |
 | X-Ray, Add Edge, Add Profile, Dissolve, Lock Profiles, Edit Profile | no | missing |
 | A void cuts solids | yes | same |
@@ -325,7 +326,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 
 | Revit | BIMCraft today | Status |
 |---|---|---|
-| Click points in order, preview under the cursor | click points, in a plan or in the 3D view | differs: no preview |
+| Click points in order, preview under the cursor | click points, in a plan or in the 3D view; before each click the next point shows where it would go, and the instance stretched to the pointer, the points not clicked at it (before the first click all of them) (`place_preview`) | same, to try in Revit |
 | Esc after k points places with k | Esc forgets the points | **differs** |
 | Clicks host on faces, edges, points, nodes | snaps to other instances' points; in the 3D view a click on a node shown puts the point on it (`hosts`), one on a face puts it there unhosted | differs: faces and edges don't host |
 | The order of the clicks sets which way an extrusion points (§1.9) | an extrusion keeps the side of its points' loop that the family gives it: clicked the other way round, a panel turns over | same, to try in Revit |
@@ -372,16 +373,19 @@ The data comes first: every interface step stands on it.
    - Work Plane Set / Show, with the plane under the cursor.
    - Each point's three planes, pickable.
    - Draw on Work Plane / Draw on Face; 3D Snapping and Chain.
-   - Model and reference lines; Spline Through Points.
+   - Model and reference lines. Spline Through Points, Rectangle and Inscribed Polygon are in the Draw gallery since
+     2026-12-24, the project's tools; the rest of the gallery (Circle, Center-ends Arc, Spline, Ellipse, Pick Lines, Pick
+     Faces) is still greyed.
    - Properties grouped and named as Revit's.
-3. **Create Form as Revit does it.**
-   - The form worked out from the selection: surface, extrusion, loft, sweep, revolve.
+3. **The forms.** Done on 2026-12-22, by choice as a tool for each form rather than Revit's one Create Form (§2.3): a surface
+   from an open line, extrusion, patch, loft, sweep, revolve and swept blend, of curves joined where they meet. Left:
    - The extrusion's height dragged.
    - Then Modify | Form, starting with Edit Profile and Dissolve.
 4. **The 3D control.** Plane handles, Revit's colours, Spacebar for global and local, and Tab to cycle through individual faces, edges and vertices. Tab already cycles through points, lines and whole forms.
 5. **Placing in the project as Revit does.**
    - Esc places with the points clicked.
-   - A preview under the cursor.
+   - A preview under the cursor. Done on 2026-12-23: the next point and the instance stretched to the pointer, in a plan and
+     in the 3D view; to try against Revit.
    - Placing in the 3D view.
    - Clicks host on faces, edges and points.
    - Flipped, Pick New Host, shape handles dragged.

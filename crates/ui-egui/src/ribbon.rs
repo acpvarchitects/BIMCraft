@@ -57,6 +57,8 @@ impl Seen {
 thread_local! {
     /// Whether the tools drawn now are a panel's list: rows of an icon and its name, not the ribbon's buttons.
     static LISTING: Cell<bool> = const { Cell::new(false) };
+    /// Whether the small buttons drawn now stand in a gallery's rows ([`gallery`]): as high as a stacked button.
+    static GALLERY: Cell<bool> = const { Cell::new(false) };
     /// Whether the rows drawn now are BIMCraft's Tools palette, each panel's under its name ([`rows`]).
     static IN_PALETTE: Cell<bool> = const { Cell::new(false) };
     /// Whether the tabs' Select panel is left out: the Tools palette draws it once, over the tabs it shows.
@@ -110,6 +112,29 @@ thread_local! {
 /// Whether the tools drawn now go in a panel's list.
 pub(crate) fn listing() -> bool {
     LISTING.with(Cell::get)
+}
+
+/// How high a gallery's rows and their small buttons are ([`gallery`]): a stacked button's height.
+pub(crate) const GALLERY_ROW: f32 = 16.0;
+
+/// A Draw panel's gallery, as Revit's: rows of small buttons (`clipboard::row`) beside the panel's stacked buttons and as high as
+/// they are, so three rows are no higher than a big button and the ribbon keeps its height from tab to tab. In a panel's list
+/// they are rows like any other.
+pub(crate) fn gallery(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    crate::stacked(ui, |ui| {
+        if !listing() {
+            // A row is as high as its buttons, not as high as egui keeps a row of interactive widgets.
+            ui.spacing_mut().interact_size.y = GALLERY_ROW;
+        }
+        let was = GALLERY.with(|g| g.replace(true));
+        add(ui);
+        GALLERY.with(|g| g.set(was));
+    });
+}
+
+/// Whether the small buttons drawn now stand in a gallery's rows ([`gallery`]).
+pub(crate) fn in_gallery() -> bool {
+    GALLERY.with(Cell::get)
 }
 
 /// Whether the panels drawn now are a family document's ([`set_tab`]'s `family:<DocTab>`).

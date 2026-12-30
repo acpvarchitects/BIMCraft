@@ -98,7 +98,8 @@ fn mm(v: f64) -> String {
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.to_string() }
 }
-fn place(p: P3) -> String {
+/// Point `p` for a message, each coordinate to the hundredth of a millimetre: (1000, 0, 0).
+pub(super) fn place(p: P3) -> String {
     format!("({}, {}, {})", mm(p[0]), mm(p[1]), mm(p[2]))
 }
 /// `a`, `a` and `b`, `a`, `b` and `c`.

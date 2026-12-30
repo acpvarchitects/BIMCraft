@@ -3379,7 +3379,7 @@ impl BimApp {
                     self.run("modify", json!({"ids": self.palette_ids(), "family": f, "type": t}));
                 }
             }
-            (Some(_), Subject::New("component")) => self.component = pair,
+            (Some(_), Subject::New("component")) => self.place_type(pair),
             (Some(_), Subject::New(category @ ("door" | "window"))) if pair.is_some() => {
                 if let Some((f, t)) = pair {
                     self.opening_families.insert(category, f);
@@ -5879,7 +5879,7 @@ impl BimApp {
         if ok {
             let m = &self.session.model;
             if d.elements.is_empty() {
-                self.component = Some((d.family.clone(), d.name.clone()));
+                self.place_type(Some((d.family.clone(), d.name.clone())));
             } else if self.elements_json(m, &d.elements).iter().any(|j| j["type"].as_str() != Some(d.name.as_str())) {
                 self.run("modify", json!({"ids": d.elements, "type": d.name}));
             }

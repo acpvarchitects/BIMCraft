@@ -1,7 +1,8 @@
 //! What a family document selects, and the selection commands a family document has on it (FE-1, FE-20), for any front
 //! end: what one thing selected is ([`Picked`]); Filter's kinds, each with what of the selection is of it ([`groups`],
-//! [`kept`]); Select by ID, the parts a list of ids and GUIDs names ([`find`]) and what names a part ([`names`], IDs of
-//! Selection); and Select All Instances, the nested instances of the selected ones' family and type ([`instances`]).
+//! [`kept`]; in an adaptive family, of its points, curves and forms selected by their ids: [`adaptive_groups`],
+//! [`adaptive_kept`]); Select by ID, the parts a list of ids and GUIDs names ([`find`]) and what names a part ([`names`], IDs
+//! of Selection); and Select All Instances, the nested instances of the selected ones' family and type ([`instances`]).
 //!
 //! A part is named as an element is: by its id (six digits, given when the family is loaded into a project: one made since
 //! has none yet) or its GUID, however written (`inquiry`'s words).
@@ -10,6 +11,7 @@ use bimcraft_i18n::ui_msg;
 
 use super::Family;
 use super::forms::FormKind;
+use crate::adaptive::{Definition, Operation};
 use crate::ids::{Guid, Id};
 
 /// One thing selected in a family document that isn't adaptive.
@@ -33,7 +35,8 @@ pub enum Picked {
 }
 
 /// What Filter counts a selection by, as the project's Filter counts by category: a form by what it is, solid or void, and
-/// the other things a family document selects.
+/// the other things a family document selects. An adaptive family's are Revit's conceptual design environment's
+/// categories: its forms one ([`Kind::AdaptiveForm`]), its curves reference lines, and its points one, whatever their type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// A solid form.
@@ -42,9 +45,15 @@ pub enum Kind {
     Void(FormKind),
     /// A form of the triangles a file brought, solid or void.
     Mesh,
+    /// A form of an adaptive family, solid or void, a surface or a solid: of the family's category, as Revit lists a form,
+    /// which a front end names (its [`Kind::name`] is what it falls back on).
+    AdaptiveForm,
     ReferencePlane,
+    /// A reference line; in an adaptive family, any curve (a line, a polyline, a spline, a Bezier).
     ReferenceLine,
     ModelLine,
+    /// A point of an adaptive family: a reference point, a placement point, a shape handle, or where two meet.
+    ReferencePoint,
     Dimension,
     Symbol,
     Connector,
@@ -53,8 +62,9 @@ pub enum Kind {
 
 impl Kind {
     /// Where Filter lists it, the same in every language: the forms first, each kind solid then void as the Create tab
-    /// has them (Extrusion, Blend, Revolve, Sweep, Swept Blend), and a file's meshes; then the datums (reference planes,
-    /// then lines), dimensions, symbols, connectors and nested instances, in the order a family's lists hold them.
+    /// has them (Extrusion, Blend, Revolve, Sweep, Swept Blend), and a file's meshes, or an adaptive family's forms; then the
+    /// datums (reference planes, then lines, then an adaptive family's points), dimensions, symbols, connectors and nested
+    /// instances, in the order a family's lists hold them.
     pub fn rank(self) -> u8 {
         let form = |k: FormKind| match k {
             FormKind::Extrusion => 0,
@@ -67,13 +77,15 @@ impl Kind {
             Kind::Form(k) => form(k),
             Kind::Void(k) => 5 + form(k),
             Kind::Mesh => 10,
-            Kind::ReferencePlane => 11,
-            Kind::ReferenceLine => 12,
-            Kind::ModelLine => 13,
-            Kind::Dimension => 14,
-            Kind::Symbol => 15,
-            Kind::Connector => 16,
-            Kind::Nested => 17,
+            Kind::AdaptiveForm => 11,
+            Kind::ReferencePlane => 12,
+            Kind::ReferenceLine => 13,
+            Kind::ModelLine => 14,
+            Kind::ReferencePoint => 15,
+            Kind::Dimension => 16,
+            Kind::Symbol => 17,
+            Kind::Connector => 18,
+            Kind::Nested => 19,
         }
     }
 
@@ -91,9 +103,11 @@ impl Kind {
             Kind::Void(FormKind::Sweep) => ui_msg!("Void Sweeps"),
             Kind::Void(FormKind::SweptBlend) => ui_msg!("Void Swept Blends"),
             Kind::Mesh => ui_msg!("Meshes"),
+            Kind::AdaptiveForm => ui_msg!("Forms"),
             Kind::ReferencePlane => ui_msg!("Reference Planes"),
             Kind::ReferenceLine => ui_msg!("Reference Lines"),
             Kind::ModelLine => ui_msg!("Model Lines"),
+            Kind::ReferencePoint => ui_msg!("Reference Points"),
             Kind::Dimension => ui_msg!("Dimensions"),
             Kind::Symbol => ui_msg!("Symbols"),
             Kind::Connector => ui_msg!("Connectors"),
@@ -143,36 +157,76 @@ pub fn kind(family: &Family, p: Picked) -> Option<Kind> {
     })
 }
 
-/// A kind the selection holds, and what of the selection is of it, in the order selected.
+/// What node `id` of the adaptive family `d` is, for Filter, as Revit's conceptual design environment lists it: a point of
+/// any type, or where two meet, a reference point; a line, a polyline, a spline or a Bezier, a reference line; a form,
+/// solid or void, one of the family's. None where `d` hasn't it.
+pub fn adaptive_kind(d: &Definition, id: &str) -> Option<Kind> {
+    Some(match d.nodes.iter().find(|n| n.id == id)?.operation {
+        Operation::Point { .. } | Operation::Intersection { .. } => Kind::ReferencePoint,
+        Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. } => Kind::ReferenceLine,
+        Operation::Patch { .. }
+        | Operation::Extrude { .. }
+        | Operation::Loft { .. }
+        | Operation::Sweep { .. }
+        | Operation::SweptBlend { .. }
+        | Operation::Revolve { .. } => Kind::AdaptiveForm,
+    })
+}
+
+/// A kind the selection holds, and what of the selection is of it, in the order selected: a family's parts, or an adaptive
+/// family's nodes by their ids.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Group {
+pub struct Group<T = Picked> {
     pub kind: Kind,
-    pub items: Vec<Picked>,
+    pub items: Vec<T>,
 }
 
 /// Filter's list for `picked`, a selection of `family`'s: each kind it holds with what is of it (each thing once), the kinds
 /// in an order of their own ([`Kind::rank`]), never by their names, which a translation would reorder. What the family
 /// hasn't is left out.
 pub fn groups(family: &Family, picked: &[Picked]) -> Vec<Group> {
-    let mut out: Vec<Group> = Vec::new();
+    grouped(picked, |p| kind(family, *p))
+}
+
+/// What of `picked` is of one of the kinds `keep`: the selection Filter leaves, in the order selected, each thing once.
+pub fn kept(family: &Family, picked: &[Picked], keep: &[Kind]) -> Vec<Picked> {
+    kept_of(picked, keep, |p| kind(family, *p))
+}
+
+/// Filter's list for `ids`, a selection of the adaptive family `d`'s points, curves and forms, as [`groups`] makes a
+/// family's: each kind with its nodes ([`adaptive_kind`]), each once, in the order of [`Kind::rank`]. An id `d` hasn't is
+/// left out.
+pub fn adaptive_groups(d: &Definition, ids: &[String]) -> Vec<Group<String>> {
+    grouped(ids, |id| adaptive_kind(d, id))
+}
+
+/// What of `ids`, nodes of the adaptive family `d`, is of one of the kinds `keep`, as [`kept`]: in the order selected, each
+/// once.
+pub fn adaptive_kept(d: &Definition, ids: &[String], keep: &[Kind]) -> Vec<String> {
+    kept_of(ids, keep, |id| adaptive_kind(d, id))
+}
+
+/// `picked` by the kind `kind_of` says each is (none: left out), each once, the kinds in their order.
+fn grouped<T: Clone + PartialEq>(picked: &[T], kind_of: impl Fn(&T) -> Option<Kind>) -> Vec<Group<T>> {
+    let mut out: Vec<Group<T>> = Vec::new();
     for p in picked {
-        let Some(kind) = kind(family, *p) else { continue };
+        let Some(kind) = kind_of(p) else { continue };
         match out.iter_mut().find(|g| g.kind == kind) {
             Some(g) if g.items.contains(p) => {}
-            Some(g) => g.items.push(*p),
-            None => out.push(Group { kind, items: vec![*p] }),
+            Some(g) => g.items.push(p.clone()),
+            None => out.push(Group { kind, items: vec![p.clone()] }),
         }
     }
     out.sort_by_key(|g| g.kind.rank());
     out
 }
 
-/// What of `picked` is of one of the kinds `keep`: the selection Filter leaves, in the order selected, each thing once.
-pub fn kept(family: &Family, picked: &[Picked], keep: &[Kind]) -> Vec<Picked> {
-    let mut out: Vec<Picked> = Vec::new();
+/// What of `picked` `kind_of` says is of one of the kinds `keep`, in their order, each once.
+fn kept_of<T: Clone + PartialEq>(picked: &[T], keep: &[Kind], kind_of: impl Fn(&T) -> Option<Kind>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
     for p in picked {
-        if kind(family, *p).is_some_and(|k| keep.contains(&k)) && !out.contains(p) {
-            out.push(*p);
+        if kind_of(p).is_some_and(|k| keep.contains(&k)) && !out.contains(p) {
+            out.push(p.clone());
         }
     }
     out
@@ -421,6 +475,71 @@ mod tests {
         assert_eq!(kind(&meshed, Picked::Form(2)), Some(Kind::Mesh));
         assert_eq!(kind(&f, Picked::Form(2)), Some(Kind::Void(FormKind::Extrusion)));
         assert_eq!(kind(&f, Picked::Form(9)), None);
+    }
+
+    /// An adaptive family is counted as Revit's conceptual design environment counts it: every point (reference, placement,
+    /// shape handle, hosted, where two meet) one category, every curve another, and every form, solid, void or a surface, the
+    /// family's own.
+    #[test]
+    fn adaptive_filter_groups_points_lines_and_forms_by_kind() {
+        use crate::adaptive::{Appearance, Axis, Chain, Definition, Node, Operation, PointType};
+        use crate::family::Expr;
+        let mut d = Definition::default();
+        let p: Vec<String> = [[0.0, 0.0, 0.0], [1000.0, 0.0, 0.0], [1000.0, 1000.0, 0.0], [0.0, 1000.0, 0.0]]
+            .into_iter()
+            .map(|at| d.add_point(at))
+            .collect();
+        d.make_adaptive(&p[1]).unwrap();
+        d.make_adaptive(&p[2]).unwrap();
+        d.set_point_type(&p[2], PointType::ShapeHandle).unwrap();
+        let line = d.add_chain(&p[..2], false).unwrap();
+        let profile = d.add_chain(&p, true).unwrap();
+        let spline = d.add_spline(&p[..3], false).unwrap();
+        let hosted = d.add_hosted_point(&line, 0.5).unwrap();
+        let node = |id: &str, operation| Node { id: id.into(), name: String::new(), operation, appearance: Appearance::default() };
+        let chain = || Chain::from(profile.as_str());
+        let n = |v: f64| Expr::Number(v);
+        let mut void = node("void", Operation::Extrude { chain: chain(), distance: n(200.0), direction: None });
+        void.appearance.void = true;
+        d.nodes.extend([
+            node("bezier", Operation::Bezier { points: [p[0].clone(), p[1].clone(), p[2].clone(), p[3].clone()] }),
+            node(
+                "meet",
+                Operation::Intersection { a: p[0].clone(), axis_a: Axis::X, b: p[3].clone(), axis_b: Axis::Y, forward_only: false },
+            ),
+            node("solid", Operation::Extrude { chain: chain(), distance: n(500.0), direction: None }),
+            void,
+            node("patch", Operation::Patch { chain: chain() }),
+            node("loft", Operation::Loft { profiles: vec![chain(), Chain::from(spline.as_str())] }),
+            node("sweep", Operation::Sweep { path: Chain::from(line.as_str()), profile: String::new(), section: Some(chain()) }),
+            node("blend", Operation::SweptBlend { path: Chain::from(line.as_str()), sections: vec![chain(), chain()] }),
+            node("revolve", Operation::Revolve { profile: chain(), axis: line.clone(), start: n(0.0), end: n(360.0) }),
+        ]);
+        let ids = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let picked = ids(&[
+            "solid", &line, &p[0], "meet", "nowhere", &p[1], &spline, "void", &p[2], &hosted, "patch", &profile, "bezier", "loft", "sweep",
+            "blend", "revolve", &p[0], &line,
+        ]);
+        let listed: Vec<(Kind, usize)> = adaptive_groups(&d, &picked).iter().map(|g| (g.kind, g.items.len())).collect();
+        assert_eq!(
+            listed,
+            [(Kind::AdaptiveForm, 7), (Kind::ReferenceLine, 4), (Kind::ReferencePoint, 5)],
+            "forms, then curves, then points, whatever the language; what the family hasn't and what is there twice left out"
+        );
+        let points = adaptive_groups(&d, &picked).into_iter().find(|g| g.kind == Kind::ReferencePoint).unwrap();
+        assert_eq!(points.items, ids(&[&p[0], "meet", &p[1], &p[2], &hosted]), "every point one category, in the order selected");
+        assert_eq!(Kind::ReferencePoint.name(), "Reference Points");
+        assert_eq!(Kind::ReferenceLine.name(), "Reference Lines");
+        assert_eq!(
+            adaptive_kept(&d, &picked, &[Kind::ReferencePoint, Kind::AdaptiveForm]),
+            ids(&["solid", &p[0], "meet", &p[1], "void", &p[2], &hosted, "patch", "loft", "sweep", "blend", "revolve"]),
+            "what is of the kinds kept, in the order selected, each once"
+        );
+        assert_eq!(adaptive_kept(&d, &picked, &[Kind::ReferenceLine]), ids(&[&line, &spline, &profile, "bezier"]));
+        assert!(adaptive_kept(&d, &picked, &[]).is_empty() && adaptive_kept(&d, &picked, &[Kind::ModelLine, Kind::Mesh]).is_empty());
+        assert!(adaptive_groups(&d, &[]).is_empty() && adaptive_groups(&Definition::default(), &picked).is_empty());
+        assert_eq!(adaptive_kind(&d, "nowhere"), None);
+        assert_eq!(adaptive_kind(&d, "void"), Some(Kind::AdaptiveForm), "a void is a form of the family's category, as Revit lists it");
     }
 
     #[test]

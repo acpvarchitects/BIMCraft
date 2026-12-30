@@ -736,58 +736,65 @@ impl Model {
         let mut out = Vec::new();
         for id in candidates {
             let Some(Element::Component(c)) = self.elements.get(id) else { continue };
-            let Some(h) = c.host else { continue };
-            // An adaptive component is where its points put it: no host moves it.
-            if self.placed_by_points(c) || self.host_at(&h).is_none() {
-                continue;
-            }
             let prev = before.map(|b| match b.elements.get(id) {
                 Some(Element::Component(p)) => Some(p),
                 _ => None,
             });
-            // Placed by its host: from a file; or where the command changed its host or left its `at` and `offset` alone.
-            let by_host = match prev {
-                None => true,
-                Some(None) => false,
-                Some(Some(p)) => p.host != c.host || (p.at == c.at && p.offset == c.offset),
-            };
-            let mut next = c.clone();
-            if !by_host {
-                next.host = Some(self.nearest_on(c, h));
-            }
-            // A plane turned about the vertical turns what it hosts with it, as Revit's does (a wall's face turns it by its
-            // own level direction, a floor's is carried by the command that turns it).
-            if by_host
-                && let (HostRef::Plane(g), Some(Some(p)), Some(b)) = (h.host, prev, before)
-                && p.angle == c.angle
-                && let (Some(Element::RefPlane(was)), Some(Element::RefPlane(now))) = (b.elements.get(g), self.elements.get(g))
-                && let (Some(from), Some(to)) = (heading(was), heading(now))
-            {
-                let d = (to - from + 180.0).rem_euclid(360.0) - 180.0;
-                let d = (d * 1e9).round() / 1e9;
-                if d != 0.0 {
-                    next.angle = ((c.angle + d) * 1e9).round() / 1e9 + 0.0;
-                }
-            }
-            let Some(hosted) = next.host else { continue };
-            let Some(w) = self.host_at(&hosted).map(|a| a.lifted(hosted.offset)) else { continue };
-            (next.at, next.offset) = (P2(w[0], w[1]), w[2] - self.elevation(c.level));
-            let moved = |a: f64, b: f64| (a - b).abs() > SAME || a.is_nan() != b.is_nan();
-            // Its host changed (turned about its point, say): it may tilt another way where it stands, which what is drawn
-            // of it must see, so it changes too.
-            let host = |m: &Model| m.elements.get(h.host.guid()).cloned();
-            let turned = before.is_some_and(|b| host(b) != host(self));
-            if turned
-                || next.host != c.host
-                || next.angle != c.angle
-                || moved(next.at.0, c.at.0)
-                || moved(next.at.1, c.at.1)
-                || moved(next.offset, c.offset)
-            {
+            if let Some(next) = self.settled(c, prev, before) {
                 out.push((id, next));
             }
         }
         out
+    }
+
+    /// Component `c` as [`Model::unsettled`] puts it, when that changes it: `prev` is what it was in `before`, the model the
+    /// command started from (`Some(None)`: the command made it), and `None` is a file read. One the command made is taken
+    /// onto its plane at its point, which is also how a placing tool shows one before its click ([`crate::component_of`]).
+    pub(crate) fn settled(&self, c: &Component, prev: Option<Option<&Component>>, before: Option<&Model>) -> Option<Component> {
+        let h = c.host?;
+        // An adaptive component is where its points put it: no host moves it.
+        if self.placed_by_points(c) || self.host_at(&h).is_none() {
+            return None;
+        }
+        // Placed by its host: from a file; or where the command changed its host or left its `at` and `offset` alone.
+        let by_host = match prev {
+            None => true,
+            Some(None) => false,
+            Some(Some(p)) => p.host != c.host || (p.at == c.at && p.offset == c.offset),
+        };
+        let mut next = c.clone();
+        if !by_host {
+            next.host = Some(self.nearest_on(c, h));
+        }
+        // A plane turned about the vertical turns what it hosts with it, as Revit's does (a wall's face turns it by its
+        // own level direction, a floor's is carried by the command that turns it).
+        if by_host
+            && let (HostRef::Plane(g), Some(Some(p)), Some(b)) = (h.host, prev, before)
+            && p.angle == c.angle
+            && let (Some(Element::RefPlane(was)), Some(Element::RefPlane(now))) = (b.elements.get(g), self.elements.get(g))
+            && let (Some(from), Some(to)) = (heading(was), heading(now))
+        {
+            let d = (to - from + 180.0).rem_euclid(360.0) - 180.0;
+            let d = (d * 1e9).round() / 1e9;
+            if d != 0.0 {
+                next.angle = ((c.angle + d) * 1e9).round() / 1e9 + 0.0;
+            }
+        }
+        let hosted = next.host?;
+        let w = self.host_at(&hosted).map(|a| a.lifted(hosted.offset))?;
+        (next.at, next.offset) = (P2(w[0], w[1]), w[2] - self.elevation(c.level));
+        let moved = |a: f64, b: f64| (a - b).abs() > SAME || a.is_nan() != b.is_nan();
+        // Its host changed (turned about its point, say): it may tilt another way where it stands, which what is drawn
+        // of it must see, so it changes too.
+        let host = |m: &Model| m.elements.get(h.host.guid()).cloned();
+        let turned = before.is_some_and(|b| host(b) != host(self));
+        (turned
+            || next.host != c.host
+            || next.angle != c.angle
+            || moved(next.at.0, c.at.0)
+            || moved(next.at.1, c.at.1)
+            || moved(next.offset, c.offset))
+        .then_some(next)
     }
 }
 

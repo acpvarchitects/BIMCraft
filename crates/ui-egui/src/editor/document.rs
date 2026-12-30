@@ -8,7 +8,7 @@
 use super::select_box::Picked;
 use super::*;
 use crate::Sheet;
-use crate::adaptive_view::{self, Draw};
+use crate::adaptive_view::{self, Draw, Form};
 use crate::dock::Palette;
 use crate::icons::Icon;
 use crate::properties::group_header;
@@ -102,8 +102,9 @@ pub(crate) struct State {
     mark: Option<Draft>,
     /// The draft when the dialog open was, which its Cancel goes back to.
     pub(super) dialog_saved: Option<Draft>,
-    /// What Load into Project was refused for: said until the draft changes.
-    pub(super) refused: Option<String>,
+    /// What Load into Project, Save, Add to Favorites or part of an edit was refused for, and the draft it was refused in: said
+    /// until the draft is another, or is saved or loaded.
+    pub(super) refused: Option<(Draft, String)>,
     /// The draft as it was opened, last saved to a file or the Favorites, or last loaded into the project: any other has
     /// unsaved changes.
     clean: Option<Draft>,
@@ -112,8 +113,9 @@ pub(crate) struct State {
     pub(super) preview_visibility: bool,
     /// Temporary Hide/Isolate: what the view hides for now (`temp_hide.rs`). The view's own, as Preview Visibility.
     pub(super) temp: super::temp_hide::Temp,
-    /// Load into Project and Close went in: the document closes once the frame's work is done.
-    pub(super) loaded_to_close: bool,
+    /// Load into Project went in: the project comes forward (the document closes on Load into Project and Close) once the
+    /// frame's work is done.
+    pub(super) loaded: Option<super::exists::Loaded>,
     /// Why Family Category and Parameters' Apply or OK was refused, while the draft is as it was then.
     options_refused: Option<(Draft, String)>,
     /// What Family Category and Parameters' category list is filtered by, and whether the list has been shown since it opened.
@@ -386,6 +388,11 @@ impl FamilyEditor {
         Draft::of(self)
     }
 
+    /// The draft as it is now was refused for `why`: said over its view until the draft changes.
+    pub(super) fn refuse(&mut self, why: String) {
+        self.document.refused = Some((self.draft(), why));
+    }
+
     /// The draft made `d` again, as Undo makes a step: what a refused drag puts back.
     pub(super) fn put_back(&mut self, d: Draft) {
         d.restore(self);
@@ -394,6 +401,32 @@ impl FamilyEditor {
     /// The draft `d` was saved or loaded into the project: changes are counted from it.
     pub(super) fn saved_as(&mut self, d: Draft) {
         self.document.clean = Some(d);
+        self.document.refused = None;
+    }
+
+    /// The draft `d` was saved to a file, the family named `name` after it, as Revit's family is named by its file: the
+    /// document, what it was saved as and every step of its history are of that name, so the name is no step of its own and
+    /// leaves nothing unsaved. Under another name than the project's family it was opened from, it is another family, as
+    /// Revit's Save As makes it: Load into Project then leaves that one as it is (the new one loads beside it), and the
+    /// document no longer replays an instance of it, undone or not.
+    pub(super) fn saved_as_named(&mut self, mut d: Draft, name: &str) {
+        let another = self.original.as_deref().is_some_and(|was| was != name);
+        if another {
+            (self.original, self.source, self.replay) = (None, None, None);
+            d.replay = None;
+        }
+        self.name = name.to_string();
+        let s = &mut self.document;
+        let steps = s.undo.iter_mut().chain(&mut s.redo).chain(&mut s.mark).chain(&mut s.dialog_saved);
+        for step in steps.chain(s.options_refused.iter_mut().map(|(step, _)| step)) {
+            step.name = name.to_string();
+            if another {
+                step.replay = None;
+            }
+        }
+        d.name = name.to_string();
+        s.clean = Some(d);
+        s.refused = None;
     }
 
     /// Whether Preview Visibility is on: the preview shows the family as placed.
@@ -440,6 +473,11 @@ impl FamilyEditor {
         // What the frame took away from the draft goes from the selection too (FE-1).
         self.prune_selection();
         let now = Draft::of(self);
+        // What was refused is no longer what is there: at once, in a field still typed in or a dialog still open too.
+        if self.document.refused.as_ref().is_some_and(|(d, _)| *d != now) {
+            self.document.refused = None;
+            ctx.request_repaint();
+        }
         let Some(mark) = self.document.mark.take() else {
             // The document's first frame: the draft as it was opened.
             self.document.clean.get_or_insert_with(|| now.clone());
@@ -475,8 +513,11 @@ impl FamilyEditor {
         if mark != now {
             self.document.revision = self.document.revision.wrapping_add(1);
             ctx.request_repaint();
-            // What was refused is no longer what is there.
-            self.document.refused = None;
+            // Nothing works out anew why an adaptive family can't be tried in {3D}: what was said before it was made adaptive,
+            // or in another view, goes with the change.
+            if self.adaptive.is_some() && self.views.shown.is_none() {
+                self.problem = None;
+            }
             if self.document.undo.len() >= STEPS {
                 self.document.undo.remove(0);
             }
@@ -559,7 +600,9 @@ fn context(ed: &FamilyEditor) -> Option<&'static str> {
     let m = &ed.modeller;
     match m.tool {
         Draw::Point => return Some(msg!("Modify | Place Reference Point")),
-        Draw::Line(_) => return Some(msg!("Modify | Place Lines")),
+        Draw::Line(_) | Draw::Shape { .. } | Draw::Through(_) => return Some(msg!("Modify | Place Lines")),
+        // A tool of the Forms panel picks lines, as many as it needs, with Finish and Cancel by them.
+        Draw::Form { .. } => return Some(msg!("Modify | Lines")),
         Draw::Modify | Draw::Move { .. } | Draw::Rotate { .. } => {}
     }
     // A form of a family that isn't adaptive, selected.
@@ -729,18 +772,24 @@ impl BimApp {
     /// The family document's ribbon: its tabs, then the active tab's panels, folding to fit as the project's do.
     pub(crate) fn family_ribbon(&mut self, ui: &mut Ui) {
         let Some(mut ed) = self.take_family() else { return };
-        // The contextual tab comes up when it appears or changes, and goes back to the tab it came from when it goes.
+        // The contextual tab comes up when it appears or changes, and when a tool of the Forms panel is picked up or takes its rail
+        // (it may be picked up on Create with lines selected, their tab the same): its Finish and Cancel are there. It goes back
+        // to the tab it came from when it goes.
         let now = context(&ed);
+        let forming = match &ed.modeller.tool {
+            Draw::Form { form, void, first } => Some((*form, *void, first.is_some())),
+            _ => None,
+        };
         let seen = UiId::new("family-context");
-        let before = ui.ctx().data(|d| d.get_temp::<Option<&'static str>>(seen)).flatten();
-        if now.is_some() && now != before && ed.doc_tab != DocTab::Context {
+        let before = ui.ctx().data(|d| d.get_temp::<(Option<&'static str>, Option<(Form, bool, bool)>)>(seen));
+        if now.is_some() && before != Some((now, forming)) && ed.doc_tab != DocTab::Context {
             ed.doc_back = ed.doc_tab;
             ed.doc_tab = DocTab::Context;
         }
         if now.is_none() && ed.doc_tab == DocTab::Context {
             ed.doc_tab = ed.doc_back;
         }
-        ui.ctx().data_mut(|d| d.insert_temp(seen, now));
+        ui.ctx().data_mut(|d| d.insert_temp(seen, (now, forming)));
         Frame::new().inner_margin(Margin { left: 6, right: 6, top: 5, bottom: 5 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -795,7 +844,8 @@ impl BimApp {
             None => (Vec::new(), Vec::new()),
         };
         let tab = ed.doc_tab;
-        let drawing = !matches!(ed.modeller.tool, Draw::Modify);
+        let drawing = !matches!(ed.modeller.tool, Draw::Modify | Draw::Form { .. });
+        let forming = matches!(ed.modeller.tool, Draw::Form { .. });
         let adaptive = ed.adaptive.is_some();
         // Sketch mode (F5): its contextual tab alone, as Revit's "Modify | Create Extrusion".
         if ed.sketching() {
@@ -916,7 +966,7 @@ impl BimApp {
                     views_work_plane_panel(ui, ed);
                 }
                 if adaptive {
-                    self.form_panel(ui, ed, &lines);
+                    self.forms_panel(ui, ed);
                     self.test_placement_panel(ui, ed);
                 }
             }
@@ -1414,8 +1464,11 @@ impl BimApp {
                             self.status = Status { text: e, error: true };
                         }
                     }
-                    if !lines.is_empty() {
-                        self.form_panel(ui, ed, &lines);
+                    if !lines.is_empty() || forming {
+                        self.forms_panel(ui, ed);
+                    }
+                    if forming {
+                        self.form_tool_mode_panel(ui, ed);
                     }
                     if !points.is_empty() {
                         ribbon::panel(ui, msg!("Adaptive Component"), |ui| {
@@ -1541,30 +1594,112 @@ impl BimApp {
         }
     }
 
-    /// Revit's Form panel: Create Form, a solid or a void of the lines selected.
-    fn form_panel(&mut self, ui: &mut Ui, ed: &mut FamilyEditor, lines: &[String]) {
-        let mut made = None;
-        ribbon::panel(ui, msg!("Form"), |ui| {
-            let tip = msg!("Create Form: a solid or a void of the lines selected: one closed profile extruded, two or more lofted");
-            let r = ui.add_enabled_ui(!lines.is_empty(), |ui| big_button(ui, Icon::CreateForm, msg!("Create Form"), false, tip)).inner;
-            ribbon::choices(ui, &r, false, |ui| {
-                if ui.button(t("Solid Form")).clicked() {
-                    made = Some(false);
-                    ui.close();
+    /// The Forms panel of an adaptive family, laid out as a family's that isn't adaptive: Extrusion, Patch, Loft, Sweep, Revolve
+    /// and Swept Blend of the curves selected, or of the curves picked after (`adaptive_view::start_form`), and Void Forms' voids
+    /// of them. The tool in hand is lit.
+    fn forms_panel(&mut self, ui: &mut Ui, ed: &mut FamilyEditor) {
+        let now = match ed.modeller.tool {
+            Draw::Form { form, void, .. } => Some((form, void)),
+            _ => None,
+        };
+        let mut chosen = None;
+        ribbon::panel(ui, msg!("Forms"), |ui| {
+            for (form, icon, label, tip) in [
+                (
+                    Form::Extrusion,
+                    Icon::Extrusion,
+                    msg!("Extrusion"),
+                    msg!(
+                        "Extrusion: the curves selected extruded along their normal by the Options Bar's Depth; a closed loop makes a solid, an open run a surface"
+                    ),
+                ),
+                (Form::Patch, Icon::FilledRegion, msg!("Patch"), msg!("Patch: a surface spanning the loop the curves selected close")),
+                (
+                    Form::Loft,
+                    Icon::Blend,
+                    msg!("Loft"),
+                    msg!("Loft: a form through two or more runs of curves, in the order selected; closed loops make a solid"),
+                ),
+                (
+                    Form::Sweep,
+                    Icon::Sweep,
+                    msg!("Sweep"),
+                    msg!("Sweep: a section of curves, drawn square to a rail, swept along it; pick the rail, then the section"),
+                ),
+                (
+                    Form::Revolve,
+                    Icon::Revolve,
+                    msg!("Revolve"),
+                    msg!("Revolve: a profile of curves turned about a straight line in its plane; pick the profile, then click the axis"),
+                ),
+                (
+                    Form::SweptBlend,
+                    Icon::SweptBlend,
+                    msg!("Swept Blend"),
+                    msg!("Swept Blend: two or more sections along a rail, blended one into the next; pick the rail, then the sections"),
+                ),
+            ] {
+                if big_button(ui, icon, label, now == Some((form, false)), tip).clicked() {
+                    chosen = Some((form, false));
                 }
-                if ui.button(t("Void Form")).clicked() {
-                    made = Some(true);
-                    ui.close();
+            }
+            let tip =
+                msg!("Void Forms: a void extrusion, loft, sweep, revolve or swept blend of the curves, which cuts the solids before it");
+            let r = big_button(ui, Icon::VoidForms, msg!("Void Forms"), now.is_some_and(|(_, void)| void), tip);
+            ribbon::choices(ui, &r, false, |ui| {
+                for (form, label) in [
+                    (Form::Extrusion, msg!("Void Extrusion")),
+                    (Form::Loft, msg!("Void Loft")),
+                    (Form::Sweep, msg!("Void Sweep")),
+                    (Form::Revolve, msg!("Void Revolve")),
+                    (Form::SweptBlend, msg!("Void Swept Blend")),
+                ] {
+                    if ui.button(t(label)).clicked() {
+                        chosen = Some((form, true));
+                        ui.close();
+                    }
                 }
             });
         });
-        let values = ed.values();
-        let project = ed.project();
-        if let Some(void) = made
-            && let Some(d) = ed.adaptive.as_mut()
-            && let Err(e) = adaptive_view::create_form(d, &mut ed.modeller, &values, project, lines, void)
-        {
-            self.status = Status { text: e, error: true };
+        let Some((form, void)) = chosen else { return };
+        ed.last_tool = None;
+        let (values, project) = (ed.values(), ed.project());
+        let Some(d) = ed.adaptive.as_mut() else { return };
+        self.status = match adaptive_view::start_form(d, &mut ed.modeller, &values, project, form, void) {
+            Ok(()) => Status::default(),
+            Err(text) => Status { text, error: true },
+        };
+        // A tool left waiting for its curves: the contextual tab in front, its Finish and Cancel there.
+        if matches!(ed.modeller.tool, Draw::Form { .. }) && ed.doc_tab != DocTab::Context {
+            ed.doc_back = ed.doc_tab;
+            ed.doc_tab = DocTab::Context;
+        }
+    }
+
+    /// The Mode panel of a tool of the Forms panel in hand: Finish takes the curves picked, as Enter does; Cancel puts the tool
+    /// down, what it held and picked left selected. Revolve's axis is clicked, not finished. Finish is the end of picking, in
+    /// context "mode", not a surface's finish.
+    fn form_tool_mode_panel(&mut self, ui: &mut Ui, ed: &mut FamilyEditor) {
+        let axis = matches!(ed.modeller.tool, Draw::Form { form: Form::Revolve, first: Some(_), .. });
+        let (mut finish, mut cancel) = (false, false);
+        ribbon::panel(ui, msg!("Mode"), |ui| {
+            let tip = msg!("Finish: the curves picked taken, as Enter takes them");
+            finish = ui
+                .add_enabled_ui(!axis, |ui| crate::big_button_in(ui, Icon::Check, "mode", msg!("mode", "Finish"), false, tip))
+                .inner
+                .clicked();
+            let tip = msg!("Cancel: the tool put down, what it picked left selected");
+            cancel = big_button(ui, Icon::Close, msg!("Cancel"), false, tip).clicked();
+        });
+        if cancel {
+            adaptive_view::form_cancel(&mut ed.modeller);
+        } else if finish {
+            let (values, project) = (ed.values(), ed.project());
+            let Some(d) = ed.adaptive.as_mut() else { return };
+            self.status = match adaptive_view::form_enter(d, &mut ed.modeller, &values, project) {
+                Ok(()) => Status::default(),
+                Err(text) => Status { text, error: true },
+            };
         }
     }
 
@@ -1741,6 +1876,7 @@ impl BimApp {
         }
         // The axes it takes for the project's: the family's own, or a replayed instance's.
         let project = ed.project();
+        let mut refused = None;
         if let Some(d) = ed.adaptive.as_mut() {
             let mut delete = Vec::new();
             // Several selected, as Revit's palette: the first's rows, what is changed in them going to every one selected
@@ -1775,9 +1911,7 @@ impl BimApp {
                     }
                 });
             }
-            if let Some(e) = shared.and_then(|s| s.apply(d)) {
-                ed.problem = Some(e);
-            }
+            refused = shared.and_then(|s| s.apply(d));
             if !delete.is_empty() {
                 d.remove(&delete);
                 ed.modeller.selection.retain(|id| !delete.contains(id));
@@ -1785,9 +1919,11 @@ impl BimApp {
             ui.add_space(8.0);
             crate::adaptive_editor::diagnostics(ui, &d.evaluate_in(&values, &d.preview, project));
         }
-        if let Some(p) = ed.problem() {
-            ui.label(RichText::new(p).color(pal().error));
+        // Refused for some of the points selected, the change made to the others: said until the next change.
+        if let Some(why) = refused {
+            ed.refuse(why);
         }
+        // Why it can't be loaded is said over the view, as for a family that isn't adaptive, not down here below the fold.
         if let Some(a) = ui
             .collapsing(t("All elements and the test placement"), |ui| {
                 crate::adaptive_editor::show(ui, &mut ed.adaptive, &values, &params, project)
@@ -2053,7 +2189,11 @@ impl BimApp {
                     child
                 });
                 let draw_ui = clipped.as_mut().unwrap_or(ui);
+                // Create > Component's instance shows only where a plan or an elevation draws it (`view_2d`).
+                ed.views.nested_shown = None;
                 if let Some(which) = view {
+                    // The modelling view isn't the one shown: nothing of its tool shows at the pointer.
+                    ed.modeller.placing = None;
                     let base = Arc::clone(&self.session.model);
                     if let Some(e) = ed.view_2d(draw_ui, &base, which, tile, self.thin, accepts_input) {
                         self.status = Status { text: e, error: true };
@@ -2067,6 +2207,10 @@ impl BimApp {
                         let planes = bimcraft_core::family::Planes { planes: &ed.planes, lines: &ed.lines };
                         adaptive_view::show(ui, d, planes, &mut ed.modeller, &values, project, replaying, tile.size(), &hidden);
                     });
+                    // A tool of the Forms panel that went on in the view clears what the status bar said; a problem says why.
+                    if draw_ui.ctx().data_mut(|w| w.remove_temp::<bool>(UiId::new("adaptive-view-fine"))).is_some() {
+                        self.status = Status::default();
+                    }
                     let lit = ed.modeller.chain.len();
                     if lit > 0 && lit != chained {
                         self.status = Status { text: crate::chain::status(lit, ed.modeller.chain_cut), error: false };
@@ -2216,12 +2360,19 @@ impl BimApp {
             ui.painter().rect_filled(banner, 3.0, super::PREVIEW_FRAME);
             ui.put(banner, egui::Label::new(RichText::new(text).font(font).color(Color32::WHITE).strong()).selectable(false));
         }
-        // Why a family that isn't adaptive can't be tried or loaded, in the view under its tab (a dialog open says it itself).
-        if ed.adaptive.is_none()
-            && ed.dialog.is_none()
+        // Why the family can't be tried or loaded, adaptive or not, in the view under its tab, where it is seen (a dialog open
+        // says it itself).
+        if ed.dialog.is_none()
             && let Some(problem) = ed.problem()
         {
-            let room = self.work.shrink(12.0);
+            // Below the Options Bar while it is up: the bar floats over the view's top left and would cover it.
+            let bar = self.options_rect;
+            let mut room = self.work.shrink(12.0);
+            if bar.is_positive() {
+                room.min.y = room.top().max(bar.bottom() + 6.0).min(room.bottom());
+                // As low as the ViewCube then: short of it.
+                room.max.x = room.right().min(crate::orbit::Orbit::cube_rect(self.work).left() - 6.0).max(room.left());
+            }
             ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
                 crate::style::card([true; 4]).inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
                     ui.label(RichText::new(problem).color(pal().error));
@@ -2231,8 +2382,8 @@ impl BimApp {
         self.put_family(ed);
     }
 
-    /// The family document's Options Bar: the contextual tab's name; drawing, Revit's Placement Plane; with lines selected, the
-    /// depth Create Form gives a solid or a void.
+    /// The family document's Options Bar: the contextual tab's name; drawing, Revit's Placement Plane; with lines selected or
+    /// Extrusion in hand, the depth Extrusion gives a solid or a void.
     pub(crate) fn family_options(&mut self, ui: &mut Ui) -> bool {
         let units = self.session.model.units;
         let materials: Vec<String> = self.session.model.materials.keys().cloned().collect();
@@ -2256,7 +2407,8 @@ impl BimApp {
         }
         let (values, project) = (ed.values(), ed.project());
         let lines = ed.adaptive.as_ref().is_some_and(|d| !adaptive_view::selected(d, &ed.modeller, &values, project).1.is_empty());
-        let drawing = !matches!(ed.modeller.tool, Draw::Modify);
+        let extruding = matches!(ed.modeller.tool, Draw::Form { form: Form::Extrusion, .. });
+        let drawing = !matches!(ed.modeller.tool, Draw::Modify | Draw::Form { .. });
         let planes = ed.adaptive.as_ref().map(|d| work_planes(d, ed.plane_set())).unwrap_or_default();
         ui.horizontal(|ui| {
             ui.set_min_height(24.0);
@@ -2298,9 +2450,11 @@ impl BimApp {
                     }
                 });
                 list.response.labelled_by(l.id);
+                // Inscribed Polygon's Sides and Radius, the project's Draw panel's.
+                crate::adaptive_draw::options_bar(ui, &mut ed.modeller, units);
             }
-            // How deep Create Form extrudes a closed profile.
-            if lines {
+            // How deep Extrusion extrudes the lines selected, or the ones it picks; not while another form tool picks them.
+            if (lines && !matches!(ed.modeller.tool, Draw::Form { .. })) || extruding {
                 ui.separator();
                 let l = ui.label(t("Depth (mm)"));
                 ui.add(egui::DragValue::new(&mut ed.modeller.depth).speed(5.).range(1.0..=100_000.0)).labelled_by(l.id);
@@ -2487,10 +2641,13 @@ impl BimApp {
         if ed.aligns_in_3d() {
             out.push("Align");
         }
-        // The selection's commands (FE-20), in a family that isn't adaptive, outside a sketch; the status bar's two toggles
-        // where they change something.
+        // The selection's commands (FE-20), in a family that isn't adaptive, outside a sketch, and an adaptive family's Filter
+        // while its Modify tool is in hand; the status bar's two toggles where they change something.
+        if ed.filters() {
+            out.push(msg!("Filter Selection"));
+        }
         if ed.adaptive.is_none() && !ed.sketching() {
-            out.extend([msg!("Filter Selection"), msg!("Select Previous"), msg!("Select by ID")]);
+            out.extend([msg!("Select Previous"), msg!("Select by ID")]);
         }
         if ed.adaptive.is_none() && ed.picks_by_face() {
             out.extend([msg!("Select Elements by Face"), msg!("Drag Elements on Selection")]);
@@ -3166,7 +3323,11 @@ fn later_small(ui: &mut Ui, icon: Icon, label: &str) {
     ui.add_enabled_ui(false, |ui| crate::small_button(ui, icon, label, false, msg!("Not in BIMCraft yet")));
 }
 
-/// Revit's Draw panel: what a line is (Model, Reference, Plane) over the gallery of what draws, Line and Point Element working.
+/// Revit's Draw panel: what a line is (Model, Reference, Plane) beside the gallery of what draws, Line, Rectangle, Inscribed
+/// Polygon, Spline Through Points (`adaptive_draw.rs`) and Point Element working.
+/// The gallery's three rows stand beside Model, Reference and Plane, as high as they are (`ribbon::gallery`): the panel is no
+/// higher than a big button, so the ribbon is as high on Create as on every other tab, and the view under it never moves as the
+/// contextual tab comes and goes.
 fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
     ribbon::panel(ui, msg!("Draw"), |ui| {
         crate::stacked(ui, |ui| {
@@ -3176,25 +3337,30 @@ fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
             });
             ui.add_enabled_ui(false, |ui| crate::stacked_button(ui, Icon::Level, msg!("Plane"), false, msg!("Not in BIMCraft yet")));
         });
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+        ribbon::gallery(ui, |ui| {
+            crate::clipboard::row(ui, |ui| {
                 let line = matches!(ed.modeller.tool, Draw::Line(_));
                 let tip = msg!("Line: click points, or the work plane, in turn; the first again closes a profile");
                 if crate::small_button(ui, Icon::Line, "Line", line, tip).clicked() {
                     ed.modeller.tool = Draw::Line(Vec::new());
                     ed.last_tool = None;
                 }
-                later_small(ui, Icon::Rectangle, "Rectangle");
-                later_small(ui, Icon::Inscribed, msg!("Inscribed Polygon"));
+                for shape in [bimcraft_core::draw::Shape::Rectangle, bimcraft_core::draw::Shape::Inscribed] {
+                    if crate::adaptive_draw::button(ui, &mut ed.modeller, shape) {
+                        ed.last_tool = None;
+                    }
+                }
                 later_small(ui, Icon::Circle, "Circle");
             });
-            ui.horizontal(|ui| {
+            crate::clipboard::row(ui, |ui| {
                 later_small(ui, Icon::CentreArc, msg!("Center-ends Arc"));
                 later_small(ui, Icon::Spline, "Spline");
                 later_small(ui, Icon::Ellipse, "Ellipse");
-                later_small(ui, Icon::FitSpline, msg!("Spline Through Points"));
+                if crate::adaptive_draw::button(ui, &mut ed.modeller, bimcraft_core::draw::Shape::FitSpline) {
+                    ed.last_tool = None;
+                }
             });
-            ui.horizontal(|ui| {
+            crate::clipboard::row(ui, |ui| {
                 let tip = msg!("Point Element: click the work plane for a reference point, or a line for one hosted on it");
                 if crate::small_button(ui, Icon::PointElement, msg!("Point Element"), ed.modeller.tool == Draw::Point, tip).clicked() {
                     ed.modeller.tool = Draw::Point;

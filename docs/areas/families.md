@@ -182,15 +182,43 @@ project's tab shows the project's ribbon, Properties, Browser and tool again. A 
 Go To View) opens its tab; closing a tab that isn't the document's last only closes it. The last one, or Close Family (that
 tab's ×), closes the document: with changes not loaded, "Save changes to {family}?" asks first (Load into Project and Close,
 Close Without Loading, Cancel), and a nested family's document open over it closes first. File > New, Open and Close, and
-quitting, ask about each document before the project's own question. Load into Project leaves the document open and clean;
-Load into Project and Close goes back to the tab it was opened from. Edit Family on a family whose document is open, or opening
+quitting, ask about each document before the project's own question. Load into Project, as Revit's, brings the project
+forward at the project's tab the document was opened from (one made or opened over another family's document, as Family2
+over Family1, at that one's), else the project's last, and leaves the document open and clean behind it; Load into Project
+and Close does the same and closes the document. A family the project hadn't is then placed at once with
+its first type, as from the Project Browser: Modify | Place Component (an adaptive family's points clicked in number order),
+or Place Door or Place Window for a door's or a window's; Escape ends it, and so does the project's Undo of the load, which
+takes the family being placed away (`BimApp::exec`; undoing the rename of the type being placed goes on placing it, under the
+name it had). Where no click would place it (an annotation in the
+3D view, a model's family on a sheet, any in a section, an elevation or a schedule, or in the middle of the project's sketch),
+no tool starts and the Project Browser, opened if it was closed, shows it among the families. An overwrite,
+a load that changes nothing and a renamed family bring the project forward placing nothing; the test placement's Place
+Instance and Apply to Instance stay in the document, as does Cancel in Family Already Exists, which loads nothing; a tab
+brought forward while the question was open stays in front (`BimApp::loaded_into_project`). A document closed on the way out of
+the project (File > New, Open, Close or quitting asked about it, and Load into Project and Close was the answer) loads the
+family and places nothing: the project's own question follows. Revit says nothing else on a load:
+the project in front, and the placement, are the cue. Why a load was refused (the `family` command's words, or that a family
+needs a name) is said where it is seen, once: over the document's view, adaptive or not, until the draft changes (at once, in a
+field still typed in or a dialog still open; only leaving a field changes nothing: `FamilyEditor::refuse`), is saved or
+is loaded, as why a Save or Add to Favorites was refused is; below the Options Bar while a tool or a selection keeps it up; never only
+at the foot of a palette, as an adaptive family's Properties had it. Edit Family on a family whose document is open, or opening
 a file that is, brings that document forward: a family is never open twice. A new blank family is "Family1", "Family2" and so
 on. A nested family's document (Edit Family in a family) reads Load into Family; it loads into the document it came from. A
 family opened from the start page with no project behind it shows no project tabs until something is loaded into the blank
 project. Family tabs neither float nor tile. On a family tab, Save (the Quick Access Toolbar's, File > Save Family, Ctrl+S) and
 Save As (File > Save Family As…, Ctrl+Shift+S) are the document's, as Revit saves the active document: the project is never
 saved from a family tab. Save writes to the document's file once it has one (opened from it, or saved to it once,
-`FamilyDoc::path`) and asks otherwise; Save As always asks. Either leaves the document clean. Find (Ctrl+K) on a family tab lists the document's own commands
+`FamilyDoc::path`) and asks otherwise; Save As always asks, and names the family after the file it is saved to, as Revit's family
+is named by its file: saved as PALO.bimf, the document and what Load into Project loads are PALO (in its history too, so the
+name is no step of its own). A family the project has of the file's name is put aside only in Save As's own session, never in
+the project's. A document that isn't a family of the project's (new, opened from a file, nested in another family, or saved under
+another name) is saved as it stands, on Save, Save As and Add to Favorites: nothing of a family of its name the project has
+goes into the file (`saving_session`, a session with the project's materials, their pictures and their fill patterns:
+`Model::preview_library`). One of the project's is saved without the last symbolic line, dimension, connector or nested family
+when its document has deleted it. Saved under another name than the project's family it was opened from, the document is
+another family, as Revit's Save As makes it: no longer that one, nor its instance's, so Load into Project loads it beside it, and it stays as it was
+(`FamilyEditor::saved_as_named`); a new Family name typed in Properties still renames the project's family on load. Either
+leaves the document clean. Find (Ctrl+K) on a family tab lists the document's own commands
 (Delete, Align and Aligned Dimension in a plan or an elevation, Temporary Hide/Isolate, Zoom to Fit in {3D}), the window's
 (Properties, Project Browser, Keyboard Shortcuts) and the document's views, and runs them on the document
 (`family_find_actions`); the project's tools are left out, so nothing changes the project out of sight. Properties show what is selected, as Revit's do: nothing
@@ -1075,10 +1103,13 @@ the selection go. What goes from the draft another way (undone, redone, changed 
 has no box: a drag there turns the view, as before.
 
 FE-20: the selection's commands, over that one set (`editor/selection.rs`; what each finds
-is the core's, `family/select.rs`). None has a key of its own in the family yet; Find (Ctrl+K) lists each on a family's tab
-where it works (`BimApp::family_find_actions`, `family_find_action`), and one with nothing to work on (Filter with nothing
-selected, Select Previous with no selection before this one, any of them while a form is sketched or in an adaptive family)
-does nothing. None is a step of the document's history, and nothing reaches the project.
+is the core's, `family/select.rs`), and in an adaptive family Filter alone, over its modelling view's selection. Filter,
+Select Previous, Select by ID and Select Elements by Face have the family's keys (FF, PR, ID and BF: the keys, below), IDs of
+Selection and Drag Elements on Selection none; Find (Ctrl+K) lists each on a family's tab where it works
+(`BimApp::family_find_actions`, `family_find_action`), and one with nothing to work on (Filter with nothing selected, Select
+Previous with no selection before this one, any of them while a form is sketched, and in an adaptive family Filter while a
+tool other than Modify is in hand and the others always) does nothing. None is a step of the document's history, and nothing
+reaches the project.
 
 - **Filter** (the Select panel's Filter on Modify | Multi-Select; the status bar's funnel, which on a
   family's tab counts and filters the family's selection, never the project's) lists the kinds the selection holds, each with
@@ -1086,7 +1117,11 @@ does nothing. None is a step of the document's history, and nothing reaches the 
   apart, a file's Meshes), Reference Planes, Reference Lines, Dimensions, Symbols, Connectors and Nested Instances, in that
   order whatever the language (`Kind::rank`; sorted by name, a translation would reorder them). Each is checked to keep or
   cleared to leave out, with Check All and Check None, and OK keeps what is checked selected (`select::kept`). The list is
-  the project's Filter's own (`filter::checklist`).
+  the project's Filter's own (`filter::checklist`). In an adaptive family the kinds are Revit's categories in its conceptual
+  design environment (`select::adaptive_groups`, `adaptive_kept`, by the node's operation: `adaptive_kind`): its forms, solid
+  or void, under the family's category (the Family Category dialog's word, `category_label`), its curves Reference Lines,
+  and its points, whatever their type, and where two meet, Reference Points, in that order; it opens while the modelling
+  view's Modify tool is in hand ([adaptive families](adaptive-families.md)).
 - **Select Previous** brings back the selection as it was before it was last let go (Escape, Modify, a click on nothing) or
   replaced by another (a click, a box, Filter, Select by ID): one set (`Selection::previous`), kept in step with the draft as
   the selection is, so what was deleted since is skipped; an undo or a redo follows each thing of it to where the step puts it
@@ -1120,8 +1155,8 @@ does nothing. None is a step of the document's history, and nothing reaches the 
   is taken by neither. It is greyed where Select Elements by Face is ({3D}, where a drag turns the view, and while a form is
   sketched), and a tool in hand takes the drag either way.
 
-Tests: `tests/family_box_select.rs`, `tests/family_selection.rs`; the core's in `family/select.rs`, `family/views.rs` and
-`geom.rs`.
+Tests: `tests/family_box_select.rs`, `tests/family_selection.rs`, `tests/adaptive_filter.rs` (an adaptive family's Filter);
+the core's in `family/select.rs`, `family/views.rs` and `geom.rs`.
 
 **Drag to move** (`editor/drag_move.rs`, `family/constraints/moving.rs`): in a plan or an elevation, with no tool in hand, a press on an element
 (what a click there would select and the box doesn't begin on, `Scene::under`; a dimension's line; a selected symbol's strokes) and a
@@ -2317,8 +2352,9 @@ version (`version`), Overwrite the existing version and its parameter values (`v
 project's (as `no`) and changes nothing. The dialog only picks `overwrite`: the family document loads its draft as a
 `definition`, a file by its `path`. A family the project hasn't, or one that would load unchanged (the draft as the project's
 family opens, or the core's dry run saying `overwritten: false`), asks nothing and the unchanged one adds no undo step. A
-document renamed renames the project's family as before, asking nothing. Load into Project and Close closes only once the
-family went in; on Cancel or a refusal the document stays open, a refusal said in it.
+document renamed renames the project's family as before, asking nothing. Once the family went in, the project comes forward
+(placing a family it hadn't, as the desktop's Family Editor above says) and Load into Project and Close closes the document;
+on Cancel or a refusal the document stays in front, a refusal said over its view.
 
 A load asks its questions in turn (`Question`): the family's own, then "Shared Family Already Loaded" for each shared family
 nested in it that the project has otherwise (keep the project's version, or overwrite it with the family's), as the core's dry
@@ -2783,8 +2819,8 @@ In `crates/ui-egui`, the Family Editor:
 - `editor/origin_mark.rs`: the insertion point's mark over plans and elevations and, as a point in space, {3D}; Defines Origin ticked on a plane.
 - `editor/lit3d.rs`: {3D} staged for the project's 3D view (`FamilyScene`), its selection and hover highlight. `editor/visibility.rs`: Family Element Visibility Settings.
 - `editor/select_box.rs`: the selection, one set (FE-1), and the box a plan or an elevation selects with, window or crossing.
-- `editor/selection.rs`: the selection's commands (FE-20): Filter, Select Previous, Select by ID, IDs of Selection, Select
-  Elements by Face and Drag Elements on Selection.
+- `editor/selection.rs`: the selection's commands (FE-20): Filter (an adaptive family's too), Select Previous, Select by ID,
+  IDs of Selection, Select Elements by Face and Drag Elements on Selection.
 - `editor/purge.rs`: Manage > Purge Unused in the family document (FE-19).
 - `editor/drag_move.rs`: the selection moved by a drag, or copied with Ctrl.
 - `editor/modify.rs`: the Modify panel's tools, in a plan, an elevation and a sketch.

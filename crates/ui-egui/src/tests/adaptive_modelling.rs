@@ -3,9 +3,10 @@
 //! family applied to the project.
 
 use super::*;
-use crate::adaptive_view::Draw;
+use crate::adaptive_view::{Draw, Form};
 use bimcraft_core::adaptive::{Definition, Evaluated, Host, Operation};
 use bimcraft_core::family::Category;
+use egui_kittest::kittest::NodeT;
 
 /// The app with a new family open on its Adaptive tab, made adaptive, on a screen wide enough for the view.
 fn modelling() -> Harness<'static, BimApp> {
@@ -34,30 +35,36 @@ fn click_model(h: &mut Harness<BimApp>, p: [f64; 3], modifiers: Modifiers) {
     h.run();
 }
 
+/// The Forms panel's tools, on the Create tab and on the contextual tab while lines are selected or one of them is in hand.
+const FORMS: [&str; 7] = ["Extrusion", "Patch", "Loft", "Sweep", "Revolve", "Swept Blend", "Void Forms"];
+
 /// A button of the family document's ribbon (or the title bar's Undo), as a user finds it: Point and Line on the Create tab,
-/// Create Solid Form as Create Form's Solid Form, the rest on the tab in front. Of two of a name, the ribbon's: the Modify tool
-/// under the Modify tab, Delete over the Delete of the element's Properties.
+/// a form on the tab in front or else on the Create tab, a void one (Void Extrusion…) from Void Forms' list, the rest on the tab
+/// in front. Of two of a name, the ribbon's: the Modify tool under the Modify tab, Delete over the Delete of the element's
+/// Properties.
 fn tool(h: &mut Harness<BimApp>, label: &str) {
     let lowest = |h: &Harness<BimApp>, label: &str| {
         h.get_all_by_label(label).map(|n| n.rect().center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"))
     };
+    let topmost = |h: &Harness<BimApp>, label: &str| {
+        h.get_all_by_label(label).map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"))
+    };
     let label = if label == "Point" { "Point Element" } else { label };
-    if matches!(label, "Point Element" | "Line") {
-        let tab = h.get_all_by_label("Create").map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    let void = label.starts_with("Void ") && label != "Void Forms";
+    let button = if void { "Void Forms" } else { label };
+    let form = FORMS.contains(&button);
+    if matches!(label, "Point Element" | "Line") || (form && h.query_all_by_label(button).next().is_none()) {
+        let tab = topmost(h, "Create");
         click_at(h, tab);
     }
-    if label == "Create Solid Form" {
-        let at = lowest(h, "Create Form");
+    if void {
+        let at = topmost(h, "Void Forms");
         click_at(h, at);
-        h.get_by_label("Solid Form").click();
+        h.get_by_label(label).click();
         h.run();
         return;
     }
-    let at = if label == "Modify" {
-        lowest(h, label)
-    } else {
-        h.get_all_by_label(label).map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"))
-    };
+    let at = if label == "Modify" { lowest(h, label) } else { topmost(h, label) };
     click_at(h, at);
 }
 
@@ -89,7 +96,7 @@ fn points_clicked_on_the_work_plane_and_a_closed_profile_through_them_make_a_sol
     }
     let profile = d.nodes.iter().find(|n| matches!(n.operation, Operation::Polyline { closed: true, .. })).expect("a closed profile");
     assert_eq!(h.state().active_family().unwrap().modeller.selection, vec![profile.id.clone()], "the profile drawn is selected");
-    tool(&mut h, "Create Solid Form");
+    tool(&mut h, "Extrusion");
     let d = definition(&h);
     let r = d.evaluate(&Default::default(), &d.preview);
     let form = d.nodes.iter().find(|n| matches!(n.operation, Operation::Extrude { .. })).expect("a solid form");
@@ -1189,6 +1196,35 @@ fn point_made_adaptive_with_several_selected_goes_to_every_one_that_can_be() {
     assert_eq!(d.point_type(&ids[1]), Some(PointType::Reference));
 }
 
+/// A point that can't be made adaptive with the others selected is told over the view, though the others were changed, until
+/// the draft changes again.
+#[test]
+fn the_point_refused_among_several_made_adaptive_is_told_until_the_next_change() {
+    let mut h = modelling();
+    let (d, ids) = three_points();
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        ed.adaptive = Some(d);
+        if let Some(n) = ed.adaptive.as_mut().and_then(|d| d.nodes.iter_mut().find(|n| n.id == ids[1])) {
+            n.operation = Operation::Point { host: Host::Frame { point: ids[0].clone() }, transform: Default::default() };
+        }
+        ed.modeller.selection = ids.clone();
+    }
+    h.run();
+    let said = |h: &Harness<BimApp>| h.state().active_family().and_then(|ed| ed.problem().map(str::to_string));
+    assert_eq!(said(&h), None);
+    choose(&mut h, "Point", "Placement Point (Adaptive)");
+    for _ in 0..3 {
+        h.run();
+    }
+    assert_eq!(definition(&h).number(&ids[2]), Some(2), "the others are adaptive");
+    assert!(said(&h).is_some_and(|p| p.contains("is hosted")), "the one refused is told: {:?}", said(&h));
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        set_offset_z(ed.adaptive.as_mut().expect("adaptive"), &ids[0], bimcraft_core::family::Expr::Number(100.));
+    }
+    h.run();
+    assert_eq!(said(&h), None, "gone with the next change");
+}
+
 #[test]
 fn pick_takes_a_points_plane_even_with_a_reference_plane_in_front_of_it_as_in_revit() {
     let mut h = modelling();
@@ -1778,6 +1814,530 @@ fn a_section_of_the_catalogue_is_loaded_into_the_family_and_unloaded_unless_a_sw
     assert!(h.query_by_label_contains("carries profile `Frame 60x100`").is_some(), "the refusal is shown");
 }
 
+// ---------- the Forms panel: Extrusion, Patch, Loft, Sweep, Revolve and Swept Blend of the lines drawn ----------
+
+/// One line drawn with Line on the Placement Plane in use, as each line is drawn on its own: its two ends clicked, then Enter.
+/// Its id.
+fn line_between(h: &mut Harness<BimApp>, a: [f64; 3], b: [f64; 3]) -> String {
+    let lines = |h: &Harness<BimApp>| -> Vec<String> {
+        definition(h).nodes.into_iter().filter(|n| matches!(n.operation, Operation::Line { .. })).map(|n| n.id).collect()
+    };
+    let before = lines(h);
+    click_model(h, a, Modifiers::NONE);
+    click_model(h, b, Modifiers::NONE);
+    key(h, Key::Enter);
+    lines(h).into_iter().find(|id| !before.contains(id)).expect("a line drawn")
+}
+
+/// The lines round `corners`, each drawn on its own with Line on the Placement Plane in use, one beginning on the point the one
+/// before ends on: their ids, in the order drawn.
+fn lines_round(h: &mut Harness<BimApp>, corners: &[[f64; 3]]) -> Vec<String> {
+    (0..corners.len()).map(|k| line_between(h, corners[k], corners[(k + 1) % corners.len()])).collect()
+}
+
+/// The square of `CORNERS` on Ref. Level, four lines drawn one by one: their ids.
+fn four_lines(h: &mut Harness<BimApp>) -> Vec<String> {
+    tool(h, "Line");
+    lines_round(h, &CORNERS)
+}
+
+/// The middle of line `id` as the family has it: where a click picks the line.
+fn middle(h: &Harness<BimApp>, id: &str) -> [f64; 3] {
+    let d = definition(h);
+    let r = d.evaluate(&Default::default(), &d.preview);
+    let Some(Evaluated::Curve { curve }) = r.values.get(id) else { panic!("`{id}` is no curve") };
+    let s = curve.samples();
+    let (a, b) = (s[0], s[s.len() - 1]);
+    std::array::from_fn(|i| (a[i] + b[i]) / 2.)
+}
+
+/// A click at the middle of each of lines `ids`, in turn, holding `modifiers`.
+fn click_lines(h: &mut Harness<BimApp>, ids: &[String], modifiers: Modifiers) {
+    for id in ids {
+        let at = middle(h, id);
+        click_model(h, at, modifiers);
+    }
+}
+
+/// Lines `ids` selected with Modify, in their order: the first clicked, the others added with Ctrl.
+fn select_lines(h: &mut Harness<BimApp>, ids: &[String]) {
+    tool(h, "Modify");
+    click_lines(h, &ids[..1], Modifiers::NONE);
+    click_lines(h, &ids[1..], Modifiers::CTRL);
+    assert_eq!(selected(h), ids);
+}
+
+/// Nothing selected: Modify, and a click on the view away from everything.
+fn select_nothing(h: &mut Harness<BimApp>) {
+    tool(h, "Modify");
+    let at = h.state().active_family().unwrap().modeller.rect.left_center() + vec2(24., 0.);
+    click_at(h, at);
+    assert!(selected(h).is_empty());
+}
+
+/// A reference plane of the family's own named `name`, standing on the line from `start` to `end`: one more Placement Plane,
+/// "Reference Plane : `name`".
+fn own_plane(h: &mut Harness<BimApp>, guid: &str, name: &str, start: [f64; 3], end: [f64; 3]) {
+    if let Some(ed) = h.state_mut().active_family_mut() {
+        let plane = json!({"guid": guid, "name": name, "start": start, "end": end, "up": [0, 0, 1]});
+        ed.planes.push(serde_json::from_value(plane).expect("a plane"));
+    }
+    h.run();
+}
+
+/// Form `id` as the family evaluates it.
+fn mesh(h: &Harness<BimApp>, id: &str) -> bimcraft_core::adaptive::Mesh {
+    let d = definition(h);
+    let r = d.evaluate(&Default::default(), &d.preview);
+    match r.values.get(id) {
+        Some(Evaluated::Form { mesh, .. }) => mesh.clone(),
+        other => panic!("`{id}` is no form: {other:?} {:?}", r.diagnostics),
+    }
+}
+
+/// The element made last.
+fn last(h: &Harness<BimApp>) -> bimcraft_core::adaptive::Node {
+    definition(h).nodes.last().cloned().expect("an element")
+}
+
+/// What the status bar asks for.
+fn asks(h: &Harness<BimApp>) -> &'static str {
+    h.state().family_prompt().unwrap_or_default()
+}
+
+#[test]
+fn four_lines_drawn_one_by_one_and_selected_extrude_to_a_closed_solid_and_void_forms_makes_their_void() {
+    let mut h = modelling();
+    let lines = four_lines(&mut h);
+    select_lines(&mut h, &lines);
+    let before = definition(&h);
+    tool(&mut h, "Extrusion");
+    let form = last(&h);
+    assert_eq!(definition(&h).nodes.len(), before.nodes.len() + 1, "one form: {:?}", h.state().status);
+    assert!(matches!(&form.operation, Operation::Extrude { chain, .. } if chain.ids() == lines.as_slice()), "{:?}", form.operation);
+    assert!(!form.appearance.void);
+    assert!(mesh(&h, &form.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&form.id), "the form made is selected");
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    // One step of the document's history: Undo takes the form back, and the lines stay.
+    tool(&mut h, "Undo");
+    assert_eq!(definition(&h), before);
+    // Void Forms > Void Extrusion of the same lines: a void.
+    select_lines(&mut h, &lines);
+    tool(&mut h, "Void Extrusion");
+    let void = last(&h);
+    assert!(matches!(void.operation, Operation::Extrude { .. }) && void.appearance.void, "{void:?} {:?}", h.state().status);
+    assert_eq!(void.name, "Void extrusion");
+}
+
+#[test]
+fn patch_with_nothing_selected_waits_for_the_curves_clicked_and_finish_spans_their_loop() {
+    let mut h = modelling();
+    let lines = four_lines(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Patch");
+    assert_eq!(asks(&h), "Select the curves, then press Enter or Finish; Escape cancels.");
+    assert!(definition(&h).nodes.iter().all(|n| !matches!(n.operation, Operation::Patch { .. })), "nothing made yet");
+    // A click takes a line, a second click on it lets it go.
+    click_lines(&mut h, &lines, Modifiers::NONE);
+    click_lines(&mut h, &lines[..1], Modifiers::NONE);
+    assert_eq!(selected(&h), &lines[1..]);
+    click_lines(&mut h, &lines[..1], Modifiers::NONE);
+    tool(&mut h, "Finish");
+    let patch = last(&h);
+    assert!(
+        matches!(&patch.operation, Operation::Patch { chain } if chain.ids().len() == 4),
+        "{:?} {:?}",
+        patch.operation,
+        h.state().status
+    );
+    assert!(!mesh(&h, &patch.id).closed, "a surface");
+    assert_eq!(selected(&h), std::slice::from_ref(&patch.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn two_loops_drawn_on_parallel_planes_and_selected_loft_to_a_closed_solid() {
+    let mut h = modelling();
+    own_plane(&mut h, "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7f9", "Back", [-1000., -1000., 0.], [1000., -1000., 0.]);
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let front = lines_round(&mut h, &[[-400., 0., 200.], [400., 0., 200.], [400., 0., 1000.], [-400., 0., 1000.]]);
+    choose(&mut h, "Placement Plane", "Reference Plane : Back");
+    let back = lines_round(&mut h, &[[-400., -1000., 200.], [400., -1000., 200.], [400., -1000., 1000.], [-400., -1000., 1000.]]);
+    let all: Vec<String> = front.iter().chain(&back).cloned().collect();
+    select_lines(&mut h, &all);
+    tool(&mut h, "Loft");
+    let loft = last(&h);
+    assert!(
+        matches!(&loft.operation, Operation::Loft { profiles } if profiles.len() == 2 && profiles[0].ids() == front.as_slice() && profiles[1].ids() == back.as_slice()),
+        "{:?} {:?}",
+        loft.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &loft.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&loft.id));
+}
+
+/// The section square to the rail: 600 across and 600 up round the rail's start, on Center (Left/Right).
+const SECTION: [[f64; 3]; 4] = [[0., -300., 200.], [0., 300., 200.], [0., 300., 800.], [0., -300., 800.]];
+
+/// A rail on Center (Front/Back), 500 up from x 0 to 2000, and the section round its start, all drawn as lines one by one: the
+/// rail's id and the section's.
+fn rail_and_section(h: &mut Harness<BimApp>) -> (String, Vec<String>) {
+    tool(h, "Line");
+    choose(h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let rail = line_between(h, [0., 0., 500.], [2000., 0., 500.]);
+    choose(h, "Placement Plane", "Reference Plane : Center (Left/Right)");
+    (rail, lines_round(h, &SECTION))
+}
+
+fn is_sweep(n: &bimcraft_core::adaptive::Node, rail: &str, section: &[String]) -> bool {
+    matches!(&n.operation, Operation::Sweep { path, section: Some(s), .. } if path.ids() == [rail.to_string()] && s.ids() == section)
+}
+
+#[test]
+fn sweep_makes_a_rail_and_a_section_selected_at_once_or_takes_the_rail_then_the_section_picked() {
+    let mut h = modelling();
+    let (rail, section) = rail_and_section(&mut h);
+    // At once: the rail and the section selected, one open run and one closed loop.
+    let both: Vec<String> = std::iter::once(rail.clone()).chain(section.iter().cloned()).collect();
+    select_lines(&mut h, &both);
+    let before = definition(&h);
+    tool(&mut h, "Sweep");
+    let sweep = last(&h);
+    assert!(is_sweep(&sweep, &rail, &section), "{:?} {:?}", sweep.operation, h.state().status);
+    assert!(mesh(&h, &sweep.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&sweep.id));
+    tool(&mut h, "Undo");
+    assert_eq!(definition(&h), before);
+    // Picked: the rail, Enter, then the section, Enter. Escape on the section goes back to the rail, picked as it was.
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    assert_eq!(asks(&h), "Pick the rail's curves, then press Enter or Finish; Escape cancels.");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(asks(&h), "Pick the section's curves, then press Enter or Finish; Escape goes back to the rail.");
+    assert!(selected(&h).is_empty(), "the section is picked afresh");
+    let held = |h: &Harness<BimApp>| match &h.state().active_family().unwrap().modeller.tool {
+        Draw::Form { first, .. } => first.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(held(&h), Some(vec![rail.clone()]), "the rail is held, drawn lit, while the section is picked");
+    // The rail is taken: a click on it picks nothing.
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    assert!(selected(&h).is_empty());
+    key(&mut h, Key::Escape);
+    assert_eq!(selected(&h), std::slice::from_ref(&rail));
+    assert_eq!(held(&h), None);
+    key(&mut h, Key::Enter);
+    click_lines(&mut h, &section, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    let sweep = last(&h);
+    assert!(is_sweep(&sweep, &rail, &section), "{:?} {:?}", sweep.operation, h.state().status);
+    assert_eq!(selected(&h), std::slice::from_ref(&sweep.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn revolve_turns_the_profile_picked_about_the_axis_clicked_after_it() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let axis = line_between(&mut h, [0., 0., 0.], [0., 0., 1500.]);
+    let profile = lines_round(&mut h, &[[500., 0., 200.], [1000., 0., 200.], [1000., 0., 800.], [500., 0., 800.]]);
+    select_nothing(&mut h);
+    tool(&mut h, "Revolve");
+    assert_eq!(asks(&h), "Pick the profile's curves, then press Enter or Finish; Escape cancels.");
+    click_lines(&mut h, &profile, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(asks(&h), "Click the axis, a straight line in the profile's plane; Escape goes back to the profile.");
+    click_lines(&mut h, std::slice::from_ref(&axis), Modifiers::NONE);
+    let revolve = last(&h);
+    assert!(
+        matches!(&revolve.operation, Operation::Revolve { profile: p, axis: a, .. } if p.ids() == profile.as_slice() && *a == axis),
+        "{:?} {:?}",
+        revolve.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &revolve.id).closed, "a ring, closed");
+    assert_eq!(selected(&h), std::slice::from_ref(&revolve.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn swept_blend_takes_the_rail_then_two_sections_and_blends_from_one_to_the_other() {
+    let mut h = modelling();
+    own_plane(&mut h, "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7fa", "End", [2000., -1000., 0.], [2000., 1000., 0.]);
+    let (rail, first) = rail_and_section(&mut h);
+    choose(&mut h, "Placement Plane", "Reference Plane : End");
+    let second = lines_round(&mut h, &[[2000., -250., 250.], [2000., 250., 250.], [2000., 250., 750.], [2000., -250., 750.]]);
+    select_nothing(&mut h);
+    tool(&mut h, "Swept Blend");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(asks(&h), "Pick the sections' curves, two or more closed loops, then press Enter or Finish; Escape goes back to the rail.");
+    click_lines(&mut h, &first, Modifiers::NONE);
+    click_lines(&mut h, &second, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    let blend = last(&h);
+    assert!(
+        matches!(&blend.operation, Operation::SweptBlend { path, sections } if path.ids() == [rail.clone()] && sections.len() == 2
+            && sections[0].ids() == first.as_slice() && sections[1].ids() == second.as_slice()),
+        "{:?} {:?}",
+        blend.operation,
+        h.state().status
+    );
+    let m = mesh(&h, &blend.id);
+    assert!(m.closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&blend.id));
+    // From the first section, 600 across the rail, to the second, 500 across (their corners clicked in the view, so to a hundredth
+    // of a millimetre).
+    let across = |at: f64| {
+        let ys: Vec<f64> = m.vertices.iter().filter(|p| (p[0] - at).abs() < 1.).map(|p| p[1]).collect();
+        ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - ys.iter().copied().fold(f64::INFINITY, f64::min)
+    };
+    assert!((across(0.) - 600.).abs() < 0.01 && (across(2000.) - 500.).abs() < 0.01, "{} and {}", across(0.), across(2000.));
+}
+
+/// The tab of the family document's ribbon named `label`, clicked: the topmost of the name.
+fn ribbon_tab(h: &mut Harness<BimApp>, label: &str) {
+    let at =
+        h.get_all_by_label(label).map(|n| n.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("no {label}"));
+    click_at(h, at);
+}
+
+/// What the tool of the Forms panel in hand holds: the rail, or Revolve's profile, once taken.
+fn holds(h: &Harness<BimApp>) -> Option<Vec<String>> {
+    match &h.state().active_family().unwrap().modeller.tool {
+        Draw::Form { first, .. } => first.clone(),
+        other => panic!("no tool of the Forms panel in hand: {other:?}"),
+    }
+}
+
+/// Whether the ribbon shows a button or a label named `label`.
+fn shows(h: &Harness<BimApp>, label: &str) -> bool {
+    h.query_all_by_label(label).next().is_some()
+}
+
+/// The rail and the first section of [`rail_and_section`], and a second section 500 across at the rail's end, on a reference
+/// plane of the family's own, "End": the rail's id and the sections'.
+fn rail_and_two_sections(h: &mut Harness<BimApp>) -> (String, Vec<String>, Vec<String>) {
+    own_plane(h, "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7fa", "End", [2000., -1000., 0.], [2000., 1000., 0.]);
+    let (rail, first) = rail_and_section(h);
+    choose(h, "Placement Plane", "Reference Plane : End");
+    let second = lines_round(h, &[[2000., -250., 250.], [2000., 250., 250.], [2000., 250., 750.], [2000., -250., 750.]]);
+    (rail, first, second)
+}
+
+#[test]
+fn a_form_tool_started_on_the_create_tab_with_curves_selected_brings_up_finish_and_cancel() {
+    let mut h = modelling();
+    let (rail, _) = rail_and_section(&mut h);
+    select_lines(&mut h, std::slice::from_ref(&rail));
+    // The selection's contextual tab is in front, and the tool is started from the Create tab instead.
+    ribbon_tab(&mut h, "Create");
+    assert!(!shows(&h, "Finish"));
+    tool(&mut h, "Sweep");
+    assert!(matches!(h.state().active_family().unwrap().modeller.tool, Draw::Form { .. }), "the sweep waits for its section");
+    assert!(shows(&h, "Finish") && shows(&h, "Cancel"), "the contextual tab comes up, with Finish and Cancel");
+}
+
+#[test]
+fn sweep_with_its_rail_and_more_loops_than_it_takes_selected_holds_the_rail_and_keeps_the_loops_picked() {
+    let mut h = modelling();
+    let (rail, first, second) = rail_and_two_sections(&mut h);
+    let all: Vec<String> = std::iter::once(rail.clone()).chain(first.iter().cloned()).chain(second.iter().cloned()).collect();
+    select_lines(&mut h, &all);
+    let before = definition(&h);
+    tool(&mut h, "Sweep");
+    assert_eq!(definition(&h), before, "a sweep takes one section: nothing made yet");
+    assert_eq!(holds(&h), Some(vec![rail.clone()]), "the one open run is the rail, held");
+    let loops: Vec<String> = first.iter().chain(&second).cloned().collect();
+    assert_eq!(selected(&h), loops.as_slice(), "the loops stay picked, for the section");
+    assert_eq!(asks(&h), "Pick the section's curves, then press Enter or Finish; Escape goes back to the rail.");
+    // One loop let go, then Enter: the sweep of the other.
+    click_lines(&mut h, &second, Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    let sweep = last(&h);
+    assert!(is_sweep(&sweep, &rail, &first), "{:?} {:?}", sweep.operation, h.state().status);
+}
+
+#[test]
+fn swept_blend_of_a_rail_and_two_sections_selected_is_made_at_once() {
+    let mut h = modelling();
+    let (rail, first, second) = rail_and_two_sections(&mut h);
+    let all: Vec<String> = std::iter::once(rail.clone()).chain(first.iter().cloned()).chain(second.iter().cloned()).collect();
+    select_lines(&mut h, &all);
+    tool(&mut h, "Swept Blend");
+    let blend = last(&h);
+    assert!(
+        matches!(&blend.operation, Operation::SweptBlend { path, sections } if path.ids() == [rail.clone()] && sections.len() == 2
+            && sections[0].ids() == first.as_slice() && sections[1].ids() == second.as_slice()),
+        "{:?} {:?}",
+        blend.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &blend.id).closed, "a closed solid");
+    assert_eq!(selected(&h), std::slice::from_ref(&blend.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
+#[test]
+fn revolve_of_a_profile_and_a_line_apart_from_it_selected_is_made_at_once_about_that_line() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let axis = line_between(&mut h, [0., 0., 0.], [0., 0., 1500.]);
+    let profile = lines_round(&mut h, &[[500., 0., 200.], [1000., 0., 200.], [1000., 0., 800.], [500., 0., 800.]]);
+    let other = line_between(&mut h, [1500., 0., 0.], [1500., 0., 1500.]);
+    // The axis selected last, after the profile: the one straight line apart from the run of curves.
+    let all: Vec<String> = profile.iter().cloned().chain(std::iter::once(axis.clone())).collect();
+    select_lines(&mut h, &all);
+    let before = definition(&h);
+    tool(&mut h, "Revolve");
+    let revolve = last(&h);
+    assert!(
+        matches!(&revolve.operation, Operation::Revolve { profile: p, axis: a, .. } if p.ids() == profile.as_slice() && *a == axis),
+        "{:?} {:?}",
+        revolve.operation,
+        h.state().status
+    );
+    assert!(mesh(&h, &revolve.id).closed, "a ring, closed");
+    assert_eq!(selected(&h), std::slice::from_ref(&revolve.id));
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    // Two lone lines, either of which could be the axis: Revolve waits for its profile, both picked.
+    tool(&mut h, "Undo");
+    assert_eq!(definition(&h), before);
+    let lone = [axis.clone(), other.clone()];
+    select_lines(&mut h, &lone);
+    tool(&mut h, "Revolve");
+    assert_eq!(holds(&h), None);
+    assert_eq!(asks(&h), "Pick the profile's curves, then press Enter or Finish; Escape cancels.");
+    assert_eq!(selected(&h), lone.as_slice());
+}
+
+#[test]
+fn revolves_finish_is_greyed_once_its_profile_is_taken_as_its_axis_is_clicked() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let profile = lines_round(&mut h, &[[500., 0., 200.], [1000., 0., 200.], [1000., 0., 800.], [500., 0., 800.]]);
+    select_nothing(&mut h);
+    tool(&mut h, "Revolve");
+    assert!(!h.get_by_label("Finish").accesskit_node().is_disabled(), "Finish takes the profile");
+    click_lines(&mut h, &profile, Modifiers::NONE);
+    tool(&mut h, "Finish");
+    assert_eq!(holds(&h), Some(profile.clone()));
+    assert!(h.get_by_label("Finish").accesskit_node().is_disabled(), "the axis is clicked, not finished");
+}
+
+#[test]
+fn cancel_puts_a_form_tool_down_leaving_the_rail_it_held_and_the_curves_it_picked_selected() {
+    let mut h = modelling();
+    let (rail, section) = rail_and_section(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    click_lines(&mut h, &section[..2], Modifiers::NONE);
+    let before = definition(&h);
+    tool(&mut h, "Cancel");
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    let left: Vec<String> = std::iter::once(rail.clone()).chain(section[..2].iter().cloned()).collect();
+    assert_eq!(selected(&h), left.as_slice(), "the rail it held first, then the curves it picked");
+    assert_eq!(definition(&h), before, "nothing made");
+}
+
+#[test]
+fn escape_while_a_form_tool_picks_its_rail_puts_it_down_leaving_the_curves_picked_selected() {
+    let mut h = modelling();
+    let (rail, _) = rail_and_section(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Escape);
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+    assert_eq!(selected(&h), std::slice::from_ref(&rail));
+}
+
+#[test]
+fn undo_of_the_rail_a_sweep_holds_takes_the_tool_back_to_asking_for_its_rail() {
+    let mut h = modelling();
+    // The section first, the rail last: the last step of the document's history.
+    tool(&mut h, "Line");
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Left/Right)");
+    lines_round(&mut h, &SECTION);
+    choose(&mut h, "Placement Plane", "Reference Plane : Center (Front/Back)");
+    let rail = line_between(&mut h, [0., 0., 500.], [2000., 0., 500.]);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    assert_eq!(holds(&h), Some(vec![rail.clone()]));
+    tool(&mut h, "Undo");
+    assert!(definition(&h).nodes.iter().all(|n| n.id != rail), "the rail is undone");
+    assert_eq!(holds(&h), None);
+    assert_eq!(asks(&h), "Pick the rail's curves, then press Enter or Finish; Escape cancels.");
+}
+
+#[test]
+fn a_form_tool_started_while_another_holds_its_rail_takes_the_rail_over() {
+    let mut h = modelling();
+    let (rail, _) = rail_and_section(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    key(&mut h, Key::Enter);
+    tool(&mut h, "Swept Blend");
+    assert!(matches!(h.state().active_family().unwrap().modeller.tool, Draw::Form { form: Form::SweptBlend, .. }));
+    assert_eq!(holds(&h), Some(vec![rail.clone()]), "the rail the sweep held is the swept blend's");
+    assert_eq!(asks(&h), "Pick the sections' curves, two or more closed loops, then press Enter or Finish; Escape goes back to the rail.");
+}
+
+#[test]
+fn depth_is_in_the_options_bar_for_extrusion_and_the_lines_selected_not_for_the_other_form_tools() {
+    let mut h = modelling();
+    let (rail, section) = rail_and_section(&mut h);
+    select_lines(&mut h, &section);
+    assert!(shows(&h, "Depth (mm)"), "lines selected: Extrusion's depth");
+    select_nothing(&mut h);
+    tool(&mut h, "Sweep");
+    click_lines(&mut h, std::slice::from_ref(&rail), Modifiers::NONE);
+    assert!(!shows(&h, "Depth (mm)"), "a sweep has no depth");
+    key(&mut h, Key::Escape);
+    select_nothing(&mut h);
+    tool(&mut h, "Extrusion");
+    assert!(shows(&h, "Depth (mm)"), "Extrusion's depth");
+}
+
+#[test]
+fn a_form_tools_finish_is_not_translated_as_a_surfaces_finish() {
+    let mut h = modelling();
+    four_lines(&mut h);
+    select_nothing(&mut h);
+    tool(&mut h, "Patch");
+    h.state_mut().lang = crate::lang::Lang::Italian;
+    h.run();
+    assert!(!shows(&h, "Finitura"), "Finish here ends the picking: it is no surface finish");
+    assert!(shows(&h, "Finish"), "in English until a translation of its own is given");
+}
+
+#[test]
+fn a_patch_of_lines_that_do_not_close_says_why_in_the_status_bar_and_makes_nothing() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    let open: Vec<String> = (0..3).map(|k| line_between(&mut h, CORNERS[k], CORNERS[k + 1])).collect();
+    select_lines(&mut h, &open);
+    let before = definition(&h);
+    tool(&mut h, "Patch");
+    let status = &h.state().status;
+    assert!(status.error && status.text.contains("don't close"), "{status:?}");
+    assert_eq!(definition(&h), before, "nothing new");
+    assert_eq!(selected(&h), open.as_slice(), "the selection as it was");
+    assert_eq!(h.state().active_family().unwrap().modeller.tool, Draw::Modify);
+}
+
 /// Tab lights every line joined end to end with the one under the pointer; a click takes them all, Ctrl adds them and Shift
 /// takes them away. A line apart, and one a tool is in hand over, chain nothing.
 #[test]
@@ -1857,4 +2417,666 @@ fn a_chain_of_as_many_lines_as_one_holds_is_not_said_to_be_cut() {
     tab_at(&mut h, on(60.5));
     assert_eq!(h.state().active_family().unwrap().modeller.chain.len(), CHAIN_MAX, "{}", h.state().status.text);
     assert!(h.state().status.text.contains("Chain: 512 lines"), "{}", h.state().status.text);
+}
+
+/// Tab joins two lines where a form does: ends half a millimetre apart, which a form leaves open, light no chain.
+#[test]
+fn tab_lights_a_chain_only_where_a_form_joins_the_lines() {
+    let mut h = modelling();
+    let d = h.state_mut().active_family_mut().unwrap().adaptive.as_mut().unwrap();
+    let mut line = |a: [f64; 3], b: [f64; 3]| {
+        let ends = [d.add_point(a), d.add_point(b)];
+        d.add_chain(&ends, false).unwrap()
+    };
+    line([0.0; 3], [1000.0, 0.0, 0.0]);
+    line([1000.5, 0.0, 0.0], [1000.5, 1000.0, 0.0]);
+    let near = [line([0.0, 1500.0, 0.0], [1000.0, 1500.0, 0.0]), line([1000.005, 1500.0, 0.0], [1000.005, 2500.0, 0.0])];
+    h.run();
+    let lit = |h: &Harness<BimApp>| h.state().active_family().unwrap().modeller.chain.clone();
+    tab_at(&mut h, [500.0, 0.0, 0.0]);
+    assert!(lit(&h).is_empty(), "half a millimetre apart: {:?}", lit(&h));
+    tab_at(&mut h, [500.0, 1500.0, 0.0]);
+    assert_eq!(lit(&h), near, "within a form's reach");
+}
+
+/// A chain is taken in the order its lines were drawn, whichever of them the pointer was over: a loft pairs its loops from their
+/// first lines, so two loops drawn alike and taken from different sides don't twist.
+#[test]
+fn a_chain_taken_with_tab_keeps_the_order_its_lines_were_drawn_in() {
+    let mut h = modelling();
+    let lines = four_lines(&mut h);
+    for id in [&lines[2], &lines[0], &lines[3]] {
+        select_nothing(&mut h);
+        let at = middle(&h, id);
+        tab_at(&mut h, at);
+        click_model(&mut h, at, Modifiers::NONE);
+        assert_eq!(selected(&h), lines.as_slice(), "from `{id}`");
+    }
+}
+
+// ---------- before the click: what a placing tool would make, at the pointer ----------
+
+/// What the modelling view shows a click of the tool in hand would make, before it: where the point would stand, and whether it
+/// is hosted.
+fn placing(h: &Harness<BimApp>) -> Option<([f64; 3], bool)> {
+    h.state().active_family().and_then(|e| e.modeller.placing)
+}
+
+fn same(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)
+}
+
+/// The point a click made: the one node `after` has that `before` hadn't, where it is and what it is.
+fn made_point(before: &Definition, after: &Definition) -> ([f64; 3], Operation) {
+    let new = after.nodes.iter().find(|n| !before.nodes.iter().any(|b| b.id == n.id)).expect("a point made");
+    let r = after.evaluate(&Default::default(), &after.preview);
+    (r.origin(&new.id).expect("it evaluates"), new.operation.clone())
+}
+
+#[test]
+fn point_element_shows_the_point_a_click_would_make_where_it_would_make_it() {
+    let mut h = modelling();
+    tool(&mut h, "Point");
+    // On the work plane, under the pointer.
+    let at = [700., 400., 0.];
+    hover_model(&mut h, at);
+    let (shown, hosted) = placing(&h).expect("the point shown at the pointer before the click");
+    assert!(!hosted, "on Ref. Level: a point of its own");
+    assert!((shown[0] - at[0]).abs() < 5. && (shown[1] - at[1]).abs() < 5. && shown[2].abs() < 1e-9, "{shown:?}");
+    let before = definition(&h);
+    click_model(&mut h, at, Modifiers::NONE);
+    let (made, _) = made_point(&before, &definition(&h));
+    assert!(same(made, shown), "made at {made:?}, shown at {shown:?}");
+    // Over the point just made: on it.
+    hover_model(&mut h, made);
+    let (on, _) = placing(&h).expect("shown on the point under the pointer");
+    assert!(same(on, made), "{on:?} on {made:?}");
+    let before = definition(&h);
+    click_model(&mut h, made, Modifiers::NONE);
+    assert!(same(made_point(&before, &definition(&h)).0, on));
+    // Off the view nothing, and nothing once Escape has put Modify in hand.
+    h.hover_at(pos2(5., 5.));
+    h.run();
+    assert_eq!(placing(&h), None, "the pointer off the view");
+    hover_model(&mut h, at);
+    assert!(placing(&h).is_some());
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(placing(&h), None, "Escape: Modify");
+}
+
+#[test]
+fn over_a_line_point_element_shows_the_hosted_point_its_click_makes() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    click_model(&mut h, [0., 0., 0.], Modifiers::NONE);
+    click_model(&mut h, [2000., 0., 0.], Modifiers::NONE);
+    h.key_press(Key::Enter);
+    h.run();
+    tool(&mut h, "Point");
+    hover_model(&mut h, [700., 0., 0.]);
+    let (shown, hosted) = placing(&h).expect("shown on the line");
+    assert!(hosted, "hosted on the line: drawn smaller");
+    // On the line, whose ends the clicks put a hair off the x axis (a pixel taken back onto the work plane).
+    assert!((shown[0] - 700.).abs() < 10. && shown[1].abs() < 0.01 && shown[2].abs() < 1e-6, "{shown:?}");
+    let before = definition(&h);
+    click_model(&mut h, [700., 0., 0.], Modifiers::NONE);
+    let (made, operation) = made_point(&before, &definition(&h));
+    assert!(matches!(operation, Operation::Point { host: Host::Curve { .. }, .. }), "{operation:?}");
+    assert!(same(made, shown), "made at {made:?}, shown at {shown:?}");
+}
+
+#[test]
+fn line_shows_its_first_point_before_the_click_and_then_the_next_its_band_ends_on() {
+    let mut h = modelling();
+    tool(&mut h, "Line");
+    let a = [300., 200., 0.];
+    hover_model(&mut h, a);
+    let (first, hosted) = placing(&h).expect("the first point shown before the click");
+    assert!(!hosted && (first[0] - a[0]).abs() < 5. && (first[1] - a[1]).abs() < 5., "{first:?}");
+    let before = definition(&h);
+    click_model(&mut h, a, Modifiers::NONE);
+    assert!(same(made_point(&before, &definition(&h)).0, first));
+    // The chain under way: the next point at the pointer, where the band from the first ends.
+    let b = [1500., 200., 0.];
+    hover_model(&mut h, b);
+    let (next, _) = placing(&h).expect("the next point shown");
+    assert!((next[0] - b[0]).abs() < 5. && (next[1] - b[1]).abs() < 5., "{next:?}");
+    let before = definition(&h);
+    click_model(&mut h, b, Modifiers::NONE);
+    assert!(same(made_point(&before, &definition(&h)).0, next));
+}
+
+/// What a plan shows before a click of the Component tool: the next adaptive point, and its number.
+fn next_point(h: &Harness<BimApp>) -> Option<([f64; 3], u32)> {
+    h.state().place_preview.next.get()
+}
+
+/// The instance a plan shows stretched to the pointer.
+fn shown_instance(h: &Harness<BimApp>) -> Option<bimcraft_core::model::Component> {
+    h.state().place_preview.component.borrow().clone()
+}
+
+/// The pointer over the plan at model point `p`.
+fn hover_plan(h: &mut Harness<BimApp>, p: P2) {
+    let at = h.state().screen(p);
+    h.hover_at(at);
+    h.run();
+}
+
+#[test]
+fn in_a_plan_an_adaptive_components_next_point_and_the_instance_follow_the_pointer_before_each_click() {
+    let mut h = placing_the_panel();
+    let corners = [P2(0., 0.), P2(3000., 500.), P2(3200., 2500.), P2(-200., 2000.)];
+    let mut shown: Vec<[f64; 3]> = Vec::new();
+    for (k, p) in corners.iter().enumerate() {
+        hover_plan(&mut h, *p);
+        let (at, n) = next_point(&h).unwrap_or_else(|| panic!("point {} shown before its click", k + 1));
+        assert_eq!(n, k as u32 + 1);
+        assert!((at[0] - p.0).abs() < 1.0 && (at[1] - p.1).abs() < 1.0 && at[2].abs() < 1e-9, "point {n} shown at {at:?} for {p:?}");
+        // The instance stretched to the pointer, before the first click too: the points clicked, and every other at it.
+        let c = shown_instance(&h).unwrap_or_else(|| panic!("the instance shown before click {n}"));
+        let m = &h.state().session.model;
+        for (i, f) in m.adaptive_points(&c) {
+            let want = shown.get(i as usize - 1).copied().unwrap_or(at);
+            assert!(same(f.origin, want), "point {i} of the instance shown at {:?}, not {want:?}", f.origin);
+        }
+        // Three clicked and the fourth at the pointer, the panel is drawn. (With two, its third and fourth points are one, and
+        // its profile, a side short, draws nothing.)
+        if k == 3 {
+            assert!(h.state().place_preview.painted.get() > 0, "the panel sketched");
+        }
+        shown.push(at);
+        click(&mut h, *p);
+    }
+    let placed = instances(&h);
+    assert_eq!(placed.len(), 1, "the fourth click places it");
+    for ((n, at), want) in placed[0].iter().zip(&shown) {
+        assert!(same(*at, *want), "point {n} placed at {at:?}, shown at {want:?}");
+    }
+    // Placed: the next instance at the pointer, every point of it there.
+    let all_at_pointer = |h: &Harness<BimApp>| {
+        let (at, _) = next_point(h).expect("the next point");
+        let c = shown_instance(h).expect("the next instance");
+        h.state().session.model.adaptive_points(&c).iter().all(|(_, f)| same(f.origin, at))
+    };
+    hover_plan(&mut h, P2(5000., 5000.));
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(1));
+    assert!(all_at_pointer(&h));
+    // Escape forgets the point clicked: the preview starts again at point 1. Another tool: nothing.
+    click(&mut h, P2(5000., 5000.));
+    hover_plan(&mut h, P2(6000., 5000.));
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(2));
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(1));
+    assert!(all_at_pointer(&h), "the point clicked forgotten");
+    h.state_mut().set_tool(Tool::Modify);
+    h.run();
+    assert_eq!(next_point(&h), None);
+    assert!(shown_instance(&h).is_none());
+}
+
+/// A two-point family: a wall 300 high and 100 thick from its point 1 to its point 2.
+fn two_point() -> Definition {
+    use bimcraft_core::adaptive::{Appearance, Frame, Node, OrientsTo, Transform};
+    use bimcraft_core::family::Expr;
+    let node = |id: &str, operation| Node { id: id.into(), name: id.into(), operation, appearance: Appearance::default() };
+    let mut nodes = Vec::new();
+    for (n, at) in [(1, [0., 0., 0.]), (2, [2000., 0., 0.])] {
+        let host = Host::Adaptive { number: n, frame: Frame::at(at), orients: OrientsTo::Instance };
+        nodes.push(node(&format!("p{n}"), Operation::Point { host, transform: Transform::default() }));
+        let up = Transform { offset: [0., 0., 300.].map(Expr::Number), rotation: Default::default() };
+        nodes.push(node(&format!("q{n}"), Operation::Point { host: Host::Frame { point: format!("p{n}") }, transform: up }));
+    }
+    let outline = ["p1", "p2", "q2", "q1"].map(String::from).to_vec();
+    nodes.push(node("outline", Operation::Polyline { points: outline, closed: true }));
+    nodes.push(node("wall", Operation::Extrude { chain: "outline".into(), distance: Expr::Number(100.), direction: None }));
+    Definition { nodes, ..Definition::default() }
+}
+
+#[test]
+fn in_a_plan_a_two_point_components_preview_reaches_from_its_first_point_to_the_pointer() {
+    let mut h = app("");
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "types": {"A": {}}, "adaptive": two_point()})).unwrap();
+    h.state_mut().component = Some(("Rail".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    click(&mut h, P2(0., 0.));
+    let pointer = P2(3000., 1000.);
+    hover_plan(&mut h, pointer);
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(2));
+    let reach = h.state().place_preview.reach.get().expect("the instance sketched");
+    for p in [P2(0., 0.), pointer] {
+        let at = h.state().screen(p);
+        assert!(reach.expand(4.0).contains(at), "the sketch, {reach:?}, reaches {p:?} at {at:?}");
+    }
+}
+
+/// Every shape the last frame painted, in the order it was painted, groups opened up.
+pub(super) fn painted_shapes(h: &Harness<BimApp>) -> Vec<egui::Shape> {
+    fn walk(s: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            s => out.push(s.clone()),
+        }
+    }
+    let mut out = Vec::new();
+    h.output().shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+/// Where the band Line draws from screen point `from` ends, if one is drawn: its thin accent segment.
+fn band_end(h: &Harness<BimApp>, from: Pos2) -> Option<Pos2> {
+    let accent = crate::style::canvas_pal().accent;
+    painted_shapes(h).into_iter().find_map(|s| match s {
+        egui::Shape::LineSegment { points: [a, b], stroke } if stroke.width == 1.0 && stroke.color == accent && a.distance(from) < 0.5 => {
+            Some(b)
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn line_with_shift_shows_the_point_held_square_and_its_band_ends_on_the_point_shown() {
+    let mut h = modelling();
+    // A point off the axes of the first, for the pointer to go over.
+    let d = h.state_mut().active_family_mut().unwrap().adaptive.as_mut().unwrap();
+    d.add_point([1200., 900., 0.]);
+    h.run();
+    let screen = |h: &Harness<BimApp>, p: [f64; 3]| h.state().active_family().unwrap().modeller.screen(p);
+    tool(&mut h, "Line");
+    let before = definition(&h);
+    click_model(&mut h, [0., 0., 0.], Modifiers::NONE);
+    let (first, _) = made_point(&before, &definition(&h));
+    let from = screen(&h, first);
+    // Over the other point: the next is that point, and the band ends on it, not at the pointer beside it.
+    let pointer = screen(&h, [1200., 900., 0.]) + vec2(3., -2.);
+    h.hover_at(pointer);
+    h.run();
+    let (on, _) = placing(&h).expect("the point under the pointer shown");
+    assert!(same(on, [1200., 900., 0.]), "{on:?}");
+    let end = band_end(&h, from).expect("the band drawn");
+    assert!(end.distance(screen(&h, on)) < 0.5, "the band ends on the point shown, {end:?}, not at the pointer {pointer:?}");
+    // Shift held: the next point square to the first, along its x axis, the band ending on it, and the click making it there.
+    h.event(Event::ModifiersChanged(Modifiers::SHIFT));
+    h.run();
+    let off = [1500., 200., 0.];
+    hover_model(&mut h, off);
+    let (held, _) = placing(&h).expect("the point held square shown");
+    assert!((held[1] - first[1]).abs() < 1e-6 && (held[0] - 1500.).abs() < 5. && held[2].abs() < 1e-6, "held square: {held:?}");
+    let end = band_end(&h, from).expect("the band drawn");
+    assert!(end.distance(screen(&h, held)) < 0.5, "the band ends on the point held, {end:?}");
+    assert!(end.distance(screen(&h, off)) > 5., "not at the pointer");
+    let before = definition(&h);
+    click_model(&mut h, off, Modifiers::SHIFT);
+    let (made, _) = made_point(&before, &definition(&h));
+    assert!(same(made, held), "made at {made:?}, shown at {held:?}");
+}
+
+/// The four-point panel placed with its points `at`, by the command a fourth click runs.
+fn panel_at(h: &mut Harness<BimApp>, at: [[f64; 3]; 4]) {
+    let frames: serde_json::Map<String, Value> =
+        at.iter().enumerate().map(|(k, p)| ((k + 1).to_string(), json!(bimcraft_core::adaptive::Frame::at(*p)))).collect();
+    let placement = json!({"adaptive": {"frames": frames}});
+    h.state_mut().session.execute("adaptive_place", &json!({"family": "Adaptive panel", "type": "A", "placements": [placement]})).unwrap();
+    h.run();
+}
+
+#[test]
+fn in_a_plan_the_next_point_goes_on_another_instances_point_in_reach_at_its_height_marked_as_a_snap() {
+    let mut h = placing_the_panel();
+    // Another panel, its third point 800 up.
+    panel_at(&mut h, [[5000., 0., 0.], [7000., 0., 0.], [7000., 2000., 800.], [5000., 2000., 0.]]);
+    let raised = instances(&h)[0][2].1;
+    assert!((raised[2] - 800.).abs() < 1e-6, "{raised:?}");
+    let mark = h.state().screen(P2(raised[0], raised[1]));
+    let near = mark + vec2(4., -3.);
+    h.hover_at(near);
+    h.run();
+    let (at, n) = next_point(&h).expect("the next point shown");
+    assert_eq!((at, n), (raised, 1), "on the other's third point, at its height");
+    // Marked as a plan marks a snap: an endpoint's square on the point, and what it is.
+    let square = |h: &Harness<BimApp>| {
+        painted_shapes(h)
+            .iter()
+            .any(|s| matches!(s, egui::Shape::Rect(r) if (r.rect.width() - 11.).abs() < 0.01 && r.rect.center().distance(mark) < 0.01))
+    };
+    assert!(square(&h), "an endpoint's square on the point");
+    assert!(painted_text(&h).iter().any(|t| t.starts_with("Adaptive Point")), "named: {:?}", painted_text(&h));
+    // The points a click snaps to are worked out for the model once, not as the pointer moves.
+    let builds = h.state().place_preview.snap_builds.get();
+    for by in [vec2(-3., 4.), vec2(1., 1.), vec2(4., -3.)] {
+        h.hover_at(mark + by);
+        h.run();
+    }
+    assert_eq!(h.state().place_preview.snap_builds.get(), builds, "kept while the model is the same");
+    // Where it was shown, the click puts it.
+    click_at(&mut h, near);
+    assert_eq!(h.state().adaptive_clicks, vec![raised]);
+    // Off every instance's points: the plan's own snap, as every placing tool shows it.
+    hover_plan(&mut h, P2(2000., 4000.));
+    assert!(!square(&h), "no square off the point");
+    let found = h.state().canvas.found.get().expect("the plan's snap shown");
+    let (at, n) = next_point(&h).expect("the next point shown");
+    assert_eq!(n, 2);
+    assert!((at[0] - found.at.0).abs() < 1e-9 && (at[1] - found.at.1).abs() < 1e-9, "at the snap shown: {at:?}, {found:?}");
+    // The model changed: they are worked out again.
+    h.state_mut().session.execute("wall", &json!({"points": [[20000, 0], [25000, 0]]})).unwrap();
+    hover_plan(&mut h, P2(2100., 4000.));
+    assert_eq!(h.state().place_preview.snap_builds.get(), builds + 1, "worked out again for the model edited");
+}
+
+#[test]
+fn in_a_plan_after_an_undo_the_next_point_goes_on_no_point_of_what_the_undo_took_away() {
+    let mut h = placing_the_panel();
+    for p in [P2(0., 0.), P2(3000., 500.), P2(3200., 2500.), P2(-200., 2000.)] {
+        click(&mut h, p);
+    }
+    let third = instances(&h)[0][2].1;
+    // The next instance's first point clicked; over the first's third point, the second goes on it.
+    click(&mut h, P2(6000., 6000.));
+    let pointer = h.state().screen(P2(third[0], third[1])) + vec2(3., 3.);
+    h.hover_at(pointer);
+    h.run();
+    assert_eq!(next_point(&h), Some((third, 2)));
+    // Undone, the first is gone, and its points with it: the second point at the pointer, where a click puts it.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(instances(&h).is_empty(), "undone: {}", h.state().status.text);
+    h.hover_at(pointer);
+    h.run();
+    let (at, n) = next_point(&h).expect("still placing");
+    assert_eq!(n, 2, "the point clicked kept");
+    assert!(!same(at, third), "not on a point undone: {at:?}");
+    let shown = shown_instance(&h).expect("the instance shown");
+    let first = h.state().session.model.adaptive_points(&shown)[0].1.origin;
+    assert!(same(first, h.state().adaptive_clicks[0]), "from the point clicked: {first:?}");
+    click_at(&mut h, pointer);
+    assert_eq!(h.state().adaptive_clicks.get(1), Some(&at), "the click puts it where it was shown");
+}
+
+#[test]
+fn another_family_chosen_in_the_type_selector_while_placing_starts_its_points_again() {
+    let mut h = placing_the_panel();
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "types": {"A": {}, "B": {}}, "adaptive": two_point()})).unwrap();
+    h.run();
+    click(&mut h, P2(0., 0.));
+    click(&mut h, P2(3000., 0.));
+    assert_eq!(h.state().adaptive_clicks.len(), 2);
+    // The rail chosen: the panel's points are not the rail's, so it starts at its point 1, and shows the rail.
+    press(&mut h, "Type Selector");
+    // It may lie below the list's fold.
+    browse(&mut h, "Rail: A");
+    assert_eq!(h.state().component, Some(("Rail".into(), "A".into())));
+    assert!(h.state().adaptive_clicks.is_empty(), "the panel's points let go: {:?}", h.state().adaptive_clicks);
+    hover_plan(&mut h, P2(1000., 1000.));
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(1));
+    assert_eq!(shown_instance(&h).map(|c| c.family), Some("Rail".to_string()));
+    // Its own two clicks place it, and nothing of the panel.
+    click(&mut h, P2(1000., 1000.));
+    hover_plan(&mut h, P2(4000., 1000.));
+    assert_eq!(next_point(&h).map(|(_, n)| n), Some(2));
+    click(&mut h, P2(4000., 1000.));
+    let placed: Vec<String> = h
+        .state()
+        .session
+        .model
+        .elements
+        .values()
+        .filter_map(|e| if let Element::Component(c) = e { Some(c.family.clone()) } else { None })
+        .collect();
+    assert_eq!(placed, ["Rail"], "{}", h.state().status.text);
+    // Another type of the same family keeps the point clicked.
+    click(&mut h, P2(6000., 0.));
+    press(&mut h, "Type Selector");
+    browse(&mut h, "Rail: B");
+    assert_eq!(h.state().component, Some(("Rail".into(), "B".into())));
+    assert_eq!(h.state().adaptive_clicks.len(), 1, "the rail's point kept for its other type");
+}
+
+/// The points clicked let go with the family they were clicked for, the note asking for the next of them goes too: it named a
+/// point of a family no longer in hand. A note of anything else stays.
+#[test]
+fn another_family_chosen_while_placing_takes_away_the_note_asking_for_the_next_point() {
+    let mut h = placing_the_panel();
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "types": {"A": {}}, "adaptive": two_point()})).unwrap();
+    h.run();
+    click(&mut h, P2(0., 0.));
+    click(&mut h, P2(3000., 0.));
+    assert_eq!(h.state().status.text, "Adaptive point 2 placed: click point 3 of 4.");
+    press(&mut h, "Type Selector");
+    browse(&mut h, "Rail: A");
+    assert!(h.state().adaptive_clicks.is_empty());
+    assert_eq!(h.state().status.text, "", "no note of the panel's points");
+    // Another tool chosen lets the points go, and the note with them.
+    click(&mut h, P2(0., 0.));
+    assert_eq!(h.state().status.text, "Adaptive point 1 placed: click point 2 of 2.");
+    h.state_mut().set_tool(Tool::Wall(Vec::new()));
+    h.run();
+    assert_eq!(h.state().status.text, "", "no note of the rail's points with Wall in hand");
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    // Loaded again with another count by an agent, past the window: the points go, and what the status says of it stays.
+    click(&mut h, P2(0., 0.));
+    h.state_mut().status = crate::Status { text: "Said by another".into(), error: true };
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "adaptive": one_point()})).unwrap();
+    h.run();
+    assert!(h.state().adaptive_clicks.is_empty());
+    assert_eq!(h.state().status.text, "Said by another");
+}
+
+/// The family being placed renamed in its document and loaded: the same family, so its placement goes on under the new name
+/// with the points clicked, rather than with the project's first family.
+#[test]
+fn the_family_being_placed_renamed_in_its_document_and_loaded_goes_on_being_placed_with_its_points() {
+    let mut h = placing_the_panel();
+    h.set_size(vec2(1800., 1000.));
+    h.state_mut().session.execute("family", &json!({"name": "Aaa", "types": {"A": {}}, "adaptive": two_point()})).unwrap();
+    h.run();
+    click(&mut h, P2(0., 0.));
+    click(&mut h, P2(3000., 0.));
+    let clicked = h.state().adaptive_clicks.clone();
+    assert_eq!(clicked.len(), 2);
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    type_into(&mut h, "Family name", "Glass panel");
+    h.get_by_label("Close Family").focus();
+    h.run();
+    press(&mut h, "Load into Project");
+    let families = &h.state().session.model.families;
+    assert!(families.contains_key("Glass panel") && !families.contains_key("Adaptive panel"), "{}", h.state().status.text);
+    assert_eq!(h.state().placing(), Some(("Glass panel".into(), "A".into())), "still the panel in hand");
+    assert_eq!(h.state().adaptive_clicks, clicked, "its points kept");
+    click(&mut h, P2(3000., 3000.));
+    click(&mut h, P2(0., 3000.));
+    let placed: Vec<String> = h
+        .state()
+        .session
+        .model
+        .elements
+        .values()
+        .filter_map(|e| if let Element::Component(c) = e { Some(c.family.clone()) } else { None })
+        .collect();
+    assert_eq!(placed, ["Glass panel"], "{}", h.state().status.text);
+}
+
+/// A one-point family: a post 400 square and 1000 tall, its point in the middle of its foot.
+fn one_point() -> Definition {
+    use bimcraft_core::adaptive::{Appearance, Frame, Node, OrientsTo, Transform};
+    use bimcraft_core::family::Expr;
+    let node = |id: &str, operation| Node { id: id.into(), name: id.into(), operation, appearance: Appearance::default() };
+    let host = Host::Adaptive { number: 1, frame: Frame::at([0., 0., 0.]), orients: OrientsTo::Instance };
+    let mut nodes = vec![node("p1", Operation::Point { host, transform: Transform::default() })];
+    for (id, x, y) in [("a", -200., -200.), ("b", 200., -200.), ("c", 200., 200.), ("d", -200., 200.)] {
+        let by = Transform { offset: [x, y, 0.].map(Expr::Number), rotation: Default::default() };
+        nodes.push(node(id, Operation::Point { host: Host::Frame { point: "p1".into() }, transform: by }));
+    }
+    let foot = ["a", "b", "c", "d"].map(String::from).to_vec();
+    nodes.push(node("foot", Operation::Polyline { points: foot, closed: true }));
+    nodes.push(node("post", Operation::Extrude { chain: "foot".into(), distance: Expr::Number(1000.), direction: None }));
+    Definition { nodes, ..Definition::default() }
+}
+
+/// The app placing the one-point post.
+pub(super) fn placing_a_post(script: &str) -> Harness<'static, BimApp> {
+    let mut h = app(script);
+    h.set_size(vec2(1800., 1000.));
+    h.state_mut().session.execute("family", &json!({"name": "Post", "types": {"A": {}}, "adaptive": one_point()})).unwrap();
+    h.state_mut().component = Some(("Post".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    h
+}
+
+#[test]
+fn in_a_plan_a_one_point_family_stands_whole_at_the_pointer_before_its_click() {
+    let mut h = placing_a_post("");
+    let pointer = P2(2000., 1000.);
+    hover_plan(&mut h, pointer);
+    let (at, n) = next_point(&h).expect("its point shown");
+    assert_eq!(n, 1);
+    assert_eq!(shown_instance(&h).map(|c| c.family), Some("Post".to_string()), "the post shown whole before its click");
+    assert!(h.state().place_preview.painted.get() > 0, "sketched");
+    let reach = h.state().place_preview.reach.get().expect("sketched");
+    for corner in [P2(1800., 800.), P2(2200., 1200.)] {
+        let s = h.state().screen(corner);
+        assert!(reach.expand(2.0).contains(s), "the sketch, {reach:?}, reaches its foot's corner {corner:?} at {s:?}");
+    }
+    click(&mut h, pointer);
+    let placed = instances(&h);
+    assert_eq!(placed.len(), 1, "its one click places it: {}", h.state().status.text);
+    assert!(same(placed[0][0].1, at), "placed at {:?}, shown at {at:?}", placed[0][0].1);
+}
+
+#[test]
+fn in_a_plan_a_view_changed_sketches_the_instance_shown_again_without_building_it_again() {
+    let mut h = app("");
+    h.state_mut().session.execute("family", &json!({"name": "Rail", "types": {"A": {}}, "adaptive": two_point()})).unwrap();
+    // Another rail, whose second point the pointer rests on.
+    let frames =
+        json!({"1": bimcraft_core::adaptive::Frame::at([0., 3000., 0.]), "2": bimcraft_core::adaptive::Frame::at([3000., 1000., 0.])});
+    h.state_mut()
+        .session
+        .execute("adaptive_place", &json!({"family": "Rail", "type": "A", "placements": [{"adaptive": {"frames": frames}}]}))
+        .unwrap();
+    h.state_mut().component = Some(("Rail".into(), "A".into()));
+    h.state_mut().set_tool(Tool::Component);
+    h.run();
+    let target = instances(&h)[0][1].1;
+    click(&mut h, P2(0., 0.));
+    hover_plan(&mut h, P2(target[0], target[1]));
+    assert_eq!(next_point(&h), Some((target, 2)));
+    let reach = h.state().place_preview.reach.get().expect("sketched");
+    let built = h.state().place_preview.shape_builds.get();
+    // Zoomed in twice about the point, the pointer on it there: the same instance, drawn at the new scale from what was built.
+    let key = h.state().plan_key().unwrap();
+    let v = h.state().canvas.view(key).unwrap();
+    h.state_mut().canvas.set_view(key, target[0], target[1], v.scale * 2.);
+    let on = h.state().screen(P2(target[0], target[1]));
+    h.hover_at(on);
+    h.run();
+    assert_eq!(next_point(&h), Some((target, 2)));
+    let zoomed = h.state().place_preview.reach.get().expect("sketched again");
+    assert!(zoomed.width() > reach.width() * 1.5, "drawn at the new scale: {reach:?}, then {zoomed:?}");
+    assert_eq!(h.state().place_preview.shape_builds.get(), built, "not built again");
+}
+
+/// The Rail family, two points and types A and B, loaded as `name`.
+fn load_rail(h: &mut Harness<BimApp>, name: &str) {
+    let rail = json!({"name": name, "types": {"A": {}, "B": {}}, "adaptive": two_point()});
+    h.state_mut().session.execute("family", &rail).unwrap();
+    h.run();
+}
+
+#[test]
+fn another_type_keeps_the_points_of_a_family_the_tool_took_by_itself() {
+    let mut h = placing_the_panel();
+    // Nothing chosen: the tool places the first family there is.
+    load_rail(&mut h, "A rail");
+    h.state_mut().component = None;
+    h.run();
+    assert_eq!(h.state().placing(), Some(("A rail".into(), "A".into())));
+    click(&mut h, P2(0., 0.));
+    h.state_mut().place_type(Some(("A rail".into(), "B".into())));
+    h.run();
+    assert_eq!(h.state().adaptive_clicks.len(), 1, "another type of the same family");
+}
+
+#[test]
+fn renaming_the_family_in_hand_keeps_its_points() {
+    let mut h = placing_the_panel();
+    click(&mut h, P2(0., 0.));
+    // Its row in the Project Browser, where F2 opens the name.
+    press(&mut h, "List Families");
+    type_into(&mut h, "Search the Project Browser", "Adaptive panel");
+    h.state_mut().begin_browser_rename(Some(crate::browser::Ren::Family("Adaptive panel".into())));
+    h.run();
+    type_into(&mut h, "New name", "Glass panel");
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(h.state().placing(), Some(("Glass panel".into(), "A".into())), "{}", h.state().status.text);
+    assert_eq!(h.state().adaptive_clicks.len(), 1, "the same family under another name");
+}
+
+#[test]
+fn points_clicked_go_with_the_family_an_undo_takes_away() {
+    let mut h = placing_the_panel();
+    load_rail(&mut h, "Rail");
+    h.state_mut().component = Some(("Rail".into(), "A".into()));
+    click(&mut h, P2(0., 0.));
+    assert_eq!(h.state().adaptive_clicks.len(), 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(!h.state().session.model.families.contains_key("Rail"), "undone: {}", h.state().status.text);
+    assert_eq!(h.state().placing(), Some(("Adaptive panel".into(), "A".into())));
+    assert!(h.state().adaptive_clicks.is_empty(), "the rail's point is not the panel's");
+}
+
+#[test]
+fn points_clicked_go_when_their_family_comes_back_with_another_count() {
+    let mut h = placing_the_panel();
+    click(&mut h, P2(0., 0.));
+    click(&mut h, P2(3000., 0.));
+    let post = json!({"name": "Adaptive panel", "types": {"A": {}}, "adaptive": one_point()});
+    h.state_mut().session.execute("family", &post).unwrap();
+    h.run();
+    assert_eq!(h.state().adaptive_count(), Some(1));
+    assert!(h.state().adaptive_clicks.is_empty(), "two points clicked for a family of one");
+    click(&mut h, P2(1000., 1000.));
+    assert_eq!(instances(&h).len(), 1, "one click places it: {}", h.state().status.text);
+}
+
+#[test]
+fn a_mark_filling_stops_when_the_next_point_goes_on_another_instances() {
+    let mut h = placing_the_panel();
+    panel_at(&mut h, [[5000., 0., 0.], [7000., 0., 0.], [7000., 2000., 0.], [5000., 2000., 0.]]);
+    let filling = crate::guide_refs::Dwell {
+        key: crate::guide_refs::PinKey::Point { x: 0, y: 0, kind: 0, id: None },
+        from: (0., 0.),
+        start: 0.,
+        marked: false,
+    };
+    h.state().canvas.dwell.set(Some(filling));
+    h.state().canvas.dwell_view.set(Some((pos2(50., 50.), 0.5)));
+    let on = h.state().screen(P2(7000., 2000.)) + vec2(3., 2.);
+    h.hover_at(on);
+    h.run();
+    assert_eq!(next_point(&h), Some(([7000., 2000., 0.], 1)), "on the other's point");
+    assert!(h.state().canvas.dwell.get().is_none(), "the mark stops filling");
+    assert!(h.state().canvas.dwell_view.get().is_none(), "and its ring goes");
+}
+
+#[test]
+fn the_points_a_click_snaps_to_are_kept_for_each_view_s_model() {
+    // A plan and a 3D view tiled, one with elements hidden for now, draw two models: neither puts the other's points out.
+    let h = placing_the_panel();
+    let preview = crate::place_preview::PlacePreview::default();
+    let one = h.state().session.model.clone();
+    let two = std::sync::Arc::new((*one).clone());
+    for _ in 0..3 {
+        preview.snaps(&one);
+        preview.snaps(&two);
+    }
+    assert_eq!(preview.snap_builds.get(), 2);
 }

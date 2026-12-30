@@ -9,6 +9,7 @@ use crate::popup::Modal;
 
 use bimcraft_i18n::msg;
 
+mod adaptive_draw;
 mod adaptive_editor;
 mod adaptive_place;
 mod adaptive_view;
@@ -97,6 +98,7 @@ mod panelsched;
 mod paper;
 mod parameters;
 mod phasing;
+mod place_preview;
 mod plugins;
 mod popup;
 mod presets;
@@ -1428,8 +1430,12 @@ pub struct BimApp {
     window_flip_facing: bool,
     /// An adaptive component's points clicked so far, in the project, before the last one places it.
     pub(crate) adaptive_clicks: Vec<[f64; 3]>,
+    /// The family those points were clicked for, by its GUID, which a rename keeps, and how many points it had.
+    pub(crate) adaptive_for: Option<(bimcraft_core::ids::Guid, u32)>,
     /// The nodes of divided surfaces those points were clicked on, by the point's number: the surface, its u and v.
     pub(crate) adaptive_hosts: BTreeMap<u32, (Id, u32, u32)>,
+    /// What the Component tool shows before its click: the next adaptive point, the component as it would stand.
+    pub(crate) place_preview: place_preview::PlacePreview,
     /// What Cut Geometry's second pick can take (T23), for the model, wall and mode it was worked out for: kept between frames,
     /// since a project's every component is asked for its voids.
     cut_candidates: Option<((usize, Id, bool), Vec<bimcraft_core::project_geometry::Candidate>)>,
@@ -1775,7 +1781,8 @@ fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, 
     r.on_hover_text(tip)
 }
 
-/// A small ribbon button: an icon alone, as in Revit's Modify panel; its name in its tooltip.
+/// A small ribbon button: an icon alone, as in Revit's Modify panel; its name in its tooltip. In a Draw panel's gallery
+/// ([`ribbon::gallery`]) it is as high as a stacked button.
 pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str) -> Response {
     if ribbon::left_out(label) {
         return ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
@@ -1789,7 +1796,9 @@ pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, t
     }
     let (label, tip) = (t(label), t(tip));
     let tip = crate::shortcuts::tip_with_shortcuts(name, tip);
-    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 25.0), Sense::click());
+    // In a Draw panel's gallery as high as the stacked buttons beside it, with their icon's size and corners (`ribbon::gallery`).
+    let (high, side, corner) = if ribbon::in_gallery() { (ribbon::GALLERY_ROW, 14.0, 3.0) } else { (25.0, 19.0, 6.0) };
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, high), Sense::click());
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::selected(WidgetType::Button, enabled, active, label));
     let (fill, stroke, ink) = match (active, r.hovered() && enabled) {
@@ -1798,8 +1807,8 @@ pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, t
         (false, false) => (Color32::TRANSPARENT, Stroke::NONE, if enabled { pal().icon } else { pal().icon.gamma_multiply(0.35) }),
     };
     let stroke = if r.has_focus() { style::focus_ring() } else { stroke };
-    ui.painter().rect(rect, 6.0, fill, stroke, StrokeKind::Inside);
-    icons::paint(ui.painter(), icon, Rect::from_center_size(rect.center(), vec2(19.0, 19.0)), ink);
+    ui.painter().rect(rect, corner, fill, stroke, StrokeKind::Inside);
+    icons::paint(ui.painter(), icon, Rect::from_center_size(rect.center(), vec2(side, side)), ink);
     if ribbon::editing_tools() {
         return edit_tool(ui, r, rect, name);
     }
@@ -2461,7 +2470,9 @@ impl BimApp {
             rehost: None,
             window_flip_facing: false,
             adaptive_clicks: Vec::new(),
+            adaptive_for: None,
             adaptive_hosts: BTreeMap::new(),
+            place_preview: Default::default(),
             cut_candidates: None,
             adaptive_grip: None,
             placement_plane: None,
@@ -2616,16 +2627,30 @@ impl BimApp {
         // What Cut Geometry's second pick can take is worked out again on the model this makes.
         self.cut_candidates = None;
         let params = &self.in_ceiling(id, params);
+        let steps = matches!(id, "undo" | "redo");
+        let held = if steps || id == "family" { self.type_in_hand() } else { None }.map(|(f, ty)| (self.family_type_guid(&f, &ty), f, ty));
         let result = match &mut self.cowork {
             Some(cowork::Live::Guest(joined)) => joined.exec(&mut self.session, id, params),
             _ => self.session.execute(id, params),
         };
-        if let (Err(e), true) = (&result, matches!(id, "undo" | "redo")) {
+        if let (Err(e), true) = (&result, steps) {
             self.light_refused(e);
         }
         // A mark names what stood when it was made: undo or redo can take that away or move it.
-        if matches!(id, "undo" | "redo") && result.is_ok() {
+        if steps && result.is_ok() {
             self.canvas.guides_reset();
+        }
+        // The type being placed went with the step, or with a load that renamed its family: there under another name, it goes on
+        // being placed; gone (the load that started its placement undone), its placement ends, rather than going on with another
+        // nobody chose.
+        if let (Some((guid, family, ty)), true) = (held, result.is_ok())
+            && !self.session.model.families.get(&family).is_some_and(|f| f.types.contains_key(&ty))
+        {
+            match guid.and_then(|g| self.family_type_of(g)) {
+                Some(now) => self.hold_type(now),
+                None if steps => self.set_tool(Tool::Modify),
+                None => {}
+            }
         }
         // A change that would break a group from inside: the window asks what to do (Ungroup, Create New Type, Cancel).
         if let Err(e) = &result {
@@ -2878,6 +2903,8 @@ impl BimApp {
         self.property_picture.advance(frame_nr);
         self.property_notes.retain(|_, (seen, _)| frame_nr.saturating_sub(*seen) <= 1);
         self.in_frame = true;
+        // What a placing tool shows before its click is painted afresh by the view the pointer is over.
+        self.place_preview.begin_frame();
         // What `pace` held is for the next frame, which a window with nothing new to say won't run.
         if !self.held.is_empty() {
             ctx.request_repaint();
@@ -2931,6 +2958,8 @@ impl BimApp {
         }
         self.keys(&ctx);
         self.family_keys(&ctx);
+        // After an undo or an agent's command, before anything shows the points clicked.
+        self.check_adaptive_clicks();
         self.os_requests(&ctx);
         self.dialog_answered(&ctx);
         self.watch_window(&ctx);
@@ -4137,8 +4166,7 @@ impl BimApp {
             self.cancel_roof_edge_edit();
         }
         self.rehost = None;
-        self.adaptive_clicks.clear();
-        self.adaptive_hosts.clear();
+        self.forget_adaptive_clicks();
         self.cut_candidates = None;
         if !matches!(tool, Tool::Paste | Tool::PickLevel) {
             self.pasting = None;
@@ -4696,6 +4724,7 @@ impl BimApp {
         if !self.adaptive_clicks.is_empty() {
             self.adaptive_clicks.clear();
             self.adaptive_hosts.clear();
+            self.place_preview.forget();
             self.status = Status::default();
             return;
         }
@@ -7463,8 +7492,13 @@ impl BimApp {
     /// view's top left, so the view never moves when it comes and goes, and taking the clicks that land on it.
     fn options_bar(&mut self, ctx: &Context) {
         if self.family_doc() {
+            let was = self.options_rect;
             if !self.family_has_options() {
                 self.options_rect = Rect::NOTHING;
+                // A refusal told in the view stands below the bar, and is drawn before it: drawn again as the bar goes.
+                if was.is_positive() {
+                    ctx.request_repaint();
+                }
                 return;
             }
             let g = f32::from(style::gap());
@@ -7477,6 +7511,9 @@ impl BimApp {
                 .fixed_pos(pos2(view.left() + g, top + g))
                 .show(ctx, |ui| frame.show(ui, |ui| self.family_options(ui)).inner);
             self.options_rect = if shown.inner { shown.response.rect } else { Rect::NOTHING };
+            if (self.options_rect.is_positive(), self.options_rect.bottom()) != (was.is_positive(), was.bottom()) {
+                ctx.request_repaint();
+            }
             return;
         }
         // Nothing to set: Modify, and a paste being placed.
@@ -7882,7 +7919,17 @@ impl BimApp {
 
     /// A component placed with `params` (and its Placement Plane, for a work plane-based family placed in plan at height
     /// `z`): with Rotate after placement, it is selected and Rotate starts about its point.
-    pub(crate) fn place_component(&mut self, mut params: Value, z: f64) {
+    pub(crate) fn place_component(&mut self, params: Value, z: f64) {
+        match self.component_params(params, z) {
+            Ok(params) => self.place_made(params),
+            Err(text) => self.status = Status { text, error: true },
+        }
+    }
+
+    /// What [`place_component`](Self::place_component) runs `component` with for `params` and height `z`: a work plane-based
+    /// family hosted on the face under its point with Place on Face, or on the reference plane chosen as its Placement Plane;
+    /// else `params` as they are. Where Place on Face finds no face, what to say.
+    pub(crate) fn component_params(&self, mut params: Value, z: f64) -> Result<Value, String> {
         if self.placing_on_work_plane() && self.place_on_face {
             // On the face under the point: a ceiling plan's ceiling, a plan's floor or roof.
             let at = params["at"].as_array().and_then(|a| Some(P2(a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
@@ -7891,16 +7938,14 @@ impl BimApp {
             let Some((id, face)) = found else {
                 let text =
                     if ceiling { t("There's no ceiling here to place it on.") } else { t("There's no floor or roof here to place it on.") };
-                self.status = Status { text: text.into(), error: true };
-                return;
+                return Err(text.into());
             };
             params["host"] = json!({"face": {"element": id, "face": face.name()}});
             if let Some(o) = params.as_object_mut() {
                 o.remove("offset");
                 o.remove("level");
             }
-            self.place_made(params);
-            return;
+            return Ok(params);
         }
         if self.placing_on_work_plane()
             && let Some(g) = self.placement_plane.filter(|g| self.placement_planes().iter().any(|(p, _)| p == g))
@@ -7915,15 +7960,22 @@ impl BimApp {
                 o.remove("offset");
             }
         }
-        self.place_made(params);
+        Ok(params)
     }
 
     /// Place on Face in the 3D view: the component on face `face` of element `id`, at point `at` there.
     pub(crate) fn place_component_on_face(&mut self, id: Id, face: bimcraft_core::model::FaceRole, at: [f64; 3]) {
-        let Some((family, ty)) = self.placing() else { return };
-        let params = json!({"family": family, "type": ty, "at": at.map(|v| (v * 1e3).round() / 1e3 + 0.0),
-                            "angle": self.component_angle, "host": {"face": {"element": id, "face": face.name()}}});
-        self.place_made(params);
+        if let Some(params) = self.on_face_params(id, face, at) {
+            self.place_made(params);
+        }
+    }
+
+    /// What [`place_component_on_face`](Self::place_component_on_face) runs `component` with: the family's type hosted on
+    /// face `face` of element `id`, at point `at` there to the micron, turned as the tool turns it. None with no family to place.
+    pub(crate) fn on_face_params(&self, id: Id, face: bimcraft_core::model::FaceRole, at: [f64; 3]) -> Option<Value> {
+        let (family, ty) = self.placing()?;
+        Some(json!({"family": family, "type": ty, "at": at.map(|v| (v * 1e3).round() / 1e3 + 0.0),
+                    "angle": self.component_angle, "host": {"face": {"element": id, "face": face.name()}}}))
     }
 
     /// `component` run with `params`; with Rotate after placement, what it made is selected and Rotate starts about it.
@@ -8544,6 +8596,46 @@ impl BimApp {
             .clone()
             .filter(|(f, t)| m.families.get(f).is_some_and(|f| fits(f) && f.types.contains_key(t)))
             .or_else(|| m.families.iter().filter(|(_, f)| fits(f)).find_map(|(n, f)| f.types.keys().next().map(|t| (n.clone(), t.clone()))))
+    }
+
+    /// The family and type the tool in hand places: the Component tool's, a fixture tool's, or Door's or Window's when it is a
+    /// family's.
+    fn type_in_hand(&self) -> Option<(String, String)> {
+        let opening = |category| {
+            let (family, ty) = self.opening_pick(category);
+            family.zip(ty)
+        };
+        match self.tool {
+            Tool::Component | Tool::Fixture(_) => self.placing(),
+            Tool::Door => opening("door"),
+            Tool::Window => opening("window"),
+            _ => None,
+        }
+    }
+
+    /// The tool in hand places this family's type from now on.
+    fn hold_type(&mut self, (family, ty): (String, String)) {
+        let category = match self.tool {
+            Tool::Door => "door",
+            Tool::Window => "window",
+            _ => {
+                self.component = Some((family, ty));
+                return;
+            }
+        };
+        self.opening_families.insert(category, family);
+        self.types.insert(category, ty);
+    }
+
+    /// The GUID of type `ty` of `family`, which it keeps when it, or its family, is renamed.
+    fn family_type_guid(&self, family: &str, ty: &str) -> Option<bimcraft_core::ids::Guid> {
+        self.session.model.library.guid(&bimcraft_core::library::Kind::FamilyType, &format!("{family}: {ty}"))
+    }
+
+    /// The family and type of GUID `guid`, by their names now; none once it is gone.
+    fn family_type_of(&self, guid: bimcraft_core::ids::Guid) -> Option<(String, String)> {
+        let mut types = self.session.model.families.iter().flat_map(|(n, f)| f.types.keys().map(move |t| (n, t)));
+        types.find(|(n, t)| self.family_type_guid(n, t) == Some(guid)).map(|(n, t)| (n.clone(), t.clone()))
     }
 
     /// The annotation family and type the Symbol tool places, when what it picked is one.

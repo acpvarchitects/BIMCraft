@@ -1,11 +1,15 @@
 //! FE-20: the selection commands of a family document that isn't adaptive, over the one
-//! selection set (FE-1, `select_box.rs`). The core says what each finds (`family::select`); this is their dialogs and
-//! buttons, which look as the project's do.
+//! selection set (FE-1, `select_box.rs`), and Filter in an adaptive family too, over its modelling view's selection
+//! (`adaptive_view.rs`). The core says what each finds (`family::select`); this is their dialogs and buttons, which look as
+//! the project's do.
 //!
 //! - **Filter** (FF; the Select panel's button while several are selected, and the status bar's funnel): the kinds the
 //!   selection holds, in an order of their own whatever the language (forms, datums, dimensions, symbols, connectors,
 //!   nested instances: `select::Kind::rank`), each with how many of it, checked to keep or cleared to leave out, Check All and Check None; OK keeps
-//!   what is checked selected. The list is the project's Filter's (`filter::checklist`).
+//!   what is checked selected. The list is the project's Filter's (`filter::checklist`). In an adaptive family, with the
+//!   Modify tool in hand (a tool of the Forms panel picks curves of its own), Revit's categories there: its forms under the
+//!   family's category, its curves Reference Lines, and its points, whatever their type, Reference Points
+//!   (`select::adaptive_groups`).
 //! - **Select Previous** (PR): the selection as it was before it was last let go or replaced, again
 //!   (`Selection::restore_previous`): one set, without what is gone from the draft since.
 //! - **Select by ID** (ID; Manage > Inquiry): the parts a list of ids and GUIDs names, selected or added to the selection;
@@ -30,6 +34,7 @@
 //! None of it is a step of the document's history or reaches the project: the selection is the session's.
 use super::select_box::{How, Picked};
 use super::*;
+use crate::adaptive_view::Draw;
 use crate::icons::Icon;
 use crate::ribbon;
 use bimcraft_core::family::select;
@@ -53,11 +58,17 @@ pub(crate) struct Selecting {
     pub(crate) copied: Option<String>,
 }
 
-/// The Filter dialog: the selection it opened on, the kinds it holds, and which are checked.
+/// The Filter dialog: the selection it opened on, the kinds it holds with how many of each, and which are checked.
 pub(crate) struct Filter {
-    items: Vec<Picked>,
-    groups: Vec<select::Group>,
+    items: Filtered,
+    kinds: Vec<(select::Kind, usize)>,
     on: Vec<bool>,
+}
+
+/// What Filter opened on: a family's parts, or an adaptive family's points, curves and forms by their ids.
+enum Filtered {
+    Parts(Vec<Picked>),
+    Nodes(Vec<String>),
 }
 
 /// Select by ID: what is typed or pasted, and whether it adds to the selection.
@@ -97,6 +108,7 @@ impl FamilyEditor {
             connectors: self.connectors.iter().map(connectors::ConnectorText::connector).collect(),
             planes: self.planes.clone(),
             lines: self.lines.clone(),
+            model_lines: self.model_lines.clone(),
             dimensions: self.dimensions.clone(),
             nested: self.nested.clone(),
             nested_instances: self.nested_instances.clone(),
@@ -125,20 +137,45 @@ impl FamilyEditor {
         if self.adaptive.is_some() { self.modeller.selection.len() } else { self.selection.len() }
     }
 
+    /// Whether Filter works here: where the selection's other commands do, and in an adaptive family's modelling view while
+    /// its Modify tool is in hand (what a tool of the Forms panel picks is its own, and Move and Rotate move the selection).
+    pub(crate) fn filters(&self) -> bool {
+        match self.adaptive {
+            Some(_) => self.modeller.tool == Draw::Modify && !self.sketching(),
+            None => self.selects(),
+        }
+    }
+
     /// Whether Filter has something to filter.
     pub(crate) fn can_filter(&self) -> bool {
+        self.filters() && self.selected_count() > 0
+    }
+
+    /// Whether a part of a family that isn't adaptive is selected, for IDs of Selection.
+    fn parts_selected(&self) -> bool {
         self.selects() && !self.selection.is_empty()
     }
 
-    /// Filter (FF): the dialog, on what is selected; nothing with nothing selected.
+    /// Filter (FF): the dialog, on what is selected (in an adaptive family, the modelling view's selection); nothing with
+    /// nothing selected.
     pub(crate) fn open_filter(&mut self) {
         if !self.can_filter() {
             return;
         }
-        let items = self.selection.items().to_vec();
-        let groups = select::groups(&self.parts(), &items);
-        let on = vec![true; groups.len()];
-        self.selecting.filter = Some(Filter { items, groups, on });
+        let (items, kinds): (Filtered, Vec<(select::Kind, usize)>) = match &self.adaptive {
+            Some(d) => {
+                let ids = self.modeller.selection.clone();
+                let kinds = select::adaptive_groups(d, &ids).iter().map(|g| (g.kind, g.items.len())).collect();
+                (Filtered::Nodes(ids), kinds)
+            }
+            None => {
+                let items = self.selection.items().to_vec();
+                let kinds = select::groups(&self.parts(), &items).iter().map(|g| (g.kind, g.items.len())).collect();
+                (Filtered::Parts(items), kinds)
+            }
+        };
+        let on = vec![true; kinds.len()];
+        self.selecting.filter = Some(Filter { items, kinds, on });
     }
 
     /// Whether Select Previous has a selection to bring back.
@@ -220,7 +257,7 @@ impl FamilyEditor {
 
     /// IDs of Selection: what names each thing selected; nothing with nothing selected.
     pub(crate) fn open_ids_of_selection(&mut self) {
-        if self.can_filter() {
+        if self.parts_selected() {
             self.selecting.ids = Some(Ids { rows: self.named(), copied: None });
         }
     }
@@ -283,10 +320,18 @@ impl FamilyEditor {
         self.by_id_dialog(ctx)
     }
 
-    /// Filter, as the project's: the selection counted by kind, each checked to keep; OK keeps what is checked selected.
+    /// Filter, as the project's: the selection counted by kind, each checked to keep; OK keeps what is checked selected. An
+    /// adaptive family's forms are listed under its category, as Revit lists a form.
     fn filter_dialog(&mut self, ctx: &Context) {
         let Some(d) = self.selecting.filter.as_mut() else { return };
-        let rows: Vec<(String, usize)> = d.groups.iter().map(|g| (t(g.kind.name()).to_string(), g.items.len())).collect();
+        let rows: Vec<(String, usize)> = d
+            .kinds
+            .iter()
+            .map(|(kind, n)| match kind {
+                select::Kind::AdaptiveForm => (category_label(self.category), *n),
+                kind => (t(kind.name()).to_string(), *n),
+            })
+            .collect();
         let (mut ok, mut close) = (false, false);
         let r = Modal::new(UiId::new("family-selection-filter"), t("Filter")).width(380.0).show(ctx, |ui| {
             crate::popup::body(ui, |ui| {
@@ -301,9 +346,18 @@ impl FamilyEditor {
             });
         });
         if ok && let Some(d) = self.selecting.filter.take() {
-            let keep: Vec<select::Kind> = d.groups.iter().zip(&d.on).filter(|(_, on)| **on).map(|(g, _)| g.kind).collect();
-            let kept = select::kept(&self.parts(), &d.items, &keep);
-            self.selection.apply(&kept, How::Replace);
+            let keep: Vec<select::Kind> = d.kinds.iter().zip(&d.on).filter(|(_, on)| **on).map(|((kind, _), _)| *kind).collect();
+            match d.items {
+                Filtered::Parts(items) => {
+                    let kept = select::kept(&self.parts(), &items, &keep);
+                    self.selection.apply(&kept, How::Replace);
+                }
+                Filtered::Nodes(ids) => {
+                    if let Some(def) = self.adaptive.as_ref() {
+                        self.modeller.selection = select::adaptive_kept(def, &ids, &keep);
+                    }
+                }
+            }
         } else if close || r.should_close() {
             self.selecting.filter = None;
         }
@@ -426,10 +480,10 @@ impl FamilyEditor {
     }
 }
 
-/// The Select panel's Filter while several are selected, on Modify | Multi-Select; with one selected
-/// the status bar's funnel opens it.
+/// The Select panel's Filter while several are selected (an adaptive family's points, curves and forms too), on Modify |
+/// Multi-Select; with one selected the status bar's funnel opens it.
 pub(super) fn filter_button(ui: &mut Ui, ed: &mut FamilyEditor) {
-    if !ed.can_filter() || ed.selection.len() < 2 {
+    if !ed.can_filter() || ed.selected_count() < 2 {
         return;
     }
     let tip = msg!("Filter: keep some of the selection, by what each thing selected is");
@@ -449,7 +503,7 @@ pub(super) fn inquiry_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
             ed.open_select_by_id();
         }
         let tip = msg!("IDs of Selection: the ID and the GUID of each thing selected, to read or copy");
-        let some = ed.can_filter();
+        let some = ed.parts_selected();
         if ui
             .add_enabled_ui(some, |ui| crate::big_button(ui, Icon::IdsOfSelection, "IDs of Selection", ed.selecting.ids.is_some(), tip))
             .inner

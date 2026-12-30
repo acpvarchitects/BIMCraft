@@ -306,6 +306,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// profiles it has loaded (`profiles`), and the three Orients to of a point square to its host (`host_z_then_…`). A 21 reader
 /// from before them reads a surface as on its first face alone, and leaves out or refuses what it doesn't know of a family. A
 /// file of 20 needs no step: it holds none of them.
+/// 21 also: an adaptive family's forms of chains of curves (a list of curve ids where one id was: `"chain": ["l1", "l2"]`), a
+/// sweep's `section` drawn in the family, revolves (`revolve`) and swept blends (`swept_blend`). A 21 reader from before them
+/// refuses a family holding one with a serde error, not "saved by a newer BIMCraft"; a form of one curve is written as it was.
+/// A file of 20 needs no step: it holds none of them.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -6960,12 +6964,13 @@ impl Model {
             .chain(ramp.values_mut().flat_map(|t| t.layers.iter_mut()))
     }
 
-    /// `base`'s materials and images put in this model's library, over its own of the same name: what a scratch project a
-    /// family is previewed in holds, so the family looks as it would in `base`. Its own stay, since its starter families name
-    /// them: a project in another language has other names for them (#609).
+    /// `base`'s materials, and the images and fill patterns they name, put in this model's library, over its own of the same
+    /// name: what a scratch project a family is previewed in, or saved from, holds, so the family looks as it would in `base`.
+    /// Its own stay, since its starter families name them: a project in another language has other names for them (#609).
     pub fn preview_library(&mut self, base: &Model) {
         self.materials.extend(base.materials.iter().map(|(k, v)| (k.clone(), v.clone())));
         self.images.extend(base.images.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.fill_patterns.extend(base.fill_patterns.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
 
     /// Every material the types' layers and railing parts name that the library hasn't, put in it: what a project
