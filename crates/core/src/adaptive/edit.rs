@@ -473,21 +473,38 @@ impl Definition {
     pub fn hold_in_placement(&mut self, ids: &[String], evaluation: &Evaluation) {
         let taken = self.closure(ids);
         let moving: BTreeSet<String> = self.free_points(&taken).map(|n| n.id.clone()).collect();
-        let i = evaluation.instance;
-        let Definition { nodes, preview, .. } = self;
-        for n in nodes.iter().filter(|n| moving.contains(&n.id)) {
-            match &n.operation {
-                // Where the evaluation has it without a frame of its own: the family's.
-                Operation::Point { host: Host::Adaptive { number, frame, .. }, .. } => {
-                    preview.frames.entry(*number).or_insert(*frame);
-                }
-                // Where the family has it in the instance's axes.
-                Operation::Point { host: Host::Handle { frame, .. }, .. } => {
-                    let at = Frame { origin: i.point(frame.origin), x: i.vector(frame.x), y: i.vector(frame.y), z: i.vector(frame.z) };
-                    preview.handles.entry(n.id.clone()).or_insert(at);
-                }
-                _ => {}
+        for id in moving {
+            if let Some(frame) = self.frame_in_placement(&id, evaluation) {
+                self.set_in_placement(&id, frame);
             }
+        }
+    }
+
+    /// The frame placement point or shape handle `id` stands on in `evaluation`, of the test placement: the one that holds of
+    /// it, else the family's (a handle's in the instance's axes). None for any other element.
+    pub fn frame_in_placement(&self, id: &str, evaluation: &Evaluation) -> Option<Frame> {
+        let i = evaluation.instance;
+        match &self.nodes.iter().find(|n| n.id == id)?.operation {
+            Operation::Point { host: Host::Adaptive { number, frame, .. }, .. } => {
+                Some(self.preview.frames.get(number).copied().unwrap_or(*frame))
+            }
+            Operation::Point { host: Host::Handle { frame, .. }, .. } => Some(self.preview.handles.get(id).copied().unwrap_or_else(|| {
+                Frame { origin: i.point(frame.origin), x: i.vector(frame.x), y: i.vector(frame.y), z: i.vector(frame.z) }
+            })),
+            _ => None,
+        }
+    }
+
+    /// The test placement's frame of placement point or shape handle `id` made `frame`; nothing for any other element.
+    pub fn set_in_placement(&mut self, id: &str, frame: Frame) {
+        match self.nodes.iter().find(|n| n.id == id).map(|n| &n.operation) {
+            Some(Operation::Point { host: Host::Adaptive { number, .. }, .. }) => {
+                self.preview.frames.insert(*number, frame);
+            }
+            Some(Operation::Point { host: Host::Handle { .. }, .. }) => {
+                self.preview.handles.insert(id.to_string(), frame);
+            }
+            _ => {}
         }
     }
 

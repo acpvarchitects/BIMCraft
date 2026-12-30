@@ -266,22 +266,27 @@ impl BimApp {
         if ed.original.as_ref().is_some_and(|was| !base.families.contains_key(was)) {
             ed.original = None;
         }
-        if ed.source.is_some_and(|guid| !base.elements.contains_key(guid)) {
+        // Loading into another open project, an instance is still in its own; its own closed, it is gone too.
+        let gone = |guid: bimcraft_core::ids::Guid| {
+            !base.elements.contains_key(guid) && !self.projects.iter().any(|p| p.session.model.elements.contains_key(guid))
+        };
+        if ed.source.is_some_and(gone) {
             ed.source = None;
         }
         // With the instance replayed gone the replay ends, and the document shows the family's own test placement again; but for
         // Place Instance, which places what the document shows.
         let place = matches!(after, After::Document { place: true, .. });
-        if !place && ed.replay.is_some_and(|guid| !base.elements.contains_key(guid)) {
-            if let (Some(own), Some(d)) = (ed.own_placement(&base), ed.adaptive.as_mut()) {
+        if !place && ed.replay.as_ref().is_some_and(|r| gone(r.instance)) {
+            if let (Some(own), Some(d)) = (ed.own_placement(), ed.adaptive.as_mut()) {
                 d.preview = own;
             }
-            ed.replay = None;
+            ed.end_replay();
+            ed.step_now();
         }
         // While an instance replays, the family loads with its own test placement: no instance on it moves, and a replay left as
         // it was loads nothing. The document keeps the placement it replays, which Apply to Instance then gives to that instance
         // alone and Place Instance to the one it places (`finish_family_load`).
-        let prepared = ed.with_own_placement(&base, |ed| {
+        let prepared = ed.with_own_placement(|ed| {
             let legacy = ed.command(&base)?;
             let family = ed.stored()?;
             let definition = serde_json::to_value(&family).map_err(|e| e.to_string())?;
@@ -378,11 +383,15 @@ impl BimApp {
         ed.original = Some(loading.name.clone());
         self.reveal_family(&loading.name);
         ed.document.refused = None;
-        ed.saved_as(ed.draft());
+        ed.saved_as(ed.family_draft());
+        if apply_placement
+            && let Some(id) = ed.replaying().and_then(|guid| self.session.model.elements.id(guid))
+            && let Some(placement) = ed.adaptive.as_ref().map(|d| d.preview.clone())
+            && self.run("modify", json!({"id":id,"adaptive":placement})).is_some()
+        {
+            ed.applied();
+        }
         if let Some(d) = &ed.adaptive {
-            if apply_placement && let Some(id) = ed.replay.and_then(|guid| self.session.model.elements.id(guid)) {
-                self.run("modify", json!({"id":id,"adaptive":d.preview}));
-            }
             // The test frames are taken as the project's, so a captured context builds where it was captured.
             if place && let Some((type_name, _)) = ed.types.get(ed.picked) {
                 self.run(
@@ -391,7 +400,13 @@ impl BimApp {
                 );
             }
         }
-        ed.document.loaded_to_close = close;
+        // What was moved in a replay is the instance's, and not in what was loaded: the document stays open with it, and says
+        // what saves it.
+        let held = close && ed.unapplied();
+        if held {
+            ed.document.refused = Some(t(super::document::APPLY).to_string());
+        }
+        ed.document.loaded_to_close = close && !held;
     }
 
     /// Load Family's load done: the Component tool takes the family and its first type.

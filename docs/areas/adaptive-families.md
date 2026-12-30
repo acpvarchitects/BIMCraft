@@ -183,17 +183,20 @@ points as the test placement (see Context capture). Selecting an adaptive instan
 instance remembered; **Replay Instance** takes its placement as the project evaluates it (`Model::adaptive_placement`: its own
 frames, or the project's test placement of the family for an instance placed without; a frame for every placement point, numbered
 as the document numbers its points, `Definition::renumbered`), its type and instance parameters. While it replays, a point or a
-shape handle dragged, moved or rotated in the modelling view moves the instance's frame, never the family's own
-(`Definition::hold_in_placement`). **Apply to Instance** gives it the
-frames edited (`modify`, in its own axes) and no other: the document's other edits load with the test placement the family has in
-the project, and nothing loads when there are none; with the instance gone, the replay ends. The replay is a step of the
-document's history: undone, the document no longer replays. **Place Instance** places another on them (`adaptive_place`, the frames taken as
+shape handle dragged, moved or rotated in the modelling view, or given a Position in Properties, moves the instance's frame, never
+the family's own (`Definition::hold_in_placement`, `frame_in_placement`). A copy made with Copy is the family's, made from where the
+family has the point. **Apply to Instance** gives it the
+frames edited (`modify`, in its own axes) and no other: the document's other edits load with the family's own test placement, and
+nothing loads when there are none. With
+the instance deleted, or its project closed, the replay ends at the next load; loading into another project while its own is open
+doesn't end it. Only Apply to Instance saves what was moved in a replay: until then the document has unsaved changes (`FamilyEditor::unapplied`), and Load into Project and Close loads the family,
+stays open and says so. The replay is a step of the document's history: undone, the document no longer replays. Edit Family on
+another instance of a family already open makes that one the next replayed. **Place Instance** places another on them (`adaptive_place`, the frames taken as
 the project's, each adaptive point without a test frame of its own getting the definition's: `Definition::completed`). The test
 placement and each instance's placement are independent snapshots; saving a family keeps its test placement and never changes an
 instance's. So while an instance replays, however the family is loaded (Load into Project, and Close, Apply to Instance, Place
 Instance) or saved (to a file or the Favorites), it keeps its own test placement and no instance on it moves
-(`FamilyEditor::with_own_placement`): the one the project's family has, or, where the project has no such family, the one the
-document had when the replay began. To make an instance's placement the family's, Capture Placement takes it.
+(`FamilyEditor::with_own_placement`): the one the document had when the replay began, with what was captured or moved in it before. To make an instance's placement the family's, Capture Placement takes it.
 
 ## Placing and reshaping instances
 

@@ -904,6 +904,347 @@ fn a_family_the_project_no_longer_has_loads_from_a_replay_with_the_test_placemen
     assert_eq!(point_of(&h, second, "p3"), Some([1200., 900., 740.]));
 }
 
+/// Point 3 of the instance replayed raised to `z` in its document: a frame of that instance's, not the family's.
+fn raise(h: &mut Harness<BimApp>, z: f64) {
+    if let Some(d) = h.state_mut().active_family_mut().and_then(|ed| ed.adaptive.as_mut()) {
+        d.preview.frames.insert(3, bimcraft_core::adaptive::Frame::at([1200., 900., z]));
+    }
+    h.run();
+}
+
+/// Whether the document in front has unsaved changes.
+fn unsaved(h: &Harness<BimApp>) -> bool {
+    h.state().active_family().expect("a family document").unsaved()
+}
+
+/// A window where the panel's document replays a copy placed without frames of its own, on the family's test placement (point 3
+/// at 740). The copy.
+fn a_replay() -> (Harness<'static, BimApp>, bimcraft_core::model::Id) {
+    let mut h = panel_on_a_test_placement();
+    let id = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    h.state_mut().selection = vec![id];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    (h, id)
+}
+
+#[test]
+fn what_is_moved_in_a_replay_stays_unsaved_until_apply_to_instance_gives_it() {
+    // Point 3 raised to 1000 in the replay is the instance's: Load into Project loads nothing of it (the family is as it was),
+    // so the document still has it unsaved, and Load into Project and Close, chosen in the question closing asks too, leaves
+    // it open and says what saves it. Applied, nothing is unsaved and it closes.
+    let (mut h, id) = a_replay();
+    assert!(!unsaved(&h), "a replay is no change");
+    raise(&mut h, 1000.);
+    assert!(unsaved(&h));
+    press(&mut h, "Load into Project");
+    assert!(h.query_by_label("Overwrite the existing version").is_none(), "nothing of the family changed");
+    assert!(unsaved(&h), "loading the family saves nothing of the instance's");
+    let says = "Apply to Instance: the instance the family was opened on takes the test placement";
+    assert!(h.query_by_label(says).is_none());
+    press(&mut h, "Load into Project and Close");
+    assert!(h.state().active_family().is_some(), "still open: what was moved would be lost");
+    assert!(h.query_by_label(says).is_some(), "and it says what saves it");
+    let doc = h.state().active_doc().unwrap();
+    h.state_mut().ask_close_family(doc, crate::editor::tabs::Then::Nothing);
+    h.run();
+    let ask = h.get_by_label("Save changes to Adaptive panel?").rect().center().y;
+    let buttons: Vec<egui::Pos2> = h.get_all_by_label("Load into Project and Close").map(|n| n.rect().center()).collect();
+    let button = buttons.into_iter().find(|p| p.y > ask).expect("the question's");
+    click_at(&mut h, button);
+    h.run();
+    assert_eq!(h.state().active_doc(), Some(doc), "the question's Load into Project and Close neither");
+    assert_eq!(shown_at(&h, "p3")[2], 1000.);
+    press(&mut h, "Create");
+    press(&mut h, "Apply to Instance");
+    assert_eq!(point_of(&h, id, "p3"), Some([1200., 900., 1000.]), "the instance takes it");
+    assert!(!unsaved(&h));
+    press(&mut h, "Load into Project and Close");
+    assert!(h.state().active_family().is_none(), "nothing left to save: it closes");
+}
+
+#[test]
+fn a_family_saved_in_a_replay_leaves_what_was_moved_there_unsaved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = a_replay();
+    raise(&mut h, 1000.);
+    h.state_mut().favorites_path = Some(dir.path().join("favorites.json"));
+    press(&mut h, "Insert");
+    press(&mut h, "Add to Favorites");
+    assert!(unsaved(&h), "the Favorites keep the family, not where the instance's point is");
+}
+
+#[test]
+fn replay_instance_again_and_undo_past_a_replay_loaded_leave_nothing_unsaved() {
+    // Replay Instance pressed again puts the instance back as the project has it, and undone past a replay loaded as it was the
+    // document is as it was opened: the project has both.
+    let (mut h, _) = a_replay();
+    raise(&mut h, 1000.);
+    press(&mut h, "Replay Instance");
+    assert_eq!(shown_at(&h, "p3")[2], 740.);
+    assert!(!unsaved(&h), "replayed again");
+    press(&mut h, "Load into Project");
+    for _ in 0..3 {
+        h.state_mut().family_undo();
+        h.run();
+        h.run();
+    }
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_none()), "undone past the replay");
+    assert!(!unsaved(&h), "as it was opened");
+}
+
+#[test]
+fn a_test_placement_changed_before_a_replay_is_the_one_loaded() {
+    // The family's test placement edited in the document (point 3 to 600) before the copy is replayed is an edit of the family's
+    // as any other: Load into Project asks, and loads it.
+    let mut h = panel_on_a_test_placement();
+    let own = json!({"frames": {"3": {"origin": [1200, 900, 1000]}}});
+    let id = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own}));
+    h.state_mut().selection = vec![id];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    raise(&mut h, 600.);
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    assert_eq!(shown_at(&h, "p3")[2], 1000.);
+    assert!(unsaved(&h), "the edit made before the replay");
+    press(&mut h, "Load into Project");
+    press(&mut h, "Overwrite the existing version");
+    assert_eq!(test_frame(&h, "Adaptive panel"), Some([1200., 900., 600.]));
+    assert_eq!(point_of(&h, id, "p3"), Some([1200., 900., 1000.]), "the copy replayed keeps its frames");
+    assert!(!unsaved(&h));
+}
+
+/// `text` typed in Properties' Position, in the `n`th of its three fields.
+fn type_position(h: &mut Harness<BimApp>, n: usize, text: &str) {
+    h.get_by_label("Position").scroll_to_me();
+    h.run();
+    let label = h.get_by_label("Position").rect();
+    let mut fields: Vec<_> = h
+        .get_all_by_role(Role::SpinButton)
+        .filter(|f| (f.rect().center().y - label.center().y).abs() < 6. && f.rect().left() >= label.right())
+        .collect();
+    fields.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+    fields[n].focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text(text.into()));
+    h.run();
+    key(h, Key::Enter);
+}
+
+#[test]
+fn a_position_typed_while_an_instance_replays_moves_that_instance_alone() {
+    // Position in Properties, of a placement point and of a shape handle, is where the instance replayed has it, and what is
+    // typed there moves that instance's frame as a drag does: the family is as it was, and so is the other copy.
+    for (mut h, point) in [(panel_on_a_test_placement(), "p1"), (panel_with_a_handle(), "h")] {
+        let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+        let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0]}));
+        let family = h.state().session.model.families["Adaptive panel"].clone();
+        let second_at = point_of(&h, second, point);
+        h.state_mut().selection = vec![first];
+        h.state_mut().edit_family("Adaptive panel");
+        h.run();
+        press(&mut h, "Create");
+        press(&mut h, "Replay Instance");
+        if let Some(ed) = h.state_mut().active_family_mut() {
+            ed.modeller.selection = vec![point.into()];
+        }
+        h.run();
+        let from = shown_at(&h, point);
+        type_position(&mut h, 0, "350");
+        assert_eq!(shown_at(&h, point), [350., from[1], from[2]], "{point}: it moves on screen");
+        press(&mut h, "Create");
+        press(&mut h, "Apply to Instance");
+        assert!(h.query_by_label("Overwrite the existing version").is_none(), "{point}: nothing of the family changed");
+        assert_eq!(h.state().session.model.families["Adaptive panel"], family, "{point}");
+        assert_eq!(point_of(&h, second, point), second_at, "{point}: the other copy stays where it stood");
+        assert_eq!(point_of(&h, first, point), Some([350., from[1], from[2]]), "{point}: the copy replayed takes it");
+    }
+}
+
+#[test]
+fn a_replay_ended_with_its_instance_gone_leaves_none_of_its_parameters() {
+    // The panel as thick as an instance parameter, 60 in the family and 99 in the copy: replayed, deleted in the project and
+    // loaded, the document no longer shows the copy's 99.
+    let mut h = app("");
+    h.set_size(vec2(1800., 1000.));
+    let thickness = json!([{"name": "Thickness", "kind": "length", "value": 60, "instance": true}]);
+    let panel = bimcraft_core::adaptive::four_point_panel();
+    let family = json!({"name": "Adaptive panel", "parameters": thickness, "types": {"A": {}}, "adaptive": panel});
+    h.state_mut().session.execute("family", &family).unwrap();
+    let id = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "params": {"Thickness": 99}}));
+    h.state_mut().selection = vec![id];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    let shows = |h: &Harness<BimApp>| format!("{:?}", h.state().active_family().unwrap().values().get("Thickness"));
+    let own = shows(&h);
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    assert_ne!(shows(&h), own, "the copy's");
+    h.state_mut().selection.clear();
+    h.state_mut().session.execute("delete", &json!({"ids": [id]})).unwrap();
+    h.run();
+    press(&mut h, "Load into Project");
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_none()));
+    assert_eq!(shows(&h), own, "the family's again");
+}
+
+#[test]
+fn edit_family_on_another_instance_of_an_open_family_is_the_one_replay_instance_takes() {
+    let mut h = panel_on_a_test_placement();
+    let own = |z: f64| json!({"frames": {"3": {"origin": [1200, 900, z]}}});
+    let first = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own(1000.)}));
+    let second = placed(&mut h, json!({"family": "Adaptive panel", "at": [5000, 0], "adaptive": own(600.)}));
+    for (id, z) in [(first, 1000.), (second, 600.)] {
+        h.state_mut().selection = vec![id];
+        h.state_mut().edit_family("Adaptive panel");
+        h.run();
+        press(&mut h, "Create");
+        press(&mut h, "Replay Instance");
+        assert_eq!(shown_at(&h, "p3")[2], z);
+    }
+    assert_eq!(h.state().families.len(), 1, "one document");
+    assert!(!unsaved(&h));
+}
+
+/// `button` of the family document in front pressed, and the open project `seq` picked to load it into.
+fn load_into(h: &mut Harness<BimApp>, button: &str, seq: u64) {
+    press(h, button);
+    let ask = h.get_by_label("Load Adaptive panel into which project?").rect().center().y;
+    let name = h.state().open_project_list().into_iter().find(|p| p.0 == seq).unwrap().2;
+    let rows: Vec<egui::Pos2> = h.get_all_by_label(&name).map(|n| n.rect().center()).collect();
+    let row = rows.into_iter().find(|p| p.y > ask).expect("the project's button");
+    click_at(h, row);
+    h.run();
+}
+
+#[test]
+fn a_replay_ends_at_the_next_load_once_its_project_is_closed() {
+    // The project of the copy replayed closed, its family document stays: there is no instance to give the placement to, so
+    // loading ends the replay, and Load into Project and Close closes.
+    let (mut h, _) = a_replay();
+    raise(&mut h, 1000.);
+    let seq = h.state().project_seq;
+    let ctx = h.ctx.clone();
+    h.state_mut().close_project_uid(seq, &ctx);
+    h.run();
+    assert_ne!(h.state().project_seq, seq);
+    let doc = h.state().families[0].id;
+    h.state_mut().activate_doc(doc);
+    h.run();
+    press(&mut h, "Load into Project and Close");
+    assert!(h.state().families.is_empty(), "loaded and closed");
+    assert_eq!(test_frame(&h, "Adaptive panel"), Some([1200., 900., 740.]), "with the family's own test placement");
+}
+
+#[test]
+fn a_replay_goes_on_once_its_project_is_opened_again() {
+    // The project of the copy replayed closed and opened again is a new tab with the same instance: a load into another open
+    // project leaves the replay on, with what was moved in it.
+    let dir = tempfile::tempdir().unwrap();
+    let (home, beta) = (dir.path().join("Home.bimc"), dir.path().join("Beta.bimc"));
+    Session::new().execute("save", &json!({"path": beta})).unwrap();
+    let (mut h, id) = a_replay();
+    h.state_mut().session.execute("save", &json!({"path": home})).unwrap();
+    raise(&mut h, 1000.);
+    let (seq, doc) = (h.state().project_seq, h.state().families[0].id);
+    let ctx = h.ctx.clone();
+    h.state_mut().close_project_uid(seq, &ctx);
+    h.run();
+    assert!(h.state_mut().open_path(&home));
+    h.run();
+    let home = h.state().project_seq;
+    assert_ne!(home, seq, "a tab of its own");
+    assert!(h.state_mut().open_path(&beta));
+    h.run();
+    let beta = h.state().project_seq;
+    h.state_mut().activate_doc(doc);
+    h.run();
+    load_into(&mut h, "Load into Project and Close", beta);
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_some()) && unsaved(&h), "still open with what was moved");
+    press(&mut h, "Create");
+    load_into(&mut h, "Apply to Instance", home);
+    assert_eq!(point_of(&h, id, "p3"), Some([1200., 900., 1000.]), "the instance takes it");
+}
+
+#[test]
+fn what_a_load_was_refused_for_stays_said_when_it_ended_the_replay_too() {
+    let (mut h, id) = a_replay();
+    h.state_mut().selection.clear();
+    h.state_mut().session.execute("delete", &json!({"ids": [id]})).unwrap();
+    // A name of a space is none: a field takes no empty text typed.
+    type_into(&mut h, "Family name", " ");
+    press(&mut h, "Load into Project");
+    h.run();
+    h.run();
+    let ed = h.state().active_family().unwrap();
+    assert!(ed.replaying().is_none(), "the instance is gone");
+    assert_eq!(ed.problem(), Some("a family needs a name"));
+    h.state_mut().family_undo();
+    h.run();
+    h.run();
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_some()), "and undo has the replay back");
+}
+
+#[test]
+fn a_handle_deleted_in_a_replay_is_the_familys_change_and_no_move_of_the_instance() {
+    let mut h = panel_with_a_handle();
+    let own = json!({"handles": {"h": {"origin": [600, -900, 0]}}});
+    let id = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0], "adaptive": own}));
+    h.state_mut().selection = vec![id];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    press(&mut h, "Create");
+    press(&mut h, "Replay Instance");
+    assert_eq!(shown_at(&h, "h"), [600., -900., 0.]);
+    if let Some(d) = h.state_mut().active_family_mut().and_then(|ed| ed.adaptive.as_mut()) {
+        d.remove(&["h".to_string()]);
+    }
+    h.run();
+    assert!(unsaved(&h));
+    press(&mut h, "Load into Project");
+    press(&mut h, "Overwrite the existing version");
+    assert!(!unsaved(&h), "the family is loaded, and nothing of the instance's was moved");
+}
+
+#[test]
+fn a_family_loaded_into_another_open_project_still_replays_its_instance() {
+    // The copy replayed is in the first project, which is still open: the family loaded into the second, the document goes on
+    // replaying it, with what was moved there, and back in the first Apply to Instance gives it.
+    let dir = tempfile::tempdir().unwrap();
+    let beta = dir.path().join("Beta.bimc");
+    Session::new().execute("save", &json!({"path": beta})).unwrap();
+    let (mut h, id) = a_replay();
+    let home = h.state().project_seq;
+    raise(&mut h, 1000.);
+    let doc = h.state().sheet;
+    assert!(h.state_mut().open_path(&beta));
+    h.run();
+    h.state_mut().open_sheet(doc);
+    h.run();
+    let beta = h.state().open_project_list().into_iter().map(|p| p.0).find(|seq| *seq != home).unwrap();
+    load_into(&mut h, "Load into Project", beta);
+    assert_eq!(h.state().project_seq, beta);
+    assert_eq!(test_frame(&h, "Adaptive panel"), Some([1200., 900., 740.]), "the other project takes the family's own");
+    assert_eq!(shown_at(&h, "p3")[2], 1000., "the document still shows the replay");
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_some()) && unsaved(&h));
+    // Edit Family there on an instance of its own makes that the next replayed, and leaves this replay the first project's.
+    let other = placed(&mut h, json!({"family": "Adaptive panel", "at": [0, 0]}));
+    h.state_mut().selection = vec![other];
+    h.state_mut().edit_family("Adaptive panel");
+    h.run();
+    load_into(&mut h, "Load into Project and Close", beta);
+    assert!(h.state().active_family().is_some_and(|ed| ed.replaying().is_some()) && unsaved(&h), "still open with what was moved");
+    press(&mut h, "Create");
+    load_into(&mut h, "Apply to Instance", home);
+    assert_eq!(h.state().project_seq, home);
+    assert_eq!(point_of(&h, id, "p3"), Some([1200., 900., 1000.]), "back in its project, the instance takes it");
+    assert!(!unsaved(&h));
+}
+
 #[test]
 fn a_point_drawn_on_the_placement_plane_chosen_lies_on_it_as_in_revit() {
     let mut h = modelling();

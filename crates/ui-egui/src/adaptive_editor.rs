@@ -153,12 +153,13 @@ fn host(kind: &str) -> Value {
     }
 }
 /// Every element of the family, with its properties, and the test placement; Associate Family Parameter, when an "=" of one
-/// of them was pressed.
+/// of them was pressed. With `replaying`, an instance's placement is what's shown ([`placed_node_properties`]).
 pub(crate) fn show(
     ui: &mut Ui,
     definition: &mut Option<Definition>,
     values: &BTreeMap<String, Val>,
     params: &[(String, Holds)],
+    replaying: bool,
 ) -> Option<Associating> {
     if definition.is_none() {
         ui.label(t("An adaptive family's points are placed where each instance is clicked, as Revit's Generic Model Adaptive."));
@@ -190,10 +191,11 @@ pub(crate) fn show(
         }
     });
     let mut remove = None;
-    for (i, node) in d.nodes.iter_mut().enumerate() {
-        ui.push_id(node.id.clone(), |ui| {
-            egui::CollapsingHeader::new(format!("{} - {}", node.id, node.name)).show(ui, |ui| {
-                let (deleted, a) = node_properties(ui, node, values, params);
+    for i in 0..d.nodes.len() {
+        let Some((id, title)) = d.nodes.get(i).map(|n| (n.id.clone(), format!("{} - {}", n.id, n.name))) else { continue };
+        ui.push_id(id.clone(), |ui| {
+            egui::CollapsingHeader::new(title).show(ui, |ui| {
+                let (deleted, a) = placed_node_properties(ui, d, &id, values, params, replaying);
                 if deleted {
                     remove = Some(i);
                 }
@@ -812,14 +814,36 @@ fn formula(e: &Expr) -> Option<&str> {
     }
 }
 
+/// [`node_properties`] of element `id` of `d`. While the document replays an instance, a placement point's or a shape handle's
+/// Position is where that instance has it, and what is typed there moves the instance's frame, never the family's own, as a
+/// drag does (`Definition::hold_in_placement`).
+pub(crate) fn placed_node_properties(
+    ui: &mut Ui,
+    d: &mut Definition,
+    id: &str,
+    values: &BTreeMap<String, Val>,
+    params: &[(String, Holds)],
+    replaying: bool,
+) -> (bool, Option<Associating>) {
+    let stands = if replaying { d.frame_in_placement(id, &d.evaluate(values, &d.preview)) } else { None };
+    let mut placed = stands;
+    let Some(node) = d.nodes.iter_mut().find(|n| n.id == id) else { return (false, None) };
+    let done = node_properties(ui, node, values, params, placed.as_mut());
+    if let Some(frame) = placed.filter(|_| placed != stands) {
+        d.set_in_placement(id, frame);
+    }
+    done
+}
+
 /// One element's properties: its name, its relationship and what that takes (a point's offsets and rotations each with Revit's
-/// "=" to tie it to one of `params`), and a form's appearance. Whether Delete was pressed, and Associate Family Parameter when
-/// an "=" was.
-pub(crate) fn node_properties(
+/// "=" to tie it to one of `params`), and a form's appearance; Position is `placed`'s where there is one, else the family's.
+/// Whether Delete was pressed, and Associate Family Parameter when an "=" was.
+fn node_properties(
     ui: &mut Ui,
     node: &mut adaptive::Node,
     values: &BTreeMap<String, Val>,
     params: &[(String, Holds)],
+    placed: Option<&mut Frame>,
 ) -> (bool, Option<Associating>) {
     let mut delete = false;
     let mut asked = None;
@@ -854,8 +878,10 @@ pub(crate) fn node_properties(
         if let Ok(mut typed) = serde_json::from_value::<Operation>(v.clone()) {
             if let Operation::Point { host, transform: t } = &mut typed {
                 // A point on the work plane, adaptive or not, has the family's axes, as in Revit: only where it is.
-                if let Host::Adaptive { frame: f, .. } | Host::Handle { frame: f, .. } | Host::World { frame: f, .. } = host {
-                    position(ui, f);
+                match (host, placed) {
+                    (Host::Adaptive { .. } | Host::Handle { .. }, Some(f)) => position(ui, f),
+                    (Host::Adaptive { frame: f, .. } | Host::Handle { frame: f, .. } | Host::World { frame: f, .. }, _) => position(ui, f),
+                    _ => {}
                 }
                 let rows = [
                     (Field::Offset(0), msg!("OffsetX (mm)"), Holds::Length),

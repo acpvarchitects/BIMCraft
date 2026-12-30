@@ -131,10 +131,9 @@ pub(crate) struct State {
     pub(super) dialog_saved: Option<Draft>,
     /// What Load into Project was refused for: said until the draft changes.
     pub(super) refused: Option<String>,
-    /// The draft as it was opened, last saved to a file or the Favorites, or last loaded into the project: any other has
-    /// unsaved changes, but for the one Replay Instance made of it (`replayed`).
+    /// The draft as it was opened, last saved to a file or the Favorites, or last loaded into the project, as the family's own
+    /// ([`FamilyEditor::family_draft`]): any other has unsaved changes.
     clean: Option<Draft>,
-    replayed: Option<Draft>,
     /// Revit's Preview Visibility: the preview shows the family as placed, the forms its type hides left out, rather than
     /// ghosted. The view's own: no part of the draft, so neither saved nor a step of its history.
     pub(super) preview_visibility: bool,
@@ -149,8 +148,24 @@ pub(crate) struct State {
     category_shown: bool,
 }
 
+impl State {
+    /// A step done from the draft `before`, which Undo goes back to.
+    fn step(&mut self, before: Draft) {
+        self.revision = self.revision.wrapping_add(1);
+        if self.undo.len() >= STEPS {
+            self.undo.remove(0);
+        }
+        self.undo.push(before);
+        self.redo.clear();
+    }
+}
+
 /// The most steps the document's history keeps.
 const STEPS: usize = 100;
+
+/// What Apply to Instance does: its button's tip, and what Load into Project and Close says when it leaves the document open
+/// because only that saves what was moved in a replay.
+pub(super) const APPLY: &str = msg!("Apply to Instance: the instance the family was opened on takes the test placement");
 
 /// What a step of the document's history holds: what is typed (even when it doesn't build yet) and the adaptive definition.
 #[derive(Clone, PartialEq)]
@@ -169,7 +184,7 @@ pub(super) struct Draft {
     picked: usize,
     /// The instance replayed, with its instance parameters: undone past Replay Instance, the document no longer replays it, so
     /// Apply to Instance never gives it the test placement that undo brought back.
-    replay: Option<bimcraft_core::ids::Guid>,
+    replay: Option<super::Replay>,
     preview_params: BTreeMap<String, Value>,
     /// Its reference planes: drawn and moved in its plans and elevations.
     planes: Vec<RefPlane>,
@@ -213,7 +228,7 @@ impl Draft {
             connectors: ed.connectors.clone(),
             adaptive: ed.adaptive.clone(),
             picked: ed.picked,
-            replay: ed.replay,
+            replay: ed.replay.clone(),
             preview_params: ed.preview_params.clone(),
             planes: ed.planes.clone(),
             lines: ed.lines.clone(),
@@ -422,20 +437,37 @@ impl FamilyEditor {
         Draft::of(self)
     }
 
+    /// What a load did to the draft, a step of its history now: the next frame then finds nothing changed, and what the load was
+    /// refused for stays said.
+    pub(super) fn step_now(&mut self) {
+        let now = Draft::of(self);
+        if let Some(mark) = self.document.mark.take().filter(|mark| *mark != now) {
+            self.document.step(mark);
+        }
+        self.document.mark = Some(now);
+    }
+
     /// The draft made `d` again, as Undo makes a step: what a refused drag puts back.
     pub(super) fn put_back(&mut self, d: Draft) {
         d.restore(self);
     }
 
-    /// The draft `d` was saved or loaded into the project: changes are counted from it.
-    pub(super) fn saved_as(&mut self, d: Draft) {
-        self.document.clean = Some(d);
-        self.document.replayed = None;
+    /// The draft as saving or loading takes it, for `saved_as`: while an instance replays, with the family's own test placement,
+    /// type and parameters, what the document shows of them being the instance's.
+    pub(super) fn family_draft(&self) -> Draft {
+        let mut draft = Draft::of(self);
+        if let Some(r) = draft.replay.take() {
+            if let (Some(own), Some(d)) = (self.own_placement(), draft.adaptive.as_mut()) {
+                d.preview = own;
+            }
+            (draft.picked, draft.preview_params) = (r.picked, r.params);
+        }
+        draft
     }
 
-    /// Replay Instance done on a draft without unsaved changes (`clean`): what it shows is the instance's, not a change to save.
-    pub(super) fn replayed(&mut self, clean: bool) {
-        self.document.replayed = clean.then(|| Draft::of(self));
+    /// The draft `d` ([`FamilyEditor::family_draft`]) was saved or loaded into the project: changes are counted from it.
+    pub(super) fn saved_as(&mut self, d: Draft) {
+        self.document.clean = Some(d);
     }
 
     /// Whether Preview Visibility is on: the preview shows the family as placed.
@@ -443,12 +475,10 @@ impl FamilyEditor {
         self.document.preview_visibility
     }
 
-    /// Whether the draft has changes not saved or loaded into the project since it was opened.
+    /// Whether the draft has changes not saved or loaded into the project since it was opened, of the family's or, while an
+    /// instance replays, of that instance's placement ([`FamilyEditor::unapplied`]).
     pub(crate) fn unsaved(&self) -> bool {
-        self.document.clean.as_ref().is_some_and(|clean| {
-            let now = Draft::of(self);
-            *clean != now && self.document.replayed.as_ref() != Some(&now)
-        })
+        self.document.clean.as_ref().is_some_and(|clean| *clean != self.family_draft() || self.unapplied())
     }
 
     /// Whether a dialog of the document's is open: Family Types, Family Category and Parameters, or an association.
@@ -522,15 +552,10 @@ impl FamilyEditor {
             return;
         }
         if mark != now {
-            self.document.revision = self.document.revision.wrapping_add(1);
             ctx.request_repaint();
             // What was refused is no longer what is there.
             self.document.refused = None;
-            if self.document.undo.len() >= STEPS {
-                self.document.undo.remove(0);
-            }
-            self.document.undo.push(mark);
-            self.document.redo.clear();
+            self.document.step(mark);
         }
         self.document.mark = Some(now);
     }
@@ -1680,11 +1705,8 @@ impl BimApp {
             if ui.add_enabled_ui(sources, |ui| big_button(ui, Icon::PickFaces, msg!("Capture Placement"), false, tip)).inner.clicked() {
                 ed.ask.capture = true;
             }
-            if ed.replaying().is_some() {
-                let tip = msg!("Apply to Instance: the instance the family was opened on takes the test placement");
-                if big_button(ui, Icon::Check, msg!("Apply to Instance"), false, tip).clicked() {
-                    ed.ask.apply_placement = true;
-                }
+            if ed.replaying().is_some() && big_button(ui, Icon::Check, msg!("Apply to Instance"), false, APPLY).clicked() {
+                ed.ask.apply_placement = true;
             }
             let tip = msg!("Place Instance: a new instance of the family on the test placement, in the project");
             if big_button(ui, Icon::Component, msg!("Place Instance"), false, tip).clicked() {
@@ -1693,10 +1715,7 @@ impl BimApp {
         });
         if replay {
             let model = Arc::clone(&self.session.model);
-            let clean = !ed.unsaved();
-            if ed.replay_from(&model) {
-                ed.replayed(clean);
-            }
+            ed.replay_from(&model);
         }
     }
 
@@ -1978,7 +1997,7 @@ impl BimApp {
             ui.add_space(6.0);
             if selected.is_empty() {
                 identity(ui, &mut ed.name, &category);
-                if let Some(id) = ed.replay.and_then(|guid| self.session.model.elements.id(guid)) {
+                if let Some(id) = ed.replaying().and_then(|guid| self.session.model.elements.id(guid)) {
                     ui.label(
                         RichText::new(tf("Replaying instance {} with its exact parameters and placement", &[&id.to_string()]))
                             .color(pal().muted),
@@ -1987,6 +2006,7 @@ impl BimApp {
                 other(ui, &mut ed, self.session.model.units);
             }
         }
+        let replaying = ed.replaying().is_some();
         if let Some(d) = ed.adaptive.as_mut() {
             let mut delete = Vec::new();
             for id in &selected {
@@ -1995,14 +2015,15 @@ impl BimApp {
                     if let Some(a) = crate::adaptive_editor::point_properties(ui, d, planes, id, &values, &params) {
                         ed.associating = Some(a);
                     }
-                    if let Some(node) = d.nodes.iter_mut().find(|n| &n.id == id) {
+                    if d.nodes.iter().any(|n| &n.id == id) {
                         let open = ui.ctx().data(|w| w.get_temp::<bool>(UiId::unique("family-relationship"))).unwrap_or(true);
                         if group_header(ui, t("Relationship"), open) {
                             ui.ctx().data_mut(|w| w.insert_temp(UiId::unique("family-relationship"), !open));
                         }
                         if open {
                             Frame::new().inner_margin(Margin { left: 8, right: 4, top: 4, bottom: 4 }).show(ui, |ui| {
-                                let (deleted, asked) = crate::adaptive_editor::node_properties(ui, node, &values, &params);
+                                let (deleted, asked) =
+                                    crate::adaptive_editor::placed_node_properties(ui, d, id, &values, &params, replaying);
                                 if deleted {
                                     delete.push(id.clone());
                                 }
@@ -2025,7 +2046,9 @@ impl BimApp {
             ui.label(RichText::new(p).color(pal().error));
         }
         if let Some(a) = ui
-            .collapsing(t("All elements and the test placement"), |ui| crate::adaptive_editor::show(ui, &mut ed.adaptive, &values, &params))
+            .collapsing(t("All elements and the test placement"), |ui| {
+                crate::adaptive_editor::show(ui, &mut ed.adaptive, &values, &params, replaying)
+            })
             .body_returned
             .flatten()
         {
