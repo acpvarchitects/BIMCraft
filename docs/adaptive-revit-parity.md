@@ -283,7 +283,7 @@ Status: **same** as Revit; **differs** (we have it, but not as Revit has it); **
 | Draw on Work Plane / Draw on Face | Point on the plane, or on a line | differs |
 | 3D Snapping, Chain | Line clicks points | differs |
 | Model / Reference lines, Is Reference Line | one kind of line | missing |
-| Spline Through Points | in the Draw gallery: points clicked (one placed where the work plane is clicked), Enter finishes it, the first point again closes it; also on the points selected; beside Line, Polyline and Bezier (Bezier is ours) | differs: closing on the first point is ours, to check against Revit |
+| Spline Through Points | in the Draw gallery: points clicked (one placed where the work plane is clicked), Enter finishes it, the first point again closes it; also on the points selected; beside Line, Polyline and Bezier (Bezier is ours) | the same curve (measured in Revit 2024, 2026-12-30); differs: closing on the first point is ours, to check against Revit |
 | Rectangle, Inscribed Polygon (the Draw gallery) | the project's tools: a reference point at each corner and a line from each corner to the next, one closed loop; on a point's plane the corners are hosted on it | to check against Revit |
 
 ### 2.2 Points

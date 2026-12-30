@@ -106,13 +106,13 @@ impl Evaluation {
                     {
                         samples.push(first);
                     }
-                    let segments = samples.windows(2);
-                    let count = segments.len() as f64;
-                    let nearest = segments
+                    let marks = curve.marks();
+                    let nearest = samples
+                        .windows(2)
                         .enumerate()
                         .filter_map(|(i, segment)| {
                             let (fraction, distance) = on_segment(xy(segment[0])?, xy(segment[1])?, at);
-                            (distance <= REACH).then_some((distance, (i as f64 + fraction) / count))
+                            (distance <= REACH).then_some((distance, super::Curve::drawn_at(&marks, i, fraction)))
                         })
                         .min_by(|a, b| a.0.total_cmp(&b.0));
                     if let Some((distance, parameter)) = nearest {
@@ -981,9 +981,10 @@ impl Definition {
                     return Err("The host line did not evaluate".into());
                 };
                 // The nearest of a fine run of places along it.
+                let walk = c.walk();
                 let t = (0..=512)
                     .map(|i| i as f64 / 512.)
-                    .min_by(|a, b| norm(sub(c.point(*a), to)).total_cmp(&norm(sub(c.point(*b), to))))
+                    .min_by(|a, b| norm(sub(walk.point(*a), to)).total_cmp(&norm(sub(walk.point(*b), to))))
                     .unwrap_or(0.);
                 *location = CurveLocation { measurement: Measurement::NormalizedCurveParameter, value: Expr::Number(t), from_end: false };
             }

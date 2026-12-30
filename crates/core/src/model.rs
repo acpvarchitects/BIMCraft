@@ -312,6 +312,9 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// A file of 20 needs no step: it holds none of them.
 /// 21 also: an adaptive family's circles, arcs and ellipses (`circle`, `arc`, `ellipse`). A 21 reader from before them refuses
 /// a family holding one with a serde error. A file of 20 needs no step: it holds none.
+/// Without a change to what is written: since 2026-12-30 an adaptive family's loft through three profiles or more runs smooth
+/// from one to the next whatever lines they are, as Revit's, where one of straight lines ran straight. A family saved before
+/// opens in the new shape, and a point hosted on such a loft's mesh must be hosted again.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
