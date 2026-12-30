@@ -132,6 +132,9 @@ fn operation(kind: &str) -> Value {
         "polyline" => json!({"kind":"polyline","points":["p1","p2","p3","p4"],"closed":true}),
         "bezier" => json!({"kind":"bezier","points":["p1","p2","p3","p4"]}),
         "spline" => json!({"kind":"spline","points":["p1","p2","p3"],"closed":false}),
+        "circle" => json!({"kind":"circle","centre":"p1","plane":"xy","radius":100}),
+        "arc" => json!({"kind":"arc","start":"p1","through":"p2","end":"p3"}),
+        "ellipse" => json!({"kind":"ellipse","centre":"p1","plane":"xy","radii":[200,100],"rotation":0}),
         "sweep" => json!({"kind":"sweep","path":"outline","profile":"profile"}),
         "patch" => json!({"kind":"patch","chain":"outline"}),
         "extrude" => json!({"kind":"extrude","chain":"outline","distance":100,"direction":null}),
@@ -206,8 +209,14 @@ pub(crate) fn show(
                 if deleted {
                     remove = Some(i);
                 }
-                if a.is_some() {
-                    asked = a;
+                // Properties has these rows for the one selected; one that can't be drawn can't be selected in the view, so it is
+                // mended here.
+                let mut sizes = None;
+                if matches!(node.operation, Operation::Circle { .. } | Operation::Ellipse { .. }) {
+                    egui::Grid::new("sizes").num_columns(2).show(ui, |ui| sizes = size_rows(ui, node, values, params));
+                }
+                if let Some(a) = a.or(sizes) {
+                    asked = Some(a);
                 }
             });
         });
@@ -365,6 +374,12 @@ pub(crate) enum Field {
     Visible,
     /// What a form is made of.
     Material,
+    /// A circle's radius, mm.
+    Radius,
+    /// One of an ellipse's two radii, mm: along its X, or its Y.
+    Radii(usize),
+    /// How an ellipse is turned in its plane, degrees.
+    Turn,
     /// A row of a form of a family's own (one that isn't adaptive), its place among the family's forms the `id`.
     Form(Slot),
     /// A row of a symbol of a family's own, its place among the family's symbols the `id`.
@@ -473,6 +488,9 @@ fn expr_mut(node: &mut adaptive::Node, field: Field) -> Option<&mut Expr> {
         (Field::Rotation(i), Operation::Point { transform, .. }) => transform.rotation.get_mut(i),
         (Field::Along, Operation::Point { host: Host::Curve { location, .. }, .. }) => Some(&mut location.value),
         (Field::Along, Operation::Point { host: Host::Edge { parameter, .. }, .. }) => Some(parameter),
+        (Field::Radius, Operation::Circle { radius, .. }) => Some(radius),
+        (Field::Radii(i), Operation::Ellipse { radii, .. }) => radii.get_mut(i),
+        (Field::Turn, Operation::Ellipse { rotation, .. }) => Some(rotation),
         (Field::Visible, _) => Some(node.appearance.visible.get_or_insert(Expr::Number(if shown { 1. } else { 0. }))),
         _ => None,
     }
@@ -593,11 +611,38 @@ fn measured(m: adaptive::Measurement) -> (&'static str, Holds) {
     }
 }
 
+/// The rows of a circle's radius, or of an ellipse's two and how it is turned; none for anything else. Associate Family
+/// Parameter, when an "=" was pressed.
+fn size_rows(ui: &mut Ui, node: &mut adaptive::Node, values: &BTreeMap<String, Val>, params: &[(String, Holds)]) -> Option<Associating> {
+    // An ellipse's two radii are told apart by the axis each lies along.
+    let radius = |axis: &str| format!("{} {axis}", t("Radius"));
+    let rows = match &node.operation {
+        Operation::Circle { .. } => vec![(Field::Radius, msg!("Radius").to_string(), Holds::Length)],
+        Operation::Ellipse { .. } => vec![
+            (Field::Radii(0), radius("X"), Holds::Length),
+            (Field::Radii(1), radius("Y"), Holds::Length),
+            (Field::Turn, msg!("Rotation").to_string(), Holds::Angle),
+        ],
+        _ => Vec::new(),
+    };
+    let id = node.id.clone();
+    let mut asked = None;
+    for (field, label, kind) in rows {
+        if let Some(e) = expr_mut(node, field)
+            && number_row(ui, &label, e, values, true)
+        {
+            asked = Some(associating(&id, field, kind, &label, formula(e), params));
+        }
+    }
+    asked
+}
+
 /// An element's properties as Revit's palette groups them, each number, Yes/No and material with Revit's "=" to tie it to one
 /// of the family's `params`. A point: Constraints (its Work Plane, where it is along its line, and how it is turned as `values`
 /// evaluate it on `project`, the axes the document takes for the project's; its offsets and rotations are in its relationship,
 /// `node_properties`), Adaptive Component (Point, Number, Show Placement Number, Orients to, Constrained), Graphics (Show
-/// Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data.
+/// Reference Planes, Visible) and Identity Data (Name). A form: Materials and Finishes, Graphics, Identity Data. A circle or an ellipse: Dimensions (its radii, and
+/// how an ellipse is turned).
 /// Associate Family Parameter, when an "=" was pressed.
 pub(crate) fn point_properties(
     ui: &mut Ui,
@@ -633,6 +678,12 @@ pub(crate) fn point_properties(
             ui.label(t(if node.appearance.void { "Void" } else { "Solid" }));
             ui.end_row();
         });
+        return asked;
+    }
+    if let Some(node) =
+        d.nodes.iter_mut().find(|n| n.id == id && matches!(n.operation, Operation::Circle { .. } | Operation::Ellipse { .. }))
+    {
+        group(ui, msg!("Dimensions"), |ui| asked = size_rows(ui, node, values, params));
         return asked;
     }
     let kind = d.point_type(id)?;
@@ -747,8 +798,11 @@ pub(crate) struct Shared {
 }
 
 /// The rows of an element several selected share, as paths into its JSON.
-const SHARED: [&[&str]; 6] = [
+const SHARED: [&[&str]; 9] = [
     &["operation", "transform"],
+    &["operation", "radius"],
+    &["operation", "radii"],
+    &["operation", "rotation"],
     &["operation", "host", "orients"],
     &["operation", "host", "constrained"],
     &["operation", "host", "location"],
@@ -1043,7 +1097,7 @@ pub(crate) fn node_properties(
         ui,
         "Operation",
         &mut kind,
-        &["point", "line", "polyline", "bezier", "spline", "intersection", "patch", "extrude", "loft", "sweep"],
+        &["point", "line", "polyline", "bezier", "spline", "circle", "arc", "ellipse", "intersection", "patch", "extrude", "loft", "sweep"],
     );
     if kind != before {
         v = operation(&kind);
@@ -1108,8 +1162,13 @@ pub(crate) fn node_properties(
             }
         }
     }
+    // A circle's and an ellipse's sizes are Properties' rows (point_properties), not raw values here.
+    let mut sizes = Vec::new();
     if let Some(map) = v.as_object_mut() {
         map.remove("kind");
+        if kind == "circle" || kind == "ellipse" {
+            sizes.extend(["radius", "radii", "rotation"].into_iter().filter_map(|key| Some((key, map.remove(key)?))));
+        }
     }
     // Keep discriminator visible through the selectors, not an unrestricted duplicate field.
     properties(ui, "properties", &mut v);
@@ -1122,6 +1181,9 @@ pub(crate) fn node_properties(
     }
     if let Some(transform) = transform {
         v["transform"] = transform;
+    }
+    for (key, value) in sizes {
+        v[key] = value;
     }
     match serde_json::from_value(v) {
         Ok(op) => node.operation = op,

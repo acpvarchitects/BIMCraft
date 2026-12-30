@@ -264,6 +264,16 @@ impl Evaluation {
     }
 }
 
+/// Whose axes a point has while elements are rotated ([`Definition::rotate_elements`]).
+enum AxesOf {
+    /// Those of this point, one of the elements, on a work plane or adaptive: Rotate moves it and leaves its axes.
+    Own(String),
+    /// Those of a line or a form that is rotated, so they turn with it.
+    Turning,
+    /// Those of something that isn't rotated.
+    Still,
+}
+
 impl Definition {
     /// An id no node has: `stem` and the first free number.
     pub fn fresh_id(&self, stem: &str) -> String {
@@ -271,7 +281,7 @@ impl Definition {
         (1..).map(|n| format!("{stem}{n}")).find(|id| !taken.contains(id.as_str())).unwrap_or_else(|| stem.to_string())
     }
 
-    fn push(&mut self, stem: &str, name: &str, operation: Operation) -> String {
+    pub(super) fn push(&mut self, stem: &str, name: &str, operation: Operation) -> String {
         let id = self.fresh_id(stem);
         self.nodes.push(Node { id: id.clone(), name: name.into(), operation, appearance: Appearance::default() });
         id
@@ -326,13 +336,7 @@ impl Definition {
 
     /// A reference point hosted on curve `curve` at normalized parameter `t`, oriented along it; its id.
     pub fn add_hosted_point(&mut self, curve: &str, t: f64) -> Result<String, String> {
-        if !self.nodes.iter().any(|n| {
-            n.id == curve
-                && matches!(
-                    n.operation,
-                    Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. }
-                )
-        }) {
+        if !self.is_curve(curve) {
             return Err(format!("`{curve}` is not a line"));
         }
         let location =
@@ -597,14 +601,7 @@ impl Definition {
 
     /// Revit's Sweep with a loaded profile: profile `profile` carried along line `path`; its id.
     pub fn add_sweep(&mut self, path: &str, profile: &str, void: bool) -> Result<String, String> {
-        let line = |n: &&Node| {
-            n.id == path
-                && matches!(
-                    n.operation,
-                    Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. }
-                )
-        };
-        if !self.nodes.iter().any(|n| line(&n)) {
+        if !self.is_curve(path) {
             return Err(format!("`{path}` is not a line, for the sweep's path"));
         }
         if !self.profiles.iter().any(|p| p.name == profile) {
@@ -759,15 +756,9 @@ impl Definition {
         }
     }
 
-    /// Whether `id` is a curve a form can be made of: a line, a polyline, a spline or a Bezier.
+    /// Whether `id` is a curve a form can be made of ([`Node::is_curve`]).
     fn is_curve(&self, id: &str) -> bool {
-        self.nodes.iter().any(|n| {
-            n.id == id
-                && matches!(
-                    n.operation,
-                    Operation::Line { .. } | Operation::Polyline { .. } | Operation::Bezier { .. } | Operation::Spline { .. }
-                )
-        })
+        self.nodes.iter().any(|n| n.id == id && n.is_curve())
     }
 
     /// The definition evaluated where the family has its points (its test placement) with parameter `values` and the project's
@@ -1085,7 +1076,92 @@ impl Definition {
             let turned = add(add(mul(v, cos), mul(kv, sin)), mul(k, dot(k, v) * (1. - cos)));
             self.move_point(&id, evaluation, add(centre, turned))?;
         }
+        // A point moved keeps its axes, so a circle or an ellipse about one doesn't turn with it. Where it lies square to the
+        // axis only an ellipse shows it, and its own rotation turns it; elsewhere the axes of the point it stands on turn.
+        let mut turned: BTreeSet<String> = BTreeSet::new();
+        let mut flat: Vec<(String, AxesOf, f64)> = Vec::new();
+        for n in self.nodes.iter().filter(|n| taken.contains(&n.id)) {
+            let (Operation::Circle { centre, plane, .. } | Operation::Ellipse { centre, plane, .. }) = &n.operation else { continue };
+            let Some(Evaluated::Point { frame }) = evaluation.values.get(centre.as_str()) else { continue };
+            let along = dot(super::plane_of(*frame, *plane).z, k);
+            match self.axes_of(centre, &taken) {
+                AxesOf::Turning => {}
+                on if along.abs() >= 1. - 1e-9 => {
+                    if matches!(n.operation, Operation::Ellipse { .. }) {
+                        flat.push((n.id.clone(), on, along.signum()));
+                    }
+                }
+                AxesOf::Own(id) => {
+                    turned.insert(id);
+                }
+                AxesOf::Still => {
+                    return Err(format!(
+                        "`{}` stands in a plane of what its centre is on, which isn't turned with it: select that too",
+                        n.name
+                    ));
+                }
+            }
+        }
+        let about = |v: P3| add(add(mul(v, cos), mul(crate::view3d::cross(k, v), sin)), mul(k, dot(k, v) * (1. - cos)));
+        for id in &turned {
+            self.turn_axes(id, evaluation, &about);
+        }
+        for (id, on, way) in flat {
+            // Its point's axes were turned for another curve on it: it has turned with them.
+            if matches!(&on, AxesOf::Own(point) if turned.contains(point)) {
+                continue;
+            }
+            let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) else { continue };
+            let Operation::Ellipse { rotation, .. } = &mut n.operation else { continue };
+            match rotation {
+                Expr::Number(r) => *r = (*r + degrees * way) % 360.,
+                Expr::Formula(_) => return Err("A rotation driven by a formula turns with its parameter".into()),
+            }
+        }
         Ok(())
+    }
+
+    /// Whose axes point `id` has while `taken` is rotated: down through the points it is hosted on, those of the one that holds
+    /// its own, or of the line or the form that one is on.
+    fn axes_of(&self, id: &str, taken: &BTreeSet<String>) -> AxesOf {
+        let mut at = id.to_string();
+        // Hosts don't go round in a family that evaluated; the count is for one that didn't.
+        for _ in 0..self.nodes.len() {
+            let Some(Operation::Point { host, .. }) = self.nodes.iter().find(|n| n.id == at).map(|n| &n.operation) else { break };
+            at = match host {
+                Host::World { .. } | Host::Adaptive { .. } | Host::Handle { .. } => {
+                    return if taken.contains(&at) { AxesOf::Own(at) } else { AxesOf::Still };
+                }
+                Host::Frame { point } | Host::Plane { point, .. } => point.clone(),
+                Host::Curve { curve: on, .. }
+                | Host::Face { form: on, .. }
+                | Host::Edge { form: on, .. }
+                | Host::Vertex { form: on, .. } => {
+                    return if taken.contains(on) { AxesOf::Turning } else { AxesOf::Still };
+                }
+            };
+        }
+        AxesOf::Still
+    }
+
+    /// The axes of point `id`, on a work plane or adaptive, each turned by `about`: the test placement's, when that has its own.
+    fn turn_axes(&mut self, id: &str, evaluation: &Evaluation, about: &dyn Fn(P3) -> P3) {
+        let instance = evaluation.instance;
+        let turn = |f: &mut Frame, inside: bool| {
+            for axis in [&mut f.x, &mut f.y, &mut f.z] {
+                *axis = if inside { instance.inverse_vector(about(instance.vector(*axis))) } else { about(*axis) };
+            }
+        };
+        let Some(Operation::Point { host, .. }) = self.nodes.iter_mut().find(|n| n.id == id).map(|n| &mut n.operation) else { return };
+        match host {
+            Host::World { frame, .. } => turn(frame, false),
+            Host::Adaptive { number, frame, .. } => turn(self.preview.frames.get_mut(number).unwrap_or(frame), false),
+            Host::Handle { frame, .. } => match self.preview.handles.get_mut(id) {
+                Some(f) => turn(f, false),
+                None => turn(frame, true),
+            },
+            _ => {}
+        }
     }
 
     /// `ids`, with what they are built on and the points on the lines and forms among them, copied and the copies
@@ -1151,6 +1227,8 @@ impl Definition {
                 }
                 Operation::Polyline { points, .. } | Operation::Spline { points, .. } => points.iter_mut().for_each(rename),
                 Operation::Bezier { points } => points.iter_mut().for_each(rename),
+                Operation::Circle { centre, .. } | Operation::Ellipse { centre, .. } => rename(centre),
+                Operation::Arc { start, through, end } => [start, through, end].into_iter().for_each(rename),
                 Operation::Patch { chain } | Operation::Extrude { chain, .. } => chain.0.iter_mut().for_each(rename),
                 Operation::Sweep { path, section, .. } => {
                     path.0.iter_mut().chain(section.iter_mut().flat_map(|s| s.0.iter_mut())).for_each(rename)

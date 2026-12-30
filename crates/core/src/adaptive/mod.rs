@@ -6,6 +6,10 @@ pub(crate) mod blend_tests;
 pub mod chain;
 #[cfg(test)]
 mod chain_tests;
+mod conic;
+pub use conic::Conic;
+#[cfg(test)]
+mod conic_tests;
 mod draw;
 #[cfg(test)]
 mod draw_tests;
@@ -362,6 +366,29 @@ pub enum Operation {
         #[serde(default)]
         closed: bool,
     },
+    /// A circle about point `centre`, in plane `plane` of it, as Revit's Circle ([`conic`]).
+    Circle {
+        centre: String,
+        #[serde(default)]
+        plane: Plane,
+        radius: Expr,
+    },
+    /// An arc from point `start` through point `through` to point `end`, as Revit's Center-ends Arc leaves one.
+    Arc {
+        start: String,
+        through: String,
+        end: String,
+    },
+    /// An ellipse about point `centre`, in plane `plane` of it, as Revit's Ellipse: `radii` mm along its two axes, the first
+    /// turned `rotation` degrees from the plane's X.
+    Ellipse {
+        centre: String,
+        #[serde(default)]
+        plane: Plane,
+        radii: [Expr; 2],
+        #[serde(default)]
+        rotation: Expr,
+    },
     Intersection {
         a: String,
         #[serde(default)]
@@ -457,6 +484,8 @@ impl Node {
             Operation::Line { a, b } | Operation::Intersection { a, b, .. } => vec![a, b],
             Operation::Polyline { points, .. } | Operation::Spline { points, .. } => points.iter().map(String::as_str).collect(),
             Operation::Bezier { points } => points.iter().map(String::as_str).collect(),
+            Operation::Circle { centre, .. } | Operation::Ellipse { centre, .. } => vec![centre],
+            Operation::Arc { start, through, end } => vec![start, through, end],
             Operation::Patch { chain } | Operation::Extrude { chain, .. } => chain.ids().iter().map(String::as_str).collect(),
             Operation::Sweep { path, section, .. } => {
                 path.ids().iter().chain(section.iter().flat_map(|s| s.ids())).map(String::as_str).collect()
@@ -469,6 +498,20 @@ impl Node {
                 profile.ids().iter().map(String::as_str).chain(std::iter::once(axis.as_str())).collect()
             }
         }
+    }
+    /// Whether it is a curve a form can be made of and a point hosted on: a line, a polyline, a spline, a Bezier, a circle, an
+    /// arc or an ellipse.
+    pub fn is_curve(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::Line { .. }
+                | Operation::Polyline { .. }
+                | Operation::Bezier { .. }
+                | Operation::Spline { .. }
+                | Operation::Circle { .. }
+                | Operation::Arc { .. }
+                | Operation::Ellipse { .. }
+        )
     }
     pub fn is_form(&self) -> bool {
         matches!(
@@ -583,11 +626,27 @@ pub struct Curve {
     /// Smooth through its controls ([`spline`]) rather than straight from one to the next.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spline: bool,
+    /// A circle, an arc or an ellipse ([`Conic`]): its controls are its ends, or, closed, its four quarters, for the up along it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conic: Option<Conic>,
 }
 impl Curve {
-    /// How many spans it has between its controls: a polyline's or a spline's segments (a Bezier is one).
+    /// `conic` as a curve; a closed one's controls its quarters, each with the axes of `frames`' first, an open one's `frames`.
+    fn of_conic(conic: Conic, frames: &[Frame], closed: bool) -> Curve {
+        let controls = match frames.first() {
+            Some(f) if closed => (0..4).map(|k| Frame { origin: conic.point(k as f64 / 4.), ..*f }).collect(),
+            _ => frames.to_vec(),
+        };
+        Curve { controls, closed, bezier: false, spline: false, conic: Some(conic) }
+    }
+    /// Whether it bends between its controls: a Bezier, a spline, a circle, an arc or an ellipse, not a line or a polyline.
+    pub fn bends(&self) -> bool {
+        self.bezier || self.spline || self.conic.is_some()
+    }
+    /// How many spans it has between its controls: a polyline's or a spline's segments (a Bezier, a circle, an arc and an ellipse
+    /// are one).
     fn spans(&self) -> usize {
-        if self.bezier { 1 } else { spline::spans(self.controls.len(), self.closed) }
+        if self.bezier || self.conic.is_some() { 1 } else { spline::spans(self.controls.len(), self.closed) }
     }
     fn origins(&self) -> Vec<P3> {
         self.controls.iter().map(|f| f.origin).collect()
@@ -600,6 +659,9 @@ impl Curve {
         (index, q - index as f64)
     }
     pub fn point(&self, t: f64) -> P3 {
+        if let Some(c) = &self.conic {
+            return c.point(t);
+        }
         if self.bezier {
             let p = &self.controls;
             let u = 1. - t;
@@ -615,6 +677,9 @@ impl Curve {
         add(mul(self.controls[index].origin, 1. - f), mul(self.controls[(index + 1) % self.controls.len()].origin, f))
     }
     fn tangent(&self, t: f64) -> Result<P3, String> {
+        if let Some(c) = &self.conic {
+            return unit(c.tangent(t));
+        }
         if self.bezier {
             let p = &self.controls;
             let u = 1. - t;
@@ -629,13 +694,17 @@ impl Curve {
         }
         unit(sub(self.controls[(i + 1) % self.controls.len()].origin, self.controls[i].origin))
     }
-    /// Where a sweep's profile stands along it, and the up there: a polyline's controls and their Z; a spline's or a Bezier's
+    /// Where a sweep's profile stands along it, and the up there: a polyline's controls and their Z; any other curve's
     /// points as they are drawn, the up turned from one control's Z to the next's.
     fn stations(&self) -> Result<Vec<(P3, P3)>, String> {
-        if !(self.bezier || self.spline) {
+        if !self.bends() {
             return Ok(self.controls.iter().map(|f| (f.origin, f.z)).collect());
         }
-        let steps = if self.bezier { 64 } else { self.spans() * spline::steps(self.spans(), self.closed) };
+        let steps = match &self.conic {
+            Some(c) => c.steps(),
+            None if self.bezier => 64,
+            None => self.spans() * spline::steps(self.spans(), self.closed),
+        };
         let count = if self.closed { steps } else { steps + 1 };
         (0..count)
             .map(|k| {
@@ -670,13 +739,31 @@ impl Curve {
         Ok((z, add(mul(a.x, 1. - f), mul(b.x, f)), fallback))
     }
     pub fn samples(&self) -> Vec<P3> {
-        if self.bezier {
+        if let Some(c) = &self.conic {
+            let n = c.steps();
+            (0..if self.closed { n } else { n + 1 }).map(|i| c.point(i as f64 / n as f64)).collect()
+        } else if self.bezier {
             (0..=64).map(|i| self.point(i as f64 / 64.)).collect()
         } else if self.spline {
             spline::samples(&self.origins(), self.closed)
         } else {
             self.origins()
         }
+    }
+    /// How far from its start `value`, a length along it or a fraction of its `total`, is, as `location` measures it.
+    fn along(&self, value: f64, total: f64, location: &CurveLocation) -> Result<f64, String> {
+        let distance = if location.measurement == Measurement::NormalizedSegmentLength {
+            if !(0. ..=1.).contains(&value) {
+                return Err("Normalized arc length must be between 0 and 1".into());
+            }
+            value * total
+        } else {
+            value
+        };
+        if !(0. ..=total).contains(&distance) {
+            return Err(format!("Distance {distance} mm is outside curve length {total} mm"));
+        }
+        Ok(if location.from_end { total - distance } else { distance })
     }
     fn parameter(&self, location: &CurveLocation, values: &BTreeMap<String, Val>) -> Result<f64, String> {
         let value = read(&location.value, values)?;
@@ -689,8 +776,11 @@ impl Curve {
                 return Ok(flip(value));
             }
             Measurement::NonNormalizedCurveParameter => {
-                // A straight line's parameter runs along it in mm, a polyline's over its segments, a Bezier's 0..1.
-                let domain = if self.bezier {
+                // A straight line's parameter runs along it in mm, a polyline's over its segments, a Bezier's 0..1, and
+                // a circle's, an arc's or an ellipse's the radians turned.
+                let domain = if let Some(c) = &self.conic {
+                    c.sweep
+                } else if self.bezier {
                     1.
                 } else if self.controls.len() == 2 && !self.closed {
                     norm(sub(self.controls[1].origin, self.controls[0].origin))
@@ -727,10 +817,26 @@ impl Curve {
                 }
                 return Err(format!("No place on the line is {value} mm from its end in a straight line"));
             }
-            Measurement::Angle => return Err("An angle places a point on an arc or a circle, and this line is neither".into()),
+            Measurement::Angle => {
+                let Some(c) = self.conic.as_ref().filter(|c| c.radius().is_some()) else {
+                    return Err("An angle places a point on an arc or a circle, and this line is neither".into());
+                };
+                let turn = c.sweep.to_degrees();
+                if !(0. ..=turn + 1e-9).contains(&value) {
+                    return Err(format!("An angle on this curve is between 0 and {turn} degrees"));
+                }
+                return Ok(flip((value / turn).min(1.)));
+            }
             Measurement::SegmentLength | Measurement::NormalizedSegmentLength => {}
         }
-        let n = if self.bezier {
+        let n = if let Some(c) = &self.conic {
+            // Round a circle or an arc the parameter runs as the length does; an ellipse is measured along a fine polyline.
+            if let Some(r) = c.radius() {
+                let total = r * c.sweep;
+                return self.along(value, total, location).map(|d| (d / total).clamp(0., 1.));
+            }
+            2048
+        } else if self.bezier {
             256
         } else if self.spline {
             // A spline's spans are curved: measured along a fine polyline of each.
@@ -746,18 +852,7 @@ impl Curve {
         if total < EPS {
             return Err("Curve length is zero".into());
         }
-        let distance = if location.measurement == Measurement::NormalizedSegmentLength {
-            if !(0. ..=1.).contains(&value) {
-                return Err("Normalized arc length must be between 0 and 1".into());
-            }
-            value * total
-        } else {
-            value
-        };
-        if !(0. ..=total).contains(&distance) {
-            return Err(format!("Distance {distance} mm is outside curve length {total} mm"));
-        }
-        let distance = if location.from_end { total - distance } else { distance };
+        let distance = self.along(value, total, location)?;
         let i = (1..=n).find(|i| lengths[*i] >= distance).unwrap_or(n);
         let span = lengths[i] - lengths[i - 1];
         Ok(((i - 1) as f64 + if span < EPS { 0. } else { (distance - lengths[i - 1]) / span }) / n as f64)
@@ -947,7 +1042,7 @@ impl Definition {
         }
     }
     /// Each expression of it, given to `f`: a point's offset and rotation, where it is along a line or an edge and on a face,
-    /// an extrusion's distance, and whether an element shows. These are where Associate Family Parameter ties a value to a
+    /// an extrusion's distance, a circle's or an ellipse's radii, and whether an element shows. These are where Associate Family Parameter ties a value to a
     /// family parameter, by naming it in a formula.
     pub fn exprs_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         for n in &mut self.nodes {
@@ -962,6 +1057,11 @@ impl Definition {
                     }
                 }
                 Operation::Extrude { distance, .. } => f(distance),
+                Operation::Circle { radius, .. } => f(radius),
+                Operation::Ellipse { radii, rotation, .. } => {
+                    radii.iter_mut().for_each(&mut *f);
+                    f(rotation);
+                }
                 Operation::Revolve { start, end, .. } => {
                     f(start);
                     f(end);
@@ -987,6 +1087,8 @@ impl Definition {
                     }
                 }
                 Operation::Extrude { distance, .. } => out.push((id, distance)),
+                Operation::Circle { radius, .. } => out.push((id, radius)),
+                Operation::Ellipse { radii, rotation, .. } => out.extend(radii.iter().chain([rotation]).map(|e| (id, e))),
                 Operation::Revolve { start, end, .. } => out.extend([(id, start), (id, end)]),
                 _ => {}
             }
@@ -1392,6 +1494,18 @@ fn oriented(orients: OrientsTo, family: Frame, at: Frame, report: &Evaluation) -
         }
     }
 }
+/// A form `make` builds with its sections' circles, arcs and ellipses drawn whole; past the geometry budget, with the number of
+/// their pieces halved once, then twice ([`conic::MOST_HALVED`]).
+fn within_budget(mut make: impl FnMut(u32) -> Result<Mesh, String>) -> Result<Mesh, String> {
+    for halved in 0..conic::MOST_HALVED {
+        match make(halved) {
+            Err(e) if e.starts_with(geometry::BUDGET) => {}
+            made => return made,
+        }
+    }
+    make(conic::MOST_HALVED)
+}
+
 fn evaluate_operation(
     node: &Node,
     profiles: &[LoadedProfile],
@@ -1476,7 +1590,7 @@ fn evaluate_operation(
             if norm(sub(controls[1].origin, controls[0].origin)) < EPS {
                 return Err("Line endpoints coincide".into());
             }
-            Evaluated::Curve { curve: Curve { controls, closed: false, bezier: false, spline: false } }
+            Evaluated::Curve { curve: Curve { controls, closed: false, bezier: false, spline: false, conic: None } }
         }
         Operation::Polyline { points, closed } | Operation::Spline { points, closed } => {
             let spline = matches!(node.operation, Operation::Spline { .. });
@@ -1497,7 +1611,7 @@ fn evaluate_operation(
             if closed && norm(sub(controls[0].origin, controls[controls.len() - 1].origin)) < EPS {
                 return Err(format!("Closed {} repeats its first point", what.to_lowercase()));
             }
-            Evaluated::Curve { curve: Curve { controls, closed, bezier: false, spline } }
+            Evaluated::Curve { curve: Curve { controls, closed, bezier: false, spline, conic: None } }
         }
         Operation::Bezier { points } => Evaluated::Curve {
             curve: Curve {
@@ -1505,8 +1619,23 @@ fn evaluate_operation(
                 closed: false,
                 bezier: true,
                 spline: false,
+                conic: None,
             },
         },
+        Operation::Circle { centre, plane, radius } => {
+            let f = plane_of(point(report, centre)?, *plane);
+            let r = read(radius, values)?;
+            Evaluated::Curve { curve: Curve::of_conic(Conic::round(&f, [r, r], 0.)?, &[f], true) }
+        }
+        Operation::Ellipse { centre, plane, radii: [a, b], rotation } => {
+            let f = plane_of(point(report, centre)?, *plane);
+            let conic = Conic::round(&f, [read(a, values)?, read(b, values)?], read(rotation, values)?)?;
+            Evaluated::Curve { curve: Curve::of_conic(conic, &[f], true) }
+        }
+        Operation::Arc { start, through, end } => {
+            let (a, m, b) = (point(report, start)?, point(report, through)?, point(report, end)?);
+            Evaluated::Curve { curve: Curve::of_conic(Conic::through(a.origin, m.origin, b.origin)?, &[a, b], false) }
+        }
         Operation::Intersection { a, axis_a, b, axis_b, forward_only } => {
             let a = point(report, a)?;
             let b = point(report, b)?;
@@ -1565,16 +1694,20 @@ fn evaluate_operation(
                 return Err("A sweep carries a loaded profile or a section drawn in the family, one of the two".into());
             }
             let c = chain::join(path.ids(), report)?;
-            let s = chain::join(section.ids(), report)?;
+            let mut s = chain::join(section.ids(), report)?;
             if node.appearance.void && !s.closed {
                 return Err(
                     "An open section sweeps to a surface, and a void must be a closed solid: close the section, or make it solid".into()
                 );
             }
             let stations = c.stations()?;
-            let drawn = sweep::section(&stations, c.closed, &s.samples(), s.closed)?;
-            form =
-                Some(if s.closed { sweep::sweep(&stations, c.closed, &[drawn])? } else { sweep::sweep_open(&stations, c.closed, &drawn)? });
+            form = Some(within_budget(|halved| {
+                if halved > 0 {
+                    s = chain::join_coarser(section.ids(), report, halved)?;
+                }
+                let drawn = sweep::section(&stations, c.closed, &s.samples(), s.closed)?;
+                if s.closed { sweep::sweep(&stations, c.closed, &[drawn]) } else { sweep::sweep_open(&stations, c.closed, &drawn) }
+            })?);
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::SweptBlend { path, sections } => {
@@ -1587,16 +1720,19 @@ fn evaluate_operation(
                     "A swept blend runs along an open rail, and this one closes: draw the rail as a line, or lines that don't close".into(),
                 );
             }
-            let mut drawn = Vec::with_capacity(sections.len());
-            for section in sections {
-                let first = section.ids().first().cloned().unwrap_or_default();
-                let s = chain::join(section.ids(), report)?;
-                if !s.closed {
-                    return Err(format!("The section of `{first}` is open: a swept blend's sections are closed loops, so close it"));
+            let stations = c.stations()?;
+            form = Some(within_budget(|halved| {
+                let mut drawn = Vec::with_capacity(sections.len());
+                for section in sections {
+                    let first = section.ids().first().cloned().unwrap_or_default();
+                    let s = chain::join_coarser(section.ids(), report, halved)?;
+                    if !s.closed {
+                        return Err(format!("The section of `{first}` is open: a swept blend's sections are closed loops, so close it"));
+                    }
+                    drawn.push((first, s.samples()));
                 }
-                drawn.push((first, s.samples()));
-            }
-            form = Some(blend::swept_blend(&c.stations()?, &drawn)?);
+                blend::swept_blend(&stations, &drawn)
+            })?);
             Evaluated::Point { frame: Frame::default() }
         }
         Operation::Revolve { profile, axis, start, end } => {

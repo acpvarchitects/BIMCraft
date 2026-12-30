@@ -225,7 +225,7 @@ fn no_spline_open_or_closed_is_drawn_with_more_than_max_samples_points_and_a_swe
         let samples = spline::samples(&at, closed);
         assert!(samples.len() <= spline::MAX_SAMPLES, "{count} points, closed {closed}: {} samples", samples.len());
         // A sweep along it stands where it is drawn, a station a sample.
-        let c = Curve { controls: at.iter().map(|p| Frame::at(*p)).collect(), closed, bezier: false, spline: true };
+        let c = Curve { controls: at.iter().map(|p| Frame::at(*p)).collect(), closed, bezier: false, spline: true, conic: None };
         let stations = c.stations().unwrap();
         assert_eq!(stations.len(), samples.len(), "{count} points, closed {closed}");
         for ((p, _), q) in stations.iter().zip(&samples) {

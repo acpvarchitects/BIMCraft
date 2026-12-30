@@ -47,7 +47,7 @@ struct Place {
 /// none or more than a whole one, the profile lies along the axis, isn't in one plane with it, crosses it or crosses itself, or
 /// the mesh would pass the budget.
 pub fn revolve(profile: &Curve, axis: &Curve, start: f64, end: f64) -> Result<Mesh, String> {
-    if axis.controls.len() != 2 || axis.closed || axis.bezier || axis.spline {
+    if axis.controls.len() != 2 || axis.closed || axis.bends() {
         return Err("A revolve turns about a straight line: pick a line, or a polyline of two points, as its axis".into());
     }
     if !start.is_finite() || !end.is_finite() || start.abs() > MAX_ANGLE || end.abs() > MAX_ANGLE {

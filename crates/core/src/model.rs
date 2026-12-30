@@ -310,6 +310,8 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// sweep's `section` drawn in the family, revolves (`revolve`) and swept blends (`swept_blend`). A 21 reader from before them
 /// refuses a family holding one with a serde error, not "saved by a newer BIMCraft"; a form of one curve is written as it was.
 /// A file of 20 needs no step: it holds none of them.
+/// 21 also: an adaptive family's circles, arcs and ellipses (`circle`, `arc`, `ellipse`). A 21 reader from before them refuses
+/// a family holding one with a serde error. A file of 20 needs no step: it holds none.
 pub const FORMAT: u32 = 21;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;

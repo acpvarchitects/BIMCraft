@@ -144,6 +144,7 @@ fn distance_and_normalized_parameter_are_not_confused() {
         closed: false,
         bezier: false,
         spline: false,
+        conic: None,
     };
     let values = BTreeMap::new();
     let mut location = CurveLocation { measurement: Measurement::NormalizedCurveParameter, value: scalar(0.5), from_end: false };

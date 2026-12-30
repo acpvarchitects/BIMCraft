@@ -15,7 +15,7 @@
 use std::f64::consts::TAU;
 
 use super::chain::JOIN_TOL;
-use super::frame::{EPS, norm};
+use super::frame::{EPS, norm, unit};
 use super::geometry::{BUDGET, MAX_VERTICES, Mesh};
 use super::sweep::{self, Reading};
 use crate::geom::{self, P2};
@@ -96,7 +96,7 @@ pub(super) fn swept_blend(stations: &[(P3, P3)], sections: &[(String, Vec<P3>)])
     for (first, points) in sections {
         let who = format!("The section of `{first}`");
         let (drawn, at) = sweep::section_of(&who, stations, false, points, true)?;
-        read.push(stand(&who, first, points, &drawn, at, &along)?);
+        read.push(stand(&who, first, points, &drawn, at, &along, lean(stations, at.piece))?);
     }
     read.sort_by(|a, b| a.along.total_cmp(&b.along));
     if let Some(w) = read.windows(2).find(|w| w[1].along - w[0].along <= JOIN_TOL) {
@@ -201,7 +201,15 @@ pub(super) fn swept_blend(stations: &[(P3, P3)], sections: &[(String, Vec<P3>)])
 /// Section `drawn`, read `at`, named `who` and drawn with `points` (its first curve `name`), where it stands along a rail
 /// whose stations are `along` it: at a station when its foot is within [`JOIN_TOL`] of one, else between two, read there, at
 /// its foot. Refused when it stands off the rail, past the end of the piece it is read on: all of it more than [`JOIN_TOL`] past.
-fn stand<'a>(who: &str, name: &'a str, points: &'a [P3], drawn: &[[f64; 2]], mut at: Reading, along: &[f64]) -> Result<Stand<'a>, String> {
+fn stand<'a>(
+    who: &str,
+    name: &'a str,
+    points: &'a [P3],
+    drawn: &[[f64; 2]],
+    mut at: Reading,
+    along: &[f64],
+    lean: f64,
+) -> Result<Stand<'a>, String> {
     let (Some(&from), Some(&to)) = (along.get(at.piece), along.get(at.piece + 1)) else {
         return Err(format!("{who} stands on no piece of the rail"));
     };
@@ -220,13 +228,25 @@ fn stand<'a>(who: &str, name: &'a str, points: &'a [P3], drawn: &[[f64; 2]], mut
         .map(|p| dot(sub(*p, at.foot), at.way))
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), h| (low.min(h), high.max(h)));
     let beyond = low.max(-high);
-    if beyond > JOIN_TOL {
+    // Square to a curve at its end, a section beside the rail leans off its first piece by half a piece's turn.
+    let aside = norm(sub(sweep::middle_of(points), at.foot));
+    if beyond > JOIN_TOL + lean * aside {
         return Err(format!(
             "{who} stands {beyond:.1} mm off the rail, past the end of the piece it is square to: draw it on the rail, or the rail \
              on to it"
         ));
     }
     Ok(Stand { name, points, at, ring: ring_of(drawn), along: s, station })
+}
+
+/// How far a rail that curves leans off its end piece `piece` at its end, a share of the way: the sine of half the turn into the
+/// piece beside it, where that turn is a curve's (30 degrees or less), and a hair over; nothing for a straight rail or a corner.
+fn lean(stations: &[(P3, P3)], piece: usize) -> f64 {
+    let way = |k: usize| unit(sub(stations.get(k + 1)?.0, stations.get(k)?.0)).ok();
+    let beside = if piece == 0 { 1 } else { piece - 1 };
+    let (Some(a), Some(b)) = (way(piece), way(beside)) else { return 0. };
+    let turn = dot(a, b).clamp(-1., 1.).acos();
+    if turn > 30.01_f64.to_radians() { 0. } else { (turn / 2.).sin() * 1.01 }
 }
 
 /// Section `drawn` as a loop in 2D, counter-clockwise.

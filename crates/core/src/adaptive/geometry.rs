@@ -592,13 +592,15 @@ fn band(curve: &Curve, distance: f64, direction: Option<P3>, sense: Option<bool>
     Mesh { vertices, faces, closed: false }.checked()
 }
 /// The parameters every profile of a loft is sampled at: the union of each one's own (a polyline's corners, each of its spans
-/// cut into `cut`; a spline's [`spline::steps`] a span; a Bezier's 64), so every corner is kept even where the profiles have
+/// cut into `cut`; a spline's [`spline::steps`] a span; a Bezier's 64; a circle's, an arc's or an ellipse's [`super::Conic::steps`]), so every corner is kept even where the profiles have
 /// different numbers of points; a closed loft's without its last, which is its first.
 fn correspondence(profiles: &[Curve], closed: bool, cut: usize) -> Result<Vec<f64>, String> {
     let mut parameters = vec![0.];
     for c in profiles {
         let spans = spline::spans(c.controls.len(), c.closed);
-        let n = if c.bezier {
+        let n = if let Some(conic) = &c.conic {
+            conic.steps()
+        } else if c.bezier {
             64
         } else if c.spline {
             spans * spline::steps(spans, c.closed)
@@ -651,10 +653,10 @@ fn across(rows: &[Vec<P3>], cut: usize, smooth: bool) -> Vec<Vec<P3>> {
     out.push(rows[rows.len() - 1].clone());
     out
 }
-/// Where in a loft's rim, sampled at `parameters`, closed polyline `c`'s four corners ([`corners`]) are; none for a spline, a
-/// Bezier or a loop without four.
+/// Where in a loft's rim, sampled at `parameters`, closed polyline `c`'s four corners ([`corners`]) are; none for a curve
+/// that bends or a loop without four.
 fn loop_corners(c: &Curve, parameters: &[f64]) -> Option<[usize; 4]> {
-    if c.bezier || c.spline || !c.closed {
+    if c.bends() || !c.closed {
         return None;
     }
     let points: Vec<P3> = c.controls.iter().map(|f| f.origin).collect();
@@ -675,9 +677,33 @@ pub(super) fn too_many_profiles(count: usize) -> String {
     format!("A loft has at most {MAX_LOFT_PROFILES} profiles, and this one has {count}: loft through fewer")
 }
 
+/// `profiles`, a loft's, with each circle and ellipse begun and run round as its neighbour is ([`super::Conic::begun`]): it has no
+/// corner to begin at, and where it was drawn from says nothing, so a loft that joined it from there would turn on itself. The
+/// neighbour is the one towards the first profile that isn't one, or, when all are, towards the first of them.
+fn begun_together(profiles: &[Curve]) -> Vec<Curve> {
+    let mut out = profiles.to_vec();
+    let round = |c: &Curve| c.closed && c.conic.is_some();
+    let from = profiles.iter().position(|c| !round(c)).unwrap_or(0);
+    let after = (from + 1..out.len()).map(|i| (i, i - 1));
+    let before = (0..from).rev().map(|i| (i, i + 1));
+    for (i, beside) in after.chain(before) {
+        if !round(&out[i]) {
+            continue;
+        }
+        let steps = super::conic::TURN_STEPS;
+        let ring: Vec<P3> = (0..steps).map(|k| out[beside].point(k as f64 / steps as f64)).collect();
+        let middle = mul(ring.iter().copied().fold([0.; 3], add), 1. / steps as f64);
+        let Some(normal) = super::frame::newell(&ring) else { continue };
+        let about: Vec<P3> = ring.iter().map(|p| sub(*p, middle)).collect();
+        out[i].conic = out[i].conic.map(|c| c.begun(&about, normal));
+    }
+    out
+}
+
 /// The surface or solid through `profiles` in order: each point of one joined to the point at the same place along the next
-/// (by the fraction of its spans, every profile's corners kept). Between profiles that are all splines, three or more, it runs
-/// along the spline through them, so a loft through splines is smooth both ways; between others, straight. Where a cell between
+/// (by the fraction of its spans, every profile's corners kept). Between profiles that are all splines, circles, arcs or
+/// ellipses, three or more, it runs along the spline through them, so a loft through them is smooth both ways; between others,
+/// straight. Where a cell between
 /// two profiles is twisted or a closed loft's end loop isn't flat, it is cut finer ([`WARP_STEPS`] each way, a loft through
 /// two straight lines then being the curved surface a four-point panel spans), its ends' faces the surfaces their four corners
 /// span ([`coons`]); a loft that can't be (an end loop without four corners) is built as before, its ends flat.
@@ -692,6 +718,8 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
     if profiles.iter().any(|c| c.closed != closed) {
         return Err("Loft profiles must all be open or all closed".into());
     }
+    let begun = begun_together(profiles);
+    let profiles = begun.as_slice();
     let sample =
         |parameters: &[f64]| -> Vec<Vec<P3>> { profiles.iter().map(|c| parameters.iter().map(|t| c.point(*t)).collect()).collect() };
     let plain = correspondence(profiles, closed, 1)?;
@@ -707,15 +735,19 @@ pub fn loft(profiles: &[Curve]) -> Result<Mesh, String> {
     lofted(profiles, &rows, &plain, closed, 1)
 }
 /// A loft's mesh from its profiles sampled at `parameters` (`rows`, one a profile), with `cut` rows a gap between them
-/// ([`SPLINE_STEPS`] where they are all splines); a closed one's ends are the faces its end loops span: cut finer, the
+/// (where it runs smoothly [`SPLINE_STEPS`], or half as many, and half again, while the budget has no room for them); a closed one's ends are the faces its end loops span: cut finer, the
 /// surfaces their four corners span ([`coons`]); else flat.
 fn lofted(profiles: &[Curve], rows: &[Vec<P3>], parameters: &[f64], closed: bool, cut: usize) -> Result<Mesh, String> {
-    let smooth = profiles.len() >= 3 && profiles.iter().all(|c| c.spline);
-    let gaps = rows.len().saturating_sub(1) * if smooth { SPLINE_STEPS } else { cut.max(1) };
-    if parameters.len() * (gaps + 1) > MAX_VERTICES {
+    let smooth = profiles.len() >= 3 && profiles.iter().all(|c| c.spline || c.conic.is_some());
+    let fits = |between: usize| parameters.len() * (rows.len().saturating_sub(1) * between + 1) <= MAX_VERTICES;
+    let mut between = if smooth { SPLINE_STEPS } else { cut.max(1) };
+    while smooth && between > 1 && !fits(between) {
+        between /= 2;
+    }
+    if !fits(between) {
         return Err(BUDGET.into());
     }
-    let rows = across(rows, if smooth { SPLINE_STEPS } else { cut }, smooth);
+    let rows = across(rows, between, smooth);
     let (n, count) = (parameters.len(), rows.len());
     if n < 2 || count < 2 {
         return Err("A loft needs two profiles of two points each".into());

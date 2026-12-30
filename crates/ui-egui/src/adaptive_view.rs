@@ -399,7 +399,7 @@ pub(crate) fn start_form(
 
 /// Whether curve `id` is a straight line as `r` evaluates it: a line, or an open polyline of two points.
 fn straight(r: &Evaluation, id: &str) -> bool {
-    matches!(r.values.get(id), Some(Evaluated::Curve { curve }) if !curve.closed && !curve.bezier && !curve.spline && curve.controls.len() == 2)
+    matches!(r.values.get(id), Some(Evaluated::Curve { curve }) if !curve.closed && !curve.bends() && curve.controls.len() == 2)
 }
 
 /// Cancel in a tool of the Forms panel: the tool put down, what it picked left selected, after the rail (or Revolve's profile)

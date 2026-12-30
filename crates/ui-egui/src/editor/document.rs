@@ -3324,11 +3324,12 @@ fn later_small(ui: &mut Ui, icon: Icon, label: &str) {
 }
 
 /// Revit's Draw panel: what a line is (Model, Reference, Plane) beside the gallery of what draws, Line, Rectangle, Inscribed
-/// Polygon, Spline Through Points (`adaptive_draw.rs`) and Point Element working.
+/// Polygon, Circle, Center-ends Arc, Ellipse, Spline Through Points (`adaptive_draw.rs`) and Point Element working.
 /// The gallery's three rows stand beside Model, Reference and Plane, as high as they are (`ribbon::gallery`): the panel is no
 /// higher than a big button, so the ribbon is as high on Create as on every other tab, and the view under it never moves as the
 /// contextual tab comes and goes.
 fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
+    use bimcraft_core::draw::Shape;
     ribbon::panel(ui, msg!("Draw"), |ui| {
         crate::stacked(ui, |ui| {
             crate::stacked_button(ui, Icon::Line, msg!("Model"), true, msg!("Model: lines drawn are model lines"));
@@ -3345,18 +3346,18 @@ fn draw_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
                     ed.modeller.tool = Draw::Line(Vec::new());
                     ed.last_tool = None;
                 }
-                for shape in [bimcraft_core::draw::Shape::Rectangle, bimcraft_core::draw::Shape::Inscribed] {
+                for shape in [Shape::Rectangle, Shape::Inscribed, Shape::Circle] {
                     if crate::adaptive_draw::button(ui, &mut ed.modeller, shape) {
                         ed.last_tool = None;
                     }
                 }
-                later_small(ui, Icon::Circle, "Circle");
             });
             crate::clipboard::row(ui, |ui| {
-                later_small(ui, Icon::CentreArc, msg!("Center-ends Arc"));
+                let arc = crate::adaptive_draw::button(ui, &mut ed.modeller, Shape::CentreArc);
                 later_small(ui, Icon::Spline, "Spline");
-                later_small(ui, Icon::Ellipse, "Ellipse");
-                if crate::adaptive_draw::button(ui, &mut ed.modeller, bimcraft_core::draw::Shape::FitSpline) {
+                let ellipse = crate::adaptive_draw::button(ui, &mut ed.modeller, Shape::Ellipse);
+                let through = crate::adaptive_draw::button(ui, &mut ed.modeller, Shape::FitSpline);
+                if arc || ellipse || through {
                     ed.last_tool = None;
                 }
             });

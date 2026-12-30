@@ -1,3 +1,16 @@
+# Stato — Circle, Center-ends Arc ed Ellipse nelle adattive (`cld/adaptive-draw-curves`, sopra `cld/adaptive-forms-panel` a `93f747d51`)
+
+Aggiornato: 2026-12-30. I tre pulsanti grigi del pannello Draw ora disegnano (richiesta di Cristiano: continuare con ciò che manca
+alle adattive). Cerchio ed ellisse stanno attorno a un punto, nel suo piano, e lo seguono; i raggi si scrivono in Properties e si
+legano a un parametro con «=». L'arco passa per tre punti, quindi resta attaccato alle linee disegnate dai suoi estremi. Estrusione,
+Patch, Loft, Sweep, Revolve e Swept Blend li prendono come profili; un punto si appoggia sulla curva vera.
+Prova: 244 test `adaptive` del core e 19 di `adaptive_draw` nella finestra passano (2026-12-30); una revisione a contesto pulito ha trovato 13
+difetti, corretti. Clippy, cataloghi e gruppi larghi di test: non ancora eseguiti su questo commit.
+**Formato:** resta 21, come per le spline: una versione precedente rifiuta una famiglia che ne contiene uno. Nessuna parola nuova.
+**Aperto:** Spline, Pick Lines e Pick Faces restano grigi. Tutto **da provare** nel programma.
+
+---
+
 # Stato — il piazzamento segue la famiglia (`cld/placement-follows-family`, sopra #208, #209 e #210)
 
 Aggiornato: 2026-12-29. Due difetti trovati nella revisione delle tre PR insieme, ciascuno con un test visto fallire prima:
