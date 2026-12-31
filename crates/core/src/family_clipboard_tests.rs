@@ -160,6 +160,45 @@ fn a_paste_follows_a_label_whose_value_changed_and_drops_one_the_family_no_longe
 }
 
 #[test]
+fn a_label_among_what_is_pasted_goes_where_the_family_has_no_such_parameter() {
+    let f = family();
+    let mut without = f.clone();
+    without.dimensions.retain(|d| d.guid != g(WIDTH));
+    without.parameters.clear();
+    let v = without.values("A", &Default::default()).unwrap();
+    // Not selected, Width came for its constraint alone: it goes. Selected, it stays, measuring.
+    let mut chosen = planes(&[LEFT, RIGHT]);
+    let own = |c: &Copying| {
+        let (made, dropped) = without.paste_by(&f.clip(c).unwrap(), &v, [0.0, 0.0, 0.0]).unwrap();
+        let mut with = without.clone();
+        with.planes.extend(made.planes.iter().cloned());
+        with.dimensions.extend(made.dimensions.iter().cloned());
+        with.check(&|_| true).unwrap();
+        assert!(dropped >= 1 && made.dimensions.iter().all(|d| d.label.is_none()), "{:?}", made.dimensions);
+        // The lock to Edge, which wasn't copied, comes besides, with no original among the clip's.
+        assert_eq!(made.dimensions.len(), made.dimensions_of.len() + 1);
+        made.selected.len()
+    };
+    assert_eq!(own(&chosen), 0);
+    chosen.dimensions.push(g(WIDTH));
+    assert_eq!(own(&chosen), 1);
+}
+
+#[test]
+fn of_two_locks_a_copy_keeps_the_one_it_can_be_held_by() {
+    // Right locked to Left and to Edge by one dimension: its copy up its own line is held by either, not by both.
+    let mut f = family();
+    let mut both = f.dimensions.iter().find(|d| d.guid == g(LOCK)).unwrap().clone();
+    both.refs = [LEFT, RIGHT, EDGE].map(|p| DimRef::Plane(g(p))).to_vec();
+    both.locked = vec![Lock { segment: 0, length: 1000.0 }, Lock { segment: 1, length: 500.0 }];
+    f.dimensions = vec![both];
+    let v = f.values("A", &Default::default()).unwrap();
+    let (made, dropped) = f.copies_by(&planes(&[RIGHT]), &v, [0.0, 400.0, 0.0]).unwrap();
+    assert_eq!((made.dimensions.len(), dropped), (1, 1), "{:?}", made.dimensions);
+    assert_eq!(made.dimensions[0].locked, [Lock { segment: 0, length: 1000.0 }]);
+}
+
+#[test]
 fn a_dimension_selected_with_what_it_measures_is_selected_in_the_paste() {
     let f = family();
     let mut c = planes(&[RIGHT, EDGE]);

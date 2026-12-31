@@ -56,8 +56,8 @@ struct Camera {
 /// A drag with the primary button.
 #[derive(Clone, Copy, Debug)]
 enum Drag {
-    /// Moving the selection, from where the press snapped.
-    Move { base: P2 },
+    /// Moving the selection, from where the press snapped; `ctrl`: begun with Ctrl held, to copy it.
+    Move { base: P2, ctrl: bool },
     /// A selection box, from the pixel first pressed.
     Box((f32, f32)),
 }
@@ -3146,14 +3146,14 @@ impl BimApp {
                         Some(id) => {
                             self.canvas.prior = self.add_to_copy(id);
                             let base = self.snap_point(&model, level, &view, o, &[], false);
-                            Drag::Move { base }
+                            Drag::Move { base, ctrl: true }
                         }
                         None => Drag::Box(o),
                     },
                     Some(id) => {
                         self.grab(id);
                         let base = self.snap_point(&model, level, &view, o, &[], false);
-                        Drag::Move { base }
+                        Drag::Move { base, ctrl: false }
                     }
                     None => Drag::Box(o),
                 }
@@ -3205,11 +3205,16 @@ impl BimApp {
                         self.sync_outline_selection();
                     }
                 }
+            } else if matches!(drag, Drag::Move { ctrl: true, .. }) && self.canvas.stayed(ui) {
+                // Begun with Ctrl and held still: neither a copy nor a move, whether Ctrl went up first or not.
+                if let Some(prior) = self.canvas.prior.take() {
+                    self.selection = prior;
+                }
             } else if self.finish_drag() {
                 match drag {
                     // Held still with Ctrl: no copy.
                     Drag::Move { .. } if crate::copying::copies(mods) && self.canvas.stayed(ui) => {}
-                    Drag::Move { base } => {
+                    Drag::Move { base, .. } => {
                         // Ctrl as the button comes up copies; without it, the originals move.
                         let copy = crate::copying::copies(mods);
                         let by = self.dragged(&model, level, &view, base, q, copy, mods.shift || self.constrain);
@@ -3614,7 +3619,7 @@ impl BimApp {
         p.extend(self.framing_grip_shapes(&model, &view, rect));
         self.hint_copy(ui, hovered, matches!(self.canvas.drag, Some(Drag::Move { .. })));
         match (self.canvas.drag, local) {
-            (Some(Drag::Move { base }), Some(q)) => {
+            (Some(Drag::Move { base, .. }), Some(q)) => {
                 let square = ui.input(|i| i.modifiers.shift) || self.constrain;
                 let copy = crate::copying::copies(mods);
                 let by = self.dragged(&model, level, &view, base, q, copy, square);

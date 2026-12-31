@@ -336,14 +336,17 @@ fn a_ctrl_press_held_still_copies_nothing_though_the_hand_drifts() {
     let mut h = app(COLUMNS);
     click(&mut h, A);
     let (first, n) = (h.state().selection.clone(), steps(&h));
-    let a = at(&h, B);
-    press_to(&mut h, a, a + vec2(2.0, 2.0), CTRL);
-    for _ in 0..6 {
-        h.run();
+    // Off what a point snaps to, so the shift isn't none anyway; Ctrl let go with the button and just before it.
+    for last in [CTRL, Modifiers::NONE] {
+        let a = at(&h, B) + vec2(1.5, 0.5);
+        press_to(&mut h, a, a + vec2(4.0, 3.0), CTRL);
+        for _ in 0..6 {
+            h.run();
+        }
+        let_go(&mut h, a + vec2(4.0, 3.0), last);
+        assert_eq!((columns(&h), steps(&h)), (vec![A, B], n), "{}", h.state().status.text);
+        assert_eq!(h.state().selection, first, "the selection comes back");
     }
-    let_go(&mut h, a + vec2(2.0, 2.0), CTRL);
-    assert_eq!((columns(&h), steps(&h)), (vec![A, B], n), "{}", h.state().status.text);
-    assert!(first.iter().all(|id| h.state().selection.contains(id)));
     // In the 3D view too.
     let mut h = app(TWO);
     press(&mut h, "Default 3D View");
@@ -415,4 +418,39 @@ fn a_detail_group_is_copied_up_in_a_section() {
     assert_eq!(lines.len(), n + 1, "{}", h.state().status.text);
     let copy = line_ends(&h, *lines.last().unwrap());
     assert!((copy.0.1 - 5000.0).abs() < 60.0, "{copy:?}");
+}
+
+#[test]
+fn a_copy_drag_ends_with_the_view_it_is_in_and_escape_then_brings_nothing_back() {
+    let mut h = app(COLUMNS);
+    click(&mut h, A);
+    let first = h.state().selection.clone();
+    let (a, b) = (at(&h, B), at(&h, P2(6000.0, 5000.0)));
+    press_to(&mut h, a, b, CTRL);
+    assert!(h.state().selection_dragged());
+    let plan = h.state().sheet;
+    h.state_mut().open_sheet(Sheet::View3D);
+    assert!(!h.state().selection_dragged());
+    assert_eq!(h.state().selection, first);
+    let_go(&mut h, b, CTRL);
+    h.state_mut().open_sheet(plan);
+    h.run();
+    let second = ids(&h, "column")[1];
+    h.state_mut().selection = vec![second];
+    escape(&mut h);
+    assert_ne!(h.state().selection, first);
+    assert_eq!(columns(&h), [A, B]);
+}
+
+#[test]
+fn escape_with_ctrl_gives_a_drag_up_where_only_the_key_says_ctrl_is_held() {
+    // As a key passed on from a view floated in a window of its own: the main window doesn't know of the Ctrl.
+    let mut h = app(COLUMNS);
+    let (a, b) = (at(&h, B), at(&h, P2(6000.0, 5000.0)));
+    press_to(&mut h, a, b, CTRL);
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    escape(&mut h);
+    assert!(!h.state().selection_dragged());
+    let_go(&mut h, b, CTRL);
+    assert_eq!(columns(&h), [A, B]);
 }

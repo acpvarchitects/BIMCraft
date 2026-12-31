@@ -30,6 +30,12 @@ pub(crate) fn copies(mods: Modifiers) -> bool {
     mods.ctrl || mods.command
 }
 
+/// Take an Escape pressed this frame, whatever is held with it. Whether there was one.
+pub(crate) fn take_escape(i: &mut egui::InputState) -> bool {
+    let at = i.events.iter().position(|e| matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }));
+    at.map(|k| i.events.remove(k)).is_some()
+}
+
 /// What the status bar says of copying by a drag.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Hint {

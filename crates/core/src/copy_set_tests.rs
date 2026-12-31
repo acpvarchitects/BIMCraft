@@ -1321,6 +1321,17 @@ mod on_a_form {
 }
 
 #[test]
+fn a_detail_group_goes_up_in_its_section_and_not_with_no_view_given() {
+    let mut s = Session::new();
+    let view = id_of(&run(&mut s, "section", json!({"start": [0.0, -1000.0], "end": [6000.0, -1000.0]})));
+    let line = id_of(&run(&mut s, "detail_line", json!({"view": view, "start": [1000.0, 500.0], "end": [2000.0, 500.0]})));
+    let made = run(&mut s, "create_group", json!({"ids": [line]}));
+    let group = one_of(&s, &s.model.elements.keys().copied().collect::<Vec<_>>(), "detailgroup");
+    assert!(s.execute("copy", &json!({"ids": [group], "by": [0.0, 0.0, 700.0]})).is_err(), "{made}");
+    run(&mut s, "copy", json!({"view": view, "ids": [group], "by": [0.0, 700.0]}));
+}
+
+#[test]
 fn a_copy_in_a_section_takes_its_annotation_along_and_up_in_it_and_the_model_as_far() {
     let mut s = Session::new();
     // A section along y, so its axes are not the plan's.

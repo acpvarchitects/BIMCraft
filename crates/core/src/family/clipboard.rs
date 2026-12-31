@@ -285,6 +285,23 @@ impl Family {
     /// many constraints were dropped.
     pub fn paste_by(&self, clip: &Clip, values: &BTreeMap<String, Val>, by: P3) -> Result<(Copies, usize), PasteRefused> {
         let mut out = self.paste(clip)?;
+        let mut lost = 0;
+        // A label among the copies holds the value its parameter has now; one this family no longer has holds nothing, and the
+        // dimension goes with it where nothing else holds and it wasn't selected.
+        for k in (0..out.dimensions.len()).rev() {
+            let d = &mut out.dimensions[k];
+            let Some(l) = &d.label else { continue };
+            if self.parameters.iter().any(|p| p.name == *l) {
+                d.follow_label(values);
+                continue;
+            }
+            d.label = None;
+            lost += 1;
+            if !out.selected.contains(&d.guid) && !d.constrains(&|_| false) {
+                out.dimensions.remove(k);
+                out.dimensions_of.remove(k);
+            }
+        }
         let outside: Vec<(FamilyDimension, Vec<bool>)> = clip
             .outside
             .iter()
@@ -295,7 +312,7 @@ impl Family {
             })
             .collect();
         let dropped = self.bring_outside(&mut out, &outside, values, by);
-        Ok((out, dropped))
+        Ok((out, dropped + lost))
     }
 
     /// The clipboard's loose dimensions, each with a new GUID, drawn in `view` and measuring what they measured; refused

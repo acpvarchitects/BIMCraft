@@ -198,7 +198,8 @@ impl Family {
 
     /// The constraints in `out` from its `inner`th on, those to what isn't copied, let go where the family can't be solved with
     /// all of them: a plane copied along itself would be held twice, by its label and by EQ. They are taken in the family's order,
-    /// each kept if every type that is solved without it is solved with it; a selected one stays, measuring alone. How many went.
+    /// each kept if every type that is solved without it is solved with it, else what of it can be; a selected one stays, measuring
+    /// alone. How many went.
     fn ease(&self, out: &mut Copies, inner: usize, values: &BTreeMap<String, Val>) -> usize {
         if out.dimensions.len() <= inner {
             return 0;
@@ -222,12 +223,34 @@ impl Family {
             if solved(&with) {
                 continue;
             }
-            dropped += 1;
-            let Some(mut d) = with.dimensions.pop() else { continue };
+            // Then what of it can be: the label (with the lock beside it) or EQ, and each lock by itself.
+            let Some(d) = with.dimensions.pop() else { continue };
             let k = inner + i;
-            if out.selected.contains(&d.guid) && !d.alignment {
-                (d.label, d.locked, d.equal) = (None, Vec::new(), false);
-                out.dimensions[k] = d;
+            if d.alignment {
+                dropped += 1;
+                gone.push(k);
+                continue;
+            }
+            let mut holds = |t: &FamilyDimension| {
+                with.dimensions.push(t.clone());
+                let held = solved(&with);
+                with.dimensions.pop();
+                held
+            };
+            let mut kept = FamilyDimension { label: None, locked: Vec::new(), equal: false, ..d.clone() };
+            if d.label.is_some() || d.equal {
+                let locked = if d.label.is_some() { d.locked.clone() } else { Vec::new() };
+                let whole = FamilyDimension { label: d.label.clone(), locked, equal: d.equal, ..d.clone() };
+                if holds(&whole) { kept = whole } else { dropped += 1 }
+            }
+            for l in d.locked.iter().filter(|_| d.label.is_none()) {
+                let mut more = kept.clone();
+                more.locked.push(*l);
+                if holds(&more) { kept = more } else { dropped += 1 }
+            }
+            if out.selected.contains(&d.guid) || kept.constrains(&|_| false) {
+                with.dimensions.push(kept.clone());
+                out.dimensions[k] = kept;
             } else {
                 gone.push(k);
             }
@@ -315,15 +338,8 @@ impl Family {
                 dropped += 1;
                 continue;
             }
-            // A lock put on beside a label takes the length the label gives now.
             let mut d = d.clone();
-            if d.label.is_some()
-                && let Ok((_, at)) = seen.stations(&d, values)
-            {
-                d.locked
-                    .iter_mut()
-                    .for_each(|l| l.length = at.get(l.segment..).map_or(l.length, |s| (s.get(1).unwrap_or(&s[0]) - s[0]).abs()));
-            }
+            d.follow_label(values);
             let mapped: Vec<Option<DimRef>> = d.refs.iter().zip(copied).map(|(r, c)| c.then_some(*r)).collect();
             let (copy, gone) = seen.held_past(&d, &mapped, false, values, by);
             dropped += gone;

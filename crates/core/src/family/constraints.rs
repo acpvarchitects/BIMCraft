@@ -339,6 +339,13 @@ impl FamilyDimension {
         self.label.as_deref().is_some_and(|l| !reporting(l)) || !self.locked.is_empty() || self.equal || self.alignment
     }
 
+    /// A lock put on beside the label takes the length, or the angle, the label's parameter gives in `values`.
+    pub(in crate::family) fn follow_label(&mut self, values: &BTreeMap<String, Val>) {
+        if let Some(Val::Number(n)) = self.label.as_ref().and_then(|l| values.get(l)) {
+            self.locked.iter_mut().for_each(|l| l.length = *n);
+        }
+    }
+
     /// Whether segment `i` is locked.
     pub fn is_locked(&self, i: usize) -> bool {
         self.locked.iter().any(|l| l.segment == i)

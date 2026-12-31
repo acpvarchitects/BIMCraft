@@ -3522,8 +3522,8 @@ impl BimApp {
             return;
         }
         // So does the selection's own drag: the first Escape gives it up, whatever Ctrl or Shift is held.
-        // The button isn't asked for: in a view floated in a window of its own, this one's pointer doesn't know of it.
-        if self.selection_dragged() && ctx.input_mut(|i| i.consume_key(i.modifiers, Key::Escape)) {
+        // Neither the button nor this window's modifiers are asked for: of a view floated in a window of its own they say nothing.
+        if self.selection_dragged() && ctx.input_mut(crate::copying::take_escape) {
             self.cancel_selection_drag();
             self.status = Status::default();
             return;
@@ -4907,6 +4907,8 @@ impl BimApp {
     /// Open a view in a tab, or bring its tab forward.
     pub(crate) fn open_sheet(&mut self, sheet: Sheet) {
         if sheet != self.sheet {
+            // A drag of the selection ends with the view it is in.
+            self.cancel_selection_drag();
             self.nested_tab.clear();
         }
         if sheet != self.sheet && self.tool == Tool::PickNewHost {

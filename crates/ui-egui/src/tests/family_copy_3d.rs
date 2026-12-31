@@ -235,12 +235,58 @@ fn a_ctrl_drag_from_a_line_above_the_work_plane_is_measured_from_the_line() {
 #[test]
 fn in_the_adaptive_modeller_a_ctrl_press_held_still_copies_nothing() {
     let mut h = two_points();
+    // On a line between its ends, where a point pressed doesn't snap back to itself.
+    let ed = h.state_mut().active_family_mut().unwrap();
+    let d = ed.adaptive.as_mut().unwrap();
+    let ends: Vec<String> = d.nodes.iter().map(|n| n.id.clone()).collect();
+    d.add_chain(&ends, false).unwrap();
+    h.run();
+    h.run();
     let was = origins(&h);
-    let a = on_model(&h, was[1]);
+    let a = on_model(&h, [900., 0., 0.]);
     press_to(&mut h, a, a + vec2(3.0, 0.0), CTRL);
     for _ in 0..6 {
         h.run();
     }
     let_go(&mut h, a + vec2(3.0, 0.0), CTRL);
     assert_eq!(origins(&h), was);
+}
+
+#[test]
+fn a_ctrl_drag_from_the_end_of_a_selected_line_begins_at_the_point() {
+    let mut h = two_points();
+    let ids = {
+        let ed = h.state_mut().active_family_mut().unwrap();
+        let d = ed.adaptive.as_mut().unwrap();
+        let ends: Vec<String> = d.nodes.iter().map(|n| n.id.clone()).collect();
+        d.add_point([1000., -1500., 0.]);
+        let line = d.add_chain(&ends, false).unwrap();
+        ed.modeller.selection = vec![line.clone()];
+        [line, ends[1].clone()]
+    };
+    h.run();
+    h.run();
+    let was = origins(&h);
+    // Pressed a little off the point, on the line it ends: the point is what a hover lights there.
+    let (a, b) = (on_model(&h, [2000., 0., 0.]) + vec2(-3.0, 1.0), on_model(&h, [1000., -1500., 0.]));
+    press_to(&mut h, a, b, CTRL);
+    assert_eq!(chosen(&h), ids);
+    let_go(&mut h, b, CTRL);
+    let now = origins(&h);
+    let exact = now[was.len()..].iter().any(|p| (0..3).all(|i| (p[i] - [1000., -1500., 0.][i]).abs() < 1e-6));
+    assert!(exact, "the end's copy lands on the point: {now:?}");
+}
+
+#[test]
+fn in_the_adaptive_modeller_a_ctrl_drag_turns_the_view_where_ctrl_is_the_orbit_key() {
+    let mut h = two_points();
+    h.state_mut().orbit_modifier = crate::orbit::OrbitModifier::Command;
+    h.run();
+    let (was, sel) = (origins(&h), chosen(&h));
+    let held = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+    let a = on_model(&h, was[1]);
+    press_to(&mut h, a, a + vec2(90.0, 40.0), held);
+    let_go(&mut h, a + vec2(90.0, 40.0), held);
+    assert_eq!((origins(&h), chosen(&h)), (was.clone(), sel));
+    assert!(on_model(&h, was[1]).distance(a) > 10.0, "the view turned");
 }

@@ -595,17 +595,16 @@ pub(crate) fn show(
                 .map(|k| (id.clone(), k, *o))
         });
         let on_cube = Orbit::cube_rect(rect).contains(origin);
-        // With Ctrl, from any element: of those under the press the one selected already (Tab may have taken one behind), else the
-        // front one. Not where Ctrl or Alt turns the view.
-        let ctrl_on = (crate::copying::copies(mods) && !input.orbit && !input.alt)
-            .then(|| {
-                let under = shown.pick_all(&|p| screen_of(&cam, p), px(origin));
-                under.iter().find(|h| m.selection.iter().any(|id| id == h.id())).or(under.first()).cloned()
-            })
+        // Where Ctrl or Alt turns the view, a drag with Ctrl is the view's.
+        let turns = crate::copying::copies(mods) && (input.orbit || input.alt);
+        // With Ctrl, from any element: the one a click there takes, which Tab may have lit behind the front one.
+        let ctrl_on = (crate::copying::copies(mods) && !turns)
+            .then(|| taken(shown.pick_all(&|p| screen_of(&cam, p), px(origin)), &m.under, m.cycle))
             .flatten();
         // Else the view's navigation turns or pans it (below).
         m.drag = match (primary && !on_cube, m.tool == Draw::Modify, on_arrow) {
             (true, true, Some((id, k, o))) => Some(Drag::Axis(id, k, origin, o)),
+            (true, true, None) if turns => None,
             // With Ctrl, from any element: the selection copied, that added to it.
             (true, true, None) if ctrl_on.is_some() => ctrl_on.and_then(|hit| {
                 let frame = m.work_plane.frame(&r, planes).unwrap_or_default();
