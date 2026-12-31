@@ -76,7 +76,6 @@ fn copy_with_multiple_makes_a_copy_at_each_click_and_escape_steps_back() {
     pick(&mut h, &[Picked::Form(0)]);
     let n = family(&h).forms.len();
     command(&mut h, "Copy");
-    ed(&mut h).views.modify_options.multiple = true;
     // Steps the plan shows whole, the second copy's click still on the canvas.
     click(&mut h, [300.0, 300.0]);
     click(&mut h, [300.0, 800.0]);
@@ -607,7 +606,6 @@ fn family_modify_screenshots() {
     save(&mut h, "move");
     // Copy with Multiple: two copies made, the third under way.
     command(&mut h, "Copy");
-    ed(&mut h).views.modify_options.multiple = true;
     click(&mut h, [-1000.0, 100.0]);
     click(&mut h, [-1000.0, 700.0]);
     hover(&mut h, [-1000.0, 1300.0]);

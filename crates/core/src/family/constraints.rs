@@ -339,6 +339,13 @@ impl FamilyDimension {
         self.label.as_deref().is_some_and(|l| !reporting(l)) || !self.locked.is_empty() || self.equal || self.alignment
     }
 
+    /// A lock put on beside the label takes the length, or the angle, the label's parameter gives in `values`.
+    pub(in crate::family) fn follow_label(&mut self, values: &BTreeMap<String, Val>) {
+        if let Some(Val::Number(n)) = self.label.as_ref().and_then(|l| values.get(l)) {
+            self.locked.iter_mut().for_each(|l| l.length = *n);
+        }
+    }
+
     /// Whether segment `i` is locked.
     pub fn is_locked(&self, i: usize) -> bool {
         self.locked.iter().any(|l| l.segment == i)
@@ -1719,6 +1726,13 @@ impl Family {
     /// Whether parameter `name` is a reporting one.
     pub(crate) fn reporting(&self, name: &str) -> bool {
         self.parameters.iter().any(|p| p.name == name && p.reporting)
+    }
+
+    /// Whether parameter `name` can label a dimension of `kind` and hold it: a length, or an angle for an angular one, and not a
+    /// reporting one.
+    pub(in crate::family) fn holds_label(&self, name: &str, kind: DimKind) -> bool {
+        let wanted = if kind == DimKind::Angular { Kind::Angle } else { Kind::Length };
+        self.parameters.iter().any(|p| p.name == name && p.kind == wanted && !p.reporting)
     }
 
     /// Whether its dimensions are sound, whatever the values: no more than it may hold, each measuring between two or more of

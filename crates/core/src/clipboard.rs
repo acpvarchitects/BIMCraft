@@ -406,6 +406,8 @@ pub enum Mode {
 pub struct Pasted {
     /// The elements pasted, in this project.
     pub ids: Vec<Id>,
+    /// Those among them that came along unselected with what was copied (`copy_set::carried`).
+    pub along: Vec<Id>,
     /// What wasn't pasted, and why.
     pub left_out: Vec<String>,
     /// How many constraints to what wasn't copied (a lock, EQ, Align's lock) no longer held where the paste put them, and were
@@ -643,6 +645,7 @@ pub fn paste_with(to: &mut Model, clip: &Clip, mode: &Mode, view: Option<Id>, op
     for t in &targets {
         let one = paste_one(to, clip, t, models, opts)?;
         out.ids.extend(one.ids);
+        out.along.extend(one.along);
         out.left_out.extend(one.left_out);
         out.dropped += one.dropped;
     }
@@ -890,7 +893,7 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool, opts: &CopyO
         kept.push((id, e));
     }
     if kept.is_empty() {
-        return Ok(Pasted { ids: Vec::new(), left_out, dropped: 0 });
+        return Ok(Pasted { left_out, ..Pasted::default() });
     }
     // A tag of what isn't pasted with it goes where the paste puts it: its head moved, not what it names.
     let pasted_too: BTreeSet<Guid> = kept.iter().map(|(id, _)| from.guid(*id)).collect();
@@ -949,7 +952,8 @@ fn paste_one(to: &mut Model, clip: &Clip, t: &Target, models: bool, opts: &CopyO
     dropped += crate::copy_set::settle(to, &mut pasted, &copies, &dims);
     renumber(to, &pasted);
     left_out.extend(made.left_out);
-    Ok(Pasted { ids: pasted, left_out, dropped })
+    let along = along_ids.iter().filter_map(|id| made.ids.get(id).copied()).filter(|id| pasted.contains(id)).collect();
+    Ok(Pasted { ids: pasted, along, left_out, dropped })
 }
 
 /// Whether component `c`, pasted on another level than its original's, is still on its host there: on a wall that goes up past

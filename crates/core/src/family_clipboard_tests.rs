@@ -89,6 +89,140 @@ fn a_clip_keeps_the_constraints_among_the_copies_and_counts_those_it_leaves() {
 }
 
 #[test]
+fn a_paste_brings_a_lock_to_what_wasnt_copied_only_where_it_holds_as_the_family_stands_then() {
+    let f = family();
+    let v = f.values("A", &Default::default()).unwrap();
+    let clip = f.clip(&planes(&[RIGHT])).unwrap();
+    // Right is locked 500 from Edge, and Width labels Left to it: up its own line each holds, but the copy can't be held by both,
+    // as the family is solved with either and not with the two. Width, the first, comes.
+    let (up, dropped) = f.paste_by(&clip, &v, [0.0, 400.0, 0.0]).unwrap();
+    assert_eq!((up.dimensions.len(), dropped), (1, 1), "{:?}", up.dimensions);
+    let held = |ds: &[FamilyDimension]| {
+        let mut with = f.clone();
+        with.planes.extend(up.planes.iter().cloned());
+        with.dimensions.extend(ds.iter().cloned());
+        with.solve(&v).is_ok()
+    };
+    let mut lock = f.dimensions.iter().find(|d| d.guid == g(LOCK)).unwrap().clone();
+    lock.guid = Guid::new();
+    lock.refs.iter_mut().filter(|r| **r == DimRef::Plane(g(RIGHT))).for_each(|r| *r = DimRef::Plane(up.planes[0].guid));
+    let width = up.dimensions[0].clone();
+    assert_eq!(width.label.as_deref(), Some("Width"));
+    assert!(held(std::slice::from_ref(&width)) && held(std::slice::from_ref(&lock)) && !held(&[width, lock]));
+    let right = up.planes[0].guid;
+    assert!(up.dimensions.iter().all(|d| d.refs.contains(&DimRef::Plane(right)) && !d.refs.contains(&DimRef::Plane(g(RIGHT)))));
+    // Across, neither does.
+    let (over, dropped) = f.paste_by(&clip, &v, [300.0, 0.0, 0.0]).unwrap();
+    assert_eq!((over.dimensions.len(), dropped), (0, 2));
+    // Edge moved since, or gone: its lock isn't brought back, which would pull it or name nothing.
+    let mut moved = f.clone();
+    moved.dimensions.retain(|d| d.guid != g(LOCK));
+    for p in moved.planes.iter_mut().filter(|p| p.guid == g(EDGE)) {
+        (p.start[0], p.end[0]) = (1200.0, 1200.0);
+    }
+    let mut gone = moved.clone();
+    gone.planes.retain(|p| p.guid != g(EDGE));
+    gone.dimensions.retain(|d| d.guid != g(PLAIN));
+    for with in [moved, gone] {
+        let (made, dropped) = with.paste_by(&clip, &v, [0.0, 0.0, 0.0]).unwrap();
+        assert_eq!((made.dimensions.len(), dropped), (1, 1), "{:?}", made.dimensions);
+        assert_eq!(made.dimensions[0].label.as_deref(), Some("Width"));
+    }
+}
+
+#[test]
+fn a_paste_follows_a_label_whose_value_changed_and_drops_one_the_family_no_longer_has() {
+    let mut f = family();
+    // Width locked besides its label, as Family Types' Lock leaves it.
+    let width = f.dimensions.iter_mut().find(|d| d.guid == g(WIDTH)).unwrap();
+    width.locked = vec![Lock { segment: 0, length: 1000.0 }];
+    let clip = f.clip(&planes(&[LEFT])).unwrap();
+    let mut wider = f.clone();
+    wider.parameters.iter_mut().find(|p| p.name == "Width").unwrap().value = serde_json::from_value(json!(1400)).unwrap();
+    wider.dimensions.retain(|d| d.guid == g(WIDTH));
+    wider.dimensions.iter_mut().for_each(|d| d.locked.clear());
+    // Right went out with it; Left stayed.
+    for p in wider.planes.iter_mut().filter(|p| p.guid == g(RIGHT)) {
+        (p.start[0], p.end[0]) = (900.0, 900.0);
+    }
+    let now = wider.values("A", &Default::default()).unwrap();
+    let (made, dropped) = wider.paste_by(&clip, &now, [0.0, 0.0, 0.0]).unwrap();
+    assert_eq!((made.dimensions.len(), dropped), (1, 0), "{:?}", made.dimensions);
+    assert_eq!(made.dimensions[0].label.as_deref(), Some("Width"));
+    assert!(made.dimensions[0].locked.iter().all(|l| (l.length - 1400.0).abs() < 1e-3), "{:?}", made.dimensions);
+    // The parameter gone: the paste goes on without it.
+    let mut without = f.clone();
+    without.dimensions.retain(|d| d.guid != g(WIDTH));
+    without.parameters.clear();
+    let none = without.values("A", &Default::default()).unwrap();
+    let (made, dropped) = without.paste_by(&clip, &none, [0.0, 0.0, 0.0]).unwrap();
+    assert_eq!((made.planes.len(), made.dimensions.len(), dropped), (1, 0, 1), "{:?}", made.dimensions);
+}
+
+#[test]
+fn a_label_among_what_is_pasted_goes_where_the_family_has_no_such_parameter() {
+    let f = family();
+    let mut without = f.clone();
+    without.dimensions.retain(|d| d.guid != g(WIDTH));
+    without.parameters.clear();
+    let v = without.values("A", &Default::default()).unwrap();
+    // Not selected, Width came for its constraint alone: it goes. Selected, it stays, measuring.
+    let mut chosen = planes(&[LEFT, RIGHT]);
+    let own = |c: &Copying| {
+        let (made, dropped) = without.paste_by(&f.clip(c).unwrap(), &v, [0.0, 0.0, 0.0]).unwrap();
+        let mut with = without.clone();
+        with.planes.extend(made.planes.iter().cloned());
+        with.dimensions.extend(made.dimensions.iter().cloned());
+        with.check(&|_| true).unwrap();
+        assert!(dropped >= 1 && made.dimensions.iter().all(|d| d.label.is_none()), "{:?}", made.dimensions);
+        // The lock to Edge, which wasn't copied, comes besides, with no original among the clip's.
+        assert_eq!(made.dimensions.len(), made.dimensions_of.len() + 1);
+        made.selected.len()
+    };
+    assert_eq!(own(&chosen), 0);
+    chosen.dimensions.push(g(WIDTH));
+    assert_eq!(own(&chosen), 1);
+}
+
+#[test]
+fn a_reporting_label_never_sets_a_lock_and_one_that_no_longer_drives_goes() {
+    // Width measured, not given: 1000 is only what it was; the planes are 1300 apart, and locked so.
+    let mut f = family();
+    f.dimensions.retain(|d| d.guid == g(WIDTH));
+    f.dimensions[0].locked = vec![Lock { segment: 0, length: 1300.0 }];
+    let clip = |f: &Family, gs: &[&str]| f.clip(&planes(gs)).unwrap();
+    let driving = clip(&f, &[LEFT, RIGHT]);
+    f.parameters.iter_mut().find(|p| p.name == "Width").unwrap().reporting = true;
+    for p in f.planes.iter_mut().filter(|p| p.guid == g(RIGHT)) {
+        (p.start[0], p.end[0]) = (800.0, 800.0);
+    }
+    let v = f.values("A", &Default::default()).unwrap();
+    let mut cut = f.clone();
+    cut.planes.retain(|p| p.guid != g(RIGHT));
+    cut.dimensions.clear();
+    let (made, _) = cut.paste_by(&clip(&f, &[RIGHT]), &v, [0.0; 3]).unwrap();
+    let locks: Vec<f64> = made.dimensions.iter().flat_map(|d| &d.locked).map(|l| l.length).collect();
+    assert_eq!(locks, [1300.0], "{:?}", made.dimensions);
+    // Copied while Width drove the two, pasted where it reports.
+    let (made, dropped) = f.paste_by(&driving, &v, [0.0; 3]).unwrap();
+    assert!(dropped >= 1 && made.dimensions.iter().all(|d| d.label.is_none()), "{:?}", made.dimensions);
+}
+
+#[test]
+fn of_two_locks_a_copy_keeps_the_one_it_can_be_held_by() {
+    // Right locked to Left and to Edge by one dimension: its copy up its own line is held by either, not by both.
+    let mut f = family();
+    let mut both = f.dimensions.iter().find(|d| d.guid == g(LOCK)).unwrap().clone();
+    both.refs = [LEFT, RIGHT, EDGE].map(|p| DimRef::Plane(g(p))).to_vec();
+    both.locked = vec![Lock { segment: 0, length: 1000.0 }, Lock { segment: 1, length: 500.0 }];
+    f.dimensions = vec![both];
+    let v = f.values("A", &Default::default()).unwrap();
+    let (made, dropped) = f.copies_by(&planes(&[RIGHT]), &v, [0.0, 400.0, 0.0]).unwrap();
+    assert_eq!((made.dimensions.len(), dropped), (1, 1), "{:?}", made.dimensions);
+    assert_eq!(made.dimensions[0].locked, [Lock { segment: 0, length: 1000.0 }]);
+}
+
+#[test]
 fn a_dimension_selected_with_what_it_measures_is_selected_in_the_paste() {
     let f = family();
     let mut c = planes(&[RIGHT, EDGE]);

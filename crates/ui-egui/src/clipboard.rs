@@ -487,7 +487,7 @@ impl BimApp {
             p["view"] = v;
         }
         let Some(reply) = self.run("paste", p) else { return };
-        let ids: Vec<Id> = reply["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        let ids = crate::copying::copies_of(&reply);
         let left: Vec<String> =
             reply["left_out"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
         self.status = match left.first() {
@@ -497,6 +497,9 @@ impl BimApp {
                 error: true,
             },
         };
+        if let Some(dropped) = reply["dropped"].as_u64().and_then(crate::copying::dropped_said) {
+            self.status.text = format!("{} {dropped}", self.status.text);
+        }
         self.selection = ids;
     }
 

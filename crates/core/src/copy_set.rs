@@ -31,11 +31,12 @@ impl Default for CopyOpts {
     }
 }
 
-/// What a copy made: the copies' ids, and how many constraints (a lock, EQ, Align's lock) no longer held where the copies went
-/// and were dropped.
+/// What a copy made: the copies' ids, those among them that came along unselected ([`carried`]), and how many constraints (a
+/// lock, EQ, Align's lock) no longer held where the copies went and were dropped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CopySet {
     pub ids: Vec<Id>,
+    pub along: Vec<Id>,
     pub dropped: usize,
 }
 

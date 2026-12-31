@@ -138,6 +138,39 @@ impl Evaluation {
         points.into_iter().chain(curves).chain(forms).map(|(_, hit)| hit).collect()
     }
 
+    /// The point of `hit`, one of [`Self::pick_all`]'s at pixel `at`, that is there: a point's own, a curve's at its parameter,
+    /// a form's on the triangle in front. `screen` as for that; `on` gives where the ray through `at` meets the plane through a
+    /// point square to a direction.
+    pub fn place(
+        &self,
+        hit: &Picked,
+        screen: &dyn Fn(P3) -> Option<(f64, f64, f64)>,
+        on: &dyn Fn(P3, P3) -> Option<P3>,
+        at: (f64, f64),
+    ) -> Option<P3> {
+        match (hit, self.values.get(hit.id())?) {
+            (Picked::Point(_), Evaluated::Point { frame }) => Some(frame.origin),
+            (Picked::Curve(_, t), Evaluated::Curve { curve }) => {
+                let mut samples = curve.samples();
+                if curve.closed {
+                    samples.extend(samples.first().copied());
+                }
+                let last = samples.len().checked_sub(2)?;
+                let along = t.clamp(0., 1.) * (last + 1) as f64;
+                let i = (along as usize).min(last);
+                let (a, b, f) = (samples[i], samples[i + 1], along - i as f64);
+                Some(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f))
+            }
+            (Picked::Form(_), Evaluated::Form { mesh, .. }) => {
+                let triangles = mesh.triangles();
+                let seen = triangles.iter().filter_map(|t| Some((form_depth_at([screen(t[0])?, screen(t[1])?, screen(t[2])?], at)?, t)));
+                let (_, t) = seen.max_by(|a, b| a.0.total_cmp(&b.0))?;
+                on(t[0], crate::view3d::cross(crate::view3d::sub(t[1], t[0]), crate::view3d::sub(t[2], t[0])))
+            }
+            _ => None,
+        }
+    }
+
     /// The work plane under the pointer, for Placement Plane's Pick: of each point's three planes (squares `half` mm from it
     /// each way), the one nearest the eye where the pointer's ray meets it; with none under it, of the family's planes that
     /// Placement Plane lists (`planes`: the datums, its named planes, its reference lines' faces; as far as box `room`

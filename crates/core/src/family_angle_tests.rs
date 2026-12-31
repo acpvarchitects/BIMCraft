@@ -440,3 +440,21 @@ fn a_file_keeps_its_angles_and_a_command_names_a_lines_end_by_its_id() {
         .to_string();
     assert!(e.contains("an angular dimension's label is an angle"), "{e}");
 }
+
+#[test]
+fn a_labelled_and_locked_angle_is_pasted_locked_at_an_angle() {
+    use crate::family::constraints::Copying;
+    let mut f = rig().model.families["Rig"].clone();
+    let angle = f.dimensions.iter_mut().find(|d| d.label.as_deref() == Some("Angle")).unwrap();
+    angle.locked = vec![crate::model::Lock { segment: 0, length: 30.0 }];
+    let clip = f.clip(&Copying { lines: vec![g(RIG)], ..Copying::default() }).unwrap();
+    for (t, a) in [("Thirty", 30.0), ("Right", 90.0)] {
+        let (made, _) = f.paste_by(&clip, &values(&f, t), [0.0; 3]).unwrap();
+        let locks: Vec<f64> = made.dimensions.iter().filter(|d| d.label.is_some()).flat_map(|d| &d.locked).map(|l| l.length).collect();
+        assert_eq!(locks, [a], "{t}: degrees, not millimetres: {:?}", made.dimensions);
+        let mut with = f.clone();
+        with.lines.extend(made.lines);
+        with.dimensions.extend(made.dimensions);
+        with.check(&|_| true).unwrap();
+    }
+}

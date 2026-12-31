@@ -29,6 +29,7 @@ mod openings;
 mod placement;
 mod tools3d;
 use placement::PlacementDrag;
+pub(crate) use tools3d::EditPoint;
 
 use std::sync::Arc;
 
@@ -990,6 +991,9 @@ fn room_solid(p: &egui::Painter, (outline, bottom, top): &RoomSolid, selected: b
     }
 }
 
+/// An edit tool's base point and its plane, while a drag has them ([`Orbit::set_base`]).
+pub(crate) struct Base(Option<P3>, Option<(P2, CursorPlane)>);
+
 /// Where model point `p` shows on screen, in a view in `rect` through `cam`, `ppp` pixels a point.
 fn on_screen(cam: &Camera, rect: Rect, ppp: f32, p: [f64; 3]) -> Pos2 {
     let (x, y, _) = cam.project(p);
@@ -1396,6 +1400,17 @@ impl Orbit {
 
     pub(crate) fn placement_drag_active(&self) -> bool {
         self.placement_drag.is_some()
+    }
+
+    /// The base point an edit tool measures from, and the plane it is on, set to these: what they were.
+    pub(crate) fn set_base(&mut self, at: Option<P3>, plane: Option<CursorPlane>) -> Base {
+        let plane = at.zip(plane).map(|(q, plane)| (P2(q[0], q[1]), plane));
+        Base(std::mem::replace(&mut self.base3, at), std::mem::replace(&mut self.plane, plane))
+    }
+
+    /// [`Orbit::set_base`] undone.
+    pub(crate) fn put_base(&mut self, was: Base) {
+        (self.base3, self.plane) = (was.0, was.1);
     }
 
     pub(crate) fn cancel_placement_drag(&mut self) {
@@ -2347,6 +2362,12 @@ impl BimApp {
                 self.orbit.placement_drag = Some(drag);
             }
         }
+        // A Ctrl+drag of the selection has the pointer until it is let go.
+        let copy_captured = self.copy_drag_3d(ui, &model, latest.map(px));
+        if copy_captured {
+            model = self.view_model();
+        }
+        let placement_captured = placement_captured || copy_captured;
         // Door and Window: the opening a click would make in the wall under the cursor.
         let on_view = hover.filter(|at| rect.contains(*at)).map(px);
         if !placement_captured {
@@ -2714,9 +2735,30 @@ impl BimApp {
             raise = lifted_by.map(|by| (qs, by));
         }
         let still = o.lift.is_some();
+        // What a hover lights and a click or a Ctrl+drag takes at a point, seen by a camera with a look; near lines too, or not.
+        let reach = f64::from(PICK) * f64::from(ppp);
+        let pick_in = |picker: &Option<Picker>, cam: &Camera, look3: &Look, lines: bool, at: Pos2| {
+            let (x, y) = px(at);
+            // A scope box's edges are too fine and dashed to click on their pixels: near one, it is picked, unless what the
+            // picture shows there stands in front of it.
+            let edge = view3d::box_at(&model, cam, look3, (x, y), reach)
+                .filter(|(_, z)| surface(picker, cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
+            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| {
+                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it; a
+                // divided surface's grid line only over its mass, and not in the middle of a cell.
+                let hit = picker.as_ref().and_then(|p| p.at(cam, x, y));
+                let under = hit.as_ref().map(|h| (h.id, surface(picker, cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
+                let line = lines.then(|| scene.line_near(&model, cam, (x, y), reach, look3, under)).flatten();
+                match line.map(|c| c.owner).filter(|id| !attaching || attach_target(&model, *id)) {
+                    Some(id) if hit.as_ref().is_none_or(|h| h.id != id) => Some(Hit { id, face: "" }),
+                    _ => hit,
+                }
+            })
+        };
         // The hand's drag turns or pans the view (Shift and the middle button, the middle button), unless a grip or the sketch
         // holds it; the primary button boxes, in Modify (the sketch's lines while sketching). A click on the triad's end turns it too.
         let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some();
+        let mut copy_from = false;
         if response.drag_started_by(PointerButton::Primary)
             && !grabbed
             && !placement_captured
@@ -2730,11 +2772,26 @@ impl BimApp {
                 dims3d::pick(&marks, px(origin), f64::from(PICK) * f64::from(ppp)).is_some()
             })
         {
+            // With Ctrl, from anything the picture shows: the selection's copy, that element added to it.
+            let ctrl = modify && crate::copying::copies(click_modifiers(ui)) && !input.orbit && !input.alt && !self.passive;
+            let copied = (ctrl && fresh).then(|| {
+                let look = o.look(&model).with_section_box(reboxed.or(boxed));
+                pick_in(&o.picker, &cam, &look, scene.picks_ready(), origin).map(|h| h.id)
+            });
+            let copied = copied.flatten();
+            let copied = copied.and_then(|id| crate::groups::picks(&model, &[id], scope.as_ref(), pick_mode, true).first().copied());
+            if let Some(id) = copied {
+                let place = crate::copying::Place::Space { pressed: px(origin), base: None, to: None };
+                self.copy_drag = Some(crate::copying::CopyDrag::begin(self.sheet, &self.session.model, &mut self.selection, id, place));
+                copy_from = true;
+                ui.ctx().request_repaint();
+            }
             let grabbed = single
+                .filter(|_| copied.is_none())
                 .and_then(|id| surface(&o.picker, &cam, origin).filter(|s| s.id == id))
                 .and_then(|hit| PlacementDrag::window(&model, hit, &cam, px(origin)));
             let grabbed = grabbed.or_else(|| {
-                let (id, grab) = line_at(&cam, origin)?;
+                let (id, grab) = line_at(&cam, origin).filter(|_| copied.is_none())?;
                 PlacementDrag::wall(&model, id, grab)
             });
             if let Some(drag) = grabbed {
@@ -2747,7 +2804,7 @@ impl BimApp {
             &response,
             &input,
             cam,
-            grabbed || placement_captured || o.placement_drag.is_some(),
+            grabbed || placement_captured || o.placement_drag.is_some() || copy_from,
             modify && self.roof_edge_edit.is_none(),
             self.canvas.quick(),
             fresh.then_some(scene),
@@ -2778,7 +2835,6 @@ impl BimApp {
         if !box_current {
             ui.ctx().request_repaint();
         }
-        let reach = f64::from(PICK) * f64::from(ppp);
         // What a pick near the pointer looks through is made on another thread, seconds on a big model: until it is there the
         // pointer lights what its pixel shows, and never makes the window wait for it. Then what is near it shows.
         let picks_ready = scene.picks_ready();
@@ -2788,24 +2844,7 @@ impl BimApp {
         // Paint, Remove Paint and Trim act on the face under the pointer: a line has none, so a line or an edge near the pointer
         // is not picked for them. For Attach it is only where it is of what Attach takes.
         let lines_pick = picks_ready && !(paint || unpaint || trimming);
-        let pick = |picker: &Option<Picker>, at: Pos2| {
-            let (x, y) = px(at);
-            // A scope box's edges are too fine and dashed to click on their pixels: near one, it is picked, unless what the
-            // picture shows there stands in front of it.
-            let edge = view3d::box_at(&model, &cam, &look3, (x, y), reach)
-                .filter(|(_, z)| surface(picker, &cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
-            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| {
-                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it; a
-                // divided surface's grid line only over its mass, and not in the middle of a cell.
-                let hit = picker.as_ref().and_then(|p| p.at(&cam, x, y));
-                let under = hit.as_ref().map(|h| (h.id, surface(picker, &cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
-                let line = lines_pick.then(|| scene.line_near(&model, &cam, (x, y), reach, &look3, under)).flatten();
-                match line.map(|c| c.owner).filter(|id| !attaching || attach_target(&model, *id)) {
-                    Some(id) if hit.as_ref().is_none_or(|h| h.id != id) => Some(Hit { id, face: "" }),
-                    _ => hit,
-                }
-            })
-        };
+        let pick = |picker: &Option<Picker>, at: Pos2| pick_in(picker, &cam, &look3, lines_pick, at);
         // The view's dimensions, as the core draws them through this camera: over the picture, whichever painter drew it, and
         // picked where they are drawn.
         let marks = active.map(|v| dims3d::marks(&model, v, &cam, &look3, dims3d::SCREEN * f64::from(ppp))).unwrap_or_default();
@@ -3698,6 +3737,7 @@ impl BimApp {
             self.paint_edit(&p, edit_point, &screen);
             self.paint_facing(&p, rect);
         }
+        self.paint_copy_drag_3d(&p, &screen);
         // What a Pick of the work plane would take.
         let m = &self.session.model;
         if let (Some(picking), Some((_, scene))) = (self.work_plane_picking(), &self.orbit.scene) {
@@ -3766,6 +3806,11 @@ impl BimApp {
         if let (Some(drag), Some(cam)) = (&self.orbit.placement_drag, self.orbit.camera) {
             drag.outline(&p, |q| on_screen(&cam, rect, self.orbit.ppp, q));
         }
+        if copy_from {
+            self.raise_context();
+        }
+        let over = crate::groups::picks(&model, hovered.as_slice(), scope.as_ref(), pick_mode, true).first().copied();
+        self.hint_copy(ui, over.filter(|_| !input.orbit), self.copy_drag.is_some());
         self.nav_bar3d(ui, &p, rect);
         // The navigation triad, over the picture whichever painter made it; Alt and a click on it sets the work plane.
         self.orbit.triad_draw(&p, rect, self.nav_corner(rect), &cam);

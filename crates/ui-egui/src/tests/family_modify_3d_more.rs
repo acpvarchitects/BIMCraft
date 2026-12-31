@@ -43,7 +43,6 @@ fn copy_multiple_in_3d_copies_at_each_click() {
     pick(&mut h, &[Picked::Form(0)]);
     let n = family(&h).forms.len();
     command(&mut h, "Copy");
-    ed(&mut h).views.modify_options.multiple = true;
     click3(&mut h, [0.0, 0.0, 0.0]);
     click3(&mut h, [0.0, 1000.0, 0.0]);
     for _ in 0..3 {
