@@ -339,7 +339,14 @@ impl Family {
                 continue;
             }
             let mut d = d.clone();
-            d.follow_label(values);
+            // A reporting parameter's label reads the length, it doesn't give it.
+            if let Some(l) = d.label.as_deref().filter(|l| !self.reporting(l)) {
+                if !self.holds_label(l, d.kind) {
+                    dropped += 1;
+                    continue;
+                }
+                d.follow_label(values);
+            }
             let mapped: Vec<Option<DimRef>> = d.refs.iter().zip(copied).map(|(r, c)| c.then_some(*r)).collect();
             let (copy, gone) = seen.held_past(&d, &mapped, false, values, by);
             dropped += gone;

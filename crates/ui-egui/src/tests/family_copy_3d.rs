@@ -290,3 +290,30 @@ fn in_the_adaptive_modeller_a_ctrl_drag_turns_the_view_where_ctrl_is_the_orbit_k
     assert_eq!((origins(&h), chosen(&h)), (was.clone(), sel));
     assert!(on_model(&h, was[1]).distance(a) > 10.0, "the view turned");
 }
+
+#[test]
+fn a_ctrl_drag_takes_the_chain_tab_lit_whole() {
+    let mut h = two_points();
+    let lines = {
+        let d = h.state_mut().active_family_mut().unwrap().adaptive.as_mut().unwrap();
+        let [a, b] = [0, 1].map(|i| d.nodes[i].id.clone());
+        let c = d.add_point([4000., 0., 0.]);
+        let lines = [[a, b.clone()], [b, c]].map(|ends| d.add_chain(&ends, false).unwrap());
+        h.state_mut().active_family_mut().unwrap().modeller.selection.clear();
+        lines
+    };
+    h.run();
+    h.run();
+    let was = origins(&h);
+    let a = on_model(&h, [900., 0., 0.]);
+    h.hover_at(a);
+    h.run();
+    key(&mut h, Key::Tab);
+    assert_eq!(h.state().active_family().unwrap().modeller.chain.len(), 2, "Tab lights the chain");
+    let b = on_model(&h, [900., -1500., 0.]);
+    press_to(&mut h, a, b, CTRL);
+    let sel = chosen(&h);
+    assert!(sel.len() == 2 && lines.iter().all(|l| sel.contains(l)), "{sel:?}");
+    let_go(&mut h, b, CTRL);
+    assert_eq!(origins(&h).len(), was.len() + 3, "{}", h.state().status.text);
+}

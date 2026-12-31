@@ -286,12 +286,12 @@ impl Family {
     pub fn paste_by(&self, clip: &Clip, values: &BTreeMap<String, Val>, by: P3) -> Result<(Copies, usize), PasteRefused> {
         let mut out = self.paste(clip)?;
         let mut lost = 0;
-        // A label among the copies holds the value its parameter has now; one this family no longer has holds nothing, and the
-        // dimension goes with it where nothing else holds and it wasn't selected.
+        // A label among the copies holds the value its parameter has now; one this family no longer has, or has as a reporting
+        // one or of another kind, holds nothing, and the dimension goes with it where nothing else holds and it wasn't selected.
         for k in (0..out.dimensions.len()).rev() {
             let d = &mut out.dimensions[k];
             let Some(l) = &d.label else { continue };
-            if self.parameters.iter().any(|p| p.name == *l) {
+            if self.holds_label(l, d.kind) {
                 d.follow_label(values);
                 continue;
             }

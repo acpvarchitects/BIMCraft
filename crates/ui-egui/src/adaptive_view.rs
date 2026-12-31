@@ -142,6 +142,8 @@ pub(crate) struct Modeller {
     cycle: Option<usize>,
     /// The chain of lines Tab lit, which a click takes whole; empty, Tab is on one candidate.
     pub(crate) chain: Vec<String>,
+    /// What a click where the button went down takes, and the chain lit then: a drag begins some pixels on, over other candidates.
+    pressed: Option<(Picked, Vec<String>)>,
     /// Whether that chain goes on past the lines lit.
     pub(crate) chain_cut: bool,
     drag: Option<Drag>,
@@ -191,6 +193,7 @@ impl Default for Modeller {
             under: Vec::new(),
             cycle: None,
             chain: Vec::new(),
+            pressed: None,
             chain_cut: false,
             drag: None,
             boxed: Vec::new(),
@@ -578,9 +581,15 @@ pub(crate) fn show(
         _ => None,
     };
     let arrows = |cam: &Camera, o: P3| (0..3).map(|k| to_screen(cam, gizmo_end(o, k, ARROW / cam.scale.max(1e-9)))).collect::<Vec<_>>();
+    if response.is_pointer_button_down_on()
+        && let Some(at) = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.primary_pressed()))
+    {
+        m.pressed = taken(shown.pick_all(&|p| screen_of(&cam, p), px(at)), &m.under, m.cycle).map(|hit| (hit, m.chain.clone()));
+    }
     if response.drag_started()
         && let Some(origin) = ui.input(|i| i.pointer.press_origin())
     {
+        let pressed = m.pressed.take();
         let primary = response.dragged_by(PointerButton::Primary);
         let on_arrow = gizmo.as_ref().and_then(|(id, o)| {
             let ends = arrows(&cam, *o);
@@ -598,15 +607,13 @@ pub(crate) fn show(
         // Where Ctrl or Alt turns the view, a drag with Ctrl is the view's.
         let turns = crate::copying::copies(mods) && (input.orbit || input.alt);
         // With Ctrl, from any element: the one a click there takes, which Tab may have lit behind the front one.
-        let ctrl_on = (crate::copying::copies(mods) && !turns)
-            .then(|| taken(shown.pick_all(&|p| screen_of(&cam, p), px(origin)), &m.under, m.cycle))
-            .flatten();
+        let ctrl_on = pressed.filter(|_| crate::copying::copies(mods) && !turns);
         // Else the view's navigation turns or pans it (below).
         m.drag = match (primary && !on_cube, m.tool == Draw::Modify, on_arrow) {
             (true, true, Some((id, k, o))) => Some(Drag::Axis(id, k, origin, o)),
             (true, true, None) if turns => None,
             // With Ctrl, from any element: the selection copied, that added to it.
-            (true, true, None) if ctrl_on.is_some() => ctrl_on.and_then(|hit| {
+            (true, true, None) if ctrl_on.is_some() => ctrl_on.and_then(|(hit, chain)| {
                 let frame = m.work_plane.frame(&r, planes).unwrap_or_default();
                 let start = match &hit {
                     Picked::Point(id) => r.origin(id),
@@ -616,9 +623,9 @@ pub(crate) fn show(
                         .or_else(|| cam.on(px(origin), frame.origin, frame.z)),
                 }?;
                 let prior = m.selection.clone();
-                if !prior.iter().any(|id| id == hit.id()) {
-                    m.selection.push(hit.id().to_string());
-                }
+                // The chain Tab lit is added whole, as a click with Ctrl adds it.
+                let chain = if chain.iter().any(|id| id == hit.id()) { chain } else { vec![hit.id().to_string()] };
+                m.selection.extend(chain.into_iter().filter(|id| !prior.contains(id)));
                 Some(Drag::Copy(prior, Way { start, frame, by: [0.; 3], cam, rect, press: origin }))
             }),
             (true, true, None) => match hidden.seen(&r).pick(&|p| screen_of(&cam, p), px(origin)) {

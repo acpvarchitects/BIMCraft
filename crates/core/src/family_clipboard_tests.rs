@@ -185,6 +185,30 @@ fn a_label_among_what_is_pasted_goes_where_the_family_has_no_such_parameter() {
 }
 
 #[test]
+fn a_reporting_label_never_sets_a_lock_and_one_that_no_longer_drives_goes() {
+    // Width measured, not given: 1000 is only what it was; the planes are 1300 apart, and locked so.
+    let mut f = family();
+    f.dimensions.retain(|d| d.guid == g(WIDTH));
+    f.dimensions[0].locked = vec![Lock { segment: 0, length: 1300.0 }];
+    let clip = |f: &Family, gs: &[&str]| f.clip(&planes(gs)).unwrap();
+    let driving = clip(&f, &[LEFT, RIGHT]);
+    f.parameters.iter_mut().find(|p| p.name == "Width").unwrap().reporting = true;
+    for p in f.planes.iter_mut().filter(|p| p.guid == g(RIGHT)) {
+        (p.start[0], p.end[0]) = (800.0, 800.0);
+    }
+    let v = f.values("A", &Default::default()).unwrap();
+    let mut cut = f.clone();
+    cut.planes.retain(|p| p.guid != g(RIGHT));
+    cut.dimensions.clear();
+    let (made, _) = cut.paste_by(&clip(&f, &[RIGHT]), &v, [0.0; 3]).unwrap();
+    let locks: Vec<f64> = made.dimensions.iter().flat_map(|d| &d.locked).map(|l| l.length).collect();
+    assert_eq!(locks, [1300.0], "{:?}", made.dimensions);
+    // Copied while Width drove the two, pasted where it reports.
+    let (made, dropped) = f.paste_by(&driving, &v, [0.0; 3]).unwrap();
+    assert!(dropped >= 1 && made.dimensions.iter().all(|d| d.label.is_none()), "{:?}", made.dimensions);
+}
+
+#[test]
 fn of_two_locks_a_copy_keeps_the_one_it_can_be_held_by() {
     // Right locked to Left and to Edge by one dimension: its copy up its own line is held by either, not by both.
     let mut f = family();

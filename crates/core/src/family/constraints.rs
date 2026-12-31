@@ -1728,6 +1728,13 @@ impl Family {
         self.parameters.iter().any(|p| p.name == name && p.reporting)
     }
 
+    /// Whether parameter `name` can label a dimension of `kind` and hold it: a length, or an angle for an angular one, and not a
+    /// reporting one.
+    pub(in crate::family) fn holds_label(&self, name: &str, kind: DimKind) -> bool {
+        let wanted = if kind == DimKind::Angular { Kind::Angle } else { Kind::Length };
+        self.parameters.iter().any(|p| p.name == name && p.kind == wanted && !p.reporting)
+    }
+
     /// Whether its dimensions are sound, whatever the values: no more than it may hold, each measuring between two or more of
     /// its references (each once; a radial or diameter one, one circle), parallel and lying across its view; a label naming a
     /// length parameter on a dimension of one segment; locks on segments it has; Align's lock of two references, locked at 0;
